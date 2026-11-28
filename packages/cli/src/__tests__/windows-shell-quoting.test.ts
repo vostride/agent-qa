@@ -46,7 +46,7 @@ describe('spawnRunner on Windows', () => {
     ['npm', ['install'], 'npm "install"'],
     ['npm', ['--version'], 'npm "--version"'],
     ['npx', ['-y', 'npm', 'install'], 'npx "-y" "npm" "install"'],
-  ])('leaves %s unquoted and quotes the arguments', async (command, args, expected) => {
+  ])('leaves %s %j unquoted and quotes the arguments', async (command, args, expected) => {
     Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
     spawn.mockImplementation(closingChild)
 
