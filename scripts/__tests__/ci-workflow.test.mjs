@@ -119,7 +119,7 @@ test('the workspace legs and MCP conformance run on the toolchain and the floor,
   for (const id of ['workspace', 'mcp-conformance']) {
     assert.deepEqual(ci.jobs[id].strategy?.matrix?.node, ['toolchain', 'floor'], `${id} runs on both Node lines`)
   }
-  for (const id of ['ps-hosts', 'checks', 'knip', 'audit', 'build', 'images']) {
+  for (const id of ['ps-hosts', 'checks', 'knip', 'audit', 'build', 'images', 'win-shell']) {
     assert.equal(ci.jobs[id].strategy?.matrix?.node, undefined, `${id} has a node axis`)
   }
 })
@@ -194,4 +194,20 @@ test('the audit job reports production advisories without failing, and CI result
 test('CI never grants an OIDC token: it reads contents only and no job widens that', () => {
   assert.deepEqual(ci.permissions, { contents: 'read' })
   for (const [id, job] of jobs) assert.equal(job.permissions, undefined, `${id} sets its own permissions`)
+})
+
+test('the Windows shell quoting job is isolated from the ubuntu and macos matrices', () => {
+  const job = ci.jobs['win-shell']
+  assert.ok(job, 'ci.yml has a win-shell job')
+  assert.equal(job['runs-on'], 'windows-latest')
+  assert.equal(job.needs, undefined, 'win-shell does not unpack the ubuntu dist')
+  assert.equal(ci.jobs.workspace['runs-on'], 'ubuntu-latest')
+  assert.equal(ci.jobs['ps-hosts']['runs-on'], 'macos-latest')
+  assert.ok([ci.jobs['ci-result'].needs].flat().includes('win-shell'), 'CI result needs win-shell')
+  const quoting = stepsOf(job).find((step) => step.name === 'Windows shell quoting tests')
+  assert.ok(quoting, 'win-shell runs the quoting tests')
+  assert.match(runOf(quoting), /windows-shell-quoting\.test\.ts/)
+  assert.match(runOf(quoting), /plugins-add-windows-shell\.test\.ts/)
+  assert.match(runOf(quoting), /windows-npm-shim\.test\.ts/)
+  assert.doesNotMatch(runOf(quoting), /\bturbo test\b/)
 })

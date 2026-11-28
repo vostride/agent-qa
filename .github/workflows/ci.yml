@@ -393,6 +393,39 @@ jobs:
           --filter=agent-qa
           --only
 
+  # cmd.exe quoting of npm.cmd is invisible on ubuntu and macos. This job is not a
+  # matrix entry on those legs, so a Windows failure cannot cancel them. It does not
+  # unpack the ubuntu dist or build the workspace. A full `init --pm npm` is not run:
+  # vitest refuses the npm registry on loopback, and a Windows monorepo build is a
+  # different surface. The npm --version and npm install tests are the MODULE_NOT_FOUND repro.
+  win-shell:
+    name: Windows shell quoting
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Windows shell quoting tests
+        run: >-
+          pnpm --filter agent-qa exec vitest run
+          src/__tests__/windows-shell-quoting.test.ts
+          src/__tests__/plugins-add-windows-shell.test.ts
+          src/__tests__/windows-npm-shim.test.ts
+
   audit:
     name: Dependency audit report
     runs-on: ubuntu-latest
@@ -456,7 +489,7 @@ jobs:
   ci-result:
     name: CI result
     if: always()
-    needs: [build, workspace, checks, knip, audit, mcp-conformance, ps-hosts, images]
+    needs: [build, workspace, checks, knip, audit, mcp-conformance, ps-hosts, win-shell, images]
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
