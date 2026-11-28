@@ -41,21 +41,29 @@ describe('windowsShellWord', () => {
 })
 
 describe('spawnRunner on Windows', () => {
-  it('hands the shell a manager shim and its arguments as one quoted command line', async () => {
-    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
-    spawn.mockImplementation(closingChild)
+  it.each([
+    ['pnpm', ['install', '--legacy-peer-deps'], 'pnpm "install" "--legacy-peer-deps"'],
+    ['npm', ['install'], 'npm "install"'],
+    ['npm', ['--version'], 'npm "--version"'],
+    ['npx', ['-y', 'npm', 'install'], 'npx "-y" "npm" "install"'],
+  ])(
+    'leaves %s unquoted and quotes the arguments so a .cmd shim keeps %%~dp0',
+    async (command, args, expected) => {
+      Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+      spawn.mockImplementation(closingChild)
 
-    await spawnRunner('pnpm', ['install', '--legacy-peer-deps'], {
-      cwd: 'C:\\project',
-      env: {},
-      stdio: 'capture',
-    })
+      await spawnRunner(command, args, {
+        cwd: 'C:\\project',
+        env: {},
+        stdio: 'capture',
+      })
 
-    expect(spawn).toHaveBeenCalledTimes(1)
-    const [line, options] = spawn.mock.calls[0]!
-    expect(line).toBe('"pnpm" "install" "--legacy-peer-deps"')
-    expect(options).toMatchObject({ shell: true })
-  })
+      expect(spawn).toHaveBeenCalledTimes(1)
+      const [line, options] = spawn.mock.calls[0]!
+      expect(line).toBe(expected)
+      expect(options).toMatchObject({ shell: true })
+    },
+  )
 
   it('starts node.exe directly, so free-form arguments never meet cmd.exe', async () => {
     Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })

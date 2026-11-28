@@ -87,7 +87,7 @@ export function createSpawnRunner(
     const shell = platform === 'win32' && !isWindowsExecutable(command)
     let line: string | undefined
     try {
-      line = shell ? [command, ...args].map(windowsShellWord).join(' ') : undefined
+      line = shell ? [command, ...args.map(windowsShellWord)].join(' ') : undefined
     } catch (error) {
       return Promise.reject(error)
     }
