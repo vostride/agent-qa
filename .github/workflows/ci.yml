@@ -395,9 +395,10 @@ jobs:
 
   # cmd.exe quoting of npm.cmd is invisible on ubuntu and macos. This job is not a
   # matrix entry on those legs, so a Windows failure cannot cancel them. It does not
-  # unpack the ubuntu dist or build the workspace. A full `init --pm npm` is not run:
-  # vitest refuses the npm registry on loopback, and a Windows monorepo build is a
-  # different surface. The npm --version and npm install tests are the MODULE_NOT_FOUND repro.
+  # unpack the ubuntu dist or build the workspace, so it runs only tests that import
+  # the CLI sources. A full `init --pm npm` is not run: vitest refuses the npm
+  # registry on loopback. The npm --version and npm install tests are the
+  # MODULE_NOT_FOUND repro.
   win-shell:
     name: Windows shell quoting
     runs-on: windows-latest
@@ -423,7 +424,6 @@ jobs:
         run: >-
           pnpm --filter agent-qa exec vitest run
           src/__tests__/windows-shell-quoting.test.ts
-          src/__tests__/plugins-add-windows-shell.test.ts
           src/__tests__/windows-npm-shim.test.ts
 
   audit:

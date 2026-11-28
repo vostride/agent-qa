@@ -40,31 +40,26 @@ describe('windowsShellWord', () => {
   )
 })
 
-async function windowsLine(command: string, args: readonly string[]): Promise<string> {
-  Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
-  spawn.mockImplementation(closingChild)
-  await spawnRunner(command, args, { cwd: 'C:\\project', env: {}, stdio: 'capture' })
-  expect(spawn).toHaveBeenCalledTimes(1)
-  const [line, options] = spawn.mock.calls[0]!
-  expect(options).toMatchObject({ shell: true })
-  return line as string
-}
-
 describe('spawnRunner on Windows', () => {
-  it('hands the shell a manager name unquoted and its arguments quoted', async () => {
-    await expect(windowsLine('pnpm', ['install', '--legacy-peer-deps'])).resolves.toBe(
-      'pnpm "install" "--legacy-peer-deps"',
-    )
-  })
+  it.each([
+    ['pnpm', ['install', '--legacy-peer-deps'], 'pnpm "install" "--legacy-peer-deps"'],
+    ['npm', ['install'], 'npm "install"'],
+    ['npm', ['--version'], 'npm "--version"'],
+    ['npx', ['-y', 'npm', 'install'], 'npx "-y" "npm" "install"'],
+  ])('leaves %s unquoted and quotes the arguments', async (command, args, expected) => {
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+    spawn.mockImplementation(closingChild)
 
-  it('leaves npm unquoted so npm.cmd does not rewrite its directory to the project folder', async () => {
-    await expect(windowsLine('npm', ['install'])).resolves.toBe('npm "install"')
-    spawn.mockReset()
-    await expect(windowsLine('npm', ['--version'])).resolves.toBe('npm "--version"')
-    spawn.mockReset()
-    await expect(windowsLine('npx', ['-y', 'npm', 'install'])).resolves.toBe(
-      'npx "-y" "npm" "install"',
-    )
+    await spawnRunner(command, args, {
+      cwd: 'C:\\project',
+      env: {},
+      stdio: 'capture',
+    })
+
+    expect(spawn).toHaveBeenCalledTimes(1)
+    const [line, options] = spawn.mock.calls[0]!
+    expect(line).toBe(expected)
+    expect(options).toMatchObject({ shell: true })
   })
 
   it('starts node.exe directly, so free-form arguments never meet cmd.exe', async () => {

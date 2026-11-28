@@ -207,7 +207,7 @@ test('the Windows shell quoting job is isolated from the ubuntu and macos matric
   const quoting = stepsOf(job).find((step) => step.name === 'Windows shell quoting tests')
   assert.ok(quoting, 'win-shell runs the quoting tests')
   assert.match(runOf(quoting), /windows-shell-quoting\.test\.ts/)
-  assert.match(runOf(quoting), /plugins-add-windows-shell\.test\.ts/)
   assert.match(runOf(quoting), /windows-npm-shim\.test\.ts/)
+  assert.doesNotMatch(runOf(quoting), /plugins-add-windows-shell\.test\.ts/)
   assert.doesNotMatch(runOf(quoting), /\bturbo test\b/)
 })
