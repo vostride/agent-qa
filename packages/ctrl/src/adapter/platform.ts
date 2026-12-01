@@ -4,9 +4,12 @@
 import type {
   Action as SchemaAction,
   ActionsFor as SchemaActionsFor,
+  BrowserConfig as FileBrowserConfig,
+  DeviceConfig as FileDeviceConfig,
   LiveFrame,
   LiveStreamKind,
   Platform,
+  PlatformBase,
   RecordingContentType,
   RecordingAnnotationWitness,
   ScreenState,
@@ -19,13 +22,15 @@ import type {
   RemotePluginDeviceConfig,
 } from './remote.js'
 
+export type { TimeoutConfig } from '@vostride/agent-qa-schema'
+
 // Runtime-owned schema action members outside the planner catalog; they add no union members.
 export type RunnerRuntimeVerbs =
   | Extract<SchemaAction, { type: 'executeScript' }>
   | Extract<SchemaAction, { type: 'setVariable' }>
   | Extract<SchemaAction, { type: 'stopApp' }>
 
-// The schema union under the runner's `Action` name, for runner-internal consumers.
+// The schema's action union under the port's `Action` name.
 export type Action = SchemaAction
 
 export type ActionsFor<P extends Platform = Platform> = SchemaActionsFor<P>
@@ -115,7 +120,7 @@ export interface RuntimeAuthStateConfig {
   storageStatePath: string
 }
 
-export interface PlatformConfig {
+export interface PlatformConfig extends PlatformBase {
   platform: 'web' | 'android' | 'ios'
   targetName?: string
   appRef?: string
@@ -128,35 +133,19 @@ export interface PlatformConfig {
   appState?: 'preserve' | 'reset'
   appPath?: string
   appiumUrl?: string
-  timeouts?: TimeoutConfig
-  recording?: { enabled: boolean; videoDir: string; videoSize?: { width: number; height: number } }
-  verbose?: boolean
-  logCapture?: { console?: boolean; network?: boolean }
   authState?: RuntimeAuthStateConfig
   // What a remote's plugin may be told about the run; the host sends only what it declares.
   runFacts?: { testName?: string }
 }
 
-export interface BrowserConfig {
-  name: 'chromium' | 'firefox' | 'webkit'
-  headless?: boolean
-  viewport?: { width: number; height: number }
+// The config file's browser plus the remote it runs on, resolved to its connection.
+export interface BrowserConfig extends FileBrowserConfig {
   remote?: RemoteBrowserConfig | RemotePluginBrowserConfig
 }
 
-export interface DeviceConfig {
-  name: string
-  platform: 'android' | 'ios'
-  model?: string
-  os?: string
-  id?: string
+// The config file's device with its remote name replaced by the resolved remote, plus the
+// device found here by device preparation.
+export interface DeviceConfig extends Omit<FileDeviceConfig, 'remote'> {
   remote?: RemoteDeviceConfig | RemotePluginDeviceConfig
-  capabilities?: Record<string, unknown>
   here?: { udid?: string; avd?: string; name?: string; os?: string }
-}
-
-export interface TimeoutConfig {
-  step?: number
-  test?: number
-  navigation?: number
 }
