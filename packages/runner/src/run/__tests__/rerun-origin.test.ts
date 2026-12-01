@@ -3,7 +3,7 @@ import type { LanguageModel } from 'ai'
 import { runMemberTest } from '../member-runner.js'
 import type { MemberRunConfig } from '../member-runner.js'
 import type { StepResult, TestResult } from '../../result.js'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 
 function fixture(statuses: StepResult['status'][], retries: number) {
   const execute = vi.fn(async () => ({ success: true }))

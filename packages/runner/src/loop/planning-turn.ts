@@ -9,7 +9,7 @@ import type {
   ToolExchangeEvidence,
 } from '@vostride/agent-qa-schema'
 import type { ActionPlan, PlanningCallGate } from './types.js'
-import type { StatedTargets } from '../grounding/stated-target.js'
+import type { StatedTargets } from '@vostride/agent-qa-ctrl'
 import type { TokenUsage } from '../result.js'
 import type { LoopScopedLogger } from './ports.js'
 import { toolCallToActionPlan } from '../tools/builder.js'

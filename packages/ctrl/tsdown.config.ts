@@ -38,4 +38,5 @@ export default defineConfig([
     attw: { profile: 'node16', level: 'error' },
   },
   { ...shared, entry: { adapter: 'src/adapter/index.ts' } },
+  { ...shared, entry: { testing: 'src/testing/index.ts' } },
 ])

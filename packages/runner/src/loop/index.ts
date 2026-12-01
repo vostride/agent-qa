@@ -60,23 +60,23 @@ import type {
 import { wrapAppObservedData } from '@vostride/agent-qa-safety'
 import type { Action, ActionResult, ExecuteOptions, OperationCaptureSupport } from '@vostride/agent-qa-ctrl/adapter'
 import type { StepResult, StepTrace, SubActionTrace, TokenUsage } from '../result.js'
-import { stampCaptureMode, type CaptureStamp } from '../screen-builder.js'
+import { stampCaptureMode, type CaptureStamp } from '@vostride/agent-qa-ctrl'
 import { normalizePointerActionForStep } from '../tools/pointer-action-normalization.js'
 import { defaultRegistry } from '@vostride/agent-qa-ctrl'
 import { classifyStep } from '../cache/classify.js'
 import { buildCacheableStepInput } from '../cache/key.js'
 import { buildCachedPlanValue } from '../cache/value.js'
 import { deterministicDescriptorMatcher } from '../cache/reground.js'
-import { groundActionPlan, requiresElementRef } from '../grounding/gate.js'
-import { judgeStatedTarget, renderTargetMismatch } from '../grounding/stated-target.js'
-import { rowTextOf } from '../grounding/row-text.js'
-import { strictMatch } from '../grounding/strict-match.js'
+import { groundActionPlan, requiresElementRef } from '@vostride/agent-qa-ctrl'
+import { judgeStatedTarget, renderTargetMismatch } from '@vostride/agent-qa-ctrl'
+import { rowTextOf } from '@vostride/agent-qa-ctrl'
+import { strictMatch } from '@vostride/agent-qa-ctrl'
 import type {
   StatedTarget,
   StatedTargetLane,
   StatedTargets,
   TargetIdentity,
-} from '../grounding/stated-target.js'
+} from '@vostride/agent-qa-ctrl'
 import type { CachedPlanValue } from '../cache/port.js'
 import type { CarriedArtifacts, LoopPorts } from './ports.js'
 import { guardActionData } from './blob-guard.js'

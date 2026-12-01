@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { asRef } from '@vostride/agent-qa-schema'
 import type { Action, VerifierVerdict } from '@vostride/agent-qa-schema'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 
 import { EvidenceRecorder } from '../evidence.js'
 

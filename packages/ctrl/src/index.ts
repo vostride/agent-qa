@@ -8,3 +8,30 @@ export type {
   StorageStateReference,
   StorageStateBlob,
 } from './storage-state/port.js'
+export { buildScreenState, renderScreenTree, stampCaptureMode } from './screen-builder.js'
+export type {
+  InterimNode,
+  BuildScreenStateInput,
+  BuildScreenStateResult,
+  RefBinding,
+  CaptureStamp,
+} from './screen-builder.js'
+export {
+  groundActionPlan,
+  judgeStatedTarget,
+  renderTargetMismatch,
+  ROW_CONTAINER_ROLES,
+  rowContains,
+  rowTextOf,
+  wordTokens,
+  strictMatch,
+  tidyName,
+} from './grounding/index.js'
+export type {
+  StatedTarget,
+  StatedTargetLane,
+  StatedTargets,
+  TargetIdentity,
+  StrictMatchResult,
+} from './grounding/index.js'
+export { requiresElementRef } from './grounding/gate.js'

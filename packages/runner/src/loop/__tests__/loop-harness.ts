@@ -2,7 +2,7 @@
 import type { LanguageModel, LanguageModelUsage, ModelMessage } from 'ai'
 import type { ScreenState } from '@vostride/agent-qa-schema'
 import type { PlatformAdapter, Action, ActionResult } from '@vostride/agent-qa-ctrl/adapter'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import type {
   TokenAccounting,
   RunnerDegradeOptions,

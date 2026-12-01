@@ -12,7 +12,7 @@ import {
   type SwipeSignal,
   type Direction,
 } from '../../compound/scroll-until-visible.js'
-import type { InterimNode } from '../../screen-builder.js'
+import type { InterimNode } from '@vostride/agent-qa-ctrl'
 import { resolveAppName } from '../../compound/app-resolution.js'
 import { executeStep } from '../index.js'
 import { buildAgentScreenState } from './screen-fixtures.js'

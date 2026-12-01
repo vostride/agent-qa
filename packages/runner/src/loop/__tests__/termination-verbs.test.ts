@@ -4,7 +4,7 @@ import type { PlatformAdapter, Action, ActionResult } from '@vostride/agent-qa-c
 import type { LoopPorts, WorkingMemoryPort } from '../ports.js'
 import type { ActionPlan } from '../types.js'
 import { executeStep } from '../index.js'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { makeStepContext, makePlanner, makeActionPlan } from './loop-harness.js'
 import { ToolRegistry } from '@vostride/agent-qa-ctrl'
 import { registerAllActions } from '@vostride/agent-qa-ctrl'

@@ -9,7 +9,7 @@ import { scriptedVerification } from '../../testing/condition-verdicts.js'
 import type { ActionPlanCache } from '../../cache/port.js'
 
 import { executeStep } from '../index.js'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { makeStepContext, makePlanner, makeActionPlan, makeVerifier } from './loop-harness.js'
 import { ToolRegistry } from '@vostride/agent-qa-ctrl'
 import { registerAllActions } from '@vostride/agent-qa-ctrl'

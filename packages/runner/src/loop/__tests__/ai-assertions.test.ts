@@ -11,7 +11,7 @@ import type { AiExtraction, AiJudgment, Planner, Verifier, VerifyResult } from '
 import { scriptedVerification } from '../../testing/condition-verdicts.js'
 import type { ActionPlanCache } from '../../cache/port.js'
 import { executeStep } from '../index.js'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import {
   makeStepContext,
   makePlanner,

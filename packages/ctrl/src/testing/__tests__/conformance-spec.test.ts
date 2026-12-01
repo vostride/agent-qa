@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { screenConformanceCases, type ConformanceInput } from '../testing/conformance.js'
-import { makeInterimNodes, type InterimFixtureKind } from '../testing/screen-fixtures.js'
+import { screenConformanceCases, type ConformanceInput } from '../conformance.js'
+import { makeInterimNodes, type InterimFixtureKind } from '../screen-fixtures.js'
 
 // The shared conformance spec passes against the reference builder; adapters run the same cases.
 

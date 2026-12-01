@@ -3,7 +3,7 @@ import { screenStateHash } from '@vostride/agent-qa-schema'
 import type { ScreenState } from '@vostride/agent-qa-schema'
 import type { LoopPorts, ScreenshotCompressor } from '../ports.js'
 import { executeStep } from '../index.js'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import {
   makeActionPlan,
   makeAdapter,

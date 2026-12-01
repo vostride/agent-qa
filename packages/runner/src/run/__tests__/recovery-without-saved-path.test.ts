@@ -3,7 +3,7 @@ import type { StepEvidence } from '@vostride/agent-qa-schema'
 import type { StepResult, TestResult } from '../../result.js'
 import { deriveAggregateVerdict, deriveMemberOutcome } from '../verdict.js'
 import { executeStep } from '../../loop/index.js'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import {
   makeActionPlan,
   makeAdapter,

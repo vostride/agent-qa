@@ -2,13 +2,13 @@
 // ordinal is a hard schema error, from the tool call through the provider JSON schema into the plan
 // the check reads. Each grounding error hint names its remedy.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { LLMPlanner } from '../../loop/planner.js'
 import type { PlanResult } from '../../loop/types.js'
 import { makeFakeTokenAccounting, makeStepContext } from '../../loop/__tests__/loop-harness.js'
 import { targetSchema } from '@vostride/agent-qa-ctrl'
 import { describeBoundSurface, toolCallToActionPlan } from '../builder.js'
-import { groundActionPlan } from '../../grounding/gate.js'
+import { groundActionPlan } from '@vostride/agent-qa-ctrl'
 import { GroundingError, groundingError } from '@vostride/agent-qa-ctrl'
 import { defaultRegistry } from '../index.js'
 

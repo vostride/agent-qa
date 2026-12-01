@@ -8,7 +8,7 @@ import type { Planner } from '../types.js'
 import { executeStep } from '../index.js'
 import { SecretRedactor, SecretStore } from '../secrets.js'
 import { makeActionPlan, makeAdapter, makePlanner, makeStepContext, makeVerifier } from './loop-harness.js'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { noCautions, servedBrief } from './fixtures/served-trace.js'
 
 const EMPTY_BRIEF: BriefBlock = {

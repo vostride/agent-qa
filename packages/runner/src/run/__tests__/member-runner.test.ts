@@ -1,7 +1,7 @@
 // Fully faked: adapter, loop seam, hook executor, event sink, extractors and handlers.
 import { describe, expect, it, vi } from 'vitest'
 import type { LanguageModel } from 'ai'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import type { PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import type { StepResult } from '../../result.js'
 import type { EvidenceArtifactStorePort, LoopPorts } from '../../loop/ports.js'

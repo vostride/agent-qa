@@ -8,7 +8,7 @@ import { executeStep } from '../index.js'
 import { SecretRedactor, SecretStore } from '../secrets.js'
 import { projectLegacyTrace } from '../evidence.js'
 import { createTimeoutAbortReason } from '../abort.js'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { scriptedVerification } from '../../testing/condition-verdicts.js'
 import {
   makeActionPlan,

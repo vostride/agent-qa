@@ -6,7 +6,7 @@ import type { ActionPlanCache, CacheablePlannedAction, CachedPlanValue } from '.
 import type { Action, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import type { ActionPlan, PlanResult } from '../../loop/types.js'
 import { executeStep } from '../../loop/index.js'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { makeActionPlan, makeStepContext, makeVerifier } from '../../loop/__tests__/loop-harness.js'
 
 function el(ref: string, role: string, name: string): ElementInfo {
