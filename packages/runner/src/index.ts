@@ -263,7 +263,7 @@ export type {
   StorageStatePort,
   StorageStateReference,
   StorageStateBlob,
-} from './storage-state/port.js'
+} from '@vostride/agent-qa-ctrl'
 
 // The in-memory event bus and the run-layer port contracts, declared interface-first.
 export { createRunEventBus, ReplayIncompleteError } from './run/bus.js'

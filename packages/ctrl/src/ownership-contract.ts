@@ -8,6 +8,7 @@ export const AGENT_QA_CTRL_ALLOWED_RESPONSIBILITIES = [
   'key conversion for platform adapters',
   'the platform-adapter port with its config and capability types, remote leases and the snapshot live stream',
   'the tool registry, the bare action schemas and the grounding error',
+  'the storage-state port that a save and a restore of storage state go through',
 ] as const
 export const AGENT_QA_CTRL_FORBIDDEN_RESPONSIBILITIES = [
   'naming a model package or calling a model provider',

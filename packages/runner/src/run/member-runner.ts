@@ -19,7 +19,7 @@ import type {
   WorkingMemoryPort,
 } from '../loop/ports.js'
 import type { ActionPlanCache } from '../cache/port.js'
-import type { StorageStatePort } from '../storage-state/port.js'
+import type { StorageStatePort } from '@vostride/agent-qa-ctrl'
 import type { KnowledgeHintReader } from '../knowledge-hint-reader.js'
 import type { UniqueValueGenerator } from '../compound/dispatch-mint.js'
 import type {
