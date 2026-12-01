@@ -14,7 +14,7 @@ import {
 import { describe, expect, it, vi } from 'vitest'
 
 import type { KnowledgeHintReader, ServedCautions } from '../../knowledge-hint-reader.js'
-import type { ActionResult, PlatformAdapter } from '../../platform.js'
+import type { ActionResult, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import { createTimeoutAbortReason } from '../abort.js'
 import { executeStep } from '../index.js'
 import type { LoopPorts } from '../ports.js'

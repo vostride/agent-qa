@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Action, PlatformAdapter } from '../../platform.js'
+import type { Action, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import type { LoopPorts } from '../ports.js'
 import type { Planner } from '../types.js'
 import { CANCELLED_MESSAGE, executeStep } from '../index.js'

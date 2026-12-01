@@ -8,7 +8,7 @@ import type { LanguageModel, ModelMessage, SystemModelMessage } from 'ai'
 import { z } from 'zod'
 import { CITATION_SOURCES, CONDITION_NEEDS, CONDITION_VERDICTS } from '@vostride/agent-qa-schema'
 import type { DeclaredModelProfile, OperationEvidence, ScreenState } from '@vostride/agent-qa-schema'
-import type { Action } from '../platform.js'
+import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 import type {
   AiExtraction,
   AiJudgment,

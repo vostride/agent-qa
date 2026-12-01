@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { ScreenState, WorkingMemoryEntry } from '@vostride/agent-qa-schema'
-import type { PlatformAdapter, Action, ActionResult } from '../../platform.js'
+import type { PlatformAdapter, Action, ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import type { LoopPorts, WorkingMemoryPort } from '../ports.js'
 import type { ActionPlan } from '../types.js'
 import { executeStep } from '../index.js'

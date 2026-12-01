@@ -1,6 +1,6 @@
 // Pure string work; the canonical hook id check mirrors agent-qa-ids without depending on it.
 
-import type { Action } from '../platform.js'
+import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 
 // ---- inline hook directives -----------------------------------------------
 

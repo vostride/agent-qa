@@ -1,38 +1,76 @@
 export type {
-  PlatformAdapter,
-  ActionsFor,
-  Action,
-  ActionResult,
-  PlatformConfig,
-  BrowserConfig,
-  DeviceConfig,
-  TimeoutConfig,
-  RuntimeAuthStateConfig,
-  LiveStreamCapability,
-  RecordingStart,
-  RecordingStop,
-  RecordingCapability,
-  OperationCaptureSupport,
-  ExecuteOptions,
-} from './platform.js'
-export type {
   KnowledgeHintReader,
   ServedCautions,
   ServedRunBrief,
 } from './knowledge-hint-reader.js'
-export { assertNever } from './platform.js'
-export * from './remote.js'
 // Temporary re-exports of names that moved to the ctrl package; gone once nothing imports
 // them through the runner.
 export {
+  assertNever,
+  createRemoteHeartbeat,
+  createRemoteRefusalMemory,
+  createRemoteSessionRegistry,
+  createSnapshotLiveStream,
+  DEFAULT_REMOTE_CONNECT_TIMEOUT_MS,
+  DEFAULT_REMOTE_UPLOAD_TIMEOUT_MS,
+  imageSizeOf,
+  isPluginRemote,
+  LIVE_KEEPALIVE_QUIET_MS,
+  LIVE_SNAPSHOT_INTERVAL_MS,
+  liveStreamFor,
+  MIN_PLUGIN_CONNECT_MS,
+  PLUGIN_RELEASE_BOUND_MS,
+  releasingOnce,
   REMOTE_HEARTBEAT_INTERVAL_MS,
   REMOTE_HEARTBEAT_TIMEOUT_MS,
-  createRemoteHeartbeat,
+  REMOTE_RELEASE_BOUND_MS,
+  RemoteRefusalError,
 } from '@vostride/agent-qa-ctrl/adapter'
 export type {
+  AccessibilityViolation,
+  Action,
+  ActionResult,
+  ActionsFor,
+  BrowserConfig,
+  ConsoleLogEntry,
+  DeviceConfig,
+  ExecuteOptions,
+  IOSDeviceType,
+  LiveStreamCapability,
+  LiveStreamRegistration,
+  NetworkLogEntry,
+  OperationCaptureSupport,
+  PlatformAdapter,
+  PlatformConfig,
+  RecordingCapability,
+  RecordingStart,
+  RecordingStop,
+  RemoteBrowserConfig,
+  RemoteBrowserProtocol,
+  RemoteDeviceConfig,
+  RemoteFailureKind,
   RemoteHeartbeat,
   RemoteHeartbeatCounts,
   RemoteHeartbeatOptions,
+  RemoteLease,
+  RemoteLeaseAnswer,
+  RemoteLeaseEnded,
+  RemoteLeaseOutcome,
+  RemoteLeaseRequest,
+  RemoteLeaseSource,
+  RemotePlaceEvidence,
+  RemotePluginBrowserConfig,
+  RemotePluginDeviceConfig,
+  RemotePluginEvidence,
+  RemotePluginOrigin,
+  RemotePluginRef,
+  RemoteProgress,
+  RemoteProtocol,
+  RemoteRefusalMemory,
+  RemoteSessionRegistry,
+  RemoteUnsupported,
+  RuntimeAuthStateConfig,
+  TimeoutConfig,
 } from '@vostride/agent-qa-ctrl/adapter'
 // Lets runner consumers build branded refs without a direct schema dependency.
 export { asRef } from '@vostride/agent-qa-schema'
@@ -84,7 +122,6 @@ export type {
   StepResult,
   TestResult,
 } from './result.js'
-export type { AccessibilityViolation, ConsoleLogEntry, NetworkLogEntry } from './log-entries.js'
 
 export { executeStep } from './loop/index.js'
 // The CLI composition root builds one per run and threads it into `LoopPorts.workingMemory`.
@@ -239,15 +276,6 @@ export {
   LIVE_STREAM_STOP_GRACE_MS,
 } from './run/live-stream-hub.js'
 export type { LiveStreamHub, CreateLiveStreamHubOptions } from './run/live-stream-hub.js'
-// The labelled 1s snapshot producer behind the same capability contract.
-export {
-  createSnapshotLiveStream,
-  imageSizeOf,
-  LIVE_KEEPALIVE_QUIET_MS,
-  LIVE_SNAPSHOT_INTERVAL_MS,
-  liveStreamFor,
-} from './run/snapshot-live-stream.js'
-export type { LiveStreamRegistration } from './run/snapshot-live-stream.js'
 export type {
   BaselineProbeResult,
   ConfigDigests,

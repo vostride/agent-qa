@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Action } from '../../platform.js'
+import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 import type { LoopPorts } from '../ports.js'
 import type { VerificationResult, Verifier } from '../types.js'
 import { executeStep } from '../index.js'

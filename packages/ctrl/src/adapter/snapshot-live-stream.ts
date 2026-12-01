@@ -1,7 +1,7 @@
 // At most one capture in flight; a tick during a pending capture is skipped, never queued.
 
 import type { LiveFrame } from '@vostride/agent-qa-schema'
-import type { LiveStreamCapability, PlatformAdapter } from '../platform.js'
+import type { LiveStreamCapability, PlatformAdapter } from './platform.js'
 
 /**
  * Injectable timer seam for the bus heartbeat, the frame hub's bounds and the post-verdict bound.

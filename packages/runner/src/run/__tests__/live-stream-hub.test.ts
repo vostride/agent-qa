@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { CompletedRunHandoff, LiveFrame, RunEventEnvelope } from '@vostride/agent-qa-schema'
-import type { LiveStreamCapability } from '../../platform.js'
+import type { LiveStreamCapability } from '@vostride/agent-qa-ctrl/adapter'
 import { startRun } from '../shell.js'
 import type { MemberTestRunContext, RunConfig } from '../shell.js'
 import type { EventLogPort, HandoffStorePort } from '../ports.js'

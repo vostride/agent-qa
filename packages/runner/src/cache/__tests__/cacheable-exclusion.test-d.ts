@@ -1,7 +1,7 @@
 // Each `@ts-expect-error` below fails the build (TS2578) if the exclusion regresses.
 import { test } from 'vitest'
 import type { CachedPlanValue, CacheablePlannedAction } from '../port.js'
-import type { Action } from '../../platform.js'
+import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 
 test('a cacheable verb fits the cached plan value', () => {
   // A cacheable verb (click) assigns cleanly into the value's action slot.

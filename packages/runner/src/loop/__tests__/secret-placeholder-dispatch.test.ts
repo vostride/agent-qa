@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Action, PlatformAdapter } from '../../platform.js'
+import type { Action, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import { makeScreenState } from '../../testing/screen-fixtures.js'
 import { executeStep } from '../index.js'
 import type { LoopPorts } from '../ports.js'

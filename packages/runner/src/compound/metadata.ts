@@ -8,7 +8,7 @@ import type {
   SubmitOutcome,
   SubmitReason,
 } from '@vostride/agent-qa-schema'
-import type { ActionResult } from '../platform.js'
+import type { ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 
 /** The values a readable fill compared: requested and read back (sentinels for a secure field). */
 export interface FillRereadMeta {

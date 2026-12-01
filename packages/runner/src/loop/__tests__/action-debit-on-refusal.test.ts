@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Action, ActionResult, PlatformAdapter } from '../../platform.js'
+import type { Action, ActionResult, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import type { LoopPorts } from '../ports.js'
 import { executeStep } from '../index.js'
 import { makeActionPlan, makeAdapter, makePlanner, makeStepContext } from './loop-harness.js'

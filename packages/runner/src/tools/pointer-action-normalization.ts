@@ -1,4 +1,4 @@
-import type { Action } from '../platform.js'
+import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 
 type PointerAction = Extract<Action, { type: 'doubleClick' | 'rightClick' }>
 

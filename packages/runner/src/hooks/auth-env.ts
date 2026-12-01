@@ -1,6 +1,6 @@
 // Pure helpers shared by hook orchestration and the runner-local Docker executor.
 
-import type { RuntimeAuthStateConfig } from '../platform.js'
+import type { RuntimeAuthStateConfig } from '@vostride/agent-qa-ctrl/adapter'
 
 export const AUTH_STATE_HOOK_JSON_ENV = 'AGENT_QA_AUTH_STATE_JSON'
 export const AUTH_STATE_HOOK_STORAGE_STATE_PATH_ENV = 'AGENT_QA_AUTH_STATE_STORAGE_STATE_PATH'

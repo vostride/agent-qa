@@ -14,7 +14,7 @@ import type {
   ScreenState,
 } from '@vostride/agent-qa-schema'
 import type { KnowledgeHintReader } from '../../knowledge-hint-reader.js'
-import type { Action, ActionResult, PlatformAdapter } from '../../platform.js'
+import type { Action, ActionResult, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import { executeStep } from '../index.js'
 import type { LoopPorts, ProcedureFlowCarry } from '../ports.js'
 import type { ActionPlan, Planner, StepContext, Verifier } from '../types.js'

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { asRef, readTargetRefusalMeta } from '@vostride/agent-qa-schema'
 import type { ScreenState } from '@vostride/agent-qa-schema'
-import type { Action, PlatformAdapter } from '../../platform.js'
+import type { Action, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import type { StepResult } from '../../result.js'
 import { makeScreenState } from '../../testing/screen-fixtures.js'
 import { executeStep } from '../index.js'

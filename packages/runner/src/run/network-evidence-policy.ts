@@ -5,7 +5,7 @@ import {
   utf8Encode,
 } from '@vostride/agent-qa-schema'
 import type { EvidenceDocument, MaskFn } from '@vostride/agent-qa-schema'
-import type { NetworkLogEntry } from '../log-entries.js'
+import type { NetworkLogEntry } from '@vostride/agent-qa-ctrl/adapter'
 
 type NetworkRecord = Extract<EvidenceDocument, { kind: 'network' }>['records'][number]
 const bodyContentTypes: ReadonlySet<string> = new Set(NETWORK_BODY_CONTENT_TYPES)

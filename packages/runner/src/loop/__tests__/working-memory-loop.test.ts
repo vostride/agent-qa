@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { ScreenState } from '@vostride/agent-qa-schema'
-import type { PlatformAdapter, Action, ActionResult } from '../../platform.js'
+import type { PlatformAdapter, Action, ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import type { LoopPorts } from '../ports.js'
 import type { Planner, PlanResult, StepContext, Verifier } from '../types.js'
 import type { VerifierStepRecord } from '../step-record.js'

@@ -22,10 +22,10 @@ import type {
 import type { TestResult } from '../result.js'
 import type { EvidenceArtifactStorePort, LoopEventEmitPort, SecretRedactorPort } from '../loop/ports.js'
 import type { HookDefinition, HookResult } from '../hooks/types.js'
-import type { LiveStreamCapability, RuntimeAuthStateConfig } from '../platform.js'
+import type { LiveStreamCapability, RuntimeAuthStateConfig } from '@vostride/agent-qa-ctrl/adapter'
 import type { LanguageModel } from 'ai'
 import type { Planner, Verifier } from '../loop/types.js'
-import type { RunTimerPort } from './snapshot-live-stream.js'
+import type { RunTimerPort } from '@vostride/agent-qa-ctrl/adapter'
 
 /** Structurally compatible with model-owner reports; no provider implementation dependency. */
 export interface StepModelCallReport {
@@ -160,7 +160,7 @@ export interface RunArtifactStorePort {
   finalize(patch: RunArtifactFinalizeInput): void
 }
 
-export type { RunTimerPort } from './snapshot-live-stream.js'
+export type { RunTimerPort } from '@vostride/agent-qa-ctrl/adapter'
 
 // A failed member skips the rest of its `failFastGroup`; the shell derives the index itself.
 export interface RunMemberDescriptor {

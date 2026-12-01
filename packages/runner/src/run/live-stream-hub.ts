@@ -6,9 +6,9 @@ import type {
   LiveFrameSubscription,
   LiveStreamDeclaration,
 } from '@vostride/agent-qa-schema'
-import type { LiveStreamCapability } from '../platform.js'
+import type { LiveStreamCapability } from '@vostride/agent-qa-ctrl/adapter'
 import type { RunTimerPort } from './ports.js'
-import { defaultLiveStreamTimer } from './snapshot-live-stream.js'
+import { defaultLiveStreamTimer } from '@vostride/agent-qa-ctrl/adapter'
 
 /** How long a handle's stream keeps running after its LAST viewer detaches. */
 export const LIVE_STREAM_STOP_GRACE_MS = 2_000

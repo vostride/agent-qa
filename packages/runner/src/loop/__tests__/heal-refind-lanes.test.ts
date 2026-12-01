@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { vi } from 'vitest'
 import { exercisedAnchors, type ScreenState } from '@vostride/agent-qa-schema'
-import type { Action, ActionResult, PlatformAdapter } from '../../platform.js'
+import type { Action, ActionResult, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import type { KnowledgeHintReader } from '../../knowledge-hint-reader.js'
 import type { StepResult } from '../../result.js'
 import { rowTextOf } from '../../grounding/row-text.js'

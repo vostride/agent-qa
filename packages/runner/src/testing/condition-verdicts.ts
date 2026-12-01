@@ -1,7 +1,7 @@
 // Framework-free, so every package's verifier doubles speak the same shape.
 
 import type { ScreenState } from '@vostride/agent-qa-schema'
-import type { Action } from '../platform.js'
+import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 import type { VerificationResult } from '../loop/types.js'
 import { verifierActionDescription } from '../loop/prompts.js'
 

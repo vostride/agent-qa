@@ -14,7 +14,7 @@ import type {
   ScreenState,
 } from '@vostride/agent-qa-schema'
 import type { KnowledgeHintReader } from '../../knowledge-hint-reader.js'
-import type { Action, PlatformAdapter } from '../../platform.js'
+import type { Action, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import { executeStep } from '../index.js'
 import type { ActionPlan, Planner } from '../types.js'
 import { makeScreenState } from '../../testing/screen-fixtures.js'
