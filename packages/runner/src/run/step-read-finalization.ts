@@ -15,7 +15,7 @@ import type { StepResult } from '../result.js'
 import type { MemberRunConfig } from './member-runner.js'
 import { synthesizeStepEvidence } from './handoff-assembly.js'
 import { projectNetworkEvidence } from './network-evidence-policy.js'
-import { redactSecretValue } from '../loop/secrets.js'
+import { redactSecretValue } from '@vostride/agent-qa-ctrl'
 
 export function createStepReadFinalizer(
   config: MemberRunConfig,

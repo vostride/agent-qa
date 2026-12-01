@@ -24,7 +24,7 @@ import type {
 } from '../ports.js'
 import { POST_VERDICT_STEP_BUDGET_MS } from '../ports.js'
 import type { EvidenceArtifactStorePort } from '../../loop/ports.js'
-import { SecretRedactor, SecretStore } from '../../loop/secrets.js'
+import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import {
   CURRENT_HANDOFF_SCHEMA_VERSION,
   CURRENT_BUS_SCHEMA_VERSION,

@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest'
 import type { LoopPorts } from '../ports.js'
 import type { Planner } from '../types.js'
 import { executeStep } from '../index.js'
-import { createTimeoutAbortReason } from '../abort.js'
+import { createTimeoutAbortReason } from '@vostride/agent-qa-ctrl'
 import { makeActionPlan, makeAdapter, makePlanner, makeStepContext } from './loop-harness.js'
 
 function ports(overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>): LoopPorts {

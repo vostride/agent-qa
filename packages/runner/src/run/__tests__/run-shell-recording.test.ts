@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import type { RecordingEntry, RunEventEnvelope, TestFinishedPayload } from '@vostride/agent-qa-schema'
 import { startRun, type RunConfig } from '../shell.js'
-import { SecretRedactor, SecretStore } from '../../loop/secrets.js'
+import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 
 const recording: RecordingEntry = {
   state: 'present', contentType: 'video/webm', byteLength: 123, durationMs: 56,

@@ -4,7 +4,7 @@ import { computeCacheKey, relevantEnvDigest } from '@vostride/agent-qa-schema'
 import type { MaskFn, RedactedEnvVar } from '@vostride/agent-qa-schema'
 
 import { buildCacheableStepInput } from '../key.js'
-import { redactSecretValue, SecretRedactor, SecretStore } from '../../loop/secrets.js'
+import { redactSecretValue, SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 
 const SECRET = 'sk-live-abcdef0123456789'
 const ENV_SALT = 'salt'

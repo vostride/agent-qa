@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { RedactedEnvVar } from '@vostride/agent-qa-schema'
-import { findSecretTemplates } from '../../loop/secrets.js'
+import { findSecretTemplates } from '@vostride/agent-qa-ctrl'
 
 import { classifyStep } from '../classify.js'
 

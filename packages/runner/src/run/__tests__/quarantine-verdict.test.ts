@@ -10,7 +10,7 @@ import type {
 } from '../shell.js'
 import type { HandoffStorePort } from '../ports.js'
 import { deriveAggregateVerdict, mapVerdictToExitCode } from '../verdict.js'
-import { createTimeoutAbortReason } from '../../loop/abort.js'
+import { createTimeoutAbortReason } from '@vostride/agent-qa-ctrl'
 import type { StepResult, TestResult } from '../../result.js'
 import type { CompletedRunHandoff, MemberTestOutcome, RunSession } from '@vostride/agent-qa-schema'
 

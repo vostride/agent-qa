@@ -15,8 +15,8 @@ import type {
 
 import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
-import { settle } from '../../loop/settle.js'
-import { redactSecretValue, SecretRedactor, SecretStore } from '../../loop/secrets.js'
+import { settle } from '@vostride/agent-qa-ctrl'
+import { redactSecretValue, SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 
 import { buildCacheableStepInput } from '../key.js'
 import { buildCachedPlanValue, toGroundedLocator } from '../value.js'

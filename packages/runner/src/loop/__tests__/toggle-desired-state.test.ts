@@ -13,7 +13,7 @@ import type { VerifierStepRecord } from '../step-record.js'
 import { scriptedVerification } from '../../testing/condition-verdicts.js'
 import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
 import type { OperationEvidence } from '@vostride/agent-qa-schema'
-import { SecretRedactor, SecretStore } from '../secrets.js'
+import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 
 const ROW_BOUNDS = { x: 0, y: 400, width: 1280, height: 160 }
 const ROW_CENTRE = { x: 640, y: 480 }

@@ -115,3 +115,35 @@ export type {
 } from './compound/index.js'
 export { compareSavedFile, FILE_DIFFERENCE_WINDOW } from './compound/file-compare.js'
 export type { SavedFileComparison, SavedFileExpectation } from './compound/file-compare.js'
+export { settle } from './settle.js'
+export type { SettleOptions, SettleResult } from './settle.js'
+export {
+  createTimeoutAbortReason,
+  getTimeoutAbortReason,
+  isTestTimeoutMessage,
+  withAbort,
+} from './abort.js'
+export type { AgentAbortScope, AgentTimeoutAbortReason } from './abort.js'
+export {
+  SecretStore,
+  SecretRedactor,
+  RunSecretRedactor,
+  pluginMaskName,
+  SecretConfigError,
+  MissingSecretError,
+  findSecretTemplates,
+  basicAuthMaskEntries,
+  basicAuthorizationValue,
+  interpolateSecretTemplates,
+  resolveSecretTemplatesInValue,
+  redactSecretValue,
+  containsRedactedSecretMarker,
+  literalSecretMarkerRefusal,
+} from './secrets.js'
+export type {
+  MaskExtra,
+  SecretTemplate,
+  SecretFileMetadata,
+  SecretResolver,
+  SecretRedactorPort,
+} from './secrets.js'
