@@ -4,7 +4,7 @@ import { asRef } from '@vostride/agent-qa-schema'
 import type { ScreenState } from '@vostride/agent-qa-schema'
 import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 import type { Verifier } from '../types.js'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { scriptedVerification } from '../../testing/condition-verdicts.js'
 import {
   buildContextTier,

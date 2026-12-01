@@ -6,7 +6,7 @@ import type {
   ModelIdentity,
   VerifierVerdict,
 } from '@vostride/agent-qa-schema'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { EvidenceRecorder } from '../evidence.js'
 
 const clickAction: Action = { type: 'click', ref: asRef('e2') }

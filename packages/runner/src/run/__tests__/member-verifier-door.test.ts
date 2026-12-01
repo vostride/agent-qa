@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { LanguageModel } from 'ai'
 import { asRef } from '@vostride/agent-qa-schema'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { scriptedVerification } from '../../testing/condition-verdicts.js'
 import type { ActionResult, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import type { Planner, Verifier } from '../../loop/types.js'

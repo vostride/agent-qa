@@ -6,7 +6,7 @@ import type { Planner, PlanResult, StepContext, Verifier } from '../types.js'
 import type { VerifierStepRecord } from '../step-record.js'
 import { executeStep } from '../index.js'
 import { SecretRedactor, SecretStore } from '../secrets.js'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { makeActionPlan, makeStepContext, makeVerifier } from './loop-harness.js'
 
 // A structural fake of the WorkingMemoryPort served through `LoopPorts.workingMemory`.

@@ -11,7 +11,7 @@ import type { ProcedureBodyPayload, ScreenState, StepLimitUsage } from '@vostrid
 import type { ActionPlanCache, CacheablePlannedAction, CachedPlanValue } from '../../cache/port.js'
 import type { KnowledgeHintReader } from '../../knowledge-hint-reader.js'
 import type { Action, ActionResult, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { createTimeoutAbortReason } from '../abort.js'
 import { executeStep } from '../index.js'
 import { formatUnprovenReason } from '../requested-conditions.js'

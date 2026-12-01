@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { asRef, normalizeAccessibleName } from '@vostride/agent-qa-schema'
 import type { ScreenState, ElementInfo } from '@vostride/agent-qa-schema'
-import { makeScreenState as makeBaseScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState as makeBaseScreenState } from '@vostride/agent-qa-ctrl/testing'
 import {
   VariableStore,
   interpolateVariables,

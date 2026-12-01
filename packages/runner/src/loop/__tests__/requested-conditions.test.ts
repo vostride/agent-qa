@@ -6,7 +6,7 @@ import type {
   ConditionVerdictsEvidence,
 } from '@vostride/agent-qa-schema'
 import type { Action } from '@vostride/agent-qa-ctrl/adapter'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { buildVerifierCitationSources } from '../prompts.js'
 import {
   admitsNotDone,

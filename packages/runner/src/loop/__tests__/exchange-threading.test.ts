@@ -13,7 +13,7 @@ import { executeStep } from '../index.js'
 import { maskToolExchanges } from '../mask-exchanges.js'
 import { PlanningTurnError } from '../planner.js'
 import { SecretRedactor, SecretStore } from '../secrets.js'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { makeActionPlan, makeAdapter, makeStepContext } from './loop-harness.js'
 
 const RAW_SECRET = 'sk-live-registered-secret'

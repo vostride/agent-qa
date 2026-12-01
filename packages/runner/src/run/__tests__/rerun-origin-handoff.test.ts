@@ -8,7 +8,7 @@ import { runMemberTest } from '../member-runner.js'
 import { assemblePerTestOutcome } from '../handoff-assembly.js'
 import { makeEmptyServedBrief } from '../../loop/evidence.js'
 import { SecretRedactor, SecretStore } from '../../loop/secrets.js'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import type { TestResult, StepResult } from '../../result.js'
 
 const scope = { tier: 'test', key: 'origin fixture' } as const

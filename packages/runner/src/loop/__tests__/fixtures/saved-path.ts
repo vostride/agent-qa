@@ -5,7 +5,7 @@ import type { ActionPlanCache, CachedPlanValue } from '../../../cache/port.js'
 import type { LoopPorts } from '../../ports.js'
 import type { ActionPlan, Planner, PlanResult, Verifier } from '../../types.js'
 import { executeStep } from '../../index.js'
-import { makeScreenState } from '../../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { makeActionPlan, makeStepContext, makeVerifier } from '../loop-harness.js'
 
 export const STEP = 'Save the contact details'

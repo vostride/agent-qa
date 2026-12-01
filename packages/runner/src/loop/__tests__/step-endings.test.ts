@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ScreenState } from '@vostride/agent-qa-schema'
 import type { Action, ActionResult, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { metVerification } from '../../testing/condition-verdicts.js'
 import { createTimeoutAbortReason } from '../abort.js'
 import { executeStep } from '../index.js'

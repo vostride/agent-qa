@@ -17,7 +17,7 @@ import type { KnowledgeHintReader } from '../../knowledge-hint-reader.js'
 import type { Action, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import { executeStep } from '../index.js'
 import type { ActionPlan, Planner } from '../types.js'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { makeActionPlan, makeStepContext } from './loop-harness.js'
 import { noCautions, servedBrief } from './fixtures/served-trace.js'
 

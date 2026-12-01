@@ -76,14 +76,14 @@ export type {
 export { asRef } from '@vostride/agent-qa-schema'
 export type { Ref } from '@vostride/agent-qa-schema'
 
-export { buildScreenState, renderScreenTree, stampCaptureMode } from './screen-builder.js'
+export { buildScreenState, renderScreenTree, stampCaptureMode } from '@vostride/agent-qa-ctrl'
 export type {
   InterimNode,
   BuildScreenStateInput,
   BuildScreenStateResult,
   RefBinding,
   CaptureStamp,
-} from './screen-builder.js'
+} from '@vostride/agent-qa-ctrl'
 
 export {
   judgeStatedTarget,
@@ -91,16 +91,16 @@ export {
   rowContains,
   rowTextOf,
   wordTokens,
-} from './grounding/index.js'
-export type { StatedTarget, StatedTargets } from './grounding/index.js'
+} from '@vostride/agent-qa-ctrl'
+export type { StatedTarget, StatedTargets } from '@vostride/agent-qa-ctrl'
 
 // Pure compound helpers the adapters import through the runner barrel.
 export * from './compound/index.js'
 export { compareSavedFile, FILE_DIFFERENCE_WINDOW } from './compound/file-compare.js'
 export type { SavedFileComparison, SavedFileExpectation } from './compound/file-compare.js'
 
-export { makeScreenState, makeInterimNodes } from './testing/screen-fixtures.js'
-export type { InterimFixture, InterimFixtureKind } from './testing/screen-fixtures.js'
+export { makeScreenState, makeInterimNodes } from '@vostride/agent-qa-ctrl/testing'
+export type { InterimFixture, InterimFixtureKind } from '@vostride/agent-qa-ctrl/testing'
 export {
   metVerification,
   notMetVerification,
@@ -108,8 +108,8 @@ export {
   toVerificationResult,
 } from './testing/condition-verdicts.js'
 export type { ScriptedVerdict } from './testing/condition-verdicts.js'
-export { screenConformanceCases } from './testing/conformance.js'
-export type { ConformanceInput, ScreenConformanceCase } from './testing/conformance.js'
+export { screenConformanceCases } from '@vostride/agent-qa-ctrl/testing'
+export type { ConformanceInput, ScreenConformanceCase } from '@vostride/agent-qa-ctrl/testing'
 
 export type {
   StepStatus,

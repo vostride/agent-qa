@@ -1,7 +1,7 @@
 // Builds a valid `ScreenState` from loosely-shaped element overrides via `makeScreenState`.
 import { asRef, normalizeAccessibleName } from '@vostride/agent-qa-schema'
 import type { ScreenState, ElementInfo, ElementBounds } from '@vostride/agent-qa-schema'
-import { makeScreenState as makeBaseScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState as makeBaseScreenState } from '@vostride/agent-qa-ctrl/testing'
 
 interface LooseBounds {
   x: number

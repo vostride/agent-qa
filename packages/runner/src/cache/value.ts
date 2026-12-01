@@ -1,9 +1,9 @@
 // Nothing run-specific survives into the cache: no refs, selectors, coordinates, positions or data.
 
 import type { ElementInfo } from '@vostride/agent-qa-schema'
-import { rowContains, rowTextOf, wordTokens } from '../grounding/row-text.js'
-import type { StatedTarget, StatedTargets } from '../grounding/stated-target.js'
-import { tidyName } from '../grounding/strict-match.js'
+import { rowContains, rowTextOf, wordTokens } from '@vostride/agent-qa-ctrl'
+import type { StatedTarget, StatedTargets } from '@vostride/agent-qa-ctrl'
+import { tidyName } from '@vostride/agent-qa-ctrl'
 import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 import type { CacheablePlannedAction, CachedPlanValue, GroundedLocator } from './port.js'
 

@@ -12,7 +12,7 @@ import { LLMAssertionEvaluator } from '../../loop/asserter.js'
 import { LLMVariableExtractor } from '../../loop/llm-variable-extractor.js'
 import { LLMPlanner } from '../../loop/planner.js'
 import { buildTools, defaultRegistry } from '../../tools/index.js'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 
 function fixture(testIndex = 3, stepIndex = 2) {
   const observers = new Map<LanguageModel, StepModelObservation>()

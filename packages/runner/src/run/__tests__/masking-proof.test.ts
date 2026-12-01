@@ -17,7 +17,7 @@ import type {
 import { asRef } from '@vostride/agent-qa-schema'
 import { makeEmptyServedBrief } from '../../loop/evidence.js'
 import { SecretRedactor, SecretStore } from '../../loop/secrets.js'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 
 const SECRET = 'S3CR3T-hunter2-token'
 

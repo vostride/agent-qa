@@ -17,7 +17,7 @@ import { executeStep } from '../index.js'
 import { buildVolatileTier } from '../prompts.js'
 import type { ActionPlan, Planner, StepContext } from '../types.js'
 import type { ScriptedVerdict } from '../../testing/condition-verdicts.js'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import {
   makeActionPlan,
   makeAdapter,

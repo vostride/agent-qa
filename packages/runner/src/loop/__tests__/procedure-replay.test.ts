@@ -32,7 +32,7 @@ import type { RecordLedger } from '../record-ledger.js'
 import type { LoopPorts, ProcedureFlowCarry, WorkingMemoryPort } from '../ports.js'
 import type { ActionPlan, Planner, StepContext } from '../types.js'
 import { SecretRedactor, SecretStore } from '../secrets.js'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { makeActionPlan, makeAdapter, makeStepContext, makeVerifier } from './loop-harness.js'
 import { noCautions, servedBrief, servedCautions } from './fixtures/served-trace.js'
 

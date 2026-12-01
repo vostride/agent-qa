@@ -19,7 +19,7 @@ import {
   type PlanningTurnResult,
 } from './planning-turn.js'
 import { executeClampedCall, type ClampedCallResult } from './clamp.js'
-import { groundActionPlan } from '../grounding/gate.js'
+import { groundActionPlan } from '@vostride/agent-qa-ctrl'
 
 // Appended to the current instruction when the screenshot send fails, so the retried turn
 // falls back to the accessibility tree.

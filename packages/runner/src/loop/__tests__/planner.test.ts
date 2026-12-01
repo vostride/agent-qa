@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { ScreenState } from '@vostride/agent-qa-schema'
-import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import type { StepContext } from '../types.js'
 import type { LoopScopedLogger } from '../ports.js'
 import { LLMPlanner } from '../planner.js'
