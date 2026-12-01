@@ -336,6 +336,9 @@ importers:
       '@vostride/agent-qa-core':
         specifier: workspace:*
         version: link:../core
+      '@vostride/agent-qa-ctrl':
+        specifier: workspace:*
+        version: link:../ctrl
       '@vostride/agent-qa-runner':
         specifier: workspace:*
         version: link:../runner
@@ -637,6 +640,24 @@ importers:
       '@types/ms':
         specifier: ~2.1.0
         version: 2.1.0
+      '@types/node':
+        specifier: ~24.19.2
+        version: 24.19.2
+      '@vostride/agent-qa-arch':
+        specifier: workspace:*
+        version: link:../arch
+      tsdown:
+        specifier: ~0.23.4
+        version: 0.23.4(@arethetypeswrong/core@0.18.5)(oxc-resolver@11.24.2)(publint@0.3.25)(typescript@7.0.2)
+      typescript:
+        specifier: ~7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: ~5.0.5
+        version: 5.0.5(@opentelemetry/api@1.10.0)(@types/node@24.19.2)(jsdom@30.1.3)(vite@8.3.5(@types/node@24.19.2)(jiti@2.7.0)(yaml@2.9.1))
+
+  packages/ctrl:
+    devDependencies:
       '@types/node':
         specifier: ~24.19.2
         version: 24.19.2
@@ -1118,6 +1139,9 @@ importers:
 
   packages/runner:
     dependencies:
+      '@vostride/agent-qa-ctrl':
+        specifier: workspace:*
+        version: link:../ctrl
       '@vostride/agent-qa-safety':
         specifier: workspace:*
         version: link:../safety

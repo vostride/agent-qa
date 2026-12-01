@@ -19,7 +19,11 @@ export const AGENT_QA_RUNNER_FORBIDDEN_RESPONSIBILITIES = [
   'concrete platform-adapter or store implementations',
 ] as const
 export const AGENT_QA_RUNNER_EXTERNAL_DEPENDENCIES = ['ai', 'zod'] as const
-export const AGENT_QA_RUNNER_INTERNAL_DEPENDENCIES = ['@vostride/agent-qa-safety', '@vostride/agent-qa-schema'] as const
+export const AGENT_QA_RUNNER_INTERNAL_DEPENDENCIES = [
+  '@vostride/agent-qa-ctrl',
+  '@vostride/agent-qa-safety',
+  '@vostride/agent-qa-schema',
+] as const
 
 export const AGENT_QA_RUNNER_OWNERSHIP_CONTRACT = {
   packageName: AGENT_QA_RUNNER_PACKAGE_NAME,

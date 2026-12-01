@@ -22,6 +22,7 @@ COPY packages/appium-runtime/package.json packages/appium-runtime/
 COPY packages/arch/package.json packages/arch/
 COPY packages/cli/package.json packages/cli/
 COPY packages/core/package.json packages/core/
+COPY packages/ctrl/package.json packages/ctrl/
 COPY packages/dashboard-server/package.json packages/dashboard-server/
 COPY packages/dashboard-ui/package.json packages/dashboard-ui/
 COPY packages/eval/package.json packages/eval/

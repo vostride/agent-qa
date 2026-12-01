@@ -22,7 +22,18 @@ export type {
 } from './knowledge-hint-reader.js'
 export { assertNever } from './platform.js'
 export * from './remote.js'
-export * from './remote-heartbeat.js'
+// Temporary re-exports of names that moved to the ctrl package; gone once nothing imports
+// them through the runner.
+export {
+  REMOTE_HEARTBEAT_INTERVAL_MS,
+  REMOTE_HEARTBEAT_TIMEOUT_MS,
+  createRemoteHeartbeat,
+} from '@vostride/agent-qa-ctrl/adapter'
+export type {
+  RemoteHeartbeat,
+  RemoteHeartbeatCounts,
+  RemoteHeartbeatOptions,
+} from '@vostride/agent-qa-ctrl/adapter'
 // Lets runner consumers build branded refs without a direct schema dependency.
 export { asRef } from '@vostride/agent-qa-schema'
 export type { Ref } from '@vostride/agent-qa-schema'
@@ -352,4 +363,4 @@ export {
 export type { ToolDefinition, ToolCategory } from './tools/index.js'
 export { EXPOSURE } from './tools/registry.js'
 export { normalizePointerActionForStep } from './tools/pointer-action-normalization.js'
-export { convertKeysForPlatform, isMacPlatform } from './tools/actions/key-conversion.js'
+export { convertKeysForPlatform, isMacPlatform } from '@vostride/agent-qa-ctrl'
