@@ -1,4 +1,4 @@
-// Framework-free: each case throws a plain Error, so the runner barrel needs no test framework.
+// Framework-free: each case throws a plain Error, so the `./testing` entry needs no test framework.
 
 import {
   asRef,

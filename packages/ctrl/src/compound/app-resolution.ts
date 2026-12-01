@@ -21,18 +21,18 @@ export const DEFAULT_FUZZY_THRESHOLD = 0.5
 
 /**
  * Minimum lead the top fuzzy candidate must hold over the runner-up to launch (else ambiguous).
- * Internal runner constant; injectable for tests only. Do NOT promote to user-facing config.
+ * Internal constant; injectable for tests only. Do NOT promote to user-facing config.
  */
 export const DEFAULT_FUZZY_MARGIN = 0.15
 
 /**
  * Levenshtein cap: matches beyond this edit distance do not count as edit-rung candidates.
- * Internal runner constant; injectable for tests only. Do NOT promote to user-facing config.
+ * Internal constant; injectable for tests only. Do NOT promote to user-facing config.
  */
 export const DEFAULT_EDIT_DISTANCE_BOUND = 3
 
 /**
- * How many candidates an ambiguous/unknown resolution surfaces. Internal runner constant;
+ * How many candidates an ambiguous/unknown resolution surfaces. Internal constant;
  * injectable for tests only. Do NOT promote to user-facing config.
  */
 export const DEFAULT_CANDIDATE_COUNT = 3

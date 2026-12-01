@@ -17,7 +17,7 @@ export class ReplayExecutionForbiddenError extends Error {
 
 /**
  * An adapter-shaped stand-in whose every method throws {@link ReplayExecutionForbiddenError}
- * synchronously. Typed as the runner's {@link PlatformAdapter}; the shared `forbid` thunk
+ * synchronously. Typed as the {@link PlatformAdapter} port; the shared `forbid` thunk
  * returns `never`, which structurally satisfies each method's Promise/array return type.
  */
 export function createNullAdapter(

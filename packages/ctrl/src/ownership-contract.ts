@@ -6,7 +6,7 @@ export const AGENT_QA_CTRL_PACKAGE_CLASSES = ['storageNeutral', 'modelFree'] as 
 export const AGENT_QA_CTRL_ALLOWED_RESPONSIBILITIES = [
   'the remote heartbeat that platform adapters run against a remote session',
   'key conversion for platform adapters',
-  'the platform-adapter port with its config and capability types, remote leases and the snapshot live stream',
+  'the platform-adapter port with its action, result, config and capability types, the console, network and accessibility entry types, remote leases, the remote session registry and refusal memory, and the snapshot live stream',
   'the tool registry, the bare action schemas and the grounding error',
   'the storage-state port that a save and a restore of storage state go through',
   'deterministic grounding: the matcher, the gate, row text, strict match and the stated-target check',
@@ -17,9 +17,10 @@ export const AGENT_QA_CTRL_ALLOWED_RESPONSIBILITIES = [
   'secret templates, their resolution and the redaction of declared secrets',
 ] as const
 export const AGENT_QA_CTRL_FORBIDDEN_RESPONSIBILITIES = [
-  'naming a model package or calling a model provider',
-  'filesystem, database, or process access',
+  'naming a model package (ai, @ai-sdk/*, @vostride/agent-qa-model) or calling a model provider',
+  'filesystem, database, or node:* access, and process access beyond reading the host platform for key conversion',
   'concrete platform-adapter implementations',
+  'any dependency on the runner, in sources, tests or devDependencies',
 ] as const
 export const AGENT_QA_CTRL_EXTERNAL_DEPENDENCIES = ['zod'] as const
 export const AGENT_QA_CTRL_INTERNAL_DEPENDENCIES = ['@vostride/agent-qa-schema'] as const

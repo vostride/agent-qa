@@ -14,6 +14,7 @@ agent-qa runs plain-English tests against real web, Android and iOS apps, keeps 
 - CLI `agent-qa`: `packages/cli`
 - MCP server (`agent_qa_*` tools): `packages/mcp`
 - Dashboard: `packages/dashboard-server` and `packages/dashboard-ui`
+- Control core, with the platform-adapter port the adapters implement: `packages/ctrl`
 - Web, Android and iOS adapters: `packages/web`, `packages/android` and `packages/ios`
 - Plugin kit: `packages/plugin-kit`; first-party plugins: `plugins/`
 - Packaged skills: `skills/`; Docker images: `docker/`
