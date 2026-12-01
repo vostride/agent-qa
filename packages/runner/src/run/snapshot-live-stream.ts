@@ -2,8 +2,30 @@
 
 import type { LiveFrame } from '@vostride/agent-qa-schema'
 import type { LiveStreamCapability, PlatformAdapter } from '../platform.js'
-import { defaultLiveStreamTimer } from './live-stream-hub.js'
-import type { RunTimerPort } from './ports.js'
+
+/**
+ * Injectable timer seam for the bus heartbeat, the frame hub's bounds and the post-verdict bound.
+ * `schedule(delayMs, fn)` arms a one-shot and returns a cancel handle; `now()` supplies the
+ * envelope `ts`. The default impl wraps global setTimeout/clearTimeout (unref'd so it never
+ * keeps the process alive); unit pins inject a deterministic fake — no real timers, no watch
+ * mode.
+ */
+export interface RunTimerPort {
+  schedule(delayMs: number, fn: () => void): () => void
+  now(): number
+}
+
+// Unref'd, so a pending grace never holds the process open; shared with the live-stream hub.
+export function defaultLiveStreamTimer(): RunTimerPort {
+  return {
+    schedule(delayMs: number, fn: () => void): () => void {
+      const handle = setTimeout(fn, delayMs) as unknown as { unref?: () => void }
+      handle.unref?.()
+      return () => clearTimeout(handle as unknown as ReturnType<typeof setTimeout>)
+    },
+    now: () => Date.now(),
+  }
+}
 
 // One still a second, inside the viewer's freshness window.
 export const LIVE_SNAPSHOT_INTERVAL_MS = 1_000
