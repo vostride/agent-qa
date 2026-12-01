@@ -74,6 +74,13 @@ function isWindowsExecutable(command: string): boolean {
   return win32.isAbsolute(command) && win32.extname(command).toLowerCase() === '.exe'
 }
 
+// cmd.exe resolves %~dp0 to the current folder for a shim named in quotes without a path, and
+// npm.cmd finds its own files through %~dp0, so a bare name goes unquoted. Any other command is
+// quoted and checked like an argument.
+function windowsShellCommand(command: string): string {
+  return /^[\w.-]+$/u.test(command) ? command : windowsShellWord(command)
+}
+
 // On Windows the managers are .cmd shims that only a shell can start; an .exe such as node.exe
 // starts directly, so the arguments it is handed never meet cmd.exe. The shell gets one command
 // line, which keeps Node from warning about arguments passed with a shell.
@@ -87,7 +94,9 @@ export function createSpawnRunner(
     const shell = platform === 'win32' && !isWindowsExecutable(command)
     let line: string | undefined
     try {
-      line = shell ? [command, ...args.map(windowsShellWord)].join(' ') : undefined
+      line = shell
+        ? [windowsShellCommand(command), ...args.map(windowsShellWord)].join(' ')
+        : undefined
     } catch (error) {
       return Promise.reject(error)
     }
