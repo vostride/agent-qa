@@ -118,7 +118,7 @@ import { EvidenceRecorder, collapseAnnotation, persistAriaEvidence, projectLegac
 import type { RecordSubActionInput } from './evidence.js'
 import { maskToolExchanges } from './mask-exchanges.js'
 import { settle } from './settle.js'
-import { desiredStateSatisfied } from '../compound/idempotency.js'
+import { desiredStateSatisfied } from '@vostride/agent-qa-ctrl'
 import {
   readUniqueValueMeta,
   readFillRereadMeta,
@@ -132,10 +132,10 @@ import {
   readShellActionMeta,
   CLIPBOARD_TEXT_LIMIT,
   CLIPBOARD_TRUNCATION_MARKER,
-} from '../compound/metadata.js'
-import type { ClipboardWriteMeta } from '../compound/metadata.js'
-import { mintReportedValue, mintUniqueValue, defaultUniqueValueGenerator } from '../compound/dispatch-mint.js'
-import { compareAssertValue, type AssertValueResult } from '../compound/assert-value.js'
+} from '@vostride/agent-qa-ctrl'
+import type { ClipboardWriteMeta } from '@vostride/agent-qa-ctrl'
+import { mintReportedValue, mintUniqueValue, defaultUniqueValueGenerator } from '@vostride/agent-qa-ctrl'
+import { compareAssertValue, type AssertValueResult } from '@vostride/agent-qa-ctrl'
 import { createRecordLedger } from './record-ledger.js'
 import { StepLimitMeter } from './step-limits.js'
 

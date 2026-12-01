@@ -1,7 +1,7 @@
 // The tree only tests visibility; an unknown probe answer means a search never ends not-found.
 
 import type { Ref } from '@vostride/agent-qa-schema'
-import type { InterimNode } from '@vostride/agent-qa-ctrl'
+import type { InterimNode } from '../screen-builder.js'
 import type { ScrollEndedBy, ScrollUntilVisibleMeta } from './metadata.js'
 
 export type Direction = 'up' | 'down' | 'left' | 'right'

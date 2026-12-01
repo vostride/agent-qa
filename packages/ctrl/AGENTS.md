@@ -13,7 +13,10 @@ loop and the platform adapters share.
   error, the storage-state port, the screen builder (`buildScreenState`,
   `renderScreenTree`, `stampCaptureMode`) and deterministic grounding (the
   matcher, the gate `groundActionPlan`, row text, strict match and the
-  stated-target check).
+  stated-target check), and the pure compound helpers in `src/compound/` (the
+  action metadata readers, fill re-read, desired state, the scroll loops,
+  app-name resolution, the value mints, value assertions and saved-file
+  comparison).
 - The `./adapter` entry holds what a platform adapter needs: the
   `PlatformAdapter` port with its action, result, config and capability types,
   the console, network and accessibility entry types, remote leases, the remote

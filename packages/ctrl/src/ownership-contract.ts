@@ -12,6 +12,7 @@ export const AGENT_QA_CTRL_ALLOWED_RESPONSIBILITIES = [
   'deterministic grounding: the matcher, the gate, row text, strict match and the stated-target check',
   'pure screen-state construction: the shared builder that assembles adapter observe output into schema screen contracts',
   'the screen conformance cases and screen fixtures offered to tests',
+  'pure compound helpers: action metadata readers, fill re-read, desired state, scroll loops, app-name resolution, value mints, value assertions and saved-file comparison',
 ] as const
 export const AGENT_QA_CTRL_FORBIDDEN_RESPONSIBILITIES = [
   'naming a model package or calling a model provider',

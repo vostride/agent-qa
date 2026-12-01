@@ -1,6 +1,6 @@
 // The tree decides target visibility only, never movement, end, reversal or retry.
 import { describe, it, expect } from 'vitest'
-import type { InterimNode } from '@vostride/agent-qa-runner'
+import type { InterimNode } from '../../screen-builder.js'
 import {
   runUntilVisibleLoop,
   runDirectionScroll,
