@@ -1,0 +1,101 @@
+import { describe, expect, it } from 'vitest'
+import type { Action, ActionResult, PlatformAdapter } from '../../platform.js'
+import type { LoopPorts } from '../ports.js'
+import { executeStep } from '../index.js'
+import { makeActionPlan, makeAdapter, makePlanner, makeStepContext } from './loop-harness.js'
+
+function ports(overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>): LoopPorts {
+  return overrides
+}
+
+function loggingAdapter(executeResults: ActionResult[]): {
+  adapter: PlatformAdapter
+  calls: string[]
+  executed: Action[]
+} {
+  const calls: string[] = []
+  const executed: Action[] = []
+  const base = makeAdapter({ executeResults })
+  const adapter: PlatformAdapter = {
+    ...base,
+    async observe() {
+      calls.push('observe')
+      return base.observe()
+    },
+    async screenshot() {
+      calls.push('screenshot')
+      return Buffer.from('raw')
+    },
+    async execute(action: Action) {
+      calls.push('execute')
+      executed.push(action)
+      return base.execute(action)
+    },
+  }
+  return { adapter, calls, executed }
+}
+
+const giveUp = makeActionPlan({ reasoning: 'giving up', stepComplete: false, stepFailed: true })
+
+describe("which actions are debited from the step's action budget", () => {
+  it('an action the adapter refuses, sending nothing, is still debited', async () => {
+    const refused: ActionResult = {
+      success: false,
+      error: 'The page was replaced before the click, so nothing was sent',
+      metadata: { binding: { outcome: 'stale-observation', ref: 'e2', inputSent: false } },
+    }
+    const { adapter, calls, executed } = loggingAdapter([refused, { success: true }])
+    const result = await executeStep(
+      'Click the Log in button',
+      ports({ adapter, planner: makePlanner([makeActionPlan(), giveUp]) }),
+      makeStepContext(),
+    )
+
+    expect(executed).toHaveLength(1)
+    expect(calls[calls.indexOf('execute') + 1]).toBe('screenshot')
+    expect(result.status).toBe('failed')
+    expect(result.evidence?.subActions[0]?.result.success).toBe(false)
+    expect(result.evidence?.limitUsage).toMatchObject({ actionsUsed: 1 })
+  })
+
+  it('an action whose stated target the loop refuses is not debited', async () => {
+    const { adapter, executed } = loggingAdapter([{ success: true }])
+    const result = await executeStep(
+      'Click the Log in button',
+      ports({
+        adapter,
+        planner: makePlanner([
+          makeActionPlan({
+            action: { type: 'click', ref: 'e1', target: { role: 'button', name: 'Log in' } },
+          }),
+          giveUp,
+        ]),
+      }),
+      makeStepContext(),
+    )
+
+    expect(executed).toHaveLength(0)
+    expect(result.evidence?.subActions[0]?.result.error).toMatch(/^target-mismatch: /)
+    expect(result.evidence?.limitUsage).toMatchObject({ actionsUsed: 0 })
+  })
+
+  it('an action whose lost binding heals costs a second debit', async () => {
+    const bindingLost: ActionResult = {
+      success: false,
+      error: 'binding-lost: ref e2 is no longer on the page; nothing was sent',
+      metadata: { binding: { outcome: 'binding-lost', ref: 'e2', inputSent: false } },
+    }
+    const { adapter, calls, executed } = loggingAdapter([bindingLost, { success: true }])
+    const result = await executeStep(
+      'Click the Log in button',
+      ports({ adapter, planner: makePlanner([makeActionPlan(), giveUp]) }),
+      makeStepContext(),
+    )
+
+    const firstExecute = calls.indexOf('execute')
+    expect(executed).toHaveLength(2)
+    expect(calls.slice(firstExecute + 1, firstExecute + 3)).toEqual(['observe', 'execute'])
+    expect(result.status).toBe('passed')
+    expect(result.evidence?.limitUsage).toMatchObject({ actionsUsed: 2 })
+  })
+})
