@@ -20,7 +20,7 @@ import {
 } from './loop-harness.js'
 import { readAiJudgmentMeta } from '@vostride/agent-qa-ctrl'
 import { LLMVerifier } from '../verifier.js'
-import { SecretRedactor, SecretStore } from '../secrets.js'
+import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import type { VerifierStepRecord } from '../step-record.js'
 
 // ---------------------------------------------------------------------------

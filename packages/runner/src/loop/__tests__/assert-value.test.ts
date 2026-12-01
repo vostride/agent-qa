@@ -9,7 +9,7 @@ import type { ScriptedVerdict } from '../../testing/condition-verdicts.js'
 import { executeStep } from '../index.js'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { makeStepContext, makePlanner, makeActionPlan } from './loop-harness.js'
-import { SecretStore, SecretRedactor } from '../secrets.js'
+import { SecretStore, SecretRedactor } from '@vostride/agent-qa-ctrl'
 import { compareAssertValue } from '@vostride/agent-qa-ctrl'
 import { readAssertValueOutcomeMeta } from '@vostride/agent-qa-ctrl'
 

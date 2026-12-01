@@ -1,7 +1,7 @@
 // Provenance decides: a step that reads or sets a live env or secret is never cached.
 
 import type { NonCacheableStepInput, RedactedEnvVar } from '@vostride/agent-qa-schema'
-import { containsRedactedSecretMarker, findSecretTemplates } from '../loop/secrets.js'
+import { containsRedactedSecretMarker, findSecretTemplates } from '@vostride/agent-qa-ctrl'
 
 export interface CacheableClassification {
   cacheable: true

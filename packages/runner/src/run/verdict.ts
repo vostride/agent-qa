@@ -2,7 +2,7 @@
 
 import type { MemberTestOutcome, RunStatus } from '@vostride/agent-qa-schema'
 import type { TestResult } from '../result.js'
-import { isTestTimeoutMessage } from '../loop/abort.js'
+import { isTestTimeoutMessage } from '@vostride/agent-qa-ctrl'
 
 // Re-export the matcher so consumers take the timeout signal from the module it feeds.
 export { isTestTimeoutMessage }

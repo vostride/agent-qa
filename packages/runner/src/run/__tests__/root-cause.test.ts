@@ -8,7 +8,7 @@ import {
   SESSION_CREATE_ERROR_TOKENS,
   type RootCauseInput,
 } from '../root-cause.js'
-import { createTimeoutAbortReason } from '../../loop/abort.js'
+import { createTimeoutAbortReason } from '@vostride/agent-qa-ctrl'
 import type { StepResult, TestResult } from '../../result.js'
 import { formatLimitStopReason, VERDICT_CLASSES } from '@vostride/agent-qa-schema'
 import type { LimitStopEvidence, MemberTestOutcome, StepEvidence } from '@vostride/agent-qa-schema'

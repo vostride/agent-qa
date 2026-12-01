@@ -9,7 +9,7 @@ import type { AccessibilityViolation, ConsoleLogEntry, NetworkLogEntry } from '@
 import { projectNetworkEvidence } from '../network-evidence-policy.js'
 import { executeStep } from '../../loop/index.js'
 import type { LoopPorts } from '../../loop/ports.js'
-import { redactSecretValue, SecretRedactor, SecretStore } from '../../loop/secrets.js'
+import { redactSecretValue, SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { VariableStore } from '../../variables/store.js'
 import { createStepReadFinalizer } from '../step-read-finalization.js'

@@ -3,7 +3,7 @@
 import type { WorkingMemoryEntry } from '@vostride/agent-qa-schema'
 import { workingMemoryEntrySchema } from '@vostride/agent-qa-schema'
 import type { SecretRedactorPort } from '../ports.js'
-import { redactSecretValue } from '../secrets.js'
+import { redactSecretValue } from '@vostride/agent-qa-ctrl'
 
 // Marks each entry's capture location; the planner weighs relevance itself, so it is no filter.
 export interface WorkingMemoryProvenanceContext {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import type { NetworkLogEntry } from '@vostride/agent-qa-ctrl/adapter'
 import { projectNetworkEvidence } from '../network-evidence-policy.js'
-import { redactSecretValue, SecretRedactor, SecretStore } from '../../loop/secrets.js'
+import { redactSecretValue, SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 
 const identity = (text: string) => text
 const record = (extra: Partial<NetworkLogEntry> = {}): NetworkLogEntry => ({

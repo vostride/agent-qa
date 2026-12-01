@@ -7,7 +7,7 @@ import type { RemoteProgressPayload, RunEventEnvelope, ScopeKey } from '@vostrid
 import { startRun } from '../shell.js'
 import type { MemberTestExecutor, RunConfig } from '../shell.js'
 import type { EventLogPort, RemoteProgressRelay } from '../ports.js'
-import { SecretRedactor, SecretStore } from '../../loop/secrets.js'
+import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 
 const SECRET = 'S3CR3T-lab-pool-token'
 const SCOPE: ScopeKey = { tier: 'suite', key: 'checkout' }

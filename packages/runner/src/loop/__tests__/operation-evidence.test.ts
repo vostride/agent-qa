@@ -20,7 +20,7 @@ import type { LoopEventEmitPort, LoopPorts } from '../ports.js'
 import { buildVerificationPrompt, composeTurnMessages, renderOperationEvidence } from '../prompts.js'
 import { renderStepRecord, type VerifierStepRecord } from '../step-record.js'
 import type { ActionPlan, Planner, StepContext, Verifier } from '../types.js'
-import { SecretRedactor, SecretStore } from '../secrets.js'
+import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import { makeActionPlan, makeAdapter, makeStepContext } from './loop-harness.js'
 
 const REPORT: DownloadEvidence = {

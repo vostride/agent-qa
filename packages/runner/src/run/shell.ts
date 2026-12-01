@@ -24,7 +24,7 @@ import type { MemberEvidenceContext, PostVerdictOutcome, RunConfig, RunTimerPort
 import { POST_VERDICT_STEP_BUDGET_MS } from './ports.js'
 import type { RunMemberDescriptor } from './ports.js'
 import type { TestResult } from '../result.js'
-import { redactSecretValue } from '../loop/secrets.js'
+import { redactSecretValue } from '@vostride/agent-qa-ctrl'
 
 // Re-export the port contracts that `run-shell.test.ts` imports through `../shell.js`.
 export type {

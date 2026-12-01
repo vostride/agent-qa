@@ -12,7 +12,7 @@ import { EvidenceRecorder } from '../evidence.js'
 import { executeStep } from '../index.js'
 import { maskToolExchanges } from '../mask-exchanges.js'
 import { PlanningTurnError } from '../planner.js'
-import { SecretRedactor, SecretStore } from '../secrets.js'
+import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { makeActionPlan, makeAdapter, makeStepContext } from './loop-harness.js'
 

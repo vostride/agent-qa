@@ -207,8 +207,8 @@ export {
   createTimeoutAbortReason,
   getTimeoutAbortReason,
   withAbort,
-} from './loop/abort.js'
-export type { AgentAbortScope, AgentTimeoutAbortReason } from './loop/abort.js'
+} from '@vostride/agent-qa-ctrl'
+export type { AgentAbortScope, AgentTimeoutAbortReason } from '@vostride/agent-qa-ctrl'
 export type {
   ActionPlan,
   PlannerConfig,
@@ -452,8 +452,8 @@ export {
   redactSecretValue,
   containsRedactedSecretMarker,
   literalSecretMarkerRefusal,
-} from './loop/secrets.js'
-export type { MaskExtra, SecretTemplate, SecretFileMetadata } from './loop/secrets.js'
+} from '@vostride/agent-qa-ctrl'
+export type { MaskExtra, SecretTemplate, SecretFileMetadata } from '@vostride/agent-qa-ctrl'
 
 // Re-exporting runs registerAllActions on defaultRegistry; nothing here shrinks the tool slice.
 export {

@@ -7,7 +7,7 @@ import type { RunConfig, RunMemberDescriptor } from '../ports.js'
 import { runMemberTest } from '../member-runner.js'
 import { assemblePerTestOutcome } from '../handoff-assembly.js'
 import { makeEmptyServedBrief } from '../../loop/evidence.js'
-import { SecretRedactor, SecretStore } from '../../loop/secrets.js'
+import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import type { TestResult, StepResult } from '../../result.js'
 

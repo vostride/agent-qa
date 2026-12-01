@@ -30,7 +30,7 @@ import type { StorageStatePort } from '@vostride/agent-qa-ctrl'
 import type { UniqueValueGenerator } from '@vostride/agent-qa-ctrl'
 import type { Planner, Verifier, PlannerConfig } from './types.js'
 import type { RecordLedger } from './record-ledger.js'
-import type { SecretRedactorPort, SecretResolver } from './secrets.js'
+import type { SecretRedactorPort, SecretResolver } from '@vostride/agent-qa-ctrl'
 
 /** Compression output, shaped like runner-local's `CompressResult`. */
 export interface CompressedScreenshot {
@@ -48,7 +48,7 @@ export interface ScreenshotCompressor {
   dimensions(screenshot: Buffer): Promise<{ width: number; height: number }>
 }
 
-export type { SecretRedactorPort, SecretResolver } from './secrets.js'
+export type { SecretRedactorPort, SecretResolver } from '@vostride/agent-qa-ctrl'
 
 // Declared structurally, so the ports module never imports the concrete `WorkingMemoryStore`.
 export interface WorkingMemoryPort {

@@ -9,7 +9,7 @@ import { makeStepContext, makePlanner, makeActionPlan } from './loop-harness.js'
 import { ToolRegistry } from '@vostride/agent-qa-ctrl'
 import { registerAllActions } from '@vostride/agent-qa-ctrl'
 import { toolCallToActionPlan } from '../../tools/builder.js'
-import { SecretStore, SecretRedactor } from '../secrets.js'
+import { SecretStore, SecretRedactor } from '@vostride/agent-qa-ctrl'
 import { readReportedValueMeta, readUniqueValueMeta } from '@vostride/agent-qa-ctrl'
 
 // ---------------------------------------------------------------------------

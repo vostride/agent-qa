@@ -6,7 +6,7 @@ import type { ActionPlanCache, CacheablePlannedAction, CachedPlanValue } from '.
 import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 import type { Planner } from '../types.js'
 import { executeStep } from '../index.js'
-import { SecretRedactor, SecretStore } from '../secrets.js'
+import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import { makeActionPlan, makeAdapter, makePlanner, makeStepContext, makeVerifier } from './loop-harness.js'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { noCautions, servedBrief } from './fixtures/served-trace.js'

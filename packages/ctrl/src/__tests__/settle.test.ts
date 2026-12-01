@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { screenIdentityHash } from '@vostride/agent-qa-schema'
 import type { ElementInfo, ScreenState } from '@vostride/agent-qa-schema'
-import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
+import { makeScreenState } from '../testing/screen-fixtures.js'
 
 import { settle } from '../settle.js'
 

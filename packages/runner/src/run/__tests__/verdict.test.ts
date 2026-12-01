@@ -6,7 +6,7 @@ import {
   isTestTimeoutMessage,
   mapVerdictToExitCode,
 } from '../verdict.js'
-import { createTimeoutAbortReason } from '../../loop/abort.js'
+import { createTimeoutAbortReason } from '@vostride/agent-qa-ctrl'
 import type { StepResult, TestResult } from '../../result.js'
 import type { MemberTestOutcome } from '@vostride/agent-qa-schema'
 import type { RunStatus, StepEvidence } from '@vostride/agent-qa-schema'
