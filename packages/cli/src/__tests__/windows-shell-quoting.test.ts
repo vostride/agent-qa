@@ -28,8 +28,8 @@ describe('windowsShellWord', () => {
     )
   })
 
-  it('quotes a plain command', () => {
-    expect(windowsShellWord('pnpm')).toBe('"pnpm"')
+  it('quotes a plain word', () => {
+    expect(windowsShellWord('install')).toBe('"install"')
   })
 
   it.each(['say "hi"', '%PATH%', 'a&b', 'a|b', 'a>b', 'a<b', 'a^b', 'a!b', 'a\nb'])(
@@ -41,11 +41,16 @@ describe('windowsShellWord', () => {
 })
 
 describe('spawnRunner on Windows', () => {
-  it('hands the shell a manager shim and its arguments as one quoted command line', async () => {
+  it.each([
+    ['pnpm', ['install', '--legacy-peer-deps'], 'pnpm "install" "--legacy-peer-deps"'],
+    ['npm', ['install'], 'npm "install"'],
+    ['npm', ['--version'], 'npm "--version"'],
+    ['npx', ['-y', 'npm', 'install'], 'npx "-y" "npm" "install"'],
+  ])('leaves %s %j unquoted and quotes the arguments', async (command, args, expected) => {
     Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
     spawn.mockImplementation(closingChild)
 
-    await spawnRunner('pnpm', ['install', '--legacy-peer-deps'], {
+    await spawnRunner(command, args, {
       cwd: 'C:\\project',
       env: {},
       stdio: 'capture',
@@ -53,8 +58,30 @@ describe('spawnRunner on Windows', () => {
 
     expect(spawn).toHaveBeenCalledTimes(1)
     const [line, options] = spawn.mock.calls[0]!
-    expect(line).toBe('"pnpm" "install" "--legacy-peer-deps"')
+    expect(line).toBe(expected)
     expect(options).toMatchObject({ shell: true })
+  })
+
+  it('quotes a command that is not a bare name', async () => {
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+    spawn.mockImplementation(closingChild)
+
+    await spawnRunner('C:\\Program Files\\nodejs\\pnpm.cmd', ['install'], {
+      cwd: 'C:\\project',
+      env: {},
+      stdio: 'capture',
+    })
+
+    expect(spawn.mock.calls[0]![0]).toBe('"C:\\Program Files\\nodejs\\pnpm.cmd" "install"')
+  })
+
+  it('refuses a command cmd.exe would act on, and starts nothing', async () => {
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+
+    await expect(
+      spawnRunner('npm & calc', ['install'], { cwd: 'C:\\project', env: {}, stdio: 'capture' }),
+    ).rejects.toThrow(/^Refusing to pass "npm & calc" through cmd\.exe/u)
+    expect(spawn).not.toHaveBeenCalled()
   })
 
   it('starts node.exe directly, so free-form arguments never meet cmd.exe', async () => {
