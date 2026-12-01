@@ -13,9 +13,9 @@ import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { makeStepContext, makePlanner, makeActionPlan, makeVerifier } from './loop-harness.js'
 import { ToolRegistry } from '@vostride/agent-qa-ctrl'
 import { registerAllActions } from '@vostride/agent-qa-ctrl'
-import { compareAssertValue } from '../../compound/assert-value.js'
-import { readReportedValueMeta } from '../../compound/metadata.js'
-import { MINT_VERBS } from '../../compound/dispatch-mint.js'
+import { compareAssertValue } from '@vostride/agent-qa-ctrl'
+import { readReportedValueMeta } from '@vostride/agent-qa-ctrl'
+import { MINT_VERBS } from '@vostride/agent-qa-ctrl'
 
 const cfg = { maxActions: 4, maxPlanningTurns: 4, previousStepCount: 0 }
 

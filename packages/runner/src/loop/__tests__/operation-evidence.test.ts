@@ -14,7 +14,7 @@ import {
   CLIPBOARD_TRUNCATION_MARKER,
   readClipboardMeta,
   readDownloadMeta,
-} from '../../compound/metadata.js'
+} from '@vostride/agent-qa-ctrl'
 import { executeStep } from '../index.js'
 import type { LoopEventEmitPort, LoopPorts } from '../ports.js'
 import { buildVerificationPrompt, composeTurnMessages, renderOperationEvidence } from '../prompts.js'

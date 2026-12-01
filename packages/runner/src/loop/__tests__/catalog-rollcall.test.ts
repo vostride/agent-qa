@@ -189,7 +189,7 @@ describe('catalog roll-call', () => {
   })
 
   it('every registered id on every legal platform either mints or dispatches', async () => {
-    const { MINT_VERBS } = await import('../../compound/dispatch-mint.js')
+    const { MINT_VERBS } = await import('@vostride/agent-qa-ctrl')
     const mintSet = new Set<string>(MINT_VERBS as readonly string[])
 
     const unhandled: string[] = []

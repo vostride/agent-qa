@@ -18,7 +18,7 @@ import {
   makeActionPlan,
   makeFakeTokenAccounting,
 } from './loop-harness.js'
-import { readAiJudgmentMeta } from '../../compound/metadata.js'
+import { readAiJudgmentMeta } from '@vostride/agent-qa-ctrl'
 import { LLMVerifier } from '../verifier.js'
 import { SecretRedactor, SecretStore } from '../secrets.js'
 import type { VerifierStepRecord } from '../step-record.js'

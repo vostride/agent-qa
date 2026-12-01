@@ -5,15 +5,15 @@ import type { ScreenState } from '@vostride/agent-qa-schema'
 import type { PlatformAdapter, Action, ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import type { LoopPorts } from '../ports.js'
 
-import { compareFillReread } from '../../compound/fill-verify.js'
+import { compareFillReread } from '@vostride/agent-qa-ctrl'
 import {
   runUntilVisibleLoop,
   type ScrollPrimitives,
   type SwipeSignal,
   type Direction,
-} from '../../compound/scroll-until-visible.js'
+} from '@vostride/agent-qa-ctrl'
 import type { InterimNode } from '@vostride/agent-qa-ctrl'
-import { resolveAppName } from '../../compound/app-resolution.js'
+import { resolveAppName } from '@vostride/agent-qa-ctrl'
 import { executeStep } from '../index.js'
 import { buildAgentScreenState } from './screen-fixtures.js'
 import { makeActionPlan, makeStepContext, makeVerifier, makePlanner } from './loop-harness.js'

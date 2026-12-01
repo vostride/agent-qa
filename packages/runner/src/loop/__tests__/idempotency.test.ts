@@ -10,7 +10,7 @@ import { makeActionPlan, makeStepContext, makeVerifier, makePlanner } from './lo
 import { ToolRegistry } from '@vostride/agent-qa-ctrl'
 import { registerAllActions } from '@vostride/agent-qa-ctrl'
 import { toolCallToActionPlan } from '../../tools/builder.js'
-import { desiredStateSatisfied } from '../../compound/idempotency.js'
+import { desiredStateSatisfied } from '@vostride/agent-qa-ctrl'
 
 // Block A: pure comparator fixtures
 
