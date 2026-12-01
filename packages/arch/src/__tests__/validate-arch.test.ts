@@ -21,8 +21,10 @@ import {
 import { applyLedger, transitionalLeaks } from '../lint/apply-ledger.js'
 import { findDepReconciliationOffenders, findSetMismatchOffenders } from '../lint/reconcile-deps.js'
 import { AGENT_QA_CORE_MIGRATION_LEDGER } from '../../../core/src/ownership-contract.js'
+import { AGENT_QA_CTRL_PACKAGE_CLASSES } from '../../../ctrl/src/ownership-contract.js'
 import { findCycleOffenders } from '../lint/walk-dag.js'
 import { findDirectionOffenders } from '../lint/direction.js'
+import { findModelFreeOffenders, modelFreeFiles } from '../lint/model-free.js'
 import {
   findKnowledgeWriteOffenders,
   WRITE_SURFACE_PACKAGES,
@@ -237,6 +239,7 @@ describe('arch lint class rules and dep contracts', () => {
     offenders.push(...findAgentBarrelOffenders(readRepoFile(AGENT_BARREL_FILE)))
     offenders.push(...findCycleOffenders(contracts))
     offenders.push(...findDirectionOffenders(contracts))
+    offenders.push(...findModelFreeOffenders(contracts, modelFreeFiles(repoRoot)))
     offenders.push(...findKnowledgeWriteOffenders(contracts))
     offenders.push(
       ...findContractlessWorkspaceOffenders(
@@ -319,6 +322,32 @@ describe('arch lint held-out fixtures', () => {
     expect(
       findClassRuleOffenders(
         fixtureContract({ packageClasses: ['providerNeutral'] }),
+        [fixtureHit('ai')],
+      ),
+    ).toEqual([])
+  })
+
+  it("ctrl's class list rejects a model package named by a source file", () => {
+    const modelPackage = ['@vostride/agent', 'qa', 'model'].join('-')
+    const ctrlFixture = fixtureContract({ packageClasses: AGENT_QA_CTRL_PACKAGE_CLASSES })
+
+    const forbidden: [specifier: string, entry: string][] = [
+      ['ai', 'ai'],
+      [`${PROVIDER_SDK_FORBIDDEN_PREFIX}openai`, `${PROVIDER_SDK_FORBIDDEN_PREFIX}*`],
+      [modelPackage, modelPackage],
+    ]
+    for (const [specifier, entry] of forbidden) {
+      expect(findClassRuleOffenders(ctrlFixture, [fixtureHit(specifier)])).toEqual([
+        `packages/fixture | fixture.ts:1 | ${specifier} | modelFree forbids ${entry}`,
+      ])
+    }
+    expect(findClassRuleOffenders(ctrlFixture, [fixtureHit('zod')])).toEqual([])
+  })
+
+  it('a class that allows ai hides an ai import from the model-free class', () => {
+    expect(
+      findClassRuleOffenders(
+        fixtureContract({ packageClasses: ['providerNeutral', ...AGENT_QA_CTRL_PACKAGE_CLASSES] }),
         [fixtureHit('ai')],
       ),
     ).toEqual([])
@@ -740,6 +769,7 @@ describe('arch lint composition carve-out registration and scope', () => {
     expect(aggregate).toContain(
       'findResumePathModelFreeOffenders(resumePathModules(contract.packageDir, repoRoot))',
     )
+    expect(aggregate).toContain('findModelFreeOffenders(contracts, modelFreeFiles(repoRoot))')
   })
 
   it('guards a package that is actually contract-bearing and scanned', () => {
