@@ -4,7 +4,7 @@
 // Playwright primitives and stitches them into ONE ActionResult per compound.
 
 import type { Frame, JSHandle, Locator, Page } from 'playwright-core'
-import type { ActionResult } from '@vostride/agent-qa-runner'
+import type { ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import {
   compareFillReread,
   runUntilVisibleLoop,
@@ -17,7 +17,7 @@ import {
   type SwipeSignal,
   type Direction,
   type TargetVisibility,
-} from '@vostride/agent-qa-runner'
+} from '@vostride/agent-qa-ctrl'
 import type { Fill, Scroll, Ref } from '@vostride/agent-qa-schema'
 import { parseAriaSnapshot } from './observer.js'
 import { scrollWithRef } from './scroll-helper.js'

@@ -4,7 +4,7 @@ export const AGENT_QA_WEB_PACKAGE_NAME = '@vostride/agent-qa-web'
 export const AGENT_QA_WEB_PACKAGE_DIR = 'packages/web'
 export const AGENT_QA_WEB_PACKAGE_CLASSES = ['adapter'] as const
 export const AGENT_QA_WEB_ALLOWED_RESPONSIBILITIES = [
-  'Playwright web PlatformAdapter implementing the runner platform-adapter port',
+  'Playwright web PlatformAdapter implementing the ctrl package platform-adapter port',
 ] as const
 export const AGENT_QA_WEB_FORBIDDEN_RESPONSIBILITIES = [
   'any knowledge-write path (add/confirm/supersede/deprecate/commit/promotion - the L2 forbidden surface)',
@@ -15,7 +15,7 @@ export const AGENT_QA_WEB_EXTERNAL_DEPENDENCIES = [
   'playwright-core',
 ] as const
 export const AGENT_QA_WEB_INTERNAL_DEPENDENCIES = [
-  '@vostride/agent-qa-runner',
+  '@vostride/agent-qa-ctrl',
   '@vostride/agent-qa-schema',
 ] as const
 

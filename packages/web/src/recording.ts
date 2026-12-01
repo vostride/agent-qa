@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Page } from 'playwright-core'
-import type { PlatformConfig, RecordingCapability } from '@vostride/agent-qa-runner'
+import type { PlatformConfig, RecordingCapability } from '@vostride/agent-qa-ctrl/adapter'
 
 export const RECORDING_DEFAULT_SIZE = { width: 1280, height: 720 }
 

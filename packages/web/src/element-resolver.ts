@@ -1,6 +1,7 @@
 import type { Page, Locator } from 'playwright-core'
-import type { Action, InterimNode, RefBinding } from '@vostride/agent-qa-runner'
-import { rowTextOf } from '@vostride/agent-qa-runner'
+import type { Action } from '@vostride/agent-qa-ctrl/adapter'
+import type { InterimNode, RefBinding } from '@vostride/agent-qa-ctrl'
+import { rowTextOf } from '@vostride/agent-qa-ctrl'
 import type { ElementInfo, Ref } from '@vostride/agent-qa-schema'
 import type { RefMap } from './types.js'
 

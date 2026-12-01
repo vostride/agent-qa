@@ -1,13 +1,14 @@
 import { createRequire } from 'node:module'
 import { connect } from 'node:net'
 
-import { basicAuthorizationValue, RemoteRefusalError } from '@vostride/agent-qa-runner'
+import { basicAuthorizationValue } from '@vostride/agent-qa-ctrl'
+import type { SecretResolver } from '@vostride/agent-qa-ctrl'
+import { RemoteRefusalError } from '@vostride/agent-qa-ctrl/adapter'
 import type {
   RemoteBrowserConfig,
   RemoteBrowserProtocol,
   RemoteFailureKind,
-  SecretResolver,
-} from '@vostride/agent-qa-runner'
+} from '@vostride/agent-qa-ctrl/adapter'
 import {
   connectionSecretNames,
   PLAYWRIGHT_VERSION_TOKEN,

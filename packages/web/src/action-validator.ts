@@ -1,4 +1,4 @@
-import type { ActionsFor } from '@vostride/agent-qa-runner'
+import type { ActionsFor } from '@vostride/agent-qa-ctrl/adapter'
 
 export type ValidationResult =
   | { valid: true }

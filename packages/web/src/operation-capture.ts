@@ -4,9 +4,9 @@ import { createHash } from 'node:crypto'
 import { extname } from 'node:path'
 import type { BrowserContext, Download, Frame, Page, Request } from 'playwright-core'
 import type { ClipboardEvidence, DownloadEvidence } from '@vostride/agent-qa-schema'
-import type { ExecuteOptions } from '@vostride/agent-qa-runner'
+import type { ExecuteOptions } from '@vostride/agent-qa-ctrl/adapter'
 
-export { CLIPBOARD_TEXT_LIMIT } from '@vostride/agent-qa-runner'
+export { CLIPBOARD_TEXT_LIMIT } from '@vostride/agent-qa-ctrl'
 
 /** How long an activation action is given to start a download after it returns. */
 export const DOWNLOAD_START_GRACE_MS = 500

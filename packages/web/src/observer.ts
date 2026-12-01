@@ -1,6 +1,6 @@
 import type { ElementHandle, Page } from 'playwright-core'
 import type { ElementState, ElementLabels } from '@vostride/agent-qa-schema'
-import type { InterimNode } from '@vostride/agent-qa-runner'
+import type { InterimNode } from '@vostride/agent-qa-ctrl'
 
 const INTERACTIVE_ROLES = new Set([
   'button', 'link', 'textbox', 'checkbox', 'radio', 'combobox', 'listbox',
