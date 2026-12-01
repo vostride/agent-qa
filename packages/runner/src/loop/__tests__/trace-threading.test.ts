@@ -1,76 +1,26 @@
-// Scans for a fresh empty trace at the recorder call, which type-checks but drops the served one.
-import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-
+// What a step's evidence records of the knowledge the reader served, however the step ends.
 import {
+  asRecordId,
   computeBriefDigest,
+  servingRecordMetadata,
   type BriefBlock,
+  type BriefLine,
+  type CautionBlock,
+  type CautionLine,
+  type ServedRetrievalTraceV1,
   type TraceLine,
   RETRIEVAL_TRACE_SCHEMA_VERSION,
 } from '@vostride/agent-qa-schema'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { KnowledgeHintReader, ServedCautions } from '../../knowledge-hint-reader.js'
-import type { ActionResult } from '../../platform.js'
+import type { ActionResult, PlatformAdapter } from '../../platform.js'
+import { createTimeoutAbortReason } from '../abort.js'
 import { executeStep } from '../index.js'
 import type { LoopPorts } from '../ports.js'
-import type { ActionPlan } from '../types.js'
+import type { ActionPlan, Planner } from '../types.js'
 import { makeActionPlan, makeAdapter, makePlanner, makeStepContext } from './loop-harness.js'
 import { noCautions, servedBrief, servedCautions } from './fixtures/served-trace.js'
-
-const loopDir = join(dirname(fileURLToPath(import.meta.url)), '..')
-
-function statementsOf(text: string): string {
-  return text
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .split('\n')
-    .map((line) => line.replace(/\/\/.*$/, ''))
-    .join('\n')
-}
-
-function occurrences(source: string, needle: string): number {
-  return source.split(needle).length - 1
-}
-
-describe('the loop threads the serve-time trace to the evidence seam', () => {
-  const source = statementsOf(readFileSync(join(loopDir, 'index.ts'), 'utf8'))
-
-  it('hands the recorder the trace it was served, never a fabricated one', () => {
-    // The composite is destructured once and its own `trace` is what reaches the recorder.
-    expect(occurrences(source, 'trace: served.trace')).toBe(1)
-    expect(occurrences(source, 'recorder.recordServedCautions(injected, cautionsForTurn.trace)'))
-      .toBe(1)
-
-    // No empty/synthetic trace is constructed anywhere in the loop.
-    for (const forbidden of [
-      'servedLines: []',
-      'truncated: []',
-      'schemaVersion:',
-    ]) {
-      expect(occurrences(source, forbidden)).toBe(0)
-    }
-
-    // POSITIVE CONTROL: the fabricated-trace shape this scan exists to reject is rejected.
-    const planted = `${source}\n  recorder.recordServedBrief({ block, trace: { schemaVersion: RETRIEVAL_TRACE_SCHEMA_VERSION, servedLines: [], truncated: [] } })\n`
-    expect(occurrences(planted, 'servedLines: []')).toBe(1)
-    expect(occurrences(planted, 'schemaVersion:')).toBe(1)
-
-    // INVERSE CONTROL: the same shape in PROSE must not be flagged, which is the failure mode a
-    // naive substring scan hits in this file — it explains the contract it implements.
-    expect(occurrences(
-      statementsOf('// never write servedLines: [] here\n/* nor schemaVersion: 1 */\nconst x = 1\n'),
-      'servedLines: []',
-    )).toBe(0)
-  })
-
-  it('reads both composite entries exactly once each', () => {
-    // Two serving entries cross this seam; a third call would be a serve nobody attributed.
-    expect(occurrences(source, '.getRunBrief(')).toBe(1)
-    expect(occurrences(source, '.getCautions(')).toBe(1)
-    expect(occurrences(`${source}\nports.knowledgeReader?.getRunBrief(s, b)\n`, '.getRunBrief(')).toBe(2)
-  })
-})
 
 // A turn that injects nothing must still hand the reader's trace to the recorder.
 const EMPTY_BRIEF: BriefBlock = {
@@ -255,162 +205,234 @@ describe('a step that ENDS before its staged ledger is consumed still lands it',
   })
 })
 
-/**
- * The funnel property the drain's totality rests on. A drain placed at one exit site closes one
- * exit; a drain placed where EVERY terminal path already converges closes the class, including
- * exits nobody has written yet. This scan pins the convergence itself rather than counting the
- * exits — a count of `return failure(` sites is exactly the hand-picked member set the drain is
- * designed to make irrelevant, and pinning it would red on an innocuous tenth exit that the
- * funnel already covers.
- */
-const DRAIN_CALL = 'recorder.recordServedCautions([], pendingCautions.trace)'
-const FOLD_CALL = 'recorder.finalize('
+type StepOutcome = Awaited<ReturnType<typeof executeStep>>
 
-// One predicate, so the real-source check and the rejecting controls test the same thing.
-function drainPrecedesFold(text: string): boolean {
-  const drain = text.indexOf(DRAIN_CALL)
-  const fold = text.indexOf(FOLD_CALL)
-  return drain > -1 && fold > -1 && drain < fold
+function truncatedIds(result: StepOutcome): string[] | undefined {
+  return result.evidence?.retrievalTrace?.truncated.map(({ recordId }) => recordId)
 }
 
-/** The plausible wrong placement, built by surgery on the REAL source: the drain lifted out of
- *  position and re-inserted immediately after the fold. Never a hand-written synthetic source —
- *  the control has to reject the file that could actually exist. */
-function withDrainBelowTheFold(text: string): string {
-  const lifted = text.replace(DRAIN_CALL, 'recorder.recordCautionsLater()')
-  const foldEnd = lifted.indexOf(FOLD_CALL) + FOLD_CALL.length
-  return `${lifted.slice(0, foldEnd)}\n      ${DRAIN_CALL}\n${lifted.slice(foldEnd)}`
-}
-
-// Pins the shape of each throw (a re-raise after the abort re-check, or `throw new`), not a count.
-const RE_RAISE = /^throw\s+([A-Za-z_$][\w$]*)\s*;?\s*\}*\s*$/
-const CONSTRUCTED_THROW = /^throw\s+new\s+[A-Za-z_$][\w$]*\s*\(/
-/** The abort re-check must sit IMMEDIATELY above the re-raise: anchored at the window's end, with
- *  the bound identifier backreferenced through the test and the return. Whitespace is collapsed and
- *  the separators are optional, so the SHAPE is what is pinned and not the file's current line
- *  breaks — a conforming re-raise written on one line is accepted (controlled for below). */
-const ABORT_RECHECK = /const (\w+) = checkAbort\(\);? if \( ?\1 ?\) \{? ?return \1;? ?\}? ?$/
-/** Wide enough for the idiom (~90 chars once whitespace is collapsed) with room to spare; the
- *  regex anchors from `const … = checkAbort()`, so a window that slices mid-token is harmless. */
-const IDIOM_WINDOW = 240
-
-function throwIdiomViolations(text: string): string[] {
-  const violations: string[] = []
-  const throwStatements = /\bthrow\b[^\n]*/g
-  let match: RegExpExecArray | null
-  while ((match = throwStatements.exec(text)) !== null) {
-    const statement = match[0].trim()
-    if (CONSTRUCTED_THROW.test(statement)) continue
-    if (!RE_RAISE.test(statement)) {
-      violations.push(`throw shape outside the disclosed set: ${statement}`)
-      continue
-    }
-    const preceding = text.slice(Math.max(0, match.index - IDIOM_WINDOW), match.index)
-      .replace(/\s+/g, ' ')
-    if (!ABORT_RECHECK.test(preceding)) {
-      violations.push(`re-raise outside the abort re-check idiom: ${statement}`)
-    }
+// The first observation after the failed action aborts the run, before the next planning turn.
+function abortsAfterFailedAction(abort: () => void): PlatformAdapter {
+  const adapter = makeAdapter({ executeResults: [ACTION_FAILED] })
+  const observe = adapter.observe.bind(adapter)
+  const execute = adapter.execute.bind(adapter)
+  let executed = 0
+  adapter.execute = async (action, options) => {
+    executed++
+    return execute(action, options)
   }
-  return violations
+  adapter.observe = async () => {
+    if (executed > 0) abort()
+    return observe()
+  }
+  return adapter
 }
 
-function throwStatementsOf(text: string, shape: RegExp): string[] {
-  return (text.match(/\bthrow\b[^\n]*/g) ?? []).map((s) => s.trim()).filter((s) => shape.test(s))
-}
+describe('every way a step ends carries the staged ledger in its evidence', () => {
+  it('a cancel seen in the observation before the next turn', async () => {
+    const controller = new AbortController()
+    const result = await executeStep(
+      'Click Log in',
+      {
+        ...ports([stagedServe([cut('cancel-served', 1, 0.9)], [cut('cancel-cut', 4, 0.3)])]),
+        adapter: abortsAfterFailedAction(() => controller.abort()),
+        abortSignal: controller.signal,
+      },
+      makeStepContext({ testName: 'Checkout Flow' }),
+    )
 
-describe('the terminal drain sits at the ONE funnel every exit routes through', () => {
-  const source = statementsOf(readFileSync(join(loopDir, 'index.ts'), 'utf8'))
+    expect(result.status).toBe('cancelled')
+    expect(result.error).toBe('The run was cancelled before this step finished.')
+    expect(truncatedIds(result)).toEqual(['cancel-served', 'cancel-cut'])
+    expect(result.evidence?.retrievalTrace?.servedLines).toEqual([])
+  })
 
-  it('evidence is folded in exactly one place, and every terminal builder routes there', () => {
-    // The convergence: one fold, so any terminal path's evidence passes whatever precedes it.
-    expect(occurrences(source, 'recorder.finalize(')).toBe(1)
+  it('a timeout abort seen in the observation before the next turn', async () => {
+    const controller = new AbortController()
+    const reason = createTimeoutAbortReason('step', 250)
+    const result = await executeStep(
+      'Click Log in',
+      {
+        ...ports([stagedServe([cut('timeout-served', 1, 0.9)], [cut('timeout-cut', 4, 0.3)])]),
+        adapter: abortsAfterFailedAction(() => controller.abort(reason)),
+        abortSignal: controller.signal,
+      },
+      makeStepContext({ testName: 'Checkout Flow' }),
+    )
 
-    // The three terminal builders are single-expression `finish` calls, so all their call sites —
-    // however many there are today — inherit the drain by construction.
-    for (const builder of [
-      "const success = (): StepResult => finish('passed'",
-      "const failure = (error: string): StepResult => finish('failed'",
-      "const cancelled = (): StepResult => finish('cancelled'",
-    ]) {
-      expect(occurrences(source, builder)).toBe(1)
+    expect(result.status).toBe('failed')
+    expect(result.error).toBe(reason.message)
+    expect(truncatedIds(result)).toEqual(['timeout-served', 'timeout-cut'])
+    expect(result.evidence?.retrievalTrace?.servedLines).toEqual([])
+  })
+
+  it('the step deadline passing during the failed action', async () => {
+    // The failed action moves the step's clock past its deadline, so no real wait is needed.
+    let now = performance.now()
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    try {
+      const adapter = makeAdapter({ executeResults: [ACTION_FAILED] })
+      const execute = adapter.execute.bind(adapter)
+      adapter.execute = async (action, options) => {
+        now += 2_000
+        return execute(action, options)
+      }
+      const result = await executeStep(
+        'Click Log in',
+        {
+          ...ports([stagedServe([cut('deadline-served', 1, 0.9)], [cut('deadline-cut', 4, 0.3)])]),
+          adapter,
+          stepTimeout: 1_000,
+        },
+        makeStepContext({ testName: 'Checkout Flow' }),
+      )
+
+      expect(result.status).toBe('failed')
+      expect(result.error).toBe('Step timed out after 1000ms')
+      expect(result.evidence?.conditionVerdicts?.ending).toBe('timeout')
+      expect(truncatedIds(result)).toEqual(['deadline-served', 'deadline-cut'])
+      expect(result.evidence?.retrievalTrace?.servedLines).toEqual([])
+    } finally {
+      clock.mockRestore()
     }
   })
 
-  it('the staged caution ledger drains BEFORE the fold, beside the other backstop drains', () => {
-    const drain = source.indexOf('recorder.recordServedCautions([], pendingCautions.trace)')
-    const readTraceDrain = source.indexOf('recorder.recordServedReadTraces(ports.drainMemoryReadTraces')
-    const fold = source.indexOf('recorder.finalize(')
-
-    expect(drain).toBeGreaterThan(-1)
-    expect(readTraceDrain).toBeGreaterThan(-1)
-    // Between the existing no-loss backstop drains and the fold: a drain after the fold would
-    // record into evidence nobody reads again.
-    expect(drain).toBeGreaterThan(readTraceDrain)
-    expect(fold).toBeGreaterThan(drain)
-
-    // The same ordering, stated once as a predicate so the controls below can run THIS expression
-    // rather than a re-derivation of it.
-    expect(drainPrecedesFold(source)).toBe(true)
-
-    // The misplaced source keeps both needles once, so a rejection here is about order alone.
-    const misplaced = withDrainBelowTheFold(source)
-    expect(occurrences(misplaced, DRAIN_CALL)).toBe(1)
-    expect(occurrences(misplaced, FOLD_CALL)).toBe(1)
-    expect(drainPrecedesFold(misplaced)).toBe(false)
-
-    // A predicate that says the drain is in place for a text with no drain measures nothing.
-    expect(drainPrecedesFold('')).toBe(false)
-  })
-
-  it('the drain is a SECOND sanctioned call shape, not a licence for a third', () => {
-    // Neither sanctioned call shape constructs a trace, so a fabricated-trace call still fails.
-    expect(occurrences(source, 'recorder.recordServedCautions(injected, cautionsForTurn.trace)')).toBe(1)
-    expect(occurrences(source, 'recorder.recordServedCautions([], pendingCautions.trace)')).toBe(1)
-    // Exactly two call sites in the whole file — a third would be a serve nobody attributed.
-    expect(occurrences(source, 'recorder.recordServedCautions(')).toBe(2)
-  })
-
-  it('every throw-shaped exit is a re-raise after a missed abort re-check', () => {
-    // The disclosure in the backstop comment, measured. No count is pinned anywhere below.
-    expect(throwIdiomViolations(source)).toEqual([])
-
-    // NON-VACUITY: an empty file would satisfy the line above. Both disclosed arms are populated,
-    // asserted as "there is at least one", never as "there are N" — the number is free to move.
-    expect(throwStatementsOf(source, RE_RAISE).length).toBeGreaterThan(0)
-    expect(throwStatementsOf(source, CONSTRUCTED_THROW).length).toBeGreaterThan(0)
-    // The re-raises do not all share one identifier, so the scan cannot be passing by matching a
-    // single hard-coded name: `throw err` is the common spelling, `throw verifyError` is not.
-    expect(new Set(throwStatementsOf(source, RE_RAISE)).size).toBeGreaterThan(1)
-
-    // POSITIVE CONTROL 1 — the realistic wrong edit: an existing site's abort re-check deleted, so
-    // an abort would be re-raised as a failure instead of returning the cancellation.
-    const unguarded = source.replace(
-      'const abortDuringVerify = checkAbort()\n        if (abortDuringVerify) return abortDuringVerify\n        throw verifyError',
-      'throw verifyError',
+  it('the planning-turn limit reached before the next turn', async () => {
+    const result = await executeStep(
+      'Click Log in',
+      {
+        ...ports(
+          [stagedServe([cut('turns-served', 1, 0.9)], [cut('turns-cut', 4, 0.3)])],
+          { executeResults: [ACTION_FAILED] },
+        ),
+        plannerConfig: { maxActions: 10, maxPlanningTurns: 1, previousStepCount: 0 },
+      },
+      makeStepContext({ testName: 'Checkout Flow' }),
     )
-    expect(unguarded).not.toBe(source) // the mutation landed; a no-op replace would prove nothing
-    expect(throwIdiomViolations(unguarded)).toEqual([
-      're-raise outside the abort re-check idiom: throw verifyError',
+
+    expect(result.status).toBe('failed')
+    expect(result.error).toContain('Stopped: planning-turn limit reached')
+    expect(result.evidence?.limitStop?.limit).toBe('planning-turns')
+    expect(truncatedIds(result)).toEqual(['turns-served', 'turns-cut'])
+    expect(result.evidence?.retrievalTrace?.servedLines).toEqual([])
+  })
+
+  it('the planner giving up in the next turn, which records the ledger it was handed', async () => {
+    const result = await executeStep(
+      'Click Log in',
+      ports([stagedServe([cut('give-up-served', 1, 0.9)], [cut('give-up-cut', 4, 0.3)])], {
+        executeResults: [ACTION_FAILED],
+        plans: [
+          makeActionPlan({ action: { type: 'click', ref: 'e2' } }),
+          makeActionPlan({
+            reasoning: 'The Log in button never responds',
+            stepComplete: false,
+            stepFailed: true,
+          }),
+        ],
+      }),
+      makeStepContext({ testName: 'Checkout Flow' }),
+    )
+
+    expect(result.status).toBe('failed')
+    expect(result.error).toBe('Step failed: The Log in button never responds')
+    expect(truncatedIds(result)).toEqual(['give-up-served', 'give-up-cut'])
+    expect(result.evidence?.retrievalTrace?.servedLines).toEqual([])
+  })
+})
+
+const BRIEF_ANCHORS = [{ t: 'page' as const, route: '/login' }]
+const CAUTION_ANCHORS = [{ t: 'page' as const, route: '/checkout' }]
+
+const BRIEF_LINE: BriefLine = {
+  id: asRecordId('brief-served-line'),
+  kind: 'fact',
+  summary: 'The Log in button sits below the password field.',
+  trust: 0.9,
+  status: 'active',
+  servedAsCanary: false,
+  tier: 'L1',
+}
+
+const SERVED_BRIEF_BLOCK: BriefBlock = {
+  tiers: { L0: '', L1: BRIEF_LINE.summary, L2: '' },
+  lines: [BRIEF_LINE],
+  truncation: '',
+  admissions: [
+    servingRecordMetadata({ id: BRIEF_LINE.id, anchors: BRIEF_ANCHORS, renderedCost: 1 }),
+  ],
+}
+
+const BRIEF_TRACE: ServedRetrievalTraceV1 = {
+  schemaVersion: RETRIEVAL_TRACE_SCHEMA_VERSION,
+  servedLines: [cut('brief-served-line', 1, 0.91)],
+  truncated: [cut('brief-cut-line', 6, 0.14)],
+}
+
+const CAUTION_LINE: CautionLine = {
+  id: asRecordId('caution-served-line'),
+  anchors: CAUTION_ANCHORS,
+  summary: 'The first click on Log in is often swallowed by an overlay.',
+}
+
+const CAUTION_BLOCK: CautionBlock = {
+  cautions: [CAUTION_LINE],
+  budgetUsed: 1,
+  admissions: [
+    servingRecordMetadata({ id: CAUTION_LINE.id, anchors: CAUTION_ANCHORS, renderedCost: 1 }),
+  ],
+}
+
+const CAUTION_TRACE: ServedRetrievalTraceV1 = {
+  schemaVersion: RETRIEVAL_TRACE_SCHEMA_VERSION,
+  servedLines: [cut('caution-served-line', 1, 0.83)],
+  truncated: [cut('caution-cut-line', 3, 0.27)],
+}
+
+describe('the trace the reader serves is the trace the evidence records', () => {
+  it('one failed action and one replan record exactly the lines the reader served', async () => {
+    const getRunBrief = vi.fn(() => servedBrief(SERVED_BRIEF_BLOCK, BRIEF_TRACE))
+    const getCautions = vi.fn(() => servedCautions(CAUTION_BLOCK, CAUTION_TRACE))
+    const reader: KnowledgeHintReader = {
+      getRunBrief,
+      search: () => [],
+      read: () => { throw new Error('not used') },
+      getCautions,
+      getProcedure: () => undefined,
+      emitCanaryOutcome: () => {},
+    }
+    const scripted = makePlanner([
+      makeActionPlan({ action: { type: 'click', ref: 'e2' } }),
+      makeActionPlan({ action: { type: 'click', ref: 'e1' } }),
     ])
+    let planningTurns = 0
+    const planner: Planner = {
+      plan: (...args) => {
+        planningTurns++
+        return scripted.plan(...args)
+      },
+    }
 
-    // POSITIVE CONTROL 2 — the new exit a later reader adds without the idiom.
-    expect(throwIdiomViolations(`${source}\n  } catch (err) {\n    throw err\n  }\n`))
-      .toEqual(['re-raise outside the abort re-check idiom: throw err'])
+    const result = await executeStep(
+      'Click Log in',
+      { ...ports([noCautions()]), planner, knowledgeReader: reader },
+      makeStepContext({ testName: 'Checkout Flow' }),
+    )
+    const failedActions = result.evidence?.subActions.filter(({ result: r }) => !r.success)
 
-    // POSITIVE CONTROL 3 — a throw shape outside the disclosed set. It reds not because it is
-    // wrong but because the comment no longer describes the file, which is the whole point.
-    expect(throwIdiomViolations(`${source}\n    throw makeStepError()\n`))
-      .toEqual(['throw shape outside the disclosed set: throw makeStepError()'])
-
-    // A further conforming site must stay silent, so the scan pins a shape, not a membership list.
-    const oneMoreConformingSite = `${source}\n  } catch (err) {\n    const abortLater = checkAbort()\n    if (abortLater) return abortLater\n    throw err\n  }\n`
-    expect(throwIdiomViolations(oneMoreConformingSite)).toEqual([])
-    expect(throwStatementsOf(oneMoreConformingSite, RE_RAISE).length)
-      .toBe(throwStatementsOf(source, RE_RAISE).length + 1)
-
-    // The same site on one line must stay silent, or the scan pins line breaks, not the idiom.
-    expect(throwIdiomViolations(
-      `${source}\n  try { risky() } catch (err) { const abortInline = checkAbort(); if (abortInline) return abortInline; throw err }\n`,
-    )).toEqual([])
+    expect(result.status).toBe('passed')
+    expect(planningTurns).toBe(2)
+    expect(failedActions).toHaveLength(1)
+    expect(getRunBrief).toHaveBeenCalledTimes(planningTurns)
+    expect(getCautions).toHaveBeenCalledTimes(failedActions!.length)
+    expect(result.evidence?.retrievalTrace).toEqual({
+      schemaVersion: RETRIEVAL_TRACE_SCHEMA_VERSION,
+      servedLines: [...BRIEF_TRACE.servedLines, ...CAUTION_TRACE.servedLines],
+      truncated: [...BRIEF_TRACE.truncated, ...CAUTION_TRACE.truncated],
+    })
+    expect(result.evidence?.servedBrief.channel1).toEqual(SERVED_BRIEF_BLOCK.lines)
+    expect(result.evidence?.servedBrief.channel3).toEqual([CAUTION_LINE])
+    expect(result.evidence?.servedBrief.briefDigest)
+      .toBe(computeBriefDigest({ ...result.evidence!.servedBrief, briefDigest: '' }))
   })
 })
