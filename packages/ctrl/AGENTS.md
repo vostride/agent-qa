@@ -9,14 +9,20 @@ loop and the platform adapters share.
   sources or tests, and never calls a model provider.
 - The main entry holds the shared helpers, such as key conversion:
   `convertKeysForPlatform` and `isMacPlatform`.
-- The `./adapter` entry holds what a platform adapter needs: the remote
-  heartbeat, `createRemoteHeartbeat` and its types and bounds.
+- The `./adapter` entry holds what a platform adapter needs: the
+  `PlatformAdapter` port with its action, result, config and capability types,
+  the console, network and accessibility entry types, remote leases, the remote
+  session registry and refusal memory, the snapshot live stream, and the remote
+  heartbeat.
+- Import the `PlatformAdapter` port from `./adapter`. It is the only path that
+  exports it; the main entry exports nothing from `adapter/`.
 
 ## Read First
 
 - `package.json`
 - `src/index.ts`
 - `src/adapter/index.ts`
+- `src/adapter/platform.ts`
 - `src/ownership-contract.ts`
 
 ## Commands
