@@ -6,6 +6,7 @@ import {
   NODE_BUILTINS,
   classifySpecifier,
   configFilesFor,
+  everySourceFileFor,
   extractSpecifiers,
   sourceFilesFor,
   specifiersInSource,
@@ -161,6 +162,33 @@ describe('sourceFilesFor', () => {
     const repoRoot = tempRoot('agent-qa-arch-source-empty-')
 
     expect(sourceFilesFor('packages/missing', repoRoot)).toEqual([])
+  })
+})
+
+describe('everySourceFileFor', () => {
+  it('returns test files and the ownership contract beside the sources', () => {
+    const repoRoot = tempRoot('agent-qa-arch-every-source-')
+    const packageDir = 'packages/fixture'
+    const packageRoot = join(repoRoot, packageDir)
+    mkdirSync(join(packageRoot, 'src', '__tests__'), { recursive: true })
+    writeFileSync(join(packageRoot, 'src', 'index.ts'), 'export const ok = true\n')
+    writeFileSync(join(packageRoot, 'src', 'ownership-contract.ts'), 'export const contract = {}\n')
+    writeFileSync(join(packageRoot, 'src', '__tests__', 'index.test.ts'), 'it("works", () => {})\n')
+
+    expect(sourceFilesFor(packageDir, repoRoot)).not.toContain(
+      join(packageRoot, 'src', '__tests__', 'index.test.ts'),
+    )
+    expect(everySourceFileFor(packageDir, repoRoot)).toEqual([
+      join(packageRoot, 'src', '__tests__', 'index.test.ts'),
+      join(packageRoot, 'src', 'index.ts'),
+      join(packageRoot, 'src', 'ownership-contract.ts'),
+    ])
+  })
+
+  it('returns an empty list when a package has no src directory', () => {
+    const repoRoot = tempRoot('agent-qa-arch-every-source-empty-')
+
+    expect(everySourceFileFor('packages/missing', repoRoot)).toEqual([])
   })
 })
 

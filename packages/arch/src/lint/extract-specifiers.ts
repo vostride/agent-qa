@@ -91,6 +91,17 @@ export function sourceFilesFor(packageDir: string, repoRoot: string): string[] {
     .map(file => join(packageRoot, file))
 }
 
+export function everySourceFileFor(packageDir: string, repoRoot: string): string[] {
+  const packageRoot = join(repoRoot, packageDir)
+  if (!existsSync(join(packageRoot, 'src'))) {
+    return []
+  }
+
+  return globSync('src/**/*.{ts,tsx,css,mjs,cjs,js}', { cwd: packageRoot })
+    .sort()
+    .map(file => join(packageRoot, file))
+}
+
 export function configFilesFor(packageDir: string, repoRoot: string): string[] {
   const packageRoot = join(repoRoot, packageDir)
   if (!existsSync(packageRoot)) {
