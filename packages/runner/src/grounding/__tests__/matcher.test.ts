@@ -184,6 +184,36 @@ describe('matchDescriptor — prior-ElementInfo hierarchy disambiguation', () =>
 
     expect(result).toEqual<MatchResult>({ kind: 'resolved', ref: asRef('e10') })
   })
+
+  it("joins an ancestor's role and name with a single NUL, so only a NUL inside one of them can make two different parents the same link", () => {
+    function matchUnder(
+      priorParent: readonly [string, string],
+      candidateParent: readonly [string, string],
+    ): MatchResult {
+      const elements = [
+        element('e20', candidateParent[0], candidateParent[1]),
+        element('e21', 'region', 'unrelated'),
+        element('e10', 'button', 'submit', { parentRef: 'e20' }),
+        element('e11', 'button', 'submit', { parentRef: 'e21' }),
+      ]
+      const priorTarget = element('e5', 'button', 'submit', { parentRef: 'e2' })
+      const priorElements = [element('e2', priorParent[0], priorParent[1]), priorTarget]
+
+      return match({
+        descriptor: { role: 'button', nameNormalized: 'submit' },
+        elements,
+        prior: { target: priorTarget, elements: priorElements },
+      })
+    }
+    const both: MatchResult = { kind: 'ambiguous', candidates: [asRef('e10'), asRef('e11')] }
+
+    expect(matchUnder(['a', 'b\0c'], ['a\0b', 'c'])).toEqual<MatchResult>({
+      kind: 'resolved',
+      ref: asRef('e10'),
+    })
+    expect(matchUnder(['ab', 'c'], ['a', 'bc'])).toEqual<MatchResult>(both)
+    expect(matchUnder(['a b', 'c'], ['a', 'b c'])).toEqual<MatchResult>(both)
+  })
 })
 
 describe('matchDescriptor — repeated labels and stray positions', () => {
