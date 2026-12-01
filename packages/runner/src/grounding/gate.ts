@@ -4,9 +4,6 @@ import { matchDescriptor } from './matcher.js'
 import type { DescriptorInput, MatchResult } from './matcher.js'
 import { assembleLadder, runLadder } from './rungs.js'
 import type { GroundingRung, RungRequest } from './rungs.js'
-import { toGroundedLocator } from '../cache/value.js'
-import type { GroundedLocator } from '../cache/value.js'
-import type { Action } from '../platform.js'
 import { GroundingError, groundingError } from '../tools/errors.js'
 import type { StatedTarget, StatedTargetLane, StatedTargets } from './stated-target.js'
 import type { ElementInfo, GroundingAttempt, Ref, ScreenState } from '@vostride/agent-qa-schema'
@@ -41,16 +38,14 @@ export interface GroundActionPlanInput {
 
 /**
  * The gate result. `ok: true` carries a fully-grounded, execution-shape action (every
- * element field a ref, no target field surviving) plus the §A8 attempts trail and an
- * optional descriptor-only locator derived for the evidence block; `ok: false` carries the
- * structured GroundingError and the attempts recorded before the failure.
+ * element field a ref, no target field surviving) plus the §A8 attempts trail; `ok: false`
+ * carries the structured GroundingError and the attempts recorded before the failure.
  */
 export type GateResult =
   | {
       ok: true
       action: Record<string, unknown>
       attempts: GroundingAttempt[]
-      descriptor?: GroundedLocator
       /** The planner's stated target per element lane, kept for the pre-dispatch check. */
       statedTargets?: StatedTargets
     }
@@ -287,14 +282,10 @@ export function groundActionPlan(input: GroundActionPlanInput): GateResult {
   const coordError = coordBoundsError(toolName, draft, screenState)
   if (coordError !== undefined) return fail(coordError, attempts)
 
-  const descriptor =
-    toGroundedLocator(draft as unknown as Action, screenState.elements, statedTargets.ref)
-    ?? undefined
   return {
     ok: true,
     action: draft,
     attempts,
-    descriptor,
     ...(Object.keys(statedTargets).length > 0 ? { statedTargets } : {}),
   }
 }
