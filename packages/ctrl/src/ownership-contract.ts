@@ -9,6 +9,9 @@ export const AGENT_QA_CTRL_ALLOWED_RESPONSIBILITIES = [
   'the platform-adapter port with its config and capability types, remote leases and the snapshot live stream',
   'the tool registry, the bare action schemas and the grounding error',
   'the storage-state port that a save and a restore of storage state go through',
+  'deterministic grounding: the matcher, the gate, row text, strict match and the stated-target check',
+  'pure screen-state construction: the shared builder that assembles adapter observe output into schema screen contracts',
+  'the screen conformance cases and screen fixtures offered to tests',
 ] as const
 export const AGENT_QA_CTRL_FORBIDDEN_RESPONSIBILITIES = [
   'naming a model package or calling a model provider',
