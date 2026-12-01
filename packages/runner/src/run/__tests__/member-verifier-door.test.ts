@@ -74,7 +74,7 @@ function makeConfig(overrides: Partial<MemberRunConfig>): MemberRunConfig {
     verifierModel: fakeModel,
     testIndex: 0,
     abortSignal: new AbortController().signal,
-    plannerConfig: { maxActions: 10, maxPlanningTurns: 1 },
+    plannerConfig: { maxActions: 10, maxPlanningTurns: 1, previousStepCount: 5 },
     sink: {
       stepStarted: vi.fn(),
       loopEmitFor: () => ({ stepFinalized: vi.fn(), subActionRecorded: vi.fn() }),
