@@ -7,15 +7,23 @@ loop and the platform adapters share.
 
 - It names no model package (`ai`, `@ai-sdk/*`, `@vostride/agent-qa-model`), in
   sources or tests, and never calls a model provider.
-- The main entry holds the shared helpers, such as key conversion:
-  `convertKeysForPlatform` and `isMacPlatform`.
+- The package has three entries: the main entry, `./adapter` and `./testing`.
+- The main entry holds what the run loop and the adapters share: key
+  conversion, the tool registry with the bare action schemas and the grounding
+  error, the storage-state port, the screen builder (`buildScreenState`,
+  `renderScreenTree`, `stampCaptureMode`) and deterministic grounding (the
+  matcher, the gate `groundActionPlan`, row text, strict match and the
+  stated-target check).
 - The `./adapter` entry holds what a platform adapter needs: the
   `PlatformAdapter` port with its action, result, config and capability types,
   the console, network and accessibility entry types, remote leases, the remote
   session registry and refusal memory, the snapshot live stream, and the remote
   heartbeat.
+- The `./testing` entry holds what tests share: the screen fixtures
+  (`makeScreenState`, `makeInterimNodes`) and the screen conformance cases
+  (`screenConformanceCases`).
 - Import the `PlatformAdapter` port from `./adapter`. It is the only path that
-  exports it; the main entry exports nothing from `adapter/`.
+  exports it; the main entry exports nothing from `adapter/` or `testing/`.
 
 ## Read First
 
@@ -23,6 +31,7 @@ loop and the platform adapters share.
 - `src/index.ts`
 - `src/adapter/index.ts`
 - `src/adapter/platform.ts`
+- `src/testing/index.ts`
 - `src/ownership-contract.ts`
 
 ## Commands
