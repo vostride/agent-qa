@@ -4,7 +4,7 @@ export const AGENT_QA_ANDROID_PACKAGE_NAME = '@vostride/agent-qa-android'
 export const AGENT_QA_ANDROID_PACKAGE_DIR = 'packages/android'
 export const AGENT_QA_ANDROID_PACKAGE_CLASSES = ['adapter'] as const
 export const AGENT_QA_ANDROID_ALLOWED_RESPONSIBILITIES = [
-  'Appium UiAutomator2 android PlatformAdapter implementing the runner platform-adapter port',
+  'Appium UiAutomator2 android PlatformAdapter implementing the ctrl package platform-adapter port',
 ] as const
 export const AGENT_QA_ANDROID_FORBIDDEN_RESPONSIBILITIES = [
   'any knowledge-write path (add/confirm/supersede/deprecate/commit/promotion - the L2 forbidden surface)',
@@ -15,7 +15,6 @@ export const AGENT_QA_ANDROID_INTERNAL_DEPENDENCIES = [
   '@vostride/agent-qa-appium-runtime',
   '@vostride/agent-qa-core',
   '@vostride/agent-qa-ctrl',
-  '@vostride/agent-qa-runner',
   '@vostride/agent-qa-runner-local',
   '@vostride/agent-qa-schema',
 ] as const

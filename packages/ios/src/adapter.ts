@@ -3,13 +3,7 @@ import { startAppiumServer } from '@vostride/agent-qa-appium-runtime'
 import type {
   ActionsFor,
   ActionResult,
-  AppRegistryEntry,
-  FillRefusalMeta,
-  FillSubmitMeta,
-  FillVerdictMeta,
   ConsoleLogEntry,
-  Direction,
-  InterimNode,
   IOSDeviceType,
   LiveStreamCapability,
   PlatformAdapter,
@@ -19,22 +13,32 @@ import type {
   RemoteLease,
   RemoteLeaseEnded,
   RemotePlaceEvidence,
-  ScrollPrimitives,
-  SwipeSignal,
-} from '@vostride/agent-qa-runner'
+} from '@vostride/agent-qa-ctrl/adapter'
 import {
   assertNever,
-  buildScreenState,
-  compareFillReread,
   createRemoteHeartbeat,
   createSnapshotLiveStream,
   isPluginRemote,
   REMOTE_RELEASE_BOUND_MS,
+} from '@vostride/agent-qa-ctrl/adapter'
+import type {
+  AppRegistryEntry,
+  FillRefusalMeta,
+  FillSubmitMeta,
+  FillVerdictMeta,
+  Direction,
+  InterimNode,
+  ScrollPrimitives,
+  SwipeSignal,
+} from '@vostride/agent-qa-ctrl'
+import {
+  buildScreenState,
+  compareFillReread,
   resolveAppName,
   runDirectionScroll,
   runToEndScroll,
   runUntilVisibleLoop,
-} from '@vostride/agent-qa-runner'
+} from '@vostride/agent-qa-ctrl'
 import type { Ref, ScreenState } from '@vostride/agent-qa-schema'
 import { formatRemoteOrigin, remoteOrigin } from '@vostride/agent-qa-schema'
 import {

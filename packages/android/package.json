@@ -56,7 +56,6 @@
     "@vostride/agent-qa-appium-runtime": "workspace:*",
     "@vostride/agent-qa-core": "workspace:*",
     "@vostride/agent-qa-ctrl": "workspace:*",
-    "@vostride/agent-qa-runner": "workspace:*",
     "@vostride/agent-qa-runner-local": "workspace:*",
     "@vostride/agent-qa-schema": "workspace:*",
     "webdriverio": "10.1.0"
@@ -64,6 +63,7 @@
   "devDependencies": {
     "@types/node": "~24.19.2",
     "@vostride/agent-qa-arch": "workspace:*",
+    "@vostride/agent-qa-runner": "workspace:*",
     "tsdown": "~0.23.4",
     "typescript": "~7.0.2",
     "vitest": "~5.0.5"

@@ -4,8 +4,8 @@ import type {
   RemoteLeaseSource,
   RemoteRefusalMemory,
   RemoteSessionRegistry,
-  SecretResolver,
-} from '@vostride/agent-qa-runner'
+} from '@vostride/agent-qa-ctrl/adapter'
+import type { SecretResolver } from '@vostride/agent-qa-ctrl'
 
 export interface AndroidAdapterConfig extends PlatformConfig {
   appiumUrl?: string

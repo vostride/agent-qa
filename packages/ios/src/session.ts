@@ -24,8 +24,8 @@ import type {
   RemoteDeviceConnection,
   RemoteDeviceTest,
 } from '@vostride/agent-qa-core'
-import { isPluginRemote, RemoteRefusalError } from '@vostride/agent-qa-runner'
-import type { RemoteDeviceConfig, RemotePluginDeviceConfig } from '@vostride/agent-qa-runner'
+import { isPluginRemote, RemoteRefusalError } from '@vostride/agent-qa-ctrl/adapter'
+import type { RemoteDeviceConfig, RemotePluginDeviceConfig } from '@vostride/agent-qa-ctrl/adapter'
 import { connectionSecretNames, remoteLabel } from '@vostride/agent-qa-schema'
 import type { IOSAdapterConfig, IOSSessionOptions } from './types.js'
 
