@@ -7,7 +7,7 @@ export type StorageStateBlob = unknown
 export interface StorageStateReference {
   /** The caller-supplied slot name (as authored; the store slugs it before it becomes a path). */
   name: string
-  /** One-way fingerprint of the stored blob (the 343 `fingerprint()` idiom — identity, not the data). */
+  /** One-way fingerprint of the stored blob (the `fingerprint()` idiom — identity, not the data). */
   fingerprint: string
 }
 

@@ -1,4 +1,4 @@
-// Framework-free, because this module ships in the runner barrel.
+// Framework-free, because this module ships in the `./testing` entry.
 
 import { asRef, type ScreenState } from '@vostride/agent-qa-schema'
 import type { BuildScreenStateInput, InterimNode } from '../screen-builder.js'

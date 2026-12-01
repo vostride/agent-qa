@@ -2,13 +2,16 @@
 
 ## Scope
 
-This package owns the step loop and the run layer, run result and trace DTOs,
-and the read-only `KnowledgeHintReader` contract used by runner execution. It
-stays provider-neutral and storage-neutral.
+This package owns the step loop with the planner and the verifier, the run
+layer, run result and trace DTOs, and the read-only `KnowledgeHintReader`
+contract used by runner execution. It stays provider-neutral and
+storage-neutral.
 
 The `PlatformAdapter` port and the model-free modules live in
-`@vostride/agent-qa-ctrl`. The runner's re-exports of names that moved there
-are temporary and go once no package imports them through the runner.
+`@vostride/agent-qa-ctrl`, and the runner imports them from there. Its barrel
+re-exports the names that moved, by name, as a temporary bridge: no new ctrl
+name joins it, and it goes once no package imports a moved name through the
+runner.
 
 ## Read First
 
@@ -23,3 +26,6 @@ are temporary and go once no package imports them through the runner.
 - Test: `pnpm --filter @vostride/agent-qa-runner test`
 - Typecheck: `pnpm --filter @vostride/agent-qa-runner typecheck`
 - Build: `pnpm --filter @vostride/agent-qa-runner build`
+- A bare package test runs against the last-built `dist` of ctrl and the
+  other dependencies. Check through turbo, which rebuilds them first:
+  `pnpm exec turbo run typecheck test --filter=@vostride/agent-qa-runner`.

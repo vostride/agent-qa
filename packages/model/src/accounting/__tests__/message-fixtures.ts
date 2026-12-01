@@ -1,6 +1,6 @@
 // Framework-free deterministic `ModelMessage[]` fixture factory for the accounting suite.
 // CRITICAL: imports NOTHING from a test framework so all accounting test files reuse it
-// (mirrors runner/src/testing/screen-fixtures.ts). Every builder returns fresh objects
+// (mirrors ctrl/src/testing/screen-fixtures.ts). Every builder returns fresh objects
 // with fixed constants — no clock, no randomness — so repeated calls are deep-equal.
 
 import type { ModelMessage, ToolCallPart, ToolResultPart } from 'ai'
