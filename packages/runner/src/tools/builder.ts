@@ -3,9 +3,9 @@ import type { Tool, ToolSet } from 'ai'
 import { z } from 'zod'
 import type { Platform, ToolSurfaceEntry } from '@vostride/agent-qa-schema'
 import { workingMemoryEntrySchema } from '@vostride/agent-qa-schema'
-import { groundingError } from './errors.js'
-import type { ToolRegistry } from './registry.js'
-import type { ToolCategory } from './types.js'
+import { groundingError } from '@vostride/agent-qa-ctrl'
+import type { ToolRegistry } from '@vostride/agent-qa-ctrl'
+import type { ToolCategory } from '@vostride/agent-qa-ctrl'
 
 // Rides every action tool's envelope and is not a tool; closed enums reject unknown kinds.
 const rememberFieldSchema = z.array(workingMemoryEntrySchema).optional()
@@ -52,7 +52,7 @@ function withPlanFields(schema: z.ZodType): z.ZodType {
   return (schema as z.ZodObject<any>).extend(PLAN_FIELDS)
 }
 
-export { GroundingError as ToolValidationError } from './errors.js'
+export { GroundingError as ToolValidationError } from '@vostride/agent-qa-ctrl'
 
 export function buildTools(
   registry: ToolRegistry,

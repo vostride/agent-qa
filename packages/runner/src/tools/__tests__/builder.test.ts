@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { z } from 'zod'
-import { ToolRegistry } from '../registry.js'
-import { registerAllActions } from '../actions/index.js'
+import { ToolRegistry } from '@vostride/agent-qa-ctrl'
+import { registerAllActions } from '@vostride/agent-qa-ctrl'
 import { buildTools, toolCallToActionPlan } from '../builder.js'
-import { GroundingError } from '../errors.js'
+import { GroundingError } from '@vostride/agent-qa-ctrl'
 
 describe('buildTools', () => {
   let registry: ToolRegistry

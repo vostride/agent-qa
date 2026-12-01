@@ -4,7 +4,7 @@ import { matchDescriptor } from './matcher.js'
 import type { DescriptorInput, MatchResult } from './matcher.js'
 import { assembleLadder, runLadder } from './rungs.js'
 import type { GroundingRung, RungRequest } from './rungs.js'
-import { GroundingError, groundingError } from '../tools/errors.js'
+import { GroundingError, groundingError } from '@vostride/agent-qa-ctrl'
 import type { StatedTarget, StatedTargetLane, StatedTargets } from './stated-target.js'
 import type { ElementInfo, GroundingAttempt, Ref, ScreenState } from '@vostride/agent-qa-schema'
 

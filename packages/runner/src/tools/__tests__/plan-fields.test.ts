@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import type { z } from 'zod'
-import { ToolRegistry } from '../registry.js'
-import { registerAllActions } from '../actions/index.js'
+import { ToolRegistry } from '@vostride/agent-qa-ctrl'
+import { registerAllActions } from '@vostride/agent-qa-ctrl'
 import { buildTools, toolCallToActionPlan } from '../builder.js'
 
 const ENVELOPE = { reasoning: 'act', confidence: 0.9, stepComplete: false }

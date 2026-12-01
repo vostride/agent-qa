@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { z } from 'zod'
-import { ToolRegistry, EXPOSURE } from '../registry.js'
-import { registerAllActions } from '../actions/index.js'
+import { ToolRegistry, EXPOSURE } from '@vostride/agent-qa-ctrl'
+import { registerAllActions } from '@vostride/agent-qa-ctrl'
 import { toolCallToActionPlan } from '../builder.js'
-import type { ToolDefinition } from '../types.js'
+import type { ToolDefinition } from '@vostride/agent-qa-ctrl'
 import type { Platform } from '@vostride/agent-qa-schema'
 
 const platforms: Platform[] = ['web', 'android', 'ios']

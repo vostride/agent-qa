@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import type { Platform } from '@vostride/agent-qa-schema'
 
-import { ToolRegistry } from '../../tools/registry.js'
-import { EXPOSURE } from '../../tools/registry.js'
-import { registerAllActions } from '../../tools/actions/index.js'
+import { ToolRegistry } from '@vostride/agent-qa-ctrl'
+import { EXPOSURE } from '@vostride/agent-qa-ctrl'
+import { registerAllActions } from '@vostride/agent-qa-ctrl'
 import { toolCallToActionPlan } from '../../tools/builder.js'
 import type { PlatformAdapter, Action, ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import type { LoopPorts } from '../ports.js'

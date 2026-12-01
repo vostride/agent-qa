@@ -62,7 +62,7 @@ import type { Action, ActionResult, ExecuteOptions, OperationCaptureSupport } fr
 import type { StepResult, StepTrace, SubActionTrace, TokenUsage } from '../result.js'
 import { stampCaptureMode, type CaptureStamp } from '../screen-builder.js'
 import { normalizePointerActionForStep } from '../tools/pointer-action-normalization.js'
-import { defaultRegistry } from '../tools/registry.js'
+import { defaultRegistry } from '@vostride/agent-qa-ctrl'
 import { classifyStep } from '../cache/classify.js'
 import { buildCacheableStepInput } from '../cache/key.js'
 import { buildCachedPlanValue } from '../cache/value.js'

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { asRef } from '@vostride/agent-qa-schema'
 import type { ElementInfo, Ref, ScreenState } from '@vostride/agent-qa-schema'
 
-import { GroundingError } from '../../tools/errors.js'
+import { GroundingError } from '@vostride/agent-qa-ctrl'
 import { makeScreenState } from '../../testing/screen-fixtures.js'
 import { groundActionPlan } from '../gate.js'
 import type { GateResult, GroundActionPlanInput } from '../gate.js'

@@ -6,10 +6,10 @@ import { makeScreenState } from '../../testing/screen-fixtures.js'
 import { LLMPlanner } from '../../loop/planner.js'
 import type { PlanResult } from '../../loop/types.js'
 import { makeFakeTokenAccounting, makeStepContext } from '../../loop/__tests__/loop-harness.js'
-import { targetSchema } from '../actions/index.js'
+import { targetSchema } from '@vostride/agent-qa-ctrl'
 import { describeBoundSurface, toolCallToActionPlan } from '../builder.js'
 import { groundActionPlan } from '../../grounding/gate.js'
-import { GroundingError, groundingError } from '../errors.js'
+import { GroundingError, groundingError } from '@vostride/agent-qa-ctrl'
 import { defaultRegistry } from '../index.js'
 
 vi.mock('ai', async (importActual) => {

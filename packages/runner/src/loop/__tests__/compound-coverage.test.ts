@@ -17,8 +17,8 @@ import { resolveAppName } from '../../compound/app-resolution.js'
 import { executeStep } from '../index.js'
 import { buildAgentScreenState } from './screen-fixtures.js'
 import { makeActionPlan, makeStepContext, makeVerifier, makePlanner } from './loop-harness.js'
-import { ToolRegistry } from '../../tools/registry.js'
-import { registerAllActions } from '../../tools/actions/index.js'
+import { ToolRegistry } from '@vostride/agent-qa-ctrl'
+import { registerAllActions } from '@vostride/agent-qa-ctrl'
 
 function node(name: string, opts: Partial<InterimNode> = {}): InterimNode {
   return { role: 'text', name, ...opts }

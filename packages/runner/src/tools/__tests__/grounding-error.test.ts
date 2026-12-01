@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { ToolRegistry } from '../registry.js'
-import { registerAllActions } from '../actions/index.js'
+import { ToolRegistry } from '@vostride/agent-qa-ctrl'
+import { registerAllActions } from '@vostride/agent-qa-ctrl'
 import { toolCallToActionPlan } from '../builder.js'
-import { GroundingError, groundingError } from '../errors.js'
+import { GroundingError, groundingError } from '@vostride/agent-qa-ctrl'
 
 function buildRegistry(): ToolRegistry {
   const registry = new ToolRegistry()
