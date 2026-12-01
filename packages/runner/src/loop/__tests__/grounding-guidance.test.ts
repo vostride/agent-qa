@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { buildSystemPrompt } from '../prompts.js'
 import { defaultRegistry } from '../../tools/index.js'
-import { groundingError } from '../../tools/errors.js'
+import { groundingError } from '@vostride/agent-qa-ctrl'
 
 // The STATED TARGET paragraph runs from its header to the next numbered rule.
 function targetDescriptorGuidance(platform: 'web' | 'android' | 'ios'): string {

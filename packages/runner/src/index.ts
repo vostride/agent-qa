@@ -387,6 +387,6 @@ export {
   toolCallToActionPlan,
 } from './tools/index.js'
 export type { ToolDefinition, ToolCategory } from './tools/index.js'
-export { EXPOSURE } from './tools/registry.js'
+export { EXPOSURE } from '@vostride/agent-qa-ctrl'
 export { normalizePointerActionForStep } from './tools/pointer-action-normalization.js'
 export { convertKeysForPlatform, isMacPlatform } from '@vostride/agent-qa-ctrl'

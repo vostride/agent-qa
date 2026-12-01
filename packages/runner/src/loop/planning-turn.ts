@@ -13,7 +13,7 @@ import type { StatedTargets } from '../grounding/stated-target.js'
 import type { TokenUsage } from '../result.js'
 import type { LoopScopedLogger } from './ports.js'
 import { toolCallToActionPlan } from '../tools/builder.js'
-import type { ToolRegistry } from '../tools/registry.js'
+import type { ToolRegistry } from '@vostride/agent-qa-ctrl'
 import { bindApiToolNames } from './api-tool-names.js'
 
 // Channel 2's search and read take a call each, and one retry pair must fit in the same turn.
