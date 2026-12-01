@@ -5,6 +5,7 @@ import { AGENT_QA_ANDROID_OWNERSHIP_CONTRACT } from '../../android/src/ownership
 import { AGENT_QA_APPIUM_RUNTIME_OWNERSHIP_CONTRACT } from '../../appium-runtime/src/ownership-contract.js'
 import { AGENT_QA_CLI_OWNERSHIP_CONTRACT } from '../../cli/src/ownership-contract.js'
 import { AGENT_QA_CORE_OWNERSHIP_CONTRACT } from '../../core/src/ownership-contract.js'
+import { AGENT_QA_CTRL_OWNERSHIP_CONTRACT } from '../../ctrl/src/ownership-contract.js'
 import { AGENT_QA_DASHBOARD_OWNERSHIP_CONTRACT } from '../../dashboard-server/src/ownership-contract.js'
 import { AGENT_QA_DASHBOARD_UI_OWNERSHIP_CONTRACT } from '../../dashboard-ui/src/ownership-contract.js'
 import { AGENT_QA_EVAL_OWNERSHIP_CONTRACT } from '../../eval/src/ownership-contract.js'
@@ -35,6 +36,7 @@ export const ARCH_MANIFEST = {
     AGENT_QA_AGENT_OWNERSHIP_CONTRACT,
     AGENT_QA_AGENT_LOCAL_OWNERSHIP_CONTRACT,
     AGENT_QA_SCHEMA_OWNERSHIP_CONTRACT,
+    AGENT_QA_CTRL_OWNERSHIP_CONTRACT,
     AGENT_QA_MODEL_OWNERSHIP_CONTRACT,
     AGENT_QA_RUNNER_OWNERSHIP_CONTRACT,
     AGENT_QA_SAFETY_OWNERSHIP_CONTRACT,

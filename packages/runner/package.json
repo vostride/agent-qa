@@ -53,6 +53,7 @@
     "regen:sequential-baseline": "vitest run src/run/__tests__/run-shell.concurrency.test.ts -u"
   },
   "dependencies": {
+    "@vostride/agent-qa-ctrl": "workspace:*",
     "@vostride/agent-qa-safety": "workspace:*",
     "@vostride/agent-qa-schema": "workspace:*",
     "ai": "7.0.159",

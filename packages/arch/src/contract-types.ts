@@ -10,6 +10,7 @@ export type PackageClass =
   | 'pluginKit'
   | 'plugin'
   | 'transitional'
+  | 'modelFree'
 
 export interface LedgerEntry {
   rule: PackageClass
@@ -102,5 +103,9 @@ export const PACKAGE_CLASS_RULES = {
   transitional: {
     allowed: ['declared migration debt carried only by ledger entries'],
     forbidden: ['any class-rule violation not listed on the package ledger'],
+  },
+  modelFree: {
+    allowed: ['code that never names a model package'],
+    forbidden: ['ai', `${PROVIDER_SDK_FORBIDDEN_PREFIX}*`, '@vostride/agent-qa-model'],
   },
 } as const satisfies Record<PackageClass, { allowed: readonly string[]; forbidden: readonly string[] }>

@@ -1,0 +1,26 @@
+import type { OwnershipContract } from '@vostride/agent-qa-arch'
+
+export const AGENT_QA_CTRL_PACKAGE_NAME = '@vostride/agent-qa-ctrl'
+export const AGENT_QA_CTRL_PACKAGE_DIR = 'packages/ctrl'
+export const AGENT_QA_CTRL_PACKAGE_CLASSES = ['storageNeutral', 'modelFree'] as const
+export const AGENT_QA_CTRL_ALLOWED_RESPONSIBILITIES = [
+  'the remote heartbeat that platform adapters run against a remote session',
+  'key conversion for platform adapters',
+] as const
+export const AGENT_QA_CTRL_FORBIDDEN_RESPONSIBILITIES = [
+  'naming a model package or calling a model provider',
+  'filesystem, database, or process access',
+  'concrete platform-adapter implementations',
+] as const
+export const AGENT_QA_CTRL_EXTERNAL_DEPENDENCIES = [] as const
+export const AGENT_QA_CTRL_INTERNAL_DEPENDENCIES = [] as const
+
+export const AGENT_QA_CTRL_OWNERSHIP_CONTRACT = {
+  packageName: AGENT_QA_CTRL_PACKAGE_NAME,
+  packageDir: AGENT_QA_CTRL_PACKAGE_DIR,
+  packageClasses: AGENT_QA_CTRL_PACKAGE_CLASSES,
+  allowedResponsibilities: AGENT_QA_CTRL_ALLOWED_RESPONSIBILITIES,
+  forbiddenResponsibilities: AGENT_QA_CTRL_FORBIDDEN_RESPONSIBILITIES,
+  externalDependencies: AGENT_QA_CTRL_EXTERNAL_DEPENDENCIES,
+  internalDependencies: AGENT_QA_CTRL_INTERNAL_DEPENDENCIES,
+} as const satisfies OwnershipContract

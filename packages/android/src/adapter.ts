@@ -18,7 +18,6 @@ import type {
   PlatformConfig,
   RecordingCapability,
   RemoteDeviceConfig,
-  RemoteHeartbeat,
   RemoteLease,
   RemoteLeaseEnded,
   RemotePlaceEvidence,
@@ -30,7 +29,6 @@ import {
   assertNever,
   buildScreenState,
   compareFillReread,
-  createRemoteHeartbeat,
   createSnapshotLiveStream,
   isPluginRemote,
   REMOTE_RELEASE_BOUND_MS,
@@ -39,6 +37,8 @@ import {
   runToEndScroll,
   runUntilVisibleLoop,
 } from '@vostride/agent-qa-runner'
+import type { RemoteHeartbeat } from '@vostride/agent-qa-ctrl/adapter'
+import { createRemoteHeartbeat } from '@vostride/agent-qa-ctrl/adapter'
 import type { ElementLabels, ElementState, Ref, ScreenState } from '@vostride/agent-qa-schema'
 import { formatRemoteOrigin, remoteOrigin } from '@vostride/agent-qa-schema'
 import {

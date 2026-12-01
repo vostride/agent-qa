@@ -55,6 +55,7 @@
   "dependencies": {
     "@vostride/agent-qa-appium-runtime": "workspace:*",
     "@vostride/agent-qa-core": "workspace:*",
+    "@vostride/agent-qa-ctrl": "workspace:*",
     "@vostride/agent-qa-runner": "workspace:*",
     "@vostride/agent-qa-runner-local": "workspace:*",
     "@vostride/agent-qa-schema": "workspace:*",
