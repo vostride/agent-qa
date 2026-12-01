@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   builtPackageSourceMapErrors,
   copiedSkillErrors,
+  ctrlPackageErrors,
   danglingSourceMapUrls,
   pluginPackageErrors,
   sourceSkillNames,
@@ -197,6 +198,63 @@ test('a plugin package without exports or a manifest is refused', () => {
     `${name} must export only ./package.json`,
     `${name} agent-qa.plugin must be a remote plugin manifest`,
   ])
+})
+
+function distEntry(subpath) {
+  return {
+    import: { types: `./dist/${subpath}.d.ts`, default: `./dist/${subpath}.js` },
+    require: { types: `./dist/${subpath}.d.cts`, default: `./dist/${subpath}.cjs` },
+  }
+}
+
+function ctrlRecord(overrides = {}) {
+  const pkg = {
+    name: '@vostride/agent-qa-ctrl',
+    version: '0.3.12',
+    private: false,
+    type: 'module',
+    exports: {
+      '.': distEntry('index'),
+      './adapter': distEntry('adapter'),
+      './testing': distEntry('testing'),
+      './package.json': './package.json',
+    },
+    files: ['dist', 'LICENSE.md', 'NOTICE.md'],
+    ...overrides,
+  }
+  return { dir: join(tmpdir(), 'packages', 'ctrl'), pkg }
+}
+
+test('the ctrl package with its adapter, testing and package.json entries passes', () => {
+  assert.deepEqual(ctrlPackageErrors(ctrlRecord()), [])
+})
+
+test('the ctrl package is refused when a subpath entry is missing', () => {
+  const name = '@vostride/agent-qa-ctrl'
+  const exports = withoutKey(ctrlRecord().pkg.exports, './testing')
+  assert.deepEqual(ctrlPackageErrors(ctrlRecord({ exports })), [
+    `${name} testing must export dist ESM types`,
+    `${name} testing must export dist ESM`,
+    `${name} testing must export dist CJS types`,
+    `${name} testing must export dist CJS`,
+  ])
+})
+
+test('the ctrl package is refused when its adapter entry points away from the built file', () => {
+  const name = '@vostride/agent-qa-ctrl'
+  const base = ctrlRecord().pkg.exports
+  const adapter = {
+    ...base['./adapter'],
+    import: { ...base['./adapter'].import, default: './src/adapter/index.ts' },
+  }
+  const record = ctrlRecord({ exports: { ...base, './adapter': adapter } })
+  assert.deepEqual(ctrlPackageErrors(record), [`${name} adapter must export dist ESM`])
+})
+
+test('the ctrl package is refused when it does not export its package.json', () => {
+  const name = '@vostride/agent-qa-ctrl'
+  const exports = withoutKey(ctrlRecord().pkg.exports, './package.json')
+  assert.deepEqual(ctrlPackageErrors(ctrlRecord({ exports })), [`${name} must export ./package.json`])
 })
 
 function writeSkill(skillsRoot, name, files) {
