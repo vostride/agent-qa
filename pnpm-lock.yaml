@@ -1283,9 +1283,9 @@ importers:
       '@axe-core/playwright':
         specifier: 4.14.0
         version: 4.14.0(playwright-core@1.64.1)
-      '@vostride/agent-qa-runner':
+      '@vostride/agent-qa-ctrl':
         specifier: workspace:*
-        version: link:../runner
+        version: link:../ctrl
       '@vostride/agent-qa-schema':
         specifier: workspace:*
         version: link:../schema
@@ -1302,6 +1302,9 @@ importers:
       '@vostride/agent-qa-core':
         specifier: workspace:*
         version: link:../core
+      '@vostride/agent-qa-runner':
+        specifier: workspace:*
+        version: link:../runner
       tsdown:
         specifier: ~0.23.4
         version: 0.23.4(@arethetypeswrong/core@0.18.5)(oxc-resolver@11.24.2)(publint@0.3.25)(typescript@7.0.2)

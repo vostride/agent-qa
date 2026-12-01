@@ -20,8 +20,8 @@ import type {
   RemoteRefusalMemory,
   RemoteSessionRegistry,
   RemoteUnsupported,
-  SecretResolver,
-} from '@vostride/agent-qa-runner'
+} from '@vostride/agent-qa-ctrl/adapter'
+import type { SecretResolver } from '@vostride/agent-qa-ctrl'
 import type { LiveFrame } from '@vostride/agent-qa-schema'
 import {
   DEFAULT_NAVIGATION_TIMEOUT_MS,
@@ -31,7 +31,6 @@ import {
 } from '@vostride/agent-qa-schema'
 import {
   assertNever,
-  buildScreenState,
   createRemoteHeartbeat,
   createSnapshotLiveStream,
   isPluginRemote,
@@ -39,9 +38,10 @@ import {
   MIN_PLUGIN_CONNECT_MS,
   releasingOnce,
   RemoteRefusalError,
-} from '@vostride/agent-qa-runner'
+} from '@vostride/agent-qa-ctrl/adapter'
+import { buildScreenState } from '@vostride/agent-qa-ctrl'
 import type { ScreenState } from '@vostride/agent-qa-schema'
-import { convertKeysForPlatform, isMacPlatform } from '@vostride/agent-qa-runner'
+import { convertKeysForPlatform, isMacPlatform } from '@vostride/agent-qa-ctrl'
 import { parseAriaSnapshot, enrichWebNodes, captureWebScroll } from './observer.js'
 import { ElementResolver, buildRefMap } from './element-resolver.js'
 import {

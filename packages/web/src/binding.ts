@@ -1,8 +1,8 @@
 // A default-mode or sub-locator snapshot replaces Playwright's ref map and unbinds every ref.
 
 import type { JSHandle, Page } from 'playwright-core'
-import type { ActionResult } from '@vostride/agent-qa-runner'
-import { buildScreenState, rowTextOf } from '@vostride/agent-qa-runner'
+import type { ActionResult } from '@vostride/agent-qa-ctrl/adapter'
+import { buildScreenState, rowTextOf } from '@vostride/agent-qa-ctrl'
 import { parseAriaSnapshot } from './observer.js'
 import type { RefMap } from './types.js'
 
