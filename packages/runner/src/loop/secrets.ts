@@ -1,7 +1,5 @@
 // The `[secret:*]` marker regex and template resolution guard against cache poisoning.
 
-import type { SecretRedactorPort, SecretResolver } from './ports.js'
-
 export interface SecretTemplate {
   pattern: string
   name: string
@@ -55,6 +53,20 @@ function parseSecretEnvFile(content: string): Array<[string, string]> {
     result.set(key, value)
   }
   return [...result]
+}
+
+// The concrete `SecretStore` satisfies this structurally; named apart to avoid a barrel collision.
+export interface SecretResolver {
+  get(name: string): string | undefined
+  require(name: string): string
+  has(name: string): boolean
+  // The loop collects only names here; no secret value crosses the reader port.
+  forEachSecret?(callback: (name: string, value: string) => void): void
+}
+
+/** Structural secret-redactor port — the concrete `SecretRedactor` satisfies it. */
+export interface SecretRedactorPort {
+  redactString(value: string): string
 }
 
 export class SecretStore implements SecretResolver {

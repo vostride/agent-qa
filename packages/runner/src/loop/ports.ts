@@ -30,6 +30,7 @@ import type { StorageStatePort } from '../storage-state/port.js'
 import type { UniqueValueGenerator } from '../compound/dispatch-mint.js'
 import type { Planner, Verifier, PlannerConfig } from './types.js'
 import type { RecordLedger } from './record-ledger.js'
+import type { SecretRedactorPort, SecretResolver } from './secrets.js'
 
 /** Compression output, shaped like runner-local's `CompressResult`. */
 export interface CompressedScreenshot {
@@ -47,19 +48,7 @@ export interface ScreenshotCompressor {
   dimensions(screenshot: Buffer): Promise<{ width: number; height: number }>
 }
 
-// The concrete `SecretStore` satisfies this structurally; named apart to avoid a barrel collision.
-export interface SecretResolver {
-  get(name: string): string | undefined
-  require(name: string): string
-  has(name: string): boolean
-  // The loop collects only names here; no secret value crosses the reader port.
-  forEachSecret?(callback: (name: string, value: string) => void): void
-}
-
-/** Structural secret-redactor port — the concrete `SecretRedactor` satisfies it. */
-export interface SecretRedactorPort {
-  redactString(value: string): string
-}
+export type { SecretRedactorPort, SecretResolver } from './secrets.js'
 
 // Declared structurally, so the ports module never imports the concrete `WorkingMemoryStore`.
 export interface WorkingMemoryPort {
