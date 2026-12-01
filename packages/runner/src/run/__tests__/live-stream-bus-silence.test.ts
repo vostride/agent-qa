@@ -7,7 +7,7 @@ import type { CompletedRunHandoff, RunEventEnvelope, RunSession } from '@vostrid
 
 import { startRun } from '../shell.js'
 import type { MemberTestRunContext, RunConfig } from '../shell.js'
-import type { LiveStreamCapability } from '../../platform.js'
+import type { LiveStreamCapability } from '@vostride/agent-qa-ctrl/adapter'
 import type { EventLogPort, HandoffStorePort } from '../ports.js'
 import type { TestResult } from '../../result.js'
 

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { generateText } from 'ai'
 import { asRef } from '@vostride/agent-qa-schema'
-import type { Action } from '../../platform.js'
+import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 import { makeScreenState } from '../../testing/screen-fixtures.js'
 import { buildVerificationPrompt, buildVerifierStableTier } from '../prompts.js'
 import { LLMVerifier, VerificationResultSchema } from '../verifier.js'

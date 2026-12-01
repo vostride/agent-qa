@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import { asRef } from '@vostride/agent-qa-schema'
 import type { ElementInfo } from '@vostride/agent-qa-schema'
-import type { Action } from '../../platform.js'
+import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 
 import { buildCachedPlanValue, toGroundedLocator } from '../value.js'
 

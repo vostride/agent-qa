@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { LiveFrame } from '@vostride/agent-qa-schema'
-import type { LiveStreamCapability } from '../../platform.js'
+import type { LiveStreamCapability } from '@vostride/agent-qa-ctrl/adapter'
 import type { RunTimerPort } from '../ports.js'
 import { createLiveStreamHub, LIVE_STREAM_STOP_GRACE_MS } from '../live-stream-hub.js'
 import {
@@ -8,7 +8,7 @@ import {
   imageSizeOf,
   LIVE_SNAPSHOT_INTERVAL_MS,
   liveStreamFor,
-} from '../snapshot-live-stream.js'
+} from '@vostride/agent-qa-ctrl/adapter'
 
 /**
  * The hub suite's MULTI-SLOT fake timer, keyed by delay so a cell fires exactly the timer it means.

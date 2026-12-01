@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { LanguageModel } from 'ai'
 
 import { makeAdapter, makePlanner } from '../../loop/__tests__/loop-harness.js'
-import type { PlatformAdapter } from '../../platform.js'
+import type { PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import type { StepResult } from '../../result.js'
 import { runMemberTest } from '../member-runner.js'
 import type { MemberRunConfig } from '../member-runner.js'

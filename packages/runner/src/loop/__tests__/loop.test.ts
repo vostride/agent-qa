@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import type { ScreenState } from '@vostride/agent-qa-schema'
-import type { PlatformAdapter, Action } from '../../platform.js'
+import type { PlatformAdapter, Action } from '@vostride/agent-qa-ctrl/adapter'
 import type { LoopPorts, ScreenshotCompressor } from '../ports.js'
 import type { ActionPlanCache, CacheablePlannedAction, CachedPlanValue } from '../../cache/port.js'
 import type { Planner, StepContext, Verifier } from '../types.js'

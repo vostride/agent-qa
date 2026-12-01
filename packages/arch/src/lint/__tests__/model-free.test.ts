@@ -210,6 +210,7 @@ describe('the model-free rule on the real tree', () => {
 
     expect(closure.missing).toEqual([])
     expect(names).toContain(AGENT_QA_CTRL_OWNERSHIP_CONTRACT.packageName)
+    expect(names).toContain(SCHEMA_PACKAGE)
     for (const dependency of AGENT_QA_CTRL_INTERNAL_DEPENDENCIES) {
       expect(names).toContain(dependency)
     }

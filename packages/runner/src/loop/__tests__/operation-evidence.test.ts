@@ -6,7 +6,7 @@ import type {
   StepEvidence,
   SubActionEvidence,
 } from '@vostride/agent-qa-schema'
-import type { Action, ActionResult, PlatformAdapter } from '../../platform.js'
+import type { Action, ActionResult, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import { makeScreenState } from '../../testing/screen-fixtures.js'
 import { scriptedVerification } from '../../testing/condition-verdicts.js'
 import {

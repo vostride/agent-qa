@@ -21,7 +21,7 @@ import type {
   VerifierVerdict,
 } from '@vostride/agent-qa-schema'
 import { makeScreenState } from '../../testing/screen-fixtures.js'
-import type { Action as PlatformAction, ActionResult as PlatformActionResult } from '../../platform.js'
+import type { Action as PlatformAction, ActionResult as PlatformActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import {
   EvidenceRecorder,
   collapseAnnotation,

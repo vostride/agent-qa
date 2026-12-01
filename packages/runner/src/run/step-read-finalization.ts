@@ -10,7 +10,7 @@ import {
 } from '@vostride/agent-qa-schema'
 import type { EvidenceDocument, ModelUsageObservations, StepEvidence, StepEvidenceEntries } from '@vostride/agent-qa-schema'
 import type { LoopEventEmitPort } from '../loop/ports.js'
-import type { AccessibilityViolation } from '../log-entries.js'
+import type { AccessibilityViolation } from '@vostride/agent-qa-ctrl/adapter'
 import type { StepResult } from '../result.js'
 import type { MemberRunConfig } from './member-runner.js'
 import { synthesizeStepEvidence } from './handoff-assembly.js'

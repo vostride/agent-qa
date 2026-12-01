@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import type { NetworkLogEntry } from '../../log-entries.js'
+import type { NetworkLogEntry } from '@vostride/agent-qa-ctrl/adapter'
 import { projectNetworkEvidence } from '../network-evidence-policy.js'
 import { redactSecretValue, SecretRedactor, SecretStore } from '../../loop/secrets.js'
 

@@ -10,7 +10,7 @@ import {
   openDialogsOn,
 } from '../condition-guards.js'
 import type { CheckedCitation, GuardRecord } from '../condition-guards.js'
-import type { Action } from '../../platform.js'
+import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 import type { RecordedAction, RecordedRead } from '../step-record.js'
 import { judgeConditions } from '../requested-conditions.js'
 import type { CitationSources } from '../requested-conditions.js'

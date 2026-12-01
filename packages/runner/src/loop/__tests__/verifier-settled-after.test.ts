@@ -1,7 +1,7 @@
 // A frame depends only on the time after the send, so the interval, not call order, picks it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ScreenState } from '@vostride/agent-qa-schema'
-import type { PlatformAdapter, ActionResult } from '../../platform.js'
+import type { PlatformAdapter, ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import type { ActionPlan, PlanResult, Planner, StepContext, VerificationResult, VerifyResult, Verifier } from '../types.js'
 import { scriptedVerification } from '../../testing/condition-verdicts.js'
 import type { StepResult } from '../../result.js'

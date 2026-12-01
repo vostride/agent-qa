@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { asRef } from '@vostride/agent-qa-schema'
 import type { DownloadEvidence, ElementInfo, ScreenState } from '@vostride/agent-qa-schema'
-import type { Action, ActionResult, PlatformAdapter } from '../../platform.js'
+import type { Action, ActionResult, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import { makeScreenState } from '../../testing/screen-fixtures.js'
 import { scriptedVerification } from '../../testing/condition-verdicts.js'
 import { executeStep } from '../index.js'

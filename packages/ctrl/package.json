@@ -62,6 +62,9 @@
     "typecheck": "tsc --noEmit",
     "clean": "rm -rf dist .turbo"
   },
+  "dependencies": {
+    "@vostride/agent-qa-schema": "workspace:*"
+  },
   "devDependencies": {
     "@types/node": "~24.19.2",
     "@vostride/agent-qa-arch": "workspace:*",

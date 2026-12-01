@@ -1,7 +1,7 @@
 // Framework-free fakes: the test files supply their own `it` and `expect` wrappers.
 import type { LanguageModel, LanguageModelUsage, ModelMessage } from 'ai'
 import type { ScreenState } from '@vostride/agent-qa-schema'
-import type { PlatformAdapter, Action, ActionResult } from '../../platform.js'
+import type { PlatformAdapter, Action, ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import { makeScreenState } from '../../testing/screen-fixtures.js'
 import type {
   TokenAccounting,

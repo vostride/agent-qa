@@ -6,6 +6,7 @@ export const AGENT_QA_CTRL_PACKAGE_CLASSES = ['storageNeutral', 'modelFree'] as 
 export const AGENT_QA_CTRL_ALLOWED_RESPONSIBILITIES = [
   'the remote heartbeat that platform adapters run against a remote session',
   'key conversion for platform adapters',
+  'the platform-adapter port with its config and capability types, remote leases and the snapshot live stream',
 ] as const
 export const AGENT_QA_CTRL_FORBIDDEN_RESPONSIBILITIES = [
   'naming a model package or calling a model provider',
@@ -13,7 +14,7 @@ export const AGENT_QA_CTRL_FORBIDDEN_RESPONSIBILITIES = [
   'concrete platform-adapter implementations',
 ] as const
 export const AGENT_QA_CTRL_EXTERNAL_DEPENDENCIES = [] as const
-export const AGENT_QA_CTRL_INTERNAL_DEPENDENCIES = [] as const
+export const AGENT_QA_CTRL_INTERNAL_DEPENDENCIES = ['@vostride/agent-qa-schema'] as const
 
 export const AGENT_QA_CTRL_OWNERSHIP_CONTRACT = {
   packageName: AGENT_QA_CTRL_PACKAGE_NAME,

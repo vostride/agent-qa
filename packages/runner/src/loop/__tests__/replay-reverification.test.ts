@@ -15,7 +15,7 @@ import type {
   ProcedureMatch,
   ScreenState,
 } from '@vostride/agent-qa-schema'
-import type { Action, ActionResult, PlatformAdapter } from '../../platform.js'
+import type { Action, ActionResult, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import type { ActionPlanCache, CachedPlanValue } from '../../cache/port.js'
 import type { KnowledgeHintReader } from '../../knowledge-hint-reader.js'
 import { executeStep } from '../index.js'

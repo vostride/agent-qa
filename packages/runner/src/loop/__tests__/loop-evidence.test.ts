@@ -3,7 +3,7 @@ import type { BriefBlock, RecordedRetrievalRung } from '@vostride/agent-qa-schem
 import type { KnowledgeHintReader } from '../../knowledge-hint-reader.js'
 import type { LoopPorts } from '../ports.js'
 import type { ActionPlanCache, CacheablePlannedAction, CachedPlanValue } from '../../cache/port.js'
-import type { Action } from '../../platform.js'
+import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 import type { Planner } from '../types.js'
 import { executeStep } from '../index.js'
 import { SecretRedactor, SecretStore } from '../secrets.js'

@@ -20,7 +20,7 @@ import type {
 } from '@vostride/agent-qa-schema'
 import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
 import type { KnowledgeHintReader } from '../../knowledge-hint-reader.js'
-import type { Action, PlatformAdapter } from '../../platform.js'
+import type { Action, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import type {
   ActionPlanCache,
   CacheablePlannedAction,
