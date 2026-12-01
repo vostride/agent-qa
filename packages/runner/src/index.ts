@@ -81,12 +81,10 @@ export type {
   SubActionTrace,
   StepTrace,
   StepPhaseEvent,
-  AccessibilityViolation,
-  ConsoleLogEntry,
-  NetworkLogEntry,
   StepResult,
   TestResult,
 } from './result.js'
+export type { AccessibilityViolation, ConsoleLogEntry, NetworkLogEntry } from './log-entries.js'
 
 export { executeStep } from './loop/index.js'
 // The CLI composition root builds one per run and threads it into `LoopPorts.workingMemory`.

@@ -5,7 +5,8 @@ import type { StepModelScopeFactory, StepModelScopeKey } from './ports.js'
 import { computeToolSchemaDigest, RecordingEntrySchema } from '@vostride/agent-qa-schema'
 import type { DeclaredModelProfile, RecordingEntry } from '@vostride/agent-qa-schema'
 import type { Action, ActionResult, PlatformAdapter, RecordingCapability, RecordingStop, RuntimeAuthStateConfig } from '../platform.js'
-import type { AccessibilityViolation, StepResult, TestResult } from '../result.js'
+import type { AccessibilityViolation } from '../log-entries.js'
+import type { StepResult, TestResult } from '../result.js'
 import type {
   CarriedArtifacts,
   EvidenceArtifactStorePort,
