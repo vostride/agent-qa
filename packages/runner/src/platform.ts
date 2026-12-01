@@ -11,7 +11,7 @@ import type {
   RecordingAnnotationWitness,
   ScreenState,
 } from '@vostride/agent-qa-schema'
-import type { ConsoleLogEntry, NetworkLogEntry } from './result.js'
+import type { ConsoleLogEntry, NetworkLogEntry } from './log-entries.js'
 import type {
   RemoteBrowserConfig,
   RemoteDeviceConfig,
