@@ -4,11 +4,18 @@ import {
 } from '@vostride/agent-qa-schema'
 import type { RunEventEnvelope, SubActionRecordedPayload } from '@vostride/agent-qa-schema'
 import { executeStep } from '../index.js'
-import type { LoopPorts } from '../ports.js'
 import { createRunEventBus } from '../../run/bus.js'
 import { createMemberEventSink } from '../../run/event-sink.js'
 import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
-import { makeActionPlan, makeAdapter, makePlanner, makeStepContext, makeVerifier } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makeAdapter,
+  makePlanner,
+  makeStepContext,
+  makeVerifier,
+  makeLoopPorts,
+  type LoopTestPorts,
+} from './loop-harness.js'
 
 function fixture(path: 'live' | 'cache' | 'procedure' = 'live', zeroMs?: number) {
   const events: RunEventEnvelope[] = []
@@ -20,7 +27,7 @@ function fixture(path: 'live' | 'cache' | 'procedure' = 'live', zeroMs?: number)
     blobs.set(sha, bytes)
     return { id: `${prefix}:${sha}`, sha }
   }
-  const ports: LoopPorts & { recordingZeroMs?: number } = {
+  const ports: LoopTestPorts & { recordingZeroMs?: number } = {
     adapter: makeAdapter({ screenshot: async () => Buffer.from('synthetic frame') }),
     planner: makePlanner(), verifier: makeVerifier(),
     secretRedactor: new SecretRedactor(new SecretStore()),
@@ -51,7 +58,7 @@ function fixture(path: 'live' | 'cache' | 'procedure' = 'live', zeroMs?: number)
   } }
   const children = () => events.filter(event => event.type === 'subActionRecorded')
     .map(event => event.payload as SubActionRecordedPayload)
-  const run = () => executeStep('Click Log in', ports, makeStepContext())
+  const run = () => executeStep('Click Log in', makeLoopPorts(ports), makeStepContext())
   return { ports, children, run }
 }
 

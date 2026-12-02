@@ -6,12 +6,20 @@ import {
 } from '@vostride/agent-qa-schema'
 import type { EvidenceDocument, RunEventEnvelope, SubActionRecordedPayload } from '@vostride/agent-qa-schema'
 import { executeStep } from '../index.js'
-import type { EvidenceArtifactStorePort, LoopPorts } from '../ports.js'
+import type { EvidenceArtifactStorePort } from '../ports.js'
 import { createRunEventBus } from '../../run/bus.js'
 import { createMemberEventSink } from '../../run/event-sink.js'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
-import { makeActionPlan, makeAdapter, makePlanner, makeStepContext, makeVerifier } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makeAdapter,
+  makePlanner,
+  makeStepContext,
+  makeVerifier,
+  makeLoopPorts,
+  type LoopTestPorts,
+} from './loop-harness.js'
 
 function fixture(tree = 'before synthetic-run-secret', declared: Record<string, string> = { RUN_SECRET: 'synthetic-run-secret' }) {
   const secretRedactor = new SecretRedactor(new SecretStore(declared))
@@ -43,7 +51,7 @@ function fixture(tree = 'before synthetic-run-secret', declared: Record<string, 
   adapter.observe = async () => executed ? after : before
   adapter.execute = async () => { executed = true; return { success: true } }
   const observe = vi.spyOn(adapter, 'observe')
-  const ports: LoopPorts = {
+  const ports: LoopTestPorts = {
     adapter, planner: makePlanner(), verifier: makeVerifier(), secretRedactor, evidenceArtifacts: store,
     events: createMemberEventSink({ bus, mask: text => secretRedactor.redactString(text), testIndex: 2 }).loopEmitFor(3),
   }
@@ -55,7 +63,7 @@ function fixture(tree = 'before synthetic-run-secret', declared: Record<string, 
 it('ARIA-LIVE-MASK: the live run mask persists only before tree and leaves raw handoff states unchanged', async () => {
   const f = fixture()
   const raw = JSON.stringify([f.before, f.after])
-  const result = await executeStep('Click Log in', f.ports, makeStepContext())
+  const result = await executeStep('Click Log in', makeLoopPorts(f.ports), makeStepContext())
   expect(result.status).toBe('passed')
   expect(f.documents).toEqual([{ schemaVersion: RUN_EVIDENCE_DOCUMENT_SCHEMA_VERSION, kind: 'aria', tree: 'before [secret:RUN_SECRET]' }])
   expect(JSON.stringify(f.documents)).not.toContain('synthetic-run-secret')
@@ -68,7 +76,7 @@ it('ARIA-LIVE-MASK: the live run mask persists only before tree and leaves raw h
 
 it('ARIA-REF-APPEND: real sink appends one valid ARIA SHA beside the exact decision screenshot before publication', async () => {
   const f = fixture()
-  await executeStep('Click Log in', f.ports, makeStepContext())
+  await executeStep('Click Log in', makeLoopPorts(f.ports), makeStepContext())
   expect(f.children()).toHaveLength(1)
   const child = f.children()[0]!
   expect(child.ariaEvidence?.state).toBe('present')
@@ -88,7 +96,7 @@ it('ARIA-REF-APPEND: real sink appends one valid ARIA SHA beside the exact decis
 it('ARIA-ROTATED-SECRET: two runs use their own independent declared masks', async () => {
   for (const [name, secret] of [['FIRST_RUN', 'synthetic-first-run'], ['SECOND_RUN', 'synthetic-second-run']] as const) {
     const f = fixture(`before ${secret}`, { [name]: secret })
-    await executeStep('Click Log in', f.ports, makeStepContext())
+    await executeStep('Click Log in', makeLoopPorts(f.ports), makeStepContext())
     expect(f.documents).toEqual([{ schemaVersion: RUN_EVIDENCE_DOCUMENT_SCHEMA_VERSION, kind: 'aria', tree: `before [secret:${name}]` }])
     expect(JSON.stringify(f.documents)).not.toContain(secret)
     expect(f.before.tree).toContain(secret)
@@ -107,7 +115,7 @@ for (const failure of ['write', 'mask', 'missing-mask', 'missing-store', 'invali
       if (text === f.before.tree) throw new Error('synthetic tree mask failure')
       return f.secretRedactor.redactString(text)
     } }
-    const result = await executeStep('Click Log in', f.ports, makeStepContext())
+    const result = await executeStep('Click Log in', makeLoopPorts(f.ports), makeStepContext())
     expect(result.status).toBe('passed')
     expect(result.evidence?.subActions).toHaveLength(1)
     expect(f.children()).toHaveLength(1)
@@ -118,7 +126,7 @@ for (const failure of ['write', 'mask', 'missing-mask', 'missing-store', 'invali
 
 it('ARIA-EMPTY: an existing empty before tree emits empty without writing a document', async () => {
   const f = fixture('')
-  await executeStep('Click Log in', f.ports, makeStepContext())
+  await executeStep('Click Log in', makeLoopPorts(f.ports), makeStepContext())
   expect(f.children()[0]?.ariaEvidence).toEqual({ kind: 'aria', state: 'absent', reason: 'empty' })
   expect(f.documents).toEqual([])
 })
@@ -130,7 +138,7 @@ for (const platform of ['android', 'ios'] as const) {
     f.before.platform = platform
     f.after.platform = platform
     f.ports.planner = makePlanner([makeActionPlan({ action: { type: 'wait' } })])
-    await executeStep('Wait', f.ports, makeStepContext())
+    await executeStep('Wait', makeLoopPorts(f.ports), makeStepContext())
     expect(f.documents).toEqual([{ schemaVersion: RUN_EVIDENCE_DOCUMENT_SCHEMA_VERSION, kind: 'aria', tree: `native ${platform} [secret:RUN_SECRET]` }])
     expect(f.children()[0]?.ariaEvidence?.state).toBe('present')
     expect(f.observe).toHaveBeenCalledTimes(4)

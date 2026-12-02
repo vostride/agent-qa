@@ -14,7 +14,13 @@ import { maskToolExchanges } from '../mask-exchanges.js'
 import { PlanningTurnError } from '../planner.js'
 import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
-import { makeActionPlan, makeAdapter, makeStepContext } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makeAdapter,
+  makeStepContext,
+  makeLoopPorts,
+  type LoopTestPorts,
+} from './loop-harness.js'
 
 const RAW_SECRET = 'sk-live-registered-secret'
 const MASKED_SECRET = '[secret:ACCOUNT_TOKEN]'
@@ -43,8 +49,8 @@ function finalize(recorder: EvidenceRecorder) {
   return recorder.finalize({ pass: true, reasoning: 'goal met' }, 0, 'log in')
 }
 
-function ports(overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>): LoopPorts {
-  return overrides
+function ports(overrides: LoopTestPorts): LoopPorts {
+  return makeLoopPorts(overrides)
 }
 
 describe('maskToolExchanges', () => {

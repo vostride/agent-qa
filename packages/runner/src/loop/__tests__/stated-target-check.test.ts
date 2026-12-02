@@ -9,7 +9,7 @@ import { LLMPlanner } from '../planner.js'
 import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import type { LoopPorts } from '../ports.js'
 import type { ActionPlan, Planner, StepContext } from '../types.js'
-import { makeFakeTokenAccounting, makeStepContext } from './loop-harness.js'
+import { makeFakeTokenAccounting, makeStepContext, makeLoopPorts } from './loop-harness.js'
 
 vi.mock('ai', async (importActual) => {
   const actual = await importActual<typeof import('ai')>()
@@ -116,7 +116,7 @@ describe('the stated-target check in the loop', () => {
     const a = adapter()
     const result = await executeStep(
       'Click Log in',
-      { adapter: a, planner: llmPlanner(), plannerConfig: limits(10, 10) },
+      makeLoopPorts({ adapter: a, planner: llmPlanner(), plannerConfig: limits(10, 10) }),
       makeStepContext(),
     )
 
@@ -141,14 +141,14 @@ describe('the stated-target check in the loop', () => {
     const a = adapter()
     const result = await executeStep(
       'Click Email',
-      {
+      makeLoopPorts({
         adapter: a,
         planner: scriptedPlanner([
           plan({ type: 'click', target: { role: 'button', name: 'Email' } }),
           GIVE_UP,
         ]),
         plannerConfig: limits(10, 10),
-      },
+      }),
       makeStepContext(),
     )
 
@@ -175,11 +175,11 @@ describe('the stated-target check in the loop', () => {
     }
     const result = await executeStep(
       'Drag Email onto Password',
-      {
+      makeLoopPorts({
         adapter: a,
         planner: scriptedPlanner([plan(drag), GIVE_UP]),
         plannerConfig: limits(10, 10),
-      },
+      }),
       makeStepContext(),
     )
 
@@ -198,11 +198,11 @@ describe('the stated-target check in the loop', () => {
     const a = adapter()
     const result = await executeStep(
       'Click Log in',
-      {
+      makeLoopPorts({
         adapter: a,
         planner: llmPlanner(),
         plannerConfig: { maxActions: 1, maxPlanningTurns: 3, previousStepCount: 0 },
-      },
+      }),
       makeStepContext(),
     )
 
@@ -233,7 +233,7 @@ describe('the stated-target check in the loop', () => {
     })
     const contexts: Array<string | undefined> = []
     const a = adapter(screen)
-    const ports: LoopPorts = {
+    const ports: LoopPorts = makeLoopPorts({
       adapter: a,
       planner: scriptedPlanner([
         plan({
@@ -248,7 +248,7 @@ describe('the stated-target check in the loop', () => {
       ]),
       plannerConfig: limits(10, 10),
       secretRedactor: new SecretRedactor(new SecretStore({ FIELD_LABEL: secret, FIELD_WORD: masked })),
-    }
+    })
     const result = await executeStep('Open the secret label', ports, makeStepContext())
 
     expect(a.executed).toHaveLength(0)
@@ -279,14 +279,14 @@ describe('the stated-target check in the loop', () => {
     const a = adapter(screen)
     const result = await executeStep(
       'Click Submit',
-      {
+      makeLoopPorts({
         adapter: a,
         planner: scriptedPlanner([
           plan({ type: 'click', ref: 'e1', target: { role: 'button', name: 'Submit' } }),
           GIVE_UP,
         ]),
         plannerConfig: limits(10, 10),
-      },
+      }),
       makeStepContext(),
     )
 
@@ -330,13 +330,13 @@ describe('the stated-target check in the loop', () => {
     const a = adapter(screen)
     const result = await executeStep(
       'Open invoice 947',
-      {
+      makeLoopPorts({
         adapter: a,
         planner: scriptedPlanner([
           plan({ type: 'click', ref: 'e2', target: { role: 'link', name: 'Invoice 947' } }),
         ]),
         plannerConfig: limits(10, 10),
-      },
+      }),
       makeStepContext(),
     )
 
@@ -362,14 +362,14 @@ describe('the stated-target check in the loop', () => {
     const a = adapter(screen)
     const result = await executeStep(
       'Pay',
-      {
+      makeLoopPorts({
         adapter: a,
         planner: scriptedPlanner([
           plan({ type: 'click', ref: 'e2', target: { role: 'button', name } }),
         ]),
         plannerConfig: limits(10, 10),
         secretRedactor: new SecretRedactor(new SecretStore({ FIELD_LABEL: secret, FIELD_WORD: masked })),
-      },
+      }),
       makeStepContext(),
     )
 

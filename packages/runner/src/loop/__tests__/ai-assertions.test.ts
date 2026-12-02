@@ -17,6 +17,8 @@ import {
   makePlanner,
   makeActionPlan,
   makeFakeTokenAccounting,
+  makeLoopPorts,
+  type LoopTestPorts,
 } from './loop-harness.js'
 import { readAiJudgmentMeta } from '@vostride/agent-qa-ctrl'
 import { LLMVerifier } from '../verifier.js'
@@ -26,8 +28,8 @@ import type { VerifierStepRecord } from '../step-record.js'
 // ---------------------------------------------------------------------------
 // Local harness helpers
 // ---------------------------------------------------------------------------
-function ports(overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>): LoopPorts {
-  return overrides
+function ports(overrides: LoopTestPorts): LoopPorts {
+  return makeLoopPorts(overrides)
 }
 
 function recordingAdapter(observation: ScreenState, calls: Action[]): PlatformAdapter {

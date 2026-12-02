@@ -8,7 +8,12 @@ import { executeStep } from '../index.js'
 import { LLMVerifier } from '../verifier.js'
 import type { CarriedArtifacts, LoopPorts } from '../ports.js'
 import type { ActionPlan, Planner } from '../types.js'
-import { makeActionPlan, makeFakeTokenAccounting, makeStepContext } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makeFakeTokenAccounting,
+  makeStepContext,
+  makeLoopPorts,
+} from './loop-harness.js'
 
 vi.mock('ai', async (importActual) => {
   const actual = await importActual<typeof import('ai')>()
@@ -120,12 +125,12 @@ async function step(
   plans: ActionPlan[] = [CLICK],
   heading = 'Orders',
 ) {
-  const ports: LoopPorts = {
+  const ports: LoopPorts = makeLoopPorts({
     adapter: adapter(screen(heading), results),
     planner: planner(plans),
     verifier: new LLMVerifier({} as never, makeFakeTokenAccounting()),
     ...(carried !== undefined ? { carriedArtifacts: carried } : {}),
-  }
+  })
   return executeStep(instruction, ports, makeStepContext({ stepInstruction: instruction, stepNumber, stepCount: 3 }))
 }
 

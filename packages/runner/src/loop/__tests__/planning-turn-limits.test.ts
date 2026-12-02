@@ -9,7 +9,13 @@ import { LLMPlanner } from '../planner.js'
 import type { NonActionToolMap } from '../planning-turn.js'
 import type { LoopPorts } from '../ports.js'
 import type { ActionPlan, Planner } from '../types.js'
-import { makeActionPlan, makeFakeTokenAccounting, makeStepContext } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makeFakeTokenAccounting,
+  makeStepContext,
+  makeLoopPorts,
+  type LoopTestPorts,
+} from './loop-harness.js'
 
 vi.mock('ai', async (importActual) => {
   const actual = await importActual<typeof import('ai')>()
@@ -92,8 +98,8 @@ function scriptedPlanner(plans: ActionPlan[]): Planner & { calls: number } {
 
 const limits = (maxActions: number, maxPlanningTurns: number) => ({ maxActions, maxPlanningTurns, previousStepCount: 0 })
 
-function ports(overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>): LoopPorts {
-  return overrides
+function ports(overrides: LoopTestPorts): LoopPorts {
+  return makeLoopPorts(overrides)
 }
 
 describe('planner calls debited against the planning-turn limit', () => {

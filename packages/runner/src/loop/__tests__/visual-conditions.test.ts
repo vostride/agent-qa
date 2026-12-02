@@ -7,7 +7,7 @@ import { executeStep } from '../index.js'
 import type { LoopPorts } from '../ports.js'
 import { judgeConditions } from '../requested-conditions.js'
 import type { ActionPlan, ConditionJudgment, PlanResult, Planner, VerificationResult, Verifier } from '../types.js'
-import { makeActionPlan, makeAdapter, makeStepContext } from './loop-harness.js'
+import { makeActionPlan, makeAdapter, makeStepContext, makeLoopPorts } from './loop-harness.js'
 
 const STEP = 'Check the banner is green'
 const QUOTE = 'the banner is green'
@@ -79,13 +79,13 @@ async function run(options: {
 }) {
   const seen: (string | undefined)[] = []
   const fake = verifier(options.result)
-  const ports: LoopPorts = {
+  const ports: LoopPorts = makeLoopPorts({
     adapter: makeAdapter(options.screenshot ? { screenshot: async () => Buffer.from('png') } : {}),
     planner: planner(options.plans, seen),
     verifier: fake,
     plannerConfig: LIMITS,
     ...(options.visionGate ? { visionGate: options.visionGate } : {}),
-  }
+  })
   const result = await executeStep(STEP, ports, makeStepContext({ stepInstruction: STEP }))
   return { result, seen, judgeCalls: fake.judgeCalls }
 }

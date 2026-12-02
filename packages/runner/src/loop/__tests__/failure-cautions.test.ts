@@ -23,6 +23,7 @@ import {
   makeAdapter,
   makeStepContext,
   makeVerifier,
+  makeLoopPorts,
 } from './loop-harness.js'
 import { noCautions, servedBrief, servedCautions } from './fixtures/served-trace.js'
 
@@ -117,7 +118,7 @@ function ports(input: {
   recordLedger?: RecordLedger
   budgets?: typeof DEFAULT_BUDGETS
 }): LoopPorts {
-  return {
+  return makeLoopPorts({
     adapter: makeAdapter({
       executeResults: input.executeResults,
       observeResults: input.observeResults,
@@ -127,7 +128,7 @@ function ports(input: {
     knowledgeBudgets: input.budgets ?? DEFAULT_BUDGETS,
     recordLedger: input.recordLedger,
     ...(input.verifierResults ? { verifier: makeVerifier(input.verifierResults) } : {}),
-  }
+  })
 }
 
 const flowContext = (): StepContext => makeStepContext({ testName: 'Checkout Flow' })

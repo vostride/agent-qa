@@ -4,7 +4,13 @@ import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { executeStep } from '../index.js'
 import type { LoopPorts } from '../ports.js'
 import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
-import { makeActionPlan, makePlanner, makeStepContext, makeVerifier } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makePlanner,
+  makeStepContext,
+  makeVerifier,
+  makeLoopPorts,
+} from './loop-harness.js'
 
 const PASSWORD = 'hunter2-correct-horse'
 const TOKEN = 'tok-9f8e7d6c'
@@ -31,14 +37,14 @@ function recordingAdapter(calls: Action[]): PlatformAdapter {
 async function runOne(action: Record<string, unknown> & { type: string }) {
   const calls: Action[] = []
   const secretStore = new SecretStore({ PASSWORD, TOKEN })
-  const ports: LoopPorts = {
+  const ports: LoopPorts = makeLoopPorts({
     adapter: recordingAdapter(calls),
     planner: makePlanner([makeActionPlan({ action, stepComplete: true })]),
     verifier: makeVerifier(),
     plannerConfig: { maxActions: 2, maxPlanningTurns: 2, previousStepCount: 0 },
     secretStore,
     secretRedactor: new SecretRedactor(secretStore),
-  }
+  })
   const result = await executeStep('Sign in', ports, makeStepContext())
   return { calls, result, sub: result.evidence?.subActions[0] }
 }

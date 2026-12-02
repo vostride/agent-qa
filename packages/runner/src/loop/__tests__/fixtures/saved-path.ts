@@ -6,7 +6,13 @@ import type { LoopPorts } from '../../ports.js'
 import type { ActionPlan, Planner, PlanResult, Verifier } from '../../types.js'
 import { executeStep } from '../../index.js'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
-import { makeActionPlan, makeStepContext, makeVerifier } from '../loop-harness.js'
+import {
+  makeActionPlan,
+  makeStepContext,
+  makeVerifier,
+  makeLoopPorts,
+  type LoopTestPorts,
+} from '../loop-harness.js'
 
 export const STEP = 'Save the contact details'
 
@@ -173,9 +179,9 @@ export function forgetCalls(cache: RecordingCache): void {
 }
 
 export function ports(
-  overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>,
+  overrides: LoopTestPorts,
 ): LoopPorts {
-  return overrides
+  return makeLoopPorts(overrides)
 }
 
 export async function runStep(options: {

@@ -2,10 +2,17 @@ import { describe, expect, it } from 'vitest'
 import type { Action, ActionResult, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import type { LoopPorts } from '../ports.js'
 import { executeStep } from '../index.js'
-import { makeActionPlan, makeAdapter, makePlanner, makeStepContext } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makeAdapter,
+  makePlanner,
+  makeStepContext,
+  makeLoopPorts,
+  type LoopTestPorts,
+} from './loop-harness.js'
 
-function ports(overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>): LoopPorts {
-  return overrides
+function ports(overrides: LoopTestPorts): LoopPorts {
+  return makeLoopPorts(overrides)
 }
 
 function loggingAdapter(executeResults: ActionResult[]): {

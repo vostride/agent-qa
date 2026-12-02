@@ -7,7 +7,13 @@ import { scriptedVerification } from '../../testing/condition-verdicts.js'
 import type { StepResult } from '../../result.js'
 import { executeStep } from '../index.js'
 import { buildAgentScreenState } from './screen-fixtures.js'
-import { makeActionPlan, makeAdapter, makePlanner, makeStepContext } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makeAdapter,
+  makePlanner,
+  makeStepContext,
+  makeLoopPorts,
+} from './loop-harness.js'
 
 // Mirrors of index.ts: VERIFY_SETTLE_INTERVAL_MS and DEFAULT_SETTLE_MAX_POLLS.
 const VERIFY_SETTLE_INTERVAL_MS = 500
@@ -158,7 +164,7 @@ describe('verifier AFTER observation settles with a 500 ms interval', () => {
 
     const result = await driveWithFakeClock<StepResult>(executeStep(
       'Send the message',
-      { adapter, planner, verifier, plannerConfig: { maxActions: 3, maxPlanningTurns: 3, previousStepCount: 0 } },
+      makeLoopPorts({ adapter, planner, verifier, plannerConfig: { maxActions: 3, maxPlanningTurns: 3, previousStepCount: 0 } }),
       makeStepContext({ stepInstruction: 'Send the message' }),
     ))
 
@@ -186,7 +192,7 @@ describe('verifier AFTER observation settles with a 500 ms interval', () => {
 
     const result = await driveWithFakeClock<StepResult>(executeStep(
       'Send the message',
-      { adapter, planner, verifier, plannerConfig: { maxActions: 3, maxPlanningTurns: 3, previousStepCount: 0 } },
+      makeLoopPorts({ adapter, planner, verifier, plannerConfig: { maxActions: 3, maxPlanningTurns: 3, previousStepCount: 0 } }),
       makeStepContext({ stepInstruction: 'Send the message' }),
     ))
 
@@ -244,7 +250,7 @@ describe('verifier AFTER observation settles with a 500 ms interval', () => {
 
     const result = await driveWithFakeClock<StepResult>(executeStep(
       'Tap the button',
-      { adapter, planner: makePlanner([makeActionPlan({ action: { type: 'tap', ref: 'e2' } })]), verifier },
+      makeLoopPorts({ adapter, planner: makePlanner([makeActionPlan({ action: { type: 'tap', ref: 'e2' } })]), verifier }),
       makeStepContext(),
     ))
 
@@ -271,7 +277,11 @@ describe('verifier author context carries the step position', () => {
     }))
     const result = await driveWithFakeClock<StepResult>(executeStep(
       'Click the Log in button',
-      { adapter: makeAdapter(), planner: makePlanner([makeActionPlan()]), verifier: { verify } },
+      makeLoopPorts({
+        adapter: makeAdapter(),
+        planner: makePlanner([makeActionPlan()]),
+        verifier: { verify },
+      }),
       makeStepContext(overrides),
     ))
     expect(result.status).toBe('passed')

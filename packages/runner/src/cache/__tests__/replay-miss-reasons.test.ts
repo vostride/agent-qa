@@ -7,7 +7,12 @@ import type { Action, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import type { ActionPlan, PlanResult } from '../../loop/types.js'
 import { executeStep } from '../../loop/index.js'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
-import { makeActionPlan, makeStepContext, makeVerifier } from '../../loop/__tests__/loop-harness.js'
+import {
+  makeActionPlan,
+  makeStepContext,
+  makeVerifier,
+  makeLoopPorts,
+} from '../../loop/__tests__/loop-harness.js'
 
 function el(ref: string, role: string, name: string): ElementInfo {
   return {
@@ -88,7 +93,7 @@ describe('strict replay records why a stored target misses', () => {
 
     const result = await executeStep(
       'Open the cart',
-      { adapter, planner, cache, verifier: makeVerifier() },
+      makeLoopPorts({ adapter, planner, cache, verifier: makeVerifier() }),
       makeStepContext(),
     )
 
@@ -119,7 +124,7 @@ describe('strict replay records why a stored target misses', () => {
 
     const result = await executeStep(
       'Drag row one onto row two',
-      { adapter, planner, cache, verifier: makeVerifier() },
+      makeLoopPorts({ adapter, planner, cache, verifier: makeVerifier() }),
       makeStepContext(),
     )
 
@@ -141,7 +146,7 @@ describe('strict replay records why a stored target misses', () => {
 
     const result = await executeStep(
       'Click Log in',
-      { adapter, planner, cache, verifier: makeVerifier() },
+      makeLoopPorts({ adapter, planner, cache, verifier: makeVerifier() }),
       makeStepContext(),
     )
 
@@ -174,7 +179,7 @@ describe('strict replay records why a stored target misses', () => {
 
     const result = await executeStep(
       'Open the 2025 invoices',
-      { adapter, planner, cache, verifier: makeVerifier() },
+      makeLoopPorts({ adapter, planner, cache, verifier: makeVerifier() }),
       makeStepContext(),
     )
 

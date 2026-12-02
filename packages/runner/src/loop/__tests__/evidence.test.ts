@@ -33,7 +33,13 @@ import {
   projectLegacyTrace,
 } from '../evidence.js'
 import { executeStep } from '../index.js'
-import { makeAdapter, makePlanner, makeStepContext, makeVerifier } from './loop-harness.js'
+import {
+  makeAdapter,
+  makePlanner,
+  makeStepContext,
+  makeVerifier,
+  makeLoopPorts,
+} from './loop-harness.js'
 import { emptyTrace } from './fixtures/served-trace.js'
 
 // Schema Action (branded Ref) for the stored §A8 evidence; the runner-platform Action
@@ -608,7 +614,7 @@ describe('executeStep — provenance pairs are never masked', () => {
   ): Promise<unknown> {
     const result = await executeStep(
       'log in',
-      { adapter: makeAdapter(), planner: makePlanner(), verifier: makeVerifier(), secretRedactor: transformingRedactor } as never,
+      makeLoopPorts({ adapter: makeAdapter(), planner: makePlanner(), verifier: makeVerifier(), secretRedactor: transformingRedactor } as never),
       makeStepContext({ interpolatedVariables }),
     )
     return (result.evidence as { interpolatedVariables?: unknown } | undefined)

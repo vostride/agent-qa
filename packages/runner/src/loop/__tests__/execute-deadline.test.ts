@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest'
 import type { Action, ExecuteOptions, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import type { LoopPorts } from '../ports.js'
 import { executeStep } from '../index.js'
-import { makeAdapter, makePlanner, makeStepContext, makeVerifier } from './loop-harness.js'
+import {
+  makeAdapter,
+  makePlanner,
+  makeStepContext,
+  makeVerifier,
+  makeLoopPorts,
+} from './loop-harness.js'
 
 function recordingAdapter(): { adapter: PlatformAdapter; calls: unknown[][] } {
   const calls: unknown[][] = []
@@ -21,7 +27,7 @@ async function runOnce(overrides: Partial<LoopPorts>): Promise<unknown[][]> {
   const { adapter, calls } = recordingAdapter()
   const result = await executeStep(
     'Click the Log in button',
-    { adapter, planner: makePlanner(), verifier: makeVerifier(), ...overrides },
+    makeLoopPorts({ adapter, planner: makePlanner(), verifier: makeVerifier(), ...overrides }),
     makeStepContext(),
   )
   expect(result.status).toBe('passed')

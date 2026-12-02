@@ -18,7 +18,7 @@ import type { Action, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import { executeStep } from '../index.js'
 import type { ActionPlan, Planner } from '../types.js'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
-import { makeActionPlan, makeStepContext } from './loop-harness.js'
+import { makeActionPlan, makeStepContext, makeLoopPorts } from './loop-harness.js'
 import { noCautions, servedBrief } from './fixtures/served-trace.js'
 
 const ROUTE = 'https://example.test/login'
@@ -137,7 +137,7 @@ async function run(payload: ProcedureBodyPayload, screen: ScreenState, liveRef: 
   )
   const result = await executeStep(
     'Click the stored target',
-    { adapter, planner, knowledgeReader: readerOf(payload) },
+    makeLoopPorts({ adapter, planner, knowledgeReader: readerOf(payload) }),
     makeStepContext({ testName: 'strict' }),
   )
   return { result, executed: adapter.executed, planner }

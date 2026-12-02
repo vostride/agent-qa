@@ -18,7 +18,7 @@ import type { StepResult, TestResult } from '../../result.js'
 import { deriveMemberOutcome } from '../../run/verdict.js'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { executeStep } from '../index.js'
-import { makeActionPlan, makeStepContext, makeVerifier } from './loop-harness.js'
+import { makeActionPlan, makeStepContext, makeVerifier, makeLoopPorts } from './loop-harness.js'
 import { noCautions, servedBrief } from './fixtures/served-trace.js'
 import {
   CLICK_SAVE,
@@ -293,7 +293,7 @@ async function runProcedureStep(payload: ProcedureBodyPayload, page: ScreenState
   ])
   const step = await executeStep(
     'Open invoice 947',
-    {
+    makeLoopPorts({
       adapter: {
         platform: 'web',
         async setup() {},
@@ -308,7 +308,7 @@ async function runProcedureStep(payload: ProcedureBodyPayload, page: ScreenState
       planner,
       verifier: makeVerifier(),
       knowledgeReader: procedureReader(payload),
-    },
+    }),
     makeStepContext({ stepInstruction: 'Open invoice 947', testName: 'open an invoice' }),
   )
   return { step, planner }

@@ -33,7 +33,14 @@ import type { LoopPorts, ProcedureFlowCarry, WorkingMemoryPort } from '../ports.
 import type { ActionPlan, Planner, StepContext } from '../types.js'
 import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
-import { makeActionPlan, makeAdapter, makeStepContext, makeVerifier } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makeAdapter,
+  makeStepContext,
+  makeVerifier,
+  makeLoopPorts,
+  type LoopTestPorts,
+} from './loop-harness.js'
 import { noCautions, servedBrief, servedCautions } from './fixtures/served-trace.js'
 
 const emptyBrief: BriefBlock = {
@@ -286,8 +293,8 @@ function singleActionPayload(input: {
   }
 }
 
-function ports(overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>): LoopPorts {
-  return { ...overrides }
+function ports(overrides: LoopTestPorts): LoopPorts {
+  return makeLoopPorts({ ...overrides })
 }
 
 interface SourceAssociationPolarityRow {

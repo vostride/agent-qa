@@ -21,7 +21,13 @@ import { buildVerificationPrompt, composeTurnMessages, renderOperationEvidence }
 import { renderStepRecord, type VerifierStepRecord } from '../step-record.js'
 import type { ActionPlan, Planner, StepContext, Verifier } from '../types.js'
 import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
-import { makeActionPlan, makeAdapter, makeStepContext } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makeAdapter,
+  makeStepContext,
+  makeLoopPorts,
+  type LoopTestPorts,
+} from './loop-harness.js'
 
 const REPORT: DownloadEvidence = {
   suggestedFilename: 'report-secret.csv',
@@ -60,8 +66,8 @@ function recordingEvents(recorded: SubActionEvidence[]): LoopEventEmitPort {
   }
 }
 
-function ports(overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>): LoopPorts {
-  return { plannerConfig: { maxActions: 20, maxPlanningTurns: 20, previousStepCount: 0 }, secretRedactor, ...overrides }
+function ports(overrides: LoopTestPorts): LoopPorts {
+  return makeLoopPorts({ plannerConfig: { maxActions: 20, maxPlanningTurns: 20, previousStepCount: 0 }, secretRedactor, ...overrides })
 }
 
 function twoClicks(): ActionPlan[] {

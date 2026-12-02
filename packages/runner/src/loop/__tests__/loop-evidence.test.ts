@@ -7,7 +7,15 @@ import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 import type { Planner } from '../types.js'
 import { executeStep } from '../index.js'
 import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
-import { makeActionPlan, makeAdapter, makePlanner, makeStepContext, makeVerifier } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makeAdapter,
+  makePlanner,
+  makeStepContext,
+  makeVerifier,
+  makeLoopPorts,
+  type LoopTestPorts,
+} from './loop-harness.js'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { noCautions, servedBrief } from './fixtures/served-trace.js'
 
@@ -18,8 +26,8 @@ const EMPTY_BRIEF: BriefBlock = {
   admissions: [],
 }
 
-function ports(overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>): LoopPorts {
-  return overrides
+function ports(overrides: LoopTestPorts): LoopPorts {
+  return makeLoopPorts(overrides)
 }
 
 describe('loop evidence matrix', () => {

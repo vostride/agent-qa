@@ -8,7 +8,12 @@ import { scriptedVerification } from '../../testing/condition-verdicts.js'
 import { executeStep } from '../index.js'
 import type { LoopPorts } from '../ports.js'
 import type { ActionPlan, Planner, Verifier } from '../types.js'
-import { makeActionPlan, makeStepContext } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makeStepContext,
+  makeLoopPorts,
+  type LoopTestPorts,
+} from './loop-harness.js'
 
 function el(ref: string, role: string, name: string, y: number): ElementInfo {
   const bounds = { x: 20, y, width: 350, height: 44 }
@@ -107,8 +112,8 @@ function newTrace(): Trace {
   return { events: [], executed: [], observedHashes: [] }
 }
 
-function ports(overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>): LoopPorts {
-  return { plannerConfig: { maxActions: 20, maxPlanningTurns: 20, previousStepCount: 0 }, ...overrides }
+function ports(overrides: LoopTestPorts): LoopPorts {
+  return makeLoopPorts({ plannerConfig: { maxActions: 20, maxPlanningTurns: 20, previousStepCount: 0 }, ...overrides })
 }
 
 function pressPlans(refs: string[]): ActionPlan[] {

@@ -7,7 +7,13 @@ import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { executeStep } from '../index.js'
 import type { LoopPorts } from '../ports.js'
 import type { ConditionJudgment, VerificationResult, Verifier } from '../types.js'
-import { makeActionPlan, makePlanner, makeStepContext } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makePlanner,
+  makeStepContext,
+  makeLoopPorts,
+  type LoopTestPorts,
+} from './loop-harness.js'
 
 const URL_READ = 'url contains "/orders": passed'
 
@@ -66,8 +72,8 @@ const giveUp = makeActionPlan({
   stepFailed: true,
 })
 
-function ports(overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>): LoopPorts {
-  return { plannerConfig: { maxActions: 4, maxPlanningTurns: 4, previousStepCount: 0 }, ...overrides }
+function ports(overrides: LoopTestPorts): LoopPorts {
+  return makeLoopPorts({ plannerConfig: { maxActions: 4, maxPlanningTurns: 4, previousStepCount: 0 }, ...overrides })
 }
 
 describe('assertValue reads as evidence for requested conditions', () => {

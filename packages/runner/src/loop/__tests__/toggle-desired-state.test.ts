@@ -4,7 +4,13 @@ import type { PlatformAdapter, Action, ActionResult } from '@vostride/agent-qa-c
 import type { LoopPorts } from '../ports.js'
 import { executeStep } from '../index.js'
 import { buildAgentScreenState, type LooseElement } from './screen-fixtures.js'
-import { makeActionPlan, makeStepContext, makeVerifier, makePlanner } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makeStepContext,
+  makeVerifier,
+  makePlanner,
+  makeLoopPorts,
+} from './loop-harness.js'
 import type { ActionPlan, Planner, StepContext, Verifier } from '../types.js'
 import type { ScriptedVerdict } from '../../testing/condition-verdicts.js'
 import { readIdempotentNoopMeta } from '@vostride/agent-qa-ctrl'
@@ -55,12 +61,12 @@ async function runOne(
   action: Record<string, unknown> & { type: string },
 ) {
   const calls: Action[] = []
-  const ports: LoopPorts = {
+  const ports: LoopPorts = makeLoopPorts({
     adapter: recordingAdapter(observation, calls),
     planner: makePlanner([makeActionPlan({ action, stepComplete: true })]),
     verifier: makeVerifier(),
     plannerConfig: { maxActions: 4, maxPlanningTurns: 4, previousStepCount: 0 },
-  }
+  })
   const result = await executeStep('Set the row', ports, makeStepContext())
   return { calls, result }
 }
@@ -192,13 +198,13 @@ interface RunOptions {
 
 async function runPlans(plans: ActionPlan[], options: RunOptions = {}) {
   const calls: Action[] = []
-  const ports: LoopPorts = {
+  const ports: LoopPorts = makeLoopPorts({
     adapter: recordingAdapter(checkedSwitch(), calls),
     planner: options.planner ?? makePlanner(plans),
     verifier: makeVerifier(options.verifier),
     plannerConfig: { maxActions: 4, maxPlanningTurns: 4, previousStepCount: 0 },
     ...(options.abortSignal ? { abortSignal: options.abortSignal } : {}),
-  }
+  })
   const result = await executeStep('Turn dark theme on', ports, makeStepContext())
   return { calls, result }
 }
@@ -302,13 +308,13 @@ async function runCaptured(
 ) {
   const calls: Action[] = []
   const captured: VerifyArgs[] = []
-  const ports: LoopPorts = {
+  const ports: LoopPorts = makeLoopPorts({
     adapter: recordingAdapter(observation, calls),
     planner: makePlanner([makeActionPlan({ action, stepComplete: true })]),
     verifier: capturingVerifier(captured),
     plannerConfig: { maxActions: 4, maxPlanningTurns: 4, previousStepCount: 0 },
     ...(secretRedactor ? { secretRedactor } : {}),
-  }
+  })
   const result = await executeStep('Turn dark theme on', ports, makeStepContext())
   return { calls, captured, result }
 }
