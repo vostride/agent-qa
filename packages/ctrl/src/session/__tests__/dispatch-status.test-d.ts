@@ -1,0 +1,37 @@
+import { expectTypeOf, test } from 'vitest'
+
+import type {
+  CtrlDecider,
+  CtrlDispatchResult,
+  CtrlRefusalReason,
+  CtrlStatus,
+  CtrlVerification,
+} from '../status.js'
+
+test('passed is not a status', () => {
+  expectTypeOf<'passed'>().not.toExtend<CtrlStatus>()
+})
+
+test('a result narrowed to refused has a refusal reason', () => {
+  const readReason = (result: CtrlDispatchResult) => {
+    if (result.status === 'refused') {
+      expectTypeOf(result.reason).toEqualTypeOf<CtrlRefusalReason>()
+    }
+  }
+  void readReason
+})
+
+test('a result with any other status has no reason', () => {
+  const readReason = (result: CtrlDispatchResult) => {
+    if (result.status !== 'refused') {
+      expectTypeOf(result).not.toHaveProperty('reason')
+    }
+  }
+  void readReason
+  expectTypeOf<Exclude<CtrlDispatchResult, { status: 'refused' }>>().not.toHaveProperty('reason')
+})
+
+test('a result names its decider and its verification', () => {
+  expectTypeOf<CtrlDispatchResult['decidedBy']>().toEqualTypeOf<CtrlDecider>()
+  expectTypeOf<CtrlDispatchResult['verification']>().toEqualTypeOf<CtrlVerification>()
+})
