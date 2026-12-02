@@ -9,7 +9,7 @@ import {
 } from '@vostride/agent-qa-schema'
 import { wrapAppObservedData } from '@vostride/agent-qa-safety'
 import type { ModelMessage, SystemModelMessage } from 'ai'
-import type { Action } from '@vostride/agent-qa-ctrl/adapter'
+import type { Action } from '@vostride/agent-qa-schema'
 import type { StepContext, AssertionInput, ExtractorInput, VerifierAuthorContext } from './types.js'
 import type { CitationSources } from './requested-conditions.js'
 import { renderControlLimits } from './condition-guards.js'

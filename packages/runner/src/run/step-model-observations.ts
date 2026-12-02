@@ -2,7 +2,7 @@ import type { LanguageModel } from 'ai'
 import type {
   StepModelAttempt, StepModelBinding, StepModelCallReport, StepModelObservation,
   StepModelScope, StepModelScopeOptions, StepModelSnapshot,
-} from './ports.js'
+} from './step-model-ports.js'
 
 const invocationCapability = Symbol('step model invocation')
 interface Invocation {

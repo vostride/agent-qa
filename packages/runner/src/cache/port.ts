@@ -1,7 +1,7 @@
 // Keyed by a branded CacheKey; the value is descriptor-only, never a ref, selector or data value.
 
 import type { CacheKey } from '@vostride/agent-qa-schema'
-import type { Action } from '@vostride/agent-qa-ctrl/adapter'
+import type { Action } from '@vostride/agent-qa-schema'
 
 // AI-assertion verbs are excluded, so a plan carrying one cannot typecheck into a cache write.
 export type CacheablePlannedAction = Exclude<Action, { type: 'assertAI' } | { type: 'extractAI' }>

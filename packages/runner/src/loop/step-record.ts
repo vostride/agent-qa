@@ -1,6 +1,6 @@
 // The planner's reasoning is never part of the record; callers mask and redact what they add.
 import type { InputEvidence, OperationEvidence, ScreenState } from '@vostride/agent-qa-schema'
-import type { Action } from '@vostride/agent-qa-ctrl/adapter'
+import type { Action } from '@vostride/agent-qa-schema'
 import { renderInputEvidence, renderOperationEvidence, verifierActionDescription } from './prompts.js'
 
 export type RecordedActionOutcome = 'success' | 'failure' | 'no-input' | 'refused'
