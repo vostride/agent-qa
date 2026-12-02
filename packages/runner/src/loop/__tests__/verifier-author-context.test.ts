@@ -20,6 +20,7 @@ import {
   makeFakeTokenAccounting,
   makePlanner,
   makeStepContext,
+  makeLoopPorts,
 } from './loop-harness.js'
 
 vi.mock('ai', async importOriginal => ({
@@ -170,7 +171,7 @@ describe('executeStep — verifier author context wiring', () => {
     const verifier: Verifier = { verify }
     const result = await executeStep(
       'Click the Log in button',
-      { adapter: makeAdapter(), planner: makePlanner([makeActionPlan()]), verifier },
+      makeLoopPorts({ adapter: makeAdapter(), planner: makePlanner([makeActionPlan()]), verifier }),
       makeStepContext(context),
     )
     expect(result.status).toBe('passed')

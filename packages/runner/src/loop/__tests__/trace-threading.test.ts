@@ -19,7 +19,14 @@ import { createTimeoutAbortReason } from '@vostride/agent-qa-ctrl'
 import { executeStep } from '../index.js'
 import type { LoopPorts } from '../ports.js'
 import type { ActionPlan, Planner } from '../types.js'
-import { makeActionPlan, makeAdapter, makePlanner, makeStepContext } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makeAdapter,
+  makePlanner,
+  makeStepContext,
+  makeLoopPorts,
+  type LoopTestPorts,
+} from './loop-harness.js'
 import { noCautions, servedBrief, servedCautions } from './fixtures/served-trace.js'
 
 // A turn that injects nothing must still hand the reader's trace to the recorder.
@@ -63,7 +70,7 @@ interface LoopShape {
 }
 
 function ports(serves: ServedCautions[], shape: LoopShape = {}): LoopPorts {
-  const loopPorts: LoopPorts = {
+  const loopPorts: LoopTestPorts = {
     adapter: makeAdapter({
       executeResults: shape.executeResults ?? [ACTION_FAILED, { success: true }],
     }),
@@ -77,7 +84,7 @@ function ports(serves: ServedCautions[], shape: LoopShape = {}): LoopPorts {
   if (shape.maxActions !== undefined) {
     loopPorts.plannerConfig = { maxActions: shape.maxActions, maxPlanningTurns: shape.maxActions, previousStepCount: 0 }
   }
-  return loopPorts
+  return makeLoopPorts(loopPorts)
 }
 
 /** One action failure followed by a success — the shape that triggers exactly one caution turn. */
@@ -233,11 +240,11 @@ describe('every way a step ends carries the staged ledger in its evidence', () =
     const controller = new AbortController()
     const result = await executeStep(
       'Click Log in',
-      {
+      makeLoopPorts({
         ...ports([stagedServe([cut('cancel-served', 1, 0.9)], [cut('cancel-cut', 4, 0.3)])]),
         adapter: abortsAfterFailedAction(() => controller.abort()),
         abortSignal: controller.signal,
-      },
+      }),
       makeStepContext({ testName: 'Checkout Flow' }),
     )
 
@@ -252,11 +259,11 @@ describe('every way a step ends carries the staged ledger in its evidence', () =
     const reason = createTimeoutAbortReason('step', 250)
     const result = await executeStep(
       'Click Log in',
-      {
+      makeLoopPorts({
         ...ports([stagedServe([cut('timeout-served', 1, 0.9)], [cut('timeout-cut', 4, 0.3)])]),
         adapter: abortsAfterFailedAction(() => controller.abort(reason)),
         abortSignal: controller.signal,
-      },
+      }),
       makeStepContext({ testName: 'Checkout Flow' }),
     )
 
@@ -279,11 +286,11 @@ describe('every way a step ends carries the staged ledger in its evidence', () =
       }
       const result = await executeStep(
         'Click Log in',
-        {
+        makeLoopPorts({
           ...ports([stagedServe([cut('deadline-served', 1, 0.9)], [cut('deadline-cut', 4, 0.3)])]),
           adapter,
           stepTimeout: 1_000,
-        },
+        }),
         makeStepContext({ testName: 'Checkout Flow' }),
       )
 

@@ -10,7 +10,13 @@ import type { LoopPorts } from '../ports.js'
 import type { ActionPlan } from '../types.js'
 import { executeStep } from '../index.js'
 import { buildAgentScreenState } from './screen-fixtures.js'
-import { makePlanner, makeStepContext, makeActionPlan } from './loop-harness.js'
+import {
+  makePlanner,
+  makeStepContext,
+  makeActionPlan,
+  makeLoopPorts,
+  type LoopTestPorts,
+} from './loop-harness.js'
 
 const PLATFORMS: Platform[] = ['web', 'android', 'ios']
 
@@ -130,8 +136,8 @@ function recordingAdapter(platform: Platform, calls: Action[]): PlatformAdapter 
   }
 }
 
-function ports(overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>): LoopPorts {
-  return overrides
+function ports(overrides: LoopTestPorts): LoopPorts {
+  return makeLoopPorts(overrides)
 }
 
 // True when the runner routes the id to a real dispatch — either it reaches adapter.execute or a

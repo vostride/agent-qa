@@ -13,7 +13,12 @@ import type {
   VerificationResult,
   Verifier,
 } from '../types.js'
-import { makeActionPlan, makeStepContext } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makeStepContext,
+  makeLoopPorts,
+  type LoopTestPorts,
+} from './loop-harness.js'
 
 interface Observation {
   state: ScreenState
@@ -96,8 +101,8 @@ function verdicts(...conditions: ConditionJudgment[]): VerificationResult {
   return { conditions, dialogs: [], isAppError: false, reasoning: 'Judged at the ending' }
 }
 
-function ports(overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>): LoopPorts {
-  return overrides
+function ports(overrides: LoopTestPorts): LoopPorts {
+  return makeLoopPorts(overrides)
 }
 
 const limits = (maxActions: number, maxPlanningTurns: number) => ({

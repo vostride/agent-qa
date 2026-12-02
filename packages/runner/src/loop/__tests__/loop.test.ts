@@ -16,10 +16,12 @@ import {
   makePlanner,
   makeStepContext,
   makeVerifier,
+  makeLoopPorts,
+  type LoopTestPorts,
 } from './loop-harness.js'
 
-function ports(overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>): LoopPorts {
-  return overrides
+function ports(overrides: LoopTestPorts): LoopPorts {
+  return makeLoopPorts(overrides)
 }
 
 describe('executeStep — ported v1 scenarios', () => {

@@ -5,7 +5,7 @@ import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { executeStep } from '../index.js'
 import type { LoopPorts } from '../ports.js'
 import type { ActionPlan, ConditionJudgment, Planner, VerificationResult } from '../types.js'
-import { makeActionPlan, makeStepContext, makeVerifier } from './loop-harness.js'
+import { makeActionPlan, makeStepContext, makeVerifier, makeLoopPorts } from './loop-harness.js'
 
 const BEFORE = makeScreenState({
   tree: ['[Viewport: 390x844] [1 elements]', '- button "Add to cart" [ref=e2]'].join('\n'),
@@ -83,12 +83,12 @@ async function run(step: string, verdict: VerificationResult, completionReasonin
       failureReason: 'The step could not be completed',
     }),
   ]
-  const ports: LoopPorts = {
+  const ports: LoopPorts = makeLoopPorts({
     adapter: adapter(),
     planner: capturingPlanner(plans, contexts),
     verifier: makeVerifier([verdict]),
     plannerConfig: { maxActions: 4, maxPlanningTurns: 4, previousStepCount: 0 },
-  }
+  })
   const result = await executeStep(step, ports, makeStepContext({ stepInstruction: step }))
   const conditions: ConditionRecord[] = result.evidence?.conditionVerdicts?.conditions ?? []
   return { result, contexts, conditions }

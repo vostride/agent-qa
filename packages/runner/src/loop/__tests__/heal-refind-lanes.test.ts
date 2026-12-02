@@ -11,7 +11,7 @@ import { executeStep } from '../index.js'
 import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import type { ActionPlan, Planner, StepContext, Verifier } from '../types.js'
 import { renderStepRecord, type VerifierStepRecord } from '../step-record.js'
-import { makeStepContext } from './loop-harness.js'
+import { makeStepContext, makeLoopPorts } from './loop-harness.js'
 import { scriptedVerification } from '../../testing/condition-verdicts.js'
 import { servedBrief, servedCautions } from './fixtures/served-trace.js'
 
@@ -143,7 +143,7 @@ async function runDrag(
   const planner = scriptedPlanner([plan(action), GIVE_UP])
   const result = await executeStep(
     'Drag Card onto Drop A',
-    { adapter: a, planner, plannerConfig: limits(10, 10) },
+    makeLoopPorts({ adapter: a, planner, plannerConfig: limits(10, 10) }),
     makeStepContext(),
   )
   return { a, planner, result }
@@ -262,14 +262,14 @@ describe('a heal re-finds each lane and refuses an unproven match', () => {
     const a = adapter(prior, fresh, [bindingLost, { success: true }])
     const result = await executeStep(
       'Open the 2025 invoices',
-      {
+      makeLoopPorts({
         adapter: a,
         planner: scriptedPlanner([
           plan({ type: 'click', ref: 'e4', target: { role: 'treeitem', name: 'Invoices' } }),
           GIVE_UP,
         ]),
         plannerConfig: limits(10, 10),
-      },
+      }),
       makeStepContext(),
     )
 
@@ -296,12 +296,12 @@ async function runClickHeal(rowText: string, ports: Record<string, unknown> = {}
   const a = adapter(prior, fresh, [UNKNOWN_TO_REF, { success: true }])
   const result = await executeStep(
     'Pay',
-    {
+    makeLoopPorts({
       adapter: a,
       planner: scriptedPlanner([plan({ type: 'click', ref: 'e2' }), GIVE_UP]),
       plannerConfig: limits(10, 10),
       ...ports,
-    },
+    }),
     makeStepContext(),
   )
   return { a, prior, result }
@@ -374,12 +374,12 @@ async function runSave(
   if (withScreenshot) a.screenshot = async () => Buffer.from('png')
   const result = await executeStep(
     'Click Save',
-    {
+    makeLoopPorts({
       adapter: a,
       planner: scriptedPlanner([plan(clickSave), GIVE_UP]),
       plannerConfig: limits(10, 10),
       ...ports,
-    },
+    }),
     makeStepContext(),
   )
   return { a, result }

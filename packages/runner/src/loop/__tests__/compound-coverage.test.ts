@@ -16,7 +16,14 @@ import type { InterimNode } from '@vostride/agent-qa-ctrl'
 import { resolveAppName } from '@vostride/agent-qa-ctrl'
 import { executeStep } from '../index.js'
 import { buildAgentScreenState } from './screen-fixtures.js'
-import { makeActionPlan, makeStepContext, makeVerifier, makePlanner } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makeStepContext,
+  makeVerifier,
+  makePlanner,
+  makeLoopPorts,
+  type LoopTestPorts,
+} from './loop-harness.js'
 import { ToolRegistry } from '@vostride/agent-qa-ctrl'
 import { registerAllActions } from '@vostride/agent-qa-ctrl'
 
@@ -24,8 +31,8 @@ function node(name: string, opts: Partial<InterimNode> = {}): InterimNode {
   return { role: 'text', name, ...opts }
 }
 
-function ports(overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>): LoopPorts {
-  return overrides
+function ports(overrides: LoopTestPorts): LoopPorts {
+  return makeLoopPorts(overrides)
 }
 
 describe('Fill executes as one atomic compound producing a single ActionResult with a verified field re-read', () => {

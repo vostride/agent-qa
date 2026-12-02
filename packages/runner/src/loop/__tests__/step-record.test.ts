@@ -14,7 +14,12 @@ import {
   type VerifierStepRecord,
 } from '../step-record.js'
 import type { ActionPlan, Planner, Verifier } from '../types.js'
-import { makeActionPlan, makeFakeTokenAccounting, makeStepContext } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makeFakeTokenAccounting,
+  makeStepContext,
+  makeLoopPorts,
+} from './loop-harness.js'
 
 vi.mock('ai', async (importActual) => {
   const actual = await importActual<typeof import('ai')>()
@@ -151,14 +156,14 @@ describe('the step record the verifier reads', () => {
     ]
     const result = await executeStep(
       step,
-      {
+      makeLoopPorts({
         adapter: sequenceAdapter(
           [FORM, FORM, FORM, SENT],
           [{ success: true }, { success: true, data: 'https://shop.test/form' }, { success: true }],
         ),
         planner: scriptedPlanner(plans),
         verifier: new LLMVerifier({} as never, makeFakeTokenAccounting()),
-      },
+      }),
       makeStepContext({ stepInstruction: step }),
     )
 
@@ -189,14 +194,14 @@ describe('the step record the verifier reads', () => {
     ]
     const result = await executeStep(
       step,
-      {
+      makeLoopPorts({
         adapter: sequenceAdapter([FORM], [
           { success: true, metadata: { download: [download('invoice-1042.csv')] } },
           { success: true },
         ]),
         planner: scriptedPlanner(plans),
         verifier: new LLMVerifier({} as never, makeFakeTokenAccounting()),
-      },
+      }),
       makeStepContext({ stepInstruction: step }),
     )
 
@@ -216,14 +221,14 @@ describe('the step record the verifier reads', () => {
     })
     const result = await executeStep(
       step,
-      {
+      makeLoopPorts({
         adapter: sequenceAdapter([FORM], [{ success: true }]),
         planner: scriptedPlanner([
           makeActionPlan({ reasoning: 'Order', action: { type: 'click', ref: 'e2' }, stepComplete: true }),
           STOP,
         ]),
         verifier: new LLMVerifier({} as never, makeFakeTokenAccounting()),
-      },
+      }),
       makeStepContext({ stepInstruction: step, testContext: 'Order 5521 is confirmed' }),
     )
 
@@ -271,14 +276,14 @@ describe('the step record the verifier reads', () => {
     }
     const result = await executeStep(
       'Go through the wizard',
-      {
+      makeLoopPorts({
         adapter: sequenceAdapter([first, second], [{ success: true }, { success: true }]),
         planner: scriptedPlanner([
           makeActionPlan({ reasoning: 'Next', action: { type: 'click', ref: 'e1' }, stepComplete: false }),
           makeActionPlan({ reasoning: 'Finish', action: { type: 'click', ref: 'e1' }, stepComplete: true }),
         ]),
         verifier,
-      },
+      }),
       makeStepContext({ stepInstruction: 'Go through the wizard' }),
     )
 

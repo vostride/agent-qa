@@ -8,7 +8,13 @@ import { scriptedVerification, toVerificationResult } from '../../testing/condit
 import type { ScriptedVerdict } from '../../testing/condition-verdicts.js'
 import { executeStep } from '../index.js'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
-import { makeStepContext, makePlanner, makeActionPlan } from './loop-harness.js'
+import {
+  makeStepContext,
+  makePlanner,
+  makeActionPlan,
+  makeLoopPorts,
+  type LoopTestPorts,
+} from './loop-harness.js'
 import { SecretStore, SecretRedactor } from '@vostride/agent-qa-ctrl'
 import { compareAssertValue } from '@vostride/agent-qa-ctrl'
 import { readAssertValueOutcomeMeta } from '@vostride/agent-qa-ctrl'
@@ -16,8 +22,8 @@ import { readAssertValueOutcomeMeta } from '@vostride/agent-qa-ctrl'
 // ---------------------------------------------------------------------------
 // Local harness helpers
 // ---------------------------------------------------------------------------
-function ports(overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>): LoopPorts {
-  return overrides
+function ports(overrides: LoopTestPorts): LoopPorts {
+  return makeLoopPorts(overrides)
 }
 
 function readingAdapter(observation: ScreenState, read: ActionResult): PlatformAdapter {

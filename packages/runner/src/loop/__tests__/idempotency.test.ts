@@ -6,7 +6,14 @@ import type { LoopPorts } from '../ports.js'
 import { executeStep } from '../index.js'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { buildAgentScreenState } from './screen-fixtures.js'
-import { makeActionPlan, makeStepContext, makeVerifier, makePlanner } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makeStepContext,
+  makeVerifier,
+  makePlanner,
+  makeLoopPorts,
+  type LoopTestPorts,
+} from './loop-harness.js'
 import { ToolRegistry } from '@vostride/agent-qa-ctrl'
 import { registerAllActions } from '@vostride/agent-qa-ctrl'
 import { toolCallToActionPlan } from '../../tools/builder.js'
@@ -129,8 +136,8 @@ describe('desiredStateSatisfied: pickers act on the persisted value', () => {
   })
 })
 
-function ports(overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>): LoopPorts {
-  return overrides
+function ports(overrides: LoopTestPorts): LoopPorts {
+  return makeLoopPorts(overrides)
 }
 
 function recordingAdapter(observation: ScreenState, calls: Action[]): PlatformAdapter {

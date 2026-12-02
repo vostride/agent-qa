@@ -3,10 +3,17 @@ import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 import type { LoopPorts } from '../ports.js'
 import type { VerificationResult, Verifier } from '../types.js'
 import { executeStep } from '../index.js'
-import { makeActionPlan, makeAdapter, makePlanner, makeStepContext } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makeAdapter,
+  makePlanner,
+  makeStepContext,
+  makeLoopPorts,
+  type LoopTestPorts,
+} from './loop-harness.js'
 
-function ports(overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>): LoopPorts {
-  return overrides
+function ports(overrides: LoopTestPorts): LoopPorts {
+  return makeLoopPorts(overrides)
 }
 
 function recordingVerifier(result: VerificationResult): Verifier & { actions: Action[] } {

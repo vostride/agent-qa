@@ -23,7 +23,7 @@ import type { LoopPorts, ProcedureFlowCarry } from '../ports.js'
 import type { ActionPlan, Planner, PlanResult, VerificationResult, Verifier } from '../types.js'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { scriptedVerification } from '../../testing/condition-verdicts.js'
-import { makeActionPlan, makeStepContext } from './loop-harness.js'
+import { makeActionPlan, makeStepContext, makeLoopPorts } from './loop-harness.js'
 import { noCautions, servedBrief } from './fixtures/served-trace.js'
 
 const STEP = 'Click Continue'
@@ -177,7 +177,7 @@ async function seededCache(): Promise<RecordingCache> {
   const cache = recordingCache()
   const seed = await executeStep(
     STEP,
-    { adapter: fixedAdapter(CHECKOUT), planner: planner([CLICK_CONTINUE]), verifier: verifier(['met-cited']), cache },
+    makeLoopPorts({ adapter: fixedAdapter(CHECKOUT), planner: planner([CLICK_CONTINUE]), verifier: verifier(['met-cited']), cache }),
     makeStepContext({ stepInstruction: STEP }),
   )
   expect(seed.status).toBe('passed')
@@ -292,7 +292,13 @@ function ports(
   judge: Verifier,
   flow: { carry?: ProcedureFlowCarry },
 ): LoopPorts {
-  return { adapter, planner: live, verifier: judge, knowledgeReader: reader, procedureFlow: flow }
+  return makeLoopPorts({
+    adapter,
+    planner: live,
+    verifier: judge,
+    knowledgeReader: reader,
+    procedureFlow: flow,
+  })
 }
 
 describe('cache and procedure replays are re-verified', () => {
@@ -302,7 +308,7 @@ describe('cache and procedure replays are re-verified', () => {
     const judge = verifier(['met-cited'])
     const adapter = fixedAdapter(CHECKOUT)
 
-    const result = await executeStep(STEP, { adapter, planner: live, verifier: judge, cache }, makeStepContext({ stepInstruction: STEP }))
+    const result = await executeStep(STEP, makeLoopPorts({ adapter, planner: live, verifier: judge, cache }), makeStepContext({ stepInstruction: STEP }))
 
     expect(result.status).toBe('passed')
     expect(live.calls).toBe(0)
@@ -318,7 +324,7 @@ describe('cache and procedure replays are re-verified', () => {
     const live = planner([GIVE_UP])
     const judge = verifier(['met-uncited', 'not-met'])
 
-    const result = await executeStep(STEP, { adapter: fixedAdapter(CHECKOUT), planner: live, verifier: judge, cache }, makeStepContext({ stepInstruction: STEP }))
+    const result = await executeStep(STEP, makeLoopPorts({ adapter: fixedAdapter(CHECKOUT), planner: live, verifier: judge, cache }), makeStepContext({ stepInstruction: STEP }))
 
     expect(cache.gets[0].hit).toBe(true)
     expect(result.status).toBe('failed')
@@ -333,7 +339,7 @@ describe('cache and procedure replays are re-verified', () => {
     const live = planner([GIVE_UP])
     const judge = verifier(['not-met'])
 
-    const result = await executeStep(STEP, { adapter: fixedAdapter(CHECKOUT), planner: live, verifier: judge, cache }, makeStepContext({ stepInstruction: STEP }))
+    const result = await executeStep(STEP, makeLoopPorts({ adapter: fixedAdapter(CHECKOUT), planner: live, verifier: judge, cache }), makeStepContext({ stepInstruction: STEP }))
 
     expect(cache.gets[0].hit).toBe(true)
     expect(result.status).not.toBe('passed')
@@ -348,7 +354,7 @@ describe('cache and procedure replays are re-verified', () => {
     const live = planner([CLICK_CONTINUE])
     const judge = verifier(['met-uncited', 'met-cited'], events)
 
-    const result = await executeStep(STEP, { adapter: fixedAdapter(CHECKOUT), planner: live, verifier: judge, cache }, makeStepContext({ stepInstruction: STEP }))
+    const result = await executeStep(STEP, makeLoopPorts({ adapter: fixedAdapter(CHECKOUT), planner: live, verifier: judge, cache }), makeStepContext({ stepInstruction: STEP }))
 
     expect(result.status).toBe('passed')
     expect(judge.calls).toBe(2)

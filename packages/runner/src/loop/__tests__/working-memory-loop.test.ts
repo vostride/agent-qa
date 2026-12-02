@@ -7,7 +7,13 @@ import type { VerifierStepRecord } from '../step-record.js'
 import { executeStep } from '../index.js'
 import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
-import { makeActionPlan, makeStepContext, makeVerifier } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makeStepContext,
+  makeVerifier,
+  makeLoopPorts,
+  type LoopTestPorts,
+} from './loop-harness.js'
 
 // A structural fake of the WorkingMemoryPort served through `LoopPorts.workingMemory`.
 interface FakeWmPort {
@@ -53,8 +59,8 @@ function loggingAdapter(log: string[], observeResults: ScreenState[]): PlatformA
   }
 }
 
-function ports(overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>): LoopPorts {
-  return overrides
+function ports(overrides: LoopTestPorts): LoopPorts {
+  return makeLoopPorts(overrides)
 }
 
 const REMEMBER = [{ key: 'otp', value: '4821', kind: 'extracted-value', provenance: 'observation' }]

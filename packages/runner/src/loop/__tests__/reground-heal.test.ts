@@ -3,10 +3,17 @@ import type { LoopPorts } from '../ports.js'
 import type { Planner } from '../types.js'
 import { executeStep } from '../index.js'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
-import { makeActionPlan, makeAdapter, makeStepContext, makeVerifier } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makeAdapter,
+  makeStepContext,
+  makeVerifier,
+  makeLoopPorts,
+  type LoopTestPorts,
+} from './loop-harness.js'
 
-function ports(overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>): LoopPorts {
-  return overrides
+function ports(overrides: LoopTestPorts): LoopPorts {
+  return makeLoopPorts(overrides)
 }
 
 const UNKNOWN_REF_ERROR = 'Unknown ref "e2". Available refs: e1'

@@ -20,7 +20,13 @@ import { createMemoryTools } from '../memory-tools.js'
 import { buildContextTier, buildVolatileTier } from '../prompts.js'
 import { createRecordLedger, type RecordLedger } from '../record-ledger.js'
 import type { StepContext } from '../types.js'
-import { makeActionPlan, makeAdapter, makePlanner, makeStepContext } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makeAdapter,
+  makePlanner,
+  makeStepContext,
+  makeLoopPorts,
+} from './loop-harness.js'
 import { emptyTrace, noCautions, servedBrief, servedCautions } from './fixtures/served-trace.js'
 
 const scope: ScopeKey = { tier: 'test', key: 'checkout' }
@@ -154,7 +160,7 @@ describe('BriefBlock channel-1 evidence', () => {
     }
     const result = await executeStep(
       'Place the order',
-      {
+      makeLoopPorts({
         adapter: makeAdapter(),
         planner: makePlanner([makeActionPlan({ stepComplete: true })]),
         knowledgeReader: reader,
@@ -166,7 +172,7 @@ describe('BriefBlock channel-1 evidence', () => {
           recordCap: 8,
         },
         knowledgeAsOfBuild: 42,
-      },
+      }),
       context(),
     )
 
@@ -237,7 +243,7 @@ describe('BriefBlock channel-1 evidence', () => {
       },
     }
 
-    const result = await executeStep('Place the order', {
+    const result = await executeStep('Place the order', makeLoopPorts({
       adapter: makeAdapter(),
       planner,
       knowledgeReader: reader,
@@ -252,7 +258,7 @@ describe('BriefBlock channel-1 evidence', () => {
       recordLedger,
       beginMemoryTurn: memory.beginTurn,
       drainMemoryReadTraces: memory.drainReadTraces,
-    }, context())
+    }), context())
 
     expect(result.evidence?.servedBrief.channel2).toEqual([{
       id: recordId,
@@ -280,7 +286,7 @@ describe('BriefBlock channel-1 evidence', () => {
       emitCanaryOutcome: () => {},
     }
 
-    const result = await executeStep('Place the order', {
+    const result = await executeStep('Place the order', makeLoopPorts({
       adapter: makeAdapter(),
       planner: { plan: async () => { throw new Error('planner stopped after read') } },
       knowledgeReader: reader,
@@ -296,7 +302,7 @@ describe('BriefBlock channel-1 evidence', () => {
         drained = true
         return [trace]
       },
-    }, context())
+    }), context())
 
     expect(result.status).toBe('failed')
     expect(result.evidence?.servedBrief.channel2).toEqual([trace])
@@ -326,7 +332,7 @@ describe('BriefBlock channel-1 evidence', () => {
 
     await executeStep(
       'Place the order',
-      {
+      makeLoopPorts({
         adapter: makeAdapter(),
         planner: makePlanner([makeActionPlan({ stepComplete: true })]),
         knowledgeReader: reader,
@@ -343,7 +349,7 @@ describe('BriefBlock channel-1 evidence', () => {
             `read-body:${activeScope?.tier}:${activeScope?.key}:${exposedIds?.join(',')}`,
           )
         },
-      },
+      }),
       context(),
     )
 
@@ -474,7 +480,7 @@ describe('live lossless served-brief proof', () => {
       },
     }
 
-    const result = await executeStep('Place the order', {
+    const result = await executeStep('Place the order', makeLoopPorts({
       adapter: makeAdapter({
         executeResults: [
           { success: false, error: 'transient checkout dispatch failure' },
@@ -488,7 +494,7 @@ describe('live lossless served-brief proof', () => {
       recordLedger,
       beginMemoryTurn: memory.beginTurn,
       drainMemoryReadTraces: memory.drainReadTraces,
-    }, context({
+    }), context({
       promptDate,
       variables: { CHECKOUT_TOKEN: 'RESOLVED_RUNTIME_SECRET_MUST_NOT_APPEAR' },
     }))
@@ -539,7 +545,7 @@ describe('live lossless served-brief proof', () => {
 
   it('captures a real prompt and valid zero-record proof when no reader is bound', async () => {
     const modelTurns: Array<{ contextTier: string; volatileTier: string }> = []
-    const result = await executeStep('Place the order', {
+    const result = await executeStep('Place the order', makeLoopPorts({
       adapter: makeAdapter(),
       planner: {
         async plan(_step, _screen, turnContext) {
@@ -550,7 +556,7 @@ describe('live lossless served-brief proof', () => {
           return { plan: makeActionPlan({ stepComplete: true }) }
         },
       },
-    }, makeStepContext({
+    }), makeStepContext({
       testName: 'No-reader lossless proof',
       testContext: 'Verify checkout without a bound knowledge reader.',
     }))

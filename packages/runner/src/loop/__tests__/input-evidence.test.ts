@@ -4,7 +4,7 @@ import type { PlatformAdapter, Action, ActionResult } from '@vostride/agent-qa-c
 import type { LoopPorts } from '../ports.js'
 import { executeStep } from '../index.js'
 import { buildAgentScreenState } from './screen-fixtures.js'
-import { makeActionPlan, makeStepContext, makePlanner } from './loop-harness.js'
+import { makeActionPlan, makeStepContext, makePlanner, makeLoopPorts } from './loop-harness.js'
 import type { ActionPlan, Planner, StepContext, Verifier } from '../types.js'
 import { buildVerificationPrompt, composeTurnMessages } from '../prompts.js'
 import type { VerifierStepRecord } from '../step-record.js'
@@ -61,12 +61,12 @@ const STOP_PLAN = makeActionPlan({ action: { type: 'stepFailed' }, stepComplete:
 
 async function runVerified(action: Record<string, unknown> & { type: string }, result: ActionResult) {
   const captured: VerifyArgs[] = []
-  const ports: LoopPorts = {
+  const ports: LoopPorts = makeLoopPorts({
     adapter: scriptedAdapter(FIELD, result),
     planner: makePlanner([makeActionPlan({ action, stepComplete: true })]),
     verifier: capturingVerifier(captured),
     plannerConfig: { maxActions: 4, maxPlanningTurns: 4, previousStepCount: 0 },
-  }
+  })
   const step = await executeStep('Enter the phone number', ports, makeStepContext())
   return { captured, step }
 }
@@ -74,12 +74,12 @@ async function runVerified(action: Record<string, unknown> & { type: string }, r
 async function runReplanned(action: Record<string, unknown> & { type: string }, result: ActionResult) {
   const contexts: StepContext[] = []
   const plans = [makeActionPlan({ action, stepComplete: false }), STOP_PLAN]
-  const ports: LoopPorts = {
+  const ports: LoopPorts = makeLoopPorts({
     adapter: scriptedAdapter(FIELD, result),
     planner: contextCapturingPlanner(plans, contexts),
     verifier: capturingVerifier([]),
     plannerConfig: { maxActions: 4, maxPlanningTurns: 4, previousStepCount: 0 },
-  }
+  })
   await executeStep('Enter the phone number', ports, makeStepContext())
   return contexts
 }

@@ -4,11 +4,19 @@ import type { LoopPorts, LoopEventEmitPort } from '../ports.js'
 import type { ActionPlanCache, CacheablePlannedAction, CachedPlanValue } from '../../cache/port.js'
 import type { PlanResult, Planner } from '../types.js'
 import { executeStep } from '../index.js'
-import { makeActionPlan, makeAdapter, makePlanner, makeStepContext, makeVerifier } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makeAdapter,
+  makePlanner,
+  makeStepContext,
+  makeVerifier,
+  makeLoopPorts,
+  type LoopTestPorts,
+} from './loop-harness.js'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 
-function ports(overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>): LoopPorts {
-  return overrides
+function ports(overrides: LoopTestPorts): LoopPorts {
+  return makeLoopPorts(overrides)
 }
 
 type StepFinalizedExtra = Parameters<LoopEventEmitPort['stepFinalized']>[1]

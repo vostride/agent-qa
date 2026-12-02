@@ -10,7 +10,14 @@ import type { ActionPlanCache } from '../../cache/port.js'
 
 import { executeStep } from '../index.js'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
-import { makeStepContext, makePlanner, makeActionPlan, makeVerifier } from './loop-harness.js'
+import {
+  makeStepContext,
+  makePlanner,
+  makeActionPlan,
+  makeVerifier,
+  makeLoopPorts,
+  type LoopTestPorts,
+} from './loop-harness.js'
 import { ToolRegistry } from '@vostride/agent-qa-ctrl'
 import { registerAllActions } from '@vostride/agent-qa-ctrl'
 import { compareAssertValue } from '@vostride/agent-qa-ctrl'
@@ -19,8 +26,8 @@ import { MINT_VERBS } from '@vostride/agent-qa-ctrl'
 
 const cfg = { maxActions: 4, maxPlanningTurns: 4, previousStepCount: 0 }
 
-function ports(overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>): LoopPorts {
-  return overrides
+function ports(overrides: LoopTestPorts): LoopPorts {
+  return makeLoopPorts(overrides)
 }
 
 // A recording fake adapter — logs every dispatched action, never touches a real driver.

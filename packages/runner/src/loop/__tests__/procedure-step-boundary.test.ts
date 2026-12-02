@@ -18,7 +18,13 @@ import type { Action, ActionResult, PlatformAdapter } from '@vostride/agent-qa-c
 import { executeStep } from '../index.js'
 import type { LoopPorts, ProcedureFlowCarry } from '../ports.js'
 import type { ActionPlan, Planner, StepContext, Verifier } from '../types.js'
-import { makeActionPlan, makeStepContext, makeVerifier } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makeStepContext,
+  makeVerifier,
+  makeLoopPorts,
+  type LoopTestPorts,
+} from './loop-harness.js'
 import { scriptedVerification } from '../../testing/condition-verdicts.js'
 import { noCautions, servedBrief, servedCautions } from './fixtures/served-trace.js'
 
@@ -302,8 +308,8 @@ function context(overrides: Partial<StepContext> = {}): StepContext {
   })
 }
 
-function ports(overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>): LoopPorts {
-  return { ...overrides }
+function ports(overrides: LoopTestPorts): LoopPorts {
+  return makeLoopPorts({ ...overrides })
 }
 
 const STEP_0_TEXT = `Type "${PROBE_EMAIL}" into the Username field`

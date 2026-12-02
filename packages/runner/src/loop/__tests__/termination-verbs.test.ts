@@ -5,7 +5,13 @@ import type { LoopPorts, WorkingMemoryPort } from '../ports.js'
 import type { ActionPlan } from '../types.js'
 import { executeStep } from '../index.js'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
-import { makeStepContext, makePlanner, makeActionPlan } from './loop-harness.js'
+import {
+  makeStepContext,
+  makePlanner,
+  makeActionPlan,
+  makeLoopPorts,
+  type LoopTestPorts,
+} from './loop-harness.js'
 import { ToolRegistry } from '@vostride/agent-qa-ctrl'
 import { registerAllActions } from '@vostride/agent-qa-ctrl'
 import { toolCallToActionPlan } from '../../tools/builder.js'
@@ -15,8 +21,8 @@ import { readReportedValueMeta, readUniqueValueMeta } from '@vostride/agent-qa-c
 // ---------------------------------------------------------------------------
 // Local harness helpers (per-file convention, mirrors idempotency.test.ts)
 // ---------------------------------------------------------------------------
-function ports(overrides: Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>): LoopPorts {
-  return overrides
+function ports(overrides: LoopTestPorts): LoopPorts {
+  return makeLoopPorts(overrides)
 }
 
 function recordingAdapter(observation: ScreenState, calls: Action[]): PlatformAdapter {
