@@ -21,4 +21,6 @@ overrides:
   # monaco-editor pins dompurify exactly, and that version has a critical and a high advisory
   monaco-editor>dompurify: 3.4.17
   # archiver's readdir-glob pins a minimatch line with a moderate advisory
-  readdir-glob>minimatch: 11.0.3
+  readdir-glob>minimatch: 11.0.10
+  # appium pins ws exactly, and that version has a high advisory
+  appium>ws: 8.23.1
