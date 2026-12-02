@@ -9,6 +9,7 @@ import {
   builtPackageSourceMapErrors,
   copiedSkillErrors,
   ctrlPackageErrors,
+  ctrlSharedClassErrors,
   danglingSourceMapUrls,
   pluginPackageErrors,
   sourceSkillNames,
@@ -255,6 +256,69 @@ test('the ctrl package is refused when it does not export its package.json', () 
   const name = '@vostride/agent-qa-ctrl'
   const exports = withoutKey(ctrlRecord().pkg.exports, './package.json')
   assert.deepEqual(ctrlPackageErrors(ctrlRecord({ exports })), [`${name} must export ./package.json`])
+})
+
+const builtCtrl = dir => ({ dir, pkg: { name: '@vostride/agent-qa-ctrl' } })
+
+test('built ctrl entries that each define their own classes pass', () => {
+  withDist(
+    {
+      'dist/index.js': [
+        'var ToolRegistry = class {};',
+        'var GroundingError = class extends Error {};',
+        'var SecretStore = class SecretStore {};',
+        '',
+      ].join('\n'),
+      'dist/adapter.js': 'var RemoteRefusalError = class extends Error {};\n',
+      'dist/testing.js': 'function screenFixture() {}\n',
+    },
+    (dir) => assert.deepEqual(ctrlSharedClassErrors(builtCtrl(dir)), []),
+  )
+})
+
+test('a class the bundler wrote into two ctrl entries is refused, with both files named', () => {
+  withDist(
+    {
+      'dist/index.js': 'var GroundingError = class extends Error {};\n',
+      'dist/adapter.js': 'var GroundingError = class extends Error {};\n',
+      'dist/testing.js': 'export {};\n',
+    },
+    (dir) => {
+      assert.deepEqual(ctrlSharedClassErrors(builtCtrl(dir)), [
+        '@vostride/agent-qa-ctrl defines class GroundingError in dist/index.js and dist/adapter.js; one entry must own it',
+      ])
+    },
+  )
+})
+
+test('a class declared in one ctrl entry and bound in another is refused', () => {
+  withDist(
+    {
+      'dist/index.js': 'export {};\n',
+      'dist/adapter.js': 'class RemoteRefusalError extends Error {}\n',
+      'dist/testing.js': 'const RemoteRefusalError = class extends Error {};\n',
+    },
+    (dir) => {
+      assert.deepEqual(ctrlSharedClassErrors(builtCtrl(dir)), [
+        '@vostride/agent-qa-ctrl defines class RemoteRefusalError in dist/adapter.js and dist/testing.js; one entry must own it',
+      ])
+    },
+  )
+})
+
+test('a ctrl entry that was not built is named with a build instruction', () => {
+  withDist(
+    { 'dist/index.js': 'export {};\n', 'dist/adapter.js': 'export {};\n' },
+    (dir) => {
+      assert.deepEqual(ctrlSharedClassErrors(builtCtrl(dir)), [
+        '@vostride/agent-qa-ctrl has no dist/testing.js to check for shared classes; run `pnpm build` first',
+      ])
+    },
+  )
+})
+
+test('the built ctrl package defines no class in more than one entry', () => {
+  assert.deepEqual(ctrlSharedClassErrors(), [])
 })
 
 function writeSkill(skillsRoot, name, files) {
