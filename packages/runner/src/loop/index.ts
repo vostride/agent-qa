@@ -58,7 +58,12 @@ import type {
   WorkingMemoryEntry,
 } from '@vostride/agent-qa-schema'
 import { wrapAppObservedData } from '@vostride/agent-qa-safety'
-import type { Action, ActionResult, ExecuteOptions, OperationCaptureSupport } from '@vostride/agent-qa-ctrl/adapter'
+import type {
+  Action,
+  ActionResult,
+  ExecuteOptions,
+  OperationCaptureSupport,
+} from '@vostride/agent-qa-ctrl/adapter'
 import type { StepResult, StepTrace, SubActionTrace, TokenUsage } from '../result.js'
 import { stampCaptureMode, type CaptureStamp } from '@vostride/agent-qa-ctrl'
 import { normalizePointerActionForStep } from '../tools/pointer-action-normalization.js'
@@ -134,7 +139,11 @@ import {
   CLIPBOARD_TRUNCATION_MARKER,
 } from '@vostride/agent-qa-ctrl'
 import type { ClipboardWriteMeta } from '@vostride/agent-qa-ctrl'
-import { mintReportedValue, mintUniqueValue, defaultUniqueValueGenerator } from '@vostride/agent-qa-ctrl'
+import {
+  mintReportedValue,
+  mintUniqueValue,
+  defaultUniqueValueGenerator,
+} from '@vostride/agent-qa-ctrl'
 import { compareAssertValue, type AssertValueResult } from '@vostride/agent-qa-ctrl'
 import { createRecordLedger } from './record-ledger.js'
 import { StepLimitMeter } from './step-limits.js'

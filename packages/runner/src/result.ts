@@ -1,5 +1,9 @@
 import type { RecordingEntry, StepEvidence } from '@vostride/agent-qa-schema'
-import type { AccessibilityViolation, ConsoleLogEntry, NetworkLogEntry } from '@vostride/agent-qa-ctrl/adapter'
+import type {
+  AccessibilityViolation,
+  ConsoleLogEntry,
+  NetworkLogEntry,
+} from '@vostride/agent-qa-ctrl/adapter'
 import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 
 export type StepStatus = 'passed' | 'failed' | 'healed' | 'skipped' | 'cancelled'
