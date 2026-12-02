@@ -4,6 +4,7 @@ import type { ScreenState } from '@vostride/agent-qa-schema'
 import type { PlatformAdapter, Action, ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import type {
+  LoopPorts,
   TokenAccounting,
   RunnerDegradeOptions,
   RunnerDegradeOutcome,
@@ -71,6 +72,13 @@ export function makeAdapter(options?: FakeAdapterOptions): PlatformAdapter {
   }
   if (options?.screenshot) adapter.screenshot = options.screenshot
   return adapter
+}
+
+export type LoopTestPorts = Partial<LoopPorts> & Pick<LoopPorts, 'adapter' | 'planner'>
+
+// Every runner test builds the loop's ports here, so a change to what the loop takes lands once.
+export function makeLoopPorts(input: LoopTestPorts): LoopPorts {
+  return input
 }
 
 export function makePlanner(plans?: ActionPlan[]): Planner {
