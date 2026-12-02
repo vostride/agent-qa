@@ -3,9 +3,10 @@ import { join, relative } from 'node:path'
 
 import { PACKAGE_CLASS_RULES } from '../contract-types.js'
 import type { OwnershipContract, PackageClass } from '../contract-types.js'
+import { AGENT_QA_ARCH_OWNERSHIP_CONTRACT } from '../ownership-contract.js'
 import { compileForbiddenEntry } from './classify-rule.js'
 import type { RuleMatcher } from './classify-rule.js'
-import { configFilesFor, specifiersInSource } from './extract-specifiers.js'
+import { classifySpecifier, configFilesFor, specifiersInSource } from './extract-specifiers.js'
 import type { SpecifierHit } from './extract-specifiers.js'
 
 export const MODEL_FREE_CLASS = 'modelFree' satisfies PackageClass
@@ -75,7 +76,15 @@ export function findModelFreeOffenders(
       continue
     }
 
-    for (const pkg of modelFreeClosure(carrier, contracts).packages) {
+    const closure = modelFreeClosure(carrier, contracts)
+    const walked = new Set([
+      ...closure.packages.map(pkg => pkg.packageName),
+      ...closure.missing,
+      // Every package's ownership contract imports its types from arch.
+      AGENT_QA_ARCH_OWNERSHIP_CONTRACT.packageName,
+    ])
+
+    for (const pkg of closure.packages) {
       for (const dependency of pkg.internalDependencies) {
         if (!known.has(dependency)) {
           offenders.push(
@@ -91,16 +100,30 @@ export function findModelFreeOffenders(
       }
 
       for (const scanned of files) {
-        const named = [
-          ...scanned.specifiers.map(hit => ({ hit, shown: hit.specifier })),
-          ...scanned.literals.map(hit => ({ hit, shown: `string literal ${hit.specifier}` })),
-        ]
-        for (const { hit, shown } of named) {
+        const at = (hit: SpecifierHit) =>
+          `model-free: ${pkg.packageDir} | ${scanned.file}:${hit.line}`
+        const forbids = (hit: SpecifierHit) => {
           const match = matchers.find(candidate => candidate.matcher(hit))
-          if (match) {
+          return match
+            ? `${MODEL_FREE_CLASS} forbids ${match.entry} (in the dependency closure of ${carrier.packageName})`
+            : undefined
+        }
+
+        for (const hit of scanned.specifiers) {
+          const forbidden = forbids(hit)
+          const parsed = classifySpecifier(hit.specifier)
+          if (forbidden) {
+            offenders.push(`${at(hit)} | ${hit.specifier} | ${forbidden}`)
+          } else if (parsed.kind === 'internal' && !walked.has(parsed.pkgName)) {
             offenders.push(
-              `model-free: ${pkg.packageDir} | ${scanned.file}:${hit.line} | ${shown} | ${MODEL_FREE_CLASS} forbids ${match.entry} (in the dependency closure of ${carrier.packageName})`,
+              `${at(hit)} | ${hit.specifier} | not in the dependency closure of ${carrier.packageName}`,
             )
+          }
+        }
+        for (const hit of scanned.literals) {
+          const forbidden = forbids(hit)
+          if (forbidden) {
+            offenders.push(`${at(hit)} | string literal ${hit.specifier} | ${forbidden}`)
           }
         }
       }

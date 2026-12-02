@@ -25,6 +25,7 @@ const repoRoot = join(testDir, '..', '..', '..', '..', '..')
 // Assembled from parts, as in the other model rules' tests.
 const MODEL_PACKAGE = ['@vostride/agent', 'qa', 'model'].join('-')
 const SCHEMA_PACKAGE = '@vostride/agent-qa-schema'
+const ARCH_PACKAGE = '@vostride/agent-qa-arch'
 
 const ROOT = '@vostride/agent-qa-fixture-root'
 const ROOT_DIR = 'packages/fixture-root'
@@ -115,12 +116,12 @@ function cleanFiles(): Map<string, ModelFreeFile[]> {
     [
       ROOT_DIR,
       [
-        scanned(ROOT_SOURCE, 'zod', SCHEMA_PACKAGE, './tools/keys.js'),
-        scanned(ROOT_TEST, 'vitest', '../index.js'),
+        scanned(ROOT_SOURCE, 'zod', DEP, './tools/keys.js'),
+        scanned(ROOT_TEST, 'vitest', '../index.js', `${ROOT}/testing`, DEEP, ARCH_PACKAGE),
         scanned(ROOT_CONFIG, 'vitest/config'),
       ],
     ],
-    [DEP_DIR, [scanned(DEP_SOURCE, 'zod', '../shared/values.js')]],
+    [DEP_DIR, [scanned(DEP_SOURCE, 'zod', DEEP, ARCH_PACKAGE, '../shared/values.js')]],
     [DEEP_DIR, [scanned(DEEP_SOURCE, 'zod')]],
   ])
 }
@@ -206,8 +207,31 @@ describe('a model-free package and everything it depends on name no model packag
     ])
   })
 
-  it('accepts a closure that names only zod, the schema package and relative files', () => {
+  it('accepts a closure that names only zod, its own packages, arch and relative files', () => {
     expect(findModelFreeOffenders(cleanContracts(), filesFrom(cleanFiles()))).toEqual([])
+  })
+
+  it('reports a workspace package outside the closure that a test file imports', () => {
+    const outside = '@vostride/agent-qa-fixture-outside'
+    const outsideDir = 'packages/fixture-outside'
+    const contracts = [...cleanContracts(), contract(outside, outsideDir, ['browserSafe'])]
+    const file = `${ROOT_DIR}/src/__tests__/outside.test.ts`
+    const files = withFile(cleanFiles(), outsideDir, scanned(`${outsideDir}/src/index.ts`, 'ai'))
+    withFile(files, ROOT_DIR, scanned(file, 'vitest', outside, `${outside}/egress`))
+
+    expect(findModelFreeOffenders(contracts, filesFrom(files))).toEqual([
+      `model-free: ${ROOT_DIR} | ${file}:2 | ${outside} | not in the dependency closure of ${ROOT}`,
+      `model-free: ${ROOT_DIR} | ${file}:3 | ${outside}/egress | not in the dependency closure of ${ROOT}`,
+    ])
+  })
+
+  it('reports a workspace package outside the closure that a dependency imports', () => {
+    const file = `${DEEP_DIR}/src/__tests__/runner.test.ts`
+    const files = withFile(cleanFiles(), DEEP_DIR, scanned(file, '@vostride/agent-qa-runner'))
+
+    expect(findModelFreeOffenders(cleanContracts(), filesFrom(files))).toEqual([
+      `model-free: ${DEEP_DIR} | ${file}:1 | @vostride/agent-qa-runner | not in the dependency closure of ${ROOT}`,
+    ])
   })
 
   it('does not read a longer package name as ai', () => {
