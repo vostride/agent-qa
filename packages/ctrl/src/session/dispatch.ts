@@ -6,6 +6,7 @@ import type { ActionResult } from '../action-result.js'
 import type { ExecuteOptions, PlatformAdapter } from '../adapter/platform.js'
 import { compareAssertValue, type AssertValueResult } from '../compound/assert-value.js'
 import { defaultUniqueValueGenerator, mintUniqueValue } from '../compound/dispatch-mint.js'
+import { desiredStateSatisfied } from '../compound/idempotency.js'
 import {
   readFillRefusalMeta,
   readShellActionMeta,
@@ -125,16 +126,45 @@ async function send(
   return { verdict: { status: 'failed', result, error }, read }
 }
 
-export async function dispatchAction(
+// One debit per dispatch, whatever follows; its return value is not read.
+export function dispatch(
   adapter: PlatformAdapter,
   action: Action,
   context: CtrlDispatchContext,
 ): Promise<CtrlDispatchVerdict> {
+  context.meter?.tryDebitAction()
+  switch (action.type) {
+    case 'assertValue':
+      return dispatchAssertValue(adapter, action, context)
+    case 'uniqueValue':
+      return dispatchUniqueValue(action, context)
+    case 'storageState':
+      return dispatchStorageState(adapter, action, context)
+    default:
+      return dispatchAction(adapter, action, context)
+  }
+}
+
+// Judged on the settled screen handed in, never a live probe; no screen means no judgement.
+async function dispatchAction(
+  adapter: PlatformAdapter,
+  action: Action,
+  context: CtrlDispatchContext,
+): Promise<CtrlDispatchVerdict> {
+  const noop = context.screen !== undefined
+    ? desiredStateSatisfied(action, context.screen)
+    : undefined
+  if (noop !== undefined) {
+    return {
+      status: 'no-op',
+      result: { success: false, metadata: { idempotentNoop: { ...noop, inputSent: false } } },
+    }
+  }
   return (await send(adapter, action, context)).verdict
 }
 
 // The adapter reads once and the core compares; judged on the raw read, recorded masked.
-export async function dispatchAssertValue(
+async function dispatchAssertValue(
   adapter: PlatformAdapter,
   action: Action,
   context: CtrlDispatchContext,
@@ -180,7 +210,7 @@ export async function dispatchAssertValue(
 }
 
 // Cache replay re-enters this branch and mints a fresh value, because it must be unique.
-export async function dispatchUniqueValue(
+async function dispatchUniqueValue(
   action: Action,
   context: CtrlDispatchContext,
 ): Promise<CtrlDispatchVerdict> {
@@ -209,7 +239,7 @@ const STORAGE_STATE_UNAVAILABLE =
   'storageState persistence unavailable: no storage-state store is bound to this run.'
 
 // The blob goes on the executed action only; a result carries the name and the fingerprint.
-export async function dispatchStorageState(
+async function dispatchStorageState(
   adapter: PlatformAdapter,
   action: Action,
   context: CtrlDispatchContext,

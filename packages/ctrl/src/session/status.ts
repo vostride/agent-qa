@@ -1,4 +1,4 @@
-import type { BindingOutcome, WorkingMemoryEntry } from '@vostride/agent-qa-schema'
+import type { BindingOutcome, ScreenState, WorkingMemoryEntry } from '@vostride/agent-qa-schema'
 
 import type { ActionResult } from '../action-result.js'
 import type { AssertValueResult } from '../compound/assert-value.js'
@@ -42,6 +42,10 @@ export interface CtrlWorkingMemorySink {
   capture(entries: readonly WorkingMemoryEntry[], ctx?: { test?: number; step?: number }): void
 }
 
+export interface CtrlActionMeter {
+  tryDebitAction(): boolean
+}
+
 export interface CtrlDispatchContext {
   decidedBy: CtrlDecider
   // performance.now() basis; absent or 0 means no deadline.
@@ -57,4 +61,8 @@ export interface CtrlDispatchContext {
   workingMemory?: { sink: CtrlWorkingMemorySink; actionIndex: number }
   // Absent, a storage-state action is refused.
   storageState?: StorageStatePort
+  // The settled screen the desired state is judged on; absent, it is not judged.
+  screen?: ScreenState
+  // Absent, nothing is debited.
+  meter?: CtrlActionMeter
 }
