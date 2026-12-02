@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { Platform, Surface } from '@vostride/agent-qa-schema'
+import { registerAllActions } from './actions/index.js'
 import type { ToolDefinition } from './types.js'
 
 function mergeVariantShapes(options: readonly unknown[]): Record<string, z.ZodType> | undefined {
@@ -97,3 +98,4 @@ export class ToolRegistry {
 }
 
 export const defaultRegistry = new ToolRegistry()
+registerAllActions(defaultRegistry)
