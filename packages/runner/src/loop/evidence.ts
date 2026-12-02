@@ -54,7 +54,10 @@ import type {
   Viewport,
   WorkingMemoryEntry,
 } from '@vostride/agent-qa-schema'
-import type { Action as PlatformAction, ActionResult as PlatformActionResult } from '@vostride/agent-qa-ctrl/adapter'
+import type {
+  Action as PlatformAction,
+  ActionResult as PlatformActionResult,
+} from '@vostride/agent-qa-ctrl/adapter'
 import type { StepAnnotation, SubActionTrace } from '../result.js'
 import type { EvidenceArtifactStorePort, SecretRedactorPort } from './ports.js'
 import { redactSecretValue } from '@vostride/agent-qa-ctrl'
