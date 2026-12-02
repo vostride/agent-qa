@@ -136,6 +136,7 @@ export type {
   CtrlDispatchResult,
   CtrlDispatchContext,
   CtrlAssertRecorder,
+  CtrlWorkingMemorySink,
 } from './session/status.js'
 export {
   SecretStore,

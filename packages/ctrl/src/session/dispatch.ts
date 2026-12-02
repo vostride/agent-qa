@@ -5,7 +5,12 @@ import { withAbort } from '../abort.js'
 import type { ActionResult } from '../action-result.js'
 import type { ExecuteOptions, PlatformAdapter } from '../adapter/platform.js'
 import { compareAssertValue, type AssertValueResult } from '../compound/assert-value.js'
-import { readFillRefusalMeta, readShellActionMeta } from '../compound/metadata.js'
+import { defaultUniqueValueGenerator, mintUniqueValue } from '../compound/dispatch-mint.js'
+import {
+  readFillRefusalMeta,
+  readShellActionMeta,
+  readUniqueValueMeta,
+} from '../compound/metadata.js'
 import {
   literalSecretMarkerRefusal,
   redactSecretValue,
@@ -172,6 +177,32 @@ export async function dispatchAssertValue(
   const failMsg = `assertValue on source "${source}" (${recordedOutcome.op}) did not hold — `
     + 're-observe or declare the step failed via stepFailed.'
   return { status: 'failed', result: { success: false, error: failMsg, metadata }, error: failMsg }
+}
+
+// Cache replay re-enters this branch and mints a fresh value, because it must be unique.
+export async function dispatchUniqueValue(
+  action: Action,
+  context: CtrlDispatchContext,
+): Promise<CtrlDispatchVerdict> {
+  const planned = redactSecretValue(action, context.secretRedactor) as { prefix?: unknown }
+  const prefix = String(planned.prefix ?? '')
+  const generator = context.uniqueValueGenerator ?? defaultUniqueValueGenerator
+  const minted = mintUniqueValue({ prefix }, generator)
+  const uv = readUniqueValueMeta(minted)
+  if (uv && context.workingMemory) {
+    const { sink, actionIndex } = context.workingMemory
+    sink.capture(
+      [{
+        key: prefix,
+        value: redactSecretValue(uv.value, context.secretRedactor),
+        kind: 'extracted-value',
+        provenance: 'toolResult',
+        stepIndex: actionIndex,
+      }],
+      { step: actionIndex },
+    )
+  }
+  return { status: 'dispatched', result: minted }
 }
 
 // Object reads stringify as JSON so `contains` can match; a network read is judged per entry.

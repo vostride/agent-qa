@@ -1,7 +1,8 @@
-import type { BindingOutcome } from '@vostride/agent-qa-schema'
+import type { BindingOutcome, WorkingMemoryEntry } from '@vostride/agent-qa-schema'
 
 import type { ActionResult } from '../action-result.js'
 import type { AssertValueResult } from '../compound/assert-value.js'
+import type { UniqueValueGenerator } from '../compound/dispatch-mint.js'
 import type { SecretRedactorPort, SecretResolver } from '../secrets.js'
 
 // `refused`: nothing was sent. `failed`: input was attempted and went wrong. Never `passed`.
@@ -36,6 +37,10 @@ export interface CtrlAssertRecorder {
   recordAssertOutcome(outcome: AssertValueResult): void
 }
 
+export interface CtrlWorkingMemorySink {
+  capture(entries: readonly WorkingMemoryEntry[], ctx?: { test?: number; step?: number }): void
+}
+
 export interface CtrlDispatchContext {
   decidedBy: CtrlDecider
   // performance.now() basis; absent or 0 means no deadline.
@@ -46,4 +51,7 @@ export interface CtrlDispatchContext {
   onSetVariable?: (name: string, value: string) => void
   resolveUploadPath?: (rawPath: string) => string
   recorder?: CtrlAssertRecorder
+  uniqueValueGenerator?: UniqueValueGenerator
+  // actionIndex is the sub-action's index in its step.
+  workingMemory?: { sink: CtrlWorkingMemorySink; actionIndex: number }
 }

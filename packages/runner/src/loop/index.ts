@@ -134,11 +134,7 @@ import {
   CLIPBOARD_TRUNCATION_MARKER,
 } from '@vostride/agent-qa-ctrl'
 import type { ClipboardWriteMeta } from '@vostride/agent-qa-ctrl'
-import {
-  mintReportedValue,
-  mintUniqueValue,
-  defaultUniqueValueGenerator,
-} from '@vostride/agent-qa-ctrl'
+import { mintReportedValue } from '@vostride/agent-qa-ctrl'
 import { createRecordLedger } from './record-ledger.js'
 import { StepLimitMeter } from './step-limits.js'
 
@@ -1357,19 +1353,17 @@ export async function executeStep(
         line: readLine({ index: stepRecord.recordedActions().length + 1, ...read }),
       })
     } else if (dispatchVerb === 'uniqueValue') {
-      // Cache replay re-enters this branch and mints a fresh value, because it must be unique.
-      const prefix = String((action as { prefix?: unknown }).prefix ?? '')
-      const minted = mintUniqueValue({ prefix }, ports.uniqueValueGenerator ?? defaultUniqueValueGenerator)
-      execResult = minted
+      // The core mints and writes the masked working-memory entry; the loop keeps the raw value.
+      const workingMemory = ports.workingMemory
+      const minted = await session.dispatch(normalizedAction, {
+        ...dispatchContext,
+        uniqueValueGenerator: ports.uniqueValueGenerator,
+        ...(workingMemory ? { workingMemory: { sink: workingMemory, actionIndex } } : {}),
+      })
+      execResult = minted.result
       execError = undefined
-      const uv = readUniqueValueMeta(minted)
-      if (uv) {
-        stepRunValues.add(uv.value)
-        ports.workingMemory?.capture(
-          [{ key: prefix, value: recordMask(uv.value), kind: 'extracted-value', provenance: 'toolResult', stepIndex: actionIndex }],
-          { step: actionIndex },
-        )
-      }
+      const uv = readUniqueValueMeta(minted.result)
+      if (uv) stepRunValues.add(uv.value)
     } else if (dispatchVerb === 'assertAI' && ports.verifier?.judgeClaim) {
       // One judgment per attempt through the verifier's model lane, never the adapter. A true
       // verdict continues; a false verdict goes back to the planner as a self-correcting error; a
