@@ -20,10 +20,8 @@ import type {
   Action as SchemaAction,
   ActionAnnotation,
   CacheMissReason,
-  ClipboardEvidence,
   CompoundInputCount,
   DownloadEvidence,
-  InputEvidence,
   LimitStopEvidence,
   OperationCaptureAvailability,
   OperationEvidence,
@@ -122,17 +120,9 @@ import {
   readFillRereadMeta,
   readFillVerdictMeta,
   readScrollUntilVisibleMeta,
-  readDownloadMeta,
-  readClipboardMeta,
   readIdempotentNoopMeta,
-  readFillSubmitMeta,
-  readFillRefusalMeta,
-  readShellActionMeta,
   readAssertValueOutcomeMeta,
-  CLIPBOARD_TEXT_LIMIT,
-  CLIPBOARD_TRUNCATION_MARKER,
 } from '@vostride/agent-qa-ctrl'
-import type { ClipboardWriteMeta } from '@vostride/agent-qa-ctrl'
 import { mintReportedValue } from '@vostride/agent-qa-ctrl'
 import { createRecordLedger } from './record-ledger.js'
 import { StepLimitMeter } from './step-limits.js'
@@ -1314,6 +1304,8 @@ export async function executeStep(
     // 3. Execute: templates resolve only here; a replay-gate rejection never reaches the adapter.
     let execResult: ActionResult
     let execError: string | undefined
+    // The evidence of the dispatch whose result is kept; a result the loop built has none.
+    let operationEvidence: OperationEvidence | undefined
     let unresolvedEnding: string | undefined
     const targetRefusal = gateForcedError === undefined && statedTargets !== undefined
       ? judgeStatedTargets(statedTargets, normalizedAction, screenState.elements, recordMask)
@@ -1366,6 +1358,7 @@ export async function executeStep(
       })
       execResult = minted.result
       execError = undefined
+      operationEvidence = minted.operationEvidence
       const uv = readUniqueValueMeta(minted.result)
       if (uv) stepRunValues.add(uv.value)
     } else if (dispatchVerb === 'assertAI' && ports.verifier?.judgeClaim) {
@@ -1463,6 +1456,7 @@ export async function executeStep(
       const read = await session.dispatch(normalizedAction, firstDispatch)
       execResult = read.result
       execError = read.error
+      operationEvidence = read.operationEvidence
       const recordedOutcome = readAssertValueOutcomeMeta(execResult)
       if (recordedOutcome !== undefined) {
         const assertActual = typeof recordedOutcome.actual === 'string'
@@ -1487,11 +1481,13 @@ export async function executeStep(
       })
       execResult = stored.result
       execError = stored.error
+      operationEvidence = stored.operationEvidence
     } else {
       // A satisfied desired state comes back with no input, success false and no error.
       const outcome = await session.dispatch(normalizedAction, firstDispatch)
       execResult = outcome.result
       execError = outcome.error
+      operationEvidence = outcome.operationEvidence
     }
 
     const abortAfterExecute = checkAbort()
@@ -1545,6 +1541,7 @@ export async function executeStep(
           const outcome = await session.dispatch(patched, { ...dispatchContext, meter })
           execResult = outcome.result
           execError = outcome.error
+          operationEvidence = outcome.operationEvidence
           action = redactSecretValue(patched, ports.secretRedactor)
           actedState = stampCaptureMode(freshState, captureStamp)
           recordedPair = {
@@ -1576,10 +1573,7 @@ export async function executeStep(
       compoundInputs.push({ subActionIndex: recorder.subActionCount, kind: 'fill', count: 1 })
     }
 
-    // Only the typed, masked operation evidence persists; the adapter's metadata key is removed.
-    const taken = takeOperationEvidence(execResult, recordMask, action.type)
-    execResult = taken.result
-    const operationEvidence = taken.evidence
+    // Only the typed, masked operation evidence persists; the core removed the adapter's raw keys.
     const decisionEvidence: DecisionEvidence | undefined = operationEvidence !== undefined
       ? { ...(liveDecisionEvidence ?? {}), operationEvidence }
       : liveDecisionEvidence
@@ -2929,67 +2923,6 @@ function carryForward(cell: CarriedArtifacts, stepNumber: number, actions: reado
   }
 }
 
-function takeOperationEvidence(
-  execResult: ActionResult,
-  mask: (value: string) => string,
-  verb: string,
-): { result: ActionResult; evidence?: OperationEvidence } {
-  const evidence: OperationEvidence = {}
-  const raw = execResult.metadata
-  let result = execResult
-  if (raw !== undefined && ('download' in raw || 'clipboard' in raw)) {
-    const downloads = readDownloadMeta(execResult)
-    const clipboard = readClipboardMeta(execResult)
-    const { download: _download, clipboard: _clipboard, ...metadata } = raw
-    void _download
-    void _clipboard
-    result = { ...execResult }
-    if (Object.keys(metadata).length > 0) result.metadata = metadata
-    else delete result.metadata
-    if (downloads !== undefined) {
-      evidence.downloads = downloads.map((download) => ({
-        ...download,
-        suggestedFilename: mask(download.suggestedFilename),
-      }))
-    }
-    if (clipboard !== undefined) evidence.clipboard = clipboard.map((write) => boundClipboardWrite(write, mask))
-  }
-  const noop = readIdempotentNoopMeta(execResult)
-  if (noop !== undefined) {
-    evidence.input = [{ verb, inputSent: false, currentState: mask(noop.currentState) }]
-  } else {
-    const input = deriveInputEvidence(execResult, verb)
-    if (input !== undefined) evidence.input = [input]
-  }
-  return hasOperationEvidence(evidence) ? { result, evidence } : { result }
-}
-
-// Verdicts only, never typed text; inputSent is false only on positive evidence of no delivery.
-function deriveInputEvidence(execResult: ActionResult, verb: string): InputEvidence | undefined {
-  const fillVerdict = readFillVerdictMeta(execResult)
-  const submit = readFillSubmitMeta(execResult)
-  const refusal = readFillRefusalMeta(execResult)
-  const shell = readShellActionMeta(execResult)
-  if (!fillVerdict && !submit && !refusal && !shell) return undefined
-  const unavailable = shell?.outcome === 'unavailable'
-  const entry: InputEvidence = {
-    verb: fillVerdict?.verb ?? refusal?.verb ?? shell?.verb ?? verb,
-    inputSent: refusal === undefined && !unavailable,
-  }
-  if (fillVerdict) {
-    entry.fillVerdict = fillVerdict.verdict
-    if (fillVerdict.path) entry.inputPath = fillVerdict.path
-    if (fillVerdict.secure) entry.secure = true
-  }
-  if (submit) {
-    entry.submit = submit.outcome ?? (submit.sent ? 'sent' : 'not-sent')
-    if (submit.reason) entry.submitReason = submit.reason
-  }
-  if (refusal) entry.unavailableReason = refusal.cause
-  else if (unavailable && shell?.reason) entry.unavailableReason = shell.reason
-  return entry
-}
-
 const NO_CITATION_SOURCES: CitationSources = {
   'start-screen': '',
   'final-screen': '',
@@ -3010,18 +2943,6 @@ function endingVerifierError(error: unknown): VerificationResult {
 
 function hasOperationEvidence(evidence: OperationEvidence): boolean {
   return !!(evidence.downloads || evidence.clipboard || evidence.input)
-}
-
-// Masked first, so a secret is never cut into an unmaskable fragment, then bounded.
-function boundClipboardWrite(write: ClipboardWriteMeta, mask: (value: string) => string): ClipboardEvidence {
-  const text = mask(write.text)
-  if (text.length <= CLIPBOARD_TEXT_LIMIT) return { ...write, text, truncated: false }
-  const end = isHighSurrogate(text.charCodeAt(CLIPBOARD_TEXT_LIMIT - 1)) ? CLIPBOARD_TEXT_LIMIT - 1 : CLIPBOARD_TEXT_LIMIT
-  return { ...write, text: text.slice(0, end) + CLIPBOARD_TRUNCATION_MARKER, truncated: true }
-}
-
-function isHighSurrogate(code: number): boolean {
-  return code >= 0xd800 && code <= 0xdbff
 }
 
 function toSchemaResult(execResult: ActionResult, annotation?: ActionAnnotation): SchemaActionResult {

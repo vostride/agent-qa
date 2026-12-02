@@ -1,5 +1,10 @@
 import { readBindingOutcomeMeta } from '@vostride/agent-qa-schema'
-import type { Action, AssertValueOp, RecordingAnnotationWitness } from '@vostride/agent-qa-schema'
+import type {
+  Action,
+  AssertValueOp,
+  OperationEvidence,
+  RecordingAnnotationWitness,
+} from '@vostride/agent-qa-schema'
 
 import { withAbort } from '../abort.js'
 import type { ActionResult } from '../action-result.js'
@@ -17,11 +22,18 @@ import {
   redactSecretValue,
   resolveSecretTemplatesInValue,
 } from '../secrets.js'
+import { takeOperationEvidence } from './operation-evidence.js'
 import type { CtrlDispatchContext, CtrlRefusalReason, CtrlStatus } from './status.js'
 
+interface CtrlVerdictFacts {
+  result: ActionResult
+  error?: string
+  operationEvidence?: OperationEvidence
+}
+
 export type CtrlDispatchVerdict =
-  | { status: Exclude<CtrlStatus, 'refused'>; result: ActionResult; error?: string }
-  | { status: 'refused'; reason: CtrlRefusalReason; result: ActionResult; error?: string }
+  | (CtrlVerdictFacts & { status: Exclude<CtrlStatus, 'refused'> })
+  | (CtrlVerdictFacts & { status: 'refused'; reason: CtrlRefusalReason })
 
 // The catch flattens every cause into one failed result, so the stage reached decides the status.
 type SendStage = 'resolving' | 'variable-sink' | 'upload-paths' | 'send'
@@ -127,12 +139,27 @@ async function send(
 }
 
 // One debit per dispatch, whatever follows; its return value is not read.
-export function dispatch(
+export async function dispatch(
   adapter: PlatformAdapter,
   action: Action,
   context: CtrlDispatchContext,
 ): Promise<CtrlDispatchVerdict> {
   context.meter?.tryDebitAction()
+  const verdict = await route(adapter, action, context)
+  const mask = (value: string) => redactSecretValue(value, context.secretRedactor)
+  const taken = takeOperationEvidence(verdict.result, mask, action.type)
+  return {
+    ...verdict,
+    result: taken.result,
+    ...(taken.evidence !== undefined ? { operationEvidence: taken.evidence } : {}),
+  }
+}
+
+function route(
+  adapter: PlatformAdapter,
+  action: Action,
+  context: CtrlDispatchContext,
+): Promise<CtrlDispatchVerdict> {
   switch (action.type) {
     case 'assertValue':
       return dispatchAssertValue(adapter, action, context)
