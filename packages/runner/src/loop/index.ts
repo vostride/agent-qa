@@ -117,7 +117,6 @@ import { EvidenceRecorder, collapseAnnotation, persistAriaEvidence, projectLegac
 import type { RecordSubActionInput } from './evidence.js'
 import { maskToolExchanges } from './mask-exchanges.js'
 import { settle } from '@vostride/agent-qa-ctrl'
-import { desiredStateSatisfied } from '@vostride/agent-qa-ctrl'
 import {
   readUniqueValueMeta,
   readFillRereadMeta,
@@ -1316,17 +1315,22 @@ export async function executeStep(
     let execResult: ActionResult
     let execError: string | undefined
     let unresolvedEnding: string | undefined
-    // One pre-dispatch debit per executed action; a refused stated target is never debited.
     const targetRefusal = gateForcedError === undefined && statedTargets !== undefined
       ? judgeStatedTargets(statedTargets, normalizedAction, screenState.elements, recordMask)
       : undefined
-    if (gateForcedError === undefined && targetRefusal === undefined) meter.tryDebitAction()
-    // Judged on the settled `screenState` only, never a live probe.
-    const idempotentNoop = gateForcedError === undefined && targetRefusal === undefined
-      ? desiredStateSatisfied(normalizedAction, screenState)
-      : undefined
     // Every pre-adapter dispatch decision happens here; helpers live in compound and verifier.
     const dispatchVerb = normalizedAction.type
+    // Each dispatch debits its own action; the loop debits only the verbs it answers itself. A
+    // refused action is never debited.
+    if (
+      gateForcedError === undefined
+      && targetRefusal === undefined
+      && (dispatchVerb === 'reportValue'
+        || (dispatchVerb === 'assertAI' && !!ports.verifier?.judgeClaim)
+        || (dispatchVerb === 'extractAI' && !!ports.verifier?.extractData))
+    ) meter.tryDebitAction()
+    // The desired state is judged on the settled screen, so only the first dispatch is handed it.
+    const firstDispatch: CtrlDispatchContext = { ...dispatchContext, screen: screenState, meter }
     // Value-bearing evidence is masked before record through recordMask.
     if (gateForcedError !== undefined) {
       execResult = { success: false, error: gateForcedError }
@@ -1356,7 +1360,7 @@ export async function executeStep(
       // The core mints and writes the masked working-memory entry; the loop keeps the raw value.
       const workingMemory = ports.workingMemory
       const minted = await session.dispatch(normalizedAction, {
-        ...dispatchContext,
+        ...firstDispatch,
         uniqueValueGenerator: ports.uniqueValueGenerator,
         ...(workingMemory ? { workingMemory: { sink: workingMemory, actionIndex } } : {}),
       })
@@ -1456,7 +1460,7 @@ export async function executeStep(
       }
     } else if (dispatchVerb === 'assertValue') {
       // The core reads once and compares on the raw read; only the masked outcome comes back.
-      const read = await session.dispatch(normalizedAction, dispatchContext)
+      const read = await session.dispatch(normalizedAction, firstDispatch)
       execResult = read.result
       execError = read.error
       const recordedOutcome = readAssertValueOutcomeMeta(execResult)
@@ -1478,19 +1482,14 @@ export async function executeStep(
     } else if (dispatchVerb === 'storageState') {
       // The core puts the blob on the executed action only; the recorded action keeps the name.
       const stored = await session.dispatch(normalizedAction, {
-        ...dispatchContext,
+        ...firstDispatch,
         storageState: ports.storageState,
       })
       execResult = stored.result
       execError = stored.error
-    } else if (idempotentNoop !== undefined) {
-      // A satisfied state skips the tap with no input, success false and no error; still metered.
-      execResult = {
-        success: false,
-        metadata: { idempotentNoop: { ...idempotentNoop, inputSent: false } },
-      }
     } else {
-      const outcome = await session.dispatch(normalizedAction, dispatchContext)
+      // A satisfied desired state comes back with no input, success false and no error.
+      const outcome = await session.dispatch(normalizedAction, firstDispatch)
       execResult = outcome.result
       execError = outcome.error
     }
@@ -1542,8 +1541,8 @@ export async function executeStep(
         } else {
           let patched = normalizedAction
           for (const lane of heal.lanes) patched = patchRef(patched, lane.field, lane.ref)
-          meter.tryDebitAction()
-          const outcome = await session.dispatch(patched, dispatchContext)
+          // No screen: a healed send makes no desired-state check.
+          const outcome = await session.dispatch(patched, { ...dispatchContext, meter })
           execResult = outcome.result
           execError = outcome.error
           action = redactSecretValue(patched, ports.secretRedactor)
