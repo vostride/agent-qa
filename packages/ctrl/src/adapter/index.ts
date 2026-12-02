@@ -1,7 +1,6 @@
 export { assertNever } from './platform.js'
 export type {
   Action,
-  ActionResult,
   ActionsFor,
   BrowserConfig,
   DeviceConfig,
@@ -16,7 +15,8 @@ export type {
   RuntimeAuthStateConfig,
   TimeoutConfig,
 } from './platform.js'
-export type { AccessibilityViolation, ConsoleLogEntry, NetworkLogEntry } from './log-entries.js'
+export type { ActionResult } from '../action-result.js'
+export type { AccessibilityViolation, ConsoleLogEntry, NetworkLogEntry } from '../log-entries.js'
 export {
   createRemoteRefusalMemory,
   createRemoteSessionRegistry,

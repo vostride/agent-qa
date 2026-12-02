@@ -14,7 +14,8 @@ import type {
   RecordingAnnotationWitness,
   ScreenState,
 } from '@vostride/agent-qa-schema'
-import type { ConsoleLogEntry, NetworkLogEntry } from './log-entries.js'
+import type { ActionResult } from '../action-result.js'
+import type { ConsoleLogEntry, NetworkLogEntry } from '../log-entries.js'
 import type {
   RemoteBrowserConfig,
   RemoteDeviceConfig,
@@ -90,19 +91,6 @@ export interface PlatformAdapter<P extends Platform = Platform> {
 export function assertNever(value: never): never {
   const type = (value as { type?: string }).type
   throw new Error(`Unhandled action type: ${type ?? String(value)}`)
-}
-
-export interface ActionResult {
-  recordingAnnotation?: RecordingAnnotationWitness
-  success: boolean
-  error?: string
-  screenshot?: Buffer
-  metadata?: Record<string, unknown>
-  coordinates?: { x: number; y: number }
-  boundingBox?: { x: number; y: number; width: number; height: number }
-  startCoordinates?: { x: number; y: number }
-  endCoordinates?: { x: number; y: number }
-  data?: unknown
 }
 
 export interface RuntimeAuthStateConfig {
