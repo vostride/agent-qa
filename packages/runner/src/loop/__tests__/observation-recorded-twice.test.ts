@@ -39,20 +39,38 @@ function visionState(): ScreenState {
   })
 }
 
+// Every observe returns a state with its own timestamp, so a record names the call it came from.
+function observingAdapter() {
+  const adapter = makeAdapter({
+    executeResults: [
+      { success: false, error: 'The click landed on nothing' },
+      { success: true },
+    ],
+    screenshot: async () => Buffer.from('raw'),
+  })
+  const execute = adapter.execute.bind(adapter)
+  const observed: ScreenState[] = []
+  const lastObservedAtDispatch: ScreenState[] = []
+  adapter.observe = async () => {
+    const state = { ...visionState(), timestamp: 1_000 + observed.length }
+    observed.push(state)
+    return state
+  }
+  adapter.execute = async (action, options) => {
+    lastObservedAtDispatch.push(observed[observed.length - 1])
+    return execute(action, options)
+  }
+  return { adapter, lastObservedAtDispatch }
+}
+
 // A failed first action keeps its sub-action open, so the next observation becomes its
 // stateAfter as well as the second sub-action's stateBefore.
 async function runFailedThenCompletedAction(attachImage: boolean) {
+  const { adapter, lastObservedAtDispatch } = observingAdapter()
   const result = await executeStep(
     'Click Log in',
     ports({
-      adapter: makeAdapter({
-        observeResults: [visionState()],
-        executeResults: [
-          { success: false, error: 'The click landed on nothing' },
-          { success: true },
-        ],
-        screenshot: async () => Buffer.from('raw'),
-      }),
+      adapter,
       planner: makePlanner([makeActionPlan({ stepComplete: false }), makeActionPlan()]),
       verifier: makeVerifier(),
       compressor: makeCompressor(),
@@ -67,23 +85,28 @@ async function runFailedThenCompletedAction(attachImage: boolean) {
   const after = subActions[0].stateAfter
   const before = subActions[1].stateBefore
   expect(after).toBeDefined()
-  return { after: after!, before }
+  expect(lastObservedAtDispatch).toHaveLength(2)
+  const [firstPlannedFrom, secondPlannedFrom] = lastObservedAtDispatch
+  expect(secondPlannedFrom.timestamp).not.toBe(firstPlannedFrom.timestamp)
+  return { after: after!, before, plannedFrom: secondPlannedFrom }
 }
 
 describe('one observation recorded on both sides of an action', () => {
   it('with an image attached, records the observation twice with different capture metadata and so under two hashes', async () => {
-    const { after, before } = await runFailedThenCompletedAction(true)
+    const { after, before, plannedFrom } = await runFailedThenCompletedAction(true)
 
-    expect(before.tree).toEqual(after.tree)
-    expect(before.elements).toEqual(after.elements)
+    expect(after.timestamp).toBe(plannedFrom.timestamp)
+    expect(before.timestamp).toBe(plannedFrom.timestamp)
     expect(after.metadata.captureMode).toBe('textOnly')
     expect(before.metadata.captureMode).toBe('full')
     expect(screenStateHash(before)).not.toBe(screenStateHash(after))
   })
 
   it('with no image attached, records the observation twice under one hash', async () => {
-    const { after, before } = await runFailedThenCompletedAction(false)
+    const { after, before, plannedFrom } = await runFailedThenCompletedAction(false)
 
+    expect(after.timestamp).toBe(plannedFrom.timestamp)
+    expect(before.timestamp).toBe(plannedFrom.timestamp)
     expect(screenStateHash(before)).toBe(screenStateHash(after))
   })
 })
