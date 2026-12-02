@@ -11,7 +11,7 @@ import type {
   ToolExchangeEvidence,
   WorkingMemoryEntry,
 } from '@vostride/agent-qa-schema'
-import type { Action } from '@vostride/agent-qa-ctrl/adapter'
+import type { Action } from '@vostride/agent-qa-schema'
 import type { TokenUsage } from '../result.js'
 import type { StatedTargets } from '@vostride/agent-qa-ctrl'
 import type { VerifierStepRecord } from './step-record.js'

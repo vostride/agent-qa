@@ -3,8 +3,8 @@ import type {
   AccessibilityViolation,
   ConsoleLogEntry,
   NetworkLogEntry,
-} from '@vostride/agent-qa-ctrl/adapter'
-import type { Action } from '@vostride/agent-qa-ctrl/adapter'
+} from '@vostride/agent-qa-ctrl'
+import type { Action } from '@vostride/agent-qa-schema'
 
 export type StepStatus = 'passed' | 'failed' | 'healed' | 'skipped' | 'cancelled'
 export type TestStatus = 'passed' | 'failed' | 'skipped' | 'cancelled'

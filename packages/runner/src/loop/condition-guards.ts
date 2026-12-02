@@ -10,7 +10,7 @@ import type {
   Platform,
 } from '@vostride/agent-qa-schema'
 import { compareSavedFile } from '@vostride/agent-qa-ctrl'
-import type { Action } from '@vostride/agent-qa-ctrl/adapter'
+import type { Action } from '@vostride/agent-qa-schema'
 import { readLine, type RecordedAction, type RecordedRead } from './step-record.js'
 import type { ConditionJudgment, DialogAccount } from './types.js'
 

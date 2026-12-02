@@ -22,7 +22,7 @@ import type {
   SubActionEvidence,
   SubActionRecordedPayload,
 } from '@vostride/agent-qa-schema'
-import type { ConfigDigests } from '../run/ports.js'
+import type { ConfigDigests } from '../run/config-digests.js'
 import type { PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import type { KnowledgeHintReader } from '../knowledge-hint-reader.js'
 import type { ActionPlanCache } from '../cache/port.js'

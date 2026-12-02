@@ -4,7 +4,7 @@ import type { ElementInfo } from '@vostride/agent-qa-schema'
 import { rowContains, rowTextOf, wordTokens } from '@vostride/agent-qa-ctrl'
 import type { StatedTarget, StatedTargets } from '@vostride/agent-qa-ctrl'
 import { tidyName } from '@vostride/agent-qa-ctrl'
-import type { Action } from '@vostride/agent-qa-ctrl/adapter'
+import type { Action } from '@vostride/agent-qa-schema'
 import type { CacheablePlannedAction, CachedPlanValue, GroundedLocator } from './port.js'
 
 export type { CacheablePlannedAction, CachedPlanValue, GroundedLocator } from './port.js'
