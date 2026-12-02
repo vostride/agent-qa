@@ -1,5 +1,7 @@
 import { expectTypeOf, test } from 'vitest'
 
+import type { OperationEvidence } from '@vostride/agent-qa-schema'
+
 import type {
   CtrlDecider,
   CtrlDispatchResult,
@@ -29,6 +31,15 @@ test('a result with any other status has no reason', () => {
   }
   void readReason
   expectTypeOf<Exclude<CtrlDispatchResult, { status: 'refused' }>>().not.toHaveProperty('reason')
+})
+
+test('both arms of a result accept operation evidence', () => {
+  expectTypeOf<Extract<CtrlDispatchResult, { status: 'refused' }>>()
+    .toHaveProperty('operationEvidence')
+    .toEqualTypeOf<OperationEvidence | undefined>()
+  expectTypeOf<Exclude<CtrlDispatchResult, { status: 'refused' }>>()
+    .toHaveProperty('operationEvidence')
+    .toEqualTypeOf<OperationEvidence | undefined>()
 })
 
 test('a result names its decider and its verification', () => {

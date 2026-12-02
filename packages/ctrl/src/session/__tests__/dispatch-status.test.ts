@@ -142,6 +142,9 @@ describe("the adapter's own blocks decide a refusal", () => {
       ...loop,
       result: adapterResult,
       error: 'The field is not editable',
+      operationEvidence: {
+        input: [{ verb: 'fill', inputSent: false, unavailableReason: 'not-editable' }],
+      },
     })
   })
 
@@ -163,6 +166,9 @@ describe("the adapter's own blocks decide a refusal", () => {
       ...loop,
       result: adapterResult,
       error: 'adb shell is disabled',
+      operationEvidence: {
+        input: [{ verb: 'keyevent', inputSent: false, unavailableReason: 'adb-shell-disabled' }],
+      },
     })
   })
 })
@@ -211,6 +217,7 @@ describe('an attempted send that went wrong is failed', () => {
       ...loop,
       result: adapterResult,
       error: 'keyevent exited 1',
+      operationEvidence: { input: [{ verb: 'keyevent', inputSent: true }] },
     })
   })
 

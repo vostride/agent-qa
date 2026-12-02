@@ -1,4 +1,9 @@
-import type { BindingOutcome, ScreenState, WorkingMemoryEntry } from '@vostride/agent-qa-schema'
+import type {
+  BindingOutcome,
+  OperationEvidence,
+  ScreenState,
+  WorkingMemoryEntry,
+} from '@vostride/agent-qa-schema'
 
 import type { ActionResult } from '../action-result.js'
 import type { AssertValueResult } from '../compound/assert-value.js'
@@ -28,6 +33,8 @@ interface CtrlDispatchFacts {
   verification: CtrlVerification
   result: ActionResult
   error?: string
+  // Typed and masked; `result` no longer holds the adapter's raw download and clipboard keys.
+  operationEvidence?: OperationEvidence
 }
 
 export type CtrlDispatchResult =
