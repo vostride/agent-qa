@@ -1,6 +1,6 @@
 // Pure builders, so the dispatch seam composes them without import cycles; never adapter.execute.
 
-import type { ActionResult } from '../adapter/platform.js'
+import type { ActionResult } from '../action-result.js'
 
 /** The closed set of runner-minted (platform-less) verb names dispatched without adapter.execute. */
 export const MINT_VERBS = ['reportValue', 'uniqueValue'] as const
