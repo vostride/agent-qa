@@ -1,6 +1,8 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 import {
   AGENT_QA_CTRL_INTERNAL_DEPENDENCIES,
   AGENT_QA_CTRL_OWNERSHIP_CONTRACT,
@@ -9,7 +11,12 @@ import {
 import { ARCH_MANIFEST } from '../../manifest.js'
 import type { OwnershipContract, PackageClass } from '../../contract-types.js'
 import type { SpecifierHit } from '../extract-specifiers.js'
-import { findModelFreeOffenders, modelFreeClosure, modelFreeFiles } from '../model-free.js'
+import {
+  findModelFreeOffenders,
+  modelFreeClosure,
+  modelFreeFiles,
+  modelLiteralsInSource,
+} from '../model-free.js'
 import type { ModelFreeFile } from '../model-free.js'
 
 const testDir = dirname(fileURLToPath(import.meta.url))
@@ -54,7 +61,45 @@ function hit(specifier: string, file: string, line = 1): SpecifierHit {
 }
 
 function scanned(file: string, ...specifiers: string[]): ModelFreeFile {
-  return { file, specifiers: specifiers.map((specifier, index) => hit(specifier, file, index + 1)) }
+  return {
+    file,
+    specifiers: specifiers.map((specifier, index) => hit(specifier, file, index + 1)),
+    literals: [],
+  }
+}
+
+const roots: string[] = []
+
+function tempRoot(): string {
+  const root = mkdtempSync(join(tmpdir(), 'agent-qa-arch-model-free-'))
+  roots.push(root)
+  return root
+}
+
+afterAll(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+})
+
+function fixtureRoot(files: Record<string, string>): string {
+  const root = tempRoot()
+  const written = { 'src/index.ts': "import { z } from 'zod'\n", ...files }
+  for (const [file, source] of Object.entries(written)) {
+    const absFile = join(root, ROOT_DIR, file)
+    mkdirSync(dirname(absFile), { recursive: true })
+    writeFileSync(absFile, source)
+  }
+  return root
+}
+
+function offendersOnDisk(root: string): string[] {
+  return findModelFreeOffenders(
+    [contract(ROOT, ROOT_DIR, AGENT_QA_CTRL_PACKAGE_CLASSES)],
+    modelFreeFiles(root),
+  )
+}
+
+function literalOffender(file: string, line: number, specifier: string, entry: string): string {
+  return `model-free: ${ROOT_DIR} | ${ROOT_DIR}/${file}:${line} | string literal ${specifier} | modelFree forbids ${entry} (in the dependency closure of ${ROOT})`
 }
 
 function cleanContracts(): OwnershipContract[] {
@@ -99,6 +144,7 @@ describe('a model-free package and everything it depends on name no model packag
     const files = withFile(cleanFiles(), ROOT_DIR, {
       file,
       specifiers: [hit('ai', file, 4)],
+      literals: [],
     })
 
     const offenders = findModelFreeOffenders(cleanContracts(), filesFrom(files))
@@ -200,6 +246,85 @@ describe('a model-free package and everything it depends on name no model packag
     const file = `${DEEP_DIR}/src/provider.ts`
     const files = withFile(cleanFiles(), DEEP_DIR, scanned(file, '@ai-sdk/anthropic'))
     expect(findModelFreeOffenders(contracts, filesFrom(files))).toHaveLength(1)
+  })
+})
+
+describe('a model package named in a string, whatever the syntax around it', () => {
+  const file = 'src/__tests__/mocked.test.ts'
+
+  it.each<[form: string, source: string[], line: number]>([
+    ['a dynamic import split across lines', ['await import(', "  'ai'", ')'], 2],
+    ['a dynamic import in backticks', ['await import(`ai`)'], 1],
+    ['a dynamic import with attributes', ["await import('ai', { with: { type: 'json' } })"], 1],
+    ['a dynamic import after a comment', ["await import(/* note */ 'ai')"], 1],
+    ['a module mock', ["import { vi } from 'vitest'", "vi.mock('ai', () => ({}))"], 2],
+    ['the actual module behind a mock', ["await vi.importActual('ai')"], 1],
+    ['a resolved module path', ["import.meta.resolve('ai')"], 1],
+    ['an import between two block comments', ["/* pragma */ import { x } from 'ai' /* note */"], 1],
+    ['an import whose specifier is on the next line', ['import { x } from', "  'ai'"], 2],
+  ])('reports %s', (_form, source, line) => {
+    const root = fixtureRoot({ [file]: `${source.join('\n')}\n` })
+
+    expect(offendersOnDisk(root)).toEqual([literalOffender(file, line, 'ai', 'ai')])
+  })
+
+  it('reports a provider SDK, a subpath of ai and the model package in each quote style', () => {
+    const root = fixtureRoot({
+      [file]: [
+        'const provider = `@ai-sdk/openai`',
+        'const helpers = "ai/test"',
+        `const model = '${MODEL_PACKAGE}/middleware'`,
+        '',
+      ].join('\n'),
+    })
+
+    expect(offendersOnDisk(root)).toEqual([
+      literalOffender(file, 1, '@ai-sdk/openai', '@ai-sdk/*'),
+      literalOffender(file, 2, 'ai/test', 'ai'),
+      literalOffender(file, 3, `${MODEL_PACKAGE}/middleware`, MODEL_PACKAGE),
+    ])
+  })
+
+  it('reports an import once, as an import', () => {
+    const root = fixtureRoot({ [file]: "import { generateText } from 'ai'\n" })
+
+    expect(offendersOnDisk(root)).toEqual([
+      `model-free: ${ROOT_DIR} | ${ROOT_DIR}/${file}:1 | ai | modelFree forbids ai (in the dependency closure of ${ROOT})`,
+    ])
+  })
+
+  it.each(['mts', 'cts', 'jsx'])('reads a .%s file under src', extension => {
+    const moduleFile = `src/mocks/model.${extension}`
+    const root = fixtureRoot({ [moduleFile]: "vi.mock('ai')\n" })
+
+    expect(offendersOnDisk(root)).toEqual([literalOffender(moduleFile, 1, 'ai', 'ai')])
+  })
+
+  it('reads a root config file', () => {
+    const root = fixtureRoot({ 'vitest.config.ts': "const inlined = ['ai']\n" })
+
+    expect(offendersOnDisk(root)).toEqual([literalOffender('vitest.config.ts', 1, 'ai', 'ai')])
+  })
+
+  it('accepts a longer string that only mentions a model package', () => {
+    const source = [
+      "const rule = 'naming a model package (ai, @ai-sdk/*) or calling a model provider'",
+      "const names = ['aid', 'ai-button', 'air/ai', 'said', '@ai-sdkit/core']",
+      `const other = '${MODEL_PACKAGE}-local'`,
+    ].join('\n')
+
+    expect(modelLiteralsInSource(source, 'fixture.ts')).toEqual([])
+  })
+
+  it('does not read Markdown or JSON', () => {
+    const root = fixtureRoot({
+      'AGENTS.md': 'No file names `ai`.\n',
+      'package.json': '{ "devDependencies": { "ai": "1.0.0" } }\n',
+      'src/notes.md': "vi.mock('ai')\n",
+      'src/fixture.json': '{ "module": "ai" }\n',
+    })
+
+    expect(offendersOnDisk(root)).toEqual([])
   })
 })
 

@@ -1,10 +1,11 @@
-import { relative } from 'node:path'
+import { existsSync, globSync, readFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
 
 import { PACKAGE_CLASS_RULES } from '../contract-types.js'
 import type { OwnershipContract, PackageClass } from '../contract-types.js'
 import { compileForbiddenEntry } from './classify-rule.js'
 import type { RuleMatcher } from './classify-rule.js'
-import { configFilesFor, everySourceFileFor, extractSpecifiers } from './extract-specifiers.js'
+import { configFilesFor, specifiersInSource } from './extract-specifiers.js'
 import type { SpecifierHit } from './extract-specifiers.js'
 
 export const MODEL_FREE_CLASS = 'modelFree' satisfies PackageClass
@@ -12,6 +13,23 @@ export const MODEL_FREE_CLASS = 'modelFree' satisfies PackageClass
 export interface ModelFreeFile {
   readonly file: string
   readonly specifiers: readonly SpecifierHit[]
+  readonly literals: readonly SpecifierHit[]
+}
+
+const MODEL_LITERAL_RE = new RegExp(
+  `(['"\`])(${PACKAGE_CLASS_RULES[MODEL_FREE_CLASS].forbidden.map(literalPattern).join('|')})\\1`,
+  'g',
+)
+
+// Finds a model package named in any quoted string, whatever the syntax around it.
+export function modelLiteralsInSource(source: string, file: string): SpecifierHit[] {
+  return source.split('\n').flatMap((text, index) =>
+    [...text.matchAll(MODEL_LITERAL_RE)].map(match => ({
+      specifier: match[2]!,
+      file,
+      line: index + 1,
+    })),
+  )
 }
 
 export function modelFreeClosure(
@@ -73,11 +91,15 @@ export function findModelFreeOffenders(
       }
 
       for (const scanned of files) {
-        for (const hit of scanned.specifiers) {
+        const named = [
+          ...scanned.specifiers.map(hit => ({ hit, shown: hit.specifier })),
+          ...scanned.literals.map(hit => ({ hit, shown: `string literal ${hit.specifier}` })),
+        ]
+        for (const { hit, shown } of named) {
           const match = matchers.find(candidate => candidate.matcher(hit))
           if (match) {
             offenders.push(
-              `model-free: ${pkg.packageDir} | ${scanned.file}:${hit.line} | ${hit.specifier} | ${MODEL_FREE_CLASS} forbids ${match.entry} (in the dependency closure of ${carrier.packageName})`,
+              `model-free: ${pkg.packageDir} | ${scanned.file}:${hit.line} | ${shown} | ${MODEL_FREE_CLASS} forbids ${match.entry} (in the dependency closure of ${carrier.packageName})`,
             )
           }
         }
@@ -90,15 +112,36 @@ export function findModelFreeOffenders(
 
 export function modelFreeFiles(repoRoot: string): (packageDir: string) => ModelFreeFile[] {
   return packageDir =>
-    [...everySourceFileFor(packageDir, repoRoot), ...configFilesFor(packageDir, repoRoot)].map(
-      absFile => ({
-        file: repoPath(repoRoot, absFile),
-        specifiers: extractSpecifiers(absFile).map(hit => ({
-          ...hit,
-          file: repoPath(repoRoot, hit.file),
-        })),
-      }),
+    [...codeFilesFor(packageDir, repoRoot), ...configFilesFor(packageDir, repoRoot)].map(absFile =>
+      scanFile(repoPath(repoRoot, absFile), readFileSync(absFile, 'utf8')),
     )
+}
+
+function scanFile(file: string, source: string): ModelFreeFile {
+  const specifiers = specifiersInSource(source, file)
+  const imported = new Set(specifiers.map(hit => `${hit.line}:${hit.specifier}`))
+  const literals = modelLiteralsInSource(source, file).filter(
+    hit => !imported.has(`${hit.line}:${hit.specifier}`),
+  )
+  return { file, specifiers, literals }
+}
+
+function codeFilesFor(packageDir: string, repoRoot: string): string[] {
+  const packageRoot = join(repoRoot, packageDir)
+  if (!existsSync(join(packageRoot, 'src'))) {
+    return []
+  }
+
+  return globSync('src/**/*.{ts,tsx,mts,cts,css,mjs,cjs,js,jsx}', { cwd: packageRoot })
+    .sort()
+    .map(file => join(packageRoot, file))
+}
+
+function literalPattern(entry: string): string {
+  const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+  return entry.endsWith('/*')
+    ? `${escape(entry.slice(0, -1))}[^'"\`]*`
+    : `${escape(entry)}(?:/[^'"\`]*)?`
 }
 
 function forbiddenMatchers(): { entry: string; matcher: RuleMatcher }[] {
