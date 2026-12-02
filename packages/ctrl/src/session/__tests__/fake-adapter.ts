@@ -16,12 +16,15 @@ export interface ExecutedCall {
   options: ExecuteOptions | undefined
 }
 
+// The port's capabilities are readonly; the fake drops that so a test can add one later.
+export type FakePlatformAdapter = { -readonly [K in keyof PlatformAdapter]: PlatformAdapter[K] }
+
 export interface FakeAdapter {
-  adapter: PlatformAdapter
+  adapter: FakePlatformAdapter
   executed: ExecutedCall[]
 }
 
-// Methods are plain properties, so a test can replace one after a session wraps the adapter.
+// Members are plain properties, so a test can replace or add one after a session wraps the adapter.
 export function makeFakeAdapter(options?: FakeAdapterOptions): FakeAdapter {
   let observeCall = 0
   let executeCall = 0
@@ -30,7 +33,7 @@ export function makeFakeAdapter(options?: FakeAdapterOptions): FakeAdapter {
   const singleExecute = options?.executeResult ?? { success: true }
   const executed: ExecutedCall[] = []
 
-  const adapter: PlatformAdapter = {
+  const adapter: FakePlatformAdapter = {
     platform: 'web',
     async setup() {},
     async cleanup() {},
