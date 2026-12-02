@@ -205,6 +205,57 @@ export async function dispatchUniqueValue(
   return { status: 'dispatched', result: minted }
 }
 
+const STORAGE_STATE_UNAVAILABLE =
+  'storageState persistence unavailable: no storage-state store is bound to this run.'
+
+// The blob goes on the executed action only; a result carries the name and the fingerprint.
+export async function dispatchStorageState(
+  adapter: PlatformAdapter,
+  action: Action,
+  context: CtrlDispatchContext,
+): Promise<CtrlDispatchVerdict> {
+  const planned = redactSecretValue(action, context.secretRedactor) as {
+    op?: unknown
+    name?: unknown
+  }
+  const name = String(planned.name ?? '')
+  const unavailable: CtrlDispatchVerdict = {
+    status: 'refused',
+    reason: 'storage-state-unavailable',
+    result: { success: false, error: STORAGE_STATE_UNAVAILABLE },
+    error: STORAGE_STATE_UNAVAILABLE,
+  }
+  if (planned.op === 'save') {
+    const read = (await send(adapter, action, context)).verdict
+    if (!read.result.success) return read
+    if (!context.storageState) return unavailable
+    const ref = await context.storageState.save(name, read.result.data)
+    const storageState = { name: ref.name, fingerprint: ref.fingerprint }
+    return { status: 'dispatched', result: { success: true, metadata: { storageState } } }
+  }
+  if (!context.storageState) return unavailable
+  const blob = await context.storageState.load(name)
+  if (blob === undefined) {
+    const missing =
+      `storageState "${name}" not found under the run's .agent-qa/storage-states directory.`
+    return {
+      status: 'refused',
+      reason: 'storage-state-not-found',
+      result: { success: false, error: missing },
+      error: missing,
+    }
+  }
+  const executed = {
+    ...(action as unknown as Record<string, unknown>),
+    state: blob,
+  } as unknown as Action
+  const read = (await send(adapter, executed, context)).verdict
+  const result: ActionResult = read.result.success
+    ? { success: true, metadata: { storageState: { name } } }
+    : { success: false, ...(read.result.error !== undefined ? { error: read.result.error } : {}) }
+  return { ...read, result }
+}
+
 // Object reads stringify as JSON so `contains` can match; a network read is judged per entry.
 function assertValueReadText(
   source: string,

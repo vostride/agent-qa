@@ -4,6 +4,7 @@ import type { ActionResult } from '../action-result.js'
 import type { AssertValueResult } from '../compound/assert-value.js'
 import type { UniqueValueGenerator } from '../compound/dispatch-mint.js'
 import type { SecretRedactorPort, SecretResolver } from '../secrets.js'
+import type { StorageStatePort } from '../storage-state/port.js'
 
 // `refused`: nothing was sent. `failed`: input was attempted and went wrong. Never `passed`.
 export type CtrlStatus = 'dispatched' | 'no-op' | 'refused' | 'failed' | 'outcome-unknown'
@@ -54,4 +55,6 @@ export interface CtrlDispatchContext {
   uniqueValueGenerator?: UniqueValueGenerator
   // actionIndex is the sub-action's index in its step.
   workingMemory?: { sink: CtrlWorkingMemorySink; actionIndex: number }
+  // Absent, a storage-state action is refused.
+  storageState?: StorageStatePort
 }
