@@ -140,17 +140,20 @@ function withFile(
 }
 
 describe('a model-free package and everything it depends on name no model package', () => {
-  it("reports a type-only import of ai in a test file of a package with ctrl's class list", () => {
-    const file = `${ROOT_DIR}/src/__tests__/types.test.ts`
-    const files = withFile(cleanFiles(), ROOT_DIR, {
-      file,
-      specifiers: [hit('ai', file, 4)],
-      literals: [],
+  it('reports a type-only import of ai in a test file read from disk', () => {
+    const file = 'src/__tests__/types.test.ts'
+    const root = fixtureRoot({
+      [file]: [
+        "import { expect, it } from 'vitest'",
+        "import { z } from 'zod'",
+        '',
+        "import type { LanguageModel } from 'ai'",
+        '',
+      ].join('\n'),
     })
 
-    const offenders = findModelFreeOffenders(cleanContracts(), filesFrom(files))
-    expect(offenders).toEqual([
-      `model-free: ${ROOT_DIR} | ${file}:4 | ai | modelFree forbids ai (in the dependency closure of ${ROOT})`,
+    expect(offendersOnDisk(root)).toEqual([
+      `model-free: ${ROOT_DIR} | ${ROOT_DIR}/${file}:4 | ai | modelFree forbids ai (in the dependency closure of ${ROOT})`,
     ])
   })
 
@@ -372,6 +375,15 @@ describe('the model-free rule on the real tree', () => {
 
     expect(files.filter(file => file.includes('/__tests__/')).length).toBeGreaterThan(0)
     expect(files.filter(file => !file.includes('/__tests__/')).length).toBeGreaterThan(0)
+  })
+
+  it("reads the packages ctrl's files import", () => {
+    const specifiers = modelFreeFiles(repoRoot)(AGENT_QA_CTRL_OWNERSHIP_CONTRACT.packageDir).flatMap(
+      scannedFile => scannedFile.specifiers.map(found => found.specifier),
+    )
+
+    expect(specifiers).toContain('zod')
+    expect(specifiers).toContain(SCHEMA_PACKAGE)
   })
 
   it('finds no offender in the architecture manifest', () => {
