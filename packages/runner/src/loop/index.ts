@@ -27,10 +27,8 @@ import type {
   LimitStopEvidence,
   OperationCaptureAvailability,
   OperationEvidence,
-  RecordingAnnotationWitness,
   ActionResult as SchemaActionResult,
   Anchor,
-  AssertValueOp,
   CacheKey,
   CautionBlock,
   CautionLine,
@@ -61,7 +59,6 @@ import { wrapAppObservedData } from '@vostride/agent-qa-safety'
 import type {
   Action,
   ActionResult,
-  ExecuteOptions,
   OperationCaptureSupport,
 } from '@vostride/agent-qa-ctrl/adapter'
 import type { StepResult, StepTrace, SubActionTrace, TokenUsage } from '../result.js'
@@ -98,11 +95,8 @@ import type {
 import { VISUAL_CLAIM_WITHOUT_SCREENSHOT } from './types.js'
 import { PlanningLimitReachedError, PlanningTurnError } from './planner.js'
 import { withAbort, getTimeoutAbortReason } from '@vostride/agent-qa-ctrl'
-import {
-  literalSecretMarkerRefusal,
-  redactSecretValue,
-  resolveSecretTemplatesInValue,
-} from '@vostride/agent-qa-ctrl'
+import { redactSecretValue } from '@vostride/agent-qa-ctrl'
+import { createCtrlSession, type CtrlDispatchContext } from '@vostride/agent-qa-ctrl'
 import {
   buildVerifierCitationSources,
   captureServedPromptTurn,
@@ -135,6 +129,7 @@ import {
   readFillSubmitMeta,
   readFillRefusalMeta,
   readShellActionMeta,
+  readAssertValueOutcomeMeta,
   CLIPBOARD_TEXT_LIMIT,
   CLIPBOARD_TRUNCATION_MARKER,
 } from '@vostride/agent-qa-ctrl'
@@ -144,7 +139,6 @@ import {
   mintUniqueValue,
   defaultUniqueValueGenerator,
 } from '@vostride/agent-qa-ctrl'
-import { compareAssertValue, type AssertValueResult } from '@vostride/agent-qa-ctrl'
 import { createRecordLedger } from './record-ledger.js'
 import { StepLimitMeter } from './step-limits.js'
 
@@ -268,6 +262,18 @@ export async function executeStep(
   // Everything the step did and read, for the verifier; never the planner's reasoning.
   const stepRecord = new StepRecordAccumulator()
   const recordMask = (value: string) => redactSecretValue(value, ports.secretRedactor)
+  // Every send goes through the session, the heal's included, so redaction stays in one place.
+  const session = createCtrlSession(ports.adapter)
+  const dispatchContext: CtrlDispatchContext = {
+    decidedBy: 'agent-qa-loop',
+    deadline,
+    signal: ports.abortSignal,
+    secretStore: ports.secretStore,
+    secretRedactor: ports.secretRedactor,
+    onSetVariable: ports.onSetVariable,
+    resolveUploadPath: ports.resolveUploadPath,
+    recorder,
+  }
   const collapse = (value: string) => value.replace(/\s+/g, ' ').trim()
   // What earlier steps of this test downloaded or copied, labelled by its producer.
   for (const item of carriedItems(ports.carriedArtifacts)) {
@@ -730,57 +736,6 @@ export async function executeStep(
   let screenshotBefore: Buffer | undefined
   if (ports.adapter.screenshot) {
     try { screenshotBefore = await withAbort(ports.adapter.screenshot(), ports.abortSignal) } catch { /* best-effort */ }
-  }
-
-  // The single execute step: resolve secret templates, then dispatch to the adapter (or the
-  // setVariable callback). Every dispatch path, the heal's re-execute included, goes through it,
-  // so redact-before-record is single-sourced.
-  const executeResolvedAction = async (
-    toExecute: Action,
-    options: { keepRawData?: boolean } = {},
-  ): Promise<{ result: ActionResult; error?: string; rawData?: unknown }> => {
-    // A literal `[secret:NAME]` would type the placeholder text itself.
-    const refusal = literalSecretMarkerRefusal(toExecute)
-    if (refusal !== undefined) return { result: { success: false, error: refusal }, error: refusal }
-    let result: ActionResult
-    let rawData: unknown
-    try {
-      // Templates resolve inside the try, so a MissingSecretError never reaches the adapter.
-      const actionForExecution = resolveSecretTemplatesInValue(toExecute, ports.secretStore)
-
-      if (actionForExecution.type === 'setVariable') {
-        // setVariable runs through the callback, not the adapter.
-        const sv = actionForExecution as Extract<Action, { type: 'setVariable' }>
-        ports.onSetVariable?.(sv.name, sv.value)
-        result = { success: true }
-      } else {
-        let actionToExecute = actionForExecution
-        if (actionForExecution.type === 'fileUpload' && ports.resolveUploadPath) {
-          // Path resolution is injected; the loop never touches paths.
-          const resolveUpload = ports.resolveUploadPath
-          actionToExecute = { ...actionForExecution, files: actionForExecution.files.map(f => resolveUpload(f)) }
-        }
-        let finishAnnotation: (() => RecordingAnnotationWitness | undefined) | undefined
-        try { finishAnnotation = ports.adapter.recording?.beginAnnotation?.() } catch { /* Optional evidence must not prevent execution. */ }
-        // The adapter's post-action wait ends at the step deadline or abort.
-        const executeOptions: ExecuteOptions = {
-          ...(deadline ? { remainingStepMs: Math.max(0, Math.floor(deadline - performance.now())) } : {}),
-          ...(ports.abortSignal ? { abortSignal: ports.abortSignal } : {}),
-        }
-        const executed = await withAbort(ports.adapter.execute(actionToExecute, executeOptions), ports.abortSignal)
-        if (options.keepRawData) rawData = executed.data
-        let recordingAnnotation: RecordingAnnotationWitness | undefined
-        try { recordingAnnotation = finishAnnotation?.() } catch { /* Withhold an unproven interval. */ }
-        result = redactSecretValue({ ...executed,
-          ...(recordingAnnotation ? { recordingAnnotation } : {}),
-        }, ports.secretRedactor)
-      }
-    } catch (err) {
-      const error = redactSecretValue(err instanceof Error ? err.message : String(err), ports.secretRedactor)
-      return { result: { success: false, error }, error }
-    }
-    const error = !result.success ? (result.error ?? 'Action failed') : undefined
-    return options.keepRawData ? { result, error, rawData } : { result, error }
   }
 
   for (let actionIndex = 0; ; actionIndex++) {
@@ -1506,33 +1461,12 @@ export async function executeStep(
         execError = undefined
       }
     } else if (dispatchVerb === 'assertValue') {
-      // The adapter reads once and the runner compares; judged on the raw read, recorded masked.
-      const read = await executeResolvedAction(normalizedAction, { keepRawData: true })
-      if (!read.result.success) {
-        execResult = read.result
-        execError = read.error
-      } else {
-        const av = action as { source?: unknown; expr?: unknown; op?: unknown; expected?: unknown }
-        const source = typeof av.source === 'string' ? av.source : (av.expr !== undefined ? 'expr' : 'unknown')
-        const plannedExpected = (normalizedAction as { expected?: unknown }).expected
-        const expected = typeof plannedExpected === 'string'
-          ? resolveSecretTemplatesInValue(plannedExpected, ports.secretStore)
-          : undefined
-        const judged = assertValueReadText(source, read.rawData)
-        const outcome = compareAssertValue({
-          source, op: av.op as AssertValueOp, expected, actual: judged.actual,
-          ...(judged.entries !== undefined ? { entries: judged.entries } : {}),
-        })
-        const maskedActual = assertValueReadText(source, redactSecretValue(read.rawData, ports.secretRedactor)).actual
-        const recordedActual = typeof maskedActual === 'string' ? recordMask(maskedActual) : maskedActual
-        const recordedOutcome: AssertValueResult = {
-          source: outcome.source,
-          op: outcome.op,
-          passed: outcome.passed,
-          ...(outcome.expected !== undefined ? { expected: recordMask(outcome.expected) } : {}),
-          ...(recordedActual !== undefined ? { actual: recordedActual } : {}),
-        }
-        recorder.recordAssertOutcome(recordedOutcome)
+      // The core reads once and compares on the raw read; only the masked outcome comes back.
+      const read = await session.dispatch(normalizedAction, dispatchContext)
+      execResult = read.result
+      execError = read.error
+      const recordedOutcome = readAssertValueOutcomeMeta(execResult)
+      if (recordedOutcome !== undefined) {
         const assertActual = typeof recordedOutcome.actual === 'string'
           ? ` (read "${recordedOutcome.actual}")`
           : recordedOutcome.actual === null ? ' (read null)' : ''
@@ -1546,14 +1480,6 @@ export async function executeStep(
             passed: recordedOutcome.passed,
           },
         })
-        if (recordedOutcome.passed) {
-          execResult = { success: true, metadata: { assertValueOutcome: recordedOutcome } }
-          execError = undefined
-        } else {
-          const failMsg = `assertValue on source "${source}" (${recordedOutcome.op}) did not hold — re-observe or declare the step failed via stepFailed.`
-          execResult = { success: false, error: failMsg, metadata: { assertValueOutcome: recordedOutcome } }
-          execError = failMsg
-        }
       }
     } else if (dispatchVerb === 'storageState') {
       // The recorded and executed objects differ: the storage-state blob is never recorded.
@@ -1561,7 +1487,7 @@ export async function executeStep(
       const op = ss.op
       const name = String(ss.name ?? '')
       if (op === 'save') {
-        const read = await executeResolvedAction(normalizedAction)
+        const read = await session.dispatch(normalizedAction, dispatchContext)
         if (!read.result.success) {
           execResult = read.result
           execError = read.error
@@ -1590,7 +1516,7 @@ export async function executeStep(
           } else {
             // Inject the blob into the EXECUTED action only; the recorded action carries just the name.
             const executed = { ...(normalizedAction as unknown as Record<string, unknown>), state: blob } as unknown as Action
-            const read = await executeResolvedAction(executed)
+            const read = await session.dispatch(executed, dispatchContext)
             execResult = read.result.success
               ? { success: true, metadata: { storageState: { name } } }
               : { success: false, ...(read.result.error !== undefined ? { error: read.result.error } : {}) }
@@ -1605,7 +1531,7 @@ export async function executeStep(
         metadata: { idempotentNoop: { ...idempotentNoop, inputSent: false } },
       }
     } else {
-      const outcome = await executeResolvedAction(normalizedAction)
+      const outcome = await session.dispatch(normalizedAction, dispatchContext)
       execResult = outcome.result
       execError = outcome.error
     }
@@ -1658,7 +1584,7 @@ export async function executeStep(
           let patched = normalizedAction
           for (const lane of heal.lanes) patched = patchRef(patched, lane.field, lane.ref)
           meter.tryDebitAction()
-          const outcome = await executeResolvedAction(patched)
+          const outcome = await session.dispatch(patched, dispatchContext)
           execResult = outcome.result
           execError = outcome.error
           action = redactSecretValue(patched, ports.secretRedactor)
@@ -2975,18 +2901,6 @@ function operationCaptureAvailability(
   const clipboard = support?.clipboard ? 'available' : 'unavailable'
   if (download === 'available' && clipboard === 'available') return { download, clipboard }
   return { download, clipboard, reason: support?.reason ?? 'platform' }
-}
-
-// Object reads stringify as JSON so `contains` can match; a network read is judged per entry.
-function assertValueReadText(source: string, value: unknown): { actual?: string | null; entries?: string[] } {
-  const entries = source === 'network' && Array.isArray(value)
-    ? value.map((entry) => JSON.stringify(entry))
-    : undefined
-  const actual = value === undefined || entries?.length === 0
-    ? undefined
-    : value === null ? null
-      : typeof value === 'object' ? JSON.stringify(value) : String(value)
-  return { ...(actual !== undefined ? { actual } : {}), ...(entries !== undefined ? { entries } : {}) }
 }
 
 // An extracted value as working memory and the read line show it: a string as itself, anything
