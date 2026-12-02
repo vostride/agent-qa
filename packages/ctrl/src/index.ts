@@ -126,6 +126,17 @@ export {
   withAbort,
 } from './abort.js'
 export type { AgentAbortScope, AgentTimeoutAbortReason } from './abort.js'
+export { createCtrlSession } from './session/session.js'
+export type { CtrlSession } from './session/session.js'
+export type {
+  CtrlStatus,
+  CtrlDecider,
+  CtrlVerification,
+  CtrlRefusalReason,
+  CtrlDispatchResult,
+  CtrlDispatchContext,
+  CtrlAssertRecorder,
+} from './session/status.js'
 export {
   SecretStore,
   SecretRedactor,

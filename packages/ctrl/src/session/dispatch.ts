@@ -1,0 +1,193 @@
+import { readBindingOutcomeMeta } from '@vostride/agent-qa-schema'
+import type { Action, AssertValueOp, RecordingAnnotationWitness } from '@vostride/agent-qa-schema'
+
+import { withAbort } from '../abort.js'
+import type { ActionResult } from '../action-result.js'
+import type { ExecuteOptions, PlatformAdapter } from '../adapter/platform.js'
+import { compareAssertValue, type AssertValueResult } from '../compound/assert-value.js'
+import { readFillRefusalMeta, readShellActionMeta } from '../compound/metadata.js'
+import {
+  literalSecretMarkerRefusal,
+  redactSecretValue,
+  resolveSecretTemplatesInValue,
+} from '../secrets.js'
+import type { CtrlDispatchContext, CtrlRefusalReason, CtrlStatus } from './status.js'
+
+export type CtrlDispatchVerdict =
+  | { status: Exclude<CtrlStatus, 'refused'>; result: ActionResult; error?: string }
+  | { status: 'refused'; reason: CtrlRefusalReason; result: ActionResult; error?: string }
+
+// The catch flattens every cause into one failed result, so the stage reached decides the status.
+type SendStage = 'resolving' | 'variable-sink' | 'upload-paths' | 'send'
+
+interface Sent {
+  verdict: CtrlDispatchVerdict
+  read?: unknown
+}
+
+async function send(
+  adapter: PlatformAdapter,
+  action: Action,
+  context: CtrlDispatchContext,
+): Promise<Sent> {
+  // A literal `[secret:NAME]` would type the placeholder text itself.
+  const refusal = literalSecretMarkerRefusal(action)
+  if (refusal !== undefined) {
+    const result: ActionResult = { success: false, error: refusal }
+    return {
+      verdict: { status: 'refused', reason: 'literal-secret-marker', result, error: refusal },
+    }
+  }
+  let stage: SendStage = 'resolving'
+  let result: ActionResult
+  let executed: ActionResult | undefined
+  try {
+    // Templates resolve inside the try, so a MissingSecretError never reaches the adapter.
+    const actionForExecution = resolveSecretTemplatesInValue(action, context.secretStore)
+
+    if (actionForExecution.type === 'setVariable') {
+      // setVariable runs through the callback, not the adapter.
+      stage = 'variable-sink'
+      const sv = actionForExecution as Extract<Action, { type: 'setVariable' }>
+      context.onSetVariable?.(sv.name, sv.value)
+      result = { success: true }
+    } else {
+      let actionToExecute = actionForExecution
+      if (actionForExecution.type === 'fileUpload' && context.resolveUploadPath) {
+        // Path resolution is injected; the core never touches paths.
+        stage = 'upload-paths'
+        const resolveUpload = context.resolveUploadPath
+        actionToExecute = {
+          ...actionForExecution,
+          files: actionForExecution.files.map(f => resolveUpload(f)),
+        }
+      }
+      stage = 'send'
+      let finishAnnotation: (() => RecordingAnnotationWitness | undefined) | undefined
+      try {
+        finishAnnotation = adapter.recording?.beginAnnotation?.()
+      } catch {
+        // Optional evidence must not prevent execution.
+      }
+      // The adapter's post-action wait ends at the step deadline or abort.
+      const deadline = context.deadline
+      const executeOptions: ExecuteOptions = {
+        ...(deadline
+          ? { remainingStepMs: Math.max(0, Math.floor(deadline - performance.now())) }
+          : {}),
+        ...(context.signal ? { abortSignal: context.signal } : {}),
+      }
+      executed = await withAbort(adapter.execute(actionToExecute, executeOptions), context.signal)
+      let recordingAnnotation: RecordingAnnotationWitness | undefined
+      try {
+        recordingAnnotation = finishAnnotation?.()
+      } catch {
+        // Withhold an unproven interval.
+      }
+      result = redactSecretValue(
+        { ...executed, ...(recordingAnnotation ? { recordingAnnotation } : {}) },
+        context.secretRedactor,
+      )
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    const error = redactSecretValue(message, context.secretRedactor)
+    const failed: ActionResult = { success: false, error }
+    if (stage === 'resolving') {
+      return { verdict: { status: 'refused', reason: 'unresolved-secret', result: failed, error } }
+    }
+    if (stage === 'upload-paths') {
+      return {
+        verdict: { status: 'refused', reason: 'upload-path-unresolved', result: failed, error },
+      }
+    }
+    return { verdict: { status: 'failed', result: failed, error } }
+  }
+  const read = executed?.data
+  if (result.success) return { verdict: { status: 'dispatched', result }, read }
+  const error = result.error ?? 'Action failed'
+  // The adapter's own blocks say whether it stopped before any input.
+  const binding = readBindingOutcomeMeta(executed)
+  if (binding !== undefined) {
+    return { verdict: { status: 'refused', reason: binding.outcome, result, error }, read }
+  }
+  if (readFillRefusalMeta(executed) !== undefined) {
+    return { verdict: { status: 'refused', reason: 'fill-refused', result, error }, read }
+  }
+  if (readShellActionMeta(executed)?.outcome === 'unavailable') {
+    return { verdict: { status: 'refused', reason: 'shell-unavailable', result, error }, read }
+  }
+  return { verdict: { status: 'failed', result, error }, read }
+}
+
+export async function dispatchAction(
+  adapter: PlatformAdapter,
+  action: Action,
+  context: CtrlDispatchContext,
+): Promise<CtrlDispatchVerdict> {
+  return (await send(adapter, action, context)).verdict
+}
+
+// The adapter reads once and the core compares; judged on the raw read, recorded masked.
+export async function dispatchAssertValue(
+  adapter: PlatformAdapter,
+  action: Action,
+  context: CtrlDispatchContext,
+): Promise<CtrlDispatchVerdict> {
+  const sent = await send(adapter, action, context)
+  if (!sent.verdict.result.success) return sent.verdict
+  const mask = (value: string) => redactSecretValue(value, context.secretRedactor)
+  const av = redactSecretValue(action, context.secretRedactor) as {
+    source?: unknown
+    expr?: unknown
+    op?: unknown
+  }
+  const source = typeof av.source === 'string'
+    ? av.source
+    : (av.expr !== undefined ? 'expr' : 'unknown')
+  const plannedExpected = (action as { expected?: unknown }).expected
+  const expected = typeof plannedExpected === 'string'
+    ? resolveSecretTemplatesInValue(plannedExpected, context.secretStore)
+    : undefined
+  const judged = assertValueReadText(source, sent.read)
+  const outcome = compareAssertValue({
+    source, op: av.op as AssertValueOp, expected, actual: judged.actual,
+    ...(judged.entries !== undefined ? { entries: judged.entries } : {}),
+  })
+  const maskedRead = redactSecretValue(sent.read, context.secretRedactor)
+  const maskedActual = assertValueReadText(source, maskedRead).actual
+  const recordedActual = typeof maskedActual === 'string' ? mask(maskedActual) : maskedActual
+  const recordedOutcome: AssertValueResult = {
+    source: outcome.source,
+    op: outcome.op,
+    passed: outcome.passed,
+    ...(outcome.expected !== undefined ? { expected: mask(outcome.expected) } : {}),
+    ...(recordedActual !== undefined ? { actual: recordedActual } : {}),
+  }
+  context.recorder?.recordAssertOutcome(recordedOutcome)
+  const metadata = { assertValueOutcome: recordedOutcome }
+  if (recordedOutcome.passed) {
+    return { status: 'dispatched', result: { success: true, metadata } }
+  }
+  const failMsg = `assertValue on source "${source}" (${recordedOutcome.op}) did not hold — `
+    + 're-observe or declare the step failed via stepFailed.'
+  return { status: 'failed', result: { success: false, error: failMsg, metadata }, error: failMsg }
+}
+
+// Object reads stringify as JSON so `contains` can match; a network read is judged per entry.
+function assertValueReadText(
+  source: string,
+  value: unknown,
+): { actual?: string | null; entries?: string[] } {
+  const entries = source === 'network' && Array.isArray(value)
+    ? value.map((entry) => JSON.stringify(entry))
+    : undefined
+  const actual = value === undefined || entries?.length === 0
+    ? undefined
+    : value === null ? null
+      : typeof value === 'object' ? JSON.stringify(value) : String(value)
+  return {
+    ...(actual !== undefined ? { actual } : {}),
+    ...(entries !== undefined ? { entries } : {}),
+  }
+}
