@@ -160,7 +160,7 @@ describe('a step that ENDS before its staged ledger is consumed still lands it',
       // A line the reader SERVED for the turn that never came. Its presence is what makes the
       // honesty assertion below non-vacuous: with a served-lines-empty trace, no implementation
       // could populate `servedLines` at all, so the assertion would hold for a reason having
-      // nothing to do with the drain (found by probing this case's own controls — m4).
+      // nothing to do with the drain.
       [cut('caution-served-x', 1, 0.88)],
       [cut('caution-cut-a', 4, 0.31), cut('caution-cut-b', 5, 0.22)],
     )], 1)
