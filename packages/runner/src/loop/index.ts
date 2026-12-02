@@ -1476,48 +1476,13 @@ export async function executeStep(
         })
       }
     } else if (dispatchVerb === 'storageState') {
-      // The recorded and executed objects differ: the storage-state blob is never recorded.
-      const ss = action as { op?: unknown; name?: unknown }
-      const op = ss.op
-      const name = String(ss.name ?? '')
-      if (op === 'save') {
-        const read = await session.dispatch(normalizedAction, dispatchContext)
-        if (!read.result.success) {
-          execResult = read.result
-          execError = read.error
-        } else if (!ports.storageState) {
-          const unavailable = `storageState persistence unavailable: no storage-state store is bound to this run.`
-          execResult = { success: false, error: unavailable }
-          execError = unavailable
-        } else {
-          // Strip-before-record: the raw blob in read.result.data NEVER reaches evidence.
-          const ref = await ports.storageState.save(name, read.result.data)
-          execResult = { success: true, metadata: { storageState: { name: ref.name, fingerprint: ref.fingerprint } } }
-          execError = undefined
-        }
-      } else {
-        // restore
-        if (!ports.storageState) {
-          const unavailable = `storageState persistence unavailable: no storage-state store is bound to this run.`
-          execResult = { success: false, error: unavailable }
-          execError = unavailable
-        } else {
-          const blob = await ports.storageState.load(name)
-          if (blob === undefined) {
-            const missing = `storageState "${name}" not found under the run's .agent-qa/storage-states directory.`
-            execResult = { success: false, error: missing }
-            execError = missing
-          } else {
-            // Inject the blob into the EXECUTED action only; the recorded action carries just the name.
-            const executed = { ...(normalizedAction as unknown as Record<string, unknown>), state: blob } as unknown as Action
-            const read = await session.dispatch(executed, dispatchContext)
-            execResult = read.result.success
-              ? { success: true, metadata: { storageState: { name } } }
-              : { success: false, ...(read.result.error !== undefined ? { error: read.result.error } : {}) }
-            execError = read.error
-          }
-        }
-      }
+      // The core puts the blob on the executed action only; the recorded action keeps the name.
+      const stored = await session.dispatch(normalizedAction, {
+        ...dispatchContext,
+        storageState: ports.storageState,
+      })
+      execResult = stored.result
+      execError = stored.error
     } else if (idempotentNoop !== undefined) {
       // A satisfied state skips the tap with no input, success false and no error; still metered.
       execResult = {

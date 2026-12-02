@@ -4,6 +4,7 @@ import type { PlatformAdapter } from '../adapter/platform.js'
 import {
   dispatchAction,
   dispatchAssertValue,
+  dispatchStorageState,
   dispatchUniqueValue,
   type CtrlDispatchVerdict,
 } from './dispatch.js'
@@ -22,6 +23,8 @@ export function createCtrlSession(adapter: PlatformAdapter): CtrlSession {
         return dispatchAssertValue(adapter, action, context)
       case 'uniqueValue':
         return dispatchUniqueValue(action, context)
+      case 'storageState':
+        return dispatchStorageState(adapter, action, context)
       default:
         return dispatchAction(adapter, action, context)
     }
