@@ -24,12 +24,6 @@ import type {
 
 export type { TimeoutConfig } from '@vostride/agent-qa-schema'
 
-// Runtime-owned schema action members outside the planner catalog; they add no union members.
-export type RunnerRuntimeVerbs =
-  | Extract<SchemaAction, { type: 'executeScript' }>
-  | Extract<SchemaAction, { type: 'setVariable' }>
-  | Extract<SchemaAction, { type: 'stopApp' }>
-
 // The schema's action union under the port's `Action` name.
 export type Action = SchemaAction
 
