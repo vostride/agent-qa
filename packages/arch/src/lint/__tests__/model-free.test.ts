@@ -201,6 +201,24 @@ describe('a model-free package and everything it depends on name no model packag
     ])
   })
 
+  it('names every package in the closure that depends on a package with no contract', () => {
+    const gone = '@vostride/agent-qa-gone'
+    const contracts = [
+      contract(ROOT, ROOT_DIR, AGENT_QA_CTRL_PACKAGE_CLASSES, [DEP, gone]),
+      contract(DEP, DEP_DIR, ['browserSafe'], [DEEP, gone]),
+      contract(DEEP, DEEP_DIR, ['browserSafe']),
+    ]
+
+    expect(modelFreeClosure(contracts[0]!, contracts).missing).toEqual([
+      { dependent: ROOT, dependency: gone },
+      { dependent: DEP, dependency: gone },
+    ])
+    expect(findModelFreeOffenders(contracts, filesFrom(cleanFiles()))).toEqual([
+      `model-free: ${ROOT} depends on ${gone}, which has no ownership contract in the manifest`,
+      `model-free: ${DEP} depends on ${gone}, which has no ownership contract in the manifest`,
+    ])
+  })
+
   it('reports a package in the closure that has no scanned file', () => {
     const files = cleanFiles()
     files.delete(DEEP_DIR)

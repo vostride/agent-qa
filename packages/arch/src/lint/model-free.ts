@@ -33,13 +33,21 @@ export function modelLiteralsInSource(source: string, file: string): SpecifierHi
   )
 }
 
+export interface MissingContract {
+  readonly dependent: string
+  readonly dependency: string
+}
+
 export function modelFreeClosure(
   contract: OwnershipContract,
   contracts: readonly OwnershipContract[],
-): { readonly packages: readonly OwnershipContract[]; readonly missing: readonly string[] } {
+): {
+  readonly packages: readonly OwnershipContract[]
+  readonly missing: readonly MissingContract[]
+} {
   const byName = new Map(contracts.map(candidate => [candidate.packageName, candidate]))
   const packages: OwnershipContract[] = []
-  const missing: string[] = []
+  const missing: MissingContract[] = []
   const seen = new Set<string>([contract.packageName])
   const queue: OwnershipContract[] = [contract]
 
@@ -47,16 +55,16 @@ export function modelFreeClosure(
     const next = queue.shift()!
     packages.push(next)
     for (const dependency of next.internalDependencies) {
+      const dependencyContract = byName.get(dependency)
+      if (!dependencyContract) {
+        missing.push({ dependent: next.packageName, dependency })
+        continue
+      }
       if (seen.has(dependency)) {
         continue
       }
       seen.add(dependency)
-      const dependencyContract = byName.get(dependency)
-      if (dependencyContract) {
-        queue.push(dependencyContract)
-      } else {
-        missing.push(dependency)
-      }
+      queue.push(dependencyContract)
     }
   }
 
@@ -68,7 +76,6 @@ export function findModelFreeOffenders(
   filesFor: (packageDir: string) => readonly ModelFreeFile[],
 ): string[] {
   const matchers = forbiddenMatchers()
-  const known = new Set(contracts.map(contract => contract.packageName))
   const offenders: string[] = []
 
   for (const carrier of contracts) {
@@ -79,20 +86,18 @@ export function findModelFreeOffenders(
     const closure = modelFreeClosure(carrier, contracts)
     const walked = new Set([
       ...closure.packages.map(pkg => pkg.packageName),
-      ...closure.missing,
+      ...closure.missing.map(({ dependency }) => dependency),
       // Every package's ownership contract imports its types from arch.
       AGENT_QA_ARCH_OWNERSHIP_CONTRACT.packageName,
     ])
 
-    for (const pkg of closure.packages) {
-      for (const dependency of pkg.internalDependencies) {
-        if (!known.has(dependency)) {
-          offenders.push(
-            `model-free: ${pkg.packageName} depends on ${dependency}, which has no ownership contract in the manifest`,
-          )
-        }
-      }
+    for (const { dependent, dependency } of closure.missing) {
+      offenders.push(
+        `model-free: ${dependent} depends on ${dependency}, which has no ownership contract in the manifest`,
+      )
+    }
 
+    for (const pkg of closure.packages) {
       const files = filesFor(pkg.packageDir)
       if (files.length === 0) {
         offenders.push(`model-free: ${pkg.packageDir} has no scanned file`)
