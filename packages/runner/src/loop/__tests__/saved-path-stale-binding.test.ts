@@ -5,8 +5,8 @@ import type {
   ToolExchangeEvidence,
 } from '@vostride/agent-qa-schema'
 import type { Action, ActionResult, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
-import type { ProcedureFlowCarry } from '../ports.js'
-import type { ActionPlan, Planner, PlanResult } from '../types.js'
+import type { LoopPorts, ProcedureFlowCarry } from '../ports.js'
+import type { ActionPlan, Planner, PlanResult, StepContext, Verifier } from '../types.js'
 import { executeStep } from '../index.js'
 import { makeActionPlan, makeLoopPorts, makeStepContext, makeVerifier } from './loop-harness.js'
 import {
@@ -65,7 +65,8 @@ const UNKNOWN_REF: FirstResult = {
   moving: {
     // The entry is kept, but the re-issued turn is live, so the step is not served from cache.
     cached: { plannerCalls: 1, subActions: 2, cacheStatus: 'miss' },
-    procedure: { plannerCalls: 0, subActions: 1 },
+    // The replay carries on, but through one planning turn and a live re-issue.
+    procedure: { plannerCalls: 1, subActions: 2 },
   },
 }
 
@@ -560,5 +561,123 @@ describe('a ref miss on a cached replay', () => {
     expect(cache.invalidated).toEqual([])
     expect(cache.sets).toEqual([key])
     expect(cache.store.get(key)!.completesStep).toBe(false)
+  })
+})
+
+const INVOICE_LIST = invoiceScreen([link('e1', 'Invoice 947')])
+const REPLAY_FAILED = 'Guarded replay execution failed at procedure step 1'
+
+async function runProcedureStep(options: {
+  adapter: PlatformAdapter
+  planner: Planner
+  verifier?: Verifier
+  extraPorts?: Partial<LoopPorts>
+}) {
+  const flowCell: { carry?: ProcedureFlowCarry } = {}
+  const step = await executeStep(
+    'Open invoice 947',
+    makeLoopPorts({
+      ...options.extraPorts,
+      adapter: options.adapter,
+      planner: options.planner,
+      verifier: options.verifier ?? makeVerifier(),
+      knowledgeReader: procedureReader(TWO_STEP_BODY),
+      procedureFlow: flowCell,
+    }),
+    makeStepContext({ stepInstruction: 'Open invoice 947', testName: 'open an invoice' }),
+  )
+  return { step, flowCell }
+}
+
+// Notes, per planning turn, whether the replay's failure hint was in the planner's context.
+function hintReading(answer: Answer): Planner & { calls: number; hints: boolean[] } {
+  const planner = {
+    calls: 0,
+    hints: [] as boolean[],
+    async plan(_step: string, screenState: ScreenState, context: StepContext): Promise<PlanResult> {
+      planner.hints.push(context.knowledgeBriefL2?.includes(REPLAY_FAILED) ?? false)
+      return { plan: await answer(screenState, planner.calls++) }
+    },
+  }
+  return planner
+}
+
+const abortedAtFirstBodyStep = {
+  kind: 'procedure-replay',
+  procedureId: PROCEDURE_ID,
+  guard: { checksPassed: 0, total: 1, executionFailure: { procedureStepIndex: 0 } },
+  flow: { cursor: 0, length: 2 },
+}
+
+const replayedFirstBodyStep = {
+  kind: 'procedure-replay',
+  procedureId: PROCEDURE_ID,
+  guard: { checksPassed: 1, total: 1 },
+  flow: { cursor: 0, length: 2 },
+}
+
+describe('a ref miss on a procedure replay', () => {
+  it('records the refused replay as the procedure turn and the re-issue as live', async () => {
+    const fresh = invoiceScreen([link('e5', 'Invoice 947')])
+    const exchange: ToolExchangeEvidence = { tool: 'read_screen', args: {}, result: 'It is e5' }
+    const onScreen = planOnScreen('link', 'Invoice 947', OPEN_INVOICE)
+    const planner: Planner = {
+      async plan(...args) {
+        return { ...(await onScreen.plan(...args)), exchanges: [exchange] }
+      },
+    }
+
+    const { step, flowCell } = await runProcedureStep({
+      adapter: adapterBySends([INVOICE_LIST, fresh, INVOICE_OPEN], [missOn('e1', fresh)]),
+      planner,
+    })
+
+    expect(step.status).toBe('passed')
+    const [refused, reissued] = step.evidence!.subActions
+    expect(refused.plan).toBe('Replayed from procedure: Open invoice 947')
+    expect(refused.result.success).toBe(false)
+    expect(refused.exchanges).toBeUndefined()
+    expect(reissued.plan).toBe('Open the invoice')
+    expect(reissued.plannedAction).toMatchObject({ type: 'click', ref: 'e5' })
+    expect(reissued.exchanges).toEqual([exchange])
+    expect(step.evidence!.planSource).toEqual(replayedFirstBodyStep)
+    expect(flowCell.carry?.nextIndex).toBe(1)
+  })
+
+  it('fails the replay once the planner answers a proposal with another action', async () => {
+    const fresh = invoiceScreen([link('e5', 'Invoice 947'), link('e6', 'Invoice 948')])
+    const planner = hintReading((screenState, turn) =>
+      clickOn(turn === 0 ? 'Invoice 948' : 'Invoice 947', turn > 0)(screenState, turn))
+
+    const { step, flowCell } = await runProcedureStep({
+      adapter: adapterBySends([INVOICE_LIST, fresh, fresh, INVOICE_OPEN], [missOn('e1', fresh)]),
+      planner,
+    })
+
+    expect(step.status).toBe('passed')
+    expect(planner.calls).toBe(2)
+    // Released only once the planner has answered, so the hint reaches the turn after.
+    expect(planner.hints).toEqual([false, true])
+    expect(step.evidence!.planSource).toEqual(abortedAtFirstBodyStep)
+    expect(flowCell.carry).toBeUndefined()
+    expect(step.evidence!.selfHeal).toBeDefined()
+    expect(outcomeOf(step)).toBe('healed')
+  })
+
+  it('with nothing proposed, aborts the replay at once and hints the next turn', async () => {
+    const fresh = invoiceScreen([link('e5', 'Invoice 9470')])
+    const planner = hintReading(clickOn('Invoice 9470'))
+
+    const { step, flowCell } = await runProcedureStep({
+      adapter: adapterBySends([INVOICE_LIST, fresh, INVOICE_OPEN], [missOn('e1', fresh)]),
+      planner,
+    })
+
+    expect(step.status).toBe('passed')
+    expect(planner.hints).toEqual([true])
+    expect(step.evidence!.planSource).toEqual(abortedAtFirstBodyStep)
+    expect(flowCell.carry).toBeUndefined()
+    expect(step.evidence!.selfHeal).toBeDefined()
+    expect(outcomeOf(step)).toBe('healed')
   })
 })
