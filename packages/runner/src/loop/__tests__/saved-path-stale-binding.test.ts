@@ -680,4 +680,194 @@ describe('a ref miss on a procedure replay', () => {
     expect(step.evidence!.selfHeal).toBeDefined()
     expect(outcomeOf(step)).toBe('healed')
   })
+
+  it('aborts the replay before the step ends when the planner declares it infeasible', async () => {
+    const fresh = invoiceScreen([link('e5', 'Invoice 947')])
+    const planner = plannerOf(() => makeActionPlan({
+      stepComplete: false,
+      stepFailed: true,
+      failureKind: 'infeasible',
+      failureReason: 'The invoice is archived',
+    }))
+
+    const { step, flowCell } = await runProcedureStep({
+      adapter: adapterBySends([INVOICE_LIST, fresh], [missOn('e1', fresh)]),
+      planner,
+    })
+
+    expect(step.error).toContain('Step declared infeasible')
+    expect(step.evidence!.planSource).toEqual(abortedAtFirstBodyStep)
+    expect(flowCell.carry).toBeUndefined()
+  })
+
+  it('aborts the replay when the step stops at the action limit with a proposal pending on a procedure step', async () => {
+    const fresh = invoiceScreen([link('e5', 'Invoice 947')])
+    const planner = plannerOf(clickOn('Invoice 947'))
+
+    const { step, flowCell } = await runProcedureStep({
+      adapter: adapterBySends([INVOICE_LIST, fresh], [missOn('e1', fresh)]),
+      planner,
+      extraPorts: { plannerConfig: { maxActions: 1, maxPlanningTurns: 10, previousStepCount: 0 } },
+    })
+
+    expect(step.evidence!.limitStop?.limit).toBe('actions')
+    expect(planner.calls).toBe(0)
+    expect(step.evidence!.planSource).toEqual(abortedAtFirstBodyStep)
+    expect(flowCell.carry).toBeUndefined()
+  })
+
+  it('aborts the replay when the step stops at the planning limit with a proposal pending on a procedure step', async () => {
+    const fresh = invoiceScreen([link('e5', 'Invoice 947')])
+    const planner = plannerOf(clickOn('Invoice 947'))
+
+    // A replay needs no planning turn, so a limit of none lets it run and stops the turn after.
+    const { step, flowCell } = await runProcedureStep({
+      adapter: adapterBySends([INVOICE_LIST, fresh], [missOn('e1', fresh)]),
+      planner,
+      extraPorts: { plannerConfig: { maxActions: 10, maxPlanningTurns: 0, previousStepCount: 0 } },
+    })
+
+    expect(step.evidence!.limitStop?.limit).toBe('planning-turns')
+    expect(planner.calls).toBe(0)
+    expect(step.evidence!.planSource).toEqual(abortedAtFirstBodyStep)
+    expect(flowCell.carry).toBeUndefined()
+  })
+
+  it('aborts the replay when the step passes its deadline with a proposal pending on a procedure step', async () => {
+    const fresh = invoiceScreen([link('e5', 'Invoice 947')])
+    const adapter = adapterBySends([INVOICE_LIST, fresh], [missOn('e1', fresh)])
+    const send = adapter.execute.bind(adapter)
+    adapter.execute = async (action) => {
+      if (adapter.executed.length === 0) await new Promise((resolve) => setTimeout(resolve, 60))
+      return send(action)
+    }
+
+    const { step, flowCell } = await runProcedureStep({
+      adapter,
+      planner: plannerOf(clickOn('Invoice 947')),
+      extraPorts: { stepTimeout: 30 },
+    })
+
+    expect(step.error).toBe('Step timed out after 30ms')
+    expect(step.evidence!.planSource).toEqual(abortedAtFirstBodyStep)
+    expect(flowCell.carry).toBeUndefined()
+  })
+
+  it('aborts the replay when the run is cancelled during the plan with a proposal pending on a procedure step', async () => {
+    const fresh = invoiceScreen([link('e5', 'Invoice 947')])
+    const controller = new AbortController()
+    const planner = plannerOf(() => {
+      controller.abort()
+      return new Promise<ActionPlan>(() => {})
+    })
+
+    const { step, flowCell } = await runProcedureStep({
+      adapter: adapterBySends([INVOICE_LIST, fresh], [missOn('e1', fresh)]),
+      planner,
+      extraPorts: { abortSignal: controller.signal },
+    })
+
+    expect(step.status).toBe('cancelled')
+    expect(step.evidence!.planSource).toEqual(abortedAtFirstBodyStep)
+    expect(flowCell.carry).toBeUndefined()
+  })
+
+  it('aborts the replay when the planning turn fails with a proposal pending on a procedure step', async () => {
+    const fresh = invoiceScreen([link('e5', 'Invoice 947')])
+    const planner = plannerOf(() => {
+      throw new Error('model unavailable')
+    })
+
+    const { step, flowCell } = await runProcedureStep({
+      adapter: adapterBySends([INVOICE_LIST, fresh], [missOn('e1', fresh)]),
+      planner,
+    })
+
+    expect(step.error).toBe('LLM planning failed: model unavailable')
+    expect(step.evidence!.planSource).toEqual(abortedAtFirstBodyStep)
+    expect(flowCell.carry).toBeUndefined()
+  })
+
+  it('carries the flow on through two ref misses in a row resolved on the proposed ref', async () => {
+    const fresh = invoiceScreen([link('e5', 'Invoice 947')])
+    const fresher = invoiceScreen([link('e7', 'Invoice 947')])
+    const adapter = adapterBySends(
+      [INVOICE_LIST, fresh, fresher, INVOICE_OPEN],
+      [missOn('e1', fresh), missOn('e5', fresher)],
+    )
+    const planner = plannerOf(clickOn('Invoice 947'))
+
+    const { step, flowCell } = await runProcedureStep({ adapter, planner })
+
+    expect(step.status).toBe('passed')
+    expect(outcomeOf(step)).toBe('passed')
+    expect(step.evidence!.selfHeal).toBeUndefined()
+    expect(planner.calls).toBe(2)
+    expect(adapter.executed.map((action) => Reflect.get(action, 'ref'))).toEqual(['e1', 'e5', 'e7'])
+    expect(step.evidence!.planSource).toEqual(replayedFirstBodyStep)
+    expect(flowCell.carry?.nextIndex).toBe(1)
+  })
+
+  it('carries the flow on when the re-issue on the proposed ref claims no completion', async () => {
+    const fresh = invoiceScreen([link('e5', 'Invoice 947')])
+    const planner = plannerOf((screenState, turn) =>
+      clickOn('Invoice 947', turn > 0)(screenState, turn))
+
+    // The second turn completes the step on the opened invoice's heading.
+    const { step, flowCell } = await runProcedureStep({
+      adapter: adapterBySends([INVOICE_LIST, fresh, INVOICE_OPEN], [missOn('e1', fresh)]),
+      planner,
+    })
+
+    expect(step.status).toBe('passed')
+    expect(outcomeOf(step)).toBe('passed')
+    expect(step.evidence!.selfHeal).toBeUndefined()
+    expect(planner.calls).toBe(2)
+    expect(step.evidence!.planSource).toEqual(replayedFirstBodyStep)
+    expect(flowCell.carry?.nextIndex).toBe(1)
+  })
+
+  it('aborts the replay when the re-issue on the proposed ref then fails for another reason', async () => {
+    const fresh = invoiceScreen([link('e5', 'Invoice 947')])
+    const adapter = adapterBySends(
+      [INVOICE_LIST, fresh, fresh, INVOICE_OPEN],
+      [missOn('e1', fresh), { success: false, error: 'Element is not interactable' }],
+    )
+    const planner = plannerOf(clickOn('Invoice 947'))
+
+    const { step, flowCell } = await runProcedureStep({ adapter, planner })
+
+    expect(step.status).toBe('passed')
+    expect(planner.calls).toBe(2)
+    expect(step.evidence!.planSource).toEqual(abortedAtFirstBodyStep)
+    expect(flowCell.carry).toBeUndefined()
+    expect(step.evidence!.selfHeal).toBeDefined()
+    expect(outcomeOf(step)).toBe('healed')
+  })
+
+  it('aborts the replay with its verifierRejection when the verifier rejects the re-issue on the proposed ref', async () => {
+    const fresh = invoiceScreen([link('e5', 'Invoice 947')])
+    const planner = plannerOf(clickOn('Invoice 947'))
+
+    const { step, flowCell } = await runProcedureStep({
+      adapter: adapterBySends([INVOICE_LIST, fresh, INVOICE_OPEN], [missOn('e1', fresh)]),
+      planner,
+      verifier: makeVerifier([
+        { success: false, reasoning: 'The invoice is not open' },
+        { success: true, reasoning: 'The invoice is open' },
+      ]),
+    })
+
+    expect(step.status).toBe('passed')
+    expect(planner.calls).toBe(2)
+    expect(step.evidence!.planSource).toEqual({
+      kind: 'procedure-replay',
+      procedureId: PROCEDURE_ID,
+      guard: { checksPassed: 1, total: 1, verifierRejection: { procedureStepIndex: 0 } },
+      flow: { cursor: 0, length: 2 },
+    })
+    expect(flowCell.carry).toBeUndefined()
+    expect(step.evidence!.selfHeal).toBeDefined()
+    expect(outcomeOf(step)).toBe('healed')
+  })
 })
