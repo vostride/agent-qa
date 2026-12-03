@@ -240,6 +240,9 @@ export { HANDOFF_FILE, RUNS_SUBDIR, loadCompletedRunHandoff } from './compositio
 
 export { purgeActionCache } from './composition/action-cache.js'
 
+export { createCtrlSession } from './composition/ctrl-session.js'
+export type { CtrlSession } from './composition/ctrl-session.js'
+
 // A standing host adopts the durable queue through this recovery entry before it opens the
 // ordinary local-agent composition. Publishing the entry keeps that ordering shared instead of
 // making each surface reach into agent-local's private source tree and re-create the recovery law.

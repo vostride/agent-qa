@@ -242,6 +242,9 @@ importers:
       '@vostride/agent-qa-agent':
         specifier: workspace:*
         version: link:../agent
+      '@vostride/agent-qa-ctrl':
+        specifier: workspace:*
+        version: link:../ctrl
       '@vostride/agent-qa-knowledge-local':
         specifier: workspace:*
         version: link:../knowledge-local

@@ -53,6 +53,7 @@
   },
   "dependencies": {
     "@vostride/agent-qa-agent": "workspace:*",
+    "@vostride/agent-qa-ctrl": "workspace:*",
     "@vostride/agent-qa-knowledge-local": "workspace:*",
     "@vostride/agent-qa-model": "workspace:*",
     "@vostride/agent-qa-runner": "workspace:*",
