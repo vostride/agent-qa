@@ -573,7 +573,7 @@ export interface BuildMemberRunConfigInput {
   // loop host impls
   adapter: PlatformAdapter
   // Built once per adapter by the caller and handed to every member, so ids never repeat.
-  session?: CtrlSession
+  session: CtrlSession
   planner: Planner
   verifier: Verifier
   cache?: ActionPlanCache

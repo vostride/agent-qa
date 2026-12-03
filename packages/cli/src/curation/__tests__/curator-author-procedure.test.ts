@@ -1510,7 +1510,6 @@ describe("a healed action's procedure body", () => {
     const step0 = await executeStep(
       'Use the healed control',
       {
-        adapter: healed,
         session: createCtrlSession(healed),
         settlePolicy: DEFAULT_LOOP_SETTLE_POLICY,
         planner: scripted(input.action),
@@ -1523,7 +1522,6 @@ describe("a healed action's procedure body", () => {
     const step1 = await executeStep(
       'Click Done',
       {
-        adapter: plain,
         session: createCtrlSession(plain),
         settlePolicy: DEFAULT_LOOP_SETTLE_POLICY,
         planner: scripted({ type: 'click', ref: 'e1', target: { role: 'button', name: 'Done' } }),

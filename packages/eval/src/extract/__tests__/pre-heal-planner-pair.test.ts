@@ -94,7 +94,6 @@ async function healedLeg() {
   const result = await executeStep(
     'Click Save',
     {
-      adapter,
       session: createCtrlSession(adapter),
       settlePolicy: DEFAULT_LOOP_SETTLE_POLICY,
       planner: scripted({ type: 'click', ref: 'e2', target: { role: 'button', name: 'Save' } }),

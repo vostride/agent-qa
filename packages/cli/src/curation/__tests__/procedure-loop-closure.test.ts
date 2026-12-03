@@ -723,7 +723,6 @@ describe('procedure loop closure', () => {
     const flowCell: NonNullable<LoopPorts['procedureFlow']> = {}
     const session = createCtrlSession(adapter)
     const stepPorts = (): LoopPorts => ({
-      adapter,
       session,
       settlePolicy: DEFAULT_LOOP_SETTLE_POLICY,
       planner,
@@ -977,7 +976,6 @@ describe('procedure loop closure', () => {
     const result = await executeStep(
       context.stepInstruction,
       {
-        adapter,
         session: createCtrlSession(adapter),
         settlePolicy: DEFAULT_LOOP_SETTLE_POLICY,
         planner,

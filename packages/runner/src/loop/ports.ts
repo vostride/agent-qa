@@ -23,7 +23,6 @@ import type {
   SubActionRecordedPayload,
 } from '@vostride/agent-qa-schema'
 import type { ConfigDigests } from '../run/config-digests.js'
-import type { PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import type { KnowledgeHintReader } from '../knowledge-hint-reader.js'
 import type { ActionPlanCache } from '../cache/port.js'
 import type { StorageStatePort } from '@vostride/agent-qa-ctrl'
@@ -162,9 +161,8 @@ export interface CarriedArtifacts {
 
 export interface LoopPorts {
   recordingZeroMs?: number
-  adapter: PlatformAdapter
   // Built once per adapter where the run is composed, so its observation ids never repeat.
-  session?: CtrlSession
+  session: CtrlSession
   planner: Planner
   verifier?: Verifier
   // Descriptor-only values over a branded CacheKey; absent, every step misses.
@@ -204,21 +202,22 @@ export interface LoopPorts {
   plannerConfig?: PlannerConfig
   /** Wall-clock timeout for a single step (ms). 0 or undefined = no timeout. */
   stepTimeout?: number
-  settlePolicy?: LoopSettlePolicy
+  settlePolicy: LoopSettlePolicy
   logger?: LoopLogger
   logCapture?: { console?: boolean; network?: boolean }
   vision?: { screenshotSize?: number; effectiveResolution?: number }
   visionGate?: { attachImage: boolean; captureMode: 'full' | 'textOnly'; promptNote: string }
-  /** setVariable executes through this callback, not the adapter. */
+  /** The session's dispatch hands a setVariable action's value to this sink. */
   onSetVariable?: (name: string, value: string) => void
-  /** Path resolution stays core-side; paths arrive pre-resolved. */
+  /** The session's dispatch resolves upload paths through this before the adapter sees them. */
   resolveUploadPath?: (rawPath: string) => string
   abortSignal?: AbortSignal
   secretStore?: SecretResolver
   secretRedactor?: SecretRedactorPort
   // Unbound, the loop runs without memory: no capture and an empty served set.
   workingMemory?: WorkingMemoryPort
-  // Only `{ name, fingerprint }` is recorded; unbound, a `storageState` action gets an error.
+  // Only `{ name, fingerprint }` is recorded; unbound, the session's dispatch refuses a
+  // `storageState` action.
   storageState?: StorageStatePort
   // Tests inject a fixed generator; production uses `defaultUniqueValueGenerator`.
   uniqueValueGenerator?: UniqueValueGenerator
