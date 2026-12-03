@@ -143,17 +143,20 @@ function ports(overrides: LoopTestPorts): LoopPorts {
 }
 
 // True when the id is sent to the adapter, answered by the core or the loop, or refused by the
-// core with nothing sent. Any harness throw counts as unanswered, so the walk only names ids.
+// core because the platform does not answer the verb. A refusal for any other reason, and any
+// harness throw, counts as unanswered, so the walk only names ids.
 async function dispatchIsAnswered(action: Action, platform: Platform): Promise<boolean> {
   const calls: Action[] = []
   const statuses: CtrlStatus[] = []
+  const refusals: string[] = []
   let judged = false
   const adapter = recordingAdapter(platform, calls)
   const session = createCtrlSession(adapter)
   const dispatch = session.dispatch.bind(session)
   session.dispatch = async (sent, context) => {
     const outcome = await dispatch(sent, context)
-    statuses.push(outcome.status)
+    if (outcome.status === 'refused') refusals.push(outcome.reason)
+    else statuses.push(outcome.status)
     return outcome
   }
   const verifier: Verifier = {
@@ -175,6 +178,14 @@ async function dispatchIsAnswered(action: Action, platform: Platform): Promise<b
         session,
         planner: makePlanner([makeActionPlan({ action: action as ActionPlan['action'], stepComplete: false })]),
         verifier,
+        storageState: {
+          async save(name) {
+            return { name, fingerprint: 'fp' }
+          },
+          async load() {
+            return undefined
+          },
+        },
         // The probe ends at its action limit, whose verdict it does not read; no settle waits.
         settlePolicy: { maxPolls: 0, planIntervalMs: 0, verifyIntervalMs: 0 },
         plannerConfig: { maxActions: 1, maxPlanningTurns: 1, previousStepCount: 0 },
@@ -184,9 +195,9 @@ async function dispatchIsAnswered(action: Action, platform: Platform): Promise<b
   } catch {
     // Read what was reached before the throw.
   }
-  const settledByCore = calls.length === 0
-    && statuses.some((status) => status === 'dispatched' || status === 'refused')
-  return calls.length > 0 || judged || settledByCore
+  const refusedForPlatform = refusals.length > 0
+    && refusals.every((reason) => reason === 'verb-not-on-platform')
+  return calls.length > 0 || judged || statuses.includes('dispatched') || refusedForPlatform
 }
 
 describe('catalog roll-call', () => {
