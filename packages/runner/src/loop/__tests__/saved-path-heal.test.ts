@@ -1,25 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import {
-  PROCEDURE_BODY_SCHEMA_VERSION,
-  asRecordId,
-  asRef,
-  serializeProcedureBody,
-} from '@vostride/agent-qa-schema'
 import type {
   ElementInfo,
   ProcedureBodyPayload,
   ProcedureGuardTarget,
-  ProcedureMatch,
   ScreenState,
 } from '@vostride/agent-qa-schema'
 import type { CachedPlanValue } from '../../cache/port.js'
-import type { KnowledgeHintReader } from '../../knowledge-hint-reader.js'
-import type { StepResult, TestResult } from '../../result.js'
-import { deriveMemberOutcome } from '../../run/verdict.js'
-import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
+import type { StepResult } from '../../result.js'
 import { executeStep } from '../index.js'
 import { makeActionPlan, makeStepContext, makeVerifier, makeLoopPorts } from './loop-harness.js'
-import { noCautions, servedBrief } from './fixtures/served-trace.js'
 import {
   CLICK_SAVE,
   FILL_EMAIL,
@@ -27,23 +16,19 @@ import {
   el,
   forgetCalls,
   formScreens,
+  outcomeOf,
   recordingCache,
   runStep,
   screen,
   scriptedPlanner,
 } from './fixtures/saved-path.js'
 import type { RecordingCache } from './fixtures/saved-path.js'
-
-function outcomeOf(step: StepResult) {
-  const test: TestResult = {
-    name: 'save a contact',
-    filePath: 'save-a-contact.test.yaml',
-    status: step.status === 'passed' ? 'passed' : 'failed',
-    steps: [step],
-    duration: 1,
-  }
-  return deriveMemberOutcome(test)
-}
+import {
+  invoiceScreen,
+  link,
+  openInvoiceBody,
+  procedureReader,
+} from './fixtures/saved-procedure.js'
 
 const CONFIRM_SAVED = makeActionPlan({
   reasoning: 'Open the saved contact',
@@ -215,77 +200,6 @@ describe('healed means a saved path failed and was repaired', () => {
     expect(outcomeOf(step)).toBe('healed')
   })
 })
-
-const INVOICES = 'https://billing.test/invoices'
-const PROCEDURE_ID = asRecordId('proc-open-invoice')
-
-function link(ref: string, name: string): ElementInfo {
-  return {
-    ref: asRef(ref),
-    role: 'link',
-    name,
-    nameNormalized: 'invoice',
-    bounds: { x: 10, y: 10, width: 100, height: 40 },
-    center: { x: 60, y: 30 },
-    state: { enabled: true, focused: false, visible: true },
-    labels: {},
-    attributes: {},
-  }
-}
-
-function invoiceScreen(elements: ElementInfo[]): ScreenState {
-  const refMap: ScreenState['refMap'] = {}
-  for (const element of elements) {
-    refMap[element.ref] = { bounds: element.bounds!, center: element.center! }
-  }
-  return makeScreenState({ url: INVOICES, elements, refMap })
-}
-
-const invoice947: ProcedureGuardTarget = {
-  role: 'link',
-  nameNormalized: 'invoice',
-  name: 'Invoice 947',
-}
-
-function openInvoiceBody(route = INVOICES): ProcedureBodyPayload {
-  return {
-    schemaVersion: PROCEDURE_BODY_SCHEMA_VERSION,
-    parameters: [],
-    steps: [{
-      instruction: 'Open invoice 947',
-      action: { type: 'click', targets: { ref: invoice947 }, values: {} },
-      guard: { target: invoice947, pageAnchor: { t: 'page', route } },
-    }],
-    successAssertion: 'Invoice 947 is open',
-  }
-}
-
-function procedureReader(payload: ProcedureBodyPayload): KnowledgeHintReader {
-  const match: ProcedureMatch = {
-    id: PROCEDURE_ID,
-    flowAnchor: { t: 'flow', name: 'open-invoice' },
-    confidence: 0.9,
-    authoringModelTier: 'full',
-    parameterSchema: [],
-    replayRecommendation: 'replay',
-  }
-  return {
-    getRunBrief: () =>
-      servedBrief({ tiers: { L0: '', L1: '', L2: '' }, lines: [], truncation: '', admissions: [] }),
-    search: () => [],
-    read: (id) => ({
-      id,
-      title: 'Open an invoice',
-      body: serializeProcedureBody(payload),
-      anchors: [{ t: 'flow', name: 'open-invoice' }],
-      evidenceDigest: 'digest',
-      relations: [],
-    }),
-    getCautions: () => noCautions(),
-    getProcedure: () => match,
-    emitCanaryOutcome: () => {},
-  }
-}
 
 async function runProcedureStep(payload: ProcedureBodyPayload, page: ScreenState, liveRef: string) {
   const planner = scriptedPlanner([

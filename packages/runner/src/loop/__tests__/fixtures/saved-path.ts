@@ -2,6 +2,8 @@ import { asRef } from '@vostride/agent-qa-schema'
 import type { CacheKey, ElementInfo, ScreenState } from '@vostride/agent-qa-schema'
 import type { Action, ActionResult, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import type { ActionPlanCache, CachedPlanValue } from '../../../cache/port.js'
+import type { StepResult, TestResult } from '../../../result.js'
+import { deriveMemberOutcome } from '../../../run/verdict.js'
 import type { LoopPorts } from '../../ports.js'
 import type { ActionPlan, Planner, PlanResult, Verifier } from '../../types.js'
 import { executeStep } from '../../index.js'
@@ -114,6 +116,69 @@ export function adapterOver(
       return result
     },
   }
+}
+
+// Observes `prior` until the first execute, `fresh` until an execute succeeds, then `after`.
+export function replacedBeforeDispatch(
+  prior: ScreenState,
+  fresh: ScreenState,
+  after: ScreenState,
+  firstResult: ActionResult,
+): PlatformAdapter & { executed: Action[] } {
+  const executed: Action[] = []
+  let succeeded = false
+  return {
+    platform: 'web',
+    executed,
+    async setup() {},
+    async cleanup() {},
+    async observe() {
+      if (succeeded) return after
+      return executed.length === 0 ? prior : fresh
+    },
+    async execute(action: Action): Promise<ActionResult> {
+      const result = executed.length === 0 ? firstResult : { success: true }
+      executed.push(action)
+      if (result.success) succeeded = true
+      return result
+    },
+  }
+}
+
+export function planOnScreen(
+  role: string,
+  name: string,
+  plan: ActionPlan,
+): Planner & { calls: number; screens: ScreenState[] } {
+  const planner = {
+    calls: 0,
+    screens: [] as ScreenState[],
+    async plan(_step: string, screenState: ScreenState): Promise<PlanResult> {
+      planner.calls++
+      planner.screens.push(screenState)
+      const matches = screenState.elements.filter(
+        (element) => element.role === role && element.name === name,
+      )
+      if (matches.length !== 1) {
+        throw new Error(`expected one ${role} named ${name}, found ${matches.length}`)
+      }
+      return {
+        plan: { ...plan, action: { ...plan.action, ref: matches[0].ref } as ActionPlan['action'] },
+      }
+    },
+  }
+  return planner
+}
+
+export function outcomeOf(step: StepResult) {
+  const test: TestResult = {
+    name: 'save a contact',
+    filePath: 'save-a-contact.test.yaml',
+    status: step.status === 'passed' ? 'passed' : 'failed',
+    steps: [step],
+    duration: 1,
+  }
+  return deriveMemberOutcome(test)
 }
 
 export function scriptedPlanner(plans: ActionPlan[]): Planner & { calls: number } {
