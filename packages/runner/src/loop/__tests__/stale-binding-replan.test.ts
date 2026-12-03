@@ -29,6 +29,7 @@ import type { ActionPlan, Planner, StepContext, Verifier } from '../types.js'
 import { scriptedVerification } from '../../testing/condition-verdicts.js'
 import { makeLoopPorts, makeStepContext } from './loop-harness.js'
 import { servedBrief, servedCautions } from './fixtures/served-trace.js'
+import { el, screen } from './fixtures/saved-path.js'
 
 function screenOf(nodes: InterimNode[]): ScreenState {
   return buildScreenState({
@@ -788,5 +789,117 @@ describe('the same action on the proposed ref', () => {
 
   it('says an action with no ref does not use the proposed ref', () => {
     expect(usesProposedRefs(act({ type: 'scroll', direction: 'down' }), ON_E7)).toBe(false)
+  })
+})
+
+const STEP_ONE = screen('https://wizard.test/signup', [
+  el('e1', 'heading', 'Step 1 of 3', 40),
+  el('e2', 'textbox', 'Name', 120),
+  el('e3', 'button', 'Next', 240),
+])
+// Step 2's Next is another element with the same role and name.
+const STEP_TWO = screen('https://wizard.test/signup', [
+  el('e4', 'heading', 'Step 2 of 3', 40),
+  el('e5', 'textbox', 'Company', 120),
+  el('e6', 'button', 'Next', 240),
+])
+const STEP_ONE_NEXT = refNamed(STEP_ONE, 'Next')
+const STEP_TWO_NEXT = refNamed(STEP_TWO, 'Next')
+const COMPANY = refNamed(STEP_TWO, 'Company')
+
+const clickStepOneNext = plan({ type: 'click', ref: STEP_ONE_NEXT }, false)
+const fillCompany = plan({ type: 'fill', ref: COMPANY, text: 'Acme' })
+const clickStepTwoNext = plan({ type: 'click', ref: STEP_TWO_NEXT })
+
+type WizardAdapter = PlatformAdapter & { sent: Action[]; accepted: Action[] }
+
+// The wizard moves to step 2 by itself between the observation and the first dispatch.
+function wizard(): WizardAdapter {
+  const sent: Action[] = []
+  const accepted: Action[] = []
+  return {
+    sent,
+    accepted,
+    platform: 'web',
+    async setup() {},
+    async cleanup() {},
+    async observe() {
+      return sent.length === 0 ? STEP_ONE : STEP_TWO
+    },
+    async execute(action: Action) {
+      sent.push(action)
+      if (sent.length === 1) {
+        return {
+          success: false,
+          error: `binding-lost: ref ${STEP_ONE_NEXT}; nothing was sent`,
+          metadata: { binding: { outcome: 'binding-lost', ref: STEP_ONE_NEXT, inputSent: false } },
+        }
+      }
+      accepted.push(action)
+      return OK
+    },
+  }
+}
+
+interface WizardTurn {
+  sent: Action[]
+  accepted: Action[]
+  screen: ScreenState
+  staleBinding: string | undefined
+}
+
+async function runWizard(second: ActionPlan) {
+  const a = wizard()
+  const turns: WizardTurn[] = []
+  const scripted = [clickStepOneNext, second]
+  const planner: Planner = {
+    async plan(_step, handed, context) {
+      turns.push({
+        sent: [...a.sent],
+        accepted: [...a.accepted],
+        screen: handed,
+        staleBinding: context.staleBinding,
+      })
+      return { plan: scripted[Math.min(turns.length - 1, scripted.length - 1)]! }
+    },
+  }
+  const result = await executeStep(
+    'Fill in the wizard',
+    makeLoopPorts({ adapter: a, planner, plannerConfig: limits }),
+    makeStepContext(),
+  )
+  return { a, turns, result }
+}
+
+describe('a wizard whose Next is replaced before dispatch', () => {
+  it('sends nothing past the refusal before the planner is handed step 2, and never its Next', async () => {
+    const { a, turns, result } = await runWizard(fillCompany)
+
+    expect(turns).toHaveLength(2)
+    expect(turns[1]!.sent).toEqual([{ type: 'click', ref: STEP_ONE_NEXT }])
+    expect(turns[1]!.accepted).toEqual([])
+    expect(turns[1]!.screen.elements).toEqual(STEP_TWO.elements)
+    expect(turns[1]!.staleBinding).toContain(
+      `exactly one element has the same role, exact name and row: ref ${STEP_TWO_NEXT}.`,
+    )
+    expect(a.accepted).toEqual([fillCompany.action])
+    expect(a.accepted.filter((action) => 'ref' in action && action.ref === STEP_TWO_NEXT)).toEqual(
+      [],
+    )
+    expect(result.status).toBe('passed')
+  })
+
+  it("sends the proposed Next once, as the planner's own decision", async () => {
+    const { a, turns, result } = await runWizard(clickStepTwoNext)
+
+    expect(turns).toHaveLength(2)
+    expect(turns[1]!.accepted).toEqual([])
+    expect(turns[1]!.staleBinding).toContain(`ref ${STEP_TWO_NEXT}`)
+    expect(a.sent).toEqual([
+      { type: 'click', ref: STEP_ONE_NEXT },
+      { type: 'click', ref: STEP_TWO_NEXT },
+    ])
+    expect(a.accepted).toEqual([{ type: 'click', ref: STEP_TWO_NEXT }])
+    expect(result.status).toBe('passed')
   })
 })
