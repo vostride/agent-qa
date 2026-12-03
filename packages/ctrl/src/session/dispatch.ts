@@ -23,6 +23,7 @@ import {
   resolveSecretTemplatesInValue,
 } from '../secrets.js'
 import { takeOperationEvidence } from './operation-evidence.js'
+import { observeStaleBinding, staleBindingBlock } from './stale-binding.js'
 import type {
   CtrlDispatchContext,
   CtrlRefusalReason,
@@ -163,15 +164,40 @@ export async function dispatch(
   adapter: PlatformAdapter,
   action: Action,
   context: CtrlDispatchContext,
+  nextId: () => string,
 ): Promise<CtrlDispatchVerdict> {
   context.meter?.tryDebitAction()
-  const verdict = await route(adapter, action, context)
+  const routed = await route(adapter, action, context)
+  const verdict = await withStaleBinding(adapter, action, context, routed, nextId)
   const mask = (value: string) => redactSecretValue(value, context.secretRedactor)
   const taken = takeOperationEvidence(verdict.result, mask, mask(action.type))
   return {
     ...verdict,
     result: taken.result,
     ...(taken.evidence !== undefined ? { operationEvidence: taken.evidence } : {}),
+  }
+}
+
+// Nothing is sent again; a fresh observe that rejects, an abort included, rejects the dispatch.
+async function withStaleBinding(
+  adapter: PlatformAdapter,
+  action: Action,
+  context: CtrlDispatchContext,
+  verdict: CtrlDispatchVerdict,
+  nextId: () => string,
+): Promise<CtrlDispatchVerdict> {
+  if (verdict.status !== 'refused' || context.staleBindingObserve === undefined) return verdict
+  const reason = verdict.reason
+  if (reason !== 'binding-lost' && reason !== 'binding-changed') return verdict
+  const adapterBlock = readBindingOutcomeMeta(verdict.result)
+  if (adapterBlock === undefined) return verdict
+  const staleBinding = await observeStaleBinding(adapter, action, context, nextId)
+  const binding = staleBindingBlock(reason, adapterBlock.ref, staleBinding.proposal)
+  return {
+    ...verdict,
+    reason,
+    result: { ...verdict.result, metadata: { ...verdict.result.metadata, binding } },
+    staleBinding,
   }
 }
 

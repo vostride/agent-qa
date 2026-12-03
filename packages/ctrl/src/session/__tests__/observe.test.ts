@@ -46,6 +46,25 @@ describe('a session numbers the observations it returns', () => {
     expect([first.id, second.id]).toStrictEqual(['o1', 'o2'])
   })
 
+  it('numbers the fresh observation of a stale binding between two observes', async () => {
+    const lost = {
+      success: false,
+      error: 'The element under e1 is gone',
+      metadata: { binding: { outcome: 'binding-lost', ref: 'e1', inputSent: false } },
+    }
+    const session = createCtrlSession(makeFakeAdapter({ executeResult: lost }).adapter)
+
+    const first = await session.observe()
+    const dispatched = await session.dispatch({ type: 'click', ref: 'e1' } as Action, {
+      decidedBy: 'agent-qa-loop',
+      staleBindingObserve: {},
+    })
+    const second = await session.observe()
+
+    const fresh = 'staleBinding' in dispatched ? dispatched.staleBinding.observation.id : undefined
+    expect([first.id, fresh, second.id]).toStrictEqual(['o1', 'o2', 'o3'])
+  })
+
   it('starts each session on its own adapter at o1', async () => {
     const one = createCtrlSession(makeFakeAdapter().adapter)
     const two = createCtrlSession(makeFakeAdapter().adapter)

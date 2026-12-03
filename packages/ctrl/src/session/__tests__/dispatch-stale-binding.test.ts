@@ -285,3 +285,182 @@ describe('a ref miss reported to the session', () => {
     expect((await session.observe()).id).toBe('o1')
   })
 })
+
+function refusedBy(outcome: string): {
+  success: false
+  error: string
+  metadata: { binding: { outcome: string; ref: string; inputSent: false } }
+} {
+  return {
+    success: false,
+    error: `The element under e12: ${outcome}`,
+    metadata: { binding: { outcome, ref: 'e12', inputSent: false } },
+  }
+}
+
+const asked = { settle: { maxPolls: 3, intervalMs: 0 }, screenshot: true }
+
+describe('a lost or changed binding comes back with a fresh observation', () => {
+  it('returns a lost binding with the observation and the proposal, sending once', async () => {
+    const image = Buffer.from('png')
+    const fake = makeFakeAdapter({
+      executeResult: refusedBy('binding-lost'),
+      observeResults: [replaced],
+      screenshot: async () => image,
+    })
+    const session = createCtrlSession(fake.adapter)
+
+    const dispatched = await session.dispatch(click, {
+      decidedBy: 'agent-qa-loop',
+      screen: planned,
+      staleBindingObserve: asked,
+    })
+
+    expect(dispatched).toStrictEqual({
+      status: 'refused',
+      reason: 'binding-lost',
+      ...loop,
+      result: {
+        success: false,
+        error: 'The element under e12: binding-lost',
+        metadata: {
+          binding: {
+            outcome: 'binding-lost',
+            ref: 'e12',
+            inputSent: false,
+            proposal: { ref: 'e31' },
+          },
+        },
+      },
+      error: 'The element under e12: binding-lost',
+      staleBinding: {
+        observation: {
+          id: 'o1',
+          state: replaced,
+          hash: screenIdentityHash(replaced),
+          settled: true,
+          screenshot: image,
+        },
+        proposal: { kind: 'proposed', refs: { ref: 'e31' } },
+      },
+    })
+    expect(fake.calls).toStrictEqual(['execute', 'observe', 'observe', 'screenshot'])
+  })
+
+  it('returns a changed binding with the observation and why there is no proposal', async () => {
+    const fake = makeFakeAdapter({
+      executeResult: refusedBy('binding-changed'),
+      observeResults: [gone],
+    })
+    const session = createCtrlSession(fake.adapter)
+
+    const dispatched = await session.dispatch(click, {
+      decidedBy: 'agent-qa-loop',
+      screen: planned,
+      staleBindingObserve: {},
+    })
+
+    expect(dispatched).toStrictEqual({
+      status: 'refused',
+      reason: 'binding-changed',
+      ...loop,
+      result: {
+        success: false,
+        error: 'The element under e12: binding-changed',
+        metadata: {
+          binding: { outcome: 'binding-changed', ref: 'e12', inputSent: false, heal: 'absent' },
+        },
+      },
+      error: 'The element under e12: binding-changed',
+      staleBinding: {
+        observation: { id: 'o1', state: gone, hash: screenIdentityHash(gone), settled: false },
+        proposal: { kind: 'none', why: 'absent' },
+      },
+    })
+    expect(fake.calls).toStrictEqual(['execute', 'observe'])
+  })
+
+  it.each(['stale-observation', 'frame-detached'] as const)(
+    'returns %s as the plain refusal with no observation',
+    async (outcome) => {
+      const fake = makeFakeAdapter({
+        executeResult: refusedBy(outcome),
+        observeResults: [replaced],
+      })
+      const session = createCtrlSession(fake.adapter)
+
+      const dispatched = await session.dispatch(click, {
+        decidedBy: 'agent-qa-loop',
+        screen: planned,
+        staleBindingObserve: asked,
+      })
+
+      expect(dispatched).toStrictEqual({
+        status: 'refused',
+        reason: outcome,
+        ...loop,
+        result: refusedBy(outcome),
+        error: `The element under e12: ${outcome}`,
+      })
+      expect(fake.calls).toStrictEqual(['execute'])
+    },
+  )
+
+  it('returns a lost binding as the plain refusal with no observe options', async () => {
+    const fake = makeFakeAdapter({
+      executeResult: refusedBy('binding-lost'),
+      observeResults: [replaced],
+    })
+    const session = createCtrlSession(fake.adapter)
+
+    const dispatched = await session.dispatch(click, {
+      decidedBy: 'agent-qa-loop',
+      screen: planned,
+    })
+
+    expect(dispatched).toStrictEqual({
+      status: 'refused',
+      reason: 'binding-lost',
+      ...loop,
+      result: refusedBy('binding-lost'),
+      error: 'The element under e12: binding-lost',
+    })
+    expect(fake.calls).toStrictEqual(['execute'])
+  })
+
+  it('debits the meter once, as for any dispatch', async () => {
+    const fake = makeFakeAdapter({
+      executeResult: refusedBy('binding-lost'),
+      observeResults: [replaced],
+    })
+    const meter = countingMeter()
+    const session = createCtrlSession(fake.adapter)
+
+    await session.dispatch(click, {
+      decidedBy: 'agent-qa-loop',
+      screen: planned,
+      meter,
+      staleBindingObserve: asked,
+    })
+
+    expect(meter.calls).toBe(1)
+    expect(fake.calls).toStrictEqual(['execute', 'observe', 'observe'])
+  })
+
+  it('rejects when the fresh observe rejects, having sent once', async () => {
+    const fake = makeFakeAdapter({ executeResult: refusedBy('binding-changed') })
+    fake.adapter.observe = async () => {
+      throw new Error('observe failed')
+    }
+    const session = createCtrlSession(fake.adapter)
+
+    await expect(
+      session.dispatch(click, {
+        decidedBy: 'agent-qa-loop',
+        screen: planned,
+        staleBindingObserve: asked,
+      }),
+    ).rejects.toThrow('observe failed')
+    expect(fake.calls).toStrictEqual(['execute'])
+  })
+})
