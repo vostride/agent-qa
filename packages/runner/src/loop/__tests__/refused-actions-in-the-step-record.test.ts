@@ -280,7 +280,7 @@ describe('an action the core refused', () => {
     )
   })
 
-  it('a stated-target refusal the loop made reads as before', async () => {
+  it("the loop's stated-target refusal reads refused in its line, failed in history", async () => {
     const outcome = await run([
       turn({ type: 'click', ref: 'e1', target: { role: 'button', name: 'Log in' } }),
       GIVE_UP,

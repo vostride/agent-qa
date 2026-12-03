@@ -37,10 +37,6 @@ import {
 interface FirstResult {
   name: string
   result: (ref: string, fresh: ScreenState) => ActionResult
-  moving: {
-    cached: { plannerCalls: number; subActions: number; cacheStatus: 'hit' | 'miss' }
-    procedure: { plannerCalls: number; subActions: number }
-  }
 }
 
 const BINDING_LOST: FirstResult = {
@@ -50,12 +46,6 @@ const BINDING_LOST: FirstResult = {
     error: `binding-lost: ref ${ref} — the observed element is no longer on the page; nothing was sent`,
     metadata: { binding: { outcome: 'binding-lost', ref, inputSent: false } },
   }),
-  moving: {
-    // The entry is kept, but the re-issued turn is live, so the step is not served from cache.
-    cached: { plannerCalls: 1, subActions: 2, cacheStatus: 'miss' },
-    // The replay carries on, but through one planning turn and a live re-issue.
-    procedure: { plannerCalls: 1, subActions: 2 },
-  },
 }
 
 const UNKNOWN_REF: FirstResult = {
@@ -64,12 +54,6 @@ const UNKNOWN_REF: FirstResult = {
     success: false,
     error: `Unknown ref "${ref}". Available refs: ${fresh.elements.map((e) => e.ref).join(', ')}`,
   }),
-  moving: {
-    // The entry is kept, but the re-issued turn is live, so the step is not served from cache.
-    cached: { plannerCalls: 1, subActions: 2, cacheStatus: 'miss' },
-    // The replay carries on, but through one planning turn and a live re-issue.
-    procedure: { plannerCalls: 1, subActions: 2 },
-  },
 }
 
 const DRAFT = 'https://notes.test/draft'
@@ -198,10 +182,10 @@ describe('a saved path whose target is replaced between observation and dispatch
       expect(adapter.executed).toHaveLength(2)
       expect(adapter.executed[1]).toMatchObject({ type: 'click', ref: 'e5' })
 
-      // These three change when a planning turn takes the place of the re-dispatch.
-      expect(planner.calls).toBe(first.moving.cached.plannerCalls)
-      expect(step.evidence!.subActions).toHaveLength(first.moving.cached.subActions)
-      expect(step.evidence!.cacheStatus).toBe(first.moving.cached.cacheStatus)
+      // The entry is kept, but the re-issued turn is live, so the step is not served from cache.
+      expect(planner.calls).toBe(1)
+      expect(step.evidence!.subActions).toHaveLength(2)
+      expect(step.evidence!.cacheStatus).toBe('miss')
     })
 
     it('the run after it replays the kept entry with no planner call', async () => {
@@ -259,9 +243,9 @@ describe('a saved path whose target is replaced between observation and dispatch
       expect(adapter.executed).toHaveLength(2)
       expect(adapter.executed[1]).toMatchObject({ type: 'click', ref: 'e5' })
 
-      // These two change when a planning turn takes the place of the re-dispatch.
-      expect(planner.calls).toBe(first.moving.procedure.plannerCalls)
-      expect(step.evidence!.subActions).toHaveLength(first.moving.procedure.subActions)
+      // The replay carries on through one planning turn and a live re-issue.
+      expect(planner.calls).toBe(1)
+      expect(step.evidence!.subActions).toHaveLength(2)
     })
   })
 })
