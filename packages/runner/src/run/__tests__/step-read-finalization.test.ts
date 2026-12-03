@@ -4,7 +4,13 @@ import type { EvidenceDocument, RunEventEnvelope, StepFinalizedPayload } from '@
 import { createRunEventBus } from '../bus.js'
 import { createMemberEventSink } from '../event-sink.js'
 import { runMemberTest, type MemberRunConfig, type MemberTest } from '../member-runner.js'
-import { fakeModel, makeActionPlan, makeAdapter, makePlanner } from '../../loop/__tests__/loop-harness.js'
+import {
+  fakeModel,
+  makeActionPlan,
+  makeAdapter,
+  makePlanner,
+  withCtrlSession,
+} from '../../loop/__tests__/loop-harness.js'
 import type {
   AccessibilityViolation,
   ConsoleLogEntry,
@@ -13,7 +19,12 @@ import type {
 import { projectNetworkEvidence } from '../network-evidence-policy.js'
 import { executeStep } from '../../loop/index.js'
 import type { LoopPorts } from '../../loop/ports.js'
-import { redactSecretValue, SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
+import {
+  createCtrlSession,
+  redactSecretValue,
+  SecretRedactor,
+  SecretStore,
+} from '@vostride/agent-qa-ctrl'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { VariableStore } from '../../variables/store.js'
 import { createStepReadFinalizer } from '../step-read-finalization.js'
@@ -36,7 +47,7 @@ function fixture() {
   const abort = new AbortController()
   const adapter = makeAdapter()
   adapter.drainConsoleLogs = vi.fn((): ConsoleLogEntry[] => [])
-  const config: MemberRunConfig = {
+  const config: MemberRunConfig = withCtrlSession({
     adapter, planner: makePlanner(), plannerModel: fakeModel, verifierModel: fakeModel,
     sink: createMemberEventSink({ bus, mask: (text) => text, testIndex: 3 }), testIndex: 3,
     abortSignal: abort.signal,
@@ -50,7 +61,7 @@ function fixture() {
         return { id: `${value.kind === 'aria' ? 'aria-state' : `${value.kind}-evidence`}:${'b'.repeat(64)}`, sha: 'b'.repeat(64) }
       },
     },
-  }
+  })
   const member: MemberTest = { testId: 'synthetic-test', name: 'Console capture',
     filePath: 'synthetic.yaml', steps: ['Click Log in'] }
   const terminals = () => events.filter(event => event.type === 'stepFinalized').map(
@@ -236,6 +247,7 @@ test.each(['axe', 'persist', 'missing-mask', 'missing-store', 'bad-ref', 'mask']
 test.each(['android', 'ios'] as const)('EVID-MOBILE-SCOPE: %s accessibility remains unsupported', async platform => {
   const f = fixture()
   f.config.adapter = { ...f.adapter, platform }
+  f.config.session = createCtrlSession(f.config.adapter)
   f.member.steps = ['{{appium: mobile: hideKeyboard}}']
   f.config.appiumScript = async () => ({ success: true })
   f.config.accessibility = { enabled: true }
@@ -462,6 +474,7 @@ test.each(['empty', 'disabled', 'android', 'ios', 'capture-error', 'persist-erro
     if (kind === 'disabled') f.config.logCapture = { network: false }
     if (kind === 'android' || kind === 'ios') {
       f.config.adapter = { ...f.adapter, platform: kind }
+      f.config.session = createCtrlSession(f.config.adapter)
       f.member.steps = ['{{appium: mobile: hideKeyboard}}']
       f.config.appiumScript = async () => ({ success: true })
     }
@@ -616,6 +629,7 @@ test.each(['drain', 'persist'] as const)('EVID-FAILED: %s failure marks evidence
 test('EVID-MOBILE-SCOPE: device logs remain captured while browser evidence is unsupported', async () => {
   const f = fixture()
   f.config.adapter = { ...f.adapter, platform: 'android' }
+  f.config.session = createCtrlSession(f.config.adapter)
   f.member.steps = ['{{appium: mobile: hideKeyboard}}']
   f.config.appiumScript = async () => ({ success: true })
   const result = await runMemberTest(f.member, f.config)

@@ -10,6 +10,7 @@ import { createStepModelScope } from '../step-model-observations.js'
 import type { StepModelScopeKey } from '../ports.js'
 import { runMemberTest } from '../member-runner.js'
 import type { MemberRunConfig } from '../member-runner.js'
+import { withCtrlSession } from '../../loop/__tests__/loop-harness.js'
 
 const fakeModel = {} as unknown as LanguageModel
 const runId = 'door-run' as StepModelScopeKey['runId']
@@ -67,7 +68,7 @@ function scriptedVerifier(pass: boolean) {
 }
 
 function makeConfig(overrides: Partial<MemberRunConfig>): MemberRunConfig {
-  return {
+  return withCtrlSession({
     adapter: makeAdapter(),
     planner: claimingPlanner(),
     plannerModel: fakeModel,
@@ -83,7 +84,7 @@ function makeConfig(overrides: Partial<MemberRunConfig>): MemberRunConfig {
       testRetryScheduled: vi.fn(),
     },
     ...overrides,
-  }
+  })
 }
 
 describe('the member runner checks each step with the verifier it was given', () => {
