@@ -29,6 +29,7 @@ export type CtrlRefusalReason =
   | 'fill-refused'
   | 'shell-unavailable'
   | 'verb-not-on-platform'
+  | 'unknown-verb'
   | 'loop-only-verb'
 
 interface CtrlDispatchFacts {
