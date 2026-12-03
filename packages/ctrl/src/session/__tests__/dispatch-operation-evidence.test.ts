@@ -142,6 +142,34 @@ describe('a no-op', () => {
     })
     expect(fake.executed).toStrictEqual([])
   })
+
+  it('names its verb masked when a declared secret has the verb as its value', async () => {
+    const session = createCtrlSession(makeFakeAdapter().adapter)
+    const picker = {
+      ref: asRef('e3'),
+      role: 'combobox',
+      name: 'Colour',
+      nameNormalized: 'colour',
+      state: { enabled: true, focused: false, visible: true },
+      labels: {},
+      attributes: {},
+      value: 'red',
+    }
+
+    const dispatched = await session.dispatch(
+      { type: 'select', ref: 'e3', value: 'red' } as Action,
+      {
+        decidedBy: 'agent-qa-loop',
+        secretRedactor: new SecretRedactor(new SecretStore({ VERB: 'select' })),
+        screen: makeScreenState({ elements: [picker] }),
+      },
+    )
+
+    expect(dispatched.status).toBe('no-op')
+    expect(dispatched.operationEvidence).toStrictEqual({
+      input: [{ verb: '[secret:VERB]', inputSent: false, currentState: 'red' }],
+    })
+  })
 })
 
 describe('the input blocks of a result', () => {
