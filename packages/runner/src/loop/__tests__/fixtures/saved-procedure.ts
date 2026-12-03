@@ -40,7 +40,7 @@ export function invoiceScreen(elements: ElementInfo[]): ScreenState {
   return makeScreenState({ url: INVOICES, elements, refMap })
 }
 
-export const invoice947: ProcedureGuardTarget = {
+const invoice947: ProcedureGuardTarget = {
   role: 'link',
   nameNormalized: 'invoice',
   name: 'Invoice 947',
