@@ -43,6 +43,7 @@ vi.mock('@vostride/agent-qa-runner', async (importOriginal) => {
 
 import { asRef } from '@vostride/agent-qa-schema'
 import { DEFAULT_LOOP_SETTLE_POLICY, scriptedVerification } from '@vostride/agent-qa-runner'
+import { WebPlatformAdapter } from '@vostride/agent-qa-web'
 import { LiveSession } from '../live-session.js'
 import type { LiveSessionConfig } from '../types.js'
 
@@ -64,6 +65,7 @@ const opened: LiveSession[] = []
 
 beforeEach(() => {
   doubles.portsSeen.length = 0
+  vi.mocked(WebPlatformAdapter).mockClear()
   doubles.plan.mockReset()
   doubles.verify.mockReset()
   doubles.plan.mockImplementation(async () => ({
@@ -127,8 +129,12 @@ describe('a live session runs its steps through one session', () => {
     await first.executeStepCommand('Save the draft')
     await second.executeStepCommand('Save the draft')
 
+    const adapters = vi.mocked(WebPlatformAdapter).mock.results.map((result) => result.value)
+    expect(adapters).toHaveLength(2)
+    expect(adapters[0]).not.toBe(adapters[1])
+    expect(adapters[0]!.execute).toHaveBeenCalled()
+    expect(adapters[1]!.execute).toHaveBeenCalled()
     expect(doubles.portsSeen).toHaveLength(2)
-    expect(doubles.portsSeen[0]!.session).not.toBe(doubles.portsSeen[1]!.session)
     expect(doubles.portsSeen[0]!.session).toBeDefined()
     expect(doubles.portsSeen[1]!.session).toBeDefined()
     expect(doubles.portsSeen[1]!.session).not.toBe(doubles.portsSeen[0]!.session)
