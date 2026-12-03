@@ -406,26 +406,74 @@ describe('a lost or changed binding comes back with a fresh observation', () => 
     },
   )
 
-  it('returns a lost binding as the plain refusal with no observe options', async () => {
+  it('returns a changed binding observed once with no options and no screen', async () => {
     const fake = makeFakeAdapter({
-      executeResult: refusedBy('binding-lost'),
+      executeResult: refusedBy('binding-changed'),
+      observeResults: [replaced],
+      screenshot: async () => Buffer.from('png'),
+    })
+    const session = createCtrlSession(fake.adapter)
+
+    const dispatched = await session.dispatch(click, { decidedBy: 'caller' })
+
+    expect(dispatched).toStrictEqual({
+      status: 'refused',
+      reason: 'binding-changed',
+      decidedBy: 'caller',
+      verification: 'none',
+      result: refusedBy('binding-changed'),
+      error: 'The element under e12: binding-changed',
+      staleBinding: {
+        observation: {
+          id: 'o1',
+          state: replaced,
+          hash: screenIdentityHash(replaced),
+          settled: false,
+        },
+        proposal: { kind: 'unknown' },
+      },
+    })
+    expect(fake.calls).toStrictEqual(['execute', 'observe'])
+  })
+
+  it('proposes the one matching element with no observe options', async () => {
+    const fake = makeFakeAdapter({
+      executeResult: refusedBy('binding-changed'),
       observeResults: [replaced],
     })
     const session = createCtrlSession(fake.adapter)
 
-    const dispatched = await session.dispatch(click, {
-      decidedBy: 'agent-qa-loop',
-      screen: planned,
-    })
+    const dispatched = await session.dispatch(click, { decidedBy: 'caller', screen: planned })
 
     expect(dispatched).toStrictEqual({
       status: 'refused',
-      reason: 'binding-lost',
-      ...loop,
-      result: refusedBy('binding-lost'),
-      error: 'The element under e12: binding-lost',
+      reason: 'binding-changed',
+      decidedBy: 'caller',
+      verification: 'none',
+      result: {
+        success: false,
+        error: 'The element under e12: binding-changed',
+        metadata: {
+          binding: {
+            outcome: 'binding-changed',
+            ref: 'e12',
+            inputSent: false,
+            proposal: { ref: 'e31' },
+          },
+        },
+      },
+      error: 'The element under e12: binding-changed',
+      staleBinding: {
+        observation: {
+          id: 'o1',
+          state: replaced,
+          hash: screenIdentityHash(replaced),
+          settled: false,
+        },
+        proposal: { kind: 'proposed', refs: { ref: 'e31' } },
+      },
     })
-    expect(fake.calls).toStrictEqual(['execute'])
+    expect(fake.calls).toStrictEqual(['execute', 'observe'])
   })
 
   it('debits the meter once, as for any dispatch', async () => {

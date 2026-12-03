@@ -39,7 +39,7 @@ interface CtrlVerdictFacts {
   operationEvidence?: OperationEvidence
 }
 
-type PlainRefusalReason = Exclude<CtrlRefusalReason, 'ref-unresolved'>
+type PlainRefusalReason = Exclude<CtrlRefusalReason, CtrlStaleBindingReason>
 
 export type CtrlDispatchVerdict =
   | (CtrlVerdictFacts & { status: Exclude<CtrlStatus, 'refused'> })
@@ -55,11 +55,20 @@ export type CtrlStaleBindingVerdict = Extract<
   { staleBinding: CtrlStaleBinding }
 >
 
+// Never returned: `dispatch` turns the adapter's own binding refusal into the stale-binding arm.
+type AdapterBindingRefusal = CtrlVerdictFacts & {
+  status: 'refused'
+  reason: Exclude<CtrlStaleBindingReason, 'ref-unresolved'>
+  bindingRef: string
+}
+
+type RoutedVerdict = Exclude<CtrlDispatchVerdict, CtrlStaleBindingVerdict> | AdapterBindingRefusal
+
 // The catch flattens every cause into one failed result, so the stage reached decides the status.
 type SendStage = 'resolving' | 'variable-sink' | 'upload-paths' | 'send'
 
 interface Sent {
-  verdict: CtrlDispatchVerdict
+  verdict: RoutedVerdict
   read?: unknown
 }
 
@@ -147,8 +156,15 @@ async function send(
   // The adapter's own blocks say whether it stopped before any input. `ref-unresolved` is the
   // core's outcome for a miss found above the adapter, never an adapter's.
   const binding = readBindingOutcomeMeta(executed)
-  if (binding !== undefined && binding.outcome !== 'ref-unresolved') {
-    return { verdict: { status: 'refused', reason: binding.outcome, result, error }, read }
+  if (binding !== undefined) {
+    const { outcome } = binding
+    if (outcome === 'binding-lost' || outcome === 'binding-changed') {
+      const bindingRef = redactSecretValue(binding.ref, context.secretRedactor)
+      return { verdict: { status: 'refused', reason: outcome, result, error, bindingRef }, read }
+    }
+    if (outcome !== 'ref-unresolved') {
+      return { verdict: { status: 'refused', reason: outcome, result, error }, read }
+    }
   }
   if (readFillRefusalMeta(executed) !== undefined) {
     return { verdict: { status: 'refused', reason: 'fill-refused', result, error }, read }
@@ -183,20 +199,16 @@ async function withStaleBinding(
   adapter: PlatformAdapter,
   action: Action,
   context: CtrlDispatchContext,
-  verdict: CtrlDispatchVerdict,
+  routed: RoutedVerdict,
   nextId: () => string,
 ): Promise<CtrlDispatchVerdict> {
-  if (verdict.status !== 'refused' || context.staleBindingObserve === undefined) return verdict
-  const reason = verdict.reason
-  if (reason !== 'binding-lost' && reason !== 'binding-changed') return verdict
-  const adapterBlock = readBindingOutcomeMeta(verdict.result)
-  if (adapterBlock === undefined) return verdict
+  if (!('bindingRef' in routed)) return routed
+  const { bindingRef, ...refused } = routed
   const staleBinding = await observeStaleBinding(adapter, action, context, nextId)
-  const binding = staleBindingBlock(reason, adapterBlock.ref, staleBinding.proposal)
+  const binding = staleBindingBlock(refused.reason, bindingRef, staleBinding.proposal)
   return {
-    ...verdict,
-    reason,
-    result: { ...verdict.result, metadata: { ...verdict.result.metadata, binding } },
+    ...refused,
+    result: { ...refused.result, metadata: { ...refused.result.metadata, binding } },
     staleBinding,
   }
 }
@@ -218,7 +230,7 @@ type CoreHandler = (
   adapter: PlatformAdapter,
   action: Action,
   context: CtrlDispatchContext,
-) => Promise<CtrlDispatchVerdict>
+) => Promise<RoutedVerdict>
 
 const CORE_HANDLERS: Record<CoreVerb, CoreHandler> = {
   assertValue: dispatchAssertValue,
@@ -228,7 +240,7 @@ const CORE_HANDLERS: Record<CoreVerb, CoreHandler> = {
   setVariable: async (adapter, action, context) => (await send(adapter, action, context)).verdict,
 }
 
-function refuse(reason: PlainRefusalReason, sentence: string): CtrlDispatchVerdict {
+function refuse(reason: PlainRefusalReason, sentence: string): RoutedVerdict {
   return { status: 'refused', reason, result: { success: false, error: sentence }, error: sentence }
 }
 
@@ -236,8 +248,7 @@ async function route(
   adapter: PlatformAdapter,
   action: Action,
   context: CtrlDispatchContext,
-): Promise<CtrlDispatchVerdict> {
-  if (context.resend) return (await send(adapter, action, context)).verdict
+): Promise<RoutedVerdict> {
   // An action read back from a store can name a verb the catalog does not have.
   if (!Object.hasOwn(VERB_ROUTES, action.type)) {
     return refuse('verb-not-on-platform', notAVerb(String(action.type)))
@@ -261,7 +272,7 @@ async function dispatchAction(
   adapter: PlatformAdapter,
   action: Action,
   context: CtrlDispatchContext,
-): Promise<CtrlDispatchVerdict> {
+): Promise<RoutedVerdict> {
   const noop = context.screen !== undefined
     ? desiredStateSatisfied(action, context.screen)
     : undefined
@@ -279,7 +290,7 @@ async function dispatchAssertValue(
   adapter: PlatformAdapter,
   action: Action,
   context: CtrlDispatchContext,
-): Promise<CtrlDispatchVerdict> {
+): Promise<RoutedVerdict> {
   const sent = await send(adapter, action, context)
   if (!sent.verdict.result.success) return sent.verdict
   const mask = (value: string) => redactSecretValue(value, context.secretRedactor)
@@ -321,7 +332,7 @@ async function dispatchAssertValue(
 async function dispatchUniqueValue(
   action: Action,
   context: CtrlDispatchContext,
-): Promise<CtrlDispatchVerdict> {
+): Promise<RoutedVerdict> {
   const prefix = String((action as { prefix?: unknown }).prefix ?? '')
   const generator = context.uniqueValueGenerator ?? defaultUniqueValueGenerator
   const minted = mintUniqueValue({ prefix }, generator)
@@ -350,11 +361,11 @@ async function dispatchStorageState(
   adapter: PlatformAdapter,
   action: Action,
   context: CtrlDispatchContext,
-): Promise<CtrlDispatchVerdict> {
+): Promise<RoutedVerdict> {
   const planned = action as { op?: unknown; name?: unknown }
   const name = String(planned.name ?? '')
   const mask = (value: string) => redactSecretValue(value, context.secretRedactor)
-  const unavailable: CtrlDispatchVerdict = {
+  const unavailable: RoutedVerdict = {
     status: 'refused',
     reason: 'storage-state-unavailable',
     result: { success: false, error: STORAGE_STATE_UNAVAILABLE },

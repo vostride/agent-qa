@@ -35,6 +35,17 @@ test('a result that carries a stale binding has its reason and a fresh observati
   void readStaleBinding
 })
 
+test('a refused result that carries no stale binding has none of the stale-binding reasons', () => {
+  const readReason = (result: CtrlDispatchResult) => {
+    if (result.status === 'refused' && !('staleBinding' in result)) {
+      expectTypeOf(result.reason)
+        .toEqualTypeOf<Exclude<CtrlRefusalReason, CtrlStaleBindingReason>>()
+      expectTypeOf<Extract<typeof result.reason, CtrlStaleBindingReason>>().toBeNever()
+    }
+  }
+  void readReason
+})
+
 test('a result with any other status has no reason', () => {
   const readReason = (result: CtrlDispatchResult) => {
     if (result.status !== 'refused') {

@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { screenIdentityHash } from '@vostride/agent-qa-schema'
 import type { Action, RecordingAnnotationWitness } from '@vostride/agent-qa-schema'
 
 import type { ActionResult } from '../../action-result.js'
 import type { AssertValueResult } from '../../compound/assert-value.js'
 import { SecretRedactor, SecretStore } from '../../secrets.js'
+import { makeScreenState } from '../../testing/screen-fixtures.js'
 import { createCtrlSession } from '../session.js'
 import type { CtrlDecider, CtrlDispatchContext } from '../status.js'
 import { makeFakeAdapter } from './fake-adapter.js'
@@ -105,13 +107,19 @@ describe('a refusal sends nothing', () => {
 })
 
 describe("the adapter's own blocks decide a refusal", () => {
-  it('refuses with the outcome of a binding block', async () => {
+  it('refuses a changed binding with one observe and no screenshot by default', async () => {
     const adapterResult = {
       success: false,
       error: 'The element under e1 changed',
       metadata: { binding: { outcome: 'binding-changed', ref: 'e1', inputSent: false } },
     }
-    const session = createCtrlSession(makeFakeAdapter({ executeResult: adapterResult }).adapter)
+    const fresh = makeScreenState()
+    const fake = makeFakeAdapter({
+      executeResult: adapterResult,
+      observeResults: [fresh],
+      screenshot: async () => Buffer.from('png'),
+    })
+    const session = createCtrlSession(fake.adapter)
 
     const dispatched = await session.dispatch(click, { decidedBy: 'agent-qa-loop' })
 
@@ -121,7 +129,33 @@ describe("the adapter's own blocks decide a refusal", () => {
       ...loop,
       result: adapterResult,
       error: 'The element under e1 changed',
+      staleBinding: {
+        observation: { id: 'o1', state: fresh, hash: screenIdentityHash(fresh), settled: false },
+        proposal: { kind: 'unknown' },
+      },
     })
+    expect(fake.calls).toStrictEqual(['execute', 'observe'])
+  })
+
+  it('refuses a stale observation as the adapter reported it, with no observe', async () => {
+    const adapterResult = {
+      success: false,
+      error: 'The screen changed after it was observed',
+      metadata: { binding: { outcome: 'stale-observation', ref: 'e1', inputSent: false } },
+    }
+    const fake = makeFakeAdapter({ executeResult: adapterResult })
+    const session = createCtrlSession(fake.adapter)
+
+    const dispatched = await session.dispatch(click, { decidedBy: 'agent-qa-loop' })
+
+    expect(dispatched).toStrictEqual({
+      status: 'refused',
+      reason: 'stale-observation',
+      ...loop,
+      result: adapterResult,
+      error: 'The screen changed after it was observed',
+    })
+    expect(fake.calls).toStrictEqual(['execute'])
   })
 
   it('refuses a fill the adapter refused before typing', async () => {
