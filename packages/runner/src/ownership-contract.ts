@@ -7,7 +7,7 @@ export const AGENT_QA_RUNNER_ALLOWED_RESPONSIBILITIES = [
   'temporary named re-exports of names that moved to the ctrl package',
   'run-artifact, reporter-event, and trace type contracts for the runner execution boundary',
   'read-only L2 knowledge-hint reader contract with no mutation surface',
-  'the step-execution loop state machine (observe → plan → execute → verify → self-heal) and its neutral loop ports (cache, screenshot compressor, secret) re-derived into runner',
+  'the step-execution loop state machine (observe → plan → execute → verify → self-heal), which observes and dispatches through a ctrl session it is handed, and its neutral loop ports (session, settle policy, cache, screenshot compressor, secret)',
   'the planned-actions-as-tools registry and planning-turn orchestration over an injected LanguageModel handle via the neutral orchestration SDK',
   'evidence recording (SubActionEvidence/StepEvidence, §A8) produced by construction as the loop runs',
 ] as const
@@ -16,6 +16,7 @@ export const AGENT_QA_RUNNER_FORBIDDEN_RESPONSIBILITIES = [
   'provider resolution or provider-SDK (@ai-sdk/*) ownership — the loop orchestrates an injected LanguageModel handle via the neutral `ai` SDK, but never resolves or binds providers; model remains the sole modelOwner',
   'local runtime persistence',
   'concrete platform-adapter or store implementations',
+  'a platform-adapter port named or held by the step loop, which reaches an adapter only through its session',
 ] as const
 export const AGENT_QA_RUNNER_EXTERNAL_DEPENDENCIES = ['ai', 'zod'] as const
 export const AGENT_QA_RUNNER_INTERNAL_DEPENDENCIES = [

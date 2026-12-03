@@ -20,6 +20,15 @@ adapters share.
   comparison), `settle`, the abort and timeout helpers (`withAbort`), and
   secret templates and redaction (`SecretStore`, `SecretRedactor`,
   `RunSecretRedactor`, `basicAuthorizationValue`).
+- The main entry also holds the control session. `createCtrlSession` builds a
+  `CtrlSession` over one adapter. The session observes with the settle a
+  caller asks for, dispatches one action for a caller that hands in its state,
+  and offers the bare screenshot, download-bytes and capture-support reads.
+  Every result `dispatch` returns carries a status, who decided it and its
+  verification; every observation carries an id from the session's counter.
+  The session never decides what to do next and never judges a step. Its files
+  are in `src/session/`: `session.ts`, `dispatch.ts`, `observe.ts`, `status.ts`
+  and `operation-evidence.ts`.
 - The `./adapter` entry holds what a platform adapter needs: the
   `PlatformAdapter` port with its action, result, config and capability types,
   the console, network and accessibility entry types, remote leases, the remote
@@ -30,11 +39,14 @@ adapters share.
   (`screenConformanceCases`).
 - Import the `PlatformAdapter` port from `./adapter`. It is the only path that
   exports it; the main entry exports nothing from `adapter/` or `testing/`.
+- The run loop reaches a platform adapter only through a `CtrlSession`, and
+  nothing in its import closure names `./adapter`.
 
 ## Read First
 
 - `package.json`
 - `src/index.ts`
+- `src/session/session.ts`
 - `src/adapter/index.ts`
 - `src/adapter/platform.ts`
 - `src/testing/index.ts`

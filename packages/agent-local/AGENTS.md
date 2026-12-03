@@ -7,7 +7,9 @@ holds the local stores behind the neutral ports (`src/store/`: the sqlite job
 store, the checkpoint store and the marks ledger beside each recorded run),
 session logs and run analysis persistence, and the local composition root
 (`src/composition/`) that assembles the run session and the function registry
-every host shares.
+every host shares. `src/composition/ctrl-session.ts` re-exports the control
+session factory, so a surface that may not import ctrl builds its session
+there.
 
 ## Read First
 
