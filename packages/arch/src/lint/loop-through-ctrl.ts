@@ -2,6 +2,10 @@
 // import closure names the adapter entry, not even for a type. Test files are outside the rule
 // because the loader reads non-test sources only.
 
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { isFullLineComment } from './extract-specifiers.js'
 import { resumePathClosureOf, resumePathModules } from './resume-path-model-free.js'
 import type { ResumePathClosure, ResumePathModule } from './resume-path-model-free.js'
 
@@ -14,8 +18,25 @@ const RULE = 'loop-through-ctrl'
 
 const normalizeRepoPath = (file: string): string => file.replaceAll('\\', '/')
 
+// The extractor reads quoted specifiers on one line only, so every other line that holds the
+// adapter entry's name is added as a hit, whatever the import shape; comment lines are not.
 export function loopThroughCtrlModules(repoRoot: string): ResumePathModule[] {
-  return resumePathModules(LOOP_THROUGH_CTRL_PACKAGE_DIR, repoRoot)
+  return resumePathModules(LOOP_THROUGH_CTRL_PACKAGE_DIR, repoRoot).map((module) => {
+    const lines = readFileSync(join(repoRoot, module.file), 'utf8').split('\n')
+    const named = lines.flatMap((text, index) => {
+      const line = index + 1
+      if (!text.includes(LOOP_THROUGH_CTRL_FORBIDDEN_SPECIFIER) || isFullLineComment(text)) {
+        return []
+      }
+      const extracted = module.specifiers.some(
+        (hit) => hit.line === line && hit.specifier === LOOP_THROUGH_CTRL_FORBIDDEN_SPECIFIER,
+      )
+      return extracted
+        ? []
+        : [{ specifier: LOOP_THROUGH_CTRL_FORBIDDEN_SPECIFIER, file: module.file, line }]
+    })
+    return named.length > 0 ? { ...module, specifiers: [...module.specifiers, ...named] } : module
+  })
 }
 
 function loopEntries(modules: readonly ResumePathModule[]): string[] {

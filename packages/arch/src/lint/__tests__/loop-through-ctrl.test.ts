@@ -118,6 +118,58 @@ describe('the loop reaches an adapter only through the ctrl core', () => {
     expect(offendersOnDisk(root)).toEqual([adapterOffender(LOOP_INDEX, 2, LOOP_INDEX)])
   })
 
+  const unquotedOrSplit: { shape: string; lines: string[]; line: number }[] = [
+    {
+      shape: 'a backtick dynamic import',
+      lines: ['const adapter = await import(`@vostride/agent-qa-ctrl/adapter`)'],
+      line: 2,
+    },
+    {
+      shape: 'a dynamic import with an options argument',
+      lines: ["const adapter = await import('@vostride/agent-qa-ctrl/adapter', { with: {} })"],
+      line: 2,
+    },
+    {
+      shape: 'a dynamic import with the literal on the next line',
+      lines: ['const adapter = await import(', "  '@vostride/agent-qa-ctrl/adapter'", ')'],
+      line: 3,
+    },
+    {
+      shape: 'a static import with the literal on the line after `from`',
+      lines: ['import type { PlatformAdapter } from', "  '@vostride/agent-qa-ctrl/adapter'"],
+      line: 3,
+    },
+  ]
+
+  for (const { shape, lines, line } of unquotedOrSplit) {
+    it(`reports a loop file read from disk that names the adapter entry in ${shape}`, () => {
+      const root = fixtureRoot({
+        'src/loop/index.ts': [
+          "import type { StepResult } from '../result.js'",
+          ...lines,
+          '',
+        ].join('\n'),
+      })
+
+      expect(offendersOnDisk(root)).toEqual([adapterOffender(LOOP_INDEX, line, LOOP_INDEX)])
+    })
+  }
+
+  it('does not report a comment line that names the adapter entry', () => {
+    const root = fixtureRoot({
+      'src/loop/index.ts': [
+        "import type { StepResult } from '../result.js'",
+        '// The port lives in @vostride/agent-qa-ctrl/adapter.',
+        '/*',
+        ' * Adapters import it from @vostride/agent-qa-ctrl/adapter.',
+        ' */',
+        '',
+      ].join('\n'),
+    })
+
+    expect(offendersOnDisk(root)).toEqual([])
+  })
+
   it('reports a runner file outside the loop that names the adapter entry two imports away', () => {
     const modules = [
       ...withSpecifier(cleanModules(), LOOP_INDEX, '../run/bridge.js', 4),
