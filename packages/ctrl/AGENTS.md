@@ -29,8 +29,9 @@ adapters share.
   The session's `reportRefMiss` answers a ref miss its caller reports, naming
   the ref that missed. The loop reports one its gate found before dispatch,
   and one an adapter reported in its error text (`Unknown ref "…"`,
-  `resolved to N elements`), which the adapters raise before any input. A lost
-  or changed binding, and a reported ref miss, come back `refused` with a
+  `resolved to N elements`). Every adapter raises the first before any input;
+  the second is taken to be raised before input too, which no test proves. A
+  lost or changed binding, and a reported ref miss, come back `refused` with a
   fresh observation and a proposal, or the reason there is none; nothing is
   sent a second time. Every verb has a route, and a verb only the loop
   answers, or `openApp` on web, is refused before any adapter call; so is an
