@@ -4,10 +4,11 @@ import type { Platform } from '@vostride/agent-qa-schema'
 import { ToolRegistry } from '@vostride/agent-qa-ctrl'
 import { EXPOSURE } from '@vostride/agent-qa-ctrl'
 import { registerAllActions } from '@vostride/agent-qa-ctrl'
+import { createCtrlSession, type CtrlStatus } from '@vostride/agent-qa-ctrl'
 import { toolCallToActionPlan } from '../../tools/builder.js'
 import type { PlatformAdapter, Action, ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import type { LoopPorts } from '../ports.js'
-import type { ActionPlan } from '../types.js'
+import type { ActionPlan, Verifier } from '../types.js'
 import { executeStep } from '../index.js'
 import { buildAgentScreenState } from './screen-fixtures.js'
 import {
@@ -15,6 +16,7 @@ import {
   makeStepContext,
   makeActionPlan,
   makeLoopPorts,
+  makeVerifier,
   type LoopTestPorts,
 } from './loop-harness.js'
 
@@ -140,30 +142,51 @@ function ports(overrides: LoopTestPorts): LoopPorts {
   return makeLoopPorts(overrides)
 }
 
-// True when the runner routes the id to a real dispatch — either it reaches adapter.execute or a
-// surviving runner-runtime callback (setVariable via ports.onSetVariable). Defensive: any harness
-// throw counts as "not dispatched" so the walk never fails for a harness reason, only names ids.
-async function dispatchReachesAdapter(action: Action, platform: Platform): Promise<boolean> {
+// True when the id is sent to the adapter, answered by the core or the loop, or refused by the
+// core with nothing sent. Any harness throw counts as unanswered, so the walk only names ids.
+async function dispatchIsAnswered(action: Action, platform: Platform): Promise<boolean> {
   const calls: Action[] = []
-  let setVariableRouted = false
+  const statuses: CtrlStatus[] = []
+  let judged = false
   const adapter = recordingAdapter(platform, calls)
+  const session = createCtrlSession(adapter)
+  const dispatch = session.dispatch.bind(session)
+  session.dispatch = async (sent, context) => {
+    const outcome = await dispatch(sent, context)
+    statuses.push(outcome.status)
+    return outcome
+  }
+  const verifier: Verifier = {
+    ...makeVerifier(),
+    async judgeClaim() {
+      judged = true
+      return { outcome: 'judged', verdict: true, rationale: 'shown' }
+    },
+    async extractData() {
+      judged = true
+      return { outcome: 'extracted', fields: { orderId: '42' } }
+    },
+  }
   try {
-    const result = await executeStep(
+    await executeStep(
       'roll-call dispatch probe',
       ports({
         adapter,
+        session,
         planner: makePlanner([makeActionPlan({ action: action as ActionPlan['action'], stepComplete: false })]),
-        // No verifier: the probe ends at its action limit, and dispatch is all it reads.
+        verifier,
+        // The probe ends at its action limit, whose verdict it does not read; no settle waits.
+        settlePolicy: { maxPolls: 0, planIntervalMs: 0, verifyIntervalMs: 0 },
         plannerConfig: { maxActions: 1, maxPlanningTurns: 1, previousStepCount: 0 },
-        onSetVariable: () => { setVariableRouted = true },
       }),
       makeStepContext(),
     )
-    void result
   } catch {
-    return calls.length > 0 || setVariableRouted
+    // Read what was reached before the throw.
   }
-  return calls.length > 0 || setVariableRouted
+  const settledByCore = calls.length === 0
+    && statuses.some((status) => status === 'dispatched' || status === 'refused')
+  return calls.length > 0 || judged || settledByCore
 }
 
 describe('catalog roll-call', () => {
@@ -194,7 +217,7 @@ describe('catalog roll-call', () => {
     expect(offenders, `fixtures that failed the emission→plan conversion: ${offenders.join(' | ')}`).toEqual([])
   })
 
-  it('every registered id on every legal platform either mints or dispatches', async () => {
+  it('every registered id on every legal platform is sent, answered by the core or the loop, or refused with nothing sent', async () => {
     const { MINT_VERBS } = await import('@vostride/agent-qa-ctrl')
     const mintSet = new Set<string>(MINT_VERBS as readonly string[])
 
@@ -211,10 +234,10 @@ describe('catalog roll-call', () => {
       }
       for (const platform of legalPlatformsFor(def.surface)) {
         if (mintSet.has(def.type)) continue
-        const reached = await dispatchReachesAdapter(action, platform)
+        const reached = await dispatchIsAnswered(action, platform)
         if (!reached) unhandled.push(`${def.id}@${platform}`)
       }
     }
-    expect(unhandled, `ids that neither mint nor dispatch: ${unhandled.join(', ')}`).toEqual([])
+    expect(unhandled, `ids no route answers: ${unhandled.join(', ')}`).toEqual([])
   })
 })

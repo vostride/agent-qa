@@ -24,6 +24,7 @@ import {
 } from '../secrets.js'
 import { takeOperationEvidence } from './operation-evidence.js'
 import type { CtrlDispatchContext, CtrlRefusalReason, CtrlStatus } from './status.js'
+import { VERB_ROUTES, type CtrlVerbRoute } from './verb-routes.js'
 
 interface CtrlVerdictFacts {
   result: ActionResult
@@ -155,21 +156,58 @@ export async function dispatch(
   }
 }
 
-function route(
+const OPEN_APP_ON_WEB =
+  "openApp is not executable on web — use navigate(url) with the target app's web address instead."
+
+const loopOnlyVerb = (verb: Action['type']): string =>
+  `${verb} is not dispatched by the control core: the run loop answers it. Nothing was sent.`
+
+const notAVerb = (verb: string): string =>
+  `${verb} is not a verb of the action catalog. Nothing was sent.`
+
+type CoreVerb = {
+  [K in keyof typeof VERB_ROUTES]: (typeof VERB_ROUTES)[K] extends 'core' ? K : never
+}[keyof typeof VERB_ROUTES]
+
+type CoreHandler = (
+  adapter: PlatformAdapter,
+  action: Action,
+  context: CtrlDispatchContext,
+) => Promise<CtrlDispatchVerdict>
+
+const CORE_HANDLERS: Record<CoreVerb, CoreHandler> = {
+  assertValue: dispatchAssertValue,
+  uniqueValue: (_adapter, action, context) => dispatchUniqueValue(action, context),
+  storageState: dispatchStorageState,
+  // The variable sink answers it inside send.
+  setVariable: async (adapter, action, context) => (await send(adapter, action, context)).verdict,
+}
+
+function refuse(reason: CtrlRefusalReason, sentence: string): CtrlDispatchVerdict {
+  return { status: 'refused', reason, result: { success: false, error: sentence }, error: sentence }
+}
+
+async function route(
   adapter: PlatformAdapter,
   action: Action,
   context: CtrlDispatchContext,
 ): Promise<CtrlDispatchVerdict> {
-  if (context.resend) return send(adapter, action, context).then((sent) => sent.verdict)
-  switch (action.type) {
-    case 'assertValue':
-      return dispatchAssertValue(adapter, action, context)
-    case 'uniqueValue':
-      return dispatchUniqueValue(action, context)
-    case 'storageState':
-      return dispatchStorageState(adapter, action, context)
-    default:
-      return dispatchAction(adapter, action, context)
+  if (context.resend) return (await send(adapter, action, context)).verdict
+  // An action read back from a store can name a verb the catalog does not have.
+  if (!Object.hasOwn(VERB_ROUTES, action.type)) {
+    return refuse('verb-not-on-platform', notAVerb(String(action.type)))
+  }
+  const verbRoute: CtrlVerbRoute = VERB_ROUTES[action.type]
+  switch (verbRoute) {
+    case 'loop-only':
+      return refuse('loop-only-verb', loopOnlyVerb(action.type))
+    case 'core':
+      return await CORE_HANDLERS[action.type as CoreVerb](adapter, action, context)
+    case 'adapter':
+      if (action.type === 'openApp' && adapter.platform === 'web') {
+        return refuse('verb-not-on-platform', OPEN_APP_ON_WEB)
+      }
+      return await dispatchAction(adapter, action, context)
   }
 }
 
