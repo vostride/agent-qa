@@ -41,6 +41,7 @@ const doubled = screenWith(button('e31', 'Next'), button('e33', 'Next'), button(
 
 const click = { type: 'click', ref: 'e12' } as Action
 const missed = 'Unknown ref "e12"'
+const miss = { error: missed }
 
 const loop = { decidedBy: 'agent-qa-loop', verification: 'none' } as const
 
@@ -50,7 +51,7 @@ describe('a ref miss reported to the session', () => {
     const meter = countingMeter()
     const session = createCtrlSession(fake.adapter)
 
-    const reported = await session.reportRefMiss(click, missed, {
+    const reported = await session.reportRefMiss(click, miss, {
       decidedBy: 'agent-qa-loop',
       screen: planned,
       meter,
@@ -99,7 +100,7 @@ describe('a ref miss reported to the session', () => {
   ] as const)('records why there is no proposal when $label', async ({ fresh, heal, why }) => {
     const session = createCtrlSession(makeFakeAdapter({ observeResults: [fresh] }).adapter)
 
-    const reported = await session.reportRefMiss(click, missed, {
+    const reported = await session.reportRefMiss(click, miss, {
       decidedBy: 'agent-qa-loop',
       screen: planned,
     })
@@ -124,7 +125,7 @@ describe('a ref miss reported to the session', () => {
   it('records neither a proposal nor a reason when no planned screen was handed in', async () => {
     const session = createCtrlSession(makeFakeAdapter({ observeResults: [replaced] }).adapter)
 
-    const reported = await session.reportRefMiss(click, missed, { decidedBy: 'caller' })
+    const reported = await session.reportRefMiss(click, miss, { decidedBy: 'caller' })
 
     expect(reported).toStrictEqual({
       status: 'refused',
@@ -149,24 +150,58 @@ describe('a ref miss reported to the session', () => {
     })
   })
 
-  it("names the action's first ref lane in the block, or none without a ref", async () => {
+  it('stores the ref its caller names as the one that missed', async () => {
+    const session = createCtrlSession(makeFakeAdapter({ observeResults: [replaced] }).adapter)
+    const drag = { type: 'drag', fromRef: 'e3', toRef: 'e9' } as Action
+
+    const reported = await session.reportRefMiss(
+      drag,
+      { error: 'Unknown ref "e9"', ref: 'e9' },
+      { decidedBy: 'agent-qa-loop' },
+    )
+
+    expect(reported.result.metadata).toStrictEqual({
+      binding: { outcome: 'ref-unresolved', ref: 'e9', inputSent: false },
+    })
+  })
+
+  it("masks a declared secret's value in the ref it stores", async () => {
+    const secretStore = new SecretStore({ PASSWORD: 'tulip-orbit-7731' })
+    const session = createCtrlSession(makeFakeAdapter({ observeResults: [replaced] }).adapter)
+    const drag = { type: 'drag', fromRef: 'e3', toRef: 'row-tulip-orbit-7731' } as Action
+
+    const reported = await session.reportRefMiss(
+      drag,
+      { error: 'Unknown ref', ref: 'row-tulip-orbit-7731' },
+      { decidedBy: 'agent-qa-loop', secretRedactor: new SecretRedactor(secretStore) },
+    )
+
+    expect(reported.result.metadata).toStrictEqual({
+      binding: { outcome: 'ref-unresolved', ref: 'row-[secret:PASSWORD]', inputSent: false },
+    })
+  })
+
+  it("stores the action's first ref when its caller names none, and no block for an action with no ref", async () => {
     const session = createCtrlSession(makeFakeAdapter({ observeResults: [replaced] }).adapter)
     const drag = { type: 'drag', fromRef: 'e3', toRef: 'e9' } as Action
     const navigate = { type: 'navigate', url: 'https://example.com' } as Action
 
-    const dragged = await session.reportRefMiss(drag, 'Unknown ref "e3"', {
-      decidedBy: 'agent-qa-loop',
-    })
-    const navigated = await session.reportRefMiss(navigate, 'no ref', {
-      decidedBy: 'agent-qa-loop',
-    })
+    const dragged = await session.reportRefMiss(
+      drag,
+      { error: 'resolved to 2 elements' },
+      { decidedBy: 'agent-qa-loop' },
+    )
+    const navigated = await session.reportRefMiss(
+      navigate,
+      { error: 'no ref' },
+      { decidedBy: 'agent-qa-loop' },
+    )
 
     expect(dragged.result.metadata).toStrictEqual({
       binding: { outcome: 'ref-unresolved', ref: 'e3', inputSent: false },
     })
-    expect(navigated.result.metadata).toStrictEqual({
-      binding: { outcome: 'ref-unresolved', ref: '', inputSent: false },
-    })
+    expect(navigated.result).toStrictEqual({ success: false, error: 'no ref' })
+    expect(navigated.reason).toBe('ref-unresolved')
   })
 
   it('observes with the settle and the screenshot it is asked for', async () => {
@@ -174,7 +209,7 @@ describe('a ref miss reported to the session', () => {
     const fake = makeFakeAdapter({ observeResults: [replaced], screenshot: async () => image })
     const session = createCtrlSession(fake.adapter)
 
-    const reported = await session.reportRefMiss(click, missed, {
+    const reported = await session.reportRefMiss(click, miss, {
       decidedBy: 'agent-qa-loop',
       screen: planned,
       staleBindingObserve: { settle: { maxPolls: 3, intervalMs: 0 }, screenshot: true },
@@ -197,7 +232,7 @@ describe('a ref miss reported to the session', () => {
     })
     const session = createCtrlSession(fake.adapter)
 
-    const reported = await session.reportRefMiss(click, missed, {
+    const reported = await session.reportRefMiss(click, miss, {
       decidedBy: 'agent-qa-loop',
       screen: planned,
     })
@@ -211,7 +246,7 @@ describe('a ref miss reported to the session', () => {
     const meter = countingMeter()
     const session = createCtrlSession(fake.adapter)
 
-    await session.reportRefMiss(click, missed, {
+    await session.reportRefMiss(click, miss, {
       decidedBy: 'agent-qa-loop',
       screen: planned,
       meter,
@@ -227,7 +262,7 @@ describe('a ref miss reported to the session', () => {
     const session = createCtrlSession(makeFakeAdapter({ observeResults: [replaced] }).adapter)
 
     const first = await session.observe()
-    const reported = await session.reportRefMiss(click, missed, { decidedBy: 'agent-qa-loop' })
+    const reported = await session.reportRefMiss(click, miss, { decidedBy: 'agent-qa-loop' })
     const last = await session.observe()
 
     expect([first.id, reported.staleBinding.observation.id, last.id]).toStrictEqual([
@@ -241,10 +276,11 @@ describe('a ref miss reported to the session', () => {
     const secretStore = new SecretStore({ PASSWORD: 'tulip-orbit-7731' })
     const session = createCtrlSession(makeFakeAdapter({ observeResults: [replaced] }).adapter)
 
-    const reported = await session.reportRefMiss(click, 'Unknown ref near tulip-orbit-7731', {
-      decidedBy: 'agent-qa-loop',
-      secretRedactor: new SecretRedactor(secretStore),
-    })
+    const reported = await session.reportRefMiss(
+      click,
+      { error: 'Unknown ref near tulip-orbit-7731' },
+      { decidedBy: 'agent-qa-loop', secretRedactor: new SecretRedactor(secretStore) },
+    )
 
     expect(reported.error).toBe('Unknown ref near [secret:PASSWORD]')
     expect(reported.result.error).toBe('Unknown ref near [secret:PASSWORD]')
@@ -260,7 +296,7 @@ describe('a ref miss reported to the session', () => {
       throw new Error('observe failed')
     }
     await expect(
-      session.reportRefMiss(click, missed, { decidedBy: 'agent-qa-loop', screen: planned }),
+      session.reportRefMiss(click, miss, { decidedBy: 'agent-qa-loop', screen: planned }),
     ).rejects.toThrow('observe failed')
     fake.adapter.observe = scripted
     const next = await session.observe()
@@ -276,7 +312,7 @@ describe('a ref miss reported to the session', () => {
     controller.abort(new Error('cancelled'))
 
     await expect(
-      session.reportRefMiss(click, missed, {
+      session.reportRefMiss(click, miss, {
         decidedBy: 'agent-qa-loop',
         screen: planned,
         signal: controller.signal,

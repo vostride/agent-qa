@@ -40,6 +40,7 @@ describe('GroundingError', () => {
     expect(err.code).toBe('ref_not_in_snapshot')
     expect(err.toolName).toBe('web_click')
     expect(err.message).toContain('e42')
+    expect(err.ref).toBe('e42')
     expect(err.hint.toLowerCase()).toContain('re-observe')
   })
 

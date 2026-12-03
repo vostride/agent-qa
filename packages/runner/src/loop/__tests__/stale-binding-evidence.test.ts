@@ -169,7 +169,7 @@ describe('what a run records of a stale-binding result', () => {
     )
     expect(blockOf(drag)).toEqual({
       outcome: 'ref-unresolved',
-      ref: CARD,
+      ref: DROP,
       inputSent: false,
       proposal: BOTH_LANES,
     })
@@ -280,7 +280,7 @@ describe('what a run records of a stale-binding result', () => {
     expect(refused?.error).toContain('is not in the current screen snapshot')
     expect(blockOf(result)).toEqual({
       outcome: 'ref-unresolved',
-      ref: CARD,
+      ref: DROP,
       inputSent: false,
       proposal: BOTH_LANES,
     })
@@ -322,8 +322,8 @@ describe('what a run records of a stale-binding result', () => {
     const observationIds: string[] = []
     const session: CtrlSession = {
       dispatch: (action, context) => inner.dispatch(action, context),
-      async reportRefMiss(action, error, context) {
-        const reported = await inner.reportRefMiss(action, error, context)
+      async reportRefMiss(action, miss, context) {
+        const reported = await inner.reportRefMiss(action, miss, context)
         observationIds.push(reported.staleBinding.observation.id)
         return reported
       },
