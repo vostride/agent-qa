@@ -410,6 +410,7 @@ const STEP_SEGMENTS = ['use', 'timeout', 'step']
 const STEP_KEY = configFieldKeyOf(STEP_SEGMENTS)
 const HEADLESS_SEGMENTS = ['use', 'browser', 'headless']
 const PARALLEL_SEGMENTS = ['use', 'parallel']
+const RETRIES_SEGMENTS = ['use', 'retries']
 const KEEP_FAILURES_SEGMENTS = ['services', 'recording', 'keepFailuresOnly']
 const EXCLUDE_SEGMENTS = ['services', 'accessibility', 'exclude']
 const TEST_MATCH_SEGMENTS = ['workspace', 'testMatch']
@@ -1549,6 +1550,33 @@ describe('ConfigPage task tabs shell', () => {
     }
     expect(section('runs')?.querySelector('[data-field-path="use.workers"] input')?.getAttribute('placeholder')).toBe('3')
     expect(section('cache')?.querySelector('[data-field-path="use.cache"] [role="switch"]')?.getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('the Retries field shows 0 as its placeholder while unset and writes the count typed into it', async () => {
+    await renderAt('/config/execution?section=runs')
+
+    const retries = fieldControl<HTMLInputElement>(RETRIES_SEGMENTS)
+    expect(section('runs')?.querySelectorAll('[data-field-path="use.retries"]')).toHaveLength(1)
+    expect(section('runs')?.contains(retries)).toBe(true)
+    expect(retries?.value).toBe('')
+    expect(retries?.placeholder).toBe('0')
+
+    await typeTextAndBlur(retries!, '2')
+
+    expect(vi.mocked(applyConfigChanges).mock.calls.map((call) => call[0])).toEqual([
+      [{ op: 'set', path: RETRIES_SEGMENTS, value: 2 }],
+    ])
+  })
+
+  it.each(['1.5', '-1'])('the Retries field refuses %s and writes nothing', async (raw) => {
+    await renderAt('/config/execution?section=runs')
+
+    const retries = fieldControl<HTMLInputElement>(RETRIES_SEGMENTS)
+    expect(retries, 'the Retries input').not.toBeNull()
+    await typeTextAndBlur(retries!, raw)
+
+    expect(retries?.getAttribute('aria-invalid')).toBe('true')
+    expect(applyConfigChanges).not.toHaveBeenCalled()
   })
 
   it('LIST-FIELD-ZERO-ONE-MANY: a list leaf reads the same at zero, one and many items', async () => {

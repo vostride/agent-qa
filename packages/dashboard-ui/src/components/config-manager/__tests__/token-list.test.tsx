@@ -153,7 +153,12 @@ describe('no token controls', () => {
       'services.dashboard.baseUrl',
       'services.dashboard.workspace',
     ])
-    expect(fieldPaths(section('runs'))).toEqual(['use.parallel', 'use.workers', 'use.buildTag'])
+    expect(fieldPaths(section('runs'))).toEqual([
+      'use.parallel',
+      'use.workers',
+      'use.retries',
+      'use.buildTag',
+    ])
     for (const id of ['mcp', 'dashboard', 'runs'] as const) {
       const scope = section(id)!
       expect(scope.querySelector('[data-token-row]'), id).toBeNull()

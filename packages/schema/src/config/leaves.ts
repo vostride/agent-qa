@@ -83,6 +83,7 @@ export const CONFIG_SCHEMA_LEAVES = Object.freeze([
   'use.planner.maxActions',
   'use.planner.maxPlanningTurns',
   'use.planner.previousStepCount',
+  'use.retries',
   'use.timeout.navigation',
   'use.timeout.step',
   'use.timeout.test',
