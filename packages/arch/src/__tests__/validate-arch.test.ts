@@ -49,6 +49,11 @@ import {
   resumePathModules,
 } from '../lint/resume-path-model-free.js'
 import {
+  LOOP_THROUGH_CTRL_PACKAGE_DIR,
+  findLoopThroughCtrlOffenders,
+  loopThroughCtrlModules,
+} from '../lint/loop-through-ctrl.js'
+import {
   contractBearingDirs,
   findContractlessWorkspaceOffenders,
   workspaceMemberDirs,
@@ -225,6 +230,9 @@ describe('arch lint class rules and dep contracts', () => {
         offenders.push(
           ...findResumePathModelFreeOffenders(resumePathModules(contract.packageDir, repoRoot)),
         )
+      }
+      if (contract.packageDir === LOOP_THROUGH_CTRL_PACKAGE_DIR) {
+        offenders.push(...findLoopThroughCtrlOffenders(loopThroughCtrlModules(repoRoot)))
       }
       if (isFirewalledSurfaceDir(contract.packageDir)) {
         surfaceScans.push({ packageDir: contract.packageDir, hits: sourceHits })
@@ -769,6 +777,7 @@ describe('arch lint composition carve-out registration and scope', () => {
     expect(aggregate).toContain(
       'findResumePathModelFreeOffenders(resumePathModules(contract.packageDir, repoRoot))',
     )
+    expect(aggregate).toContain('findLoopThroughCtrlOffenders(loopThroughCtrlModules(repoRoot))')
     expect(aggregate).toContain('findModelFreeOffenders(contracts, modelFreeFiles(repoRoot))')
   })
 
