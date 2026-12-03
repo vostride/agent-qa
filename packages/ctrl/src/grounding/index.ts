@@ -36,3 +36,6 @@ export { ROW_CONTAINER_ROLES, rowContains, rowTextOf, wordTokens } from './row-t
 
 export { strictMatch, tidyName } from './strict-match.js'
 export type { StrictMatchResult, StrictTarget } from './strict-match.js'
+
+export { BINDING_LANES, proposeBinding, sameRow } from './binding-proposal.js'
+export type { BindingLane, BindingProposal } from './binding-proposal.js'

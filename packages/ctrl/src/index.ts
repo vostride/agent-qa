@@ -28,6 +28,9 @@ export {
   wordTokens,
   strictMatch,
   tidyName,
+  BINDING_LANES,
+  proposeBinding,
+  sameRow,
 } from './grounding/index.js'
 export type {
   StatedTarget,
@@ -35,6 +38,8 @@ export type {
   StatedTargets,
   TargetIdentity,
   StrictMatchResult,
+  BindingLane,
+  BindingProposal,
 } from './grounding/index.js'
 export { requiresElementRef } from './grounding/gate.js'
 export {
