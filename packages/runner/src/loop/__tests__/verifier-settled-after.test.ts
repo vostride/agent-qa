@@ -15,7 +15,7 @@ import {
   makeLoopPorts,
 } from './loop-harness.js'
 
-// Mirrors of index.ts: VERIFY_SETTLE_INTERVAL_MS and DEFAULT_SETTLE_MAX_POLLS.
+// Mirrors of DEFAULT_LOOP_SETTLE_POLICY: its verifyIntervalMs and maxPolls.
 const VERIFY_SETTLE_INTERVAL_MS = 500
 const MAX_POLLS = 3
 

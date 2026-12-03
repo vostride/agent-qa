@@ -30,6 +30,7 @@ import type { StorageStatePort } from '@vostride/agent-qa-ctrl'
 import type { UniqueValueGenerator } from '@vostride/agent-qa-ctrl'
 import type { Planner, Verifier, PlannerConfig } from './types.js'
 import type { RecordLedger } from './record-ledger.js'
+import type { LoopSettlePolicy } from './settle-policy.js'
 import type { SecretRedactorPort, SecretResolver } from '@vostride/agent-qa-ctrl'
 
 /** Compression output, shaped like runner-local's `CompressResult`. */
@@ -200,6 +201,7 @@ export interface LoopPorts {
   plannerConfig?: PlannerConfig
   /** Wall-clock timeout for a single step (ms). 0 or undefined = no timeout. */
   stepTimeout?: number
+  settlePolicy?: LoopSettlePolicy
   logger?: LoopLogger
   logCapture?: { console?: boolean; network?: boolean }
   vision?: { screenshotSize?: number; effectiveResolution?: number }
