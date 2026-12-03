@@ -9,3 +9,4 @@ export {
   type ConformanceInput,
   type ScreenConformanceCase,
 } from './conformance.js'
+export { runSessionWorkflow, type SessionWorkflowCase } from './workflow.js'
