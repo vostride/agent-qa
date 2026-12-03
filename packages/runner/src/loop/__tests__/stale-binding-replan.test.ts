@@ -311,7 +311,7 @@ describe('a ref the adapter cannot find goes to one planning turn', () => {
     expect(result.status).toBe('passed')
   })
 
-  it('hands every other failure the failure context it hands it today, and no block', async () => {
+  it('hands a timeout, a miss with no ref and a rejection the failure context, no block', async () => {
     const timeout = 'Timeout 30000ms exceeded waiting for locator'
     const timedOut = recordingPlanner([clickNext, clickFreshNext])
     await run(adapter(PRIOR, FRESH, [{ success: false, error: timeout }, OK]), timedOut)

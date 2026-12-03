@@ -12,7 +12,8 @@ export interface RecordedAction {
   /** The element the action's ref named on the screen it acted on. */
   element?: { role: string; name: string }
   outcome: RecordedActionOutcome
-  // Set only when the control core refused the action; the loop's own refusals leave it unset.
+  // Set when the control core returned `refused`, a ref miss the loop reported to it included;
+  // the loop's other refusals leave it unset.
   coreRefused?: true
   error?: string
   operationEvidence?: OperationEvidence

@@ -297,7 +297,7 @@ describe('what the planner is told after a stale-binding result', () => {
     expect(without.map(textOf).join('\n')).not.toContain('THE TARGET CHANGED')
   })
 
-  it("composes a failed action's failure context exactly as before", () => {
+  it("composes a failed action's failure context under the previous-attempt heading", () => {
     const failureContext =
       'Sub-action 2 failed: Element not found\n'
       + 'Failed action: {"type":"click","ref":"e12"}\n'
@@ -323,7 +323,7 @@ describe('what the planner is told after a stale-binding result', () => {
     ])
   })
 
-  it("composes a verifier rejection's failure context exactly as before", () => {
+  it("composes a verifier rejection's failure context under the previous-attempt heading", () => {
     const failureContext =
       'Sub-action 3 did not accomplish the goal: the wizard still shows step 1\n'
       + 'Adapt your approach — try a different element or strategy.'
