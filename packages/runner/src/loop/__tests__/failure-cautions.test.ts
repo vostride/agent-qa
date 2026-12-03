@@ -10,6 +10,7 @@ import {
   type RecordId,
   type ScreenState,
 } from '@vostride/agent-qa-schema'
+import type { PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import type { KnowledgeHintReader } from '../../knowledge-hint-reader.js'
 import type { LoopPorts } from '../ports.js'
 import { createRecordLedger, type RecordLedger } from '../record-ledger.js'
@@ -147,19 +148,35 @@ describe('executeStep Channel 3 failure cautions', () => {
     const missing = withoutLoginElement(initial)
 
     const groundingReader = reader()
+    const executed: unknown[] = []
+    const groundingResults = [
+      { success: false, error: 'Unknown ref "e2". Available refs: e1' },
+      { success: true },
+    ]
+    // The login button is gone once the first click was sent.
+    const groundingAdapter: PlatformAdapter = {
+      platform: 'web',
+      async setup() {},
+      async cleanup() {},
+      async observe() {
+        return executed.length === 0 ? initial : missing
+      },
+      async execute(action) {
+        const result = groundingResults[Math.min(executed.length, groundingResults.length - 1)]!
+        executed.push(action)
+        return result
+      },
+    }
     await executeStep(
       'Click Log in',
-      ports({
-        reader: groundingReader,
+      makeLoopPorts({
+        adapter: groundingAdapter,
         planner: scriptedPlanner([
           makeActionPlan({ action: { type: 'click', ref: 'e2' } }),
           makeActionPlan({ action: { type: 'click', ref: 'e1' } }),
         ]),
-        executeResults: [
-          { success: false, error: 'Unknown ref "e2". Available refs: e1' },
-          { success: true },
-        ],
-        observeResults: [initial, initial, missing, missing, missing],
+        knowledgeReader: groundingReader,
+        knowledgeBudgets: DEFAULT_BUDGETS,
       }),
       flowContext(),
     )

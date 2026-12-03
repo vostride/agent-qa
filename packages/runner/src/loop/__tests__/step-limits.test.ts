@@ -445,17 +445,17 @@ describe('every action path is counted against the action limit', () => {
     })
   })
 
-  it('heal re-execution is a second debit in the same iteration', async () => {
+  it('a ref miss debits the failed send, and the re-issued action after one planning turn', async () => {
     const adapter = scriptedAdapter([{ success: false, error: UNKNOWN_REF }, { success: true }])
     const planner = scriptedPlanner([makeActionPlan({ stepComplete: true })])
     const result = await executeStep('Click Log in', ports({ adapter, planner, plannerConfig: limits(5) }), makeStepContext())
     expect(result.status).toBe('passed')
-    expect(planner.calls).toBe(1)
+    expect(planner.calls).toBe(2)
     expect(adapter.executed).toHaveLength(2)
-    expect(result.evidence?.limitUsage).toMatchObject({ actionsUsed: 2, planningCallsUsed: 1 })
+    expect(result.evidence?.limitUsage).toMatchObject({ actionsUsed: 2, planningCallsUsed: 2 })
   })
 
-  it('a heal the limit refuses is skipped and the step stops at the next loop top', async () => {
+  it('a ref miss at the action limit stops at the next loop top with nothing sent again', async () => {
     const adapter = scriptedAdapter([{ success: false, error: UNKNOWN_REF }, { success: true }])
     const planner = scriptedPlanner([makeActionPlan({ stepComplete: true })])
     const result = await executeStep('Click Log in', ports({ adapter, planner, plannerConfig: limits(1) }), makeStepContext())
@@ -521,7 +521,7 @@ describe('every action path is counted against the action limit', () => {
     ])
   })
 
-  it('usage is monotonic across heal, cache and recovery', async () => {
+  it('usage is monotonic across a ref miss, cache and recovery', async () => {
     const snapshots: StepLimitUsage[] = []
     let gets = 0
     const cache: ActionPlanCache = {
@@ -542,7 +542,7 @@ describe('every action path is counted against the action limit', () => {
     const result = await executeStep('Log in', ports({ adapter, planner, verifier, cache, plannerConfig: limits(10) }), makeStepContext())
     expect(result.status).toBe('passed')
     snapshots.push(result.evidence!.limitUsage!)
-    expect(snapshots.map((s) => s.actionsUsed)).toEqual([1, 3, 4])
+    expect(snapshots.map((s) => s.actionsUsed)).toEqual([1, 2, 3])
     for (let i = 1; i < snapshots.length; i++) {
       for (const key of ['actionsUsed', 'planningCallsUsed', 'verifierCalls', 'judgeCalls'] as const) {
         expect(snapshots[i][key]).toBeGreaterThanOrEqual(snapshots[i - 1][key])

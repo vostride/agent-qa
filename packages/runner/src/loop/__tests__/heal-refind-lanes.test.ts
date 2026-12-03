@@ -110,10 +110,6 @@ const BINDING_LOST_TO_REF: ActionResult = {
   error: 'binding-lost: ref e2 — the observed element is no longer on the page; nothing was sent',
   metadata: { binding: { outcome: 'binding-lost', ref: 'e2', inputSent: false } },
 }
-const UNKNOWN_TO_REF: ActionResult = {
-  success: false,
-  error: 'Unknown ref "e2". Available refs: e1',
-}
 
 const PRIOR = screenOf([
   { role: 'button', name: 'Card' },
@@ -152,20 +148,6 @@ async function runDrag(
 describe('a heal re-finds each lane and refuses an unproven match', () => {
   it('a drag whose toRef binding is lost re-finds both lanes and drops on the re-found target', async () => {
     const { a, planner, result } = await runDrag(PRIOR, FRESH, BINDING_LOST_TO_REF)
-
-    expect(a.executed).toHaveLength(2)
-    expect(a.executed[1]).toEqual({
-      type: 'drag',
-      fromRef: refNamed(FRESH, 'Card'),
-      toRef: refNamed(FRESH, 'Drop A'),
-    })
-    expect((a.executed[1] as { toRef?: unknown }).toRef).not.toBe('e2')
-    expect(result.status).toBe('passed')
-    expect(planner.calls).toBe(1)
-  })
-
-  it('a drag whose toRef is an unknown ref re-finds both lanes the same way', async () => {
-    const { a, planner, result } = await runDrag(PRIOR, FRESH, UNKNOWN_TO_REF)
 
     expect(a.executed).toHaveLength(2)
     expect(a.executed[1]).toEqual({
@@ -293,7 +275,7 @@ async function runClickHeal(rowText: string, ports: Record<string, unknown> = {}
     { role: 'listitem', text: rowText },
     { role: 'button', name: PAY, parentIndex: 1 },
   ])
-  const a = adapter(prior, fresh, [UNKNOWN_TO_REF, { success: true }])
+  const a = adapter(prior, fresh, [BINDING_LOST_TO_REF, { success: true }])
   const result = await executeStep(
     'Pay',
     makeLoopPorts({
