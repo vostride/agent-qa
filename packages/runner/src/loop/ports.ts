@@ -32,6 +32,7 @@ import type { Planner, Verifier, PlannerConfig } from './types.js'
 import type { RecordLedger } from './record-ledger.js'
 import type { LoopSettlePolicy } from './settle-policy.js'
 import type { SecretRedactorPort, SecretResolver } from '@vostride/agent-qa-ctrl'
+import type { CtrlSession } from '@vostride/agent-qa-ctrl'
 
 /** Compression output, shaped like runner-local's `CompressResult`. */
 export interface CompressedScreenshot {
@@ -162,6 +163,8 @@ export interface CarriedArtifacts {
 export interface LoopPorts {
   recordingZeroMs?: number
   adapter: PlatformAdapter
+  // Built once per adapter where the run is composed, so its observation ids never repeat.
+  session?: CtrlSession
   planner: Planner
   verifier?: Verifier
   // Descriptor-only values over a branded CacheKey; absent, every step misses.
