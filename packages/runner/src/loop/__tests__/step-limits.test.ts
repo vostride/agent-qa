@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   PROCEDURE_BODY_SCHEMA_VERSION,
   asRecordId,
@@ -465,19 +465,29 @@ describe('every action path is counted against the action limit', () => {
     expect(result.evidence?.subActions[0]?.result.success).toBe(false)
   })
 
-  it('a gate-forced cache error is not debited', async () => {
+  it("the gate's ref miss on a cached replay is not debited and goes to one planning turn", async () => {
     const noRefMap = (): ScreenState => ({ ...makeScreenState(), refMap: {} })
     const adapter = scriptedAdapter([{ success: true }], noRefMap)
-    const planner = scriptedPlanner([makeActionPlan()])
+    const planner = {
+      calls: 0,
+      async plan(_step: string, screen: ScreenState) {
+        planner.calls++
+        const logIn = screen.elements.find((element) => element.name === 'Log in')!
+        return { plan: makeActionPlan({ action: { type: 'click', ref: logIn.ref } }) }
+      },
+    }
+    const invalidate = vi.fn(async () => {})
+    const cache: ActionPlanCache = { ...alwaysCache(CACHED_LOGIN), invalidate }
     const result = await executeStep(
       'Click Log in',
-      ports({ adapter, planner, cache: alwaysCache(CACHED_LOGIN), plannerConfig: limits(5) }),
+      ports({ adapter, planner, cache, plannerConfig: limits(5) }),
       makeStepContext(),
     )
     expect(result.status).toBe('passed')
-    expect(planner.calls).toBe(0)
+    expect(planner.calls).toBe(1)
     expect(adapter.executed).toHaveLength(1)
-    expect(result.evidence?.limitUsage?.actionsUsed).toBe(adapter.executed.length)
+    expect(result.evidence?.limitUsage?.actionsUsed).toBe(1)
+    expect(invalidate).not.toHaveBeenCalled()
   })
 
   it('verifier and judge calls are recorded and not debited', async () => {
