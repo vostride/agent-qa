@@ -138,6 +138,8 @@ export type {
   CtrlAssertRecorder,
   CtrlWorkingMemorySink,
   CtrlActionMeter,
+  CtrlObserveOptions,
+  CtrlObservation,
 } from './session/status.js'
 export {
   SecretStore,

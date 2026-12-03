@@ -41,6 +41,24 @@ export type CtrlDispatchResult =
   | (CtrlDispatchFacts & { status: Exclude<CtrlStatus, 'refused'> })
   | (CtrlDispatchFacts & { status: 'refused'; reason: CtrlRefusalReason })
 
+export interface CtrlObserveOptions {
+  // Absent, the adapter is observed once.
+  settle?: { maxPolls: number; intervalMs: number }
+  // Taken after the last observe, when the adapter can.
+  screenshot?: boolean
+  // performance.now() basis; absent or 0 means no deadline.
+  deadline?: number
+  signal?: AbortSignal
+}
+
+export interface CtrlObservation {
+  id: string
+  state: ScreenState
+  hash: string
+  settled: boolean
+  screenshot?: Buffer
+}
+
 export interface CtrlAssertRecorder {
   recordAssertOutcome(outcome: AssertValueResult): void
 }

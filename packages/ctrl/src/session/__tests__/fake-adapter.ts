@@ -22,6 +22,8 @@ export type FakePlatformAdapter = { -readonly [K in keyof PlatformAdapter]: Plat
 export interface FakeAdapter {
   adapter: FakePlatformAdapter
   executed: ExecutedCall[]
+  // Each call to the adapter's own observe, execute and screenshot, in order.
+  calls: Array<'observe' | 'execute' | 'screenshot'>
 }
 
 // Members are plain properties, so a test can replace or add one after a session wraps the adapter.
@@ -32,17 +34,20 @@ export function makeFakeAdapter(options?: FakeAdapterOptions): FakeAdapter {
   const executeResults = options?.executeResults
   const singleExecute = options?.executeResult ?? { success: true }
   const executed: ExecutedCall[] = []
+  const calls: FakeAdapter['calls'] = []
 
   const adapter: FakePlatformAdapter = {
     platform: 'web',
     async setup() {},
     async cleanup() {},
     async observe() {
+      calls.push('observe')
       const idx = Math.min(observeCall, observeResults.length - 1)
       observeCall++
       return observeResults[idx]
     },
     async execute(action: Action, executeOptions?: ExecuteOptions) {
+      calls.push('execute')
       executed.push({ action, options: executeOptions })
       if (executeResults) {
         const idx = Math.min(executeCall, executeResults.length - 1)
@@ -53,6 +58,12 @@ export function makeFakeAdapter(options?: FakeAdapterOptions): FakeAdapter {
       return singleExecute
     },
   }
-  if (options?.screenshot) adapter.screenshot = options.screenshot
-  return { adapter, executed }
+  const screenshot = options?.screenshot
+  if (screenshot) {
+    adapter.screenshot = async () => {
+      calls.push('screenshot')
+      return await screenshot()
+    }
+  }
+  return { adapter, executed, calls }
 }
