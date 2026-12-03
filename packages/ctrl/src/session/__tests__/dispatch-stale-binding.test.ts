@@ -1,0 +1,287 @@
+import { describe, expect, it } from 'vitest'
+
+import { asRef, screenIdentityHash } from '@vostride/agent-qa-schema'
+import type { Action, ElementInfo, ScreenState } from '@vostride/agent-qa-schema'
+
+import { SecretRedactor, SecretStore } from '../../secrets.js'
+import { makeScreenState } from '../../testing/screen-fixtures.js'
+import { createCtrlSession } from '../session.js'
+import type { CtrlActionMeter } from '../status.js'
+import { makeFakeAdapter } from './fake-adapter.js'
+
+function countingMeter(): CtrlActionMeter & { calls: number } {
+  const meter = {
+    calls: 0,
+    tryDebitAction() {
+      meter.calls++
+      return true
+    },
+  }
+  return meter
+}
+
+function button(ref: string, name: string): ElementInfo {
+  return {
+    ref: asRef(ref),
+    role: 'button',
+    name,
+    nameNormalized: name.toLowerCase(),
+    state: { enabled: true, focused: false, visible: true },
+    labels: {},
+    attributes: {},
+  }
+}
+
+const screenWith = (...elements: ElementInfo[]): ScreenState => makeScreenState({ elements })
+
+const planned = screenWith(button('e12', 'Next'), button('e13', 'Back'))
+const replaced = screenWith(button('e31', 'Next'), button('e32', 'Back'))
+const gone = screenWith(button('e32', 'Back'))
+const doubled = screenWith(button('e31', 'Next'), button('e33', 'Next'), button('e32', 'Back'))
+
+const click = { type: 'click', ref: 'e12' } as Action
+const missed = 'Unknown ref "e12"'
+
+const loop = { decidedBy: 'agent-qa-loop', verification: 'none' } as const
+
+describe('a ref miss reported to the session', () => {
+  it('proposes the one element with the same role, name and row on a fresh screen', async () => {
+    const fake = makeFakeAdapter({ observeResults: [replaced] })
+    const meter = countingMeter()
+    const session = createCtrlSession(fake.adapter)
+
+    const reported = await session.reportRefMiss(click, missed, {
+      decidedBy: 'agent-qa-loop',
+      screen: planned,
+      meter,
+    })
+
+    expect(reported).toStrictEqual({
+      status: 'refused',
+      reason: 'ref-unresolved',
+      ...loop,
+      result: {
+        success: false,
+        error: missed,
+        metadata: {
+          binding: {
+            outcome: 'ref-unresolved',
+            ref: 'e12',
+            inputSent: false,
+            proposal: { ref: 'e31' },
+          },
+        },
+      },
+      error: missed,
+      staleBinding: {
+        observation: {
+          id: 'o1',
+          state: replaced,
+          hash: screenIdentityHash(replaced),
+          settled: false,
+        },
+        proposal: { kind: 'proposed', refs: { ref: 'e31' } },
+      },
+    })
+    expect(reported.staleBinding.observation.state).toBe(replaced)
+    expect(fake.calls).toStrictEqual(['observe'])
+    expect(meter.calls).toBe(0)
+  })
+
+  it.each([
+    { label: 'no element matches', fresh: gone, heal: { heal: 'absent' }, why: 'absent' },
+    {
+      label: 'more than one matches',
+      fresh: doubled,
+      heal: { heal: 'not-unique' },
+      why: 'not-unique',
+    },
+  ] as const)('records why there is no proposal when $label', async ({ fresh, heal, why }) => {
+    const session = createCtrlSession(makeFakeAdapter({ observeResults: [fresh] }).adapter)
+
+    const reported = await session.reportRefMiss(click, missed, {
+      decidedBy: 'agent-qa-loop',
+      screen: planned,
+    })
+
+    expect(reported).toStrictEqual({
+      status: 'refused',
+      reason: 'ref-unresolved',
+      ...loop,
+      result: {
+        success: false,
+        error: missed,
+        metadata: { binding: { outcome: 'ref-unresolved', ref: 'e12', inputSent: false, ...heal } },
+      },
+      error: missed,
+      staleBinding: {
+        observation: { id: 'o1', state: fresh, hash: screenIdentityHash(fresh), settled: false },
+        proposal: { kind: 'none', why },
+      },
+    })
+  })
+
+  it('records neither a proposal nor a reason when no planned screen was handed in', async () => {
+    const session = createCtrlSession(makeFakeAdapter({ observeResults: [replaced] }).adapter)
+
+    const reported = await session.reportRefMiss(click, missed, { decidedBy: 'caller' })
+
+    expect(reported).toStrictEqual({
+      status: 'refused',
+      reason: 'ref-unresolved',
+      decidedBy: 'caller',
+      verification: 'none',
+      result: {
+        success: false,
+        error: missed,
+        metadata: { binding: { outcome: 'ref-unresolved', ref: 'e12', inputSent: false } },
+      },
+      error: missed,
+      staleBinding: {
+        observation: {
+          id: 'o1',
+          state: replaced,
+          hash: screenIdentityHash(replaced),
+          settled: false,
+        },
+        proposal: { kind: 'unknown' },
+      },
+    })
+  })
+
+  it("names the action's first ref lane in the block, or none without a ref", async () => {
+    const session = createCtrlSession(makeFakeAdapter({ observeResults: [replaced] }).adapter)
+    const drag = { type: 'drag', fromRef: 'e3', toRef: 'e9' } as Action
+    const navigate = { type: 'navigate', url: 'https://example.com' } as Action
+
+    const dragged = await session.reportRefMiss(drag, 'Unknown ref "e3"', {
+      decidedBy: 'agent-qa-loop',
+    })
+    const navigated = await session.reportRefMiss(navigate, 'no ref', {
+      decidedBy: 'agent-qa-loop',
+    })
+
+    expect(dragged.result.metadata).toStrictEqual({
+      binding: { outcome: 'ref-unresolved', ref: 'e3', inputSent: false },
+    })
+    expect(navigated.result.metadata).toStrictEqual({
+      binding: { outcome: 'ref-unresolved', ref: '', inputSent: false },
+    })
+  })
+
+  it('observes with the settle and the screenshot it is asked for', async () => {
+    const image = Buffer.from('png')
+    const fake = makeFakeAdapter({ observeResults: [replaced], screenshot: async () => image })
+    const session = createCtrlSession(fake.adapter)
+
+    const reported = await session.reportRefMiss(click, missed, {
+      decidedBy: 'agent-qa-loop',
+      screen: planned,
+      staleBindingObserve: { settle: { maxPolls: 3, intervalMs: 0 }, screenshot: true },
+    })
+
+    expect(reported.staleBinding.observation).toStrictEqual({
+      id: 'o1',
+      state: replaced,
+      hash: screenIdentityHash(replaced),
+      settled: true,
+      screenshot: image,
+    })
+    expect(fake.calls).toStrictEqual(['observe', 'observe', 'screenshot'])
+  })
+
+  it('observes once with no screenshot when no observe options are handed in', async () => {
+    const fake = makeFakeAdapter({
+      observeResults: [replaced],
+      screenshot: async () => Buffer.from('png'),
+    })
+    const session = createCtrlSession(fake.adapter)
+
+    const reported = await session.reportRefMiss(click, missed, {
+      decidedBy: 'agent-qa-loop',
+      screen: planned,
+    })
+
+    expect('screenshot' in reported.staleBinding.observation).toBe(false)
+    expect(fake.calls).toStrictEqual(['observe'])
+  })
+
+  it("never calls the adapter's execute and never debits a bound meter", async () => {
+    const fake = makeFakeAdapter({ observeResults: [replaced] })
+    const meter = countingMeter()
+    const session = createCtrlSession(fake.adapter)
+
+    await session.reportRefMiss(click, missed, {
+      decidedBy: 'agent-qa-loop',
+      screen: planned,
+      meter,
+      staleBindingObserve: { settle: { maxPolls: 3, intervalMs: 0 } },
+    })
+
+    expect(fake.calls).toStrictEqual(['observe', 'observe'])
+    expect(fake.executed).toStrictEqual([])
+    expect(meter.calls).toBe(0)
+  })
+
+  it("takes the next id of the session's counter for its observation", async () => {
+    const session = createCtrlSession(makeFakeAdapter({ observeResults: [replaced] }).adapter)
+
+    const first = await session.observe()
+    const reported = await session.reportRefMiss(click, missed, { decidedBy: 'agent-qa-loop' })
+    const last = await session.observe()
+
+    expect([first.id, reported.staleBinding.observation.id, last.id]).toStrictEqual([
+      'o1',
+      'o2',
+      'o3',
+    ])
+  })
+
+  it("masks a declared secret's value in the reported error", async () => {
+    const secretStore = new SecretStore({ PASSWORD: 'tulip-orbit-7731' })
+    const session = createCtrlSession(makeFakeAdapter({ observeResults: [replaced] }).adapter)
+
+    const reported = await session.reportRefMiss(click, 'Unknown ref near tulip-orbit-7731', {
+      decidedBy: 'agent-qa-loop',
+      secretRedactor: new SecretRedactor(secretStore),
+    })
+
+    expect(reported.error).toBe('Unknown ref near [secret:PASSWORD]')
+    expect(reported.result.error).toBe('Unknown ref near [secret:PASSWORD]')
+  })
+
+  it('rejects with the observe, and the next observation takes the next unused id', async () => {
+    const fake = makeFakeAdapter({ observeResults: [replaced] })
+    const session = createCtrlSession(fake.adapter)
+    const scripted = fake.adapter.observe
+
+    const first = await session.observe()
+    fake.adapter.observe = async () => {
+      throw new Error('observe failed')
+    }
+    await expect(
+      session.reportRefMiss(click, missed, { decidedBy: 'agent-qa-loop', screen: planned }),
+    ).rejects.toThrow('observe failed')
+    fake.adapter.observe = scripted
+    const next = await session.observe()
+
+    expect([first.id, next.id]).toStrictEqual(['o1', 'o2'])
+    expect(fake.executed).toStrictEqual([])
+  })
+
+  it('rejects when the run is cancelled before it observes', async () => {
+    const fake = makeFakeAdapter({ observeResults: [replaced] })
+    const session = createCtrlSession(fake.adapter)
+    const controller = new AbortController()
+    controller.abort(new Error('cancelled'))
+
+    await expect(
+      session.reportRefMiss(click, missed, {
+        decidedBy: 'agent-qa-loop',
+        screen: planned,
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow('cancelled')
+    expect((await session.observe()).id).toBe('o1')
+  })
+})

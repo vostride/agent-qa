@@ -145,6 +145,9 @@ export type {
   CtrlActionMeter,
   CtrlObserveOptions,
   CtrlObservation,
+  CtrlStaleBinding,
+  CtrlStaleBindingReason,
+  CtrlStaleBindingResult,
 } from './session/status.js'
 export {
   SecretStore,

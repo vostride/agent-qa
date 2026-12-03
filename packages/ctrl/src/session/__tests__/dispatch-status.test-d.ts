@@ -5,7 +5,9 @@ import type { OperationEvidence } from '@vostride/agent-qa-schema'
 import type {
   CtrlDecider,
   CtrlDispatchResult,
+  CtrlObservation,
   CtrlRefusalReason,
+  CtrlStaleBindingReason,
   CtrlStatus,
   CtrlVerification,
 } from '../status.js'
@@ -21,6 +23,16 @@ test('a result narrowed to refused has a refusal reason', () => {
     }
   }
   void readReason
+})
+
+test('a result that carries a stale binding has its reason and a fresh observation', () => {
+  const readStaleBinding = (result: CtrlDispatchResult) => {
+    if ('staleBinding' in result) {
+      expectTypeOf(result.reason).toEqualTypeOf<CtrlStaleBindingReason>()
+      expectTypeOf(result.staleBinding.observation).toEqualTypeOf<CtrlObservation>()
+    }
+  }
+  void readStaleBinding
 })
 
 test('a result with any other status has no reason', () => {

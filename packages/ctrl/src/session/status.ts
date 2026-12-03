@@ -8,6 +8,7 @@ import type {
 import type { ActionResult } from '../action-result.js'
 import type { AssertValueResult } from '../compound/assert-value.js'
 import type { UniqueValueGenerator } from '../compound/dispatch-mint.js'
+import type { BindingProposal } from '../grounding/binding-proposal.js'
 import type { SecretRedactorPort, SecretResolver } from '../secrets.js'
 import type { StorageStatePort } from '../storage-state/port.js'
 
@@ -39,9 +40,26 @@ interface CtrlDispatchFacts {
   operationEvidence?: OperationEvidence
 }
 
+export type CtrlStaleBindingReason = 'binding-lost' | 'binding-changed' | 'ref-unresolved'
+
+export interface CtrlStaleBinding {
+  observation: CtrlObservation
+  proposal: BindingProposal
+}
+
 export type CtrlDispatchResult =
   | (CtrlDispatchFacts & { status: Exclude<CtrlStatus, 'refused'> })
-  | (CtrlDispatchFacts & { status: 'refused'; reason: CtrlRefusalReason })
+  | (CtrlDispatchFacts & {
+      status: 'refused'
+      reason: Exclude<CtrlRefusalReason, 'ref-unresolved'>
+    })
+  | (CtrlDispatchFacts & {
+      status: 'refused'
+      reason: CtrlStaleBindingReason
+      staleBinding: CtrlStaleBinding
+    })
+
+export type CtrlStaleBindingResult = Extract<CtrlDispatchResult, { staleBinding: CtrlStaleBinding }>
 
 export interface CtrlObserveOptions {
   // Absent, the adapter is observed once.
@@ -92,6 +110,8 @@ export interface CtrlDispatchContext {
   screen?: ScreenState
   // Absent, nothing is debited.
   meter?: CtrlActionMeter
+  // How to observe after a lost or changed binding; absent, a dispatch returns the plain refusal.
+  staleBindingObserve?: { settle?: { maxPolls: number; intervalMs: number }; screenshot?: boolean }
   // A second send of an action already routed once: no desired-state check, no value branch.
   resend?: boolean
 }
