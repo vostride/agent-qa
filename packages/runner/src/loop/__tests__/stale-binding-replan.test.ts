@@ -18,6 +18,7 @@ import type { CacheablePlannedAction, CachedPlanValue } from '../../cache/port.j
 import { executeStep } from '../index.js'
 import { composeTurnMessages } from '../prompts.js'
 import { renderStaleBindingBlock, type StaleBindingLane } from '../stale-binding.js'
+import type { StepLimitMeter } from '../step-limits.js'
 import { renderStepRecord, type VerifierStepRecord } from '../step-record.js'
 import type { ActionPlan, Planner, StepContext, Verifier } from '../types.js'
 import { scriptedVerification } from '../../testing/condition-verdicts.js'
@@ -473,5 +474,154 @@ describe('a ref the adapter cannot find goes to one planning turn', () => {
       knowledgeBudgets: BUDGETS,
     })
     expect(absent.getCautions).toHaveBeenCalledOnce()
+  })
+})
+
+const DRAG_PRIOR = screenOf([
+  { role: 'button', name: 'Card' },
+  { role: 'button', name: 'Drop A' },
+])
+const CARD = refNamed(DRAG_PRIOR, 'Card')
+const DROP = refNamed(DRAG_PRIOR, 'Drop A')
+// The drop target is listed but no longer in the ref map, so the gate does not find its ref.
+const UNMAPPED: ScreenState = {
+  ...DRAG_PRIOR,
+  refMap: Object.fromEntries(Object.entries(DRAG_PRIOR.refMap).filter(([ref]) => ref !== DROP)),
+}
+const DRAG_FRESH = screenOf([
+  { role: 'button', name: 'Banner' },
+  { role: 'button', name: 'Card' },
+  { role: 'button', name: 'Promo' },
+  { role: 'button', name: 'Drop A' },
+])
+const GATE_MISS = `Ref "${DROP}" is not in the current screen snapshot for tool "drag".`
+
+// The gate grounds fromRef by its ref, and a bare toRef has no target to fall back on.
+const dragOntoDrop = plan({
+  type: 'drag',
+  fromRef: CARD,
+  fromTarget: { role: 'button', name: 'Card' },
+  toRef: DROP,
+})
+const reissued = plan({
+  type: 'drag',
+  fromRef: refNamed(DRAG_FRESH, 'Card'),
+  toRef: refNamed(DRAG_FRESH, 'Drop A'),
+})
+
+// The page re-renders while the first plan is made; nothing is sent to it before that.
+function gateRun(
+  prior: ScreenState,
+  turns: ActionPlan[] = [dragOntoDrop, reissued],
+  extra: Record<string, unknown> = {},
+) {
+  const page = { rerendered: false }
+  const a = adapter(prior, DRAG_FRESH, [OK], {
+    async observe() {
+      return page.rerendered ? DRAG_FRESH : prior
+    },
+  })
+  const sentAtPlan: number[] = []
+  const debitedAtPlan: number[] = []
+  const planner = recordingPlanner(turns)
+  const rerendering: Planner = {
+    async plan(step, screen, context) {
+      sentAtPlan.push(a.executed.length)
+      debitedAtPlan.push((context.planningCallGate as StepLimitMeter).snapshot().actionsUsed)
+      const planned = await planner.plan(step, screen, context)
+      page.rerendered = true
+      return planned
+    },
+  }
+  const misses: string[] = []
+  const inner = createCtrlSession(a)
+  const session: CtrlSession = {
+    ...loggedSession(inner, []),
+    async reportRefMiss(action, error, context) {
+      misses.push(error)
+      return inner.reportRefMiss(action, error, context)
+    },
+  }
+  return {
+    a,
+    planner,
+    sentAtPlan,
+    debitedAtPlan,
+    misses,
+    result: run(a, rerendering, { session, ...extra }),
+  }
+}
+
+describe('a ref the gate does not find goes to one planning turn', () => {
+  it('sends nothing, debits nothing and plans once on the screen the core returned', async () => {
+    const run = gateRun(UNMAPPED)
+    const result = await run.result
+
+    expect(run.misses).toEqual([GATE_MISS])
+    expect(run.sentAtPlan).toEqual([0, 0])
+    expect(run.debitedAtPlan).toEqual([0, 0])
+    expect(run.planner.turns).toHaveLength(2)
+    expect(run.planner.turns[1]!.screen.elements).toEqual(DRAG_FRESH.elements)
+    expect(result.status).toBe('passed')
+  })
+
+  it("records the core's result for the refused sub-action", async () => {
+    const records: VerifierStepRecord[] = []
+    const verifier: Verifier = {
+      async verify(...args: Parameters<Verifier['verify']>) {
+        const [step, , after, action] = args
+        records.push(args[10]!)
+        return {
+          verification: scriptedVerification({ step, after, action, pass: true, reasoning: 'ok' }),
+        }
+      },
+    }
+    const result = await gateRun(UNMAPPED, undefined, { verifier }).result
+
+    const refused = result.evidence?.subActions[0]?.result
+    expect(refused?.success).toBe(false)
+    expect(refused?.error).toBe(GATE_MISS)
+    expect(refused?.metadata?.['binding']).toMatchObject({
+      outcome: 'ref-unresolved',
+      inputSent: false,
+    })
+    expect(renderStepRecord(records.at(-1)!).actions).toContain(
+      `1. drag from ref="${CARD}" to ref="${DROP}" → refused (nothing was sent): ${GATE_MISS}`,
+    )
+  })
+
+  it('proposes the one match for a listed element and says an unlisted one cannot be compared', async () => {
+    const listed = gateRun(UNMAPPED)
+    const listedResult = await listed.result
+    const proposal = {
+      fromRef: refNamed(DRAG_FRESH, 'Card'),
+      toRef: refNamed(DRAG_FRESH, 'Drop A'),
+    }
+    expect(listedResult.evidence?.subActions[0]?.result.metadata?.['binding']).toMatchObject({
+      proposal,
+    })
+    const freshRefs = listed.planner.turns[1]!.screen.elements.map((element) => element.ref)
+    expect(freshRefs).toEqual(expect.arrayContaining(Object.values(proposal)))
+    expect(listed.planner.turns[1]!.context.staleBinding).toContain(
+      `fromRef → ${proposal.fromRef}, toRef → ${proposal.toRef}.`,
+    )
+
+    const unlisted = screenOf([{ role: 'button', name: 'Card' }])
+    const neither = gateRun(unlisted)
+    const neitherResult = await neither.result
+    const binding = neitherResult.evidence?.subActions[0]?.result.metadata?.['binding']
+    expect(binding).not.toHaveProperty('proposal')
+    expect(binding).not.toHaveProperty('heal')
+    expect(neither.planner.turns[1]!.context.staleBinding).toContain(
+      'The element the action named could not be compared with the current screen.',
+    )
+  })
+
+  it('costs one action and two planning calls when the re-issued drag succeeds', async () => {
+    const run = gateRun(UNMAPPED)
+    const result = await run.result
+
+    expect(run.a.executed).toEqual([reissued.action])
+    expect(result.evidence?.limitUsage).toMatchObject({ actionsUsed: 1, planningCallsUsed: 2 })
   })
 })

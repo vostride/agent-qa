@@ -1499,18 +1499,22 @@ export async function executeStep(
     const abortAfterExecute = checkAbort()
     if (abortAfterExecute) return abortAfterExecute
 
-    // 3a. A ref the adapter could not find on a live turn sends nothing more: the core observes
-    // afresh and the next turn plans on that observation.
+    // 3a. A ref the gate or the adapter could not find on a live turn sends nothing more: the
+    // core observes afresh and the next turn plans on that observation.
     let staleBinding: CtrlStaleBinding | undefined
-    const refMiss = !cached
+    const liveRefTurn = !cached
       && !procedureReplayed
       && unresolvedEnding === undefined
       && firstRefField(normalizedAction) !== undefined
-      && coreStatus === 'failed'
-      && execError !== undefined
-      && isRefResolutionFailure(execError)
-      ? execError
-      : undefined
+    const gateRefMiss = liveRefTurn && gateForcedRefMiss ? gateForcedError : undefined
+    const refMiss = gateRefMiss ?? (
+      liveRefTurn
+        && coreStatus === 'failed'
+        && execError !== undefined
+        && isRefResolutionFailure(execError)
+        ? execError
+        : undefined
+    )
     if (refMiss !== undefined) {
       let reported: CtrlStaleBindingResult
       try {
@@ -1529,9 +1533,15 @@ export async function executeStep(
       }
       staleBinding = reported.staleBinding
       coreStatus = reported.status
-      // The failed send keeps its own result; the core adds what it found.
-      const binding: unknown = reported.result.metadata?.['binding']
-      execResult = { ...execResult, metadata: { ...(execResult.metadata ?? {}), binding } }
+      if (gateRefMiss !== undefined) {
+        // Nothing was dispatched, so the core's result is the record.
+        execResult = reported.result
+        execError = reported.error
+      } else {
+        // The failed send keeps its own result; the core adds what it found.
+        const binding: unknown = reported.result.metadata?.['binding']
+        execResult = { ...execResult, metadata: { ...(execResult.metadata ?? {}), binding } }
+      }
     }
 
     // 3b. Heal once per action by re-finding every ref lane strictly in a fresh observation.
