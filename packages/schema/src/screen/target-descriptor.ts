@@ -29,4 +29,6 @@ export interface GroundingEvidence {
   attempts: GroundingAttempt[]
   // Redacted like the descriptor; `row` is absent when the planner stated no row words.
   stated?: { role?: string; name: string; row?: string }
+  // Only ever true: the action used the ref a stale-binding result proposed.
+  usedProposedRef?: true
 }
