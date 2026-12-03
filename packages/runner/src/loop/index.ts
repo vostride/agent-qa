@@ -1617,7 +1617,7 @@ export async function executeStep(
     }
 
     // setVariable with stepComplete skips verification: the runner sets the variable itself.
-    if (action.type === 'setVariable' && rawPlan.stepComplete) {
+    if (action.type === 'setVariable' && rawPlan.stepComplete && execError === undefined) {
       recorder.recordSubAction({
         plan: reasoning,
         ...recordedPair,
