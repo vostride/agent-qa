@@ -2,7 +2,7 @@
 
 import type { JSHandle, Page } from 'playwright-core'
 import type { ActionResult } from '@vostride/agent-qa-ctrl/adapter'
-import { buildScreenState, rowTextOf } from '@vostride/agent-qa-ctrl'
+import { buildScreenState, rowTextOf, sameRow } from '@vostride/agent-qa-ctrl'
 import { parseAriaSnapshot } from './observer.js'
 import type { RefMap } from './types.js'
 
@@ -154,7 +154,7 @@ export async function checkBinding(
     current === undefined
     || current.role !== entry.role
     || tidy(current.name) !== tidy(entry.name)
-    || tidy(rowTextOf(current, state.elements)) !== tidy(entry.rowText)
+    || !sameRow(rowTextOf(current, state.elements), entry.rowText)
   ) {
     return { outcome: 'binding-changed' }
   }
