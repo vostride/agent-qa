@@ -238,11 +238,7 @@ async function dispatchAssertValue(
   const sent = await send(adapter, action, context)
   if (!sent.verdict.result.success) return sent.verdict
   const mask = (value: string) => redactSecretValue(value, context.secretRedactor)
-  const av = redactSecretValue(action, context.secretRedactor) as {
-    source?: unknown
-    expr?: unknown
-    op?: unknown
-  }
+  const av = action as { source?: unknown; expr?: unknown; op?: unknown }
   const source = typeof av.source === 'string'
     ? av.source
     : (av.expr !== undefined ? 'expr' : 'unknown')
@@ -259,8 +255,8 @@ async function dispatchAssertValue(
   const maskedActual = assertValueReadText(source, maskedRead).actual
   const recordedActual = typeof maskedActual === 'string' ? mask(maskedActual) : maskedActual
   const recordedOutcome: AssertValueResult = {
-    source: outcome.source,
-    op: outcome.op,
+    source: mask(outcome.source),
+    op: mask(outcome.op) as AssertValueOp,
     passed: outcome.passed,
     ...(outcome.expected !== undefined ? { expected: mask(outcome.expected) } : {}),
     ...(recordedActual !== undefined ? { actual: recordedActual } : {}),
@@ -270,7 +266,8 @@ async function dispatchAssertValue(
   if (recordedOutcome.passed) {
     return { status: 'dispatched', result: { success: true, metadata } }
   }
-  const failMsg = `assertValue on source "${source}" (${recordedOutcome.op}) did not hold — `
+  const failMsg =
+    `assertValue on source "${recordedOutcome.source}" (${recordedOutcome.op}) did not hold — `
     + 're-observe or declare the step failed via stepFailed.'
   return { status: 'failed', result: { success: false, error: failMsg, metadata }, error: failMsg }
 }
@@ -280,8 +277,7 @@ async function dispatchUniqueValue(
   action: Action,
   context: CtrlDispatchContext,
 ): Promise<CtrlDispatchVerdict> {
-  const planned = redactSecretValue(action, context.secretRedactor) as { prefix?: unknown }
-  const prefix = String(planned.prefix ?? '')
+  const prefix = String((action as { prefix?: unknown }).prefix ?? '')
   const generator = context.uniqueValueGenerator ?? defaultUniqueValueGenerator
   const minted = mintUniqueValue({ prefix }, generator)
   const uv = readUniqueValueMeta(minted)
@@ -289,7 +285,7 @@ async function dispatchUniqueValue(
     const { sink, actionIndex } = context.workingMemory
     sink.capture(
       [{
-        key: prefix,
+        key: redactSecretValue(prefix, context.secretRedactor),
         value: redactSecretValue(uv.value, context.secretRedactor),
         kind: 'extracted-value',
         provenance: 'toolResult',
@@ -310,11 +306,9 @@ async function dispatchStorageState(
   action: Action,
   context: CtrlDispatchContext,
 ): Promise<CtrlDispatchVerdict> {
-  const planned = redactSecretValue(action, context.secretRedactor) as {
-    op?: unknown
-    name?: unknown
-  }
+  const planned = action as { op?: unknown; name?: unknown }
   const name = String(planned.name ?? '')
+  const mask = (value: string) => redactSecretValue(value, context.secretRedactor)
   const unavailable: CtrlDispatchVerdict = {
     status: 'refused',
     reason: 'storage-state-unavailable',
@@ -326,13 +320,13 @@ async function dispatchStorageState(
     const read = (await send(adapter, action, context)).verdict
     if (!read.result.success) return read
     const ref = await context.storageState.save(name, read.result.data)
-    const storageState = { name: ref.name, fingerprint: ref.fingerprint }
+    const storageState = { name: mask(ref.name), fingerprint: mask(ref.fingerprint) }
     return { status: 'dispatched', result: { success: true, metadata: { storageState } } }
   }
   const blob = await context.storageState.load(name)
   if (blob === undefined) {
     const missing =
-      `storageState "${name}" not found under the run's .agent-qa/storage-states directory.`
+      `storageState "${mask(name)}" not found under the run's .agent-qa/storage-states directory.`
     return {
       status: 'refused',
       reason: 'storage-state-not-found',
@@ -346,7 +340,7 @@ async function dispatchStorageState(
   } as unknown as Action
   const read = (await send(adapter, executed, context)).verdict
   const result: ActionResult = read.result.success
-    ? { success: true, metadata: { storageState: { name } } }
+    ? { success: true, metadata: { storageState: { name: mask(name) } } }
     : { success: false, ...(read.result.error !== undefined ? { error: read.result.error } : {}) }
   return { ...read, result }
 }

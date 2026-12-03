@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { Action } from '@vostride/agent-qa-schema'
 
+import { SecretRedactor, SecretStore } from '../../secrets.js'
 import type { StorageStatePort } from '../../storage-state/port.js'
 import { createCtrlSession } from '../session.js'
 import { makeFakeAdapter } from './fake-adapter.js'
@@ -172,6 +173,83 @@ describe('a storage-state restore', () => {
     })
     expect(fake.executed).toHaveLength(1)
     expect(JSON.stringify(dispatched)).not.toContain(MARKER)
+  })
+})
+
+describe("a declared secret's value chooses no storage-state branch", () => {
+  function declaring(name: string, value: string) {
+    const secretStore = new SecretStore({ [name]: value })
+    return { secretStore, secretRedactor: new SecretRedactor(secretStore) }
+  }
+
+  it('saves when a declared secret has the value save', async () => {
+    const fake = makeFakeAdapter({ executeResult: { success: true, data: BLOB } })
+    const store = recordingStore('authed')
+    const session = createCtrlSession(fake.adapter)
+
+    const dispatched = await session.dispatch(save, {
+      decidedBy: 'agent-qa-loop',
+      storageState: store,
+      ...declaring('SAVE_WORD', 'save'),
+    })
+
+    expect(fake.executed.map((call) => call.action)).toStrictEqual([save])
+    expect(store.saves).toStrictEqual([['authed', BLOB]])
+    expect(dispatched).toStrictEqual({
+      status: 'dispatched',
+      ...loop,
+      result: {
+        success: true,
+        metadata: { storageState: { name: 'authed', fingerprint: 'fp-authed' } },
+      },
+    })
+  })
+
+  it('hands the store the planned name and records it masked when it is a secret', async () => {
+    const loads: string[] = []
+    const saves: string[] = []
+    const store: StorageStatePort = {
+      async save(name) {
+        saves.push(name)
+        return { name, fingerprint: `fp-${name}` }
+      },
+      async load(name) {
+        loads.push(name)
+        return undefined
+      },
+    }
+    const session = createCtrlSession(
+      makeFakeAdapter({ executeResult: { success: true, data: BLOB } }).adapter,
+    )
+    const context = {
+      decidedBy: 'agent-qa-loop',
+      storageState: store,
+      ...declaring('STATE_NAME', 'authed'),
+    } as const
+
+    const saved = await session.dispatch(save, context)
+    const restored = await session.dispatch(restore('authed'), context)
+
+    expect(saves).toStrictEqual(['authed'])
+    expect(loads).toStrictEqual(['authed'])
+    expect(saved).toStrictEqual({
+      status: 'dispatched',
+      ...loop,
+      result: {
+        success: true,
+        metadata: {
+          storageState: { name: '[secret:STATE_NAME]', fingerprint: 'fp-[secret:STATE_NAME]' },
+        },
+      },
+    })
+    expect(restored).toStrictEqual({
+      status: 'refused',
+      reason: 'storage-state-not-found',
+      ...loop,
+      result: { success: false, error: notFound('[secret:STATE_NAME]') },
+      error: notFound('[secret:STATE_NAME]'),
+    })
+    expect(JSON.stringify([saved, restored])).not.toContain('authed')
   })
 })
 

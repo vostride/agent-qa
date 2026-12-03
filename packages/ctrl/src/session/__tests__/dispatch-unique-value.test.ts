@@ -100,6 +100,35 @@ describe('the working-memory entry of a minted value', () => {
     expect(dispatched.status).toBe('dispatched')
   })
 
+  it('mints with the planned prefix and captures it masked when it is a secret', async () => {
+    const secretStore = new SecretStore({ PREFIX: 'user_' })
+    const sink = recordingSink()
+    const session = createCtrlSession(makeFakeAdapter().adapter)
+
+    const dispatched = await session.dispatch(uniqueValue, {
+      decidedBy: 'agent-qa-loop',
+      secretRedactor: new SecretRedactor(secretStore),
+      uniqueValueGenerator: () => '7Q2X',
+      workingMemory: { sink, actionIndex: 0 },
+    })
+
+    expect(dispatched).toStrictEqual({ status: 'dispatched', ...loop, result: minted('user_7Q2X') })
+    expect(sink.calls).toStrictEqual([
+      {
+        entries: [
+          {
+            key: '[secret:PREFIX]',
+            value: '[secret:PREFIX]7Q2X',
+            kind: 'extracted-value',
+            provenance: 'toolResult',
+            stepIndex: 0,
+          },
+        ],
+        ctx: { step: 0 },
+      },
+    ])
+  })
+
   it('still dispatches with no working memory bound', async () => {
     const session = createCtrlSession(makeFakeAdapter().adapter)
 
