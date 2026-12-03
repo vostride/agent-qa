@@ -9,6 +9,7 @@ export interface MemberUseBlocks {
 
 export interface MemberRunSettings {
   retries: number
+  testTimeout?: number
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -28,7 +29,11 @@ export function resolveMemberRunSettings(
     flags,
   )
   const retries = merged['retries']
+  const testTimeout = asRecord(merged['timeout'])?.['test']
   return {
     retries: typeof retries === 'number' && Number.isInteger(retries) && retries >= 0 ? retries : 0,
+    ...(typeof testTimeout === 'number' && Number.isFinite(testTimeout) && testTimeout > 0
+      ? { testTimeout }
+      : {}),
   }
 }

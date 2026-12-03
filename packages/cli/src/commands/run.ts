@@ -4109,7 +4109,10 @@ export async function produceSuiteRunMembers(
             evidenceArtifacts: ctx.evidenceArtifacts,
             captureScreenshots: suiteConfig.captureScreenshots,
             accessibility: suiteConfig.accessibility,
-            timeouts: suiteConfig.timeouts,
+            // Only the member's test timeout replaces the suite's; step and navigation stay the suite's.
+            timeouts: memberSettings.testTimeout === undefined
+              ? suiteConfig.timeouts
+              : { ...suiteConfig.timeouts, test: memberSettings.testTimeout },
             logger: suiteConfig.logger,
             logCapture: suiteConfig.logCapture,
             vision: suiteConfig.vision,
