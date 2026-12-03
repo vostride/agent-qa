@@ -31,6 +31,7 @@ import type {
   Ref,
   ScreenState,
 } from '@vostride/agent-qa-schema'
+import type { WebPlatformAdapter } from '../../adapter.js'
 
 /** The ref of the nth element with this role and accessible name, or a thrown error. */
 export function refFor(screen: ScreenState, role: string, name: string, nth = 0): Ref {
@@ -197,6 +198,53 @@ function countingAdapter(adapter: PlatformAdapter, executed: Action[]): Platform
       return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value
     },
   })
+}
+
+export type PageChange = (
+  page: NonNullable<ReturnType<WebPlatformAdapter['getPage']>>,
+) => Promise<void>
+
+export interface Changing<Log> {
+  adapter: WebPlatformAdapter
+  /** The adapter's own result for the first dispatch. */
+  firstResult: () => Awaited<ReturnType<WebPlatformAdapter['execute']>> | undefined
+  /** The page's own log, read right after the first dispatch returned. */
+  logAfterFirst: () => Log | undefined
+}
+
+// Changes the page once, right before the first dispatch reaches the adapter.
+export function changingBeforeDispatch<Log>(
+  web: WebPlatformAdapter,
+  change: PageChange,
+  readLog: (web: WebPlatformAdapter) => Promise<Log>,
+): Changing<Log> {
+  let changed = false
+  let firstResult: Awaited<ReturnType<WebPlatformAdapter['execute']>> | undefined
+  let logAfterFirst: Log | undefined
+  const proxy = new Proxy(web, {
+    get(target, property) {
+      if (property === 'execute') {
+        return async (action: Action, options?: ExecuteOptions) => {
+          if (changed) return target.execute(action as never, options)
+          changed = true
+          await change(target.getPage()!)
+          const result = await target.execute(action as never, options)
+          firstResult = result
+          logAfterFirst = await readLog(target)
+          return result
+        }
+      }
+      const value: unknown = Reflect.get(target, property, target)
+      return typeof value === 'function'
+        ? (value as (...args: unknown[]) => unknown).bind(target)
+        : value
+    },
+  })
+  return {
+    adapter: proxy,
+    firstResult: () => firstResult,
+    logAfterFirst: () => logAfterFirst,
+  }
 }
 
 export async function runScriptedStep(options: {
