@@ -74,6 +74,7 @@ describe('a proposal needs exactly one element with the same role, exact name an
     expect(proposeBinding(click('e2'), planned, fresh)).toEqual<BindingProposal>({
       kind: 'proposed',
       refs: { ref: asRef('e4') },
+      rowsCompared: false,
     })
   })
 
@@ -87,6 +88,7 @@ describe('a proposal needs exactly one element with the same role, exact name an
     expect(proposeBinding(drag('e1', 'e2'), planned, fresh)).toEqual<BindingProposal>({
       kind: 'proposed',
       refs: { fromRef: asRef('e5'), toRef: asRef('e6') },
+      rowsCompared: true,
     })
   })
 
@@ -158,6 +160,7 @@ describe('a proposal needs exactly one element with the same role, exact name an
     expect(proposeForRows(undefined, undefined)).toEqual<BindingProposal>({
       kind: 'proposed',
       refs: { ref: asRef('e12') },
+      rowsCompared: false,
     })
   })
 
@@ -166,6 +169,27 @@ describe('a proposal needs exactly one element with the same role, exact name an
     expect(proposeForRows('Work  7 Elm\tStreet', 'Work 7 Elm Street')).toEqual<BindingProposal>({
       kind: 'proposed',
       refs: { ref: asRef('e12') },
+      rowsCompared: true,
+    })
+  })
+
+  it('says a row was compared only when every planned element is in a known row', () => {
+    const inRow = proposeForRows('Work 7 Elm Street', 'Work 7 Elm Street')
+    const inNoRow = proposeForRows(undefined, undefined)
+    const planned = [...rowWithButton(1, 'Work 7 Elm Street'), element('e5', 'button', 'Bin')]
+    const fresh = [
+      BANNER,
+      ...rowWithButton(11, 'Work 7 Elm Street'),
+      element('e15', 'button', 'Bin'),
+    ]
+    const oneOfTwo = proposeBinding(drag('e2', 'e5'), planned, fresh)
+
+    expect(inRow).toMatchObject({ kind: 'proposed', rowsCompared: true })
+    expect(inNoRow).toMatchObject({ kind: 'proposed', rowsCompared: false })
+    expect(oneOfTwo).toEqual<BindingProposal>({
+      kind: 'proposed',
+      refs: { fromRef: asRef('e12'), toRef: asRef('e15') },
+      rowsCompared: false,
     })
   })
 
@@ -212,6 +236,7 @@ describe('a proposal needs exactly one element with the same role, exact name an
     expect(proposeBinding(click('e4'), planned, fresh)).toEqual<BindingProposal>({
       kind: 'proposed',
       refs: { ref: asRef('e5') },
+      rowsCompared: true,
     })
   })
 })

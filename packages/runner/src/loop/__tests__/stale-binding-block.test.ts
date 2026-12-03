@@ -21,7 +21,11 @@ const nextButton: StaleBindingLane = {
   element: { role: 'button', name: 'Next', row: 'Step 1 of 3' },
 }
 
-const proposedOne: BindingProposal = { kind: 'proposed', refs: { ref: asRef('e31') } }
+const proposedOne: BindingProposal = {
+  kind: 'proposed',
+  refs: { ref: asRef('e31') },
+  rowsCompared: true,
+}
 
 function clickBlock(proposal: BindingProposal): string {
   return renderStaleBindingBlock({
@@ -91,7 +95,39 @@ describe('what the planner is told after a stale-binding result', () => {
     )
   })
 
-  it('names both lanes of a two-lane action and proposes one ref for each', () => {
+  it('says no row was compared for an element in no row, and keeps the three ways on', () => {
+    const block = renderStaleBindingBlock({
+      subActionNumber: 2,
+      action: click,
+      lanes: [{ lane: 'ref', ref: 'e12', element: { role: 'button', name: 'Next' } }],
+      proposal: { kind: 'proposed', refs: { ref: asRef('e31') }, rowsCompared: false },
+      mask: unmasked,
+    })
+
+    expect(block).toBe(
+      [
+        'THE TARGET CHANGED BEFORE THE ACTION WAS SENT. Nothing was sent.',
+        'Sub-action 2 named ref e12. That element was replaced or changed after the screen was '
+          + 'observed.',
+        'The element as it was observed:',
+        APP_OBSERVED_DATA_OPEN,
+        'ref e12: button "Next"',
+        APP_OBSERVED_DATA_CLOSE,
+        'Planned action: {"type":"click","ref":"e12"}',
+        'On the current screen exactly one element has the same role and exact name: ref e31. '
+          + 'Neither element is in a row, so nothing else was compared: it may be a different '
+          + 'element.',
+        'The current screen is below and may differ from the one the action was planned on.',
+        'You may:',
+        '- send the same action on ref e31, if it is still the element you mean '
+          + '(nothing was sent, so this repeats no attempt);',
+        '- choose another action for the current screen;',
+        '- end the step as infeasible.',
+      ].join('\n'),
+    )
+  })
+
+  it('says no row was compared for a two-lane action with an element in no row', () => {
     const block = renderStaleBindingBlock({
       subActionNumber: 4,
       action: drag,
@@ -99,7 +135,35 @@ describe('what the planner is told after a stale-binding result', () => {
         { lane: 'fromRef', ref: 'e3', element: { role: 'listitem', name: 'Milk' } },
         { lane: 'toRef', ref: 'e9', element: { role: 'list', name: 'Basket' } },
       ],
-      proposal: { kind: 'proposed', refs: { fromRef: asRef('e31'), toRef: asRef('e40') } },
+      proposal: {
+        kind: 'proposed',
+        refs: { fromRef: asRef('e31'), toRef: asRef('e40') },
+        rowsCompared: false,
+      },
+      mask: unmasked,
+    })
+
+    expect(block).toContain(
+      'On the current screen, by the same role and exact name, exactly one element matches each: '
+        + 'fromRef → e31, toRef → e40. At least one of them is in no row, so nothing else was '
+        + 'compared for it: it may be a different element.\n',
+    )
+    expect(block).toContain('- send the same action on those refs, if they are still the elements')
+  })
+
+  it('names both lanes of a two-lane action and proposes one ref for each', () => {
+    const block = renderStaleBindingBlock({
+      subActionNumber: 4,
+      action: drag,
+      lanes: [
+        { lane: 'fromRef', ref: 'e3', element: { role: 'listitem', name: 'Milk', row: 'Milk 2' } },
+        { lane: 'toRef', ref: 'e9', element: { role: 'list', name: 'Basket', row: 'Basket 3' } },
+      ],
+      proposal: {
+        kind: 'proposed',
+        refs: { fromRef: asRef('e31'), toRef: asRef('e40') },
+        rowsCompared: true,
+      },
       mask: unmasked,
     })
 
@@ -110,8 +174,8 @@ describe('what the planner is told after a stale-binding result', () => {
           + 'or changed after the screen was observed.',
         'The elements as they were observed:',
         APP_OBSERVED_DATA_OPEN,
-        'fromRef e3: listitem "Milk"',
-        'toRef e9: list "Basket"',
+        'fromRef e3: listitem "Milk", in row "Milk 2"',
+        'toRef e9: list "Basket", in row "Basket 3"',
         APP_OBSERVED_DATA_CLOSE,
         'Planned action: {"type":"drag","fromRef":"e3","toRef":"e9"}',
         'On the current screen, by the same role, exact name and row, exactly one element '

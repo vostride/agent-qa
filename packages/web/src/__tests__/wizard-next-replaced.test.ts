@@ -129,7 +129,9 @@ describe('a single-page wizard whose Next is replaced before dispatch', () => {
     expect(replan!.sent).toEqual([])
     expect(replan!.heading).toBe('Step 2 of 3')
     expect(replan!.staleBinding).toContain(
-      `exactly one element has the same role, exact name and row: ref ${replan!.next}.`,
+      `exactly one element has the same role and exact name: ref ${replan!.next}. `
+        + 'Neither element is in a row, so nothing else was compared: it may be a different '
+        + 'element.',
     )
 
     expect(run.result.status).toBe('passed')
