@@ -78,7 +78,7 @@ const replaceWithTwoOkays = (page: Page) => page.evaluate(() => {
 
 interface Changing {
   adapter: WebPlatformAdapter
-  /** The adapter's result for the first dispatch, before any heal. */
+  /** The adapter's own result for the first dispatch. */
   firstResult: () => Awaited<ReturnType<WebPlatformAdapter['execute']>> | undefined
 }
 
@@ -247,16 +247,20 @@ describe('two identical Okay buttons', () => {
     expect(run.result.status).toBe('failed')
   }, 90_000)
 
-  it('heal path: a replaced Okay is not provably either', async () => {
+  it('a replaced Okay is not provably either', async () => {
     const web = await open(ONE_OKAY_PAGE)
     const changing = changingBeforeDispatch(web, replaceWithTwoOkays)
+    const replans: { staleBinding?: string; failureContext?: string }[] = []
     const planner = scriptedPlanner([
       (screen) => act(
         { type: 'click', ref: refFor(screen, 'button', 'Okay'), target: OKAY },
         true,
         'Click the Okay button',
       ),
-      () => giveUp('the Okay button was replaced by two identical ones'),
+      (_screen, context) => {
+        replans.push({ staleBinding: context.staleBinding, failureContext: context.failureContext })
+        return giveUp('the Okay button was replaced by two identical ones')
+      },
     ])
     const run = await runScriptedStep({
       adapter: changing.adapter,
@@ -277,6 +281,11 @@ describe('two identical Okay buttons', () => {
       heal: 'not-unique',
     })
     expect(planner.calls).toBe(2)
+    expect(replans[0]?.staleBinding).toContain(
+      'On the current screen more than one element has the same role, exact name and row, '
+        + 'so none is proposed.',
+    )
+    expect(replans[0]?.failureContext).toBeUndefined()
     expect(await pageClicks(web)).toEqual([])
     expect(run.result.status).toBe('failed')
   }, 90_000)

@@ -93,6 +93,7 @@ import { withAbort, getTimeoutAbortReason } from '@vostride/agent-qa-ctrl'
 import { redactSecretValue } from '@vostride/agent-qa-ctrl'
 import type {
   CtrlDispatchContext,
+  CtrlDispatchResult,
   CtrlObservation,
   CtrlSession,
   CtrlStaleBinding,
@@ -1431,7 +1432,17 @@ export async function executeStep(
         || (dispatchVerb === 'extractAI' && !!ports.verifier?.extractData))
     ) meter.tryDebitAction()
     // The desired state is judged on the settled screen, so only the first dispatch is handed it.
-    const firstDispatch: CtrlDispatchContext = { ...dispatchContext, screen: screenState, meter }
+    const firstDispatch: CtrlDispatchContext = {
+      ...dispatchContext,
+      screen: screenState,
+      meter,
+      staleBindingObserve: {
+        settle: { maxPolls: settlePolicy.maxPolls, intervalMs: settlePolicy.planIntervalMs },
+        screenshot: true,
+      },
+    }
+    // A lost or changed binding comes back with the core's fresh observation; nothing is resent.
+    let staleBinding: CtrlStaleBinding | undefined
     // Value-bearing evidence is masked before record through recordMask.
     if (gateForcedError !== undefined) {
       execResult = { success: false, error: gateForcedError }
@@ -1460,11 +1471,19 @@ export async function executeStep(
     } else if (dispatchVerb === 'uniqueValue') {
       // The core mints and writes the masked working-memory entry; the loop keeps the raw value.
       const workingMemory = ports.workingMemory
-      const minted = await session.dispatch(normalizedAction, {
-        ...firstDispatch,
-        uniqueValueGenerator: ports.uniqueValueGenerator,
-        ...(workingMemory ? { workingMemory: { sink: workingMemory, actionIndex } } : {}),
-      })
+      let minted: CtrlDispatchResult
+      try {
+        minted = await session.dispatch(normalizedAction, {
+          ...firstDispatch,
+          uniqueValueGenerator: ports.uniqueValueGenerator,
+          ...(workingMemory ? { workingMemory: { sink: workingMemory, actionIndex } } : {}),
+        })
+      } catch (err) {
+        const abortResult = checkAbort()
+        if (abortResult) return abortResult
+        throw err
+      }
+      if ('staleBinding' in minted) staleBinding = minted.staleBinding
       execResult = minted.result
       execError = undefined
       coreStatus = minted.status
@@ -1563,7 +1582,15 @@ export async function executeStep(
       }
     } else if (dispatchVerb === 'assertValue') {
       // The core reads once and compares on the raw read; only the masked outcome comes back.
-      const read = await session.dispatch(normalizedAction, firstDispatch)
+      let read: CtrlDispatchResult
+      try {
+        read = await session.dispatch(normalizedAction, firstDispatch)
+      } catch (err) {
+        const abortResult = checkAbort()
+        if (abortResult) return abortResult
+        throw err
+      }
+      if ('staleBinding' in read) staleBinding = read.staleBinding
       execResult = read.result
       execError = read.error
       coreStatus = read.status
@@ -1586,17 +1613,33 @@ export async function executeStep(
       }
     } else if (dispatchVerb === 'storageState') {
       // The core puts the blob on the executed action only; the recorded action keeps the name.
-      const stored = await session.dispatch(normalizedAction, {
-        ...firstDispatch,
-        storageState: ports.storageState,
-      })
+      let stored: CtrlDispatchResult
+      try {
+        stored = await session.dispatch(normalizedAction, {
+          ...firstDispatch,
+          storageState: ports.storageState,
+        })
+      } catch (err) {
+        const abortResult = checkAbort()
+        if (abortResult) return abortResult
+        throw err
+      }
+      if ('staleBinding' in stored) staleBinding = stored.staleBinding
       execResult = stored.result
       execError = stored.error
       coreStatus = stored.status
       operationEvidence = stored.operationEvidence
     } else {
       // A satisfied desired state comes back with no input, success false and no error.
-      const outcome = await session.dispatch(normalizedAction, firstDispatch)
+      let outcome: CtrlDispatchResult
+      try {
+        outcome = await session.dispatch(normalizedAction, firstDispatch)
+      } catch (err) {
+        const abortResult = checkAbort()
+        if (abortResult) return abortResult
+        throw err
+      }
+      if ('staleBinding' in outcome) staleBinding = outcome.staleBinding
       execResult = outcome.result
       execError = outcome.error
       coreStatus = outcome.status
@@ -1608,7 +1651,6 @@ export async function executeStep(
 
     // 3a. A ref the gate or the adapter could not find sends nothing more: the core observes
     // afresh and the next turn plans on that observation.
-    let staleBinding: CtrlStaleBinding | undefined
     const refTurn = unresolvedEnding === undefined
       && firstRefField(normalizedAction) !== undefined
     const gateRefMiss = refTurn && gateForcedRefMiss ? gateForcedError : undefined
