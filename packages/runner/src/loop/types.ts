@@ -124,7 +124,7 @@ export interface StepContext {
   bulkCompletionPredicate?: string
   failureContext?: string
   // Outcomes decide; screen change is not recorded here.
-  subActionHistory?: { action: string; reasoning?: string; result: 'success' | 'failure' | 'no-input'; error?: string; verifierRejection?: string; data?: string; evidence?: string }[]
+  subActionHistory?: { action: string; reasoning?: string; result: 'success' | 'failure' | 'no-input' | 'refused'; error?: string; verifierRejection?: string; data?: string; evidence?: string }[]
   plannerConfig?: PlannerConfig
   // The step's planning-call meter, bound by the loop before each `plan()` call.
   planningCallGate?: PlanningCallGate
