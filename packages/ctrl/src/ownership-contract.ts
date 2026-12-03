@@ -15,12 +15,14 @@ export const AGENT_QA_CTRL_ALLOWED_RESPONSIBILITIES = [
   'pure compound helpers: action metadata readers, fill re-read, desired state, scroll loops, app-name resolution, value mints, value assertions and saved-file comparison',
   'settling the screen and the abort and timeout helpers of a step or a test',
   'secret templates, their resolution and the redaction of declared secrets',
+  'the control session over one platform adapter, which observes with settle and dispatches one action for a caller that hands in its state, and returns a status, a decider and a verification with every result and an id with every observation',
 ] as const
 export const AGENT_QA_CTRL_FORBIDDEN_RESPONSIBILITIES = [
   'naming a model package (ai, @ai-sdk/*, @vostride/agent-qa-model) or calling a model provider',
   'filesystem, database, or node:* access, and process access beyond reading the host platform for key conversion',
   'concrete platform-adapter implementations',
   'any dependency on the runner, in sources, tests or devDependencies',
+  'deciding what to do next or judging a step',
 ] as const
 export const AGENT_QA_CTRL_EXTERNAL_DEPENDENCIES = ['zod'] as const
 export const AGENT_QA_CTRL_INTERNAL_DEPENDENCIES = ['@vostride/agent-qa-schema'] as const
