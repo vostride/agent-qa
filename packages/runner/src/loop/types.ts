@@ -123,6 +123,8 @@ export interface StepContext {
   // Restated each turn while a do-X-to-all loop runs; absent for other steps.
   bulkCompletionPredicate?: string
   failureContext?: string
+  // The block for the planning turn after a stale-binding result; never under the failure heading.
+  staleBinding?: string
   // Outcomes decide; screen change is not recorded here.
   subActionHistory?: { action: string; reasoning?: string; result: 'success' | 'failure' | 'no-input' | 'refused'; error?: string; verifierRejection?: string; data?: string; evidence?: string }[]
   plannerConfig?: PlannerConfig
