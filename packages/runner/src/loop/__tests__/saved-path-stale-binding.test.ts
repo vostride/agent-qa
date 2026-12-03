@@ -51,8 +51,10 @@ const BINDING_LOST: FirstResult = {
     metadata: { binding: { outcome: 'binding-lost', ref, inputSent: false } },
   }),
   moving: {
-    cached: { plannerCalls: 0, subActions: 1, cacheStatus: 'hit' },
-    procedure: { plannerCalls: 0, subActions: 1 },
+    // The entry is kept, but the re-issued turn is live, so the step is not served from cache.
+    cached: { plannerCalls: 1, subActions: 2, cacheStatus: 'miss' },
+    // The replay carries on, but through one planning turn and a live re-issue.
+    procedure: { plannerCalls: 1, subActions: 2 },
   },
 }
 

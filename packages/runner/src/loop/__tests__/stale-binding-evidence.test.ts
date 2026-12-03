@@ -15,7 +15,7 @@ import {
 } from '@vostride/agent-qa-ctrl'
 import { executeStep } from '../index.js'
 import type { StepResult } from '../../result.js'
-import type { ActionPlan, Planner } from '../types.js'
+import type { ActionPlan, Planner, StepContext } from '../types.js'
 import { makeLoopPorts, makeStepContext } from './loop-harness.js'
 
 function screenOf(nodes: InterimNode[]): ScreenState {
@@ -206,6 +206,44 @@ describe('what a run records of a stale-binding result', () => {
       giveUpAfter(() => plan({ type: 'click', ref: 'e99' })),
     )
     expect(blockOf(unlisted)).toEqual({ outcome: 'ref-unresolved', ref: 'e99', inputSent: false })
+  })
+
+  it('records why nothing is proposed after a lost binding with no match, and keeps its evidence', async () => {
+    const gone = screenOf([
+      { role: 'button', name: 'Banner' },
+      { role: 'button', name: 'Back' },
+    ])
+    const lost: ActionResult = {
+      success: false,
+      error: `binding-lost: ref ${PRIOR_NEXT} is no longer on the page; nothing was sent`,
+      metadata: {
+        binding: { outcome: 'binding-lost', ref: PRIOR_NEXT, inputSent: false },
+        clipboard: [{ source: 'writeText', text: 'ORDER-4471', readBack: 'matched' }],
+      },
+    }
+    const contexts: StepContext[] = []
+    const inner = giveUpAfter()
+    const planner: Planner = {
+      async plan(step, screen, context) {
+        contexts.push({ ...context })
+        return inner.plan(step, screen, context)
+      },
+    }
+    const result = await run(adapter(PRIOR, gone, [lost]), planner)
+
+    expect(blockOf(result)).toEqual({
+      outcome: 'binding-lost',
+      ref: PRIOR_NEXT,
+      inputSent: false,
+      heal: 'absent',
+    })
+    expect(result.evidence?.subActions[0]?.operationEvidence).toEqual({
+      clipboard: [{ source: 'writeText', text: 'ORDER-4471', truncated: false, readBack: 'matched' }],
+    })
+    expect(contexts[1]!.staleBinding).toContain(
+      'On the current screen no element has the same role, exact name and row.',
+    )
+    expect(contexts[1]!.failureContext).toBeUndefined()
   })
 
   it("records a block of the same shape for the gate's ref miss on a live plan", async () => {

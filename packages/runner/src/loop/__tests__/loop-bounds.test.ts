@@ -139,8 +139,8 @@ const THROWING_PORTS: ThrowingPort[] = [
     }),
   },
   {
-    port: "the adapter's observe that looks for a lost element again",
-    message: 'The page closed while the element was looked for again',
+    port: "the adapter's observe after a lost binding",
+    message: 'The page closed while it was observed after a lost binding',
     ports: (fail) => ports({
       adapter: observeFailingOnceExecuted(fail, {
         executeResults: [{

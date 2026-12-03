@@ -86,22 +86,31 @@ describe("which actions are debited from the step's action budget", () => {
     expect(result.evidence?.limitUsage).toMatchObject({ actionsUsed: 0 })
   })
 
-  it('an action whose lost binding heals costs a second debit', async () => {
+  it('a lost binding costs one debit, and the action the planner re-issues its own', async () => {
     const bindingLost: ActionResult = {
       success: false,
       error: 'binding-lost: ref e2 is no longer on the page; nothing was sent',
       metadata: { binding: { outcome: 'binding-lost', ref: 'e2', inputSent: false } },
     }
-    const { adapter, calls, executed } = loggingAdapter([bindingLost, { success: true }])
+    const { adapter, executed } = loggingAdapter([bindingLost, { success: true }])
+    const inner = makePlanner([makeActionPlan(), makeActionPlan()])
+    let plannerCalls = 0
     const result = await executeStep(
       'Click the Log in button',
-      ports({ adapter, planner: makePlanner([makeActionPlan(), giveUp]) }),
+      ports({
+        adapter,
+        planner: {
+          plan(...args) {
+            plannerCalls++
+            return inner.plan(...args)
+          },
+        },
+      }),
       makeStepContext(),
     )
 
-    const firstExecute = calls.indexOf('execute')
     expect(executed).toHaveLength(2)
-    expect(calls.slice(firstExecute + 1, firstExecute + 3)).toEqual(['observe', 'execute'])
+    expect(plannerCalls).toBe(2)
     expect(result.status).toBe('passed')
     expect(result.evidence?.limitUsage).toMatchObject({ actionsUsed: 2 })
   })

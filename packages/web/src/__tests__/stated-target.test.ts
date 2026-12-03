@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Action, ExecuteOptions, PlannerConfig } from '@vostride/agent-qa-runner'
+import { readBindingOutcomeMeta } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
 import {
   act,
@@ -406,7 +407,7 @@ describe('a stated target is checked against its ref', () => {
     expect(refusalOf(run)).toBeUndefined()
   }, 60_000)
 
-  it('a contradiction on the heal path is refused naming both identities', async () => {
+  it('a lone control replaced by one inside a row is not proposed, and nothing is clicked', async () => {
     const web = await open(LONE_EDIT_PAGE)
     const planner = scriptedPlanner([
       (screen) => act(
@@ -432,24 +433,10 @@ describe('a stated target is checked against its ref', () => {
     expect(run.executed).toHaveLength(1)
     const first = run.result.evidence!.subActions[0]
     expect(first.result.success).toBe(false)
-    expect(first.result.error).toMatch(/^target-mismatch: /)
-    expect(first.result.error).toContain('"7 Elm Street"')
-    expect(first.result.error).toContain('1 Home Street')
-    const refusal = refusalOf(run)
-    expect(refusal).toMatchObject({
-      kind: 'target-mismatch',
-      lane: 'ref',
-      path: 'heal',
-      stated: { role: 'button', name: 'Edit label', row: '7 Elm Street' },
-      observed: { role: 'button', name: 'Edit label' },
-      reasons: ['row'],
-      rowStated: true,
+    expect(readBindingOutcomeMeta(first.result)).toMatchObject({
       inputSent: false,
+      heal: 'absent',
     })
-    const observed = refusal?.['observed'] as { row?: string } | undefined
-    expect(observed?.row).toContain('1 Home Street')
-    const attempts = first.grounding?.attempts ?? []
-    expect(attempts.at(-1)).toMatchObject({ stage: 'tree-search', outcome: 'resolved' })
     expect(run.result.evidence?.limitUsage?.actionsUsed).toBe(1)
     expect(planner.calls).toBe(2)
   }, 60_000)
