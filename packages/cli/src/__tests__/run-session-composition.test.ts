@@ -8,6 +8,7 @@ import {
   computeRunConfigDigests,
   buildRunPorts,
   buildMemberRunConfig,
+  createCtrlSession,
   createSuiteLifecycle,
   resolveRunExecutionContext,
 } from '@vostride/agent-qa-agent-local'
@@ -146,8 +147,10 @@ describe('buildMemberRunConfig — evidence store identity', () => {
     const configDir = tempDir('run-evidence-mc-')
     const store = buildRunPorts({ configDir, runId: 'r_member-config' }).evidenceArtifacts
 
+    const adapter = { platform: 'web' } as never
     const config = buildMemberRunConfig({
-      adapter: { platform: 'web' } as never,
+      adapter,
+      session: createCtrlSession(adapter),
       planner: {} as never,
       verifier: {} as never,
       plannerModel: {} as never,
@@ -163,8 +166,10 @@ describe('buildMemberRunConfig — evidence store identity', () => {
   })
 
   it('leaves evidenceArtifacts undefined when no store is supplied', () => {
+    const adapter = { platform: 'web' } as never
     const config = buildMemberRunConfig({
-      adapter: { platform: 'web' } as never,
+      adapter,
+      session: createCtrlSession(adapter),
       planner: {} as never,
       verifier: {} as never,
       plannerModel: {} as never,
