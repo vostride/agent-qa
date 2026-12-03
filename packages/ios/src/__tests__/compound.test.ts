@@ -341,6 +341,44 @@ describe('IOSPlatformAdapter compound behaviors', () => {
     })
   })
 
+  describe('a scroll inside a container the adapter does not know', () => {
+    const searchesSent = () => mockDriver.execute.mock.calls.filter(c => c[0] === 'mobile: scroll')
+
+    async function unknownContainer(): Promise<string> {
+      await adapter.setup({ platform: 'ios' })
+      const state = await adapter.observe()
+      const ref = 'e999'
+      expect(state.elements.some(e => e.ref === ref)).toBe(false)
+      return ref
+    }
+
+    const scrollTo = (text: string, ref: string) => adapter.execute({
+      type: 'scroll', mode: 'untilVisible', text, direction: 'down', maxSwipes: 4, retryOpposite: false, ref,
+    } as unknown as ExecAction)
+
+    it('fails before the search is sent when the text is not on the screen', async () => {
+      const ref = await unknownContainer()
+
+      const result = await scrollTo('Settings', ref)
+
+      expect(result.success).toBe(false)
+      expect(result.error).toContain('Unknown ref "e999"')
+      expect(searchesSent()).toEqual([])
+      expect(mockDriver._pointerAction.perform).not.toHaveBeenCalled()
+    })
+
+    it('finds a text that is already on the screen and sends nothing', async () => {
+      const ref = await unknownContainer()
+
+      const result = await scrollTo('Log In', ref)
+
+      expect(result.success).toBe(true)
+      expect(result.metadata?.scrollUntilVisible).toEqual({ swipes: 0, reversedOnce: false, outcome: 'found', endedBy: 'target-visible' })
+      expect(searchesSent()).toEqual([])
+      expect(mockDriver._pointerAction.perform).not.toHaveBeenCalled()
+    })
+  })
+
   describe('openApp resolution', () => {
     it('success lane: resolves a CFBundleName label and launches via activateApp(resolvedId) with metadata', async () => {
       listAppsReturn = {
