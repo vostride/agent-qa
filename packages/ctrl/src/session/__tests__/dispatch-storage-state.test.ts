@@ -33,7 +33,7 @@ function recordingStore(known: string): StorageStatePort & { saves: [string, unk
 }
 
 describe('a storage-state save', () => {
-  it('reads the adapter once, then is refused as unavailable with no store bound', async () => {
+  it('sends nothing and is refused as unavailable with no store bound', async () => {
     const fake = makeFakeAdapter({ executeResult: { success: true, data: BLOB } })
     const session = createCtrlSession(fake.adapter)
 
@@ -46,7 +46,7 @@ describe('a storage-state save', () => {
       result: { success: false, error: UNAVAILABLE },
       error: UNAVAILABLE,
     })
-    expect(fake.executed.map((call) => call.action)).toStrictEqual([save])
+    expect(fake.executed).toStrictEqual([])
   })
 
   it('hands the read to the store and returns only the name and the fingerprint', async () => {

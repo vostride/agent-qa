@@ -59,13 +59,13 @@ async function run(
 }
 
 describe('a storage-state action', () => {
-  it('a save with no store reads the adapter once, then fails as unavailable', async () => {
+  it('a save with no store sends nothing and fails as unavailable', async () => {
     const save = { type: 'storageState', op: 'save', name: 'authed' } as const
     const { executed, sub } = await run(save, {
       executeResult: { success: true, data: BLOB },
     })
 
-    expect(executed).toEqual([save])
+    expect(executed).toEqual([])
     expect(sub?.result).toEqual({ success: false, error: UNAVAILABLE })
   })
 

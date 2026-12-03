@@ -321,15 +321,14 @@ async function dispatchStorageState(
     result: { success: false, error: STORAGE_STATE_UNAVAILABLE },
     error: STORAGE_STATE_UNAVAILABLE,
   }
+  if (!context.storageState) return unavailable
   if (planned.op === 'save') {
     const read = (await send(adapter, action, context)).verdict
     if (!read.result.success) return read
-    if (!context.storageState) return unavailable
     const ref = await context.storageState.save(name, read.result.data)
     const storageState = { name: ref.name, fingerprint: ref.fingerprint }
     return { status: 'dispatched', result: { success: true, metadata: { storageState } } }
   }
-  if (!context.storageState) return unavailable
   const blob = await context.storageState.load(name)
   if (blob === undefined) {
     const missing =
