@@ -44,8 +44,8 @@ describe("a suite's members share one session", () => {
 
   it("an observation through the second member's session continues the first's ids", async () => {
     const { first, second } = suite()
-    const one = await first.session!.observe()
-    const two = await second.session!.observe()
+    const one = await first.session.observe()
+    const two = await second.session.observe()
     expect(one.id).toBe('o1')
     expect(two.id).toBe('o2')
   })
