@@ -22,7 +22,7 @@ export type ClassifiedSpecifier =
   | { kind: 'external'; pkgName: string }
 
 // A line opening or continuing a block comment counts as comment only if the block stays open.
-function isFullLineComment(text: string): boolean {
+export function isFullLineComment(text: string): boolean {
   const trimmed = text.trim()
   if (trimmed.startsWith('//')) {
     return true
