@@ -237,6 +237,21 @@ describe('runMemberTest — retry loop', () => {
     expect(result.retryCount).toBe(1)
     expect(sink.testRetryScheduled.map(r => r.attempt)).toEqual([1])
   })
+
+  it('retries on the count from the run config when the member sets none', async () => {
+    const sink = makeSink()
+    const rec = recordingExecuteStep((call) =>
+      call < 1 ? stepResult({ status: 'failed', error: 'boom' }) : stepResult({ status: 'passed' }),
+    )
+    const result = await runMemberTest(
+      member({ steps: ['Click OK'] }),
+      baseConfig({ retries: 1, sink: sink.sink, executeStep: rec.fn }),
+    )
+    expect(result.status).toBe('passed')
+    expect(result.retryCount).toBe(1)
+    expect(sink.testRetryScheduled.map(r => r.attempt)).toEqual([1])
+    expect(rec.instructions).toHaveLength(2)
+  })
 })
 
 // ---- timeout / abort ------------------------------------------------------
