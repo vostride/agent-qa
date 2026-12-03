@@ -17,7 +17,7 @@ export default {
   'config.sections.mobileAppState': 'Состояние мобильного приложения',
   'config.sections.browser': 'Браузер',
   'config.sections.timeouts': 'Тайм-ауты',
-  'config.sections.runs': 'Параллельные запуски',
+  'config.sections.runs': 'Запуски',
   'config.sections.cache': 'Кеш',
   'config.sections.recording': 'Запись',
   'config.sections.accessibility': 'Доступность',
@@ -165,9 +165,12 @@ export default {
     'Сколько может длиться загрузка веб-страницы или ожидание URL. По умолчанию 2m. Запуски на Android и iOS эту настройку не используют.',
   'config.runsField.parallel': 'Выполнять тесты параллельно',
   'config.runsField.workers': 'Параллельные исполнители',
+  'config.runsField.retries': 'Повторы',
   'config.runsField.buildTag': 'Метка сборки',
   'config.runsFieldHelp.parallel': 'Выполнять тесты одного запуска одновременно.',
   'config.runsFieldHelp.workers': 'Наибольшее число тестов, выполняемых одновременно.',
+  'config.runsFieldHelp.retries':
+    'Сколько раз заново запускается проваленный тест. Набор или тест может задать своё число.',
   'config.runsFieldHelp.buildTag': 'Имя тестируемой сборки приложения.',
   'config.cacheField.enabled': 'Повторно использовать сохранённые действия',
   'config.cacheField.dir': 'Папка кеша',
@@ -265,7 +268,7 @@ export default {
   'config.sectionAliases.timeouts':
     'тайм-аут, тайм-аут навигации, тайм-аут шага, timeout, navigation timeout, step timeout',
   'config.sectionAliases.runs':
-    'параллельно, исполнители, метка сборки, parallel, workers, build tag',
+    'параллельно, исполнители, метка сборки, повторы, parallel, workers, build tag, retries',
   'config.sectionAliases.cache': 'кеш, папка кеша, cache dir, cache directory',
   'config.sectionAliases.recording': 'запись, видео, record, video',
   'config.sectionAliases.accessibility': 'доступность, a11y, wcag',

@@ -17,7 +17,7 @@ export default {
   'config.sections.mobileAppState': 'App-Zustand auf Mobilgeräten',
   'config.sections.browser': 'Browser',
   'config.sections.timeouts': 'Timeouts',
-  'config.sections.runs': 'Parallele Läufe',
+  'config.sections.runs': 'Läufe',
   'config.sections.cache': 'Cache',
   'config.sections.recording': 'Aufzeichnung',
   'config.sections.accessibility': 'Barrierefreiheit',
@@ -172,9 +172,12 @@ export default {
     'Wie lange das Laden einer Webseite oder das Warten auf eine URL dauern darf. Standard: 2m. Android- und iOS-Läufe verwenden es nicht.',
   'config.runsField.parallel': 'Tests parallel ausführen',
   'config.runsField.workers': 'Parallele Worker',
+  'config.runsField.retries': 'Wiederholungen',
   'config.runsField.buildTag': 'Build-Tag',
   'config.runsFieldHelp.parallel': 'Die Tests eines Laufs gleichzeitig ausführen.',
   'config.runsFieldHelp.workers': 'Die höchste Zahl gleichzeitig laufender Tests.',
+  'config.runsFieldHelp.retries':
+    'Wie oft ein fehlgeschlagener Test erneut ausgeführt wird. Eine Suite oder ein Test kann eine eigene Zahl festlegen.',
   'config.runsFieldHelp.buildTag': 'Benennt den getesteten Build der App.',
   'config.cacheField.enabled': 'Zwischengespeicherte Aktionen wiederverwenden',
   'config.cacheField.dir': 'Cache-Ordner',
@@ -272,7 +275,8 @@ export default {
     'viewport, headless, browser, engine, browser headless',
   'config.sectionAliases.timeouts':
     'timeout, zeitüberschreitung, navigation, schritt, navigation timeout, step timeout',
-  'config.sectionAliases.runs': 'parallel, worker, workers, build-tag, build tag',
+  'config.sectionAliases.runs':
+    'parallel, worker, workers, wiederholungen, build-tag, build tag, retries',
   'config.sectionAliases.cache': 'cache, cache-ordner, cache dir, cache directory',
   'config.sectionAliases.recording': 'aufzeichnung, aufzeichnen, video, record',
   'config.sectionAliases.accessibility': 'barrierefreiheit, a11y, wcag',

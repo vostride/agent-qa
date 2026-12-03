@@ -17,7 +17,7 @@ export default {
   'config.sections.mobileAppState': 'Estado de la aplicación móvil',
   'config.sections.browser': 'Navegador',
   'config.sections.timeouts': 'Tiempos límite',
-  'config.sections.runs': 'Ejecuciones en paralelo',
+  'config.sections.runs': 'Ejecuciones',
   'config.sections.cache': 'Caché',
   'config.sections.recording': 'Grabación',
   'config.sections.accessibility': 'Accesibilidad',
@@ -167,9 +167,12 @@ export default {
     'Cuánto puede tardar la carga de una página web o la espera de una URL. Valor predeterminado: 2m. Las ejecuciones de Android e iOS no lo usan.',
   'config.runsField.parallel': 'Ejecutar las pruebas en paralelo',
   'config.runsField.workers': 'Procesos en paralelo',
+  'config.runsField.retries': 'Reintentos',
   'config.runsField.buildTag': 'Etiqueta de compilación',
   'config.runsFieldHelp.parallel': 'Ejecuta a la vez las pruebas de una misma ejecución.',
   'config.runsFieldHelp.workers': 'El máximo de pruebas que se ejecutan a la vez.',
+  'config.runsFieldHelp.retries':
+    'Cuántas veces se vuelve a ejecutar una prueba fallida. Una suite o una prueba puede fijar su propio número.',
   'config.runsFieldHelp.buildTag': 'Identifica la compilación de la aplicación que se prueba.',
   'config.cacheField.enabled': 'Reutilizar las acciones en caché',
   'config.cacheField.dir': 'Carpeta de caché',
@@ -268,7 +271,7 @@ export default {
   'config.sectionAliases.timeouts':
     'tiempo límite, tiempo límite de navegación, tiempo límite del paso, timeout, navigation timeout, step timeout',
   'config.sectionAliases.runs':
-    'paralelo, procesos en paralelo, etiqueta de compilación, parallel, workers, build tag',
+    'paralelo, procesos en paralelo, etiqueta de compilación, reintentos, parallel, workers, build tag, retries',
   'config.sectionAliases.cache':
     'carpeta de caché, directorio de caché, cache, cache dir, cache directory',
   'config.sectionAliases.recording': 'grabar, grabación, video, vídeo, record',
