@@ -35,8 +35,13 @@ adapters share.
   session registry and refusal memory, the snapshot live stream, and the remote
   heartbeat.
 - The `./testing` entry holds what tests share: the screen fixtures
-  (`makeScreenState`, `makeInterimNodes`) and the screen conformance cases
-  (`screenConformanceCases`).
+  (`makeScreenState`, `makeInterimNodes`), the screen conformance cases
+  (`screenConformanceCases`) and the session workflow case
+  (`runSessionWorkflow`). The workflow case takes a session its caller built,
+  observes, dispatches the action the caller picks from that observation,
+  observes again and dispatches an `assertValue` check, and throws a plain
+  `Error` when any step does not hold. It imports the session's types only and
+  never builds a session.
 - Import the `PlatformAdapter` port from `./adapter`. It is the only path that
   exports it; the main entry exports nothing from `adapter/` or `testing/`.
 - The run loop reaches a platform adapter only through a `CtrlSession`, and
