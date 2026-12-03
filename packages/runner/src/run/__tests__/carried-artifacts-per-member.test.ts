@@ -10,6 +10,7 @@ import type { CarriedLine, VerifierStepRecord } from '../../loop/step-record.js'
 import type { Verifier } from '../../loop/types.js'
 import { runMemberTest } from '../member-runner.js'
 import type { MemberRunConfig } from '../member-runner.js'
+import { withCtrlSession } from '../../loop/__tests__/loop-harness.js'
 
 const fakeModel = {} as unknown as LanguageModel
 
@@ -43,7 +44,7 @@ describe('carried artifacts per test member', () => {
         return { verification: scriptedVerification({ step, after, action, pass: true, reasoning: 'Done' }) }
       },
     }
-    const config: MemberRunConfig = {
+    const config: MemberRunConfig = withCtrlSession({
       adapter,
       planner: {
         async plan() {
@@ -62,7 +63,7 @@ describe('carried artifacts per test member', () => {
         hookFinished: vi.fn(),
         testRetryScheduled: vi.fn(),
       },
-    }
+    })
 
     const first = await runMemberTest(
       { testId: 't_export', name: 'Export', filePath: '/tests/export.yaml', steps: ['Export the invoice', 'Check the export'] },

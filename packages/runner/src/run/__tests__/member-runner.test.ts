@@ -10,6 +10,7 @@ import type { HookExecutorPort } from '../ports.js'
 import type { HookDefinition } from '../../hooks/types.js'
 import { runMemberTest } from '../member-runner.js'
 import type { MemberRunConfig, MemberTest } from '../member-runner.js'
+import { withCtrlSession } from '../../loop/__tests__/loop-harness.js'
 
 const fakeModel = {} as unknown as LanguageModel
 const VALID_HOOK_ID = 'h_amber-birch-coral-delta-ember-falcon-garden-harbor-island-jungle'
@@ -116,7 +117,7 @@ function recordingExecuteStep(results: StepResult[] | ((call: number) => StepRes
 
 function baseConfig(overrides: Partial<MemberRunConfig> = {}): MemberRunConfig {
   const sink = makeSink()
-  return {
+  return withCtrlSession({
     adapter: makeAdapter(),
     planner: { async plan() { return { plan: { reasoning: '', action: { type: 'click' }, confidence: 1, stepComplete: true } } } },
     plannerModel: fakeModel,
@@ -125,7 +126,7 @@ function baseConfig(overrides: Partial<MemberRunConfig> = {}): MemberRunConfig {
     testIndex: 0,
     abortSignal: new AbortController().signal,
     ...overrides,
-  }
+  })
 }
 
 function member(overrides: Partial<MemberTest> = {}): MemberTest {

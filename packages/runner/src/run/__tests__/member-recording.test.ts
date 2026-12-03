@@ -4,7 +4,13 @@ import { executeStep } from '../../loop/index.js'
 import { createRunEventBus } from '../bus.js'
 import { createMemberEventSink } from '../event-sink.js'
 import { runMemberTest, type MemberRunConfig, type MemberTest } from '../member-runner.js'
-import { fakeModel, makeAdapter, makePlanner } from '../../loop/__tests__/loop-harness.js'
+import { createCtrlSession } from '@vostride/agent-qa-ctrl'
+import {
+  fakeModel,
+  makeAdapter,
+  makePlanner,
+  withCtrlSession,
+} from '../../loop/__tests__/loop-harness.js'
 
 const ref = { id: `recording:${'a'.repeat(64)}` as const, sha: 'a'.repeat(64) }
 const present: RecordingEntry = { state: 'present', ref, byteLength: 42, contentType: 'video/webm' }
@@ -25,7 +31,7 @@ function fixture() {
   const persist = vi.fn((path: string) => { order.push(`persist:${path}`); return { ref, byteLength: 42 } })
   const discard = vi.fn((path: string) => { order.push(`discard:${path}`) })
   const adapter = { ...makeAdapter(), recording: { start, stop } }
-  const config: MemberRunConfig = {
+  const config: MemberRunConfig = withCtrlSession({
     adapter, planner: makePlanner(), plannerModel: fakeModel, verifierModel: fakeModel,
     sink: createMemberEventSink({ bus,
       mask: text => text, testIndex: 0 }),
@@ -37,7 +43,7 @@ function fixture() {
       order.push('step')
       return { name: instruction, status: 'passed', duration: 0 }
     },
-  }
+  })
   const member: MemberTest = { testId: 'synthetic-recording-member', name: 'Recording', filePath: 'synthetic.yaml', steps: ['Run'] }
   return { config, member, adapter, start, stop, persist, discard, order, children }
 }
@@ -67,6 +73,7 @@ test('REC-MEMBER-NOT-REQUESTED: absent config and disabled capture never start',
 test('REC-MEMBER-UNSUPPORTED: no capability is explicit', async () => {
   const f = fixture()
   f.config.adapter = makeAdapter()
+  f.config.session = createCtrlSession(f.config.adapter)
   expect((await runMemberTest(f.member, f.config)).recording).toEqual(absent('unsupported'))
 })
 
@@ -163,6 +170,7 @@ test('OFFSET-PER-ATTEMPT-ZERO: retries use their own start and absent clocks sta
     if (arm === 'off') missing.config.recording = { enabled: false }
     if (arm === 'unsupported') missing.config.adapter = makeAdapter()
     if (arm === 'failed-start') missing.start.mockRejectedValue(new Error('start failed'))
+    missing.config.session = createCtrlSession(missing.config.adapter)
     const result = await runMemberTest(missing.member, missing.config)
     expect(result.status).toBe('passed')
     expect(result.recording).toEqual(arm === 'android-no-zero' ? present

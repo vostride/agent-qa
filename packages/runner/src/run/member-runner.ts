@@ -29,6 +29,7 @@ import type { ActionPlanCache } from '../cache/port.js'
 import type { StorageStatePort } from '@vostride/agent-qa-ctrl'
 import type { KnowledgeHintReader } from '../knowledge-hint-reader.js'
 import type { UniqueValueGenerator } from '@vostride/agent-qa-ctrl'
+import type { CtrlSession } from '@vostride/agent-qa-ctrl'
 import type {
   ExtractionMethod,
   Planner,
@@ -43,6 +44,7 @@ import { VariableStore } from '../variables/store.js'
 import { interpolateVariables, interpolateVariablesWithProvenance, findUnresolvedTemplates } from '../variables/interpolate.js'
 import { createExtractor } from '../variables/extractor.js'
 import { CANCELLED_MESSAGE, executeStep as defaultExecuteStep } from '../loop/index.js'
+import { DEFAULT_LOOP_SETTLE_POLICY } from '../loop/settle-policy.js'
 import { withAbort, createTimeoutAbortReason, getTimeoutAbortReason } from '@vostride/agent-qa-ctrl'
 import { redactSecretValue } from '@vostride/agent-qa-ctrl'
 import { parseHookInline, stripHookInline, parseRunJSInline, parseAppiumInline } from './inline-steps.js'
@@ -128,6 +130,8 @@ export type FailureScreenshotWriter = (
 export interface MemberRunConfig {
   // --- loop host impls (assembled into LoopPorts) ---
   adapter: PlatformAdapter
+  // Built by the caller once per adapter, never here: a member runs once per test.
+  session?: CtrlSession
   planner: Planner
   verifier?: Verifier
   cache?: ActionPlanCache
@@ -765,6 +769,7 @@ async function runMemberAttempt(
 
     const ports: LoopPorts = {
       adapter: config.adapter,
+      ...(config.session ? { session: config.session } : {}),
       ...(startedRecording.state === 'started' && startedRecording.zeroMs !== undefined
         ? { recordingZeroMs: startedRecording.zeroMs } : {}),
       planner: modelScope?.planner ?? config.planner,
@@ -788,6 +793,7 @@ async function runMemberAttempt(
       guardBlob: config.guardBlob,
       plannerConfig: config.plannerConfig,
       stepTimeout,
+      settlePolicy: DEFAULT_LOOP_SETTLE_POLICY,
       logger: config.logger,
       logCapture: config.logCapture,
       vision: config.vision,

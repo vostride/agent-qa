@@ -5,7 +5,13 @@ import { createStepModelScope, withStepModelCall } from '../step-model-observati
 import type { StepModelCallEvent, StepModelCallReport, StepModelObservation, StepModelScopeKey,
   StepModelScopeFactory } from '../ports.js'
 import { runMemberTest, type MemberRunConfig } from '../member-runner.js'
-import { fakeModel, makeAdapter, makePlanner, makeFakeTokenAccounting } from '../../loop/__tests__/loop-harness.js'
+import {
+  fakeModel,
+  makeAdapter,
+  makePlanner,
+  makeFakeTokenAccounting,
+  withCtrlSession,
+} from '../../loop/__tests__/loop-harness.js'
 import { executePlanningTurn } from '../../loop/planning-turn.js'
 import { LLMVerifier } from '../../loop/verifier.js'
 import { LLMAssertionEvaluator } from '../../loop/asserter.js'
@@ -110,7 +116,7 @@ test('USAGE-SCOPE-LIFETIME: member binds canonical indices before calls and disp
     expect(finish).toHaveBeenCalledOnce()
     expect(dispose).not.toHaveBeenCalled()
   })
-  const config: MemberRunConfig = {
+  const config: MemberRunConfig = withCtrlSession({
     adapter: makeAdapter(), planner: makePlanner(), plannerModel: fakeModel, verifierModel: fakeModel,
     testIndex: 4, abortSignal: new AbortController().signal,
     sink: { stepStarted: vi.fn(), loopEmitFor: () => ({ stepFinalized: terminal, subActionRecorded: vi.fn() }),
@@ -122,7 +128,7 @@ test('USAGE-SCOPE-LIFETIME: member binds canonical indices before calls and disp
       await f.dispatch(context.plannerModel, report)
       return { name: 'Scoped step', status: 'passed', duration: 1 }
     },
-  }
+  })
   const result = await runMemberTest({ testId: 'synthetic-test', name: 'Scoped step',
     filePath: 'synthetic.yaml', steps: ['Scoped step'] }, config)
   expect(result.status).toBe('passed')
@@ -233,7 +239,7 @@ test('USAGE-EXTRACTION: post-loop capture reaches final facts and replaces legac
     expect(finish).toHaveBeenCalledOnce()
     expect(f.scope.snapshot().started).toBe(3)
   })
-  const config: MemberRunConfig = {
+  const config: MemberRunConfig = withCtrlSession({
     adapter: makeAdapter(), planner: makePlanner(), plannerModel: fakeModel, verifierModel: fakeModel,
     testIndex: 3, abortSignal: new AbortController().signal,
     stepModelScope: { runId: f.scope.key.runId, create: () => f.scope },
@@ -247,7 +253,7 @@ test('USAGE-EXTRACTION: post-loop capture reaches final facts and replaces legac
         screenStateBefore: '', tokenUsage: { promptTokens: 999, completionTokens: 99, totalTokens: 1098 },
       } }
     },
-  }
+  })
   const result = await runMemberTest({ testId: 'synthetic-test', name: 'Scoped step',
     filePath: 'synthetic.yaml', steps: [{ step: 'Click Log in', capture: { variable: 'name', method: 'ai' } }] }, config)
   expect(result.status).toBe('passed')
@@ -277,7 +283,7 @@ test('MODEL-SDK-FALLBACK-CONTROL: real SDK manufactures a response identity from
 test('CACHE-HIT-NO-REPORT: execution cache and unobserved SDK usage cannot manufacture coverage', async () => {
   const f = fixture()
   const legacy = { promptTokens: 999, completionTokens: 99, totalTokens: 1098 }
-  const config: MemberRunConfig = {
+  const config: MemberRunConfig = withCtrlSession({
     adapter: makeAdapter(), planner: makePlanner(), plannerModel: fakeModel, verifierModel: fakeModel,
     testIndex: 3, abortSignal: new AbortController().signal,
     stepModelScope: { runId: f.scope.key.runId, create: () => f.scope },
@@ -287,7 +293,7 @@ test('CACHE-HIT-NO-REPORT: execution cache and unobserved SDK usage cannot manuf
       observation: '', reasoning: 'cache hit', plannedAction: { type: 'click', ref: asRef('e2') }, result: 'success',
       screenStateBefore: '', tokenUsage: legacy,
     } }),
-  }
+  })
   const member = { testId: 'synthetic-test', name: 'Cached', filePath: 'synthetic.yaml', steps: ['Cached'] }
   const scoped = await runMemberTest(member, config)
   expect(scoped.steps[0].trace).not.toHaveProperty('tokenUsage')
@@ -349,14 +355,14 @@ test('USAGE-HEALING: actual planner and verifier retain failed-action replanning
     { report, text: '{"conditions":[],"dialogs":[],"isAppError":false,"reasoning":"retry"}' },
     { report, tool: true }, { report }])
   const planner = new LLMPlanner(f.scope.plannerModel, 'web', undefined, undefined, makeFakeTokenAccounting())
-  const config: MemberRunConfig = {
+  const config: MemberRunConfig = withCtrlSession({
     adapter: makeAdapter({ executeResults: [{ success: false, error: 'synthetic action failure' }, { success: true }] }),
     planner, verifier: f.scope.verifier, plannerModel: f.scope.plannerModel, verifierModel: f.scope.verifierModel,
     testIndex: 3, abortSignal: new AbortController().signal,
     stepModelScope: { runId: f.scope.key.runId, create: () => ({ ...f.scope, planner }) },
     sink: { stepStarted: vi.fn(), loopEmitFor: () => ({ stepFinalized: vi.fn(), subActionRecorded: vi.fn() }),
       hookStarted: vi.fn(), hookFinished: vi.fn(), testRetryScheduled: vi.fn() },
-  }
+  })
   const result = await runMemberTest({ testId: 'synthetic-test', name: 'Healing',
     filePath: 'synthetic.yaml', steps: ['Click Log in'] }, config)
   expect(result.status).toBe('passed')

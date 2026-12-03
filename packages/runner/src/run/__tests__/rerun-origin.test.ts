@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { LanguageModel } from 'ai'
 import { runMemberTest } from '../member-runner.js'
 import type { MemberRunConfig } from '../member-runner.js'
+import { withCtrlSession } from '../../loop/__tests__/loop-harness.js'
 import type { StepResult, TestResult } from '../../result.js'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 
@@ -23,7 +24,7 @@ function fixture(statuses: StepResult['status'][], retries: number) {
     },
   }))
   let index = 0
-  const config: MemberRunConfig = {
+  const config: MemberRunConfig = withCtrlSession({
     adapter: { platform: 'web', setup: async () => {}, cleanup: async () => {},
       observe: async () => makeScreenState(), execute },
     planner,
@@ -35,7 +36,7 @@ function fixture(statuses: StepResult['status'][], retries: number) {
     testIndex: 2,
     abortSignal: new AbortController().signal,
     executeStep: async () => steps[index++],
-  }
+  })
   return { steps, scheduled, planner, execute, run: () => runMemberTest({
     testId: 'retry fixture', name: 'Retry fixture', filePath: 'retry.yaml',
     url: 'https://example.test', steps: ['Visit page'], meta: { retries },
