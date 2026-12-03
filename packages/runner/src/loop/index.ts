@@ -513,7 +513,12 @@ export async function executeStep(
     proposal: BindingProposal
     refused: Action
     // The refused turn's failure bookkeeping, held until the planner has answered the proposal.
-    held?: { cautionAction: Action; cautionState: ScreenState }
+    held?: {
+      cautionAction: Action
+      cautionState: ScreenState
+      // A saved cache turn's key, its stored flag and the self-heal its failure would arm.
+      saved?: { key: CacheKey; storedCompletesStep: boolean | undefined; selfHeal: Decision }
+    }
   } | undefined
 
   // Called again, it finds nothing to run.
@@ -522,6 +527,10 @@ export async function executeStep(
     if (held === undefined) return
     pendingStaleBinding!.held = undefined
     stageFailureCautions(held.cautionAction, held.cautionState)
+    if (held.saved !== undefined) {
+      await invalidateKey(held.saved.key)
+      pendingSelfHeal = held.saved.selfHeal
+    }
   }
 
   // Classify the step by resolution provenance once. A step that reads a live secret
@@ -920,6 +929,9 @@ export async function executeStep(
 
     let planResult: PlanResult
     let cached = false
+    // A live re-issue of a saved cache turn on the proposed ref: the saved path treats it as that
+    // turn, the evidence as live.
+    let standsForCached = false
     let procedureReplayed = false
     // A passed guard authorizes one dispatch; the cursor and fold commit only after it succeeds.
     let pendingProcedureReplay: {
@@ -1306,8 +1318,17 @@ export async function executeStep(
       }
       // A race the planner resolves on the proposal teaches knowledge nothing.
       const sameAction = answered && isSameActionOnProposal(refused, normalizedAction, proposal.refs)
-      if (sameAction) pendingStaleBinding.held = undefined
-      else await releaseHeld()
+      if (sameAction) {
+        const saved = pendingStaleBinding.held?.saved
+        if (saved !== undefined) {
+          standsForCached = true
+          cacheKey = saved.key
+          storedCompletesStep = saved.storedCompletesStep
+        }
+        pendingStaleBinding.held = undefined
+      } else {
+        await releaseHeld()
+      }
     }
     pendingStaleBinding = undefined
     context.staleBinding = undefined
@@ -1538,16 +1559,15 @@ export async function executeStep(
     const abortAfterExecute = checkAbort()
     if (abortAfterExecute) return abortAfterExecute
 
-    // 3a. A ref the gate or the adapter could not find on a live turn sends nothing more: the
-    // core observes afresh and the next turn plans on that observation.
+    // 3a. A ref the gate or the adapter could not find on a live or cached turn sends nothing
+    // more: the core observes afresh and the next turn plans on that observation.
     let staleBinding: CtrlStaleBinding | undefined
-    const liveRefTurn = !cached
-      && !procedureReplayed
+    const refTurn = !procedureReplayed
       && unresolvedEnding === undefined
       && firstRefField(normalizedAction) !== undefined
-    const gateRefMiss = liveRefTurn && gateForcedRefMiss ? gateForcedError : undefined
+    const gateRefMiss = refTurn && gateForcedRefMiss ? gateForcedError : undefined
     const refMiss = gateRefMiss ?? (
-      liveRefTurn
+      refTurn
         && coreStatus === 'failed'
         && execError !== undefined
         && isRefResolutionFailure(execError)
@@ -1802,8 +1822,19 @@ export async function executeStep(
         ...historyEvidence,
       })
 
-      // A failed replay of a cached plan invalidates that key and re-plans.
-      if (cached && cacheKey && ports.cache) {
+      const savedTurn = cached || standsForCached
+      const selfHeal: Decision = {
+        plan: reasoning,
+        plannedAction: recordedPair.plannedAction,
+        result: toRecordedActionResult(toSchemaResult(execResult, annotation)),
+      }
+      const proposed = staleBinding?.proposal.kind === 'proposed'
+      const heldSaved = proposed && savedTurn && cacheKey !== undefined && !!ports.cache
+        ? { key: cacheKey, storedCompletesStep, selfHeal }
+        : undefined
+      // A failed replay of a cached plan invalidates that key and re-plans; a proposal holds that
+      // until the planner has answered it.
+      if (savedTurn && cacheKey && ports.cache && heldSaved === undefined) {
         await invalidateKey(cacheKey)
       }
 
@@ -1821,8 +1852,14 @@ export async function executeStep(
           observation: staleBinding.observation,
           proposal: staleBinding.proposal,
           refused: normalizedAction,
-          ...(staleBinding.proposal.kind === 'proposed'
-            ? { held: { cautionAction: action, cautionState: actedState } }
+          ...(proposed
+            ? {
+                held: {
+                  cautionAction: action,
+                  cautionState: actedState,
+                  ...(heldSaved !== undefined ? { saved: heldSaved } : {}),
+                },
+              }
             : {}),
         }
       } else {
@@ -1834,13 +1871,7 @@ export async function executeStep(
       }
 
       pendingBoundary = failedIdx
-      if (cached || procedureReplayed) {
-        pendingSelfHeal = {
-          plan: reasoning,
-          plannedAction: recordedPair.plannedAction,
-          result: toRecordedActionResult(toSchemaResult(execResult, annotation)),
-        }
-      }
+      if ((savedTurn || procedureReplayed) && heldSaved === undefined) pendingSelfHeal = selfHeal
       // Every execution failure stages one caution lookup; a proposal's is held until the answer.
       if (pendingStaleBinding?.held === undefined) stageFailureCautions(action, actedState)
       continue
@@ -1848,7 +1879,7 @@ export async function executeStep(
 
     // Execution succeeded — clear failure context.
     context.failureContext = undefined
-    if (cached && cacheKey !== undefined) replayedKeys.push(cacheKey)
+    if ((cached || standsForCached) && cacheKey !== undefined) replayedKeys.push(cacheKey)
 
     // A report leaves the end of the saved path where it was; any other turn not held ends it.
     // Every other turn takes its place in the path, held or not, so a turn that cannot replay
@@ -1866,7 +1897,7 @@ export async function executeStep(
           elements: screenState.elements,
           statedTargets,
           turn: actionIndex,
-          storedCompletesStep: cached ? storedCompletesStep : undefined,
+          storedCompletesStep: cached || standsForCached ? storedCompletesStep : undefined,
         })
         pathEndsAtLastHeld = true
       }
@@ -2022,7 +2053,7 @@ export async function executeStep(
       // The verifier rejected the completion claim: replan with its reasoning as failure context.
       // The next observation is this sub-action's stateAfter. A rejected replayed claim arms the
       // heal, and a rejected cached claim invalidates every key replayed since the last rejection.
-      if (cached && ports.cache) {
+      if ((cached || standsForCached) && ports.cache) {
         for (const key of replayedKeys) await invalidateKey(key)
       }
       replayedKeys = []
@@ -2048,7 +2079,7 @@ export async function executeStep(
       context.failureContext = `Sub-action ${actionIndex + 1} did not accomplish the goal: ${verifierReasoning}\n` +
         `Adapt your approach — try a different element or strategy.`
       pendingBoundary = failedIdx
-      if (cached || procedureReplayed) {
+      if (cached || standsForCached || procedureReplayed) {
         pendingSelfHeal = {
           plan: reasoning,
           plannedAction: recordedPair.plannedAction,
