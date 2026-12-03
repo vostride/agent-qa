@@ -81,7 +81,7 @@ describe('a ref miss reported to the session', () => {
           hash: screenIdentityHash(replaced),
           settled: false,
         },
-        proposal: { kind: 'proposed', refs: { ref: 'e31' } },
+        proposal: { kind: 'proposed', refs: { ref: 'e31' }, rowsCompared: false },
       },
     })
     expect(reported.staleBinding.observation.state).toBe(replaced)
@@ -377,7 +377,7 @@ describe('a lost or changed binding comes back with a fresh observation', () => 
           settled: true,
           screenshot: image,
         },
-        proposal: { kind: 'proposed', refs: { ref: 'e31' } },
+        proposal: { kind: 'proposed', refs: { ref: 'e31' }, rowsCompared: false },
       },
     })
     expect(fake.calls).toStrictEqual(['execute', 'observe', 'observe', 'screenshot'])
@@ -506,7 +506,7 @@ describe('a lost or changed binding comes back with a fresh observation', () => 
           hash: screenIdentityHash(replaced),
           settled: false,
         },
-        proposal: { kind: 'proposed', refs: { ref: 'e31' } },
+        proposal: { kind: 'proposed', refs: { ref: 'e31' }, rowsCompared: false },
       },
     })
     expect(fake.calls).toStrictEqual(['execute', 'observe'])

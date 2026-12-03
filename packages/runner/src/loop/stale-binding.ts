@@ -95,8 +95,12 @@ export function renderStaleBindingBlock(input: StaleBindingBlockInput): string {
     if (proposed.length > 1) {
       const pairs = proposed.map(({ lane, ref }) => `${lane} → ${ref}`).join(', ')
       lines.push(
-        'On the current screen, by the same role, exact name and row, exactly one element '
-          + `matches each: ${pairs}.`,
+        proposal.rowsCompared
+          ? 'On the current screen, by the same role, exact name and row, exactly one element '
+            + `matches each: ${pairs}.`
+          : 'On the current screen, by the same role and exact name, exactly one element '
+            + `matches each: ${pairs}. At least one of them is in no row, so nothing else was `
+            + 'compared for it: it may be a different element.',
       )
       choices.push(
         '- send the same action on those refs, if they are still the elements you mean '
@@ -105,7 +109,12 @@ export function renderStaleBindingBlock(input: StaleBindingBlockInput): string {
     } else {
       const ref = named(proposed)
       lines.push(
-        `On the current screen exactly one element has the same role, exact name and row: ${ref}.`,
+        proposal.rowsCompared
+          ? 'On the current screen exactly one element has the same role, exact name and row: '
+            + `${ref}.`
+          : `On the current screen exactly one element has the same role and exact name: ${ref}. `
+            + 'Neither element is in a row, so nothing else was compared: it may be a different '
+            + 'element.',
       )
       choices.push(
         `- send the same action on ${ref}, if it is still the element you mean `

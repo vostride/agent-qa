@@ -358,7 +358,11 @@ describe('a ref the adapter cannot find goes to one planning turn', () => {
     ])
     await run(a, planner)
 
-    const proposal: BindingProposal = { kind: 'proposed', refs: { ref: FRESH_NEXT as never } }
+    const proposal: BindingProposal = {
+      kind: 'proposed',
+      refs: { ref: FRESH_NEXT as never },
+      rowsCompared: false,
+    }
     const replan = planner.turns[1]!
     expect(replan.context.staleBinding).toBe(
       renderStaleBindingBlock({
@@ -880,7 +884,9 @@ describe('a wizard whose Next is replaced before dispatch', () => {
     expect(turns[1]!.accepted).toEqual([])
     expect(turns[1]!.screen.elements).toEqual(STEP_TWO.elements)
     expect(turns[1]!.staleBinding).toContain(
-      `exactly one element has the same role, exact name and row: ref ${STEP_TWO_NEXT}.`,
+      `exactly one element has the same role and exact name: ref ${STEP_TWO_NEXT}. `
+        + 'Neither element is in a row, so nothing else was compared: it may be a different '
+        + 'element.',
     )
     expect(a.accepted).toEqual([fillCompany.action])
     expect(a.accepted.filter((action) => 'ref' in action && action.ref === STEP_TWO_NEXT)).toEqual(

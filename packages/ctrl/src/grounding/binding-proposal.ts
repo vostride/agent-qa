@@ -9,7 +9,9 @@ export const BINDING_LANES = ['ref', 'fromRef', 'toRef'] as const
 export type BindingLane = (typeof BINDING_LANES)[number]
 
 export type BindingProposal =
-  | { kind: 'proposed'; refs: Partial<Record<BindingLane, Ref>> }
+  // `rowsCompared` is false when a planned element is in no known row, so its match rests on
+  // role and exact name alone.
+  | { kind: 'proposed'; refs: Partial<Record<BindingLane, Ref>>; rowsCompared: boolean }
   | { kind: 'none'; why: 'absent' | 'not-unique' }
   | { kind: 'unknown' }
 
@@ -39,8 +41,10 @@ export function proposeBinding(
 
   const refs: Partial<Record<BindingLane, Ref>> = {}
   const resolved: { prior: Ref; fresh: Ref }[] = []
+  let rowsCompared = true
   for (const { lane, prior } of lanes) {
     const priorRow = rowTextOf(prior, planned)
+    if (priorRow === undefined) rowsCompared = false
     const survivors = fresh.filter(
       (element) =>
         element.role === prior.role
@@ -56,5 +60,5 @@ export function proposeBinding(
     resolved.push({ prior: prior.ref, fresh: match })
     refs[lane] = match
   }
-  return { kind: 'proposed', refs }
+  return { kind: 'proposed', refs, rowsCompared }
 }
