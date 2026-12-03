@@ -6,7 +6,7 @@ import type { ScreenState } from '@vostride/agent-qa-schema'
 export interface SettleOptions {
   /** Maximum extra poll iterations after the first observation. */
   maxPolls: number
-  /** Abort-aware wait between polls; 0 = poll back-to-back (composition injects the real value). */
+  /** Abort-aware wait between polls; 0 = poll back-to-back. */
   intervalMs: number
   /** Wall-clock deadline (performance.now() basis); 0 = no deadline. Proceed-on-latest when exceeded. */
   deadline: number
