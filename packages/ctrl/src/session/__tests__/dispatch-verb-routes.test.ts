@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { Action } from '@vostride/agent-qa-schema'
 
+import { SecretRedactor, SecretStore } from '../../secrets.js'
 import { defaultRegistry } from '../../tools/registry.js'
 import { createCtrlSession } from '../session.js'
 import type { CtrlActionMeter } from '../status.js'
@@ -155,11 +156,29 @@ describe('a verb is sent, answered inside the core, or refused by type', () => {
 
     expect(dispatched).toStrictEqual({
       status: 'refused',
-      reason: 'verb-not-on-platform',
+      reason: 'unknown-verb',
       ...loop,
       result: { success: false, error: sentence },
       error: sentence,
     })
     expect(fake.calls).toStrictEqual([])
+  })
+
+  it("masks a declared secret's value in the verb it names as not in the catalog", async () => {
+    const session = createCtrlSession(makeFakeAdapter().adapter)
+    const sentence = '[secret:PASSWORD] is not a verb of the action catalog. Nothing was sent.'
+
+    const dispatched = await session.dispatch({ type: 'tulip-orbit-7731' } as unknown as Action, {
+      decidedBy: 'agent-qa-loop',
+      secretRedactor: new SecretRedactor(new SecretStore({ PASSWORD: 'tulip-orbit-7731' })),
+    })
+
+    expect(dispatched).toStrictEqual({
+      status: 'refused',
+      reason: 'unknown-verb',
+      ...loop,
+      result: { success: false, error: sentence },
+      error: sentence,
+    })
   })
 })

@@ -251,7 +251,8 @@ async function route(
 ): Promise<RoutedVerdict> {
   // An action read back from a store can name a verb the catalog does not have.
   if (!Object.hasOwn(VERB_ROUTES, action.type)) {
-    return refuse('verb-not-on-platform', notAVerb(String(action.type)))
+    const verb = redactSecretValue(String(action.type), context.secretRedactor)
+    return refuse('unknown-verb', notAVerb(verb))
   }
   const verbRoute: CtrlVerbRoute = VERB_ROUTES[action.type]
   switch (verbRoute) {
