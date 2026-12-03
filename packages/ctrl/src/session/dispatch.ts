@@ -160,6 +160,7 @@ function route(
   action: Action,
   context: CtrlDispatchContext,
 ): Promise<CtrlDispatchVerdict> {
+  if (context.resend) return send(adapter, action, context).then((sent) => sent.verdict)
   switch (action.type) {
     case 'assertValue':
       return dispatchAssertValue(adapter, action, context)

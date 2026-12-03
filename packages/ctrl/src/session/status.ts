@@ -90,4 +90,6 @@ export interface CtrlDispatchContext {
   screen?: ScreenState
   // Absent, nothing is debited.
   meter?: CtrlActionMeter
+  // A second send of an action already routed once: no desired-state check, no value branch.
+  resend?: boolean
 }

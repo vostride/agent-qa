@@ -1516,8 +1516,12 @@ export async function executeStep(
         } else {
           let patched = normalizedAction
           for (const lane of heal.lanes) patched = patchRef(patched, lane.field, lane.ref)
-          // No screen: a healed send makes no desired-state check.
-          const outcome = await session.dispatch(patched, { ...dispatchContext, meter })
+          // A healed send goes to the adapter as it is: no desired-state check, no value branch.
+          const outcome = await session.dispatch(patched, {
+            ...dispatchContext,
+            meter,
+            resend: true,
+          })
           execResult = outcome.result
           execError = outcome.error
           operationEvidence = outcome.operationEvidence
