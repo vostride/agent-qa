@@ -51,7 +51,7 @@ export type CtrlDispatchResult =
   | (CtrlDispatchFacts & { status: Exclude<CtrlStatus, 'refused'> })
   | (CtrlDispatchFacts & {
       status: 'refused'
-      reason: Exclude<CtrlRefusalReason, 'ref-unresolved'>
+      reason: Exclude<CtrlRefusalReason, CtrlStaleBindingReason>
     })
   | (CtrlDispatchFacts & {
       status: 'refused'
@@ -110,8 +110,7 @@ export interface CtrlDispatchContext {
   screen?: ScreenState
   // Absent, nothing is debited.
   meter?: CtrlActionMeter
-  // How to observe after a lost or changed binding; absent, a dispatch returns the plain refusal.
+  // How to observe after a lost or changed binding; absent, the screen is observed once with no
+  // screenshot.
   staleBindingObserve?: { settle?: { maxPolls: number; intervalMs: number }; screenshot?: boolean }
-  // A second send of an action already routed once: no desired-state check, no value branch.
-  resend?: boolean
 }
