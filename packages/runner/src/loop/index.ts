@@ -10,7 +10,6 @@ import {
   normalizeAnchor,
   parseProcedureBody,
   procedureSourceBinding,
-  readBindingOutcomeMeta,
   servingRecordMetadata,
   toRecordedActionResult,
   validRecordingAnnotation,
@@ -154,18 +153,6 @@ function isRefResolutionFailure(errorMsg: string): boolean {
   return REF_RESOLUTION_FAILURE_PATTERNS.some((pattern) => pattern.test(errorMsg))
 }
 
-// A new document (stale-observation) or a removed frame (frame-detached) never starts a heal.
-function startsBindingHeal(result: ActionResult): boolean {
-  const outcome = readBindingOutcomeMeta(result)?.outcome
-  return outcome === 'binding-lost' || outcome === 'binding-changed'
-}
-
-function unprovenHealNote(reason: 'absent' | 'not-unique'): string {
-  const found = reason === 'absent' ? 'none matches it' : 'more than one matches it'
-  return 'The element was replaced or changed, and no single current element is provably the '
-    + `same (role, exact name and row: ${found}), so nothing was sent.`
-}
-
 // A cancel can come from any door, so the record names no cause.
 export const CANCELLED_MESSAGE = 'The run was cancelled before this step finished.'
 
@@ -176,7 +163,7 @@ const PROVISIONAL_DISTINCT_RECORD_CAP = 8
 const CAUTION_TRUNCATION_ID = 'caution:truncated'
 
 type LiveDecisionEvidence = Pick<RecordSubActionInput, 'exchanges' | 'callRecord' | 'decisionScreenshotRef'>
-type RecordedPair = Pick<RecordSubActionInput, 'plannedAction' | 'stateBefore' | 'healedDispatch'>
+type RecordedPair = Pick<RecordSubActionInput, 'plannedAction' | 'stateBefore'>
 type DecisionEvidence = LiveDecisionEvidence & Pick<RecordSubActionInput, 'operationEvidence'>
 
 function recordingOffsetFrom(zeroMs: number | undefined): number | undefined {
@@ -248,8 +235,7 @@ export async function executeStep(
   })
   context.subActionHistory = []
   context.staleBinding = undefined
-  // The loop reaches the adapter only through the session, the heal included, so redaction
-  // stays in one place.
+  // The loop reaches the adapter only through the session, so redaction stays in one place.
   const session = ports.session
   // What this platform can capture, recorded once per step; unsupported never invents.
   recorder.recordOperationCapture(operationCaptureAvailability(session.operationCaptureSupport))
@@ -1342,7 +1328,7 @@ export async function executeStep(
     }
     const statedTargets = rawPlan.statedTargets ?? residualStatedTargets
 
-    // Redacted before record, and recomputed to the heal trail if the heal fires.
+    // Redacted before record.
     let grounding = buildGroundingEvidence(
       action,
       screenState.elements,
@@ -1691,82 +1677,9 @@ export async function executeStep(
       }
     }
 
-    // 3b. Heal once per action by re-finding every ref lane strictly in a fresh observation.
-    let healUnproven: 'absent' | 'not-unique' | undefined
-    let actedState: ScreenState = screenState
-    let recordedPair: RecordedPair = {
+    const recordedPair: RecordedPair = {
       plannedAction: action as unknown as SchemaAction,
       stateBefore: screenState,
-    }
-    if (
-      execError !== undefined
-      && staleBinding === undefined
-      && startsBindingHeal(execResult)
-      && !meter.actionsExhausted()
-      && unresolvedEnding === undefined
-    ) {
-      let freshState: ScreenState
-      try {
-        freshState = (await session.observe({ signal: ports.abortSignal })).state
-      } catch (err) {
-        const abortDuringHeal = checkAbort()
-        if (abortDuringHeal) return abortDuringHeal
-        throw err
-      }
-      const freshElements = freshState.elements
-      const heal = regroundFailedRef(action, screenState.elements, freshElements, recordMask)
-      if (heal?.kind === 'resolved') {
-        grounding = grounding?.stated !== undefined
-          ? { ...heal.grounding, stated: grounding.stated }
-          : heal.grounding
-        let healRefusal: TargetRefusal | undefined
-        for (const lane of heal.lanes) {
-          const stated = statedTargets?.[lane.field]
-          if (stated === undefined) continue
-          healRefusal = judgeLane(lane.field, 'heal', stated, lane.element, freshElements, recordMask)
-          if (healRefusal !== undefined) break
-        }
-        if (healRefusal !== undefined) {
-          execResult = {
-            success: false,
-            error: healRefusal.message,
-            metadata: { ...(execResult.metadata ?? {}), targetRefusal: healRefusal.block },
-          }
-          execError = healRefusal.message
-          coreStatus = undefined
-        } else {
-          let patched = normalizedAction
-          for (const lane of heal.lanes) patched = patchRef(patched, lane.field, lane.ref)
-          // A healed send goes to the adapter as it is: no desired-state check, no value branch.
-          const outcome = await session.dispatch(patched, {
-            ...dispatchContext,
-            meter,
-            resend: true,
-          })
-          execResult = outcome.result
-          execError = outcome.error
-          coreStatus = outcome.status
-          operationEvidence = outcome.operationEvidence
-          action = redactSecretValue(patched, ports.secretRedactor)
-          actedState = stampCaptureMode(freshState, captureStamp)
-          recordedPair = {
-            ...recordedPair,
-            healedDispatch: { action: action as unknown as SchemaAction, stateBefore: actedState },
-          }
-          lastPlannedAction = action
-          const abortAfterHeal = checkAbort()
-          if (abortAfterHeal) return abortAfterHeal
-        }
-      } else if (heal?.kind === 'unproven') {
-        healUnproven = heal.reason
-        const binding = readBindingOutcomeMeta(execResult)
-        if (binding !== undefined) {
-          execResult = {
-            ...execResult,
-            metadata: { ...execResult.metadata, binding: { ...binding, heal: heal.reason } },
-          }
-        }
-      }
     }
 
     const scrollMeta = readScrollUntilVisibleMeta(execResult)
@@ -1808,7 +1721,7 @@ export async function executeStep(
           : execError !== undefined ? 'failure' : 'success'
     const actedRef = 'ref' in action && typeof action.ref === 'string' ? action.ref : undefined
     const actedElement = actedRef !== undefined
-      ? actedState.elements.find((element) => element.ref === actedRef)
+      ? screenState.elements.find((element) => element.ref === actedRef)
       : undefined
     if (recordedOutcome !== 'refused') lastExecutedAction = action
     stepRecord.addAction({
@@ -1937,7 +1850,7 @@ export async function executeStep(
             ? {
                 held: {
                   cautionAction: action,
-                  cautionState: actedState,
+                  cautionState: screenState,
                   ...(heldSaved !== undefined ? { saved: heldSaved } : {}),
                   ...(heldProcedure !== undefined ? { procedure: heldProcedure } : {}),
                 },
@@ -1947,7 +1860,6 @@ export async function executeStep(
       } else {
         // Failure context injected for the next planning turn (the surviving mitigation).
         context.failureContext = `Sub-action ${actionIndex + 1} failed: ${execError}\n` +
-          (healUnproven !== undefined ? `${unprovenHealNote(healUnproven)}\n` : '') +
           `Failed action: ${JSON.stringify(action)}\n` +
           `Adapt your approach — try a different element or strategy.`
       }
@@ -1959,7 +1871,7 @@ export async function executeStep(
         && heldProcedure === undefined
       ) pendingSelfHeal = selfHeal
       // Every execution failure stages one caution lookup; a proposal's is held until the answer.
-      if (pendingStaleBinding?.held === undefined) stageFailureCautions(action, actedState)
+      if (pendingStaleBinding?.held === undefined) stageFailureCautions(action, screenState)
       continue
     }
 
@@ -2930,10 +2842,6 @@ function deriveFailureCautionAnchors(
   return anchors
 }
 
-function patchRef(action: Action, field: string, ref: Ref): Action {
-  return { ...(action as unknown as Record<string, unknown>), [field]: ref } as unknown as Action
-}
-
 // A ref-resolved §A8 attempt trail synthesized when the planner/turn supplied none — one
 // 'ref' entry per committed ref field (drag ⇒ fromRef + toRef). The committed refs were
 // validated against the fresh snapshot (gate/replay), so 'resolved' is the honest outcome.
@@ -2968,16 +2876,14 @@ function judgeStatedTargets(
     if (stated === undefined || typeof ref !== 'string') continue
     const element = elements.find((candidate) => candidate.ref === ref)
     if (element === undefined) continue
-    const refusal = judgeLane(lane, 'live', stated, element, elements, scrub)
+    const refusal = judgeLane(lane, stated, element, elements, scrub)
     if (refusal !== undefined) return refusal
   }
   return undefined
 }
 
-// `path` says whether the element is the live ref's or the heal's.
 function judgeLane(
   lane: StatedTargetLane,
-  path: TargetRefusalMeta['path'],
   stated: StatedTarget,
   element: ElementInfo,
   elements: readonly ElementInfo[],
@@ -3001,7 +2907,7 @@ function judgeLane(
   const block: TargetRefusalMeta = {
     kind: 'target-mismatch',
     lane,
-    path,
+    path: 'live',
     stated: statedIdentity,
     observed: observedIdentity,
     reasons,
@@ -3054,52 +2960,6 @@ function firstStatedTarget(statedTargets: StatedTargets | undefined): StatedTarg
     if (stated !== undefined) return stated
   }
   return undefined
-}
-
-type HealLane = { field: StatedTargetLane; ref: Ref; element: ElementInfo }
-
-type RegroundOutcome =
-  | { kind: 'resolved'; lanes: HealLane[]; grounding: GroundingEvidence }
-  | { kind: 'unproven'; reason: 'absent' | 'not-unique' }
-
-// One unproven lane, or two lanes collapsing onto one element, makes the whole heal unproven.
-function regroundFailedRef(
-  action: Action,
-  priorElements: readonly ElementInfo[],
-  freshElements: readonly ElementInfo[],
-  scrub: (value: string) => string,
-): RegroundOutcome | null {
-  const lanes: HealLane[] = []
-  const priorRefs: string[] = []
-  const attempts: GroundingAttempt[] = []
-  let descriptor: TargetDescriptor | undefined
-  for (const field of REF_EVIDENCE_FIELDS) {
-    const priorRef = (action as unknown as Record<string, unknown>)[field]
-    if (typeof priorRef !== 'string') continue
-    const prior = priorElements.find((element) => element.ref === priorRef)
-    if (prior === undefined) return null
-    const row = rowTextOf(prior, priorElements)
-
-    const match = strictMatch({ role: prior.role, name: prior.name, row }, freshElements)
-    if (match.kind !== 'resolved') return { kind: 'unproven', reason: match.kind }
-    const collapsed = lanes.some((lane, i) => lane.ref === match.ref && priorRefs[i] !== priorRef)
-    if (collapsed) return { kind: 'unproven', reason: 'not-unique' }
-    const element = freshElements.find((candidate) => candidate.ref === match.ref)!
-
-    descriptor ??= {
-      role: scrub(prior.role),
-      name: scrub(prior.name),
-      ...(row !== undefined ? { row: scrub(row).slice(0, OBSERVED_ROW_CAP) } : {}),
-    }
-    lanes.push({ field, ref: match.ref, element })
-    priorRefs.push(priorRef)
-    attempts.push(
-      { stage: 'ref', outcome: 'no-match' },
-      { stage: 'tree-search', outcome: 'resolved', resolvedRef: match.ref },
-    )
-  }
-  if (descriptor === undefined) return null
-  return { kind: 'resolved', lanes, grounding: { descriptor, attempts } }
 }
 
 function operationCaptureAvailability(
