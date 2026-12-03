@@ -17,7 +17,8 @@ import {
   createMemberEventSink, createRunEventBus, createStepModelScope,
   LLMPlanner, LLMVerifier, makeScreenState, runMemberTest, SecretRedactor, SecretStore,
 } from '@vostride/agent-qa-runner'
-import type { StepModelScope } from '@vostride/agent-qa-runner'
+import type { PlatformAdapter, StepModelScope } from '@vostride/agent-qa-runner'
+import { createCtrlSession } from '@vostride/agent-qa-ctrl'
 import { FsEvidenceArtifactStore } from '@vostride/agent-qa-runner-local'
 
 // Frozen v2 DDL, copied before the v3 change. Never derived from current MIGRATIONS.
@@ -137,11 +138,13 @@ async function usageRun(options: { retry?: boolean; omitCache?: boolean; unscope
   bus.publish('runStarted', {})
   bus.publish('testStarted', { testIndex: 0, testId, name: 'Usage roundtrip' })
   try {
+    const adapter: PlatformAdapter = { platform: 'web', async setup() {}, async cleanup() {},
+      async observe() { return makeScreenState() }, async execute() { return { success: true } } }
     const result = await runMemberTest({ testId, name: 'Usage roundtrip', filePath: 'usage.yaml',
       steps: [{ step: 'Click and verify Log in', capture: { variable: '__proto__', method: 'ai' } }],
     }, {
-      adapter: { platform: 'web', async setup() {}, async cleanup() {},
-        async observe() { return makeScreenState() }, async execute() { return { success: true } } },
+      adapter,
+      session: createCtrlSession(adapter),
       ...consumers({ plannerModel: model, verifierModel: model }), plannerModel: model, verifierModel: model,
       testIndex: 0, abortSignal: new AbortController().signal, evidenceArtifacts: store,
       secretRedactor: redactor,

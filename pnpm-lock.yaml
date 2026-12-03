@@ -696,6 +696,9 @@ importers:
       '@vostride/agent-qa-core':
         specifier: workspace:*
         version: link:../core
+      '@vostride/agent-qa-ctrl':
+        specifier: workspace:*
+        version: link:../ctrl
       '@vostride/agent-qa-ids':
         specifier: workspace:*
         version: link:../ids
