@@ -12,6 +12,8 @@ export interface RecordedAction {
   /** The element the action's ref named on the screen it acted on. */
   element?: { role: string; name: string }
   outcome: RecordedActionOutcome
+  // Set only when the control core refused the action; the loop's own refusals leave it unset.
+  coreRefused?: true
   error?: string
   operationEvidence?: OperationEvidence
 }
@@ -132,7 +134,8 @@ function actionLine(entry: RecordedAction, view: RecordView): string {
   const error = shown ? `: ${entry.error}` : ''
   const element = entry.element ? ` (${entry.element.role} "${entry.element.name}")` : ''
   const description = `${view.describe(entry.action)}${element}`
-  return capLine(`${entry.index}. ${description} → ${entry.outcome}${error}`)
+  const outcome = entry.coreRefused ? 'refused (nothing was sent)' : entry.outcome
+  return capLine(`${entry.index}. ${description} → ${outcome}${error}`)
 }
 
 function fieldOf(action: Action): string {

@@ -91,7 +91,7 @@ import { VISUAL_CLAIM_WITHOUT_SCREENSHOT } from './types.js'
 import { PlanningLimitReachedError, PlanningTurnError } from './planner.js'
 import { withAbort, getTimeoutAbortReason } from '@vostride/agent-qa-ctrl'
 import { redactSecretValue } from '@vostride/agent-qa-ctrl'
-import type { CtrlDispatchContext, CtrlSession } from '@vostride/agent-qa-ctrl'
+import type { CtrlDispatchContext, CtrlSession, CtrlStatus } from '@vostride/agent-qa-ctrl'
 import {
   buildVerifierCitationSources,
   captureServedPromptTurn,
@@ -1283,6 +1283,8 @@ export async function executeStep(
     // 3. Execute: templates resolve only here; a replay-gate rejection never reaches the adapter.
     let execResult: ActionResult
     let execError: string | undefined
+    // The core's status for the result kept; undefined when the loop answered the action itself.
+    let coreStatus: CtrlStatus | undefined
     // The evidence of the dispatch whose result is kept; a result the loop built has none.
     let operationEvidence: OperationEvidence | undefined
     let unresolvedEnding: string | undefined
@@ -1337,6 +1339,7 @@ export async function executeStep(
       })
       execResult = minted.result
       execError = undefined
+      coreStatus = minted.status
       operationEvidence = minted.operationEvidence
       const uv = readUniqueValueMeta(minted.result)
       if (uv) stepRunValues.add(uv.value)
@@ -1435,6 +1438,7 @@ export async function executeStep(
       const read = await session.dispatch(normalizedAction, firstDispatch)
       execResult = read.result
       execError = read.error
+      coreStatus = read.status
       operationEvidence = read.operationEvidence
       const recordedOutcome = readAssertValueOutcomeMeta(execResult)
       if (recordedOutcome !== undefined) {
@@ -1460,12 +1464,14 @@ export async function executeStep(
       })
       execResult = stored.result
       execError = stored.error
+      coreStatus = stored.status
       operationEvidence = stored.operationEvidence
     } else {
       // A satisfied desired state comes back with no input, success false and no error.
       const outcome = await session.dispatch(normalizedAction, firstDispatch)
       execResult = outcome.result
       execError = outcome.error
+      coreStatus = outcome.status
       operationEvidence = outcome.operationEvidence
     }
 
@@ -1513,6 +1519,7 @@ export async function executeStep(
             metadata: { ...(execResult.metadata ?? {}), targetRefusal: healRefusal.block },
           }
           execError = healRefusal.message
+          coreStatus = undefined
         } else {
           let patched = normalizedAction
           for (const lane of heal.lanes) patched = patchRef(patched, lane.field, lane.ref)
@@ -1524,6 +1531,7 @@ export async function executeStep(
           })
           execResult = outcome.result
           execError = outcome.error
+          coreStatus = outcome.status
           operationEvidence = outcome.operationEvidence
           action = redactSecretValue(patched, ports.secretRedactor)
           actedState = stampCaptureMode(freshState, captureStamp)
@@ -1575,8 +1583,11 @@ export async function executeStep(
     const historyResult = readIdempotentNoopMeta(execResult)?.inputSent === false
       ? 'no-input'
       : 'success'
+    const coreRefused = coreStatus === 'refused'
     const recordedOutcome: RecordedActionOutcome =
-      gateForcedError !== undefined || execResult.metadata?.['targetRefusal'] !== undefined
+      gateForcedError !== undefined
+        || execResult.metadata?.['targetRefusal'] !== undefined
+        || coreRefused
         ? 'refused'
         : historyResult === 'no-input'
           ? 'no-input'
@@ -1592,6 +1603,7 @@ export async function executeStep(
         ? { element: { role: actedElement.role, name: recordMask(actedElement.name) } }
         : {}),
       outcome: recordedOutcome,
+      ...(coreRefused ? { coreRefused: true } : {}),
       ...(execError !== undefined ? { error: recordMask(execError) } : {}),
       ...(operationEvidence !== undefined ? { operationEvidence } : {}),
     })
@@ -1678,7 +1690,7 @@ export async function executeStep(
       context.subActionHistory!.push({
         action: JSON.stringify(action),
         reasoning,
-        result: 'failure',
+        result: coreRefused ? 'refused' : 'failure',
         error: execError,
         data: guardActionData(execResult.data, ports.guardBlob),
         ...historyEvidence,

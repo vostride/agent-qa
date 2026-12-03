@@ -86,7 +86,12 @@ async function runFailedSetVariable(value: string, sink: (name: string, value: s
     ports({
       adapter: makeAdapter(),
       planner,
-      verifier: recordingVerifier({ conditions: [], dialogs: [], isAppError: false, reasoning: '' }),
+      verifier: recordingVerifier({
+        conditions: [],
+        dialogs: [],
+        isAppError: false,
+        reasoning: '',
+      }),
       secretStore,
       secretRedactor: new SecretRedactor(secretStore),
       onSetVariable: (name, set) => {
