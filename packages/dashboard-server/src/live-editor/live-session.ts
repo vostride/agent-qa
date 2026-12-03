@@ -1553,7 +1553,6 @@ export class LiveSession {
       }
 
       const ports: LoopPorts = {
-        adapter: this.adapter!,
         session: this.ctrlSession!,
         settlePolicy: DEFAULT_LOOP_SETTLE_POLICY,
         planner: this.planner!,

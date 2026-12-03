@@ -4541,7 +4541,7 @@ export async function produceDirectRunMembers(
     let currentPlatform: 'web' | 'android' | 'ios' | null = null
     let currentAdapterKey: string | null = null
     let adapter: import('@vostride/agent-qa-runner').PlatformAdapter | null = null
-    let session: BuildMemberRunConfigInput['session']
+    let session: BuildMemberRunConfigInput['session'] | undefined
     let analyticsRunId: string | undefined
     let analyticsFilePath = filePath
     let analyticsPlatform: 'web' | 'android' | 'ios' | undefined
@@ -4933,7 +4933,7 @@ export async function produceDirectRunMembers(
 
       const memberRunConfig = Object.assign(buildMemberRunConfig({
         adapter: adapter!,
-        session,
+        session: session!,
         planner,
         verifier,
         cache: effectiveCacheEnabled ? actionCache : undefined,

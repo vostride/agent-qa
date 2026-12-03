@@ -215,7 +215,6 @@ export async function runScriptedStep(options: {
   const executed: Action[] = []
   const adapter = countingAdapter(options.adapter, executed)
   const ports: LoopPorts = {
-    adapter,
     session: createCtrlSession(adapter),
     settlePolicy: DEFAULT_LOOP_SETTLE_POLICY,
     planner: options.planner,

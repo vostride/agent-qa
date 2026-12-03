@@ -145,7 +145,6 @@ async function runStep(
     verifierModel: {} as StepContext['verifierModel'],
   }
   const result = await executeStep(instruction, {
-    adapter: counting,
     session: createCtrlSession(counting),
     settlePolicy: DEFAULT_LOOP_SETTLE_POLICY,
     planner,

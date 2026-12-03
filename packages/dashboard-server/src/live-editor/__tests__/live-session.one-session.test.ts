@@ -128,7 +128,7 @@ describe('a live session runs its steps through one session', () => {
     await second.executeStepCommand('Save the draft')
 
     expect(doubles.portsSeen).toHaveLength(2)
-    expect(doubles.portsSeen[0]!.adapter).not.toBe(doubles.portsSeen[1]!.adapter)
+    expect(doubles.portsSeen[0]!.session).not.toBe(doubles.portsSeen[1]!.session)
     expect(doubles.portsSeen[0]!.session).toBeDefined()
     expect(doubles.portsSeen[1]!.session).toBeDefined()
     expect(doubles.portsSeen[1]!.session).not.toBe(doubles.portsSeen[0]!.session)

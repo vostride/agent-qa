@@ -64,7 +64,6 @@ it('ANNOTATION-PRODUCER-COLD-READ: dispatch witness survives bus, result JSON an
     recording: { start: async () => ({}), stop: async () => undefined, beginAnnotation: () => () => witness },
   }
   await executeStep('Click Log in', {
-    adapter,
     session: createCtrlSession(adapter),
     settlePolicy: DEFAULT_LOOP_SETTLE_POLICY,
     planner: { plan: async () => ({ plan: { reasoning: 'Click', action: { type: 'click', ref: 'e2' }, confidence: 1, stepComplete: true, stepFailed: false } }) },

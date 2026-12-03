@@ -54,7 +54,8 @@ import type {
   WorkingMemoryEntry,
 } from '@vostride/agent-qa-schema'
 import { wrapAppObservedData } from '@vostride/agent-qa-safety'
-import type { Action, ActionResult } from '@vostride/agent-qa-ctrl/adapter'
+import type { Action } from '@vostride/agent-qa-schema'
+import type { ActionResult } from '@vostride/agent-qa-ctrl'
 import type { StepResult, StepTrace, SubActionTrace, TokenUsage } from '../result.js'
 import { stampCaptureMode, type CaptureStamp } from '@vostride/agent-qa-ctrl'
 import { normalizePointerActionForStep } from '../tools/pointer-action-normalization.js'
@@ -75,7 +76,6 @@ import type {
 } from '@vostride/agent-qa-ctrl'
 import type { CachedPlanValue } from '../cache/port.js'
 import type { CarriedArtifacts, LoopPorts } from './ports.js'
-import { DEFAULT_LOOP_SETTLE_POLICY } from './settle-policy.js'
 import { guardActionData } from './blob-guard.js'
 import type {
   ActionPlan,
@@ -91,11 +91,7 @@ import { VISUAL_CLAIM_WITHOUT_SCREENSHOT } from './types.js'
 import { PlanningLimitReachedError, PlanningTurnError } from './planner.js'
 import { withAbort, getTimeoutAbortReason } from '@vostride/agent-qa-ctrl'
 import { redactSecretValue } from '@vostride/agent-qa-ctrl'
-import {
-  createCtrlSession,
-  type CtrlDispatchContext,
-  type CtrlSession,
-} from '@vostride/agent-qa-ctrl'
+import type { CtrlDispatchContext, CtrlSession } from '@vostride/agent-qa-ctrl'
 import {
   buildVerifierCitationSources,
   captureServedPromptTurn,
@@ -208,7 +204,7 @@ export async function executeStep(
       ? 0
       : (ports.knowledgeBudgets?.searchResults ?? PROVISIONAL_BRIEF_TOKEN_BUDGET))
   const deadline = ports.stepTimeout ? startTime + ports.stepTimeout : 0
-  const settlePolicy = ports.settlePolicy ?? DEFAULT_LOOP_SETTLE_POLICY
+  const settlePolicy = ports.settlePolicy
 
   // A missing reader means no rung, and a rejected probe folds to `undefined`, never a failed step.
   const retrievalRung = ports.knowledgeReader === undefined || ports.knowledgeRetrievalRung === undefined
@@ -238,7 +234,7 @@ export async function executeStep(
   context.subActionHistory = []
   // The loop reaches the adapter only through the session, the heal included, so redaction
   // stays in one place.
-  const session = ports.session ?? createCtrlSession(ports.adapter)
+  const session = ports.session
   // What this platform can capture, recorded once per step; unsupported never invents.
   recorder.recordOperationCapture(operationCaptureAvailability(session.operationCaptureSupport))
   // The step's operation evidence across its sub-actions, for the verifier.

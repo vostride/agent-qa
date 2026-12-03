@@ -266,7 +266,6 @@ async function ariaReadback(mode: 'two' | 'empty' | 'missing' | 'mobile' | 'chil
     async screenshot() { return Buffer.from(`decision image ${current.tree}`) },
   }
   const ports: LoopPorts = {
-    adapter,
     session: createCtrlSession(adapter),
     settlePolicy: DEFAULT_LOOP_SETTLE_POLICY,
     planner: { async plan() { return { plan: {

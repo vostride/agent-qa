@@ -129,9 +129,10 @@ export type FailureScreenshotWriter = (
  */
 export interface MemberRunConfig {
   // --- loop host impls (assembled into LoopPorts) ---
+  // The member runner's own calls use it; the loop reaches it only through the session.
   adapter: PlatformAdapter
   // Built by the caller once per adapter, never here: a member runs once per test.
-  session?: CtrlSession
+  session: CtrlSession
   planner: Planner
   verifier?: Verifier
   cache?: ActionPlanCache
@@ -768,8 +769,7 @@ async function runMemberAttempt(
     }
 
     const ports: LoopPorts = {
-      adapter: config.adapter,
-      ...(config.session ? { session: config.session } : {}),
+      session: config.session,
       ...(startedRecording.state === 'started' && startedRecording.zeroMs !== undefined
         ? { recordingZeroMs: startedRecording.zeroMs } : {}),
       planner: modelScope?.planner ?? config.planner,
