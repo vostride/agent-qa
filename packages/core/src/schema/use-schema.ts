@@ -71,6 +71,8 @@ export const UseSchema = z.strictObject({
   workers: z.number().int().positive().optional(),
 })
 
+const RETRIES_MESSAGE = 'use.retries must be a whole number, 0 or more'
+
 export const UseOverrideSchema = z.strictObject({
   browser: z.strictObject({
     name: z.enum(['chromium', 'firefox', 'webkit']).optional(),
@@ -104,5 +106,11 @@ export const UseOverrideSchema = z.strictObject({
   parallel: z.boolean().optional(),
   // The override half of `use.workers`, shaped like `UseSchema`'s.
   workers: z.number().int().positive().optional(),
+  // Not defaulted: a test or suite that sets none inherits; `resolveMemberRunSettings` owns 0.
+  retries: z
+    .number()
+    .int({ error: RETRIES_MESSAGE })
+    .min(0, { error: RETRIES_MESSAGE })
+    .optional(),
   device: z.string().optional(),
 })
