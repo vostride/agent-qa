@@ -23,7 +23,13 @@ import {
   resolveSecretTemplatesInValue,
 } from '../secrets.js'
 import { takeOperationEvidence } from './operation-evidence.js'
-import type { CtrlDispatchContext, CtrlRefusalReason, CtrlStatus } from './status.js'
+import type {
+  CtrlDispatchContext,
+  CtrlRefusalReason,
+  CtrlStaleBinding,
+  CtrlStaleBindingReason,
+  CtrlStatus,
+} from './status.js'
 import { VERB_ROUTES, type CtrlVerbRoute } from './verb-routes.js'
 
 interface CtrlVerdictFacts {
@@ -32,9 +38,21 @@ interface CtrlVerdictFacts {
   operationEvidence?: OperationEvidence
 }
 
+type PlainRefusalReason = Exclude<CtrlRefusalReason, 'ref-unresolved'>
+
 export type CtrlDispatchVerdict =
   | (CtrlVerdictFacts & { status: Exclude<CtrlStatus, 'refused'> })
-  | (CtrlVerdictFacts & { status: 'refused'; reason: CtrlRefusalReason })
+  | (CtrlVerdictFacts & { status: 'refused'; reason: PlainRefusalReason })
+  | (CtrlVerdictFacts & {
+      status: 'refused'
+      reason: CtrlStaleBindingReason
+      staleBinding: CtrlStaleBinding
+    })
+
+export type CtrlStaleBindingVerdict = Extract<
+  CtrlDispatchVerdict,
+  { staleBinding: CtrlStaleBinding }
+>
 
 // The catch flattens every cause into one failed result, so the stage reached decides the status.
 type SendStage = 'resolving' | 'variable-sink' | 'upload-paths' | 'send'
@@ -125,9 +143,10 @@ async function send(
   const read = executed?.data
   if (result.success) return { verdict: { status: 'dispatched', result }, read }
   const error = result.error ?? 'Action failed'
-  // The adapter's own blocks say whether it stopped before any input.
+  // The adapter's own blocks say whether it stopped before any input. `ref-unresolved` is the
+  // core's outcome for a miss found above the adapter, never an adapter's.
   const binding = readBindingOutcomeMeta(executed)
-  if (binding !== undefined) {
+  if (binding !== undefined && binding.outcome !== 'ref-unresolved') {
     return { verdict: { status: 'refused', reason: binding.outcome, result, error }, read }
   }
   if (readFillRefusalMeta(executed) !== undefined) {
@@ -183,7 +202,7 @@ const CORE_HANDLERS: Record<CoreVerb, CoreHandler> = {
   setVariable: async (adapter, action, context) => (await send(adapter, action, context)).verdict,
 }
 
-function refuse(reason: CtrlRefusalReason, sentence: string): CtrlDispatchVerdict {
+function refuse(reason: PlainRefusalReason, sentence: string): CtrlDispatchVerdict {
   return { status: 'refused', reason, result: { success: false, error: sentence }, error: sentence }
 }
 
