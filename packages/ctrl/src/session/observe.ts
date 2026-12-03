@@ -3,7 +3,7 @@ import type { PlatformAdapter } from '../adapter/platform.js'
 import { settle } from '../settle.js'
 import type { CtrlObservation, CtrlObserveOptions } from './status.js'
 
-// Best-effort, as the loop has always taken it: a failed screenshot is no screenshot.
+// Best-effort: a failed screenshot is no screenshot.
 export async function takeScreenshot(
   adapter: PlatformAdapter,
   signal: AbortSignal | undefined,

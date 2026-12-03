@@ -33,7 +33,7 @@ interface CtrlDispatchFacts {
   verification: CtrlVerification
   result: ActionResult
   error?: string
-  // Typed and masked; `result` no longer holds the adapter's raw download and clipboard keys.
+  // Typed and masked; `result` holds no raw download or clipboard key.
   operationEvidence?: OperationEvidence
 }
 

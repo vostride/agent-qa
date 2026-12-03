@@ -11,7 +11,8 @@ The loop holds a `CtrlSession` and a settle policy on its ports and has no
 adapter port: it observes, screenshots and dispatches through the session it
 is handed. The settle policy and its default are in `src/loop/settle-policy.ts`.
 The member runner keeps the adapter for its own direct calls (navigate, the
-`capture:` observe, the device-log poll and the log drains).
+`capture:` observe, the device-log poll, the log drains, the recording's start
+and stop, and the disconnect flags).
 
 The `PlatformAdapter` port and the model-free modules live in
 `@vostride/agent-qa-ctrl`, and the runner imports them from there. Its barrel
