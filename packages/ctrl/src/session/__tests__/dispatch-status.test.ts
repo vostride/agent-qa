@@ -602,6 +602,42 @@ describe('the raw read of an assertValue stays inside', () => {
     expect(outcomes).toStrictEqual([])
   })
 
+  it('compares with the planned operator when a declared secret has its value', async () => {
+    const secretStore = new SecretStore({ OP_WORD: 'contains' })
+    const session = createCtrlSession(makeFakeAdapter({
+      executeResult: { success: true, data: 'https://x.test/home' },
+    }).adapter)
+    const { outcomes, recorder } = recording()
+    const assertValue = {
+      type: 'assertValue',
+      source: 'url',
+      op: 'contains',
+      expected: 'home',
+    } as Action
+
+    const dispatched = await session.dispatch(assertValue, {
+      decidedBy: 'agent-qa-loop',
+      secretStore,
+      secretRedactor: new SecretRedactor(secretStore),
+      recorder,
+    })
+
+    const outcome = {
+      source: 'url',
+      op: '[secret:OP_WORD]',
+      passed: true,
+      expected: 'home',
+      actual: 'https://x.test/home',
+    }
+    expect(dispatched).toStrictEqual({
+      status: 'dispatched',
+      ...loop,
+      result: { success: true, metadata: { assertValueOutcome: outcome } },
+    })
+    expect(outcomes).toStrictEqual([outcome])
+    expect(JSON.stringify(dispatched)).not.toContain('contains')
+  })
+
   it('refuses a read the adapter refused, as it refuses any send', async () => {
     const adapterResult = {
       success: false,
