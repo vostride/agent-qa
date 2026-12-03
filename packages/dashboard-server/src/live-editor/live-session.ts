@@ -26,10 +26,12 @@ import {
   selectWebPlace,
   writeAuthStateFiles,
 } from '@vostride/agent-qa-core'
+import { createCtrlSession, type CtrlSession } from '@vostride/agent-qa-ctrl'
 import {
   VariableStore,
   interpolateVariables,
   findUnresolvedTemplates,
+  DEFAULT_LOOP_SETTLE_POLICY,
   executeStep,
   LLMPlanner,
   LLMVerifier,
@@ -693,6 +695,8 @@ export class LiveSession {
   createdAt = 0
 
   private adapter: PlatformAdapter | null = null
+  // Built beside the adapter, once per live session, so its observation ids never repeat.
+  private ctrlSession: CtrlSession | null = null
   private planner: LLMPlanner | null = null
   private verifier: LLMVerifier | null = null
   private modelProfiles: { planner: DeclaredModelProfile; verifier: DeclaredModelProfile } | null = null
@@ -1102,6 +1106,7 @@ export class LiveSession {
         throw wrapAdapterSetupError(err, platform, platformConfig)
       }
       this.adapter = adapter
+      this.ctrlSession = createCtrlSession(adapter)
     } catch (err) {
       try {
         await adapter?.cleanup()
@@ -1228,6 +1233,7 @@ export class LiveSession {
         ...(this.authState?.resolved === undefined ? {} : { authState: this.authState.resolved }),
       })
       this.adapter = adapter
+      this.ctrlSession = createCtrlSession(adapter)
 
       if (config.url) {
         const resolvedUrl = this.resolveSecrets(config.url)
@@ -1548,6 +1554,8 @@ export class LiveSession {
 
       const ports: LoopPorts = {
         adapter: this.adapter!,
+        session: this.ctrlSession!,
+        settlePolicy: DEFAULT_LOOP_SETTLE_POLICY,
         planner: this.planner!,
         verifier: this.verifier!,
         modelProfiles: this.modelProfiles ?? undefined,

@@ -6,6 +6,8 @@ import { generateRunId, generateTestId } from '@vostride/agent-qa-ids'
 import { asRunId, EVIDENCE_ABSENCE_REASONS, RecordingEntrySchema } from '@vostride/agent-qa-schema'
 import type { SubActionRecordedPayload } from '@vostride/agent-qa-schema'
 import { createRunEventBus, createMemberEventSink, executeStep, makeScreenState } from '@vostride/agent-qa-runner'
+import { DEFAULT_LOOP_SETTLE_POLICY, type PlatformAdapter } from '@vostride/agent-qa-runner'
+import { createCtrlSession } from '@vostride/agent-qa-ctrl'
 import { DashboardDatabase } from '../db/database.js'
 import { createDashboardSqliteDatabase } from '../db/sqlite.js'
 import { createDashboardRunIngest } from '../reporter/dashboard-subscriber.js'
@@ -57,11 +59,14 @@ function startBus() {
 it('ANNOTATION-PRODUCER-COLD-READ: dispatch witness survives bus, result JSON and reopened read', async () => {
   const { bus } = startBus()
   const witness = { startMs: 105.5, endMs: 140.25, scene: 'recorded-page' as const, transform: 'identity' as const, width: 390, height: 844 }
+  const adapter: PlatformAdapter = { platform: 'web', setup: async () => {}, cleanup: async () => {}, observe: async () => makeScreenState(),
+    execute: async () => ({ success: true, coordinates: { x: 40, y: 50 } }),
+    recording: { start: async () => ({}), stop: async () => undefined, beginAnnotation: () => () => witness },
+  }
   await executeStep('Click Log in', {
-    adapter: { platform: 'web', setup: async () => {}, cleanup: async () => {}, observe: async () => makeScreenState(),
-      execute: async () => ({ success: true, coordinates: { x: 40, y: 50 } }),
-      recording: { start: async () => ({}), stop: async () => undefined, beginAnnotation: () => () => witness },
-    },
+    adapter,
+    session: createCtrlSession(adapter),
+    settlePolicy: DEFAULT_LOOP_SETTLE_POLICY,
     planner: { plan: async () => ({ plan: { reasoning: 'Click', action: { type: 'click', ref: 'e2' }, confidence: 1, stepComplete: true, stepFailed: false } }) },
     events: createMemberEventSink({ bus, mask: text => text, testIndex: 0 }).loopEmitFor(0),
   }, { stepInstruction: 'Click Log in', testName: 'Annotation', previousSteps: [],

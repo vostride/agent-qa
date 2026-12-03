@@ -56,6 +56,7 @@
     "@vostride/agent-qa-android": "workspace:*",
     "@vostride/agent-qa-appium-runtime": "workspace:*",
     "@vostride/agent-qa-core": "workspace:*",
+    "@vostride/agent-qa-ctrl": "workspace:*",
     "@vostride/agent-qa-ids": "workspace:*",
     "@vostride/agent-qa-ios": "workspace:*",
     "@vostride/agent-qa-model": "workspace:*",

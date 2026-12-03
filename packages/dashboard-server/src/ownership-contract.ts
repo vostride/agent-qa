@@ -19,6 +19,7 @@ export const AGENT_QA_DASHBOARD_INTERNAL_DEPENDENCIES = [
   '@vostride/agent-qa-android',
   '@vostride/agent-qa-appium-runtime',
   '@vostride/agent-qa-core',
+  '@vostride/agent-qa-ctrl',
   '@vostride/agent-qa-ids',
   '@vostride/agent-qa-ios',
   '@vostride/agent-qa-model',
