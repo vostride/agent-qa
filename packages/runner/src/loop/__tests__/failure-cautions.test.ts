@@ -571,7 +571,8 @@ function racingAdapter(replaced: ScreenState = REPLACED): PlatformAdapter {
     async execute(action: Action): Promise<ActionResult> {
       executed.push(action)
       if (executed.length > 1) return { success: true }
-      return { success: false, error: `Unknown ref "${String(Reflect.get(action, 'ref'))}". Available refs: e1` }
+      const ref = String(Reflect.get(action, 'ref'))
+      return { success: false, error: `Unknown ref "${ref}". Available refs: e1` }
     },
   }
 }
@@ -614,7 +615,12 @@ function race(input: {
       planner: input.planner,
       knowledgeReader: input.reader,
       knowledgeBudgets: DEFAULT_BUDGETS,
-      plannerConfig: { maxActions: 10, maxPlanningTurns: 10, ...input.limits, previousStepCount: 0 },
+      plannerConfig: {
+        maxActions: 10,
+        maxPlanningTurns: 10,
+        ...input.limits,
+        previousStepCount: 0,
+      },
       ...input.extra,
     }),
     flowContext(),
@@ -635,7 +641,8 @@ describe('a caution after a stale binding', () => {
     const knowledgeReader = raceReader()
     const answer: Answer = (screen, turn) =>
       turn === 1 ? clickOn('Back', false)(screen, turn) : clickOn('Next')(screen, turn)
-    const result = await race({ planner: readingPlanner(answer, prompts), reader: knowledgeReader })
+    const planner = readingPlanner(answer, prompts)
+    const result = await race({ planner, reader: knowledgeReader })
 
     expect(result.status).toBe('passed')
     expect(knowledgeReader.getCautions).toHaveBeenCalledOnce()

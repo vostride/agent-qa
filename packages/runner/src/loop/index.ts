@@ -103,6 +103,7 @@ import { BINDING_LANES, type BindingProposal } from '@vostride/agent-qa-ctrl'
 import {
   isSameActionOnProposal,
   renderStaleBindingBlock,
+  usesProposedRefs,
   type StaleBindingLane,
 } from './stale-binding.js'
 import {
@@ -1299,10 +1300,12 @@ export async function executeStep(
     )
     if (pendingStaleBinding !== undefined) {
       const { proposal, refused } = pendingStaleBinding
+      const answered = proposal.kind === 'proposed' && !rawPlan.stepFailed
+      if (answered && grounding !== undefined && usesProposedRefs(normalizedAction, proposal.refs)) {
+        grounding = { ...grounding, usedProposedRef: true }
+      }
       // A race the planner resolves on the proposal teaches knowledge nothing.
-      const sameAction = proposal.kind === 'proposed'
-        && !rawPlan.stepFailed
-        && isSameActionOnProposal(refused, normalizedAction, proposal.refs)
+      const sameAction = answered && isSameActionOnProposal(refused, normalizedAction, proposal.refs)
       if (sameAction) pendingStaleBinding.held = undefined
       else await releaseHeld()
     }
