@@ -147,7 +147,7 @@ export async function dispatch(
   context.meter?.tryDebitAction()
   const verdict = await route(adapter, action, context)
   const mask = (value: string) => redactSecretValue(value, context.secretRedactor)
-  const taken = takeOperationEvidence(verdict.result, mask, action.type)
+  const taken = takeOperationEvidence(verdict.result, mask, mask(action.type))
   return {
     ...verdict,
     result: taken.result,
