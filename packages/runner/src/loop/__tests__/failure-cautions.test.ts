@@ -10,7 +10,13 @@ import {
   type RecordId,
   type ScreenState,
 } from '@vostride/agent-qa-schema'
-import type { PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
+import type { Action, ActionResult, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
+import {
+  buildScreenState,
+  SecretRedactor,
+  SecretStore,
+  type InterimNode,
+} from '@vostride/agent-qa-ctrl'
 import type { KnowledgeHintReader } from '../../knowledge-hint-reader.js'
 import type { LoopPorts } from '../ports.js'
 import { createRecordLedger, type RecordLedger } from '../record-ledger.js'
@@ -509,5 +515,255 @@ describe('executeStep Channel 3 failure cautions', () => {
       flowContext(),
     )
     expect(ordinary.evidence?.servedBrief.channel3).toEqual([])
+  })
+})
+
+function screenOf(nodes: InterimNode[]): ScreenState {
+  return buildScreenState({
+    platform: 'android',
+    nodes: nodes.map((node, i) => ({
+      bounds: { x: 0, y: i * 60, width: 400, height: 50 },
+      ...node,
+    })),
+    viewport: { width: 400, height: 800 },
+    scroll: { offsetX: 0, offsetY: 0, contentWidth: 400, contentHeight: 800 },
+    coordSpace: 'viewport',
+    timestamp: 0,
+  }).state
+}
+
+const PLANNED = screenOf([
+  { role: 'button', name: 'Back' },
+  { role: 'button', name: 'Next' },
+  { role: 'textbox', name: 'Card number' },
+])
+// A banner is inserted ahead, so every element carries another ref.
+const REPLACED = screenOf([
+  { role: 'button', name: 'Banner' },
+  { role: 'button', name: 'Back' },
+  { role: 'button', name: 'Next' },
+  { role: 'textbox', name: 'Card number' },
+])
+// "Next" is gone, so nothing is proposed.
+const WITHOUT_NEXT = screenOf([
+  { role: 'button', name: 'Banner' },
+  { role: 'button', name: 'Back' },
+])
+
+const RACE_CAUTION = 'The Next button re-renders after the page loads.'
+
+function refOf(screen: ScreenState, name: string): string {
+  const element = screen.elements.find((candidate) => candidate.name === name)
+  if (element === undefined) throw new Error(`no element named ${name}`)
+  return element.ref
+}
+
+// The first send misses its ref; the page is replaced from then on.
+function racingAdapter(replaced: ScreenState = REPLACED): PlatformAdapter {
+  const executed: Action[] = []
+  return {
+    platform: 'android',
+    async setup() {},
+    async cleanup() {},
+    async observe() {
+      return executed.length === 0 ? PLANNED : replaced
+    },
+    async execute(action: Action): Promise<ActionResult> {
+      executed.push(action)
+      if (executed.length > 1) return { success: true }
+      return { success: false, error: `Unknown ref "${String(Reflect.get(action, 'ref'))}". Available refs: e1` }
+    },
+  }
+}
+
+type Answer = (screen: ScreenState, turn: number) => ActionPlan | Promise<ActionPlan>
+
+// Plans from the screen it is handed, so a re-issued action names whatever ref is there.
+function readingPlanner(answer: Answer, prompts: string[] = []): Planner {
+  let turn = 0
+  return {
+    async plan(_step, screen, context) {
+      prompts.push(volatileText(context))
+      return { plan: await answer(screen, turn++) }
+    },
+  }
+}
+
+const clickOn = (name: string, stepComplete = true): Answer => (screen) =>
+  makeActionPlan({ action: { type: 'click', ref: refOf(screen, name) }, stepComplete })
+
+function thenAnswer(second: Answer, first: Answer = clickOn('Next')): Answer {
+  return (screen, turn) => (turn === 0 ? first(screen, turn) : second(screen, turn))
+}
+
+function raceReader(): ReturnType<typeof reader> {
+  return reader({ cautions: cautionBlock([caution('caution-race', RACE_CAUTION)], 8) })
+}
+
+function race(input: {
+  planner: Planner
+  reader: KnowledgeHintReader
+  adapter?: PlatformAdapter
+  limits?: { maxActions: number; maxPlanningTurns: number }
+  extra?: Partial<LoopPorts>
+}) {
+  return executeStep(
+    'Go to the next step',
+    makeLoopPorts({
+      adapter: input.adapter ?? racingAdapter(),
+      planner: input.planner,
+      knowledgeReader: input.reader,
+      knowledgeBudgets: DEFAULT_BUDGETS,
+      plannerConfig: { maxActions: 10, maxPlanningTurns: 10, ...input.limits, previousStepCount: 0 },
+      ...input.extra,
+    }),
+    flowContext(),
+  )
+}
+
+describe('a caution after a stale binding', () => {
+  it('is never looked up when the planner sends the same action on the proposed ref', async () => {
+    const knowledgeReader = raceReader()
+    const result = await race({ planner: readingPlanner(clickOn('Next')), reader: knowledgeReader })
+
+    expect(result.status).toBe('passed')
+    expect(knowledgeReader.getCautions).not.toHaveBeenCalled()
+  })
+
+  it('is looked up once when the planner answers with another action, and served a turn later', async () => {
+    const prompts: string[] = []
+    const knowledgeReader = raceReader()
+    const answer: Answer = (screen, turn) =>
+      turn === 1 ? clickOn('Back', false)(screen, turn) : clickOn('Next')(screen, turn)
+    const result = await race({ planner: readingPlanner(answer, prompts), reader: knowledgeReader })
+
+    expect(result.status).toBe('passed')
+    expect(knowledgeReader.getCautions).toHaveBeenCalledOnce()
+    expect(prompts).toHaveLength(3)
+    expect(prompts[1]).not.toContain(RACE_CAUTION)
+    expect(prompts[2]).toContain(RACE_CAUTION)
+  })
+
+  it('is looked up once before the step ends when the planner declares the step failed', async () => {
+    const knowledgeReader = raceReader()
+    const gaveUp = thenAnswer(() =>
+      makeActionPlan({ reasoning: 'The page moved', stepComplete: false, stepFailed: true }))
+    const result = await race({ planner: readingPlanner(gaveUp), reader: knowledgeReader })
+
+    expect(result.status).toBe('failed')
+    expect(knowledgeReader.getCautions).toHaveBeenCalledOnce()
+  })
+
+  it('is looked up once before the step ends when the planner declares it infeasible', async () => {
+    const knowledgeReader = raceReader()
+    const infeasible = thenAnswer(() => makeActionPlan({
+      stepComplete: false,
+      stepFailed: true,
+      failureKind: 'infeasible',
+      failureReason: 'The form is closed',
+    }))
+    const result = await race({ planner: readingPlanner(infeasible), reader: knowledgeReader })
+
+    expect(result.error).toContain('Step declared infeasible')
+    expect(knowledgeReader.getCautions).toHaveBeenCalledOnce()
+  })
+
+  it('is looked up once when the step stops at the action limit', async () => {
+    const knowledgeReader = raceReader()
+    const result = await race({
+      planner: readingPlanner(clickOn('Next')),
+      reader: knowledgeReader,
+      limits: { maxActions: 1, maxPlanningTurns: 10 },
+    })
+
+    expect(result.evidence?.limitStop?.limit).toBe('actions')
+    expect(knowledgeReader.getCautions).toHaveBeenCalledOnce()
+  })
+
+  it('is looked up once when the step stops at the planning limit', async () => {
+    const knowledgeReader = raceReader()
+    const result = await race({
+      planner: readingPlanner(clickOn('Next')),
+      reader: knowledgeReader,
+      limits: { maxActions: 10, maxPlanningTurns: 1 },
+    })
+
+    expect(result.evidence?.limitStop?.limit).toBe('planning-turns')
+    expect(knowledgeReader.getCautions).toHaveBeenCalledOnce()
+  })
+
+  it('is looked up once when the step passes its deadline', async () => {
+    const knowledgeReader = raceReader()
+    const slowFirst: Answer = async (screen, turn) => {
+      if (turn === 0) await new Promise((resolve) => setTimeout(resolve, 60))
+      return clickOn('Next')(screen, turn)
+    }
+    const result = await race({
+      planner: readingPlanner(slowFirst),
+      reader: knowledgeReader,
+      extra: { stepTimeout: 30 },
+    })
+
+    expect(result.error).toBe('Step timed out after 30ms')
+    expect(knowledgeReader.getCautions).toHaveBeenCalledOnce()
+  })
+
+  it('is looked up once when the run is cancelled during the planning turn', async () => {
+    const knowledgeReader = raceReader()
+    const controller = new AbortController()
+    const cancelled = thenAnswer(() => {
+      controller.abort()
+      return new Promise<ActionPlan>(() => {})
+    })
+    const result = await race({
+      planner: readingPlanner(cancelled),
+      reader: knowledgeReader,
+      extra: { abortSignal: controller.signal },
+    })
+
+    expect(result.status).toBe('cancelled')
+    expect(knowledgeReader.getCautions).toHaveBeenCalledOnce()
+  })
+
+  it('is looked up once when the planning turn fails', async () => {
+    const knowledgeReader = raceReader()
+    const broken = thenAnswer(() => {
+      throw new Error('model unavailable')
+    })
+    const result = await race({ planner: readingPlanner(broken), reader: knowledgeReader })
+
+    expect(result.error).toBe('LLM planning failed: model unavailable')
+    expect(knowledgeReader.getCautions).toHaveBeenCalledOnce()
+  })
+
+  it('is looked up at once and served on the next turn when nothing is proposed', async () => {
+    const prompts: string[] = []
+    const knowledgeReader = raceReader()
+    const result = await race({
+      planner: readingPlanner(thenAnswer(clickOn('Back')), prompts),
+      reader: knowledgeReader,
+      adapter: racingAdapter(WITHOUT_NEXT),
+    })
+
+    expect(result.status).toBe('passed')
+    expect(knowledgeReader.getCautions).toHaveBeenCalledOnce()
+    expect(prompts[1]).toContain(RACE_CAUTION)
+  })
+
+  it('compares the planned text, so a fill re-sent with a declared secret is the same action', async () => {
+    const secret = 'zz-4111-secret'
+    const knowledgeReader = raceReader()
+    const fill: Answer = (screen) => makeActionPlan({
+      action: { type: 'fill', ref: refOf(screen, 'Card number'), text: secret },
+    })
+    const result = await race({
+      planner: readingPlanner(fill),
+      reader: knowledgeReader,
+      extra: { secretRedactor: new SecretRedactor(new SecretStore({ CARD: secret })) },
+    })
+
+    expect(result.status).toBe('passed')
+    expect(JSON.stringify(result.evidence)).not.toContain(secret)
+    expect(knowledgeReader.getCautions).not.toHaveBeenCalled()
   })
 })
