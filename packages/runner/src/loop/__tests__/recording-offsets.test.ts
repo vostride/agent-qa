@@ -165,7 +165,7 @@ it('ANNOTATION-RETRY-INTERVALS: failed and replanned attempts retain separate in
   expect(f.children().map(child => [child.result.success, child.result.annotation?.recording?.startMs])).toEqual([[false, 100], [true, 200]])
 })
 
-it('ANNOTATION-HEAL-USES-FINAL-ATTEMPT: reground does not stretch the interval across failed dispatch', async () => {
+it('a refused send and the re-issued action keep separate intervals, as two sub-actions', async () => {
   const f = fixture()
   let attempt = 0
   f.ports.adapter = { ...f.ports.adapter, recording: { start: async () => ({}), stop: async () => undefined,
@@ -176,9 +176,9 @@ it('ANNOTATION-HEAL-USES-FINAL-ATTEMPT: reground does not stretch the interval a
   }, execute: async () => ({ success: attempt > 1, ...(attempt === 1 ? { error: 'Unknown ref "e2". Available refs: e1' } : {}), coordinates: { x: 40, y: 50 } }) }
   expect((await f.run()).status).toBe('passed')
   expect(attempt).toBe(2)
-  expect(f.children()).toHaveLength(1)
-  expect(f.children()[0]?.result.annotation?.recording).toMatchObject({ startMs: 200, endMs: 220 })
-  expect(f.children()[0]?.grounding).toBeDefined()
+  const intervals = f.children().map(child => [child.result.success,
+    child.result.annotation?.recording?.startMs, child.result.annotation?.recording?.endMs])
+  expect(intervals).toEqual([[false, 100, 120], [true, 200, 220]])
 })
 
 it('ANNOTATION-NO-GUESSED-GEOMETRY: missing execution coordinates never turn legacy zero points into overlays', async () => {

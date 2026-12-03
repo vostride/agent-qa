@@ -91,7 +91,16 @@ import { VISUAL_CLAIM_WITHOUT_SCREENSHOT } from './types.js'
 import { PlanningLimitReachedError, PlanningTurnError } from './planner.js'
 import { withAbort, getTimeoutAbortReason } from '@vostride/agent-qa-ctrl'
 import { redactSecretValue } from '@vostride/agent-qa-ctrl'
-import type { CtrlDispatchContext, CtrlSession, CtrlStatus } from '@vostride/agent-qa-ctrl'
+import type {
+  CtrlDispatchContext,
+  CtrlObservation,
+  CtrlSession,
+  CtrlStaleBinding,
+  CtrlStaleBindingResult,
+  CtrlStatus,
+} from '@vostride/agent-qa-ctrl'
+import { BINDING_LANES, type BindingProposal } from '@vostride/agent-qa-ctrl'
+import { renderStaleBindingBlock, type StaleBindingLane } from './stale-binding.js'
 import {
   buildVerifierCitationSources,
   captureServedPromptTurn,
@@ -232,6 +241,7 @@ export async function executeStep(
     retrievalRung,
   })
   context.subActionHistory = []
+  context.staleBinding = undefined
   // The loop reaches the adapter only through the session, the heal included, so redaction
   // stays in one place.
   const session = ports.session
@@ -491,6 +501,13 @@ export async function executeStep(
   // A failed saved path's decision, held until a later turn in the step succeeds; that pair
   // becomes the step's selfHeal.
   let pendingSelfHeal: Decision | undefined
+  // The next turn plans live on the core's fresh observation, observing nothing more: a proposed
+  // ref is valid only for the observation it was matched on.
+  let pendingStaleBinding: {
+    observation: CtrlObservation
+    proposal: BindingProposal
+    refused: Action
+  } | undefined
 
   // Classify the step by resolution provenance once. A step that reads a live secret
   // ({{secret:X}} / [secret:*] marker) or sets an env/secret variable is non-cacheable: the loop
@@ -726,7 +743,7 @@ export async function executeStep(
     let settledHash: string
     let screenshot: Buffer | undefined
     try {
-      const settled = await session.observe({
+      const settled = pendingStaleBinding?.observation ?? await session.observe({
         settle: { maxPolls: settlePolicy.maxPolls, intervalMs: settlePolicy.planIntervalMs },
         screenshot: true,
         deadline,
@@ -890,6 +907,7 @@ export async function executeStep(
 
     // 2b. Each test step replays one body step under the full guard; a miss ends the flow.
     if (procedureReplay && !procedureReplay.aborted
+      && pendingStaleBinding === undefined
       && procedureReplay.attempted === 0
       && procedureReplay.nextIndex < procedureReplay.payload.steps.length) {
       const replayState = procedureReplay
@@ -972,7 +990,8 @@ export async function executeStep(
         envVars: cacheEnvVars,
         screenIdentityHash: settledHash,
       }))
-      const hit = await ports.cache!.get(cacheKey)
+      // The turn after a stale binding is planned live; its key is still held and written.
+      const hit = pendingStaleBinding === undefined ? await ports.cache!.get(cacheKey) : null
       if (hit) {
         // A stored target is re-found strictly in the fresh observation, never by a pick.
         const replay = replayFromCache(hit, screenState.elements)
@@ -1251,6 +1270,8 @@ export async function executeStep(
       statedTargets,
       recordMask,
     )
+    pendingStaleBinding = undefined
+    context.staleBinding = undefined
 
     const abortAfterPlan = checkAbort()
     if (abortAfterPlan) return abortAfterPlan
@@ -1478,6 +1499,41 @@ export async function executeStep(
     const abortAfterExecute = checkAbort()
     if (abortAfterExecute) return abortAfterExecute
 
+    // 3a. A ref the adapter could not find on a live turn sends nothing more: the core observes
+    // afresh and the next turn plans on that observation.
+    let staleBinding: CtrlStaleBinding | undefined
+    const refMiss = !cached
+      && !procedureReplayed
+      && unresolvedEnding === undefined
+      && firstRefField(normalizedAction) !== undefined
+      && coreStatus === 'failed'
+      && execError !== undefined
+      && isRefResolutionFailure(execError)
+      ? execError
+      : undefined
+    if (refMiss !== undefined) {
+      let reported: CtrlStaleBindingResult
+      try {
+        reported = await session.reportRefMiss(normalizedAction, refMiss, {
+          ...dispatchContext,
+          screen: screenState,
+          staleBindingObserve: {
+            settle: { maxPolls: settlePolicy.maxPolls, intervalMs: settlePolicy.planIntervalMs },
+            screenshot: true,
+          },
+        })
+      } catch (err) {
+        const abortResult = checkAbort()
+        if (abortResult) return abortResult
+        throw err
+      }
+      staleBinding = reported.staleBinding
+      coreStatus = reported.status
+      // The failed send keeps its own result; the core adds what it found.
+      const binding: unknown = reported.result.metadata?.['binding']
+      execResult = { ...execResult, metadata: { ...(execResult.metadata ?? {}), binding } }
+    }
+
     // 3b. Heal once per action by re-finding every ref lane strictly in a fresh observation.
     let healUnproven: 'absent' | 'not-unique' | undefined
     let actedState: ScreenState = screenState
@@ -1487,6 +1543,7 @@ export async function executeStep(
     }
     if (
       execError !== undefined
+      && staleBinding === undefined
       && (gateForcedRefMiss || isRefResolutionFailure(execError) || startsBindingHeal(execResult))
       && !meter.actionsExhausted()
       && unresolvedEnding === undefined
@@ -1701,11 +1758,28 @@ export async function executeStep(
         await invalidateKey(cacheKey)
       }
 
-      // Failure context injected for the next planning turn (the surviving mitigation).
-      context.failureContext = `Sub-action ${actionIndex + 1} failed: ${execError}\n` +
-        (healUnproven !== undefined ? `${unprovenHealNote(healUnproven)}\n` : '') +
-        `Failed action: ${JSON.stringify(action)}\n` +
-        `Adapt your approach — try a different element or strategy.`
+      if (staleBinding !== undefined) {
+        // Never the failure context: its heading and last line steer away from the same action.
+        context.failureContext = undefined
+        context.staleBinding = renderStaleBindingBlock({
+          subActionNumber: actionIndex + 1,
+          action,
+          lanes: staleBindingLanes(action, screenState.elements),
+          proposal: staleBinding.proposal,
+          mask: recordMask,
+        })
+        pendingStaleBinding = {
+          observation: staleBinding.observation,
+          proposal: staleBinding.proposal,
+          refused: normalizedAction,
+        }
+      } else {
+        // Failure context injected for the next planning turn (the surviving mitigation).
+        context.failureContext = `Sub-action ${actionIndex + 1} failed: ${execError}\n` +
+          (healUnproven !== undefined ? `${unprovenHealNote(healUnproven)}\n` : '') +
+          `Failed action: ${JSON.stringify(action)}\n` +
+          `Adapt your approach — try a different element or strategy.`
+      }
 
       pendingBoundary = failedIdx
       if (cached || procedureReplayed) {
@@ -1715,8 +1789,9 @@ export async function executeStep(
           result: toRecordedActionResult(toSchemaResult(execResult, annotation)),
         }
       }
-      // A grounding miss is a failed action, so every execution failure stages one caution lookup.
-      stageFailureCautions(action, actedState)
+      // Every execution failure stages one caution lookup, except a race the planner may resolve
+      // on the proposal.
+      if (staleBinding?.proposal.kind !== 'proposed') stageFailureCautions(action, actedState)
       continue
     }
 
@@ -2632,6 +2707,26 @@ function firstRefFieldEntry(action: Action): { field: string; ref: string } | un
     if (typeof value === 'string') return { field, ref: value }
   }
   return undefined
+}
+
+function staleBindingLanes(action: Action, planned: readonly ElementInfo[]): StaleBindingLane[] {
+  const lanes: StaleBindingLane[] = []
+  for (const lane of BINDING_LANES) {
+    const ref = (action as unknown as Record<string, unknown>)[lane]
+    if (typeof ref !== 'string') continue
+    const element = planned.find((candidate) => candidate.ref === ref)
+    if (element === undefined) {
+      lanes.push({ lane, ref })
+      continue
+    }
+    const row = rowTextOf(element, planned)
+    lanes.push({
+      lane,
+      ref,
+      element: { role: element.role, name: element.name, ...(row !== undefined ? { row } : {}) },
+    })
+  }
+  return lanes
 }
 
 // Element identity first, then page and flow; every lane uses schema's `normalizeAnchor`.
