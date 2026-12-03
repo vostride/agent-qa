@@ -33,7 +33,7 @@ export function createCtrlSession(adapter: PlatformAdapter): CtrlSession {
   const nextId = (): string => `o${++observations}`
   return {
     async dispatch(action, context) {
-      const verdict = await dispatch(adapter, action, context)
+      const verdict = await dispatch(adapter, action, context, nextId)
       return { ...verdict, decidedBy: context.decidedBy, verification: 'none' }
     },
     async reportRefMiss(action, error, context) {
