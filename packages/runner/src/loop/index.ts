@@ -414,8 +414,9 @@ export async function executeStep(
     demotion?: ProcedureHintDemotion
   } | undefined
   let procedureHintExposed = false
-  // A procedure turn the planner re-issued on the proposed ref was sent, so the flow carries on.
-  let procedureResolvedOnProposal = false
+  // The body step of a procedure turn the planner re-issued on the proposed ref and that was sent.
+  // The flow carries on unless a later turn of the step fails or has its completion rejected.
+  let resolvedProcedureStepIndex: number | undefined
 
   // Values bind by name; the first source whose value passes the shared coercion binds.
   const bindProcedureParam = (
@@ -1748,7 +1749,7 @@ export async function executeStep(
       procedureReplay.nextIndex++
       recordProcedureReplaySource()
       pendingProcedureReplay = undefined
-      if (standsForProcedure) procedureResolvedOnProposal = true
+      if (standsForProcedure) resolvedProcedureStepIndex = advancedProcedureStepIndex
     }
 
     const viewport: Viewport = {
@@ -1797,6 +1798,19 @@ export async function executeStep(
         failProcedureReplay(
           pendingProcedureReplay.procedureStepIndex,
           pendingProcedureReplay.instruction,
+          execError,
+        )
+      } else if (
+        pendingProcedureReplay === undefined
+        && resolvedProcedureStepIndex !== undefined
+        && procedureReplay
+        && !procedureReplay.aborted
+        && !proposed
+      ) {
+        // A refusal with a proposal sent nothing, so it leaves the replay to the turns after it.
+        failProcedureReplay(
+          resolvedProcedureStepIndex,
+          procedureReplay.payload.steps[resolvedProcedureStepIndex].instruction,
           execError,
         )
       }
@@ -2010,7 +2024,7 @@ export async function executeStep(
         pendingSelfHeal = undefined
         await flushSavedPath({ turn: actionIndex, report: isReport }, judged.evidence)
         // The verifier accepted a replayed step, so re-arm the carry when body steps remain.
-        if (procedureReplayed || standsForProcedure || procedureResolvedOnProposal) {
+        if (procedureReplayed || standsForProcedure || resolvedProcedureStepIndex !== undefined) {
           rearmProcedureFlowCarry()
         }
         return finish('passed', { pass: true, reasoning: verifierReasoning ?? 'Step completed' })
@@ -2029,14 +2043,14 @@ export async function executeStep(
         return failure(`Application error: ${verifyResult.verification.reasoning}`)
       }
 
-      if ((procedureReplayed || standsForProcedure) && procedureReplay && !procedureReplay.aborted
-        && advancedProcedureStepIndex !== undefined) {
+      const rejectedProcedureStepIndex = advancedProcedureStepIndex ?? resolvedProcedureStepIndex
+      if (procedureReplay && !procedureReplay.aborted && rejectedProcedureStepIndex !== undefined) {
         procedureReplay.aborted = true
         procedureReplay.verifierRejection = {
-          procedureStepIndex: advancedProcedureStepIndex,
+          procedureStepIndex: rejectedProcedureStepIndex,
         }
         recordProcedureReplaySource()
-        const rejectedStep = procedureReplay.payload.steps[advancedProcedureStepIndex]
+        const rejectedStep = procedureReplay.payload.steps[rejectedProcedureStepIndex]
         procedureHintStaged = {
           procedureId: procedureReplay.match.id,
           anchors: [procedureReplay.match.flowAnchor],
@@ -2044,7 +2058,7 @@ export async function executeStep(
             procedureReplay.match,
             procedureReplay.payload,
             `Guarded replay verifier rejected procedure step `
-              + `${advancedProcedureStepIndex + 1} ("${rejectedStep.instruction}"): `
+              + `${rejectedProcedureStepIndex + 1} ("${rejectedStep.instruction}"): `
               + verifierReasoning,
             recordMask,
           ),
@@ -2116,7 +2130,7 @@ export async function executeStep(
       void idx
       await flushSavedPath({ turn: actionIndex, report: isReport })
       // Verifier-less harness: the trusted completion accepts the replayed step; the carry re-arms.
-      if (procedureReplayed || standsForProcedure || procedureResolvedOnProposal) {
+      if (procedureReplayed || standsForProcedure || resolvedProcedureStepIndex !== undefined) {
         rearmProcedureFlowCarry()
       }
       return success()
