@@ -47,29 +47,39 @@ export function staleBindingBlock(
   }
 }
 
-function firstRef(action: Action): string {
+function firstRef(action: Action): string | undefined {
   for (const lane of BINDING_LANES) {
     const ref: unknown = Reflect.get(action, lane)
-    if (typeof ref === 'string') return ref
+    if (typeof ref === 'string' && ref !== '') return ref
   }
-  return ''
+  return undefined
 }
 
-// Nothing reaches the adapter's execute and nothing is debited.
+// Nothing reaches the adapter's execute and nothing is debited. The block names the ref the
+// caller says missed, or the action's first ref when it names none; with no ref there is no block.
 export async function reportRefMiss(
   adapter: PlatformAdapter,
   action: Action,
-  reported: string,
+  miss: { error: string; ref?: string },
   context: CtrlDispatchContext,
   nextId: () => string,
 ): Promise<CtrlStaleBindingVerdict> {
-  const error = redactSecretValue(reported, context.secretRedactor)
+  const error = redactSecretValue(miss.error, context.secretRedactor)
   const staleBinding = await observeStaleBinding(adapter, action, context, nextId)
-  const binding = staleBindingBlock('ref-unresolved', firstRef(action), staleBinding.proposal)
+  const missed = miss.ref !== undefined && miss.ref !== '' ? miss.ref : firstRef(action)
+  const metadata = missed !== undefined
+    ? {
+        binding: staleBindingBlock(
+          'ref-unresolved',
+          redactSecretValue(missed, context.secretRedactor),
+          staleBinding.proposal,
+        ),
+      }
+    : undefined
   return {
     status: 'refused',
     reason: 'ref-unresolved',
-    result: { success: false, error, metadata: { binding } },
+    result: { success: false, error, ...(metadata !== undefined ? { metadata } : {}) },
     error,
     staleBinding,
   }

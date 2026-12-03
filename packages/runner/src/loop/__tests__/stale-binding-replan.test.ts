@@ -133,9 +133,9 @@ function loggedSession(inner: CtrlSession, log: string[]): CtrlSession {
       log.push('dispatch')
       return inner.dispatch(action, context)
     },
-    async reportRefMiss(action, error, context) {
+    async reportRefMiss(action, miss, context) {
       log.push('reportRefMiss')
-      return inner.reportRefMiss(action, error, context)
+      return inner.reportRefMiss(action, miss, context)
     },
     async observe(options) {
       log.push('observe')
@@ -543,9 +543,9 @@ function gateRun(
   const inner = createCtrlSession(a)
   const session: CtrlSession = {
     ...loggedSession(inner, []),
-    async reportRefMiss(action, error, context) {
-      misses.push(error)
-      return inner.reportRefMiss(action, error, context)
+    async reportRefMiss(action, miss, context) {
+      misses.push(miss.error)
+      return inner.reportRefMiss(action, miss, context)
     },
   }
   return {

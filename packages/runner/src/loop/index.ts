@@ -153,6 +153,11 @@ function isRefResolutionFailure(errorMsg: string): boolean {
   return REF_RESOLUTION_FAILURE_PATTERNS.some((pattern) => pattern.test(errorMsg))
 }
 
+// The ref an adapter's `Unknown ref "…"` text names; the other text names none.
+function refNamedInFailure(errorMsg: string): string | undefined {
+  return /^\s*Unknown ref\s+["']([^"']+)["']/i.exec(errorMsg)?.[1]
+}
+
 // A cancel can come from any door, so the record names no cause.
 export const CANCELLED_MESSAGE = 'The run was cancelled before this step finished.'
 
@@ -1292,6 +1297,7 @@ export async function executeStep(
     let gateAttempts: GroundingAttempt[] | undefined = rawPlan.groundingAttempts
     let gateForcedError: string | undefined
     let gateForcedRefMiss = false
+    let gateMissedRef: string | undefined
     let residualStatedTargets: StatedTargets | undefined
     if (cached) {
       const gateResult = groundActionPlan({
@@ -1304,6 +1310,7 @@ export async function executeStep(
       } else {
         gateForcedError = gateResult.error.message
         gateForcedRefMiss = gateResult.error.code === 'ref_not_in_snapshot'
+        gateMissedRef = gateResult.error.ref
       }
     } else if (
       !procedureReplayed
@@ -1325,6 +1332,7 @@ export async function executeStep(
       } else {
         gateForcedError = gateResult.error.message
         gateForcedRefMiss = gateResult.error.code === 'ref_not_in_snapshot'
+        gateMissedRef = gateResult.error.ref
       }
     }
     const statedTargets = rawPlan.statedTargets ?? residualStatedTargets
@@ -1650,9 +1658,11 @@ export async function executeStep(
         : undefined
     )
     if (refMiss !== undefined) {
+      const missedRef = gateRefMiss !== undefined ? gateMissedRef : refNamedInFailure(refMiss)
+      const miss = { error: refMiss, ...(missedRef !== undefined ? { ref: missedRef } : {}) }
       let reported: CtrlStaleBindingResult
       try {
-        reported = await session.reportRefMiss(normalizedAction, refMiss, {
+        reported = await session.reportRefMiss(normalizedAction, miss, {
           ...dispatchContext,
           screen: screenState,
           staleBindingObserve: {

@@ -17,6 +17,7 @@ interface GroundingErrorArgs {
   message: string
   hint: string
   zodError?: z.ZodError
+  ref?: string
 }
 
 export class GroundingError extends Error {
@@ -24,6 +25,8 @@ export class GroundingError extends Error {
   readonly hint: string
   readonly toolName: string
   readonly zodError?: z.ZodError
+  // The ref a `ref_not_in_snapshot` error could not find.
+  readonly ref?: string
 
   constructor(args: GroundingErrorArgs) {
     super(args.message)
@@ -32,6 +35,7 @@ export class GroundingError extends Error {
     this.hint = args.hint
     this.toolName = args.toolName
     this.zodError = args.zodError
+    this.ref = args.ref
   }
 }
 
@@ -50,6 +54,7 @@ export const groundingError = {
     return new GroundingError({
       code: 'ref_not_in_snapshot',
       toolName,
+      ref,
       message: `Ref "${ref}" is not in the current screen snapshot for tool "${toolName}".`,
       hint: 'Re-observe the screen and use a ref from the latest observation; do not reuse a stale ref.',
     })

@@ -17,7 +17,7 @@ export interface CtrlSession {
   // For a ref found missing above the adapter: observes afresh and sends nothing.
   reportRefMiss(
     action: Action,
-    error: string,
+    miss: { error: string; ref?: string },
     context: CtrlDispatchContext,
   ): Promise<CtrlStaleBindingResult>
   observe(options?: CtrlObserveOptions): Promise<CtrlObservation>
@@ -36,8 +36,8 @@ export function createCtrlSession(adapter: PlatformAdapter): CtrlSession {
       const verdict = await dispatch(adapter, action, context, nextId)
       return { ...verdict, decidedBy: context.decidedBy, verification: 'none' }
     },
-    async reportRefMiss(action, error, context) {
-      const verdict = await reportRefMiss(adapter, action, error, context, nextId)
+    async reportRefMiss(action, miss, context) {
+      const verdict = await reportRefMiss(adapter, action, miss, context, nextId)
       return { ...verdict, decidedBy: context.decidedBy, verification: 'none' }
     },
     async observe(options) {

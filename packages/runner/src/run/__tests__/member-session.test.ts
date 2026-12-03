@@ -65,7 +65,7 @@ function tracedSession(): Traced {
         dispatching = false
       }
     },
-    reportRefMiss: (action, error, context) => inner.reportRefMiss(action, error, context),
+    reportRefMiss: (action, miss, context) => inner.reportRefMiss(action, miss, context),
     async observe(options) {
       const observation = await inner.observe(options)
       observed.push({ step, id: observation.id })
