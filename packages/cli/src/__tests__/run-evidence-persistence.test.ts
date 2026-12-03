@@ -269,7 +269,7 @@ async function ariaReadback(mode: 'two' | 'empty' | 'missing' | 'mobile' | 'chil
     session: createCtrlSession(adapter),
     settlePolicy: DEFAULT_LOOP_SETTLE_POLICY,
     planner: { async plan() { return { plan: {
-      reasoning: 'record child', action: { type: 'wait' }, confidence: 1,
+      reasoning: 'record child', action: { type: 'delay', ms: 0 }, confidence: 1,
       stepComplete: true, stepFailed: false,
     } } } },
     verifier: { async verify(step, _before, after, action) { return { verification: scriptedVerification({

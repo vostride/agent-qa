@@ -137,7 +137,7 @@ for (const platform of ['android', 'ios'] as const) {
     f.ports.adapter = { ...f.ports.adapter, platform }
     f.before.platform = platform
     f.after.platform = platform
-    f.ports.planner = makePlanner([makeActionPlan({ action: { type: 'wait' } })])
+    f.ports.planner = makePlanner([makeActionPlan({ action: { type: 'delay', ms: 0 } })])
     await executeStep('Wait', makeLoopPorts(f.ports), makeStepContext())
     expect(f.documents).toEqual([{ schemaVersion: RUN_EVIDENCE_DOCUMENT_SCHEMA_VERSION, kind: 'aria', tree: `native ${platform} [secret:RUN_SECRET]` }])
     expect(f.children()[0]?.ariaEvidence?.state).toBe('present')

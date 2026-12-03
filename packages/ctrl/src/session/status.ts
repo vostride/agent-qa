@@ -27,6 +27,8 @@ export type CtrlRefusalReason =
   | 'storage-state-not-found'
   | 'fill-refused'
   | 'shell-unavailable'
+  | 'verb-not-on-platform'
+  | 'loop-only-verb'
 
 interface CtrlDispatchFacts {
   decidedBy: CtrlDecider
