@@ -14,6 +14,7 @@ import { resolveMemberRunSettings } from '../commands/member-run-settings.js'
 
 const boundary = vi.hoisted(() => ({
   member: vi.fn(),
+  timeouts: vi.fn(),
   result: vi.fn(),
   execute: vi.fn(async (): Promise<{ success: boolean; error?: string }> => ({ success: true })),
 }))
@@ -31,6 +32,7 @@ vi.mock('@vostride/agent-qa-runner', async importOriginal => {
     ...original,
     runMemberTest: async (...args: Parameters<typeof original.runMemberTest>) => {
       boundary.member(args[1].retries)
+      boundary.timeouts(args[1].timeouts)
       const result = await original.runMemberTest(...args)
       boundary.result(result)
       return result
@@ -200,6 +202,30 @@ it("hands a suite member the project's retry count when neither the suite nor th
 it('hands a suite member 0 when no file sets a retry count', async () => {
   await runSuite([undefined])
   expect(boundary.member).toHaveBeenCalledExactlyOnceWith(0)
+})
+
+it("hands each suite member its own test timeout, else the suite's, and the suite's step and navigation timeouts", async () => {
+  await runSuite([{ timeout: { test: '3s', step: '2s' } }, undefined], { timeout: { test: '10s' } })
+  const [first, second] = boundary.timeouts.mock.calls.map(([timeouts]) => timeouts)
+  expect(first.test).toBe(3000)
+  expect(second.test).toBe(10000)
+  expect(first.step).toBe(second.step)
+  expect(first.step).not.toBe(2000)
+  expect(first.navigation).toBe(second.navigation)
+})
+
+it("hands a suite member the suite path's default test timeout when no file sets one", async () => {
+  await runSuite([undefined], undefined, { timeout: { step: 1000 } })
+  expect(boundary.timeouts.mock.calls[0]?.[0].test).toBe(120000)
+})
+
+it('answers no test timeout when the merge holds none or one that is not a positive number', () => {
+  expect(resolveMemberRunSettings({}, {})).not.toHaveProperty('testTimeout')
+  for (const test of [0, -1000, '3s', Number.NaN, Number.POSITIVE_INFINITY]) {
+    expect(resolveMemberRunSettings({ test: { timeout: { test } } }, {})).not.toHaveProperty('testTimeout')
+  }
+  expect(resolveMemberRunSettings({ suite: { timeout: { test: 10000 } }, test: { timeout: { test: 3000 } } }, {}))
+    .toEqual({ retries: 0, testTimeout: 3000 })
 })
 
 it('answers 0 for a retry count that is not a whole number of 0 or more', () => {
