@@ -90,10 +90,14 @@ export function resumePathRelativeCandidates(fromFile: string, specifier: string
  * relative specifier would have named, so the candidate list is built the same way and resolved
  * against the scanned set for the same reason.
  */
-export function resumePathSelfPackageCandidates(specifier: string): string[] {
-  const subpath = specifier.slice(RESUME_PATH_SELF_PACKAGE_NAME.length).replace(/^\//, '')
-  if (subpath === '') return [`${RESUME_PATH_PACKAGE_DIR}/src/index.ts`]
-  const joined = `${RESUME_PATH_PACKAGE_DIR}/src/${subpath}`
+export function resumePathSelfPackageCandidates(
+  specifier: string,
+  packageDir: string = RESUME_PATH_PACKAGE_DIR,
+  selfPackageName: string = RESUME_PATH_SELF_PACKAGE_NAME,
+): string[] {
+  const subpath = specifier.slice(selfPackageName.length).replace(/^\//, '')
+  if (subpath === '') return [`${packageDir}/src/index.ts`]
+  const joined = `${packageDir}/src/${subpath}`
   const stem = joined.replace(/\.js$/, '')
   return [joined, `${stem}.ts`, `${stem}.tsx`, `${stem}/index.ts`]
 }
@@ -130,13 +134,18 @@ export interface ResumePathClosure {
 function resumePathWalkCandidates(
   fromFile: string,
   specifier: string,
+  packageDir: string,
+  selfPackageName: string,
 ): { readonly edge: ResumePathUnresolvedEdge; readonly candidates: string[] } | undefined {
   const classified = classifySpecifier(specifier)
   if (classified.kind === 'relative') {
     return { edge: 'relative', candidates: resumePathRelativeCandidates(fromFile, specifier) }
   }
-  if (classified.kind === 'internal' && classified.pkgName === RESUME_PATH_SELF_PACKAGE_NAME) {
-    return { edge: 'self-package', candidates: resumePathSelfPackageCandidates(specifier) }
+  if (classified.kind === 'internal' && classified.pkgName === selfPackageName) {
+    return {
+      edge: 'self-package',
+      candidates: resumePathSelfPackageCandidates(specifier, packageDir, selfPackageName),
+    }
   }
   return undefined
 }
@@ -144,6 +153,8 @@ function resumePathWalkCandidates(
 export function resumePathClosureOf(
   modules: readonly ResumePathModule[],
   entries: readonly string[] = RESUME_PATH_ENTRY_FILES,
+  packageDir: string = RESUME_PATH_PACKAGE_DIR,
+  selfPackageName: string = RESUME_PATH_SELF_PACKAGE_NAME,
 ): ResumePathClosure {
   const byFile = new Map(modules.map((module) => [normalizeRepoPath(module.file), module]))
   const files: string[] = []
@@ -164,7 +175,7 @@ export function resumePathClosureOf(
       reachedFrom.set(file, entry)
       files.push(file)
       for (const hit of byFile.get(file)!.specifiers) {
-        const walk = resumePathWalkCandidates(file, hit.specifier)
+        const walk = resumePathWalkCandidates(file, hit.specifier, packageDir, selfPackageName)
         if (walk === undefined) continue
         const resolved = walk.candidates.find((candidate) => byFile.has(candidate))
         if (resolved === undefined) {
