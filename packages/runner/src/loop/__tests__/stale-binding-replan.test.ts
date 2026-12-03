@@ -17,7 +17,12 @@ import type { KnowledgeHintReader } from '../../knowledge-hint-reader.js'
 import type { CacheablePlannedAction, CachedPlanValue } from '../../cache/port.js'
 import { executeStep } from '../index.js'
 import { composeTurnMessages } from '../prompts.js'
-import { renderStaleBindingBlock, type StaleBindingLane } from '../stale-binding.js'
+import {
+  isSameActionOnProposal,
+  renderStaleBindingBlock,
+  usesProposedRefs,
+  type StaleBindingLane,
+} from '../stale-binding.js'
 import type { StepLimitMeter } from '../step-limits.js'
 import { renderStepRecord, type VerifierStepRecord } from '../step-record.js'
 import type { ActionPlan, Planner, StepContext, Verifier } from '../types.js'
@@ -623,5 +628,94 @@ describe('a ref the gate does not find goes to one planning turn', () => {
 
     expect(run.a.executed).toEqual([reissued.action])
     expect(result.evidence?.limitUsage).toMatchObject({ actionsUsed: 1, planningCallsUsed: 2 })
+  })
+})
+
+const act = (fields: Record<string, unknown>): Action => fields as unknown as Action
+const ON_E7 = { ref: 'e7' } as Parameters<typeof usesProposedRefs>[1]
+
+describe('the same action on the proposed ref', () => {
+  it('counts a click re-issued on the proposed ref as the same action', () => {
+    expect(
+      isSameActionOnProposal(
+        act({ type: 'click', ref: 'e2' }),
+        act({ type: 'click', ref: 'e7' }),
+        ON_E7,
+      ),
+    ).toBe(true)
+  })
+
+  it('does not compare the element description or the stated target', () => {
+    expect(
+      isSameActionOnProposal(
+        act({
+          type: 'fill',
+          ref: 'e2',
+          text: 'Ada',
+          elementDescription: 'the name field',
+          target: { role: 'textbox', name: 'Name' },
+        }),
+        act({
+          type: 'fill',
+          ref: 'e7',
+          text: 'Ada',
+          elementDescription: 'Name input, first row',
+          target: { role: 'textbox', name: 'Full name' },
+        }),
+        ON_E7,
+      ),
+    ).toBe(true)
+  })
+
+  it('counts a fill on the proposed ref with another text as another action', () => {
+    expect(
+      isSameActionOnProposal(
+        act({ type: 'fill', ref: 'e2', text: 'Ada' }),
+        act({ type: 'fill', ref: 'e7', text: 'Grace' }),
+        ON_E7,
+      ),
+    ).toBe(false)
+  })
+
+  it('counts a double-click on the proposed ref as another action', () => {
+    expect(
+      isSameActionOnProposal(
+        act({ type: 'click', ref: 'e2' }),
+        act({ type: 'doubleClick', ref: 'e7' }),
+        ON_E7,
+      ),
+    ).toBe(false)
+  })
+
+  it('counts a click on another ref as another action', () => {
+    expect(
+      isSameActionOnProposal(
+        act({ type: 'click', ref: 'e2' }),
+        act({ type: 'click', ref: 'e8' }),
+        ON_E7,
+      ),
+    ).toBe(false)
+  })
+
+  it('counts a drag as the same action only with both lanes on the proposed refs', () => {
+    const refs = { fromRef: 'e31', toRef: 'e40' } as Parameters<typeof usesProposedRefs>[1]
+    const refused = act({ type: 'drag', fromRef: 'e3', toRef: 'e9' })
+    expect(
+      isSameActionOnProposal(refused, act({ type: 'drag', fromRef: 'e31', toRef: 'e40' }), refs),
+    ).toBe(true)
+    expect(
+      isSameActionOnProposal(refused, act({ type: 'drag', fromRef: 'e3', toRef: 'e40' }), refs),
+    ).toBe(false)
+    expect(
+      isSameActionOnProposal(refused, act({ type: 'drag', fromRef: 'e31', toRef: 'e9' }), refs),
+    ).toBe(false)
+  })
+
+  it('says a double-click on the proposed ref uses the proposed ref', () => {
+    expect(usesProposedRefs(act({ type: 'doubleClick', ref: 'e7' }), ON_E7)).toBe(true)
+  })
+
+  it('says an action with no ref does not use the proposed ref', () => {
+    expect(usesProposedRefs(act({ type: 'scroll', direction: 'down' }), ON_E7)).toBe(false)
   })
 })

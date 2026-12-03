@@ -1,8 +1,38 @@
-import type { BindingLane, BindingProposal } from '@vostride/agent-qa-ctrl'
+import { BINDING_LANES, type BindingLane, type BindingProposal } from '@vostride/agent-qa-ctrl'
 import { wrapAppObservedData } from '@vostride/agent-qa-safety'
-import type { Action } from '@vostride/agent-qa-schema'
+import { canonicalJson, type Action, type Ref } from '@vostride/agent-qa-schema'
 
 const ROW_LIMIT = 200
+
+type ProposedRefs = Partial<Record<BindingLane, Ref>>
+
+const PLANNER_WORDS = ['elementDescription', 'target', 'fromTarget', 'toTarget'] as const
+
+// The action's ref lanes are exactly the proposed lanes, each on its proposed ref.
+export function usesProposedRefs(action: Action, refs: ProposedRefs): boolean {
+  const carried = BINDING_LANES.filter((lane) => typeof Reflect.get(action, lane) === 'string')
+  const proposed = BINDING_LANES.filter((lane) => refs[lane] !== undefined)
+  return proposed.length > 0
+    && carried.length === proposed.length
+    && carried.every((lane) => Reflect.get(action, lane) === refs[lane])
+}
+
+function withoutRefsAndWords(action: Action): string {
+  const rest: Record<string, unknown> = { ...action }
+  for (const key of [...BINDING_LANES, ...PLANNER_WORDS]) delete rest[key]
+  return canonicalJson(rest)
+}
+
+// Same verb and arguments on the proposed refs; compare the un-redacted actions.
+export function isSameActionOnProposal(
+  refused: Action,
+  reissued: Action,
+  refs: ProposedRefs,
+): boolean {
+  return usesProposedRefs(reissued, refs)
+    && refused.type === reissued.type
+    && withoutRefsAndWords(refused) === withoutRefsAndWords(reissued)
+}
 
 export interface StaleBindingLane {
   lane: BindingLane

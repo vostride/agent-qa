@@ -100,7 +100,11 @@ import type {
   CtrlStatus,
 } from '@vostride/agent-qa-ctrl'
 import { BINDING_LANES, type BindingProposal } from '@vostride/agent-qa-ctrl'
-import { renderStaleBindingBlock, type StaleBindingLane } from './stale-binding.js'
+import {
+  isSameActionOnProposal,
+  renderStaleBindingBlock,
+  type StaleBindingLane,
+} from './stale-binding.js'
 import {
   buildVerifierCitationSources,
   captureServedPromptTurn,
@@ -507,7 +511,17 @@ export async function executeStep(
     observation: CtrlObservation
     proposal: BindingProposal
     refused: Action
+    // The refused turn's failure bookkeeping, held until the planner has answered the proposal.
+    held?: { cautionAction: Action; cautionState: ScreenState }
   } | undefined
+
+  // Called again, it finds nothing to run.
+  const releaseHeld = async (): Promise<void> => {
+    const held = pendingStaleBinding?.held
+    if (held === undefined) return
+    pendingStaleBinding!.held = undefined
+    stageFailureCautions(held.cautionAction, held.cautionState)
+  }
 
   // Classify the step by resolution provenance once. A step that reads a live secret
   // ({{secret:X}} / [secret:*] marker) or sets an env/secret variable is non-cacheable: the loop
@@ -726,10 +740,19 @@ export async function executeStep(
   await session.screenshot({ signal: ports.abortSignal })
 
   for (let actionIndex = 0; ; actionIndex++) {
+    const pastDeadline = !!deadline && performance.now() > deadline
+    // A turn after a stale binding is always live, so a spent planning limit ends the step too.
+    if (
+      ports.abortSignal?.aborted
+      || pastDeadline
+      || meter.actionsExhausted()
+      || meter.planningExhausted()
+    ) await releaseHeld()
+
     const abortBeforeObserve = checkAbort()
     if (abortBeforeObserve) return abortBeforeObserve
 
-    if (deadline && performance.now() > deadline) {
+    if (pastDeadline) {
       const timedOut = `Step timed out after ${ports.stepTimeout}ms`
       recordUnverifiedEnding('timeout', timedOut)
       return failure(timedOut)
@@ -763,6 +786,7 @@ export async function executeStep(
       recorder.attachStateAfter(pendingBoundary, screenState)
     }
 
+    if (ports.abortSignal?.aborted) await releaseHeld()
     const abortAfterObserve = checkAbort()
     if (abortAfterObserve) return abortAfterObserve
 
@@ -787,6 +811,7 @@ export async function executeStep(
         screenshot = compressed.buffer
         captureDims = { imageWidth: compressed.imageWidth, imageHeight: compressed.imageHeight }
       } catch (err) {
+        await releaseHeld()
         const abortResult = checkAbort()
         if (abortResult) return abortResult
         throw err
@@ -806,6 +831,7 @@ export async function executeStep(
           }
         }
       } catch (err) {
+        await releaseHeld()
         const abortResult = checkAbort()
         if (abortResult) return abortResult
         throw err
@@ -1153,6 +1179,7 @@ export async function executeStep(
           ports.abortSignal,
         )
       } catch (planError: unknown) {
+        await releaseHeld()
         context.planningCallGate = undefined
         if (meter.planningCallsUsed === planningCallsBefore) meter.tryDebitPlanningCall()
         recorder.recordServedReadTraces(ports.drainMemoryReadTraces?.() ?? [])
@@ -1270,6 +1297,15 @@ export async function executeStep(
       statedTargets,
       recordMask,
     )
+    if (pendingStaleBinding !== undefined) {
+      const { proposal, refused } = pendingStaleBinding
+      // A race the planner resolves on the proposal teaches knowledge nothing.
+      const sameAction = proposal.kind === 'proposed'
+        && !rawPlan.stepFailed
+        && isSameActionOnProposal(refused, normalizedAction, proposal.refs)
+      if (sameAction) pendingStaleBinding.held = undefined
+      else await releaseHeld()
+    }
     pendingStaleBinding = undefined
     context.staleBinding = undefined
 
@@ -1782,6 +1818,9 @@ export async function executeStep(
           observation: staleBinding.observation,
           proposal: staleBinding.proposal,
           refused: normalizedAction,
+          ...(staleBinding.proposal.kind === 'proposed'
+            ? { held: { cautionAction: action, cautionState: actedState } }
+            : {}),
         }
       } else {
         // Failure context injected for the next planning turn (the surviving mitigation).
@@ -1799,9 +1838,8 @@ export async function executeStep(
           result: toRecordedActionResult(toSchemaResult(execResult, annotation)),
         }
       }
-      // Every execution failure stages one caution lookup, except a race the planner may resolve
-      // on the proposal.
-      if (staleBinding?.proposal.kind !== 'proposed') stageFailureCautions(action, actedState)
+      // Every execution failure stages one caution lookup; a proposal's is held until the answer.
+      if (pendingStaleBinding?.held === undefined) stageFailureCautions(action, actedState)
       continue
     }
 
