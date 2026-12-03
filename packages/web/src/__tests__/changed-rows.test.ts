@@ -5,12 +5,14 @@ import { readBindingOutcomeMeta, type ScreenState } from '@vostride/agent-qa-sch
 import { WebPlatformAdapter } from '../adapter.js'
 import {
   act,
+  changingBeforeDispatch,
   giveUp,
   memoryCache,
   refFor,
   runScriptedStep,
   scriptedPlanner,
   scriptedVerifier,
+  type PageChange,
 } from './fixtures/scripted-loop.js'
 
 const LIMITS: PlannerConfig = { maxActions: 30, maxPlanningTurns: 30, previousStepCount: 0 }
@@ -115,8 +117,6 @@ const LIVE_ROWS_PAGE = `<!doctype html><html><head><script>window.__clicks = []<
   </ul>
 </body></html>`
 
-type PageChange = (page: NonNullable<ReturnType<WebPlatformAdapter['getPage']>>) => Promise<void>
-
 function replaceRows(rows: readonly { label: string; street: string }[]): PageChange {
   const markup = rowsMarkup(rows)
   return (page) => page.evaluate((html) => {
@@ -147,45 +147,6 @@ const moveElmToBottom: PageChange = (page) => page.evaluate(() => {
   elm.parentElement.appendChild(elm)
 })
 
-interface Changing {
-  adapter: WebPlatformAdapter
-  /** The adapter's own result for the first dispatch. */
-  firstResult: () => Awaited<ReturnType<WebPlatformAdapter['execute']>> | undefined
-  /** `__clicks` right after the first dispatch returned. */
-  clicksAfterFirst: () => string[] | undefined
-}
-
-// Changes the page once, right before the first dispatch reaches the adapter.
-function changingBeforeDispatch(web: WebPlatformAdapter, change: PageChange): Changing {
-  let changed = false
-  let firstResult: Awaited<ReturnType<WebPlatformAdapter['execute']>> | undefined
-  let clicksAfterFirst: string[] | undefined
-  const proxy = new Proxy(web, {
-    get(target, property) {
-      if (property === 'execute') {
-        return async (action: Action, options?: ExecuteOptions) => {
-          if (changed) return target.execute(action as never, options)
-          changed = true
-          await change(target.getPage()!)
-          const result = await target.execute(action as never, options)
-          firstResult = result
-          clicksAfterFirst = await pageClicks(target)
-          return result
-        }
-      }
-      const value: unknown = Reflect.get(target, property, target)
-      return typeof value === 'function'
-        ? (value as (...args: unknown[]) => unknown).bind(target)
-        : value
-    },
-  })
-  return {
-    adapter: proxy,
-    firstResult: () => firstResult,
-    clicksAfterFirst: () => clicksAfterFirst,
-  }
-}
-
 interface Leg {
   change: PageChange
   /** The street the row at Elm's observed position shows after the change. */
@@ -209,7 +170,7 @@ function elmButtons(screen: ScreenState): string[] {
 
 async function runLeg(leg: Leg) {
   const web = await open(LIVE_ROWS_PAGE)
-  const changing = changingBeforeDispatch(web, leg.change)
+  const changing = changingBeforeDispatch(web, leg.change, pageClicks)
   const replans: { staleBinding?: string; failureContext?: string; clicks: string[] }[] = []
   // The second turn re-issues on the one Elm row it can see, and gives up otherwise.
   const planner = scriptedPlanner([
@@ -249,7 +210,7 @@ async function runLeg(leg: Leg) {
     planner,
     replans,
     firstOutcome: readBindingOutcomeMeta(changing.firstResult())?.outcome,
-    clicksAfterFirst: changing.clicksAfterFirst(),
+    clicksAfterFirst: changing.logAfterFirst(),
     clicks: await pageClicks(web),
   }
 }
@@ -423,7 +384,7 @@ describe('rows that change between observation and dispatch', () => {
     ])
 
     const web = await open(LIVE_ROWS_PAGE)
-    const changing = changingBeforeDispatch(web, moveElmToBottom)
+    const changing = changingBeforeDispatch(web, moveElmToBottom, pageClicks)
     const planner = scriptedPlanner([() => giveUp('the cached Elm Street label did not replay')])
     const run = await runScriptedStep({
       adapter: changing.adapter,
@@ -437,7 +398,7 @@ describe('rows that change between observation and dispatch', () => {
     expect(cache.gets.at(-1)).toEqual({ key: cache.sets[0], hit: true })
     expect(run.result.evidence?.cacheStatus).toBe('hit')
     expect(planner.calls).toBe(0)
-    expect(changing.clicksAfterFirst()).toEqual(['7 Elm Street, Springfield'])
+    expect(changing.logAfterFirst()).toEqual(['7 Elm Street, Springfield'])
     expect(await pageClicks(web)).toEqual(['7 Elm Street, Springfield'])
     expect(run.executed).toHaveLength(1)
     expect(run.result.status).toBe('passed')
