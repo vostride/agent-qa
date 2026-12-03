@@ -1301,7 +1301,9 @@ export class IOSPlatformAdapter implements PlatformAdapter<'ios'> {
         // XCUITest/WDA report no movement or boundary for a swipe or a direction scroll.
         return 'unknown'
       },
-      nativeSearchScroll: async (target: string): Promise<boolean> => {
+      nativeSearchScroll: async (target: string, ref?: Ref): Promise<boolean> => {
+        // The search ignores the container, so an unknown ref must fail before it scrolls.
+        if (ref) new MobileElementResolver(this.lastRefs).resolve(ref)
         // buildIOSPredicate re-validates + escapes; a control char throws (the case already rejected
         // control chars up front, so this is escaping only). Native-rung failure is a soft fallback.
         const predicateString = buildIOSPredicate(target)

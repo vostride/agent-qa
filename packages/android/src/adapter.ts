@@ -1926,7 +1926,9 @@ export class AndroidPlatformAdapter implements PlatformAdapter<'android'> {
         if (canScrollMore === false) return 'at-boundary'
         return 'unknown'
       },
-      nativeSearchScroll: async (target: string): Promise<boolean> => {
+      nativeSearchScroll: async (target: string, ref?: Ref): Promise<boolean> => {
+        // The search ignores the container, so an unknown ref must fail before it scrolls.
+        if (ref) new MobileElementResolver(this.lastRefs).resolve(ref)
         // escapeUiSelectorText re-validates + escapes; a control char here throws and the loop
         // surfaces it (the case already rejected control chars up front, so this is escaping only).
         const escaped = escapeUiSelectorText(target)
