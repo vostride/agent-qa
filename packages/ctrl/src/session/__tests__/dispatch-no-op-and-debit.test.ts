@@ -94,8 +94,7 @@ describe('a dispatch with a meter bound debits it once', () => {
 })
 
 describe('a dispatch with no meter bound', () => {
-  it('debits nothing and still sends', async () => {
-    const meter = countingMeter()
+  it('still sends', async () => {
     const fake = makeFakeAdapter()
     const session = createCtrlSession(fake.adapter)
 
@@ -103,7 +102,6 @@ describe('a dispatch with no meter bound', () => {
       decidedBy: 'agent-qa-loop',
     })
 
-    expect(meter.calls).toBe(0)
     expect(dispatched.status).toBe('dispatched')
     expect(fake.executed).toHaveLength(1)
   })
