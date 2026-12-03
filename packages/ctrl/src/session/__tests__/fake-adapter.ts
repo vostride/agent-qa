@@ -11,13 +11,13 @@ export interface FakeAdapterOptions {
   screenshot?: () => Promise<Buffer | undefined>
 }
 
-export interface ExecutedCall {
+interface ExecutedCall {
   action: Action
   options: ExecuteOptions | undefined
 }
 
 // The port's capabilities are readonly; the fake drops that so a test can add one later.
-export type FakePlatformAdapter = { -readonly [K in keyof PlatformAdapter]: PlatformAdapter[K] }
+type FakePlatformAdapter = { -readonly [K in keyof PlatformAdapter]: PlatformAdapter[K] }
 
 export interface FakeAdapter {
   adapter: FakePlatformAdapter
