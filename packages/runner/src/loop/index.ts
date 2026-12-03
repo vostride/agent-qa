@@ -143,7 +143,7 @@ const CONTEXT_ERROR_PATTERNS = [
   'too many tokens', 'exceeds.*max', 'input.*too long',
 ]
 
-// Only stale-ref failures the re-ground heal can rescue; bare timeouts stay on the replan path.
+// A ref the adapter could not find goes to the core's ref-miss report; bare timeouts do not.
 const REF_RESOLUTION_FAILURE_PATTERNS: RegExp[] = [
   /^\s*Unknown ref\s+["']/i,
   /resolved to \d+ element/i,
@@ -427,6 +427,8 @@ export async function executeStep(
     demotion?: ProcedureHintDemotion
   } | undefined
   let procedureHintExposed = false
+  // A procedure turn the planner re-issued on the proposed ref was sent, so the flow carries on.
+  let procedureResolvedOnProposal = false
 
   // Values bind by name; the first source whose value passes the shared coercion binds.
   const bindProcedureParam = (
@@ -488,6 +490,28 @@ export async function executeStep(
     })
   }
 
+  const failProcedureReplay = (
+    procedureStepIndex: number,
+    instruction: string,
+    error: string,
+  ): void => {
+    if (!procedureReplay) return
+    procedureReplay.aborted = true
+    procedureReplay.executionFailure = { procedureStepIndex }
+    recordProcedureReplaySource()
+    procedureHintStaged = {
+      procedureId: procedureReplay.match.id,
+      anchors: [procedureReplay.match.flowAnchor],
+      block: renderProcedureHintBlock(
+        procedureReplay.match,
+        procedureReplay.payload,
+        `Guarded replay execution failed at procedure step `
+          + `${procedureStepIndex + 1} ("${instruction}"): ${error}`,
+        recordMask,
+      ),
+    }
+  }
+
   // The only write to the carry cell, so every other exit leaves the flow over for the run.
   const rearmProcedureFlowCarry = (): void => {
     if (!ports.procedureFlow) return
@@ -518,6 +542,14 @@ export async function executeStep(
       cautionState: ScreenState
       // A saved cache turn's key, its stored flag and the self-heal its failure would arm.
       saved?: { key: CacheKey; storedCompletesStep: boolean | undefined; selfHeal: Decision }
+      // A saved procedure turn's body step, the error its hint quotes and the self-heal its
+      // failure would arm.
+      procedure?: {
+        procedureStepIndex: number
+        instruction: string
+        error: string
+        selfHeal: Decision
+      }
     }
   } | undefined
 
@@ -530,6 +562,11 @@ export async function executeStep(
     if (held.saved !== undefined) {
       await invalidateKey(held.saved.key)
       pendingSelfHeal = held.saved.selfHeal
+    }
+    if (held.procedure !== undefined) {
+      const { procedureStepIndex, instruction, error, selfHeal } = held.procedure
+      failProcedureReplay(procedureStepIndex, instruction, error)
+      pendingSelfHeal = selfHeal
     }
   }
 
@@ -933,6 +970,8 @@ export async function executeStep(
     // turn, the evidence as live.
     let standsForCached = false
     let procedureReplayed = false
+    // The same for a saved procedure turn: its cursor, fold and failure treat it as that turn.
+    let standsForProcedure = false
     // A passed guard authorizes one dispatch; the cursor and fold commit only after it succeeds.
     let pendingProcedureReplay: {
       procedureStepIndex: number
@@ -1325,6 +1364,14 @@ export async function executeStep(
           cacheKey = saved.key
           storedCompletesStep = saved.storedCompletesStep
         }
+        const procedure = pendingStaleBinding.held?.procedure
+        if (procedure !== undefined) {
+          standsForProcedure = true
+          pendingProcedureReplay = {
+            procedureStepIndex: procedure.procedureStepIndex,
+            instruction: procedure.instruction,
+          }
+        }
         pendingStaleBinding.held = undefined
       } else {
         await releaseHeld()
@@ -1559,11 +1606,10 @@ export async function executeStep(
     const abortAfterExecute = checkAbort()
     if (abortAfterExecute) return abortAfterExecute
 
-    // 3a. A ref the gate or the adapter could not find on a live or cached turn sends nothing
-    // more: the core observes afresh and the next turn plans on that observation.
+    // 3a. A ref the gate or the adapter could not find sends nothing more: the core observes
+    // afresh and the next turn plans on that observation.
     let staleBinding: CtrlStaleBinding | undefined
-    const refTurn = !procedureReplayed
-      && unresolvedEnding === undefined
+    const refTurn = unresolvedEnding === undefined
       && firstRefField(normalizedAction) !== undefined
     const gateRefMiss = refTurn && gateForcedRefMiss ? gateForcedError : undefined
     const refMiss = gateRefMiss ?? (
@@ -1613,7 +1659,7 @@ export async function executeStep(
     if (
       execError !== undefined
       && staleBinding === undefined
-      && (gateForcedRefMiss || isRefResolutionFailure(execError) || startsBindingHeal(execResult))
+      && startsBindingHeal(execResult)
       && !meter.actionsExhausted()
       && unresolvedEnding === undefined
     ) {
@@ -1747,6 +1793,7 @@ export async function executeStep(
       procedureReplay.nextIndex++
       recordProcedureReplaySource()
       pendingProcedureReplay = undefined
+      if (standsForProcedure) procedureResolvedOnProposal = true
     }
 
     const viewport: Viewport = {
@@ -1781,24 +1828,22 @@ export async function executeStep(
     // 4. EXECUTION FAILURE: replan with the failure as context. The failed sub-action's stateAfter
     // is the next observation, and a failed replay of a saved path arms the heal.
     if (execError) {
-      if (pendingProcedureReplay !== undefined && procedureReplay) {
-        procedureReplay.aborted = true
-        procedureReplay.executionFailure = {
-          procedureStepIndex: pendingProcedureReplay.procedureStepIndex,
-        }
-        recordProcedureReplaySource()
-        procedureHintStaged = {
-          procedureId: procedureReplay.match.id,
-          anchors: [procedureReplay.match.flowAnchor],
-          block: renderProcedureHintBlock(
-            procedureReplay.match,
-            procedureReplay.payload,
-            `Guarded replay execution failed at procedure step `
-              + `${pendingProcedureReplay.procedureStepIndex + 1} `
-              + `("${pendingProcedureReplay.instruction}"): ${execError}`,
-            recordMask,
-          ),
-        }
+      const proposed = staleBinding?.proposal.kind === 'proposed'
+      const selfHeal: Decision = {
+        plan: reasoning,
+        plannedAction: recordedPair.plannedAction,
+        result: toRecordedActionResult(toSchemaResult(execResult, annotation)),
+      }
+      // A failed procedure replay aborts the flow; a proposal holds that until the planner answers.
+      const heldProcedure = proposed && pendingProcedureReplay !== undefined && procedureReplay
+        ? { ...pendingProcedureReplay, error: execError, selfHeal }
+        : undefined
+      if (pendingProcedureReplay !== undefined && heldProcedure === undefined) {
+        failProcedureReplay(
+          pendingProcedureReplay.procedureStepIndex,
+          pendingProcedureReplay.instruction,
+          execError,
+        )
       }
       const failedIdx = recorder.recordSubAction({
         plan: reasoning,
@@ -1823,12 +1868,6 @@ export async function executeStep(
       })
 
       const savedTurn = cached || standsForCached
-      const selfHeal: Decision = {
-        plan: reasoning,
-        plannedAction: recordedPair.plannedAction,
-        result: toRecordedActionResult(toSchemaResult(execResult, annotation)),
-      }
-      const proposed = staleBinding?.proposal.kind === 'proposed'
       const heldSaved = proposed && savedTurn && cacheKey !== undefined && !!ports.cache
         ? { key: cacheKey, storedCompletesStep, selfHeal }
         : undefined
@@ -1858,6 +1897,7 @@ export async function executeStep(
                   cautionAction: action,
                   cautionState: actedState,
                   ...(heldSaved !== undefined ? { saved: heldSaved } : {}),
+                  ...(heldProcedure !== undefined ? { procedure: heldProcedure } : {}),
                 },
               }
             : {}),
@@ -1871,7 +1911,11 @@ export async function executeStep(
       }
 
       pendingBoundary = failedIdx
-      if ((savedTurn || procedureReplayed) && heldSaved === undefined) pendingSelfHeal = selfHeal
+      if (
+        (savedTurn || procedureReplayed || standsForProcedure)
+        && heldSaved === undefined
+        && heldProcedure === undefined
+      ) pendingSelfHeal = selfHeal
       // Every execution failure stages one caution lookup; a proposal's is held until the answer.
       if (pendingStaleBinding?.held === undefined) stageFailureCautions(action, actedState)
       continue
@@ -1890,7 +1934,8 @@ export async function executeStep(
       && !typesRunValue(normalizedAction)
     if (!isReport) {
       pathEndsAtLastHeld = false
-      if (saveable && cacheActive && !procedureReplayed && cacheKey !== undefined) {
+      const procedureTurn = procedureReplayed || standsForProcedure
+      if (saveable && cacheActive && !procedureTurn && cacheKey !== undefined) {
         savedPath.push({
           key: cacheKey,
           action: normalizedAction,
@@ -2011,7 +2056,9 @@ export async function executeStep(
         pendingSelfHeal = undefined
         await flushSavedPath({ turn: actionIndex, report: isReport }, judged.evidence)
         // The verifier accepted a replayed step, so re-arm the carry when body steps remain.
-        if (procedureReplayed) rearmProcedureFlowCarry()
+        if (procedureReplayed || standsForProcedure || procedureResolvedOnProposal) {
+          rearmProcedureFlowCarry()
+        }
         return finish('passed', { pass: true, reasoning: verifierReasoning ?? 'Step completed' })
       }
 
@@ -2028,7 +2075,7 @@ export async function executeStep(
         return failure(`Application error: ${verifyResult.verification.reasoning}`)
       }
 
-      if (procedureReplayed && procedureReplay && !procedureReplay.aborted
+      if ((procedureReplayed || standsForProcedure) && procedureReplay && !procedureReplay.aborted
         && advancedProcedureStepIndex !== undefined) {
         procedureReplay.aborted = true
         procedureReplay.verifierRejection = {
@@ -2079,7 +2126,7 @@ export async function executeStep(
       context.failureContext = `Sub-action ${actionIndex + 1} did not accomplish the goal: ${verifierReasoning}\n` +
         `Adapt your approach — try a different element or strategy.`
       pendingBoundary = failedIdx
-      if (cached || standsForCached || procedureReplayed) {
+      if (cached || standsForCached || procedureReplayed || standsForProcedure) {
         pendingSelfHeal = {
           plan: reasoning,
           plannedAction: recordedPair.plannedAction,
@@ -2115,7 +2162,9 @@ export async function executeStep(
       void idx
       await flushSavedPath({ turn: actionIndex, report: isReport })
       // Verifier-less harness: the trusted completion accepts the replayed step; the carry re-arms.
-      if (procedureReplayed) rearmProcedureFlowCarry()
+      if (procedureReplayed || standsForProcedure || procedureResolvedOnProposal) {
+        rearmProcedureFlowCarry()
+      }
       return success()
     }
 
