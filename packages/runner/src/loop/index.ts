@@ -238,7 +238,7 @@ export async function executeStep(
   context.subActionHistory = []
   // The loop reaches the adapter only through the session, the heal included, so redaction
   // stays in one place.
-  const session = createCtrlSession(ports.adapter)
+  const session = ports.session ?? createCtrlSession(ports.adapter)
   // What this platform can capture, recorded once per step; unsupported never invents.
   recorder.recordOperationCapture(operationCaptureAvailability(session.operationCaptureSupport))
   // The step's operation evidence across its sub-actions, for the verifier.
