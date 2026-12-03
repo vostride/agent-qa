@@ -103,7 +103,7 @@ import {
   resolveRunBuildOrdinal,
   resolveRunExecutionContext,
   toMemberTest,
-  type BuildMemberRunConfigInput,
+  type CtrlSession,
   type RunKnowledgeComposition,
   type RunSubscriberHandle,
   type SuiteMemberBinding,
@@ -3273,7 +3273,7 @@ export async function produceSuiteRunMembers(
     suiteKey: string
     suiteConfig: RunSuiteConfig
     // Built once beside the suite's adapter; every member's config carries it.
-    session: NonNullable<BuildMemberRunConfigInput['session']>
+    session: CtrlSession
     stepModelScope: StepModelScopeFactory
     modelProfiles: { planner: DeclaredModelProfile; verifier: DeclaredModelProfile }
     curationModelDeps: CurationTailModelDeps
@@ -4541,7 +4541,7 @@ export async function produceDirectRunMembers(
     let currentPlatform: 'web' | 'android' | 'ios' | null = null
     let currentAdapterKey: string | null = null
     let adapter: import('@vostride/agent-qa-runner').PlatformAdapter | null = null
-    let session: BuildMemberRunConfigInput['session'] | undefined
+    let session: CtrlSession | undefined
     let analyticsRunId: string | undefined
     let analyticsFilePath = filePath
     let analyticsPlatform: 'web' | 'android' | 'ios' | undefined

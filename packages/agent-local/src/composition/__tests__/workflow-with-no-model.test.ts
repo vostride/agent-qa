@@ -93,9 +93,7 @@ const signIn: SessionWorkflowCase = {
 }
 
 async function runOnComposedSession(run: ReturnType<typeof composedRun>): Promise<void> {
-  const session = run.config.session
-  if (session === undefined) throw new Error('the composed member config carries no session')
-  await runSessionWorkflow(session, signIn)
+  await runSessionWorkflow(run.config.session, signIn)
 }
 
 describe('a session composed for a run needs no model', () => {
