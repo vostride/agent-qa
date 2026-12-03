@@ -5,12 +5,16 @@ import {
   executeStep,
   type Action as RunnerAction,
   type ActionPlan,
-  type ActionResult,
   type InterimNode,
   type PlatformAdapter,
   type StepContext,
 } from '@vostride/agent-qa-runner'
-import type { PerTestOutcome, ScreenState } from '@vostride/agent-qa-schema'
+import {
+  asRef,
+  type PerTestOutcome,
+  type ScreenState,
+  type SubActionEvidence,
+} from '@vostride/agent-qa-schema'
 import { describe, expect, it } from 'vitest'
 import { reconstructDecisionContext } from '../../replay/reconstruct'
 import { projectInputLeg } from '../input-leg'
@@ -43,10 +47,9 @@ const FRESH = screen([
   { role: 'button', name: 'Cancel' },
 ])
 
-function shiftingAdapter(results: ActionResult[]): PlatformAdapter & { executed: RunnerAction[] } {
+function shiftingAdapter(): PlatformAdapter {
   const executed: RunnerAction[] = []
   return {
-    executed,
     platform: 'android',
     async setup() {},
     async cleanup() {},
@@ -54,9 +57,8 @@ function shiftingAdapter(results: ActionResult[]): PlatformAdapter & { executed:
       return executed.length === 0 ? PRIOR : FRESH
     },
     async execute(action: RunnerAction) {
-      const result = results[Math.min(executed.length, results.length - 1)]!
       executed.push(action)
-      return result
+      return { success: true }
     },
   }
 }
@@ -82,19 +84,13 @@ function scripted(action: ActionPlan['action']) {
 
 const model = {} as StepContext['plannerModel']
 
+// The healed sub-action is stored evidence of an older run: the planner's pair as the loop
+// records it, and the pair the heal sent written by hand.
 async function healedLeg() {
-  const adapter = shiftingAdapter([
-    {
-      success: false,
-      error: 'binding-lost: ref e2 — the observed element is no longer on the page; nothing was sent',
-      metadata: { binding: { outcome: 'binding-lost', ref: 'e2', inputSent: false } },
-    },
-    { success: true },
-  ])
   const result = await executeStep(
     'Click Save',
     {
-      session: createCtrlSession(adapter),
+      session: createCtrlSession(shiftingAdapter()),
       settlePolicy: DEFAULT_LOOP_SETTLE_POLICY,
       planner: scripted({ type: 'click', ref: 'e2', target: { role: 'button', name: 'Save' } }),
       plannerConfig: { maxActions: 10, maxPlanningTurns: 10, previousStepCount: 0 },
@@ -108,13 +104,17 @@ async function healedLeg() {
     },
   )
   expect(result.status).toBe('passed')
-  expect(adapter.executed).toEqual([
-    { type: 'click', ref: 'e2' },
-    { type: 'click', ref: 'e3' },
-  ])
-  const step = { ...result.evidence!, stepIndex: 0 }
+  const planned = result.evidence!.subActions.at(-1)!
+  const subAction: SubActionEvidence = {
+    ...planned,
+    healedDispatch: { action: { type: 'click', ref: asRef('e3') }, stateBefore: FRESH },
+  }
+  const step = {
+    ...result.evidence!,
+    stepIndex: 0,
+    subActions: [...result.evidence!.subActions.slice(0, -1), subAction],
+  }
   const decisionOrdinal = step.subActions.length - 1
-  const subAction = step.subActions[decisionOrdinal]!
   const handoffTest: PerTestOutcome = {
     testId: 'editor::healed-step',
     testName: 'Click Save after the page shifted',
