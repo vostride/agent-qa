@@ -60,6 +60,7 @@
   "devDependencies": {
     "@types/node": "~24.19.2",
     "@vostride/agent-qa-arch": "workspace:*",
+    "@vostride/agent-qa-ctrl": "workspace:*",
     "tsdown": "~0.23.4",
     "typescript": "~7.0.2",
     "vitest": "~5.0.5"

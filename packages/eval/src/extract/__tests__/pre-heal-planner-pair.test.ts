@@ -1,5 +1,7 @@
+import { createCtrlSession } from '@vostride/agent-qa-ctrl'
 import {
   buildScreenState,
+  DEFAULT_LOOP_SETTLE_POLICY,
   executeStep,
   type Action as RunnerAction,
   type ActionPlan,
@@ -93,6 +95,8 @@ async function healedLeg() {
     'Click Save',
     {
       adapter,
+      session: createCtrlSession(adapter),
+      settlePolicy: DEFAULT_LOOP_SETTLE_POLICY,
       planner: scripted({ type: 'click', ref: 'e2', target: { role: 'button', name: 'Save' } }),
       plannerConfig: { maxActions: 10, maxPlanningTurns: 10, previousStepCount: 0 },
     },

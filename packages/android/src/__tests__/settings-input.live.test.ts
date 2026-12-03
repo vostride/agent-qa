@@ -1,7 +1,12 @@
 // Live on an emulator's Settings app; skipped without the live env flag, and a skip never passes.
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { executeStep, scriptedVerification } from '@vostride/agent-qa-runner'
+import { createCtrlSession } from '@vostride/agent-qa-ctrl'
+import {
+  DEFAULT_LOOP_SETTLE_POLICY,
+  executeStep,
+  scriptedVerification,
+} from '@vostride/agent-qa-runner'
 import type {
   Action,
   ActionPlan,
@@ -134,7 +139,14 @@ async function runStep(
     plannerModel: {} as StepContext['plannerModel'],
     verifierModel: {} as StepContext['verifierModel'],
   }
-  const result = await executeStep(instruction, { adapter: counting, planner, verifier, plannerConfig: LIMITS }, context)
+  const result = await executeStep(instruction, {
+    adapter: counting,
+    session: createCtrlSession(counting),
+    settlePolicy: DEFAULT_LOOP_SETTLE_POLICY,
+    planner,
+    verifier,
+    plannerConfig: LIMITS,
+  }, context)
   return { result, executed, planned }
 }
 

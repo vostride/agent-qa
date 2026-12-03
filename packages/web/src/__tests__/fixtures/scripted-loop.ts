@@ -1,4 +1,9 @@
-import { executeStep, scriptedVerification } from '@vostride/agent-qa-runner'
+import { createCtrlSession } from '@vostride/agent-qa-ctrl'
+import {
+  DEFAULT_LOOP_SETTLE_POLICY,
+  executeStep,
+  scriptedVerification,
+} from '@vostride/agent-qa-runner'
 import type {
   Action,
   ActionPlan,
@@ -208,8 +213,11 @@ export async function runScriptedStep(options: {
   stepNumber?: number
 }): Promise<ScriptedStepRun> {
   const executed: Action[] = []
+  const adapter = countingAdapter(options.adapter, executed)
   const ports: LoopPorts = {
-    adapter: countingAdapter(options.adapter, executed),
+    adapter,
+    session: createCtrlSession(adapter),
+    settlePolicy: DEFAULT_LOOP_SETTLE_POLICY,
     planner: options.planner,
     verifier: options.verifier,
     plannerConfig: options.plannerConfig,
