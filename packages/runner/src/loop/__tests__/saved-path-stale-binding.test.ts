@@ -872,4 +872,71 @@ describe('a ref miss on a procedure replay', () => {
     expect(step.evidence!.selfHeal).toBeDefined()
     expect(outcomeOf(step)).toBe('healed')
   })
+
+  it('aborts the replay when a later turn fails after the re-issue claimed no completion', async () => {
+    const fresh = invoiceScreen([link('e5', 'Invoice 947'), link('e6', 'Invoice 948')])
+    const adapter = adapterBySends(
+      [INVOICE_LIST, fresh, fresh, fresh, INVOICE_OPEN],
+      [missOn('e1', fresh), { success: true }, { success: false, error: 'Element is not interactable' }],
+    )
+    const planner = plannerOf((screenState, turn) =>
+      clickOn(turn === 1 ? 'Invoice 948' : 'Invoice 947', turn === 2)(screenState, turn))
+
+    const { step, flowCell } = await runProcedureStep({ adapter, planner })
+
+    expect(step.status).toBe('passed')
+    expect(planner.calls).toBe(3)
+    expect(adapter.executed.map((action) => Reflect.get(action, 'ref'))).toEqual(['e1', 'e5', 'e6', 'e5'])
+    expect(step.evidence!.planSource).toEqual({
+      kind: 'procedure-replay',
+      procedureId: PROCEDURE_ID,
+      guard: { checksPassed: 1, total: 1, executionFailure: { procedureStepIndex: 0 } },
+      flow: { cursor: 0, length: 2 },
+    })
+    expect(flowCell.carry).toBeUndefined()
+  })
+
+  it('aborts the replay with its verifierRejection when the verifier rejects a later turn after the re-issue claimed no completion', async () => {
+    const fresh = invoiceScreen([link('e5', 'Invoice 947')])
+    const planner = plannerOf((screenState, turn) =>
+      clickOn(turn === 1 ? 'Download' : 'Invoice 947', turn > 0)(screenState, turn))
+
+    const { step, flowCell } = await runProcedureStep({
+      adapter: adapterBySends([INVOICE_LIST, fresh, INVOICE_OPEN], [missOn('e1', fresh)]),
+      planner,
+      verifier: makeVerifier([
+        { success: false, reasoning: 'The invoice was not asked to download' },
+        { success: true, reasoning: 'The invoice is open' },
+      ]),
+    })
+
+    expect(step.status).toBe('passed')
+    expect(planner.calls).toBe(3)
+    expect(step.evidence!.planSource).toEqual({
+      kind: 'procedure-replay',
+      procedureId: PROCEDURE_ID,
+      guard: { checksPassed: 1, total: 1, verifierRejection: { procedureStepIndex: 0 } },
+      flow: { cursor: 0, length: 2 },
+    })
+    expect(flowCell.carry).toBeUndefined()
+  })
+
+  it('keeps the replay when a later turn misses its ref and is re-issued on the proposed ref', async () => {
+    const fresh = invoiceScreen([link('e5', 'Invoice 947')])
+    const fresher = invoiceScreen([link('e7', 'Invoice 947')])
+    const adapter = adapterBySends(
+      [INVOICE_LIST, fresh, fresh, fresher, INVOICE_OPEN],
+      [missOn('e1', fresh), { success: true }, missOn('e5', fresher)],
+    )
+    const planner = plannerOf((screenState, turn) =>
+      clickOn('Invoice 947', turn === 2)(screenState, turn))
+
+    const { step, flowCell } = await runProcedureStep({ adapter, planner })
+
+    expect(step.status).toBe('passed')
+    expect(planner.calls).toBe(3)
+    expect(adapter.executed.map((action) => Reflect.get(action, 'ref'))).toEqual(['e1', 'e5', 'e5', 'e7'])
+    expect(step.evidence!.planSource).toEqual(replayedFirstBodyStep)
+    expect(flowCell.carry?.nextIndex).toBe(1)
+  })
 })
