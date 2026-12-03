@@ -14,23 +14,27 @@ adapters share.
   schemas and the grounding error, the storage-state port, the screen builder
   (`buildScreenState`, `renderScreenTree`, `stampCaptureMode`), deterministic
   grounding (the matcher, the gate `groundActionPlan`, row text, strict match,
-  the stated-target check and the binding proposal), the pure compound helpers in `src/compound/`
-  (the action metadata readers, fill re-read, desired state, the scroll loops,
-  app-name resolution, the value mints, value assertions and saved-file
-  comparison), `settle`, the abort and timeout helpers (`withAbort`), and
-  secret templates and redaction (`SecretStore`, `SecretRedactor`,
-  `RunSecretRedactor`, `basicAuthorizationValue`).
+  the stated-target check and the binding proposal), the pure compound helpers
+  in `src/compound/` (the action metadata readers, fill re-read, desired state,
+  the scroll loops, app-name resolution, the value mints, value assertions and
+  saved-file comparison), `settle`, the abort and timeout helpers
+  (`withAbort`), and secret templates and redaction (`SecretStore`,
+  `SecretRedactor`, `RunSecretRedactor`, `basicAuthorizationValue`).
 - The main entry also holds the control session. `createCtrlSession` builds a
   `CtrlSession` over one adapter. The session observes with the settle a
   caller asks for, dispatches one action for a caller that hands in its state,
   and offers the bare screenshot, download-bytes and capture-support reads.
   Every result `dispatch` returns carries a status, who decided it and its
   verification; every observation carries an id from the session's counter.
-  The session's `reportRefMiss` answers a ref miss its caller found above the
-  adapter. A lost or changed binding, and a reported ref miss, come back
-  `refused` with a fresh observation and a proposal, or the reason there is
-  none; nothing is sent a second time. Every verb has a route, and a verb only
-  the loop answers, or `openApp` on web, is refused before any adapter call.
+  The session's `reportRefMiss` answers a ref miss its caller reports, naming
+  the ref that missed. The loop reports one its gate found before dispatch,
+  and one an adapter reported in its error text (`Unknown ref "…"`,
+  `resolved to N elements`), which the adapters raise before any input. A lost
+  or changed binding, and a reported ref miss, come back `refused` with a
+  fresh observation and a proposal, or the reason there is none; nothing is
+  sent a second time. Every verb has a route, and a verb only the loop
+  answers, or `openApp` on web, is refused before any adapter call; so is an
+  action whose verb the catalog lacks, as `unknown-verb`.
   The session never decides what to do next and never judges a step. Its files
   are in `src/session/`: `session.ts`, `dispatch.ts`, `observe.ts`, `status.ts`,
   `stale-binding.ts`, `verb-routes.ts` and `operation-evidence.ts`.

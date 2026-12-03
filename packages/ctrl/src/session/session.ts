@@ -14,7 +14,9 @@ import type {
 
 export interface CtrlSession {
   dispatch(action: Action, context: CtrlDispatchContext): Promise<CtrlDispatchResult>
-  // For a ref found missing above the adapter: observes afresh and sends nothing.
+  // For a ref miss its caller reports: one the loop's gate found before dispatch, or one an
+  // adapter reported in its error text before any input. `miss.ref` names the ref that missed.
+  // Observes afresh and sends nothing.
   reportRefMiss(
     action: Action,
     miss: { error: string; ref?: string },

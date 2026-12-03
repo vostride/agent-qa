@@ -153,8 +153,9 @@ async function send(
   const read = executed?.data
   if (result.success) return { verdict: { status: 'dispatched', result }, read }
   const error = result.error ?? 'Action failed'
-  // The adapter's own blocks say whether it stopped before any input. `ref-unresolved` is the
-  // core's outcome for a miss found above the adapter, never an adapter's.
+  // The adapter's own blocks say whether it stopped before any input. No adapter writes a
+  // `ref-unresolved` block: it is the outcome of a ref miss reported to the session, whether the
+  // loop's gate found it or an adapter's error text named it.
   const binding = readBindingOutcomeMeta(executed)
   if (binding !== undefined) {
     const { outcome } = binding
