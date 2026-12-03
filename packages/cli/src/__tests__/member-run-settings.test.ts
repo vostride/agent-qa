@@ -1,14 +1,14 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { generateRunId, generateTestId } from '@vostride/agent-qa-ids'
+import { generateRunId, generateSuiteId, generateTestId } from '@vostride/agent-qa-ids'
 import { SecretRedactor, SecretStore } from '@vostride/agent-qa-runner'
 import type { TestResult } from '@vostride/agent-qa-runner'
 import { createRunInvocationCore } from '@vostride/agent-qa-agent-local'
-import { TestDefinitionSchema } from '@vostride/agent-qa-core'
-import { produceDirectRunMembers } from '../commands/run.js'
-import type { RunInvocationInputs } from '../commands/run.js'
+import { SuiteDefinitionSchema, TestDefinitionSchema } from '@vostride/agent-qa-core'
+import { produceDirectRunMembers, produceSuiteRunMembers } from '../commands/run.js'
+import type { RunInvocationInputs, SuiteRunMemberProductionInput } from '../commands/run.js'
 import { assembleCliRun } from '../composition/run-assembly.js'
 import { resolveMemberRunSettings } from '../commands/member-run-settings.js'
 
@@ -61,17 +61,22 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-async function runDirect(testUse: Record<string, unknown> | undefined, projectUse: Record<string, unknown> = {}) {
-  const runId = generateRunId()
-  const filePath = join(root, 'one.yaml')
-  const configFilePath = join(root, 'agent-qa.config.yaml')
+type Produced = Awaited<ReturnType<typeof produceDirectRunMembers>>
+
+function writeTest(fileName: string, name: string, use: Record<string, unknown> | undefined) {
+  const filePath = join(root, fileName)
   const test = TestDefinitionSchema.parse({
-    'test-id': generateTestId(), name: 'Retry fixture', target: 'fixture',
-    ...(testUse === undefined ? {} : { use: testUse }),
+    'test-id': generateTestId(), name, target: 'fixture',
+    ...(use === undefined ? {} : { use }),
     steps: ['{{appium: mobile: scroll, direction: down}}'],
   })
   const fileContent = JSON.stringify(test)
   writeFileSync(filePath, fileContent)
+  return { test, filePath, fileContent }
+}
+
+function writeConfig(projectUse: Record<string, unknown>) {
+  const configFilePath = join(root, 'agent-qa.config.yaml')
   const config = {
     workspace: { testMatch: ['*.yaml'], suiteMatch: ['*.suite.yaml'], testPathIgnore: [] },
     registry: {
@@ -86,6 +91,13 @@ async function runDirect(testUse: Record<string, unknown> | undefined, projectUs
   writeFileSync(configFilePath, configContent)
   const secretStore = SecretStore.fromEnvContent('')
   const secretRedactor = new SecretRedactor(secretStore)
+  return { config, configFilePath, configContent, secretStore, secretRedactor }
+}
+
+async function runDirect(testUse: Record<string, unknown> | undefined, projectUse: Record<string, unknown> = {}) {
+  const runId = generateRunId()
+  const { test, filePath, fileContent } = writeTest('one.yaml', 'Retry fixture', testUse)
+  const { config, configFilePath, configContent, secretStore, secretRedactor } = writeConfig(projectUse)
   const inputs = {
     config, configDir: root, configFilePath, configContent,
     runtimeSecrets: { secretStore, connectionSecretStore: secretStore, secretRedactor, secretsFileMetadata: { path: null, status: 'missing' } },
@@ -96,6 +108,41 @@ async function runDirect(testUse: Record<string, unknown> | undefined, projectUs
   const produced = await produceDirectRunMembers({
     inputs, bindings: [{ test, filePath, fileContent }] as never, opts: { disableCache: true, reporter: ['console'] },
   })
+  await execute(produced, runId, configFilePath)
+}
+
+async function runSuite(
+  memberUses: Array<Record<string, unknown> | undefined>,
+  suiteUse?: Record<string, unknown>,
+  projectUse: Record<string, unknown> = {},
+) {
+  const runId = generateRunId()
+  const members = memberUses.map((use, index) => writeTest(`member-${index}.yaml`, `Member ${index}`, use))
+  const { config, configFilePath, configContent, secretStore, secretRedactor } = writeConfig(projectUse)
+  const suiteFile = join(root, 'members.suite.yaml')
+  writeFileSync(suiteFile, 'name: Member settings suite\n')
+  const suite = SuiteDefinitionSchema.parse({
+    'suite-id': generateSuiteId(), name: 'Member settings suite', target: 'fixture',
+    tests: members.map(({ test, filePath }) => ({ test: basename(filePath), id: test['test-id'] })),
+    ...(suiteUse === undefined ? {} : { use: suiteUse }),
+  })
+  const produced = await produceSuiteRunMembers({
+    config, configDir: root, configFilePath, configContent, runId,
+    opts: { disableCache: true, reporter: ['console'] },
+    effectiveLogLevel: 'silent', suiteFiles: [suiteFile], loadPlugins: async () => {},
+    preflight: {
+      definitions: new Map([[suiteFile, suite]]),
+      preloadedTests: new Map(members.map(({ test, filePath, fileContent }) => [
+        filePath, { fileContent, parseResult: { tests: [test], errors: [] } },
+      ])),
+      product: 'retry-fixture',
+    },
+    variableContext: { envFileVars: {}, inlineVars: {}, cliVars: {}, userRunAttributes: {}, secretStore, secretRedactor },
+  } as SuiteRunMemberProductionInput)
+  await execute(produced, runId, configFilePath)
+}
+
+async function execute(produced: Produced, runId: string, configFilePath: string) {
   const core = createRunInvocationCore({
     configPath: configFilePath, agentQaRoot: join(root, '.agent-qa'), executionContext: 'ci',
     mintRunId: () => runId, isMintedRunId: () => true,
@@ -138,6 +185,21 @@ it('retries a test that fails once and reports it passed after one retry', async
   const result = boundary.result.mock.calls[0]?.[0] as TestResult
   expect(result.status).toBe('passed')
   expect(result.retryCount).toBe(1)
+})
+
+it("hands each suite member its own retry count, else the suite's", async () => {
+  await runSuite([{ retries: 2 }, undefined], { retries: 1 })
+  expect(boundary.member.mock.calls).toEqual([[2], [1]])
+})
+
+it("hands a suite member the project's retry count when neither the suite nor the member sets one", async () => {
+  await runSuite([undefined], undefined, { retries: 3 })
+  expect(boundary.member).toHaveBeenCalledExactlyOnceWith(3)
+})
+
+it('hands a suite member 0 when no file sets a retry count', async () => {
+  await runSuite([undefined])
+  expect(boundary.member).toHaveBeenCalledExactlyOnceWith(0)
 })
 
 it('answers 0 for a retry count that is not a whole number of 0 or more', () => {

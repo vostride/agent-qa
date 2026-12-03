@@ -3969,6 +3969,11 @@ export async function produceSuiteRunMembers(
         { project: config.use, suite: prepared.suite.use, test: test.use },
         5,
       )
+      // The suite's own merge has no test layer, so each member merges for itself.
+      const memberSettings = resolveMemberRunSettings(
+        { project: config.use, suite: prepared.suite.use, test: test.use },
+        {},
+      )
       suitePlannerMembers.push({ testName: test.name, filePath: identityPath, limits: plannerConfig })
       const globalIndex = members.length
       const memberSuiteIndex = i
@@ -4115,6 +4120,7 @@ export async function produceSuiteRunMembers(
             filePath: absolutePath,
           }), {
             recording: resolveRecordingSetting(opts.record, config.services?.recording, test.meta?.record),
+            retries: memberSettings.retries,
             modelProfiles: prepared.modelProfiles,
             onEvidenceContext: ctx.setEvidenceContext,
           })
