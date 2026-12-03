@@ -10,8 +10,12 @@ import type { ActionPlan, Planner, PlanResult } from '../types.js'
 import { executeStep } from '../index.js'
 import { makeActionPlan, makeLoopPorts, makeStepContext, makeVerifier } from './loop-harness.js'
 import {
+  CLICK_SAVE as SAVE_CONTACT,
+  FILL_EMAIL,
+  FILL_NAME,
   el,
   forgetCalls,
+  formScreens,
   outcomeOf,
   planOnScreen,
   recordingCache,
@@ -336,5 +340,225 @@ describe('a ref miss on a cached replay', () => {
     expect(cache.invalidated).toEqual([key])
     expect(step.evidence!.selfHeal).toBeDefined()
     expect(outcomeOf(step)).toBe('healed')
+  })
+
+  it('invalidates the key before the step ends when the planner declares it infeasible', async () => {
+    const { cache, key } = await savedDraftPath()
+    const fresh = draft('e5')
+    const planner = plannerOf(() => makeActionPlan({
+      stepComplete: false,
+      stepFailed: true,
+      failureKind: 'infeasible',
+      failureReason: 'The draft is locked',
+    }))
+
+    const step = await runStep({
+      cache,
+      adapter: adapterBySends([draft('e2'), fresh], [missOn('e2', fresh)]),
+      planner,
+    })
+
+    expect(step.error).toContain('Step declared infeasible')
+    expect(cache.invalidated).toEqual([key])
+  })
+
+  it('invalidates the key when the step stops at the action limit with a proposal pending', async () => {
+    const { cache, key } = await savedDraftPath()
+    const fresh = draft('e5')
+    const planner = plannerOf(clickOn('Save'))
+
+    const step = await runStep({
+      cache,
+      adapter: adapterBySends([draft('e2'), fresh], [missOn('e2', fresh)]),
+      planner,
+      extraPorts: { plannerConfig: { maxActions: 1, maxPlanningTurns: 10, previousStepCount: 0 } },
+    })
+
+    expect(step.evidence!.limitStop?.limit).toBe('actions')
+    expect(planner.calls).toBe(0)
+    expect(cache.invalidated).toEqual([key])
+  })
+
+  it('invalidates the key when the step stops at the planning limit with a proposal pending', async () => {
+    const { cache, key } = await savedDraftPath()
+    const loading = screen(DRAFT, [el('e1', 'button', 'Retry', 120)])
+    const fresh = draft('e5')
+    const planner = plannerOf(clickOn('Retry', false))
+
+    // A live turn that fails spends the one planning turn; the saved turn then replays and misses.
+    const step = await runStep({
+      cache,
+      adapter: adapterBySends(
+        [loading, draft('e2'), fresh],
+        [{ success: false, error: 'Element is not interactable' }, missOn('e2', fresh)],
+      ),
+      planner,
+      extraPorts: { plannerConfig: { maxActions: 10, maxPlanningTurns: 1, previousStepCount: 0 } },
+    })
+
+    expect(cache.gets).toEqual([{ key: cache.gets[0].key, hit: false }, { key, hit: true }])
+    expect(step.evidence!.limitStop?.limit).toBe('planning-turns')
+    expect(planner.calls).toBe(1)
+    expect(cache.invalidated).toEqual([key])
+  })
+
+  it('invalidates the key when the step passes its deadline with a proposal pending', async () => {
+    const { cache, key } = await savedDraftPath()
+    const fresh = draft('e5')
+    const adapter = adapterBySends([draft('e2'), fresh], [missOn('e2', fresh)])
+    const send = adapter.execute.bind(adapter)
+    adapter.execute = async (action) => {
+      if (adapter.executed.length === 0) await new Promise((resolve) => setTimeout(resolve, 60))
+      return send(action)
+    }
+
+    const step = await runStep({
+      cache,
+      adapter,
+      planner: plannerOf(clickOn('Save')),
+      extraPorts: { stepTimeout: 30 },
+    })
+
+    expect(step.error).toBe('Step timed out after 30ms')
+    expect(cache.invalidated).toEqual([key])
+  })
+
+  it('invalidates the key when the run is cancelled during the plan with a proposal pending', async () => {
+    const { cache, key } = await savedDraftPath()
+    const fresh = draft('e5')
+    const controller = new AbortController()
+    const planner = plannerOf(() => {
+      controller.abort()
+      return new Promise<ActionPlan>(() => {})
+    })
+
+    const step = await runStep({
+      cache,
+      adapter: adapterBySends([draft('e2'), fresh], [missOn('e2', fresh)]),
+      planner,
+      extraPorts: { abortSignal: controller.signal },
+    })
+
+    expect(step.status).toBe('cancelled')
+    expect(cache.invalidated).toEqual([key])
+  })
+
+  it('invalidates the key when the planning turn fails with a proposal pending', async () => {
+    const { cache, key } = await savedDraftPath()
+    const fresh = draft('e5')
+    const planner = plannerOf(() => {
+      throw new Error('model unavailable')
+    })
+
+    const step = await runStep({
+      cache,
+      adapter: adapterBySends([draft('e2'), fresh], [missOn('e2', fresh)]),
+      planner,
+    })
+
+    expect(step.error).toBe('LLM planning failed: model unavailable')
+    expect(cache.invalidated).toEqual([key])
+  })
+
+  it('keeps the entry through two ref misses in a row resolved on the proposed ref', async () => {
+    const { cache } = await savedDraftPath()
+    const fresh = draft('e5')
+    const fresher = draft('e7')
+    const adapter = adapterBySends(
+      [draft('e2'), fresh, fresher, SAVED],
+      [missOn('e2', fresh), missOn('e5', fresher)],
+    )
+    const planner = plannerOf(clickOn('Save'))
+
+    const step = await runStep({ cache, adapter, planner })
+
+    expect(step.status).toBe('passed')
+    expect(outcomeOf(step)).toBe('passed')
+    expect(step.evidence!.selfHeal).toBeUndefined()
+    expect(planner.calls).toBe(2)
+    expect(adapter.executed.map((action) => Reflect.get(action, 'ref'))).toEqual(['e2', 'e5', 'e7'])
+    expect(cache.invalidated).toEqual([])
+    expect(cache.sets).toEqual([])
+  })
+
+  it('fails the saved path when the re-issue on the proposed ref then fails for another reason', async () => {
+    const { cache, key } = await savedDraftPath()
+    const fresh = draft('e5')
+    const adapter = adapterBySends(
+      [draft('e2'), fresh, fresh, SAVED],
+      [missOn('e2', fresh), { success: false, error: 'Element is not interactable' }],
+    )
+    const planner = plannerOf(clickOn('Save'))
+
+    const step = await runStep({ cache, adapter, planner })
+
+    expect(step.status).toBe('passed')
+    expect(planner.calls).toBe(2)
+    expect(cache.invalidated).toEqual([key])
+    expect(step.evidence!.selfHeal).toBeDefined()
+    expect(outcomeOf(step)).toBe('healed')
+  })
+
+  it('invalidates every replayed key when the verifier rejects the re-issue on the proposed ref', async () => {
+    const cache = recordingCache()
+    const saved = await runStep({
+      cache,
+      planner: scriptedPlanner([FILL_NAME, FILL_EMAIL, SAVE_CONTACT]),
+    })
+    expect(saved.status).toBe('passed')
+    const keys = [...cache.sets]
+    expect(new Set(keys).size).toBe(3)
+    forgetCalls(cache)
+    const forms = formScreens()
+    const replaced = screen('https://contacts.test/new', [
+      el('e1', 'textbox', 'Name', 120, 'Ada'),
+      el('e2', 'textbox', 'Email', 180, 'ada@example.test'),
+      el('e7', 'button', 'Save', 240),
+    ])
+    const adapter = adapterBySends(
+      [forms[0], forms[1], forms[2], replaced, forms[3]],
+      [{ success: true }, { success: true }, missOn('e3', replaced)],
+    )
+    const planner = plannerOf((screenState, turn) =>
+      clickOn(turn === 0 ? 'Save' : 'Contact saved')(screenState, turn))
+
+    const step = await runStep({
+      cache,
+      adapter,
+      planner,
+      verifier: makeVerifier([
+        { success: false, reasoning: 'The saved contact is not shown' },
+        { success: true, reasoning: 'The contact is saved' },
+      ]),
+    })
+
+    expect(step.status).toBe('passed')
+    expect(cache.gets.slice(0, 3)).toEqual(keys.map((key) => ({ key, hit: true })))
+    expect(adapter.executed[3]).toMatchObject({ type: 'click', ref: 'e7' })
+    expect(cache.invalidated).toEqual(keys)
+    expect(step.evidence!.selfHeal).toBeDefined()
+    expect(outcomeOf(step)).toBe('healed')
+  })
+
+  it('writes the entry again when the re-issue on the proposed ref does not claim completion', async () => {
+    const { cache, key } = await savedDraftPath()
+    expect(cache.store.get(key)!.completesStep).toBe(true)
+    const fresh = draft('e5')
+    const planner = plannerOf((screenState, turn) => turn === 0
+      ? clickOn('Save', false)(screenState, turn)
+      : makeActionPlan({ action: { type: 'tapCoordinate', x: 195, y: 102 }, stepComplete: true }))
+
+    const step = await runStep({
+      cache,
+      adapter: adapterBySends([draft('e2'), fresh, SAVED], [missOn('e2', fresh)]),
+      planner,
+    })
+
+    expect(step.status).toBe('passed')
+    expect(outcomeOf(step)).toBe('passed')
+    expect(planner.calls).toBe(2)
+    expect(cache.invalidated).toEqual([])
+    expect(cache.sets).toEqual([key])
+    expect(cache.store.get(key)!.completesStep).toBe(false)
   })
 })
