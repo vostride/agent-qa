@@ -590,12 +590,14 @@ export const TIMEOUT_FIELD_HELP = textTable({
 export const RUNS_FIELD_LABELS = textTable({
   parallel: () => t('config.runsField.parallel'),
   workers: () => t('config.runsField.workers'),
+  retries: () => t('config.runsField.retries'),
   buildTag: () => t('config.runsField.buildTag'),
 })
 
 export const RUNS_FIELD_HELP = textTable({
   parallel: () => t('config.runsFieldHelp.parallel'),
   workers: () => t('config.runsFieldHelp.workers'),
+  retries: () => t('config.runsFieldHelp.retries'),
   buildTag: () => t('config.runsFieldHelp.buildTag'),
 })
 

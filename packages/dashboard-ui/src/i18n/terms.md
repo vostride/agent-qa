@@ -212,6 +212,8 @@ for slots.
 - `nav.config` and `language.label` are named by a test in German (`Konfiguration`, `Sprache`).
   `nav.config` is `設定` in Traditional Chinese.
 - The search-word keys: § Keys that are not sentences.
+- `config.sections.runs` is the language's plain word for runs, with no word for parallel: the
+  section holds the parallel settings and the retry count.
 - `config.remoteNotListed`, `config.remoteUnlistedChoice`, `config.remotePickNotListed`: split at
   `{{name}}`. `config.connectRefusalIssue.*` keeps `{{issue}}`, `config.signInFailed.*` keeps
   `{{reason}}`, `config.remoteCredentials.*` keeps `{{reference}}`.
@@ -344,6 +346,7 @@ with the agent as the unstated subject: `Hizo clic en {{target}}`, `Intentó hac
 | Knowledge | conocimiento | `almacén de conocimiento` for the store. |
 | Evidence | evidencias | Plural, as in QA: screenshots, video and logs a run kept. |
 | Recording | grabación, grabaciones | Video recording. Verb `grabar`. |
+| Retry | reintento, reintentos | A failed test run again (`use.retries`). |
 | Live mode | modo en vivo | |
 | Model | modelo, modelos | |
 | Auth state | estado de autenticación | A saved signed-in browser state. |
@@ -432,6 +435,7 @@ transferência`.
 | Knowledge | conhecimento | `base de conhecimento` for the store. |
 | Evidence | evidências | Plural: screenshots, video and logs a run kept. |
 | Recording | gravação, gravações | Video recording. Verb `gravar`. |
+| Retry | nova tentativa, novas tentativas | A failed test run again (`use.retries`). |
 | Live mode | modo ao vivo | |
 | Model | modelo, modelos | |
 | Auth state | estado de autenticação | A saved signed-in browser state. |
@@ -521,6 +525,7 @@ no article, so no case ending depends on the code. Two words are named by tests:
 | Knowledge | Wissen | `Wissensspeicher` for the store, `Wissensordner` for the folder. |
 | Evidence | Belege | Plural: screenshots, video and logs a run kept. |
 | Recording | Aufzeichnung, Aufzeichnungen | Video recording. Verb `aufzeichnen`. |
+| Retry | Wiederholung, Wiederholungen | A failed test run again (`use.retries`). |
 | Live mode | Live-Modus | |
 | Model | Modell, Modelle | |
 | Auth state | Anmeldestatus | A saved signed-in browser state. |
@@ -610,6 +615,7 @@ action sentences put `de` before the target, and `de un élément` is not French
 | Knowledge | connaissances | Plural, as in `base de connaissances`, the store. |
 | Evidence | preuves | Plural: screenshots, video and logs a run kept. |
 | Recording | enregistrement, enregistrements | Video recording. Verb `enregistrer`. |
+| Retry | nouvelle tentative, nouvelles tentatives | A failed test run again (`use.retries`). |
 | Live mode | mode en direct | |
 | Model | modèle, modèles | |
 | Auth state | état d’authentification | A saved signed-in browser state. |
@@ -700,6 +706,7 @@ Action sentences are a neuter short participle and a colon, which needs no subje
 | Knowledge | знания | Plural; `база знаний` for the store. |
 | Evidence | доказательства | Plural: screenshots, video and logs a run kept. |
 | Recording | запись, записи | Video recording. Verb `записывать`. |
+| Retry | повтор, повторы | A failed test run again (`use.retries`). |
 | Live mode | интерактивный режим | |
 | Model | модель, модели | |
 | Auth state | состояние авторизации | A saved signed-in browser state. |
@@ -789,6 +796,7 @@ Action sentences are polite past: `{{target}}をクリックしました`, `{{ta
 | Knowledge | ナレッジ | `ナレッジストア` for the store. |
 | Evidence | エビデンス | The usual QA word for screenshots, video and logs a run kept. |
 | Recording | 録画 | Video recording. |
+| Retry | 再試行 | A failed test run again (`use.retries`). `再試行回数` for the count. |
 | Live mode | ライブモード | |
 | Model | モデル | |
 | Auth state | 認証状態 | A saved signed-in browser state. |
@@ -876,6 +884,7 @@ polite past: `{{target}}을(를) 클릭했습니다`, `{{target}}을(를) 클릭
 | Knowledge | 지식 | `지식 저장소` for the store. |
 | Evidence | 증거 | Screenshots, video and logs a run kept. |
 | Recording | 녹화 | Video recording. |
+| Retry | 재시도 | A failed test run again (`use.retries`). `재시도 횟수` for the count. |
 | Live mode | 라이브 모드 | |
 | Model | 모델 | |
 | Auth state | 인증 상태 | A saved signed-in browser state. |
@@ -963,6 +972,7 @@ are short, with `已` for done: `已点击 {{target}}`, `尝试点击 {{target}}
 | Knowledge | 知识 | `知识库` for the store. |
 | Evidence | 证据 | Screenshots, video and logs a run kept. |
 | Recording | 录制 | Video recording. |
+| Retry | 重试 | A failed test run again (`use.retries`). `重试次数` for the count. |
 | Live mode | 实时模式 | |
 | Model | 模型 | |
 | Auth state | 认证状态 | A saved signed-in browser state. |
@@ -1057,6 +1067,7 @@ A plural key writes `_other` only.
 | Knowledge | 知識 | `知識庫` for the store. |
 | Evidence | 證據 | Screenshots, video and logs a run kept. |
 | Recording | 錄影 | Video recording. |
+| Retry | 重試 | A failed test run again (`use.retries`). `重試次數` for the count. |
 | Live mode | 即時模式 | |
 | Model | 模型 | |
 | Auth state | 驗證狀態 | A saved signed-in browser state. |
