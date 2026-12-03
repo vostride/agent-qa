@@ -137,6 +137,7 @@ import { createShutdownController } from './shutdown-controller.js'
 import { rememberPluginRemoteRefusals, webRefusalMemory } from './plugin-remote-refusals.js'
 import { buildDirectRunMembers } from './direct-run-members.js'
 import { resolveRecordingSetting, resolveRecordingStagingDir } from './recording-setting.js'
+import { resolveMemberRunSettings } from './member-run-settings.js'
 import { resolveIsCI } from '../ci-env.js'
 import { showUpdateNoticeBeforeExit, type UpdateNotice } from '../update-notice-gate.js'
 
@@ -4858,6 +4859,7 @@ export async function produceDirectRunMembers(
       })
 
       const testRecording = resolveRecordingSetting(opts.record, config.services?.recording, testDef.meta?.record)
+      const memberSettings = resolveMemberRunSettings({ project: config.use, test: test.use }, {})
 
       const startPlace = adapterPlaceEvidence(adapter)
       emitDirectSnapshot(startPlace)
@@ -4979,6 +4981,7 @@ export async function produceDirectRunMembers(
         filePath,
       }), {
         recording: testRecording,
+        retries: memberSettings.retries,
         modelProfiles: { planner: plannerDeclared, verifier: verifierDeclared },
         onEvidenceContext: ctx.setEvidenceContext,
       })

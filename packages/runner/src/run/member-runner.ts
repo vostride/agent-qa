@@ -211,6 +211,7 @@ export interface MemberRunConfig {
     exclude?: string[]
   }
   timeouts?: { step?: number; test?: number; navigation?: number }
+  retries?: number
   plannerConfig?: PlannerConfig
   logger?: LoopLogger
   logCapture?: { console?: boolean; network?: boolean }
@@ -1095,7 +1096,7 @@ export async function runMemberTest(
       : {}),
     toolSchemaDigest,
   })
-  const maxRetries = (member.meta?.retries as number | undefined) ?? 0
+  const maxRetries = config.retries ?? (member.meta?.retries as number | undefined) ?? 0
   let lastResult: TestResult | undefined
   let firstFailedAttempt: TestResult['firstFailedAttempt']
   let previousFailureSummary: string | undefined
