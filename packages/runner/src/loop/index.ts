@@ -54,11 +54,7 @@ import type {
   WorkingMemoryEntry,
 } from '@vostride/agent-qa-schema'
 import { wrapAppObservedData } from '@vostride/agent-qa-safety'
-import type {
-  Action,
-  ActionResult,
-  OperationCaptureSupport,
-} from '@vostride/agent-qa-ctrl/adapter'
+import type { Action, ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import type { StepResult, StepTrace, SubActionTrace, TokenUsage } from '../result.js'
 import { stampCaptureMode, type CaptureStamp } from '@vostride/agent-qa-ctrl'
 import { normalizePointerActionForStep } from '../tools/pointer-action-normalization.js'
@@ -79,6 +75,7 @@ import type {
 } from '@vostride/agent-qa-ctrl'
 import type { CachedPlanValue } from '../cache/port.js'
 import type { CarriedArtifacts, LoopPorts } from './ports.js'
+import { DEFAULT_LOOP_SETTLE_POLICY } from './settle-policy.js'
 import { guardActionData } from './blob-guard.js'
 import type {
   ActionPlan,
@@ -94,7 +91,11 @@ import { VISUAL_CLAIM_WITHOUT_SCREENSHOT } from './types.js'
 import { PlanningLimitReachedError, PlanningTurnError } from './planner.js'
 import { withAbort, getTimeoutAbortReason } from '@vostride/agent-qa-ctrl'
 import { redactSecretValue } from '@vostride/agent-qa-ctrl'
-import { createCtrlSession, type CtrlDispatchContext } from '@vostride/agent-qa-ctrl'
+import {
+  createCtrlSession,
+  type CtrlDispatchContext,
+  type CtrlSession,
+} from '@vostride/agent-qa-ctrl'
 import {
   buildVerifierCitationSources,
   captureServedPromptTurn,
@@ -114,7 +115,6 @@ import {
 import { EvidenceRecorder, collapseAnnotation, persistAriaEvidence, projectLegacyTrace } from './evidence.js'
 import type { RecordSubActionInput } from './evidence.js'
 import { maskToolExchanges } from './mask-exchanges.js'
-import { settle } from '@vostride/agent-qa-ctrl'
 import {
   readUniqueValueMeta,
   readFillRereadMeta,
@@ -164,11 +164,6 @@ const PROVISIONAL_CAUTION_TOKEN_BUDGET = 64
 const PROVISIONAL_DISTINCT_RECORD_CAP = 8
 const CAUTION_TRUNCATION_ID = 'caution:truncated'
 
-// The first observation doubles as stateBefore, so only extra polls before two equal hashes cost.
-const DEFAULT_SETTLE_MAX_POLLS = 3
-const DEFAULT_SETTLE_INTERVAL_MS = 0
-const VERIFY_SETTLE_INTERVAL_MS = 500
-
 type LiveDecisionEvidence = Pick<RecordSubActionInput, 'exchanges' | 'callRecord' | 'decisionScreenshotRef'>
 type RecordedPair = Pick<RecordSubActionInput, 'plannedAction' | 'stateBefore' | 'healedDispatch'>
 type DecisionEvidence = LiveDecisionEvidence & Pick<RecordSubActionInput, 'operationEvidence'>
@@ -213,6 +208,7 @@ export async function executeStep(
       ? 0
       : (ports.knowledgeBudgets?.searchResults ?? PROVISIONAL_BRIEF_TOKEN_BUDGET))
   const deadline = ports.stepTimeout ? startTime + ports.stepTimeout : 0
+  const settlePolicy = ports.settlePolicy ?? DEFAULT_LOOP_SETTLE_POLICY
 
   // A missing reader means no rung, and a rejected probe folds to `undefined`, never a failed step.
   const retrievalRung = ports.knowledgeReader === undefined || ports.knowledgeRetrievalRung === undefined
@@ -240,15 +236,16 @@ export async function executeStep(
     retrievalRung,
   })
   context.subActionHistory = []
+  // The loop reaches the adapter only through the session, the heal included, so redaction
+  // stays in one place.
+  const session = createCtrlSession(ports.adapter)
   // What this platform can capture, recorded once per step; unsupported never invents.
-  recorder.recordOperationCapture(operationCaptureAvailability(ports.adapter.operationCaptureSupport))
+  recorder.recordOperationCapture(operationCaptureAvailability(session.operationCaptureSupport))
   // The step's operation evidence across its sub-actions, for the verifier.
   const stepOperationEvidence: OperationEvidence = {}
   // Everything the step did and read, for the verifier; never the planner's reasoning.
   const stepRecord = new StepRecordAccumulator()
   const recordMask = (value: string) => redactSecretValue(value, ports.secretRedactor)
-  // Every send goes through the session, the heal's included, so redaction stays in one place.
-  const session = createCtrlSession(ports.adapter)
   const dispatchContext: CtrlDispatchContext = {
     decidedBy: 'agent-qa-loop',
     deadline,
@@ -268,7 +265,7 @@ export async function executeStep(
   const savedFiles = (actions: readonly RecordedAction[]): SavedFile[] =>
     savedFileCandidates(actions, ports.carriedArtifacts).map((download) => ({
       name: download.suggestedFilename,
-      bytes: download.sha256 !== undefined ? ports.adapter.readDownloadBytes?.(download.sha256) : undefined,
+      bytes: download.sha256 !== undefined ? session.readDownloadBytes(download.sha256) : undefined,
     }))
   // A bound ledger is shared with Channel-2 tool closures; otherwise this step-local one is used.
   const recordLedger = ports.recordLedger ?? createRecordLedger({
@@ -618,27 +615,22 @@ export async function executeStep(
       return judged.reason
     }
     let finalState: ScreenState
+    let screenshot: Buffer | undefined
     try {
-      const settled = await settle(
-        () => withAbort(ports.adapter.observe(), ports.abortSignal),
-        {
-          maxPolls: DEFAULT_SETTLE_MAX_POLLS,
-          intervalMs: VERIFY_SETTLE_INTERVAL_MS,
-          deadline,
-          signal: ports.abortSignal,
-        },
-      )
+      const settled = await session.observe({
+        settle: { maxPolls: settlePolicy.maxPolls, intervalMs: settlePolicy.verifyIntervalMs },
+        screenshot: gate.attachImage,
+        deadline,
+        signal: ports.abortSignal,
+      })
       finalState = settled.state
+      screenshot = settled.screenshot
     } catch (observeError: unknown) {
       const abortDuringObserve = checkAbort()
       if (abortDuringObserve) return abortDuringObserve
       return judge(endingVerifierError(observeError), NO_CITATION_SOURCES, false)
     }
     stepRecord.start(finalState)
-    let screenshot: Buffer | undefined
-    if (gate.attachImage && ports.adapter.screenshot) {
-      try { screenshot = await withAbort(ports.adapter.screenshot(), ports.abortSignal) } catch { /* best-effort */ }
-    }
     const abortBeforeVerify = checkAbort()
     if (abortBeforeVerify) return abortBeforeVerify
     const record = stepRecord.snapshot()
@@ -718,10 +710,7 @@ export async function executeStep(
   const initialAbort = checkAbort()
   if (initialAbort) return initialAbort
 
-  let screenshotBefore: Buffer | undefined
-  if (ports.adapter.screenshot) {
-    try { screenshotBefore = await withAbort(ports.adapter.screenshot(), ports.abortSignal) } catch { /* best-effort */ }
-  }
+  await session.screenshot({ signal: ports.abortSignal })
 
   for (let actionIndex = 0; ; actionIndex++) {
     const abortBeforeObserve = checkAbort()
@@ -739,18 +728,17 @@ export async function executeStep(
     // 1. Settle and observe: the settled observation is the next sub-action's stateBefore.
     let screenState: ScreenState
     let settledHash: string
+    let screenshot: Buffer | undefined
     try {
-      const settled = await settle(
-        () => withAbort(ports.adapter.observe(), ports.abortSignal),
-        {
-          maxPolls: DEFAULT_SETTLE_MAX_POLLS,
-          intervalMs: DEFAULT_SETTLE_INTERVAL_MS,
-          deadline,
-          signal: ports.abortSignal,
-        },
-      )
+      const settled = await session.observe({
+        settle: { maxPolls: settlePolicy.maxPolls, intervalMs: settlePolicy.planIntervalMs },
+        screenshot: true,
+        deadline,
+        signal: ports.abortSignal,
+      })
       screenState = settled.state
       settledHash = settled.hash
+      screenshot = settled.screenshot
       stepRecord.start(screenState)
     } catch (err) {
       const abortResult = checkAbort()
@@ -760,11 +748,6 @@ export async function executeStep(
 
     if (pendingBoundary !== undefined) {
       recorder.attachStateAfter(pendingBoundary, screenState)
-    }
-
-    let screenshot: Buffer | undefined
-    if (ports.adapter.screenshot) {
-      try { screenshot = await withAbort(ports.adapter.screenshot(), ports.abortSignal) } catch { /* best-effort */ }
     }
 
     const abortAfterObserve = checkAbort()
@@ -1508,7 +1491,7 @@ export async function executeStep(
     ) {
       let freshState: ScreenState
       try {
-        freshState = await withAbort(ports.adapter.observe(), ports.abortSignal)
+        freshState = (await session.observe({ signal: ports.abortSignal })).state
       } catch (err) {
         const abortDuringHeal = checkAbort()
         if (abortDuringHeal) return abortDuringHeal
@@ -1653,9 +1636,7 @@ export async function executeStep(
     const annotation = buildAnnotation(action, execResult, viewport, !!execError)
 
     // Best-effort "after" screenshot for artifacts.
-    if (ports.adapter.screenshot) {
-      try { await withAbort(ports.adapter.screenshot(), ports.abortSignal) } catch { /* best-effort */ }
-    }
+    await session.screenshot({ signal: ports.abortSignal })
     const abortAfterPostShot = checkAbort()
     if (abortAfterPostShot) return abortAfterPostShot
 
@@ -1759,27 +1740,22 @@ export async function executeStep(
     if (rawPlan.stepComplete && ports.verifier) {
       // Every completion claim is judged by the verifier; its own re-observation is stateAfter.
       let afterState: ScreenState
+      let verifyScreenshot: Buffer | undefined
       try {
         // The verifier must not judge a screen that is still changing, such as a composer that
-        // has not cleared yet, so the frames settle compares are VERIFY_SETTLE_INTERVAL_MS apart.
-        const settledAfter = await settle(
-          () => withAbort(ports.adapter.observe(), ports.abortSignal),
-          {
-            maxPolls: DEFAULT_SETTLE_MAX_POLLS,
-            intervalMs: VERIFY_SETTLE_INTERVAL_MS,
-            deadline,
-            signal: ports.abortSignal,
-          },
-        )
+        // has not cleared yet, so the frames settle compares are the verify interval apart.
+        const settledAfter = await session.observe({
+          settle: { maxPolls: settlePolicy.maxPolls, intervalMs: settlePolicy.verifyIntervalMs },
+          screenshot: true,
+          deadline,
+          signal: ports.abortSignal,
+        })
         afterState = settledAfter.state
+        verifyScreenshot = settledAfter.screenshot
       } catch (err) {
         const abortResult = checkAbort()
         if (abortResult) return abortResult
         throw err
-      }
-      let verifyScreenshot: Buffer | undefined
-      if (ports.adapter.screenshot) {
-        try { verifyScreenshot = await withAbort(ports.adapter.screenshot(), ports.abortSignal) } catch { /* best-effort */ }
       }
 
       const abortBeforeVerify = checkAbort()
@@ -2847,7 +2823,7 @@ function regroundFailedRef(
 }
 
 function operationCaptureAvailability(
-  support: OperationCaptureSupport | undefined,
+  support: CtrlSession['operationCaptureSupport'],
 ): OperationCaptureAvailability {
   const download = support?.download ? 'available' : 'unavailable'
   const clipboard = support?.clipboard ? 'available' : 'unavailable'

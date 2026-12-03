@@ -200,6 +200,8 @@ export type {
 } from './result.js'
 
 export { executeStep } from './loop/index.js'
+export { DEFAULT_LOOP_SETTLE_POLICY } from './loop/settle-policy.js'
+export type { LoopSettlePolicy } from './loop/settle-policy.js'
 // The CLI composition root builds one per run and threads it into `LoopPorts.workingMemory`.
 export { WorkingMemoryStore } from './loop/working-memory/index.js'
 export type { WorkingMemoryProvenanceContext } from './loop/working-memory/index.js'
