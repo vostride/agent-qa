@@ -157,6 +157,76 @@ describe('target refusal and binding readers', () => {
     expect(readBindingOutcomeMeta(withBinding(block))).toBeUndefined()
   })
 
+  it('reads a ref-unresolved binding block back', () => {
+    const block = { outcome: 'ref-unresolved', ref: 'e7', inputSent: false, heal: 'absent' }
+    expect(readBindingOutcomeMeta(withBinding(block))).toEqual(block)
+  })
+
+  it('reads a binding block back with a proposal for one lane', () => {
+    const block = { outcome: 'binding-lost', ref: 'e7', inputSent: false, proposal: { ref: 'e12' } }
+    expect(readBindingOutcomeMeta(withBinding(block))).toEqual(block)
+  })
+
+  it('reads a binding block back with a proposal for both drag lanes', () => {
+    const block = {
+      outcome: 'ref-unresolved',
+      ref: 'e3',
+      inputSent: false,
+      proposal: { fromRef: 'e13', toRef: 'e14' },
+    }
+    expect(readBindingOutcomeMeta(withBinding(block))).toEqual(block)
+  })
+
+  it('a binding block proposal holds one ref per lane', () => {
+    expectTypeOf<Pick<BindingOutcomeMeta, 'proposal'>>().toEqualTypeOf<{
+      proposal?: { ref?: string; fromRef?: string; toRef?: string }
+    }>()
+  })
+
+  it('returns undefined for a proposal that is an array', () => {
+    const block = { outcome: 'binding-lost', ref: 'e7', inputSent: false, proposal: ['e12'] }
+    expect(readBindingOutcomeMeta(withBinding(block))).toBeUndefined()
+  })
+
+  it('returns undefined for a proposal with no lane', () => {
+    const block = { outcome: 'binding-lost', ref: 'e7', inputSent: false, proposal: {} }
+    expect(readBindingOutcomeMeta(withBinding(block))).toBeUndefined()
+  })
+
+  it('returns undefined for a proposal with a key outside ref, fromRef and toRef', () => {
+    const block = {
+      outcome: 'binding-lost',
+      ref: 'e7',
+      inputSent: false,
+      proposal: { ref: 'e12', targetRef: 'e13' },
+    }
+    expect(readBindingOutcomeMeta(withBinding(block))).toBeUndefined()
+  })
+
+  it('returns undefined for a proposal whose ref is not a non-empty string', () => {
+    for (const ref of ['', 12, null, { ref: 'e12' }]) {
+      const block = { outcome: 'binding-lost', ref: 'e7', inputSent: false, proposal: { ref } }
+      expect(readBindingOutcomeMeta(withBinding(block))).toBeUndefined()
+    }
+  })
+
+  it('returns undefined for a binding block with both a proposal and a heal', () => {
+    const block = {
+      outcome: 'binding-lost',
+      ref: 'e7',
+      inputSent: false,
+      heal: 'absent',
+      proposal: { ref: 'e12' },
+    }
+    expect(readBindingOutcomeMeta(withBinding(block))).toBeUndefined()
+  })
+
+  it('grounding evidence gains an optional flag that is only ever true', () => {
+    expectTypeOf<Pick<GroundingEvidence, 'usedProposedRef'>>().toEqualTypeOf<{
+      usedProposedRef?: true
+    }>()
+  })
+
   it('a cache miss reason is exactly strict-absent, strict-not-unique or non-replayable', () => {
     const reasons = ['strict-absent', 'strict-not-unique', 'non-replayable'] as const
     expectTypeOf<CacheMissReason>().toEqualTypeOf<(typeof reasons)[number]>()

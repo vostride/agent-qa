@@ -544,6 +544,46 @@ describe('a healed sub-action dispatch pair at the load boundary', () => {
     const unhealed = guardCompletedRunHandoff(healedHandoff())
     expect(unhealed.tests[0]?.steps[0]?.subActions[0]).not.toHaveProperty('healedDispatch')
   })
+
+  it('loads a proposal in a binding block and the next sub-action that used it', () => {
+    const binding = {
+      outcome: 'binding-lost',
+      ref: 'e2',
+      inputSent: false,
+      proposal: { ref: 'e3' },
+    }
+    const grounding = {
+      descriptor: { role: 'button', name: 'Save' },
+      attempts: [{ stage: 'ref', outcome: 'resolved', resolvedRef: 'e3' }],
+      usedProposedRef: true,
+    }
+    const refused = {
+      plan: 'Save the record',
+      plannedAction: { type: 'click', ref: 'e2' },
+      stateBefore: { ...dispatchState, elements: [{ ...saveElement, ref: 'e2' }] },
+      result: { success: false, error: 'binding lost', metadata: { binding } },
+    }
+    const reissued = {
+      plan: 'Save the record',
+      plannedAction: { type: 'click', ref: 'e3' },
+      stateBefore: dispatchState,
+      grounding,
+      result: { success: true },
+    }
+    const step = {
+      ...(makeStepWithRung() as Record<string, unknown>),
+      subActions: [refused, reissued],
+    }
+    const handoff = makeHandoffWithStep()
+    const [test] = handoff.tests as Record<string, unknown>[]
+    const doc = { ...handoff, tests: [{ ...test, steps: [step] }] }
+
+    const loaded = guardCompletedRunHandoff(JSON.parse(JSON.stringify(doc)))
+    expect(loaded.schemaVersion).toBe(CURRENT_HANDOFF_SCHEMA_VERSION)
+    const [first, second] = loaded.tests[0]?.steps[0]?.subActions ?? []
+    expect(first?.result.metadata?.['binding']).toEqual(binding)
+    expect(second?.grounding).toEqual(grounding)
+  })
 })
 
 describe('a persisted rootCause memoryOnPath at the load boundary', () => {
