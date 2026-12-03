@@ -212,3 +212,66 @@ describe('a value verb is never a no-op', () => {
     })
   }
 })
+
+describe('a resend goes to the adapter as it is', () => {
+  const answer = { success: true, data: 'https://x.test/actual' }
+  const cases: { label: string; action: Action }[] = [
+    {
+      label: 'an assertValue',
+      action: {
+        type: 'assertValue', source: 'url', op: 'equals', expected: 'https://x.test/expected',
+      } as Action,
+    },
+    { label: 'a uniqueValue', action: { type: 'uniqueValue', prefix: 'user_' } as Action },
+    {
+      label: 'a storage-state save with no store bound',
+      action: { type: 'storageState', op: 'save', name: 'authed' } as Action,
+    },
+  ]
+
+  for (const { label, action } of cases) {
+    it(`sends ${label} and returns the adapter's answer`, async () => {
+      const fake = makeFakeAdapter({ executeResult: answer })
+      const session = createCtrlSession(fake.adapter)
+      const outcomes: unknown[] = []
+
+      const dispatched = await session.dispatch(action, {
+        decidedBy: 'agent-qa-loop',
+        resend: true,
+        recorder: { recordAssertOutcome: (outcome) => outcomes.push(outcome) },
+      })
+
+      expect(dispatched).toStrictEqual({
+        status: 'dispatched',
+        decidedBy: 'agent-qa-loop',
+        verification: 'none',
+        result: answer,
+      })
+      expect(fake.executed.map((call) => call.action)).toStrictEqual([action])
+      expect(outcomes).toStrictEqual([])
+    })
+  }
+
+  it('sends an action whose desired state already holds on the screen', async () => {
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+
+    const dispatched = await session.dispatch(tapChecked, {
+      decidedBy: 'agent-qa-loop',
+      resend: true,
+      screen: screenWith(checkedBox),
+    })
+
+    expect(dispatched.status).toBe('dispatched')
+    expect(fake.executed.map((call) => call.action)).toStrictEqual([tapChecked])
+  })
+
+  it('still debits the meter once', async () => {
+    const meter = countingMeter()
+    const session = createCtrlSession(makeFakeAdapter().adapter)
+
+    await session.dispatch(tapChecked, { decidedBy: 'agent-qa-loop', resend: true, meter })
+
+    expect(meter.calls).toBe(1)
+  })
+})
