@@ -4,11 +4,12 @@ import { ConfigField, type ConfigFieldTarget } from "@/components/config-manager
 import type { ConfigFieldParse } from "@/hooks/use-config-autosave"
 import { RUNS_FIELD_HELP, RUNS_FIELD_LABELS } from "@/lib/config-copy"
 
-function runsField(leaf: "parallel" | "workers" | "buildTag"): ConfigFieldTarget {
+function runsField(leaf: "parallel" | "workers" | "retries" | "buildTag"): ConfigFieldTarget {
   return { segments: ["use", leaf], tab: "execution", pattern: `use.${leaf}` }
 }
 
 const WORKER_RULES = { min: 1, integer: true } as const
+const RETRY_RULES = { min: 0, integer: true } as const
 
 // The schema trims the build tag and refuses an empty one, so blank input unsets it.
 function parseBuildTag(raw: string): ConfigFieldParse {
@@ -33,6 +34,14 @@ export function RunsSection() {
         number={WORKER_RULES}
         help={RUNS_FIELD_HELP.workers}
         placeholder={String(DEFAULT_PARALLEL_WORKERS)}
+      />
+      <ConfigField
+        field={runsField("retries")}
+        label={RUNS_FIELD_LABELS.retries}
+        kind="number"
+        number={RETRY_RULES}
+        help={RUNS_FIELD_HELP.retries}
+        placeholder="0"
       />
       <ConfigField
         field={runsField("buildTag")}

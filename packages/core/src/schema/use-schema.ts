@@ -55,6 +55,8 @@ export function normalizeAuthStateUse(
   }
 }
 
+const RETRIES_MESSAGE = 'use.retries must be a whole number, 0 or more'
+
 export const UseSchema = z.strictObject({
   browser: BrowserConfigSchema.optional(),
   mobile: MobileUseSchema.optional(),
@@ -69,9 +71,13 @@ export const UseSchema = z.strictObject({
   parallel: z.boolean().optional(),
   // Not defaulted, so the parsed type is unchanged; `resolveEffectiveWorkers` owns the default.
   workers: z.number().int().positive().optional(),
+  // Not defaulted, as in `UseOverrideSchema`; `resolveMemberRunSettings` owns 0.
+  retries: z
+    .number()
+    .int({ error: RETRIES_MESSAGE })
+    .min(0, { error: RETRIES_MESSAGE })
+    .optional(),
 })
-
-const RETRIES_MESSAGE = 'use.retries must be a whole number, 0 or more'
 
 export const UseOverrideSchema = z.strictObject({
   browser: z.strictObject({
