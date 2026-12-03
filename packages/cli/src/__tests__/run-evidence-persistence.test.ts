@@ -5,8 +5,9 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { generateRunId, generateSuiteId, generateTestId } from '@vostride/agent-qa-ids'
 import { SecretRedactor, SecretStore, createRunEventBus, createMemberEventSink, executeStep, makeScreenState, scriptedVerification } from '@vostride/agent-qa-runner'
-import type { EvidenceArtifactStorePort } from '@vostride/agent-qa-runner'
-import { createRunInvocationCore } from '@vostride/agent-qa-agent-local'
+import { DEFAULT_LOOP_SETTLE_POLICY } from '@vostride/agent-qa-runner'
+import type { EvidenceArtifactStorePort, PlatformAdapter } from '@vostride/agent-qa-runner'
+import { createCtrlSession, createRunInvocationCore } from '@vostride/agent-qa-agent-local'
 import { FsEvidenceArtifactStore, slugBranch } from '@vostride/agent-qa-runner-local'
 import { DashboardDatabase, createDashboardRunDetailReader, createDashboardRunIngest } from '@vostride/agent-qa-dashboard'
 import {
@@ -257,14 +258,17 @@ async function ariaReadback(mode: 'two' | 'empty' | 'missing' | 'mobile' | 'chil
   bus.publish('runStarted', {})
   bus.publish('testStarted', { testIndex: 0, testId: generateTestId(), name: 'ARIA member' })
   const sink = createMemberEventSink({ bus, mask: text => runRedactor.redactString(text), testIndex: 0 }).loopEmitFor(0)
+  const adapter: PlatformAdapter = {
+    platform: mode === 'mobile' ? 'android' : 'web',
+    async setup() {}, async cleanup() {},
+    async observe() { current = screens[Math.min(observeIndex++, screens.length - 1)]!; return current },
+    async execute() { return { success: true } },
+    async screenshot() { return Buffer.from(`decision image ${current.tree}`) },
+  }
   const ports: LoopPorts = {
-    adapter: {
-      platform: mode === 'mobile' ? 'android' : 'web',
-      async setup() {}, async cleanup() {},
-      async observe() { current = screens[Math.min(observeIndex++, screens.length - 1)]!; return current },
-      async execute() { return { success: true } },
-      async screenshot() { return Buffer.from(`decision image ${current.tree}`) },
-    },
+    adapter,
+    session: createCtrlSession(adapter),
+    settlePolicy: DEFAULT_LOOP_SETTLE_POLICY,
     planner: { async plan() { return { plan: {
       reasoning: 'record child', action: { type: 'wait' }, confidence: 1,
       stepComplete: true, stepFailed: false,

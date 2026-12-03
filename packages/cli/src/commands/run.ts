@@ -93,6 +93,7 @@ import {
   buildSuiteMemberExecutor,
   registerAdapterLiveStream,
   computeRunConfigDigests,
+  createCtrlSession,
   createSuiteLifecycle,
   SUITE_LIFECYCLE_LANE,
   memoryToolGate,
@@ -102,6 +103,7 @@ import {
   resolveRunBuildOrdinal,
   resolveRunExecutionContext,
   toMemberTest,
+  type BuildMemberRunConfigInput,
   type RunKnowledgeComposition,
   type RunSubscriberHandle,
   type SuiteMemberBinding,
@@ -3270,6 +3272,8 @@ export async function produceSuiteRunMembers(
     suite: SuiteDefinition
     suiteKey: string
     suiteConfig: RunSuiteConfig
+    // Built once beside the suite's adapter; every member's config carries it.
+    session: NonNullable<BuildMemberRunConfigInput['session']>
     stepModelScope: StepModelScopeFactory
     modelProfiles: { planner: DeclaredModelProfile; verifier: DeclaredModelProfile }
     curationModelDeps: CurationTailModelDeps
@@ -3512,6 +3516,7 @@ export async function produceSuiteRunMembers(
           })
 
     const adapter = await createPlatformAdapter(suitePlatform, suiteAdapterOptions)
+    const session = createCtrlSession(adapter)
 
     const resolvedTarget = suite.target
       ? resolveTarget(config, suite.target)
@@ -3732,6 +3737,7 @@ export async function produceSuiteRunMembers(
       suite,
       suiteKey: suiteFile,
       suiteConfig,
+      session,
       stepModelScope,
       modelProfiles: { planner: plannerDeclared, verifier: verifierDeclared },
       curationModelDeps: { profile: plannerProfile, auth: plannerAuth },
@@ -4060,6 +4066,7 @@ export async function produceSuiteRunMembers(
 
           const memberRunConfig = Object.assign(buildMemberRunConfig({
             adapter: suiteConfig.adapter,
+            session: prepared.session,
             planner: suiteConfig.planner,
             verifier: suiteConfig.verifier,
             cache: suiteConfig.cache,
@@ -4534,6 +4541,7 @@ export async function produceDirectRunMembers(
     let currentPlatform: 'web' | 'android' | 'ios' | null = null
     let currentAdapterKey: string | null = null
     let adapter: import('@vostride/agent-qa-runner').PlatformAdapter | null = null
+    let session: BuildMemberRunConfigInput['session']
     let analyticsRunId: string | undefined
     let analyticsFilePath = filePath
     let analyticsPlatform: 'web' | 'android' | 'ios' | undefined
@@ -4735,6 +4743,7 @@ export async function produceDirectRunMembers(
           mask: singleRunMask,
           ...withPluginSessions(directPluginHost.sessionsFor(ctx.testIndex)),
         })
+        session = createCtrlSession(adapter)
 
         const mergedBrowser = (mergedUse as Record<string, unknown>).browser as Record<string, unknown> | undefined
         const platformConfig = buildPlatformConfig(testPlatform, testResolvedDevice, testTimeoutsForSetup, mergedBrowser ?? config.use?.browser, (testMergedConfig as any).use?.logCapture ?? config.use?.logCapture, testMobileResolved, directRemotes.get(binding), testPrepared)
@@ -4924,6 +4933,7 @@ export async function produceDirectRunMembers(
 
       const memberRunConfig = Object.assign(buildMemberRunConfig({
         adapter: adapter!,
+        session,
         planner,
         verifier,
         cache: effectiveCacheEnabled ? actionCache : undefined,

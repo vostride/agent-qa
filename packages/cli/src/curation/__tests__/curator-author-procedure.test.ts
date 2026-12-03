@@ -16,6 +16,7 @@ import {
   type StepEvidence,
   type SubActionEvidence,
 } from '@vostride/agent-qa-schema'
+import { createCtrlSession } from '@vostride/agent-qa-agent-local'
 import {
   AUTHORED_CHECKPOINT_SCHEMA_VERSION,
   curationCandidatePayloadSchema,
@@ -28,6 +29,7 @@ import { createModel } from '@vostride/agent-qa-model'
 import type { ModelProfile, ResolvedModelAuth } from '@vostride/agent-qa-model'
 import {
   buildScreenState,
+  DEFAULT_LOOP_SETTLE_POLICY,
   executeStep,
   SecretRedactor,
   SecretStore,
@@ -1507,7 +1509,13 @@ describe("a healed action's procedure body", () => {
     const healed = shiftingAdapter(prior, fresh, [bindingLost(input.lostRef), { success: true }])
     const step0 = await executeStep(
       'Use the healed control',
-      { adapter: healed, planner: scripted(input.action), plannerConfig: loopLimits },
+      {
+        adapter: healed,
+        session: createCtrlSession(healed),
+        settlePolicy: DEFAULT_LOOP_SETTLE_POLICY,
+        planner: scripted(input.action),
+        plannerConfig: loopLimits,
+      },
       stepContext('Use the healed control'),
     )
     const done = healedScreen([{ role: 'button', name: 'Done' }])
@@ -1516,6 +1524,8 @@ describe("a healed action's procedure body", () => {
       'Click Done',
       {
         adapter: plain,
+        session: createCtrlSession(plain),
+        settlePolicy: DEFAULT_LOOP_SETTLE_POLICY,
         planner: scripted({ type: 'click', ref: 'e1', target: { role: 'button', name: 'Done' } }),
         plannerConfig: loopLimits,
       },

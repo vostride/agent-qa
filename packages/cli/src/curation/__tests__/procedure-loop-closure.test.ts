@@ -8,6 +8,7 @@ import {
   RUNS_KNOWLEDGE_FUNCTION_ID,
   type FunctionDeps,
 } from '@vostride/agent-qa-agent'
+import { createCtrlSession } from '@vostride/agent-qa-agent-local'
 import {
   deriveBundleTrust,
   drainQueue,
@@ -24,6 +25,7 @@ import { canaryAttributionsFor, diffSince } from '@vostride/agent-qa-knowledge-l
 import { createModel } from '@vostride/agent-qa-model'
 import type { ModelProfile, ResolvedModelAuth } from '@vostride/agent-qa-model'
 import {
+  DEFAULT_LOOP_SETTLE_POLICY,
   executeStep,
   scriptedVerification,
   SecretStore,
@@ -719,8 +721,11 @@ describe('procedure loop closure', () => {
     const secretStore = new SecretStore({ step2_text: 'correct horse battery staple' })
     // Each body step maps to one test step and re-earns dispatch through the full guard ladder.
     const flowCell: NonNullable<LoopPorts['procedureFlow']> = {}
+    const session = createCtrlSession(adapter)
     const stepPorts = (): LoopPorts => ({
       adapter,
+      session,
+      settlePolicy: DEFAULT_LOOP_SETTLE_POLICY,
       planner,
       knowledgeReader,
       secretStore,
@@ -973,6 +978,8 @@ describe('procedure loop closure', () => {
       context.stepInstruction,
       {
         adapter,
+        session: createCtrlSession(adapter),
+        settlePolicy: DEFAULT_LOOP_SETTLE_POLICY,
         planner,
         verifier,
         knowledgeReader,
