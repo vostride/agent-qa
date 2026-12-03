@@ -404,6 +404,12 @@ function appendFailureContext(parts: string[], context: StepContext): void {
   parts.push('Adapt your strategy based on the failure above. Try a different element, selector, or approach.')
 }
 
+function appendStaleBinding(parts: string[], context: StepContext): void {
+  if (!context.staleBinding) return
+  parts.push('')
+  parts.push(context.staleBinding)
+}
+
 function appendPromptNote(parts: string[], promptNote?: string): void {
   // Text-only runs carry a non-empty note; full-capture runs inject nothing.
   if (promptNote && promptNote.length > 0) {
@@ -573,6 +579,7 @@ export function composeTurnMessages(
   pushText((parts) => appendPreviousSteps(parts, context))
   pushText((parts) => appendSubActionHistory(parts, context))
   pushText((parts) => appendFailureContext(parts, context))
+  pushText((parts) => appendStaleBinding(parts, context))
   pushText((parts) => appendWorkingMemory(parts, context))
 
   // Per-turn content, never the cached tiers; trim-eligible, before the pinned pair.

@@ -1,0 +1,285 @@
+import { describe, expect, it } from 'vitest'
+import type { ModelMessage } from 'ai'
+
+import type { BindingProposal } from '@vostride/agent-qa-ctrl'
+import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
+import { asRef, type Action, type ScreenState } from '@vostride/agent-qa-schema'
+
+import { composeTurnMessages } from '../prompts.js'
+import { renderStaleBindingBlock, type StaleBindingLane } from '../stale-binding.js'
+import type { StepContext } from '../types.js'
+import { buildAgentScreenState } from './screen-fixtures.js'
+
+const unmasked = (value: string): string => value
+
+const click = { type: 'click', ref: 'e12' } as Action
+const drag = { type: 'drag', fromRef: 'e3', toRef: 'e9' } as Action
+
+const nextButton: StaleBindingLane = {
+  lane: 'ref',
+  ref: 'e12',
+  element: { role: 'button', name: 'Next', row: 'Step 1 of 3' },
+}
+
+const proposedOne: BindingProposal = { kind: 'proposed', refs: { ref: asRef('e31') } }
+
+function clickBlock(proposal: BindingProposal): string {
+  return renderStaleBindingBlock({
+    subActionNumber: 2,
+    action: click,
+    lanes: [nextButton],
+    proposal,
+    mask: unmasked,
+  })
+}
+
+const head = [
+  'THE TARGET CHANGED BEFORE THE ACTION WAS SENT. Nothing was sent.',
+  'Sub-action 2 named ref e12. That element was replaced or changed after the screen was observed.',
+  'The element as it was observed:',
+  APP_OBSERVED_DATA_OPEN,
+  'ref e12: button "Next", in row "Step 1 of 3"',
+  APP_OBSERVED_DATA_CLOSE,
+  'Planned action: {"type":"click","ref":"e12"}',
+]
+
+const otherWays = [
+  'The current screen is below and may differ from the one the action was planned on.',
+  'You may:',
+  '- choose another action for the current screen;',
+  '- end the step as infeasible.',
+]
+
+function makeContext(overrides: Partial<StepContext> = {}): StepContext {
+  return {
+    stepInstruction: 'Go to the next step',
+    testName: 'wizard test',
+    previousSteps: [],
+    plannerModel: {} as never,
+    verifierModel: {} as never,
+    ...overrides,
+  } as StepContext
+}
+
+function makeScreen(): ScreenState {
+  return buildAgentScreenState({
+    tree: '- button "Next" [ref=e31]',
+    elements: [{ ref: 'e31', role: 'button', name: 'Next', attributes: {} }],
+    metadata: { coordSpace: 'viewport', viewportWidth: 390, viewportHeight: 844 },
+  })
+}
+
+function textOf(message: ModelMessage): string {
+  return typeof message.content === 'string'
+    ? message.content
+    : message.content.map((p) => ('text' in p && typeof p.text === 'string' ? p.text : '')).join('')
+}
+
+describe('what the planner is told after a stale-binding result', () => {
+  it('gives the facts, the one proposed ref and three ways on for a one-lane action', () => {
+    expect(clickBlock(proposedOne)).toBe(
+      [
+        ...head,
+        'On the current screen exactly one element has the same role, exact name and row: ref e31.',
+        'The current screen is below and may differ from the one the action was planned on.',
+        'You may:',
+        '- send the same action on ref e31, if it is still the element you mean '
+          + '(nothing was sent, so this repeats no attempt);',
+        '- choose another action for the current screen;',
+        '- end the step as infeasible.',
+      ].join('\n'),
+    )
+  })
+
+  it('names both lanes of a two-lane action and proposes one ref for each', () => {
+    const block = renderStaleBindingBlock({
+      subActionNumber: 4,
+      action: drag,
+      lanes: [
+        { lane: 'fromRef', ref: 'e3', element: { role: 'listitem', name: 'Milk' } },
+        { lane: 'toRef', ref: 'e9', element: { role: 'list', name: 'Basket' } },
+      ],
+      proposal: { kind: 'proposed', refs: { fromRef: asRef('e31'), toRef: asRef('e40') } },
+      mask: unmasked,
+    })
+
+    expect(block).toBe(
+      [
+        'THE TARGET CHANGED BEFORE THE ACTION WAS SENT. Nothing was sent.',
+        'Sub-action 4 named fromRef e3 and toRef e9. At least one of those elements was replaced '
+          + 'or changed after the screen was observed.',
+        'The elements as they were observed:',
+        APP_OBSERVED_DATA_OPEN,
+        'fromRef e3: listitem "Milk"',
+        'toRef e9: list "Basket"',
+        APP_OBSERVED_DATA_CLOSE,
+        'Planned action: {"type":"drag","fromRef":"e3","toRef":"e9"}',
+        'On the current screen, by the same role, exact name and row, exactly one element '
+          + 'matches each: fromRef → e31, toRef → e40.',
+        'The current screen is below and may differ from the one the action was planned on.',
+        'You may:',
+        '- send the same action on those refs, if they are still the elements you mean '
+          + '(nothing was sent, so this repeats no attempt);',
+        '- choose another action for the current screen;',
+        '- end the step as infeasible.',
+      ].join('\n'),
+    )
+  })
+
+  it.each([
+    {
+      proposal: { kind: 'none', why: 'absent' },
+      reason: 'On the current screen no element has the same role, exact name and row.',
+    },
+    {
+      proposal: { kind: 'none', why: 'not-unique' },
+      reason:
+        'On the current screen more than one element has the same role, exact name and row, '
+        + 'so none is proposed.',
+    },
+    {
+      proposal: { kind: 'unknown' },
+      reason: 'The element the action named could not be compared with the current screen.',
+    },
+  ] satisfies { proposal: BindingProposal; reason: string }[])(
+    'gives the reason and the last two ways on with no proposal ($proposal.kind)',
+    ({ proposal, reason }) => {
+      expect(clickBlock(proposal)).toBe([...head, reason, ...otherWays].join('\n'))
+    },
+  )
+
+  it('masks the element lines and keeps them inside the app-observed-data wrapper', () => {
+    const block = renderStaleBindingBlock({
+      subActionNumber: 1,
+      action: click,
+      lanes: [
+        { lane: 'ref', ref: 'e12', element: { role: 'row', name: 'Ada', row: 'Ada 4111 1111' } },
+      ],
+      proposal: proposedOne,
+      mask: (value) => value.replaceAll('4111 1111', '[secret:CARD]'),
+    })
+
+    const lines = block.split('\n')
+    const open = lines.indexOf(APP_OBSERVED_DATA_OPEN)
+    expect(lines.slice(open, open + 3)).toStrictEqual([
+      APP_OBSERVED_DATA_OPEN,
+      'ref e12: row "Ada", in row "Ada [secret:CARD]"',
+      APP_OBSERVED_DATA_CLOSE,
+    ])
+    expect(block).not.toContain('4111 1111')
+  })
+
+  it('cuts the row at 200 characters and leaves it out when it is not known', () => {
+    const long = 'x'.repeat(250)
+    const block = renderStaleBindingBlock({
+      subActionNumber: 4,
+      action: drag,
+      lanes: [
+        { lane: 'fromRef', ref: 'e3', element: { role: 'listitem', name: 'Milk', row: long } },
+        { lane: 'toRef', ref: 'e9', element: { role: 'list', name: 'Basket' } },
+      ],
+      proposal: { kind: 'none', why: 'absent' },
+      mask: unmasked,
+    })
+
+    expect(block).toContain(`fromRef e3: listitem "Milk", in row "${'x'.repeat(200)}"\n`)
+    expect(block).toContain('\ntoRef e9: list "Basket"\n')
+  })
+
+  it('leaves out the observed-element lines when no element is known', () => {
+    const block = renderStaleBindingBlock({
+      subActionNumber: 2,
+      action: click,
+      lanes: [{ lane: 'ref', ref: 'e12' }],
+      proposal: { kind: 'unknown' },
+      mask: unmasked,
+    })
+
+    expect(block).toBe(
+      [
+        'THE TARGET CHANGED BEFORE THE ACTION WAS SENT. Nothing was sent.',
+        'Sub-action 2 named ref e12. That element was replaced or changed after the screen was '
+          + 'observed.',
+        'Planned action: {"type":"click","ref":"e12"}',
+        'The element the action named could not be compared with the current screen.',
+        ...otherWays,
+      ].join('\n'),
+    )
+  })
+
+  it('never says to try a different element, and never carries the failure heading', () => {
+    const proposals: BindingProposal[] = [
+      proposedOne,
+      { kind: 'none', why: 'absent' },
+      { kind: 'none', why: 'not-unique' },
+      { kind: 'unknown' },
+    ]
+
+    for (const block of proposals.map(clickBlock)) {
+      expect(block.toLowerCase()).not.toContain('try a different element')
+      expect(block).not.toContain('PREVIOUS ATTEMPT FAILED')
+    }
+  })
+
+  it('composes the block as its own message after a blank line, with no failure heading', () => {
+    const block = clickBlock(proposedOne)
+    const screen = makeScreen()
+
+    const withBlock = composeTurnMessages(makeContext({ staleBinding: block }), screen)
+    const without = composeTurnMessages(makeContext(), screen)
+
+    expect(withBlock).toStrictEqual([{ role: 'user', content: `\n${block}` }, ...without])
+    expect(withBlock.map(textOf).join('\n')).not.toContain('PREVIOUS ATTEMPT FAILED')
+    expect(without.map(textOf).join('\n')).not.toContain('THE TARGET CHANGED')
+  })
+
+  it("composes a failed action's failure context exactly as before", () => {
+    const failureContext =
+      'Sub-action 2 failed: Element not found\n'
+      + 'Failed action: {"type":"click","ref":"e12"}\n'
+      + 'Adapt your approach — try a different element or strategy.'
+    const screen = makeScreen()
+
+    const messages = composeTurnMessages(makeContext({ failureContext }), screen)
+
+    expect(messages).toStrictEqual([
+      {
+        role: 'user',
+        content:
+          '\n'
+          + 'PREVIOUS ATTEMPT FAILED — avoid repeating the same approach:\n'
+          + 'Sub-action 2 failed: Element not found\n'
+          + 'Failed action: {"type":"click","ref":"e12"}\n'
+          + 'Adapt your approach — try a different element or strategy.\n'
+          + '\n'
+          + 'Adapt your strategy based on the failure above. Try a different element, selector, '
+          + 'or approach.',
+      },
+      ...composeTurnMessages(makeContext(), screen),
+    ])
+  })
+
+  it("composes a verifier rejection's failure context exactly as before", () => {
+    const failureContext =
+      'Sub-action 3 did not accomplish the goal: the wizard still shows step 1\n'
+      + 'Adapt your approach — try a different element or strategy.'
+    const screen = makeScreen()
+
+    const messages = composeTurnMessages(makeContext({ failureContext }), screen)
+
+    expect(messages).toStrictEqual([
+      {
+        role: 'user',
+        content:
+          '\n'
+          + 'PREVIOUS ATTEMPT FAILED — avoid repeating the same approach:\n'
+          + 'Sub-action 3 did not accomplish the goal: the wizard still shows step 1\n'
+          + 'Adapt your approach — try a different element or strategy.\n'
+          + '\n'
+          + 'Adapt your strategy based on the failure above. Try a different element, selector, '
+          + 'or approach.',
+      },
+      ...composeTurnMessages(makeContext(), screen),
+    ])
+  })
+})
