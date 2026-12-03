@@ -24,6 +24,7 @@ export const AGENT_QA_AGENT_LOCAL_EXTERNAL_DEPENDENCIES = ['zod'] as const
 // Workspace links only; the composition-carveout rule confines these edges to `composition/`.
 export const AGENT_QA_AGENT_LOCAL_INTERNAL_DEPENDENCIES = [
   '@vostride/agent-qa-agent',
+  '@vostride/agent-qa-ctrl',
   '@vostride/agent-qa-knowledge-local',
   '@vostride/agent-qa-model',
   '@vostride/agent-qa-runner',
