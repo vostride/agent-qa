@@ -5261,8 +5261,9 @@ export function createRunCommand(
         'keep session video: always, on-failure or never (config: use.video)',
       ).choices([...VIDEO_MODES]),
     )
-    .option('--record', 'enable session video recording (services.recording.enabled)')
-    .option('--no-record', 'disable session video recording for this run (services.recording.enabled)')
+    // Removed: declared so each is refused with its line.
+    .addOption(new Option('--record').hideHelp())
+    .addOption(new Option('--no-record').hideHelp())
     .option('--config-debug', 'print resolved config with source attribution for each test')
     .option('--test', 'discover and run tests via testMatch patterns (default when no flags)')
     .option('--suite', 'discover and run suites via suiteMatch patterns')
@@ -5317,6 +5318,18 @@ export function createRunCommand(
       }
 
       try {
+        if (opts.record === true) {
+          throw new CliRunInputError(
+            [stderrColors().red('--record was removed: use --video always.')],
+            2,
+          )
+        }
+        if (opts.record === false) {
+          throw new CliRunInputError(
+            [stderrColors().red('--no-record was removed: use --video never.')],
+            2,
+          )
+        }
         // ARGV-ONLY VALIDATION STAYS WITH THE DOOR. A `RunsStartInput` has no mode flags to make
         // mutually exclusive, so this refusal is unreachable from every other door and belongs to
         // the one that has an argv. `--list-tests`, `--dry-run`, the suite early return, the two
