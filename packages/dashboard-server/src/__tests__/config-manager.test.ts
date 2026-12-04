@@ -305,43 +305,37 @@ use:
 `
 
 describe('ConfigManager', () => {
-  it.each([undefined, {}, { keepFailuresOnly: true }, { keepFailuresOnly: false }, { enabled: true }, { enabled: false }])(
-    'keeps authored recording omissions through GET, no-op and unrelated saves: %j', async recording => {
+  it.each([undefined, 'always', 'on-failure', 'never'])(
+    'keeps an authored video mode, or its absence, through GET, no-op and unrelated saves: %j', async video => {
       const source = {
         workspace: {
           testMatch: ['tests/**/*.yaml'], suiteMatch: ['suites/**/*.yaml'],
           hooksFile: 'hooks.yaml', envFile: '.env', secretsFile: '.env.secrets.local',
         },
-        use: { mobile: { appState: 'preserve' } },
-        ...(recording === undefined ? {} : { services: { recording } }),
+        use: { mobile: { appState: 'preserve' }, ...(video === undefined ? {} : { video }) },
       }
       await writeFile(configPath, stringifyYaml(source))
       const response = await invokeRoute('/api/config', { headers: { host: SELF_HOST_HEADERS.host } })
       expect(response.status).toBe(200)
       const authored = JSON.parse(response.body).config
       expect(authored).toEqual(source)
-      expect(AgentQaConfigSchema.parse(authored).services?.recording)
-        .toEqual({ enabled: true, ...recording })
-      const section = authored.services?.recording as Record<string, unknown> | undefined
-      // The no-op save re-sends each authored leaf as it stands; an absent block is unset again.
-      const noOp = section === undefined
-        ? [{ op: 'unset', path: ['services', 'recording'] }]
-        : Object.keys(section).length === 0
-          ? [{ op: 'set', path: ['services', 'recording'], value: {} }]
-          : Object.entries(section).map(([key, value]) => ({ op: 'set', path: ['services', 'recording', key], value }))
+      expect(AgentQaConfigSchema.parse(authored).use?.video).toEqual(video)
+      // The no-op save re-sends the authored value as it stands; an absent key is unset again.
+      const noOp = authored.use?.video === undefined
+        ? [{ op: 'unset', path: ['use', 'video'] }]
+        : [{ op: 'set', path: ['use', 'video'], value: authored.use.video }]
       for (const changes of [noOp, [{ op: 'set', path: ['services', 'logging', 'level'], value: 'warn' }]]) {
         expect((await patchConfig(changes)).status).toBe(200)
         const saved = parseYaml(await readFile(configPath, 'utf8'))
-        expect(saved.services?.recording).toEqual(recording)
-        expect(AgentQaConfigSchema.parse(saved).services?.recording)
-          .toEqual({ enabled: true, ...recording })
+        expect(saved.use).toEqual(source.use)
+        expect(AgentQaConfigSchema.parse(saved).use?.video).toEqual(video)
       }
       const beforeInvalid = await readFile(configPath, 'utf8')
       // The door refuses a path the schema does not describe; in a container value it validates.
-      const invalid = await patchConfig([{ op: 'set', path: ['services', 'recording', 'videoDir'], value: 'videos' }])
+      const invalid = await patchConfig([{ op: 'set', path: ['use', 'logCapture', 'screenshots'], value: true }])
       expect(invalid.status).toBe(422)
       expect(JSON.parse(invalid.body)).toEqual({ error: 'path_not_writable' })
-      const nested = await patchConfig([{ op: 'set', path: ['services', 'recording'], value: { videoDir: 'videos' } }])
+      const nested = await patchConfig([{ op: 'set', path: ['use', 'logCapture'], value: { screenshots: true } }])
       expect(nested.status).toBe(422)
       expect(JSON.parse(nested.body)).toMatchObject({ error: 'validation_failed' })
       expect(await readFile(configPath, 'utf8')).toBe(beforeInvalid)
@@ -518,15 +512,15 @@ function llmsOf(text: string): LlmEntry[] {
 }
 
 describe('ConfigManager.applyChanges ops and selectors', () => {
-  it('UNSET-PRUNES-EMPTY-PARENTS: an unset prunes every ancestor map it empties, and keeps a sibling', async () => {
+  it('an unset prunes every ancestor map it empties, and keeps a sibling', async () => {
     await writeFile(configPath, writeConfig(
       WRITE_BASE_LINES,
-      ['services:', '  recording:', '    keepFailuresOnly: true'],
+      ['services:', '  vision:', '    effectiveResolution: 1024'],
       WRITE_MOBILE_LINES,
     ))
 
     const pruned = await manager.applyChanges([
-      { op: 'unset', path: ['services', 'recording', 'keepFailuresOnly'] },
+      { op: 'unset', path: ['services', 'vision', 'effectiveResolution'] },
     ])
 
     expect(pruned.kind).toBe('ok')
@@ -535,17 +529,17 @@ describe('ConfigManager.applyChanges ops and selectors', () => {
 
     await writeFile(configPath, writeConfig(
       WRITE_BASE_LINES,
-      ['services:', '  recording:', '    keepFailuresOnly: true', '    enabled: true'],
+      ['services:', '  vision:', '    effectiveResolution: 1024', '    screenshotSize: 256k'],
       WRITE_MOBILE_LINES,
     ))
 
     const kept = await manager.applyChanges([
-      { op: 'unset', path: ['services', 'recording', 'keepFailuresOnly'] },
+      { op: 'unset', path: ['services', 'vision', 'effectiveResolution'] },
     ])
 
     expect(kept.kind).toBe('ok')
-    const afterKeep = parseYaml(await readFile(configPath, 'utf-8')) as { services: { recording: unknown } }
-    expect(afterKeep.services.recording).toEqual({ enabled: true })
+    const afterKeep = parseYaml(await readFile(configPath, 'utf-8')) as { services: { vision: unknown } }
+    expect(afterKeep.services.vision).toEqual({ screenshotSize: '256k' })
   })
 
   it('APPEND-CREATES-SEQ: an append to an absent sequence creates it with one entry', async () => {
