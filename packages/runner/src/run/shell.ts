@@ -574,14 +574,13 @@ export function startRun(config: RunConfig): RunSession {
         for (const i of unit.indices) {
           const member = config.members[i]
           const testIndex = memberHandleIndex(member, i)
-          // The member's sink publishes this event unmasked, so the reason is masked here; the
-          // name is structural identity, unmasked as on `testStarted`.
+          // The member's sink masks the reason and the failed member's name.
           createMemberEventSink({ bus, mask, testIndex }).testRetryScheduled({
             testId: member.testId,
             testIndex,
             attempt: next,
             maxAttempts: maxRetries + 1,
-            ...(failure !== undefined ? { reason: mask(failure) } : {}),
+            ...(failure !== undefined ? { reason: failure } : {}),
             ...(failedMember !== undefined && failedIndex !== undefined
               ? {
                   failedTestIndex: memberHandleIndex(failedMember, failedIndex),

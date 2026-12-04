@@ -318,7 +318,7 @@ describe('projectTestRetryScheduled (per-test attempt reset marker)', () => {
       testIndex: 0,
       attempt: 2,
       maxAttempts: 3,
-    })
+    }, mask)
     expect(payload.attempt).toBe(2)
     expect(payload.maxAttempts).toBe(3)
     expect(payload).not.toHaveProperty('reason')
@@ -332,7 +332,7 @@ describe('projectTestRetryScheduled (per-test attempt reset marker)', () => {
       attempt: 1,
       maxAttempts: 3,
       reason: 'timeout on step 4',
-    })
+    }, mask)
     expect(payload.reason).toBe('timeout on step 4')
     expect(JSON.parse(JSON.stringify(payload))).toEqual(payload)
   })

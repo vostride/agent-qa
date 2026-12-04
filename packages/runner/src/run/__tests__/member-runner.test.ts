@@ -3,11 +3,14 @@ import { describe, expect, it, vi } from 'vitest'
 import type { LanguageModel } from 'ai'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import type { PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
+import type { TestRetryScheduledPayload } from '@vostride/agent-qa-schema'
 import type { StepResult, TestResult } from '../../result.js'
 import type { EvidenceArtifactStorePort, LoopPorts } from '../../loop/ports.js'
 import type { StepContext, VariableExtractor } from '../../loop/types.js'
 import type { HookExecutorPort } from '../ports.js'
 import type { HookDefinition } from '../../hooks/types.js'
+import { createRunEventBus } from '../bus.js'
+import { createMemberEventSink } from '../event-sink.js'
 import { runMemberTest } from '../member-runner.js'
 import type { AttemptStart, MemberRunConfig, MemberTest } from '../member-runner.js'
 import { withCtrlSession } from '../../loop/__tests__/loop-harness.js'
@@ -321,6 +324,37 @@ describe('runMemberTest — attempt begin and end', () => {
     expect(result.status).toBe('passed')
     expect(result.retryCount).toBe(1)
     expect(result.firstFailedAttempt?.result.failureSummary).toBe('setup hook failed')
+  })
+
+  it('publishes a masked retry reason when a begin answers a failed result holding a declared secret', async () => {
+    const secret = 'made-up-hook-secret'
+    const bus = createRunEventBus({ runId: 'run-retry-reason' })
+    const published: TestRetryScheduledPayload[] = []
+    bus.subscribe(1, (event) => {
+      if (event.type === 'testRetryScheduled') published.push(event.payload as TestRetryScheduledPayload)
+    })
+    const rec = recordingExecuteStep([stepResult()])
+    const result = await runMemberTest(member(), baseConfig({
+      retries: 1,
+      sink: createMemberEventSink({
+        bus,
+        mask: (text) => text.replaceAll(secret, '[secret:TOKEN]'),
+        testIndex: 0,
+      }),
+      executeStep: rec.fn,
+      beginAttempt: async (attempt): Promise<AttemptStart> =>
+        attempt === 0
+          ? { failed: failedStart({ failureSummary: `Setup hook "seed" failed: ${secret}` }) }
+          : {},
+    }))
+    expect(result.status).toBe('passed')
+    expect(published).toEqual([{
+      testId: 't_member',
+      testIndex: 0,
+      attempt: 1,
+      maxAttempts: 2,
+      reason: 'Setup hook "seed" failed: [secret:TOKEN]',
+    }])
   })
 
   it('keeps the result and starts the next attempt when an end throws', async () => {
