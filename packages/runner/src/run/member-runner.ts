@@ -38,7 +38,13 @@ import type {
   VariableExtractor,
   Verifier,
 } from '../loop/types.js'
-import type { ConfigDigests, HookExecutorPort, MemberEventSink, MemberEvidenceContext } from './ports.js'
+import type {
+  ConfigDigests,
+  HookExecutorPort,
+  MemberEventSink,
+  MemberEvidenceContext,
+  MemberRerun,
+} from './ports.js'
 import type { HookDefinition } from '../hooks/types.js'
 import { VariableStore } from '../variables/store.js'
 import { interpolateVariables, interpolateVariablesWithProvenance, findUnresolvedTemplates } from '../variables/interpolate.js'
@@ -176,6 +182,7 @@ export interface MemberRunConfig {
   suiteVars?: Record<string, string>
   cliVars?: Record<string, string>
   hookSetupVars?: Record<string, string>
+  variableStore?: VariableStore
 
   // --- inline hooks ---
   hookExecutor?: HookExecutorPort
@@ -213,6 +220,8 @@ export interface MemberRunConfig {
   }
   timeouts?: { step?: number; test?: number; navigation?: number }
   retries?: number
+  // A suite member's one attempt takes this from the shell; a later attempt of this loop has its own.
+  rerun?: MemberRerun
   // Runs once a test has passed, before its video is settled. The result it returns is the member's.
   afterPass?: (result: TestResult) => Promise<TestResult>
   // Runs at the top of every attempt; a failed answer is that attempt's result and no step runs.
@@ -381,17 +390,20 @@ async function runMemberAttempt(
 
   const runnerLog = config.logger?.createScopedLogger('runner')
   // The capture-over-non-capture warning goes through the injected warn seam; no console calls.
-  const variableStore = new VariableStore({
+  const variableStore = config.variableStore ?? new VariableStore({
     onWarn: (message: string) => {
       config.onWarn?.(message)
       runnerLog?.warn(message)
     },
   })
-  // Seeding order preserved: env → inline → suite → cli → hook (last write wins).
-  if (config.envFileVars) variableStore.setAll(config.envFileVars, 'env')
-  if (config.inlineVars) variableStore.setAll(config.inlineVars, 'inline')
-  if (config.suiteVars) variableStore.setAll(config.suiteVars, 'suite')
-  if (config.cliVars) variableStore.setAll(config.cliVars, 'cli')
+  // A handed store arrives seeded, so only this member's hook values go in; a store built here
+  // is seeded env → inline → suite → cli → hook (last write wins).
+  if (!config.variableStore) {
+    if (config.envFileVars) variableStore.setAll(config.envFileVars, 'env')
+    if (config.inlineVars) variableStore.setAll(config.inlineVars, 'inline')
+    if (config.suiteVars) variableStore.setAll(config.suiteVars, 'suite')
+    if (config.cliVars) variableStore.setAll(config.cliVars, 'cli')
+  }
   if (config.hookSetupVars) variableStore.setAll(config.hookSetupVars, 'hook')
 
   const executeStep = config.executeStep ?? defaultExecuteStep
@@ -1125,7 +1137,8 @@ export async function runMemberTest(
         ...(previousFailureSummary !== undefined ? { reason: previousFailureSummary } : {}),
       })
     }
-    const rerunContext: RerunContext | undefined = attempt > 0 ? { attempt, previousFailureSummary } : undefined
+    const rerunContext: RerunContext | undefined =
+      attempt > 0 ? { attempt, previousFailureSummary } : config.rerun
     const start = config.beginAttempt ? await config.beginAttempt(attempt) : undefined
     let attemptResult: TestResult
     let recording: AttemptRecording
