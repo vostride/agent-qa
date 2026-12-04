@@ -44,6 +44,11 @@ adapters share.
   the console, network and accessibility entry types, remote leases, the remote
   session registry and refusal memory, the snapshot live stream, and the remote
   heartbeat.
+- `undoMemberLeaks` and `startFreshAttempt` are optional operations of the
+  port, and their types (`MemberLeakUndo`, `FreshAttemptHooks`,
+  `FreshAttemptResult`) are exported through `./adapter` only. The loop and the
+  session never call them. A session built once per adapter stays valid across
+  a fresh attempt: build no second one.
 - The `./testing` entry holds what tests share: the screen fixtures
   (`makeScreenState`, `makeInterimNodes`), the screen conformance cases
   (`screenConformanceCases`) and the session workflow case

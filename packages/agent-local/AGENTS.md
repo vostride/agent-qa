@@ -11,6 +11,11 @@ every host shares. `src/composition/ctrl-session.ts` re-exports the control
 session factory, so a surface that may not import ctrl builds its session
 there.
 
+The suite lifecycle's `restart` (`src/composition/run-composition.ts`) runs the
+active suite's `endAttempt` hook and re-arms its setup for the next member. It
+keeps the active key and the final teardown, so `finalize()` still releases the
+suite when no later member arrives.
+
 ## Read First
 
 - `package.json`

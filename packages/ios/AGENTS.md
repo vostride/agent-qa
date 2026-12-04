@@ -7,6 +7,10 @@ XCUITest capabilities, and iOS mobile action execution.
 It also lists the iOS simulators on this machine, and opens sessions on remote
 Appium servers.
 
+A fresh attempt (`startFreshAttempt`) is the adapter's own cleanup followed by
+its own setup with the config it kept; it adds no reset of its own. The adapter
+does not implement `undoMemberLeaks`.
+
 ## Read First
 
 - `package.json`
