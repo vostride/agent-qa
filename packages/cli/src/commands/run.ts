@@ -4641,9 +4641,6 @@ export async function produceDirectRunMembers(
   let singleRunProduct = 'unknown'
   let singleBuildOrdinal = 0
 
-  // One run-scoped working-memory store per run, redacting at capture and flushed redacted at end.
-  const singleWorkingMemory = new WorkingMemoryStore(runtimeSecrets.secretRedactor)
-
   // One run-scoped storage-state store per run, threaded into the loop's `storageState` port.
   const singleStorageState = await buildStorageStateStore(configDir)
 
@@ -4689,6 +4686,9 @@ export async function produceDirectRunMembers(
     plannerConfig: MemberPlannerConfig,
   ): Promise<TestResult> => {
     const { test, filePath, fileContent: testFileContent } = binding
+    // Each test has its own working memory, redacting at capture and flushed redacted at its end,
+    // so tests run at the same time stay apart.
+    const singleWorkingMemory = new WorkingMemoryStore(runtimeSecrets.secretRedactor)
     let currentPlatform: 'web' | 'android' | 'ios' | null = null
     let currentAdapterKey: string | null = null
     let adapter: import('@vostride/agent-qa-runner').PlatformAdapter | null = null
@@ -5033,6 +5033,8 @@ export async function produceDirectRunMembers(
 
       // Every attempt starts with the test's setup hooks; a failed one is that attempt's result.
       const beginAttempt = async (attempt: number): Promise<AttemptStart> => {
+        // A later attempt remembers nothing the earlier one captured.
+        if (attempt > 0) singleWorkingMemory.dispose()
         attemptSetupVars = {}
         // The saved login an earlier attempt captured is read at call time.
         const attemptSandboxOptions = getAuthAwareSandboxOptions()
