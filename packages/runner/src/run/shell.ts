@@ -556,7 +556,7 @@ export function startRun(config: RunConfig): RunSession {
         } catch (error) {
           bus.publish('runWarning', {
             code: 'group-restart-failed',
-            message: error instanceof Error ? error.message : String(error),
+            message: mask(error instanceof Error ? error.message : String(error)),
           })
           return
         }
