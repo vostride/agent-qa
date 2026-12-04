@@ -20,7 +20,6 @@ export default {
   'config.sections.runs': '実行',
   'config.sections.cache': 'キャッシュ',
   'config.sections.video': '動画',
-  'config.sections.recording': '録画',
   'config.sections.accessibility': 'アクセシビリティ',
   'config.sections.logCapture': 'ログの記録',
   'config.sections.testDiscovery': 'テストの検出',
@@ -175,12 +174,6 @@ export default {
   'config.videoFieldHelp.mode': 'セッションの動画を保持するテストです。動画はこのマシンに保存されます。スイートやテストごとに独自に設定できます。',
   'config.cacheField.enabled': 'キャッシュしたアクションを再利用',
   'config.cacheField.dir': 'キャッシュのフォルダー',
-  'config.recordingField.enabled': '動画を録画',
-  'config.recordingField.keepFailuresOnly': '失敗したテストの録画のみ保持',
-  'config.recordingFieldHelp.enabled':
-    '各テストを動画で録画します。録画はこのマシンに保存されます。',
-  'config.recordingFieldHelp.keepFailuresOnly':
-    'CIや大規模なスイートに便利です。その場合、成功したテストは「フレーム」タブで開きます。',
   'config.accessibilityField.enabled': 'アクセシビリティをチェック',
   'config.accessibilityField.standard': '基準',
   'config.accessibilityField.runAfter': 'チェックのタイミング',
@@ -274,7 +267,6 @@ export default {
   'config.sectionAliases.runs': '並列, 並列実行, ワーカー, ビルドタグ, 再試行, parallel, workers, build tag, retries',
   'config.sectionAliases.cache': 'キャッシュ, キャッシュのフォルダー, cache dir, cache directory',
   'config.sectionAliases.video': '動画, 録画, ビデオ, video, record, recording',
-  'config.sectionAliases.recording': '録画, 動画, ビデオ, record, video',
   'config.sectionAliases.accessibility': 'アクセシビリティ, a11y, wcag',
   'config.sectionAliases.logCapture':
     'ログ, コンソールログ, ネットワークログ, console capture, network capture',

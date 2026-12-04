@@ -51,7 +51,6 @@ test('config sections are an exact union', () => {
     | 'runs'
     | 'cache'
     | 'video'
-    | 'recording'
     | 'accessibility'
     | 'log-capture'
     | 'test-discovery'

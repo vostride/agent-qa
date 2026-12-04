@@ -17,7 +17,6 @@ export default {
   'config.sections.runs': 'Runs',
   'config.sections.cache': 'Cache',
   'config.sections.video': 'Video',
-  'config.sections.recording': 'Recording',
   'config.sections.accessibility': 'Accessibility',
   'config.sections.logCapture': 'Log capture',
   'config.sections.testDiscovery': 'Test discovery',
@@ -174,12 +173,6 @@ export default {
     'Which tests keep the video of their session. Videos stay on this machine. A suite or a test can set its own.',
   'config.cacheField.enabled': 'Reuse cached actions',
   'config.cacheField.dir': 'Cache folder',
-  'config.recordingField.enabled': 'Record video',
-  'config.recordingField.keepFailuresOnly': 'Keep recordings of failed tests only',
-  'config.recordingFieldHelp.enabled':
-    'Record video of each test. Recordings stay on this machine.',
-  'config.recordingFieldHelp.keepFailuresOnly':
-    'Useful for CI and large suites. Passed tests then open on Frames.',
   'config.accessibilityField.enabled': 'Check accessibility',
   'config.accessibilityField.standard': 'Standard',
   'config.accessibilityField.runAfter': 'Run checks after',
@@ -265,7 +258,6 @@ export default {
   'config.sectionAliases.runs': 'parallel, workers, build tag, retries',
   'config.sectionAliases.cache': 'cache dir, cache directory',
   'config.sectionAliases.video': 'video, record, recording',
-  'config.sectionAliases.recording': 'record, video',
   'config.sectionAliases.accessibility': 'a11y, wcag',
   'config.sectionAliases.logCapture': 'console capture, network capture',
   'config.sectionAliases.testDiscovery':

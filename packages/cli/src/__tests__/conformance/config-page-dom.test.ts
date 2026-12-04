@@ -40,7 +40,7 @@ const LEGACY_LINKS = [
   ['services', 'cache', 'execution', 'cache', 'Cache'],
   ['services', 'auth-states', 'targets', 'login-states', 'Saved login states'],
   ['services', 'logging', 'project', 'logging', 'Logging'],
-  ['services', 'recording', 'execution', 'recording', 'Recording'],
+  ['services', 'recording', 'execution', 'video', 'Video'],
   ['services', 'accessibility', 'execution', 'accessibility', 'Accessibility'],
   ['services', 'vision', 'models', 'screenshot-size', 'Screenshot size'],
   ['registry', 'llms', 'models', 'models', 'Models'],

@@ -20,7 +20,6 @@ export default {
   'config.sections.runs': '執行',
   'config.sections.cache': '快取',
   'config.sections.video': '影片',
-  'config.sections.recording': '錄影',
   'config.sections.accessibility': '無障礙',
   'config.sections.logCapture': '記錄擷取',
   'config.sections.testDiscovery': '測試探索',
@@ -166,11 +165,6 @@ export default {
   'config.videoFieldHelp.mode': '哪些測試保留其工作階段的影片。影片只會保留在這台電腦上。套件或測試可以自行設定。',
   'config.cacheField.enabled': '重複使用快取的動作',
   'config.cacheField.dir': '快取資料夾',
-  'config.recordingField.enabled': '錄製影片',
-  'config.recordingField.keepFailuresOnly': '只保留失敗測試的錄影',
-  'config.recordingFieldHelp.enabled': '為每個測試錄製影片。錄影只會保留在這台電腦上。',
-  'config.recordingFieldHelp.keepFailuresOnly':
-    '適用於 CI 與大型套件。通過的測試會改為在「影格」分頁開啟。',
   'config.accessibilityField.enabled': '檢查無障礙',
   'config.accessibilityField.standard': '標準',
   'config.accessibilityField.runAfter': '檢查時機',
@@ -263,7 +257,6 @@ export default {
   'config.sectionAliases.runs': '平行, 平行執行, 工作者, 組建標籤, 重試, parallel, workers, build tag, retries',
   'config.sectionAliases.cache': '快取, 快取資料夾, cache, cache dir, cache directory',
   'config.sectionAliases.video': '影片, 錄影, 錄製, video, record, recording',
-  'config.sectionAliases.recording': '錄影, 錄製, 影片, record, video',
   'config.sectionAliases.accessibility': '無障礙, 協助工具, a11y, wcag',
   'config.sectionAliases.logCapture':
     '記錄擷取, 主控台, 主控台記錄, 網路記錄, console capture, network capture',
