@@ -3,7 +3,7 @@
 import type { LanguageModel } from 'ai'
 import type { StepModelScopeFactory, StepModelScopeKey } from './ports.js'
 import { computeToolSchemaDigest, RecordingEntrySchema } from '@vostride/agent-qa-schema'
-import type { DeclaredModelProfile, RecordingEntry } from '@vostride/agent-qa-schema'
+import type { DeclaredModelProfile, RecordingEntry, VideoMode } from '@vostride/agent-qa-schema'
 import type {
   Action,
   ActionResult,
@@ -49,6 +49,7 @@ import { withAbort, createTimeoutAbortReason, getTimeoutAbortReason } from '@vos
 import { redactSecretValue } from '@vostride/agent-qa-ctrl'
 import { parseHookInline, stripHookInline, parseRunJSInline, parseAppiumInline } from './inline-steps.js'
 import { generateFailureSummary } from './failure-summary.js'
+import { deriveMemberOutcome } from './verdict.js'
 import { describeBoundSurface } from '../tools/builder.js'
 import { defaultRegistry } from '../tools/index.js'
 import { createStepReadFinalizer } from './step-read-finalization.js'
@@ -201,7 +202,7 @@ export interface MemberRunConfig {
 
   // --- run config ---
   captureScreenshots?: boolean
-  recording?: { enabled: boolean; keepFailuresOnly?: boolean }
+  video?: VideoMode
   accessibility?: {
     enabled: boolean
     standard?: 'wcag2a' | 'wcag2aa' | 'wcag2aaa'
@@ -243,7 +244,7 @@ type StartedRecording =
   | RecordingEntry
 
 async function startAttemptRecording(config: MemberRunConfig): Promise<StartedRecording> {
-  if (!config.recording?.enabled) return { state: 'absent', reason: 'not-captured' }
+  if (!config.video || config.video === 'never') return { state: 'absent', reason: 'not-captured' }
   const capability = config.adapter.recording
   if (!capability) return { state: 'absent', reason: 'unsupported' }
   try {
@@ -1114,8 +1115,10 @@ export async function runMemberTest(
     const rerunContext: RerunContext | undefined = attempt > 0 ? { attempt, previousFailureSummary } : undefined
     const { result, recording } = await runMemberAttempt(member, config, toolSchemaDigest, rerunContext)
     const willRetry = result.status !== 'passed' && attempt < maxRetries
+    // A healed test's status is passed, so on-failure reads the derived outcome.
+    const plainPass = deriveMemberOutcome(result) === 'passed'
     const entry = settleMemberRecording(recording, config,
-      willRetry || (config.recording?.keepFailuresOnly === true && result.status === 'passed'))
+      willRetry || (config.video === 'on-failure' && plainPass))
 
     if (result.status === 'passed') {
       return {

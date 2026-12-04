@@ -154,7 +154,7 @@ it('REC-ANDROID-RECOVERY-EXCLUSIVE: pending cleanup owns the guard and persisten
   await capability.stop()
 })
 
-it.each(['start', 'stop'] as const)('REC-ANDROID-RUNNER-RETRY-%s: only the successful retry reaches persistence', async failure => {
+it.each(['start', 'stop'] as const)('when the first attempt fails to %s its recording, only the recording of the retry reaches persistence', async failure => {
   if (failure === 'start') driver.startRecordingScreen.mockRejectedValueOnce(new Error('first start failed'))
   else driver.stopRecordingScreen.mockRejectedValueOnce(new Error('first stop failed'))
   driver.stopRecordingScreen.mockResolvedValue(Buffer.from('retry recording').toString('base64'))
@@ -166,12 +166,12 @@ it.each(['start', 'stop'] as const)('REC-ANDROID-RUNNER-RETRY-%s: only the succe
   })
   let attempt = 0
   const result = await runMemberTest({ testId: 'synthetic-retry', name: 'Retry', filePath: 'synthetic.yaml',
-    steps: ['Run'], meta: { retries: 1 } }, {
+    steps: ['Run'] }, {
     adapter, planner: {} as never, plannerModel: {} as never, verifierModel: {} as never,
     session: createCtrlSession(adapter),
     sink: createMemberEventSink({ bus: createRunEventBus({ runId: 'synthetic-retry-run' }),
       mask: text => text, testIndex: 0 }),
-    testIndex: 0, abortSignal: new AbortController().signal, recording: { enabled: true },
+    testIndex: 0, abortSignal: new AbortController().signal, retries: 1, video: 'always',
     evidenceArtifacts: { persistDecisionScreenshot: () => ({ id: `decision-screenshot:${ref.sha}`, sha: ref.sha }),
       getBlob: () => undefined, persistRecording },
     executeStep: async name => ({ name, status: attempt++ === 0 ? 'failed' : 'passed', duration: 0 }),
