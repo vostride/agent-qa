@@ -548,6 +548,31 @@ describe('runMemberTest — a handed re-run context', () => {
     expect(rec.contexts[1].rerunAttempt).toBe(1)
     expect(rec.contexts[1].previousFailureSummary).toContain('boom')
   })
+
+  it('gives the stated fresh start to the steps of a re-run attempt and not to a first attempt', async () => {
+    const rec = recordingExecuteStep((call) =>
+      call === 0 ? stepResult({ status: 'failed', error: 'boom' }) : stepResult(),
+    )
+    await runMemberTest(member(), baseConfig({
+      retries: 1,
+      executeStep: rec.fn,
+      rerunFreshStart: 'browser',
+    }))
+    expect(rec.contexts).toHaveLength(2)
+    expect(rec.contexts[0].isRerun).toBe(false)
+    expect(rec.contexts[0].rerunFreshStart).toBeUndefined()
+    expect(rec.contexts[1]).toMatchObject({ isRerun: true, rerunAttempt: 1, rerunFreshStart: 'browser' })
+  })
+
+  it('gives the stated fresh start to the steps of a member handed a re-run context', async () => {
+    const rec = recordingExecuteStep([stepResult()])
+    await runMemberTest(member(), baseConfig({
+      executeStep: rec.fn,
+      rerun: { attempt: 1 },
+      rerunFreshStart: 'app-preserved',
+    }))
+    expect(rec.contexts[0]).toMatchObject({ isRerun: true, rerunFreshStart: 'app-preserved' })
+  })
 })
 
 // ---- timeout / abort ------------------------------------------------------

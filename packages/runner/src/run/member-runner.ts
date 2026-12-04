@@ -34,6 +34,7 @@ import type {
   ExtractionMethod,
   Planner,
   PlannerConfig,
+  RerunFreshStart,
   StepContext as RunnerStepContext,
   VariableExtractor,
   Verifier,
@@ -222,6 +223,8 @@ export interface MemberRunConfig {
   retries?: number
   // A suite member's one attempt takes this from the shell; a later attempt of this loop has its own.
   rerun?: MemberRerun
+  // The host states what a re-run attempt starts afresh; the planner is told only that.
+  rerunFreshStart?: RerunFreshStart
   // Runs once a test has passed, before its video is settled. The result it returns is the member's.
   afterPass?: (result: TestResult) => Promise<TestResult>
   // Runs at the top of every attempt; a failed answer is that attempt's result and no step runs.
@@ -788,6 +791,8 @@ async function runMemberAttempt(
       isRerun: rerunContext !== undefined,
       rerunAttempt: rerunContext?.attempt,
       previousFailureSummary: rerunContext?.previousFailureSummary,
+      ...(rerunContext !== undefined && config.rerunFreshStart !== undefined
+        ? { rerunFreshStart: config.rerunFreshStart } : {}),
       plannerConfig: config.plannerConfig,
       contextWindow: config.contextWindow,
     }

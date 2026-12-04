@@ -235,6 +235,7 @@ export type {
   ExtractorInput,
   CaptureResult,
   VariableExtractor,
+  RerunFreshStart,
 } from './loop/types.js'
 // A class value, so the replay engine classifies planner failures by identity, not message.
 export { LLMPlanner, PlanningLimitReachedError, PlanningTurnError } from './loop/planner.js'

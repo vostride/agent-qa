@@ -10,7 +10,13 @@ import {
 import { wrapAppObservedData } from '@vostride/agent-qa-safety'
 import type { ModelMessage, SystemModelMessage } from 'ai'
 import type { Action } from '@vostride/agent-qa-schema'
-import type { StepContext, AssertionInput, ExtractorInput, VerifierAuthorContext } from './types.js'
+import type {
+  StepContext,
+  AssertionInput,
+  ExtractorInput,
+  VerifierAuthorContext,
+  RerunFreshStart,
+} from './types.js'
 import type { CitationSources } from './requested-conditions.js'
 import { renderControlLimits } from './condition-guards.js'
 import { renderCitationRecord, renderStepRecord, type VerifierStepRecord } from './step-record.js'
@@ -228,7 +234,16 @@ function appendRerunContext(parts: string[], context: StepContext): void {
   if (context.previousFailureSummary) {
     parts.push(`The previous attempt failed at: ${context.previousFailureSummary}`)
   }
-  parts.push('You carry all prior memory and context forward. Adapt based on why the previous attempt failed rather than repeating the same approach.')
+  const adapt = 'Adapt based on why the previous attempt failed rather than repeating the same approach.'
+  const freshStart = context.rerunFreshStart === undefined ? undefined : RERUN_FRESH_START[context.rerunFreshStart]
+  parts.push(freshStart === undefined ? adapt : `${freshStart} ${adapt}`)
+}
+
+const RERUN_FRESH_START: Record<RerunFreshStart, string> = {
+  browser: 'The browser, its storage and working memory start fresh: nothing the earlier attempt did remains.',
+  'app-reset':
+    'The app was reopened with its data cleared, and working memory starts fresh: nothing the earlier attempt did remains.',
+  'app-preserved': 'The app was reopened and its data was kept. Working memory starts fresh.',
 }
 
 function appendPreviousSteps(parts: string[], context: StepContext): void {
