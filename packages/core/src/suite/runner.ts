@@ -64,7 +64,6 @@ export interface RunSuiteConfig {
   /** Vision gate resolved once per run at the composition root; passed through to each test. */
   visionGate?: { attachImage: boolean; captureMode: 'full' | 'textOnly'; promptNote: string }
   product?: string
-  createAdapter?: () => Promise<PlatformAdapter>
   resolveUrl?: (targetName: string) => string | undefined
   artifactContext?: Record<string, unknown>
   authStateCapture?: {
