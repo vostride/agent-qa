@@ -129,6 +129,8 @@ export interface CountingProxy {
   clientFrames(): number
   /** Stops forwarding in both directions and keeps every socket open, so the remote goes silent. */
   blackhole(): void
+  /** Closes every connection it holds and keeps listening, as a service that ended its sessions. */
+  endSessions(): void
   close(): Promise<void>
 }
 
@@ -227,6 +229,10 @@ export async function startCountingProxy(targetPort: number): Promise<CountingPr
     const blackhole = (): void => {
       silent = true
     }
+    const endSessions = (): void => {
+      for (const socket of sockets) socket.destroy()
+      sockets.clear()
+    }
     return {
       port,
       sessions: () => sessions,
@@ -234,6 +240,7 @@ export async function startCountingProxy(targetPort: number): Promise<CountingPr
       closeFrames: () => closeFrames,
       clientFrames: () => clientFrames,
       blackhole,
+      endSessions,
       close,
     }
   } catch (error) {
