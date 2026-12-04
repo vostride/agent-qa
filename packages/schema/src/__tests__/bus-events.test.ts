@@ -4,7 +4,7 @@ import {
   CURRENT_BUS_SCHEMA_VERSION,
   RUN_EVENT_TYPES,
 } from '../run/bus-events'
-import { projectTestRetryScheduled } from '../run/bus-projections'
+import { projectTestFinished, projectTestRetryScheduled } from '../run/bus-projections'
 import type {
   RunEventEnvelope,
   RunEventType,
@@ -303,5 +303,39 @@ describe('bus schema v1 — widened payload fields (additive-optional, §2.2)', 
       retryCount: 2,
     }
     expect(JSON.parse(JSON.stringify(widened))).toEqual(widened)
+  })
+})
+
+describe('the infrastructure outcome on testFinished', () => {
+  const outcome: PerTestOutcome = {
+    testId: 'checkout::totals',
+    testName: 'totals',
+    filePath: 'suites/checkout.suite.yaml',
+    testIndex: 0,
+    outcome: 'failed',
+    steps: [],
+  }
+  const mask = (text: string) => text.replaceAll('s3cr3t-token', '[MASKED]')
+
+  it('projectTestFinished carries the outcome when handed one, its message masked', () => {
+    const payload = projectTestFinished(outcome, mask, {
+      infrastructure: {
+        cause: 'session-unavailable',
+        message: 'No browser could be had from remote grid with s3cr3t-token.',
+        remote: { name: 'grid', protocol: 'webdriver', origin: 'https://grid.example.com' },
+      },
+    })
+    expect(payload.outcome).toBe('failed')
+    expect(payload.infrastructure).toEqual({
+      cause: 'session-unavailable',
+      message: 'No browser could be had from remote grid with [MASKED].',
+      remote: { name: 'grid', protocol: 'webdriver', origin: 'https://grid.example.com' },
+    })
+  })
+
+  it('projectTestFinished omits the key when handed no outcome', () => {
+    expect(projectTestFinished(outcome, mask, { failureSummary: 'x' })).not.toHaveProperty(
+      'infrastructure',
+    )
   })
 })

@@ -13,6 +13,7 @@ import { canonicalJson } from '../determinism/canonical-json'
 import { sha256hex } from '../determinism/sha256'
 import { screenStateHash } from '../determinism/screen-hash'
 import type { StepEvidence } from './step-evidence'
+import { InfrastructureOutcomeSchema } from '../run/infrastructure-outcome'
 import {
   CITATION_SOURCES,
   CONDITION_ENDINGS,
@@ -463,6 +464,8 @@ function hasCompleteTestShape(value: unknown, runId: string): boolean {
     (!('rootCause' in value) || hasCompleteRootCauseShape(value.rootCause)) &&
     // Only literal `true` is legal, or a hand-edited handoff reads differently at two consumers.
     (!('quarantined' in value) || value.quarantined === true) &&
+    (!('infrastructure' in value) ||
+      InfrastructureOutcomeSchema.safeParse(value.infrastructure).success) &&
     // Persisted rerun fields are present-implies-valid.
     (!('isRerun' in value) || value.isRerun === true) &&
     (!('rerunAttempt' in value) ||
