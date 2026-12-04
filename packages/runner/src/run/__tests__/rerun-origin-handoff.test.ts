@@ -65,11 +65,12 @@ async function execute(options: {
     executor: async (descriptor, context) => {
       let attempt = 0
       const result = await runMemberTest({ ...descriptor, steps: ['Open'],
-        url: 'https://example.test', meta: { retries: 1 } }, withCtrlSession({
+        url: 'https://example.test' }, withCtrlSession({
         adapter: { platform: 'web', setup: async () => {}, cleanup: async () => {},
           observe: async () => makeScreenState(), execute: adapterExecute },
         planner, plannerModel: {} as LanguageModel, verifierModel: {} as LanguageModel,
         sink: context.events, testIndex: context.testIndex, abortSignal: context.abortSignal,
+        retries: 1,
         executeStep: async (): Promise<StepResult> => {
           const pass = attempt++ > 0 && !options.finalFailure
           return { name: 'Open', status: pass ? 'healed' : 'failed', duration: 1,

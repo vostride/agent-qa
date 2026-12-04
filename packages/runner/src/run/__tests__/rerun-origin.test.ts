@@ -35,11 +35,12 @@ function fixture(statuses: StepResult['status'][], retries: number) {
       testRetryScheduled: scheduled },
     testIndex: 2,
     abortSignal: new AbortController().signal,
+    retries,
     executeStep: async () => steps[index++],
   })
   return { steps, scheduled, planner, execute, run: () => runMemberTest({
     testId: 'retry fixture', name: 'Retry fixture', filePath: 'retry.yaml',
-    url: 'https://example.test', steps: ['Visit page'], meta: { retries },
+    url: 'https://example.test', steps: ['Visit page'],
   }, config) }
 }
 
