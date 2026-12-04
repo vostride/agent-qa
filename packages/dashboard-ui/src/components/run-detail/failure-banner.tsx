@@ -1,7 +1,7 @@
 // Text nodes, never markup; the clipboard carries exactly what is rendered.
 
 import { useState } from "react"
-import { AlertCircle, Check, ChevronRight, Copy } from "lucide-react"
+import { AlertCircle, Check, ChevronRight, Copy, Info } from "lucide-react"
 
 import { useTranslation } from "@/i18n"
 import { truncateText } from "@/lib/display-text"
@@ -26,11 +26,35 @@ const COPY_ANNOUNCEMENT = {
   failed: "runDetail.banner.copyFailed",
 } as const
 
-export function FailureBanner({ summary }: { summary: string }) {
+const TONE = {
+  fail: {
+    box: "border-red-500/20 bg-red-500/5",
+    icon: "text-red-400",
+    button: "hover:bg-red-500/10",
+    copyFailed: "text-red-400",
+  },
+  // A cancelled run's stored reason: the run did not fail, so it is not painted as a failure.
+  neutral: {
+    box: "border-border bg-muted/40",
+    icon: "text-muted-foreground",
+    button: "hover:bg-muted",
+    copyFailed: "text-foreground",
+  },
+} as const
+
+export function FailureBanner({
+  summary,
+  tone = "fail",
+}: {
+  summary: string
+  tone?: keyof typeof TONE
+}) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [copyStatus, setCopyStatus] = useState<CopyStatus>("idle")
   const preview = truncateText(summary, FAILURE_BANNER_PREVIEW_WORDS)
+  const style = TONE[tone]
+  const Icon = tone === "fail" ? AlertCircle : Info
 
   // WHAT IS RENDERED, NOT WHAT WAS PRESSED. `data-failure-banner-state` is the attribute every DOM
   // cell reads to say which of the two claims it is making, so it has to describe the TEXT on the
@@ -64,10 +88,11 @@ export function FailureBanner({ summary }: { summary: string }) {
     <div
       data-failure-banner
       data-failure-banner-state={showingFull ? 'full' : 'truncated'}
-      className="mx-2 mt-2 rounded-[2px] border border-red-500/20 bg-red-500/5 px-3 py-2 shrink-0"
+      data-failure-banner-tone={tone}
+      className={cn("mx-2 mt-2 rounded-[2px] border px-3 py-2 shrink-0", style.box)}
     >
       <div className="flex items-start gap-2">
-        <AlertCircle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" aria-hidden="true" />
+        <Icon className={cn("h-4 w-4 shrink-0 mt-0.5", style.icon)} aria-hidden="true" />
         <span
           data-failure-banner-text
           className="flex-1 text-sm text-foreground/80 select-text"
@@ -78,7 +103,7 @@ export function FailureBanner({ summary }: { summary: string }) {
           data-failure-banner-copy
           data-copy-status={copyStatus}
           onClick={handleCopy}
-          className="shrink-0 mt-0.5 p-0.5 rounded-sm hover:bg-red-500/10 transition-colors"
+          className={cn("shrink-0 mt-0.5 p-0.5 rounded-sm transition-colors", style.button)}
           aria-label={t("runDetail.banner.copy")}
           title={t("runDetail.banner.copy")}
         >
@@ -87,7 +112,7 @@ export function FailureBanner({ summary }: { summary: string }) {
             : <Copy
                 className={cn(
                   "h-3.5 w-3.5",
-                  copyStatus === "failed" ? "text-red-400" : "text-muted-foreground",
+                  copyStatus === "failed" ? style.copyFailed : "text-muted-foreground",
                 )}
                 aria-hidden="true"
               />
@@ -116,7 +141,7 @@ export function FailureBanner({ summary }: { summary: string }) {
             data-failure-banner-toggle
             aria-label={open ? t("runDetail.banner.showLess") : t("runDetail.banner.showFull")}
             onClick={() => setOpen(o => !o)}
-            className="shrink-0 mt-0.5 p-0.5 rounded-sm hover:bg-red-500/10 transition-colors"
+            className={cn("shrink-0 mt-0.5 p-0.5 rounded-sm transition-colors", style.button)}
           >
             <ChevronRight
               aria-hidden="true"
