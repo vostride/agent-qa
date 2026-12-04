@@ -97,6 +97,32 @@ interface SettledMember {
   quarantined: boolean
 }
 
+// A member's failed runs in its unit; it outlives a skip, so a skipped member keeps its hint.
+interface MemberFailureRecord {
+  first?: NonNullable<TestResult['firstFailedAttempt']>
+  latestSummary?: string
+}
+
+function recordFailure(
+  failures: Map<number, MemberFailureRecord>,
+  i: number,
+  attempt: number,
+  { result, outcome }: SettledMember,
+): void {
+  if (result === undefined || (outcome !== 'failed' && outcome !== 'timeout')) return
+  let first = failures.get(i)?.first
+  if (first === undefined && result.status === 'failed') {
+    // Detached as the member runner keeps a single test's, before another attempt can mutate it.
+    const { firstFailedAttempt: _nested, ...original } = result
+    first = { attempt, result: structuredClone(original) }
+  }
+  const latestSummary = result.failureSummary || undefined
+  failures.set(i, {
+    ...(first !== undefined ? { first } : {}),
+    ...(latestSummary !== undefined ? { latestSummary } : {}),
+  })
+}
+
 // Consecutive members sharing a fail-fast group and a lane run, and run again, as one unit.
 interface MemberUnit {
   indices: readonly number[]
@@ -225,7 +251,11 @@ export function startRun(config: RunConfig): RunSession {
     const poisonedGroups = new Set<string>()
 
     // Fail-fast poisoning stops new members from starting; members already in flight finish.
-    const runMember = async (i: number, attempt: number): Promise<SettledMember> => {
+    const runMember = async (
+      i: number,
+      attempt: number,
+      failure?: MemberFailureRecord,
+    ): Promise<SettledMember> => {
       const member = config.members[i]
       const testIndex = memberHandleIndex(member, i)
       const name = member.name
@@ -305,6 +335,16 @@ export function startRun(config: RunConfig): RunSession {
             liveStreams.register(testIndex, capability, fallback)
           },
           attempt,
+          ...(failure !== undefined
+            ? {
+                rerun: {
+                  attempt,
+                  ...(failure.latestSummary !== undefined
+                    ? { previousFailureSummary: failure.latestSummary }
+                    : {}),
+                },
+              }
+            : {}),
         })
         .then(
           (r): RaceOutcome => ({ kind: 'result', result: r }),
@@ -355,6 +395,17 @@ export function startRun(config: RunConfig): RunSession {
           status: 'cancelled',
           steps: [],
           duration: performance.now() - memberStartedAt,
+        }
+      }
+
+      // Only a member that failed earlier in its unit is a re-run, so only it can be classed flaky.
+      if (failure !== undefined) {
+        result = {
+          ...result,
+          retryCount: attempt,
+          ...(result.firstFailedAttempt === undefined && failure.first !== undefined
+            ? { firstFailedAttempt: failure.first }
+            : {}),
         }
       }
 
@@ -441,9 +492,14 @@ export function startRun(config: RunConfig): RunSession {
         group === undefined || groupAttempts === undefined
           ? 0
           : retryCountFrom(groupAttempts.retriesFor(group))
+      const failures = new Map<number, MemberFailureRecord>()
       for (let attempt = 0; ; attempt += 1) {
         const settled: SettledMember[] = []
-        for (const i of unit.indices) settled.push(await runMember(i, attempt))
+        for (const i of unit.indices) {
+          const member = await runMember(i, attempt, failures.get(i))
+          settled.push(member)
+          if (maxRetries > 0) recordFailure(failures, i, attempt, member)
+        }
         if (group === undefined || groupAttempts === undefined) return
         if (
           !mayStartAnotherAttempt({

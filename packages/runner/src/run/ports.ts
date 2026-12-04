@@ -159,6 +159,14 @@ export interface MemberTestRunContext {
   ): void
   // The shell's attempt of this member's unit, from 0; absent on a host that runs no shell.
   attempt?: number
+  // Set only for a member whose own latest run in this unit failed; every other member gets none.
+  rerun?: MemberRerun
+}
+
+// The attempt a member runs again in, and where its own latest run failed.
+export interface MemberRerun {
+  attempt: number
+  previousFailureSummary?: string
 }
 
 // The CLI wraps core's `runTest` here, because core depends on runner and never the reverse.
