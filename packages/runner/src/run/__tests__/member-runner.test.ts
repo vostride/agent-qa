@@ -3,13 +3,13 @@ import { describe, expect, it, vi } from 'vitest'
 import type { LanguageModel } from 'ai'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import type { PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
-import type { StepResult } from '../../result.js'
+import type { StepResult, TestResult } from '../../result.js'
 import type { EvidenceArtifactStorePort, LoopPorts } from '../../loop/ports.js'
 import type { StepContext, VariableExtractor } from '../../loop/types.js'
 import type { HookExecutorPort } from '../ports.js'
 import type { HookDefinition } from '../../hooks/types.js'
 import { runMemberTest } from '../member-runner.js'
-import type { MemberRunConfig, MemberTest } from '../member-runner.js'
+import type { AttemptStart, MemberRunConfig, MemberTest } from '../member-runner.js'
 import { withCtrlSession } from '../../loop/__tests__/loop-harness.js'
 
 const fakeModel = {} as unknown as LanguageModel
@@ -236,6 +236,107 @@ describe('runMemberTest — retry loop', () => {
     expect(result.status).toBe('failed')
     expect(result.retryCount).toBe(1)
     expect(sink.testRetryScheduled.map(r => r.attempt)).toEqual([1])
+  })
+})
+
+// ---- attempt begin and end ------------------------------------------------
+
+function failedStart(overrides: Partial<TestResult> = {}): TestResult {
+  return {
+    name: 'Member test',
+    filePath: '/tests/member.yaml',
+    status: 'failed',
+    steps: [],
+    duration: 0,
+    failureSummary: 'setup hook failed',
+    ...overrides,
+  }
+}
+
+describe('runMemberTest — attempt begin and end', () => {
+  it('begins and ends every attempt around it, and hands each end its attempt result', async () => {
+    const log: string[] = []
+    const sink = makeSink()
+    const retryScheduled = sink.sink.testRetryScheduled
+    sink.sink.testRetryScheduled = (input) => {
+      log.push(`retry ${input.attempt}`)
+      retryScheduled(input)
+    }
+    const rec = recordingExecuteStep((call) => {
+      log.push('attempt')
+      return call === 0 ? stepResult({ status: 'failed', error: 'boom' }) : stepResult()
+    })
+    const ends: TestResult[] = []
+    const result = await runMemberTest(member(), baseConfig({
+      retries: 1,
+      sink: sink.sink,
+      executeStep: rec.fn,
+      beginAttempt: async (attempt) => {
+        log.push(`begin ${attempt}`)
+        return {}
+      },
+      endAttempt: async (attempt, attemptResult) => {
+        log.push(`end ${attempt}`)
+        ends.push(attemptResult)
+      },
+    }))
+    expect(log).toEqual(['begin 0', 'attempt', 'end 0', 'retry 1', 'begin 1', 'attempt', 'end 1'])
+    expect(ends.map(r => r.status)).toEqual(['failed', 'passed'])
+    expect(ends[0].failureSummary).toContain('boom')
+    expect(result.status).toBe('passed')
+    expect(result.retryCount).toBe(1)
+  })
+
+  it('reads the setup-hook values a begin answers as that attempt hook values, replaced by the next begin', async () => {
+    const rec = recordingExecuteStep((call) =>
+      call === 0 ? stepResult({ status: 'failed', error: 'boom' }) : stepResult(),
+    )
+    const answers: Record<string, string>[] = [{ FIRST: 'one' }, { SECOND: 'two' }]
+    await runMemberTest(member(), baseConfig({
+      retries: 1,
+      executeStep: rec.fn,
+      hookSetupVars: { CONFIGURED: 'config' },
+      beginAttempt: async (attempt) => ({ hookSetupVars: answers[attempt] }),
+    }))
+    expect(rec.contexts.map(c => c.variables)).toEqual([{ FIRST: 'one' }, { SECOND: 'two' }])
+  })
+
+  it('runs no step after a begin that answers a failed result, still ends it, and starts the next attempt', async () => {
+    const rec = recordingExecuteStep([stepResult()])
+    const started = failedStart()
+    const ends: { attempt: number; result: TestResult }[] = []
+    const begin = vi.fn(async (attempt: number): Promise<AttemptStart> =>
+      attempt === 0 ? { failed: started } : {})
+    const result = await runMemberTest(member(), baseConfig({
+      retries: 1,
+      executeStep: rec.fn,
+      beginAttempt: begin,
+      endAttempt: async (attempt, attemptResult) => { ends.push({ attempt, result: attemptResult }) },
+    }))
+    expect(begin).toHaveBeenCalledTimes(2)
+    expect(rec.instructions).toHaveLength(1)
+    expect(ends[0]).toEqual({ attempt: 0, result: started })
+    expect(ends[1].attempt).toBe(1)
+    expect(result.status).toBe('passed')
+    expect(result.retryCount).toBe(1)
+    expect(result.firstFailedAttempt?.result.failureSummary).toBe('setup hook failed')
+  })
+
+  it('keeps the result and starts the next attempt when an end throws', async () => {
+    const rec = recordingExecuteStep((call) =>
+      call === 0 ? stepResult({ status: 'failed', error: 'boom' }) : stepResult(),
+    )
+    const end = vi.fn(async () => { throw new Error('teardown hook crashed') })
+    const result = await runMemberTest(member(), baseConfig({
+      retries: 1,
+      executeStep: rec.fn,
+      endAttempt: end,
+    }))
+    expect(end).toHaveBeenCalledTimes(2)
+    expect(rec.instructions).toHaveLength(2)
+    expect(result.status).toBe('passed')
+    expect(result.retryCount).toBe(1)
+    expect(result.failureSummary).toBeUndefined()
   })
 })
 

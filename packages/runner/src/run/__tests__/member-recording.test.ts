@@ -3,7 +3,7 @@ import type { RecordingEntry, StepEvidence, SubActionRecordedPayload, VideoMode 
 import { executeStep } from '../../loop/index.js'
 import { createRunEventBus } from '../bus.js'
 import { createMemberEventSink } from '../event-sink.js'
-import { runMemberTest, type MemberRunConfig, type MemberTest } from '../member-runner.js'
+import { runMemberTest, type AttemptStart, type MemberRunConfig, type MemberTest } from '../member-runner.js'
 import { createCtrlSession } from '@vostride/agent-qa-ctrl'
 import {
   fakeModel,
@@ -137,6 +137,44 @@ test('a retried attempt discards its staged video and the final attempt keeps it
   expect(result.firstFailedAttempt?.result).not.toHaveProperty('recording')
   expect(result.retryCount).toBe(1)
   expect(f.order).toEqual(['start', 'stop', 'discard:first.webm', 'start', 'stop', 'persist:staging.webm'])
+})
+
+test('an attempt ends after its video is settled, and a retried attempt still discards its own', async () => {
+  const f = fixture()
+  f.config.retries = 1
+  f.stop.mockImplementationOnce(async () => {
+    f.order.push('stop')
+    return { stagingPath: 'first.webm', contentType: 'video/webm' }
+  })
+  let attempt = 0
+  f.config.executeStep = async name => ({ name, status: attempt++ === 0 ? 'failed' : 'passed', duration: 0 })
+  f.config.beginAttempt = async n => { f.order.push(`begin:${n}`); return {} }
+  f.config.endAttempt = async n => { f.order.push(`end:${n}`) }
+  const result = await runMemberTest(f.member, f.config)
+  expect(result.recording).toEqual(present)
+  expect(result.retryCount).toBe(1)
+  expect(f.order).toEqual([
+    'begin:0', 'start', 'stop', 'discard:first.webm', 'end:0',
+    'begin:1', 'start', 'stop', 'persist:staging.webm', 'end:1',
+  ])
+})
+
+test('an attempt whose begin answers a failed result records no video', async () => {
+  const f = fixture()
+  f.config.retries = 1
+  const failed = { name: 'Recording', filePath: 'synthetic.yaml', status: 'failed' as const, steps: [], duration: 0 }
+  f.config.beginAttempt = async (n): Promise<AttemptStart> => n === 0 ? { failed } : {}
+  const retried = await runMemberTest(f.member, f.config)
+  expect(retried.recording).toEqual(present)
+  expect(f.start).toHaveBeenCalledOnce()
+  expect(f.order).toEqual(['start', 'step', 'stop', 'persist:staging.webm'])
+
+  const last = fixture()
+  last.config.beginAttempt = async () => ({ failed })
+  const result = await runMemberTest(last.member, last.config)
+  expect(result.status).toBe('failed')
+  expect(result.recording).toEqual(absent('not-captured'))
+  expect(last.start).not.toHaveBeenCalled()
 })
 
 test('a passed test that afterPass fails keeps its video under on-failure and is not run again', async () => {
