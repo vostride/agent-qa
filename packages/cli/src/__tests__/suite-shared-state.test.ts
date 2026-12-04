@@ -18,6 +18,7 @@ interface Handed {
   readonly rerun: MemberRunConfig['rerun']
   readonly values: Record<string, { value: string; source: string }>
   readonly memoryKeys: string[]
+  readonly adapter: MemberRunConfig['adapter']
 }
 
 const boundary = vi.hoisted(() => ({
@@ -27,6 +28,11 @@ const boundary = vi.hoisted(() => ({
   execute: vi.fn(async (): Promise<{ success: boolean; error?: string }> => ({ success: true })),
   failing: new Map<string, number>(),
   current: '',
+  // What the suite's adapter and hooks were asked to do, in order, named by the test then running.
+  order: [] as string[],
+  adapters: 0,
+  undo: vi.fn(async (): Promise<{ notUndone: string[] }> => ({ notUndone: [] })),
+  withoutUndo: false,
 }))
 vi.mock('@vostride/agent-qa-model', async importOriginal => ({
   ...await importOriginal<typeof import('@vostride/agent-qa-model')>(),
@@ -50,6 +56,7 @@ vi.mock('@vostride/agent-qa-runner', async importOriginal => {
         rerun: config.rerun,
         values: config.variableStore?.snapshot() ?? {},
         memoryKeys: config.workingMemory?.entries().map(entry => entry.key) ?? [],
+        adapter: config.adapter,
       })
       boundary.onMember?.(member.name, config)
       return original.runMemberTest(...args)
@@ -60,8 +67,15 @@ vi.mock('@vostride/agent-qa-web', () => ({
   WebPlatformAdapter: class {
     platform = 'web' as const
     recording = { start: async () => ({}), stop: async () => undefined }
-    async setup() {}
-    async cleanup() {}
+    undoMemberLeaks = boundary.withoutUndo
+      ? undefined
+      : async () => {
+        boundary.order.push(`undo:${boundary.current}`)
+        return boundary.undo()
+      }
+    constructor() { boundary.adapters += 1 }
+    async setup() { boundary.order.push('setup') }
+    async cleanup() { boundary.order.push('cleanup') }
     async navigate() {}
     execute = boundary.execute
   },
@@ -75,6 +89,10 @@ beforeEach(() => {
   boundary.onMember = undefined
   boundary.failing.clear()
   boundary.current = ''
+  boundary.order.length = 0
+  boundary.adapters = 0
+  boundary.withoutUndo = false
+  boundary.undo.mockImplementation(async () => ({ notUndone: [] }))
   boundary.execute.mockImplementation(async () => {
     const left = boundary.failing.get(boundary.current) ?? 0
     if (left <= 0) return { success: true }
@@ -97,11 +115,12 @@ interface Variables {
   readonly cliVars?: Record<string, string>
 }
 
-function writeTest(fileName: string, name: string) {
+function writeTest(fileName: string, name: string, hooks: { setup?: string[]; teardown?: string[] } = {}) {
   const filePath = join(root, fileName)
   const test = TestDefinitionSchema.parse({
     'test-id': generateTestId(), name, target: 'fixture',
     steps: ['{{appium: mobile: scroll, direction: down}}'],
+    ...hooks,
   })
   const fileContent = JSON.stringify(test)
   writeFileSync(filePath, fileContent)
@@ -131,19 +150,36 @@ interface RunSuiteOptions {
   readonly retries?: number
   readonly variables?: Variables
   readonly setupHookVariables?: Record<string, string>
+  // A test's own setup and teardown hooks, by the test's position in the suite.
+  readonly memberHooks?: Record<number, { setup?: true; teardown?: true }>
+  // Hook names whose run fails: `suite-setup`, `member-setup` or `member-teardown`.
+  readonly failingHooks?: readonly string[]
+}
+
+function hookDefinition(name: string): HookDefinition {
+  return {
+    id: generateHookId(), name, runtime: 'node', file: `/hooks/${name}.js`,
+    deps: [], timeout: 1000, network: false,
+  }
 }
 
 async function runSuite(memberCount: number, options: RunSuiteOptions = {}) {
   const runId = generateRunId()
-  const written = Array.from({ length: memberCount }, (_, index) => writeTest(`member-${index}.yaml`, `Member ${index}`))
+  const setupHook = hookDefinition('suite-setup')
+  const memberSetupHook = hookDefinition('member-setup')
+  const memberTeardownHook = hookDefinition('member-teardown')
+  const written = Array.from({ length: memberCount }, (_, index) => {
+    const hooks = options.memberHooks?.[index]
+    return writeTest(`member-${index}.yaml`, `Member ${index}`, {
+      ...(hooks?.setup ? { setup: [memberSetupHook.id] } : {}),
+      ...(hooks?.teardown ? { teardown: [memberTeardownHook.id] } : {}),
+    })
+  })
   const { config, configFilePath, configContent, secretStore, secretRedactor } = writeConfig()
   const suiteFile = join(root, 'members.suite.yaml')
   writeFileSync(suiteFile, 'name: Shared suite\n')
-  const setupHook: HookDefinition = {
-    id: generateHookId(), name: 'suite-setup', runtime: 'node', file: '/hooks/suite-setup.js',
-    deps: [], timeout: 1000, network: false,
-  }
-  const withHook = options.setupHookVariables !== undefined
+  const withHook = options.setupHookVariables !== undefined || options.failingHooks?.includes('suite-setup') === true
+  const withHooks = withHook || options.memberHooks !== undefined
   const suite = SuiteDefinitionSchema.parse({
     'suite-id': generateSuiteId(), name: 'Shared suite', target: 'fixture',
     tests: written.map(({ test, filePath }) => ({ test: basename(filePath), id: test['test-id'] })),
@@ -151,10 +187,16 @@ async function runSuite(memberCount: number, options: RunSuiteOptions = {}) {
     ...(withHook ? { setup: [setupHook.id] } : {}),
   })
   const hookExecutor: HookExecutorPort = {
-    execute: async () => ({
-      success: true, variables: options.setupHookVariables ?? {}, output: '', stdout: '', stderr: '', duration: 1,
-    }),
+    execute: async (hook) => {
+      boundary.order.push(`hook:${hook.name}`)
+      const success = options.failingHooks?.includes(hook.name) !== true
+      return {
+        success, variables: hook.name === 'suite-setup' ? options.setupHookVariables ?? {} : {},
+        output: '', stdout: '', stderr: '', duration: 1, ...(success ? {} : { error: `${hook.name} failed` }),
+      }
+    },
   }
+  const resolvedHooks = new Map([setupHook, memberSetupHook, memberTeardownHook].map(hook => [hook.id, hook]))
   const produced = await produceSuiteRunMembers({
     config, configDir: root, configFilePath, configContent, runId,
     opts: { disableCache: true, reporter: ['console'] },
@@ -172,9 +214,7 @@ async function runSuite(memberCount: number, options: RunSuiteOptions = {}) {
       cliVars: options.variables?.cliVars ?? {},
       userRunAttributes: {}, secretStore, secretRedactor,
     },
-    ...(withHook
-      ? { hooksContext: { resolvedHooks: new Map([[setupHook.id, setupHook]]), sandboxOptions: { executor: hookExecutor } } }
-      : {}),
+    ...(withHooks ? { hooksContext: { resolvedHooks, sandboxOptions: { executor: hookExecutor } } } : {}),
   } as SuiteRunMemberProductionInput)
   return execute(produced, runId, configFilePath)
 }
@@ -197,8 +237,15 @@ async function runPlainFiles(fileCount: number) {
   return execute(produced, runId, configFilePath)
 }
 
+interface Finished {
+  readonly testIndex: number
+  readonly outcome: string
+}
+
 async function execute(produced: Produced, runId: string, configFilePath: string) {
   let verdict: string | undefined
+  const warnings: { code: string; message: string }[] = []
+  const finished: Finished[] = []
   const core = createRunInvocationCore({
     configPath: configFilePath, agentQaRoot: join(root, '.agent-qa'), executionContext: 'ci',
     mintRunId: () => runId, isMintedRunId: () => true,
@@ -216,6 +263,11 @@ async function execute(produced: Produced, runId: string, configFilePath: string
     onSession: session => {
       session.subscribe(1, event => {
         if (event.type === 'verdict') verdict = (event.payload as { verdict?: string }).verdict
+        if (event.type === 'runWarning') warnings.push(event.payload as { code: string; message: string })
+        if (event.type === 'testFinished') {
+          const { testIndex, outcome } = event.payload as Finished
+          finished.push({ testIndex, outcome })
+        }
       })
       produced.bindSession(session)
     },
@@ -225,7 +277,11 @@ async function execute(produced: Produced, runId: string, configFilePath: string
   } finally {
     await produced.finalize?.()
   }
-  return { verdict }
+  return { verdict, warnings, finished }
+}
+
+function leakWarnings(warnings: readonly { code: string; message: string }[]) {
+  return warnings.filter(({ code }) => code === 'member-leak-not-undone')
 }
 
 function rememberOnce(config: MemberRunConfig, key: string) {
@@ -310,4 +366,75 @@ it('hands no store to tests run as plain files in one command', async () => {
   await runPlainFiles(2)
   expect(boundary.handed.map(({ name }) => name)).toEqual(['Plain 0', 'Plain 1'])
   for (const handed of boundary.handed) expect(handed.store).toBeUndefined()
+})
+
+it("undoes what a suite's test set after each test's run, before that test's own teardown hooks", async () => {
+  const { verdict } = await runSuite(3, { memberHooks: { 1: { teardown: true } } })
+  expect(boundary.undo).toHaveBeenCalledTimes(3)
+  expect(boundary.order.filter(step => step.startsWith('undo:') || step === 'hook:member-teardown')).toEqual([
+    'undo:Member 0', 'undo:Member 1', 'hook:member-teardown', 'undo:Member 2',
+  ])
+  expect(verdict).toBe('passed')
+})
+
+it("neither sets up nor cleans up the suite's adapter between its tests, and hands every test that adapter", async () => {
+  await runSuite(3)
+  expect(boundary.order.filter(step => step === 'setup' || step === 'cleanup' || step.startsWith('undo:'))).toEqual([
+    'setup', 'undo:Member 0', 'undo:Member 1', 'undo:Member 2', 'cleanup',
+  ])
+  expect(boundary.adapters).toBe(1)
+  const [first, ...rest] = boundary.handed
+  expect(first?.adapter).toBeDefined()
+  for (const handed of rest) expect(handed.adapter).toBe(first?.adapter)
+})
+
+it('records one warning naming the test and the part an undo could not undo, and runs the next test', async () => {
+  boundary.undo.mockImplementationOnce(async () => ({ notUndone: ['offline'] }))
+  const { verdict, warnings, finished } = await runSuite(2)
+  expect(leakWarnings(warnings)).toEqual([{
+    code: 'member-leak-not-undone',
+    message: 'After "Member 0", agent-qa could not undo: offline. The next test of this suite may be affected.',
+  }])
+  expect(boundary.handed.map(({ name }) => name)).toEqual(['Member 0', 'Member 1'])
+  expect(finished.map(({ outcome }) => outcome)).toEqual(['passed', 'passed'])
+  expect(verdict).toBe('passed')
+})
+
+it('records one warning with the error when the undo throws, and stops nothing', async () => {
+  boundary.undo.mockImplementationOnce(async () => { throw new Error('the browser stopped answering') })
+  const { verdict, warnings, finished } = await runSuite(2)
+  const [warning, ...more] = leakWarnings(warnings)
+  expect(more).toEqual([])
+  expect(warning?.message).toContain('After "Member 0"')
+  expect(warning?.message).toContain('the browser stopped answering')
+  expect(boundary.undo).toHaveBeenCalledTimes(2)
+  expect(finished.map(({ outcome }) => outcome)).toEqual(['passed', 'passed'])
+  expect(verdict).toBe('passed')
+})
+
+it("calls no undo for a test that ended with the suite's setup failure", async () => {
+  const { verdict } = await runSuite(2, { failingHooks: ['suite-setup'] })
+  expect(boundary.handed).toEqual([])
+  expect(boundary.undo).not.toHaveBeenCalled()
+  expect(verdict).toBe('failed')
+})
+
+it('calls no undo for a test whose own setup hook failed', async () => {
+  const { verdict } = await runSuite(2, { memberHooks: { 1: { setup: true } }, failingHooks: ['member-setup'] })
+  expect(boundary.order.filter(step => step.startsWith('undo:'))).toEqual(['undo:Member 0'])
+  expect(verdict).toBe('failed')
+})
+
+it('runs a suite whose adapter has no undo without calling one or warning', async () => {
+  boundary.withoutUndo = true
+  const { verdict, warnings } = await runSuite(2)
+  expect(boundary.handed.map(({ name }) => name)).toEqual(['Member 0', 'Member 1'])
+  expect(leakWarnings(warnings)).toEqual([])
+  expect(verdict).toBe('passed')
+})
+
+it('calls no undo for tests run as plain files', async () => {
+  await runPlainFiles(2)
+  expect(boundary.handed.map(({ name }) => name)).toEqual(['Plain 0', 'Plain 1'])
+  expect(boundary.undo).not.toHaveBeenCalled()
 })
