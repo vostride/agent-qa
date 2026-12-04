@@ -1176,21 +1176,42 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   }
 
   // Starts the next attempt on a browser launched here: the failed attempt's context closes with
-  // its pages, storage, routes and arms, and a new one opens from the kept config. The browser
-  // stays. It throws nothing: what cannot be had answers a typed failure.
+  // its pages, storage, routes and arms, and a new one opens from the kept config. A live browser
+  // stays; a dead one, or one whose context will not open, is launched again once. It throws
+  // nothing: a browser or context that cannot be had answers a typed failure.
   async startFreshAttempt(_hooks?: FreshAttemptHooks): Promise<FreshAttemptResult> {
     if (this.setupConfig === undefined) return attemptUnavailable('The adapter was never set up.')
     if (this.remote !== undefined) {
       return attemptUnavailable('A remote browser cannot be started again for an attempt yet.')
     }
-    if (this.disconnected || this.browser === null) return attemptUnavailable('The browser closed.')
     await this.endContext()
+    // The latched flag, not isConnected(), which can lag the disconnect.
+    if (!this.disconnected && this.browser !== null) {
+      try {
+        await this.openSession()
+        return { ok: true, sessionReplaced: false }
+      } catch {
+        await this.endContext()
+      }
+    }
     try {
+      await this.relaunchBrowser()
       await this.openSession()
       return { ok: true, sessionReplaced: false }
     } catch (error) {
       return attemptUnavailable(error instanceof Error ? error.message : String(error))
     }
+  }
+
+  // Drops the old browser first, so its late disconnect cannot mark the new one, then launches
+  // again with the kept options; openBrowser resets the flags and listens on the new browser.
+  private async relaunchBrowser(): Promise<void> {
+    const old = this.browser
+    this.browser = null
+    if (old !== null) {
+      try { await old.close() } catch { /* best-effort */ }
+    }
+    await this.openBrowser()
   }
 
   // The context's release, then its close, each best-effort; what was bound to it is dropped.

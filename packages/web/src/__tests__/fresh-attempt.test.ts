@@ -216,6 +216,80 @@ describe('a fresh attempt on a browser launched here', () => {
     expect(webdriver).toEqual({ own: true, value: false })
   }, CELL_TIMEOUT_MS)
 
+  it('starts on a new context of the same browser after the page crashed', async () => {
+    const adapter = await started()
+    const page = pageOf(adapter)
+    const context = page.context()
+    const browser = browserOf(adapter)
+    const crashed = new Promise<void>((resolve) => { page.once('crash', () => resolve()) })
+    await page.goto('chrome://crash').catch(() => undefined)
+    await crashed
+
+    expect(await adapter.startFreshAttempt()).toEqual({ ok: true, sessionReplaced: false })
+
+    expect(pageOf(adapter)).not.toBe(page)
+    expect(pageOf(adapter).context()).not.toBe(context)
+    expect(browserOf(adapter)).toBe(browser)
+    expect(adapter.isBrowserDisconnected).toBe(false)
+    await observesAndActs(adapter)
+  }, CELL_TIMEOUT_MS)
+
+  it('launches the browser again after it was closed from outside', async () => {
+    const adapter = await started()
+    const browser = browserOf(adapter)
+    await browser.close()
+    expect(adapter.isBrowserDisconnected).toBe(true)
+
+    expect(await adapter.startFreshAttempt()).toEqual({ ok: true, sessionReplaced: false })
+
+    expect(adapter.isBrowserDisconnected).toBe(false)
+    const relaunched = browserOf(adapter)
+    expect(relaunched).not.toBe(browser)
+    expect(relaunched.isConnected()).toBe(true)
+    await observesAndActs(adapter)
+  }, CELL_TIMEOUT_MS)
+
+  it('closes a live browser whose context will not open and launches one again, once', async () => {
+    const adapter = await started()
+    const browser = browserOf(adapter)
+    vi.spyOn(browser, 'newContext').mockRejectedValueOnce(new Error('made-up context refusal'))
+    const { chromium } = await import('playwright-core')
+    const launch = vi.spyOn(chromium, 'launch')
+
+    expect(await adapter.startFreshAttempt()).toEqual({ ok: true, sessionReplaced: false })
+
+    expect(launch).toHaveBeenCalledTimes(1)
+    expect(browser.isConnected()).toBe(false)
+    expect(browserOf(adapter)).not.toBe(browser)
+    expect(adapter.isBrowserDisconnected).toBe(false)
+    await observesAndActs(adapter)
+  }, CELL_TIMEOUT_MS)
+
+  it('answers a typed failure with the install sentence when the relaunch fails', async () => {
+    const adapter = await started()
+    await browserOf(adapter).close()
+    expect(adapter.isBrowserDisconnected).toBe(true)
+    const { chromium } = await import('playwright-core')
+    vi.spyOn(chromium, 'launch').mockRejectedValueOnce(new Error([
+      "browserType.launch: Executable doesn't exist at /made-up/ms-playwright/chromium/chrome",
+      'Looks like Playwright was just installed or updated.',
+      'Please run the following command to download new browsers:',
+      'npx playwright install',
+    ].join('\n')))
+
+    const result = await adapter.startFreshAttempt()
+
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(InfrastructureOutcomeSchema.parse(result.outcome)).toEqual(result.outcome)
+    expect(result.outcome.cause).toBe('session-unavailable')
+    expect(result.outcome.message).toContain(NO_BROWSER)
+    expect(result.outcome.message).toContain('agent-qa install-browsers --chromium')
+    expect(result.outcome.message).not.toMatch(ADDRESS)
+    expect(adapter.getPage()).toBeNull()
+    await expect(adapter.cleanup()).resolves.toBeUndefined()
+  }, CELL_TIMEOUT_MS)
+
   it('answers a typed failure on an adapter that was never set up', async () => {
     const adapter = new WebPlatformAdapter()
 
