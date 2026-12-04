@@ -477,6 +477,34 @@ describe('run lifecycle emission (spec §2.2)', () => {
       })
     })
 
+    it('masks a declared secret in the warning for a restart that rejects', async () => {
+      const secret = 'restart-sensitive-value'
+      const session = startRun(
+        baseConfig({
+          members: groupMembers(['a', 'b']),
+          secretRedactor: new SecretRedactor(new SecretStore({ RESTART_TOKEN: secret })),
+          executor: attemptsExecutor({ b: [failResult('b'), passResult('b')] }, []),
+          groupAttempts: {
+            retriesFor: () => 1,
+            restart: async () => {
+              throw new Error(`the attempt-end hook printed ${secret}`)
+            },
+          },
+        }),
+      )
+      const events = drain(session)
+      await done(session)
+
+      const warnings = events
+        .filter((e) => e.type === 'runWarning')
+        .map((e) => e.payload as { code: string; message: string })
+      expect(warnings).toContainEqual({
+        code: 'group-restart-failed',
+        message: 'the attempt-end hook printed [secret:RESTART_TOKEN]',
+      })
+      expect(JSON.stringify(events)).not.toContain(secret)
+    })
+
     it('passes each run of a member its attempt number', async () => {
       const attempts: [string, number | undefined][] = []
       let failedOnce = false
