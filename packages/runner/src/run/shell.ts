@@ -335,6 +335,11 @@ export function startRun(config: RunConfig): RunSession {
             liveStreams.register(testIndex, capability, fallback)
           },
           attempt,
+          warn(code, message) {
+            guardEmit(bus, () => {
+              bus.publish('runWarning', { code, message: mask(message) })
+            })
+          },
           ...(failure !== undefined
             ? {
                 rerun: {

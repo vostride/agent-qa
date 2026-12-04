@@ -161,6 +161,8 @@ export interface MemberTestRunContext {
   attempt?: number
   // Set only for a member whose own latest run in this unit failed; every other member gets none.
   rerun?: MemberRerun
+  // Records a masked `runWarning` on the run and changes no result; absent on a host with no shell.
+  warn?(code: string, message: string): void
 }
 
 // The attempt a member runs again in, and where its own latest run failed.
