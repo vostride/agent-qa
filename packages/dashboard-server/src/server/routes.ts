@@ -43,6 +43,7 @@ import {
   parseHandleParam,
   providerErrorSentence,
   RecordChangeSchema,
+  DEFAULT_NAVIGATION_TIMEOUT_MS,
   RunsPostProcessingInputSchema,
 } from '@vostride/agent-qa-schema'
 import type {
@@ -109,6 +110,8 @@ const API_KEY_CREDENTIAL_PROVIDERS = new Set([
   'gemini',
 ])
 const DASHBOARD_EXECUTION_TIMEOUT_BUFFER_MS = 60_000
+// Mirrors the test limit `agent-qa run`'s suite path gives a member when no file sets one.
+const DASHBOARD_SUITE_MEMBER_DEFAULT_TEST_TIMEOUT_MS = 120_000
 const REMOTE_LLM_CONNECTION_TEST_TIMEOUT_MS = 10_000
 const LOCAL_COMPATIBLE_LLM_CONNECTION_TEST_TIMEOUT_MS = 120_000
 const LOCAL_COMPATIBLE_LLM_PROVIDERS = new Set(['openai-compatible', 'anthropic-compatible'])
@@ -118,12 +121,15 @@ type DashboardExecutionTimeoutSource =
   | 'test.use.timeout.test'
   | 'suite.use.timeout.test'
   | 'config.use.timeout.test'
+  | 'member.use.timeout.test'
   | 'none'
 
 interface DashboardExecutionTimeout {
   timeoutMs?: number
   source: DashboardExecutionTimeoutSource
   baseTimeoutMs?: number
+  attempts?: number
+  allowanceMs?: number
   bufferMs?: number
 }
 
@@ -930,63 +936,98 @@ async function readTargetPlatformMap(configManager?: ConfigManager): Promise<Map
   }
 }
 
-function parseTimeoutConfigTestTimeoutMs(timeoutConfig: unknown): number | undefined {
+type TimeoutConfigKey = 'test' | 'navigation'
+
+function parseTimeoutConfigMs(timeoutConfig: unknown, key: TimeoutConfigKey): number | undefined {
   if (timeoutConfig && typeof timeoutConfig === 'object' && !Array.isArray(timeoutConfig)) {
-    const transformedTimeout = (timeoutConfig as { test?: unknown }).test
+    const transformedTimeout = (timeoutConfig as Record<string, unknown>)[key]
     if (typeof transformedTimeout === 'number' && Number.isFinite(transformedTimeout) && transformedTimeout > 0) {
       return transformedTimeout
     }
   }
   const parsed = TimeoutConfigSchema.partial().safeParse(timeoutConfig)
   if (!parsed.success) return undefined
-  const testTimeout = parsed.data.test
-  return typeof testTimeout === 'number' && Number.isFinite(testTimeout) && testTimeout > 0
-    ? testTimeout
+  const parsedTimeout = parsed.data[key]
+  return typeof parsedTimeout === 'number' && Number.isFinite(parsedTimeout) && parsedTimeout > 0
+    ? parsedTimeout
     : undefined
 }
 
-function parseUseTestTimeoutMs(useConfig: unknown): number | undefined {
+function parseUseTimeoutMs(useConfig: unknown, key: TimeoutConfigKey): number | undefined {
   if (!useConfig || typeof useConfig !== 'object' || Array.isArray(useConfig)) return undefined
-  return parseTimeoutConfigTestTimeoutMs((useConfig as { timeout?: unknown }).timeout)
+  return parseTimeoutConfigMs((useConfig as { timeout?: unknown }).timeout, key)
 }
 
-async function readConfigTestTimeoutMs(configManager?: ConfigManager): Promise<number | undefined> {
+function parseUseRetries(useConfig: unknown): number | undefined {
+  if (!isRecord(useConfig)) return undefined
+  const retries = useConfig.retries
+  return typeof retries === 'number' && Number.isInteger(retries) && retries >= 0 ? retries : undefined
+}
+
+async function readConfigUse(configManager?: ConfigManager): Promise<unknown> {
   if (!configManager) return undefined
   try {
     const config = await readConfigValues(configManager)
     const parsed = AgentQaConfigSchema.safeParse(config)
     if (parsed.success) {
-      return parseUseTestTimeoutMs(parsed.data.use)
+      return parsed.data.use
     }
-    return parseUseTestTimeoutMs((config as { use?: unknown }).use)
+    return (config as { use?: unknown }).use
+  } catch {
+    return undefined
+  }
+}
+
+function readTestYamlUse(content: string): unknown {
+  try {
+    const parsedYaml = parseYaml(content)
+    const parsedTest = TestDefinitionSchema.safeParse(parsedYaml)
+    if (parsedTest.success) {
+      return parsedTest.data.use
+    }
+    return (parsedYaml as { use?: unknown } | null | undefined)?.use
   } catch {
     return undefined
   }
 }
 
 function readTestYamlTimeoutMs(content: string): number | undefined {
+  return parseUseTimeoutMs(readTestYamlUse(content), 'test')
+}
+
+function readSuiteYamlUse(content: string): unknown {
   try {
     const parsedYaml = parseYaml(content)
-    const parsedTest = TestDefinitionSchema.safeParse(parsedYaml)
-    if (parsedTest.success) {
-      return parseUseTestTimeoutMs(parsedTest.data.use)
+    const parsedSuite = SuiteDefinitionSchema.safeParse(parsedYaml)
+    if (parsedSuite.success) {
+      return parsedSuite.data.use
     }
-    return parseUseTestTimeoutMs((parsedYaml as { use?: unknown } | null | undefined)?.use)
+    return (parsedYaml as { use?: unknown } | null | undefined)?.use
   } catch {
     return undefined
   }
 }
 
-function readSuiteYamlTimeoutMs(content: string): number | undefined {
+// The hook ids a test or suite file names in `setup` and `teardown`.
+function readYamlHookIds(content: string): string[] {
   try {
-    const parsedYaml = parseYaml(content)
-    const parsedSuite = SuiteDefinitionSchema.safeParse(parsedYaml)
-    if (parsedSuite.success) {
-      return parseUseTestTimeoutMs(parsedSuite.data.use)
-    }
-    return parseUseTestTimeoutMs((parsedYaml as { use?: unknown } | null | undefined)?.use)
+    const parsedYaml: unknown = parseYaml(content)
+    if (!isRecord(parsedYaml)) return []
+    return [parsedYaml.setup, parsedYaml.teardown].flatMap((hooks) =>
+      Array.isArray(hooks) ? hooks.filter((hook): hook is string => typeof hook === 'string') : [])
   } catch {
-    return undefined
+    return []
+  }
+}
+
+function readSuiteYamlMemberPaths(content: string): string[] {
+  try {
+    const parsedYaml: unknown = parseYaml(content)
+    if (!isRecord(parsedYaml) || !Array.isArray(parsedYaml.tests)) return []
+    return parsedYaml.tests.flatMap((entry: unknown) =>
+      isRecord(entry) && typeof entry.test === 'string' ? [entry.test] : [])
+  } catch {
+    return []
   }
 }
 
@@ -1022,18 +1063,58 @@ function readSuiteYamlParallel(content: string): boolean | undefined {
   }
 }
 
-function withDashboardExecutionBuffer(
-  baseTimeoutMs: number | undefined,
-  source: DashboardExecutionTimeoutSource,
-): DashboardExecutionTimeout {
-  if (!baseTimeoutMs) {
-    return { source: 'none' }
-  }
+interface DashboardExecutionLimit {
+  baseTimeoutMs: number
+  source: Exclude<DashboardExecutionTimeoutSource, 'none'>
+  retries: number
+  allowanceMs: number
+}
+
+function sumMs(values: readonly number[]): number {
+  return values.reduce((sum, value) => sum + value, 0)
+}
+
+// Each attempt gets every test limit plus its allowance, and the buffer is added once.
+function withDashboardExecutionBuffer(limit: DashboardExecutionLimit): DashboardExecutionTimeout {
+  const attempts = limit.retries + 1
   return {
-    timeoutMs: baseTimeoutMs + DASHBOARD_EXECUTION_TIMEOUT_BUFFER_MS,
-    source,
-    baseTimeoutMs,
+    timeoutMs: (limit.baseTimeoutMs + limit.allowanceMs) * attempts + DASHBOARD_EXECUTION_TIMEOUT_BUFFER_MS,
+    source: limit.source,
+    baseTimeoutMs: limit.baseTimeoutMs,
+    attempts,
+    allowanceMs: limit.allowanceMs,
     bufferMs: DASHBOARD_EXECUTION_TIMEOUT_BUFFER_MS,
+  }
+}
+
+// A hook the registry does not have adds nothing.
+async function readHookLimitsMs(
+  hookIds: readonly string[],
+  configManager: ConfigManager | undefined,
+  configPath: string | undefined,
+): Promise<number> {
+  if (hookIds.length === 0) return 0
+  try {
+    const { resolvedHooks } = await readWorkspaceHooks(configManager, configPath)
+    return sumMs(hookIds.flatMap((hookId) => {
+      const hook = resolvedHooks.get(hookId)
+      return hook === undefined ? [] : [hook.timeout]
+    }))
+  } catch {
+    return 0
+  }
+}
+
+async function readSuiteMemberLimits(
+  memberPath: string,
+  testFileManager: TestFileManager | undefined,
+): Promise<{ testTimeoutMs: number | undefined; hookIds: string[] }> {
+  if (!testFileManager) return { testTimeoutMs: undefined, hookIds: [] }
+  try {
+    const content = await testFileManager.read(memberPath)
+    return { testTimeoutMs: readTestYamlTimeoutMs(content), hookIds: readYamlHookIds(content) }
+  } catch {
+    return { testTimeoutMs: undefined, hookIds: [] }
   }
 }
 
@@ -1044,14 +1125,21 @@ async function resolveDashboardExecutionTimeout(opts: {
   testFileManager?: TestFileManager
   suiteFileManager?: SuiteFileManager
   configManager?: ConfigManager
+  configPath?: string
 }): Promise<DashboardExecutionTimeout> {
+  let fileUse: unknown
+  const hookIds: string[] = []
+  const memberLimitsMs: Array<number | undefined> = []
   if (opts.file) {
     if (opts.isSuite && opts.suiteFileManager) {
       try {
         const suiteContent = await opts.suiteFileManager.read(opts.file)
-        const suiteTimeout = readSuiteYamlTimeoutMs(suiteContent)
-        if (suiteTimeout) {
-          return withDashboardExecutionBuffer(suiteTimeout, 'suite.use.timeout.test')
+        fileUse = readSuiteYamlUse(suiteContent)
+        hookIds.push(...readYamlHookIds(suiteContent))
+        for (const memberPath of readSuiteYamlMemberPaths(suiteContent)) {
+          const member = await readSuiteMemberLimits(memberPath, opts.testFileManager)
+          memberLimitsMs.push(member.testTimeoutMs)
+          hookIds.push(...member.hookIds)
         }
       } catch {
         // Fall through to config timeout for draft or unreadable suite files.
@@ -1059,18 +1147,44 @@ async function resolveDashboardExecutionTimeout(opts: {
     } else if (!opts.isSuite && opts.testFileManager) {
       try {
         const testContent = await opts.testFileManager.read(opts.normalizedTestPath ?? opts.file)
-        const testTimeout = readTestYamlTimeoutMs(testContent)
-        if (testTimeout) {
-          return withDashboardExecutionBuffer(testTimeout, 'test.use.timeout.test')
-        }
+        fileUse = readTestYamlUse(testContent)
+        hookIds.push(...readYamlHookIds(testContent))
       } catch {
         // Fall through to config timeout for draft or unreadable test files.
       }
     }
   }
 
-  const configTimeout = await readConfigTestTimeoutMs(opts.configManager)
-  return withDashboardExecutionBuffer(configTimeout, configTimeout ? 'config.use.timeout.test' : 'none')
+  const configUse = await readConfigUse(opts.configManager)
+  const fileTimeoutMs = parseUseTimeoutMs(fileUse, 'test')
+  const configTimeoutMs = parseUseTimeoutMs(configUse, 'test')
+  const runTimeoutMs = fileTimeoutMs ?? configTimeoutMs
+  let baseTimeoutMs: number
+  let source: DashboardExecutionLimit['source']
+  if (opts.isSuite) {
+    if (runTimeoutMs === undefined && memberLimitsMs.every((member) => member === undefined)) {
+      return { source: 'none' }
+    }
+    const memberDefaultMs = runTimeoutMs ?? DASHBOARD_SUITE_MEMBER_DEFAULT_TEST_TIMEOUT_MS
+    // A suite whose members cannot be read counts as one member.
+    const members = memberLimitsMs.length === 0 ? [undefined] : memberLimitsMs
+    baseTimeoutMs = sumMs(members.map((member) => member ?? memberDefaultMs))
+    source = fileTimeoutMs !== undefined
+      ? 'suite.use.timeout.test'
+      : configTimeoutMs !== undefined ? 'config.use.timeout.test' : 'member.use.timeout.test'
+  } else {
+    if (runTimeoutMs === undefined) return { source: 'none' }
+    baseTimeoutMs = runTimeoutMs
+    source = fileTimeoutMs !== undefined ? 'test.use.timeout.test' : 'config.use.timeout.test'
+  }
+
+  // A suite's count is its own or the project's; a member's own count is not read.
+  const retries = parseUseRetries(fileUse) ?? parseUseRetries(configUse) ?? 0
+  const navigationTimeoutMs = parseUseTimeoutMs(fileUse, 'navigation')
+    ?? parseUseTimeoutMs(configUse, 'navigation')
+    ?? DEFAULT_NAVIGATION_TIMEOUT_MS
+  const allowanceMs = navigationTimeoutMs + await readHookLimitsMs(hookIds, opts.configManager, opts.configPath)
+  return withDashboardExecutionBuffer({ baseTimeoutMs, source, retries, allowanceMs })
 }
 
 function toExecutionTimeoutMetadata(timeout: DashboardExecutionTimeout): Record<string, unknown> {
@@ -1081,6 +1195,8 @@ function toExecutionTimeoutMetadata(timeout: DashboardExecutionTimeout): Record<
     timeout: timeout.timeoutMs,
     timeoutSource: timeout.source,
     timeoutBaseMs: timeout.baseTimeoutMs,
+    timeoutAttempts: timeout.attempts,
+    timeoutAllowanceMs: timeout.allowanceMs,
     timeoutBufferMs: timeout.bufferMs,
   }
 }
@@ -1414,6 +1530,8 @@ export const SERVER_OWNED_RUN_METADATA_KEYS: ReadonlySet<string> = new Set<strin
   'suiteIndex',
   'target',
   'timeout',
+  'timeoutAllowanceMs',
+  'timeoutAttempts',
   'timeoutBaseMs',
   'timeoutBufferMs',
   'timeoutSource',
@@ -1449,9 +1567,9 @@ function sanitizeQueuedRunMetadata(metadata: unknown): QueuedRunMetadataResult {
  * (`-1`, `NaN`, `'soon'`) skips the default and leaves the run with no reclamation timer at all. A
  * client that could write that key could pin a queue slot open forever. The ceiling closes the same
  * hole from the other side, where a finite but absurd value is a timer that will never fire; a day
- * is well past any dashboard-queued test (the largest the server itself computes is a YAML timeout
- * plus `DASHBOARD_EXECUTION_TIMEOUT_BUFFER_MS`), and the point is to keep reclamation reachable,
- * not to second-guess a long suite.
+ * is well past most dashboard-queued runs (the server computes each attempt's test limits, hooks
+ * and navigation, times the attempts, plus `DASHBOARD_EXECUTION_TIMEOUT_BUFFER_MS`), and the point
+ * is to keep reclamation reachable, not to second-guess a long suite.
  */
 export const MAX_QUEUED_EXECUTION_TIMEOUT_MS = 24 * 60 * 60 * 1000
 
@@ -1470,6 +1588,8 @@ export const RESPONSE_SAFE_RUN_METADATA_KEYS: ReadonlySet<string> = new Set([
   'timeout',
   'timeoutSource',
   'timeoutBaseMs',
+  'timeoutAttempts',
+  'timeoutAllowanceMs',
   'timeoutBufferMs',
   'suiteIndex',
 ])
@@ -2718,6 +2838,7 @@ export function createRouter(dbOrDeps: DashboardDatabase | RouterDeps): (req: In
             testFileManager,
             suiteFileManager,
             configManager,
+            configPath: deps.configPath,
           })
 
           const runId = jobQueue.enqueue({

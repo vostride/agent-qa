@@ -1907,9 +1907,11 @@ describe('API Routes', () => {
         metadata: expect.objectContaining({
           args: [join(workspaceDir, 'suites', 'slow.suite.yaml')],
           isSuite: true,
-          timeout: 5_460_000,
+          timeout: 5_400_000 + 30_000 + 60_000,
           timeoutSource: 'suite.use.timeout.test',
           timeoutBaseMs: 5_400_000,
+          timeoutAttempts: 1,
+          timeoutAllowanceMs: 30_000,
           timeoutBufferMs: 60_000,
         }),
       }))
@@ -2059,7 +2061,7 @@ describe('API Routes', () => {
       }))
     })
 
-    it('derives process timeout metadata from test YAML before config fallback', async () => {
+    it('derives the run time limit from test YAML before config fallback', async () => {
       const { testsDir, workspacePaths, configManager, configPath, testFileManager, suiteFileManager } = await createTriggerTimeoutWorkspace('20m')
       await writeFile(
         join(testsDir, 'slow-local.yaml'),
@@ -2095,14 +2097,16 @@ describe('API Routes', () => {
 
       expect(res.status).toBe(202)
       expect(queuedMetadata(enqueue)).toMatchObject({
-        timeout: 6_060_000,
+        timeout: 6_000_000 + 30_000 + 60_000,
         timeoutSource: 'test.use.timeout.test',
         timeoutBaseMs: 6_000_000,
+        timeoutAttempts: 1,
+        timeoutAllowanceMs: 30_000,
         timeoutBufferMs: 60_000,
       })
     })
 
-    it('derives process timeout metadata from suite YAML before config fallback', async () => {
+    it('derives the run time limit from suite YAML before config fallback', async () => {
       const { testsDir, workspacePaths, configManager, configPath, testFileManager, suiteFileManager } = await createTriggerTimeoutWorkspace('20m')
       await writeFile(
         join(testsDir, 'suite-member.yaml'),
@@ -2144,9 +2148,11 @@ describe('API Routes', () => {
 
       expect(res.status).toBe(202)
       expect(queuedMetadata(enqueue)).toMatchObject({
-        timeout: 5_460_000,
+        timeout: 5_400_000 + 30_000 + 60_000,
         timeoutSource: 'suite.use.timeout.test',
         timeoutBaseMs: 5_400_000,
+        timeoutAttempts: 1,
+        timeoutAllowanceMs: 30_000,
         timeoutBufferMs: 60_000,
       })
     })
@@ -2177,9 +2183,11 @@ describe('API Routes', () => {
 
       expect(res.status).toBe(202)
       expect(queuedMetadata(enqueue)).toMatchObject({
-        timeout: 2_760_000,
+        timeout: 2_700_000 + 30_000 + 60_000,
         timeoutSource: 'config.use.timeout.test',
         timeoutBaseMs: 2_700_000,
+        timeoutAttempts: 1,
+        timeoutAllowanceMs: 30_000,
         timeoutBufferMs: 60_000,
       })
     })
@@ -2206,9 +2214,11 @@ describe('API Routes', () => {
 
       expect(res.status).toBe(202)
       expect(queuedMetadata(enqueue)).toMatchObject({
-        timeout: 1_860_000,
+        timeout: 1_800_000 + 30_000 + 60_000,
         timeoutSource: 'config.use.timeout.test',
         timeoutBaseMs: 1_800_000,
+        timeoutAttempts: 1,
+        timeoutAllowanceMs: 30_000,
         timeoutBufferMs: 60_000,
       })
     })
@@ -2243,9 +2253,11 @@ describe('API Routes', () => {
 
       expect(res.status).toBe(202)
       expect(queuedMetadata(enqueue)).toMatchObject({
-        timeout: 960_000,
+        timeout: 900_000 + 30_000 + 60_000,
         timeoutSource: 'config.use.timeout.test',
         timeoutBaseMs: 900_000,
+        timeoutAttempts: 1,
+        timeoutAllowanceMs: 30_000,
         timeoutBufferMs: 60_000,
       })
     })
