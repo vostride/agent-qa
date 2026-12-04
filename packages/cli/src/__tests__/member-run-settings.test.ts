@@ -7,6 +7,7 @@ import { SecretRedactor, SecretStore } from '@vostride/agent-qa-runner'
 import type { TestResult } from '@vostride/agent-qa-runner'
 import { createRunInvocationCore } from '@vostride/agent-qa-agent-local'
 import { SuiteDefinitionSchema, TestDefinitionSchema } from '@vostride/agent-qa-core'
+import { DEFAULT_VIDEO_MODE, VIDEO_MODES } from '@vostride/agent-qa-schema'
 import { produceDirectRunMembers, produceSuiteRunMembers } from '../commands/run.js'
 import type { RunInvocationInputs, SuiteRunMemberProductionInput } from '../commands/run.js'
 import { assembleCliRun } from '../composition/run-assembly.js'
@@ -15,6 +16,9 @@ import { resolveMemberRunSettings } from '../commands/member-run-settings.js'
 const boundary = vi.hoisted(() => ({
   member: vi.fn(),
   timeouts: vi.fn(),
+  video: vi.fn(),
+  setups: vi.fn(),
+  start: vi.fn(async () => ({})),
   result: vi.fn(),
   execute: vi.fn(async (): Promise<{ success: boolean; error?: string }> => ({ success: true })),
 }))
@@ -33,6 +37,7 @@ vi.mock('@vostride/agent-qa-runner', async importOriginal => {
     runMemberTest: async (...args: Parameters<typeof original.runMemberTest>) => {
       boundary.member(args[1].retries)
       boundary.timeouts(args[1].timeouts)
+      boundary.video(args[1].video)
       const result = await original.runMemberTest(...args)
       boundary.result(result)
       return result
@@ -42,8 +47,8 @@ vi.mock('@vostride/agent-qa-runner', async importOriginal => {
 vi.mock('@vostride/agent-qa-web', () => ({
   WebPlatformAdapter: class {
     platform = 'web' as const
-    recording = { start: async () => ({}), stop: async () => undefined }
-    async setup() {}
+    recording = { start: boundary.start, stop: async () => undefined }
+    setup = boundary.setups
     async cleanup() {}
     async navigate() {}
     execute = boundary.execute
@@ -86,7 +91,7 @@ function writeConfig(projectUse: Record<string, unknown>) {
       targets: { fixture: { platform: 'web', product: 'retry-fixture' } },
     },
     use: { llm: 'fixture', cache: false, timeout: { step: 1000, test: 5000 }, ...projectUse },
-    services: { logging: { level: 'silent' }, recording: { enabled: false } },
+    services: { logging: { level: 'silent' } },
     knowledge: { dir: 'knowledge' },
   } as unknown as RunInvocationInputs['config']
   const configContent = JSON.stringify(config)
@@ -225,12 +230,72 @@ it('answers no test timeout when the merge holds none or one that is not a posit
     expect(resolveMemberRunSettings({ test: { timeout: { test } } }, {})).not.toHaveProperty('testTimeout')
   }
   expect(resolveMemberRunSettings({ suite: { timeout: { test: 10000 } }, test: { timeout: { test: 3000 } } }, {}))
-    .toEqual({ retries: 0, testTimeout: 3000 })
+    .toEqual({ retries: 0, video: 'always', testTimeout: 3000 })
 })
 
 it('answers 0 for a retry count that is not a whole number of 0 or more', () => {
   for (const retries of ['2', 1.5, -1]) {
-    expect(resolveMemberRunSettings({ test: { retries } }, {})).toEqual({ retries: 0 })
+    expect(resolveMemberRunSettings({ test: { retries } }, {})).toEqual({ retries: 0, video: 'always' })
   }
-  expect(resolveMemberRunSettings({ project: { retries: 3 } }, {})).toEqual({ retries: 3 })
+  expect(resolveMemberRunSettings({ project: { retries: 3 } }, {})).toEqual({ retries: 3, video: 'always' })
+})
+
+const recordingSetup = () => ({ enabled: true, videoDir: join(root, '.agent-qa', 'recording-staging') })
+const setupRecording = () => boundary.setups.mock.calls[0]?.[0].recording
+
+for (const path of ['suite', 'direct'] as const) {
+  const run = (use: Record<string, unknown> | undefined, projectUse: Record<string, unknown> = {}) =>
+    path === 'direct' ? runDirect(use, projectUse) : runSuite([use], undefined, projectUse)
+
+  it(`on the ${path} path, hands the runner always and records when no file sets a video mode`, async () => {
+    await run(undefined)
+    expect(boundary.video).toHaveBeenCalledExactlyOnceWith('always')
+    expect(setupRecording()).toEqual(recordingSetup())
+    expect(boundary.start).toHaveBeenCalledOnce()
+  })
+
+  it(`on the ${path} path, a project set to never records nothing and sets the adapter up without recording`, async () => {
+    await run(undefined, { video: 'never' })
+    expect(boundary.video).toHaveBeenCalledExactlyOnceWith('never')
+    expect(boundary.setups).toHaveBeenCalled()
+    expect(setupRecording()).toBeUndefined()
+    expect(boundary.start).not.toHaveBeenCalled()
+  })
+
+  it(`on the ${path} path, a test that sets always in a project set to never is recorded`, async () => {
+    await run({ video: 'always' }, { video: 'never' })
+    expect(boundary.video).toHaveBeenCalledExactlyOnceWith('always')
+    expect(setupRecording()).toEqual(recordingSetup())
+    expect(boundary.start).toHaveBeenCalledOnce()
+  })
+}
+
+it("hands each suite member its own video mode, else the suite's, and records when any member wants video", async () => {
+  await runSuite([{ video: 'never' }, undefined], { video: 'on-failure' })
+  expect(boundary.video.mock.calls).toEqual([['never'], ['on-failure']])
+  expect(setupRecording()).toEqual(recordingSetup())
+  expect(boundary.start).toHaveBeenCalledOnce()
+})
+
+it("in a project set to never, a suite member that sets always is recorded alone", async () => {
+  await runSuite([{ video: 'always' }, undefined], undefined, { video: 'never' })
+  expect(boundary.video.mock.calls).toEqual([['always'], ['never']])
+  expect(setupRecording()).toEqual(recordingSetup())
+  expect(boundary.start).toHaveBeenCalledOnce()
+})
+
+it("on the direct path, a test's own video mode beats the project's", async () => {
+  await runDirect({ video: 'on-failure' }, { video: 'never' })
+  expect(boundary.video).toHaveBeenCalledExactlyOnceWith('on-failure')
+})
+
+it('answers each video mode the merge holds, and the default for any other value', () => {
+  for (const video of VIDEO_MODES) {
+    expect(resolveMemberRunSettings({ project: { video } }, {}).video).toBe(video)
+  }
+  for (const video of [undefined, 'on', 'off', true, false, 1]) {
+    expect(resolveMemberRunSettings({ test: { video } }, {}).video).toBe(DEFAULT_VIDEO_MODE)
+  }
+  expect(resolveMemberRunSettings({ project: { video: 'never' }, suite: { video: 'always' }, test: { video: 'on-failure' } }, {}).video)
+    .toBe('on-failure')
 })

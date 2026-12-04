@@ -1,4 +1,6 @@
 // A member's run settings from one merge of the project's, the suite's and the test's `use`, flags last.
+import { DEFAULT_VIDEO_MODE, VIDEO_MODES } from '@vostride/agent-qa-schema'
+import type { VideoMode } from '@vostride/agent-qa-schema'
 import { mergeUseBlocks } from '../config.js'
 
 export interface MemberUseBlocks {
@@ -9,6 +11,7 @@ export interface MemberUseBlocks {
 
 export interface MemberRunSettings {
   retries: number
+  video: VideoMode
   testTimeout?: number
 }
 
@@ -29,9 +32,13 @@ export function resolveMemberRunSettings(
     flags,
   )
   const retries = merged['retries']
+  const video = merged['video']
   const testTimeout = asRecord(merged['timeout'])?.['test']
   return {
     retries: typeof retries === 'number' && Number.isInteger(retries) && retries >= 0 ? retries : 0,
+    video: (VIDEO_MODES as readonly unknown[]).includes(video)
+      ? (video as VideoMode)
+      : DEFAULT_VIDEO_MODE,
     ...(typeof testTimeout === 'number' && Number.isFinite(testTimeout) && testTimeout > 0
       ? { testTimeout }
       : {}),
