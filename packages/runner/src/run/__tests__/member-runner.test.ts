@@ -340,6 +340,121 @@ describe('runMemberTest — attempt begin and end', () => {
   })
 })
 
+// ---- what ends a test's attempts ------------------------------------------
+
+describe('runMemberTest — what ends a test attempts', () => {
+  it('a cancelled attempt is not followed by another', async () => {
+    const ac = new AbortController()
+    const sink = makeSink()
+    const begin = vi.fn(async (): Promise<AttemptStart> => ({}))
+    const rec = recordingExecuteStep(() => {
+      ac.abort(new Error('The run was cancelled before this test finished.'))
+      return stepResult()
+    })
+    const result = await runMemberTest(member(), baseConfig({
+      retries: 2,
+      sink: sink.sink,
+      executeStep: rec.fn,
+      abortSignal: ac.signal,
+      beginAttempt: begin,
+    }))
+    expect(result.status).toBe('cancelled')
+    expect(result.retryCount).toBe(0)
+    expect(sink.testRetryScheduled).toEqual([])
+    expect(begin).toHaveBeenCalledOnce()
+    expect(rec.instructions).toHaveLength(1)
+  })
+
+  const unchangeable: [string, Partial<TestResult>][] = [
+    ['marked noRetry', { noRetry: true }],
+    ['with no browser or session to be had', {
+      infrastructure: { cause: 'session-unavailable', message: 'No browser could be started.' },
+    }],
+    ['refused on its remote', {
+      infrastructure: { cause: 'remote-refused', message: 'The remote refused the session.' },
+    }],
+  ]
+  for (const [label, fields] of unchangeable) {
+    it(`ends the attempts after a begin answers a failed result ${label}, with retries left`, async () => {
+      const sink = makeSink()
+      const started = failedStart(fields)
+      const begin = vi.fn(async (): Promise<AttemptStart> => ({ failed: started }))
+      const end = vi.fn(async () => {})
+      const result = await runMemberTest(member(), baseConfig({
+        retries: 2,
+        sink: sink.sink,
+        beginAttempt: begin,
+        endAttempt: end,
+      }))
+      expect(begin).toHaveBeenCalledOnce()
+      expect(end).toHaveBeenCalledExactlyOnceWith(0, started)
+      expect(sink.testRetryScheduled).toEqual([])
+      expect(result).toMatchObject({ ...fields, status: 'failed', retryCount: 0 })
+      expect(result.firstFailedAttempt).toBeUndefined()
+    })
+  }
+
+  it('runs a test again after its session disconnected, while retries are left', async () => {
+    const adapter = makeAdapter({ isBrowserDisconnected: false })
+    const flags = adapter as unknown as { isBrowserDisconnected: boolean }
+    const rec = recordingExecuteStep((call) => {
+      flags.isBrowserDisconnected = call === 0
+      return stepResult()
+    })
+    const result = await runMemberTest(member(), baseConfig({
+      adapter,
+      retries: 1,
+      executeStep: rec.fn,
+    }))
+    expect(rec.instructions).toHaveLength(2)
+    expect(result.status).toBe('passed')
+    expect(result.retryCount).toBe(1)
+    expect(result.firstFailedAttempt?.result.infrastructure?.cause).toBe('session-disconnected')
+  })
+
+  it('does not run a passed test again when its after-pass step fails it', async () => {
+    const begin = vi.fn(async (): Promise<AttemptStart> => ({}))
+    const rec = recordingExecuteStep([stepResult()])
+    const result = await runMemberTest(member(), baseConfig({
+      retries: 2,
+      executeStep: rec.fn,
+      beginAttempt: begin,
+      afterPass: async (passed) => ({ ...passed, status: 'failed', failureSummary: 'after pass' }),
+    }))
+    expect(begin).toHaveBeenCalledOnce()
+    expect(rec.instructions).toHaveLength(1)
+    expect(result.status).toBe('failed')
+    expect(result.retryCount).toBe(0)
+  })
+
+  it('reads a retry count that is not a finite number of 0 or more as no retry', async () => {
+    for (const retries of [Number.NaN, Number.POSITIVE_INFINITY, -1]) {
+      const rec = recordingExecuteStep([stepResult({ status: 'failed', error: 'boom' })])
+      const result = await runMemberTest(member(), baseConfig({ retries, executeStep: rec.fn }))
+      expect(rec.instructions).toHaveLength(1)
+      expect(result.status).toBe('failed')
+      expect(result.retryCount).toBe(0)
+    }
+  })
+
+  it('gives the number of the last attempt that ran as the retry count when the attempts end early', async () => {
+    const sink = makeSink()
+    const rec = recordingExecuteStep([stepResult({ status: 'failed', error: 'boom' })])
+    const result = await runMemberTest(member(), baseConfig({
+      retries: 3,
+      sink: sink.sink,
+      executeStep: rec.fn,
+      beginAttempt: async (attempt): Promise<AttemptStart> =>
+        attempt === 1 ? { failed: failedStart({ noRetry: true }) } : {},
+    }))
+    expect(sink.testRetryScheduled.map(r => r.attempt)).toEqual([1])
+    expect(result.status).toBe('failed')
+    expect(result.noRetry).toBe(true)
+    expect(result.retryCount).toBe(1)
+    expect(result.firstFailedAttempt?.attempt).toBe(0)
+  })
+})
+
 // ---- timeout / abort ------------------------------------------------------
 
 describe('runMemberTest — timeout & cancellation', () => {

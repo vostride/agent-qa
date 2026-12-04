@@ -50,6 +50,7 @@ import { redactSecretValue } from '@vostride/agent-qa-ctrl'
 import { parseHookInline, stripHookInline, parseRunJSInline, parseAppiumInline } from './inline-steps.js'
 import { generateFailureSummary } from './failure-summary.js'
 import { deriveMemberOutcome } from './verdict.js'
+import { mayStartAnotherAttempt } from './retry-rule.js'
 import { describeBoundSurface } from '../tools/builder.js'
 import { defaultRegistry } from '../tools/index.js'
 import { createStepReadFinalizer } from './step-read-finalization.js'
@@ -1108,12 +1109,13 @@ export async function runMemberTest(
       : {}),
     toolSchemaDigest,
   })
-  const maxRetries = config.retries ?? 0
-  let lastResult: TestResult | undefined
+  // The rule alone ends the loop, so a count it cannot compare reads as no retry.
+  const retries = config.retries ?? 0
+  const maxRetries = Number.isFinite(retries) && retries > 0 ? Math.floor(retries) : 0
   let firstFailedAttempt: TestResult['firstFailedAttempt']
   let previousFailureSummary: string | undefined
 
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+  for (let attempt = 0; ; attempt++) {
     if (attempt > 0) {
       config.sink.testRetryScheduled({
         testId: member.testId,
@@ -1141,10 +1143,16 @@ export async function runMemberTest(
     const result = passedAttempt && config.afterPass
       ? await config.afterPass(attemptResult)
       : attemptResult
+    const outcome = deriveMemberOutcome(result)
     // A test that passed is not run again when afterPass fails it.
-    const willRetry = !passedAttempt && attempt < maxRetries
+    const willRetry = !passedAttempt && mayStartAnotherAttempt({
+      attempt,
+      maxRetries,
+      cancelled: config.abortSignal.aborted,
+      members: [{ result, outcome, quarantined: false }],
+    })
     // A healed test's status is passed, so on-failure reads the derived outcome.
-    const plainPass = deriveMemberOutcome(result) === 'passed'
+    const plainPass = outcome === 'passed'
     const entry = settleMemberRecording(recording, config,
       willRetry || (config.video === 'on-failure' && plainPass))
     if (config.endAttempt) {
@@ -1153,24 +1161,18 @@ export async function runMemberTest(
       } catch {}
     }
 
-    if (passedAttempt) {
+    if (!willRetry) {
       return {
         ...result, recording: entry, duration: performance.now() - startTime, retryCount: attempt,
         ...(firstFailedAttempt !== undefined ? { firstFailedAttempt } : {}),
       }
     }
 
-    if (firstFailedAttempt === undefined && result.status === 'failed' && attempt < maxRetries) {
+    if (firstFailedAttempt === undefined && result.status === 'failed') {
       // Detach before another attempt can mutate evidence; only one attempt is retained.
       const { firstFailedAttempt: _nested, ...original } = result
       firstFailedAttempt = { attempt, result: structuredClone(original) }
     }
-    lastResult = { ...result, ...(!willRetry ? { recording: entry } : {}) }
     previousFailureSummary = result.failureSummary || undefined
-  }
-
-  return {
-    ...lastResult!, duration: performance.now() - startTime, retryCount: maxRetries,
-    ...(firstFailedAttempt !== undefined ? { firstFailedAttempt } : {}),
   }
 }
