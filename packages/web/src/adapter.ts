@@ -1071,27 +1071,17 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     this.screencastChain = Promise.resolve()
   }
 
-  // Everything before the browser goes: recording, screencast, capture, the context's routes,
-  // offline mode, throttle and dialog arm, and on a remote the pages and context agent-qa opened.
+  // Everything before the browser goes. The context's half (releaseContextState) ends what was
+  // bound to this context and keeps the recording config; the run's end then drops that config,
+  // so no recording is offered after cleanup, and on a remote closes the pages and context
+  // agent-qa opened.
   private async releaseSession(): Promise<void> {
     const remote = this.remote
     const context = this.context
     const ownsContext = this.ownsContext
     const borrowedPages = this.borrowedPages
-    try { await this.recordingCapability?.stop() } catch { /* best-effort */ }
-    this.recordingCapability = undefined
+    await this.releaseContextState(context)
     this.recordingConfig = undefined
-    // Clear the consumer first so a queued re-bind no-ops; stop the screencast while CDP is up.
-    this.screencastOnFrame = null
-    await this.stopWithdrawnSnapshot()
-    try { await this.screencastCapability?.stop() } catch { /* best-effort */ }
-    this.screencastCapability = null
-    // Close the clipboard read-back probe context before the browser goes.
-    try { await this.operationCapture?.dispose() } catch { /* best-effort */ }
-    // Undo routes, offline mode, the throttle and the dialog arm before closing.
-    await this.undoContextLeaks(context, undefined)
-    await disposeEpoch(this.epoch)
-    this.epoch = undefined
     // A remote browser is not ours: close only our pages and context; the caller disconnects.
     if (remote !== undefined && context) {
       if (ownsContext) {
@@ -1103,6 +1093,26 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
         }
       }
     }
+  }
+
+  // Ends recording, screencast, capture, the context's routes, offline mode, throttle and dialog
+  // arm, the observation epoch, the last refs and the page logs. Each step is best-effort.
+  private async releaseContextState(context: BrowserContext | null): Promise<void> {
+    try { await this.recordingCapability?.stop() } catch { /* best-effort */ }
+    this.recordingCapability = undefined
+    // Clear the consumer first so a queued re-bind no-ops; stop the screencast while CDP is up.
+    this.screencastOnFrame = null
+    await this.stopWithdrawnSnapshot()
+    try { await this.screencastCapability?.stop() } catch { /* best-effort */ }
+    this.screencastCapability = null
+    // Close the clipboard read-back probe context before the browser goes.
+    try { await this.operationCapture?.dispose() } catch { /* best-effort */ }
+    // Undo routes, offline mode, the throttle and the dialog arm before closing.
+    await this.undoContextLeaks(context, undefined)
+    await disposeEpoch(this.epoch)
+    this.epoch = undefined
+    this.lastRefs = {}
+    this.pageLogBuffers.clear()
   }
 
   // Undoes routes, offline mode, the throttle and the dialog arm, and nothing else: the page, its
