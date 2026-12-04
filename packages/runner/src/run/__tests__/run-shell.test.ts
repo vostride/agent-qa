@@ -954,6 +954,70 @@ describe('run lifecycle emission (spec §2.2)', () => {
 
 // ---- Cancellation ----------------------------------------------------------
 
+describe('a warning a test\'s executor records', () => {
+  function warningExecutor(code: string, message: string, result?: TestResult): MemberTestExecutor {
+    return async (member, ctx) => {
+      if (member.testId === 'a') ctx.warn?.(code, message)
+      return result !== undefined && member.testId === 'a' ? result : passResult(member.testId)
+    }
+  }
+
+  it('ctx.warn puts one runWarning with its code and message on the bus, before the test finishes', async () => {
+    const session = startRun(
+      baseConfig({ executor: warningExecutor('some-code', 'A sentence about test a.') }),
+    )
+    const events = drain(session)
+    await done(session)
+
+    const warnings = events.filter((e) => e.type === 'runWarning')
+    expect(warnings.map((e) => e.payload)).toEqual([
+      { code: 'some-code', message: 'A sentence about test a.' },
+    ])
+    const finishedA = events.findIndex(
+      (e) => e.type === 'testFinished' && (e.payload as { testId: string }).testId === 'a',
+    )
+    expect(events.indexOf(warnings[0])).toBeLessThan(finishedA)
+  })
+
+  it('masks a declared secret in the message ctx.warn records', async () => {
+    const SECRET = 'SECRET-WARN-QZ'
+    const session = startRun(
+      baseConfig({
+        secretRedactor: new SecretRedactor(new SecretStore({ SECRET_WARN: SECRET })),
+        executor: warningExecutor('some-code', `Could not reach ${SECRET} after test a.`),
+      }),
+    )
+    const events = drain(session)
+    await done(session)
+
+    const warning = events.find((e) => e.type === 'runWarning')
+    const message = (warning?.payload as { message: string }).message
+    expect(message).not.toContain(SECRET)
+    expect(message).toContain('after test a.')
+  })
+
+  it('a warning from ctx.warn leaves every test\'s outcome and the run\'s verdict as they were', async () => {
+    const outcomesOf = async (executor: MemberTestExecutor) => {
+      const session = startRun(baseConfig({ executor }))
+      const events = drain(session)
+      const { verdict } = await done(session)
+      const outcomes = events
+        .filter((e) => e.type === 'testFinished')
+        .map((e) => (e.payload as { testId: string; outcome: string }))
+        .map(({ testId, outcome }) => ({ testId, outcome }))
+      return { verdict, outcomes }
+    }
+
+    for (const result of [passResult('a'), failResult('a', 'the button was not there')]) {
+      const warned = await outcomesOf(warningExecutor('some-code', 'a sentence', result))
+      const silent = await outcomesOf(async (member) =>
+        member.testId === 'a' ? result : passResult(member.testId),
+      )
+      expect(warned).toEqual(silent)
+    }
+  })
+})
+
 describe('run-level cancel', () => {
   it('session.cancel() aborts the active member, skips the rest, aggregates cancelled', async () => {
     const calls: string[] = []
