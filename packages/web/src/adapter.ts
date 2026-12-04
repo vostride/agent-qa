@@ -133,6 +133,9 @@ async function settlesWithin(step: () => unknown, ms: number | undefined): Promi
   }
 }
 
+// What a reused context is reset to when no saved login is configured: no cookies, no storage.
+const EMPTY_STORAGE_STATE = { cookies: [], origins: [] }
+
 // The reset that removes a throttle set through a page's CDP session.
 const NO_THROTTLE = { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }
 
@@ -547,8 +550,6 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     if (this.browser === null) throw new Error('WebPlatformAdapter has no browser to open')
     const config = this.keptConfig()
     const remote = this.remote
-    const browserName = this.browserName
-    const headless = config.browser?.headless ?? true
     const viewport = config.browser?.viewport ?? { width: 1280, height: 720 }
     const storageStatePath = config.authState?.storageStatePath
     const authState = storageStatePath ? await readAuthStateFile(storageStatePath) : undefined
@@ -576,11 +577,27 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       this.ownsContext = true
       this.borrowedPages = new Set()
     }
+    await this.readySession()
+  }
+
+  // What the context gets once it is agent-qa's to use: the timeout, the clipboard grant on a
+  // context of its own, the init script, a first page, the listeners, the capture and the place,
+  // and on a remote the heartbeat.
+  private async readySession(): Promise<void> {
+    if (this.browser === null || this.context === null) {
+      throw new Error('WebPlatformAdapter has no context to ready')
+    }
+    const config = this.keptConfig()
+    const remote = this.remote
+    const browserName = this.browserName
+    const headless = config.browser?.headless ?? true
+    const viewport = config.browser?.viewport ?? { width: 1280, height: 720 }
+    const reused = !this.ownsContext
     this.navigationTimeoutMs = config.timeouts?.navigation ?? DEFAULT_NAVIGATION_TIMEOUT_MS
     this.context.setDefaultNavigationTimeout(this.navigationTimeoutMs)
 
     // Chromium only: Firefox and WebKit reject it. A borrowed context keeps no grant of ours.
-    if (browserName === 'chromium' && reused === undefined) {
+    if (browserName === 'chromium' && !reused) {
       await this.context.grantPermissions(['clipboard-write'])
     }
 
@@ -591,7 +608,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       Object.defineProperty(navigator, 'webdriver', { get: () => false })
     })
 
-    const page = await this.newRestoredPage(reused === undefined ? undefined : viewport)
+    const page = await this.newRestoredPage(reused ? viewport : undefined)
     this.setActivePage(page)
     if (remote !== undefined) {
       const platform = await page.evaluate(() => navigator.platform)
@@ -602,11 +619,14 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     if (remote !== undefined) {
       // Headedness is the remote's, so the clipboard is never read back there.
       if (browserName === 'chromium') {
-        this.operationCapture = new OperationCapture({
-          headless: false,
-          downloads: remote.protocol === 'playwright',
-        })
-        await this.operationCapture.attach(this.context)
+        // A reused context reset in place keeps its capture: a context exposes a binding once.
+        if (this.operationCapture === null) {
+          this.operationCapture = new OperationCapture({
+            headless: false,
+            downloads: remote.protocol === 'playwright',
+          })
+          await this.operationCapture.attach(this.context)
+        }
         this.operationCaptureSupport = {
           download: remote.protocol === 'playwright',
           clipboard: false,
@@ -1209,21 +1229,22 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     }
   }
 
-  // A remote session is billed and limited, so a live one is kept and the session replaced is the
-  // context: the hook for a replaced session is not called. A silent remote may never answer, so
+  // A remote session is billed and limited, so a live one is kept and only its context is new:
+  // the hook for a replaced session is not called. A reused default context is reset in place,
+  // since closing it drops the service's whole connection. A silent remote may never answer, so
   // the end of the old context and the opening of the new one each run inside the remote bound.
   private async freshRemoteAttempt(remote: RemoteBrowserConfig): Promise<FreshAttemptResult> {
     // The latched flags, not isConnected(), which can lag the disconnect.
     const gone = this.browser === null || this.disconnected || this.leaseEnded !== undefined
-    if (!gone && this.ownsContext) {
+    if (!gone) {
       this.heartbeat?.stop()
       this.heartbeat = undefined
-      if (
-        (await settlesWithin(() => this.endContext(), REMOTE_CLEANUP_BOUND_MS)) &&
-        (await settlesWithin(() => this.openSession(), REMOTE_CLEANUP_BOUND_MS))
-      ) {
-        return { ok: true, sessionReplaced: false }
-      }
+      const fresh = this.ownsContext
+        ? (await settlesWithin(() => this.endContext(), REMOTE_CLEANUP_BOUND_MS)) &&
+          (await settlesWithin(() => this.openSession(), REMOTE_CLEANUP_BOUND_MS))
+        : (await settlesWithin(() => this.resetReusedContext(), REMOTE_CLEANUP_BOUND_MS)) &&
+          (await settlesWithin(() => this.readySession(), REMOTE_CLEANUP_BOUND_MS))
+      if (fresh) return { ok: true, sessionReplaced: false }
     }
     return attemptUnavailable(
       scrubRemoteEndpoint(
@@ -1231,6 +1252,28 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
         remote,
       ),
     )
+  }
+
+  // Resets a remote's reused default context without closing it: the context's release, agent-qa's
+  // init script and its own pages go, and the storage is set to the saved login or to nothing. The
+  // service's own pages, the HTTP cache and service workers are left as they are.
+  private async resetReusedContext(): Promise<void> {
+    const context = this.context
+    if (context === null) throw new Error('WebPlatformAdapter has no context to reset')
+    const borrowedPages = this.borrowedPages
+    try { await this.releaseContextState(context) } catch { /* best-effort */ }
+    this.page = null
+    const script = this.webdriverScript
+    this.webdriverScript = undefined
+    try { await script?.dispose() } catch { /* best-effort */ }
+    for (const page of context.pages()) {
+      if (borrowedPages.has(page)) continue
+      try { await page.close() } catch { /* best-effort */ }
+    }
+    const storageStatePath = this.keptConfig().authState?.storageStatePath
+    const authState = storageStatePath ? await readAuthStateFile(storageStatePath) : undefined
+    this.sessionStorageEntries = authState?.sessionStorage ?? new Map()
+    await context.setStorageState(authState?.playwright ?? EMPTY_STORAGE_STATE)
   }
 
   // Drops the old browser first, so its late disconnect cannot mark the new one, then launches

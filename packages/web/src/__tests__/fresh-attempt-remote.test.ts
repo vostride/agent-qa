@@ -1,11 +1,16 @@
-import type { ActionsFor, RemoteBrowserConfig } from '@vostride/agent-qa-ctrl/adapter'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import type { ActionsFor, PlatformConfig, RemoteBrowserConfig } from '@vostride/agent-qa-ctrl/adapter'
 import { InfrastructureOutcomeSchema } from '@vostride/agent-qa-schema'
+import { chromium } from 'playwright-core'
 import type { Browser, Page } from 'playwright-core'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { REMOTE_CLEANUP_BOUND_MS, WebPlatformAdapter } from '../adapter.js'
 import type { WebPlatformAdapterOptions } from '../adapter.js'
-import { readDraft, startLeakPages } from './fixtures/outcome-pages.js'
+import { readDraft, readGreeting, SITE_GREETING, startLeakPages } from './fixtures/outcome-pages.js'
 import type { LeakPages } from './fixtures/outcome-pages.js'
 import {
   refuseWithoutChromium,
@@ -20,13 +25,19 @@ const CELL_TIMEOUT_MS = 90_000
 const SHORT_HEARTBEAT_MS = 100
 const ATTEMPTS = 3
 const ADDRESS = /127\.0\.0\.1|localhost|:\/\//
+const MOCKED_GREETING = '{"from":"mock"}'
 
-type RemoteKind = 'a Playwright server' | 'a CDP browser in a new context'
+type RemoteKind =
+  | 'a Playwright server'
+  | 'a CDP browser in a new context'
+  | 'a CDP browser in its reused default context'
 
 interface Scene {
   readonly remote: RemoteBrowserConfig
   readonly proxy: CountingProxy
   readonly cdp?: CdpBrowser
+  // The page the service had open before agent-qa connected, on a reused context only.
+  readonly servicePage?: string
 }
 
 // What a page script reads; the package's tsconfig has no DOM lib.
@@ -36,11 +47,13 @@ interface PageGlobals {
 
 describe('a fresh attempt on a live remote session', () => {
   let pages: LeakPages
+  let folder = ''
   const opened: Array<() => Promise<void>> = []
 
   beforeAll(async () => {
     refuseWithoutChromium()
     pages = await startLeakPages()
+    folder = await mkdtemp(join(tmpdir(), 'agent-qa-fresh-attempt-remote-'))
   })
 
   afterEach(async () => {
@@ -50,6 +63,7 @@ describe('a fresh attempt on a live remote session', () => {
 
   afterAll(async () => {
     await pages.close()
+    await rm(folder, { recursive: true, force: true })
   })
 
   async function sceneOn(kind: RemoteKind): Promise<Scene> {
@@ -71,6 +85,19 @@ describe('a fresh attempt on a live remote session', () => {
     }
     const cdp = await startCdpBrowser()
     opened.push(() => cdp.close())
+    const reuse = kind === 'a CDP browser in its reused default context'
+    let servicePage: string | undefined
+    if (reuse) {
+      servicePage = pages.url('/other?opened-by=service')
+      const service = await chromium.connectOverCDP(cdp.endpoint, { timeout: CONNECT_TIMEOUT_MS })
+      try {
+        const [first] = service.contexts()
+        if (first === undefined) throw new Error('the CDP browser has no context')
+        await (await first.newPage()).goto(servicePage)
+      } finally {
+        await service.close()
+      }
+    }
     const proxy = await startCountingProxy(cdp.port)
     opened.push(() => proxy.close())
     return {
@@ -81,18 +108,20 @@ describe('a fresh attempt on a live remote session', () => {
         protocol: 'cdp',
         url: `http://127.0.0.1:${String(proxy.port)}`,
         connectTimeoutMs: CONNECT_TIMEOUT_MS,
-        context: 'new',
+        context: reuse ? 'reuse' : 'new',
       },
+      ...(servicePage === undefined ? {} : { servicePage }),
     }
   }
 
   async function connected(
     remote: RemoteBrowserConfig,
     options: WebPlatformAdapterOptions = {},
+    config: Partial<PlatformConfig> = {},
   ): Promise<WebPlatformAdapter> {
     const adapter = new WebPlatformAdapter(options)
     opened.push(() => adapter.cleanup())
-    await adapter.setup({ platform: 'web', browser: { name: 'chromium', remote } })
+    await adapter.setup({ platform: 'web', browser: { name: 'chromium', remote }, ...config })
     await act(adapter, { type: 'navigate', to: 'url', url: pages.url('/') })
     return adapter
   }
@@ -135,6 +164,10 @@ describe('a fresh attempt on a live remote session', () => {
       ;(globalThis as unknown as PageGlobals).localStorage.setItem('draft', 'left by attempt 1')
     })
     expect(await readDraft(page)).toBe('left by attempt 1')
+  }
+
+  function cookieNames(cookies: ReadonlyArray<{ name: string }>): string[] {
+    return cookies.map((cookie) => cookie.name)
   }
 
   const kinds: RemoteKind[] = ['a Playwright server', 'a CDP browser in a new context']
@@ -232,5 +265,109 @@ describe('a fresh attempt on a live remote session', () => {
     expect(result.outcome.cause).toBe('session-unavailable')
     expect(result.outcome.message).not.toMatch(ADDRESS)
     expect(proxy.sessions()).toBe(1)
+  }, CELL_TIMEOUT_MS)
+
+  // Closing a reused default context drops the service's whole connection, so it is reset in
+  // place. The stated limit: the HTTP cache and service workers are not reset.
+  it('resets a reused default context in place, never closes it, and leaves the service page open', async () => {
+    const { remote, proxy, servicePage } = await sceneOn('a CDP browser in its reused default context')
+    const adapter = await connected(remote)
+    const page = pageOf(adapter)
+    const context = page.context()
+    const service = context.pages().find((open) => open.url() === servicePage)
+    if (service === undefined) throw new Error('the service page is not in the reused context')
+    let closed = false
+    context.on('close', () => {
+      closed = true
+    })
+    const beforeSessionReplaced = vi.fn(async () => undefined)
+
+    expect(await adapter.startFreshAttempt({ beforeSessionReplaced })).toEqual({
+      ok: true,
+      sessionReplaced: false,
+    })
+
+    const fresh = pageOf(adapter)
+    expect(fresh.context()).toBe(context)
+    expect(closed).toBe(false)
+    expect(page.isClosed()).toBe(true)
+    expect(fresh).not.toBe(page)
+    expect(fresh.isClosed()).toBe(false)
+    expect(service.isClosed()).toBe(false)
+    expect(service.url()).toBe(servicePage)
+    expect(context.pages()).toEqual(expect.arrayContaining([service, fresh]))
+    expect(context.pages()).toHaveLength(2)
+    expect(adapter.isBrowserDisconnected).toBe(false)
+    expect(beforeSessionReplaced).not.toHaveBeenCalled()
+    await act(adapter, { type: 'navigate', to: 'url', url: pages.url('/') })
+    expect(proxy.sessions()).toBe(1)
+  }, CELL_TIMEOUT_MS)
+
+  it('on a reused default context with no saved login drops the cookies and storage of the failed attempt', async () => {
+    const { remote } = await sceneOn('a CDP browser in its reused default context')
+    const adapter = await connected(remote)
+    const origin = new URL(pages.url('/')).origin
+    await act(adapter, { type: 'setCookies', cookies: [{ name: 'cart', value: 'three-items' }] })
+    await leaveDraft(pageOf(adapter))
+    expect(cookieNames(await pageOf(adapter).context().cookies(origin))).toEqual(['cart'])
+
+    expect(await adapter.startFreshAttempt()).toEqual({ ok: true, sessionReplaced: false })
+
+    await act(adapter, { type: 'navigate', to: 'url', url: pages.url('/') })
+    const fresh = pageOf(adapter)
+    expect(cookieNames(await fresh.context().cookies(origin))).toEqual([])
+    expect(await readDraft(fresh)).toBeNull()
+  }, CELL_TIMEOUT_MS)
+
+  it('on a reused default context applies the saved login again and drops a cookie the failed attempt added', async () => {
+    const storageStatePath = join(folder, 'saved-login.json')
+    await writeFile(storageStatePath, JSON.stringify({
+      cookies: [{
+        name: 'saved-session',
+        value: 'made-up-saved-value',
+        domain: 'localhost',
+        path: '/',
+        expires: -1,
+        httpOnly: false,
+        secure: false,
+        sameSite: 'Lax',
+      }],
+      origins: [],
+    }))
+    const { remote } = await sceneOn('a CDP browser in its reused default context')
+    const adapter = await connected(remote, {}, {
+      authState: {
+        version: 2,
+        kind: 'web',
+        targetName: 'made-up-target',
+        stateName: 'made-up-state',
+        capturedAt: '2026-01-01T00:00:00.000Z',
+        storageStatePath,
+      },
+    })
+    const origin = new URL(pages.url('/')).origin
+    const context = pageOf(adapter).context()
+    expect(cookieNames(await context.cookies(origin))).toEqual(['saved-session'])
+    await context.clearCookies({ name: 'saved-session' })
+    await context.addCookies([{ name: 'cart', value: 'made-up-cart-value', url: origin }])
+
+    expect(await adapter.startFreshAttempt()).toEqual({ ok: true, sessionReplaced: false })
+
+    expect(pageOf(adapter).context()).toBe(context)
+    expect(cookieNames(await context.cookies(origin))).toEqual(['saved-session'])
+  }, CELL_TIMEOUT_MS)
+
+  it('on a reused default context a route and offline mode do not act after the fresh attempt', async () => {
+    const { remote } = await sceneOn('a CDP browser in its reused default context')
+    const adapter = await connected(remote)
+    await act(adapter, { type: 'route', urlPattern: '**/api/greeting*', body: MOCKED_GREETING })
+    expect(await readGreeting(pageOf(adapter))).toBe(MOCKED_GREETING)
+    await act(adapter, { type: 'networkState', mode: 'offline' })
+
+    expect(await adapter.startFreshAttempt()).toEqual({ ok: true, sessionReplaced: false })
+
+    // The greeting comes from the site only when the route is gone and the context is online.
+    await act(adapter, { type: 'navigate', to: 'url', url: pages.url('/') })
+    expect(await readGreeting(pageOf(adapter))).toBe(SITE_GREETING)
   }, CELL_TIMEOUT_MS)
 })
