@@ -22,7 +22,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-function project(): { configPath: string; runId: string } {
+function project(extraTests: readonly PerTestOutcome[] = []): { configPath: string; runId: string } {
   const root = mkdtempSync(join(tmpdir(), 'agent-qa-runs-read-output-'))
   roots.push(root)
   const configPath = join(root, 'agent-qa.config.yaml')
@@ -44,7 +44,7 @@ function project(): { configPath: string; runId: string } {
     tests: [{
       testId: generateTestId(), testName: CRAFTED_NAME, filePath: 'tests/crafted.yaml', testIndex: 0,
       outcome: 'failed', steps: [],
-    } as unknown as PerTestOutcome],
+    } as unknown as PerTestOutcome, ...extraTests],
   }
   new FsHandoffStore({ root: join(root, '.agent-qa'), runId }).save(handoff)
   return { configPath, runId }
@@ -212,5 +212,51 @@ describe('agent-qa runs output off GitHub Actions', () => {
     expect(human.writes).toEqual([])
     expect(human.stdout).toBe(renderMarkOutcome(JSON.parse(json.stdout)))
     expect(json.stdout).toBe(JSON.stringify(JSON.parse(json.stdout)))
+  })
+})
+
+describe('agent-qa runs overview with an infrastructure outcome', () => {
+  const infrastructure = {
+    cause: 'session-unavailable' as const,
+    message: 'no browser could be started',
+    remote: { name: 'grid', protocol: 'webdriver', origin: 'https://grid.example.test' },
+  }
+  const refused = (): PerTestOutcome => ({
+    testId: generateTestId(), testName: 'never starts', filePath: 'tests/start.yaml', testIndex: 1,
+    outcome: 'failed', steps: [], infrastructure,
+  })
+
+  it('ends the test line with the cause and prints the message on the line beneath', async () => {
+    const test = refused()
+    const { configPath, runId } = project([test])
+
+    const lines = (await runs(configPath, ['overview', runId])).stdout.split('\n')
+
+    const at = lines.indexOf(`Test 1 · ${test.testId} · never starts · failed · infrastructure: session-unavailable`)
+    expect(at).toBeGreaterThan(0)
+    expect(lines[at + 1]).toBe('  no browser could be started')
+    expect(lines.join('\n')).not.toContain('grid.example.test')
+  })
+
+  it('prints the line of a test without the outcome as it did before', async () => {
+    const { configPath, runId } = project([refused()])
+
+    const { stdout } = await runs(configPath, ['overview', runId, '--json'])
+    const testId = (JSON.parse(stdout) as { tests: { testId: string }[] }).tests[0]!.testId
+    const lines = (await runs(configPath, ['overview', runId])).stdout.split('\n')
+
+    const at = lines.indexOf(`Test 0 · ${testId} · ${CRAFTED_NAME} · failed`)
+    expect(at).toBeGreaterThan(0)
+    expect(lines[at + 1]).toBe('')
+  })
+
+  it('runs overview --json carries the outcome on that test only', async () => {
+    const { configPath, runId } = project([refused()])
+
+    const { stdout } = await runs(configPath, ['overview', runId, '--json'])
+    const tests = (JSON.parse(stdout) as { tests: Record<string, unknown>[] }).tests
+
+    expect('infrastructure' in tests[0]!).toBe(false)
+    expect(tests[1]!.infrastructure).toEqual(infrastructure)
   })
 })
