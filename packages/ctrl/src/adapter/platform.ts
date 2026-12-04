@@ -6,6 +6,7 @@ import type {
   ActionsFor as SchemaActionsFor,
   BrowserConfig as FileBrowserConfig,
   DeviceConfig as FileDeviceConfig,
+  InfrastructureOutcome,
   LiveFrame,
   LiveStreamKind,
   Platform,
@@ -61,6 +62,20 @@ export interface OperationCaptureSupport {
   reason?: string
 }
 
+// The parts a live browser refused to undo, such as `'routes'` or `'offline'`.
+export interface MemberLeakUndo {
+  readonly notUndone: readonly string[]
+}
+
+export interface FreshAttemptHooks {
+  // Awaited just before the adapter gives up a session it is about to replace.
+  beforeSessionReplaced?(): Promise<void>
+}
+
+export type FreshAttemptResult =
+  | { readonly ok: true; readonly sessionReplaced: boolean }
+  | { readonly ok: false; readonly outcome: InfrastructureOutcome }
+
 // `remainingStepMs` is set only when a step deadline is armed.
 export interface ExecuteOptions {
   remainingStepMs?: number
@@ -86,6 +101,10 @@ export interface PlatformAdapter<P extends Platform = Platform> {
   peekNetworkLogs?(urlPattern?: string): NetworkLogEntry[]
   // Held, bounded download bytes; undefined when over the cap, evicted or disposed.
   readDownloadBytes?(sha256: string): Uint8Array | undefined
+  // Absent means the adapter has nothing a later test of the same session could inherit.
+  undoMemberLeaks?(): Promise<MemberLeakUndo>
+  // Absent means a later attempt runs on the session the earlier one left.
+  startFreshAttempt?(hooks?: FreshAttemptHooks): Promise<FreshAttemptResult>
 }
 
 export function assertNever(value: never): never {
