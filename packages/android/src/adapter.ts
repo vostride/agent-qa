@@ -7,6 +7,8 @@ import type {
   ActionsFor,
   ActionResult,
   ConsoleLogEntry,
+  FreshAttemptHooks,
+  FreshAttemptResult,
   PlatformAdapter,
   LiveStreamCapability,
   PlatformConfig,
@@ -23,6 +25,7 @@ import {
   createSnapshotLiveStream,
   isPluginRemote,
   REMOTE_RELEASE_BOUND_MS,
+  RemoteRefusalError,
 } from '@vostride/agent-qa-ctrl/adapter'
 import type {
   AppRegistryEntry,
@@ -163,6 +166,22 @@ function remoteOriginText(url: string): string {
 
 // A healthy server's delete may take longer than a signal's release, but far less than a command.
 const CLEANUP_RELEASE_BOUND_MS = 10 * REMOTE_RELEASE_BOUND_MS
+
+type FreshAttemptOutcome = Extract<FreshAttemptResult, { ok: false }>['outcome']
+
+function appSessionUnavailable(
+  reason: string,
+  remote?: FreshAttemptOutcome['remote'],
+): FreshAttemptResult {
+  return {
+    ok: false,
+    outcome: {
+      cause: 'session-unavailable',
+      message: `No app session could be started for this attempt. ${reason}`,
+      ...(remote === undefined ? {} : { remote }),
+    },
+  }
+}
 
 function withinBound(work: Promise<unknown>, boundMs: number): Promise<void> {
   return new Promise<void>((settled) => {
@@ -869,11 +888,59 @@ export class AndroidPlatformAdapter implements PlatformAdapter<'android'> {
     this.lastRefs = {}
     this.config = null
     this.consoleLogs = []
+    this.consoleDrainIndex = 0
     this.appPackage = null
     this.appPid = null
     this.appRegistry = null
     this.activeWebContext = null
     this.currentContext = null
+  }
+
+  // Starts the next attempt on a new app session, opened as setup opened the first and with the
+  // config it kept, so `appState` again decides whether the app's data is cleared. The session is
+  // deleted and a leased device goes back to its plugin before another is leased. It throws
+  // nothing: a session that cannot be had answers a typed failure and leaves nothing open.
+  async startFreshAttempt(hooks?: FreshAttemptHooks): Promise<FreshAttemptResult> {
+    const config = this.config
+    if (config === null) return appSessionUnavailable('The adapter was never set up.')
+    const previous = this.remote
+    const place = this.place
+    if (this.lease !== undefined && hooks?.beforeSessionReplaced !== undefined) {
+      const boundMs = this.options.timing?.cleanupReleaseBoundMs ?? CLEANUP_RELEASE_BOUND_MS
+      await withinBound(Promise.resolve().then(() => hooks.beforeSessionReplaced?.()), boundMs)
+    }
+    await this.cleanup()
+    try {
+      await this.setup(config)
+      return { ok: true, sessionReplaced: true }
+    } catch (error) {
+      const failed = this.freshAttemptFailed(error, previous, place)
+      await this.cleanup()
+      return failed
+    }
+  }
+
+  private freshAttemptFailed(
+    error: unknown,
+    previous: RemoteDeviceConfig | undefined,
+    place: RemotePlaceEvidence | undefined,
+  ): FreshAttemptResult {
+    const remotes = [this.remote, previous].filter((remote) => remote !== undefined)
+    const scrub = (text: string) =>
+      remotes.reduce((scrubbed, remote) => scrubDeviceEndpoint(scrubbed, remote), text)
+    const remote =
+      place?.place === 'remote'
+        ? { name: place.name, protocol: place.protocol, origin: place.origin }
+        : undefined
+    if (error instanceof RemoteRefusalError) {
+      const message = scrub(error.message)
+      return {
+        ok: false,
+        outcome: { cause: 'remote-refused', message, ...(remote === undefined ? {} : { remote }) },
+      }
+    }
+    const text = error instanceof Error ? error.message : String(error)
+    return appSessionUnavailable(scrub(text), remote)
   }
 
   // Whether we've ever successfully observed via a web context.

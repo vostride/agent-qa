@@ -429,6 +429,86 @@ describe('an Android device on a plugin remote', () => {
   })
 })
 
+describe('a fresh attempt on an Android device a plugin leased', () => {
+  it('runs the hook, deletes the session, releases the old lease, then acquires one new lease', async () => {
+    const server = await fakeServer()
+    const order: string[] = []
+    const leases = fakeLeases(answerAt(server), {
+      onRelease: () => order.push(`release after ${String(server.sessionsDeleted().length)} deleted`),
+    })
+    const source: RemoteLeaseSource = {
+      ...leases.source,
+      acquire(request) {
+        order.push('acquire')
+        return leases.source.acquire(request)
+      },
+    }
+    const adapter = adapterFor({ pluginSessions: source })
+    await adapter.setup(deviceOn(pluginRemote()))
+    const firstLease = adapter.remoteLease
+    let leaseInHook: RemoteLease | undefined
+
+    const result = await adapter.startFreshAttempt({
+      async beforeSessionReplaced() {
+        leaseInHook = adapter.remoteLease
+        order.push(`hook after ${String(server.sessionsDeleted().length)} deleted`)
+      },
+    })
+
+    expect(result).toEqual({ ok: true, sessionReplaced: true })
+    expect(order).toEqual([
+      'acquire',
+      'hook after 0 deleted',
+      'release after 1 deleted',
+      'acquire',
+    ])
+    expect(leaseInHook).toBe(firstLease)
+    expect(adapter.remoteLease).toBeDefined()
+    expect(adapter.remoteLease).not.toBe(firstLease)
+    expect(server.sessionsCreated()).toHaveLength(2)
+    expect(leases.started).toHaveBeenCalledTimes(2)
+    expect(adapter.placeEvidence).toMatchObject({ place: 'remote', name: 'stack', link: LINK })
+    await adapter.observe()
+
+    await adapter.cleanup()
+    expect(leases.release).toHaveBeenCalledTimes(2)
+    expect(server.sessionsDeleted()).toEqual(server.sessionsCreated())
+  })
+
+  it("answers that the remote refused, with the refusal's sentence, and holds no lease when the new session is refused", async () => {
+    const server = await fakeServer({
+      newSession: [
+        'ok',
+        {
+          status: 500,
+          json: {
+            value: { error: 'session not created', message: 'No device', stacktrace: '' },
+          },
+        },
+      ],
+    })
+    const leases = fakeLeases(answerAt(server))
+    const adapter = adapterFor({ pluginSessions: leases.source })
+    await adapter.setup(deviceOn(pluginRemote()))
+
+    const result = await adapter.startFreshAttempt()
+
+    expect(result).toEqual({
+      ok: false,
+      outcome: {
+        cause: 'remote-refused',
+        message: `Remote stack (appium ${server.origin}) refused a session for device galaxy-stack: No device.`,
+        remote: { name: 'stack', protocol: 'appium', origin: server.origin },
+      },
+    })
+    expect(leases.requests).toHaveLength(2)
+    expect(leases.release).toHaveBeenCalledTimes(2)
+    expect(adapter.remoteLease).toBeUndefined()
+    await adapter.cleanup()
+    expect(leases.release).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe('the app an Android device on a plugin remote installs', () => {
   const APP_PATH = '/builds/shop-android/shop.apk'
 
