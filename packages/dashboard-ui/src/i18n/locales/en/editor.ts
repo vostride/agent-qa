@@ -42,10 +42,6 @@ export default {
   'editor.yaml.use.mobile.appState': 'Preserve or reset app data for native mobile app runs',
   'editor.yaml.use.retries': 'How many times a failed run is retried: a whole number, 0 or more',
   'editor.yaml.use.video': 'Which tests keep their session video: always, on-failure or never',
-  'editor.yaml.meta': 'Test metadata',
-  'editor.yaml.meta.timeout': 'Test-level timeout override (e.g., "1m", "5m")',
-  'editor.yaml.meta.retries': 'Number of retries on failure',
-  'editor.yaml.meta.record': 'Enable video recording',
   'editor.yaml.matrix': 'Matrix expansion for running test across multiple configurations',
   'editor.yaml.matrix.dimensions':
     'Named dimension arrays for cartesian product (e.g., { browser: ["chromium", "firefox"] })',
@@ -161,7 +157,6 @@ export default {
   'editor.settings.video.always': 'Every test',
   'editor.settings.video.onFailure': 'Tests that did not pass',
   'editor.settings.video.never': 'No test',
-  'editor.settings.record': 'Record',
   'editor.steps.cancelling': 'Cancelling',
   'editor.steps.timeoutSummary': 'TIMEOUT: {{timeout}}',
   'editor.steps.subAction': 'Sub-action {{number}}',

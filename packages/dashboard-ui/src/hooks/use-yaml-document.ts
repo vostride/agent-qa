@@ -26,7 +26,7 @@ function pruneEmptyMaps(doc: Document): void {
   visit(doc.contents)
 }
 
-const TOP_LEVEL_ORDER = ['name', 'test-id', 'target', 'use', 'meta', 'context', 'steps']
+const TOP_LEVEL_ORDER = ['name', 'test-id', 'target', 'use', 'context', 'steps']
 
 function sortMapKeys(doc: Document): void {
   function visit(node: unknown, isRoot: boolean) {

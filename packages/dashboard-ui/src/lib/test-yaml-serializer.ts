@@ -1,6 +1,6 @@
 import { parseDocument, stringify, type Document, isMap } from 'yaml'
 
-const TOP_LEVEL_ORDER = ['name', 'test-id', 'target', 'use', 'meta', 'context', 'setup', 'steps', 'teardown']
+const TOP_LEVEL_ORDER = ['name', 'test-id', 'target', 'use', 'context', 'setup', 'steps', 'teardown']
 
 function sortMapKeys(doc: Document): void {
   function visit(node: unknown, isRoot: boolean) {

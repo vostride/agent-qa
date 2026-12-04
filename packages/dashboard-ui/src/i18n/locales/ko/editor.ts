@@ -44,10 +44,6 @@ export default {
   'editor.yaml.use.mobile.appState': '네이티브 모바일 앱 실행에서 앱 데이터를 유지하거나 초기화',
   'editor.yaml.use.retries': '실패한 실행을 재시도할 횟수: 0 이상의 정수',
   'editor.yaml.use.video': '세션 동영상을 보관할 테스트: always, on-failure, never 중 하나',
-  'editor.yaml.meta': '테스트 메타데이터',
-  'editor.yaml.meta.timeout': '테스트 수준 시간 제한 재정의(예: "1m", "5m")',
-  'editor.yaml.meta.retries': '실패 시 재시도 횟수',
-  'editor.yaml.meta.record': '동영상 녹화 사용',
   'editor.yaml.matrix': '여러 설정에서 테스트를 실행하기 위한 매트릭스 확장',
   'editor.yaml.matrix.dimensions':
     '데카르트 곱을 만드는 이름 있는 차원 배열(예: { browser: ["chromium", "firefox"] })',
@@ -164,7 +160,6 @@ export default {
   'editor.settings.video.always': '모든 테스트',
   'editor.settings.video.onFailure': '통과하지 못한 테스트',
   'editor.settings.video.never': '없음',
-  'editor.settings.record': '녹화',
   'editor.steps.cancelling': '취소 중',
   'editor.steps.timeoutSummary': '시간 제한: {{timeout}}',
   'editor.steps.subAction': '하위 동작 {{number}}',

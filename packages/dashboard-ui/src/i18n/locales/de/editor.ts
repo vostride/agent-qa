@@ -50,10 +50,6 @@ export default {
     'Wie oft ein fehlgeschlagener Lauf wiederholt wird: eine ganze Zahl, 0 oder mehr',
   'editor.yaml.use.video':
     'Welche Tests das Video ihrer Sitzung behalten: always, on-failure oder never',
-  'editor.yaml.meta': 'Metadaten des Tests',
-  'editor.yaml.meta.timeout': 'Timeout-Überschreibung auf Testebene (z. B. "1m", "5m")',
-  'editor.yaml.meta.retries': 'Anzahl der Wiederholungen bei einem Fehlschlag',
-  'editor.yaml.meta.record': 'Videoaufzeichnung aktivieren',
   'editor.yaml.matrix': 'Matrix-Erweiterung, um den Test mit mehreren Konfigurationen auszuführen',
   'editor.yaml.matrix.dimensions':
     'Benannte Listen von Dimensionen für das kartesische Produkt (z. B. { browser: ["chromium", "firefox"] })',
@@ -173,7 +169,6 @@ export default {
   'editor.settings.video.always': 'Jeder Test',
   'editor.settings.video.onFailure': 'Nicht bestandene Tests',
   'editor.settings.video.never': 'Kein Test',
-  'editor.settings.record': 'Aufzeichnen',
   'editor.steps.cancelling': 'Wird abgebrochen',
   'editor.steps.timeoutSummary': 'TIMEOUT: {{timeout}}',
   'editor.steps.subAction': 'Unteraktion {{number}}',

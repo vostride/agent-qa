@@ -43,10 +43,6 @@ export default {
   'editor.yaml.use.mobile.appState': '为原生移动应用运行保留或重置应用数据',
   'editor.yaml.use.retries': '失败的运行要重试的次数：0 或更大的整数',
   'editor.yaml.use.video': '保留会话视频的测试：always、on-failure 或 never',
-  'editor.yaml.meta': '测试元数据',
-  'editor.yaml.meta.timeout': '测试级超时覆盖（例如 "1m"、"5m"）',
-  'editor.yaml.meta.retries': '失败时的重试次数',
-  'editor.yaml.meta.record': '启用视频录制',
   'editor.yaml.matrix': '用于在多种配置下运行测试的矩阵展开',
   'editor.yaml.matrix.dimensions':
     '用于笛卡尔积的命名维度数组（例如 { browser: ["chromium", "firefox"] }）',
@@ -159,7 +155,6 @@ export default {
   'editor.settings.video.always': '所有测试',
   'editor.settings.video.onFailure': '未通过的测试',
   'editor.settings.video.never': '无',
-  'editor.settings.record': '录制',
   'editor.steps.cancelling': '正在取消',
   'editor.steps.timeoutSummary': '超时：{{timeout}}',
   'editor.steps.subAction': '子操作 {{number}}',

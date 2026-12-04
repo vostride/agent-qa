@@ -41,10 +41,6 @@ export default {
   'editor.yaml.use.mobile.appState': '在原生行動應用程式執行時保留或重設應用程式資料',
   'editor.yaml.use.retries': '失敗的執行要重試的次數：0 或更大的整數',
   'editor.yaml.use.video': '保留工作階段影片的測試：always、on-failure 或 never',
-  'editor.yaml.meta': '測試中繼資料',
-  'editor.yaml.meta.timeout': '測試層級的逾時覆寫（例如 "1m"、"5m"）',
-  'editor.yaml.meta.retries': '失敗時的重試次數',
-  'editor.yaml.meta.record': '啟用錄影',
   'editor.yaml.matrix': '矩陣展開，用於在多種設定下執行測試',
   'editor.yaml.matrix.dimensions':
     '用於笛卡兒積的具名維度陣列（例如 { browser: ["chromium", "firefox"] }）',
@@ -157,7 +153,6 @@ export default {
   'editor.settings.video.always': '所有測試',
   'editor.settings.video.onFailure': '未通過的測試',
   'editor.settings.video.never': '無',
-  'editor.settings.record': '錄影',
   'editor.steps.cancelling': '正在取消',
   'editor.steps.timeoutSummary': '逾時：{{timeout}}',
   'editor.steps.subAction': '子動作 {{number}}',

@@ -52,11 +52,6 @@ export default {
     'Nombre de nouvelles tentatives pour une exécution échouée : un nombre entier, 0 ou plus',
   'editor.yaml.use.video':
     'Tests qui conservent la vidéo de leur session : always, on-failure ou never',
-  'editor.yaml.meta': 'Métadonnées du test',
-  'editor.yaml.meta.timeout':
-    'Remplacement du délai d’expiration au niveau du test (par ex. "1m", "5m")',
-  'editor.yaml.meta.retries': 'Nombre de nouvelles tentatives en cas d’échec',
-  'editor.yaml.meta.record': 'Activer l’enregistrement vidéo',
   'editor.yaml.matrix': 'Expansion matricielle pour exécuter le test sur plusieurs configurations',
   'editor.yaml.matrix.dimensions':
     'Tableaux de dimensions nommés pour le produit cartésien (par ex. { browser: ["chromium", "firefox"] })',
@@ -179,7 +174,6 @@ export default {
   'editor.settings.video.always': 'Tous les tests',
   'editor.settings.video.onFailure': 'Tests non réussis',
   'editor.settings.video.never': 'Aucun test',
-  'editor.settings.record': 'Enregistrement',
   'editor.steps.cancelling': 'Annulation',
   'editor.steps.timeoutSummary': 'DÉLAI : {{timeout}}',
   'editor.steps.subAction': 'Sous-action {{number}}',

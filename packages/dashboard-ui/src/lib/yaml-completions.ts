@@ -1,4 +1,5 @@
 import * as monaco from 'monaco-editor'
+import { VIDEO_MODES } from '@vostride/agent-qa-schema'
 
 import { t } from '@/i18n'
 import type editor from '@/i18n/locales/en/editor'
@@ -137,17 +138,8 @@ const SCHEMA_MAP: SchemaField = {
             { label: 'appState', kind: 'enum', detail: 'enum', enumValues: ['preserve', 'reset'], documentation: 'editor.yaml.use.mobile.appState' },
           ],
         },
-      ],
-    },
-    {
-      label: 'meta',
-      kind: 'object',
-      detail: 'object',
-      documentation: 'editor.yaml.meta',
-      children: [
-        { label: 'timeout', kind: 'string', detail: 'string', documentation: 'editor.yaml.meta.timeout' },
-        { label: 'retries', kind: 'number', detail: 'number', documentation: 'editor.yaml.meta.retries' },
-        { label: 'record', kind: 'boolean', detail: 'boolean', documentation: 'editor.yaml.meta.record' },
+        { label: 'retries', kind: 'number', detail: 'number', documentation: 'editor.yaml.use.retries' },
+        { label: 'video', kind: 'enum', detail: 'enum', enumValues: [...VIDEO_MODES], documentation: 'editor.yaml.use.video' },
       ],
     },
     {

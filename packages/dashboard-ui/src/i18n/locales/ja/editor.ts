@@ -46,10 +46,6 @@ export default {
     'ネイティブモバイルアプリの実行で、アプリのデータを保持するかリセットするか',
   'editor.yaml.use.retries': '失敗した実行を再試行する回数：0以上の整数',
   'editor.yaml.use.video': 'セッションの動画を保持するテスト：always、on-failure、neverのいずれか',
-  'editor.yaml.meta': 'テストのメタデータ',
-  'editor.yaml.meta.timeout': 'テスト単位のタイムアウトの上書き（例："1m"、"5m"）',
-  'editor.yaml.meta.retries': '失敗時の再試行の回数',
-  'editor.yaml.meta.record': '動画の録画を有効にする',
   'editor.yaml.matrix': '複数の設定でテストを実行するためのマトリックス展開',
   'editor.yaml.matrix.dimensions':
     '直積を作るための名前付きの次元の配列（例：{ browser: ["chromium", "firefox"] }）',
@@ -168,7 +164,6 @@ export default {
   'editor.settings.video.always': 'すべてのテスト',
   'editor.settings.video.onFailure': '成功しなかったテスト',
   'editor.settings.video.never': 'なし',
-  'editor.settings.record': '録画',
   'editor.steps.cancelling': 'キャンセル中',
   'editor.steps.timeoutSummary': 'タイムアウト：{{timeout}}',
   'editor.steps.subAction': 'サブアクション{{number}}',
