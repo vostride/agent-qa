@@ -61,7 +61,7 @@ import type { TestResult, PlatformAdapter, PlatformConfig, RemoteBrowserConfig, 
 import { isPluginRemote, WorkingMemoryStore, runMemberTest, createStepModelScope, createRemoteRefusalMemory, memberStepText, redactSecretValue, RemoteRefusalError, RunSecretRedactor } from '@vostride/agent-qa-runner'
 import { createCliStepModelScopeFactory } from '../composition/step-model-scope.js'
 import type { CliStepModelScopeOptions } from '../composition/step-model-scope.js'
-import type { RunMemberDescriptor, ConfigDigests, MemberTestRunContext, MemberTestExecutor, StepModelScopeFactory, RemoteProgressRelay } from '@vostride/agent-qa-runner'
+import type { RunMemberDescriptor, ConfigDigests, MemberTestRunContext, MemberTestExecutor, StepModelScopeFactory, RemoteProgressRelay, GroupAttemptsPort } from '@vostride/agent-qa-runner'
 // The run-start ledger fold lives at the local composition root; the CLI names no knowledge.
 import { resolveRunQuarantineSnapshot } from '@vostride/agent-qa-agent-local'
 // The door renders the core's refusal; the in-process drive composes the core.
@@ -3977,7 +3977,7 @@ export async function produceSuiteRunMembers(
         { project: config.use, suite: prepared.suite.use, test: test.use },
         5,
       )
-      // The suite's own merge has no test layer, so each member merges for itself.
+      // Settles the member's video and test timeout; its retry count is the suite's, not its own.
       const memberSettings = resolveMemberRunSettings(
         { project: config.use, suite: prepared.suite.use, test: test.use },
         memberFlags,
@@ -4130,7 +4130,8 @@ export async function produceSuiteRunMembers(
             suiteContext: (prepared.suite as any).context,
             filePath: absolutePath,
           }), {
-            retries: memberSettings.retries,
+            // The shell runs the whole suite again, so a member is never retried on its own.
+            retries: 0,
             video: memberSettings.video,
             modelProfiles: prepared.modelProfiles,
             onEvidenceContext: ctx.setEvidenceContext,
@@ -4206,6 +4207,15 @@ export async function produceSuiteRunMembers(
 
   const lifecycle = createSuiteLifecycle()
   const executor = buildSuiteMemberExecutor({ lifecycle, bindings })
+  // A suite's count merges the project's and the suite's `use`; a member's own count is not read.
+  const suiteRetries = new Map(preparedSuites.map((prepared) => [
+    prepared.suiteKey,
+    resolveMemberRunSettings({ project: config.use, suite: prepared.suite.use }, memberFlags).retries,
+  ]))
+  const groupAttempts: GroupAttemptsPort = {
+    retriesFor: (group) => suiteRetries.get(group) ?? 0,
+    restart: (group) => lifecycle.restart(group),
+  }
 
   // The run line reads the project, and the suite's block when the run is one suite; members whose
   // own limits differ are listed per test.
@@ -4229,6 +4239,7 @@ export async function produceSuiteRunMembers(
   return {
     members,
     executor,
+    groupAttempts,
     configDigests: runDigests.runLevel,
     product: runProduct,
     plannerLimits: suitePlannerLimits,
@@ -4356,6 +4367,8 @@ export interface CliRunLoggerHandle {
 export interface ProducedCliRunMembers {
   readonly members: readonly RunMemberDescriptor[]
   readonly executor: MemberTestExecutor
+  // Suite runs only: each suite's retry count and its restart, so the shell runs a suite again.
+  readonly groupAttempts?: GroupAttemptsPort
   readonly configDigests: ConfigDigests
   readonly product: string
   // Effective planner limits and the members that differ, from the member closures' own resolution.

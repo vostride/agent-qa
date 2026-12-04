@@ -53,6 +53,8 @@ export interface CliRunAssemblyInput {
   readonly plannerLimits?: PlannerLimitsRecord
   /** The masked source and target names the run stages as `artifact.json`. */
   readonly runArtifact?: RunArtifactStageInput
+  // A suite run's retry counts and restart; absent, the shell runs no group again.
+  readonly groupAttempts?: NonNullable<RunConfig['groupAttempts']>
 }
 
 export interface CliRunAssembly {
@@ -114,6 +116,7 @@ export async function assembleCliRun(
     ...(input.workers !== undefined && input.workers > 1 ? { workers: input.workers } : {}),
     ...(input.plannerLimits === undefined ? {} : { plannerLimits: input.plannerLimits }),
     ...(input.runArtifact === undefined ? {} : { runArtifact: input.runArtifact }),
+    ...(input.groupAttempts === undefined ? {} : { groupAttempts: input.groupAttempts }),
   }
 
   return {

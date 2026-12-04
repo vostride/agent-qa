@@ -283,6 +283,7 @@ export async function runInProcessCliRun(
         ...(produced.buildTag === undefined ? {} : { buildTag: produced.buildTag }),
         ...(produced.plannerLimits === undefined ? {} : { plannerLimits: produced.plannerLimits }),
         ...(produced.runArtifact === undefined ? {} : { runArtifact: produced.runArtifact }),
+        ...(produced.groupAttempts === undefined ? {} : { groupAttempts: produced.groupAttempts }),
         memberProbeUrls: produced.memberProbeUrls,
         warn: options.warn ?? (() => { /* a door with no renderer drops the fold warning */ }),
       })
