@@ -38,6 +38,7 @@ import {
 import { memberPlannerConfig, plannerLimitsInfoLines, plannerLimitsRecord, type MemberPlannerConfig, type MemberPlannerLimits } from '../run-planner-limits.js'
 import type {
   DeclaredModelProfile,
+  InfrastructureOutcome,
   MaskFn,
   ModelCapabilities,
   Platform,
@@ -879,6 +880,7 @@ function formatFrameworkError(message: string, error?: unknown): FormattedFramew
 export function failedToStartResult(
   member: { readonly testId: string; readonly name: string; readonly filePath: string },
   err: unknown,
+  selected?: SelectedPlace,
 ): TestResult {
   const { failureSummary } = formatFrameworkError(
     err instanceof Error ? err.message : String(err),
@@ -892,7 +894,9 @@ export function failedToStartResult(
     steps: [],
     duration: 0,
     failureSummary,
-    ...(isRemoteRefusal(err) ? { remoteRefusal: true as const } : {}),
+    ...(isRemoteRefusal(err)
+      ? { remoteRefusal: true as const, infrastructure: refusalOutcome(failureSummary, selected) }
+      : {}),
   }
 }
 
@@ -2366,6 +2370,25 @@ function refusedArtifactPlace(selected: SelectedPlace, refusal: Error): RunArtif
   return place.place === 'remote' && kind !== undefined ? { ...place, failureKind: kind } : place
 }
 
+// Only a place's name, protocol and origin, never its path, query, headers or credentials.
+function outcomeRemote(place: RunArtifactPlace | undefined): InfrastructureOutcome['remote'] {
+  if (place?.place !== 'remote' || !('origin' in place)) return undefined
+  return { name: place.name, protocol: place.protocol, origin: place.origin }
+}
+
+function refusalOutcome(sentence: string, selected: SelectedPlace): InfrastructureOutcome {
+  const remote = outcomeRemote(selectedArtifactPlace(selected))
+  return { cause: 'remote-refused', message: sentence, ...(remote === undefined ? {} : { remote }) }
+}
+
+// A dropped session's outcome names the remote the adapter reported being on.
+function nameDroppedRemote(result: TestResult, place: RemotePlaceEvidence | undefined): void {
+  const outcome = result.infrastructure
+  if (outcome?.cause !== 'session-disconnected' || outcome.remote !== undefined) return
+  const remote = outcomeRemote(place)
+  if (remote !== undefined) result.infrastructure = { ...outcome, remote }
+}
+
 // Duck-typed like the member runner's adapter flags; the web and mobile adapters report a place.
 function adapterPlaceEvidence(adapter: unknown): RemotePlaceEvidence | undefined {
   return (adapter as { placeEvidence?: RemotePlaceEvidence } | null | undefined)?.placeEvidence
@@ -3301,6 +3324,7 @@ export async function produceSuiteRunMembers(
     perMemberDigests: ConfigDigests[]
     bootstrapFailure: string | undefined
     bootstrapRemoteRefusal: boolean
+    bootstrapInfrastructure: InfrastructureOutcome | undefined
     // A mistake in the file, such as a hook id the project lacks, which no attempt can fix.
     bootstrapMistake: boolean
     // Counts the attempts an attempt end closed; the first attempt is 0.
@@ -3770,6 +3794,7 @@ export async function produceSuiteRunMembers(
       perMemberDigests: [],
       bootstrapFailure: undefined,
       bootstrapRemoteRefusal: false,
+      bootstrapInfrastructure: undefined,
       bootstrapMistake: false,
       attempt: 0,
       adapterSetUp: false,
@@ -3817,6 +3842,7 @@ export async function produceSuiteRunMembers(
     prepared.results.length = 0
     prepared.bootstrapFailure = undefined
     prepared.bootstrapRemoteRefusal = false
+    prepared.bootstrapInfrastructure = undefined
     prepared.bootstrapMistake = false
     prepared.attemptHooksEnded = false
     prepared.suiteHookVars = {}
@@ -3871,6 +3897,7 @@ export async function produceSuiteRunMembers(
         suiteRemoteRefusal ??= err
         prepared.bootstrapFailure = err.message
         prepared.bootstrapRemoteRefusal = true
+        prepared.bootstrapInfrastructure = refusalOutcome(err.message, suiteSelected)
         emitSuitePlace(prepared, refusedArtifactPlace(suiteSelected, err))
         return
       }
@@ -4063,6 +4090,9 @@ export async function produceSuiteRunMembers(
               steps: [], duration: 0, failureSummary: prepared.bootstrapFailure,
               metadata: { phase: 'suite-bootstrap' },
               ...(prepared.bootstrapRemoteRefusal ? { remoteRefusal: true as const } : {}),
+              ...(prepared.bootstrapInfrastructure === undefined
+                ? {}
+                : { infrastructure: prepared.bootstrapInfrastructure }),
               ...(prepared.bootstrapMistake ? { noRetry: true as const } : {}),
             }
             prepared.results.push(bootstrapResult)
@@ -4185,6 +4215,7 @@ export async function produceSuiteRunMembers(
           if (memberEndPlace?.place === 'remote' && memberEndPlace.failureKind !== undefined) {
             emitSuitePlace(prepared, memberEndPlace, ctx.testIndex)
           }
+          nameDroppedRemote(result, memberEndPlace)
 
           // Per-test TEARDOWN hooks (after each test).
           if ((patched as any).teardown?.length && suiteConfig.resolvedHooks && prepared.suiteSandboxOptions) {
@@ -5088,6 +5119,7 @@ export async function produceDirectRunMembers(
       if (endPlace?.place === 'remote' && endPlace.failureKind !== undefined) {
         emitDirectSnapshot(endPlace)
       }
+      nameDroppedRemote(result, endPlace)
 
       if (!result.runId) result.runId = runId
       completedResult = result
@@ -5223,7 +5255,12 @@ export async function produceDirectRunMembers(
           duration: 0,
         }
       }
-      const failed = failedToStartResult(member, err)
+      const placed = filtered[ctx.testIndex]
+      const failed = failedToStartResult(
+        member,
+        err,
+        placed === undefined ? undefined : directRemotes.get(placed) ?? directDevicePlaces.get(placed),
+      )
       const refusal = failed.remoteRefusal === true
       if (frameworkError === undefined || (!refusal && isRemoteRefusal(frameworkError))) {
         frameworkError = err
