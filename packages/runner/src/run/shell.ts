@@ -480,6 +480,7 @@ export function startRun(config: RunConfig): RunSession {
           failureSummary: result.failureSummary,
           retryCount: result.retryCount,
           ...(result.recording !== undefined ? { recording: result.recording } : {}),
+          ...(result.infrastructure !== undefined ? { infrastructure: result.infrastructure } : {}),
         }),
       )
       return { result, outcome, quarantined }
