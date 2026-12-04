@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { RunEventEnvelope, RunSession } from '@vostride/agent-qa-schema'
 
-import { createInProcessExecutionBackend } from '../in-process-backend.js'
+import { createInProcessExecutionBackend, timeLimitReason } from '../in-process-backend.js'
 import type {
   ExecuteOptions,
   RunSettledDetails,
@@ -310,7 +310,13 @@ describe('native lifecycle mapping — cancel, timeout, completion', () => {
     release?.()
     await waitFor(() => { expect(settled).toHaveLength(1) })
     expect(settled[0]!.status).toBe('timeout')
-    expect(settled[0]!.details.reason).toContain('run timeout after 20ms')
+    expect(settled[0]!.details.reason).toBe(timeLimitReason(20))
+  })
+
+  it("says the dashboard's time limit passed and gives the limit in seconds", () => {
+    expect(timeLimitReason(90_000)).toBe(
+      "The dashboard's time limit for this run (90 s) passed, so the run was cancelled.",
+    )
   })
 
   it('A CANCEL THAT LANDS BEFORE THE SESSION EXISTS IS STILL HONOURED', async () => {

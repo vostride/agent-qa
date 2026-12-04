@@ -21,6 +21,12 @@ const REPLAY_FROM_START = 1
 
 export type InProcessRunStatus = 'running' | 'completed' | 'failed' | 'cancelled' | 'timeout'
 
+// The reason a run settles `timeout` with, which the server writes on the run's row.
+export function timeLimitReason(limitMs: number): string {
+  const seconds = Math.ceil(limitMs / 1000)
+  return `The dashboard's time limit for this run (${String(seconds)} s) passed, so the run was cancelled.`
+}
+
 type TerminalProcessStatus = 'completed' | 'failed' | 'cancelled'
 
 /**
@@ -120,14 +126,14 @@ export class InProcessExecutionBackend extends EventEmitter implements Execution
     }
     this.handles.set(opts.runId, handle)
 
-    // A per-run timeout cancels the session; the terminal verdict then arrives on the bus.
+    // The run's time limit cancels the session; the terminal verdict then arrives on the bus.
     const timeoutMs = opts.timeout ?? this.options.defaultTimeout
     if (typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0) {
       const timer = setTimeout(() => {
         if (handle.status !== 'running') return
         handle.cancelRequested = true
         handle.status = 'timeout'
-        handle.completionReason = `run timeout after ${String(timeoutMs)}ms`
+        handle.completionReason = timeLimitReason(timeoutMs)
         handle.session?.cancel()
       }, timeoutMs)
       timer.unref()
