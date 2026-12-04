@@ -212,6 +212,8 @@ export interface MemberRunConfig {
   }
   timeouts?: { step?: number; test?: number; navigation?: number }
   retries?: number
+  // Runs once a test has passed, before its video is settled. The result it returns is the member's.
+  afterPass?: (result: TestResult) => Promise<TestResult>
   plannerConfig?: PlannerConfig
   logger?: LoopLogger
   logCapture?: { console?: boolean; network?: boolean }
@@ -1111,14 +1113,20 @@ export async function runMemberTest(
       })
     }
     const rerunContext: RerunContext | undefined = attempt > 0 ? { attempt, previousFailureSummary } : undefined
-    const { result, recording } = await runMemberAttempt(member, config, toolSchemaDigest, rerunContext)
-    const willRetry = result.status !== 'passed' && attempt < maxRetries
+    const { result: attemptResult, recording } =
+      await runMemberAttempt(member, config, toolSchemaDigest, rerunContext)
+    const passedAttempt = attemptResult.status === 'passed'
+    const result = passedAttempt && config.afterPass
+      ? await config.afterPass(attemptResult)
+      : attemptResult
+    // A test that passed is not run again when afterPass fails it.
+    const willRetry = !passedAttempt && attempt < maxRetries
     // A healed test's status is passed, so on-failure reads the derived outcome.
     const plainPass = deriveMemberOutcome(result) === 'passed'
     const entry = settleMemberRecording(recording, config,
       willRetry || (config.video === 'on-failure' && plainPass))
 
-    if (result.status === 'passed') {
+    if (passedAttempt) {
       return {
         ...result, recording: entry, duration: performance.now() - startTime, retryCount: attempt,
         ...(firstFailedAttempt !== undefined ? { firstFailedAttempt } : {}),
