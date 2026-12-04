@@ -1,9 +1,10 @@
 import { z } from 'zod'
 import ms from 'ms'
 import { isCanonicalHookId } from '@vostride/agent-qa-ids'
+import { isDurationText } from '../schema/primitives.js'
 
 const HookDurationString = z.string()
-  .refine((v) => ms(v as ms.StringValue) !== undefined, {
+  .refine(isDurationText, {
     error: 'Invalid duration format (e.g., "30s", "2m", "1h")',
   })
   .transform((v) => ms(v as ms.StringValue) as number)

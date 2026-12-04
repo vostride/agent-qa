@@ -3,8 +3,13 @@ import ms from 'ms'
 import bytes from 'bytes'
 import { NAME_SLUG_PATTERN } from '@vostride/agent-qa-schema'
 
+// ms throws on an empty string and returns undefined for any other text it cannot read.
+export function isDurationText(value: string): boolean {
+  return value !== '' && ms(value as ms.StringValue) !== undefined
+}
+
 export const DurationString = z.string()
-  .refine((v) => ms(v as ms.StringValue) !== undefined, {
+  .refine(isDurationText, {
     error: 'Invalid duration format (e.g., "30s", "5m", "1h")',
   })
   .transform((v) => ms(v as ms.StringValue) as number)

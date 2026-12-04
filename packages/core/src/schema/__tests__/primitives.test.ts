@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { TimeoutConfigSchema } from '../primitives.js'
+import { DurationString, TimeoutConfigSchema } from '../primitives.js'
+
+describe('DurationString', () => {
+  it('refuses an empty string with the duration message', () => {
+    const result = DurationString.safeParse('')
+
+    expect(result.success).toBe(false)
+    expect(result.error?.issues.map((issue) => issue.message)).toEqual([
+      'Invalid duration format (e.g., "30s", "5m", "1h")',
+    ])
+  })
+})
 
 describe('TimeoutConfigSchema', () => {
   it('parses the scaffold timeout defaults', () => {
