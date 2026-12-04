@@ -784,6 +784,12 @@ afterAll(async () => {
     .map((file) => rm(join(tmpdir(), file), { force: true })))
 })
 
+// The runner hands a passed result to the run config's afterPass step and returns what it gives back.
+function mockPassedMemberRun(result: Record<string, unknown>) {
+  mockRunMemberTest.mockImplementation(async (_member: unknown, config: { afterPass?: (passed: unknown) => unknown }) =>
+    config.afterPass ? config.afterPass(result) : result)
+}
+
 async function runCommand(...args: string[]) {
   return runCommandWithGlobalArgs([], ...args)
 }
@@ -1444,7 +1450,7 @@ describe('run command — auth state consumption', () => {
         variables: {},
       }]]),
     })
-    mockRunMemberTest.mockResolvedValue({
+    mockPassedMemberRun({
       name: 'Test One',
       filePath: 'tests/auth.yaml',
       status: 'passed',
@@ -1526,7 +1532,7 @@ describe('run command — auth state consumption', () => {
       tests: [makeTest({ use: { authState: { name: 'admin', load: false, capture: true } } })],
       errors: [],
     })
-    mockRunMemberTest.mockResolvedValue({
+    mockPassedMemberRun({
       name: 'Test One',
       filePath: 'tests/auth.yaml',
       status: 'passed',
@@ -1547,7 +1553,7 @@ describe('run command — auth state consumption', () => {
       tests: [makeTest({ use: { authState: { name: 'admin', load: false, capture: true } } })],
       errors: [],
     })
-    mockRunMemberTest.mockResolvedValue({
+    mockPassedMemberRun({
       name: 'Test One',
       filePath: 'tests/auth.yaml',
       status: 'passed',
