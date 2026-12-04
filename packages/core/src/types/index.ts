@@ -1,4 +1,4 @@
-export type { TestStep, TestMeta, TestConfig, TestDefinition, CaptureConfig } from './test.js'
+export type { TestStep, TestConfig, TestDefinition, CaptureConfig } from './test.js'
 
 export type {
   AgentQaConfig,

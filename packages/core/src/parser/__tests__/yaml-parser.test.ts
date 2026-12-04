@@ -40,7 +40,7 @@ describe('parseTestFile', () => {
       const test = result.tests[0]
       expect(test.name).toBe('Login with valid credentials')
       expect(test.target).toBe('my-app')
-      expect(test.meta?.timeout).toBe(60000) // '1m' -> 60000ms
+      expect(test.use?.timeout?.test).toBe(60000) // '1m' -> 60000ms
       expect(test.steps).toHaveLength(5)
       expect(test.steps.every((s: unknown) => typeof s === 'string')).toBe(true)
     })
@@ -258,14 +258,13 @@ describe('parseTestFile', () => {
     })
   })
 
-  describe('meta retries config', () => {
-    it('parses retries from meta', () => {
+  describe('use retries config', () => {
+    it('parses retries from use', () => {
       const content = readFixture('structured-steps.yaml')
       const result = parseTestFile(content, 'structured-steps.yaml')
 
       expect(result.tests).toHaveLength(1)
-      const meta = result.tests[0].meta
-      expect(meta?.retries).toBe(5)
+      expect(result.tests[0].use?.retries).toBe(5)
     })
   })
 
@@ -278,7 +277,7 @@ describe('parseTestFile', () => {
       const text = result.errors.map((error) => formatParseError(error, { noColor: true })).join('\n')
       expect(text).toContain('steps.1.retries')
       expect(text).toContain(
-        'steps[].retries was removed: a test retries as a whole; set meta.retries. Delete this line.',
+        'steps[].retries was removed: a test retries as a whole; set use.retries. Delete this line.',
       )
       expect(text).toContain('7 |     retries: 2')
       expect(text).not.toContain('help:')
@@ -292,6 +291,22 @@ describe('parseTestFile', () => {
       const text = result.errors.map((error) => formatParseError(error, { noColor: true })).join('\n')
       expect(text).toContain('name:')
       expect(text).toContain("= help: check that 'name' has the correct type")
+    })
+  })
+
+  describe('removed meta block', () => {
+    it("reports a meta block's retries with its path, the line to write and the key's line", () => {
+      const content = 'test-id: t_brick-cinder-dawn-echo-forest-grove-harvest-isle-jade-kite\nname: checkout\ntarget: shop-app\nmeta:\n  retries: 2\nsteps:\n  - Open the cart\n'
+      const result = parseTestFile(content, 'meta-retries.yaml')
+
+      expect(result.tests).toHaveLength(0)
+      const text = result.errors.map((error) => formatParseError(error, { noColor: true })).join('\n')
+      expect(text).toContain(
+        'meta.retries: meta.retries was removed: write use.retries: 2. Delete this line.',
+      )
+      expect(text).toContain('--> meta-retries.yaml:5:')
+      expect(text).toContain('5 |   retries: 2')
+      expect(text).not.toContain('help:')
     })
   })
 })
