@@ -360,6 +360,8 @@ export type {
   RunsDigestInput,
 } from './notification/index'
 export type { RunStatus, ExecutionContext, RunId } from './run/index'
+export { INFRASTRUCTURE_CAUSES, InfrastructureOutcomeSchema } from './run/index'
+export type { InfrastructureCause, InfrastructureOutcome } from './run/index'
 export {
   CURATION_BREAKDOWN_BUCKETS,
   CURATION_BUCKET_PRECEDENCE,
