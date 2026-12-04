@@ -9,7 +9,7 @@ import { createRunInvocationCore } from '@vostride/agent-qa-agent-local'
 import { SuiteDefinitionSchema, TestDefinitionSchema } from '@vostride/agent-qa-core'
 import type { RunEventEnvelope, RunSession } from '@vostride/agent-qa-schema'
 import { produceSuiteRunMembers } from '../commands/run.js'
-import type { RunInvocationInputs, SuiteRunMemberProductionInput } from '../commands/run.js'
+import type { RunInvocationInputs, RunTerminal, SuiteRunMemberProductionInput } from '../commands/run.js'
 import { assembleCliRun } from '../composition/run-assembly.js'
 
 const boundary = vi.hoisted(() => ({
@@ -114,6 +114,7 @@ interface Member {
 }
 
 interface SuiteShape {
+  readonly name?: string
   readonly use?: Record<string, unknown>
   readonly setup?: readonly string[]
   readonly teardown?: readonly string[]
@@ -137,7 +138,7 @@ function writeTest(index: number, member: Member) {
   return { test, filePath, fileContent }
 }
 
-function writeConfig(projectUse: Record<string, unknown>, remotes: readonly unknown[] = []) {
+function writeConfig(projectUse: Record<string, unknown>, remotes: readonly unknown[] = [], secrets = '') {
   const configFilePath = join(root, 'agent-qa.config.yaml')
   const config = {
     workspace: { testMatch: ['*.yaml'], suiteMatch: ['*.suite.yaml'], testPathIgnore: [] },
@@ -152,7 +153,7 @@ function writeConfig(projectUse: Record<string, unknown>, remotes: readonly unkn
   } as unknown as RunInvocationInputs['config']
   const configContent = JSON.stringify(config)
   writeFileSync(configFilePath, configContent)
-  const secretStore = SecretStore.fromEnvContent('')
+  const secretStore = SecretStore.fromEnvContent(secrets)
   const secretRedactor = new SecretRedactor(secretStore)
   return { config, configFilePath, configContent, secretStore, secretRedactor }
 }
@@ -165,13 +166,18 @@ interface RunSuiteOptions {
   readonly remotes?: readonly unknown[]
   // A second suite of one test, run after the first.
   readonly laterSuite?: boolean
+  readonly terminal?: RunTerminal
+  // The declared secrets, as a secrets file's content.
+  readonly secrets?: string
+  // A host that hands the shell this count for the suite, whatever its files say.
+  readonly hostRetries?: number
 }
 
 async function runSuite(members: readonly Member[], options: RunSuiteOptions = {}) {
   const runId = generateRunId()
   const written = members.map((member, index) => writeTest(index, member))
   const { config, configFilePath, configContent, secretStore, secretRedactor } =
-    writeConfig(options.projectUse ?? {}, options.remotes)
+    writeConfig(options.projectUse ?? {}, options.remotes, options.secrets)
   const suiteFile = join(root, 'members.suite.yaml')
   writeFileSync(suiteFile, 'name: Retried suite\n')
   const suite = SuiteDefinitionSchema.parse({
@@ -212,11 +218,21 @@ async function runSuite(members: readonly Member[], options: RunSuiteOptions = {
       resolvedHooks: new Map((options.hooks ?? []).map((definition) => [definition.id, definition])),
       sandboxOptions: { executor: hookExecutor },
     },
+    ...(options.terminal === undefined ? {} : { terminal: options.terminal }),
   } as SuiteRunMemberProductionInput)
-  return execute(produced, runId, configFilePath)
+  const hostRetries = options.hostRetries
+  const groupAttempts = hostRetries === undefined || produced.groupAttempts === undefined
+    ? produced.groupAttempts
+    : { retriesFor: () => hostRetries, restart: produced.groupAttempts.restart }
+  return execute(produced, runId, configFilePath, groupAttempts)
 }
 
-async function execute(produced: Produced, runId: string, configFilePath: string) {
+async function execute(
+  produced: Produced,
+  runId: string,
+  configFilePath: string,
+  groupAttempts = produced.groupAttempts,
+) {
   const events: RunEventEnvelope[] = []
   const core = createRunInvocationCore({
     configPath: configFilePath, agentQaRoot: join(root, '.agent-qa'), executionContext: 'ci',
@@ -226,7 +242,7 @@ async function execute(produced: Produced, runId: string, configFilePath: string
         ...context, knowledgeRoot: produced.knowledgeRoot, secretRedactor: produced.secretRedactor,
         members: produced.members, executor: produced.executor, configDigests: produced.configDigests,
         product: produced.product, warn: () => {},
-        ...(produced.groupAttempts === undefined ? {} : { groupAttempts: produced.groupAttempts }),
+        ...(groupAttempts === undefined ? {} : { groupAttempts }),
       })
       produced.applyAssembly(assembly)
       produced.bindKnowledge?.(assembly.buildOrdinal)
@@ -469,4 +485,100 @@ it("names the remote a suite member's dropped session was on in its outcome", as
     failureSummary: DROPPED_SENTENCE,
     infrastructure: { cause: 'session-disconnected', message: DROPPED_SENTENCE, remote: GRID_REMOTE },
   })
+})
+
+function recordingTerminal() {
+  const calls: Array<[keyof RunTerminal, unknown]> = []
+  const terminal: RunTerminal = {
+    printRunId: (runId) => { calls.push(['printRunId', runId]) },
+    printRunAttributes: (attributes) => { calls.push(['printRunAttributes', attributes]) },
+    printDebugLine: (line) => { calls.push(['printDebugLine', line]) },
+    printPlaceNote: (note) => { calls.push(['printPlaceNote', note]) },
+    printRunNote: (note) => {
+      calls.push(['printRunNote', note])
+      boundary.log.push('note')
+    },
+  }
+  const notes = () => calls.filter(([method]) => method === 'printRunNote').map(([, note]) => note)
+  return { terminal, notes }
+}
+
+const UNUSED_RETRIES_NOTE = 'Note: suite "Retried suite": 2 of its tests set use.retries, which does not apply '
+  + 'inside a suite. Set use.retries on the suite to retry it as a whole.'
+
+it('prints one note naming a suite whose tests set use.retries when neither it nor the project sets one, and runs it once', async () => {
+  boundary.failing.set('Member 0', Number.POSITIVE_INFINITY)
+  const { terminal, notes } = recordingTerminal()
+  const { verdict, events } = await runSuite([{ use: { retries: 2 } }, {}, { use: { retries: 2 } }], { terminal })
+  expect(notes()).toEqual([UNUSED_RETRIES_NOTE])
+  expect(notes()[0]).toMatch(/\.$/)
+  expect(notes()[0]).not.toContain('?')
+  expect(memberOrder()).toEqual(['Member 0'])
+  expect(retriesAnnounced(events)).toBe(0)
+  expect(verdict).toBe('failed')
+})
+
+it('prints no note when the suite or the project sets a count, or when no test sets one above 0', async () => {
+  const cases: Array<{ members: Member[]; options: RunSuiteOptions }> = [
+    { members: [{ use: { retries: 2 } }, {}], options: { suite: { use: { retries: 1 } } } },
+    { members: [{ use: { retries: 2 } }, {}], options: { projectUse: { retries: 1 } } },
+    { members: [{}, {}], options: {} },
+    { members: [{ use: { retries: 0 } }, {}], options: {} },
+  ]
+  for (const { members, options } of cases) {
+    const { terminal, notes } = recordingTerminal()
+    await runSuite(members, { ...options, terminal })
+    expect(notes()).toEqual([])
+  }
+})
+
+it('prints the note once, before the setup hooks, when the suite runs a second attempt', async () => {
+  const setup = hook('suite-setup')
+  boundary.failing.set('Member 1', 1)
+  const { terminal, notes } = recordingTerminal()
+  const { verdict } = await runSuite([{ use: { retries: 2 } }, { use: { retries: 2 } }], {
+    suite: { setup: [setup.id] },
+    hooks: [setup],
+    hostRetries: 1,
+    terminal,
+  })
+  expect(notes()).toEqual([UNUSED_RETRIES_NOTE])
+  expect(ofTypes(['note', 'hook:', 'test:'])).toEqual([
+    'note', 'hook:suite-setup', 'test:Member 0', 'test:Member 1',
+    'hook:suite-setup', 'test:Member 0', 'test:Member 1',
+  ])
+  expect(verdict).toBe('passed')
+})
+
+it('runs a suite with no terminal the same way, and prints nothing', async () => {
+  const members: Member[] = [{ use: { retries: 2 } }, {}, { use: { retries: 2 } }]
+  boundary.failing.set('Member 1', Number.POSITIVE_INFINITY)
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+  const withoutTerminal = await runSuite(members)
+  const printed = log.mock.calls.length
+  log.mockRestore()
+  const orderWithout = memberOrder()
+  boundary.member.mockClear()
+  boundary.failing.set('Member 1', Number.POSITIVE_INFINITY)
+  const { terminal, notes } = recordingTerminal()
+  const withTerminal = await runSuite(members, { terminal })
+  expect(printed).toBe(0)
+  expect(notes()).toHaveLength(1)
+  expect(orderWithout).toEqual(['Member 0', 'Member 1'])
+  expect(memberOrder()).toEqual(orderWithout)
+  expect(withoutTerminal.verdict).toBe('failed')
+  expect(withTerminal.verdict).toBe(withoutTerminal.verdict)
+})
+
+it("masks a declared secret in the suite's name in the note", async () => {
+  const secret = 'shop-s3cr3t-0042'
+  const { terminal, notes } = recordingTerminal()
+  await runSuite([{ use: { retries: 1 } }], {
+    suite: { name: `Checkout ${secret}` },
+    secrets: `SHOP_TOKEN=${secret}`,
+    terminal,
+  })
+  expect(notes()).toHaveLength(1)
+  expect(String(notes()[0])).toMatch(/^Note: suite "Checkout /)
+  expect(String(notes()[0])).not.toContain(secret)
 })
