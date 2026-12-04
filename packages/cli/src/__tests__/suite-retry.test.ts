@@ -4,13 +4,17 @@ import { basename, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { generateHookId, generateRunId, generateSuiteId, generateTestId } from '@vostride/agent-qa-ids'
 import { RemoteRefusalError, SecretRedactor, SecretStore } from '@vostride/agent-qa-runner'
-import type { HookDefinition, HookExecutorPort } from '@vostride/agent-qa-runner'
+import type { HookDefinition, HookExecutorPort, PlatformAdapter } from '@vostride/agent-qa-runner'
 import { createRunInvocationCore } from '@vostride/agent-qa-agent-local'
 import { SuiteDefinitionSchema, TestDefinitionSchema } from '@vostride/agent-qa-core'
 import type { RunEventEnvelope, RunSession } from '@vostride/agent-qa-schema'
 import { produceSuiteRunMembers } from '../commands/run.js'
 import type { RunInvocationInputs, RunTerminal, SuiteRunMemberProductionInput } from '../commands/run.js'
 import { assembleCliRun } from '../composition/run-assembly.js'
+
+type FreshAttempt = NonNullable<PlatformAdapter['startFreshAttempt']>
+type FreshAttemptHooks = Parameters<FreshAttempt>[0]
+type FreshAttemptResult = Awaited<ReturnType<FreshAttempt>>
 
 const boundary = vi.hoisted(() => ({
   member: vi.fn(),
@@ -22,7 +26,14 @@ const boundary = vi.hoisted(() => ({
     return { cookies: [], origins: [] }
   }),
   leaseEnd: vi.fn(async () => undefined),
-  execute: vi.fn(async (): Promise<{ success: boolean; error?: string }> => ({ success: true })),
+  execute: vi.fn(async (_action?: { type?: string }): Promise<{ success: boolean; error?: string }> => ({ success: true })),
+  fresh: vi.fn(async (_hooks?: FreshAttemptHooks): Promise<FreshAttemptResult> => ({ ok: true, sessionReplaced: false })),
+  // Whether the adapter has a fresh attempt at all.
+  withFresh: true,
+  lease: undefined as { end: (...args: unknown[]) => Promise<unknown> } | undefined,
+  link: undefined as string | undefined,
+  // What each member's run config was handed.
+  handed: [] as Array<{ name: string; freshStart: unknown; rerun: unknown }>,
   // Member name to the number of runs still to fail.
   failing: new Map<string, number>(),
   current: '',
@@ -47,25 +58,28 @@ vi.mock('@vostride/agent-qa-runner', async importOriginal => {
       boundary.current = args[0].name
       boundary.log.push(`test:${args[0].name}`)
       boundary.member(args[0].name, args[1].retries)
+      boundary.handed.push({ name: args[0].name, freshStart: args[1].rerunFreshStart, rerun: args[1].rerun })
       return original.runMemberTest(...args)
     },
   }
 })
-vi.mock('@vostride/agent-qa-web', () => ({
-  WebPlatformAdapter: class {
-    platform = 'web' as const
-    recording = { start: boundary.start, stop: async () => undefined }
-    remoteLease = { end: boundary.leaseEnd }
-    setup = boundary.setups
-    cleanup = boundary.cleanup
-    captureAuthState = boundary.capture
-    async navigate() {}
-    execute = boundary.execute
-    get isBrowserDisconnected() { return boundary.dropped !== undefined && boundary.dropped === boundary.current }
-    get disconnectSummary() { return this.isBrowserDisconnected ? DROPPED_SENTENCE : undefined }
-    get placeEvidence() { return boundary.place }
-  },
-}))
+const FakeAdapter = vi.hoisted(() => (platform: 'web' | 'android') => class {
+  platform = platform
+  recording = { start: boundary.start, stop: async () => undefined }
+  setup = boundary.setups
+  cleanup = boundary.cleanup
+  captureAuthState = boundary.capture
+  startFreshAttempt = boundary.withFresh ? boundary.fresh : undefined
+  async navigate() {}
+  execute = boundary.execute
+  get remoteLease() { return boundary.lease }
+  get remoteLink() { return boundary.link }
+  get isBrowserDisconnected() { return boundary.dropped !== undefined && boundary.dropped === boundary.current }
+  get disconnectSummary() { return this.isBrowserDisconnected ? DROPPED_SENTENCE : undefined }
+  get placeEvidence() { return boundary.place }
+})
+vi.mock('@vostride/agent-qa-web', () => ({ WebPlatformAdapter: FakeAdapter('web') }))
+vi.mock('@vostride/agent-qa-android', () => ({ AndroidPlatformAdapter: FakeAdapter('android') }))
 
 const DROPPED_SENTENCE = 'Remote grid ended the session while this test ran.'
 const GRID = { name: 'grid', protocol: 'playwright', url: 'wss://user:hunter2@grid.example.com/wd/hub?token=s3cret' }
@@ -82,6 +96,10 @@ beforeEach(() => {
   boundary.dropped = undefined
   boundary.place = undefined
   boundary.log.length = 0
+  boundary.withFresh = true
+  boundary.lease = { end: boundary.leaseEnd }
+  boundary.link = undefined
+  boundary.handed.length = 0
   liveSession = undefined
   boundary.setups.mockImplementation(async () => {
     boundary.log.push('adapter:setup')
@@ -91,7 +109,15 @@ beforeEach(() => {
     boundary.log.push('adapter:cleanup')
     return undefined
   })
-  boundary.execute.mockImplementation(async () => {
+  boundary.fresh.mockImplementation(async () => {
+    boundary.log.push('adapter:fresh')
+    return { ok: true, sessionReplaced: false }
+  })
+  boundary.execute.mockImplementation(async (action) => {
+    if (action?.type === 'navigate') {
+      boundary.log.push('adapter:navigate')
+      return { success: true }
+    }
     const left = boundary.failing.get(boundary.current) ?? 0
     if (left <= 0) return { success: true }
     boundary.failing.set(boundary.current, left - 1)
@@ -138,7 +164,12 @@ function writeTest(index: number, member: Member) {
   return { test, filePath, fileContent }
 }
 
-function writeConfig(projectUse: Record<string, unknown>, remotes: readonly unknown[] = [], secrets = '') {
+function writeConfig(
+  projectUse: Record<string, unknown>,
+  remotes: readonly unknown[] = [],
+  secrets = '',
+  registry: Record<string, unknown> = {},
+) {
   const configFilePath = join(root, 'agent-qa.config.yaml')
   const config = {
     workspace: { testMatch: ['*.yaml'], suiteMatch: ['*.suite.yaml'], testPathIgnore: [] },
@@ -146,6 +177,7 @@ function writeConfig(projectUse: Record<string, unknown>, remotes: readonly unkn
       llms: [{ name: 'fixture', provider: 'openai-compatible', model: 'gpt-4o', baseURL: 'http://127.0.0.1:1/v1' }],
       targets: { fixture: { platform: 'web', product: 'retry-fixture' } },
       ...(remotes.length === 0 ? {} : { remotes }),
+      ...registry,
     },
     use: { llm: 'fixture', cache: false, video: 'never', timeout: { step: 1000, test: 5000 }, ...projectUse },
     services: { logging: { level: 'silent' } },
@@ -171,13 +203,15 @@ interface RunSuiteOptions {
   readonly secrets?: string
   // A host that hands the shell this count for the suite, whatever its files say.
   readonly hostRetries?: number
+  // Registry entries that replace the default ones, such as an Android target.
+  readonly registry?: Record<string, unknown>
 }
 
 async function runSuite(members: readonly Member[], options: RunSuiteOptions = {}) {
   const runId = generateRunId()
   const written = members.map((member, index) => writeTest(index, member))
   const { config, configFilePath, configContent, secretStore, secretRedactor } =
-    writeConfig(options.projectUse ?? {}, options.remotes, options.secrets)
+    writeConfig(options.projectUse ?? {}, options.remotes, options.secrets, options.registry)
   const suiteFile = join(root, 'members.suite.yaml')
   writeFileSync(suiteFile, 'name: Retried suite\n')
   const suite = SuiteDefinitionSchema.parse({
@@ -260,7 +294,11 @@ async function execute(
     await produced.finalize?.()
   }
   const verdict = events.find(event => event.type === 'verdict')?.payload as { verdict?: string } | undefined
-  return { verdict: verdict?.verdict, events }
+  const places: unknown[] = []
+  produced.onMemberSnapshot?.((snapshot) => {
+    places.push((snapshot.config?.runtime as { place?: unknown } | undefined)?.place)
+  })
+  return { verdict: verdict?.verdict, events, places }
 }
 
 const memberOrder = () => boundary.member.mock.calls.map(([name]) => name)
@@ -581,4 +619,166 @@ it("masks a declared secret in the suite's name in the note", async () => {
   expect(notes()).toHaveLength(1)
   expect(String(notes()[0])).toMatch(/^Note: suite "Checkout /)
   expect(String(notes()[0])).not.toContain(secret)
+})
+
+const WEB_WITH_URL = { targets: { fixture: { platform: 'web', product: 'retry-fixture', url: 'http://127.0.0.1:1/' } } }
+const GRID_PLACE = { place: 'remote', ...GRID_REMOTE, browserVersion: '131', headless: 'decided by the remote', unsupported: [] }
+
+it("starts a suite's later attempt fresh, after its teardown and setup hooks and before the suite URL", async () => {
+  const { setup, teardown, suite } = suiteHooks()
+  boundary.failing.set('Member 2', 1)
+  const { verdict } = await runSuite([{}, {}, {}], { suite, hooks: [setup, teardown], registry: WEB_WITH_URL })
+  expect(ofTypes(['hook:', 'test:', 'adapter:'])).toEqual([
+    'hook:suite-setup', 'adapter:setup', 'adapter:navigate', 'test:Member 0', 'test:Member 1', 'test:Member 2',
+    'hook:suite-teardown',
+    'hook:suite-setup', 'adapter:fresh', 'adapter:navigate', 'test:Member 0', 'test:Member 1', 'test:Member 2',
+    'hook:suite-teardown', 'adapter:cleanup',
+  ])
+  expect(boundary.fresh).toHaveBeenCalledOnce()
+  expect(boundary.setups).toHaveBeenCalledOnce()
+  expect(boundary.cleanup).toHaveBeenCalledOnce()
+  expect(verdict).toBe('passed')
+})
+
+it('tells every member a later attempt starts on a fresh browser, and hands the first attempt no re-run', async () => {
+  boundary.failing.set('Member 2', 1)
+  await runSuite([{}, {}, {}], { suite: { use: { retries: 1 } } })
+  expect(boundary.handed.map(({ freshStart }) => freshStart)).toEqual(Array(6).fill('browser'))
+  expect(boundary.handed.slice(0, 3).map(({ rerun }) => rerun)).toEqual([undefined, undefined, undefined])
+})
+
+it('marks a remote session the fresh attempt replaces with the failed attempt\'s outcome, and records the new one', async () => {
+  boundary.failing.set('Member 1', 1)
+  boundary.place = GRID_PLACE
+  boundary.leaseEnd.mockImplementation(async () => {
+    boundary.log.push('lease:first')
+  })
+  const secondEnd = vi.fn(async () => {
+    boundary.log.push('lease:second')
+  })
+  const secondPlace = { ...GRID_PLACE, browserVersion: '132' }
+  boundary.fresh.mockImplementation(async (hooks) => {
+    await hooks?.beforeSessionReplaced?.()
+    boundary.log.push('adapter:fresh')
+    boundary.lease = { end: secondEnd }
+    boundary.place = secondPlace
+    boundary.link = 'https://grid.example.com/sessions/2'
+    return { ok: true, sessionReplaced: true }
+  })
+  const { terminal } = recordingTerminal()
+  const placeNotes: unknown[] = []
+  terminal.printPlaceNote = (note) => { placeNotes.push(note) }
+  const { verdict, places } = await runSuite([{}, {}], {
+    suite: { use: { retries: 1, browser: { remote: 'grid' } } },
+    remotes: [GRID],
+    terminal,
+  })
+  expect(boundary.leaseEnd).toHaveBeenCalledExactlyOnceWith('failed', expect.stringContaining('Member 1 fails'))
+  expect(secondEnd).toHaveBeenCalledExactlyOnceWith('passed', undefined)
+  expect(ofTypes(['lease:', 'adapter:fresh', 'test:'])).toEqual([
+    'test:Member 0', 'test:Member 1', 'lease:first', 'adapter:fresh', 'test:Member 0', 'test:Member 1', 'lease:second',
+  ])
+  expect(places.at(-1)).toMatchObject({ browserVersion: '132' })
+  expect(placeNotes).toEqual(['Remote grid: https://grid.example.com/sessions/2'])
+  expect(verdict).toBe('passed')
+})
+
+it('sends no mark between attempts when the fresh attempt keeps the session', async () => {
+  boundary.failing.set('Member 1', 1)
+  boundary.leaseEnd.mockImplementation(async () => {
+    boundary.log.push('lease:end')
+  })
+  await runSuite([{}, {}], { suite: { use: { retries: 1 } } })
+  expect(boundary.fresh).toHaveBeenCalledOnce()
+  expect(ofTypes(['lease:', 'test:', 'adapter:cleanup'])).toEqual([
+    'test:Member 0', 'test:Member 1', 'test:Member 0', 'test:Member 1', 'lease:end', 'adapter:cleanup',
+  ])
+  expect(boundary.leaseEnd).toHaveBeenCalledExactlyOnceWith('passed', undefined)
+})
+
+it('ends a suite with the infrastructure outcome, and runs no further attempt, when its fresh attempt gets no browser', async () => {
+  const { setup, teardown, suite } = suiteHooks()
+  const sentence = 'No browser could be started for this attempt. The browser closed.'
+  boundary.failing.set('Member 1', Number.POSITIVE_INFINITY)
+  boundary.fresh.mockImplementation(async () => {
+    boundary.log.push('adapter:fresh')
+    return { ok: false, outcome: { cause: 'session-unavailable', message: sentence } }
+  })
+  const { verdict, events } = await runSuite([{}, {}], {
+    suite: { ...suite, use: { retries: 2 } },
+    hooks: [setup, teardown],
+    registry: WEB_WITH_URL,
+  })
+  expect(finishedPayloads(events).slice(2)).toEqual([
+    expect.objectContaining({
+      outcome: 'failed',
+      failureSummary: sentence,
+      infrastructure: { cause: 'session-unavailable', message: sentence },
+    }),
+    expect.objectContaining({ outcome: 'skipped' }),
+  ])
+  expect(boundary.fresh).toHaveBeenCalledOnce()
+  expect(hookRuns('suite-setup')).toBe(2)
+  expect(memberOrder()).toEqual(['Member 0', 'Member 1'])
+  expect(boundary.log.filter(entry => entry === 'adapter:navigate')).toHaveLength(1)
+  expect(hookRuns('suite-teardown')).toBe(2)
+  expect(boundary.cleanup).toHaveBeenCalledOnce()
+  expect(verdict).toBe('failed')
+})
+
+it('sets the adapter up on a later attempt, with no fresh attempt, when the first stopped at a setup hook', async () => {
+  const { setup, teardown, suite } = suiteHooks()
+  let setupRuns = 0
+  await runSuite([{}], {
+    suite,
+    hooks: [setup, teardown],
+    hookExecutor: async definition => {
+      if (definition.id === setup.id) setupRuns += 1
+      return hookResult(definition.id !== setup.id || setupRuns > 1)
+    },
+  })
+  expect(boundary.setups).toHaveBeenCalledOnce()
+  expect(boundary.fresh).not.toHaveBeenCalled()
+  expect(memberOrder()).toEqual(['Member 0'])
+})
+
+it('runs a later attempt on the same session, and tells the members nothing started fresh, when the adapter has no fresh attempt', async () => {
+  boundary.withFresh = false
+  boundary.failing.set('Member 1', 1)
+  const { verdict } = await runSuite([{}, {}], { suite: { use: { retries: 1 } } })
+  expect(memberOrder()).toEqual(['Member 0', 'Member 1', 'Member 0', 'Member 1'])
+  expect(boundary.handed.map(({ freshStart }) => freshStart)).toEqual([undefined, undefined, undefined, undefined])
+  expect(boundary.fresh).not.toHaveBeenCalled()
+  expect(boundary.setups).toHaveBeenCalledOnce()
+  expect(verdict).toBe('passed')
+})
+
+const ANDROID_FARM = {
+  targets: { fixture: { platform: 'android', appPackage: 'com.example.retry', product: 'retry-fixture' } },
+  devices: { pixel: { platform: 'android', remote: 'farm' } },
+  remotes: [{ name: 'farm', protocol: 'appium', url: 'https://farm.example.com/wd/hub' }],
+}
+
+it('retries an Android suite as a whole on a reopened app, telling its tests the app kept its data', async () => {
+  const { setup, teardown } = suiteHooks()
+  boundary.failing.set('Member 1', 1)
+  const { verdict } = await runSuite([{}, {}], {
+    suite: {
+      use: { retries: 1, device: 'pixel', mobile: { appState: 'preserve' } },
+      setup: [setup.id],
+      teardown: [teardown.id],
+    },
+    hooks: [setup, teardown],
+    registry: ANDROID_FARM,
+  })
+  expect(ofTypes(['hook:', 'test:', 'adapter:'])).toEqual([
+    'hook:suite-setup', 'adapter:setup', 'test:Member 0', 'test:Member 1', 'hook:suite-teardown',
+    'hook:suite-setup', 'adapter:fresh', 'test:Member 0', 'test:Member 1', 'hook:suite-teardown',
+    'adapter:cleanup',
+  ])
+  expect(boundary.fresh).toHaveBeenCalledOnce()
+  expect(boundary.setups).toHaveBeenCalledOnce()
+  expect(boundary.cleanup).toHaveBeenCalledOnce()
+  expect(boundary.handed.slice(2).map(({ freshStart }) => freshStart)).toEqual(['app-preserved', 'app-preserved'])
+  expect(verdict).toBe('passed')
 })
