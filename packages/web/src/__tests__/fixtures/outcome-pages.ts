@@ -4,6 +4,8 @@ import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
+import type { Page } from 'playwright-core'
+
 /** The bytes `/files/orders.csv` serves; the download cells hash them. */
 export const ORDERS_CSV_BYTES = 'order,total\nORD-1001,42.50\nORD-1002,17.00\n'
 
@@ -258,4 +260,98 @@ export async function startOutcomePages(): Promise<OutcomePages> {
       server.close(() => { resolve() })
     }),
   }
+}
+
+/** What `/api/greeting` answers when no route replaces it. */
+export const SITE_GREETING = '{"from":"site"}'
+
+// A greeting a route can replace, a 20 KB payload to time a throttle, and a button that opens a
+// prompt and writes its answer into the page.
+const LEAK_PAGE = page('Leaks', `
+  <h1>Leaks</h1>
+  <button type="button" id="ask" onclick="ask()">Ask a name</button>
+  <p id="answer">No answer</p>
+  <script>
+    function ask() {
+      const answer = window.prompt('Your name?')
+      document.getElementById('answer').textContent = answer === null ? 'No answer' : 'Answer: ' + answer
+    }
+    window.readGreeting = async () => {
+      try {
+        const response = await fetch('/api/greeting?n=' + Math.random())
+        return await response.text()
+      } catch (error) {
+        return 'failed: ' + String(error)
+      }
+    }
+    window.timePayload = async () => {
+      const started = performance.now()
+      const response = await fetch('/payload?n=' + Math.random())
+      await response.text()
+      return performance.now() - started
+    }
+    window.askForName = () => {
+      document.getElementById('ask').click()
+      return document.getElementById('answer').textContent
+    }
+    window.readDraft = () => localStorage.getItem('draft')
+  </script>`)
+
+export interface LeakPages {
+  url(path: string): string
+  close(): Promise<void>
+}
+
+export async function startLeakPages(): Promise<LeakPages> {
+  const payload = 'x'.repeat(20 * 1024)
+  const server = createServer((req, res) => {
+    const path = (req.url ?? '/').split('?')[0]
+    if (path === '/' || path === '/other') {
+      send(res, 200, 'text/html; charset=utf-8', LEAK_PAGE)
+      return
+    }
+    if (path === '/api/greeting') {
+      send(res, 200, 'application/json', SITE_GREETING)
+      return
+    }
+    if (path === '/payload') {
+      send(res, 200, 'text/plain', payload)
+      return
+    }
+    send(res, 404, 'text/plain', 'not found')
+  })
+  await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
+  const port = (server.address() as AddressInfo).port
+
+  return {
+    url: (path: string) => `http://localhost:${String(port)}${path}`,
+    close: () => new Promise<void>((resolve) => {
+      server.closeAllConnections()
+      server.close(() => { resolve() })
+    }),
+  }
+}
+
+interface LeakPageScripts {
+  readGreeting(): Promise<string>
+  timePayload(): Promise<number>
+  askForName(): string
+  readDraft(): string | null
+}
+
+export function readDraft(page: Page): Promise<string | null> {
+  return page.evaluate(() => (globalThis as unknown as LeakPageScripts).readDraft())
+}
+
+export function readGreeting(page: Page): Promise<string> {
+  return page.evaluate(() => (globalThis as unknown as LeakPageScripts).readGreeting())
+}
+
+export function timePayload(page: Page): Promise<number> {
+  return page.evaluate(() => (globalThis as unknown as LeakPageScripts).timePayload())
+}
+
+// Clicks the button in the page itself, so the prompt opens and is answered before this returns.
+export function askForName(page: Page): Promise<string> {
+  return page.evaluate(() => (globalThis as unknown as LeakPageScripts).askForName())
 }

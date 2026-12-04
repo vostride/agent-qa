@@ -5,6 +5,7 @@ import type {
   ConsoleLogEntry,
   ExecuteOptions,
   LiveStreamCapability,
+  MemberLeakUndo,
   NetworkLogEntry,
   OperationCaptureSupport,
   PlatformAdapter,
@@ -112,6 +113,25 @@ async function withinBound(work: Promise<unknown>, ms: number): Promise<void> {
     clearTimeout(timer)
   }
 }
+
+// True when `work` resolved, false when it rejected or `ms` passed first; a late step is abandoned.
+async function settlesWithin(work: Promise<unknown>, ms: number | undefined): Promise<boolean> {
+  const settled = work.then(() => true, () => false)
+  if (ms === undefined) return settled
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const bound = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms)
+    timer.unref?.()
+  })
+  try {
+    return await Promise.race([settled, bound])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// The reset that removes a throttle set through a page's CDP session.
+const NO_THROTTLE = { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }
 
 // The loop masks this metadata, moves it onto `operationEvidence` and drops both keys.
 function withOperationMetadata(result: ActionResult, captured: CapturedOperations | undefined): ActionResult {
@@ -288,9 +308,11 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   // Set the moment a remote session drops; the probe may turn `lost` into `ended`.
   private disconnectKind: RemoteDisconnectKind | undefined
   private disconnectSettled: Promise<void> | undefined
-  // Routes persist until unroute and a dialog arm until its dialog; `cleanup()` drains both.
+  // Routes, a throttle and a dialog arm last until they are undone, at a member boundary or at the
+  // release. A throttle's CDP session and a dialog arm are kept with the page they were put on.
   private armedRoutes = new Set<string>()
-  private pendingDialogArm: ((dialog: Dialog) => void) | null = null
+  private throttleSessions = new Map<Page, CDPSession>()
+  private dialogArm: { page: Page; handler: (dialog: Dialog) => void } | null = null
   private browserName: 'chromium' | 'firefox' | 'webkit' = 'chromium'
   private screencast: CDPSession | null = null
   private screencastCapability: LiveStreamCapability | null = null
@@ -1030,7 +1052,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   }
 
   // Everything before the browser goes: recording, screencast, capture, the context's routes,
-  // offline mode and dialog arm, and on a remote the pages and context agent-qa opened.
+  // offline mode, throttle and dialog arm, and on a remote the pages and context agent-qa opened.
   private async releaseSession(): Promise<void> {
     const remote = this.remote
     const context = this.context
@@ -1046,16 +1068,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     this.screencastCapability = null
     // Close the clipboard read-back probe context before the browser goes.
     try { await this.operationCapture?.dispose() } catch { /* best-effort */ }
-    // Undo routes, offline mode and the dialog arm before closing, so the next test inherits none.
-    if (context) {
-      try { await context.unrouteAll({ behavior: 'ignoreErrors' }) } catch { /* best-effort */ }
-      try { await context.setOffline(false) } catch { /* best-effort */ }
-    }
-    if (this.page && this.pendingDialogArm) {
-      try { this.page.off('dialog', this.pendingDialogArm) } catch { /* best-effort */ }
-    }
-    this.armedRoutes.clear()
-    this.pendingDialogArm = null
+    // Undo routes, offline mode, the throttle and the dialog arm before closing.
+    await this.undoContextLeaks(context, undefined)
     await disposeEpoch(this.epoch)
     this.epoch = undefined
     // A remote browser is not ours: close only our pages and context; the caller disconnects.
@@ -1069,6 +1083,53 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
         }
       }
     }
+  }
+
+  // Undoes routes, offline mode, the throttle and the dialog arm, and nothing else: the page, its
+  // address, its tabs, cookies and storage stay as the test left them. It throws nothing.
+  async undoMemberLeaks(): Promise<MemberLeakUndo> {
+    const context = this.context
+    if (context === null || this.disconnected) return { notUndone: [] }
+    const bound = this.remote === undefined ? undefined : REMOTE_CLEANUP_BOUND_MS
+    try {
+      const refused = await this.holdingHeartbeat(() => this.undoContextLeaks(context, bound))
+      // A browser that went away has nothing left to undo, and the disconnect fails the next test.
+      const live = !this.disconnected && this.browser?.isConnected() === true
+      return { notUndone: live ? refused : [] }
+    } catch {
+      return { notUndone: [] }
+    }
+  }
+
+  // Each part is tried on its own; answers the parts the context refused or did not answer in time.
+  private async undoContextLeaks(
+    context: BrowserContext | null,
+    bound: number | undefined,
+  ): Promise<string[]> {
+    const refused: string[] = []
+    if (context !== null) {
+      if (!(await settlesWithin(context.unrouteAll({ behavior: 'ignoreErrors' }), bound))) {
+        refused.push('routes')
+      }
+      if (!(await settlesWithin(context.setOffline(false), bound))) refused.push('offline')
+    }
+    this.armedRoutes.clear()
+    // A page that closed or crashed has no throttle left, so a refused reset or detach is ignored.
+    const sessions = [...this.throttleSessions.values()]
+    this.throttleSessions.clear()
+    for (const cdp of sessions) {
+      await settlesWithin(cdp.send('Network.emulateNetworkConditions', NO_THROTTLE), bound)
+      await settlesWithin(cdp.detach(), bound)
+    }
+    this.disarmDialog()
+    return refused
+  }
+
+  private disarmDialog(): void {
+    const arm = this.dialogArm
+    this.dialogArm = null
+    if (arm === null) return
+    try { arm.page.off('dialog', arm.handler) } catch { /* the page is gone */ }
   }
 
   get isBrowserDisconnected(): boolean {
@@ -1809,7 +1870,11 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
         }
         // `throttle` is Chromium-only via CDP; other browsers reject `newCDPSession`.
         try {
-          const cdp = await this.context!.newCDPSession(page)
+          let cdp = this.throttleSessions.get(page)
+          if (cdp === undefined) {
+            cdp = await this.context!.newCDPSession(page)
+            this.throttleSessions.set(page, cdp)
+          }
           await cdp.send('Network.emulateNetworkConditions', {
             offline: false,
             latency: action.latencyMs,
@@ -1837,21 +1902,18 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
 
       case 'handleDialog': {
         // Drop the pending arm first, or stacked `page.once` handlers both answer the next dialog.
-        if (this.pendingDialogArm) {
-          page.off('dialog', this.pendingDialogArm)
-          this.pendingDialogArm = null
-        }
+        this.disarmDialog()
         const accept = action.accept
         const promptText = action.promptText
         const handler = (dialog: Dialog): void => {
-          this.pendingDialogArm = null
+          if (this.dialogArm?.handler === handler) this.dialogArm = null
           if (accept) {
             void dialog.accept(promptText)
           } else {
             void dialog.dismiss()
           }
         }
-        this.pendingDialogArm = handler
+        this.dialogArm = { page, handler }
         page.once('dialog', handler)
         return { success: true }
       }
