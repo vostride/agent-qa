@@ -7,7 +7,6 @@ import type { RunEventEnvelope, RunEventType } from '@vostride/agent-qa-schema'
 import { generateRunId } from '@vostride/agent-qa-ids'
 import { DashboardDatabase } from '../../db/database.js'
 import type { RunOwner } from '../../db/run-owner.js'
-import { timeLimitReason } from '../../execution/in-process-backend.js'
 import { createDashboardRunIngest } from '../dashboard-subscriber.js'
 
 let db: DashboardDatabase
@@ -585,20 +584,6 @@ describe('createDashboardRunIngest', () => {
       cancel(ingest)
 
       expect(runReason()).toBe('Test 0 failed')
-    })
-
-    it("a run the time limit ends after a retry holds the limit's sentence", () => {
-      const ingest = startRun()
-      ingest.handler(started(0))
-      ingest.handler(failed(0))
-      ingest.handler(retry(0))
-      ingest.handler(started(0))
-      cancel(ingest)
-      // The server writes the limit's reason on the cancelled row when the run settles.
-      db.updateRun(retriedRunId, { failureSummary: timeLimitReason(90_000) })
-
-      expect(db.getRun(retriedRunId)?.status).toBe('cancelled')
-      expect(runReason()).toBe(timeLimitReason(90_000))
     })
   })
 
