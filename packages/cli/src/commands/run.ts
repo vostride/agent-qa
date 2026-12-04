@@ -62,7 +62,7 @@ import type { TestResult, PlatformAdapter, PlatformConfig, RemoteBrowserConfig, 
 import { isPluginRemote, VariableStore, WorkingMemoryStore, runMemberTest,createStepModelScope, createRemoteRefusalMemory, memberStepText, redactSecretValue, RemoteRefusalError, RunSecretRedactor } from '@vostride/agent-qa-runner'
 import { createCliStepModelScopeFactory } from '../composition/step-model-scope.js'
 import type { CliStepModelScopeOptions } from '../composition/step-model-scope.js'
-import type { RunMemberDescriptor, ConfigDigests, MemberTestRunContext, MemberTestExecutor, StepModelScopeFactory, RemoteProgressRelay, GroupAttemptsPort, AttemptStart } from '@vostride/agent-qa-runner'
+import type { RunMemberDescriptor, ConfigDigests, MemberTestRunContext, MemberTestExecutor, StepModelScopeFactory, RemoteProgressRelay, GroupAttemptsPort, AttemptStart, RerunFreshStart } from '@vostride/agent-qa-runner'
 // The run-start ledger fold lives at the local composition root; the CLI names no knowledge.
 import { resolveRunQuarantineSnapshot } from '@vostride/agent-qa-agent-local'
 // The door renders the core's refusal; the in-process drive composes the core.
@@ -2496,6 +2496,19 @@ async function markRemoteSession(
   }
 }
 
+// What a later attempt starts afresh, which the planner is told on a re-run; nothing when the
+// adapter cannot start a fresh attempt.
+function freshStartOf(
+  adapter: PlatformAdapter | null,
+  appState: string | undefined,
+): RerunFreshStart | undefined {
+  if (typeof adapter?.startFreshAttempt !== 'function') return undefined
+  if (adapter.platform === 'web') return 'browser'
+  if (appState === 'reset') return 'app-reset'
+  if (appState === 'preserve') return 'app-preserved'
+  return undefined
+}
+
 function withArtifactPlace(
   artifact: Record<string, unknown>,
   place: RunArtifactPlace,
@@ -3367,6 +3380,10 @@ export async function produceSuiteRunMembers(
     unusedRetriesNote: string | undefined
     suiteSandboxOptions: RunSuiteConfig['sandboxOptions']
     results: TestResult[]
+    // The last ended attempt's results, which mark a session the next attempt's fresh start replaces.
+    endedAttemptResults: TestResult[]
+    // What a later attempt starts afresh, handed to every member.
+    freshStart: RerunFreshStart | undefined
     perMemberDigests: ConfigDigests[]
     bootstrapFailure: string | undefined
     bootstrapRemoteRefusal: boolean
@@ -3844,6 +3861,8 @@ export async function produceSuiteRunMembers(
       ),
       suiteSandboxOptions: initialSuiteSandboxOptions,
       results: [],
+      endedAttemptResults: [],
+      freshStart: freshStartOf(adapter, mobileResolved?.appState),
       perMemberDigests: [],
       bootstrapFailure: undefined,
       bootstrapRemoteRefusal: false,
@@ -3886,10 +3905,10 @@ export async function produceSuiteRunMembers(
   // Suite SETUP, run by the first member of every attempt. Each attempt starts from empty results,
   // no bootstrap failure, no hook variables and an empty working memory, then runs the setup hooks
   // (→ suiteHookVars), builds the attempt's variable store and runs the suite-URL navigation. The
-  // adapter is set up once, on the first attempt that reaches it. A hook/nav failure records
-  // `bootstrapFailure` so the member closures synthesize a bootstrap failure (the shell then
-  // group-fail-fasts the remaining members, except after a remote refusal, which every member
-  // records itself).
+  // first attempt that reaches the adapter sets it up; a later one starts it fresh instead, and
+  // neither cleans it up. A hook, fresh-start or nav failure records `bootstrapFailure` so the
+  // member closures synthesize a bootstrap failure (the shell then group-fail-fasts the remaining
+  // members, except after a remote refusal, which every member records itself).
   const suiteSetup = async (prepared: PreparedSuite): Promise<void> => {
     const { suite, suiteConfig, testEntries } = prepared
     if (prepared.attempt > 0) prepared.suiteWorkingMemory.dispose()
@@ -3975,6 +3994,29 @@ export async function produceSuiteRunMembers(
       const setUpPlace = adapterPlaceEvidence(suiteConfig.adapter)
       if (setUpPlace !== undefined) emitSuitePlace(prepared, setUpPlace)
       printPlaceNotes(input.terminal, setUpPlace, suiteRunMask, adapterRemoteLink(suiteConfig.adapter))
+    } else if (suiteConfig.adapter.startFreshAttempt !== undefined) {
+      const adapter = suiteConfig.adapter
+      const fresh = await suiteConfig.adapter.startFreshAttempt({
+        // A session the adapter replaces gets its one mark now, with the ended attempt's outcome.
+        beforeSessionReplaced: () => markRemoteSession(
+          adapter,
+          sessionMarkOf(prepared.endedAttemptResults, false, suiteRunMask),
+          (line) => {
+            if (effectiveLogLevel === 'debug') input.terminal?.printDebugLine(suiteRunMask(line))
+          },
+        ),
+      })
+      if (!fresh.ok) {
+        prepared.bootstrapFailure = fresh.outcome.message
+        prepared.bootstrapInfrastructure = fresh.outcome
+        prepared.bootstrapRemoteRefusal = fresh.outcome.cause === 'remote-refused'
+        return
+      }
+      if (fresh.sessionReplaced) {
+        const freshPlace = adapterPlaceEvidence(adapter)
+        if (freshPlace !== undefined) emitSuitePlace(prepared, freshPlace)
+        printPlaceNotes(input.terminal, freshPlace, suiteRunMask, adapterRemoteLink(adapter))
+      }
     }
 
     const initialTargetName = suite.target ?? testEntries[0]?.test.target
@@ -4024,9 +4066,11 @@ export async function produceSuiteRunMembers(
     }
   }
 
-  // Ends an attempt another attempt follows: its teardown hooks only. The browser, the remote
-  // session and working memory stay for the next attempt; the final teardown releases them once.
+  // Ends an attempt another attempt follows: its teardown hooks only. The adapter stays for the
+  // next attempt, which starts it fresh; the final teardown cleans it up and flushes working memory
+  // once.
   const suiteAttemptEnd = async (prepared: PreparedSuite): Promise<void> => {
+    prepared.endedAttemptResults = [...prepared.results]
     // Set first, so a cancel while the hooks run does not lead the final teardown to run them again.
     prepared.attemptHooksEnded = true
     await runSuiteTeardownHooks(prepared)
@@ -4275,6 +4319,7 @@ export async function produceSuiteRunMembers(
             ...(prepared.variableStore === undefined ? {} : { variableStore: prepared.variableStore }),
             // Set by the shell only for a member whose own latest run failed.
             ...(ctx.rerun === undefined ? {} : { rerun: ctx.rerun }),
+            ...(prepared.freshStart === undefined ? {} : { rerunFreshStart: prepared.freshStart }),
             video: memberSettings.video,
             modelProfiles: prepared.modelProfiles,
             onEvidenceContext: ctx.setEvidenceContext,
