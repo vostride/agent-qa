@@ -208,7 +208,7 @@ export const QUARANTINED_ELSEWHERE: QuarantineAppliedEntry = {
   expiresAt: '2126-09-04T10:00:00.000Z',
 }
 
-export const SUITE_MEMBER_NAMES = ['Login', 'Cart', 'Checkout'] as const
+const SUITE_MEMBER_NAMES = ['Login', 'Cart', 'Checkout'] as const
 
 export interface SuiteAttemptsOptions {
   // One row per attempt, one outcome per member; the suite starts again after every row but the last.
@@ -219,7 +219,7 @@ export interface SuiteAttemptsOptions {
   infrastructure?: InfrastructureOutcome
 }
 
-export const SUITE_FAILURE_SUMMARY = 'Expected the order total\nsee the screenshot'
+const SUITE_FAILURE_SUMMARY ='Expected the order total\nsee the screenshot'
 
 // A suite of three, two steps each; a member's duration is 1000 ms per position plus 100 per attempt.
 export function buildSuiteAttemptsStream(options: SuiteAttemptsOptions): RunEventEnvelope[] {
