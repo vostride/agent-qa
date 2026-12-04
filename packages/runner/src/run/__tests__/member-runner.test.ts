@@ -366,6 +366,30 @@ describe("runMemberTest — what ends a test's attempts", () => {
     expect(rec.instructions).toHaveLength(1)
   })
 
+  it('a cancel that lands while a failed attempt ends is not followed by another', async () => {
+    const ac = new AbortController()
+    const sink = makeSink()
+    const begin = vi.fn(async (): Promise<AttemptStart> => ({}))
+    const end = vi.fn(async () => {
+      ac.abort(new Error('The run was cancelled before this test finished.'))
+    })
+    const rec = recordingExecuteStep([stepResult({ status: 'failed', error: 'boom' })])
+    const result = await runMemberTest(member(), baseConfig({
+      retries: 2,
+      sink: sink.sink,
+      executeStep: rec.fn,
+      abortSignal: ac.signal,
+      beginAttempt: begin,
+      endAttempt: end,
+    }))
+    expect(sink.testRetryScheduled).toEqual([])
+    expect(begin).toHaveBeenCalledOnce()
+    expect(end).toHaveBeenCalledOnce()
+    expect(rec.instructions).toHaveLength(1)
+    expect(result.status).toBe('failed')
+    expect(result.retryCount).toBe(0)
+  })
+
   const unchangeable: [string, Partial<TestResult>][] = [
     ['marked noRetry', { noRetry: true }],
     ['with no browser or session to be had', {

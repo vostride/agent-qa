@@ -1163,12 +1163,13 @@ export async function runMemberTest(
       : attemptResult
     const outcome = deriveMemberOutcome(result)
     // A test that passed is not run again when afterPass fails it.
-    const willRetry = !passedAttempt && mayStartAnotherAttempt({
+    const mayRetry = (): boolean => !passedAttempt && mayStartAnotherAttempt({
       attempt,
       maxRetries,
       cancelled: config.abortSignal.aborted,
       members: [{ result, outcome, quarantined: false }],
     })
+    const willRetry = mayRetry()
     // A healed test's status is passed, so on-failure reads the derived outcome.
     const plainPass = outcome === 'passed'
     const entry = settleMemberRecording(recording, config,
@@ -1179,7 +1180,8 @@ export async function runMemberTest(
       } catch {}
     }
 
-    if (!willRetry) {
+    // Asked again: a cancel that landed while the attempt's end ran starts no other attempt.
+    if (!willRetry || !mayRetry()) {
       return {
         ...result, recording: entry, duration: performance.now() - startTime, retryCount: attempt,
         ...(firstFailedAttempt !== undefined ? { firstFailedAttempt } : {}),
