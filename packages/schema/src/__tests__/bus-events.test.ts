@@ -4,6 +4,7 @@ import {
   CURRENT_BUS_SCHEMA_VERSION,
   RUN_EVENT_TYPES,
 } from '../run/bus-events'
+import { projectTestRetryScheduled } from '../run/bus-projections'
 import type {
   RunEventEnvelope,
   RunEventType,
@@ -241,6 +242,21 @@ describe('bus schema v1 — parity event vocabulary (spec §2.2)', () => {
       maxAttempts: 3,
     }
     expect(JSON.parse(JSON.stringify(minimal))).toEqual(minimal)
+  })
+
+  it('projectTestRetryScheduled carries the failed member\'s index and name when given', () => {
+    const payload: TestRetryScheduledPayload = {
+      testId: 'checkout::totals',
+      testIndex: 2,
+      attempt: 1,
+      maxAttempts: 2,
+      reason: 'no total on the page',
+      failedTestIndex: 1,
+      failedTestName: 'adds to cart',
+    }
+    expect(projectTestRetryScheduled(payload)).toEqual(payload)
+    const { failedTestIndex: _index, failedTestName: _name, ...withoutFailed } = payload
+    expect(projectTestRetryScheduled(withoutFailed)).toEqual(withoutFailed)
   })
 })
 

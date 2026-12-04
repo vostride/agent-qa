@@ -371,7 +371,8 @@ export function startRun(config: RunConfig): RunSession {
       if (raced.kind === 'result') {
         result = raced.result
       } else if (raced.kind === 'error') {
-        // An executor throw becomes a runWarning plus a synthesized failed result, never a crash.
+        // An executor throw becomes a runWarning plus a synthesized failed result, never a crash,
+        // and no attempt follows it.
         bus.publish('runWarning', {
           code: 'member-executor-error',
           message: raced.error instanceof Error ? raced.error.message : String(raced.error),
@@ -382,6 +383,7 @@ export function startRun(config: RunConfig): RunSession {
           status: 'failed',
           steps: [],
           duration: performance.now() - memberStartedAt,
+          noRetry: true,
         }
       } else {
         // Abort won the race — the member did not settle after a run-level cancel. Finalize it
@@ -521,22 +523,33 @@ export function startRun(config: RunConfig): RunSession {
           })
           return
         }
+        // A cancel that landed while the restart ran ends the unit before any retry is announced.
         if (runController.signal.aborted) return
         poisonedGroups.delete(group)
-        const failure = settled.find(
+        const failedAt = settled.findIndex(
           ({ outcome, quarantined }) =>
             (outcome === 'failed' || outcome === 'timeout') && !quarantined,
-        )?.result?.failureSummary
+        )
+        const failedIndex = unit.indices[failedAt]
+        const failedMember = failedIndex === undefined ? undefined : config.members[failedIndex]
+        const failure = settled[failedAt]?.result?.failureSummary
         for (const i of unit.indices) {
           const member = config.members[i]
           const testIndex = memberHandleIndex(member, i)
-          // The member's sink publishes this event unmasked, so the reason is masked here.
+          // The member's sink publishes this event unmasked, so the reason is masked here; the
+          // name is structural identity, unmasked as on `testStarted`.
           createMemberEventSink({ bus, mask, testIndex }).testRetryScheduled({
             testId: member.testId,
             testIndex,
             attempt: next,
             maxAttempts: maxRetries + 1,
             ...(failure !== undefined ? { reason: mask(failure) } : {}),
+            ...(failedMember !== undefined && failedIndex !== undefined
+              ? {
+                  failedTestIndex: memberHandleIndex(failedMember, failedIndex),
+                  failedTestName: failedMember.name,
+                }
+              : {}),
           })
         }
       }

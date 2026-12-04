@@ -671,6 +671,172 @@ describe('run lifecycle emission (spec §2.2)', () => {
         })
       })
     })
+
+    describe('what ends the retries, and what the retry event says', () => {
+      it('ends the retries when a member\'s executor throws, whatever the group\'s count', async () => {
+        const calls: string[] = []
+        const restarts: { group: string; attempt: number }[] = []
+        const session = startRun(
+          baseConfig({
+            members: groupMembers(['a', 'b', 'c']),
+            executor: async (member) => {
+              calls.push(member.testId)
+              if (member.testId === 'b') throw new Error('the suite setup threw')
+              return passResult(member.testId)
+            },
+            groupAttempts: groupAttempts(3, restarts),
+          }),
+        )
+        const events = drain(session)
+        const { verdict } = await done(session)
+
+        expect(calls).toEqual(['a', 'b'])
+        expect(restarts).toEqual([])
+        expect(verdict).toBe('failed')
+        expect(events.filter((e) => e.type === 'testRetryScheduled')).toEqual([])
+      })
+
+      it('announces no retry and runs nothing again when the run is cancelled during the restart', async () => {
+        const calls: string[] = []
+        let session: RunSession | undefined
+        let restarted = false
+        session = startRun(
+          baseConfig({
+            members: [
+              ...groupMembers(['a', 'b']),
+              { testId: 'x', name: 'test x', filePath: 'x.test.ts' },
+            ],
+            executor: attemptsExecutor({ b: [failResult('b'), passResult('b')] }, calls),
+            groupAttempts: {
+              retriesFor: () => 2,
+              restart: async () => {
+                restarted = true
+                cancel(session!)
+                await Promise.resolve()
+              },
+            },
+          }),
+        )
+        const events = drain(session)
+        const { verdict } = await done(session)
+
+        expect(restarted).toBe(true)
+        expect(calls).toEqual(['a', 'b'])
+        expect(verdict).toBe('cancelled')
+        expect(events.filter((e) => e.type === 'testRetryScheduled')).toEqual([])
+        const finished = events
+          .filter((e) => e.type === 'testFinished')
+          .map((e) => e.payload as { testId: string; outcome: string })
+        expect(finished).toContainEqual(expect.objectContaining({ testId: 'x', outcome: 'skipped' }))
+      })
+
+      it('announces the members an abandoned attempt did not reach before the retry events', async () => {
+        const session = startRun(
+          baseConfig({
+            members: groupMembers(['a', 'b', 'c']),
+            executor: attemptsExecutor({ b: [failResult('b'), passResult('b')] }, []),
+            groupAttempts: groupAttempts(1, []),
+          }),
+        )
+        const events = drain(session)
+        await done(session)
+
+        const order = events
+          .filter((e) => ['testStarted', 'testFinished', 'testRetryScheduled'].includes(e.type))
+          .map((e) => {
+            const payload = e.payload as { testId: string; outcome?: string }
+            return `${e.type}:${payload.testId}${payload.outcome === 'skipped' ? ':skipped' : ''}`
+          })
+        expect(order.slice(0, 10)).toEqual([
+          'testStarted:a',
+          'testFinished:a',
+          'testStarted:b',
+          'testFinished:b',
+          'testFinished:c:skipped',
+          'testRetryScheduled:a',
+          'testRetryScheduled:b',
+          'testRetryScheduled:c',
+          'testStarted:a',
+          'testFinished:a',
+        ])
+      })
+
+      it('names the member that failed on every retry event, with its reason masked', async () => {
+        const secret = 'retry-reason-sensitive-value'
+        const session = startRun(
+          baseConfig({
+            members: groupMembers(['a', 'b', 'c']),
+            secretRedactor: new SecretRedactor(new SecretStore({ CHECKOUT_TOKEN: secret })),
+            executor: attemptsExecutor(
+              {
+                b: [
+                  { ...failResult('b'), failureSummary: `b was refused with ${secret}` },
+                  passResult('b'),
+                ],
+              },
+              [],
+            ),
+            groupAttempts: groupAttempts(1, []),
+          }),
+        )
+        const events = drain(session)
+        await done(session)
+
+        const retries = events
+          .filter((e) => e.type === 'testRetryScheduled')
+          .map((e) => e.payload as Record<string, unknown>)
+        expect(retries.map((payload) => payload.testId)).toEqual(['a', 'b', 'c'])
+        for (const payload of retries) {
+          expect(payload).toMatchObject({
+            failedTestIndex: 1,
+            failedTestName: 'test b',
+            attempt: 1,
+            maxAttempts: 2,
+          })
+          expect(payload.reason).toContain('b was refused with')
+          expect(payload.reason).not.toContain(secret)
+        }
+      })
+
+      it('runs a second suite on the same lane only after the first suite\'s retry, one call at a time', async () => {
+        const calls: string[] = []
+        let inFlight = 0
+        let overlapped = false
+        let failedOnce = false
+        const suite = (group: string, ids: readonly string[]): RunMemberDescriptor[] =>
+          ids.map((id) => ({
+            testId: id,
+            name: `test ${id}`,
+            filePath: `${id}.test.ts`,
+            failFastGroup: group,
+            exclusiveLane: 'suite-lane',
+          }))
+        const session = startRun(
+          baseConfig({
+            members: [...suite('first', ['f1', 'f2']), ...suite('second', ['s1', 's2'])],
+            workers: 4,
+            executor: async (member) => {
+              inFlight += 1
+              if (inFlight > 1) overlapped = true
+              calls.push(member.testId)
+              await new Promise((resolve) => setTimeout(resolve, 1))
+              inFlight -= 1
+              if (member.testId === 'f2' && !failedOnce) {
+                failedOnce = true
+                return failResult('f2')
+              }
+              return passResult(member.testId)
+            },
+            groupAttempts: groupAttempts(1, []),
+          }),
+        )
+        const { verdict } = await done(session)
+
+        expect(verdict).toBe('passed')
+        expect(calls).toEqual(['f1', 'f2', 'f1', 'f2', 's1', 's2'])
+        expect(overlapped).toBe(false)
+      })
+    })
   })
 
   it('publishes verdict exactly once, before runFinished; runFinished is last, once, and with NO postVerdict port composed reads detached, with finalSeq = its own seq', async () => {

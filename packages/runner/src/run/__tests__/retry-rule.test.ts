@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { mayStartAnotherAttempt } from '../retry-rule.js'
+import { endsRetries, mayStartAnotherAttempt } from '../retry-rule.js'
 import type { TestResult } from '../../result.js'
 import type { MemberTestOutcome } from '@vostride/agent-qa-schema'
 
@@ -77,5 +77,26 @@ describe('mayStartAnotherAttempt — pure total function', () => {
   it('allows another attempt after a member timed out', () => {
     const members = [member('passed'), member('timeout', { result: test() })]
     expect(mayStartAnotherAttempt(input({ members }))).toBe(true)
+  })
+
+  it('refuses when a failed member\'s result is marked as one another attempt cannot change', () => {
+    const members = [member('passed'), member('failed', { result: test({ noRetry: true }) })]
+    expect(mayStartAnotherAttempt(input({ members }))).toBe(false)
+  })
+})
+
+// ---- endsRetries ---------------------------------------------------------
+
+describe('endsRetries', () => {
+  it('is true for a result refused on its remote', () => {
+    expect(endsRetries(test({ remoteRefusal: true }))).toBe(true)
+  })
+
+  it('is true for a result marked as one another attempt cannot change', () => {
+    expect(endsRetries(test({ noRetry: true }))).toBe(true)
+  })
+
+  it('is false for a plain failure', () => {
+    expect(endsRetries(test())).toBe(false)
   })
 })
