@@ -96,7 +96,6 @@ export interface MemberTest {
   url?: string
   context?: string
   steps: Array<string | MemberStepSpec>
-  meta?: { timeout?: number; retries?: number; [key: string]: unknown }
 }
 
 /** The injected runJS handler; the CLI owns page.evaluate and platform checks. */
@@ -412,7 +411,7 @@ async function runMemberAttempt(
   }
 
   let testFailed = false
-  const testTimeout = (member.meta?.timeout as number | undefined) ?? config.timeouts?.test
+  const testTimeout = config.timeouts?.test
   const testDeadline = testTimeout ? startTime + testTimeout : 0
   const testAbortController = new AbortController()
   const testDeadlineTimer = testTimeout
@@ -1073,7 +1072,6 @@ async function runMemberAttempt(
     status: cancelled ? 'cancelled' : isDisconnected || testFailed ? 'failed' : 'passed',
     steps,
     duration: performance.now() - startTime,
-    metadata: member.meta as Record<string, unknown> | undefined,
     failureSummary: failureSummary || undefined,
   } }
 }
@@ -1097,7 +1095,7 @@ export async function runMemberTest(
       : {}),
     toolSchemaDigest,
   })
-  const maxRetries = config.retries ?? (member.meta?.retries as number | undefined) ?? 0
+  const maxRetries = config.retries ?? 0
   let lastResult: TestResult | undefined
   let firstFailedAttempt: TestResult['firstFailedAttempt']
   let previousFailureSummary: string | undefined

@@ -150,7 +150,7 @@ export function classifyRootCause(input: RootCauseInput): Verdict | undefined {
   if (outcome === 'skipped' || outcome === 'cancelled') return undefined
 
   // 3. flake — the only class a pass can mint. Keyed on the final-attempt TestResult's
-  // retryCount from the member-runner meta.retries loop (healed IS a pass: status 'passed').
+  // retryCount from the member runner's retry loop on use.retries (healed IS a pass: status 'passed').
   if (outcome === 'passed' || outcome === 'healed') {
     const retries = result.retryCount ?? 0
     if (retries > 0) return deterministicVerdict('flake', `passed on retry ${retries}`, citedSteps, testIndex)

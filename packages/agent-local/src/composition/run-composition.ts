@@ -564,7 +564,6 @@ export function toMemberTest(test: any, filePath: string): MemberTest {
     url: test.url as string | undefined,
     context: test.context as string | undefined,
     steps: test.steps as Array<string | MemberStepSpec>,
-    meta: test.meta as MemberTest['meta'],
   }
 }
 
