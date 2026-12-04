@@ -136,7 +136,7 @@ import type { AnalyticsRemotePlugin } from '@vostride/agent-qa-analytics'
 import { createShutdownController } from './shutdown-controller.js'
 import { rememberPluginRemoteRefusals, webRefusalMemory } from './plugin-remote-refusals.js'
 import { buildDirectRunMembers } from './direct-run-members.js'
-import { resolveRecordingSetting, resolveRecordingStagingDir } from './recording-setting.js'
+import { resolveRecordingStagingDir } from './recording-setting.js'
 import { resolveMemberRunSettings } from './member-run-settings.js'
 import { resolveIsCI } from '../ci-env.js'
 import { showUpdateNoticeBeforeExit, type UpdateNotice } from '../update-notice-gate.js'
@@ -3540,9 +3540,12 @@ export async function produceSuiteRunMembers(
       platformConfig.browser.headless = opts.headless
     }
 
-    const recording = resolveRecordingSetting(opts.record, config.services?.recording)
-    const anyTestNeedsRecording = testEntries.some(({ test }) => test.meta?.record === true)
-    if (recording.enabled || anyTestNeedsRecording) {
+    // The adapter records only when set up to, so it is set up when any member wants video.
+    const anyMemberWantsVideo = testEntries.some(({ test }) => resolveMemberRunSettings(
+      { project: config.use, suite: suite.use, test: test.use },
+      {},
+    ).video !== 'never')
+    if (anyMemberWantsVideo) {
       platformConfig.recording = {
         enabled: true,
         videoDir: resolveRecordingStagingDir(configDir),
@@ -4122,8 +4125,8 @@ export async function produceSuiteRunMembers(
             suiteContext: (prepared.suite as any).context,
             filePath: absolutePath,
           }), {
-            recording: resolveRecordingSetting(opts.record, config.services?.recording, test.meta?.record),
             retries: memberSettings.retries,
+            video: memberSettings.video,
             modelProfiles: prepared.modelProfiles,
             onEvidenceContext: ctx.setEvidenceContext,
           })
@@ -4492,8 +4495,6 @@ export async function produceDirectRunMembers(
   // `startRun` and `mapVerdictToExitCode` belong to the invocation core and the drive, not here.
   const { LLMPlanner, LLMVerifier } = await import('@vostride/agent-qa-runner')
 
-  const recording = resolveRecordingSetting(opts.record, config.services?.recording)
-
   // Wire action cache from config (logger wired after LogManager creation below)
   let actionCache: import('@vostride/agent-qa-runner').ActionPlanCache | undefined
   let singleCurationModelDeps: CurationTailModelDeps | undefined
@@ -4772,8 +4773,11 @@ export async function produceDirectRunMembers(
         }
 
         // Wire recording config for this platform adapter
-        const anyTestNeedsRecording = filtered.some(({ test: candidate }) => candidate.meta?.record === true)
-        if (recording.enabled || anyTestNeedsRecording) {
+        const anyTestWantsVideo = filtered.some(({ test: candidate }) => resolveMemberRunSettings(
+          { project: config.use, test: candidate.use },
+          {},
+        ).video !== 'never')
+        if (anyTestWantsVideo) {
           platformConfig.recording = {
             enabled: true,
             videoDir: resolveRecordingStagingDir(configDir),
@@ -4867,7 +4871,6 @@ export async function produceDirectRunMembers(
         createConsumers,
       })
 
-      const testRecording = resolveRecordingSetting(opts.record, config.services?.recording, testDef.meta?.record)
       const memberSettings = resolveMemberRunSettings({ project: config.use, test: test.use }, {})
 
       const startPlace = adapterPlaceEvidence(adapter)
@@ -4989,8 +4992,8 @@ export async function produceDirectRunMembers(
         contextWindow: plannerCfg.contextWindow,
         filePath,
       }), {
-        recording: testRecording,
         retries: memberSettings.retries,
+        video: memberSettings.video,
         modelProfiles: { planner: plannerDeclared, verifier: verifierDeclared },
         onEvidenceContext: ctx.setEvidenceContext,
       })

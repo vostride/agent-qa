@@ -135,7 +135,7 @@ export async function recordingFixture(label: string, recordingOff = false, layo
     }
     if (recordingOff) {
       const config = JSON.parse(readFileSync(project.configPath, 'utf8'))
-      config.services = { recording: { enabled: false } }
+      config.use = { ...config.use, video: 'never' }
       writeFileSync(project.configPath, JSON.stringify(config))
     }
     const dashboard = await spawnDashboard(project.root, project.configPath,
