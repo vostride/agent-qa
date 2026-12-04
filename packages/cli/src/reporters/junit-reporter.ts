@@ -2,6 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { quarantineAppliesToTest } from '@vostride/agent-qa-schema'
 import type {
+  InfrastructureOutcome,
   QuarantineAppliedEntry,
   RunEventEnvelope,
   StepFinalizedPayload,
@@ -50,6 +51,7 @@ interface TestRecord {
   steps: StepRecord[]
   // Beside `outcome`, never instead: a failed member never routes into `<skipped>`.
   quarantined: boolean
+  infrastructure?: InfrastructureOutcome
 }
 
 function escapeXml(str: string): string {
@@ -73,7 +75,8 @@ export function createJunitReporter(options: JunitReporterOptions): JunitReporte
   const started = new Map<number, TestStartedPayload>()
   const stepText = new Map<string, string>() // `${testIndex}:${stepIndex}` -> text
   const stepsByTest = new Map<number, StepRecord[]>()
-  const tests: TestRecord[] = []
+  // By test index: a later attempt's record replaces the earlier one, and a retry event removes it.
+  const finished = new Map<number, TestRecord>()
   let suiteMode = false
   let suiteName: string | undefined
 
@@ -103,7 +106,7 @@ export function createJunitReporter(options: JunitReporterOptions): JunitReporte
     const start = started.get(payload.testIndex)
     const name = start?.name ?? payload.name ?? `Test ${payload.testIndex + 1}`
     const filePath = start?.filePath ?? start?.name ?? payload.filePath ?? payload.name ?? ''
-    tests.push({
+    finished.set(payload.testIndex, {
       testIndex: payload.testIndex,
       name,
       filePath,
@@ -117,6 +120,9 @@ export function createJunitReporter(options: JunitReporterOptions): JunitReporte
       quarantined:
         isFailed(payload.outcome)
         && quarantineAppliesToTest(options.quarantined, { filePath, testName: name }),
+      ...(isFailed(payload.outcome) && payload.infrastructure !== undefined
+        ? { infrastructure: payload.infrastructure }
+        : {}),
     })
   }
 
@@ -134,10 +140,11 @@ export function createJunitReporter(options: JunitReporterOptions): JunitReporte
         onStepFinalized(envelope.payload as StepFinalizedPayload)
         break
       case 'testRetryScheduled': {
-        // a new attempt begins — drop the aborted attempt's steps so the durable
-        // artifact records only the final attempt (parity with the console summary)
+        // A new attempt begins: drop the aborted attempt's steps, and the test's record when a
+        // suite starting again had already finished it, so the file holds the last attempt only.
         const p = envelope.payload as { testIndex: number }
         stepsByTest.set(p.testIndex, [])
+        finished.delete(p.testIndex)
         break
       }
       case 'testFinished':
@@ -168,6 +175,7 @@ export function createJunitReporter(options: JunitReporterOptions): JunitReporte
 
   function failureMessage(test: TestRecord): string {
     if (test.failureSummary) return test.failureSummary
+    if (test.infrastructure) return test.infrastructure.message
     const failedStep = test.steps.find(step => step.status === 'failed')
     if (failedStep?.error) return failedStep.error
     if (failedStep) return `Step failed: ${failedStep.stepText}`
@@ -191,7 +199,8 @@ export function createJunitReporter(options: JunitReporterOptions): JunitReporte
     // Additive only: `failures=` still counts this member, so CI shows a red row on a green build.
     if (test.quarantined) xml += JUNIT_QUARANTINE_MARKER_BLOCK
     if (isFailed(test.outcome)) {
-      xml += `      <failure message="${escapeXml(failureMessage(test))}" type="TestFailure">\n`
+      const type = test.infrastructure ? 'InfrastructureFailure' : 'TestFailure'
+      xml += `      <failure message="${escapeXml(failureMessage(test))}" type="${type}">\n`
       xml += escapeXml(failureDetails(test))
       xml += '      </failure>\n'
     } else if (isSkipped(test.outcome)) {
@@ -203,6 +212,7 @@ export function createJunitReporter(options: JunitReporterOptions): JunitReporte
   }
 
   function buildXml(): string {
+    const tests = [...finished.values()].sort((a, b) => a.testIndex - b.testIndex)
     const failures = tests.filter(t => isFailed(t.outcome)).length
     const skipped = tests.filter(t => isSkipped(t.outcome)).length
     const totalTime = tests.reduce((sum, t) => sum + t.durationMs, 0)

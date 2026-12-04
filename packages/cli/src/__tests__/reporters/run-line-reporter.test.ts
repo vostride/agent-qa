@@ -17,7 +17,7 @@ import type {
 
 import { createRunLineReporter, humanDuration } from '../../reporters/index.js'
 import type { RunLineReporterHandle, RunLineReporterOptions } from '../../reporters/index.js'
-import { buildReporterFixture } from './fixtures.js'
+import { buildReporterFixture, buildSuiteAttemptsStream } from './fixtures.js'
 
 const RUN_ID = 'run-fixture-1'
 const ESCAPE = '\u001b'
@@ -276,6 +276,73 @@ describe('createRunLineReporter', () => {
       ]),
     )
     expect(failedAgain.messages[1]).toBe('✗ Cart total · failed · 2m 26s\nstep 4: second attempt')
+  })
+
+  it('reports a suite that passed on its second attempt as all its tests passed', () => {
+    const { messages, feed } = record()
+    feed(
+      buildSuiteAttemptsStream({
+        attempts: [
+          ['passed', 'passed', 'failed'],
+          ['passed', 'passed', 'passed'],
+        ],
+      }),
+    )
+    expect(messages).toHaveLength(2)
+    expect(messages[1]).toMatch(/^✓ Shop · 3 passed · \S+$/u)
+  })
+
+  it('names a test that failed again on the last attempt once', () => {
+    const { messages, feed } = record()
+    feed(
+      buildSuiteAttemptsStream({
+        attempts: [
+          ['passed', 'passed', 'failed'],
+          ['passed', 'passed', 'failed'],
+        ],
+      }),
+    )
+    const [result, detail] = (messages[1] ?? '').split('\n')
+    expect(result).toMatch(/^✗ Shop · 1 of 3 failed · \S+$/u)
+    expect(detail).toBe('Checkout · step 2: Element not found')
+    expect(messages[1]?.split('Checkout')).toHaveLength(2)
+  })
+
+  it('labels a suite test that ended on the infrastructure after its name', () => {
+    const { messages, feed } = record()
+    feed(
+      buildSuiteAttemptsStream({
+        attempts: [['passed', 'passed', 'failed']],
+        infrastructure: { cause: 'session-disconnected', message: 'The browser closed.' },
+      }),
+    )
+    expect(messages[1]?.split('\n')[1]).toBe(
+      'Checkout (infrastructure: the session dropped) · step 2: Element not found',
+    )
+  })
+
+  it('labels a single test that ended on the infrastructure after its name', () => {
+    const { messages, feed } = record()
+    feed([
+      runStarted(1, 1_000),
+      testStarted(0, 'Cart total'),
+      envelope('testFinished', {
+        testId: 't0',
+        testIndex: 0,
+        outcome: 'failed',
+        durationMs: 1_000,
+        failureSummary: 'No browser could be had for this attempt.',
+        infrastructure: {
+          cause: 'session-unavailable',
+          message: 'No browser could be had for this attempt.',
+        },
+      } satisfies TestFinishedPayload),
+      runFinished('failed', 13_000),
+    ])
+    expect(messages[1]).toBe(
+      '✗ Cart total (infrastructure: no browser or device session) · failed · 12s\n'
+        + 'No browser could be had for this attempt.',
+    )
   })
 
   it('prints exactly two messages for the reporters fixture, its secrets still masked', () => {

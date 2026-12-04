@@ -6,7 +6,12 @@ import {
   JUNIT_QUARANTINE_MARKER_BLOCK,
   createJunitReporter,
 } from '../../reporters/junit-reporter.js'
-import { QUARANTINED_CHECKOUT, QUARANTINED_ELSEWHERE, buildReporterFixture } from './fixtures.js'
+import {
+  QUARANTINED_CHECKOUT,
+  QUARANTINED_ELSEWHERE,
+  buildReporterFixture,
+  buildSuiteAttemptsStream,
+} from './fixtures.js'
 
 async function runJunit(
   quarantined?: readonly QuarantineAppliedEntry[],
@@ -190,5 +195,61 @@ describe('createJunitReporter — the quarantine marker', () => {
     ])
     // Login test passed; its disposition is irrelevant and must never be rendered
     expect(xml).not.toContain('quarantin')
+  })
+})
+
+describe('JUnit when a suite starts again', () => {
+  const testcases = (xml: string): string[] =>
+    xml.split('    <testcase ').slice(1).map((chunk) => chunk.split('    </testcase>')[0] ?? '')
+
+  it('writes each test once, with its last attempt, when the suite passes on its second attempt', async () => {
+    const xml = await junitOf(
+      buildSuiteAttemptsStream({
+        attempts: [
+          ['passed', 'passed', 'failed'],
+          ['passed', 'passed', 'passed'],
+        ],
+      }),
+    )
+    const cases = testcases(xml)
+    expect(cases.map((each) => /name="([^"]+)"/u.exec(each)?.[1])).toEqual([
+      'Login',
+      'Cart',
+      'Checkout',
+    ])
+    expect(xml).toContain('<testsuites name="agent-qa" tests="3" failures="0" skipped="0" time="6.300">')
+    expect(xml).not.toContain('<failure')
+    expect(cases[2]).toContain('time="3.100"')
+    expect(cases[2]).toContain('1. [PASSED] Checkout step 1 (0.100s)\n2. [PASSED] Checkout step 2 (0.100s)')
+  })
+
+  it('writes the test that failed again once, with one failure element', async () => {
+    const xml = await junitOf(
+      buildSuiteAttemptsStream({
+        attempts: [
+          ['passed', 'passed', 'failed'],
+          ['passed', 'passed', 'failed'],
+        ],
+      }),
+    )
+    expect(testcases(xml)).toHaveLength(3)
+    expect(xml.split('<failure ')).toHaveLength(2)
+    expect(xml).toContain('tests="3" failures="1" skipped="0"')
+    expect(xml).toContain('type="TestFailure"')
+  })
+})
+
+describe('JUnit for a test that ended on the infrastructure', () => {
+  it('writes the failure with the type InfrastructureFailure and the outcome sentence as its message', async () => {
+    const message = 'No browser could be had for this attempt.'
+    const xml = await junitOf(
+      buildSuiteAttemptsStream({
+        attempts: [['passed', 'passed', 'failed']],
+        infrastructure: { cause: 'session-unavailable', message },
+      }),
+    )
+    expect(xml).toContain(`<failure message="${message}" type="InfrastructureFailure">`)
+    expect(xml).not.toContain('type="TestFailure"')
+    expect(xml.split('<testcase ')).toHaveLength(4)
   })
 })
