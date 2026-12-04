@@ -3,9 +3,16 @@
 import type { MemberTestOutcome } from '@vostride/agent-qa-schema'
 import type { TestResult } from '../result.js'
 
-// The results another attempt cannot change: a refusal on the remote, or one marked so.
+// The results another attempt cannot change: a refusal on the remote, no browser or session to be
+// had, or one marked so. A dropped session follows the ordinary rule.
 export function endsRetries(result: TestResult): boolean {
-  return result.remoteRefusal === true || result.noRetry === true
+  const cause = result.infrastructure?.cause
+  return (
+    result.remoteRefusal === true ||
+    result.noRetry === true ||
+    cause === 'remote-refused' ||
+    cause === 'session-unavailable'
+  )
 }
 
 // A failure here is the one that poisons a fail-fast group, so a quarantined failure starts none.

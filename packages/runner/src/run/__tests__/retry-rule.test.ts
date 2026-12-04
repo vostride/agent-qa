@@ -83,6 +83,12 @@ describe('mayStartAnotherAttempt — pure total function', () => {
     const members = [member('passed'), member('failed', { result: test({ noRetry: true }) })]
     expect(mayStartAnotherAttempt(input({ members }))).toBe(false)
   })
+
+  it('refuses when a failed member could get no browser or session, with retries left', () => {
+    const infrastructure = { cause: 'session-unavailable' as const, message: 'No browser.' }
+    const members = [member('passed'), member('failed', { result: test({ infrastructure }) })]
+    expect(mayStartAnotherAttempt(input({ maxRetries: 3, members }))).toBe(false)
+  })
 })
 
 // ---- endsRetries ---------------------------------------------------------
@@ -98,5 +104,20 @@ describe('endsRetries', () => {
 
   it('is false for a plain failure', () => {
     expect(endsRetries(test())).toBe(false)
+  })
+
+  it('is true for a result whose remote refused it', () => {
+    const infrastructure = { cause: 'remote-refused' as const, message: 'Remote grid refused.' }
+    expect(endsRetries(test({ infrastructure }))).toBe(true)
+  })
+
+  it('is true for a result that could get no browser or session', () => {
+    const infrastructure = { cause: 'session-unavailable' as const, message: 'No browser.' }
+    expect(endsRetries(test({ infrastructure }))).toBe(true)
+  })
+
+  it('is false for a result whose session disconnected', () => {
+    const infrastructure = { cause: 'session-disconnected' as const, message: 'The browser closed.' }
+    expect(endsRetries(test({ infrastructure }))).toBe(false)
   })
 })
