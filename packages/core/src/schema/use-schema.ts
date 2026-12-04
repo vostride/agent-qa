@@ -78,6 +78,8 @@ export const UseSchema = z.strictObject({
     .int({ error: RETRIES_MESSAGE })
     .min(0, { error: RETRIES_MESSAGE })
     .optional(),
+  // Not defaulted, as in `UseOverrideSchema`; the resolver owns the default.
+  video: z.enum(VIDEO_MODES).optional(),
 })
 
 export const UseOverrideSchema = z.strictObject({

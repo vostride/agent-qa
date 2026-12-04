@@ -28,6 +28,7 @@ export type ConfigSectionId =
   | 'timeouts'
   | 'runs'
   | 'cache'
+  | 'video'
   | 'recording'
   | 'accessibility'
   | 'log-capture'
@@ -53,6 +54,7 @@ export const CONFIG_SECTION_IDS = [
   'timeouts',
   'runs',
   'cache',
+  'video',
   'recording',
   'accessibility',
   'log-capture',
@@ -69,7 +71,16 @@ export const CONFIG_SECTION_IDS = [
 export const CONFIG_SECTIONS = {
   models: ['models', 'screenshot-size', 'planner-limits'],
   targets: ['targets', 'remotes', 'devices', 'login-states', 'mobile-app-state'],
-  execution: ['browser', 'timeouts', 'runs', 'cache', 'recording', 'accessibility', 'log-capture'],
+  execution: [
+    'browser',
+    'timeouts',
+    'runs',
+    'cache',
+    'video',
+    'recording',
+    'accessibility',
+    'log-capture',
+  ],
   project: ['test-discovery', 'files', 'knowledge', 'dashboard', 'logging', 'pass-rate-scope'],
   advanced: ['mcp', 'config-file'],
 } as const satisfies Record<ConfigTab, readonly ConfigSectionId[]>
@@ -89,6 +100,7 @@ export const CONFIG_SECTION_ALIASES = textTable({
   timeouts: () => wordsOf(t('config.sectionAliases.timeouts')),
   runs: () => wordsOf(t('config.sectionAliases.runs')),
   cache: () => wordsOf(t('config.sectionAliases.cache')),
+  video: () => wordsOf(t('config.sectionAliases.video')),
   recording: () => wordsOf(t('config.sectionAliases.recording')),
   accessibility: () => wordsOf(t('config.sectionAliases.accessibility')),
   'log-capture': () => wordsOf(t('config.sectionAliases.logCapture')),

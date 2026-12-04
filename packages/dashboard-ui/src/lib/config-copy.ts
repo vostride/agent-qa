@@ -65,6 +65,7 @@ export const CONFIG_SECTION_LABELS = textTable({
   timeouts: () => t('config.sections.timeouts'),
   runs: () => t('config.sections.runs'),
   cache: () => t('config.sections.cache'),
+  video: () => t('config.sections.video'),
   recording: () => t('config.sections.recording'),
   accessibility: () => t('config.sections.accessibility'),
   'log-capture': () => t('config.sections.logCapture'),

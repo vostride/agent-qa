@@ -87,6 +87,7 @@ export const CONFIG_SCHEMA_LEAVES = Object.freeze([
   'use.timeout.navigation',
   'use.timeout.step',
   'use.timeout.test',
+  'use.video',
   'use.workers',
   'workspace.envFile',
   'workspace.hooksFile',

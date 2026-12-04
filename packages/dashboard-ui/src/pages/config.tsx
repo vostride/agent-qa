@@ -44,6 +44,7 @@ import { AuthStatesSection } from "@/components/config-manager/auth-states-secti
 import { LoggingSection } from "@/components/config-manager/logging-section"
 import { BrowserSection } from "@/components/config-manager/browser-section"
 import { RecordingSection } from "@/components/config-manager/recording-section"
+import { VideoSection } from "@/components/config-manager/video-section"
 import { AccessibilitySection } from "@/components/config-manager/accessibility-section"
 import { PlannerSection } from "@/components/config-manager/planner-section"
 import { DashboardSection } from "@/components/config-manager/dashboard-section"
@@ -79,6 +80,7 @@ const SECTION_COMPONENTS: Partial<Record<ConfigSectionId, readonly ComponentType
   timeouts: [TimeoutSection],
   runs: [RunsSection],
   cache: [CacheSection],
+  video: [VideoSection],
   recording: [RecordingSection],
   accessibility: [AccessibilitySection],
   "log-capture": [LogCaptureSection],
