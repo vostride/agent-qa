@@ -218,7 +218,7 @@ export function createAnalyticsRunSubscriber(
     const testIndex = readIndex(payload.testIndex)
     if (testIndex === undefined) return
     const steps = liveSteps.get(testIndex) ?? emptyStepTally()
-    // Only the final attempt emits `testFinished` — overwrite any prior record for this index.
+    // A suite that starts again finishes a member once per attempt; the last record wins.
     members.set(testIndex, {
       testId: readString(payload.testId),
       outcome: readString(payload.outcome) ?? 'unknown',
