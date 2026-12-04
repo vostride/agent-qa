@@ -2414,6 +2414,28 @@ function adapterPlaceEvidence(adapter: unknown): RemotePlaceEvidence | undefined
   return (adapter as { placeEvidence?: RemotePlaceEvidence } | null | undefined)?.placeEvidence
 }
 
+// A suite's tests share one session, so what one test set is undone before the next; a part left
+// is a recorded warning and never fails the test.
+async function undoMemberLeaks(
+  adapter: PlatformAdapter,
+  testName: string,
+  ctx: MemberTestRunContext,
+): Promise<void> {
+  if (typeof adapter.undoMemberLeaks !== 'function') return
+  let left: string
+  try {
+    const { notUndone } = await adapter.undoMemberLeaks()
+    if (notUndone.length === 0) return
+    left = notUndone.join(', ')
+  } catch (error) {
+    left = error instanceof Error ? error.message : String(error)
+  }
+  ctx.warn?.(
+    'member-leak-not-undone',
+    `After "${testName}", agent-qa could not undo: ${left}. The next test of this suite may be affected.`,
+  )
+}
+
 function adapterRemoteLink(adapter: unknown): string | undefined {
   return (adapter as { remoteLink?: string } | null | undefined)?.remoteLink
 }
@@ -4263,6 +4285,7 @@ export async function produceSuiteRunMembers(
             emitSuitePlace(prepared, memberEndPlace, ctx.testIndex)
           }
           nameDroppedRemote(result, memberEndPlace)
+          await undoMemberLeaks(suiteConfig.adapter, test.name, ctx)
 
           // Per-test TEARDOWN hooks (after each test).
           if ((patched as any).teardown?.length && suiteConfig.resolvedHooks && prepared.suiteSandboxOptions) {
