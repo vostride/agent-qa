@@ -21,8 +21,10 @@ import {
   QUARANTINED_CHECKOUT,
   QUARANTINED_ELSEWHERE,
   buildReporterFixture,
+  buildSuiteAttemptsStream,
   createCapture,
 } from './fixtures.js'
+import type { SuiteAttemptsOptions } from './fixtures.js'
 
 const COLOURS_OFF = pc.createColors(false)
 const COLOURS_ON = pc.createColors(true)
@@ -777,6 +779,120 @@ describe('the console reporter drives the live line it is handed', () => {
       },
     }
     expect(withLiveLine(envelopes, throwing).output).toBe(withoutLiveLine(envelopes))
+  })
+})
+
+describe('the console when a suite starts again', () => {
+  const render = (
+    options: SuiteAttemptsOptions,
+    quarantined?: readonly QuarantineAppliedEntry[],
+  ): string => {
+    const capture = createCapture()
+    const reporter = createConsoleReporter({
+      colors: COLOURS_OFF,
+      env: {},
+      write: capture.write,
+      ...(quarantined === undefined ? {} : { quarantined }),
+    })
+    for (const envelope of buildSuiteAttemptsStream(options)) reporter.handler(envelope)
+    return capture.output()
+  }
+  const retryLines = (output: string): string[] =>
+    output.split('\n').filter((line) => line.startsWith('↻'))
+
+  it('totals the last attempt only when the suite passes on its second attempt', () => {
+    const output = render({
+      attempts: [
+        ['passed', 'passed', 'failed'],
+        ['passed', 'passed', 'passed'],
+      ],
+    })
+    expect(output).toContain('Tests:  3 of 3 passed\n')
+    expect(output).toContain('Steps:  6 passed, 6 total\n')
+    expect(output).toContain('Cache:  3 hits, 3 misses\n')
+    expect(output).toContain('Time:   6s\n')
+    expect(output).not.toContain('Failed tests:')
+  })
+
+  it('prints one line naming the test that failed, its first reason line and the attempt', () => {
+    const output = render({
+      attempts: [
+        ['passed', 'passed', 'failed'],
+        ['passed', 'passed', 'passed'],
+      ],
+    })
+    expect(retryLines(output)).toEqual([
+      '↻ "Checkout" failed: Expected the order total. Running the suite again, attempt 2 of 2.',
+    ])
+    expect(output).not.toContain('?')
+  })
+
+  it('prints the line on the retry event of the failed test, whichever member it is', () => {
+    const output = render({
+      attempts: [
+        ['failed', 'passed', 'passed'],
+        ['passed', 'failed', 'passed'],
+        ['passed', 'passed', 'passed'],
+      ],
+    })
+    expect(retryLines(output)).toEqual([
+      '↻ "Login" failed: Expected the order total. Running the suite again, attempt 2 of 3.',
+      '↻ "Cart" failed: Expected the order total. Running the suite again, attempt 3 of 3.',
+    ])
+  })
+
+  it('lists a test that fails again on the last attempt once', () => {
+    const output = render({
+      attempts: [
+        ['passed', 'passed', 'failed'],
+        ['passed', 'passed', 'failed'],
+      ],
+    })
+    expect(output.split('Failed tests:')).toHaveLength(2)
+    expect(output.split('  ✗ Checkout\n')).toHaveLength(2)
+    expect(output).toContain('Tests:  2 of 3 passed\n')
+    expect(output).toContain('Steps:  5 passed, 1 failed, 6 total\n')
+  })
+
+  it('counts a quarantined failure that ran in both attempts once', () => {
+    const output = render(
+      {
+        attempts: [
+          ['failed', 'passed', 'failed'],
+          ['failed', 'passed', 'passed'],
+        ],
+        failedTestIndex: 2,
+      },
+      [{ ...QUARANTINED_CHECKOUT, filePath: 'tests/login.yaml', testName: 'Login' }],
+    )
+    expect(output).toContain('Tests:  2 of 3 passed · 1 quarantined failure\n')
+    expect(output.split(`  ✗ Login ${QUARANTINE_TEST_ANNOTATION}\n`)).toHaveLength(2)
+  })
+
+  it('prints no suite line when a single test retries', () => {
+    const { output } = renderFixture(true)
+    expect(output).not.toContain('↻')
+    expect(output).not.toContain('Running the suite again')
+  })
+})
+
+describe('the console labels a test that ended on the infrastructure', () => {
+  it.each([
+    ['remote-refused', 'the remote refused'],
+    ['session-unavailable', 'no browser or device session'],
+    ['session-disconnected', 'the session dropped'],
+  ] as const)('labels the cause %s as %s on its line and under Failed tests', (cause, words) => {
+    const capture = createCapture()
+    const reporter = createConsoleReporter({ colors: COLOURS_OFF, env: {}, write: capture.write })
+    const stream = buildSuiteAttemptsStream({
+      attempts: [['passed', 'passed', 'failed']],
+      infrastructure: { cause, message: 'No browser could be had for this attempt.' },
+    })
+    for (const envelope of stream) reporter.handler(envelope)
+    const output = capture.output()
+    expect(output).toContain(` FAIL  Checkout (infrastructure: ${words}) 3s\n`)
+    expect(output).toContain(`  ✗ Checkout (infrastructure: ${words})\n`)
+    expect(output).not.toContain('Login (infrastructure')
   })
 })
 
