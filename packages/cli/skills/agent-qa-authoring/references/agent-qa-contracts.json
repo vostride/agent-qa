@@ -24,7 +24,7 @@
   },
   "test": {
     "requiredKeys": ["test-id", "name", "target", "steps"],
-    "optionalKeys": ["context", "use", "meta", "setup", "teardown"]
+    "optionalKeys": ["context", "use", "setup", "teardown"]
   },
   "suite": {
     "requiredKeys": ["name", "target", "tests"],

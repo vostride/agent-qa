@@ -66,7 +66,7 @@ export const TEST_DOCUMENT_FORMAT_INSTRUCTION =
   + '- `steps`: a YAML list of natural-language step strings, at least one of which asserts '
   + 'concrete expected content.\n'
   + '`context` is optional: one paragraph of standing background the whole test assumes.\n'
-  + 'The schema also accepts `use`, `meta`, `setup` and `teardown`; this stage does not teach them, '
+  + 'The schema also accepts `use`, `setup` and `teardown`; this stage does not teach them, '
   + 'so leave them out. Any top-level key outside the ones named here is rejected without the '
   + 'document being read.\n'
   + 'When the Exemplar tests block carries tests, it shows this project\'s house style and takes '
