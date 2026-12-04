@@ -16,6 +16,16 @@ and stop, and the disconnect flags). After a stale-binding result the loop
 plans once on the observation the session returned, observes nothing itself
 before that turn, and never sends an action a second time.
 
+A suite's attempt loop is in the run shell, over consecutive members that
+share a fail-fast group and a lane, which run again from the first while the
+host's `RunConfig.groupAttempts` gives retries. A single test's attempt loop is
+in the member runner. `mayStartAnotherAttempt` (`src/run/retry-rule.ts`) is
+the only place that decides, for both loops, whether another attempt may
+start: add no second comparison. A member that passed in every attempt of a
+suite carries no retry count; only the member that failed earlier does. The
+runner calls neither `undoMemberLeaks` nor `startFreshAttempt`: a host calls
+them, and the member runner's direct adapter calls stay the ones listed above.
+
 The `PlatformAdapter` port and the model-free modules live in
 `@vostride/agent-qa-ctrl`, and the runner imports them from there. Its barrel
 re-exports the names that moved, by name, as a temporary bridge: no new ctrl

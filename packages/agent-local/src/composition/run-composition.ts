@@ -337,9 +337,9 @@ export const SUITE_LIFECYCLE_LANE = 'suite-lifecycle'
 
 /** The setup/teardown pair a suite runs when it first becomes active / when it is torn down. */
 export interface SuiteLifecycleHooks {
-  /** Suite-level setup: setup hooks + adapter.setup + suite-URL navigation. */
+  /** Per attempt: setup hooks + adapter.setup, or its fresh start later + suite-URL navigation. */
   setup(): Promise<void>
-  /** Suite-level teardown: teardown hooks + auth-state capture (when all passed) + adapter.cleanup. */
+  /** Once: auth-state capture (when all passed) + teardown hooks not yet run + adapter.cleanup. */
   teardown(): Promise<void>
   /** The end of an attempt that another attempt follows; absent, nothing runs between attempts. */
   endAttempt?(): Promise<void>

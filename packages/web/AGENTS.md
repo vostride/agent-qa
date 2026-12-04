@@ -8,6 +8,16 @@ waits, scrolling helpers, screenshots, and accessibility checks. It launches a
 browser here or connects to a remote one (a Playwright server or a CDP
 endpoint).
 
+`undoMemberLeaks` undoes routes, offline mode, the throttle and the dialog arm
+and nothing else. Web is the only adapter that implements it.
+
+`startFreshAttempt` keeps a live browser launched here and replaces its
+context, and launches again once only for a dead browser or one whose context
+will not open. It never closes a live remote session or a reused default
+context, which it resets in place, and never acquires a remote session before
+it has released the old one: it opens one new session at most. A failure it
+reports names a remote by name, protocol and origin only.
+
 ## Read First
 
 - `package.json`
