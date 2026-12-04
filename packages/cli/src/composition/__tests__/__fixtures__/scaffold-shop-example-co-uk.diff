@@ -55,8 +55,6 @@
 +    standard: wcag2aa
 +    runAfter: test-end
 +    failOnViolation: false
-+  recording:
-+    enabled: true
 +  logging:
 +    level: warn
 +
@@ -106,6 +104,8 @@
 +    console: true
 +    network: true
 +  parallel: false
++  retries: 0
++  video: always
 +
 --- /dev/null
 +++ b/hooks.yaml
