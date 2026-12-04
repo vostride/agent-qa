@@ -1,6 +1,7 @@
 import { colorsFor, printLogLine } from '@vostride/agent-qa-core/run-text-output'
 import type { LogColors } from '@vostride/agent-qa-core/run-text-output'
 import type {
+  InfrastructureOutcome,
   RunEventEnvelope,
   RunFinishedPayload,
   RunStartedPayload,
@@ -10,7 +11,7 @@ import type {
   TestStartedPayload,
 } from '@vostride/agent-qa-schema'
 
-import { humanDuration } from './console-reporter.js'
+import { humanDuration, infrastructureLabel } from './console-reporter.js'
 import { shortRunId } from './short-run-id.js'
 
 export interface RunLineReporterOptions {
@@ -34,6 +35,12 @@ interface TestFailure {
   readonly name: string
   readonly step?: FailedStep
   readonly failureSummary?: string
+  readonly infrastructure?: InfrastructureOutcome
+}
+
+interface FinishedTest {
+  readonly passed: boolean
+  readonly failure?: TestFailure
 }
 
 function testCount(count: number): string {
@@ -51,11 +58,14 @@ export function createRunLineReporter(options: RunLineReporterOptions = {}): Run
   let label: string | undefined
   let severalTests = false
   let finished = false
-  let testsFinished = 0
-  let testsPassed = 0
   const testNames = new Map<number, string>()
   const failedSteps = new Map<number, FailedStep>()
-  const failures: TestFailure[] = []
+  // By test index: a suite's retry event removes its tests, so the counts read the last attempt.
+  const finishedTests = new Map<number, FinishedTest>()
+
+  function failures(): TestFailure[] {
+    return [...finishedTests.values()].flatMap((test) => (test.failure ? [test.failure] : []))
+  }
 
   function onTestStarted(envelope: RunEventEnvelope, payload: TestStartedPayload): void {
     testNames.set(payload.testIndex, payload.name)
@@ -79,15 +89,24 @@ export function createRunLineReporter(options: RunLineReporterOptions = {}): Run
   }
 
   function onTestFinished(payload: TestFinishedPayload): void {
-    testsFinished++
     const outcome = payload.outcome
-    if (outcome === 'passed' || outcome === 'healed') testsPassed++
-    if (outcome !== 'failed' && outcome !== 'timeout') return
+    const passed = outcome === 'passed' || outcome === 'healed'
+    // Deleted first, so the first failure named is the first of the last attempts to finish.
+    finishedTests.delete(payload.testIndex)
+    if (outcome !== 'failed' && outcome !== 'timeout') {
+      finishedTests.set(payload.testIndex, { passed })
+      return
+    }
     const step = failedSteps.get(payload.testIndex)
-    failures.push({
-      name: testNames.get(payload.testIndex) ?? payload.name ?? `Test ${payload.testIndex + 1}`,
-      ...(step === undefined ? {} : { step }),
-      ...(payload.failureSummary === undefined ? {} : { failureSummary: payload.failureSummary }),
+    const { failureSummary, infrastructure } = payload
+    finishedTests.set(payload.testIndex, {
+      passed,
+      failure: {
+        name: testNames.get(payload.testIndex) ?? payload.name ?? `Test ${payload.testIndex + 1}`,
+        ...(step === undefined ? {} : { step }),
+        ...(failureSummary === undefined ? {} : { failureSummary }),
+        ...(infrastructure === undefined ? {} : { infrastructure }),
+      },
     })
   }
 
@@ -102,20 +121,23 @@ export function createRunLineReporter(options: RunLineReporterOptions = {}): Run
 
   function outcomeWords(verdict: RunFinishedPayload['aggregateVerdict']): string {
     if (!severalTests) return verdict
-    const total = Math.max(memberTestCount, testsFinished)
+    const total = Math.max(memberTestCount, finishedTests.size)
+    const testsPassed = [...finishedTests.values()].filter((test) => test.passed).length
     if (verdict === 'passed' || verdict === 'healed') {
       return testsPassed === total ? `${total} passed` : `${testsPassed} of ${total} passed`
     }
-    if (verdict === 'failed' && failures.length > 0) return `${failures.length} of ${total} failed`
+    const failed = failures().length
+    if (verdict === 'failed' && failed > 0) return `${failed} of ${total} failed`
     return verdict
   }
 
   function onRunFinished(envelope: RunEventEnvelope, payload: RunFinishedPayload): void {
     if (finished) return
     finished = true
+    const firstFailure = failures()[0]
     if (label === undefined) {
       severalTests = memberTestCount !== 1
-      label = severalTests ? testCount(memberTestCount) : (failures[0]?.name ?? testCount(1))
+      label = severalTests ? testCount(memberTestCount) : (firstFailure?.name ?? testCount(1))
     }
     const verdict = payload.aggregateVerdict
     const passed = verdict === 'passed' || verdict === 'healed'
@@ -125,18 +147,18 @@ export function createRunLineReporter(options: RunLineReporterOptions = {}): Run
         ? colors.yellow('⊘')
         : colors.red('✗')
     const duration = humanDuration(envelope.ts - (startedAt ?? envelope.ts))
-    const result = `${icon} ${label} · ${outcomeWords(verdict)} · ${duration}`
-    const failure = passed || verdict === 'cancelled' ? undefined : failures[0]
+    const failure = passed || verdict === 'cancelled' ? undefined : firstFailure
+    // The label follows the failed test's name: on the detail line in a suite, else in the result.
+    const infrastructure = infrastructureLabel(failure?.infrastructure)
+    const named = severalTests ? label : `${label}${infrastructure}`
+    const result = `${icon} ${named} · ${outcomeWords(verdict)} · ${duration}`
     if (failure === undefined) {
       print(result)
       return
     }
     const text = failureText(failure)
-    const detail = severalTests
-      ? text === undefined
-        ? failure.name
-        : `${failure.name} · ${text}`
-      : text
+    const name = `${failure.name}${infrastructure}`
+    const detail = severalTests ? (text === undefined ? name : `${name} · ${text}`) : text
     print(detail === undefined ? result : `${result}\n${detail}`)
   }
 
@@ -154,9 +176,12 @@ export function createRunLineReporter(options: RunLineReporterOptions = {}): Run
         case 'stepFinalized':
           onStepFinalized(envelope.payload as StepFinalizedPayload)
           break
-        case 'testRetryScheduled':
-          failedSteps.delete((envelope.payload as TestRetryScheduledPayload).testIndex)
+        case 'testRetryScheduled': {
+          const { testIndex } = envelope.payload as TestRetryScheduledPayload
+          failedSteps.delete(testIndex)
+          finishedTests.delete(testIndex)
           break
+        }
         case 'testFinished':
           onTestFinished(envelope.payload as TestFinishedPayload)
           break

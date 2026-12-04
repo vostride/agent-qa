@@ -274,16 +274,17 @@ export function buildSuiteAttemptsStream(options: SuiteAttemptsOptions): RunEven
           } satisfies StepFinalizedPayload),
         )
       }
+      // The runner's failure summary of a test the infrastructure ended is the outcome's sentence.
+      const infrastructure =
+        failed && attempt === last ? options.infrastructure : undefined
       envelopes.push(
         env('testFinished', {
           testId: `t${testIndex}`,
           testIndex,
           outcome: failed ? 'failed' : 'passed',
           durationMs: 1_000 * (testIndex + 1) + 100 * attempt,
-          ...(failed ? { failureSummary: SUITE_FAILURE_SUMMARY } : {}),
-          ...(failed && attempt === last && options.infrastructure !== undefined
-            ? { infrastructure: options.infrastructure }
-            : {}),
+          ...(failed ? { failureSummary: infrastructure?.message ?? SUITE_FAILURE_SUMMARY } : {}),
+          ...(infrastructure === undefined ? {} : { infrastructure }),
         } satisfies TestFinishedPayload),
       )
     })
