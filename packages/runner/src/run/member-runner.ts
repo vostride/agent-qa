@@ -1075,6 +1075,9 @@ async function runMemberAttempt(
     steps,
     duration: performance.now() - startTime,
     failureSummary: failureSummary || undefined,
+    ...(isDisconnected && !cancelled && failureSummary !== undefined
+      ? { infrastructure: { cause: 'session-disconnected' as const, message: failureSummary } }
+      : {}),
   } }
 }
 

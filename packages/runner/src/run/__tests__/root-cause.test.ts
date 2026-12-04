@@ -362,4 +362,65 @@ describe('classifyRootCause — a member its remote refused', () => {
 
     expect(verdict?.class).toBe('unknown')
   })
+
+  it('keeps the refusal rationale when the result also carries the infrastructure outcome', () => {
+    const verdict = classifyRootCause(input({
+      result: refused({ infrastructure: { cause: 'remote-refused', message: REFUSAL } }),
+    }))
+
+    expect(verdict).toEqual(deterministicVerdict('environment', `remote refused: ${REFUSAL}`, [], 0))
+  })
+})
+
+describe('classifyRootCause — a member that ended with the infrastructure outcome', () => {
+  const DROPPED = 'Remote grid ended the session while this test ran with token GRID_TOKEN.'
+  const mask = (text: string): string => text.replaceAll('GRID_TOKEN', '[MASKED]')
+
+  it('is environment for a disconnected session, naming the cause and the masked sentence', () => {
+    const verdict = classifyRootCause(input({
+      result: test({
+        status: 'failed',
+        steps: [step({ status: 'failed', error: 'Target page, context or browser has been closed' })],
+        failureSummary: DROPPED,
+        infrastructure: { cause: 'session-disconnected', message: DROPPED },
+      }),
+      mask,
+    }))
+
+    expect(verdict).toEqual(deterministicVerdict(
+      'environment',
+      'browser session disconnected: Remote grid ended the session while this test ran with token [MASKED].',
+      [0],
+      0,
+    ))
+  })
+
+  it('is environment for a session that could not be had, naming the cause and the masked sentence', () => {
+    const verdict = classifyRootCause(input({
+      result: test({
+        status: 'failed',
+        failureSummary: DROPPED,
+        infrastructure: { cause: 'session-unavailable', message: DROPPED },
+      }),
+      mask,
+    }))
+
+    expect(verdict?.class).toBe('environment')
+    expect(verdict?.evidence.rationale).toBe(
+      'no browser or session could be had: Remote grid ended the session while this test ran with token [MASKED].',
+    )
+  })
+
+  it('is classed from the cause, not from the words of the sentence', () => {
+    const verdict = classifyRootCause(input({
+      result: test({
+        status: 'failed',
+        failureSummary: 'Something went wrong.',
+        infrastructure: { cause: 'session-disconnected', message: 'Something went wrong.' },
+      }),
+    }))
+
+    expect(verdict?.class).toBe('environment')
+    expect(verdict?.evidence.rationale).toBe('browser session disconnected: Something went wrong.')
+  })
 })
