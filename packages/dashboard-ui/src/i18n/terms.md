@@ -72,8 +72,8 @@ The languages, with their codes and their own names: `zh-Hans` 简体中文, `zh
   accessible name a screen reader speaks. Each must read as a complete word or short phrase on its
   own, and stay short, because a badge has little room: every `status.*` and `status.name.*` value,
   `action.result.*`, `nav.palette.kind.*`, `knowledge.changes.bucket.*`,
-  `live.preview.waitingGaveUpLabel`. Some short values are put inside other sentences and must read
-  as a noun phrase there: `runDetail.postProcessing.verdictClass.*` and
+  `live.preview.waitingGaveUpLabel`, `config.videoMode.*`. Some short values are put inside other
+  sentences and must read as a noun phrase there: `runDetail.postProcessing.verdictClass.*` and
   `evidence.drawer.deviceType.*`.
 - **Plain text only.** English writes `...` for an ellipsis and ` — ` for a dash; use the
   language's own marks. Title Case in English buttons and titles (`Go Back`, `Command Palette`) is
@@ -347,6 +347,10 @@ with the agent as the unstated subject: `Hizo clic en {{target}}`, `Intentó hac
 | Evidence | evidencias | Plural, as in QA: screenshots, video and logs a run kept. |
 | Recording | grabación, grabaciones | Video recording. Verb `grabar`. |
 | Retry | reintento, reintentos | A failed test run again (`use.retries`). |
+| Video | video, videos | The video of a test's session (`use.video`, `player.video`). |
+| Every test | Todas las pruebas | `config.videoMode.always`: which tests keep their video. Reads alone. |
+| Tests that did not pass | Pruebas no aprobadas | `config.videoMode.onFailure`. Reads alone. |
+| No test | Ninguna prueba | `config.videoMode.never`. Reads alone. |
 | Live mode | modo en vivo | |
 | Model | modelo, modelos | |
 | Auth state | estado de autenticación | A saved signed-in browser state. |
@@ -436,6 +440,10 @@ transferência`.
 | Evidence | evidências | Plural: screenshots, video and logs a run kept. |
 | Recording | gravação, gravações | Video recording. Verb `gravar`. |
 | Retry | nova tentativa, novas tentativas | A failed test run again (`use.retries`). |
+| Video | vídeo, vídeos | The video of a test's session (`use.video`, `player.video`). |
+| Every test | Todos os testes | `config.videoMode.always`: which tests keep their video. Reads alone. |
+| Tests that did not pass | Testes não aprovados | `config.videoMode.onFailure`. Reads alone. |
+| No test | Nenhum teste | `config.videoMode.never`. Reads alone. |
 | Live mode | modo ao vivo | |
 | Model | modelo, modelos | |
 | Auth state | estado de autenticação | A saved signed-in browser state. |
@@ -526,6 +534,10 @@ no article, so no case ending depends on the code. Two words are named by tests:
 | Evidence | Belege | Plural: screenshots, video and logs a run kept. |
 | Recording | Aufzeichnung, Aufzeichnungen | Video recording. Verb `aufzeichnen`. |
 | Retry | Wiederholung, Wiederholungen | A failed test run again (`use.retries`). |
+| Video | Video, Videos | The video of a test's session (`use.video`, `player.video`). |
+| Every test | Jeder Test | `config.videoMode.always`: which tests keep their video. Reads alone. |
+| Tests that did not pass | Nicht bestandene Tests | `config.videoMode.onFailure`. Reads alone. |
+| No test | Kein Test | `config.videoMode.never`. Reads alone. |
 | Live mode | Live-Modus | |
 | Model | Modell, Modelle | |
 | Auth state | Anmeldestatus | A saved signed-in browser state. |
@@ -616,6 +628,10 @@ action sentences put `de` before the target, and `de un élément` is not French
 | Evidence | preuves | Plural: screenshots, video and logs a run kept. |
 | Recording | enregistrement, enregistrements | Video recording. Verb `enregistrer`. |
 | Retry | nouvelle tentative, nouvelles tentatives | A failed test run again (`use.retries`). |
+| Video | vidéo, vidéos | The video of a test's session (`use.video`, `player.video`). |
+| Every test | Tous les tests | `config.videoMode.always`: which tests keep their video. Reads alone. |
+| Tests that did not pass | Tests non réussis | `config.videoMode.onFailure`. Reads alone. |
+| No test | Aucun test | `config.videoMode.never`. Reads alone. |
 | Live mode | mode en direct | |
 | Model | modèle, modèles | |
 | Auth state | état d’authentification | A saved signed-in browser state. |
@@ -707,6 +723,10 @@ Action sentences are a neuter short participle and a colon, which needs no subje
 | Evidence | доказательства | Plural: screenshots, video and logs a run kept. |
 | Recording | запись, записи | Video recording. Verb `записывать`. |
 | Retry | повтор, повторы | A failed test run again (`use.retries`). |
+| Video | видео | The video of a test's session (`use.video`, `player.video`). |
+| Every test | Все тесты | `config.videoMode.always`: which tests keep their video. Reads alone. |
+| Tests that did not pass | Непройденные тесты | `config.videoMode.onFailure`. Reads alone. |
+| No test | Ни один тест | `config.videoMode.never`. Reads alone. |
 | Live mode | интерактивный режим | |
 | Model | модель, модели | |
 | Auth state | состояние авторизации | A saved signed-in browser state. |
@@ -797,6 +817,10 @@ Action sentences are polite past: `{{target}}をクリックしました`, `{{ta
 | Evidence | エビデンス | The usual QA word for screenshots, video and logs a run kept. |
 | Recording | 録画 | Video recording. |
 | Retry | 再試行 | A failed test run again (`use.retries`). `再試行回数` for the count. |
+| Video | 動画 | The video of a test's session (`use.video`, `player.video`). |
+| Every test | すべてのテスト | `config.videoMode.always`: which tests keep their video. Reads alone. |
+| Tests that did not pass | 成功しなかったテスト | `config.videoMode.onFailure`. Reads alone. |
+| No test | なし | `config.videoMode.never`. Reads alone. |
 | Live mode | ライブモード | |
 | Model | モデル | |
 | Auth state | 認証状態 | A saved signed-in browser state. |
@@ -885,6 +909,10 @@ polite past: `{{target}}을(를) 클릭했습니다`, `{{target}}을(를) 클릭
 | Evidence | 증거 | Screenshots, video and logs a run kept. |
 | Recording | 녹화 | Video recording. |
 | Retry | 재시도 | A failed test run again (`use.retries`). `재시도 횟수` for the count. |
+| Video | 동영상 | The video of a test's session (`use.video`, `player.video`). |
+| Every test | 모든 테스트 | `config.videoMode.always`: which tests keep their video. Reads alone. |
+| Tests that did not pass | 통과하지 못한 테스트 | `config.videoMode.onFailure`. Reads alone. |
+| No test | 없음 | `config.videoMode.never`. Reads alone. |
 | Live mode | 라이브 모드 | |
 | Model | 모델 | |
 | Auth state | 인증 상태 | A saved signed-in browser state. |
@@ -973,6 +1001,10 @@ are short, with `已` for done: `已点击 {{target}}`, `尝试点击 {{target}}
 | Evidence | 证据 | Screenshots, video and logs a run kept. |
 | Recording | 录制 | Video recording. |
 | Retry | 重试 | A failed test run again (`use.retries`). `重试次数` for the count. |
+| Video | 视频 | The video of a test's session (`use.video`, `player.video`). |
+| Every test | 所有测试 | `config.videoMode.always`: which tests keep their video. Reads alone. |
+| Tests that did not pass | 未通过的测试 | `config.videoMode.onFailure`. Reads alone. |
+| No test | 无 | `config.videoMode.never`. Reads alone. |
 | Live mode | 实时模式 | |
 | Model | 模型 | |
 | Auth state | 认证状态 | A saved signed-in browser state. |
@@ -1068,6 +1100,10 @@ A plural key writes `_other` only.
 | Evidence | 證據 | Screenshots, video and logs a run kept. |
 | Recording | 錄影 | Video recording. |
 | Retry | 重試 | A failed test run again (`use.retries`). `重試次數` for the count. |
+| Video | 影片 | The video of a test's session (`use.video`, `player.video`). |
+| Every test | 所有測試 | `config.videoMode.always`: which tests keep their video. Reads alone. |
+| Tests that did not pass | 未通過的測試 | `config.videoMode.onFailure`. Reads alone. |
+| No test | 無 | `config.videoMode.never`. Reads alone. |
 | Live mode | 即時模式 | |
 | Model | 模型 | |
 | Auth state | 驗證狀態 | A saved signed-in browser state. |

@@ -19,6 +19,7 @@ export default {
   'config.sections.timeouts': 'Timeouts',
   'config.sections.runs': 'Läufe',
   'config.sections.cache': 'Cache',
+  'config.sections.video': 'Video',
   'config.sections.recording': 'Aufzeichnung',
   'config.sections.accessibility': 'Barrierefreiheit',
   'config.sections.logCapture': 'Protokollerfassung',
@@ -179,6 +180,9 @@ export default {
   'config.runsFieldHelp.retries':
     'Wie oft ein fehlgeschlagener Test erneut ausgeführt wird. Eine Suite oder ein Test kann eine eigene Zahl festlegen.',
   'config.runsFieldHelp.buildTag': 'Benennt den getesteten Build der App.',
+  'config.videoField.mode': 'Video behalten',
+  'config.videoFieldHelp.mode':
+    'Welche Tests das Video ihrer Sitzung behalten. Videos bleiben auf diesem Rechner. Eine Suite oder ein Test kann einen eigenen Wert festlegen.',
   'config.cacheField.enabled': 'Zwischengespeicherte Aktionen wiederverwenden',
   'config.cacheField.dir': 'Cache-Ordner',
   'config.recordingField.enabled': 'Video aufzeichnen',
@@ -228,6 +232,9 @@ export default {
   'config.mobileField.appState': 'App-Zustand',
   'config.mobileAppState.preserve': 'App-Daten behalten',
   'config.mobileAppState.reset': 'App-Daten zurücksetzen',
+  'config.videoMode.always': 'Jeder Test',
+  'config.videoMode.onFailure': 'Nicht bestandene Tests',
+  'config.videoMode.never': 'Kein Test',
   'config.targetPlatform.web': 'Web',
   'config.targetEnvironment.local': 'Lokal',
   'config.targetEnvironment.shared': 'Gemeinsam',
@@ -278,6 +285,7 @@ export default {
   'config.sectionAliases.runs':
     'parallel, worker, workers, wiederholungen, build-tag, build tag, retries',
   'config.sectionAliases.cache': 'cache, cache-ordner, cache dir, cache directory',
+  'config.sectionAliases.video': 'video, aufzeichnung, aufzeichnen, record, recording',
   'config.sectionAliases.recording': 'aufzeichnung, aufzeichnen, video, record',
   'config.sectionAliases.accessibility': 'barrierefreiheit, a11y, wcag',
   'config.sectionAliases.logCapture':

@@ -19,6 +19,7 @@ export default {
   'config.sections.timeouts': 'Délais d’expiration',
   'config.sections.runs': 'Exécutions',
   'config.sections.cache': 'Cache',
+  'config.sections.video': 'Vidéo',
   'config.sections.recording': 'Enregistrement',
   'config.sections.accessibility': 'Accessibilité',
   'config.sections.logCapture': 'Capture des journaux',
@@ -175,6 +176,9 @@ export default {
   'config.runsFieldHelp.retries':
     'Nombre de fois qu’un test en échec est exécuté de nouveau. Une suite ou un test peut définir le sien.',
   'config.runsFieldHelp.buildTag': 'Désigne le build de l’application testé.',
+  'config.videoField.mode': 'Conserver la vidéo',
+  'config.videoFieldHelp.mode':
+    'Quels tests conservent la vidéo de leur session. Les vidéos restent sur cette machine. Une suite ou un test peut définir son propre réglage.',
   'config.cacheField.enabled': 'Réutiliser les actions en cache',
   'config.cacheField.dir': 'Dossier du cache',
   'config.recordingField.enabled': 'Enregistrer une vidéo',
@@ -226,6 +230,9 @@ export default {
   'config.mobileField.appState': 'État de l’application',
   'config.mobileAppState.preserve': 'Conserver les données de l’application',
   'config.mobileAppState.reset': 'Réinitialiser les données de l’application',
+  'config.videoMode.always': 'Tous les tests',
+  'config.videoMode.onFailure': 'Tests non réussis',
+  'config.videoMode.never': 'Aucun test',
   'config.targetPlatform.web': 'Web',
   'config.targetEnvironment.local': 'Local',
   'config.targetEnvironment.shared': 'Partagé',
@@ -278,6 +285,7 @@ export default {
     'parallèle, exécutions parallèles, processus, étiquette de build, nouvelles tentatives, parallel, workers, build tag, retries',
   'config.sectionAliases.cache':
     'cache, dossier du cache, répertoire du cache, cache dir, cache directory',
+  'config.sectionAliases.video': 'vidéo, enregistrement, enregistrer, video, record, recording',
   'config.sectionAliases.recording': 'enregistrement, enregistrer, vidéo, record, video',
   'config.sectionAliases.accessibility': 'accessibilité, a11y, wcag',
   'config.sectionAliases.logCapture':

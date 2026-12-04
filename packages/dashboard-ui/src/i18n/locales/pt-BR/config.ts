@@ -19,6 +19,7 @@ export default {
   'config.sections.timeouts': 'Tempos limite',
   'config.sections.runs': 'Execuções',
   'config.sections.cache': 'Cache',
+  'config.sections.video': 'Vídeo',
   'config.sections.recording': 'Gravação',
   'config.sections.accessibility': 'Acessibilidade',
   'config.sections.logCapture': 'Captura de logs',
@@ -174,6 +175,9 @@ export default {
   'config.runsFieldHelp.retries':
     'Quantas vezes um teste com falha é executado novamente. Uma suíte ou um teste pode definir o próprio número.',
   'config.runsFieldHelp.buildTag': 'Identifica o build do aplicativo em teste.',
+  'config.videoField.mode': 'Manter vídeo',
+  'config.videoFieldHelp.mode':
+    'Quais testes mantêm o vídeo da sua sessão. Os vídeos ficam nesta máquina. Uma suíte ou um teste pode definir o próprio valor.',
   'config.cacheField.enabled': 'Reutilizar ações em cache',
   'config.cacheField.dir': 'Pasta de cache',
   'config.recordingField.enabled': 'Gravar vídeo',
@@ -223,6 +227,9 @@ export default {
   'config.mobileField.appState': 'Estado do aplicativo',
   'config.mobileAppState.preserve': 'Manter os dados do aplicativo',
   'config.mobileAppState.reset': 'Redefinir os dados do aplicativo',
+  'config.videoMode.always': 'Todos os testes',
+  'config.videoMode.onFailure': 'Testes não aprovados',
+  'config.videoMode.never': 'Nenhum teste',
   'config.targetPlatform.web': 'Web',
   'config.targetEnvironment.local': 'Local',
   'config.targetEnvironment.shared': 'Compartilhado',
@@ -273,6 +280,7 @@ export default {
   'config.sectionAliases.runs':
     'paralelo, paralelas, workers, tag de build, novas tentativas, parallel, build tag, retries',
   'config.sectionAliases.cache': 'pasta de cache, diretório de cache, cache dir, cache directory',
+  'config.sectionAliases.video': 'vídeo, gravar, gravação, video, record, recording',
   'config.sectionAliases.recording': 'gravar, gravação, vídeo, record, video',
   'config.sectionAliases.accessibility': 'acessibilidade, a11y, wcag',
   'config.sectionAliases.logCapture':
