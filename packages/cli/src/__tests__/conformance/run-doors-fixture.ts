@@ -72,7 +72,7 @@ export async function recordedDoorProject(label: string, opts: RecordedDoorOptio
     const project = populatedRunFixtureProject(label, { modelBaseUrl: model.baseUrl, targetUrl: target.url })
 
     const config = JSON.parse(readFileSync(project.configPath, 'utf8')) as Record<string, any>
-    config.services = { ...(config.services ?? {}), dashboard: {}, recording: { enabled: true } }
+    config.services = { ...(config.services ?? {}), dashboard: {} }
     writeFileSync(project.configPath, `${JSON.stringify(config, null, 2)}\n`, 'utf8')
 
     if (opts.setupHook) {
