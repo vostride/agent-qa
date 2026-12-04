@@ -160,6 +160,8 @@ export default {
   'editor.settings.execution': '実行',
   'editor.settings.parallel': '並列',
   'editor.settings.retries': '再試行',
+  'editor.settings.retriesSuiteHint':
+    'スイート内ではこの回数は適用されません。スイート全体が、スイート独自の回数で再試行されます。',
   'editor.settings.video': '動画',
   'editor.settings.video.always': 'すべてのテスト',
   'editor.settings.video.onFailure': '成功しなかったテスト',
