@@ -17,7 +17,10 @@ const boundary = vi.hoisted(() => ({
   setups: vi.fn(async () => undefined),
   cleanup: vi.fn(async () => undefined),
   start: vi.fn(async () => ({})),
-  capture: vi.fn(async () => ({ cookies: [], origins: [] })),
+  capture: vi.fn(async () => {
+    boundary.log.push('adapter:capture')
+    return { cookies: [], origins: [] }
+  }),
   leaseEnd: vi.fn(async () => undefined),
   execute: vi.fn(async (): Promise<{ success: boolean; error?: string }> => ({ success: true })),
   // Member name to the number of runs still to fail.
@@ -59,12 +62,15 @@ vi.mock('@vostride/agent-qa-web', () => ({
 }))
 
 let root: string
+// The session of the run in progress, for a hook that cancels it.
+let liveSession: RunSession | undefined
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'agent-qa-suite-retry-'))
   vi.clearAllMocks()
   boundary.failing.clear()
   boundary.current = ''
   boundary.log.length = 0
+  liveSession = undefined
   boundary.setups.mockImplementation(async () => {
     boundary.log.push('adapter:setup')
     return undefined
@@ -182,12 +188,8 @@ async function runSuite(members: readonly Member[], options: RunSuiteOptions = {
   return execute(produced, runId, configFilePath)
 }
 
-// The session of the run in progress, for a hook that cancels it.
-const runSessions: RunSession[] = []
-
 async function execute(produced: Produced, runId: string, configFilePath: string) {
   const events: RunEventEnvelope[] = []
-  let session: RunSession | undefined
   const core = createRunInvocationCore({
     configPath: configFilePath, agentQaRoot: join(root, '.agent-qa'), executionContext: 'ci',
     mintRunId: () => runId, isMintedRunId: () => true,
@@ -203,8 +205,7 @@ async function execute(produced: Produced, runId: string, configFilePath: string
       return assembly.config
     },
     onSession: started => {
-      session = started
-      runSessions.push(started)
+      liveSession = started
       started.subscribe(1, event => events.push(event))
       produced.bindSession(started)
     },
@@ -215,7 +216,7 @@ async function execute(produced: Produced, runId: string, configFilePath: string
     await produced.finalize?.()
   }
   const verdict = events.find(event => event.type === 'verdict')?.payload as { verdict?: string } | undefined
-  return { verdict: verdict?.verdict, events, session }
+  return { verdict: verdict?.verdict, events }
 }
 
 const memberOrder = () => boundary.member.mock.calls.map(([name]) => name)
@@ -240,5 +241,165 @@ it("runs a suite once when only a member's own file sets a retry count", async (
   const { verdict } = await runSuite([{ use: { retries: 2 } }])
   expect(memberOrder()).toEqual(['Member 0'])
   expect(boundary.member).toHaveBeenCalledExactlyOnceWith('Member 0', 0)
+  expect(verdict).toBe('failed')
+})
+
+const hookRuns = (name: string) => boundary.log.filter(entry => entry === `hook:${name}`).length
+const ofTypes = (types: readonly string[]) => boundary.log.filter(entry => types.some(type => entry.startsWith(type)))
+const retriesAnnounced = (events: readonly RunEventEnvelope[]) =>
+  events.filter(event => event.type === 'testRetryScheduled').length
+
+function suiteHooks() {
+  const setup = hook('suite-setup')
+  const teardown = hook('suite-teardown')
+  return { setup, teardown, suite: { use: { retries: 1 }, setup: [setup.id], teardown: [teardown.id] } }
+}
+
+function hookResult(success: boolean) {
+  return success
+    ? { success: true, variables: {}, output: '', stdout: '', stderr: '', duration: 1 }
+    : { success: false, variables: {}, output: '', stdout: '', stderr: 'boom', duration: 1, error: 'Hook exited with code 1: boom' }
+}
+
+it("ends a failed attempt with the suite's teardown hooks and starts the next with its setup hooks", async () => {
+  const { setup, teardown, suite } = suiteHooks()
+  boundary.failing.set('Member 1', 1)
+  const { verdict } = await runSuite([{}, {}], { suite, hooks: [setup, teardown] })
+  expect(ofTypes(['hook:', 'test:'])).toEqual([
+    'hook:suite-setup', 'test:Member 0', 'test:Member 1', 'hook:suite-teardown',
+    'hook:suite-setup', 'test:Member 0', 'test:Member 1', 'hook:suite-teardown',
+  ])
+  expect(verdict).toBe('passed')
+})
+
+it("sets the adapter up once and cleans it up once, after the last attempt, and marks the session with that attempt's outcome", async () => {
+  const { setup, teardown, suite } = suiteHooks()
+  boundary.failing.set('Member 1', 1)
+  await runSuite([{}, {}], { suite, hooks: [setup, teardown] })
+  expect(boundary.setups).toHaveBeenCalledOnce()
+  expect(boundary.cleanup).toHaveBeenCalledOnce()
+  expect(boundary.log.at(-1)).toBe('adapter:cleanup')
+  expect(boundary.log.lastIndexOf('test:Member 1')).toBeLessThan(boundary.log.indexOf('adapter:cleanup'))
+  expect(boundary.leaseEnd).toHaveBeenCalledExactlyOnceWith('passed', undefined)
+})
+
+it('runs the suite again after a setup hook failed, with the failed attempt ended by its teardown hooks', async () => {
+  const { setup, teardown, suite } = suiteHooks()
+  let setupRuns = 0
+  const { verdict, events } = await runSuite([{}, {}], {
+    suite,
+    hooks: [setup, teardown],
+    hookExecutor: async definition => {
+      boundary.log.push(`hook:${definition.name}`)
+      if (definition.id === setup.id) setupRuns += 1
+      return hookResult(definition.id !== setup.id || setupRuns > 1)
+    },
+  })
+  const firstFinished = events.find(event => event.type === 'testFinished')
+  expect(firstFinished?.payload).toMatchObject({ outcome: 'failed', failureSummary: 'Suite setup hook failed' })
+  expect(ofTypes(['hook:', 'test:'])).toEqual([
+    'hook:suite-setup', 'hook:suite-teardown',
+    'hook:suite-setup', 'test:Member 0', 'test:Member 1', 'hook:suite-teardown',
+  ])
+  expect(boundary.setups).toHaveBeenCalledOnce()
+  expect(verdict).toBe('passed')
+})
+
+it('runs a suite once when it names a setup hook the project does not have', async () => {
+  const { teardown } = suiteHooks()
+  const { verdict, events } = await runSuite([{}, {}], {
+    suite: { use: { retries: 1 }, setup: [generateHookId()], teardown: [teardown.id] },
+    hooks: [teardown],
+  })
+  expect(retriesAnnounced(events)).toBe(0)
+  expect(hookRuns('suite-teardown')).toBe(1)
+  expect(boundary.member).not.toHaveBeenCalled()
+  expect(verdict).toBe('failed')
+})
+
+it("runs a member again with its suite when the member's own setup hook failed once", async () => {
+  const memberSetup = hook('member-setup')
+  let memberSetupRuns = 0
+  const { verdict } = await runSuite([{ setup: [memberSetup.id] }, {}], {
+    suite: { use: { retries: 1 } },
+    hooks: [memberSetup],
+    hookExecutor: async definition => {
+      boundary.log.push(`hook:${definition.name}`)
+      memberSetupRuns += 1
+      return hookResult(memberSetupRuns > 1)
+    },
+  })
+  expect(hookRuns('member-setup')).toBe(2)
+  expect(memberOrder()).toEqual(['Member 0', 'Member 1'])
+  expect(verdict).toBe('passed')
+})
+
+it('runs a suite once when a member names a hook the project does not have', async () => {
+  const { verdict, events } = await runSuite([{ setup: [generateHookId()] }, {}], {
+    suite: { use: { retries: 1 } },
+  })
+  expect(retriesAnnounced(events)).toBe(0)
+  expect(boundary.member).not.toHaveBeenCalled()
+  expect(verdict).toBe('failed')
+})
+
+it('captures the saved login once, after the attempt in which every test passed', async () => {
+  boundary.failing.set('Member 1', 1)
+  const { verdict } = await runSuite([{}, {}], {
+    suite: { use: { retries: 1, authState: { name: 'login', capture: true, load: false } } },
+  })
+  expect(boundary.capture).toHaveBeenCalledOnce()
+  expect(boundary.log.lastIndexOf('test:Member 1')).toBeLessThan(boundary.log.indexOf('adapter:capture'))
+  expect(memberOrder()).toHaveLength(4)
+  expect(verdict).toBe('passed')
+})
+
+it("starts the next attempt when the failed attempt's teardown hook fails", async () => {
+  const { setup, teardown, suite } = suiteHooks()
+  boundary.failing.set('Member 1', 1)
+  let teardownRuns = 0
+  const { verdict } = await runSuite([{}, {}], {
+    suite,
+    hooks: [setup, teardown],
+    hookExecutor: async definition => {
+      boundary.log.push(`hook:${definition.name}`)
+      if (definition.id !== teardown.id) return hookResult(true)
+      teardownRuns += 1
+      if (teardownRuns === 1) throw new Error('teardown container exited')
+      return hookResult(true)
+    },
+  })
+  expect(hookRuns('suite-teardown')).toBe(2)
+  expect(memberOrder()).toEqual(['Member 0', 'Member 1', 'Member 0', 'Member 1'])
+  expect(verdict).toBe('passed')
+})
+
+it("runs a failed attempt's teardown hooks once when the run is cancelled while they run, and still cleans up once", async () => {
+  const { setup, teardown, suite } = suiteHooks()
+  boundary.failing.set('Member 1', 1)
+  await runSuite([{}, {}], {
+    suite,
+    hooks: [setup, teardown],
+    hookExecutor: async definition => {
+      boundary.log.push(`hook:${definition.name}`)
+      if (definition.id === teardown.id) liveSession?.cancel()
+      return hookResult(true)
+    },
+  })
+  expect(hookRuns('suite-teardown')).toBe(1)
+  expect(hookRuns('suite-setup')).toBe(1)
+  expect(memberOrder()).toEqual(['Member 0', 'Member 1'])
+  expect(boundary.cleanup).toHaveBeenCalledOnce()
+  expect(boundary.leaseEnd).toHaveBeenCalledOnce()
+})
+
+it('does not run a suite again when its first adapter setup throws an error that is not a refusal', async () => {
+  boundary.setups.mockImplementationOnce(async () => {
+    throw new Error('The browser could not start')
+  })
+  const { verdict, events } = await runSuite([{}, {}], { suite: { use: { retries: 1 } } })
+  expect(boundary.setups).toHaveBeenCalledOnce()
+  expect(boundary.member).not.toHaveBeenCalled()
+  expect(retriesAnnounced(events)).toBe(0)
   expect(verdict).toBe('failed')
 })

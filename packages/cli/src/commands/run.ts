@@ -3294,13 +3294,21 @@ export async function produceSuiteRunMembers(
     suiteArtifact: Record<string, unknown> | undefined
     product: string | undefined
     testFileContents: string[]
-    // Mutable run-state filled during execution.
+    // Mutable run-state filled during execution; the attempt's own fields are reset by its setup.
     suiteHookVars: Record<string, string>
     suiteSandboxOptions: RunSuiteConfig['sandboxOptions']
     results: TestResult[]
     perMemberDigests: ConfigDigests[]
     bootstrapFailure: string | undefined
     bootstrapRemoteRefusal: boolean
+    // A mistake in the file, such as a hook id the project lacks, which no attempt can fix.
+    bootstrapMistake: boolean
+    // Counts the attempts an attempt end closed; the first attempt is 0.
+    attempt: number
+    // The adapter's first setup returned, so a later attempt does not set it up again.
+    adapterSetUp: boolean
+    // The current attempt's teardown hooks ran, so the final teardown does not run them again.
+    attemptHooksEnded: boolean
     // The latest member's signal, which a cancel of the run aborts.
     memberSignal: AbortSignal | undefined
     // Teardown-time composition side effects.
@@ -3762,6 +3770,10 @@ export async function produceSuiteRunMembers(
       perMemberDigests: [],
       bootstrapFailure: undefined,
       bootstrapRemoteRefusal: false,
+      bootstrapMistake: false,
+      attempt: 0,
+      adapterSetUp: false,
+      attemptHooksEnded: false,
       memberSignal: undefined,
       suiteWorkingMemory,
       suitePlace,
@@ -3793,13 +3805,21 @@ export async function produceSuiteRunMembers(
     suiteSnapshots.emit(memberIndex === undefined ? snapshot : { ...snapshot, memberIndex })
   }
 
-  // Suite-level SETUP the shell runs on the first member of each suite (lazy lifecycle). Fires
-  // onSuiteStart/onRunStart, runs suite setup hooks (→ suiteHookVars), then adapter.setup + the
-  // suite-URL navigation. A hook/nav failure records `bootstrapFailure` so the member closures
-  // synthesize a bootstrap failure (the shell then group-fail-fasts the remaining members, except
-  // after a remote refusal, which every member records itself).
+  // Suite SETUP, run by the first member of every attempt. Each attempt starts from empty results,
+  // no bootstrap failure and no hook variables, then runs the setup hooks (→ suiteHookVars) and the
+  // suite-URL navigation. The adapter is set up once, on the first attempt that reaches it. A
+  // hook/nav failure records `bootstrapFailure` so the member closures synthesize a bootstrap
+  // failure (the shell then group-fail-fasts the remaining members, except after a remote refusal,
+  // which every member records itself).
   const suiteSetup = async (prepared: PreparedSuite): Promise<void> => {
     const { suite, suiteConfig, testEntries } = prepared
+    // The final teardown destructures `results`, so it is emptied in place.
+    prepared.results.length = 0
+    prepared.bootstrapFailure = undefined
+    prepared.bootstrapRemoteRefusal = false
+    prepared.bootstrapMistake = false
+    prepared.attemptHooksEnded = false
+    prepared.suiteHookVars = {}
 
     if ((suite as any).setup?.length && suiteConfig.resolvedHooks && prepared.suiteSandboxOptions) {
       const hookDefs: HookDefinition[] = []
@@ -3811,6 +3831,7 @@ export async function produceSuiteRunMembers(
       }
       if (hookMissing) {
         prepared.bootstrapFailure = 'Suite setup hook not found'
+        prepared.bootstrapMistake = true
         return
       }
       if (hookDefs.length > 0) {
@@ -3833,28 +3854,31 @@ export async function produceSuiteRunMembers(
       }
     }
 
-    const { suitePlace, suiteDevicePlace } = prepared
-    const suiteSelected =
-      suiteDevicePlace ?? (suitePlace.kind === 'remote' ? suitePlace.remote : undefined)
-    try {
-      await suiteConfig.adapter.setup(suiteConfig.platformConfig)
-    } catch (err) {
-      // A signal ends the plugin calls a setup waits on; that is the run's cancel, not a refusal.
-      if (input.runCancelled?.() === true) {
-        prepared.bootstrapFailure = 'The run was cancelled before this suite started.'
+    if (!prepared.adapterSetUp) {
+      const { suitePlace, suiteDevicePlace } = prepared
+      const suiteSelected =
+        suiteDevicePlace ?? (suitePlace.kind === 'remote' ? suitePlace.remote : undefined)
+      try {
+        await suiteConfig.adapter.setup(suiteConfig.platformConfig)
+      } catch (err) {
+        // A signal ends the plugin calls a setup waits on; that is the run's cancel, not a refusal.
+        if (input.runCancelled?.() === true) {
+          prepared.bootstrapFailure = 'The run was cancelled before this suite started.'
+          return
+        }
+        // A refused remote ends this suite's members with its sentence; later suites still run.
+        if (!isRemoteRefusal(err)) throw err
+        suiteRemoteRefusal ??= err
+        prepared.bootstrapFailure = err.message
+        prepared.bootstrapRemoteRefusal = true
+        emitSuitePlace(prepared, refusedArtifactPlace(suiteSelected, err))
         return
       }
-      // A refused remote ends this suite's members with its sentence; later suites still run.
-      if (!isRemoteRefusal(err)) throw err
-      suiteRemoteRefusal ??= err
-      prepared.bootstrapFailure = err.message
-      prepared.bootstrapRemoteRefusal = true
-      emitSuitePlace(prepared, refusedArtifactPlace(suiteSelected, err))
-      return
+      prepared.adapterSetUp = true
+      const setUpPlace = adapterPlaceEvidence(suiteConfig.adapter)
+      if (setUpPlace !== undefined) emitSuitePlace(prepared, setUpPlace)
+      printPlaceNotes(input.terminal, setUpPlace, suiteRunMask, adapterRemoteLink(suiteConfig.adapter))
     }
-    const setUpPlace = adapterPlaceEvidence(suiteConfig.adapter)
-    if (setUpPlace !== undefined) emitSuitePlace(prepared, setUpPlace)
-    printPlaceNotes(input.terminal, setUpPlace, suiteRunMask, adapterRemoteLink(suiteConfig.adapter))
 
     const initialTargetName = suite.target ?? testEntries[0]?.test.target
     if (suiteConfig.resolveUrl && initialTargetName) {
@@ -3884,9 +3908,44 @@ export async function produceSuiteRunMembers(
     }
   }
 
-  // Runs at a suite boundary or at finalize; auth-state capture needs every member to have passed.
+  // The suite's teardown hooks, each best-effort, with the current attempt's hook variables.
+  const runSuiteTeardownHooks = async (prepared: PreparedSuite): Promise<void> => {
+    const { suite, suiteConfig } = prepared
+    if (!(suite as any).teardown?.length || !suiteConfig.resolvedHooks || !prepared.suiteSandboxOptions) return
+    const teardownVars: Record<string, string> = {}
+    if (suiteConfig.envFileVars) Object.assign(teardownVars, suiteConfig.envFileVars)
+    if (suiteConfig.inlineVars) Object.assign(teardownVars, suiteConfig.inlineVars)
+    if (suiteConfig.cliVars) Object.assign(teardownVars, suiteConfig.cliVars)
+    Object.assign(teardownVars, prepared.suiteHookVars)
+    const { runHooks } = await import('@vostride/agent-qa-runner')
+    for (const hookId of (suite as any).teardown) {
+      const hook = suiteConfig.resolvedHooks.get(hookId)
+      if (!hook) continue
+      try {
+        await runHooks([hook], {
+          ...prepared.suiteSandboxOptions,
+          secretStore: suiteConfig.secretStore,
+          secretRedactor: suiteConfig.secretRedactor,
+          envVars: { ...prepared.suiteSandboxOptions.envVars, ...teardownVars },
+        })
+      } catch {}
+    }
+  }
+
+  // Ends an attempt another attempt follows: its teardown hooks only. The browser, the remote
+  // session and working memory stay for the next attempt; the final teardown releases them once.
+  const suiteAttemptEnd = async (prepared: PreparedSuite): Promise<void> => {
+    // Set first, so a cancel while the hooks run does not lead the final teardown to run them again.
+    prepared.attemptHooksEnded = true
+    await runSuiteTeardownHooks(prepared)
+    prepared.attempt += 1
+  }
+
+  // Runs once, at a suite boundary or at finalize, on the last attempt's results: the capture (when
+  // every member passed), the teardown hooks unless that attempt's end already ran them, the
+  // session's one mark, the adapter's cleanup and the working-memory flush.
   const suiteTeardown = async (prepared: PreparedSuite): Promise<void> => {
-    const { suite, suiteConfig, suiteRunId, results } = prepared
+    const { suiteConfig, suiteRunId, results } = prepared
     const totalMembers = prepared.testEntries.length
 
     if (
@@ -3910,26 +3969,7 @@ export async function produceSuiteRunMembers(
       }
     }
 
-    if ((suite as any).teardown?.length && suiteConfig.resolvedHooks && prepared.suiteSandboxOptions) {
-      const teardownVars: Record<string, string> = {}
-      if (suiteConfig.envFileVars) Object.assign(teardownVars, suiteConfig.envFileVars)
-      if (suiteConfig.inlineVars) Object.assign(teardownVars, suiteConfig.inlineVars)
-      if (suiteConfig.cliVars) Object.assign(teardownVars, suiteConfig.cliVars)
-      Object.assign(teardownVars, prepared.suiteHookVars)
-      const { runHooks } = await import('@vostride/agent-qa-runner')
-      for (const hookId of (suite as any).teardown) {
-        const hook = suiteConfig.resolvedHooks.get(hookId)
-        if (!hook) continue
-        try {
-          await runHooks([hook], {
-            ...prepared.suiteSandboxOptions,
-            secretStore: suiteConfig.secretStore,
-            secretRedactor: suiteConfig.secretRedactor,
-            envVars: { ...prepared.suiteSandboxOptions.envVars, ...teardownVars },
-          })
-        } catch {}
-      }
-    }
+    if (!prepared.attemptHooksEnded) await runSuiteTeardownHooks(prepared)
 
     // The suite's one session gets one mark before cleanup releases it.
     await markRemoteSession(
@@ -4011,6 +4051,7 @@ export async function produceSuiteRunMembers(
         hooks: {
           setup: () => suiteSetup(prepared),
           teardown: () => suiteTeardown(prepared),
+          endAttempt: () => suiteAttemptEnd(prepared),
         },
         // Read only for the live-stream declaration, after `ensureReady` ran `adapter.setup()`.
         adapter: prepared.suiteConfig.adapter,
@@ -4022,6 +4063,7 @@ export async function produceSuiteRunMembers(
               steps: [], duration: 0, failureSummary: prepared.bootstrapFailure,
               metadata: { phase: 'suite-bootstrap' },
               ...(prepared.bootstrapRemoteRefusal ? { remoteRefusal: true as const } : {}),
+              ...(prepared.bootstrapMistake ? { noRetry: true as const } : {}),
             }
             prepared.results.push(bootstrapResult)
             return bootstrapResult
@@ -4033,12 +4075,13 @@ export async function produceSuiteRunMembers(
           const secretStore = (suiteConfig as any).secretStore
           const secretRedactor = (suiteConfig as any).secretRedactor
 
-          // Per-test SETUP hooks (before each test).
+          // Per-test SETUP hooks (before each test, on every attempt of the suite).
           let perTestHookVars: Record<string, string> = {}
           let perTestSetupFailed = false
+          // A hook id the project lacks is a mistake in the file, which no attempt can fix.
+          let hookMissing = false
           if ((patched as any).setup?.length && suiteConfig.resolvedHooks && prepared.suiteSandboxOptions) {
             const hookDefs: HookDefinition[] = []
-            let hookMissing = false
             for (const hookId of (patched as any).setup) {
               const hook = suiteConfig.resolvedHooks.get(hookId)
               if (!hook) { hookMissing = true; break }
@@ -4061,7 +4104,7 @@ export async function produceSuiteRunMembers(
                   identity: { phase: 'setup', scope: 'test', testIndex: memberSuiteIndex },
                 })
                 const hr = hookResult.results.get(hookDef.name)
-                if (!hr?.success) { hookMissing = true; break }
+                if (!hr?.success) { perTestSetupFailed = true; break }
                 Object.assign(perTestHookVars, hr.variables)
                 Object.assign(allVars, hr.variables)
               }
@@ -4073,6 +4116,7 @@ export async function produceSuiteRunMembers(
             const setupFailureResult: TestResult = {
               runId: undefined, name: test.name, filePath: absolutePath, status: 'failed', steps: [],
               duration: 0, failureSummary: 'Setup hook failed', metadata: { phase: 'per-test-setup' },
+              ...(hookMissing ? { noRetry: true as const } : {}),
             }
             prepared.results.push(setupFailureResult)
             return setupFailureResult
