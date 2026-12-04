@@ -5005,6 +5005,25 @@ export async function produceDirectRunMembers(
         video: memberSettings.video,
         modelProfiles: { planner: plannerDeclared, verifier: verifierDeclared },
         onEvidenceContext: ctx.setEvidenceContext,
+        // A capture that fails makes the test failed, and its video is settled on that result.
+        ...(testAuthStateCapturePaths ? {
+          afterPass: async (passed: TestResult): Promise<TestResult> => {
+            try {
+              activeTestAuthState = await captureAuthStateForRun({
+                adapter: adapter!,
+                paths: testAuthStateCapturePaths,
+              })
+              return passed
+            } catch {
+              return {
+                ...passed,
+                status: 'failed',
+                failureSummary: formatAuthStateCaptureFailure(testAuthStateCapturePaths),
+                metadata: { ...passed.metadata, phase: 'auth-state-capture' },
+              }
+            }
+          },
+        } : {}),
       })
       const result = await runMemberTest(toMemberTest(testDef, filePath), memberRunConfig)
       // After a drop the member waited for the kind to settle; cleanup clears the evidence.
@@ -5015,22 +5034,6 @@ export async function produceDirectRunMembers(
 
       if (!result.runId) result.runId = runId
       completedResult = result
-
-      if (testAuthStateCapturePaths && result.status === 'passed') {
-        try {
-          activeTestAuthState = await captureAuthStateForRun({
-            adapter: adapter!,
-            paths: testAuthStateCapturePaths,
-          })
-        } catch {
-          result.status = 'failed'
-          result.failureSummary = formatAuthStateCaptureFailure(testAuthStateCapturePaths)
-          result.metadata = {
-            ...result.metadata,
-            phase: 'auth-state-capture',
-          }
-        }
-      }
 
       const teardownSandboxOptions = getAuthAwareSandboxOptions()
 

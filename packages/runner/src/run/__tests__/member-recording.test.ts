@@ -139,6 +139,34 @@ test('a retried attempt discards its staged video and the final attempt keeps it
   expect(f.order).toEqual(['start', 'stop', 'discard:first.webm', 'start', 'stop', 'persist:staging.webm'])
 })
 
+test('a passed test that afterPass fails keeps its video under on-failure and is not run again', async () => {
+  const f = fixture()
+  f.config.video = 'on-failure'
+  f.config.retries = 2
+  f.config.afterPass = async result => ({ ...result, status: 'failed', failureSummary: 'after pass' })
+  const result = await runMemberTest(f.member, f.config)
+  expect(result.status).toBe('failed')
+  expect(result.failureSummary).toBe('after pass')
+  expect(result.retryCount).toBe(0)
+  expect(result.recording).toEqual(present)
+  expect(f.order).toEqual(['start', 'step', 'stop', 'persist:staging.webm'])
+})
+
+test('afterPass runs on the passed attempt only, and a pass it leaves alone keeps no video under on-failure', async () => {
+  const f = fixture()
+  f.config.video = 'on-failure'
+  f.config.retries = 1
+  let attempt = 0
+  f.config.executeStep = async name => ({ name, status: attempt++ === 0 ? 'failed' : 'passed', duration: 0 })
+  const afterPass = vi.fn<NonNullable<MemberRunConfig['afterPass']>>(async result => result)
+  f.config.afterPass = afterPass
+  const result = await runMemberTest(f.member, f.config)
+  expect(result.status).toBe('passed')
+  expect(result.retryCount).toBe(1)
+  expect(afterPass).toHaveBeenCalledOnce()
+  expect(result.recording).toEqual(absent('not-captured'))
+})
+
 test('a video lasts from the start clock to the stop call, and has no duration without one', async () => {
   const f = fixture()
   f.start.mockImplementation(async () => ({ zeroMs: 100 }))
