@@ -877,7 +877,7 @@ export default function SuiteEditorPage() {
               content={content}
               onChange={setContent}
               selectedTarget={displayFormState?.target}
-              showMeta={false}
+              isTest={false}
             />
           </div>
         </SheetContent>

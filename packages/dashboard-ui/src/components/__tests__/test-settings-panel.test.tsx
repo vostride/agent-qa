@@ -22,6 +22,8 @@ const targetState = vi.hoisted(() => ({
   globalUse: {
     browser: { name: 'chromium', headless: true, remote: undefined as string | undefined },
     mobile: { appState: 'preserve' },
+    retries: undefined as number | undefined,
+    video: undefined as 'always' | 'on-failure' | 'never' | undefined,
   },
   remotes: [
     { name: 'grid', protocol: 'playwright' },
@@ -43,7 +45,7 @@ let container: HTMLDivElement
 let root: Root
 let latestYaml = ''
 
-function renderPanel(initialContent: string, selectedTarget = 'web-app', showMeta = true) {
+function renderPanel(initialContent: string, selectedTarget = 'web-app', isTest = true) {
   function Harness() {
     const [content, setContent] = useState(initialContent)
     latestYaml = content
@@ -55,7 +57,7 @@ function renderPanel(initialContent: string, selectedTarget = 'web-app', showMet
           setContent(next)
         }}
         selectedTarget={selectedTarget}
-        showMeta={showMeta}
+        isTest={isTest}
       />
     )
   }
@@ -98,6 +100,8 @@ function expectSwitchState(id: string, checked: boolean) {
 
 beforeEach(() => {
   targetState.globalUse.browser.remote = undefined
+  targetState.globalUse.retries = undefined
+  targetState.globalUse.video = undefined
   targetState.isLoading = false
   container = document.createElement('div')
   document.body.appendChild(container)
@@ -383,5 +387,123 @@ describe('the Runs on select', () => {
 
     renderPanel('name: Demo\nsteps: []\n', 'web-app', false)
     expect(document.body.textContent).not.toContain(hint)
+  })
+})
+
+describe('the Retries field and the Video select', () => {
+  function fieldOwner(label: string): HTMLElement | null | undefined {
+    const owner = Array.from(document.querySelectorAll('label')).find((el) => el.textContent === label)
+    return owner?.parentElement
+  }
+
+  function retriesInput(): HTMLInputElement {
+    const input = fieldOwner('Retries')?.querySelector('input')
+    if (!(input instanceof HTMLInputElement)) throw new Error('Missing the Retries input')
+    return input
+  }
+
+  function videoSelect(): HTMLElement {
+    const trigger = fieldOwner('Video')?.querySelector('[role="combobox"]')
+    if (!(trigger instanceof HTMLElement)) throw new Error('Missing the Video select')
+    return trigger
+  }
+
+  function open(): HTMLElement[] {
+    act(() => {
+      videoSelect().focus()
+      videoSelect().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    })
+    return Array.from(document.body.querySelectorAll('[role="option"]')) as HTMLElement[]
+  }
+
+  function choose(text: string) {
+    const option = open().find((item) => item.textContent?.trim() === text)
+    if (!option) throw new Error(`Missing option ${text}`)
+    act(() => {
+      option.focus()
+      option.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    })
+  }
+
+  it('typing a retry count writes use.retries, and clearing the field removes it', () => {
+    renderPanel('name: Demo\nsteps: []\n')
+
+    setInputValue(retriesInput(), '2')
+    expect(parseYaml(latestYaml)).toEqual({ name: 'Demo', use: { retries: 2 }, steps: [] })
+
+    setInputValue(retriesInput(), '')
+    expect(parseYaml(latestYaml)).toEqual({ name: 'Demo', steps: [] })
+  })
+
+  it("writes a typed retry count equal to the project's", () => {
+    targetState.globalUse.retries = 3
+    renderPanel('name: Demo\nsteps: []\n')
+
+    setInputValue(retriesInput(), '3')
+    expect(parseYaml(latestYaml)).toEqual({ name: 'Demo', use: { retries: 3 }, steps: [] })
+  })
+
+  it("shows the project's retry count as inherited, and 0 when the project sets none", () => {
+    targetState.globalUse.retries = 3
+    renderPanel('name: Demo\nsteps: []\n')
+    expect(retriesInput().placeholder).toBe('3 (inherited)')
+
+    targetState.globalUse.retries = undefined
+    renderPanel('name: Demo\nsteps: []\n')
+    expect(retriesInput().placeholder).toBe('0 (inherited)')
+  })
+
+  it('offers the inherited value first, then every test, tests that did not pass and no test', () => {
+    renderPanel('name: Demo\nsteps: []\n')
+
+    expect(open().map((option) => option.textContent)).toEqual([
+      'Every test (inherited)',
+      'Every test',
+      'Tests that did not pass',
+      'No test',
+    ])
+  })
+
+  it('choosing tests that did not pass writes use.video: on-failure', () => {
+    renderPanel('name: Demo\nsteps: []\n')
+
+    choose('Tests that did not pass')
+    expect(parseYaml(latestYaml)).toEqual({ name: 'Demo', use: { video: 'on-failure' }, steps: [] })
+    expect(videoSelect().textContent).toBe('Tests that did not pass')
+  })
+
+  it("shows the project's video value as inherited, and every test when the project sets none", () => {
+    targetState.globalUse.video = 'never'
+    renderPanel('name: Demo\nsteps: []\n')
+    expect(videoSelect().textContent).toBe('No test (inherited)')
+
+    targetState.globalUse.video = undefined
+    renderPanel('name: Demo\nsteps: []\n')
+    expect(videoSelect().textContent).toBe('Every test (inherited)')
+  })
+
+  it('writes a picked value even when it equals the inherited one', () => {
+    targetState.globalUse.video = 'never'
+    renderPanel('name: Demo\nsteps: []\n')
+
+    choose('No test')
+    expect(parseYaml(latestYaml)).toEqual({ name: 'Demo', use: { video: 'never' }, steps: [] })
+    expect(videoSelect().textContent).toBe('No test')
+  })
+
+  it('choosing the inherited entry removes use.video from the file', () => {
+    renderPanel('name: Demo\nuse:\n  video: on-failure\nsteps: []\n')
+
+    choose('Every test (inherited)')
+    expect(parseYaml(latestYaml)).toEqual({ name: 'Demo', steps: [] })
+    expect(videoSelect().textContent).toBe('Every test (inherited)')
+  })
+
+  it("a suite's settings show both fields and write the same two keys", () => {
+    renderPanel('name: Demo\nsteps: []\n', 'web-app', false)
+
+    setInputValue(retriesInput(), '1')
+    choose('No test')
+    expect(parseYaml(latestYaml)).toEqual({ name: 'Demo', use: { retries: 1, video: 'never' }, steps: [] })
   })
 })
