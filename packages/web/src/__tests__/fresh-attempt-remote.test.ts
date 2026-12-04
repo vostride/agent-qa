@@ -2,8 +2,10 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { SecretStore } from '@vostride/agent-qa-ctrl'
+import { createRemoteRefusalMemory } from '@vostride/agent-qa-ctrl/adapter'
 import type { ActionsFor, PlatformConfig, RemoteBrowserConfig } from '@vostride/agent-qa-ctrl/adapter'
-import { InfrastructureOutcomeSchema } from '@vostride/agent-qa-schema'
+import { InfrastructureOutcomeSchema, remoteLabel } from '@vostride/agent-qa-schema'
 import { chromium } from 'playwright-core'
 import type { Browser, Page } from 'playwright-core'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -25,6 +27,10 @@ const CELL_TIMEOUT_MS = 90_000
 const SHORT_HEARTBEAT_MS = 100
 const ATTEMPTS = 3
 const SILENT_CONNECT_TIMEOUT_MS = 5_000
+// Longer than the bound a release step gets, and well inside the remote's connect timeout.
+const SLOW_CONTEXT_OPEN_MS = REMOTE_CLEANUP_BOUND_MS + 500
+const GRID_KEY = 'made-up grid key/+&=?'
+const PW_TOKEN = 'made-up-pw-token'
 const MOCKED_GREETING = '{"from":"mock"}'
 
 type RemoteKind =
@@ -283,24 +289,133 @@ describe('a fresh attempt on a live remote session', () => {
     expect(result.ok).toBe(false)
     if (result.ok) return
     expect(InfrastructureOutcomeSchema.parse(result.outcome)).toEqual(result.outcome)
-    expect(result.outcome.cause).toBe('session-unavailable')
-    expect(result.outcome.message).toContain('remote grid')
+    expect(result.outcome).toEqual({
+      cause: 'remote-refused',
+      message: `Remote ${remoteLabel(remote)} did not connect within 5s. Raise its connectTimeout or check the service.`,
+      remote: { name: 'grid', protocol: 'playwright', origin: `ws://127.0.0.1:${String(proxy.port)}` },
+    })
     expect(result.outcome.message).not.toContain(new URL(remote.url).pathname)
     expect(proxy.sessions()).toBe(2)
   }, CELL_TIMEOUT_MS)
 
-  it('answers a typed failure and opens no session when the remote browser went away', async () => {
+  it('answers that the remote refused, and remembers it for the run, when the remote browser went away', async () => {
     const { remote, proxy, cdp } = await sceneOn('a CDP browser in a new context')
-    const adapter = await connected(remote)
+    const refusalMemory = createRemoteRefusalMemory()
+    const adapter = await connected(remote, { refusalMemory })
     await cdp!.close()
+    await vi.waitFor(() => expect(adapter.isBrowserDisconnected).toBe(true))
+    const beforeSessionReplaced = vi.fn(async () => undefined)
+
+    const result = await adapter.startFreshAttempt({ beforeSessionReplaced })
+
+    expect(result).toEqual({
+      ok: false,
+      outcome: {
+        cause: 'remote-refused',
+        message: `Remote ${remoteLabel(remote)} did not answer. Check its url and that the service is running.`,
+        remote: { name: 'grid', protocol: 'cdp', origin: `http://127.0.0.1:${String(proxy.port)}` },
+      },
+    })
+    expect(beforeSessionReplaced).toHaveBeenCalledTimes(1)
+    expect(refusalMemory.refusalFor('grid')?.kind).toBe('unreachable')
+    expect(proxy.sessions()).toBe(1)
+    expect(adapter.getPage()).toBeNull()
+    await adapter.cleanup()
+  }, CELL_TIMEOUT_MS)
+
+  it('answers that no session could be had, naming the remote, when the new session opens no context', async () => {
+    const { remote, proxy } = await sceneOn('a Playwright server')
+    const adapter = await connected(remote)
+    const connect = chromium.connect.bind(chromium)
+    const replacements: Browser[] = []
+    vi.spyOn(chromium, 'connect').mockImplementation(async (...args) => {
+      const browser = await connect(...args)
+      replacements.push(browser)
+      vi.spyOn(browser, 'newContext').mockRejectedValue(
+        new Error(`newContext refused by ${remote.url}?token=made-up`),
+      )
+      return browser
+    })
+    proxy.endSessions()
+    await vi.waitFor(() => expect(adapter.isBrowserDisconnected).toBe(true))
+
+    const result = await adapter.startFreshAttempt()
+
+    expect(result).toEqual({
+      ok: false,
+      outcome: {
+        cause: 'session-unavailable',
+        message: `No browser could be started for this attempt. The session on remote ${remoteLabel(remote)} is gone, and no new session could be had for this attempt.`,
+        remote: { name: 'grid', protocol: 'playwright', origin: `ws://127.0.0.1:${String(proxy.port)}` },
+      },
+    })
+    expect(replacements).toHaveLength(1)
+    expect(replacements[0]?.isConnected()).toBe(false)
+    expect(proxy.sessions()).toBe(2)
+    expect(adapter.getPage()).toBeNull()
+    await adapter.cleanup()
+  }, CELL_TIMEOUT_MS)
+
+  it('names a refused remote with no path, query or credential in the message or the remote part', async () => {
+    const server = await startPlaywrightServer()
+    opened.push(() => server.close())
+    const upstream = new URL(server.wsEndpoint)
+    const proxy = await startCountingProxy(Number(upstream.port))
+    opened.push(() => proxy.close())
+    const remote: RemoteBrowserConfig = {
+      name: 'grid',
+      protocol: 'playwright',
+      url: `ws://127.0.0.1:${String(proxy.port)}${upstream.pathname}`,
+      headers: { Authorization: 'Bearer {{secret:PW_TOKEN}}' },
+      query: { token: '{{secret:GRID_KEY}}' },
+      connectTimeoutMs: CONNECT_TIMEOUT_MS,
+    }
+    const secrets = new SecretStore([
+      ['GRID_KEY', GRID_KEY],
+      ['PW_TOKEN', PW_TOKEN],
+    ])
+    const adapter = await connected(remote, { connectionSecrets: secrets })
+    proxy.endSessions()
+    await proxy.close()
     await vi.waitFor(() => expect(adapter.isBrowserDisconnected).toBe(true))
 
     const result = await adapter.startFreshAttempt()
 
     expect(result.ok).toBe(false)
     if (result.ok) return
-    expect(result.outcome.cause).toBe('session-unavailable')
-    expect(result.outcome.message).toContain('remote grid')
+    expect(result.outcome.cause).toBe('remote-refused')
+    expect(result.outcome.remote).toEqual({
+      name: 'grid',
+      protocol: 'playwright',
+      origin: `ws://127.0.0.1:${String(proxy.port)}`,
+    })
+    const carried = `${result.outcome.message}\n${JSON.stringify(result.outcome.remote)}`
+    for (const hidden of [
+      upstream.pathname,
+      'token',
+      GRID_KEY,
+      encodeURIComponent(GRID_KEY),
+      PW_TOKEN,
+      'Bearer',
+      '?',
+    ]) {
+      expect(carried).not.toContain(hidden)
+    }
+  }, CELL_TIMEOUT_MS)
+
+  it('gives a new context on a live session as long as the first open had, and keeps the session', async () => {
+    const { remote, proxy } = await sceneOn('a Playwright server')
+    const adapter = await connected(remote)
+    const browser = browserOf(adapter)
+    const newContext = browser.newContext.bind(browser)
+    vi.spyOn(browser, 'newContext').mockImplementation(async (options) => {
+      await new Promise((settle) => setTimeout(settle, SLOW_CONTEXT_OPEN_MS))
+      return newContext(options)
+    })
+
+    expect(await adapter.startFreshAttempt()).toEqual({ ok: true, sessionReplaced: false })
+
+    expect(browserOf(adapter)).toBe(browser)
     expect(proxy.sessions()).toBe(1)
   }, CELL_TIMEOUT_MS)
 

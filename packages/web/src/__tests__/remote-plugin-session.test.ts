@@ -327,6 +327,50 @@ describe("a plugin remote's leased session", () => {
     expect(leases.release).toHaveBeenCalledTimes(2)
   })
 
+  it('answers that the remote refused when the new acquire is refused, asks once and releases nothing twice', async () => {
+    const server = await startPlaywrightServer()
+    teardowns.push(() => server.close())
+    const leases = fakeLeases({ protocol: 'playwright', url: server.wsEndpoint })
+    let asked = 0
+    const acquire = vi.fn<RemoteLeaseSource['acquire']>((request) => {
+      asked += 1
+      if (asked === 1) return leases.source.acquire(request)
+      return Promise.reject(
+        new RemoteRefusalError('Remote lab-chrome: no free session.', {
+          remote: 'lab-chrome',
+          kind: 'capacity',
+        }),
+      )
+    })
+    const refusalMemory = createRemoteRefusalMemory()
+    const adapter = await setupOn(pluginRemote(), { pluginSessions: { acquire }, refusalMemory })
+    leases.end({
+      kind: 'lost',
+      message: 'Remote lab-chrome: plugin entry lab stopped unexpectedly.',
+    })
+
+    const result = await adapter.startFreshAttempt()
+
+    expect(result).toEqual({
+      ok: false,
+      outcome: {
+        cause: 'remote-refused',
+        message: 'Remote lab-chrome: no free session.',
+        remote: {
+          name: 'lab-chrome',
+          protocol: 'playwright',
+          origin: `ws://127.0.0.1:${new URL(server.wsEndpoint).port}`,
+        },
+      },
+    })
+    expect(acquire).toHaveBeenCalledTimes(2)
+    expect(refusalMemory.refusalFor('lab-chrome')?.kind).toBe('capacity')
+    expect(leases.release).toHaveBeenCalledTimes(1)
+    expect(adapter.remoteLease).toBeUndefined()
+    await adapter.cleanup()
+    expect(leases.release).toHaveBeenCalledTimes(1)
+  })
+
   it('on a live session neither runs the hook nor asks the lease source again', async () => {
     const server = await startPlaywrightServer()
     teardowns.push(() => server.close())

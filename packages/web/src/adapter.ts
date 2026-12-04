@@ -25,7 +25,7 @@ import type {
   RemoteUnsupported,
 } from '@vostride/agent-qa-ctrl/adapter'
 import type { SecretResolver } from '@vostride/agent-qa-ctrl'
-import type { LiveFrame } from '@vostride/agent-qa-schema'
+import type { InfrastructureOutcome, LiveFrame } from '@vostride/agent-qa-schema'
 import {
   DEFAULT_NAVIGATION_TIMEOUT_MS,
   formatRemoteOrigin,
@@ -139,12 +139,15 @@ const EMPTY_STORAGE_STATE = { cookies: [], origins: [] }
 // The reset that removes a throttle set through a page's CDP session.
 const NO_THROTTLE = { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }
 
-function attemptUnavailable(reason: string): FreshAttemptResult {
+type InfrastructureRemote = NonNullable<InfrastructureOutcome['remote']>
+
+function attemptUnavailable(reason: string, remote?: InfrastructureRemote): FreshAttemptResult {
   return {
     ok: false,
     outcome: {
       cause: 'session-unavailable',
       message: `No browser could be started for this attempt. ${reason}`,
+      ...(remote === undefined ? {} : { remote }),
     },
   }
 }
@@ -1266,25 +1269,49 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       await settlesWithin(() => beforeSessionReplaced(), REMOTE_CLEANUP_BOUND_MS)
     }
     await this.giveUpRemoteSession(halves)
+    let opening: Promise<void> | undefined
     try {
       await this.openBrowser()
-      const opened = this.remote ?? remote
-      await withinConnectTimeout(this.openSession(), opened, this.pluginConnect)
-    } catch {
-      await this.giveUpRemoteSession([])
-      return attemptUnavailable(
-        scrubRemoteEndpoint(
-          `The session on remote ${remote.name} is gone, and no new session could be had for this attempt.`,
-          remote,
-        ),
-      )
+      opening = this.openSession()
+      await withinConnectTimeout(opening, this.remote ?? remote, this.pluginConnect)
+    } catch (error) {
+      await this.giveUpRemoteSession(opening === undefined ? [] : [opening])
+      return this.replacementFailed(error, remote)
     }
     await this.takeLeaseLink()
     return { ok: true, sessionReplaced: true }
   }
 
-  // Ends what was bound to the remote session and its lease, as cleanup does, and keeps the config
-  // so a new session can be opened. Steps a silent remote never answers share the cleanup's bound.
+  // A refusal keeps its sentence and is remembered for the run, as setup's are; anything else says
+  // no session could be had. Both name the remote by name, protocol and origin, and every string
+  // is scrubbed of the old and the new endpoint.
+  private replacementFailed(error: unknown, previous: RemoteBrowserConfig): FreshAttemptResult {
+    const current = this.remote ?? previous
+    const scrub = (text: string) =>
+      scrubRemoteEndpoint(scrubRemoteEndpoint(text, current), previous)
+    const remote: InfrastructureRemote = {
+      name: current.name,
+      protocol: current.protocol,
+      origin: remoteOriginText(current.url),
+    }
+    if (error instanceof RemoteRefusalError) {
+      const refused = this.options.refusalMemory?.remember(current.name, error) ?? error
+      const message = scrub(refused.message)
+      return { ok: false, outcome: { cause: 'remote-refused', message, remote } }
+    }
+    const configured = this.setupConfig?.browser?.remote
+    const label =
+      configured !== undefined && isPluginRemote(configured)
+        ? remoteLabel({ name: configured.name, plugin: configured.plugin.entry })
+        : remoteLabel(current)
+    const reason = `The session on remote ${label} is gone, and no new session could be had for this attempt.`
+    return attemptUnavailable(scrub(reason), remote)
+  }
+
+  // Ends what was bound to the remote session and its lease and keeps the config, so a new session
+  // can be opened. A session that is gone answers nothing and a silent one holds every step, so
+  // the browser goes first: a step still waiting on it, an abandoned half's included, then
+  // rejects, and the context's release that follows ends what is bound here.
   private async giveUpRemoteSession(halves: readonly Promise<unknown>[]): Promise<void> {
     this.unregisterRelease?.()
     this.unregisterRelease = undefined
@@ -1296,11 +1323,10 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     // Dropped first, so the old browser's late events cannot mark the new one.
     const old = this.browser
     this.browser = null
-    const release = this.releaseContextState(this.context).catch(() => undefined)
-    await withinBound(release, REMOTE_CLEANUP_BOUND_MS)
-    // On a connected browser close() only disconnects; a step still waiting on it then rejects.
+    // On a connected browser close() only disconnects.
     const disconnect = old?.close() ?? Promise.resolve()
-    await withinBound(Promise.all([disconnect, release, ...halves]), REMOTE_CLEANUP_SETTLE_MS)
+    await withinBound(Promise.allSettled([disconnect, ...halves]), REMOTE_CLEANUP_SETTLE_MS)
+    await withinBound(this.releaseContextState(this.context), REMOTE_CLEANUP_BOUND_MS)
     this.context = null
     this.page = null
     this.webdriverScript = undefined
