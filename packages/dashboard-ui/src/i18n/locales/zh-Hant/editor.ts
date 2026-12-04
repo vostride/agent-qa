@@ -149,6 +149,7 @@ export default {
   'editor.settings.execution': '執行',
   'editor.settings.parallel': '平行',
   'editor.settings.retries': '重試次數',
+  'editor.settings.retriesSuiteHint': '在套件內，這個次數不會套用：整個套件會依套件本身的次數重試。',
   'editor.settings.video': '影片',
   'editor.settings.video.always': '所有測試',
   'editor.settings.video.onFailure': '未通過的測試',
