@@ -1632,6 +1632,7 @@ export const RESPONSE_SAFE_RUN_READ_METHODS = [
 // Run-named members that hand out no run metadata; construction throws on any name in neither set.
 const RUN_READS_WITHOUT_ROWS: ReadonlySet<string> = new Set([
   // `readRunDetailRows` returns masked bus payloads and no run row, so it has no metadata to strip.
+  'clearRunMemberOutcome',
   'deleteMemberProjection',
   'incrementRunMemberAttempts',
   'insertRunStep',
