@@ -84,6 +84,34 @@ describe('a fresh attempt on a browser launched here', () => {
     await logged
   }
 
+  // Every browser launched from here on, and when the first launch began; the cell's end closes
+  // any still running.
+  async function watchLaunches(prepare?: (browser: Browser) => void): Promise<{
+    began: Promise<void>
+    browsers(): Promise<Browser[]>
+  }> {
+    const { chromium } = await import('playwright-core')
+    const realLaunch = chromium.launch.bind(chromium)
+    let begin!: () => void
+    const began = new Promise<void>((resolve) => { begin = resolve })
+    const launch = vi.spyOn(chromium, 'launch').mockImplementation(async (options) => {
+      begin()
+      const browser = await realLaunch(options)
+      prepare?.(browser)
+      return browser
+    })
+    const browsers = async (): Promise<Browser[]> => {
+      const settled = await Promise.allSettled(
+        launch.mock.results.map((result) => result.value as Promise<Browser>),
+      )
+      return settled.flatMap((outcome) => (outcome.status === 'fulfilled' ? [outcome.value] : []))
+    }
+    opened.push(async () => {
+      for (const browser of await browsers()) await browser.close()
+    })
+    return { began, browsers }
+  }
+
   async function observesAndActs(adapter: WebPlatformAdapter): Promise<void> {
     await act(adapter, { type: 'navigate', to: 'url', url: pages.url('/other') })
     const screen = await adapter.observe()
@@ -288,6 +316,58 @@ describe('a fresh attempt on a browser launched here', () => {
     expect(result.outcome.message).not.toMatch(ADDRESS)
     expect(adapter.getPage()).toBeNull()
     await expect(adapter.cleanup()).resolves.toBeUndefined()
+  }, CELL_TIMEOUT_MS)
+
+  it('closes the browser it launched again when no context opens on it', async () => {
+    const adapter = await started()
+    await browserOf(adapter).close()
+    const launches = await watchLaunches((browser) => {
+      vi.spyOn(browser, 'newContext').mockRejectedValue(new Error('made-up context refusal'))
+    })
+
+    const result = await adapter.startFreshAttempt()
+
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.outcome.cause).toBe('session-unavailable')
+    expect(result.outcome.message).toContain('made-up context refusal')
+    const launched = await launches.browsers()
+    expect(launched).toHaveLength(1)
+    expect(launched[0]!.isConnected()).toBe(false)
+    expect(adapter.getPage()).toBeNull()
+    expect(adapter.isBrowserDisconnected).toBe(false)
+    await expect(adapter.cleanup()).resolves.toBeUndefined()
+  }, CELL_TIMEOUT_MS)
+
+  it('leaves no browser running when cleanup runs while the browser is being launched again', async () => {
+    const adapter = await started()
+    await browserOf(adapter).close()
+    const launches = await watchLaunches()
+
+    const fresh = adapter.startFreshAttempt()
+    await launches.began
+    const cleaned = adapter.cleanup()
+    await Promise.all([fresh, cleaned])
+
+    const launched = await launches.browsers()
+    expect(launched).toHaveLength(1)
+    expect(launched[0]!.isConnected()).toBe(false)
+    expect(adapter.getPage()).toBeNull()
+  }, CELL_TIMEOUT_MS)
+
+  it('leaves no browser running when cleanup starts beside a fresh attempt on a live browser', async () => {
+    const adapter = await started()
+    const first = browserOf(adapter)
+    const launches = await watchLaunches()
+
+    const fresh = adapter.startFreshAttempt()
+    const cleaned = adapter.cleanup()
+    await Promise.all([fresh, cleaned])
+
+    expect(first.isConnected()).toBe(false)
+    const launched = await launches.browsers()
+    expect(launched.filter((browser) => browser.isConnected())).toEqual([])
+    expect(adapter.getPage()).toBeNull()
   }, CELL_TIMEOUT_MS)
 
   it('answers a typed failure on an adapter that was never set up', async () => {

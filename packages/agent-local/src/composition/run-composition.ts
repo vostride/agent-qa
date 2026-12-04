@@ -403,6 +403,9 @@ export function createSuiteLifecycle(): SuiteLifecycle {
   let liveMembers = 0
 
   const tearDownActive = async (): Promise<void> => {
+    // A cancelled run finalizes while a setup may still be in flight; its teardown runs after that
+    // setup settles, so it releases what the setup brought up.
+    await activeSetup?.catch(() => undefined)
     const teardown = activeTeardown
     activeKey = undefined
     activeHooks = undefined

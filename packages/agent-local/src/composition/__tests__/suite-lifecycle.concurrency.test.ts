@@ -192,6 +192,72 @@ describe('createSuiteLifecycle — a restart between two attempts of one suite',
 
     expect(log).toEqual(['setup:A', 'attempt-end:A', 'setup:A', 'teardown:A'])
   })
+
+  it('takes the suite down only after a later attempt setup still in flight has settled', async () => {
+    const log: string[] = []
+    const gate = deferred()
+    let setupCalls = 0
+    const hooks: SuiteLifecycleHooks = {
+      ...recordingHooks('A', log),
+      async setup() {
+        setupCalls += 1
+        log.push('setup:A')
+        if (setupCalls === 2) await gate.promise
+        log.push('setup-done:A')
+      },
+    }
+    const lifecycle = createSuiteLifecycle()
+
+    ;(await lifecycle.ensureReady('A', hooks)).release()
+    await lifecycle.restart('A')
+    const second = lifecycle.ensureReady('A', hooks)
+    const finalized = lifecycle.finalize()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(log).not.toContain('teardown:A')
+
+    gate.resolve()
+    await finalized
+    ;(await second).release()
+
+    expect(log).toEqual([
+      'setup:A',
+      'setup-done:A',
+      'attempt-end:A',
+      'setup:A',
+      'setup-done:A',
+      'teardown:A',
+    ])
+  })
+
+  it('still takes the suite down when the setup in flight rejects', async () => {
+    const log: string[] = []
+    const gate = deferred()
+    const boom = new Error('second setup exploded')
+    let setupCalls = 0
+    const hooks: SuiteLifecycleHooks = {
+      ...recordingHooks('A', log),
+      async setup() {
+        setupCalls += 1
+        log.push('setup:A')
+        if (setupCalls === 2) {
+          await gate.promise
+          log.push('setup-failed:A')
+          throw boom
+        }
+      },
+    }
+    const lifecycle = createSuiteLifecycle()
+
+    ;(await lifecycle.ensureReady('A', hooks)).release()
+    await lifecycle.restart('A')
+    const second = lifecycle.ensureReady('A', hooks)
+    const finalized = lifecycle.finalize()
+    gate.resolve()
+
+    await expect(finalized).resolves.toBeUndefined()
+    await expect(second).rejects.toBe(boom)
+    expect(log).toEqual(['setup:A', 'attempt-end:A', 'setup:A', 'setup-failed:A', 'teardown:A'])
+  })
 })
 
 describe('createSuiteLifecycle — teardown after the LAST member settles', () => {
