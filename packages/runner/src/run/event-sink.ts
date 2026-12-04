@@ -97,8 +97,7 @@ export function createMemberEventSink(deps: {
     },
     testRetryScheduled(input: TestRetryScheduledPayload): void {
       guardEmit(bus, () => {
-        // Identifiers and scheduling accounting only, with no captured stream, so no MaskFn.
-        bus.publish('testRetryScheduled', projectTestRetryScheduled(input))
+        bus.publish('testRetryScheduled', projectTestRetryScheduled(input, mask))
       })
     },
   }

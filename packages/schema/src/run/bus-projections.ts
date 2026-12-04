@@ -238,17 +238,19 @@ export function projectHookFinished(
   return maskPayloadStrings(payload, mask)
 }
 
-// No mask: the payload carries identifiers and retry counts only, never captured streams.
+// The reason is a failure summary, which can quote a hook's output, so it and the failed member's
+// name are masked; the identifiers and the retry counts pass as they are.
 export function projectTestRetryScheduled(
   input: TestRetryScheduledPayload,
+  mask: MaskFn,
 ): TestRetryScheduledPayload {
   return {
     testId: input.testId,
     testIndex: input.testIndex,
     attempt: input.attempt,
     maxAttempts: input.maxAttempts,
-    ...(input.reason !== undefined ? { reason: input.reason } : {}),
+    ...(input.reason !== undefined ? { reason: mask(input.reason) } : {}),
     ...(input.failedTestIndex !== undefined ? { failedTestIndex: input.failedTestIndex } : {}),
-    ...(input.failedTestName !== undefined ? { failedTestName: input.failedTestName } : {}),
+    ...(input.failedTestName !== undefined ? { failedTestName: mask(input.failedTestName) } : {}),
   }
 }

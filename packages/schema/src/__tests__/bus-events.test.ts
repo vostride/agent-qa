@@ -254,9 +254,29 @@ describe('bus schema v1 — parity event vocabulary (spec §2.2)', () => {
       failedTestIndex: 1,
       failedTestName: 'adds to cart',
     }
-    expect(projectTestRetryScheduled(payload)).toEqual(payload)
+    expect(projectTestRetryScheduled(payload, (text) => text)).toEqual(payload)
     const { failedTestIndex: _index, failedTestName: _name, ...withoutFailed } = payload
-    expect(projectTestRetryScheduled(withoutFailed)).toEqual(withoutFailed)
+    expect(projectTestRetryScheduled(withoutFailed, (text) => text)).toEqual(withoutFailed)
+  })
+
+  it('projectTestRetryScheduled masks a declared secret in the reason and the failed member\'s name', () => {
+    const secret = 'made-up-retry-secret'
+    const payload: TestRetryScheduledPayload = {
+      testId: 'checkout::totals',
+      testIndex: 2,
+      attempt: 1,
+      maxAttempts: 2,
+      reason: `Setup hook "seed" failed: token ${secret} was refused`,
+      failedTestIndex: 1,
+      failedTestName: `signs in with ${secret}`,
+    }
+    const projected = projectTestRetryScheduled(payload, (text) => text.replaceAll(secret, '[secret:TOKEN]'))
+    expect(projected).toEqual({
+      ...payload,
+      reason: 'Setup hook "seed" failed: token [secret:TOKEN] was refused',
+      failedTestName: 'signs in with [secret:TOKEN]',
+    })
+    expect(JSON.stringify(projected)).not.toContain(secret)
   })
 })
 
