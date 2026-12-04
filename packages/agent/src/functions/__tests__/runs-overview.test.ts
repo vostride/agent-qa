@@ -259,6 +259,33 @@ describe('OVERVIEW-REGISTRY: runs.overview is a registered read over one complet
     expect(result.tests[1]!.infrastructure).toEqual(infrastructure)
   })
 
+  it('masks an infrastructure outcome with the secrets declared at read and cuts its message', async () => {
+    const secret = 'T-grid-sentinel'
+    const scene = singleTestScene()
+    scene.secretMask = declaredMask({ GRID_KEY: secret })
+    scene.document = completed([
+      member(0, 'test-checkout', 'Checkout smoke', [handoffStep(0, 'Open the home page')]),
+      {
+        ...member(1, 'test-start', 'Never starts', []),
+        outcome: 'failed',
+        infrastructure: {
+          cause: 'session-unavailable',
+          message: `No browser could be started with ${secret}.\n${'x'.repeat(200)}`,
+          remote: { name: `grid-${secret}`, protocol: 'cdp', origin: 'https://grid.example.test' },
+        },
+      },
+    ])
+    const result = await harness(scene).overview({ runId: RUN_ID }) as RunOverviewProjection
+    expect(JSON.stringify(result)).not.toContain(secret)
+    const outcome = result.tests[1]!.infrastructure!
+    expect(outcome).toEqual({
+      cause: 'session-unavailable',
+      message: `${`No browser could be started with [secret:GRID_KEY]. ${'x'.repeat(200)}`.slice(0, 160)}…`,
+      remote: { name: 'grid-[secret:GRID_KEY]', protocol: 'cdp', origin: 'https://grid.example.test' },
+    })
+    expect([...outcome.message]).toHaveLength(161)
+  })
+
   it('reports unknown recorded targets when the reader cannot say', async () => {
     const scene = singleTestScene()
     delete scene.targets

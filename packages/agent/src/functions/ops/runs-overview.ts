@@ -10,6 +10,7 @@ import type {
   CompletedRunHandoff,
   EvidenceAbsenceReason,
   EvidenceKind,
+  InfrastructureOutcome,
   MaskFn,
   RecordedTargets,
   RecordingEntry,
@@ -232,6 +233,23 @@ function projectRecords(step: RunKnowledgeStep, mask: MaskFn): RunOverviewRecord
   ]
 }
 
+// Masked at read like every other text here; the message is cut at the cap and carries no flag.
+function projectInfrastructure(outcome: InfrastructureOutcome, mask: MaskFn): InfrastructureOutcome {
+  return {
+    cause: outcome.cause,
+    message: overviewText(outcome.message, mask).text,
+    ...(outcome.remote === undefined
+      ? {}
+      : {
+          remote: {
+            name: mask(outcome.remote.name),
+            protocol: mask(outcome.remote.protocol),
+            origin: mask(outcome.remote.origin),
+          },
+        }),
+  }
+}
+
 function projectSteps(
   test: CompletedRunHandoff['tests'][number],
   runId: string,
@@ -369,7 +387,9 @@ export const runsOverviewSpec: FunctionSpec<RunsOverviewInput, RunOverviewProjec
           testId: test.testId,
           name: overviewText(test.testName, mask),
           outcome: test.outcome,
-          ...(test.infrastructure === undefined ? {} : { infrastructure: test.infrastructure }),
+          ...(test.infrastructure === undefined
+            ? {}
+            : { infrastructure: projectInfrastructure(test.infrastructure, mask) }),
           recording: projectRecording(
             rows?.members.find((member) => member.testIndex === test.testIndex), runId, presence),
           steps: projectSteps(test, runId, rows, knowledge, presence, mask),
