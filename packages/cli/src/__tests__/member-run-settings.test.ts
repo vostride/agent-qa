@@ -8,8 +8,8 @@ import type { TestResult } from '@vostride/agent-qa-runner'
 import { createRunInvocationCore } from '@vostride/agent-qa-agent-local'
 import { SuiteDefinitionSchema, TestDefinitionSchema } from '@vostride/agent-qa-core'
 import { DEFAULT_VIDEO_MODE, VIDEO_MODES } from '@vostride/agent-qa-schema'
-import { produceDirectRunMembers, produceSuiteRunMembers } from '../commands/run.js'
-import type { RunInvocationInputs, SuiteRunMemberProductionInput } from '../commands/run.js'
+import { createRunCommand, produceDirectRunMembers, produceSuiteRunMembers } from '../commands/run.js'
+import type { RunInvocationInputs, RunOptions, SuiteRunMemberProductionInput } from '../commands/run.js'
 import { assembleCliRun } from '../composition/run-assembly.js'
 import { resolveMemberRunSettings } from '../commands/member-run-settings.js'
 
@@ -101,7 +101,11 @@ function writeConfig(projectUse: Record<string, unknown>) {
   return { config, configFilePath, configContent, secretStore, secretRedactor }
 }
 
-async function runDirect(testUse: Record<string, unknown> | undefined, projectUse: Record<string, unknown> = {}) {
+async function runDirect(
+  testUse: Record<string, unknown> | undefined,
+  projectUse: Record<string, unknown> = {},
+  flags: RunOptions = {},
+) {
   const runId = generateRunId()
   const { test, filePath, fileContent } = writeTest('one.yaml', 'Retry fixture', testUse)
   const { config, configFilePath, configContent, secretStore, secretRedactor } = writeConfig(projectUse)
@@ -113,7 +117,8 @@ async function runDirect(testUse: Record<string, unknown> | undefined, projectUs
     rawEnvFileContent: null, resolvedEnvFilePath: null,
   } as RunInvocationInputs
   const produced = await produceDirectRunMembers({
-    inputs, bindings: [{ test, filePath, fileContent }] as never, opts: { disableCache: true, reporter: ['console'] },
+    inputs, bindings: [{ test, filePath, fileContent }] as never,
+    opts: { disableCache: true, reporter: ['console'], ...flags },
   })
   await execute(produced, runId, configFilePath)
 }
@@ -122,6 +127,7 @@ async function runSuite(
   memberUses: Array<Record<string, unknown> | undefined>,
   suiteUse?: Record<string, unknown>,
   projectUse: Record<string, unknown> = {},
+  flags: RunOptions = {},
 ) {
   const runId = generateRunId()
   const members = memberUses.map((use, index) => writeTest(`member-${index}.yaml`, `Member ${index}`, use))
@@ -135,7 +141,7 @@ async function runSuite(
   })
   const produced = await produceSuiteRunMembers({
     config, configDir: root, configFilePath, configContent, runId,
-    opts: { disableCache: true, reporter: ['console'] },
+    opts: { disableCache: true, reporter: ['console'], ...flags },
     effectiveLogLevel: 'silent', suiteFiles: [suiteFile], loadPlugins: async () => {},
     preflight: {
       definitions: new Map([[suiteFile, suite]]),
@@ -244,8 +250,11 @@ const recordingSetup = () => ({ enabled: true, videoDir: join(root, '.agent-qa',
 const setupRecording = () => boundary.setups.mock.calls[0]?.[0].recording
 
 for (const path of ['suite', 'direct'] as const) {
-  const run = (use: Record<string, unknown> | undefined, projectUse: Record<string, unknown> = {}) =>
-    path === 'direct' ? runDirect(use, projectUse) : runSuite([use], undefined, projectUse)
+  const run = (
+    use: Record<string, unknown> | undefined,
+    projectUse: Record<string, unknown> = {},
+    flags: RunOptions = {},
+  ) => path === 'direct' ? runDirect(use, projectUse, flags) : runSuite([use], undefined, projectUse, flags)
 
   it(`on the ${path} path, hands the runner always and records when no file sets a video mode`, async () => {
     await run(undefined)
@@ -268,7 +277,46 @@ for (const path of ['suite', 'direct'] as const) {
     expect(setupRecording()).toEqual(recordingSetup())
     expect(boundary.start).toHaveBeenCalledOnce()
   })
+
+  it(`on the ${path} path, --video never beats a test's own always and records nothing`, async () => {
+    await run({ video: 'always' }, {}, { video: 'never' })
+    expect(boundary.video).toHaveBeenCalledExactlyOnceWith('never')
+    expect(setupRecording()).toBeUndefined()
+    expect(boundary.start).not.toHaveBeenCalled()
+  })
+
+  it(`on the ${path} path, --video always in a project set to never records and hands the member always`, async () => {
+    await run(undefined, { video: 'never' }, { video: 'always' })
+    expect(boundary.video).toHaveBeenCalledExactlyOnceWith('always')
+    expect(setupRecording()).toEqual(recordingSetup())
+    expect(boundary.start).toHaveBeenCalledOnce()
+  })
 }
+
+it('--video sets the video option to each of its values, and leaves it absent when not given', () => {
+  for (const [argv, expected] of [
+    [[], undefined],
+    [['--video', 'always'], 'always'],
+    [['--video', 'on-failure'], 'on-failure'],
+    [['--video', 'never'], 'never'],
+  ] as const) {
+    const command = createRunCommand().exitOverride().action(() => {})
+    command.parse([...argv], { from: 'user' })
+    expect(command.opts().video).toBe(expected)
+  }
+})
+
+it('--video refuses any other value and lists the three it takes', () => {
+  const command = createRunCommand()
+    .exitOverride()
+    .configureOutput({ writeErr: () => {} })
+    .action(() => {})
+  expect(() => command.parse(['--video', 'sometimes'], { from: 'user' }))
+    .toThrow(expect.objectContaining({
+      code: 'commander.invalidArgument',
+      message: expect.stringContaining('always, on-failure, never'),
+    }))
+})
 
 it("hands each suite member its own video mode, else the suite's, and records when any member wants video", async () => {
   await runSuite([{ video: 'never' }, undefined], { video: 'on-failure' })

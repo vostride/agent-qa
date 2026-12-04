@@ -31,7 +31,9 @@ import {
   DEFAULT_NAVIGATION_TIMEOUT_MS,
   maskPayloadStrings,
   resolvePlannerLimits,
+  VIDEO_MODES,
   type PlannerLimitsRecord,
+  type VideoMode,
 } from '@vostride/agent-qa-schema'
 import { memberPlannerConfig, plannerLimitsInfoLines, plannerLimitsRecord, type MemberPlannerConfig, type MemberPlannerLimits } from '../run-planner-limits.js'
 import type {
@@ -915,6 +917,8 @@ export interface RunOptions {
   screenshotMode?: string
   reporter?: string[]
   record?: boolean
+  /** `--video <mode>`, the last layer of every member's `use.video` merge. */
+  video?: VideoMode
   configDebug?: boolean
   test?: boolean
   suite?: boolean
@@ -3137,6 +3141,7 @@ export async function produceSuiteRunMembers(
   const effectiveLogLevel = input.effectiveLogLevel
   const runId = input.runId
   const opts: RunOptions = input.opts ?? ({} as RunOptions)
+  const memberFlags: Record<string, unknown> = opts.video === undefined ? {} : { video: opts.video }
   const variableContext = input.variableContext
   const suiteRunSecretRedactor = variableContext?.secretRedactor
   if (suiteRunSecretRedactor === undefined) {
@@ -3543,7 +3548,7 @@ export async function produceSuiteRunMembers(
     // The adapter records only when set up to, so it is set up when any member wants video.
     const anyMemberWantsVideo = testEntries.some(({ test }) => resolveMemberRunSettings(
       { project: config.use, suite: suite.use, test: test.use },
-      {},
+      memberFlags,
     ).video !== 'never')
     if (anyMemberWantsVideo) {
       platformConfig.recording = {
@@ -3975,7 +3980,7 @@ export async function produceSuiteRunMembers(
       // The suite's own merge has no test layer, so each member merges for itself.
       const memberSettings = resolveMemberRunSettings(
         { project: config.use, suite: prepared.suite.use, test: test.use },
-        {},
+        memberFlags,
       )
       suitePlannerMembers.push({ testName: test.name, filePath: identityPath, limits: plannerConfig })
       const globalIndex = members.length
@@ -4595,6 +4600,7 @@ export async function produceDirectRunMembers(
     const testFlagOverrides: Record<string, unknown> = {}
     if (opts.headless !== undefined) testFlagOverrides['browser'] = { headless: opts.headless }
     if (opts.browser) testFlagOverrides['browser'] = { ...(testFlagOverrides['browser'] as Record<string, unknown> ?? {}), name: opts.browser }
+    if (opts.video !== undefined) testFlagOverrides['video'] = opts.video
 
     const mergedUse = mergeUseBlocks(
       config.use as Record<string, unknown>,
@@ -4775,7 +4781,7 @@ export async function produceDirectRunMembers(
         // Wire recording config for this platform adapter
         const anyTestWantsVideo = filtered.some(({ test: candidate }) => resolveMemberRunSettings(
           { project: config.use, test: candidate.use },
-          {},
+          testFlagOverrides,
         ).video !== 'never')
         if (anyTestWantsVideo) {
           platformConfig.recording = {
@@ -4871,7 +4877,10 @@ export async function produceDirectRunMembers(
         createConsumers,
       })
 
-      const memberSettings = resolveMemberRunSettings({ project: config.use, test: test.use }, {})
+      const memberSettings = resolveMemberRunSettings(
+        { project: config.use, test: test.use },
+        testFlagOverrides,
+      )
 
       const startPlace = adapterPlaceEvidence(adapter)
       emitDirectSnapshot(startPlace)
@@ -5246,6 +5255,12 @@ export function createRunCommand(
     .option('--junit-output <path>', 'path for JUnit XML output')
     .option('--screenshot-mode <mode>', 'when to capture: failure (default) or every-step')
     .option('--reporter <names...>', 'select reporters (default: console)')
+    .addOption(
+      new Option(
+        '--video <mode>',
+        'keep session video: always, on-failure or never (config: use.video)',
+      ).choices([...VIDEO_MODES]),
+    )
     .option('--record', 'enable session video recording (services.recording.enabled)')
     .option('--no-record', 'disable session video recording for this run (services.recording.enabled)')
     .option('--config-debug', 'print resolved config with source attribution for each test')
