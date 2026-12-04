@@ -114,9 +114,10 @@ async function withinBound(work: Promise<unknown>, ms: number): Promise<void> {
   }
 }
 
-// True when `work` resolved, false when it rejected or `ms` passed first; a late step is abandoned.
-async function settlesWithin(work: Promise<unknown>, ms: number | undefined): Promise<boolean> {
-  const settled = work.then(() => true, () => false)
+// True when `step` resolved, false when it threw, rejected or `ms` passed first; a late step is
+// abandoned.
+async function settlesWithin(step: () => unknown, ms: number | undefined): Promise<boolean> {
+  const settled = Promise.resolve().then(step).then(() => true, () => false)
   if (ms === undefined) return settled
   let timer: ReturnType<typeof setTimeout> | undefined
   const bound = new Promise<boolean>((resolve) => {
@@ -1108,18 +1109,18 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   ): Promise<string[]> {
     const refused: string[] = []
     if (context !== null) {
-      if (!(await settlesWithin(context.unrouteAll({ behavior: 'ignoreErrors' }), bound))) {
+      if (!(await settlesWithin(() => context.unrouteAll({ behavior: 'ignoreErrors' }), bound))) {
         refused.push('routes')
       }
-      if (!(await settlesWithin(context.setOffline(false), bound))) refused.push('offline')
+      if (!(await settlesWithin(() => context.setOffline(false), bound))) refused.push('offline')
     }
     this.armedRoutes.clear()
     // A page that closed or crashed has no throttle left, so a refused reset or detach is ignored.
     const sessions = [...this.throttleSessions.values()]
     this.throttleSessions.clear()
     for (const cdp of sessions) {
-      await settlesWithin(cdp.send('Network.emulateNetworkConditions', NO_THROTTLE), bound)
-      await settlesWithin(cdp.detach(), bound)
+      await settlesWithin(() => cdp.send('Network.emulateNetworkConditions', NO_THROTTLE), bound)
+      await settlesWithin(() => cdp.detach(), bound)
     }
     this.disarmDialog()
     return refused
