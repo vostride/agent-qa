@@ -4141,7 +4141,7 @@ export async function produceSuiteRunMembers(
                   secretRedactor,
                   envVars: { ...prepared.suiteSandboxOptions.envVars, ...allVars, ...perTestHookVars },
                   emit: ctx.events,
-                  identity: { phase: 'setup', scope: 'test', testIndex: memberSuiteIndex },
+                  identity: { phase: 'setup', scope: 'test', testIndex: ctx.testIndex },
                 })
                 const hr = hookResult.results.get(hookDef.name)
                 if (!hr?.success) { perTestSetupFailed = true; break }
@@ -4248,7 +4248,7 @@ export async function produceSuiteRunMembers(
                   secretRedactor,
                   envVars: { ...prepared.suiteSandboxOptions.envVars, ...teardownVars },
                   emit: ctx.events,
-                  identity: { phase: 'teardown', scope: 'test', testIndex: memberSuiteIndex },
+                  identity: { phase: 'teardown', scope: 'test', testIndex: ctx.testIndex },
                 })
               } catch { /* teardown hook failure is best-effort */ }
             }
