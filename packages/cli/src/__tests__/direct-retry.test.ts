@@ -2,9 +2,9 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { generateRunId, generateTestId } from '@vostride/agent-qa-ids'
+import { generateHookId, generateRunId, generateTestId } from '@vostride/agent-qa-ids'
 import { SecretRedactor, SecretStore } from '@vostride/agent-qa-runner'
-import type { TestResult, WorkingMemoryPort } from '@vostride/agent-qa-runner'
+import type { HookDefinition, HookExecutorPort, PlatformAdapter, TestResult, WorkingMemoryPort } from '@vostride/agent-qa-runner'
 import { createRunInvocationCore } from '@vostride/agent-qa-agent-local'
 import { TestDefinitionSchema } from '@vostride/agent-qa-core'
 import { produceDirectRunMembers } from '../commands/run.js'
@@ -15,7 +15,12 @@ interface Handed {
   readonly name: string
   readonly memory: WorkingMemoryPort | undefined
   readonly memoryKeys: string[]
+  readonly freshStart: unknown
 }
+
+type FreshAttempt = NonNullable<PlatformAdapter['startFreshAttempt']>
+type FreshAttemptHooks = Parameters<FreshAttempt>[0]
+type FreshAttemptResult = Awaited<ReturnType<FreshAttempt>>
 
 const boundary = vi.hoisted(() => ({
   handed: [] as Handed[],
@@ -24,6 +29,12 @@ const boundary = vi.hoisted(() => ({
   current: '',
   // Runs as a step reaches the adapter, with the memory of the test under way.
   onStep: undefined as ((name: string, memory: WorkingMemoryPort | undefined) => { success: boolean; error?: string }) | undefined,
+  log: [] as string[],
+  setups: vi.fn(async () => undefined),
+  cleanup: vi.fn(async () => undefined),
+  fresh: vi.fn(async (_hooks?: FreshAttemptHooks): Promise<FreshAttemptResult> => ({ ok: true, sessionReplaced: false })),
+  lease: undefined as { end: (...args: unknown[]) => Promise<unknown> } | undefined,
+  place: undefined as unknown,
 }))
 vi.mock('@vostride/agent-qa-model', async importOriginal => ({
   ...await importOriginal<typeof import('@vostride/agent-qa-model')>(),
@@ -45,6 +56,7 @@ vi.mock('@vostride/agent-qa-runner', async importOriginal => {
         name: member.name,
         memory: config.workingMemory,
         memoryKeys: config.workingMemory?.entries().map(entry => entry.key) ?? [],
+        freshStart: config.rerunFreshStart,
       })
       const result = await original.runMemberTest(...args)
       boundary.results.push(result)
@@ -52,18 +64,26 @@ vi.mock('@vostride/agent-qa-runner', async importOriginal => {
     },
   }
 })
-vi.mock('@vostride/agent-qa-web', () => ({
-  WebPlatformAdapter: class {
-    platform = 'web' as const
-    recording = { start: async () => ({}), stop: async () => undefined }
-    async setup() {}
-    async cleanup() {}
-    async navigate() {}
-    async execute() {
-      return boundary.onStep?.(boundary.current, boundary.memory) ?? { success: true }
+const FakeAdapter = vi.hoisted(() => (platform: 'web' | 'android') => class {
+  platform = platform
+  recording = { start: async () => ({}), stop: async () => undefined }
+  setup = boundary.setups
+  cleanup = boundary.cleanup
+  startFreshAttempt = boundary.fresh
+  get remoteLease() { return boundary.lease }
+  get placeEvidence() { return boundary.place }
+  async navigate() {}
+  async execute(action?: { type?: string }) {
+    if (action?.type === 'navigate') {
+      boundary.log.push('navigate')
+      return { success: true }
     }
-  },
-}))
+    boundary.log.push('step')
+    return boundary.onStep?.(boundary.current, boundary.memory) ?? { success: true }
+  }
+})
+vi.mock('@vostride/agent-qa-web', () => ({ WebPlatformAdapter: FakeAdapter('web') }))
+vi.mock('@vostride/agent-qa-android', () => ({ AndroidPlatformAdapter: FakeAdapter('android') }))
 
 let root: string
 beforeEach(() => {
@@ -73,6 +93,22 @@ beforeEach(() => {
   boundary.memory = undefined
   boundary.current = ''
   boundary.onStep = undefined
+  boundary.log.length = 0
+  boundary.lease = undefined
+  boundary.place = undefined
+  vi.clearAllMocks()
+  boundary.setups.mockImplementation(async () => {
+    boundary.log.push('setup')
+    return undefined
+  })
+  boundary.cleanup.mockImplementation(async () => {
+    boundary.log.push('cleanup')
+    return undefined
+  })
+  boundary.fresh.mockImplementation(async () => {
+    boundary.log.push('fresh')
+    return { ok: true, sessionReplaced: false }
+  })
   for (const key of ['AGENT_QA_LLM_MODEL', 'AGENT_QA_LLM_PROVIDER']) vi.stubEnv(key, '')
   vi.stubEnv('AGENT_QA_RUN_ID', undefined)
 })
@@ -81,11 +117,26 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-function writeTest(fileName: string, name: string, use?: Record<string, unknown>) {
+interface TestShape {
+  readonly name: string
+  readonly use?: Record<string, unknown>
+  readonly setup?: readonly string[]
+  readonly teardown?: readonly string[]
+}
+
+interface RunOptions {
+  // Registry entries that replace the default ones, such as an Android target.
+  readonly registry?: Record<string, unknown>
+  readonly hooks?: readonly HookDefinition[]
+}
+
+function writeTest(fileName: string, { name, use, setup, teardown }: TestShape) {
   const filePath = join(root, fileName)
   const test = TestDefinitionSchema.parse({
     'test-id': generateTestId(), name, target: 'fixture',
     ...(use === undefined ? {} : { use }),
+    ...(setup === undefined ? {} : { setup }),
+    ...(teardown === undefined ? {} : { teardown }),
     steps: ['{{appium: mobile: scroll, direction: down}}'],
   })
   const fileContent = JSON.stringify(test)
@@ -93,15 +144,16 @@ function writeTest(fileName: string, name: string, use?: Record<string, unknown>
   return { test, filePath, fileContent }
 }
 
-async function runFiles(tests: Array<{ name: string; use?: Record<string, unknown> }>) {
+async function runFiles(tests: readonly TestShape[], options: RunOptions = {}) {
   const runId = generateRunId()
-  const written = tests.map(({ name, use }, index) => writeTest(`test-${index}.yaml`, name, use))
+  const written = tests.map((shape, index) => writeTest(`test-${index}.yaml`, shape))
   const configFilePath = join(root, 'agent-qa.config.yaml')
   const config = {
     workspace: { testMatch: ['*.yaml'], suiteMatch: ['*.suite.yaml'], testPathIgnore: [] },
     registry: {
       llms: [{ name: 'fixture', provider: 'openai-compatible', model: 'gpt-4o', baseURL: 'http://127.0.0.1:1/v1' }],
       targets: { fixture: { platform: 'web', product: 'direct-retry-fixture' } },
+      ...options.registry,
     },
     use: { llm: 'fixture', cache: false, video: 'never', timeout: { step: 1000, test: 5000 } },
     services: { logging: { level: 'silent' } },
@@ -109,13 +161,21 @@ async function runFiles(tests: Array<{ name: string; use?: Record<string, unknow
   } as unknown as RunInvocationInputs['config']
   const configContent = JSON.stringify(config)
   writeFileSync(configFilePath, configContent)
+  const hookExecutor: HookExecutorPort = {
+    execute: async (definition) => {
+      boundary.log.push(`hook:${definition.name}`)
+      return { success: true, variables: {}, output: '', stdout: '', stderr: '', duration: 1 }
+    },
+  }
   const secretStore = SecretStore.fromEnvContent('')
   const secretRedactor = new SecretRedactor(secretStore)
   const inputs = {
     config, configDir: root, configFilePath, configContent,
     runtimeSecrets: { secretStore, connectionSecretStore: secretStore, secretRedactor, secretsFileMetadata: { path: null, status: 'missing' } },
     envFileVars: {}, inlineVars: {}, cliVars: {}, userRunAttributes: {},
-    effectiveLogLevel: 'silent', resolvedHooks: new Map(),
+    effectiveLogLevel: 'silent',
+    resolvedHooks: new Map((options.hooks ?? []).map(definition => [definition.id, definition])),
+    sandboxOptions: { executor: hookExecutor },
     rawEnvFileContent: null, resolvedEnvFilePath: null,
   } as RunInvocationInputs
   const produced = await produceDirectRunMembers({
@@ -143,6 +203,11 @@ async function runFiles(tests: Array<{ name: string; use?: Record<string, unknow
   } finally {
     await produced.finalize?.()
   }
+  const places: unknown[] = []
+  produced.onMemberSnapshot?.((snapshot) => {
+    places.push((snapshot.config?.runtime as { place?: unknown } | undefined)?.place)
+  })
+  return { places }
 }
 
 function remember(memory: WorkingMemoryPort | undefined, key: string) {
@@ -194,4 +259,93 @@ it('gives each of two test files run in one command its own working memory', asy
   expect(second?.memory).not.toBe(first?.memory)
   expect(second?.memoryKeys).toEqual([])
   expect(flushedKeys().sort()).toEqual([['basket'], ['coupon']])
+})
+
+const WEB_WITH_URL = { targets: { fixture: { platform: 'web', product: 'direct-retry-fixture', url: 'http://127.0.0.1:1/' } } }
+const failFirstStep = () => {
+  let steps = 0
+  boundary.onStep = () => {
+    steps += 1
+    return steps === 1 ? { success: false, error: 'first attempt fails' } : { success: true }
+  }
+}
+const setupHook = (): HookDefinition => ({
+  id: generateHookId(), name: 'seed', runtime: 'node', file: '/hooks/seed.js', deps: [], timeout: 1000, network: false,
+})
+const teardownHook = (): HookDefinition => ({ ...setupHook(), id: generateHookId(), name: 'clean' })
+
+it("starts a test's later attempt fresh, after its setup hooks and before its navigation", async () => {
+  failFirstStep()
+  const seed = setupHook()
+  await runFiles([{ name: 'Retried', use: { retries: 1 }, setup: [seed.id] }], { hooks: [seed], registry: WEB_WITH_URL })
+  expect(boundary.log).toEqual([
+    'setup', 'hook:seed', 'navigate', 'step', 'hook:seed', 'fresh', 'navigate', 'step', 'cleanup',
+  ])
+  expect(boundary.results[0]).toMatchObject({ status: 'passed', retryCount: 1 })
+})
+
+it("tells a test's later attempt that it starts on a fresh browser", async () => {
+  failFirstStep()
+  await runFiles([{ name: 'Retried', use: { retries: 1 } }])
+  expect(boundary.handed.map(({ freshStart }) => freshStart)).toEqual(['browser'])
+  expect(boundary.fresh).toHaveBeenCalledOnce()
+})
+
+it('ends a test with the infrastructure outcome, after its teardown hooks and with no further attempt, when its fresh attempt gets no browser', async () => {
+  boundary.onStep = () => ({ success: false, error: 'always fails' })
+  const sentence = 'No browser could be started for this attempt. The browser closed.'
+  boundary.fresh.mockImplementation(async () => {
+    boundary.log.push('fresh')
+    return { ok: false, outcome: { cause: 'session-unavailable', message: sentence } }
+  })
+  const clean = teardownHook()
+  await runFiles([{ name: 'Retried', use: { retries: 2 }, teardown: [clean.id] }], { hooks: [clean] })
+  expect(boundary.results[0]).toMatchObject({
+    status: 'failed',
+    failureSummary: sentence,
+    infrastructure: { cause: 'session-unavailable', message: sentence },
+    retryCount: 1,
+  })
+  expect(boundary.log).toEqual(['setup', 'step', 'hook:clean', 'fresh', 'hook:clean', 'cleanup'])
+})
+
+it("marks a remote session the fresh attempt replaces with the failed attempt's outcome, and records the new place", async () => {
+  failFirstStep()
+  const firstEnd = vi.fn(async () => undefined)
+  const secondEnd = vi.fn(async () => undefined)
+  boundary.lease = { end: firstEnd }
+  boundary.place = { place: 'remote', name: 'grid', protocol: 'playwright', origin: 'wss://grid.example.com:443', browserVersion: '131', headless: 'decided by the remote', unsupported: [] }
+  const secondPlace = { ...boundary.place as object, browserVersion: '132' }
+  boundary.fresh.mockImplementation(async (hooks) => {
+    await hooks?.beforeSessionReplaced?.()
+    boundary.lease = { end: secondEnd }
+    boundary.place = secondPlace
+    return { ok: true, sessionReplaced: true }
+  })
+  const { places } = await runFiles([{ name: 'Retried', use: { retries: 1 } }])
+  expect(firstEnd).toHaveBeenCalledExactlyOnceWith('failed', expect.stringContaining('first attempt fails'))
+  expect(secondEnd).toHaveBeenCalledExactlyOnceWith('passed', undefined)
+  expect(places.at(-1)).toEqual(secondPlace)
+})
+
+it("reopens a single Android test's app for its retry, and tells it the app's data was cleared", async () => {
+  failFirstStep()
+  await runFiles([{ name: 'Retried', use: { retries: 1, device: 'pixel', mobile: { appState: 'reset' } } }], {
+    registry: {
+      targets: { fixture: { platform: 'android', appPackage: 'com.example.retry', product: 'direct-retry-fixture' } },
+      devices: { pixel: { platform: 'android', remote: 'farm' } },
+      remotes: [{ name: 'farm', protocol: 'appium', url: 'https://farm.example.com/wd/hub' }],
+    },
+  })
+  expect(boundary.fresh).toHaveBeenCalledOnce()
+  expect(boundary.handed.map(({ freshStart }) => freshStart)).toEqual(['app-reset'])
+  expect(boundary.results[0]).toMatchObject({ status: 'passed', retryCount: 1 })
+})
+
+it('starts no fresh attempt for a test with no retries', async () => {
+  boundary.onStep = () => ({ success: false, error: 'fails' })
+  await runFiles([{ name: 'Once' }])
+  expect(boundary.fresh).not.toHaveBeenCalled()
+  expect(boundary.setups).toHaveBeenCalledOnce()
+  expect(boundary.results[0]).toMatchObject({ status: 'failed', retryCount: 0 })
 })
