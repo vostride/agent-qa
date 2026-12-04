@@ -5,6 +5,7 @@ import type {
   MemberTestOutcome,
   PerTestOutcome,
   PostProcessingDisposition,
+  RecordingRef,
   RunCompletion,
   RunSession,
   RunStatus,
@@ -249,6 +250,8 @@ export function startRun(config: RunConfig): RunSession {
       memberCount,
     )
     const poisonedGroups = new Set<string>()
+    // The hash of each member's kept recording; equal bytes share one stored file.
+    const keptRecordings = new Map<number, string>()
 
     // Fail-fast poisoning stops new members from starting; members already in flight finish.
     const runMember = async (
@@ -477,6 +480,8 @@ export function startRun(config: RunConfig): RunSession {
       outcomeSlots[i] = perTest
       memberOutcomeSlots[i] = outcome
       memberQuarantinedSlots[i] = quarantined
+      if (result.recording?.state === 'present') keptRecordings.set(i, result.recording.ref.sha)
+      else keptRecordings.delete(i)
       // Enrich testFinished from the TestResult; the projection masks failureSummary.
       bus.publish(
         'testFinished',
@@ -489,6 +494,32 @@ export function startRun(config: RunConfig): RunSession {
         }),
       )
       return { result, outcome, quarantined }
+    }
+
+    // An abandoned attempt's saved videos go, except a file another kept member still names.
+    const removeAbandonedRecordings = (
+      indices: readonly number[],
+      settled: readonly SettledMember[],
+    ): void => {
+      const abandoned = new Map<string, RecordingRef>()
+      for (const { result } of settled) {
+        if (result?.recording?.state === 'present') {
+          abandoned.set(result.recording.ref.sha, result.recording.ref)
+        }
+      }
+      for (const i of indices) keptRecordings.delete(i)
+      const named = new Set(keptRecordings.values())
+      for (const [sha, ref] of abandoned) {
+        if (named.has(sha)) continue
+        try {
+          ports.evidenceArtifacts?.removeRecording?.(ref)
+        } catch (error) {
+          bus.publish('runWarning', {
+            code: 'recording-remove-failed',
+            message: mask(error instanceof Error ? error.message : String(error)),
+          })
+        }
+      }
     }
 
     // Runs the unit's members in index order, and runs them all again while the rule allows it.
@@ -532,6 +563,7 @@ export function startRun(config: RunConfig): RunSession {
         // A cancel that landed while the restart ran ends the unit before any retry is announced.
         if (runController.signal.aborted) return
         poisonedGroups.delete(group)
+        removeAbandonedRecordings(unit.indices, settled)
         const failedAt = settled.findIndex(
           ({ outcome, quarantined }) =>
             (outcome === 'failed' || outcome === 'timeout') && !quarantined,
