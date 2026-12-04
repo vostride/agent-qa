@@ -59,7 +59,7 @@ import type {
 import type { SecretStore, SecretRedactor, SecretRedactorPort, SecretResolver, HookDefinition, NonActionToolMap, SandboxRunnerOptions } from '@vostride/agent-qa-runner'
 import { DockerHookExecutor } from '@vostride/agent-qa-runner-local'
 import type { TestResult, PlatformAdapter, PlatformConfig, RemoteBrowserConfig, RemoteDeviceConfig, RemoteFailureKind, RemotePlaceEvidence, RemoteLease, RemoteLeaseOutcome, RemoteLeaseSource, RemotePluginBrowserConfig, RemotePluginDeviceConfig, RemoteProtocol, RemoteRefusalMemory, RemoteSessionRegistry } from '@vostride/agent-qa-runner'
-import { isPluginRemote, WorkingMemoryStore, runMemberTest, createStepModelScope, createRemoteRefusalMemory, memberStepText, redactSecretValue, RemoteRefusalError, RunSecretRedactor } from '@vostride/agent-qa-runner'
+import { isPluginRemote, VariableStore, WorkingMemoryStore, runMemberTest,createStepModelScope, createRemoteRefusalMemory, memberStepText, redactSecretValue, RemoteRefusalError, RunSecretRedactor } from '@vostride/agent-qa-runner'
 import { createCliStepModelScopeFactory } from '../composition/step-model-scope.js'
 import type { CliStepModelScopeOptions } from '../composition/step-model-scope.js'
 import type { RunMemberDescriptor, ConfigDigests, MemberTestRunContext, MemberTestExecutor, StepModelScopeFactory, RemoteProgressRelay, GroupAttemptsPort } from '@vostride/agent-qa-runner'
@@ -3319,6 +3319,8 @@ export async function produceSuiteRunMembers(
     testFileContents: string[]
     // Mutable run-state filled during execution; the attempt's own fields are reset by its setup.
     suiteHookVars: Record<string, string>
+    // The attempt's one variable store, built by its setup and handed to every member.
+    variableStore: VariableStore | undefined
     suiteSandboxOptions: RunSuiteConfig['sandboxOptions']
     results: TestResult[]
     perMemberDigests: ConfigDigests[]
@@ -3677,7 +3679,8 @@ export async function produceSuiteRunMembers(
       actionCache = ctx.cache
     }
 
-    // One run-scoped working-memory store spans all suite members, flushed redacted at suite end.
+    // One working-memory store spans the suite's members inside an attempt; the next attempt's setup
+    // empties it, and the last attempt's is flushed redacted at suite end.
     const suiteWorkingMemory = new WorkingMemoryStore(variableContext?.secretRedactor)
 
     // One run-scoped storage-state store; the runner loop records only `{ name, fingerprint }`.
@@ -3788,6 +3791,7 @@ export async function produceSuiteRunMembers(
       product: resolvedTarget?.product,
       testFileContents: suiteMembers.map((m) => (typeof m.rawYaml === 'string' ? m.rawYaml : '')),
       suiteHookVars: {},
+      variableStore: undefined,
       suiteSandboxOptions: initialSuiteSandboxOptions,
       results: [],
       perMemberDigests: [],
@@ -3830,13 +3834,15 @@ export async function produceSuiteRunMembers(
   }
 
   // Suite SETUP, run by the first member of every attempt. Each attempt starts from empty results,
-  // no bootstrap failure and no hook variables, then runs the setup hooks (→ suiteHookVars) and the
-  // suite-URL navigation. The adapter is set up once, on the first attempt that reaches it. A
-  // hook/nav failure records `bootstrapFailure` so the member closures synthesize a bootstrap
-  // failure (the shell then group-fail-fasts the remaining members, except after a remote refusal,
-  // which every member records itself).
+  // no bootstrap failure, no hook variables and an empty working memory, then runs the setup hooks
+  // (→ suiteHookVars), builds the attempt's variable store and runs the suite-URL navigation. The
+  // adapter is set up once, on the first attempt that reaches it. A hook/nav failure records
+  // `bootstrapFailure` so the member closures synthesize a bootstrap failure (the shell then
+  // group-fail-fasts the remaining members, except after a remote refusal, which every member
+  // records itself).
   const suiteSetup = async (prepared: PreparedSuite): Promise<void> => {
     const { suite, suiteConfig, testEntries } = prepared
+    if (prepared.attempt > 0) prepared.suiteWorkingMemory.dispose()
     // The final teardown destructures `results`, so it is emptied in place.
     prepared.results.length = 0
     prepared.bootstrapFailure = undefined
@@ -3845,6 +3851,7 @@ export async function produceSuiteRunMembers(
     prepared.bootstrapMistake = false
     prepared.attemptHooksEnded = false
     prepared.suiteHookVars = {}
+    prepared.variableStore = undefined
 
     if ((suite as any).setup?.length && suiteConfig.resolvedHooks && prepared.suiteSandboxOptions) {
       const hookDefs: HookDefinition[] = []
@@ -3879,6 +3886,15 @@ export async function produceSuiteRunMembers(
       }
     }
 
+    // Every member reads and writes this one store, and the last write wins.
+    const suiteRunnerLog = suiteConfig.logger?.createScopedLogger('runner')
+    const variableStore = new VariableStore({ onWarn: (message) => suiteRunnerLog?.warn(message) })
+    if (suiteConfig.envFileVars) variableStore.setAll(suiteConfig.envFileVars, 'env')
+    if (suiteConfig.inlineVars) variableStore.setAll(suiteConfig.inlineVars, 'inline')
+    variableStore.setAll(prepared.suiteHookVars, 'suite')
+    if (suiteConfig.cliVars) variableStore.setAll(suiteConfig.cliVars, 'cli')
+    prepared.variableStore = variableStore
+
     if (!prepared.adapterSetUp) {
       const { suitePlace, suiteDevicePlace } = prepared
       const suiteSelected =
@@ -3912,15 +3928,10 @@ export async function produceSuiteRunMembers(
       if (rawSuiteUrl) {
         try {
           // Resolved as a direct test's url is: variables, then the step secrets.
-          const { VariableStore, interpolateVariables, resolveSecretTemplatesInValue } =
+          const { interpolateVariables, resolveSecretTemplatesInValue } =
             await import('@vostride/agent-qa-runner')
-          const suiteUrlVariables = new VariableStore()
-          if (suiteConfig.envFileVars) suiteUrlVariables.setAll(suiteConfig.envFileVars, 'env')
-          if (suiteConfig.inlineVars) suiteUrlVariables.setAll(suiteConfig.inlineVars, 'inline')
-          suiteUrlVariables.setAll(prepared.suiteHookVars, 'suite')
-          if (suiteConfig.cliVars) suiteUrlVariables.setAll(suiteConfig.cliVars, 'cli')
           const suiteUrl = resolveSecretTemplatesInValue(
-            interpolateVariables(rawSuiteUrl, suiteUrlVariables),
+            interpolateVariables(rawSuiteUrl, variableStore),
             (suiteConfig as { secretStore?: SecretStore }).secretStore,
           )
           const navResult = await suiteConfig.adapter.execute({ type: 'navigate', to: 'url', url: suiteUrl } as any)
@@ -4205,6 +4216,10 @@ export async function produceSuiteRunMembers(
           }), {
             // The shell runs the whole suite again, so a member is never retried on its own.
             retries: 0,
+            // The attempt's store arrives seeded, so the runner applies only this member's hook values.
+            ...(prepared.variableStore === undefined ? {} : { variableStore: prepared.variableStore }),
+            // Set by the shell only for a member whose own latest run failed.
+            ...(ctx.rerun === undefined ? {} : { rerun: ctx.rerun }),
             video: memberSettings.video,
             modelProfiles: prepared.modelProfiles,
             onEvidenceContext: ctx.setEvidenceContext,
