@@ -648,7 +648,6 @@ function makeTest(overrides: Record<string, unknown> = {}) {
     name: 'Test One',
     target: 'test-app',
     steps: ['Click login'],
-    meta: { tags: ['smoke', 'auth'], suite: 'authentication' },
     ...overrides,
   }
 }
@@ -658,7 +657,6 @@ function makeTest2(overrides: Record<string, unknown> = {}) {
     name: 'Test Two',
     target: 'test-app',
     steps: ['Click register'],
-    meta: { tags: ['regression'], suite: 'checkout' },
     ...overrides,
   }
 }
@@ -3401,7 +3399,7 @@ describe('run command — recording staging root', () => {
     mockResolveConfig.mockResolvedValue(cfg)
     mockGlob.mockResolvedValue(['tests/a.yaml'])
     mockParseAllTests.mockResolvedValue({
-      tests: [makeTest({ meta: { tags: ['smoke'], record: true } })],
+      tests: [makeTest()],
       errors: [],
     })
     mockRunMemberTest.mockResolvedValue({
@@ -3438,7 +3436,7 @@ describe('run command — recording staging root', () => {
       errors: [],
     })
 
-    await runCommandWithGlobalArgs(['--config', configPath], '--record', suitePath)
+    await runCommandWithGlobalArgs(['--config', configPath], suitePath)
 
     expect(mockWebAdapterSetup.mock.calls[0][0].recording).toEqual(expect.objectContaining({
       videoDir: resolve(rootDir, '.agent-qa', 'recording-staging'),
@@ -3451,7 +3449,7 @@ describe('run command — recording staging root', () => {
     mockResolveConfig.mockResolvedValue(cfg)
     mockGlob.mockResolvedValue(['tests/a.yaml'])
     mockParseAllTests.mockResolvedValue({
-      tests: [makeTest({ meta: { tags: ['smoke'], record: true } })],
+      tests: [makeTest()],
       errors: [],
     })
     mockRunMemberTest.mockResolvedValue({
@@ -3476,10 +3474,11 @@ describe('run command — recording staging root', () => {
   it('stages per-test recording overrides beside runs in dashboard mode', async () => {
     const cfg = defaultConfig()
     cfg.services.dashboard = { dbPath: '.agent-qa/runs.db', artifactsDir: 'dashboard-artifacts' } as any
+    Object.assign(cfg.use, { video: 'never' })
     mockResolveConfig.mockResolvedValue(cfg)
     mockGlob.mockResolvedValue(['tests/a.yaml'])
     mockParseAllTests.mockResolvedValue({
-      tests: [makeTest({ meta: { tags: ['smoke'], record: true } })],
+      tests: [makeTest({ use: { video: 'always' } })],
       errors: [],
     })
     mockRunMemberTest.mockResolvedValue({
