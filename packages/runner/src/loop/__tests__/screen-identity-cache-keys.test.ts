@@ -224,6 +224,41 @@ describe('screen identity in cache keys and replay', () => {
     expect(result.evidence!.cacheStatus).toBe('hit')
   })
 
+  it('a re-run asks the cache for the keys a first run asks for, and replays what the first run saved', async () => {
+    const rerunContext = makeStepContext({
+      stepInstruction: STEP,
+      isRerun: true,
+      rerunAttempt: 1,
+      previousFailureSummary: 'Step 2 failed: the account page was not shown',
+      rerunFreshStart: 'browser',
+    })
+    const firstKeys = recordingCache()
+    await firstRun(firstKeys)
+    const rerunKeys = recordingCache()
+    await executeStep(
+      STEP,
+      ports({
+        adapter: adapterOver(fixtureScreens()),
+        planner: scriptedPlanner(FIXTURE_PLANS),
+        verifier: makeVerifier(),
+        cache: rerunKeys,
+      }),
+      rerunContext,
+    )
+    expect(rerunKeys.gets.map(get => get.key)).toEqual(firstKeys.gets.map(get => get.key))
+
+    const { cache } = await savedCache()
+    const planner = scriptedPlanner(FIXTURE_PLANS)
+    const result = await executeStep(
+      STEP,
+      ports({ adapter: adapterOver(fixtureScreens()), planner, verifier: makeVerifier(), cache }),
+      rerunContext,
+    )
+    expect(result.status).toBe('passed')
+    expect(planner.calls).toBe(0)
+    expect(cache.gets).toEqual(PINNED_KEYS.map(key => ({ key, hit: true })))
+  })
+
   it('a screen with a different identity gains no hit', async () => {
     const { cache } = await savedCache()
     const screens = fixtureScreens(true)

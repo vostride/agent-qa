@@ -47,7 +47,7 @@ export function findUnresolvedTemplates(text: string): UnresolvedTemplate[] {
     let message: string
     if (/^env:\w+$/.test(inner)) {
       const varName = inner.slice(4)
-      message = `variable '${varName}' not set. Set it in .env, via --var, or setVariable action.`
+      message = `variable '${varName}' not set. Set it in .env, via --var, or setVariable action. In a suite, an earlier test can set it.`
     } else if (/^secret:\w+$/.test(inner)) {
       continue
     } else if (/^capture:\w+$/.test(inner)) {

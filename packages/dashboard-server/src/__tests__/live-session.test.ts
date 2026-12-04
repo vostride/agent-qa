@@ -88,7 +88,7 @@ const mockFindUnresolvedTemplates = vi.fn((instruction: string) => {
   }
 
   for (const match of instruction.matchAll(/\{\{env:([^}]+)\}\}/g)) {
-    unresolved.push({ pattern: match[0], message: `variable '${match[1].trim()}' not set. Set it in .env, via --var, or setVariable action.` })
+    unresolved.push({ pattern: match[0], message: `variable '${match[1].trim()}' not set. Set it in .env, via --var, or setVariable action. In a suite, an earlier test can set it.` })
   }
 
   return unresolved

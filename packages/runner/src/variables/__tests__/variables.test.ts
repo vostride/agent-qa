@@ -451,14 +451,13 @@ describe('findUnresolvedTemplates', () => {
     expect(findUnresolvedTemplates('no templates here')).toEqual([])
   })
 
-  it('detects unresolved {{env:MISSING}} with helpful message', () => {
+  it('detects unresolved {{env:MISSING}} with a message naming every place that can set it', () => {
     const result = findUnresolvedTemplates('Hello {{env:MISSING}}')
     expect(result).toHaveLength(1)
     expect(result[0].pattern).toBe('{{env:MISSING}}')
-    expect(result[0].message).toContain("variable 'MISSING' not set")
-    expect(result[0].message).toContain('.env')
-    expect(result[0].message).toContain('--var')
-    expect(result[0].message).toContain('setVariable')
+    expect(result[0].message).toBe(
+      "variable 'MISSING' not set. Set it in .env, via --var, or setVariable action. In a suite, an earlier test can set it.",
+    )
   })
 
   it('detects unsupported {{capture:orderNum}} with replacement suggestion', () => {
