@@ -315,6 +315,220 @@ describe('createDashboardRunIngest', () => {
     expect(rows?.members.find((member) => member.testIndex === 1)?.attempts).toBe(1)
   })
 
+  describe('a member that starts again', () => {
+    const retriedRunId = 'r_restart-alpha-bravo-charlie-delta-echo-foxtrot-golf-hotel-india'
+    const sha = 'e'.repeat(64)
+    const recording = {
+      state: 'present',
+      ref: { id: `recording:${sha}`, sha },
+      contentType: 'video/webm',
+      byteLength: 2048,
+    }
+
+    function startRun() {
+      const ingest = createDashboardRunIngest({
+        db,
+        sourceSnapshot: testSource(),
+        attributes,
+        runId: retriedRunId,
+        now: () => '2026-07-09T00:00:00.000Z',
+      })
+      ingest.handler(ev('run-bus', 'runStarted', {}))
+      return ingest
+    }
+
+    function member(testIndex: number) {
+      return db.readRunDetailRows(retriedRunId)?.members.find((one) => one.testIndex === testIndex)
+    }
+
+    function hookRows(testIndex: number) {
+      return db
+        .getExecutionLogs({ runId: retriedRunId })
+        .filter((log) => log.testIndex === testIndex)
+        .map((log) => ({ phase: log.phase, stdout: log.stdout }))
+    }
+
+    function started(testIndex: number, suiteIndex?: number) {
+      return ev('run-bus', 'testStarted', {
+        testId: `t-${String(testIndex)}`,
+        testIndex,
+        name: `Test ${String(testIndex)}`,
+        ...(suiteIndex === undefined ? {} : { suiteIndex }),
+      })
+    }
+
+    function hook(testIndex: number, phase: 'setup' | 'teardown', stdout: string) {
+      return ev('run-bus', 'hookFinished', {
+        hookName: `${phase}-hook`,
+        phase,
+        hookExecutionId: `hx-${phase}-${String(testIndex)}`,
+        scope: 'test',
+        testIndex,
+        status: 'passed',
+        durationMs: 10,
+        stdout,
+        stderr: '',
+        variables: {},
+      })
+    }
+
+    function passed(testIndex: number, durationMs: number) {
+      return ev('run-bus', 'testFinished', {
+        testId: `t-${String(testIndex)}`,
+        testIndex,
+        outcome: 'passed',
+        durationMs,
+      })
+    }
+
+    function failed(testIndex: number) {
+      return ev('run-bus', 'testFinished', {
+        testId: `t-${String(testIndex)}`,
+        testIndex,
+        outcome: 'failed',
+        durationMs: 700,
+        failureSummary: 'The Save button never appeared',
+        retryCount: 1,
+        recording,
+      })
+    }
+
+    // A suite's restart names the member that failed; a single test's own retry names none.
+    function retry(testIndex: number, failedTestIndex?: number) {
+      return ev('run-bus', 'testRetryScheduled', {
+        testId: `t-${String(testIndex)}`,
+        testIndex,
+        attempt: 2,
+        maxAttempts: 2,
+        ...(failedTestIndex === undefined
+          ? {}
+          : { failedTestIndex, failedTestName: `Test ${String(failedTestIndex)}` }),
+      })
+    }
+
+    it('clears the outcome half of a member row that had finished, and keeps its name', () => {
+      const ingest = startRun()
+      ingest.handler(started(0))
+      ingest.handler(failed(0))
+
+      ingest.handler(retry(0, 0))
+
+      const row = member(0)
+      expect(row?.name).toBe('Test 0')
+      expect(row?.outcome).toBeUndefined()
+      expect(row?.durationMs).toBeUndefined()
+      expect(row?.failureSummary).toBeUndefined()
+      expect(row?.retryCount).toBeUndefined()
+      expect(row?.recording).toBeUndefined()
+    })
+
+    it('shows a failed-then-passed member as passed, with nothing of the first attempt', () => {
+      const ingest = startRun()
+      ingest.handler(started(0))
+      ingest.handler(failed(0))
+      ingest.handler(retry(0, 0))
+      ingest.handler(started(0))
+      ingest.handler(passed(0, 300))
+
+      const row = member(0)
+      expect(row?.outcome).toBe('passed')
+      expect(row?.durationMs).toBe(300)
+      expect(row?.failureSummary).toBeUndefined()
+      expect(row?.retryCount).toBeUndefined()
+      expect(row?.recording).toBeUndefined()
+    })
+
+    it("replaces a member's setup and teardown hook rows with the next attempt's", () => {
+      const ingest = startRun()
+      ingest.handler(started(0))
+      ingest.handler(hook(0, 'setup', 'attempt 1 setup'))
+      ingest.handler(hook(0, 'teardown', 'attempt 1 teardown'))
+      ingest.handler(failed(0))
+
+      ingest.handler(retry(0, 0))
+      expect(hookRows(0)).toEqual([])
+
+      ingest.handler(hook(0, 'setup', 'attempt 2 setup'))
+      ingest.handler(hook(0, 'teardown', 'attempt 2 teardown'))
+
+      expect(hookRows(0)).toEqual([
+        { phase: 'setup', stdout: 'attempt 2 setup' },
+        { phase: 'teardown', stdout: 'attempt 2 teardown' },
+      ])
+    })
+
+    it("leaves another member's rows and hook rows alone", () => {
+      const ingest = startRun()
+      ingest.handler(started(0))
+      ingest.handler(failed(0))
+      ingest.handler(started(1))
+      ingest.handler(hook(1, 'setup', 'profile setup'))
+      ingest.handler(ev('run-bus', 'stepStarted', { testIndex: 1, stepIndex: 0, stepText: 'Open' }))
+      ingest.handler(ev('run-bus', 'stepFinalized', stepFinalized({ testIndex: 1 })))
+      ingest.handler(failed(1))
+
+      ingest.handler(retry(0))
+
+      const other = member(1)
+      expect(other?.outcome).toBe('failed')
+      expect(other?.failureSummary).toBe('The Save button never appeared')
+      expect(other?.recording).toEqual(recording)
+      expect(other?.attempts).toBe(1)
+      expect(hookRows(1)).toEqual([{ phase: 'setup', stdout: 'profile setup' }])
+      const steps = db.readRunDetailRows(retriedRunId)?.steps ?? []
+      expect(steps.filter((step) => step.testIndex === 1)).toHaveLength(1)
+    })
+
+    it("leaves the other suite's members alone when one suite of the run starts again", () => {
+      const ingest = startRun()
+      for (const [testIndex, suiteIndex] of [[0, 0], [1, 0], [2, 1], [3, 1]]) {
+        ingest.handler(started(testIndex, suiteIndex))
+        ingest.handler(hook(testIndex, 'setup', `setup ${String(testIndex)}`))
+        ingest.handler(testIndex === 1 ? failed(1) : passed(testIndex, 100))
+      }
+
+      ingest.handler(retry(0, 1))
+      ingest.handler(retry(1, 1))
+
+      for (const testIndex of [0, 1]) {
+        expect(member(testIndex)?.outcome).toBeUndefined()
+        expect(hookRows(testIndex)).toEqual([])
+      }
+      for (const testIndex of [2, 3]) {
+        expect(member(testIndex)?.outcome).toBe('passed')
+        expect(member(testIndex)?.durationMs).toBe(100)
+        expect(member(testIndex)?.attempts).toBe(1)
+        expect(hookRows(testIndex)).toEqual([
+          { phase: 'setup', stdout: `setup ${String(testIndex)}` },
+        ])
+      }
+    })
+
+    it('raises the attempt count only for the member a suite retry names as failed', () => {
+      const ingest = startRun()
+      for (const testIndex of [0, 1, 2]) ingest.handler(started(testIndex, 0))
+      ingest.handler(passed(0, 100))
+      ingest.handler(passed(1, 100))
+      ingest.handler(failed(2))
+
+      for (const testIndex of [0, 1, 2]) ingest.handler(retry(testIndex, 2))
+
+      expect(member(0)?.attempts).toBe(1)
+      expect(member(1)?.attempts).toBe(1)
+      expect(member(2)?.attempts).toBe(2)
+    })
+
+    it("raises a test's attempt count when its own retry names no failed member", () => {
+      const ingest = startRun()
+      ingest.handler(started(0))
+      ingest.handler(failed(0))
+
+      ingest.handler(retry(0))
+
+      expect(member(0)?.attempts).toBe(2)
+    })
+  })
+
   it('finalize is idempotent and safe when no run was ever started', async () => {
     const ingest = createDashboardRunIngest({ db, runId: 'r_never-started' })
     await expect(ingest.finalize()).resolves.toBeUndefined()

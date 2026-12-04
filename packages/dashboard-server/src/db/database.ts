@@ -759,13 +759,21 @@ export class DashboardDatabase {
     ).run(runId, testIndex)
   }
 
-  // Scoped to the handle: the member row and its setup and teardown hooks survive a retry.
+  // A no-op without a member row; the identity half stays, so the member reads pending again.
+  clearRunMemberOutcome(runId: string, testIndex: number): void {
+    this.db.prepare(`
+      UPDATE run_members
+      SET outcome = NULL, duration_ms = NULL, failure_summary = NULL, retry_count = NULL,
+        recording_json = NULL
+      WHERE run_id = ? AND test_index = ?
+    `).run(runId, testIndex)
+  }
+
+  // Scoped to the handle: a retry drops its steps, sub-actions and hook rows; the member row stays.
   deleteMemberProjection(runId: string, testIndex: number): void {
     this.db.prepare('DELETE FROM run_steps WHERE run_id = ? AND test_index = ?').run(runId, testIndex)
     this.db.prepare('DELETE FROM run_sub_actions WHERE run_id = ? AND test_index = ?').run(runId, testIndex)
-    this.db.prepare(
-      "DELETE FROM execution_logs WHERE run_id = ? AND test_index = ? AND phase = 'inline'",
-    ).run(runId, testIndex)
+    this.db.prepare('DELETE FROM execution_logs WHERE run_id = ? AND test_index = ?').run(runId, testIndex)
   }
 
   // `INSERT OR REPLACE`, so a re-run's last attempt wins; tokens stay NULL when absent, never 0.

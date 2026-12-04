@@ -480,14 +480,19 @@ export function createDashboardRunIngest(deps: DashboardRunIngestDeps): Dashboar
     }
   }
 
-  // Drops only this handle's abandoned-attempt rows; the final attempt's `testFinished` counts.
+  // Resets only this handle, a member that had finished included; the last attempt's
+  // `testFinished` counts. `attempts` counts the member's own failed attempts, so a suite
+  // retry raises it only for the member it names as failed.
   function handleTestRetryScheduled(payload: TestRetryScheduledPayload): void {
     const id = targetForTest(payload)
     if (!id) return
     memberDurations.delete(payload.testIndex)
     try {
       db.deleteMemberProjection(id, payload.testIndex)
-      db.incrementRunMemberAttempts(id, payload.testIndex)
+      db.clearRunMemberOutcome(id, payload.testIndex)
+      if (payload.failedTestIndex === undefined || payload.failedTestIndex === payload.testIndex) {
+        db.incrementRunMemberAttempts(id, payload.testIndex)
+      }
     } catch {
       // Same non-darkening rule.
     }
