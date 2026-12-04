@@ -408,6 +408,11 @@ describe('the Retries field and the Video select', () => {
     return trigger
   }
 
+  function labelOf(control: HTMLElement): string | null | undefined {
+    if (control.id === '') return undefined
+    return Array.from(document.querySelectorAll('label')).find((label) => label.htmlFor === control.id)?.textContent
+  }
+
   function open(): HTMLElement[] {
     act(() => {
       videoSelect().focus()
@@ -433,6 +438,26 @@ describe('the Retries field and the Video select', () => {
 
     setInputValue(retriesInput(), '')
     expect(parseYaml(latestYaml)).toEqual({ name: 'Demo', steps: [] })
+  })
+
+  it('a negative or fractional retry count is refused in place, and 0 is written', () => {
+    const initial = 'name: Demo\nuse:\n  retries: 2\nsteps: []\n'
+    renderPanel(initial)
+
+    for (const typed of ['-1', '1.5']) {
+      setInputValue(retriesInput(), typed)
+      const input = retriesInput()
+      expect(latestYaml).toBe(initial)
+      expect(input.value).toBe(typed)
+      expect(input.getAttribute('aria-invalid')).toBe('true')
+      const describedBy = input.getAttribute('aria-describedby') ?? ''
+      const error = describedBy === '' ? null : document.getElementById(describedBy)
+      expect(error?.textContent).toContain('Retries')
+    }
+
+    setInputValue(retriesInput(), '0')
+    expect(parseYaml(latestYaml)).toEqual({ name: 'Demo', use: { retries: 0 }, steps: [] })
+    expect(retriesInput().getAttribute('aria-invalid')).toBeNull()
   })
 
   it("writes a typed retry count equal to the project's", () => {
@@ -497,6 +522,31 @@ describe('the Retries field and the Video select', () => {
     choose('Every test (inherited)')
     expect(parseYaml(latestYaml)).toEqual({ name: 'Demo', steps: [] })
     expect(videoSelect().textContent).toBe('Every test (inherited)')
+  })
+
+  it('shows a value outside the three as its own entry, not as inherited', () => {
+    for (const held of ['on', 'true']) {
+      renderPanel(`name: Demo\nuse:\n  video: ${held}\nsteps: []\n`)
+      expect(videoSelect().textContent).toBe(held)
+      expect(open().map((option) => option.textContent)).toEqual([
+        'Every test (inherited)',
+        'Every test',
+        'Tests that did not pass',
+        'No test',
+        held,
+      ])
+      act(() => {
+        document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      })
+    }
+  })
+
+  it('names each control by its label, and gives the Video select a row of its own', () => {
+    renderPanel('name: Demo\nsteps: []\n')
+
+    expect(labelOf(retriesInput())).toBe('Retries')
+    expect(labelOf(videoSelect())).toBe('Video')
+    expect(fieldOwner('Retries')?.parentElement?.contains(videoSelect())).toBe(false)
   })
 
   it("a suite's settings show both fields and write the same two keys", () => {

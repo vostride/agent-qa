@@ -136,21 +136,23 @@ function serializeAuthStateUse(name: string, load: boolean, capture: boolean): s
   }
 }
 
-interface PlannerLimitInputProps {
+interface WholeNumberInputProps {
   label: string
   value: number | undefined
   placeholder: string
   onCommit: (value: number | undefined) => void
+  min?: number
 }
 
-// A limit reaches the YAML only as a positive whole number; else it stays with an inline error.
-function PlannerLimitInput({ label, value, placeholder, onCommit }: PlannerLimitInputProps) {
+// A count reaches the YAML only as a whole number of min or more; else it stays with an inline error.
+function WholeNumberInput({ label, value, placeholder, onCommit, min = 1 }: WholeNumberInputProps) {
+  const inputId = useId()
   const errorId = useId()
   const [text, setText] = useState(value === undefined ? '' : String(value))
   const [error, setError] = useState<string | null>(null)
   const [syncedValue, setSyncedValue] = useState(value)
 
-  const parse = (raw: string) => parseConfigNumberInput(raw, { label, min: 1, integer: true, allowEmpty: true })
+  const parse = (raw: string) => parseConfigNumberInput(raw, { label, min, integer: true, allowEmpty: true })
 
   // The YAML changed from outside (not by this box's own commit): show the new value.
   if (syncedValue !== value) {
@@ -171,8 +173,9 @@ function PlannerLimitInput({ label, value, placeholder, onCommit }: PlannerLimit
 
   return (
     <div className="space-y-0.5">
-      <Label className="text-[11px] text-muted-foreground">{label}</Label>
+      <Label htmlFor={inputId} className="text-[11px] text-muted-foreground">{label}</Label>
       <Input
+        id={inputId}
         type="text"
         inputMode="numeric"
         value={text}
@@ -192,6 +195,7 @@ function PlannerLimitInput({ label, value, placeholder, onCommit }: PlannerLimit
 export function TestSettingsPanel({ content, onChange, selectedTarget, isTest = true }: TestSettingsPanelProps) {
   const { t } = useTranslation()
   const { doc, getIn, setIn, deleteIn } = useYamlDocument(content)
+  const videoId = useId()
 
   function handleSet(path: string[], value: unknown) {
     if (value === '' || value === undefined || value === null) {
@@ -241,7 +245,10 @@ export function TestSettingsPanel({ content, onChange, selectedTarget, isTest = 
   const parsedAuthState = useMemo(() => parseAuthStateUse(rawAuthState), [rawAuthState])
   const [draftAuthStateName, setDraftAuthStateName] = useState(parsedAuthState.valid ? parsedAuthState.name : '')
   const retries = getIn(['use', 'retries']) as number | undefined
-  const video = getIn(['use', 'video']) as string | undefined
+  const rawVideo = getIn(['use', 'video'])
+  const video = rawVideo === undefined || rawVideo === null ? undefined : String(rawVideo)
+  const unlistedVideo =
+    video !== undefined && video !== '' && !VIDEO_MODES.some((mode) => mode === video) ? video : undefined
 
   const gHeadless = g?.browser?.headless
   const gRemote = g?.browser?.remote
@@ -537,13 +544,13 @@ export function TestSettingsPanel({ content, onChange, selectedTarget, isTest = 
       <div className="space-y-2">
         <span className="text-sm font-semibold text-foreground tracking-tight">{t('editor.settings.agent')}</span>
         <div className="grid grid-cols-3 gap-2">
-          <PlannerLimitInput
+          <WholeNumberInput
             label={t('editor.settings.maxActions')}
             value={plannerMaxActions}
             onCommit={(value) => handleSet(['use', 'planner', 'maxActions'], value)}
             placeholder={ih(t, g?.planner?.maxActions ?? DEFAULT_PLANNER_LIMITS.maxActions)}
           />
-          <PlannerLimitInput
+          <WholeNumberInput
             label={t('editor.settings.plannerCalls')}
             value={plannerMaxPlanningTurns}
             onCommit={(value) => handleSet(['use', 'planner', 'maxPlanningTurns'], value)}
@@ -613,34 +620,33 @@ export function TestSettingsPanel({ content, onChange, selectedTarget, isTest = 
           />
         </div>
         <div className="grid grid-cols-2 gap-2">
-          <div className="space-y-0.5">
-            <Label className="text-[11px] text-muted-foreground">{t('editor.settings.retries')}</Label>
-            <Input
-              type="number"
-              min={0}
-              value={retries ?? ''}
-              onChange={(e) => handleSet(['use', 'retries'], e.target.value ? Number(e.target.value) : undefined)}
-              placeholder={ih(t, g?.retries ?? 0)}
-              className="h-7 text-xs"
-            />
-          </div>
-          <div className="space-y-0.5">
-            <Label className="text-[11px] text-muted-foreground">{t('editor.settings.video')}</Label>
-            <Select
-              value={video ?? INHERIT_ENTRY}
-              onValueChange={(val) => handleSet(['use', 'video'], val === INHERIT_ENTRY ? undefined : val)}
-            >
-              <SelectTrigger className="w-full h-7 text-xs">
-                <SelectValue placeholder={inheritedVideo} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={INHERIT_ENTRY}>{inheritedVideo}</SelectItem>
-                {VIDEO_MODES.map((mode) => (
-                  <SelectItem key={mode} value={mode}>{videoLabel(t, mode)}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+          <WholeNumberInput
+            label={t('editor.settings.retries')}
+            value={retries}
+            onCommit={(value) => handleSet(['use', 'retries'], value)}
+            placeholder={ih(t, g?.retries ?? 0)}
+            min={0}
+          />
+        </div>
+        <div className="space-y-0.5">
+          <Label htmlFor={videoId} className="text-[11px] text-muted-foreground">{t('editor.settings.video')}</Label>
+          <Select
+            value={video ?? INHERIT_ENTRY}
+            onValueChange={(val) => handleSet(['use', 'video'], val === INHERIT_ENTRY ? undefined : val)}
+          >
+            <SelectTrigger id={videoId} className="w-full h-7 text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={INHERIT_ENTRY}>{inheritedVideo}</SelectItem>
+              {VIDEO_MODES.map((mode) => (
+                <SelectItem key={mode} value={mode}>{videoLabel(t, mode)}</SelectItem>
+              ))}
+              {unlistedVideo !== undefined && (
+                <SelectItem value={unlistedVideo}>{unlistedVideo}</SelectItem>
+              )}
+            </SelectContent>
+          </Select>
         </div>
       </div>
     </div>
