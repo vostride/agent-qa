@@ -3757,7 +3757,6 @@ export async function produceSuiteRunMembers(
             failureSummary: formatAuthStateCaptureFailure(suiteAuthStateCapturePaths),
           }
         : undefined,
-      createAdapter: () => createPlatformAdapter(suitePlatform, suiteAdapterOptions),
       resolveUrl: (targetName: string) => {
         try { return resolveTarget(config, targetName).url } catch { return undefined }
       },
