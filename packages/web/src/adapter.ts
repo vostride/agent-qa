@@ -334,6 +334,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   // Set the moment a remote session drops; the probe may turn `lost` into `ended`.
   private disconnectKind: RemoteDisconnectKind | undefined
   private disconnectSettled: Promise<void> | undefined
+  // Counted at each cleanup, so a fresh attempt one overtook gives up the browser it launched.
+  private cleanups = 0
   // Routes, a throttle and a dialog arm last until they are undone, at a member boundary or at the
   // release. A throttle's CDP session and a dialog arm are kept with the page they were put on.
   private armedRoutes = new Set<string>()
@@ -380,8 +382,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   }
 
   // Leases or resolves the remote, then connects or launches, and binds the flags and listeners
-  // to the browser it got.
-  private async openBrowser(): Promise<void> {
+  // to the browser it got, which it answers.
+  private async openBrowser(): Promise<Browser> {
     const config = this.keptConfig()
     const configured = config.browser?.remote
     refuseLeakingEnvironment(configured)
@@ -474,6 +476,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     if (remote !== undefined) this.registerRelease(browser, releaseLease)
     const lease = this.lease
     if (remote !== undefined && lease !== undefined) this.watchLease(lease, browser, remote)
+    return browser
   }
 
   // The plugin's answer becomes a url remote; the acquire's time comes out of its connect budget.
@@ -1085,6 +1088,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     this.ownsContext = true
     this.borrowedPages = new Set()
     this.browser = null
+    this.cleanups += 1
     this.context = null
     this.page = null
     this.operationCapture = null
@@ -1201,7 +1205,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   // live; a dead one, or one whose context will not open, is launched again once. A live remote
   // session is kept and only its context is replaced; a remote session that is gone is replaced by
   // one new session. It throws nothing: a browser, context or session that cannot be had answers a
-  // typed failure.
+  // typed failure, and a browser launched again for an attempt that then cannot start is closed.
   async startFreshAttempt(hooks?: FreshAttemptHooks): Promise<FreshAttemptResult> {
     if (this.setupConfig === undefined) return attemptUnavailable('The adapter was never set up.')
     const remote = this.remote
@@ -1216,11 +1220,20 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
         await this.endContext()
       }
     }
+    const cleanups = this.cleanups
+    let launched: Browser | undefined
     try {
-      await this.relaunchBrowser()
+      launched = await this.relaunchBrowser()
       await this.openSession()
+      if (this.cleanups !== cleanups) throw new Error('The adapter was cleaned up meanwhile.')
       return { ok: true, sessionReplaced: false }
     } catch (error) {
+      // Held here and not read back from the adapter, which a cleanup meanwhile may have emptied.
+      if (launched !== undefined) {
+        await this.endContext()
+        if (this.browser === launched) this.browser = null
+        try { await launched.close() } catch { /* best-effort */ }
+      }
       return attemptUnavailable(error instanceof Error ? error.message : String(error))
     }
   }
@@ -1378,13 +1391,13 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
 
   // Drops the old browser first, so its late disconnect cannot mark the new one, then launches
   // again with the kept options; openBrowser resets the flags and listens on the new browser.
-  private async relaunchBrowser(): Promise<void> {
+  private async relaunchBrowser(): Promise<Browser> {
     const old = this.browser
     this.browser = null
     if (old !== null) {
       try { await old.close() } catch { /* best-effort */ }
     }
-    await this.openBrowser()
+    return this.openBrowser()
   }
 
   // The context's release, then its close, each best-effort; what was bound to it is dropped.
