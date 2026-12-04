@@ -242,7 +242,12 @@ export function renderRunOverview(overview: RunOverviewProjection): string {
   ]
   const candidates: { failing: boolean; lines: string[] }[] = []
   for (const test of overview.tests) {
-    lines.push('', `Test ${String(test.testIndex)} · ${test.testId} · ${test.name.text} · ${test.outcome}`)
+    const infrastructure = test.infrastructure
+    lines.push('', `Test ${String(test.testIndex)} · ${test.testId} · ${test.name.text} · ${test.outcome}`
+      + (infrastructure === undefined ? '' : ` · infrastructure: ${infrastructure.cause}`))
+    if (infrastructure !== undefined) {
+      lines.push(`  ${infrastructure.message.replace(/\s*[\r\n]+\s*/g, ' ')}`)
+    }
     if (test.recording.state === 'present') {
       lines.push(`  recording ${test.recording.address.sha} · ${test.recording.contentType}`
         + ` · ${String(test.recording.byteLength)} bytes`)
