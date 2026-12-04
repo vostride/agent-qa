@@ -5099,11 +5099,62 @@ export async function produceDirectRunMembers(
       // The setup values of the attempt under way, which its teardown hooks also receive.
       let attemptSetupVars: Record<string, string> = {}
 
-      // Every attempt starts with the test's setup hooks; a failed one is that attempt's result.
+      const testAdapter = adapter
+      const freshStart = freshStartOf(testAdapter, testMobileResolved?.appState)
+      // The result of the attempt that ended last, which marks a session a fresh attempt replaces.
+      let endedAttemptResult: TestResult | undefined
+
+      // A later attempt starts the adapter fresh; one that gets no browser or session fails with
+      // the infrastructure outcome, which ends the retries.
+      const startFreshTestAttempt = async (): Promise<AttemptStart | undefined> => {
+        if (testAdapter?.startFreshAttempt === undefined) return undefined
+        const startedAt = Date.now()
+        const fresh = await testAdapter.startFreshAttempt({
+          beforeSessionReplaced: () => markRemoteSession(
+            testAdapter,
+            sessionMarkOf(endedAttemptResult === undefined ? [] : [endedAttemptResult], false, singleRunMask),
+            (line) => {
+              if (effectiveLogLevel === 'debug') input.terminal?.printDebugLine(singleRunMask(line))
+            },
+          ),
+        })
+        if (!fresh.ok) {
+          return {
+            failed: {
+              runId,
+              name: test.name,
+              filePath,
+              status: 'failed',
+              steps: [],
+              duration: Date.now() - startedAt,
+              failureSummary: fresh.outcome.message,
+              infrastructure: fresh.outcome,
+              ...(fresh.outcome.cause === 'remote-refused' ? { remoteRefusal: true as const } : {}),
+            },
+          }
+        }
+        if (fresh.sessionReplaced) {
+          const freshPlace = adapterPlaceEvidence(testAdapter)
+          emitDirectSnapshot(freshPlace)
+          printPlaceNotes(input.terminal, freshPlace, singleRunMask, adapterRemoteLink(testAdapter))
+        }
+        // The fresh attempt dropped the stream viewers had, so the adapter's current one is declared.
+        registerAdapterLiveStream(ctx, testAdapter)
+        return undefined
+      }
+
+      // Every attempt starts with the test's setup hooks, and a later one then starts fresh; a
+      // failed start is that attempt's result.
       const beginAttempt = async (attempt: number): Promise<AttemptStart> => {
         // A later attempt remembers nothing the earlier one captured.
         if (attempt > 0) singleWorkingMemory.dispose()
         attemptSetupVars = {}
+        const hooksStart = await runAttemptSetupHooks()
+        if (attempt === 0 || 'failed' in hooksStart) return hooksStart
+        return (await startFreshTestAttempt()) ?? hooksStart
+      }
+
+      const runAttemptSetupHooks = async (): Promise<AttemptStart> => {
         // The saved login an earlier attempt captured is read at call time.
         const attemptSandboxOptions = getAuthAwareSandboxOptions()
         if (!resolvedHooks || !attemptSandboxOptions || setupHookIds.length === 0) return {}
@@ -5152,7 +5203,8 @@ export async function produceDirectRunMembers(
       }
 
       // Every attempt that began ends with the test's teardown hooks; a failed one changes nothing.
-      const endAttempt = async (): Promise<void> => {
+      const endAttempt = async (_attempt: number, result: TestResult): Promise<void> => {
+        endedAttemptResult = result
         const teardownSandboxOptions = getAuthAwareSandboxOptions()
         if (!resolvedHooks || !teardownSandboxOptions || teardownHookIds.length === 0) return
         const { runHooks } = await import('@vostride/agent-qa-runner')
@@ -5222,6 +5274,7 @@ export async function produceDirectRunMembers(
         filePath,
       }), {
         retries: memberSettings.retries,
+        ...(freshStart === undefined ? {} : { rerunFreshStart: freshStart }),
         video: memberSettings.video,
         modelProfiles: { planner: plannerDeclared, verifier: verifierDeclared },
         onEvidenceContext: ctx.setEvidenceContext,
