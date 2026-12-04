@@ -217,13 +217,17 @@ export interface HookFinishedPayload extends HookStartedPayload {
   kind?: 'hook' | 'appium-script' | 'runjs'
 }
 
-// Only the final attempt emits `testFinished`; this resets a subscriber's per-test counts.
+// Resets a subscriber's per-test counts. On a suite retry it is published for every member, and
+// a member that passed in the abandoned attempt has already published `testFinished`.
 export interface TestRetryScheduledPayload {
   testId: string
   testIndex: number
   attempt: number
   maxAttempts: number
   reason?: string
+  // On a suite retry: the handle index and name of the member whose failure started it.
+  failedTestIndex?: number
+  failedTestName?: string
 }
 
 // --- Post-processing chip payloads -----------------------------------------

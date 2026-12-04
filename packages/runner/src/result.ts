@@ -124,6 +124,8 @@ export interface TestResult {
   failureSummary?: string
   // Refused on its remote before it started; its fail-fast group runs on, each member records it.
   remoteRefusal?: true
+  // Another attempt could not change this result, so it ends a suite's retries.
+  noRetry?: true
   /** One detached actual failure, retained only when a subsequent attempt runs. */
   firstFailedAttempt?: {
     /** Zero-based member attempt index, independently of the final retryCount. */

@@ -246,5 +246,7 @@ export function projectTestRetryScheduled(
     attempt: input.attempt,
     maxAttempts: input.maxAttempts,
     ...(input.reason !== undefined ? { reason: input.reason } : {}),
+    ...(input.failedTestIndex !== undefined ? { failedTestIndex: input.failedTestIndex } : {}),
+    ...(input.failedTestName !== undefined ? { failedTestName: input.failedTestName } : {}),
   }
 }
