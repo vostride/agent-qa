@@ -170,6 +170,8 @@ export default {
   'editor.settings.execution': 'Exécution',
   'editor.settings.parallel': 'Parallèle',
   'editor.settings.retries': 'Nouvelles tentatives',
+  'editor.settings.retriesSuiteHint':
+    'Dans une suite, ce nombre ne s’applique pas : la suite entière fait l’objet de nouvelles tentatives, selon son propre nombre.',
   'editor.settings.video': 'Vidéo',
   'editor.settings.video.always': 'Tous les tests',
   'editor.settings.video.onFailure': 'Tests non réussis',

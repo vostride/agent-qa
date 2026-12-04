@@ -165,6 +165,8 @@ export default {
   'editor.settings.execution': 'Ausführung',
   'editor.settings.parallel': 'Parallel',
   'editor.settings.retries': 'Wiederholungen',
+  'editor.settings.retriesSuiteHint':
+    'In einer Suite gilt diese Zahl nicht: Die Suite wird als Ganzes wiederholt, nach ihrer eigenen Zahl.',
   'editor.settings.video': 'Video',
   'editor.settings.video.always': 'Jeder Test',
   'editor.settings.video.onFailure': 'Nicht bestandene Tests',
