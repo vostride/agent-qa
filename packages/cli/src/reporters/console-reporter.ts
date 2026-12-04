@@ -5,6 +5,8 @@ import type { QuarantineAppliedEntry } from '@vostride/agent-qa-schema'
 import type {
   HookFinishedPayload,
   HookStartedPayload,
+  InfrastructureCause,
+  InfrastructureOutcome,
   RunEventEnvelope,
   RunFinishedPayload,
   RunStartedPayload,
@@ -48,6 +50,18 @@ export function renderQuarantineSummarySegment(count: number): string {
   return ` · ${count} quarantined failure${count === 1 ? '' : 's'}`
 }
 
+const INFRASTRUCTURE_WORDS: Record<InfrastructureCause, string> = {
+  'remote-refused': 'the remote refused',
+  'session-unavailable': 'no browser or device session',
+  'session-disconnected': 'the session dropped',
+}
+
+// Printed after a failed test's name; empty when the infrastructure did not end it.
+export function infrastructureLabel(outcome: InfrastructureOutcome | undefined): string {
+  if (outcome === undefined) return ''
+  return ` (infrastructure: ${INFRASTRUCTURE_WORDS[outcome.cause] ?? outcome.cause})`
+}
+
 // `handler` attaches to the session bus; `flush` is awaited after `session.done`.
 export interface ConsoleReporterHandle {
   handler: (envelope: RunEventEnvelope) => void
@@ -77,6 +91,40 @@ function quietLiveLine(line: LiveLine | undefined): LiveLine {
 interface TestMeta {
   name: string
   filePath: string
+}
+
+interface StepTally {
+  passed: number
+  failed: number
+  skipped: number
+  cancelled: number
+  cacheHits: number
+  cacheMisses: number
+  cacheDisabled: boolean
+  cacheUsed: boolean
+}
+
+interface FinishedTest {
+  outcome: 'passed' | 'failed' | 'skipped' | 'cancelled'
+  name: string
+  durationMs: number
+  failureSummary?: string
+  quarantined: boolean
+  infrastructure?: InfrastructureOutcome
+  tally: StepTally
+}
+
+function emptyTally(): StepTally {
+  return {
+    passed: 0,
+    failed: 0,
+    skipped: 0,
+    cancelled: 0,
+    cacheHits: 0,
+    cacheMisses: 0,
+    cacheDisabled: false,
+    cacheUsed: false,
+  }
 }
 
 // Pure accumulation from typed envelopes; payloads print as masked at their source.
@@ -109,41 +157,17 @@ export function createConsoleReporter(options: ConsoleReporterOptions = {}): Con
   let currentSuiteId: string | undefined
   let sawSuite = false
 
-  // aggregate step tallies (flushed from per-test buckets at testFinished)
-  let stepsPassed = 0
-  let stepsFailed = 0
-  let stepsSkipped = 0
-  let stepsCancelled = 0
-  let cacheHits = 0
-  let cacheMisses = 0
-  const cacheDisabledTests = new Set<number>()
-  const cacheUsedTests = new Set<number>()
-
-  // per-test buckets (reset on testStarted and testRetryScheduled)
-  let ptPassed = 0
-  let ptFailed = 0
-  let ptSkipped = 0
-  let ptCancelled = 0
-
-  // test-level tallies
-  let testsPassed = 0
-  let testsFailed = 0
-  let testsSkipped = 0
-  let testsCancelled = 0
-  let totalDurationMs = 0
-  // Counted apart and never subtracted from `testsFailed`, so the member outcome stays true.
-  let quarantinedFailures = 0
+  // A test's attempt in progress, by test index; reset on testStarted and testRetryScheduled.
+  const inProgress = new Map<number, StepTally>()
+  // A suite that starts again removes its members, so every total reads the last attempt.
+  const finished = new Map<number, FinishedTest>()
 
   const stepTextByIndex = new Map<number, string>()
   const testMeta = new Map<number, TestMeta>()
-  const failedTests: { name: string; failureSummary?: string; quarantined: boolean }[] = []
   const hookPhaseStarted = new Set<string>()
 
-  function resetPerTest(): void {
-    ptPassed = 0
-    ptFailed = 0
-    ptSkipped = 0
-    ptCancelled = 0
+  function resetPerTest(testIndex: number): void {
+    inProgress.set(testIndex, emptyTally())
     stepTextByIndex.clear()
     hookPhaseStarted.clear()
   }
@@ -171,13 +195,19 @@ export function createConsoleReporter(options: ConsoleReporterOptions = {}): Con
       : colors.bgRed(colors.white(' FAIL '))
   }
 
-  function formatStepsLine(): string {
-    const total = stepsPassed + stepsFailed + stepsCancelled + stepsSkipped
+  function formatStepsLine(tests: readonly FinishedTest[]): string {
+    const sum = (pick: (tally: StepTally) => number): number =>
+      tests.reduce((total, test) => total + pick(test.tally), 0)
+    const passed = sum((tally) => tally.passed)
+    const failed = sum((tally) => tally.failed)
+    const skipped = sum((tally) => tally.skipped)
+    const cancelled = sum((tally) => tally.cancelled)
+    const total = passed + failed + cancelled + skipped
     const parts: string[] = []
-    if (stepsPassed > 0) parts.push(colors.green(`${stepsPassed} passed`))
-    if (stepsFailed > 0) parts.push(colors.red(`${stepsFailed} failed`))
-    if (stepsCancelled > 0) parts.push(colors.yellow(`${stepsCancelled} cancelled`))
-    if (stepsSkipped > 0) parts.push(colors.dim(`${stepsSkipped} skipped`))
+    if (passed > 0) parts.push(colors.green(`${passed} passed`))
+    if (failed > 0) parts.push(colors.red(`${failed} failed`))
+    if (cancelled > 0) parts.push(colors.yellow(`${cancelled} cancelled`))
+    if (skipped > 0) parts.push(colors.dim(`${skipped} skipped`))
     parts.push(`${total} total`)
     return parts.join(', ')
   }
@@ -196,7 +226,7 @@ export function createConsoleReporter(options: ConsoleReporterOptions = {}): Con
   }
 
   function onTestStarted(payload: TestStartedPayload): void {
-    resetPerTest()
+    resetPerTest(payload.testIndex)
     testMeta.set(payload.testIndex, {
       name: payload.name,
       filePath: payload.filePath ?? payload.name,
@@ -217,15 +247,17 @@ export function createConsoleReporter(options: ConsoleReporterOptions = {}): Con
   function onStepFinalized(payload: StepFinalizedPayload): void {
     liveLine.stop()
     const status = payload.status
-    if (status === 'passed' || status === 'healed') ptPassed++
-    else if (status === 'failed') ptFailed++
-    else if (status === 'skipped') ptSkipped++
-    else if (status === 'cancelled') ptCancelled++
+    const tally = inProgress.get(payload.testIndex) ?? emptyTally()
+    inProgress.set(payload.testIndex, tally)
+    if (status === 'passed' || status === 'healed') tally.passed++
+    else if (status === 'failed') tally.failed++
+    else if (status === 'skipped') tally.skipped++
+    else if (status === 'cancelled') tally.cancelled++
 
-    if (payload.cacheStatus === 'hit') cacheHits++
-    else if (payload.cacheStatus === 'miss') cacheMisses++
-    if (payload.cacheStatus === 'disabled') cacheDisabledTests.add(payload.testIndex)
-    else cacheUsedTests.add(payload.testIndex)
+    if (payload.cacheStatus === 'hit') tally.cacheHits++
+    else if (payload.cacheStatus === 'miss') tally.cacheMisses++
+    if (payload.cacheStatus === 'disabled') tally.cacheDisabled = true
+    else tally.cacheUsed = true
 
     const stepText = stepTextByIndex.get(payload.stepIndex) ?? `Step ${payload.stepIndex + 1}`
     const dur = humanDuration(payload.durationMs ?? 0)
@@ -267,19 +299,30 @@ export function createConsoleReporter(options: ConsoleReporterOptions = {}): Con
     printBlock(lines)
   }
 
-  function onTestRetryScheduled(_payload: TestRetryScheduledPayload): void {
-    // A new attempt drops the aborted attempt's steps, so the summary counts the final attempt.
-    resetPerTest()
+  function retryLine(payload: TestRetryScheduledPayload, failedTestIndex: number): string {
+    const name =
+      payload.failedTestName ?? testMeta.get(failedTestIndex)?.name ?? `Test ${failedTestIndex + 1}`
+    const reason = payload.reason?.split('\n')[0]?.trim().replace(/\.+$/u, '')
+    const failed = reason ? `failed: ${reason}.` : 'failed.'
+    const attempt = `attempt ${payload.attempt + 1} of ${payload.maxAttempts}`
+    return `${colors.yellow('↻')} "${name}" ${failed} Running the suite again, ${attempt}.`
+  }
+
+  function onTestRetryScheduled(payload: TestRetryScheduledPayload): void {
+    // A new attempt drops the aborted attempt's steps, and a suite's restart its finished tests.
+    resetPerTest(payload.testIndex)
+    finished.delete(payload.testIndex)
+    // A suite publishes this for every member; only the failed member's event prints the line.
+    const failedTestIndex = payload.failedTestIndex
+    if (failedTestIndex === undefined || payload.testIndex !== failedTestIndex) return
+    liveLine.stop()
+    printBlock([retryLine(payload, failedTestIndex)])
   }
 
   function onTestFinished(payload: TestFinishedPayload): void {
     liveLine.stop()
-    // flush per-test buckets into the aggregate (retry-reset already dropped stale attempts)
-    stepsPassed += ptPassed
-    stepsFailed += ptFailed
-    stepsSkipped += ptSkipped
-    stepsCancelled += ptCancelled
-    totalDurationMs += payload.durationMs ?? 0
+    const tally = inProgress.get(payload.testIndex) ?? emptyTally()
+    inProgress.delete(payload.testIndex)
 
     const meta = testMeta.get(payload.testIndex)
     const name = meta?.name ?? payload.name ?? `Test ${payload.testIndex + 1}`
@@ -287,10 +330,6 @@ export function createConsoleReporter(options: ConsoleReporterOptions = {}): Con
     const failed = outcome === 'failed' || outcome === 'timeout'
     const skipped = outcome === 'skipped'
     const cancelled = outcome === 'cancelled'
-    if (failed) testsFailed++
-    else if (skipped) testsSkipped++
-    else if (cancelled) testsCancelled++
-    else testsPassed++
 
     // Only a failed member carries the annotation; a passing one cannot be an uncounted failure.
     const quarantined =
@@ -299,9 +338,19 @@ export function createConsoleReporter(options: ConsoleReporterOptions = {}): Con
         filePath: meta?.filePath ?? payload.filePath ?? name,
         testName: name,
       })
-    if (quarantined) quarantinedFailures++
+    const infrastructure = failed ? payload.infrastructure : undefined
 
-    if (failed) failedTests.push({ name, failureSummary: payload.failureSummary, quarantined })
+    // Deleted first, so the failed tests list in the order their last attempts finished.
+    finished.delete(payload.testIndex)
+    finished.set(payload.testIndex, {
+      outcome: failed ? 'failed' : skipped ? 'skipped' : cancelled ? 'cancelled' : 'passed',
+      name,
+      durationMs: payload.durationMs ?? 0,
+      ...(payload.failureSummary === undefined ? {} : { failureSummary: payload.failureSummary }),
+      quarantined,
+      ...(infrastructure === undefined ? {} : { infrastructure }),
+      tally,
+    })
 
     const badge = failed
       ? testBadge('failed')
@@ -312,14 +361,18 @@ export function createConsoleReporter(options: ConsoleReporterOptions = {}): Con
     const dur = skipped || cancelled ? `(${outcome})` : humanDuration(payload.durationMs ?? 0)
     // Empty at zero quarantined, so the line is unchanged for an unquarantined member.
     const disposition = quarantined ? ` ${colors.yellow(QUARANTINE_TEST_ANNOTATION)}` : ''
-    printBlock([`${indent}${badge} ${name} ${colors.dim(dur)}${disposition}`])
+    const label = infrastructureLabel(infrastructure)
+    printBlock([`${indent}${badge} ${name}${label} ${colors.dim(dur)}${disposition}`])
     println('')
   }
 
-  function formatCacheLine(): string {
-    const disabled = cacheDisabledTests.size
-    if (disabled > 0 && cacheUsedTests.size === 0) return 'disabled'
-    const tally = `${cacheHits} hits, ${cacheMisses} misses`
+  function formatCacheLine(tests: readonly FinishedTest[]): string {
+    const disabled = tests.filter((test) => test.tally.cacheDisabled).length
+    const used = tests.filter((test) => test.tally.cacheUsed).length
+    if (disabled > 0 && used === 0) return 'disabled'
+    const hits = tests.reduce((total, test) => total + test.tally.cacheHits, 0)
+    const misses = tests.reduce((total, test) => total + test.tally.cacheMisses, 0)
+    const tally = `${hits} hits, ${misses} misses`
     if (disabled === 0) return tally
     return `${tally} (disabled for ${disabled} ${disabled === 1 ? 'test' : 'tests'})`
   }
@@ -327,7 +380,15 @@ export function createConsoleReporter(options: ConsoleReporterOptions = {}): Con
   function onRunFinished(_payload: RunFinishedPayload): void {
     liveLine.stop()
     println('')
-    const total = testsPassed + testsFailed + testsSkipped + testsCancelled
+    const tests = [...finished.values()]
+    const count = (outcome: FinishedTest['outcome']): number =>
+      tests.filter((test) => test.outcome === outcome).length
+    const testsPassed = count('passed')
+    const testsCancelled = count('cancelled')
+    const failedTests = tests.filter((test) => test.outcome === 'failed')
+    // Counted apart and never subtracted from the failed tests, so the member outcome stays true.
+    const quarantinedFailures = failedTests.filter((test) => test.quarantined).length
+    const totalDurationMs = tests.reduce((total, test) => total + test.durationMs, 0)
     const cancelledSegment = testsCancelled > 0 ? `, ${testsCancelled} cancelled` : ''
     if (failedTests.length > 0) {
       println(colors.red('Failed tests:'))
@@ -335,7 +396,8 @@ export function createConsoleReporter(options: ConsoleReporterOptions = {}): Con
         const disposition = failure.quarantined
           ? ` ${colors.yellow(QUARANTINE_TEST_ANNOTATION)}`
           : ''
-        const lines = [`  ${colors.red('✗')} ${failure.name}${disposition}`]
+        const label = infrastructureLabel(failure.infrastructure)
+        const lines = [`  ${colors.red('✗')} ${failure.name}${label}${disposition}`]
         if (failure.failureSummary) {
           for (const line of failure.failureSummary.split('\n')) {
             lines.push(`    ${colors.dim(line)}`)
@@ -345,9 +407,9 @@ export function createConsoleReporter(options: ConsoleReporterOptions = {}): Con
       }
     }
     const segments = `${cancelledSegment}${renderQuarantineSummarySegment(quarantinedFailures)}`
-    println(`Tests:  ${testsPassed} of ${total} passed${segments}`)
-    println(`Steps:  ${formatStepsLine()}`)
-    println(`Cache:  ${formatCacheLine()}`)
+    println(`Tests:  ${testsPassed} of ${tests.length} passed${segments}`)
+    println(`Steps:  ${formatStepsLine(tests)}`)
+    println(`Cache:  ${formatCacheLine(tests)}`)
     println(`Time:   ${humanDuration(totalDurationMs)}`)
     println('')
   }
