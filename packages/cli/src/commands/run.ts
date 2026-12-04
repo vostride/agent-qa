@@ -3658,7 +3658,7 @@ export async function produceSuiteRunMembers(
       kind: 'test',
       configContent,
       parsedConfig: config,
-      effectiveConfig: { ...config, use: mergedUse },
+      effectiveConfig: { ...config, use: { ...mergedUse, ...memberFlags } },
       envFilePath: variableContext?.resolvedEnvFilePath ?? null,
       rawEnvFileContent: variableContext?.rawEnvFileContent ?? null,
       envFileVars: variableContext?.envFileVars ?? {},

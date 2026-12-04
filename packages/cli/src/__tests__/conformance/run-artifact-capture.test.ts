@@ -140,7 +140,7 @@ describe('the CLI door', () => {
     project = await plantedProject('artifact-cli-test')
     outcome = await spawnCliRun(project, ['run', project.testPath])
     suiteProject = await plantedProject('artifact-cli-suite')
-    suiteOutcome = await spawnCliRun(suiteProject, ['run', '--suite', suiteProject.suitePath])
+    suiteOutcome = await spawnCliRun(suiteProject, ['run', '--suite', suiteProject.suitePath, '--video', 'never'])
   }, CELL_BUDGET_MS * 2)
 
   afterAll(async () => {
@@ -171,6 +171,13 @@ describe('the CLI door', () => {
     expect(stored.config?.effectiveConfig).toBeTypeOf('object')
     expectNoSecretStored(raw, 'CLI suite path')
     expectPlantedLineMasked(raw, 'CLI suite path')
+  })
+
+  it('a CLI suite run stores the video mode its flag set', () => {
+    const ids = runStoreIds(suiteProject)
+    expect(ids, `one run\n${transcript(suiteOutcome)}`).toHaveLength(1)
+    const stored = JSON.parse(withProjectDb(suiteProject, (db) => rawArtifactColumn(db, ids[0]!))) as Record<string, any>
+    expect(stored.config?.effectiveConfig?.use?.video).toBe('never')
   })
 
   it('no declared secret value is stored — CLI door', () => {
