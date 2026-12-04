@@ -62,7 +62,7 @@ import type { TestResult, PlatformAdapter, PlatformConfig, RemoteBrowserConfig, 
 import { isPluginRemote, VariableStore, WorkingMemoryStore, runMemberTest,createStepModelScope, createRemoteRefusalMemory, memberStepText, redactSecretValue, RemoteRefusalError, RunSecretRedactor } from '@vostride/agent-qa-runner'
 import { createCliStepModelScopeFactory } from '../composition/step-model-scope.js'
 import type { CliStepModelScopeOptions } from '../composition/step-model-scope.js'
-import type { RunMemberDescriptor, ConfigDigests, MemberTestRunContext, MemberTestExecutor, StepModelScopeFactory, RemoteProgressRelay, GroupAttemptsPort } from '@vostride/agent-qa-runner'
+import type { RunMemberDescriptor, ConfigDigests, MemberTestRunContext, MemberTestExecutor, StepModelScopeFactory, RemoteProgressRelay, GroupAttemptsPort, AttemptStart } from '@vostride/agent-qa-runner'
 // The run-start ledger fold lives at the local composition root; the CLI names no knowledge.
 import { resolveRunQuarantineSnapshot } from '@vostride/agent-qa-agent-local'
 // The door renders the core's refusal; the in-process drive composes the core.
@@ -5026,64 +5026,80 @@ export async function produceDirectRunMembers(
         : sandboxOptions
       const authAwareSandboxOptions = getAuthAwareSandboxOptions()
 
-      let perTestSetupVars: Record<string, string> = {}
-      let testStartTime = Date.now()
-      let setupHookFailed = false
-      let setupFailureResult: TestResult | undefined
-      if (resolvedHooks && authAwareSandboxOptions && (testDef as any).setup?.length) {
-        const { runHooks } = await import('@vostride/agent-qa-runner')
-        const hookDefs: HookDefinition[] = []
-        let hookSetupError: string | undefined
-        for (const hookId of (testDef as any).setup) {
-          const hook = resolvedHooks.get(hookId)
-          if (!hook) { hookSetupError = `Hook ID "${hookId}" not found in hooks registry`; break }
-          hookDefs.push(hook)
-        }
+      const setupHookIds: string[] = (testDef as any).setup ?? []
+      const teardownHookIds: string[] = (testDef as any).teardown ?? []
+      // The setup values of the attempt under way, which its teardown hooks also receive.
+      let attemptSetupVars: Record<string, string> = {}
 
-        if (!hookSetupError && hookDefs.length > 0) {
-          const allVars: Record<string, string> = { ...envFileVars }
-          if (inlineVars) Object.assign(allVars, inlineVars)
-          if ((testDef as any).variables) Object.assign(allVars, (testDef as any).variables)
-          if (cliVars) Object.assign(allVars, cliVars)
-
-          for (const hookDef of hookDefs) {
-            const hookResult = await runHooks([hookDef], {
-              ...authAwareSandboxOptions,
-              envVars: { ...authAwareSandboxOptions.envVars, ...allVars, ...perTestSetupVars },
-              emit: ctx.events,
-              identity: { phase: 'setup', scope: 'test', testIndex: ctx.testIndex },
-            })
-            const hr = hookResult.results.get(hookDef.name)
-            if (!hr?.success) {
-              hookSetupError = `Setup hook "${hookDef.name}" failed: ${hr?.error ?? 'unknown'}`
-              break
-            }
-            Object.assign(perTestSetupVars, hr.variables)
-            Object.assign(allVars, hr.variables)
-          }
-        }
-
-        if (hookSetupError) {
-          setupHookFailed = true
-          const setupResult: TestResult = {
+      // Every attempt starts with the test's setup hooks; a failed one is that attempt's result.
+      const beginAttempt = async (attempt: number): Promise<AttemptStart> => {
+        attemptSetupVars = {}
+        // The saved login an earlier attempt captured is read at call time.
+        const attemptSandboxOptions = getAuthAwareSandboxOptions()
+        if (!resolvedHooks || !attemptSandboxOptions || setupHookIds.length === 0) return {}
+        const startedAt = Date.now()
+        const failedStart = (failureSummary: string, noRetry: boolean): AttemptStart => ({
+          failed: {
             runId,
             name: test.name,
             filePath,
             status: 'failed',
             steps: [],
-            duration: Date.now() - testStartTime,
-            failureSummary: hookSetupError,
-          }
-          results.push(setupResult)
-          setupFailureResult = setupResult
-          input.terminal?.printRunAttributes(testAttributes)
+            duration: Date.now() - startedAt,
+            failureSummary,
+            ...(noRetry ? { noRetry: true as const } : {}),
+          },
+        })
+        const hookDefs: HookDefinition[] = []
+        for (const hookId of setupHookIds) {
+          const hook = resolvedHooks.get(hookId)
+          // A hook the project lacks is a mistake in the file, so no attempt follows.
+          if (!hook) return failedStart(`Hook ID "${hookId}" not found in hooks registry`, true)
+          hookDefs.push(hook)
         }
+
+        const { runHooks } = await import('@vostride/agent-qa-runner')
+        const allVars: Record<string, string> = { ...envFileVars }
+        if (inlineVars) Object.assign(allVars, inlineVars)
+        if ((testDef as any).variables) Object.assign(allVars, (testDef as any).variables)
+        if (cliVars) Object.assign(allVars, cliVars)
+
+        for (const hookDef of hookDefs) {
+          const hookResult = await runHooks([hookDef], {
+            ...attemptSandboxOptions,
+            envVars: { ...attemptSandboxOptions.envVars, ...allVars, ...attemptSetupVars },
+            emit: ctx.events,
+            identity: { phase: 'setup', scope: 'test', testIndex: ctx.testIndex },
+          })
+          const hr = hookResult.results.get(hookDef.name)
+          if (!hr?.success) {
+            return failedStart(`Setup hook "${hookDef.name}" failed: ${hr?.error ?? 'unknown'}`, false)
+          }
+          Object.assign(attemptSetupVars, hr.variables)
+          Object.assign(allVars, hr.variables)
+        }
+        return { hookSetupVars: { ...attemptSetupVars } }
       }
 
-      if (setupHookFailed) {
-        // Synthesized failed TestResult feeds the shell's member-outcome derivation.
-        completedResult = setupFailureResult
-        return setupFailureResult!
+      // Every attempt that began ends with the test's teardown hooks; a failed one changes nothing.
+      const endAttempt = async (): Promise<void> => {
+        const teardownSandboxOptions = getAuthAwareSandboxOptions()
+        if (!resolvedHooks || !teardownSandboxOptions || teardownHookIds.length === 0) return
+        const { runHooks } = await import('@vostride/agent-qa-runner')
+        for (const hookId of teardownHookIds) {
+          const hook = resolvedHooks.get(hookId)
+          if (!hook) continue
+          try {
+            const allVars: Record<string, string> = { ...envFileVars, ...attemptSetupVars }
+            if (cliVars) Object.assign(allVars, cliVars)
+            await runHooks([hook], {
+              ...teardownSandboxOptions,
+              envVars: { ...teardownSandboxOptions.envVars, ...allVars },
+              emit: ctx.events,
+              identity: { phase: 'teardown', scope: 'test', testIndex: ctx.testIndex },
+            })
+          } catch {}
+        }
       }
 
       // Declare the direct adapter's live stream before the first step, so viewers see it.
@@ -5114,7 +5130,6 @@ export async function produceDirectRunMembers(
         envFileVars,
         inlineVars,
         cliVars,
-        hookSetupVars: perTestSetupVars,
         inlineHookDefs: resolvedHooks,
         sandboxOptions: authAwareSandboxOptions,
         secretStore: runtimeSecrets.secretStore,
@@ -5140,6 +5155,8 @@ export async function produceDirectRunMembers(
         video: memberSettings.video,
         modelProfiles: { planner: plannerDeclared, verifier: verifierDeclared },
         onEvidenceContext: ctx.setEvidenceContext,
+        beginAttempt,
+        endAttempt,
         // A capture that fails makes the test failed, and its video is settled on that result.
         ...(testAuthStateCapturePaths ? {
           afterPass: async (passed: TestResult): Promise<TestResult> => {
@@ -5170,26 +5187,6 @@ export async function produceDirectRunMembers(
 
       if (!result.runId) result.runId = runId
       completedResult = result
-
-      const teardownSandboxOptions = getAuthAwareSandboxOptions()
-
-      if (resolvedHooks && teardownSandboxOptions && (testDef as any).teardown?.length) {
-        const { runHooks } = await import('@vostride/agent-qa-runner')
-        for (const hookId of (testDef as any).teardown) {
-          const hook = resolvedHooks.get(hookId)
-          if (!hook) continue
-          try {
-            const allVars: Record<string, string> = { ...envFileVars, ...perTestSetupVars }
-            if (cliVars) Object.assign(allVars, cliVars)
-            await runHooks([hook], {
-              ...teardownSandboxOptions,
-              envVars: { ...teardownSandboxOptions.envVars, ...allVars },
-              emit: ctx.events,
-              identity: { phase: 'teardown', scope: 'test', testIndex: ctx.testIndex },
-            })
-          } catch {}
-        }
-      }
 
       results.push(result)
       input.terminal?.printRunAttributes(testAttributes)

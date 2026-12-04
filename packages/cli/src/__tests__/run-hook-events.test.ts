@@ -24,6 +24,9 @@ const {
   mockFsActionCache,
   mockFsStorageStateStore,
   mockResolveBranch,
+  mockWebAdapterExecute,
+  webAdapterExtras,
+  realRunner,
 } = vi.hoisted(() => {
   const multiReporter = {
     onRunStart: vi.fn().mockResolvedValue(undefined),
@@ -59,6 +62,9 @@ const {
     mockFsActionCache: vi.fn(function () { return { get: vi.fn(), set: vi.fn(), invalidate: vi.fn() } }),
     mockFsStorageStateStore: vi.fn(function () { return { save: vi.fn(), load: vi.fn() } }),
     mockResolveBranch: vi.fn(() => ({ currentBranch: 'main', defaultBranch: 'main' })),
+    mockWebAdapterExecute: vi.fn(),
+    webAdapterExtras: { value: {} as Record<string, unknown> },
+    realRunner: {} as { runMemberTest?: (...args: any[]) => Promise<unknown> },
   }
 })
 
@@ -75,6 +81,7 @@ vi.mock('@vostride/agent-qa-model', async () => {
 // `run.ts` imports `LLMPlanner` and `LLMVerifier` from the runner, so they are intercepted there.
 vi.mock('@vostride/agent-qa-runner', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@vostride/agent-qa-runner')>()
+  realRunner.runMemberTest = actual.runMemberTest as (...args: any[]) => Promise<unknown>
   // runHooks stays the REAL runner export: the cells measure what it publishes on the run's bus.
   return { ...actual, LLMPlanner: mockLLMPlanner, LLMVerifier: mockLLMVerifier, runMemberTest: mockRunMemberTest }
 })
@@ -386,10 +393,13 @@ vi.mock('@vostride/agent-qa-dashboard', () => ({
 vi.mock('@vostride/agent-qa-web', () => ({
   WebPlatformAdapter: vi.fn(function () {
     return {
+      platform: 'web',
+      recording: { start: async () => ({}), stop: async () => undefined },
       setup: vi.fn(),
       cleanup: mockWebAdapterCleanup,
-      observe: vi.fn(),
-      execute: vi.fn(),
+      navigate: vi.fn(),
+      execute: mockWebAdapterExecute,
+      ...webAdapterExtras.value,
     }
   }),
 }))
@@ -452,7 +462,7 @@ function hookedTest() {
     'test-id': TEST_ID,
     name: 'Hooked run test',
     target: 'test-app',
-    steps: ['Verify {{env:HN_FIRST_STORY_TITLE}} is shown'],
+    steps: ['{{appium: mobile: scroll, direction: {{env:HN_FIRST_STORY_TITLE}}}}'],
     setup: [SETUP_HOOK_ID],
     teardown: [TEARDOWN_HOOK_ID],
   }
@@ -516,6 +526,8 @@ beforeEach(async () => {
     steps: [],
     duration: 1,
   })
+  mockWebAdapterExecute.mockResolvedValue({ success: true })
+  webAdapterExtras.value = {}
 
   exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {
     throw new Error('process.exit')
@@ -567,7 +579,14 @@ function hookEvents(events: Envelope[], phase: string) {
   return events.filter((e) => (e.type === 'hookStarted' || e.type === 'hookFinished') && e.payload.phase === phase)
 }
 
+// A test run on its own goes through the real member runner, which drives its attempts.
+function useRealMemberRunner() {
+  mockRunMemberTest.mockImplementation((...args: unknown[]) => realRunner.runMemberTest!(...args))
+}
+
 describe('a test\'s own hooks are part of its run\'s record', () => {
+  beforeEach(useRealMemberRunner)
+
   it('a test\'s setup hook is on the run\'s bus', async () => {
     await runCommand('tests/**/*.yaml')
 
@@ -630,7 +649,7 @@ describe('a test\'s own hooks are part of its run\'s record', () => {
       status: 'failed',
       error: 'Hook exited with code 1: boom',
     })
-    expect(mockRunMemberTest).not.toHaveBeenCalled()
+    expect(mockWebAdapterExecute).not.toHaveBeenCalled()
     const testFinished = events.find((e) => e.type === 'testFinished')
     expect(testFinished?.payload.outcome).toBe('failed')
     expect(String(testFinished?.payload.failureSummary)).toContain('Setup hook "Fetch first Hacker News story" failed')
@@ -646,6 +665,149 @@ describe('a test\'s own hooks are part of its run\'s record', () => {
     expect(String(finished!.payload.stdout)).toContain('setup ran')
     expect(String(finished!.payload.stdout)).not.toContain(SECRET)
     expect(JSON.stringify(events)).not.toContain(SECRET)
+  })
+})
+
+describe("a test's hooks run on every attempt", () => {
+  const timeline: string[] = []
+  const failedHook = {
+    success: false, variables: {}, output: '', stdout: '', stderr: 'boom', duration: 3,
+    error: 'Hook exited with code 1: boom',
+  }
+
+  beforeEach(() => {
+    useRealMemberRunner()
+    timeline.length = 0
+    mockHookExecute.mockImplementation(async (hook: { id: string }) => {
+      timeline.push(hook.id === SETUP_HOOK_ID ? 'setup' : 'teardown')
+      return hook.id === SETUP_HOOK_ID
+        ? hookOk('setup ran', { HN_FIRST_STORY_TITLE: 'x' })
+        : hookOk('teardown ran')
+    })
+    mockWebAdapterExecute.mockImplementation(async (action: { type?: string }) => {
+      if (action?.type !== 'navigate') timeline.push('step')
+      return { success: true }
+    })
+  })
+
+  // This file's merge fake returns the project's use block, so the count is the project's.
+  function retryOnce() {
+    const config = defaultConfig()
+    mockResolveConfig.mockResolvedValue({ ...config, use: { ...config.use, retries: 1 } })
+  }
+
+  // The test's step fails on its first run only.
+  function failFirstStep() {
+    let calls = 0
+    mockWebAdapterExecute.mockImplementation(async (action: { type?: string }) => {
+      if (action?.type === 'navigate') return { success: true }
+      timeline.push('step')
+      calls += 1
+      return calls === 1 ? { success: false, error: 'first attempt fails' } : { success: true }
+    })
+  }
+
+  function testFinished(events: Envelope[]) {
+    const finished = events.filter((e) => e.type === 'testFinished')
+    expect(finished).toHaveLength(1)
+    return finished[0]!.payload
+  }
+
+  it('runs the setup hooks before and the teardown hooks after each attempt, under the test\'s index', async () => {
+    retryOnce()
+    failFirstStep()
+    const leaseEnd = vi.fn(async () => {})
+    webAdapterExtras.value = { remoteLease: { end: leaseEnd } }
+
+    await runCommand('tests/**/*.yaml')
+
+    expect(timeline).toEqual(['setup', 'step', 'teardown', 'setup', 'step', 'teardown'])
+    const events = await runEvents()
+    const hooks = [...hookEvents(events, 'setup'), ...hookEvents(events, 'teardown')]
+    expect(hooks).toHaveLength(8)
+    for (const e of hooks) expect(e.payload.testIndex).toBe(0)
+    expect(testFinished(events)).toMatchObject({ testIndex: 0, retryCount: 1 })
+    expect(mockRunMemberTest).toHaveBeenCalledTimes(1)
+    expect(mockWebAdapterCleanup).toHaveBeenCalledTimes(1)
+    expect(leaseEnd).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries a test whose setup hook failed, after running its teardown hook', async () => {
+    retryOnce()
+    let setups = 0
+    mockHookExecute.mockImplementation(async (hook: { id: string }) => {
+      if (hook.id !== SETUP_HOOK_ID) {
+        timeline.push('teardown')
+        return hookOk('teardown ran')
+      }
+      timeline.push('setup')
+      setups += 1
+      return setups === 1 ? failedHook : hookOk('setup ran', { HN_FIRST_STORY_TITLE: 'x' })
+    })
+
+    await runCommand('tests/**/*.yaml')
+
+    expect(timeline).toEqual(['setup', 'teardown', 'setup', 'step', 'teardown'])
+    const events = await runEvents()
+    expect(events.filter((e) => e.type === 'testRetryScheduled')).toHaveLength(1)
+    expect(testFinished(events)).toMatchObject({ outcome: 'passed', retryCount: 1 })
+  })
+
+  it('does not retry a test whose setup hook the project does not have', async () => {
+    retryOnce()
+    mockParseHooksFile.mockResolvedValue({
+      hooks: [{
+        id: TEARDOWN_HOOK_ID, name: 'Clean up', runtime: 'ts', file: '/project/hooks/cleanup.ts',
+        deps: [], timeout: 30000, network: false,
+      }],
+      errors: [],
+    })
+
+    await runCommand('tests/**/*.yaml')
+
+    const events = await runEvents()
+    expect(mockWebAdapterExecute).not.toHaveBeenCalled()
+    expect(events.some((e) => e.type === 'testRetryScheduled')).toBe(false)
+    const finished = testFinished(events)
+    expect(finished.outcome).toBe('failed')
+    expect(String(finished.failureSummary))
+      .toContain(`Hook ID "${SETUP_HOOK_ID}" not found in hooks registry`)
+  })
+
+  it('runs the teardown hook of a test with no retries whose setup hook failed', async () => {
+    mockHookExecute.mockImplementation(async (hook: { id: string }) => {
+      timeline.push(hook.id === SETUP_HOOK_ID ? 'setup' : 'teardown')
+      return hook.id === SETUP_HOOK_ID ? failedHook : hookOk('teardown ran')
+    })
+
+    await runCommand('tests/**/*.yaml')
+
+    expect(timeline).toEqual(['setup', 'teardown'])
+    const events = await runEvents()
+    const finished = testFinished(events)
+    expect(finished.outcome).toBe('failed')
+    expect(String(finished.failureSummary)).toContain('Setup hook "Fetch first Hacker News story" failed')
+    expect(hookEvents(events, 'teardown').map((e) => e.type)).toEqual(['hookStarted', 'hookFinished'])
+  })
+
+  it("gives a retried attempt's steps the variables its own setup hook wrote", async () => {
+    retryOnce()
+    failFirstStep()
+    let setups = 0
+    mockHookExecute.mockImplementation(async (hook: { id: string }) => {
+      if (hook.id !== SETUP_HOOK_ID) return hookOk('teardown ran')
+      setups += 1
+      return hookOk('setup ran', { HN_FIRST_STORY_TITLE: setups === 1 ? 'upward' : 'downward' })
+    })
+
+    await runCommand('tests/**/*.yaml')
+
+    const [first, second] = mockWebAdapterExecute.mock.calls
+      .map((call) => JSON.stringify(call))
+      .filter((call) => !call.includes('"navigate"'))
+    expect(first).toContain('upward')
+    expect(second).toContain('downward')
+    expect(second).not.toContain('upward')
   })
 })
 
