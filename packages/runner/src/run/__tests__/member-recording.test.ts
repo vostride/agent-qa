@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import type { RecordingEntry, SubActionRecordedPayload } from '@vostride/agent-qa-schema'
+import type { RecordingEntry, StepEvidence, SubActionRecordedPayload, VideoMode } from '@vostride/agent-qa-schema'
 import { executeStep } from '../../loop/index.js'
 import { createRunEventBus } from '../bus.js'
 import { createMemberEventSink } from '../event-sink.js'
@@ -36,7 +36,7 @@ function fixture() {
     sink: createMemberEventSink({ bus,
       mask: text => text, testIndex: 0 }),
     testIndex: 0, abortSignal: new AbortController().signal,
-    recording: { enabled: true },
+    video: 'always',
     evidenceArtifacts: { persistDecisionScreenshot: () => ({ id: `decision-screenshot:${ref.sha}`, sha: ref.sha }),
       getBlob: () => undefined, persistRecording: persist, discardRecording: discard },
     executeStep: async instruction => {
@@ -50,7 +50,7 @@ function fixture() {
 
 afterEach(() => vi.restoreAllMocks())
 
-test('REC-MEMBER-PRESENT: finalized bytes alone reach the store, including zero actions', async () => {
+test('only the stopped video reaches the store, also for a test with no steps', async () => {
   for (const steps of [['Run'], []]) {
     const f = fixture()
     f.member.steps = steps
@@ -60,56 +60,72 @@ test('REC-MEMBER-PRESENT: finalized bytes alone reach the store, including zero 
   }
 })
 
-test('REC-MEMBER-NOT-REQUESTED: absent config and disabled capture never start', async () => {
-  for (const recording of [undefined, { enabled: false }]) {
+test('starts no recording when no video mode is given or the mode is never', async () => {
+  for (const video of [undefined, 'never'] as const) {
     const f = fixture()
-    f.config.recording = recording
+    f.config.video = video
     expect((await runMemberTest(f.member, f.config)).recording).toEqual(absent('not-captured'))
     expect(f.start).not.toHaveBeenCalled()
     expect(f.stop).not.toHaveBeenCalled()
   }
 })
 
-test('REC-MEMBER-UNSUPPORTED: no capability is explicit', async () => {
+test('an adapter that cannot record gives an unsupported video entry', async () => {
   const f = fixture()
   f.config.adapter = makeAdapter()
   f.config.session = createCtrlSession(f.config.adapter)
   expect((await runMemberTest(f.member, f.config)).recording).toEqual(absent('unsupported'))
 })
 
-for (const arm of ['START-THROWS', 'STOP-THROWS', 'STOP-UNDEFINED', 'PERSIST-THROWS', 'NO-STORE-VERB'] as const) {
-  test(`REC-MEMBER-${arm}: recording failure is explicit and staging is consumed when known`, async () => {
+const failures = [
+  'start throws', 'stop throws', 'stop returns nothing', 'persist throws', 'no persist verb',
+] as const
+for (const arm of failures) {
+  test(`when ${arm}, the video entry is failed and a known staged file is discarded`, async () => {
     const f = fixture()
-    if (arm === 'START-THROWS') f.start.mockRejectedValue(new Error('start'))
-    if (arm === 'STOP-THROWS') f.stop.mockRejectedValue(new Error('stop'))
-    if (arm === 'STOP-UNDEFINED') f.stop.mockResolvedValue(undefined as never)
-    if (arm === 'PERSIST-THROWS') f.persist.mockImplementation(() => { throw new Error('empty or failed store') })
-    if (arm === 'NO-STORE-VERB') delete f.config.evidenceArtifacts!.persistRecording
+    if (arm === 'start throws') f.start.mockRejectedValue(new Error('start'))
+    if (arm === 'stop throws') f.stop.mockRejectedValue(new Error('stop'))
+    if (arm === 'stop returns nothing') f.stop.mockResolvedValue(undefined as never)
+    if (arm === 'persist throws') f.persist.mockImplementation(() => { throw new Error('empty or failed store') })
+    if (arm === 'no persist verb') delete f.config.evidenceArtifacts!.persistRecording
     expect((await runMemberTest(f.member, f.config)).recording).toEqual(absent('failed'))
-    if (arm === 'PERSIST-THROWS' || arm === 'NO-STORE-VERB') expect(f.discard).toHaveBeenCalledExactlyOnceWith('staging.webm')
+    if (arm === 'persist throws' || arm === 'no persist verb') expect(f.discard).toHaveBeenCalledExactlyOnceWith('staging.webm')
     else expect(f.persist).not.toHaveBeenCalled()
   })
 }
 
-test('REC-MEMBER-KEEP-FAILURES-ONLY: only passed final attempts are dropped', async () => {
-  for (const keepFailuresOnly of [false, true]) {
-    for (const status of ['passed', 'failed', 'cancelled'] as const) {
-      const f = fixture()
-      f.config.recording = { enabled: true, keepFailuresOnly }
-      if (status === 'cancelled') f.config.abortSignal = AbortSignal.abort()
-      else f.config.executeStep = async name => ({ name, status, duration: 0 })
-      const result = await runMemberTest(f.member, f.config)
-      expect(result.recording).toEqual(keepFailuresOnly && status === 'passed' ? absent('not-captured') : present)
-      expect(result.status).toBe(status)
-      if (keepFailuresOnly && status === 'passed') expect(f.discard).toHaveBeenCalledExactlyOnceWith('staging.webm')
-      else expect(f.persist).toHaveBeenCalledExactlyOnceWith('staging.webm')
-    }
-  }
-})
+const healedEvidence = { selfHeal: {} } as unknown as StepEvidence
+const outcomes = ['passed', 'healed', 'failed', 'cancelled'] as const
+const keeps: Record<VideoMode, Record<(typeof outcomes)[number], boolean>> = {
+  always: { passed: true, healed: true, failed: true, cancelled: true },
+  'on-failure': { passed: false, healed: true, failed: true, cancelled: true },
+  never: { passed: false, healed: false, failed: false, cancelled: false },
+}
 
-test('REC-MEMBER-PER-ATTEMPT: retry discards first staging and snapshots no recording', async () => {
+for (const video of ['always', 'on-failure', 'never'] as const) {
+  for (const outcome of outcomes) {
+    const kept = keeps[video][outcome]
+    test(`under ${video} a test that ends ${outcome} ${kept ? 'keeps' : 'keeps no'} video`, async () => {
+      const f = fixture()
+      f.config.video = video
+      if (outcome === 'cancelled') f.config.abortSignal = AbortSignal.abort()
+      else if (outcome === 'healed') {
+        f.config.executeStep = async name => ({ name, status: 'healed', duration: 0, evidence: healedEvidence })
+      } else f.config.executeStep = async name => ({ name, status: outcome, duration: 0 })
+      const result = await runMemberTest(f.member, f.config)
+      expect(result.status).toBe(outcome === 'healed' ? 'passed' : outcome)
+      expect(result.recording).toEqual(kept ? present : absent('not-captured'))
+      if (kept) expect(f.persist).toHaveBeenCalledExactlyOnceWith('staging.webm')
+      else expect(f.persist).not.toHaveBeenCalled()
+      if (video === 'never') expect(f.start).not.toHaveBeenCalled()
+      else if (!kept) expect(f.discard).toHaveBeenCalledExactlyOnceWith('staging.webm')
+    })
+  }
+}
+
+test('a retried attempt discards its staged video and the final attempt keeps its own', async () => {
   const f = fixture()
-  f.member.meta = { retries: 1 }
+  f.config.retries = 1
   f.stop.mockImplementationOnce(async () => {
     f.order.push('stop')
     return { stagingPath: 'first.webm', contentType: 'video/webm' }
@@ -123,7 +139,7 @@ test('REC-MEMBER-PER-ATTEMPT: retry discards first staging and snapshots no reco
   expect(f.order).toEqual(['start', 'stop', 'discard:first.webm', 'start', 'stop', 'persist:staging.webm'])
 })
 
-test('REC-MEMBER-DURATION-ONLY-WITH-ZERO: duration uses the monotonic stop-call instant', async () => {
+test('a video lasts from the start clock to the stop call, and has no duration without one', async () => {
   const f = fixture()
   f.start.mockImplementation(async () => ({ zeroMs: 100 }))
   vi.spyOn(performance, 'now').mockReturnValue(125.6)
@@ -136,10 +152,10 @@ test('REC-MEMBER-DURATION-ONLY-WITH-ZERO: duration uses the monotonic stop-call 
   expect((await runMemberTest(noZero.member, noZero.config)).recording).toEqual(present)
 })
 
-test('OFFSET-PER-ATTEMPT-ZERO: retries use their own start and absent clocks stay absent', async () => {
+test('each attempt measures offsets from its own start, and no recording clock gives none', async () => {
   const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
   const f = fixture()
-  f.member.meta = { retries: 1 }
+  f.config.retries = 1
   f.member.steps = ['Click Log in', 'Click Log in again']
   f.start.mockImplementationOnce(async () => {
     clock.mockReturnValue(125)
@@ -163,28 +179,28 @@ test('OFFSET-PER-ATTEMPT-ZERO: retries use their own start and absent clocks sta
   expect(f.start).toHaveBeenCalledTimes(2)
   expect(f.stop).toHaveBeenCalledTimes(2)
 
-  for (const arm of ['android-no-zero', 'off', 'unsupported', 'failed-start'] as const) {
+  for (const arm of ['android-no-zero', 'never', 'unsupported', 'failed-start'] as const) {
     const missing = fixture()
     missing.config.executeStep = executeStep
     if (arm === 'android-no-zero') missing.config.adapter = { ...missing.adapter, platform: 'android' }
-    if (arm === 'off') missing.config.recording = { enabled: false }
+    if (arm === 'never') missing.config.video = 'never'
     if (arm === 'unsupported') missing.config.adapter = makeAdapter()
     if (arm === 'failed-start') missing.start.mockRejectedValue(new Error('start failed'))
     missing.config.session = createCtrlSession(missing.config.adapter)
     const result = await runMemberTest(missing.member, missing.config)
     expect(result.status).toBe('passed')
     expect(result.recording).toEqual(arm === 'android-no-zero' ? present
-      : absent(arm === 'off' ? 'not-captured' : arm === 'unsupported' ? 'unsupported' : 'failed'))
+      : absent(arm === 'never' ? 'not-captured' : arm === 'unsupported' ? 'unsupported' : 'failed'))
     expect(missing.children).toHaveLength(1)
     expect(missing.children[0]).not.toHaveProperty('recordingOffsetMs')
   }
 })
 
-test('REC-NEVER-SUPPRESSES-RUN: failure folds preserve verdict, steps and summary', async () => {
+test('a recording failure leaves the verdict, steps and failure summary as without video', async () => {
   const run = async (arm: string) => {
     const f = fixture()
     f.config.executeStep = async name => ({ name, status: 'failed', duration: 0, error: 'original failure' })
-    if (arm === 'control') f.config.recording = { enabled: false }
+    if (arm === 'control') f.config.video = 'never'
     if (arm === 'start') f.start.mockRejectedValue(new Error('start'))
     if (arm === 'stop') f.stop.mockRejectedValue(new Error('stop'))
     if (arm === 'undefined') f.stop.mockResolvedValue(undefined as never)
@@ -200,4 +216,23 @@ test('REC-NEVER-SUPPRESSES-RUN: failure folds preserve verdict, steps and summar
   }
   const control = await run('control')
   for (const arm of ['start', 'stop', 'undefined', 'persist', 'missing', 'discard']) expect(await run(arm)).toEqual(control)
+})
+
+test('under on-failure a test that fails its first attempt and passes its second keeps no video', async () => {
+  const f = fixture()
+  f.config.video = 'on-failure'
+  f.config.retries = 1
+  f.stop.mockImplementationOnce(async () => {
+    f.order.push('stop')
+    return { stagingPath: 'first.webm', contentType: 'video/webm' }
+  })
+  let attempt = 0
+  f.config.executeStep = async name => ({ name, status: attempt++ === 0 ? 'failed' : 'passed', duration: 0 })
+  const result = await runMemberTest(f.member, f.config)
+  expect(result.status).toBe('passed')
+  expect(result.retryCount).toBe(1)
+  expect(result.recording).toEqual(absent('not-captured'))
+  expect(f.persist).not.toHaveBeenCalled()
+  expect(f.order)
+    .toEqual(['start', 'stop', 'discard:first.webm', 'start', 'stop', 'discard:staging.webm'])
 })
