@@ -151,6 +151,7 @@ export default {
   'editor.settings.execution': '执行',
   'editor.settings.parallel': '并行',
   'editor.settings.retries': '重试次数',
+  'editor.settings.retriesSuiteHint': '在套件中，此次数不适用：整个套件按套件自身的次数重试。',
   'editor.settings.video': '视频',
   'editor.settings.video.always': '所有测试',
   'editor.settings.video.onFailure': '未通过的测试',
