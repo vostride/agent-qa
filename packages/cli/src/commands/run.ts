@@ -1502,7 +1502,7 @@ const RUN_TERMINAL: RunTerminal = {
 }
 
 // A suite retries on its own count, else the project's; a count a test keeps for itself does not
-// apply inside it. Said only when neither sets one and a test does, the case an upgrade leaves.
+// apply inside it. Said only when neither sets one and a test does.
 function unusedTestRetriesNote(
   suiteName: string,
   projectUse: { retries?: unknown } | undefined,

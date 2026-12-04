@@ -238,7 +238,7 @@ describe('agent-qa runs overview with an infrastructure outcome', () => {
     expect(lines.join('\n')).not.toContain('grid.example.test')
   })
 
-  it('prints the line of a test without the outcome as it did before', async () => {
+  it('prints no infrastructure label or message line for a test without the outcome', async () => {
     const { configPath, runId } = project([refused()])
 
     const { stdout } = await runs(configPath, ['overview', runId, '--json'])
