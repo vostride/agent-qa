@@ -82,6 +82,15 @@ const RETIRED_MCP_KEY_MESSAGES: Record<string, string> = {
     'services.mcp.transport was removed: agent-qa mcp uses stdio, or HTTP with --http. Delete this line.',
 }
 
+const RETIRED_RECORDING_NEVER_MESSAGE =
+  'services.recording was removed: write use.video: never. Delete this block.'
+
+const RETIRED_RECORDING_ON_FAILURE_MESSAGE =
+  'services.recording was removed: write use.video: on-failure. Delete this block.'
+
+const RETIRED_RECORDING_DEFAULT_MESSAGE =
+  'services.recording was removed: video is recorded by default. Delete this block.'
+
 const RETIRED_RUN_AFTER_NAVIGATION_MESSAGE =
   'services.accessibility.runAfter: navigation was removed: it never ran a check. Use test-end, or delete the line for every-step.'
 
@@ -262,6 +271,23 @@ export const retiredKeyScan = z.any().superRefine((value, ctx) => {
         })
       }
     }
+  }
+
+  if (isPlainObject(value.services) && Object.hasOwn(value.services, 'recording')) {
+    const recording = value.services.recording
+    // With recording off nothing was kept, whatever keepFailuresOnly said.
+    const off = isPlainObject(recording) && recording.enabled === false
+    const failuresOnly = isPlainObject(recording) && recording.keepFailuresOnly === true
+    ctx.addIssue({
+      code: 'custom',
+      params: { retired: true },
+      path: ['services', 'recording'],
+      message: off
+        ? RETIRED_RECORDING_NEVER_MESSAGE
+        : failuresOnly
+          ? RETIRED_RECORDING_ON_FAILURE_MESSAGE
+          : RETIRED_RECORDING_DEFAULT_MESSAGE,
+    })
   }
 
   if (

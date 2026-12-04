@@ -48,9 +48,6 @@ export async function createSampleWorkspaceConfigFixture(): Promise<SampleWorksp
       logging: {
         level: 'warn',
       },
-      recording: {
-        enabled: false,
-      },
       accessibility: {
         enabled: false,
       },
@@ -103,7 +100,6 @@ describe('workspace path resolver', () => {
     expect(fixture.config.services?.dashboard?.artifactsDir).toBe('.agent-qa/custom-artifacts')
     expect(fixture.config.services?.cache?.dir).toBe('.agent-qa/custom-cache')
     expect(fixture.config.services?.logging?.level).toBe('warn')
-    expect(fixture.config.services?.recording?.enabled).toBe(false)
     expect(fixture.config.services?.accessibility?.enabled).toBe(false)
   })
 

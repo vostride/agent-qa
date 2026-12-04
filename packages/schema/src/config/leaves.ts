@@ -64,8 +64,6 @@ export const CONFIG_SCHEMA_LEAVES = Object.freeze([
   'services.logging.level',
   'services.mcp.enabled',
   'services.mcp.port',
-  'services.recording.enabled',
-  'services.recording.keepFailuresOnly',
   'services.vision.effectiveResolution',
   'services.vision.screenshotSize',
   'use.browser.headless',
