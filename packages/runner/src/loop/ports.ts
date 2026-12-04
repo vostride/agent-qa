@@ -130,6 +130,7 @@ export interface EvidenceArtifactStorePort {
   blobSize?(sha: string): number | undefined
   readBlobRange?(sha: string, start: number, end: number): Uint8Array | undefined
   discardRecording?(stagingPath: string): void
+  removeRecording?(ref: RecordingRef): void
 }
 
 // Carries only the match, parsed payload and cursor; every carried step re-earns dispatch.

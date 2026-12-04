@@ -264,6 +264,53 @@ test('REC-STORE-DISCARD: consumes abandoned staging, tolerates absence, and prot
   expect(readFileSync(target)).toEqual(bytes)
 })
 
+test('removes a saved recording by its ref, so the store answers no size for its hash', () => {
+  const { store, staging, dir } = fixture()
+  expect(store.removeRecording).toBeTypeOf('function')
+  const saved = store.persistRecording(staging)
+  expect(store.blobSize(saved.ref.sha)).toBe(bytes.length)
+  store.removeRecording(saved.ref)
+  expect(store.blobSize(saved.ref.sha)).toBeUndefined()
+  expect(readdirSync(dir)).toEqual([])
+})
+
+test('removing a recording whose file is already gone does nothing', () => {
+  const { store, staging } = fixture()
+  const saved = store.persistRecording(staging)
+  store.removeRecording(saved.ref)
+  expect(() => store.removeRecording(saved.ref)).not.toThrow()
+  const empty = fixture()
+  expect(() => empty.store.removeRecording({ id: `recording:${sha}`, sha })).not.toThrow()
+})
+
+test('refuses a ref that is not a recording ref for its hash and touches no file', () => {
+  const { store, dir } = fixture()
+  expect(store.removeRecording).toBeTypeOf('function')
+  const screenshot = store.persistDecisionScreenshot(bytes)
+  const other = 'b'.repeat(64)
+  const crafted = [
+    { id: screenshot.id, sha },
+    { id: `recording:${other}`, sha },
+    { id: 'recording:../recording.webm', sha: '../recording.webm' },
+    { id: `recording:${sha.toUpperCase()}`, sha: sha.toUpperCase() },
+    { id: 'recording:', sha: '' },
+  ] as unknown as Parameters<typeof store.removeRecording>[0][]
+  for (const ref of crafted) {
+    expect(() => store.removeRecording(ref), ref.id).toThrow(/not a saved recording/i)
+  }
+  expect(readFileSync(join(dir, sha))).toEqual(bytes)
+})
+
+test('keeps a screenshot saved in the same store when a recording is removed', () => {
+  const { store, staging } = fixture()
+  const saved = store.persistRecording(staging)
+  const screenshotBytes = Buffer.from('decision screenshot bytes')
+  const screenshot = store.persistDecisionScreenshot(screenshotBytes)
+  store.removeRecording(saved.ref)
+  expect(store.blobSize(saved.ref.sha)).toBeUndefined()
+  expect(Buffer.from(store.getBlob(screenshot.sha)!)).toEqual(screenshotBytes)
+})
+
 test('REC-STORE-DISCARD: persisting a blob path cannot move or delete durable evidence', () => {
   const { store, dir } = fixture()
   expect(store.persistRecording).toBeTypeOf('function')
