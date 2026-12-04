@@ -280,6 +280,18 @@ describe('parseTestFile', () => {
       expect(text).toContain(
         'steps[].retries was removed: a test retries as a whole; set meta.retries. Delete this line.',
       )
+      expect(text).toContain('7 |     retries: 2')
+      expect(text).not.toContain('help:')
+    })
+
+    it('keeps the suggestion under an ordinary mistake such as a missing name', () => {
+      const content = 'test-id: t_brick-cinder-dawn-echo-forest-grove-harvest-isle-jade-kite\ntarget: shop-app\nsteps:\n  - Open the cart\n'
+      const result = parseTestFile(content, 'no-name.yaml')
+
+      expect(result.tests).toHaveLength(0)
+      const text = result.errors.map((error) => formatParseError(error, { noColor: true })).join('\n')
+      expect(text).toContain('name:')
+      expect(text).toContain("= help: check that 'name' has the correct type")
     })
   })
 })
