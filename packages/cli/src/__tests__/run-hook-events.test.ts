@@ -1,8 +1,9 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Command } from 'commander'
+import { generateSuiteId, generateTestId } from '@vostride/agent-qa-ids'
 
 const {
   mockGlob,
@@ -163,6 +164,10 @@ vi.mock('@vostride/agent-qa-core', async (importOriginal) => ({
   DEFAULT_AGENT_QA_SCREENSHOTS_DIR: '.agent-qa/artifacts/screenshots',
   DEFAULT_AGENT_QA_VIDEOS_DIR: '.agent-qa/artifacts/videos',
   AUTH_STATE_SCHEMA_VERSION: 2,
+  // The suite path reads real suite and test files.
+  parseSuiteFile: (await importOriginal<typeof import('@vostride/agent-qa-core')>()).parseSuiteFile,
+  parseTestFile: (await importOriginal<typeof import('@vostride/agent-qa-core')>()).parseTestFile,
+  patchTestForSuite: (await importOriginal<typeof import('@vostride/agent-qa-core')>()).patchTestForSuite,
   parseAllTests: mockParseAllTests,
   parseAllTestBindings: vi.fn(async (filePaths: string[]) => {
     const result = await mockParseAllTests(filePaths)
@@ -641,5 +646,70 @@ describe('a test\'s own hooks are part of its run\'s record', () => {
     expect(String(finished!.payload.stdout)).toContain('setup ran')
     expect(String(finished!.payload.stdout)).not.toContain(SECRET)
     expect(JSON.stringify(events)).not.toContain(SECRET)
+  })
+})
+
+describe("a suite test's own hooks are filed under its index in the run", () => {
+  // Each suite holds one test file; a test given hooks names the setup and the teardown hook.
+  async function writeSuites(suites: ReadonlyArray<ReadonlyArray<{ hooked: boolean }>>) {
+    await mkdir(path.join(tempDir, 'suites'), { recursive: true })
+    await mkdir(path.join(tempDir, 'tests'), { recursive: true })
+    const suiteFiles: string[] = []
+    for (const [suiteIndex, tests] of suites.entries()) {
+      const members: Array<{ test: string; id: string }> = []
+      for (const [testIndex, { hooked }] of tests.entries()) {
+        const testFile = `tests/suite-${suiteIndex}-test-${testIndex}.yaml`
+        const id = generateTestId()
+        await writeFile(path.join(tempDir, testFile), JSON.stringify({
+          'test-id': id,
+          name: `Suite ${suiteIndex} test ${testIndex}`,
+          target: 'test-app',
+          steps: ['Open the home page'],
+          ...(hooked ? { setup: [SETUP_HOOK_ID], teardown: [TEARDOWN_HOOK_ID] } : {}),
+        }), 'utf-8')
+        members.push({ test: testFile, id })
+      }
+      const suiteFile = path.join(tempDir, 'suites', `suite-${suiteIndex}.suite.yaml`)
+      await writeFile(suiteFile, JSON.stringify({
+        'suite-id': generateSuiteId(),
+        name: `Suite ${suiteIndex}`,
+        target: 'test-app',
+        tests: members,
+      }), 'utf-8')
+      suiteFiles.push(suiteFile)
+    }
+    mockGlob.mockImplementation(async (pattern: string) => pattern.includes('.suite.') ? suiteFiles : [])
+  }
+
+  function startedIndex(events: Envelope[], name: string) {
+    return events.find((e) => e.type === 'testStarted' && e.payload.name === name)?.payload.testIndex
+  }
+
+  it("files a later suite's test hooks under that test's index in the run", async () => {
+    await writeSuites([[{ hooked: false }], [{ hooked: true }]])
+
+    await runCommand('--suite')
+
+    const events = await runEvents()
+    expect(startedIndex(events, 'Suite 1 test 0')).toBe(1)
+    const hooks = [...hookEvents(events, 'setup'), ...hookEvents(events, 'teardown')]
+    expect(hooks.map((e) => [e.type, e.payload.phase, e.payload.testIndex])).toEqual([
+      ['hookStarted', 'setup', 1],
+      ['hookFinished', 'setup', 1],
+      ['hookStarted', 'teardown', 1],
+      ['hookFinished', 'teardown', 1],
+    ])
+  })
+
+  it("files a test's hooks in a run of one suite under its index in that suite", async () => {
+    await writeSuites([[{ hooked: false }, { hooked: true }]])
+
+    await runCommand('--suite')
+
+    const events = await runEvents()
+    expect(startedIndex(events, 'Suite 0 test 1')).toBe(1)
+    const hooks = [...hookEvents(events, 'setup'), ...hookEvents(events, 'teardown')]
+    expect(hooks).toHaveLength(4)
+    for (const e of hooks) expect(e.payload.testIndex).toBe(1)
   })
 })
