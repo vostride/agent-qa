@@ -34,7 +34,16 @@ describe('the tabs and their sections', () => {
     expect(CONFIG_SECTIONS).toEqual({
       models: ['models', 'screenshot-size', 'planner-limits'],
       targets: ['targets', 'remotes', 'devices', 'login-states', 'mobile-app-state'],
-      execution: ['browser', 'timeouts', 'runs', 'cache', 'recording', 'accessibility', 'log-capture'],
+      execution: [
+        'browser',
+        'timeouts',
+        'runs',
+        'cache',
+        'video',
+        'recording',
+        'accessibility',
+        'log-capture',
+      ],
       project: ['test-discovery', 'files', 'knowledge', 'dashboard', 'logging', 'pass-rate-scope'],
       advanced: ['mcp', 'config-file'],
     })
