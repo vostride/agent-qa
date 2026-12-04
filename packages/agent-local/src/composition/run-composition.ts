@@ -341,6 +341,8 @@ export interface SuiteLifecycleHooks {
   setup(): Promise<void>
   /** Suite-level teardown: teardown hooks + auth-state capture (when all passed) + adapter.cleanup. */
   teardown(): Promise<void>
+  /** The end of an attempt that another attempt follows; absent, nothing runs between attempts. */
+  endAttempt?(): Promise<void>
 }
 
 // Held from admission until the member settles; the suite cannot tear down while a hold is out.
@@ -376,22 +378,38 @@ export interface SuiteLifecycle {
    * `buildSuiteMemberExecutor` does it in a `finally`.
    */
   ensureReady(suiteKey: string, hooks: SuiteLifecycleHooks): Promise<SuiteMemberLease>
+  /**
+   * End the active suite's attempt so the next member of `suiteKey` runs its setup again. It runs
+   * the suite's `endAttempt` hook once and keeps the suite's final teardown, so `finalize()` or the
+   * next suite boundary still runs it when no later member arrives. A key that is not active is
+   * ignored. When `endAttempt` rejects, the restart rejects with it and changes nothing.
+   */
+  restart(suiteKey: string): Promise<void>
   /** Tear down the last active suite (if any). Called once at run end after `session.done`. */
   finalize(): Promise<void>
 }
 
-// Key, teardown and setup latch are assigned synchronously before any await, so setup runs once.
+// Key, teardown and setup latch are assigned synchronously before any await, so setup runs once
+// per attempt.
 export function createSuiteLifecycle(): SuiteLifecycle {
   let activeKey: string | undefined
+  let activeHooks: SuiteLifecycleHooks | undefined
   let activeSetup: Promise<void> | undefined
   let activeTeardown: (() => Promise<void>) | undefined
+  // Set by a restart; the next member of the active suite runs its setup again.
+  let setupSpent = false
+  // Whether the active suite has finished a setup in any attempt, so a browser may be up.
+  let setupFinished = false
   let liveMembers = 0
 
   const tearDownActive = async (): Promise<void> => {
     const teardown = activeTeardown
     activeKey = undefined
+    activeHooks = undefined
     activeSetup = undefined
     activeTeardown = undefined
+    setupSpent = false
+    setupFinished = false
     liveMembers = 0
     if (teardown) await teardown()
   }
@@ -405,18 +423,24 @@ export function createSuiteLifecycle(): SuiteLifecycle {
         await tearDownActive()
       }
 
-      if (activeKey !== suiteKey) {
-        // THE ONCE-LATCH. All three assignments are synchronous and happen before the setup body
-        // can suspend, so the check above and the state below can never be split by an await.
+      if (activeKey !== suiteKey || setupSpent) {
+        // THE ONCE-LATCH, once per attempt. Every assignment is synchronous and happens before the
+        // setup body can suspend, so the check above and the state below can never be split by an
+        // await.
+        if (activeKey !== suiteKey) setupFinished = false
         activeKey = suiteKey
+        activeHooks = hooks
         activeTeardown = hooks.teardown
+        setupSpent = false
         activeSetup = (async () => {
           try {
             await hooks.setup()
+            setupFinished = true
           } catch (error) {
-            // A suite that never came up has nothing to take down, and the latch stays rejected so
-            // every later member of this suite inherits the same failure instead of retrying.
-            activeTeardown = undefined
+            // A suite that never came up has nothing to take down; one that came up in an earlier
+            // attempt keeps its teardown, so its browser is still released. The latch stays
+            // rejected, so every later member of this attempt inherits the same failure.
+            if (!setupFinished) activeTeardown = undefined
             throw error
           }
         })()
@@ -440,6 +464,11 @@ export function createSuiteLifecycle(): SuiteLifecycle {
         throw error
       }
       return lease
+    },
+    async restart(suiteKey) {
+      if (activeKey !== suiteKey) return
+      await activeHooks?.endAttempt?.()
+      if (activeKey === suiteKey) setupSpent = true
     },
     async finalize() {
       await tearDownActive()
