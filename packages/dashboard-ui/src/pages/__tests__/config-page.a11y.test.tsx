@@ -43,7 +43,6 @@ const { fullConfig } = vi.hoisted(() => ({
       },
       cache: { dir: '.agent-qa/cache' },
       logging: { level: 'info' },
-      recording: { enabled: true, keepFailuresOnly: false },
       accessibility: {
         enabled: true,
         standard: 'wcag2aa',

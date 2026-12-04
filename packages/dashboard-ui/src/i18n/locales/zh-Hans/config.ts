@@ -20,7 +20,6 @@ export default {
   'config.sections.runs': '运行',
   'config.sections.cache': '缓存',
   'config.sections.video': '视频',
-  'config.sections.recording': '录制',
   'config.sections.accessibility': '无障碍',
   'config.sections.logCapture': '日志捕获',
   'config.sections.testDiscovery': '测试发现',
@@ -166,11 +165,6 @@ export default {
   'config.videoFieldHelp.mode': '哪些测试保留其会话的视频。视频保留在本机上。套件或测试可以自行设置。',
   'config.cacheField.enabled': '复用缓存的操作',
   'config.cacheField.dir': '缓存文件夹',
-  'config.recordingField.enabled': '录制视频',
-  'config.recordingField.keepFailuresOnly': '仅保留失败测试的录制',
-  'config.recordingFieldHelp.enabled': '为每个测试录制视频。录制内容保留在本机上。',
-  'config.recordingFieldHelp.keepFailuresOnly':
-    '适用于 CI 和大型套件。通过的测试将在“帧”标签页中打开。',
   'config.accessibilityField.enabled': '检查无障碍',
   'config.accessibilityField.standard': '标准',
   'config.accessibilityField.runAfter': '检查时机',
@@ -261,7 +255,6 @@ export default {
   'config.sectionAliases.runs': '并行, 工作进程, 构建标签, 重试, parallel, workers, build tag, retries',
   'config.sectionAliases.cache': '缓存目录, 缓存文件夹, cache dir, cache directory',
   'config.sectionAliases.video': '视频, 录制, video, record, recording',
-  'config.sectionAliases.recording': '录制, 视频, record, video',
   'config.sectionAliases.accessibility': '无障碍, 可访问性, a11y, wcag',
   'config.sectionAliases.logCapture':
     '控制台捕获, 网络捕获, 日志, console capture, network capture',

@@ -96,7 +96,6 @@ const { sampleConfig, fullConfig, page } = vi.hoisted(() => ({
       authState: { dir: '.agent-qa/auth' },
       cache: { dir: '.agent-qa/cache' },
       logging: { level: 'info' },
-      recording: { enabled: true, keepFailuresOnly: false },
       accessibility: {
         enabled: true,
         standard: 'wcag2aa',
@@ -187,7 +186,6 @@ const { sampleConfig, fullConfig, page } = vi.hoisted(() => ({
     },
     cache: { dir: '.agent-qa/cache' },
     logging: { level: 'info' },
-    recording: { enabled: true },
     accessibility: {
       enabled: true,
       standard: 'wcag2aa',
@@ -318,7 +316,11 @@ const SURFACE_MARKERS: Record<string, { title: string; marker: string }> = {
   'services:cache': { title: 'Cache', marker: 'Cache folder' },
   'services:auth-states': { title: 'Saved login states', marker: 'No saved login states yet.' },
   'services:logging': { title: 'Logging', marker: 'Log level' },
-  'services:recording': { title: 'Recording', marker: 'Record video of each test. Recordings stay on this machine.' },
+  'services:recording': {
+    title: 'Video',
+    marker:
+      'Which tests keep the video of their session. Videos stay on this machine. A suite or a test can set its own.',
+  },
   'services:accessibility': { title: 'Accessibility', marker: 'Run checks after' },
   'services:vision': { title: 'Screenshot size', marker: VISION_FIELD_LABELS.screenshotSize },
   'registry:llms': { title: 'Models', marker: ADD_MODEL_LABEL() },

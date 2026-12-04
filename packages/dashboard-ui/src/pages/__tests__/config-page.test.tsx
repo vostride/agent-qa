@@ -122,7 +122,6 @@ const { sampleConfig, CONFIG_FILE_PATH } = vi.hoisted(() => ({
     },
     cache: { dir: '.agent-qa/cache' },
     logging: { level: 'info' },
-    recording: { enabled: true },
     accessibility: {
       enabled: true,
       standard: 'wcag2aa',

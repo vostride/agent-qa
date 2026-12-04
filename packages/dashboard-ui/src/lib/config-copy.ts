@@ -66,7 +66,6 @@ export const CONFIG_SECTION_LABELS = textTable({
   runs: () => t('config.sections.runs'),
   cache: () => t('config.sections.cache'),
   video: () => t('config.sections.video'),
-  recording: () => t('config.sections.recording'),
   accessibility: () => t('config.sections.accessibility'),
   'log-capture': () => t('config.sections.logCapture'),
   'test-discovery': () => t('config.sections.testDiscovery'),
@@ -621,16 +620,6 @@ export const VIDEO_MODE_LABELS = textTable({
   'on-failure': () => t('config.videoMode.onFailure'),
   never: () => t('config.videoMode.never'),
 }) satisfies Record<VideoMode, string>
-
-export const RECORDING_FIELD_LABELS = textTable({
-  enabled: () => t('config.recordingField.enabled'),
-  keepFailuresOnly: () => t('config.recordingField.keepFailuresOnly'),
-})
-
-export const RECORDING_FIELD_HELP = textTable({
-  enabled: () => t('config.recordingFieldHelp.enabled'),
-  keepFailuresOnly: () => t('config.recordingFieldHelp.keepFailuresOnly'),
-})
 
 export const ACCESSIBILITY_FIELD_LABELS = textTable({
   enabled: () => t('config.accessibilityField.enabled'),

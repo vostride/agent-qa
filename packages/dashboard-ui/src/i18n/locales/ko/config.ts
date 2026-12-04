@@ -20,7 +20,6 @@ export default {
   'config.sections.runs': '실행',
   'config.sections.cache': '캐시',
   'config.sections.video': '동영상',
-  'config.sections.recording': '녹화',
   'config.sections.accessibility': '접근성',
   'config.sections.logCapture': '로그 수집',
   'config.sections.testDiscovery': '테스트 탐지',
@@ -175,12 +174,6 @@ export default {
   'config.videoFieldHelp.mode': '세션 동영상을 보관할 테스트입니다. 동영상은 이 컴퓨터에만 남습니다. 스위트나 테스트마다 따로 정할 수 있습니다.',
   'config.cacheField.enabled': '캐시된 작업 재사용',
   'config.cacheField.dir': '캐시 폴더',
-  'config.recordingField.enabled': '동영상 녹화',
-  'config.recordingField.keepFailuresOnly': '실패한 테스트의 녹화만 보관',
-  'config.recordingFieldHelp.enabled':
-    '각 테스트를 동영상으로 녹화합니다. 녹화 파일은 이 컴퓨터에만 남습니다.',
-  'config.recordingFieldHelp.keepFailuresOnly':
-    'CI와 큰 스위트에 유용합니다. 이 경우 통과한 테스트는 프레임 탭으로 열립니다.',
   'config.accessibilityField.enabled': '접근성 검사',
   'config.accessibilityField.standard': '표준',
   'config.accessibilityField.runAfter': '검사 시점',
@@ -273,7 +266,6 @@ export default {
   'config.sectionAliases.runs': '병렬, 작업자, 워커, 빌드 태그, 재시도, parallel, workers, build tag, retries',
   'config.sectionAliases.cache': '캐시 폴더, 캐시 디렉터리, cache dir, cache directory',
   'config.sectionAliases.video': '동영상, 녹화, 비디오, video, record, recording',
-  'config.sectionAliases.recording': '녹화, 동영상, 비디오, record, video',
   'config.sectionAliases.accessibility': '접근성, 웹 접근성, a11y, wcag',
   'config.sectionAliases.logCapture':
     '콘솔 로그, 네트워크 로그, 로그 수집, console capture, network capture',

@@ -20,7 +20,6 @@ export default {
   'config.sections.runs': 'Exécutions',
   'config.sections.cache': 'Cache',
   'config.sections.video': 'Vidéo',
-  'config.sections.recording': 'Enregistrement',
   'config.sections.accessibility': 'Accessibilité',
   'config.sections.logCapture': 'Capture des journaux',
   'config.sections.testDiscovery': 'Découverte des tests',
@@ -181,13 +180,6 @@ export default {
     'Quels tests conservent la vidéo de leur session. Les vidéos restent sur cette machine. Une suite ou un test peut définir son propre réglage.',
   'config.cacheField.enabled': 'Réutiliser les actions en cache',
   'config.cacheField.dir': 'Dossier du cache',
-  'config.recordingField.enabled': 'Enregistrer une vidéo',
-  'config.recordingField.keepFailuresOnly':
-    'Conserver uniquement les enregistrements des tests échoués',
-  'config.recordingFieldHelp.enabled':
-    'Enregistre une vidéo de chaque test. Les enregistrements restent sur cette machine.',
-  'config.recordingFieldHelp.keepFailuresOnly':
-    'Utile pour la CI et les grandes suites. Les tests réussis s’ouvrent alors sur l’onglet Images.',
   'config.accessibilityField.enabled': 'Vérifier l’accessibilité',
   'config.accessibilityField.standard': 'Norme',
   'config.accessibilityField.runAfter': 'Exécuter les vérifications',
@@ -286,7 +278,6 @@ export default {
   'config.sectionAliases.cache':
     'cache, dossier du cache, répertoire du cache, cache dir, cache directory',
   'config.sectionAliases.video': 'vidéo, enregistrement, enregistrer, video, record, recording',
-  'config.sectionAliases.recording': 'enregistrement, enregistrer, vidéo, record, video',
   'config.sectionAliases.accessibility': 'accessibilité, a11y, wcag',
   'config.sectionAliases.logCapture':
     'journaux, capture de la console, capture réseau, console capture, network capture',

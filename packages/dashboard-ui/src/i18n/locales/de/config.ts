@@ -20,7 +20,6 @@ export default {
   'config.sections.runs': 'Läufe',
   'config.sections.cache': 'Cache',
   'config.sections.video': 'Video',
-  'config.sections.recording': 'Aufzeichnung',
   'config.sections.accessibility': 'Barrierefreiheit',
   'config.sections.logCapture': 'Protokollerfassung',
   'config.sections.testDiscovery': 'Testerkennung',
@@ -185,12 +184,6 @@ export default {
     'Welche Tests das Video ihrer Sitzung behalten. Videos bleiben auf diesem Rechner. Eine Suite oder ein Test kann einen eigenen Wert festlegen.',
   'config.cacheField.enabled': 'Zwischengespeicherte Aktionen wiederverwenden',
   'config.cacheField.dir': 'Cache-Ordner',
-  'config.recordingField.enabled': 'Video aufzeichnen',
-  'config.recordingField.keepFailuresOnly': 'Nur Aufzeichnungen fehlgeschlagener Tests behalten',
-  'config.recordingFieldHelp.enabled':
-    'Zeichnet von jedem Test ein Video auf. Aufzeichnungen bleiben auf diesem Rechner.',
-  'config.recordingFieldHelp.keepFailuresOnly':
-    'Nützlich für CI und große Suiten. Bestandene Tests öffnen dann auf dem Tab „Einzelbilder“.',
   'config.accessibilityField.enabled': 'Barrierefreiheit prüfen',
   'config.accessibilityField.standard': 'Standard',
   'config.accessibilityField.runAfter': 'Zeitpunkt der Prüfungen',
@@ -286,7 +279,6 @@ export default {
     'parallel, worker, workers, wiederholungen, build-tag, build tag, retries',
   'config.sectionAliases.cache': 'cache, cache-ordner, cache dir, cache directory',
   'config.sectionAliases.video': 'video, aufzeichnung, aufzeichnen, record, recording',
-  'config.sectionAliases.recording': 'aufzeichnung, aufzeichnen, video, record',
   'config.sectionAliases.accessibility': 'barrierefreiheit, a11y, wcag',
   'config.sectionAliases.logCapture':
     'konsole, netzwerk, protokolle, console capture, network capture',

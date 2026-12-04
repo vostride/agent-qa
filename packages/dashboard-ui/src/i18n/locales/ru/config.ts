@@ -20,7 +20,6 @@ export default {
   'config.sections.runs': 'Запуски',
   'config.sections.cache': 'Кеш',
   'config.sections.video': 'Видео',
-  'config.sections.recording': 'Запись',
   'config.sections.accessibility': 'Доступность',
   'config.sections.logCapture': 'Сбор журналов',
   'config.sections.testDiscovery': 'Поиск тестов',
@@ -178,12 +177,6 @@ export default {
     'Какие тесты хранят видео своего сеанса. Видео остаются на этом компьютере. Набор или тест может задать своё значение.',
   'config.cacheField.enabled': 'Повторно использовать сохранённые действия',
   'config.cacheField.dir': 'Папка кеша',
-  'config.recordingField.enabled': 'Записывать видео',
-  'config.recordingField.keepFailuresOnly': 'Хранить записи только проваленных тестов',
-  'config.recordingFieldHelp.enabled':
-    'Записывать видео каждого теста. Записи остаются на этом компьютере.',
-  'config.recordingFieldHelp.keepFailuresOnly':
-    'Удобно для CI и больших наборов. Пройденные тесты тогда открываются на вкладке «Кадры».',
   'config.accessibilityField.enabled': 'Проверять доступность',
   'config.accessibilityField.standard': 'Стандарт',
   'config.accessibilityField.runAfter': 'Когда проверять',
@@ -278,7 +271,6 @@ export default {
     'параллельно, исполнители, метка сборки, повторы, parallel, workers, build tag, retries',
   'config.sectionAliases.cache': 'кеш, папка кеша, cache dir, cache directory',
   'config.sectionAliases.video': 'видео, запись, video, record, recording',
-  'config.sectionAliases.recording': 'запись, видео, record, video',
   'config.sectionAliases.accessibility': 'доступность, a11y, wcag',
   'config.sectionAliases.logCapture':
     'журналы консоли, сетевые журналы, console capture, network capture',

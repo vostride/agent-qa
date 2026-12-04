@@ -29,7 +29,6 @@ export type ConfigSectionId =
   | 'runs'
   | 'cache'
   | 'video'
-  | 'recording'
   | 'accessibility'
   | 'log-capture'
   | 'test-discovery'
@@ -55,7 +54,6 @@ export const CONFIG_SECTION_IDS = [
   'runs',
   'cache',
   'video',
-  'recording',
   'accessibility',
   'log-capture',
   'test-discovery',
@@ -77,7 +75,6 @@ export const CONFIG_SECTIONS = {
     'runs',
     'cache',
     'video',
-    'recording',
     'accessibility',
     'log-capture',
   ],
@@ -101,7 +98,6 @@ export const CONFIG_SECTION_ALIASES = textTable({
   runs: () => wordsOf(t('config.sectionAliases.runs')),
   cache: () => wordsOf(t('config.sectionAliases.cache')),
   video: () => wordsOf(t('config.sectionAliases.video')),
-  recording: () => wordsOf(t('config.sectionAliases.recording')),
   accessibility: () => wordsOf(t('config.sectionAliases.accessibility')),
   'log-capture': () => wordsOf(t('config.sectionAliases.logCapture')),
   'test-discovery': () => wordsOf(t('config.sectionAliases.testDiscovery')),
@@ -179,7 +175,7 @@ export const LEGACY_CONFIG_LINKS = {
   'use:browser': { tab: 'execution', section: 'browser' },
   'use:timeouts': { tab: 'execution', section: 'timeouts' },
   'services:cache': { tab: 'execution', section: 'cache' },
-  'services:recording': { tab: 'execution', section: 'recording' },
+  'services:recording': { tab: 'execution', section: 'video' },
   'services:accessibility': { tab: 'execution', section: 'accessibility' },
   'use:log-capture': { tab: 'execution', section: 'log-capture' },
   'workspace:discovery': { tab: 'project', section: 'test-discovery' },
