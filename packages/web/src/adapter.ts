@@ -4,6 +4,8 @@ import type {
   ActionResult,
   ConsoleLogEntry,
   ExecuteOptions,
+  FreshAttemptHooks,
+  FreshAttemptResult,
   LiveStreamCapability,
   MemberLeakUndo,
   NetworkLogEntry,
@@ -133,6 +135,16 @@ async function settlesWithin(step: () => unknown, ms: number | undefined): Promi
 
 // The reset that removes a throttle set through a page's CDP session.
 const NO_THROTTLE = { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }
+
+function attemptUnavailable(reason: string): FreshAttemptResult {
+  return {
+    ok: false,
+    outcome: {
+      cause: 'session-unavailable',
+      message: `No browser could be started for this attempt. ${reason}`,
+    },
+  }
+}
 
 // The loop masks this metadata, moves it onto `operationEvidence` and drops both keys.
 function withOperationMetadata(result: ActionResult, captured: CapturedOperations | undefined): ActionResult {
@@ -576,12 +588,13 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       Object.defineProperty(navigator, 'webdriver', { get: () => false })
     })
 
-    this.page = await this.newRestoredPage(reused === undefined ? undefined : viewport)
+    const page = await this.newRestoredPage(reused === undefined ? undefined : viewport)
+    this.setActivePage(page)
     if (remote !== undefined) {
-      const platform = await this.page.evaluate(() => navigator.platform)
+      const platform = await page.evaluate(() => navigator.platform)
       this.remoteIsMac = /^Mac/.test(platform)
     }
-    this.attachLogListeners(this.page)
+    this.attachLogListeners(page)
 
     if (remote !== undefined) {
       // Headedness is the remote's, so the clipboard is never read back there.
@@ -1160,6 +1173,38 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     this.dialogArm = null
     if (arm === null) return
     try { arm.page.off('dialog', arm.handler) } catch { /* the page is gone */ }
+  }
+
+  // Starts the next attempt on a browser launched here: the failed attempt's context closes with
+  // its pages, storage, routes and arms, and a new one opens from the kept config. The browser
+  // stays. It throws nothing: what cannot be had answers a typed failure.
+  async startFreshAttempt(_hooks?: FreshAttemptHooks): Promise<FreshAttemptResult> {
+    if (this.setupConfig === undefined) return attemptUnavailable('The adapter was never set up.')
+    if (this.remote !== undefined) {
+      return attemptUnavailable('A remote browser cannot be started again for an attempt yet.')
+    }
+    if (this.disconnected || this.browser === null) return attemptUnavailable('The browser closed.')
+    await this.endContext()
+    try {
+      await this.openSession()
+      return { ok: true, sessionReplaced: false }
+    } catch (error) {
+      return attemptUnavailable(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  // The context's release, then its close, each best-effort; what was bound to it is dropped.
+  private async endContext(): Promise<void> {
+    const context = this.context
+    try { await this.releaseContextState(context) } catch { /* best-effort */ }
+    if (context !== null && !this.disconnected) {
+      try { await context.close() } catch { /* best-effort */ }
+    }
+    this.context = null
+    this.page = null
+    this.webdriverScript = undefined
+    this.operationCapture = null
+    this.operationCaptureSupport = undefined
   }
 
   get isBrowserDisconnected(): boolean {
