@@ -1,15 +1,10 @@
 import { z } from 'zod'
-import ms from 'ms'
 import { isCanonicalHookId, isCanonicalTestId } from '@vostride/agent-qa-ids'
+import { DurationString } from './primitives.js'
 import { retiredStepKeyScan, retiredTestKeyScan, retiredUseKeyScan } from './retired-keys.js'
 import { UseOverrideSchema } from './use-schema.js'
 
-const OptionalDuration = z.string()
-  .refine((v) => ms(v as ms.StringValue) !== undefined, {
-    error: 'Invalid duration format (e.g., "30s", "5m", "1h")',
-  })
-  .transform((v) => ms(v as ms.StringValue) as number)
-  .optional()
+const OptionalDuration = DurationString.optional()
 
 export const CaptureConfigSchema = z.strictObject({
   variable: z.string(),

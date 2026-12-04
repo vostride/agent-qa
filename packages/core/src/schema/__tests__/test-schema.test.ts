@@ -181,6 +181,14 @@ describe('removed step fields', () => {
     expect(result.success).toBe(true)
     expect(result.data?.steps[0]).toEqual({ step: 'Pay', timeout: 15000 })
   })
+
+  it("a step's empty timeout is refused", () => {
+    const result = TestDefinitionSchema.safeParse(
+      makeTestDefinition({ steps: [{ step: 'Pay', timeout: '' }] }),
+    )
+
+    expect(result.success).toBe(false)
+  })
 })
 
 describe('removed meta block', () => {
@@ -214,7 +222,7 @@ describe('removed meta block', () => {
   })
 
   it('any other timeout gets the form to write and none of its value', () => {
-    for (const timeout of ['soon', 5]) {
+    for (const timeout of ['soon', '', 5]) {
       expect(issuesOf({ timeout }), JSON.stringify(timeout)).toEqual(refusal('meta.timeout', TIMEOUT_FORM))
     }
   })

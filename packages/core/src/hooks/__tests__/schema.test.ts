@@ -72,6 +72,17 @@ describe('HookDefinitionSchema', () => {
     expect(result.success).toBe(false)
   })
 
+  it('rejects an empty timeout', () => {
+    const result = HookDefinitionSchema.safeParse({
+      id: 'h_amber-birch-coral-delta-ember-falcon-garden-harbor-island-jungle',
+      name: 'Empty Timeout',
+      runtime: 'bash',
+      file: 'run.sh',
+      timeout: '',
+    })
+    expect(result.success).toBe(false)
+  })
+
   it('transforms human-readable timeout "30s" to 30000', () => {
     const result = HookDefinitionSchema.safeParse({
       id: 'h_amber-birch-coral-delta-ember-falcon-garden-harbor-island-jungle',
