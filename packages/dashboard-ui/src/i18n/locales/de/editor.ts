@@ -46,6 +46,10 @@ export default {
   'editor.yaml.use.mobile': 'Verhalten des App-Zustands bei nativen Mobil-Apps',
   'editor.yaml.use.mobile.appState':
     'App-Daten bei Läufen nativer Mobil-Apps behalten oder zurücksetzen',
+  'editor.yaml.use.retries':
+    'Wie oft ein fehlgeschlagener Lauf wiederholt wird: eine ganze Zahl, 0 oder mehr',
+  'editor.yaml.use.video':
+    'Welche Tests das Video ihrer Sitzung behalten: always, on-failure oder never',
   'editor.yaml.meta': 'Metadaten des Tests',
   'editor.yaml.meta.timeout': 'Timeout-Überschreibung auf Testebene (z. B. "1m", "5m")',
   'editor.yaml.meta.retries': 'Anzahl der Wiederholungen bei einem Fehlschlag',
@@ -165,6 +169,10 @@ export default {
   'editor.settings.execution': 'Ausführung',
   'editor.settings.parallel': 'Parallel',
   'editor.settings.retries': 'Wiederholungen',
+  'editor.settings.video': 'Video',
+  'editor.settings.video.always': 'Jeder Test',
+  'editor.settings.video.onFailure': 'Nicht bestandene Tests',
+  'editor.settings.video.never': 'Kein Test',
   'editor.settings.record': 'Aufzeichnen',
   'editor.steps.cancelling': 'Wird abgebrochen',
   'editor.steps.timeoutSummary': 'TIMEOUT: {{timeout}}',

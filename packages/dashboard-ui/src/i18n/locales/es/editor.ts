@@ -48,6 +48,10 @@ export default {
   'editor.yaml.use.mobile': 'Comportamiento del estado de la aplicación móvil nativa',
   'editor.yaml.use.mobile.appState':
     'Conservar o restablecer los datos de la aplicación en las ejecuciones de aplicaciones móviles nativas',
+  'editor.yaml.use.retries':
+    'Cuántas veces se reintenta una ejecución fallida: un número entero, 0 o más',
+  'editor.yaml.use.video':
+    'Qué pruebas conservan el video de su sesión: always, on-failure o never',
   'editor.yaml.meta': 'Metadatos de la prueba',
   'editor.yaml.meta.timeout':
     'Sustitución del tiempo límite en la prueba (por ejemplo, "1m", "5m")',
@@ -172,6 +176,10 @@ export default {
   'editor.settings.execution': 'Ejecución',
   'editor.settings.parallel': 'En paralelo',
   'editor.settings.retries': 'Reintentos',
+  'editor.settings.video': 'Video',
+  'editor.settings.video.always': 'Todas las pruebas',
+  'editor.settings.video.onFailure': 'Pruebas no aprobadas',
+  'editor.settings.video.never': 'Ninguna prueba',
   'editor.settings.record': 'Grabar',
   'editor.steps.cancelling': 'Cancelando',
   'editor.steps.timeoutSummary': 'TIEMPO LÍMITE: {{timeout}}',
