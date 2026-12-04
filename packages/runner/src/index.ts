@@ -395,6 +395,7 @@ export type {
   MemberTest,
   MemberStepSpec,
   MemberRunConfig,
+  AttemptStart,
   RunJsHandler,
   AppiumScriptHandler,
   AccessibilityCheckHandler,

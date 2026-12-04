@@ -214,6 +214,10 @@ export interface MemberRunConfig {
   retries?: number
   // Runs once a test has passed, before its video is settled. The result it returns is the member's.
   afterPass?: (result: TestResult) => Promise<TestResult>
+  // Runs at the top of every attempt; a failed answer is that attempt's result and no step runs.
+  beginAttempt?: (attempt: number) => Promise<AttemptStart>
+  // Runs after every attempt that began, once its video is settled; a throw is ignored.
+  endAttempt?: (attempt: number, result: TestResult) => Promise<void>
   plannerConfig?: PlannerConfig
   logger?: LoopLogger
   logCapture?: { console?: boolean; network?: boolean }
@@ -230,6 +234,10 @@ export interface MemberRunConfig {
   executeStep?: typeof defaultExecuteStep
   extractorFactory?: (model: LanguageModel | undefined, method: string) => VariableExtractor
 }
+
+export type AttemptStart =
+  | { hookSetupVars?: Record<string, string> }
+  | { failed: TestResult }
 
 interface RerunContext {
   attempt: number
@@ -1116,8 +1124,19 @@ export async function runMemberTest(
       })
     }
     const rerunContext: RerunContext | undefined = attempt > 0 ? { attempt, previousFailureSummary } : undefined
-    const { result: attemptResult, recording } =
-      await runMemberAttempt(member, config, toolSchemaDigest, rerunContext)
+    const start = config.beginAttempt ? await config.beginAttempt(attempt) : undefined
+    let attemptResult: TestResult
+    let recording: AttemptRecording
+    if (start && 'failed' in start) {
+      attemptResult = start.failed
+      recording = { state: 'absent', reason: 'not-captured' }
+    } else {
+      const attemptConfig = start?.hookSetupVars !== undefined
+        ? { ...config, hookSetupVars: start.hookSetupVars }
+        : config
+      ;({ result: attemptResult, recording } =
+        await runMemberAttempt(member, attemptConfig, toolSchemaDigest, rerunContext))
+    }
     const passedAttempt = attemptResult.status === 'passed'
     const result = passedAttempt && config.afterPass
       ? await config.afterPass(attemptResult)
@@ -1128,6 +1147,11 @@ export async function runMemberTest(
     const plainPass = deriveMemberOutcome(result) === 'passed'
     const entry = settleMemberRecording(recording, config,
       willRetry || (config.video === 'on-failure' && plainPass))
+    if (config.endAttempt) {
+      try {
+        await config.endAttempt(attempt, result)
+      } catch {}
+    }
 
     if (passedAttempt) {
       return {
