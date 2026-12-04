@@ -152,7 +152,7 @@ export class LiveNavigationTimeoutRefusedError extends Error {
 
 const LIVE_LIMIT_LEAVES = ['maxActions', 'maxPlanningTurns'] as const
 type LiveLimitLeaf = (typeof LIVE_LIMIT_LEAVES)[number]
-type EntityUseSchema = typeof TestDefinitionSchema.shape.use | typeof SuiteDefinitionSchema.shape.use
+type EntityUseSchema = typeof TestDefinitionSchema.out.shape.use | typeof SuiteDefinitionSchema.shape.use
 
 function shownLimitValue(value: unknown): string {
   return typeof value === 'number' ? String(value) : JSON.stringify(value) ?? String(value)
@@ -211,12 +211,12 @@ export async function resolveLivePlannerLimits(
   readers: LiveEntityDefinitionReaders,
 ): Promise<PlannerLimits> {
   const config = configManager === undefined ? {} : await readConfigValues(configManager)
-  refuseInvalidLimits('project config', config.use, projectLeafIssue, () => TestDefinitionSchema.shape.use)
+  refuseInvalidLimits('project config', config.use, projectLeafIssue, () => TestDefinitionSchema.out.shape.use)
   const uses: unknown[] = []
   for (const entity of ([] as EntityRef[]).concat(entities ?? [])) {
     const use = await readEntityUse(entity, readers)
     const schema = (): EntityUseSchema =>
-      entity.type === 'suite' ? SuiteDefinitionSchema.shape.use : TestDefinitionSchema.shape.use
+      entity.type === 'suite' ? SuiteDefinitionSchema.shape.use : TestDefinitionSchema.out.shape.use
     refuseInvalidLimits(`${entity.type} file ${entity.id}`, use, (key, value) => useLeafIssue(schema(), key, value), schema)
     uses.push(use)
   }

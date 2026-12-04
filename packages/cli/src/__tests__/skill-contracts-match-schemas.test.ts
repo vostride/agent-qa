@@ -149,7 +149,7 @@ describe('the contracts reference matches the schemas', () => {
   })
 
   it('every other key list in both copies equals the schema it describes', () => {
-    const test = splitOf(TestDefinitionSchema)
+    const test = splitOf(TestDefinitionSchema.out)
     const suite = splitOf(SuiteDefinitionSchema)
     for (const copy of CONTRACTS_COPIES) {
       const { config, test: testLists, suite: suiteLists, hooks } = readContracts(copy)
