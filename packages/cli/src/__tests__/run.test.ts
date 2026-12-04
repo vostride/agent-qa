@@ -784,10 +784,23 @@ afterAll(async () => {
     .map((file) => rm(join(tmpdir(), file), { force: true })))
 })
 
-// The runner hands a passed result to the run config's afterPass step and returns what it gives back.
+interface AttemptSeams {
+  beginAttempt?: (attempt: number) => Promise<{ failed?: unknown }>
+  afterPass?: (passed: unknown) => unknown
+  endAttempt?: (attempt: number, result: unknown) => Promise<void>
+}
+
+// One attempt as the runner runs it: the begin, then its failed result or the passed result handed
+// to afterPass, then the end with that result, which is returned.
 function mockPassedMemberRun(result: Record<string, unknown>) {
-  mockRunMemberTest.mockImplementation(async (_member: unknown, config: { afterPass?: (passed: unknown) => unknown }) =>
-    config.afterPass ? config.afterPass(result) : result)
+  mockRunMemberTest.mockImplementation(async (_member: unknown, config: AttemptSeams) => {
+    const start = await config.beginAttempt?.(0)
+    const attempt = start?.failed !== undefined
+      ? start.failed
+      : config.afterPass ? await config.afterPass(result) : result
+    await config.endAttempt?.(0, attempt)
+    return attempt
+  })
 }
 
 async function runCommand(...args: string[]) {
@@ -1385,7 +1398,7 @@ describe('run command — auth state consumption', () => {
         variables: {},
       }]]),
     })
-    mockRunMemberTest.mockResolvedValue({
+    mockPassedMemberRun({
       name: 'Test One',
       filePath: 'tests/auth.yaml',
       status: 'passed',
@@ -2937,7 +2950,7 @@ describe('run command — reporter integration', () => {
     expect(memberResult.status).toBe('cancelled')
   })
 
-  it('fails the run before execution when a setup hook fails', async () => {
+  it('fails the run when a setup hook fails', async () => {
     const runId = freshRunId('setup')
     mockGenerateRunId.mockReturnValue(runId)
     const { rootDir, testPath, configPath } = await createTempSuiteWorkspace()
@@ -2963,11 +2976,12 @@ describe('run command — reporter integration', () => {
         error: 'setup failed',
       }]]),
     })
+    mockPassedMemberRun({ name: 'Test One', filePath: testPath, status: 'passed', steps: [], duration: 1 })
 
     await runCommandWithGlobalArgs(['--config', configPath], testPath)
 
-    // A per-test setup-hook failure short-circuits before the member executes and fails the run.
-    expect(mockRunMemberTest).not.toHaveBeenCalled()
+    // The failed setup hook is the attempt's result, so the passed result is never reached.
+    expect(mockRunHooks).toHaveBeenCalledTimes(1)
     expect(exitSpy).toHaveBeenCalledWith(1)
   })
 

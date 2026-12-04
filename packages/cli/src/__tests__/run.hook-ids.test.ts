@@ -488,12 +488,21 @@ beforeEach(async () => {
       ['Auth Hook', { success: true, duration: 5, stdout: '', stderr: '', variables: {}, error: undefined }],
     ]),
   })
-  mockRunMemberTest.mockResolvedValue({
-    name: 'Hook identity test',
-    filePath: 'tests/hook-id.yaml',
-    status: 'passed',
-    steps: [],
-    duration: 1,
+  // One attempt as the runner runs it: the begin, the passed result, then the end.
+  mockRunMemberTest.mockImplementation(async (_member: unknown, config: {
+    beginAttempt?: (attempt: number) => Promise<{ failed?: unknown }>
+    endAttempt?: (attempt: number, result: unknown) => Promise<void>
+  }) => {
+    const start = await config.beginAttempt?.(0)
+    const result = start?.failed ?? {
+      name: 'Hook identity test',
+      filePath: 'tests/hook-id.yaml',
+      status: 'passed',
+      steps: [],
+      duration: 1,
+    }
+    await config.endAttempt?.(0, result)
+    return result
   })
 
   exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {
