@@ -142,7 +142,8 @@ describe('the config init writes', () => {
 
       expect(parsed.services?.cache?.dir).toBe('.agent-qa/cache')
       expect(parsed.services?.authState?.dir).toBe('.agent-qa/auth-states')
-      expect(parsed.services?.recording?.enabled).toBe(true)
+      expect(parsed.use?.video).toBe('always')
+      expect(parsed.use?.retries).toBe(0)
       expect(parsed.services?.vision?.screenshotSize).toBe(SCREENSHOT_SIZE_BYTES)
       expect(parsed.services?.vision?.effectiveResolution).toBe(768)
       expect(parsed.knowledge.dir).toBe('agent-qa-knowledge')
