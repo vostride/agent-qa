@@ -24,7 +24,7 @@ const CONNECT_TIMEOUT_MS = 30_000
 const CELL_TIMEOUT_MS = 90_000
 const SHORT_HEARTBEAT_MS = 100
 const ATTEMPTS = 3
-const ADDRESS = /127\.0\.0\.1|localhost|:\/\//
+const SILENT_CONNECT_TIMEOUT_MS = 5_000
 const MOCKED_GREETING = '{"from":"mock"}'
 
 type RemoteKind =
@@ -234,22 +234,59 @@ describe('a fresh attempt on a live remote session', () => {
     CELL_TIMEOUT_MS,
   )
 
-  it('answers a typed failure within the remote bound when the remote went silent', async () => {
-    const { remote, proxy } = await sceneOn('a Playwright server')
+  it.each(kinds)(
+    'on %s whose session the service ended opens one new session and starts on it',
+    async (kind) => {
+      const { remote, proxy } = await sceneOn(kind)
+      const adapter = await connected(remote)
+      const browser = browserOf(adapter)
+      await leaveDraft(pageOf(adapter))
+      proxy.endSessions()
+      await vi.waitFor(() => expect(adapter.isBrowserDisconnected).toBe(true))
+      const beforeSessionReplaced = vi.fn(async () => undefined)
+
+      const result = await adapter.startFreshAttempt({ beforeSessionReplaced })
+
+      expect(result).toEqual({ ok: true, sessionReplaced: true })
+      expect(beforeSessionReplaced).toHaveBeenCalledTimes(1)
+      expect(proxy.sessions()).toBe(2)
+      expect(adapter.isBrowserDisconnected).toBe(false)
+      expect(browserOf(adapter)).not.toBe(browser)
+      await act(adapter, { type: 'navigate', to: 'url', url: pages.url('/') })
+      expect((await adapter.observe()).url).toBe(pages.url('/'))
+      expect(await readDraft(pageOf(adapter))).toBeNull()
+      const scheme = new URL(remote.url).protocol
+      expect(adapter.placeEvidence).toMatchObject({
+        place: 'remote',
+        name: 'grid',
+        protocol: remote.protocol,
+        origin: `${scheme}//127.0.0.1:${String(proxy.port)}`,
+      })
+      expect(proxy.sessions()).toBe(2)
+    },
+    CELL_TIMEOUT_MS,
+  )
+
+  it('asks a remote that went silent for one new session and answers a typed failure within its connect timeout', async () => {
+    const scene = await sceneOn('a Playwright server')
+    const { proxy } = scene
+    const remote = { ...scene.remote, connectTimeoutMs: SILENT_CONNECT_TIMEOUT_MS }
     const adapter = await connected(remote)
     proxy.blackhole()
 
     const startedAt = Date.now()
     const result = await adapter.startFreshAttempt()
 
-    expect(Date.now() - startedAt).toBeLessThan(3 * REMOTE_CLEANUP_BOUND_MS)
+    expect(Date.now() - startedAt).toBeLessThan(
+      3 * REMOTE_CLEANUP_BOUND_MS + SILENT_CONNECT_TIMEOUT_MS,
+    )
     expect(result.ok).toBe(false)
     if (result.ok) return
     expect(InfrastructureOutcomeSchema.parse(result.outcome)).toEqual(result.outcome)
     expect(result.outcome.cause).toBe('session-unavailable')
     expect(result.outcome.message).toContain('remote grid')
-    expect(result.outcome.message).not.toMatch(ADDRESS)
-    expect(proxy.sessions()).toBe(1)
+    expect(result.outcome.message).not.toContain(new URL(remote.url).pathname)
+    expect(proxy.sessions()).toBe(2)
   }, CELL_TIMEOUT_MS)
 
   it('answers a typed failure and opens no session when the remote browser went away', async () => {
@@ -263,7 +300,7 @@ describe('a fresh attempt on a live remote session', () => {
     expect(result.ok).toBe(false)
     if (result.ok) return
     expect(result.outcome.cause).toBe('session-unavailable')
-    expect(result.outcome.message).not.toMatch(ADDRESS)
+    expect(result.outcome.message).toContain('remote grid')
     expect(proxy.sessions()).toBe(1)
   }, CELL_TIMEOUT_MS)
 

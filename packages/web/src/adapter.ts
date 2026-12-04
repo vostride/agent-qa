@@ -368,15 +368,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       if (!(scrubbed instanceof RemoteRefusalError)) throw scrubbed
       throw this.options.refusalMemory?.remember(remote.name, scrubbed) ?? scrubbed
     }
-    if (this.lease !== undefined) {
-      let started: { link?: string } = {}
-      try {
-        started = await this.lease.started({})
-      } catch {
-        // A plugin's started is a courtesy; the session it leased is already open.
-      }
-      this.link = started.link ?? this.lease.link
-    }
+    await this.takeLeaseLink()
   }
 
   private keptConfig(): PlatformConfig {
@@ -1204,12 +1196,13 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   // Starts the next attempt: the failed attempt's context closes with its pages, storage, routes
   // and arms, and a new one opens from the kept config. A browser launched here stays when it is
   // live; a dead one, or one whose context will not open, is launched again once. A live remote
-  // session is kept and only its context is replaced. It throws nothing: a browser or context that
-  // cannot be had answers a typed failure.
-  async startFreshAttempt(_hooks?: FreshAttemptHooks): Promise<FreshAttemptResult> {
+  // session is kept and only its context is replaced; a remote session that is gone is replaced by
+  // one new session. It throws nothing: a browser, context or session that cannot be had answers a
+  // typed failure.
+  async startFreshAttempt(hooks?: FreshAttemptHooks): Promise<FreshAttemptResult> {
     if (this.setupConfig === undefined) return attemptUnavailable('The adapter was never set up.')
     const remote = this.remote
-    if (remote !== undefined) return this.freshRemoteAttempt(remote)
+    if (remote !== undefined) return this.freshRemoteAttempt(remote, hooks)
     await this.endContext()
     // The latched flag, not isConnected(), which can lag the disconnect.
     if (!this.disconnected && this.browser !== null) {
@@ -1232,26 +1225,107 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   // A remote session is billed and limited, so a live one is kept and only its context is new:
   // the hook for a replaced session is not called. A reused default context is reset in place,
   // since closing it drops the service's whole connection. A silent remote may never answer, so
-  // the end of the old context and the opening of the new one each run inside the remote bound.
-  private async freshRemoteAttempt(remote: RemoteBrowserConfig): Promise<FreshAttemptResult> {
+  // the end of the old context runs inside the remote bound, and the opening of the new one gets
+  // the remote's connect timeout, as the first open did. A half that fails or runs out counts as
+  // the session gone.
+  private async freshRemoteAttempt(
+    remote: RemoteBrowserConfig,
+    hooks: FreshAttemptHooks | undefined,
+  ): Promise<FreshAttemptResult> {
     // The latched flags, not isConnected(), which can lag the disconnect.
     const gone = this.browser === null || this.disconnected || this.leaseEnded !== undefined
+    const halves: Promise<unknown>[] = []
+    const half = (step: () => Promise<void>, ms: number): Promise<boolean> => {
+      const running = step()
+      halves.push(running)
+      return settlesWithin(() => running, ms)
+    }
     if (!gone) {
       this.heartbeat?.stop()
       this.heartbeat = undefined
+      const openMs = remote.connectTimeoutMs
       const fresh = this.ownsContext
-        ? (await settlesWithin(() => this.endContext(), REMOTE_CLEANUP_BOUND_MS)) &&
-          (await settlesWithin(() => this.openSession(), REMOTE_CLEANUP_BOUND_MS))
-        : (await settlesWithin(() => this.resetReusedContext(), REMOTE_CLEANUP_BOUND_MS)) &&
-          (await settlesWithin(() => this.readySession(), REMOTE_CLEANUP_BOUND_MS))
+        ? (await half(() => this.endContext(), REMOTE_CLEANUP_BOUND_MS)) &&
+          (await half(() => this.openSession(), openMs))
+        : (await half(() => this.resetReusedContext(), REMOTE_CLEANUP_BOUND_MS)) &&
+          (await half(() => this.readySession(), openMs))
       if (fresh) return { ok: true, sessionReplaced: false }
     }
-    return attemptUnavailable(
-      scrubRemoteEndpoint(
-        `The session on remote ${remote.name} is gone, and a new one cannot be opened for an attempt yet.`,
-        remote,
-      ),
-    )
+    return this.replaceRemoteSession(remote, hooks, halves)
+  }
+
+  // One new session, never a second: the caller marks the old one in its hook, the old one is
+  // given up and its lease released, and only then is a new one connected or leased.
+  private async replaceRemoteSession(
+    remote: RemoteBrowserConfig,
+    hooks: FreshAttemptHooks | undefined,
+    halves: readonly Promise<unknown>[],
+  ): Promise<FreshAttemptResult> {
+    const beforeSessionReplaced = hooks?.beforeSessionReplaced
+    if (beforeSessionReplaced !== undefined) {
+      await settlesWithin(() => beforeSessionReplaced(), REMOTE_CLEANUP_BOUND_MS)
+    }
+    await this.giveUpRemoteSession(halves)
+    try {
+      await this.openBrowser()
+      const opened = this.remote ?? remote
+      await withinConnectTimeout(this.openSession(), opened, this.pluginConnect)
+    } catch {
+      await this.giveUpRemoteSession([])
+      return attemptUnavailable(
+        scrubRemoteEndpoint(
+          `The session on remote ${remote.name} is gone, and no new session could be had for this attempt.`,
+          remote,
+        ),
+      )
+    }
+    await this.takeLeaseLink()
+    return { ok: true, sessionReplaced: true }
+  }
+
+  // Ends what was bound to the remote session and its lease, as cleanup does, and keeps the config
+  // so a new session can be opened. Steps a silent remote never answers share the cleanup's bound.
+  private async giveUpRemoteSession(halves: readonly Promise<unknown>[]): Promise<void> {
+    this.unregisterRelease?.()
+    this.unregisterRelease = undefined
+    this.unwatchLease?.()
+    this.unwatchLease = undefined
+    this.heartbeat?.stop()
+    this.heartbeat = undefined
+    this.heartbeatSession = undefined
+    // Dropped first, so the old browser's late events cannot mark the new one.
+    const old = this.browser
+    this.browser = null
+    const release = this.releaseContextState(this.context).catch(() => undefined)
+    await withinBound(release, REMOTE_CLEANUP_BOUND_MS)
+    // On a connected browser close() only disconnects; a step still waiting on it then rejects.
+    const disconnect = old?.close() ?? Promise.resolve()
+    await withinBound(Promise.all([disconnect, release, ...halves]), REMOTE_CLEANUP_SETTLE_MS)
+    this.context = null
+    this.page = null
+    this.webdriverScript = undefined
+    this.operationCapture = null
+    this.operationCaptureSupport = undefined
+    this.place = undefined
+    this.remoteIsMac = undefined
+    const releaseLease = this.releaseLease
+    this.lease = undefined
+    this.link = undefined
+    this.releaseLease = undefined
+    if (releaseLease !== undefined) await withinBound(releaseLease(), REMOTE_CLEANUP_BOUND_MS)
+  }
+
+  // A plugin's started is a courtesy; the session it leased is already open.
+  private async takeLeaseLink(): Promise<void> {
+    const lease = this.lease
+    if (lease === undefined) return
+    let started: { link?: string } = {}
+    try {
+      started = await lease.started({})
+    } catch {
+      // The link then comes from the acquire's answer.
+    }
+    this.link = started.link ?? lease.link
   }
 
   // Resets a remote's reused default context without closing it: the context's release, agent-qa's
