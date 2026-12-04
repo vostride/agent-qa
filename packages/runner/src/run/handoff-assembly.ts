@@ -120,7 +120,7 @@ function maskStepNarration(evidence: StepEvidence, mask: MaskFn): StepEvidence {
   }
 }
 
-// `rootCause` and `quarantined` are stamped only when defined; `outcome` is never altered.
+// The optional keys are stamped only when defined; `outcome` is never altered.
 export function assemblePerTestOutcome(
   member: RunMemberDescriptor,
   result: TestResult,
@@ -196,6 +196,9 @@ export function assemblePerTestOutcome(
     ...(rerunOrigin !== undefined ? { rerunOrigin } : {}),
     ...(rootCause !== undefined ? { rootCause } : {}),
     ...(deps.quarantined === true ? { quarantined: true as const } : {}),
+    ...(result.infrastructure !== undefined
+      ? { infrastructure: maskPayloadStrings(result.infrastructure, deps.mask) }
+      : {}),
     // Retry counts ride the member, for passing and failing retries.
     ...(result.retryCount !== undefined && result.retryCount > 0
       ? { isRerun: true as const, rerunAttempt: result.retryCount }

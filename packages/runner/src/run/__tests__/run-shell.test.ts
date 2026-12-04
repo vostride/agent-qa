@@ -241,6 +241,33 @@ describe('run lifecycle emission (spec §2.2)', () => {
     expect(skipped).toContainEqual(expect.objectContaining({ testId: 'g1-b', outcome: 'skipped' }))
   })
 
+  it('a member whose session disconnected poisons its fail-fast group, and the rest are skipped', async () => {
+    const SENTENCE = 'The browser closed before this test finished.'
+    const disconnected: TestResult = {
+      ...failResult('g1-a', 'Target page, context or browser has been closed'),
+      failureSummary: SENTENCE,
+      infrastructure: { cause: 'session-disconnected', message: SENTENCE },
+    }
+    const calls: string[] = []
+    const members: RunMemberDescriptor[] = [
+      { testId: 'g1-a', name: 'group 1 test a', filePath: 'g1-a.test.ts', failFastGroup: 'g1' },
+      { testId: 'g1-b', name: 'group 1 test b', filePath: 'g1-b.test.ts', failFastGroup: 'g1' },
+      { testId: 'g2-a', name: 'group 2 test a', filePath: 'g2-a.test.ts', failFastGroup: 'g2' },
+    ]
+    const session = startRun(
+      baseConfig({ members, executor: scriptedExecutor({ 'g1-a': disconnected }, calls) }),
+    )
+    const events = drain(session)
+    await done(session)
+
+    expect(calls).toEqual(['g1-a', 'g2-a'])
+    const finished = events
+      .filter(e => e.type === 'testFinished')
+      .map(e => e.payload as { testId: string; outcome: string })
+    expect(finished).toContainEqual(expect.objectContaining({ testId: 'g1-a', outcome: 'failed' }))
+    expect(finished).toContainEqual(expect.objectContaining({ testId: 'g1-b', outcome: 'skipped' }))
+  })
+
   it('a member refused on its remote leaves its fail-fast group running, and each later member records its own refusal', async () => {
     const SENTENCE =
       'Remote grid (playwright ws://127.0.0.1:9) refused the credentials. Check its headers, query and basicAuth in registry.remotes.'
@@ -1052,6 +1079,34 @@ describe('enriched testStarted / testFinished payloads', () => {
     expect(JSON.stringify(payload)).not.toContain(SECRET)
   })
 
+  it('testFinished carries the result\'s infrastructure outcome with its message masked, and the handoff loads', async () => {
+    const sentence = `Remote grid ended the session while this test ran with ${SECRET}.`
+    const result: TestResult = {
+      name: 'a',
+      filePath: 'a.test.ts',
+      status: 'failed',
+      steps: [defaultStep({ status: 'failed' })],
+      duration: 5,
+      failureSummary: sentence,
+      infrastructure: { cause: 'session-disconnected', message: sentence },
+    }
+    const session = startRun(
+      baseConfig({ secretRedactor, members: [{ testId: 'a', name: 'test a', filePath: 'a.test.ts' }], executor: scriptedExecutor({ a: result }, []) }),
+    )
+    const events = drain(session)
+    const { handoff } = await done(session)
+
+    const finished = events.find(e => e.type === 'testFinished')!
+    const masked = 'Remote grid ended the session while this test ran with [secret:SECRET_QZ].'
+    expect((finished.payload as Record<string, unknown>).infrastructure).toEqual({
+      cause: 'session-disconnected',
+      message: masked,
+    })
+    expect(JSON.stringify(finished.payload)).not.toContain(SECRET)
+    const loaded = guardCompletedRunHandoff(JSON.parse(JSON.stringify(handoff)))
+    expect(loaded.tests[0]!.infrastructure).toEqual({ cause: 'session-disconnected', message: masked })
+  })
+
   it('a passing member with no failureSummary/retryCount leaves those testFinished fields absent', async () => {
     const session = startRun(baseConfig({ members: [{ testId: 'a', name: 'test a', filePath: 'a.test.ts' }], executor: scriptedExecutor({}, []) }))
     const events = drain(session)
@@ -1060,6 +1115,7 @@ describe('enriched testStarted / testFinished payloads', () => {
     const finished = events.find(e => e.type === 'testFinished')!
     expect(finished.payload).not.toHaveProperty('failureSummary')
     expect(finished.payload).not.toHaveProperty('retryCount')
+    expect(finished.payload).not.toHaveProperty('infrastructure')
     expect(JSON.parse(JSON.stringify(finished.payload))).toEqual(finished.payload)
   })
 })

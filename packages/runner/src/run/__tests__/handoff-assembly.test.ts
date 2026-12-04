@@ -273,6 +273,44 @@ describe('§A9 rootCause attach (presence rule)', () => {
   })
 })
 
+describe('the infrastructure outcome on the assembled outcome', () => {
+  const DROPPED = 'Remote grid ended the session while this test ran with token GRID_TOKEN.'
+
+  function disconnected(): TestResult {
+    return {
+      ...resultWithoutEvidence(),
+      status: 'failed',
+      failureSummary: DROPPED,
+      infrastructure: { cause: 'session-disconnected', message: DROPPED },
+    }
+  }
+
+  it('stamps the result\'s outcome, its message through the run mask', () => {
+    const outcome = assemblePerTestOutcome(member, disconnected(), 'failed', {
+      testIndex: 0,
+      scope,
+      buildOrdinal: 7,
+      mask: (text) => text.replaceAll('GRID_TOKEN', '[MASKED]'),
+    })
+
+    expect(outcome.infrastructure).toEqual({
+      cause: 'session-disconnected',
+      message: 'Remote grid ended the session while this test ran with token [MASKED].',
+    })
+  })
+
+  it('leaves the infrastructure key absent when the result has no outcome', () => {
+    const outcome = assemblePerTestOutcome(
+      member,
+      { ...resultWithoutEvidence(), status: 'failed', failureSummary: DROPPED },
+      'failed',
+      { testIndex: 0, scope, buildOrdinal: 7, mask: (text) => text },
+    )
+
+    expect('infrastructure' in outcome).toBe(false)
+  })
+})
+
 describe('stable test identity — filePath + human testName', () => {
   it('populates filePath and human testName from the descriptor on assembled outcomes', () => {
     const outcome = assemblePerTestOutcome(member, resultWithoutEvidence(), 'passed', {
