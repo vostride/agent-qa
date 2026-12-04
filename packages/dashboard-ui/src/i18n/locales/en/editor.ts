@@ -153,6 +153,8 @@ export default {
   'editor.settings.execution': 'Execution',
   'editor.settings.parallel': 'Parallel',
   'editor.settings.retries': 'Retries',
+  'editor.settings.retriesSuiteHint':
+    'Inside a suite this count does not apply: the suite is retried as a whole, on its own count.',
   'editor.settings.video': 'Video',
   'editor.settings.video.always': 'Every test',
   'editor.settings.video.onFailure': 'Tests that did not pass',

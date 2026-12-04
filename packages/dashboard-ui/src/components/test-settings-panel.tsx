@@ -627,6 +627,9 @@ export function TestSettingsPanel({ content, onChange, selectedTarget, isTest = 
             placeholder={ih(t, g?.retries ?? 0)}
             min={0}
           />
+          {isTest && (
+            <p className="col-span-2 text-[11px] text-muted-foreground">{t('editor.settings.retriesSuiteHint')}</p>
+          )}
         </div>
         <div className="space-y-0.5">
           <Label htmlFor={videoId} className="text-[11px] text-muted-foreground">{t('editor.settings.video')}</Label>
