@@ -19,6 +19,7 @@ export default {
   'config.sections.timeouts': 'Тайм-ауты',
   'config.sections.runs': 'Запуски',
   'config.sections.cache': 'Кеш',
+  'config.sections.video': 'Видео',
   'config.sections.recording': 'Запись',
   'config.sections.accessibility': 'Доступность',
   'config.sections.logCapture': 'Сбор журналов',
@@ -172,6 +173,9 @@ export default {
   'config.runsFieldHelp.retries':
     'Сколько раз заново запускается проваленный тест. Набор или тест может задать своё число.',
   'config.runsFieldHelp.buildTag': 'Имя тестируемой сборки приложения.',
+  'config.videoField.mode': 'Хранить видео',
+  'config.videoFieldHelp.mode':
+    'Какие тесты хранят видео своего сеанса. Видео остаются на этом компьютере. Набор или тест может задать своё значение.',
   'config.cacheField.enabled': 'Повторно использовать сохранённые действия',
   'config.cacheField.dir': 'Папка кеша',
   'config.recordingField.enabled': 'Записывать видео',
@@ -221,6 +225,9 @@ export default {
   'config.mobileField.appState': 'Состояние приложения',
   'config.mobileAppState.preserve': 'Сохранять данные приложения',
   'config.mobileAppState.reset': 'Сбрасывать данные приложения',
+  'config.videoMode.always': 'Все тесты',
+  'config.videoMode.onFailure': 'Непройденные тесты',
+  'config.videoMode.never': 'Ни один тест',
   'config.targetPlatform.web': 'Web',
   'config.targetEnvironment.local': 'Локальная',
   'config.targetEnvironment.shared': 'Общая',
@@ -270,6 +277,7 @@ export default {
   'config.sectionAliases.runs':
     'параллельно, исполнители, метка сборки, повторы, parallel, workers, build tag, retries',
   'config.sectionAliases.cache': 'кеш, папка кеша, cache dir, cache directory',
+  'config.sectionAliases.video': 'видео, запись, video, record, recording',
   'config.sectionAliases.recording': 'запись, видео, record, video',
   'config.sectionAliases.accessibility': 'доступность, a11y, wcag',
   'config.sectionAliases.logCapture':

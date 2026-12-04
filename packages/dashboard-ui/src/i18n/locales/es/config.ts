@@ -19,6 +19,7 @@ export default {
   'config.sections.timeouts': 'Tiempos límite',
   'config.sections.runs': 'Ejecuciones',
   'config.sections.cache': 'Caché',
+  'config.sections.video': 'Video',
   'config.sections.recording': 'Grabación',
   'config.sections.accessibility': 'Accesibilidad',
   'config.sections.logCapture': 'Captura de registros',
@@ -174,6 +175,9 @@ export default {
   'config.runsFieldHelp.retries':
     'Cuántas veces se vuelve a ejecutar una prueba fallida. Una suite o una prueba puede fijar su propio número.',
   'config.runsFieldHelp.buildTag': 'Identifica la compilación de la aplicación que se prueba.',
+  'config.videoField.mode': 'Conservar video',
+  'config.videoFieldHelp.mode':
+    'Qué pruebas conservan el video de su sesión. Los videos se quedan en este equipo. Una suite o una prueba puede fijar su propio valor.',
   'config.cacheField.enabled': 'Reutilizar las acciones en caché',
   'config.cacheField.dir': 'Carpeta de caché',
   'config.recordingField.enabled': 'Grabar video',
@@ -224,6 +228,9 @@ export default {
   'config.mobileField.appState': 'Estado de la aplicación',
   'config.mobileAppState.preserve': 'Conservar los datos de la aplicación',
   'config.mobileAppState.reset': 'Restablecer los datos de la aplicación',
+  'config.videoMode.always': 'Todas las pruebas',
+  'config.videoMode.onFailure': 'Pruebas no aprobadas',
+  'config.videoMode.never': 'Ninguna prueba',
   'config.targetPlatform.web': 'Web',
   'config.targetEnvironment.local': 'Local',
   'config.targetEnvironment.shared': 'Compartido',
@@ -274,6 +281,7 @@ export default {
     'paralelo, procesos en paralelo, etiqueta de compilación, reintentos, parallel, workers, build tag, retries',
   'config.sectionAliases.cache':
     'carpeta de caché, directorio de caché, cache, cache dir, cache directory',
+  'config.sectionAliases.video': 'video, vídeo, grabar, grabación, record, recording',
   'config.sectionAliases.recording': 'grabar, grabación, video, vídeo, record',
   'config.sectionAliases.accessibility': 'accesibilidad, a11y, wcag',
   'config.sectionAliases.logCapture':

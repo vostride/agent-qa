@@ -13,6 +13,7 @@ import type {
 import type {
   ConfigWriteRefusal,
   LlmSetupRefusal,
+  VideoMode,
 } from '@vostride/agent-qa-schema'
 
 import { MARKER_WRITTEN_BACK_SENTENCE, providerErrorSentence } from '@vostride/agent-qa-schema'
@@ -605,6 +606,20 @@ export const CACHE_FIELD_LABELS = textTable({
   enabled: () => t('config.cacheField.enabled'),
   dir: () => t('config.cacheField.dir'),
 })
+
+export const VIDEO_FIELD_LABELS = textTable({
+  mode: () => t('config.videoField.mode'),
+})
+
+export const VIDEO_FIELD_HELP = textTable({
+  mode: () => t('config.videoFieldHelp.mode'),
+})
+
+export const VIDEO_MODE_LABELS = textTable({
+  always: () => t('config.videoMode.always'),
+  'on-failure': () => t('config.videoMode.onFailure'),
+  never: () => t('config.videoMode.never'),
+}) satisfies Record<VideoMode, string>
 
 export const RECORDING_FIELD_LABELS = textTable({
   enabled: () => t('config.recordingField.enabled'),
