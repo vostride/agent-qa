@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 
 import { resolveWorkspacePaths } from '@vostride/agent-qa-core'
+import { generateHookId, generateSuiteId, generateTestId } from '@vostride/agent-qa-ids'
 
 import {
   CLIENT_WRITABLE_QUEUED_RUN_METADATA_KEYS,
@@ -19,7 +20,7 @@ import {
   createRouter,
   sanitizeQueuedExecutionTimeout,
 } from '../server/routes.js'
-import { RUN_ARTIFACT_SCHEMA_VERSION } from '@vostride/agent-qa-schema'
+import { DEFAULT_NAVIGATION_TIMEOUT_MS, RUN_ARTIFACT_SCHEMA_VERSION } from '@vostride/agent-qa-schema'
 import type { RunEventEnvelope } from '@vostride/agent-qa-schema'
 import { ConfigManager } from '../config/index.js'
 import { DashboardDatabase } from '../db/database.js'
@@ -1509,5 +1510,294 @@ describe("a run's target and platform are the ones its file and its producer nam
       endedAt: '2026-11-01T00:00:01.000Z',
     })
     expect(await rowOf(id)).toMatchObject({ targetName: 'hn-web', platform: 'web' })
+  })
+})
+
+describe("a started run's time limit counts its tests, its retries and each attempt's hooks and navigation", () => {
+  const BUFFER_MS = 60_000
+  const PROJECT_NAVIGATION_MS = 30_000
+
+  let dir: string
+  let enqueued: Array<Record<string, unknown>>
+  let router: ReturnType<typeof createRouter>
+
+  async function project(input: {
+    use?: string[]
+    hooks?: Array<{ id: string; timeout: string }>
+    files: Record<string, string[]>
+  }): Promise<void> {
+    dir = await mkdtemp(join(tmpdir(), 'agent-qa-run-limit-'))
+    await mkdir(join(dir, 'tests'), { recursive: true })
+    await mkdir(join(dir, 'scripts'), { recursive: true })
+    const configPath = join(dir, 'agent-qa.config.yaml')
+    await writeFile(configPath, [
+      'workspace:',
+      '  testMatch:',
+      '    - tests/**/*.yaml',
+      '  suiteMatch:',
+      '    - tests/**/*.suite.yaml',
+      '  hooksFile: hooks.yaml',
+      '  envFile: .env',
+      '  secretsFile: .env.secrets.local',
+      ...(input.use ? ['use:', ...input.use] : []),
+      '',
+    ].join('\n'), 'utf-8')
+    if (input.hooks) {
+      await writeFile(join(dir, 'scripts', 'hook.sh'), 'echo ok\n', 'utf-8')
+      await writeFile(join(dir, 'hooks.yaml'), [
+        'hooks:',
+        ...input.hooks.flatMap((hook, index) => [
+          `  - id: ${hook.id}`,
+          `    name: hook-${String(index)}`,
+          '    runtime: bash',
+          '    file: ./scripts/hook.sh',
+          `    timeout: ${hook.timeout}`,
+        ]),
+        '',
+      ].join('\n'), 'utf-8')
+    }
+    for (const [file, lines] of Object.entries(input.files)) {
+      await writeFile(join(dir, file), [...lines, ''].join('\n'), 'utf-8')
+    }
+    const workspacePaths = resolveWorkspacePaths({
+      config: {
+        workspace: {
+          testMatch: ['tests/**/*.yaml'],
+          suiteMatch: ['tests/**/*.suite.yaml'],
+          hooksFile: 'hooks.yaml',
+          envFile: '.env',
+          secretsFile: '.env.secrets.local',
+        },
+        knowledge: { dir: 'agent-qa-knowledge' },
+      },
+      configPath,
+    })
+    const testFileManager = new TestFileManager(workspacePaths)
+    enqueued = []
+    router = createRouter({
+      db: createMockDatabase() as never,
+      jobQueue: {
+        enqueue(job: Record<string, unknown>) {
+          enqueued.push(job)
+          return `queued-${String(enqueued.length)}`
+        },
+      } as never,
+      workspacePaths,
+      testFileManager,
+      suiteFileManager: new SuiteFileManager(workspacePaths, testFileManager),
+      configManager: new ConfigManager(configPath, (text) => text),
+      configPath,
+    })
+  }
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  function test(name: string, extra: string[] = []): string[] {
+    return [`test-id: ${generateTestId()}`, `name: ${name}`, 'target: web', ...extra, 'steps:', '  - Open the app']
+  }
+
+  function suite(members: string[], extra: string[] = []): string[] {
+    return [
+      `suite-id: ${generateSuiteId()}`,
+      'name: Checkout',
+      'target: web',
+      ...extra,
+      'tests:',
+      ...members.flatMap((member) => [`  - test: ${member}`, `    id: ${generateTestId()}`]),
+    ]
+  }
+
+  async function started(file: string): Promise<Record<string, unknown>> {
+    const res = await postJson(router, '/api/runs/trigger', { file })
+    expect(res.status).toBe(202)
+    expect(enqueued).toHaveLength(1)
+    return enqueued[0]!.metadata as Record<string, unknown>
+  }
+
+  function expectSumOfTerms(metadata: Record<string, unknown>): void {
+    const base = metadata.timeoutBaseMs as number
+    const allowance = metadata.timeoutAllowanceMs as number
+    const attempts = metadata.timeoutAttempts as number
+    const buffer = metadata.timeoutBufferMs as number
+    expect(metadata.timeout).toBe((base + allowance) * attempts + buffer)
+  }
+
+  it('gives a single test with two retries three attempts of its limit and its navigation', async () => {
+    await project({
+      use: ['  timeout:', '    navigation: 30s'],
+      files: { 'tests/pay.yaml': test('Pay', ['use:', '  timeout:', '    test: 60s', '  retries: 2']) },
+    })
+
+    const metadata = await started('tests/pay.yaml')
+
+    expect(metadata).toMatchObject({
+      timeoutSource: 'test.use.timeout.test',
+      timeoutBaseMs: 60_000,
+      timeoutAttempts: 3,
+      timeoutAllowanceMs: PROJECT_NAVIGATION_MS,
+      timeoutBufferMs: BUFFER_MS,
+      timeout: (60_000 + PROJECT_NAVIGATION_MS) * 3 + BUFFER_MS,
+    })
+    expectSumOfTerms(metadata)
+  })
+
+  it("gives a single test with no count of its own the project's retries", async () => {
+    await project({
+      use: ['  timeout:', '    navigation: 30s', '  retries: 1'],
+      files: { 'tests/pay.yaml': test('Pay', ['use:', '  timeout:', '    test: 60s']) },
+    })
+
+    const metadata = await started('tests/pay.yaml')
+
+    expect(metadata).toMatchObject({
+      timeoutBaseMs: 60_000,
+      timeoutAttempts: 2,
+      timeoutAllowanceMs: PROJECT_NAVIGATION_MS,
+      timeout: (60_000 + PROJECT_NAVIGATION_MS) * 2 + BUFFER_MS,
+    })
+    expectSumOfTerms(metadata)
+  })
+
+  it("gives a suite every member's limit, the member's own where it has one, once per attempt", async () => {
+    await project({
+      use: ['  timeout:', '    navigation: 30s'],
+      files: {
+        'tests/cart.yaml': test('Cart'),
+        'tests/address.yaml': test('Address'),
+        'tests/pay.yaml': test('Pay', ['use:', '  timeout:', '    test: 120s']),
+        'tests/checkout.suite.yaml': suite(
+          ['tests/cart.yaml', 'tests/address.yaml', 'tests/pay.yaml'],
+          ['use:', '  timeout:', '    test: 60s', '  retries: 1'],
+        ),
+      },
+    })
+
+    const metadata = await started('tests/checkout.suite.yaml')
+
+    expect(metadata).toMatchObject({
+      timeoutSource: 'suite.use.timeout.test',
+      timeoutBaseMs: 60_000 + 60_000 + 120_000,
+      timeoutAttempts: 2,
+      timeoutAllowanceMs: PROJECT_NAVIGATION_MS,
+      timeout: (60_000 + 60_000 + 120_000 + PROJECT_NAVIGATION_MS) * 2 + BUFFER_MS,
+    })
+    expectSumOfTerms(metadata)
+  })
+
+  it("adds nothing for a suite member's own retry count", async () => {
+    await project({
+      use: ['  timeout:', '    test: 60s', '    navigation: 30s'],
+      files: {
+        'tests/cart.yaml': test('Cart', ['use:', '  retries: 3']),
+        'tests/pay.yaml': test('Pay'),
+        'tests/checkout.suite.yaml': suite(['tests/cart.yaml', 'tests/pay.yaml']),
+      },
+    })
+
+    const metadata = await started('tests/checkout.suite.yaml')
+
+    expect(metadata).toMatchObject({
+      timeoutSource: 'config.use.timeout.test',
+      timeoutBaseMs: 60_000 + 60_000,
+      timeoutAttempts: 1,
+      timeout: 60_000 + 60_000 + PROJECT_NAVIGATION_MS + BUFFER_MS,
+    })
+    expectSumOfTerms(metadata)
+  })
+
+  it("adds the limits of the hooks a suite names to each attempt's allowance, and nothing for a hook the registry lacks", async () => {
+    const setup = generateHookId()
+    const teardown = generateHookId()
+    await project({
+      use: ['  timeout:', '    test: 60s', '    navigation: 30s', '  retries: 1'],
+      hooks: [{ id: setup, timeout: '20s' }, { id: teardown, timeout: '45s' }],
+      files: {
+        'tests/cart.yaml': test('Cart'),
+        'tests/checkout.suite.yaml': suite(['tests/cart.yaml'], [
+          'setup:',
+          `  - ${setup}`,
+          `  - ${generateHookId()}`,
+          'teardown:',
+          `  - ${teardown}`,
+        ]),
+      },
+    })
+
+    const metadata = await started('tests/checkout.suite.yaml')
+
+    expect(metadata).toMatchObject({
+      timeoutBaseMs: 60_000,
+      timeoutAttempts: 2,
+      timeoutAllowanceMs: PROJECT_NAVIGATION_MS + 20_000 + 45_000,
+      timeout: (60_000 + PROJECT_NAVIGATION_MS + 20_000 + 45_000) * 2 + BUFFER_MS,
+    })
+    expectSumOfTerms(metadata)
+  })
+
+  it('gives a suite member with no limit of its own the suite path\'s default when only another member sets one', async () => {
+    await project({
+      files: {
+        'tests/cart.yaml': test('Cart'),
+        'tests/pay.yaml': test('Pay', ['use:', '  timeout:', '    test: 90s']),
+        'tests/checkout.suite.yaml': suite(['tests/cart.yaml', 'tests/pay.yaml']),
+      },
+    })
+
+    const metadata = await started('tests/checkout.suite.yaml')
+
+    expect(metadata).toMatchObject({
+      timeoutSource: 'member.use.timeout.test',
+      timeoutBaseMs: 120_000 + 90_000,
+      timeoutAttempts: 1,
+      timeoutAllowanceMs: DEFAULT_NAVIGATION_TIMEOUT_MS,
+    })
+    expectSumOfTerms(metadata)
+  })
+
+  it('sets no limit on a run with no test limit at any level', async () => {
+    await project({
+      use: ['  retries: 2'],
+      files: {
+        'tests/cart.yaml': test('Cart'),
+        'tests/checkout.suite.yaml': suite(['tests/cart.yaml'], ['use:', '  retries: 1']),
+        'tests/pay.yaml': test('Pay', ['use:', '  retries: 1']),
+      },
+    })
+
+    expect(await started('tests/checkout.suite.yaml')).toEqual({
+      args: [join(dir, 'tests', 'checkout.suite.yaml')],
+      isSuite: true,
+      target: 'web',
+      timeoutSource: 'none',
+    })
+    enqueued.length = 0
+    expect(await started('tests/pay.yaml')).toEqual({
+      args: [join(dir, 'tests', 'pay.yaml')],
+      target: 'web',
+      timeoutSource: 'none',
+    })
+  })
+
+  it('names the base, the attempts, the allowance and the buffer in the metadata, with the default navigation when none is set', async () => {
+    await project({
+      use: ['  timeout:', '    test: 45s'],
+      files: { 'tests/pay.yaml': test('Pay') },
+    })
+
+    const metadata = await started('tests/pay.yaml')
+
+    expect(metadata).toEqual({
+      args: [join(dir, 'tests', 'pay.yaml')],
+      target: 'web',
+      timeout: 45_000 + DEFAULT_NAVIGATION_TIMEOUT_MS + BUFFER_MS,
+      timeoutSource: 'config.use.timeout.test',
+      timeoutBaseMs: 45_000,
+      timeoutAttempts: 1,
+      timeoutAllowanceMs: DEFAULT_NAVIGATION_TIMEOUT_MS,
+      timeoutBufferMs: BUFFER_MS,
+    })
+    expectSumOfTerms(metadata)
   })
 })
