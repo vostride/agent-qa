@@ -17,6 +17,7 @@ import {
 import { createRunEventBus } from './bus.js'
 import { createLiveStreamHub } from './live-stream-hub.js'
 import { deriveAggregateVerdict, deriveMemberOutcome } from './verdict.js'
+import { mayStartAnotherAttempt } from './retry-rule.js'
 import { classifyRootCause } from './root-cause.js'
 import { createMemberEventSink, guardEmit } from './event-sink.js'
 import { assembleHandoff, assemblePerTestOutcome, skippedPerTestOutcome } from './handoff-assembly.js'
@@ -87,6 +88,48 @@ function isMemberQuarantined(
 // One expression for the roster and the stamps, so announced handles match event handles.
 function memberHandleIndex(member: RunMemberDescriptor, index: number): number {
   return member.testIndex ?? index
+}
+
+// What a unit reads of one member's run to decide whether the unit runs again.
+interface SettledMember {
+  result?: TestResult
+  outcome: MemberTestOutcome
+  quarantined: boolean
+}
+
+// Consecutive members sharing a fail-fast group and a lane run, and run again, as one unit.
+interface MemberUnit {
+  indices: readonly number[]
+  group?: string
+  lane?: string
+}
+
+function groupIntoUnits(members: readonly RunMemberDescriptor[]): MemberUnit[] {
+  const units: { indices: number[]; group?: string; lane?: string }[] = []
+  members.forEach((member, i) => {
+    const last = units.at(-1)
+    if (
+      last !== undefined &&
+      member.failFastGroup !== undefined &&
+      member.exclusiveLane !== undefined &&
+      last.group === member.failFastGroup &&
+      last.lane === member.exclusiveLane
+    ) {
+      last.indices.push(i)
+      return
+    }
+    units.push({
+      indices: [i],
+      ...(member.failFastGroup !== undefined ? { group: member.failFastGroup } : {}),
+      ...(member.exclusiveLane !== undefined ? { lane: member.exclusiveLane } : {}),
+    })
+  })
+  return units
+}
+
+// A count that is not a whole number of 0 or more reads as 0, so no host can loop a group forever.
+function retryCountFrom(count: number): number {
+  return Number.isSafeInteger(count) && count >= 0 ? count : 0
 }
 
 /**
@@ -182,7 +225,7 @@ export function startRun(config: RunConfig): RunSession {
     const poisonedGroups = new Set<string>()
 
     // Fail-fast poisoning stops new members from starting; members already in flight finish.
-    const runMember = async (i: number): Promise<void> => {
+    const runMember = async (i: number, attempt: number): Promise<SettledMember> => {
       const member = config.members[i]
       const testIndex = memberHandleIndex(member, i)
       const name = member.name
@@ -200,7 +243,7 @@ export function startRun(config: RunConfig): RunSession {
           name: member.name,
           filePath: member.filePath,
         }))
-        return
+        return { outcome: 'skipped', quarantined }
       }
 
       // A poisoned same-group predecessor skips this member; the executor is never invoked.
@@ -214,7 +257,7 @@ export function startRun(config: RunConfig): RunSession {
           name: member.name,
           filePath: member.filePath,
         }))
-        return
+        return { outcome: 'skipped', quarantined }
       }
 
       // Descriptor fields are structural identity and unmasked; `stepTexts` is authored, so masked.
@@ -261,6 +304,7 @@ export function startRun(config: RunConfig): RunSession {
           registerLiveStream(capability, fallback) {
             liveStreams.register(testIndex, capability, fallback)
           },
+          attempt,
         })
         .then(
           (r): RaceOutcome => ({ kind: 'result', result: r }),
@@ -385,6 +429,61 @@ export function startRun(config: RunConfig): RunSession {
           ...(result.recording !== undefined ? { recording: result.recording } : {}),
         }),
       )
+      return { result, outcome, quarantined }
+    }
+
+    // Runs the unit's members in index order, and runs them all again while the rule allows it.
+    // Each run of a member overwrites its own slots, so the slots keep the last attempt's values.
+    const runUnit = async (unit: MemberUnit): Promise<void> => {
+      const group = unit.group
+      const groupAttempts = config.groupAttempts
+      const maxRetries =
+        group === undefined || groupAttempts === undefined
+          ? 0
+          : retryCountFrom(groupAttempts.retriesFor(group))
+      for (let attempt = 0; ; attempt += 1) {
+        const settled: SettledMember[] = []
+        for (const i of unit.indices) settled.push(await runMember(i, attempt))
+        if (group === undefined || groupAttempts === undefined) return
+        if (
+          !mayStartAnotherAttempt({
+            attempt,
+            maxRetries,
+            cancelled: runController.signal.aborted,
+            members: settled,
+          })
+        ) {
+          return
+        }
+        const next = attempt + 1
+        try {
+          await groupAttempts.restart(group, { attempt: next })
+        } catch (error) {
+          bus.publish('runWarning', {
+            code: 'group-restart-failed',
+            message: error instanceof Error ? error.message : String(error),
+          })
+          return
+        }
+        if (runController.signal.aborted) return
+        poisonedGroups.delete(group)
+        const failure = settled.find(
+          ({ outcome, quarantined }) =>
+            (outcome === 'failed' || outcome === 'timeout') && !quarantined,
+        )?.result?.failureSummary
+        for (const i of unit.indices) {
+          const member = config.members[i]
+          const testIndex = memberHandleIndex(member, i)
+          // The member's sink publishes this event unmasked, so the reason is masked here.
+          createMemberEventSink({ bus, mask, testIndex }).testRetryScheduled({
+            testId: member.testId,
+            testIndex,
+            attempt: next,
+            maxAttempts: maxRetries + 1,
+            ...(failure !== undefined ? { reason: mask(failure) } : {}),
+          })
+        }
+      }
     }
 
     // Members sharing an `exclusiveLane` share one resource, so they never interleave.
@@ -394,16 +493,16 @@ export function startRun(config: RunConfig): RunSession {
       Math.min(memberCount, Number.isFinite(requestedWorkers) ? requestedWorkers : 1),
     )
 
-    // One FIFO tail per lane. A lane member chains onto its lane's tail, so lane members execute in
-    // the order they were claimed — which is index order, because indices are claimed in order.
+    // One FIFO tail per lane. A lane unit chains onto its lane's tail, so lane units execute in the
+    // order they were claimed — which is index order, because units are claimed in order.
     const laneTails = new Map<string, Promise<void>>()
-    const runInLane = async (lane: string, i: number): Promise<void> => {
+    const runInLane = async (lane: string, unit: MemberUnit): Promise<void> => {
       const previous = laneTails.get(lane) ?? Promise.resolve()
       const settled: Promise<void> = previous.then(
-        () => runMember(i),
-        () => runMember(i),
+        () => runUnit(unit),
+        () => runUnit(unit),
       )
-      // The stored tail swallows rejection so one member's throw cannot wedge its lane; the
+      // The stored tail swallows rejection so one unit's throw cannot wedge its lane; the
       // returned promise does NOT, so a throw still propagates exactly as it did from the loop.
       laneTails.set(
         lane,
@@ -415,15 +514,16 @@ export function startRun(config: RunConfig): RunSession {
       await settled
     }
 
-    let nextIndex = 0
+    // Each worker claims the next unit in order; a unit of one is a member as it always was.
+    const units = groupIntoUnits(config.members)
+    let nextUnit = 0
     const worker = async (): Promise<void> => {
       for (;;) {
-        const i = nextIndex
-        nextIndex += 1
-        if (i >= memberCount) return
-        const lane = config.members[i].exclusiveLane
-        if (lane === undefined) await runMember(i)
-        else await runInLane(lane, i)
+        const unit = units[nextUnit]
+        nextUnit += 1
+        if (unit === undefined) return
+        if (unit.lane === undefined) await runUnit(unit)
+        else await runInLane(unit.lane, unit)
       }
     }
 

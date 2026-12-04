@@ -375,6 +375,7 @@ export type {
   PostVerdictStepInput,
   PostVerdictOutcome,
   RemoteProgressRelay,
+  GroupAttemptsPort,
 } from './run/ports.js'
 export { POST_VERDICT_STEP_BUDGET_MS } from './run/ports.js'
 export { createStepModelScope, withStepModelCall } from './run/step-model-observations.js'
@@ -421,6 +422,7 @@ export {
   mapVerdictToExitCode,
   isTestTimeoutMessage,
 } from './run/verdict.js'
+export { mayStartAnotherAttempt } from './run/retry-rule.js'
 // One spelling of the `unknown` verdict; a second would drift silently and still typecheck.
 export { deterministicVerdict, UNKNOWN_SIGNAL_RATIONALE } from './run/root-cause.js'
 // Downstream corpora build floor verdicts as the shell does, so no impossible pair slips in.
