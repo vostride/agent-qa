@@ -43,6 +43,9 @@ function recordingHooks(
     async teardown() {
       log.push(`teardown:${key}`)
     },
+    async endAttempt() {
+      log.push(`attempt-end:${key}`)
+    },
     setupCalls: () => setupCalls,
   }
 }
@@ -93,6 +96,101 @@ describe('createSuiteLifecycle — the per-suite setup once-latch', () => {
 
     expect(hooks.setupCalls()).toBe(1)
     expect(log).toEqual(['setup:A', 'setup-done:A'])
+  })
+})
+
+describe('createSuiteLifecycle — a restart between two attempts of one suite', () => {
+  it('runs the attempt-end hook once, and the next member runs setup again', async () => {
+    const log: string[] = []
+    const hooks = recordingHooks('A', log)
+    const lifecycle = createSuiteLifecycle()
+
+    ;(await lifecycle.ensureReady('A', hooks)).release()
+    await lifecycle.restart('A')
+    ;(await lifecycle.ensureReady('A', hooks)).release()
+
+    expect(hooks.setupCalls()).toBe(2)
+    expect(log).toEqual(['setup:A', 'setup-done:A', 'attempt-end:A', 'setup:A', 'setup-done:A'])
+  })
+
+  it('does not re-run setup for a later member of the same attempt after a restart', async () => {
+    const log: string[] = []
+    const hooks = recordingHooks('A', log)
+    const lifecycle = createSuiteLifecycle()
+
+    ;(await lifecycle.ensureReady('A', hooks)).release()
+    await lifecycle.restart('A')
+    ;(await lifecycle.ensureReady('A', hooks)).release()
+    ;(await lifecycle.ensureReady('A', hooks)).release()
+
+    expect(hooks.setupCalls()).toBe(2)
+  })
+
+  it('still runs the final teardown once when no member arrives after a restart', async () => {
+    const log: string[] = []
+    const hooks = recordingHooks('A', log)
+    const lifecycle = createSuiteLifecycle()
+
+    ;(await lifecycle.ensureReady('A', hooks)).release()
+    await lifecycle.restart('A')
+    await lifecycle.finalize()
+
+    expect(log).toEqual(['setup:A', 'setup-done:A', 'attempt-end:A', 'teardown:A'])
+  })
+
+  it('rejects when the attempt-end hook rejects, and the final teardown still runs once', async () => {
+    const log: string[] = []
+    const boom = new Error('attempt-end exploded')
+    const hooks: SuiteLifecycleHooks = {
+      ...recordingHooks('A', log),
+      async endAttempt() {
+        log.push('attempt-end:A')
+        throw boom
+      },
+    }
+    const lifecycle = createSuiteLifecycle()
+
+    ;(await lifecycle.ensureReady('A', hooks)).release()
+    await expect(lifecycle.restart('A')).rejects.toBe(boom)
+    await lifecycle.finalize()
+
+    expect(log).toEqual(['setup:A', 'setup-done:A', 'attempt-end:A', 'teardown:A'])
+  })
+
+  it('ignores a restart for a suite that is not active', async () => {
+    const log: string[] = []
+    const hooks = recordingHooks('A', log)
+    const lifecycle = createSuiteLifecycle()
+
+    await lifecycle.restart('A')
+    ;(await lifecycle.ensureReady('A', hooks)).release()
+    await lifecycle.restart('B')
+    ;(await lifecycle.ensureReady('A', hooks)).release()
+
+    expect(hooks.setupCalls()).toBe(1)
+    expect(log).toEqual(['setup:A', 'setup-done:A'])
+  })
+
+  it('keeps the final teardown when setup fails on a later attempt, so the browser is released', async () => {
+    const log: string[] = []
+    const boom = new Error('second setup exploded')
+    let setupCalls = 0
+    const hooks: SuiteLifecycleHooks = {
+      ...recordingHooks('A', log),
+      async setup() {
+        setupCalls += 1
+        log.push('setup:A')
+        if (setupCalls === 2) throw boom
+      },
+    }
+    const lifecycle = createSuiteLifecycle()
+
+    ;(await lifecycle.ensureReady('A', hooks)).release()
+    await lifecycle.restart('A')
+    await expect(lifecycle.ensureReady('A', hooks)).rejects.toBe(boom)
+    await lifecycle.finalize()
+
+    expect(log).toEqual(['setup:A', 'attempt-end:A', 'setup:A', 'teardown:A'])
   })
 })
 

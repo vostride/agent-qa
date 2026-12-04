@@ -278,6 +278,205 @@ describe('run lifecycle emission (spec §2.2)', () => {
     }
   })
 
+  describe('a fail-fast group that runs again from its first member', () => {
+    // Answers each member's scripted results in turn; the last one repeats.
+    function attemptsExecutor(
+      script: Record<string, readonly TestResult[]>,
+      calls: string[],
+    ): MemberTestExecutor {
+      const seen = new Map<string, number>()
+      return async (member: RunMemberDescriptor) => {
+        calls.push(member.testId)
+        const count = seen.get(member.testId) ?? 0
+        seen.set(member.testId, count + 1)
+        const results = script[member.testId]
+        if (results === undefined) return passResult(member.testId)
+        return results[Math.min(count, results.length - 1)]
+      }
+    }
+
+    function groupMembers(ids: readonly string[]): RunMemberDescriptor[] {
+      return ids.map((id) => ({
+        testId: id,
+        name: `test ${id}`,
+        filePath: `${id}.test.ts`,
+        failFastGroup: 'suite',
+        exclusiveLane: 'suite-lane',
+      }))
+    }
+
+    function groupAttempts(retries: number, restarts: { group: string; attempt: number }[]) {
+      return {
+        retriesFor: () => retries,
+        async restart(group: string, next: { attempt: number }) {
+          restarts.push({ group, attempt: next.attempt })
+        },
+      }
+    }
+
+    it('runs every member again when its third member fails once and the group has a retry left', async () => {
+      const calls: string[] = []
+      const restarts: { group: string; attempt: number }[] = []
+      const session = startRun(
+        baseConfig({
+          members: groupMembers(['a', 'b', 'c']),
+          executor: attemptsExecutor({ c: [failResult('c'), passResult('c')] }, calls),
+          groupAttempts: groupAttempts(1, restarts),
+        }),
+      )
+      const { verdict, handoff } = await done(session)
+
+      expect(calls).toEqual(['a', 'b', 'c', 'a', 'b', 'c'])
+      expect(restarts).toEqual([{ group: 'suite', attempt: 1 }])
+      expect(verdict).toBe('passed')
+      expect(handoff.tests.map((test) => test.outcome)).toEqual(['passed', 'passed', 'passed'])
+    })
+
+    it('poisons the group and runs nothing again when the group has no retry', async () => {
+      const calls: string[] = []
+      const restarts: { group: string; attempt: number }[] = []
+      const session = startRun(
+        baseConfig({
+          members: groupMembers(['a', 'b', 'c']),
+          executor: attemptsExecutor({ b: [failResult('b'), passResult('b')] }, calls),
+          groupAttempts: groupAttempts(0, restarts),
+        }),
+      )
+      const events = drain(session)
+      const { verdict } = await done(session)
+
+      expect(calls).toEqual(['a', 'b'])
+      expect(restarts).toEqual([])
+      expect(verdict).toBe('failed')
+      expect(events.filter((e) => e.type === 'testRetryScheduled')).toEqual([])
+      const finished = events
+        .filter((e) => e.type === 'testFinished')
+        .map((e) => e.payload as { testId: string; outcome: string })
+      expect(finished).toContainEqual(expect.objectContaining({ testId: 'c', outcome: 'skipped' }))
+    })
+
+    it('does not run a member with no group again, whatever the port answers', async () => {
+      const calls: string[] = []
+      const restarts: { group: string; attempt: number }[] = []
+      const session = startRun(
+        baseConfig({
+          members: [
+            { testId: 'a', name: 'test a', filePath: 'a.test.ts', exclusiveLane: 'suite-lane' },
+            { testId: 'b', name: 'test b', filePath: 'b.test.ts', exclusiveLane: 'suite-lane' },
+          ],
+          executor: attemptsExecutor({ a: [failResult('a'), passResult('a')] }, calls),
+          groupAttempts: groupAttempts(3, restarts),
+        }),
+      )
+      const { verdict } = await done(session)
+
+      expect(calls).toEqual(['a', 'b'])
+      expect(restarts).toEqual([])
+      expect(verdict).toBe('failed')
+    })
+
+    it('starts no retry for a quarantined member\'s failure', async () => {
+      const calls: string[] = []
+      const restarts: { group: string; attempt: number }[] = []
+      const session = startRun(
+        baseConfig({
+          members: groupMembers(['a', 'b']),
+          executor: attemptsExecutor({ a: [failResult('a'), passResult('a')] }, calls),
+          groupAttempts: groupAttempts(2, restarts),
+          quarantined: [
+            {
+              product: 'checkout',
+              filePath: 'a.test.ts',
+              testName: 'test a',
+              expiresAt: '2026-09-04T10:00:00.000Z',
+            },
+          ],
+        }),
+      )
+      const { verdict } = await done(session)
+
+      expect(calls).toEqual(['a', 'b'])
+      expect(restarts).toEqual([])
+      expect(verdict).toBe('passed')
+    })
+
+    it.each([1.5, -1, Number.POSITIVE_INFINITY, Number.NaN])(
+      'reads a retry count of %s as no retry',
+      async (count) => {
+        const calls: string[] = []
+        const restarts: { group: string; attempt: number }[] = []
+        const session = startRun(
+          baseConfig({
+            members: groupMembers(['a', 'b']),
+            executor: attemptsExecutor({ b: [failResult('b'), passResult('b')] }, calls),
+            groupAttempts: groupAttempts(count, restarts),
+          }),
+        )
+        const { verdict } = await done(session)
+
+        expect(calls).toEqual(['a', 'b'])
+        expect(restarts).toEqual([])
+        expect(verdict).toBe('failed')
+      },
+    )
+
+    it('warns and runs nothing again when the restart rejects', async () => {
+      const calls: string[] = []
+      const session = startRun(
+        baseConfig({
+          members: groupMembers(['a', 'b']),
+          executor: attemptsExecutor({ b: [failResult('b'), passResult('b')] }, calls),
+          groupAttempts: {
+            retriesFor: () => 1,
+            restart: async () => {
+              throw new Error('the attempt-end hook failed')
+            },
+          },
+        }),
+      )
+      const events = drain(session)
+      const { verdict } = await done(session)
+
+      expect(calls).toEqual(['a', 'b'])
+      expect(verdict).toBe('failed')
+      expect(events.filter((e) => e.type === 'testRetryScheduled')).toEqual([])
+      const warnings = events
+        .filter((e) => e.type === 'runWarning')
+        .map((e) => e.payload as { code: string; message: string })
+      expect(warnings).toContainEqual({
+        code: 'group-restart-failed',
+        message: 'the attempt-end hook failed',
+      })
+    })
+
+    it('passes each run of a member its attempt number', async () => {
+      const attempts: [string, number | undefined][] = []
+      let failedOnce = false
+      const session = startRun(
+        baseConfig({
+          members: groupMembers(['a', 'b']),
+          executor: async (member, ctx) => {
+            attempts.push([member.testId, ctx.attempt])
+            if (member.testId === 'b' && !failedOnce) {
+              failedOnce = true
+              return failResult('b')
+            }
+            return passResult(member.testId)
+          },
+          groupAttempts: groupAttempts(1, []),
+        }),
+      )
+      await done(session)
+
+      expect(attempts).toEqual([
+        ['a', 0],
+        ['b', 0],
+        ['a', 1],
+        ['b', 1],
+      ])
+    })
+  })
+
   it('publishes verdict exactly once, before runFinished; runFinished is last, once, and with NO postVerdict port composed reads detached, with finalSeq = its own seq', async () => {
     const session = startRun(baseConfig())
     const events = drain(session)
