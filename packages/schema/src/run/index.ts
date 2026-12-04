@@ -25,6 +25,8 @@ export type {
 export type { RunStatus, ExecutionContext } from './run-status'
 export { EXECUTION_CONTEXT_VALUES } from './run-status'
 export type { MemberTestOutcome } from './member-outcome'
+export { INFRASTRUCTURE_CAUSES, InfrastructureOutcomeSchema } from './infrastructure-outcome'
+export type { InfrastructureCause, InfrastructureOutcome } from './infrastructure-outcome'
 export type { RunSession, RunCompletion } from './run-session'
 export { LIVE_FRAME_END_REASONS, LIVE_STREAM_KINDS, LiveStreamDeclarationSchema } from './live-stream'
 export { LIVE_URL_REFUSAL_REASONS, LIVE_URL_SCOPE, LIVE_VIEW_SUBJECT_KINDS } from './live-url'
