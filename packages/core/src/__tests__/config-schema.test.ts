@@ -16,7 +16,6 @@ import {
   AuthStateConfigSchema,
   ServicesSchema,
   VisionServiceSchema,
-  RecordingConfigSchema,
 } from '../schema/services-schema.js'
 
 const validWorkspace = {
@@ -72,7 +71,6 @@ describe('AgentQaConfigSchema — 4-bucket structure', () => {
         cache: { dir: '.agent-qa/cache' },
         authState: { dir: '.agent-qa/auth-states' },
         logging: { level: 'warn' as const },
-        recording: { enabled: true },
         accessibility: {
           enabled: true,
           standard: 'wcag2aa' as const,
@@ -160,46 +158,6 @@ describe('AgentQaConfigSchema — 4-bucket structure', () => {
     expect(result.success).toBe(true)
   })
 
-  it('REC-KNOB-PARSES: preserves optional failures-only recording settings', () => {
-    for (const keepFailuresOnly of [true, false]) {
-      const result = AgentQaConfigSchema.safeParse(withWorkspace({
-        services: { recording: { keepFailuresOnly } },
-      }))
-      expect(result.success).toBe(true)
-      if (result.success) expect(result.data.services?.recording).toEqual({ enabled: true, keepFailuresOnly })
-    }
-    const empty = AgentQaConfigSchema.parse(withWorkspace({ services: { recording: {} } }))
-    expect(empty.services?.recording).toEqual({ enabled: true })
-    const absent = AgentQaConfigSchema.parse(withWorkspace({ services: {} }))
-    expect(absent.services?.recording).toEqual({ enabled: true })
-  })
-
-  it('REC-SCHEMA-DEFAULT: materializes default-on through omitted containers without mutating input', () => {
-    for (const input of [{}, { services: {} }, { services: { recording: {} } }]) {
-      const config = withWorkspace(input)
-      const original = structuredClone(config)
-      expect(AgentQaConfigSchema.parse(config).services?.recording).toEqual({ enabled: true })
-      expect(config).toEqual(original)
-    }
-    expect(RecordingConfigSchema.parse({})).toEqual({ enabled: true })
-    expect(ServicesSchema.parse({}).recording).toEqual({ enabled: true })
-    for (const enabled of [true, false]) {
-      expect(RecordingConfigSchema.parse({ enabled })).toEqual({ enabled })
-      expect(AgentQaConfigSchema.parse(withWorkspace({
-        services: { recording: { enabled } },
-      })).services?.recording).toEqual({ enabled })
-    }
-  })
-
-  it('REC-KNOB-STRICT: accepts the knob but rejects unknown recording keys', () => {
-    const recording = { keepFailuresOnly: true }
-    expect(AgentQaConfigSchema.safeParse(withWorkspace({ services: { recording } })).success)
-      .toBe(true)
-    expect(AgentQaConfigSchema.safeParse(withWorkspace({
-      services: { recording: { ...recording, videoDir: 'videos' } },
-    })).success).toBe(false)
-  })
-
   it('accepts a complete service runtime path config sample', () => {
     const result = AgentQaConfigSchema.safeParse(withWorkspace({
       services: {
@@ -217,9 +175,6 @@ describe('AgentQaConfigSchema — 4-bucket structure', () => {
         logging: {
           level: 'warn',
         },
-        recording: {
-          enabled: false,
-        },
         accessibility: {
           enabled: false,
         },
@@ -232,7 +187,6 @@ describe('AgentQaConfigSchema — 4-bucket structure', () => {
       expect(result.data.services?.cache?.dir).toBe('.agent-qa/custom-cache')
       expect(result.data.services?.authState?.dir).toBe('.agent-qa/custom-auth-states')
       expect(result.data.services?.logging?.level).toBe('warn')
-      expect(result.data.services?.recording?.enabled).toBe(false)
       expect(result.data.services?.accessibility?.enabled).toBe(false)
     }
   })

@@ -57,18 +57,6 @@ afterEach(async () => {
 })
 
 describe('loadConfigFile', () => {
-  it.each([undefined, {}, { keepFailuresOnly: true }, { enabled: true }, { enabled: false }])(
-    'resolves recording defaults without rewriting the authored file: %j', async recording => {
-      const configPath = join(TMP_DIR, 'recording-default.yaml')
-      const input = makeValidConfig({ services: recording === undefined ? undefined : { recording } })
-      const source = JSON.stringify(input)
-      await writeFile(configPath, source)
-      const config = await resolveConfig({ configPath, loadAuthPlugins: false })
-      expect(config.services?.recording).toEqual({ enabled: true, ...recording })
-      expect(await readFile(configPath, 'utf8')).toBe(source)
-    },
-  )
-
   it('parses valid YAML config', async () => {
     const configPath = join(TMP_DIR, 'agent-qa.config.yaml')
     await writeFile(
@@ -763,6 +751,16 @@ describe('invalid config messages name their fix', () => {
     '  judge: gpt-judge',
     '',
   ].join('\n')
+  const RECORDING_OFF_YAML = [
+    WORKSPACE_YAML,
+    'services:',
+    '  recording:',
+    '    enabled: false',
+    BASE_YAML,
+    'use:',
+    '  llm: default',
+    '',
+  ].join('\n')
 
   async function failureOf(name: string, source: string): Promise<{ configPath: string; text: string }> {
     const configPath = join(TMP_DIR, name)
@@ -822,5 +820,16 @@ describe('invalid config messages name their fix', () => {
     expect(text).toContain(INVALID_CONFIG_FIX(configPath))
     expect(text).not.toContain(HARD_CUT_STEPS)
     expect(text).not.toContain('agent-qa-memory/')
+  })
+
+  it('a removed recording block names the line to write and closes with the key fix', async () => {
+    const { configPath, text } = await failureOf('recording-off.yaml', RECORDING_OFF_YAML)
+    expect(text).toContain('Config validation failed')
+    expect(text).toContain(
+      '  services.recording: services.recording was removed: write use.video: never. Delete this block.',
+    )
+    expect(text).toContain(INVALID_CONFIG_FIX(configPath))
+    expect(text).not.toContain(HARD_CUT_STEPS)
+    expect(text).not.toContain('Unrecognized key')
   })
 })

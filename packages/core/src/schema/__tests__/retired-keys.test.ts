@@ -309,6 +309,72 @@ describe('retired-key pre-scan: removed accessibility values', () => {
   })
 })
 
+describe('retired-key pre-scan: removed recording block', () => {
+  const NEVER = 'services.recording was removed: write use.video: never. Delete this block.'
+  const ON_FAILURE =
+    'services.recording was removed: write use.video: on-failure. Delete this block.'
+  const BY_DEFAULT =
+    'services.recording was removed: video is recorded by default. Delete this block.'
+  const RETIRED = { retired: true }
+
+  function recordingIssues(recording: unknown) {
+    const result = AgentQaConfigSchema.safeParse({ ...validBase, services: { recording } })
+    expect(result.success).toBe(false)
+    return result.error?.issues ?? []
+  }
+
+  function refusalOf(recording: unknown) {
+    const config = { ...validBase, services: { recording } }
+    return {
+      message: issueMessageAt(config, 'services.recording'),
+      params: paramsAt(config, 'services.recording'),
+    }
+  }
+
+  it('a block that turned recording off says to write use.video: never', () => {
+    const issues = recordingIssues({ enabled: false })
+    expect(issues).toHaveLength(1)
+    expect(issues[0]?.path).toEqual(['services', 'recording'])
+    expect(issues[0]?.message).toBe(NEVER)
+    expect(issues[0] && 'params' in issues[0] ? issues[0].params : undefined).toEqual(RETIRED)
+  })
+
+  it('a block that kept failures only says to write use.video: on-failure', () => {
+    const blocks = [{ keepFailuresOnly: true }, { enabled: true, keepFailuresOnly: true }]
+    for (const recording of blocks) {
+      expect(refusalOf(recording), JSON.stringify(recording)).toEqual({
+        message: ON_FAILURE,
+        params: RETIRED,
+      })
+    }
+  })
+
+  it('recording off beside failures only says never, because nothing was recorded', () => {
+    expect(refusalOf({ enabled: false, keepFailuresOnly: true })).toEqual({
+      message: NEVER,
+      params: RETIRED,
+    })
+  })
+
+  it('a block that kept the default, or holds no block, says video is recorded by default', () => {
+    for (const recording of [{ enabled: true }, {}, true, 'on', null]) {
+      expect(refusalOf(recording), JSON.stringify(recording)).toEqual({
+        message: BY_DEFAULT,
+        params: RETIRED,
+      })
+    }
+  })
+
+  it('a refused recording block reports no unrecognized key and asks for no hard cut', () => {
+    for (const recording of [{ enabled: false }, { keepFailuresOnly: true }, {}]) {
+      const issues = recordingIssues(recording)
+      expect(issues.filter(i => i.code === 'unrecognized_keys')).toEqual([])
+      expect(issues.filter(i => i.message.includes('Unrecognized key'))).toEqual([])
+      expect(issues.map(i => ('params' in i ? i.params : undefined))).toEqual([RETIRED])
+    }
+  })
+})
+
 describe('retired-key pre-scan: removed knowledge keys', () => {
   it('knowledge.contextBudgetTokens is refused with its removal message', () => {
     const config = { ...validBase, knowledge: { contextBudgetTokens: 4096 } }

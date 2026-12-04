@@ -76,11 +76,6 @@ export const LoggingConfigSchema = z.strictObject({
   level: z.enum(['silent', 'error', 'warn', 'info', 'debug']),
 })
 
-export const RecordingConfigSchema = z.strictObject({
-  enabled: z.boolean().default(true),
-  keepFailuresOnly: z.boolean().optional(),
-})
-
 export const AccessibilityConfigSchema = z.strictObject({
   enabled: z.boolean(),
   standard: z.enum(['wcag2a', 'wcag2aa', 'wcag2aaa']).optional(),
@@ -101,8 +96,6 @@ export const ServicesSchema = z.strictObject({
   cache: CacheConfigSchema.optional(),
   authState: AuthStateConfigSchema.optional(),
   logging: LoggingConfigSchema.optional(),
-  // Parse omitted containers too, while retaining optional authoring/input compatibility.
-  recording: RecordingConfigSchema.prefault({}).optional(),
   accessibility: AccessibilityConfigSchema.optional(),
   vision: VisionServiceSchema.optional(),
 })

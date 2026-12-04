@@ -42,7 +42,6 @@ export {
   McpConfigSchema,
   CacheConfigSchema,
   LoggingConfigSchema,
-  RecordingConfigSchema,
   AccessibilityConfigSchema,
   AuthStateConfigSchema,
   LOOPBACK_HOSTS,
