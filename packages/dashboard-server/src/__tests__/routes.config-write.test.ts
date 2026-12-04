@@ -661,7 +661,7 @@ describe('PATCH /api/config path policy', () => {
 
     // A cross-site caller is refused before the body is read.
     const crossSite = await patchConfig(
-      { changes: [{ op: 'set', path: ['services', 'recording', 'enabled'], value: false }] },
+      { changes: [{ op: 'set', path: ['use', 'parallel'], value: false }] },
       { origin: 'https://evil.example' },
     )
     expect(crossSite.status).toBe(403)
@@ -669,56 +669,57 @@ describe('PATCH /api/config path policy', () => {
     expect(Buffer.compare(await readFile(configPath), before)).toBe(0)
 
     // The boolean lands through the field merge, and only a boolean validates.
-    const recording = ['services', 'recording', 'enabled']
-    const wrong = await patchConfig({ changes: [{ op: 'set', path: recording, value: 'yes' }] })
+    const parallel = ['use', 'parallel']
+    const wrong = await patchConfig({ changes: [{ op: 'set', path: parallel, value: 'yes' }] })
     expect(wrong.status).toBe(422)
     expect(JSON.parse(wrong.body).error).toBe('validation_failed')
-    const landed = await patchConfig({ changes: [{ op: 'set', path: recording, value: false }], undoable: true })
+    const landed = await patchConfig({ changes: [{ op: 'set', path: parallel, value: false }], undoable: true })
     expect(landed.status, landed.body).toBe(200)
     const answer = JSON.parse(landed.body) as { undo?: { token: string } }
     expect(answer.undo?.token).toEqual(expect.any(String))
-    const parsed = parseYaml(await readFile(configPath, 'utf-8')) as { services?: { recording?: unknown } }
-    expect(parsed.services?.recording).toEqual({ enabled: false })
+    const authored = (parseYaml(before.toString('utf-8')) as { use: object }).use
+    const parsed = parseYaml(await readFile(configPath, 'utf-8')) as { use?: unknown }
+    expect(parsed.use).toEqual({ ...authored, parallel: false })
   })
 })
 
 // A page-owned boolean under the field merge's retry and concurrency rules.
 describe('PATCH /api/config page-owned fields under retry and concurrency', () => {
   it('a stale expect on a field is refused field_changed, and a fresh one lands', async () => {
-    const recording = ['services', 'recording', 'enabled']
+    const parallel = ['use', 'parallel']
     const configPath = await useConfigWorkspace(
-      baseConfig.replace('services: {}', 'services:\n  recording:\n    enabled: false'),
+      baseConfig.replace('  mobile:\n', '  parallel: false\n  mobile:\n'),
     )
-    const outside = (await readFile(configPath, 'utf-8')).replace('    enabled: false', '    enabled: true')
+    const outside = (await readFile(configPath, 'utf-8')).replace('  parallel: false', '  parallel: true')
     await writeFile(configPath, outside, 'utf-8')
     const before = await readFile(configPath)
 
     const stale = await patchConfig({ changes: [
-      { op: 'expect', path: recording, value: false },
-      { op: 'set', path: recording, value: false },
+      { op: 'expect', path: parallel, value: false },
+      { op: 'set', path: parallel, value: false },
     ] })
     expect(stale.status).toBe(409)
     expect(JSON.parse(stale.body)).toMatchObject({ error: 'field_changed' })
     expect(Buffer.compare(await readFile(configPath), before)).toBe(0)
 
     const fresh = await patchConfig({ changes: [
-      { op: 'expect', path: recording, value: true },
-      { op: 'set', path: recording, value: false },
+      { op: 'expect', path: parallel, value: true },
+      { op: 'set', path: parallel, value: false },
     ] })
     expect(fresh.status, fresh.body).toBe(200)
-    const parsed = parseYaml(await readFile(configPath, 'utf-8')) as { services?: { recording?: unknown } }
-    expect(parsed.services?.recording).toEqual({ enabled: false })
+    const parsed = parseYaml(await readFile(configPath, 'utf-8')) as { use?: { parallel?: unknown } }
+    expect(parsed.use?.parallel).toBe(false)
   })
 
-  it('concurrent writes of a recording field and an MCP field both land, each field merged', async () => {
+  it('concurrent writes of a use field and an MCP field both land, each field merged', async () => {
     const configPath = await useConfigWorkspace()
     const answers = await Promise.all([
-      patchConfig({ changes: [{ op: 'set', path: ['services', 'recording', 'enabled'], value: false }] }),
+      patchConfig({ changes: [{ op: 'set', path: ['use', 'parallel'], value: false }] }),
       patchConfig({ changes: [{ op: 'set', path: ['services', 'mcp', 'port'], value: 4100 }] }),
     ])
     expect(answers.map(answer => answer.status)).toEqual([200, 200])
-    const parsed = parseYaml(await readFile(configPath, 'utf-8')) as { services?: { mcp?: unknown; recording?: unknown } }
-    expect(parsed.services?.recording).toEqual({ enabled: false })
+    const parsed = parseYaml(await readFile(configPath, 'utf-8')) as { use?: { parallel?: unknown }; services?: { mcp?: unknown } }
+    expect(parsed.use?.parallel).toBe(false)
     expect(parsed.services?.mcp).toEqual({ port: 4100 })
     expect(await readFile(configPath, 'utf-8')).toContain('# owner notes: keep the step timeout generous on CI')
   })

@@ -411,7 +411,7 @@ const STEP_KEY = configFieldKeyOf(STEP_SEGMENTS)
 const HEADLESS_SEGMENTS = ['use', 'browser', 'headless']
 const PARALLEL_SEGMENTS = ['use', 'parallel']
 const RETRIES_SEGMENTS = ['use', 'retries']
-const KEEP_FAILURES_SEGMENTS = ['services', 'recording', 'keepFailuresOnly']
+const CACHE_SEGMENTS = ['use', 'cache']
 const EXCLUDE_SEGMENTS = ['services', 'accessibility', 'exclude']
 const TEST_MATCH_SEGMENTS = ['workspace', 'testMatch']
 const SUITE_MATCH_SEGMENTS = ['workspace', 'suiteMatch']
@@ -1518,22 +1518,22 @@ describe('ConfigPage task tabs shell', () => {
       parallelSwitch!.click()
     })
     await flushRender()
-    const keepFailuresSwitch = document.getElementById(configFieldControlId(configFieldKeyOf(KEEP_FAILURES_SEGMENTS))) as HTMLButtonElement | null
+    const cacheSwitch = document.getElementById(configFieldControlId(configFieldKeyOf(CACHE_SEGMENTS))) as HTMLButtonElement | null
     await act(async () => {
-      keepFailuresSwitch!.click()
+      cacheSwitch!.click()
     })
     await flushRender()
 
     expect(vi.mocked(applyConfigChanges).mock.calls.map((call) => call[0])).toEqual([
       [{ op: 'set', path: PARALLEL_SEGMENTS, value: false }],
-      [{ op: 'set', path: KEEP_FAILURES_SEGMENTS, value: true }],
+      [{ op: 'set', path: CACHE_SEGMENTS, value: false }],
     ])
     expect(API_EXPORTS).not.toContain('updateSettings')
     expect(toast.success).not.toHaveBeenCalled()
     expect(toast.error).not.toHaveBeenCalled()
   })
 
-  it('EXECUTION-LEAVES-HAVE-FIELDS: every Execution leaf that had no field at HEAD now has one on the Execution tab', async () => {
+  it('each listed Execution leaf has exactly one field on the Execution tab', async () => {
     await renderAt('/config/execution')
 
     const panel = container!.querySelector('[data-config-panel="execution"]') as HTMLElement
@@ -1542,7 +1542,8 @@ describe('ConfigPage task tabs shell', () => {
       'use.workers',
       'use.buildTag',
       'use.cache',
-      'services.recording.keepFailuresOnly',
+      'use.retries',
+      'use.video',
       'services.accessibility.disableRules',
       'services.accessibility.exclude',
     ]) {
