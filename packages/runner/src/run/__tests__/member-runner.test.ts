@@ -11,6 +11,7 @@ import type { HookDefinition } from '../../hooks/types.js'
 import { runMemberTest } from '../member-runner.js'
 import type { AttemptStart, MemberRunConfig, MemberTest } from '../member-runner.js'
 import { withCtrlSession } from '../../loop/__tests__/loop-harness.js'
+import { VariableStore } from '../../variables/store.js'
 
 const fakeModel = {} as unknown as LanguageModel
 const VALID_HOOK_ID = 'h_amber-birch-coral-delta-ember-falcon-garden-harbor-island-jungle'
@@ -254,7 +255,7 @@ function failedStart(overrides: Partial<TestResult> = {}): TestResult {
 }
 
 describe('runMemberTest — attempt begin and end', () => {
-  it('begins and ends every attempt around it, and hands each end its attempt result', async () => {
+  it("begins and ends every attempt around it, and hands each end its attempt's result", async () => {
     const log: string[] = []
     const sink = makeSink()
     const retryScheduled = sink.sink.testRetryScheduled
@@ -287,7 +288,7 @@ describe('runMemberTest — attempt begin and end', () => {
     expect(result.retryCount).toBe(1)
   })
 
-  it('reads the setup-hook values a begin answers as that attempt hook values, replaced by the next begin', async () => {
+  it("reads the setup-hook values a begin answers as that attempt's hook values, replaced by the next begin", async () => {
     const rec = recordingExecuteStep((call) =>
       call === 0 ? stepResult({ status: 'failed', error: 'boom' }) : stepResult(),
     )
@@ -342,7 +343,7 @@ describe('runMemberTest — attempt begin and end', () => {
 
 // ---- what ends a test's attempts ------------------------------------------
 
-describe('runMemberTest — what ends a test attempts', () => {
+describe("runMemberTest — what ends a test's attempts", () => {
   it('a cancelled attempt is not followed by another', async () => {
     const ac = new AbortController()
     const sink = makeSink()
@@ -452,6 +453,100 @@ describe('runMemberTest — what ends a test attempts', () => {
     expect(result.noRetry).toBe(true)
     expect(result.retryCount).toBe(1)
     expect(result.firstFailedAttempt?.attempt).toBe(0)
+  })
+})
+
+// ---- a handed variable store and re-run context ---------------------------
+
+function settingStep(name: string, value: string, status: StepResult['status'] = 'passed'): Recorder {
+  const rec = recordingExecuteStep([stepResult({ status, ...(status === 'failed' ? { error: 'boom' } : {}) })])
+  const record = rec.fn
+  rec.fn = async (instruction, ports, context) => {
+    const result = await record(instruction, ports, context)
+    ports.onSetVariable?.(name, value)
+    return result
+  }
+  return rec
+}
+
+describe('runMemberTest — a handed variable store', () => {
+  it("lets a later member read a value an earlier member's step set, over its own env-file value", async () => {
+    const variableStore = new VariableStore()
+    variableStore.setAll({ ORDER: 'from-env' }, 'env')
+    await runMemberTest(member({ testId: 't_first' }), baseConfig({
+      variableStore,
+      envFileVars: { ORDER: 'from-env' },
+      executeStep: settingStep('ORDER', 'from-step').fn,
+    }))
+    const second = recordingExecuteStep([stepResult()])
+    await runMemberTest(member({ testId: 't_second' }), baseConfig({
+      variableStore,
+      testIndex: 1,
+      envFileVars: { ORDER: 'from-env' },
+      executeStep: second.fn,
+    }))
+    expect(second.contexts[0].variables).toEqual({ ORDER: 'from-step' })
+    expect(variableStore.getSource('ORDER')).toBe('step')
+  })
+
+  it('adds only its own setup-hook values to a handed store, as hook values', async () => {
+    const variableStore = new VariableStore()
+    await runMemberTest(member(), baseConfig({
+      variableStore,
+      envFileVars: { FROM_ENV: 'env' },
+      inlineVars: { FROM_INLINE: 'inline' },
+      suiteVars: { FROM_SUITE: 'suite' },
+      cliVars: { FROM_CLI: 'cli' },
+      hookSetupVars: { FROM_HOOK: 'hook' },
+      executeStep: recordingExecuteStep([stepResult()]).fn,
+    }))
+    expect(variableStore.snapshot()).toEqual({ FROM_HOOK: { value: 'hook', source: 'hook' } })
+  })
+
+  it('builds a new store for every attempt when none is handed', async () => {
+    const rec = settingStep('ORDER', 'from-step', 'failed')
+    await runMemberTest(member(), baseConfig({
+      retries: 1,
+      envFileVars: { FROM_ENV: 'env' },
+      executeStep: rec.fn,
+    }))
+    expect(rec.contexts.map(c => c.variables)).toEqual([{ FROM_ENV: 'env' }, { FROM_ENV: 'env' }])
+  })
+})
+
+describe('runMemberTest — a handed re-run context', () => {
+  it('gives its steps the handed re-run context for its one attempt, and none when none is handed', async () => {
+    const handed = recordingExecuteStep([stepResult()])
+    await runMemberTest(member(), baseConfig({
+      executeStep: handed.fn,
+      rerun: { attempt: 1, previousFailureSummary: 'Step 2 failed: the cart was empty' },
+    }))
+    expect(handed.contexts[0]).toMatchObject({
+      isRerun: true,
+      rerunAttempt: 1,
+      previousFailureSummary: 'Step 2 failed: the cart was empty',
+    })
+
+    const plain = recordingExecuteStep([stepResult()])
+    await runMemberTest(member(), baseConfig({ executeStep: plain.fn }))
+    expect(plain.contexts[0].isRerun).toBe(false)
+    expect(plain.contexts[0].rerunAttempt).toBeUndefined()
+    expect(plain.contexts[0].previousFailureSummary).toBeUndefined()
+  })
+
+  it("uses the loop's own re-run context in a test's second attempt, whatever was handed", async () => {
+    const rec = recordingExecuteStep((call) =>
+      call === 0 ? stepResult({ status: 'failed', error: 'boom' }) : stepResult(),
+    )
+    await runMemberTest(member(), baseConfig({
+      retries: 1,
+      executeStep: rec.fn,
+      rerun: { attempt: 3, previousFailureSummary: 'handed' },
+    }))
+    expect(rec.contexts[0]).toMatchObject({ isRerun: true, rerunAttempt: 3, previousFailureSummary: 'handed' })
+    expect(rec.contexts[1].isRerun).toBe(true)
+    expect(rec.contexts[1].rerunAttempt).toBe(1)
+    expect(rec.contexts[1].previousFailureSummary).toContain('boom')
   })
 })
 
