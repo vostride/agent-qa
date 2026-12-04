@@ -166,6 +166,8 @@ export default {
   'editor.settings.execution': 'Выполнение',
   'editor.settings.parallel': 'Параллельно',
   'editor.settings.retries': 'Повторы',
+  'editor.settings.retriesSuiteHint':
+    'Внутри набора это число не действует: набор повторяется целиком, по своему числу.',
   'editor.settings.video': 'Видео',
   'editor.settings.video.always': 'Все тесты',
   'editor.settings.video.onFailure': 'Непройденные тесты',

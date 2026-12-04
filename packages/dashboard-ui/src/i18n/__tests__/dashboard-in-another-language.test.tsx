@@ -83,11 +83,21 @@ vi.mock('@/components/elapsed-timer', () => ({
   ElapsedTimer: ({ startedAt }: { startedAt: string }) => <span>{startedAt}</span>,
 }))
 
+vi.mock('@/hooks/use-target-details', () => ({
+  useTargetDetails: () => ({
+    targets: { 'web-app': { platform: 'web', url: 'https://example.com' } },
+    globalUse: {},
+    remotes: [],
+    isLoading: false,
+  }),
+}))
+
 import { AppSidebar } from '@/components/app-sidebar'
 import { ConfigTabBar } from '@/components/config-manager/config-tabs'
 import { ActionSentence } from '@/components/run-detail/action-sentence'
 import { RunStatusBadge } from '@/components/run-status-badge'
 import { RunsTable, type SuiteRunRow } from '@/components/runs-table'
+import { TestSettingsPanel } from '@/components/test-settings-panel'
 import { Tabs } from '@/components/ui/tabs'
 import { ApiError } from '@/lib/api'
 import { formatTokens } from '@/lib/format'
@@ -304,6 +314,25 @@ describe('the dashboard in German with the real catalog', () => {
     expect(view.querySelector('thead')).toBe(head)
     expect(headerText(view, 'runs.table.testName')).toBe(en['runs.table.testName'])
     expect(headerText(view, 'runs.table.started')).toBe(en['runs.table.started'])
+  })
+
+  it("switches the hint under a test's Retries field to German and back on the same node", async () => {
+    differs('editor.settings.retriesSuiteHint')
+    const view = await mount(
+      <TestSettingsPanel content={'name: Demo\nsteps: []\n'} onChange={() => {}} selectedTarget="web-app" />,
+    )
+    const hint = Array.from(view.querySelectorAll('p')).find(
+      (p) => p.textContent === en['editor.settings.retriesSuiteHint'],
+    )
+    expect(hint).toBeDefined()
+
+    await toGerman()
+    expect(hint?.isConnected).toBe(true)
+    expect(hint?.textContent).toBe(de['editor.settings.retriesSuiteHint'])
+
+    await toEnglish()
+    expect(hint?.isConnected).toBe(true)
+    expect(hint?.textContent).toBe(en['editor.settings.retriesSuiteHint'])
   })
 
   it('shows a test name and a server message exactly as produced while in German', async () => {

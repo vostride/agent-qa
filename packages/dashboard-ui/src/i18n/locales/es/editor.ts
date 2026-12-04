@@ -171,6 +171,8 @@ export default {
   'editor.settings.execution': 'Ejecución',
   'editor.settings.parallel': 'En paralelo',
   'editor.settings.retries': 'Reintentos',
+  'editor.settings.retriesSuiteHint':
+    'Dentro de una suite este número no se aplica: la suite se reintenta completa, según su propio número.',
   'editor.settings.video': 'Video',
   'editor.settings.video.always': 'Todas las pruebas',
   'editor.settings.video.onFailure': 'Pruebas no aprobadas',

@@ -167,6 +167,8 @@ export default {
   'editor.settings.execution': 'Execução',
   'editor.settings.parallel': 'Paralelo',
   'editor.settings.retries': 'Novas tentativas',
+  'editor.settings.retriesSuiteHint':
+    'Dentro de uma suíte, este número não se aplica: a suíte inteira recebe novas tentativas, conforme o próprio número.',
   'editor.settings.video': 'Vídeo',
   'editor.settings.video.always': 'Todos os testes',
   'editor.settings.video.onFailure': 'Testes não aprovados',
