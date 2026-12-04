@@ -110,6 +110,8 @@ export function createDashboardRunIngest(deps: DashboardRunIngestDeps): Dashboar
   const stepNames = new Map<string, string>()
   // A terminal replay/replacement updates one handle, never adds another attempt's work.
   const memberDurations = new Map<number, number | undefined>()
+  // The run row shows the latest one; a retry drops its member's, so an abandoned attempt's goes.
+  const memberFailureSummaries = new Map<number, string>()
   let idlessHookRows = 0
   let startedAtMs = 0
   let finalized = false
@@ -370,10 +372,15 @@ export function createDashboardRunIngest(deps: DashboardRunIngestDeps): Dashboar
       // Non-darkening: a member row that will not write must not change the run row below.
     }
     memberDurations.set(payload.testIndex, payload.durationMs)
+    const failureSummary = readString(payload.failureSummary)
+    if (failureSummary) {
+      memberFailureSummaries.delete(payload.testIndex)
+      memberFailureSummaries.set(payload.testIndex, failureSummary)
+    }
     // No status and no end time; the row reads `running` until the verdict.
     db.updateRun(id, {
       duration: runDuration(),
-      ...(readString(payload.failureSummary) ? { failureSummary: payload.failureSummary } : {}),
+      ...(failureSummary ? { failureSummary } : {}),
     })
   }
 
@@ -487,7 +494,12 @@ export function createDashboardRunIngest(deps: DashboardRunIngestDeps): Dashboar
     const id = targetForTest(payload)
     if (!id) return
     memberDurations.delete(payload.testIndex)
+    const shownSummary = [...memberFailureSummaries.keys()].at(-1)
+    memberFailureSummaries.delete(payload.testIndex)
     try {
+      if (shownSummary === payload.testIndex) {
+        db.updateRun(id, { failureSummary: [...memberFailureSummaries.values()].at(-1) ?? null })
+      }
       db.deleteMemberProjection(id, payload.testIndex)
       db.clearRunMemberOutcome(id, payload.testIndex)
       if (payload.failedTestIndex === undefined || payload.failedTestIndex === payload.testIndex) {

@@ -7,6 +7,7 @@ import type { RunEventEnvelope, RunEventType } from '@vostride/agent-qa-schema'
 import { generateRunId } from '@vostride/agent-qa-ids'
 import { DashboardDatabase } from '../../db/database.js'
 import type { RunOwner } from '../../db/run-owner.js'
+import { timeLimitReason } from '../../execution/in-process-backend.js'
 import { createDashboardRunIngest } from '../dashboard-subscriber.js'
 
 let db: DashboardDatabase
@@ -381,13 +382,13 @@ describe('createDashboardRunIngest', () => {
       })
     }
 
-    function failed(testIndex: number) {
+    function failed(testIndex: number, failureSummary = 'The Save button never appeared') {
       return ev('run-bus', 'testFinished', {
         testId: `t-${String(testIndex)}`,
         testIndex,
         outcome: 'failed',
         durationMs: 700,
-        failureSummary: 'The Save button never appeared',
+        failureSummary,
         retryCount: 1,
         recording,
       })
@@ -526,6 +527,78 @@ describe('createDashboardRunIngest', () => {
       ingest.handler(retry(0))
 
       expect(member(0)?.attempts).toBe(2)
+    })
+
+    function runReason() {
+      return db.getRun(retriedRunId)?.failureSummary
+    }
+
+    function cancel(ingest: ReturnType<typeof startRun>) {
+      ingest.handler(ev('run-bus', 'verdict', { verdict: 'cancelled' }))
+      ingest.handler(ev('run-bus', 'runFinished', { aggregateVerdict: 'cancelled' }))
+    }
+
+    it('a run cancelled after a retry holds no reason from the attempt the retry abandoned', () => {
+      const ingest = startRun()
+      ingest.handler(started(0))
+      ingest.handler(failed(0))
+      ingest.handler(retry(0))
+      ingest.handler(started(0))
+      cancel(ingest)
+
+      expect(db.getRun(retriedRunId)?.status).toBe('cancelled')
+      expect(runReason()).toBeNull()
+    })
+
+    it('a suite cancelled after it starts again holds no reason from its first attempt', () => {
+      const ingest = startRun()
+      for (const testIndex of [0, 1]) ingest.handler(started(testIndex, 0))
+      ingest.handler(passed(0, 100))
+      ingest.handler(failed(1))
+      for (const testIndex of [0, 1]) ingest.handler(retry(testIndex, 1))
+      ingest.handler(started(0, 0))
+      cancel(ingest)
+
+      expect(runReason()).toBeNull()
+    })
+
+    it("a run whose last attempt fails holds that attempt's reason", () => {
+      const ingest = startRun()
+      ingest.handler(started(0))
+      ingest.handler(failed(0, 'Attempt 1 failed'))
+      ingest.handler(retry(0))
+      ingest.handler(started(0))
+      ingest.handler(failed(0, 'Attempt 2 failed'))
+      ingest.handler(ev('run-bus', 'verdict', { verdict: 'failed' }))
+
+      expect(runReason()).toBe('Attempt 2 failed')
+    })
+
+    it("keeps another test's reason when a later test of the run is retried", () => {
+      const ingest = startRun()
+      ingest.handler(started(0))
+      ingest.handler(failed(0, 'Test 0 failed'))
+      ingest.handler(started(1))
+      ingest.handler(failed(1, 'Test 1 failed'))
+      ingest.handler(retry(1))
+      ingest.handler(started(1))
+      cancel(ingest)
+
+      expect(runReason()).toBe('Test 0 failed')
+    })
+
+    it("a run the time limit ends after a retry holds the limit's sentence", () => {
+      const ingest = startRun()
+      ingest.handler(started(0))
+      ingest.handler(failed(0))
+      ingest.handler(retry(0))
+      ingest.handler(started(0))
+      cancel(ingest)
+      // The server writes the limit's reason on the cancelled row when the run settles.
+      db.updateRun(retriedRunId, { failureSummary: timeLimitReason(90_000) })
+
+      expect(db.getRun(retriedRunId)?.status).toBe('cancelled')
+      expect(runReason()).toBe(timeLimitReason(90_000))
     })
   })
 

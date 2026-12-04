@@ -577,7 +577,7 @@ export class DashboardDatabase {
     duration?: number
     startedAt?: string
     endedAt?: string
-    failureSummary?: string
+    failureSummary?: string | null
     errorLog?: string
     attributes?: RunAttributes
     platform?: string
