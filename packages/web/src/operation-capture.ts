@@ -611,8 +611,14 @@ export class OperationCapture {
     }
   }
 
-  /** Cancels and deletes every held download, clears the held bytes, then closes the read-back probe context. */
+  /**
+   * Cancels and deletes every held download, clears the held bytes and what was tracked, then
+   * closes the read-back probe context. A capture on a reused context is used again after this.
+   */
   async dispose(): Promise<void> {
+    this.downloads = []
+    this.clipboardWrites = []
+    this.pendingNavigations.clear()
     this.heldBytes.clear()
     this.heldByteTotal = 0
     const held = this.held
