@@ -112,6 +112,10 @@ function zodPathToSuggestion(
   if (code === 'unrecognized_keys') {
     return message
   }
+  // The key is there and its value is wrong: the message already lists the values to write.
+  if (code === 'invalid_value') {
+    return undefined
+  }
   if (typeof field === 'string') {
     return `did you forget to add '${field}'?`
   }

@@ -268,6 +268,18 @@ describe('parseTestFile', () => {
     })
   })
 
+  describe('use video config', () => {
+    it('reports a value that is not one of the three with the values to write and no help line', () => {
+      const content = 'test-id: t_brick-cinder-dawn-echo-forest-grove-harvest-isle-jade-kite\nname: checkout\ntarget: shop-app\nuse:\n  video: on\nsteps:\n  - Open the cart\n'
+      const result = parseTestFile(content, 'video-on.yaml')
+
+      expect(result.tests).toHaveLength(0)
+      const text = result.errors.map((error) => formatParseError(error, { noColor: true })).join('\n')
+      expect(text).toContain('use.video: Invalid option: expected one of "always"|"on-failure"|"never"')
+      expect(text).not.toContain('help:')
+    })
+  })
+
   describe('removed step fields', () => {
     it("reports a step's retries with its path and the removal message", () => {
       const content = 'test-id: t_brick-cinder-dawn-echo-forest-grove-harvest-isle-jade-kite\nname: checkout\ntarget: shop-app\nsteps:\n  - Open the cart\n  - step: Pay\n    retries: 2\n'
