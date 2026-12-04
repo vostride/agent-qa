@@ -191,8 +191,6 @@ describe('root key ordering', () => {
       '  - Click login',
       'teardown:',
       '  - cleanup',
-      'meta:',
-      '  owner: qa',
       'context: current session note',
       'setup:',
       '  - login',
@@ -211,7 +209,6 @@ describe('root key ordering', () => {
       'test-id',
       'target',
       'use',
-      'meta',
       'context',
       'setup',
       'steps',
@@ -220,13 +217,13 @@ describe('root key ordering', () => {
     ])
   })
 
-  it('keeps context immediately after meta when both keys exist', () => {
+  it('keeps context immediately after use when both keys exist', () => {
     const yaml = [
       'steps:',
       '  - Click login',
       'context: current session note',
-      'meta:',
-      '  owner: qa',
+      'use:',
+      '  retries: 1',
       'name: Hooked Test',
       'target: dashboard',
     ].join('\n')
@@ -236,7 +233,7 @@ describe('root key ordering', () => {
     expect(getTopLevelKeys(result)).toEqual([
       'name',
       'target',
-      'meta',
+      'use',
       'context',
       'setup',
       'steps',
@@ -253,8 +250,8 @@ describe('root key ordering', () => {
       'setup:',
       '  - login',
       'context: current session note',
-      'meta:',
-      '  owner: qa',
+      'use:',
+      '  retries: 1',
       'name: Hooked Test',
       'target: dashboard',
     ].join('\n')
@@ -264,7 +261,7 @@ describe('root key ordering', () => {
     expect(getTopLevelKeys(result)).toEqual([
       'name',
       'target',
-      'meta',
+      'use',
       'context',
       'setup',
       'steps',
@@ -285,8 +282,8 @@ describe('root key ordering', () => {
       'setup:',
       '  - login',
       'context: current session note',
-      'meta:',
-      '  owner: qa',
+      'use:',
+      '  retries: 1',
       'name: Hooked Test',
       'target: dashboard',
       'teardown:',
@@ -301,7 +298,7 @@ describe('root key ordering', () => {
     expect(canonicalKeys).toEqual([
       'name',
       'target',
-      'meta',
+      'use',
       'context',
       'setup',
       'steps',

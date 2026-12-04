@@ -35,6 +35,15 @@ describe('yamlKeyDocumentation', () => {
     )
   })
 
+  it('describes retries and video under use', () => {
+    expect(yamlKeyDocumentation(['use', 'retries'])).toBe(
+      'How many times a failed run is retried: a whole number, 0 or more',
+    )
+    expect(yamlKeyDocumentation(['use', 'video'])).toBe(
+      'Which tests keep their session video: always, on-failure or never',
+    )
+  })
+
   it('keeps the variable syntax inside the sentence as written', () => {
     expect(yamlKeyDocumentation(['variables'])).toBe(
       'Key-value pairs for test variables. Access in steps via {{env:varName}} syntax. Overrides env file values.',
