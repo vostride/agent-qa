@@ -308,6 +308,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   private remoteIsMac: boolean | undefined
   private place: RemotePlaceEvidence | undefined
   private heartbeat: RemoteHeartbeat | undefined
+  private heartbeatSession: { browser: Browser; session: CDPSession } | undefined
   private unregisterRelease: (() => void) | undefined
   private lease: RemoteLease | undefined
   private link: string | undefined
@@ -464,8 +465,10 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     this.disconnectSettled = undefined
     this.leaseEnded = undefined
     const browser = this.browser
-    // An earlier session's late event must not mark this adapter's next session.
+    // An earlier session's late event must not mark this adapter's next session. The one listener
+    // per browser stops whichever heartbeat is current, so a restarted heartbeat adds none.
     browser.on('disconnected', () => {
+      if (this.browser === browser) this.heartbeat?.stop()
       if (this.browser !== browser || this.intentionalClose || this.leaseEnded !== undefined) return
       this.disconnected = true
       if (remote !== undefined) this.remoteDropped(remote)
@@ -644,7 +647,10 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     let beat: () => Promise<unknown> = () => context.cookies()
     if (remote.protocol === 'cdp') {
       try {
-        const session = await browser.newBrowserCDPSession()
+        // One browser-level session per browser, kept across the contexts of fresh attempts.
+        const kept = this.heartbeatSession
+        const session = kept?.browser === browser ? kept.session : await browser.newBrowserCDPSession()
+        this.heartbeatSession = { browser, session }
         beat = () => session.send('Browser.getVersion')
       } catch {
         // A service that refuses a browser-level session still answers the context's cookies.
@@ -657,8 +663,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       beat,
     })
     this.heartbeat = heartbeat
-    browser.on('disconnected', () => heartbeat.stop())
-    if (browser.isConnected() && !this.intentionalClose) heartbeat.start()
+    if (browser.isConnected() && !this.intentionalClose && !this.disconnected) heartbeat.start()
   }
 
   // Disconnects only: close() on a connected browser never stops the remote service. A leased
@@ -1037,6 +1042,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     this.intentionalClose = true
     this.heartbeat?.stop()
     this.heartbeat = undefined
+    this.heartbeatSession = undefined
     if (this.remote === undefined) {
       await this.releaseSession()
       if (this.browser) {
@@ -1175,15 +1181,15 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     try { arm.page.off('dialog', arm.handler) } catch { /* the page is gone */ }
   }
 
-  // Starts the next attempt on a browser launched here: the failed attempt's context closes with
-  // its pages, storage, routes and arms, and a new one opens from the kept config. A live browser
-  // stays; a dead one, or one whose context will not open, is launched again once. It throws
-  // nothing: a browser or context that cannot be had answers a typed failure.
+  // Starts the next attempt: the failed attempt's context closes with its pages, storage, routes
+  // and arms, and a new one opens from the kept config. A browser launched here stays when it is
+  // live; a dead one, or one whose context will not open, is launched again once. A live remote
+  // session is kept and only its context is replaced. It throws nothing: a browser or context that
+  // cannot be had answers a typed failure.
   async startFreshAttempt(_hooks?: FreshAttemptHooks): Promise<FreshAttemptResult> {
     if (this.setupConfig === undefined) return attemptUnavailable('The adapter was never set up.')
-    if (this.remote !== undefined) {
-      return attemptUnavailable('A remote browser cannot be started again for an attempt yet.')
-    }
+    const remote = this.remote
+    if (remote !== undefined) return this.freshRemoteAttempt(remote)
     await this.endContext()
     // The latched flag, not isConnected(), which can lag the disconnect.
     if (!this.disconnected && this.browser !== null) {
@@ -1201,6 +1207,30 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     } catch (error) {
       return attemptUnavailable(error instanceof Error ? error.message : String(error))
     }
+  }
+
+  // A remote session is billed and limited, so a live one is kept and the session replaced is the
+  // context: the hook for a replaced session is not called. A silent remote may never answer, so
+  // the end of the old context and the opening of the new one each run inside the remote bound.
+  private async freshRemoteAttempt(remote: RemoteBrowserConfig): Promise<FreshAttemptResult> {
+    // The latched flags, not isConnected(), which can lag the disconnect.
+    const gone = this.browser === null || this.disconnected || this.leaseEnded !== undefined
+    if (!gone && this.ownsContext) {
+      this.heartbeat?.stop()
+      this.heartbeat = undefined
+      if (
+        (await settlesWithin(() => this.endContext(), REMOTE_CLEANUP_BOUND_MS)) &&
+        (await settlesWithin(() => this.openSession(), REMOTE_CLEANUP_BOUND_MS))
+      ) {
+        return { ok: true, sessionReplaced: false }
+      }
+    }
+    return attemptUnavailable(
+      scrubRemoteEndpoint(
+        `The session on remote ${remote.name} is gone, and a new one cannot be opened for an attempt yet.`,
+        remote,
+      ),
+    )
   }
 
   // Drops the old browser first, so its late disconnect cannot mark the new one, then launches
