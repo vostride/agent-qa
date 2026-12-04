@@ -29,7 +29,7 @@ interface RunnerInstance {
   kill: Mock
   killAll: Mock
   getActiveExecutions: Mock
-  closeRun: (runId: string, status: CloseStatus, output?: string[]) => void
+  closeRun: (runId: string, status: CloseStatus, output?: string[], reason?: string) => void
   // A run refused before it began, which is a different event from `closeRun`.
   refuseRun: (runId: string, details: { reason: string }) => void
 }
@@ -52,8 +52,8 @@ class FakeExecutionBackend extends EventEmitter {
   })
   getActiveExecutions = vi.fn(() => [])
   /** Drive the terminal state the host reconciles on — the successor to the child's `close`. */
-  closeRun = (runId: string, status: CloseStatus, output: string[] = []): void => {
-    this.emit('run-settled', runId, status, { output })
+  closeRun = (runId: string, status: CloseStatus, output: string[] = [], reason?: string): void => {
+    this.emit('run-settled', runId, status, { output, ...(reason === undefined ? {} : { reason }) })
   }
 
   // A separate driver, because a run that never started differs from one that started and stopped.
@@ -158,6 +158,7 @@ import { EventEmitter } from 'node:events'
 
 import { DashboardDatabase } from '../db/database.js'
 import { startServer } from '../server/server.js'
+import { timeLimitReason } from '../execution/in-process-backend.js'
 import type { AppiumManager } from '../execution/appium-manager.js'
 import type {
   AppiumProvider,
@@ -400,7 +401,7 @@ describe('dashboard Appium ownership', () => {
     expect(artifact?.payload.runtime).toMatchObject({ status: 'cancelled' })
   })
 
-  it('fails a timed-out run even when all persisted steps passed', async () => {
+  it('fails a run the time limit ended before it finished, even when all persisted steps passed', async () => {
     const port = await startDashboard()
     const run = await postJson<QueueResponse>(port, '/api/queue/enqueue', {
       name: 'Passed steps then hang',
@@ -423,17 +424,70 @@ describe('dashboard Appium ownership', () => {
       durationMs: 25,
     })
 
-    runner.closeRun(run.runId, 'timeout')
+    runner.closeRun(run.runId, 'timeout', [], timeLimitReason(90_000))
 
     const stored = currentDb!.getRun(run.runId)
     expect(stored?.status).toBe('failed')
-    expect(stored?.failureSummary).toBe('Test timed out -- process was killed')
+    expect(stored?.failureSummary).toBe("The dashboard's time limit for this run passed before it finished.")
     const artifact = currentDb!.getRunArtifact(run.runId)
     expect(artifact?.finalizedAt).toBeTruthy()
     expect(artifact?.payload.runtime).toMatchObject({
       processStatus: 'timeout',
       finalStatus: 'failed',
     })
+  })
+
+  it("keeps a run the time limit cancelled as cancelled and writes the limit's reason on its row", async () => {
+    const port = await startDashboard()
+    const run = await postJson<QueueResponse>(port, '/api/queue/enqueue', {
+      name: 'Cancelled by the limit',
+      platform: 'web',
+    })
+
+    const runner = currentRunner()
+    await waitFor(() => expect(runner.execute).toHaveBeenCalledTimes(1))
+    currentDb!.updateRun(run.runId, { status: 'cancelled', endedAt: new Date().toISOString() })
+
+    runner.closeRun(run.runId, 'timeout', [], timeLimitReason(90_000))
+
+    const stored = currentDb!.getRun(run.runId)
+    expect(stored?.status).toBe('cancelled')
+    expect(stored?.failureSummary).toBe("The dashboard's time limit for this run (90 s) passed, so the run was cancelled.")
+  })
+
+  it('writes no time limit reason on a run a person cancelled', async () => {
+    const port = await startDashboard()
+    const run = await postJson<QueueResponse>(port, '/api/queue/enqueue', {
+      name: 'Cancelled by a person',
+      platform: 'web',
+    })
+
+    const runner = currentRunner()
+    await waitFor(() => expect(runner.execute).toHaveBeenCalledTimes(1))
+    currentDb!.updateRun(run.runId, { status: 'cancelled', endedAt: new Date().toISOString() })
+
+    runner.closeRun(run.runId, 'cancelled')
+
+    const stored = currentDb!.getRun(run.runId)
+    expect(stored?.status).toBe('cancelled')
+    expect(stored?.failureSummary).toBeNull()
+  })
+
+  it('leaves the row of a run that finished within its limit as its verdict wrote it', async () => {
+    const port = await startDashboard()
+    const run = await postJson<QueueResponse>(port, '/api/queue/enqueue', {
+      name: 'Finished in time',
+      platform: 'web',
+    })
+
+    const runner = currentRunner()
+    await waitFor(() => expect(runner.execute).toHaveBeenCalledTimes(1))
+    currentDb!.updateRun(run.runId, { status: 'passed', duration: 1_234, endedAt: new Date().toISOString() })
+
+    runner.closeRun(run.runId, 'completed')
+
+    const stored = currentDb!.getRun(run.runId)
+    expect(stored).toMatchObject({ status: 'passed', duration: 1_234, failureSummary: null })
   })
 
   it('fails an incomplete exit even when the child process reports completed', async () => {

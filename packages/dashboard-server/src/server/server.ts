@@ -196,11 +196,14 @@ export async function startServer(opts: StartServerOptions): Promise<{
     status: RunSettledStatus,
     details: RunSettledDetails,
   ) => {
-    // A row still `running` is updated so no run looks stuck; a finished row is never rewritten.
+    // A row still `running` is updated so no run looks stuck; a finished row is rewritten only to
+    // add the time limit's reason to a run the limit cancelled.
     try {
       const run = db.getRun(runId)
       const output = details.output
-      if (run && run.status === 'running') {
+      if (run && run.status === 'cancelled' && status === 'timeout' && details.reason !== undefined) {
+        db.updateRun(runId, { failureSummary: details.reason })
+      } else if (run && run.status === 'running') {
         const duration = run.startedAt
           ? Date.now() - new Date(run.startedAt).getTime()
           : 0
@@ -215,7 +218,7 @@ export async function startServer(opts: StartServerOptions): Promise<{
           failureSummary = undefined
         } else if (status === 'timeout') {
           dbStatus = 'failed'
-          failureSummary = 'Test timed out -- process was killed'
+          failureSummary = "The dashboard's time limit for this run passed before it finished."
         } else if (details.refusedBeforeStart) {
           // A refused run never ran, so its summary is its rejection message, not an exit.
           dbStatus = 'failed'
