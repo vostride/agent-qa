@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-// A `timeout` run shows failure sections as a `failed` run does, through the one classifier.
+// A `timeout` run shows failure sections as a `failed` run does, through the one classifier; a
+// cancelled run shows only the reason stored on it, in the neutral tone.
 
 import { act, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
@@ -80,7 +81,7 @@ vi.mock("@/components/ui/scroll-area", () => ({
   ScrollArea: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }))
 
-function runRow(status: string) {
+function runRow(status: string, failureSummary: string | null) {
   return {
     id: RUN_ID,
     name: "Checkout run",
@@ -92,7 +93,7 @@ function runRow(status: string) {
     metadata: null,
     startedAt: "2026-10-17T09:00:00.000Z",
     endedAt: "2026-10-17T09:00:30.000Z",
-    failureSummary: SUMMARY,
+    failureSummary,
     errorLog: ERROR_LOG,
     testId: "t_checkout",
     suiteId: null,
@@ -110,8 +111,8 @@ function runRow(status: string) {
 let container: HTMLDivElement | null = null
 let root: Root | null = null
 
-async function renderRun(status: string) {
-  fetchRunMock.mockResolvedValue({ run: runRow(status) })
+async function renderRun(status: string, failureSummary: string | null = SUMMARY) {
+  fetchRunMock.mockResolvedValue({ run: runRow(status, failureSummary) })
   container = document.createElement("div")
   document.body.appendChild(container)
   root = createRoot(container)
@@ -138,6 +139,10 @@ async function renderRun(status: string) {
   }
 }
 
+function bannerTone(): string | null | undefined {
+  return container?.querySelector("[data-failure-banner]")?.getAttribute("data-failure-banner-tone")
+}
+
 beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn()
   fetchRunMock.mockReset()
@@ -161,5 +166,26 @@ describe("which runs show the failure sections", () => {
 
   it("a passed run shows none of them", async () => {
     expect(await renderRun("passed")).toEqual({ summary: false, errorDetails: false, verdictDoor: "none" })
+  })
+
+  it("a cancelled run shows the reason stored on it in the neutral tone, and nothing else", async () => {
+    const reason = "The dashboard's time limit for this run (240 s) passed, so the run was cancelled."
+    expect(await renderRun("cancelled", reason)).toMatchObject({ errorDetails: false, verdictDoor: "none" })
+    expect(container?.textContent).toContain(reason)
+    expect(bannerTone()).toBe("neutral")
+  })
+
+  it("a cancelled run with no stored reason shows none of them", async () => {
+    expect(await renderRun("cancelled", null)).toEqual({
+      summary: false,
+      errorDetails: false,
+      verdictDoor: "none",
+    })
+    expect(container?.querySelector("[data-failure-banner]")).toBeNull()
+  })
+
+  it("a failed run's summary keeps the failure tone", async () => {
+    await renderRun("failed")
+    expect(bannerTone()).toBe("fail")
   })
 })

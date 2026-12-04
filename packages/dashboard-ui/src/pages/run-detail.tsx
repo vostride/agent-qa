@@ -1035,6 +1035,9 @@ export default function RunDetailPage() {
               {runStatusClass(run.status) === 'fail' && run.failureSummary && (
                 <FailureBanner summary={run.failureSummary} />
               )}
+              {runStatusClass(run.status) === 'cancelled' && run.failureSummary && (
+                <FailureBanner summary={run.failureSummary} tone="neutral" />
+              )}
 
               {runStatusClass(run.status) === 'fail' && run.errorLog && (
                 <Collapsible className="mx-2 mt-1">
