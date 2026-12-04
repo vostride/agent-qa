@@ -133,11 +133,14 @@ export interface StepContext {
   screenshot?: Buffer
   // Non-empty only for text-only models; injected into the planner prompt when present.
   promptNote?: string
-  // A re-run carries full context plus the run-level flag and the prior failure summary.
+  // A re-run carries the run-level flag, the prior failure summary and what its host started afresh.
   isRerun?: boolean
   rerunAttempt?: number
   previousFailureSummary?: string
+  rerunFreshStart?: RerunFreshStart
 }
+
+export type RerunFreshStart = 'browser' | 'app-reset' | 'app-preserved'
 
 export interface Planner {
   plan(step: string, screenState: ScreenState, context: StepContext, abortSignal?: AbortSignal): Promise<PlanResult>
