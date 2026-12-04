@@ -723,6 +723,58 @@ describe('run lifecycle emission (spec §2.2)', () => {
         expect(events.filter((e) => e.type === 'testRetryScheduled')).toEqual([])
       })
 
+      it('ends the retries when a member could get no browser or session, with retries left', async () => {
+        const SENTENCE = 'No browser could be started for this attempt.'
+        const unavailable: TestResult = {
+          ...failResult('b', SENTENCE),
+          failureSummary: SENTENCE,
+          infrastructure: { cause: 'session-unavailable', message: SENTENCE },
+        }
+        const calls: string[] = []
+        const restarts: { group: string; attempt: number }[] = []
+        const session = startRun(
+          baseConfig({
+            members: groupMembers(['a', 'b', 'c']),
+            executor: attemptsExecutor({ b: [unavailable, passResult('b')] }, calls),
+            groupAttempts: groupAttempts(3, restarts),
+          }),
+        )
+        const events = drain(session)
+        const { verdict } = await done(session)
+
+        expect(calls).toEqual(['a', 'b'])
+        expect(restarts).toEqual([])
+        expect(verdict).toBe('failed')
+        expect(events.filter((e) => e.type === 'testRetryScheduled')).toEqual([])
+        const finished = events
+          .filter((e) => e.type === 'testFinished')
+          .map((e) => e.payload as { testId: string; outcome: string })
+        expect(finished).toContainEqual(expect.objectContaining({ testId: 'c', outcome: 'skipped' }))
+      })
+
+      it('runs the group again when a member\'s session disconnected and a retry is left', async () => {
+        const SENTENCE = 'The browser closed before this test finished.'
+        const disconnected: TestResult = {
+          ...failResult('b', SENTENCE),
+          failureSummary: SENTENCE,
+          infrastructure: { cause: 'session-disconnected', message: SENTENCE },
+        }
+        const calls: string[] = []
+        const restarts: { group: string; attempt: number }[] = []
+        const session = startRun(
+          baseConfig({
+            members: groupMembers(['a', 'b', 'c']),
+            executor: attemptsExecutor({ b: [disconnected, passResult('b')] }, calls),
+            groupAttempts: groupAttempts(1, restarts),
+          }),
+        )
+        const { verdict } = await done(session)
+
+        expect(calls).toEqual(['a', 'b', 'a', 'b', 'c'])
+        expect(restarts).toEqual([{ group: 'suite', attempt: 1 }])
+        expect(verdict).toBe('passed')
+      })
+
       it('announces no retry and runs nothing again when the run is cancelled during the restart', async () => {
         const calls: string[] = []
         let session: RunSession | undefined
