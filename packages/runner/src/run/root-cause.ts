@@ -149,8 +149,9 @@ export function classifyRootCause(input: RootCauseInput): Verdict | undefined {
   // Presence rule: skipped and cancelled never classify.
   if (outcome === 'skipped' || outcome === 'cancelled') return undefined
 
-  // 3. flake — the only class a pass can mint. Keyed on the final-attempt TestResult's
-  // retryCount from the member runner's retry loop on use.retries (healed IS a pass: status 'passed').
+  // 3. flake — the only class a pass can mint. Keyed on the final-attempt TestResult's retryCount,
+  // set by the member runner's retry loop or, for a suite, only on the member that failed earlier
+  // (healed IS a pass: status 'passed').
   if (outcome === 'passed' || outcome === 'healed') {
     const retries = result.retryCount ?? 0
     if (retries > 0) return deterministicVerdict('flake', `passed on retry ${retries}`, citedSteps, testIndex)

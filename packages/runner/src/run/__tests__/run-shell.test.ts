@@ -28,6 +28,7 @@ import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import {
   CURRENT_HANDOFF_SCHEMA_VERSION,
   CURRENT_BUS_SCHEMA_VERSION,
+  guardCompletedRunHandoff,
 } from '@vostride/agent-qa-schema'
 import type { RunArtifactStageInput, RunArtifactFinalizeInput } from '@vostride/agent-qa-schema'
 import type { StepResult, TestResult } from '../../result.js'
@@ -474,6 +475,201 @@ describe('run lifecycle emission (spec §2.2)', () => {
         ['a', 1],
         ['b', 1],
       ])
+    })
+
+    describe('what a member that failed earlier carries', () => {
+      type Seen = [string, number | undefined, MemberTestRunContext['rerun']]
+
+      // Answers each member's scripted results in turn and records the context of every call.
+      function recordingExecutor(
+        script: Record<string, readonly TestResult[]>,
+        seen: Seen[],
+      ): MemberTestExecutor {
+        const count = new Map<string, number>()
+        return async (member, ctx) => {
+          seen.push([member.testId, ctx.attempt, ctx.rerun])
+          const n = count.get(member.testId) ?? 0
+          count.set(member.testId, n + 1)
+          const results = script[member.testId]
+          if (results === undefined) return passResult(member.testId)
+          return results[Math.min(n, results.length - 1)]
+        }
+      }
+
+      function failedWith(name: string, summary: string): TestResult {
+        return { ...failResult(name), failureSummary: summary }
+      }
+
+      function finishedOf(events: RunEventEnvelope[], testId: string) {
+        return events
+          .filter((e) => e.type === 'testFinished')
+          .map((e) => e.payload as { testId: string; outcome: string; retryCount?: number })
+          .filter((payload) => payload.testId === testId)
+      }
+
+      function loadedHandoff(handoff: CompletedRunHandoff): CompletedRunHandoff {
+        return guardCompletedRunHandoff(JSON.parse(JSON.stringify(handoff)))
+      }
+
+      it('marks only the member that failed once and then passed as flaky', async () => {
+        const seen: Seen[] = []
+        const session = startRun(
+          baseConfig({
+            members: groupMembers(['a', 'b', 'c']),
+            executor: recordingExecutor(
+              { c: [failedWith('c', 'c could not find the button'), passResult('c')] },
+              seen,
+            ),
+            groupAttempts: groupAttempts(1, []),
+          }),
+        )
+        const events = drain(session)
+        const { verdict, handoff } = await done(session)
+
+        expect(verdict).toBe('passed')
+        for (const testId of ['a', 'b']) {
+          for (const finished of finishedOf(events, testId)) {
+            expect(finished.retryCount ?? 0).toBe(0)
+          }
+        }
+        expect(finishedOf(events, 'c').at(-1)).toMatchObject({ outcome: 'passed', retryCount: 1 })
+
+        const loaded = loadedHandoff(handoff)
+        const [a, b, c] = loaded.tests
+        for (const plain of [a, b]) {
+          expect(plain).not.toHaveProperty('isRerun')
+          expect(plain).not.toHaveProperty('rerunOrigin')
+          expect(plain).not.toHaveProperty('rootCause')
+        }
+        expect(c).toMatchObject({
+          outcome: 'passed',
+          isRerun: true,
+          rerunAttempt: 1,
+          rootCause: { class: 'flake' },
+          rerunOrigin: { attempt: 0, outcome: 'failed' },
+        })
+      })
+
+      it('hands the re-run context only to the member whose own run failed', async () => {
+        const seen: Seen[] = []
+        const session = startRun(
+          baseConfig({
+            members: groupMembers(['a', 'b', 'c']),
+            executor: recordingExecutor(
+              { c: [failedWith('c', 'c could not find the button'), passResult('c')] },
+              seen,
+            ),
+            groupAttempts: groupAttempts(1, []),
+          }),
+        )
+        await done(session)
+
+        expect(seen).toEqual([
+          ['a', 0, undefined],
+          ['b', 0, undefined],
+          ['c', 0, undefined],
+          ['a', 1, undefined],
+          ['b', 1, undefined],
+          ['c', 1, { attempt: 1, previousFailureSummary: 'c could not find the button' }],
+        ])
+      })
+
+      it('keeps a skipped member\'s failure, so two members that failed in different attempts are each told their own', async () => {
+        const seen: Seen[] = []
+        const session = startRun(
+          baseConfig({
+            members: groupMembers(['a', 'b', 'c']),
+            executor: recordingExecutor(
+              {
+                b: [passResult('b'), failedWith('b', 'b saw no total'), passResult('b')],
+                c: [failedWith('c', 'c could not find the button'), passResult('c')],
+              },
+              seen,
+            ),
+            groupAttempts: groupAttempts(2, []),
+          }),
+        )
+        const { verdict, handoff } = await done(session)
+
+        expect(verdict).toBe('passed')
+        expect(seen).toEqual([
+          ['a', 0, undefined],
+          ['b', 0, undefined],
+          ['c', 0, undefined],
+          ['a', 1, undefined],
+          ['b', 1, undefined],
+          ['a', 2, undefined],
+          ['b', 2, { attempt: 2, previousFailureSummary: 'b saw no total' }],
+          ['c', 2, { attempt: 2, previousFailureSummary: 'c could not find the button' }],
+        ])
+        const [a, b, c] = loadedHandoff(handoff).tests
+        expect(a).not.toHaveProperty('isRerun')
+        expect(a).not.toHaveProperty('rootCause')
+        expect(b).toMatchObject({
+          outcome: 'passed',
+          rerunAttempt: 2,
+          rootCause: { class: 'flake' },
+          rerunOrigin: { attempt: 1 },
+        })
+        expect(c).toMatchObject({
+          outcome: 'passed',
+          rerunAttempt: 2,
+          rootCause: { class: 'flake' },
+          rerunOrigin: { attempt: 0 },
+        })
+      })
+
+      it('gives a member that fails again in the last attempt that attempt\'s number as its retry count', async () => {
+        const seen: Seen[] = []
+        const session = startRun(
+          baseConfig({
+            members: groupMembers(['a', 'b', 'c']),
+            executor: recordingExecutor(
+              { c: [failedWith('c', 'c could not find the button')] },
+              seen,
+            ),
+            groupAttempts: groupAttempts(1, []),
+          }),
+        )
+        const events = drain(session)
+        const { verdict, handoff } = await done(session)
+
+        expect(verdict).toBe('failed')
+        expect(finishedOf(events, 'c').at(-1)).toMatchObject({ outcome: 'failed', retryCount: 1 })
+        const c = loadedHandoff(handoff).tests[2]
+        expect(c).toMatchObject({
+          outcome: 'failed',
+          isRerun: true,
+          rerunAttempt: 1,
+          rerunOrigin: { attempt: 0, outcome: 'failed' },
+        })
+      })
+
+      it('keeps a first failed attempt the member\'s own result already carries', async () => {
+        const own: TestResult = {
+          ...passResult('c'),
+          firstFailedAttempt: {
+            attempt: 0,
+            result: failResult('c', 'Test timed out after 100ms'),
+          },
+        }
+        const session = startRun(
+          baseConfig({
+            members: groupMembers(['a', 'b', 'c']),
+            executor: recordingExecutor(
+              { c: [failedWith('c', 'c could not find the button'), own] },
+              [],
+            ),
+            groupAttempts: groupAttempts(1, []),
+          }),
+        )
+        const { handoff } = await done(session)
+
+        expect(loadedHandoff(handoff).tests[2]).toMatchObject({
+          rerunAttempt: 1,
+          rerunOrigin: { attempt: 0, outcome: 'timeout' },
+        })
+      })
     })
   })
 
