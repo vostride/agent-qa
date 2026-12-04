@@ -135,13 +135,19 @@ const events = {
       status,
       ...(status === 'failed' ? { error: `Step failed: ${STEP_TEXT}` } : {}),
     }),
-  testRetryScheduled: (runId: string, testIndex: number, attempt: number) =>
+  testRetryScheduled: (
+    runId: string,
+    testIndex: number,
+    attempt: number,
+    failedTestIndex?: number,
+  ) =>
     envelope(runId, 'testRetryScheduled', {
       testId: generateTestId(),
       testIndex,
       attempt,
       maxAttempts: 2,
       reason: STEP_TEXT,
+      ...(failedTestIndex === undefined ? {} : { failedTestIndex, failedTestName: TEST_NAME }),
     }),
   testFinished: (runId: string, testIndex: number, outcome = 'passed') =>
     envelope(runId, 'testFinished', { testId: generateTestId(), testIndex, outcome }),
@@ -447,6 +453,62 @@ describe('the spans of a run', () => {
       [0, 'ok'],
       [1, 'ok'],
     ])
+  })
+
+  it('opens a new span for a test that had finished when its suite starts again, and ends every span once', async () => {
+    const { recorder, reporter } = await startRecording()
+    const runId = generateRunId()
+    const start = reporter.startSpan
+    const ends: Array<{ readonly op: string; count: number }> = []
+    vi.spyOn(reporter, 'startSpan').mockImplementation((input) => {
+      const span = start(input)
+      const counted = { op: input.op, count: 0 }
+      ends.push(counted)
+      const end = span.end
+      span.end = (outcome) => {
+        counted.count += 1
+        end(outcome)
+      }
+      return span
+    })
+
+    const attempt = (failing: number | undefined) =>
+      [0, 1, 2].flatMap((testIndex) => {
+        const outcome = testIndex === failing ? 'failed' : 'passed'
+        return [
+          events.testStarted(runId, testIndex),
+          events.stepStarted(runId, testIndex, 0),
+          events.stepFinalized(runId, testIndex, 0, outcome),
+          events.testFinished(runId, testIndex, outcome),
+        ]
+      })
+    drive(createRunTraceSubscriber({ reporter, runner: 'local' }), [
+      events.runStarted(runId),
+      ...attempt(2),
+      ...[0, 1, 2].map((testIndex) => events.testRetryScheduled(runId, testIndex, 1, 2)),
+      ...attempt(undefined),
+      events.runFinished(runId),
+    ])
+    await settleReporting()
+
+    expect(ends.filter((span) => span.op === 'agent_qa.test')).toHaveLength(6)
+    expect(ends.filter((span) => span.op === 'agent_qa.step')).toHaveLength(6)
+    expect(ends.map((span) => span.count)).toEqual(ends.map(() => 1))
+
+    const run = only(spansOf(recorder.envelopes, 'agent_qa.run'))
+    const tests = spansOf(recorder.envelopes, 'agent_qa.test')
+    const steps = spansOf(recorder.envelopes, 'agent_qa.step')
+    expect(tests.every((span) => span.parent_span_id === run.span_id)).toBe(true)
+    for (const testIndex of [0, 1, 2]) {
+      const [first, second] = tests
+        .filter((span) => attributeOf(span, 'agent_qa.test_index') === testIndex)
+        .sort((a, b) => (a.start_timestamp ?? 0) - (b.start_timestamp ?? 0))
+      expect(second, `test ${testIndex} has no span for its second attempt`).toBeDefined()
+      expect(first!.end_timestamp).toBeLessThanOrEqual(second!.start_timestamp!)
+      for (const test of [first!, second!]) {
+        expect(steps.filter((span) => span.parent_span_id === test.span_id)).toHaveLength(1)
+      }
+    }
   })
 
   it('ends what a run left open when it breaks off before it finishes, and ignores what comes after', async () => {
