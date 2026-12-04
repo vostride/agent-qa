@@ -138,6 +138,17 @@ interface ZodIssue {
   path: PropertyKey[]
   message: string
   code: string
+  params?: unknown
+}
+
+// A retired key's message says what to write; the generic help would name the key to delete.
+function isRetiredIssue(issue: ZodIssue): boolean {
+  return (
+    issue.code === 'custom' &&
+    typeof issue.params === 'object' &&
+    issue.params !== null &&
+    (issue.params as Record<string, unknown>).retired === true
+  )
 }
 
 function resolveNodeAtPath(
@@ -213,7 +224,9 @@ export function formatZodErrors(
       col = pos.col
     }
 
-    const suggestion = zodPathToSuggestion(issue.code, issuePath, issue.message)
+    const suggestion = isRetiredIssue(issue)
+      ? undefined
+      : zodPathToSuggestion(issue.code, issuePath, issue.message)
 
     errors.push({
       file: filePath,
