@@ -214,8 +214,8 @@ describe('runMemberTest — retry loop', () => {
       call < 2 ? stepResult({ status: 'failed', error: 'boom' }) : stepResult({ status: 'passed' }),
     )
     const result = await runMemberTest(
-      member({ steps: ['Click OK'], meta: { retries: 2 } }),
-      baseConfig({ sink: sink.sink, executeStep: rec.fn }),
+      member({ steps: ['Click OK'] }),
+      baseConfig({ retries: 2, sink: sink.sink, executeStep: rec.fn }),
     )
     expect(result.status).toBe('passed')
     expect(result.retryCount).toBe(2)
@@ -230,27 +230,12 @@ describe('runMemberTest — retry loop', () => {
     const sink = makeSink()
     const rec = recordingExecuteStep([stepResult({ status: 'failed', error: 'nope' })])
     const result = await runMemberTest(
-      member({ steps: ['Click OK'], meta: { retries: 1 } }),
-      baseConfig({ sink: sink.sink, executeStep: rec.fn }),
+      member({ steps: ['Click OK'] }),
+      baseConfig({ retries: 1, sink: sink.sink, executeStep: rec.fn }),
     )
     expect(result.status).toBe('failed')
     expect(result.retryCount).toBe(1)
     expect(sink.testRetryScheduled.map(r => r.attempt)).toEqual([1])
-  })
-
-  it('retries on the count from the run config when the member sets none', async () => {
-    const sink = makeSink()
-    const rec = recordingExecuteStep((call) =>
-      call < 1 ? stepResult({ status: 'failed', error: 'boom' }) : stepResult({ status: 'passed' }),
-    )
-    const result = await runMemberTest(
-      member({ steps: ['Click OK'] }),
-      baseConfig({ retries: 1, sink: sink.sink, executeStep: rec.fn }),
-    )
-    expect(result.status).toBe('passed')
-    expect(result.retryCount).toBe(1)
-    expect(sink.testRetryScheduled.map(r => r.attempt)).toEqual([1])
-    expect(rec.instructions).toHaveLength(2)
   })
 })
 
@@ -266,8 +251,8 @@ describe('runMemberTest — timeout & cancellation', () => {
       return stepResult()
     }
     const result = await runMemberTest(
-      member({ steps: ['first', 'second'], meta: { timeout: 5 } }),
-      baseConfig({ executeStep: slowFirst }),
+      member({ steps: ['first', 'second'] }),
+      baseConfig({ timeouts: { test: 5 }, executeStep: slowFirst }),
     )
     expect(result.status).toBe('failed')
     expect(result.steps.some(s => (s.error ?? '').includes('timed out'))).toBe(true)
