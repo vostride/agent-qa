@@ -253,7 +253,7 @@ describe('hook log rows are kept per run', () => {
     expect(db.getExecutionLogs({ runId: RUN_A }).map((log) => log.name).sort()).toEqual(['first-hook', 'second-hook'])
   })
 
-  it("a retried member keeps the final attempt's inline hook rows and its setup row", async () => {
+  it("a retried member keeps only the final attempt's inline and setup hook rows", async () => {
     const ingest = createDashboardRunIngest({
       db,
       sourceSnapshot: { kind: 'test', testId: TEST_ID, name: 'Hooked test', filePath: 'tests/hooked.yaml', loadStatus: 'loaded' },
@@ -283,6 +283,9 @@ describe('hook log rows are kept per run', () => {
     })
     ingest.handler(inline('failed'))
     ingest.handler(ev(RUN_A, 'testRetryScheduled', { testId: TEST_ID, testIndex: 0, attempt: 1, maxAttempts: 2 }))
+    expect(db.getExecutionLogs({ runId: RUN_A })).toEqual([])
+    // Each attempt runs the member's setup hooks again.
+    await runHook(SEED_HOOK, emit, { phase: 'setup', scope: 'test', testIndex: 0 })
     ingest.handler(inline('passed'))
     ingest.handler(ev(RUN_A, 'testFinished', { testId: TEST_ID, testIndex: 0, outcome: 'passed', durationMs: 400 }))
 
