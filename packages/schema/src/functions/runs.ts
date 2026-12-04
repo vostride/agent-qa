@@ -28,6 +28,8 @@ import { RUN_EVENT_TYPES } from '../run/bus-events'
 import { ModelUsageSchema, ModelUsageIdentitySchema } from '../run/model-usage'
 import type { ModelUsage, ModelTokenUsage } from '../run/model-usage'
 import type { RunEventEnvelope, RunEventPayload } from '../run/bus-events'
+import { InfrastructureOutcomeSchema } from '../run/infrastructure-outcome'
+import type { InfrastructureOutcome } from '../run/infrastructure-outcome'
 import type { MemberTestOutcome } from '../run/member-outcome'
 import {
   EvidenceEntrySchema, EvidenceKindSchema, EvidenceAbsenceReasonSchema, evidenceEntryOfKind,
@@ -171,6 +173,7 @@ export interface RunTestDetail {
     confidence: number
     rationale: string
   }
+  infrastructure?: InfrastructureOutcome
 }
 
 export interface RunDetail {
@@ -225,6 +228,7 @@ export const RunTestDetailSchema = z.object({
     confidence: z.number(),
     rationale: z.string(),
   }).strict().optional(),
+  infrastructure: InfrastructureOutcomeSchema.optional(),
 }).strict() satisfies z.ZodType<RunTestDetail>
 
 export const RunDetailSchema = z.object({

@@ -369,6 +369,7 @@ export const runsOverviewSpec: FunctionSpec<RunsOverviewInput, RunOverviewProjec
           testId: test.testId,
           name: overviewText(test.testName, mask),
           outcome: test.outcome,
+          ...(test.infrastructure === undefined ? {} : { infrastructure: test.infrastructure }),
           recording: projectRecording(
             rows?.members.find((member) => member.testIndex === test.testIndex), runId, presence),
           steps: projectSteps(test, runId, rows, knowledge, presence, mask),

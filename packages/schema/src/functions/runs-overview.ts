@@ -187,6 +187,7 @@ export const RunOverviewTestSchema = z.object({
   testId: z.string(),
   name: RunOverviewTextSchema,
   outcome: RunTestDetailSchema.shape.outcome,
+  infrastructure: RunTestDetailSchema.shape.infrastructure,
   recording: RunOverviewRecordingSchema,
   steps: z.array(RunOverviewStepSchema),
 }).strict()

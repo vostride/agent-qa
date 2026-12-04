@@ -242,6 +242,23 @@ describe('OVERVIEW-REGISTRY: runs.overview is a registered read over one complet
     })
   })
 
+  it('carries a test\'s infrastructure outcome on that test only', async () => {
+    const infrastructure = {
+      cause: 'session-unavailable' as const,
+      message: 'no browser could be started',
+      remote: { name: 'grid', protocol: 'webdriver', origin: 'https://grid.example.test' },
+    }
+    const scene = singleTestScene()
+    scene.document = completed([
+      member(0, 'test-checkout', 'Checkout smoke', [handoffStep(0, 'Open the home page')]),
+      { ...member(1, 'test-start', 'Never starts', []), outcome: 'failed', infrastructure },
+    ])
+    const result = await harness(scene).overview({ runId: RUN_ID }) as RunOverviewProjection
+    expect(result.tests.map((test) => test.testIndex)).toEqual([0, 1])
+    expect('infrastructure' in result.tests[0]!).toBe(false)
+    expect(result.tests[1]!.infrastructure).toEqual(infrastructure)
+  })
+
   it('reports unknown recorded targets when the reader cannot say', async () => {
     const scene = singleTestScene()
     delete scene.targets
