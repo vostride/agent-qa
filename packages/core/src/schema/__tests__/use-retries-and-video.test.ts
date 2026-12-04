@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { generateSuiteId, generateTestId } from '@vostride/agent-qa-ids'
+import { DEFAULT_VIDEO_MODE, VIDEO_MODES } from '@vostride/agent-qa-schema'
 import { UseOverrideSchema, UseSchema } from '../use-schema.js'
 import { AgentQaConfigSchema } from '../config-schema.js'
 import { TestDefinitionSchema } from '../test-schema.js'
@@ -44,6 +45,41 @@ describe('use.retries in a test or suite use block', () => {
       use: { retries: 1 },
     })
     expect(suite.use?.retries).toBe(1)
+  })
+})
+
+describe('use.video in a test or suite use block', () => {
+  it('lists the three video modes in order, with always as the default', () => {
+    expect(VIDEO_MODES).toEqual(['always', 'on-failure', 'never'])
+    expect(DEFAULT_VIDEO_MODE).toBe('always')
+  })
+
+  it.each(VIDEO_MODES)('parses %s in a test definition and in a suite definition', (video) => {
+    const test = TestDefinitionSchema.parse({
+      'test-id': generateTestId(),
+      name: 'Checkout',
+      target: 'shop',
+      use: { video },
+      steps: ['Open the cart'],
+    })
+    expect(test.use?.video).toBe(video)
+
+    const suite = SuiteDefinitionSchema.parse({
+      'suite-id': generateSuiteId(),
+      name: 'Shop',
+      target: 'shop',
+      tests: [{ test: 'checkout.yaml', id: generateTestId() }],
+      use: { video },
+    })
+    expect(suite.use?.video).toBe(video)
+  })
+
+  it.each(['on', 'off', true, false, 'sometimes'])('refuses %s as the video mode', (video) => {
+    expect(UseOverrideSchema.safeParse({ video }).success).toBe(false)
+  })
+
+  it('adds no video mode when none is written', () => {
+    expect(Object.hasOwn(UseOverrideSchema.parse({}), 'video')).toBe(false)
   })
 })
 

@@ -2,6 +2,16 @@
 // a config owner who wants more sets `workers`.
 export const DEFAULT_PARALLEL_WORKERS = 3
 
+export type VideoMode = 'always' | 'on-failure' | 'never'
+// prettier-ignore
+export const VIDEO_MODES = [
+  'always',
+  'on-failure',
+  'never',
+] as const satisfies readonly VideoMode[]
+
+export const DEFAULT_VIDEO_MODE: VideoMode = 'always'
+
 export interface EffectiveWorkersInput {
   readonly parallel?: boolean | undefined
   readonly workers?: number | undefined

@@ -69,7 +69,12 @@ export {
 } from './remote'
 export type { DeviceConfig } from './device'
 export { deviceConfigSchema } from './device'
-export type { EffectiveWorkersInput } from './use'
-export { DEFAULT_PARALLEL_WORKERS, resolveEffectiveWorkers } from './use'
+export type { EffectiveWorkersInput, VideoMode } from './use'
+export {
+  DEFAULT_PARALLEL_WORKERS,
+  DEFAULT_VIDEO_MODE,
+  resolveEffectiveWorkers,
+  VIDEO_MODES,
+} from './use'
 export type { PlannerLimits, PlannerLimitsPerTest, PlannerLimitsRecord } from './planner-limits'
 export { DEFAULT_PLANNER_LIMITS, PLANNER_LIMIT_KEYS, resolvePlannerLimits } from './planner-limits'

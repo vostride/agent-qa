@@ -81,6 +81,7 @@ export type {
   RemoteEntryLike,
   RemoteOrigin,
   TimeoutConfig,
+  VideoMode,
 } from './config/index'
 export {
   appRefIssues,
@@ -105,6 +106,7 @@ export {
   DEFAULT_NAVIGATION_TIMEOUT_MS,
   DEFAULT_PARALLEL_WORKERS,
   DEFAULT_PLANNER_LIMITS,
+  DEFAULT_VIDEO_MODE,
   deviceConfigSchema,
   formatRemoteOrigin,
   isConfigSchemaPath,
@@ -130,6 +132,7 @@ export {
   SUBSCRIPTION_AUTH_PACKAGE,
   secretReferenceNames,
   timeoutConfigSchema,
+  VIDEO_MODES,
   viewportSchema,
 } from './config/index'
 export {

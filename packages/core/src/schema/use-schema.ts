@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { VIDEO_MODES } from '@vostride/agent-qa-schema'
 import {
   BrowserConfigSchema,
   DurationString,
@@ -118,5 +119,7 @@ export const UseOverrideSchema = z.strictObject({
     .int({ error: RETRIES_MESSAGE })
     .min(0, { error: RETRIES_MESSAGE })
     .optional(),
+  // Not defaulted: a test or suite that sets none inherits; the resolver owns the default.
+  video: z.enum(VIDEO_MODES).optional(),
   device: z.string().optional(),
 })
