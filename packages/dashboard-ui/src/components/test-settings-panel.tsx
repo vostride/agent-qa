@@ -1,4 +1,9 @@
-import { DEFAULT_PLANNER_LIMITS } from '@vostride/agent-qa-schema'
+import {
+  DEFAULT_PLANNER_LIMITS,
+  DEFAULT_VIDEO_MODE,
+  VIDEO_MODES,
+  type VideoMode,
+} from '@vostride/agent-qa-schema'
 import { useYamlDocument } from '@/hooks/use-yaml-document'
 import { useTargetDetails } from '@/hooks/use-target-details'
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
@@ -23,11 +28,11 @@ interface TestSettingsPanelProps {
   content: string
   onChange: (yaml: string) => void
   selectedTarget?: string
-  showMeta?: boolean
+  isTest?: boolean
 }
 
-// No remote name has parentheses, so this option can only mean "inherit".
-const INHERIT_PLACE = '(inherited)'
+// No remote name and no video value has parentheses, so this option can only mean "inherit".
+const INHERIT_ENTRY = '(inherited)'
 
 const BROWSERS = [
   { value: 'chromium', label: 'Chromium' },
@@ -72,6 +77,15 @@ function inheritedAppStateLabel(t: TFunction, value: MobileAppState | undefined)
   if (value === 'preserve') return ih(t, t('editor.settings.mobile.preserve'))
   if (value === 'reset') return ih(t, t('editor.settings.mobile.reset'))
   return t('editor.settings.mobile.selectAppState')
+}
+
+function videoLabel(t: TFunction, mode: VideoMode): string {
+  const labels = {
+    always: t('editor.settings.video.always'),
+    'on-failure': t('editor.settings.video.onFailure'),
+    never: t('editor.settings.video.never'),
+  } satisfies Record<VideoMode, string>
+  return labels[mode]
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -175,7 +189,7 @@ function PlannerLimitInput({ label, value, placeholder, onCommit }: PlannerLimit
   )
 }
 
-export function TestSettingsPanel({ content, onChange, selectedTarget, showMeta = true }: TestSettingsPanelProps) {
+export function TestSettingsPanel({ content, onChange, selectedTarget, isTest = true }: TestSettingsPanelProps) {
   const { t } = useTranslation()
   const { doc, getIn, setIn, deleteIn } = useYamlDocument(content)
 
@@ -226,8 +240,8 @@ export function TestSettingsPanel({ content, onChange, selectedTarget, showMeta 
   }, [doc])
   const parsedAuthState = useMemo(() => parseAuthStateUse(rawAuthState), [rawAuthState])
   const [draftAuthStateName, setDraftAuthStateName] = useState(parsedAuthState.valid ? parsedAuthState.name : '')
-  const retries = getIn(['meta', 'retries']) as number | undefined
-  const record = getIn(['meta', 'record']) as boolean | undefined
+  const retries = getIn(['use', 'retries']) as number | undefined
+  const video = getIn(['use', 'video']) as string | undefined
 
   const gHeadless = g?.browser?.headless
   const gRemote = g?.browser?.remote
@@ -245,7 +259,8 @@ export function TestSettingsPanel({ content, onChange, selectedTarget, showMeta 
   const gLogNetwork = g?.logCapture?.network
   const gParallel = g?.parallel
   const gAppState = g?.mobile?.appState
-  const mobileDevicePlaceholder = showMeta
+  const inheritedVideo = ih(t, videoLabel(t, g?.video ?? DEFAULT_VIDEO_MODE))
+  const mobileDevicePlaceholder = isTest
     ? t('editor.settings.mobile.devicePlaceholderTest')
     : t('editor.settings.mobile.devicePlaceholderSuite')
   const authStateName = draftAuthStateName.trim()
@@ -317,14 +332,14 @@ export function TestSettingsPanel({ content, onChange, selectedTarget, showMeta 
             <div className="space-y-1.5">
               <Label className="text-[11px] text-muted-foreground">{REMOTES_COPY.runsOnLabel}</Label>
               <Select
-                value={remote ?? INHERIT_PLACE}
-                onValueChange={(val) => handleSet(['use', 'browser', 'remote'], val === INHERIT_PLACE ? undefined : val)}
+                value={remote ?? INHERIT_ENTRY}
+                onValueChange={(val) => handleSet(['use', 'browser', 'remote'], val === INHERIT_ENTRY ? undefined : val)}
               >
                 <SelectTrigger className="w-full h-7 text-xs">
                   <SelectValue placeholder={inheritedPlace} />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value={INHERIT_PLACE}>{inheritedPlace}</SelectItem>
+                  <SelectItem value={INHERIT_ENTRY}>{inheritedPlace}</SelectItem>
                   <SelectItem value="local">{REMOTES_COPY.thisMachine}</SelectItem>
                   {remotes.map(({ name, protocol }) => (
                     <SelectItem key={name} value={name}><RemoteChoice name={name} protocol={protocol} /></SelectItem>
@@ -341,7 +356,7 @@ export function TestSettingsPanel({ content, onChange, selectedTarget, showMeta 
                   {remotePickNotListedParts(<RemoteName key="name" name={unlistedRemote} />)}
                 </p>
               )}
-              {showMeta && (
+              {isTest && (
                 <p className="text-[11px] text-muted-foreground">{REMOTES_COPY.suiteWinsHint}</p>
               )}
             </div>
@@ -587,7 +602,7 @@ export function TestSettingsPanel({ content, onChange, selectedTarget, showMeta 
 
       <Separator />
 
-      {/* Execution & Meta */}
+      {/* Execution */}
       <div className="space-y-2">
         <span className="text-sm font-semibold text-foreground tracking-tight">{t('editor.settings.execution')}</span>
         <div className="flex items-center justify-between">
@@ -597,30 +612,36 @@ export function TestSettingsPanel({ content, onChange, selectedTarget, showMeta 
             onCheckedChange={(checked) => handleBoolSet(['use', 'parallel'], checked, gParallel)}
           />
         </div>
-        {showMeta && (
-          <div className="grid grid-cols-2 gap-2">
-            <div className="space-y-0.5">
-              <Label className="text-[11px] text-muted-foreground">{t('editor.settings.retries')}</Label>
-              <Input
-                type="number"
-                min={0}
-                value={retries ?? ''}
-                onChange={(e) => handleSet(['meta', 'retries'], e.target.value ? Number(e.target.value) : undefined)}
-                placeholder={ih(t, 0)}
-                className="h-7 text-xs"
-              />
-            </div>
-            <div className="space-y-0.5">
-              <Label className="text-[11px] text-muted-foreground">{t('editor.settings.record')} {record === undefined && <span className="text-muted-foreground/50">{ihBool(t, false)}</span>}</Label>
-              <div className="flex items-center h-7">
-                <Switch
-                  checked={record ?? false}
-                  onCheckedChange={(checked) => handleBoolSet(['meta', 'record'], checked, false)}
-                />
-              </div>
-            </div>
+        <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-0.5">
+            <Label className="text-[11px] text-muted-foreground">{t('editor.settings.retries')}</Label>
+            <Input
+              type="number"
+              min={0}
+              value={retries ?? ''}
+              onChange={(e) => handleSet(['use', 'retries'], e.target.value ? Number(e.target.value) : undefined)}
+              placeholder={ih(t, g?.retries ?? 0)}
+              className="h-7 text-xs"
+            />
           </div>
-        )}
+          <div className="space-y-0.5">
+            <Label className="text-[11px] text-muted-foreground">{t('editor.settings.video')}</Label>
+            <Select
+              value={video ?? INHERIT_ENTRY}
+              onValueChange={(val) => handleSet(['use', 'video'], val === INHERIT_ENTRY ? undefined : val)}
+            >
+              <SelectTrigger className="w-full h-7 text-xs">
+                <SelectValue placeholder={inheritedVideo} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={INHERIT_ENTRY}>{inheritedVideo}</SelectItem>
+                {VIDEO_MODES.map((mode) => (
+                  <SelectItem key={mode} value={mode}>{videoLabel(t, mode)}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
       </div>
     </div>
   )

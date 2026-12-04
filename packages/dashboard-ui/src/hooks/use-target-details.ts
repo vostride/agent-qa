@@ -1,4 +1,4 @@
-import { NAME_SLUG_PATTERN } from '@vostride/agent-qa-schema'
+import { NAME_SLUG_PATTERN, type VideoMode } from '@vostride/agent-qa-schema'
 import { useState, useEffect } from 'react'
 import { fetchConfig } from '@/lib/api'
 
@@ -29,6 +29,8 @@ export interface GlobalUseConfig {
   logCapture?: { console?: boolean; network?: boolean }
   llm?: string
   parallel?: boolean
+  retries?: number
+  video?: VideoMode
 }
 
 export interface RemoteChoice {

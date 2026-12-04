@@ -54,8 +54,8 @@ vi.mock('@/components/suite-navbar', () => ({
 vi.mock('@/components/suite-visual-builder', () => ({ SuiteVisualBuilder: () => <div /> }))
 vi.mock('@/components/monaco-editor', () => ({ MonacoEditor: () => <div /> }))
 vi.mock('@/components/test-settings-panel', () => ({
-  TestSettingsPanel: ({ showMeta }: { showMeta?: boolean }) => (
-    <div data-testid="settings-panel" data-show-meta={String(showMeta)} />
+  TestSettingsPanel: ({ isTest }: { isTest?: boolean }) => (
+    <div data-testid="settings-panel" data-is-test={String(isTest)} />
   ),
 }))
 vi.mock('@/components/run-results-panel', () => ({ RunResultsPanel: () => <div /> }))
@@ -92,7 +92,7 @@ afterEach(() => {
 })
 
 describe('SuiteEditorPage settings sheet', () => {
-  it('opens Sheet with TestSettingsPanel showMeta=false when Settings button clicked', async () => {
+  it("the Settings button opens the settings panel as a suite's, not a test's", async () => {
     mount()
     await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
     const openBtn = container.querySelector('[data-testid="open-settings"]') as HTMLButtonElement
@@ -100,6 +100,6 @@ describe('SuiteEditorPage settings sheet', () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
     const panel = document.body.querySelector('[data-testid="settings-panel"]')
     expect(panel).not.toBeNull()
-    expect(panel!.getAttribute('data-show-meta')).toBe('false')
+    expect(panel!.getAttribute('data-is-test')).toBe('false')
   })
 })

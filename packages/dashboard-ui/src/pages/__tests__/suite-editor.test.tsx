@@ -71,8 +71,8 @@ vi.mock('@/components/suite-visual-builder', () => ({
 }))
 vi.mock('@/components/monaco-editor', () => ({ MonacoEditor: () => <div data-testid="monaco" /> }))
 vi.mock('@/components/test-settings-panel', () => ({
-  TestSettingsPanel: ({ showMeta }: { showMeta?: boolean }) => (
-    <div data-testid="test-settings-panel" data-show-meta={String(showMeta)} />
+  TestSettingsPanel: ({ isTest }: { isTest?: boolean }) => (
+    <div data-testid="test-settings-panel" data-is-test={String(isTest)} />
   ),
 }))
 vi.mock('@/components/run-results-panel', () => ({ RunResultsPanel: () => <div data-testid="results" /> }))
