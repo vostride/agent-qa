@@ -2,7 +2,7 @@
 // unknown.
 
 import { stepOutcomeUnproven } from '@vostride/agent-qa-schema'
-import type { MemberTestOutcome, Verdict } from '@vostride/agent-qa-schema'
+import type { InfrastructureCause, MemberTestOutcome, Verdict } from '@vostride/agent-qa-schema'
 import type { TestResult } from '../result.js'
 import { isTestTimeoutMessage } from './verdict.js'
 
@@ -141,6 +141,12 @@ function matchToken(texts: readonly string[], tokens: readonly string[]): { toke
   return undefined
 }
 
+const INFRASTRUCTURE_CAUSE_WORDS: Record<InfrastructureCause, string> = {
+  'remote-refused': 'remote refused',
+  'session-unavailable': 'no browser or session could be had',
+  'session-disconnected': 'browser session disconnected',
+}
+
 // Undefined when the presence rule says no rootCause: skipped, cancelled or a clean pass.
 export function classifyRootCause(input: RootCauseInput): Verdict | undefined {
   const { result, outcome, testIndex, baselineProbe } = input
@@ -173,11 +179,21 @@ export function classifyRootCause(input: RootCauseInput): Verdict | undefined {
 
   const mask = input.mask ?? ((text: string) => text)
 
-  // 2. environment — a recorded remote refusal first, then the probe, then error token scans.
+  // 2. environment — a recorded remote refusal first, then the infrastructure outcome's cause,
+  // then the probe, then error token scans.
   if (result.remoteRefusal === true) {
     return deterministicVerdict(
       'environment',
       `remote refused: ${mask(result.failureSummary ?? '')}`,
+      citedSteps,
+      testIndex,
+    )
+  }
+  if (result.infrastructure !== undefined) {
+    const { cause, message } = result.infrastructure
+    return deterministicVerdict(
+      'environment',
+      `${INFRASTRUCTURE_CAUSE_WORDS[cause]}: ${mask(result.failureSummary ?? message)}`,
       citedSteps,
       testIndex,
     )
