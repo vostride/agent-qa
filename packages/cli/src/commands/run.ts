@@ -1490,6 +1490,7 @@ export interface RunTerminal {
   printRunAttributes(attributes: RunAttributes): void
   printDebugLine(line: string): void
   printPlaceNote(note: string): void
+  printRunNote(note: string): void
 }
 
 const RUN_TERMINAL: RunTerminal = {
@@ -1497,6 +1498,25 @@ const RUN_TERMINAL: RunTerminal = {
   printRunAttributes,
   printDebugLine: (line) => printRunText(pc.dim(line), (text) => console.log(text)),
   printPlaceNote: (note) => printRunText(pc.dim(`  ${note}`), (text) => console.log(text)),
+  printRunNote: (note) => printRunText(pc.dim(`  ${note}`), (text) => console.log(text)),
+}
+
+// A suite retries on its own count, else the project's; a count a test keeps for itself does not
+// apply inside it. Said only when neither sets one and a test does, the case an upgrade leaves.
+function unusedTestRetriesNote(
+  suiteName: string,
+  projectUse: { retries?: unknown } | undefined,
+  suiteUse: { retries?: unknown } | undefined,
+  memberUses: ReadonlyArray<{ retries?: unknown } | undefined>,
+): string | undefined {
+  if (projectUse?.retries !== undefined || suiteUse?.retries !== undefined) return undefined
+  const counting = memberUses.filter((use) => {
+    const retries = use?.retries
+    return typeof retries === 'number' && Number.isInteger(retries) && retries > 0
+  }).length
+  if (counting === 0) return undefined
+  return `Note: suite "${suiteName}": ${counting} of its tests set use.retries, `
+    + 'which does not apply inside a suite. Set use.retries on the suite to retry it as a whole.'
 }
 
 // Printed at the terminal door only, before the first test and at every log level. A test's own
@@ -3321,6 +3341,8 @@ export async function produceSuiteRunMembers(
     suiteHookVars: Record<string, string>
     // The attempt's one variable store, built by its setup and handed to every member.
     variableStore: VariableStore | undefined
+    // Printed by the first attempt's setup, then cleared.
+    unusedRetriesNote: string | undefined
     suiteSandboxOptions: RunSuiteConfig['sandboxOptions']
     results: TestResult[]
     perMemberDigests: ConfigDigests[]
@@ -3792,6 +3814,12 @@ export async function produceSuiteRunMembers(
       testFileContents: suiteMembers.map((m) => (typeof m.rawYaml === 'string' ? m.rawYaml : '')),
       suiteHookVars: {},
       variableStore: undefined,
+      unusedRetriesNote: unusedTestRetriesNote(
+        suite.name,
+        config.use,
+        suite.use,
+        testEntries.map(({ test: entry }) => entry.use),
+      ),
       suiteSandboxOptions: initialSuiteSandboxOptions,
       results: [],
       perMemberDigests: [],
@@ -3852,6 +3880,11 @@ export async function produceSuiteRunMembers(
     prepared.attemptHooksEnded = false
     prepared.suiteHookVars = {}
     prepared.variableStore = undefined
+
+    if (prepared.unusedRetriesNote !== undefined) {
+      input.terminal?.printRunNote(suiteRunMask(prepared.unusedRetriesNote))
+      prepared.unusedRetriesNote = undefined
+    }
 
     if ((suite as any).setup?.length && suiteConfig.resolvedHooks && prepared.suiteSandboxOptions) {
       const hookDefs: HookDefinition[] = []
