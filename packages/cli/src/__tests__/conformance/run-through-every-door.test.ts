@@ -772,7 +772,7 @@ describe('a run through every door', () => {
       targetUrl: target.url,
     }, { secondStepText: POPULATED_FAILURE_STEP_TEXT })
     const config = JSON.parse(readFileSync(project.configPath, 'utf8')) as Record<string, any>
-    config.services = { recording: { enabled: true } }
+    config.services = {}
     config.registry.targets[POPULATED_TARGET_NAME].environment = 'production'
     writeFileSync(project.configPath, `${JSON.stringify(config, null, 2)}\n`, 'utf8')
     const written = JSON.parse(readFileSync(project.configPath, 'utf8')) as {
