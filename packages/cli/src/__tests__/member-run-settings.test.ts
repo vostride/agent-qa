@@ -164,6 +164,7 @@ async function execute(produced: Produced, runId: string, configFilePath: string
         ...context, knowledgeRoot: produced.knowledgeRoot, secretRedactor: produced.secretRedactor,
         members: produced.members, executor: produced.executor, configDigests: produced.configDigests,
         product: produced.product, warn: () => {},
+        ...(produced.groupAttempts === undefined ? {} : { groupAttempts: produced.groupAttempts }),
       })
       produced.applyAssembly(assembly)
       produced.bindKnowledge?.(assembly.buildOrdinal)
@@ -200,17 +201,17 @@ it('retries a test that fails once and reports it passed after one retry', async
   expect(result.retryCount).toBe(1)
 })
 
-it("hands each suite member its own retry count, else the suite's", async () => {
+it('hands every suite member 0 retries when the suite and a member set a count', async () => {
   await runSuite([{ retries: 2 }, undefined], { retries: 1 })
-  expect(boundary.member.mock.calls).toEqual([[2], [1]])
+  expect(boundary.member.mock.calls).toEqual([[0], [0]])
 })
 
-it("hands a suite member the project's retry count when neither the suite nor the member sets one", async () => {
+it('hands a suite member 0 retries when only the project sets a count', async () => {
   await runSuite([undefined], undefined, { retries: 3 })
-  expect(boundary.member).toHaveBeenCalledExactlyOnceWith(3)
+  expect(boundary.member).toHaveBeenCalledExactlyOnceWith(0)
 })
 
-it('hands a suite member 0 when no file sets a retry count', async () => {
+it('hands a suite member 0 retries when no file sets a count', async () => {
   await runSuite([undefined])
   expect(boundary.member).toHaveBeenCalledExactlyOnceWith(0)
 })
