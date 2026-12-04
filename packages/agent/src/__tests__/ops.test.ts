@@ -14,6 +14,7 @@ import {
   GATE_RECEIPT_SCHEMA_VERSION,
   CURRENT_HANDOFF_SCHEMA_VERSION,
   MASKED_RESOLVED_CONFIG_SCHEMA_VERSION,
+  RunDetailSchema,
   SUBSCRIPTION_AUTH_PACKAGE,
   stampReceiptDigest,
 } from '@vostride/agent-qa-schema'
@@ -46,7 +47,7 @@ import { runsDetailSpec } from '../functions/ops/runs-detail.js'
 import { runsDigestSpec } from '../functions/ops/runs-digest.js'
 import { runsEvidenceSpec } from '../functions/ops/runs-evidence.js'
 import { runsEventsSpec } from '../functions/ops/runs-events.js'
-import { RunNotFoundError, runsGetSpec } from '../functions/ops/runs-get.js'
+import { RunNotFoundError, runsGetSpec, toRunDetail } from '../functions/ops/runs-get.js'
 import { runsListSpec } from '../functions/ops/runs-list.js'
 import { runsLiveUrlSpec } from '../functions/ops/runs-live-url.js'
 import { runsMarkSpec } from '../functions/ops/runs-mark.js'
@@ -240,6 +241,39 @@ describe('runs.get', () => {
     expect('excludedFromOutcomes' in detail).toBe(false)
     expect('rootCause' in detail.tests[0]!).toBe(false)
     expect(detail.tests[0]!.stepCount).toBe(0)
+  })
+
+  it('copies a test\'s infrastructure outcome onto that test only', () => {
+    const infrastructure = {
+      cause: 'session-unavailable' as const,
+      message: 'no browser could be started',
+      remote: { name: 'grid', protocol: 'webdriver', origin: 'https://grid.example.test' },
+    }
+    const detail = toRunDetail(handoff({
+      tests: [
+        { testId: 'test-1', testName: 'passes', filePath: 'tests/ok.yaml', testIndex: 0,
+          outcome: 'passed', steps: [] },
+        { testId: 'test-2', testName: 'never starts', filePath: 'tests/start.yaml', testIndex: 1,
+          outcome: 'failed', steps: [], infrastructure },
+      ],
+    }))
+
+    expect('infrastructure' in detail.tests[0]!).toBe(false)
+    expect(detail.tests[1]!.infrastructure).toEqual(infrastructure)
+    expect(RunDetailSchema.parse(detail)).toEqual(detail)
+  })
+
+  it('accepts a detail whose tests carry no infrastructure outcome, and refuses an outcome with an unknown key', () => {
+    const test = {
+      testId: 'test-1', testName: 'passes', filePath: 'tests/ok.yaml', testIndex: 0,
+      outcome: 'failed' as const, stepCount: 0,
+    }
+    const detail = toRunDetail(handoff())
+    expect(RunDetailSchema.safeParse({ ...detail, tests: [test] }).success).toBe(true)
+    expect(RunDetailSchema.safeParse({ ...detail, tests: [{
+      ...test,
+      infrastructure: { cause: 'remote-refused', message: 'refused', address: 'https://grid.example.test/wd/hub' },
+    }] }).success).toBe(false)
   })
 
   it('throws the typed not-found error for a runId the reader cannot resolve', async () => {

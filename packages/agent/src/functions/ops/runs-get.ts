@@ -95,6 +95,7 @@ function toRunTestDetail(
         rationale: resolved.evidence.rationale,
       },
     }),
+    ...(test.infrastructure === undefined ? {} : { infrastructure: test.infrastructure }),
   }
 }
 
