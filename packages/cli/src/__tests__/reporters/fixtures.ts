@@ -219,7 +219,7 @@ export interface SuiteAttemptsOptions {
   infrastructure?: InfrastructureOutcome
 }
 
-const SUITE_FAILURE_SUMMARY ='Expected the order total\nsee the screenshot'
+const SUITE_FAILURE_SUMMARY = 'Expected the order total\nsee the screenshot'
 
 // A suite of three, two steps each; a member's duration is 1000 ms per position plus 100 per attempt.
 export function buildSuiteAttemptsStream(options: SuiteAttemptsOptions): RunEventEnvelope[] {
