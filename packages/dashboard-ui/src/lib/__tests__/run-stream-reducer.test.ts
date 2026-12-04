@@ -435,6 +435,83 @@ describe('members, the thin handle stream and the terminal freeze', () => {
     expect(rowsOf(state, 0)).toHaveLength(1)
   })
 
+  describe('a suite that starts again', () => {
+    const suiteRetry = (testIndex: number) =>
+      envelope('testRetryScheduled', {
+        testId: `t${String(testIndex)}`,
+        testIndex,
+        attempt: 2,
+        maxAttempts: 2,
+        failedTestIndex: 1,
+        failedTestName: 'second',
+      })
+
+    // The order the shell publishes: every member's end, then every member's retry event.
+    const firstAttempt = () => [
+      envelope('testStarted', { testId: 't0', testIndex: 0, name: 'first', totalSteps: 1 }),
+      stepStarted(0, 0),
+      subAction(0, 0, 0),
+      stepFinalized(0, 0, { status: 'passed' }),
+      envelope('testFinished', { testId: 't0', testIndex: 0, outcome: 'passed', durationMs: 500 }),
+      envelope('testStarted', { testId: 't1', testIndex: 1, name: 'second', totalSteps: 1 }),
+      envelope('testFinished', { testId: 't1', testIndex: 1, outcome: 'failed', durationMs: 40 }),
+      suiteRetry(0),
+      suiteRetry(1),
+    ]
+
+    it('sets every member back to pending, the ones that had finished included', () => {
+      const state = fold(firstAttempt())
+      for (const testIndex of [0, 1]) {
+        expect(state.members[testIndex]?.outcome).toBeUndefined()
+        expect(state.members[testIndex]?.note).toBeUndefined()
+        expect(state.members[testIndex]?.durationMs).toBeUndefined()
+        expect(rowsOf(state, testIndex).map((row) => [row.status, row.ticks])).toEqual([['pending', 0]])
+      }
+    })
+
+    it('shows a member running on its second start and then its second outcome', () => {
+      const restarted = [
+        ...firstAttempt(),
+        envelope('testStarted', { testId: 't0', testIndex: 0, name: 'first', totalSteps: 1 }),
+        stepStarted(0, 0, 'second attempt'),
+      ]
+      const running = fold(restarted)
+      expect(running.members[0]?.outcome).toBeUndefined()
+      expect(rowAt(running, 0, 0)).toMatchObject({ status: 'running', text: 'second attempt' })
+
+      const finished = fold([
+        ...restarted,
+        stepFinalized(0, 0, { status: 'failed' }),
+        envelope('testFinished', { testId: 't0', testIndex: 0, outcome: 'failed', durationMs: 90 }),
+      ])
+      expect(finished.members[0]).toMatchObject({ outcome: 'failed', durationMs: 90 })
+      expect(finished.members[0]?.note).toBeUndefined()
+      expect(rowAt(finished, 0, 0)?.status).toBe('failed')
+    })
+
+    it('notes `did not run` for a member that ran steps before the restart and none after', () => {
+      const state = fold([
+        ...firstAttempt(),
+        envelope('testStarted', { testId: 't0', testIndex: 0, name: 'first', totalSteps: 1 }),
+        envelope('testFinished', { testId: 't0', testIndex: 0, outcome: 'skipped' }),
+      ])
+      expect(state.members[0]).toMatchObject({ outcome: 'skipped', note: 'did not run' })
+      expect(rowAt(state, 0, 0)?.status).toBe('skipped')
+    })
+
+    it('handles a retry event that names the failed test as one that names none', () => {
+      const named = firstAttempt()
+      const plain = (one: RunEventEnvelope): RunEventEnvelope => {
+        const { failedTestIndex: _index, failedTestName: _name, ...rest } =
+          one.payload as unknown as Record<string, unknown>
+        return { ...one, payload: rest as unknown as RunEventPayload }
+      }
+      const unnamed = named.map((one) => (one.type === 'testRetryScheduled' ? plain(one) : one))
+      expect(unnamed.at(-1)?.payload).not.toHaveProperty('failedTestIndex')
+      expect(fold(named)).toEqual(fold(unnamed))
+    })
+  })
+
   it('freezes the verdict: the FIRST verdict wins and a second never overwrites it', () => {
     const state = fold([
       envelope('verdict', { verdict: 'failed' }),

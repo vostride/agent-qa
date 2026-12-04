@@ -372,10 +372,19 @@ export function reduceRunStream(state: RunStreamState, envelope: RunEventEnvelop
       const payload = envelope.payload as TestRetryScheduledPayload
       // The attempt's accumulated rows are cleared rather than appended to: the next attempt
       // re-emits the same `(testIndex, stepIndex)` coordinates, and a subscriber that kept both
-      // would double-count a run that in fact ran the step once more.
+      // would double-count a run that in fact ran the step once more. A member that had finished
+      // is reset too, so nothing of the abandoned attempt decides its next ending.
+      const member: MemberRow = {
+        ...memberFor(base, payload.testIndex),
+        testIndex: payload.testIndex,
+        outcome: undefined,
+        durationMs: undefined,
+        note: undefined,
+        sawStepStarted: false,
+      }
       return {
         ...base,
-        members: withMember(base, { ...memberFor(base, payload.testIndex), testIndex: payload.testIndex, outcome: undefined, note: undefined }),
+        members: withMember(base, member),
         steps: base.steps.map((row) =>
           row.testIndex === payload.testIndex
             ? { ...row, status: 'pending' as StepStatus, ticks: 0, lastTickAt: undefined, startedAt: undefined, durationMs: undefined }
