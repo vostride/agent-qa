@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { generateHookId, generateRunId, generateSuiteId, generateTestId } from '@vostride/agent-qa-ids'
-import { SecretRedactor, SecretStore } from '@vostride/agent-qa-runner'
+import { RemoteRefusalError, SecretRedactor, SecretStore } from '@vostride/agent-qa-runner'
 import type { HookDefinition, HookExecutorPort } from '@vostride/agent-qa-runner'
 import { createRunInvocationCore } from '@vostride/agent-qa-agent-local'
 import { SuiteDefinitionSchema, TestDefinitionSchema } from '@vostride/agent-qa-core'
@@ -26,6 +26,9 @@ const boundary = vi.hoisted(() => ({
   // Member name to the number of runs still to fail.
   failing: new Map<string, number>(),
   current: '',
+  // The member whose browser drops, and the place the adapter reports.
+  dropped: undefined as string | undefined,
+  place: undefined as unknown,
   log: [] as string[],
 }))
 vi.mock('@vostride/agent-qa-model', async importOriginal => ({
@@ -58,8 +61,15 @@ vi.mock('@vostride/agent-qa-web', () => ({
     captureAuthState = boundary.capture
     async navigate() {}
     execute = boundary.execute
+    get isBrowserDisconnected() { return boundary.dropped !== undefined && boundary.dropped === boundary.current }
+    get disconnectSummary() { return this.isBrowserDisconnected ? DROPPED_SENTENCE : undefined }
+    get placeEvidence() { return boundary.place }
   },
 }))
+
+const DROPPED_SENTENCE = 'Remote grid ended the session while this test ran.'
+const GRID = { name: 'grid', protocol: 'playwright', url: 'wss://user:hunter2@grid.example.com/wd/hub?token=s3cret' }
+const GRID_REMOTE = { name: 'grid', protocol: 'playwright', origin: 'wss://grid.example.com:443' }
 
 let root: string
 // The session of the run in progress, for a hook that cancels it.
@@ -69,6 +79,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   boundary.failing.clear()
   boundary.current = ''
+  boundary.dropped = undefined
+  boundary.place = undefined
   boundary.log.length = 0
   liveSession = undefined
   boundary.setups.mockImplementation(async () => {
@@ -125,13 +137,14 @@ function writeTest(index: number, member: Member) {
   return { test, filePath, fileContent }
 }
 
-function writeConfig(projectUse: Record<string, unknown>) {
+function writeConfig(projectUse: Record<string, unknown>, remotes: readonly unknown[] = []) {
   const configFilePath = join(root, 'agent-qa.config.yaml')
   const config = {
     workspace: { testMatch: ['*.yaml'], suiteMatch: ['*.suite.yaml'], testPathIgnore: [] },
     registry: {
       llms: [{ name: 'fixture', provider: 'openai-compatible', model: 'gpt-4o', baseURL: 'http://127.0.0.1:1/v1' }],
       targets: { fixture: { platform: 'web', product: 'retry-fixture' } },
+      ...(remotes.length === 0 ? {} : { remotes }),
     },
     use: { llm: 'fixture', cache: false, video: 'never', timeout: { step: 1000, test: 5000 }, ...projectUse },
     services: { logging: { level: 'silent' } },
@@ -149,12 +162,16 @@ interface RunSuiteOptions {
   readonly projectUse?: Record<string, unknown>
   readonly hooks?: readonly HookDefinition[]
   readonly hookExecutor?: HookExecutorPort['execute']
+  readonly remotes?: readonly unknown[]
+  // A second suite of one test, run after the first.
+  readonly laterSuite?: boolean
 }
 
 async function runSuite(members: readonly Member[], options: RunSuiteOptions = {}) {
   const runId = generateRunId()
   const written = members.map((member, index) => writeTest(index, member))
-  const { config, configFilePath, configContent, secretStore, secretRedactor } = writeConfig(options.projectUse ?? {})
+  const { config, configFilePath, configContent, secretStore, secretRedactor } =
+    writeConfig(options.projectUse ?? {}, options.remotes)
   const suiteFile = join(root, 'members.suite.yaml')
   writeFileSync(suiteFile, 'name: Retried suite\n')
   const suite = SuiteDefinitionSchema.parse({
@@ -162,6 +179,17 @@ async function runSuite(members: readonly Member[], options: RunSuiteOptions = {
     tests: written.map(({ test, filePath }) => ({ test: basename(filePath), id: test['test-id'] })),
     ...options.suite,
   })
+  const definitions = new Map([[suiteFile, suite]])
+  if (options.laterSuite === true) {
+    const later = writeTest(written.length, {})
+    written.push(later)
+    const laterFile = join(root, 'later.suite.yaml')
+    writeFileSync(laterFile, 'name: Later suite\n')
+    definitions.set(laterFile, SuiteDefinitionSchema.parse({
+      'suite-id': generateSuiteId(), name: 'Later suite', target: 'fixture',
+      tests: [{ test: basename(later.filePath), id: later.test['test-id'] }],
+    }))
+  }
   const hookExecutor: HookExecutorPort = {
     execute: options.hookExecutor ?? (async (definition) => {
       boundary.log.push(`hook:${definition.name}`)
@@ -171,9 +199,9 @@ async function runSuite(members: readonly Member[], options: RunSuiteOptions = {
   const produced = await produceSuiteRunMembers({
     config, configDir: root, configFilePath, configContent, runId,
     opts: { disableCache: true, reporter: ['console'] },
-    effectiveLogLevel: 'silent', suiteFiles: [suiteFile], loadPlugins: async () => {},
+    effectiveLogLevel: 'silent', suiteFiles: [...definitions.keys()], loadPlugins: async () => {},
     preflight: {
-      definitions: new Map([[suiteFile, suite]]),
+      definitions,
       preloadedTests: new Map(written.map(({ test, filePath, fileContent }) => [
         filePath, { fileContent, parseResult: { tests: [test], errors: [] } },
       ])),
@@ -402,4 +430,43 @@ it('does not run a suite again when its first adapter setup throws an error that
   expect(boundary.member).not.toHaveBeenCalled()
   expect(retriesAnnounced(events)).toBe(0)
   expect(verdict).toBe('failed')
+})
+
+const finishedPayloads = (events: readonly RunEventEnvelope[]) =>
+  events
+    .filter(event => event.type === 'testFinished')
+    .map(event => event.payload as { outcome?: string; failureSummary?: string; infrastructure?: unknown })
+
+it("records a refused remote's outcome on every member of its suite, runs it once, and still runs a later suite", async () => {
+  const sentence = 'Remote grid (playwright wss://grid.example.com:443) refused the credentials.'
+  boundary.setups.mockImplementationOnce(async () => {
+    throw new RemoteRefusalError(sentence, { remote: 'grid', kind: 'auth' })
+  })
+  const { verdict, events } = await runSuite([{}, {}], {
+    suite: { use: { retries: 2, browser: { remote: 'grid' } } },
+    remotes: [GRID],
+    laterSuite: true,
+  })
+  const outcome = { cause: 'remote-refused', message: sentence, remote: GRID_REMOTE }
+  expect(finishedPayloads(events)).toEqual([
+    expect.objectContaining({ outcome: 'failed', failureSummary: sentence, infrastructure: outcome }),
+    expect.objectContaining({ outcome: 'failed', failureSummary: sentence, infrastructure: outcome }),
+    expect.objectContaining({ outcome: 'passed' }),
+  ])
+  expect(retriesAnnounced(events)).toBe(0)
+  expect(memberOrder()).toEqual(['Member 2'])
+  expect(verdict).toBe('failed')
+})
+
+it("names the remote a suite member's dropped session was on in its outcome", async () => {
+  boundary.dropped = 'Member 0'
+  boundary.place = {
+    place: 'remote', ...GRID_REMOTE, browserVersion: '131', headless: 'decided by the remote', unsupported: [],
+  }
+  const { events } = await runSuite([{}, {}], { remotes: [GRID], suite: { use: { browser: { remote: 'grid' } } } })
+  expect(finishedPayloads(events)[0]).toMatchObject({
+    outcome: 'failed',
+    failureSummary: DROPPED_SENTENCE,
+    infrastructure: { cause: 'session-disconnected', message: DROPPED_SENTENCE, remote: GRID_REMOTE },
+  })
 })

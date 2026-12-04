@@ -81,13 +81,16 @@ function storedMembers(
   }
 }
 
-function storedRootCauses(project: InProcessFixture): Record<string, unknown> {
+function storedHandoffField(
+  project: InProcessFixture,
+  field: 'rootCause' | 'infrastructure',
+): Record<string, unknown> {
   const runsDir = join(project.agentQaRoot, 'runs')
   const [runDir] = readdirSync(runsDir)
   const handoff = JSON.parse(readFileSync(join(runsDir, runDir!, 'handoff.json'), 'utf8')) as {
-    tests: { testName: string; rootCause?: unknown }[]
+    tests: ({ testName: string } & Record<typeof field, unknown>)[]
   }
-  return Object.fromEntries(handoff.tests.map((test) => [test.testName, test.rootCause]))
+  return Object.fromEntries(handoff.tests.map((test) => [test.testName, test[field]]))
 }
 
 describe('a remote whose plugin cannot serve the run', () => {
@@ -150,7 +153,7 @@ describe('a remote whose plugin cannot serve the run', () => {
         `Remote ${REMOTE_NAME} cannot start: Plugin entry ${ENTRY_NAME} names ${UNINSTALLED_PLUGIN}`,
       )
       expect(members["the second target's test"]?.outcome, log).toBe('passed')
-      const rootCauses = storedRootCauses(project)
+      const rootCauses = storedHandoffField(project, 'rootCause')
       expect(rootCauses['the standalone test'], log).toMatchObject({
         class: 'environment',
         producer: 'deterministic-classifier',
@@ -161,6 +164,12 @@ describe('a remote whose plugin cannot serve the run', () => {
         },
       })
       expect(rootCauses["the second target's test"], log).toBeUndefined()
+      const outcomes = storedHandoffField(project, 'infrastructure')
+      expect(outcomes['the standalone test'], log).toEqual({
+        cause: 'remote-refused',
+        message: members['the standalone test']?.failureSummary,
+      })
+      expect(outcomes["the second target's test"], log).toBeUndefined()
     } finally {
       await model.close()
       await page.close()
@@ -171,11 +180,18 @@ describe('a remote whose plugin cannot serve the run', () => {
 describe('a direct member that could not start', () => {
   const member = { testId: 'the-test', name: 'a test', filePath: 'tests/a.yaml' }
 
-  it('records a remote refusal as one', () => {
-    const refusal = Object.assign(new Error('Remote farm cannot start: it is gone.'), {
-      name: 'RemoteRefusalError',
-    })
+  const refusal = Object.assign(new Error('Remote farm cannot start: it is gone.'), {
+    name: 'RemoteRefusalError',
+  })
+  const farm = {
+    name: 'farm',
+    protocol: 'playwright' as const,
+    url: 'wss://user:hunter2@grid.example.com:4444/wd/hub?token=s3cret',
+    headers: { Authorization: 'Bearer s3cret' },
+    connectTimeoutMs: 1000,
+  }
 
+  it('records a remote refusal as one, with the infrastructure outcome', () => {
     expect(failedToStartResult(member, refusal)).toEqual({
       runId: 'the-test',
       name: 'a test',
@@ -185,13 +201,34 @@ describe('a direct member that could not start', () => {
       duration: 0,
       failureSummary: 'Remote farm cannot start: it is gone.',
       remoteRefusal: true,
+      infrastructure: { cause: 'remote-refused', message: 'Remote farm cannot start: it is gone.' },
     })
   })
 
+  it("names the refused remote by name, protocol and origin on the refusal's outcome", () => {
+    const result = failedToStartResult(member, refusal, farm)
+
+    expect(result.remoteRefusal).toBe(true)
+    expect(result.infrastructure).toEqual({
+      cause: 'remote-refused',
+      message: 'Remote farm cannot start: it is gone.',
+      remote: { name: 'farm', protocol: 'playwright', origin: 'wss://grid.example.com:4444' },
+    })
+  })
+
+  it("keeps the remote's path, query and credentials out of the refusal's outcome", () => {
+    const outcome = JSON.stringify(failedToStartResult(member, refusal, farm).infrastructure)
+
+    for (const secret of ['/wd/hub', 'token', 's3cret', 'hunter2', 'user']) {
+      expect(outcome).not.toContain(secret)
+    }
+  })
+
   it('records any other error as a framework error, not a remote refusal', () => {
-    const result = failedToStartResult(member, new Error('the adapter broke'))
+    const result = failedToStartResult(member, new Error('the adapter broke'), farm)
 
     expect(result.failureSummary).toBe('Framework error: the adapter broke')
     expect(result).not.toHaveProperty('remoteRefusal')
+    expect(result).not.toHaveProperty('infrastructure')
   })
 })
