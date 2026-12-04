@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 
 import { TestSettingsPanel } from '@/components/test-settings-panel'
+import en from '@/i18n/locales/en'
 import { REMOTES_COPY } from '@/lib/config-copy'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -555,5 +556,26 @@ describe('the Retries field and the Video select', () => {
     setInputValue(retriesInput(), '1')
     choose('No test')
     expect(parseYaml(latestYaml)).toEqual({ name: 'Demo', use: { retries: 1, video: 'never' }, steps: [] })
+  })
+
+  const retriesHint = en['editor.settings.retriesSuiteHint']
+
+  it("says under a test's Retries field that a suite does not use the count and retries on its own", () => {
+    expect(retriesHint).toBe(
+      'Inside a suite this count does not apply: the suite is retried as a whole, on its own count.',
+    )
+    renderPanel('name: Demo\nsteps: []\n')
+
+    const block = fieldOwner('Retries')?.parentElement
+    const hint = Array.from(block?.querySelectorAll('p') ?? []).find((p) => p.textContent === retriesHint)
+    expect(hint).toBeDefined()
+    expect(retriesInput().compareDocumentPosition(hint!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it("shows the Retries field in a suite's settings without the hint about suites", () => {
+    renderPanel('name: Demo\nsteps: []\n', 'web-app', false)
+
+    expect(retriesInput()).toBeDefined()
+    expect(document.body.textContent).not.toContain(retriesHint)
   })
 })
