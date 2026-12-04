@@ -1,3 +1,4 @@
+import type { InfrastructureOutcome } from '../run/infrastructure-outcome'
 import type { MemberTestOutcome } from '../run/member-outcome'
 import type { StepEvidence } from './step-evidence'
 import type { Verdict } from '../verdict/verdict'
@@ -15,6 +16,8 @@ export interface PerTestOutcome {
   rootCause?: Verdict
   // `outcome` stays truthful for a quarantined test; only the aggregate verdict skips its failure.
   quarantined?: true
+  // A cause on a failed outcome, never a status of its own.
+  infrastructure?: InfrastructureOutcome
   // Stamped when `retryCount > 0`; the canary seam projects no attribution for this member.
   isRerun?: true
   /** Positive attempt index that produced the recorded outcome; absent on an ordinary member. */

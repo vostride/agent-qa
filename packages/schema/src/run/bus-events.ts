@@ -10,6 +10,7 @@ import type { VerifierVerdict } from '../handoff/step-evidence'
 import type { AriaEvidenceEntry, StepEvidenceEntries, VariableSnapshot } from './evidence'
 import type { ModelTokenUsage, ModelUsage } from './model-usage'
 import type { RecordingEntry } from './recording'
+import type { InfrastructureOutcome } from './infrastructure-outcome'
 
 /** The bus schema version, declared once per run in `runStarted.payload.busSchemaVersion`. */
 export const CURRENT_BUS_SCHEMA_VERSION = 2
@@ -134,6 +135,7 @@ export interface TestFinishedPayload {
   failureSummary?: string
   retryCount?: number
   recording?: RecordingEntry
+  infrastructure?: InfrastructureOutcome
   // Set only on a skipped member, which has no `testStarted` to name it.
   name?: string
   filePath?: string

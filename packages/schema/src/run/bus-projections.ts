@@ -172,6 +172,7 @@ export function projectTestFinished(
     failureSummary?: string
     retryCount?: number
     recording?: TestFinishedPayload['recording']
+    infrastructure?: TestFinishedPayload['infrastructure']
     name?: string
     filePath?: string
   },
@@ -190,6 +191,7 @@ export function projectTestFinished(
       : {}),
     ...(extra?.retryCount !== undefined ? { retryCount: extra.retryCount } : {}),
     ...(extra?.recording !== undefined ? { recording: extra.recording } : {}),
+    ...(extra?.infrastructure !== undefined ? { infrastructure: extra.infrastructure } : {}),
     ...(extra?.name !== undefined ? { name: extra.name } : {}),
     ...(extra?.filePath !== undefined ? { filePath: extra.filePath } : {}),
   }

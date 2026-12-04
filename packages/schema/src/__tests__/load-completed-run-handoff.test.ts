@@ -190,6 +190,44 @@ describe('member-grain rerun markers at the load boundary', () => {
   })
 })
 
+describe('an infrastructure outcome on a failed test at the load boundary', () => {
+  function failedWith(infrastructure?: unknown) {
+    const doc = makeHandoffWithStep()
+    const tests = doc.tests as Record<string, unknown>[]
+    return {
+      ...doc,
+      tests: tests.map((test) => ({
+        ...test,
+        outcome: 'failed',
+        ...(infrastructure !== undefined ? { infrastructure } : {}),
+      })),
+    }
+  }
+
+  it('loads a failed test that carries no infrastructure outcome', () => {
+    const doc = failedWith()
+    const guarded = guardCompletedRunHandoff(doc)
+    expect(guarded).toEqual(doc)
+    expect(guarded.tests[0]).not.toHaveProperty('infrastructure')
+  })
+
+  it('loads a failed test whose infrastructure outcome parses, field intact', () => {
+    const infrastructure = {
+      cause: 'session-disconnected',
+      message: 'The connection to remote grid was lost while this test ran.',
+      remote: { name: 'grid', protocol: 'webdriver', origin: 'https://grid.example.com' },
+    }
+    const guarded = guardCompletedRunHandoff(failedWith(infrastructure))
+    expect(guarded.tests[0]?.infrastructure).toEqual(infrastructure)
+    expect(guarded.tests[0]?.outcome).toBe('failed')
+  })
+
+  it('refuses an infrastructure outcome whose cause is unknown', () => {
+    const doc = failedWith({ cause: 'app-broken', message: 'The app is broken.' })
+    expect(() => guardCompletedRunHandoff(doc)).toThrow(/failed structural validation/)
+  })
+})
+
 describe('step cache status at the load boundary', () => {
   it('a handoff whose step records a disabled cache loads', () => {
     const doc = makeHandoffWithStep()
