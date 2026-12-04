@@ -1,7 +1,7 @@
 test-id: t_brick-cinder-dawn-echo-forest-grove-harvest-isle-jade-kite
 name: Checkout flow with overrides
 target: shop-app
-meta:
+use:
   retries: 5
 steps:
   - Navigate to the products page

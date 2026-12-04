@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import ms from 'ms'
 import { isCanonicalHookId, isCanonicalTestId } from '@vostride/agent-qa-ids'
-import { retiredStepKeyScan, retiredUseKeyScan } from './retired-keys.js'
+import { retiredStepKeyScan, retiredTestKeyScan, retiredUseKeyScan } from './retired-keys.js'
 import { UseOverrideSchema } from './use-schema.js'
 
 const OptionalDuration = z.string()
@@ -28,17 +28,11 @@ export const TestStepSchema = z.union([
   }),
 ])
 
-export const TestMetaSchema = z.strictObject({
-  timeout: OptionalDuration,
-  retries: z.number().optional(),
-  record: z.boolean().optional(),
-})
-
 const HookIdSchema = z.string().refine((value) => isCanonicalHookId(value), {
   error: 'Hook ID must be h_ followed by 10 id-agent words',
 })
 
-export const TestDefinitionSchema = z.strictObject({
+const TestDefinitionObject = z.strictObject({
   'test-id': z.string().refine((value) => isCanonicalTestId(value), {
     error: 'Test ID must be t_ followed by 10 id-agent words',
   }),
@@ -46,8 +40,10 @@ export const TestDefinitionSchema = z.strictObject({
   target: z.string(),
   context: z.string().optional(),
   use: retiredUseKeyScan.pipe(UseOverrideSchema).optional(),
-  meta: TestMetaSchema.optional(),
   setup: z.array(HookIdSchema).optional(),
   teardown: z.array(HookIdSchema).optional(),
   steps: z.array(retiredStepKeyScan.pipe(TestStepSchema)).min(1),
 })
+
+// The scan runs before the strict object: zod skips refinements after a strict parse rejects.
+export const TestDefinitionSchema = retiredTestKeyScan.pipe(TestDefinitionObject)

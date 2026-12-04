@@ -62,7 +62,6 @@ export { configShapeScan } from './config-shape-scan.js'
 export {
   CaptureConfigSchema,
   TestStepSchema,
-  TestMetaSchema,
   TestDefinitionSchema,
 } from './test-schema.js'
 
