@@ -1,4 +1,4 @@
-import type { Browser, BrowserContext, CDPSession, Dialog, Page } from 'playwright-core'
+import type { Browser, BrowserContext, CDPSession, Dialog, Disposable, Page } from 'playwright-core'
 import type {
   ActionsFor,
   ActionResult,
@@ -279,10 +279,16 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
 
   constructor(private readonly options: WebPlatformAdapterOptions = {}) {}
 
+  // What setup was handed, so the browser and the context can be opened again from it.
+  private setupConfig: PlatformConfig | undefined
   private browser: Browser | null = null
   private context: BrowserContext | null = null
   private page: Page | null = null
   private remote: RemoteBrowserConfig | undefined
+  // The plugin entry a leased remote came from, which a connect refusal names.
+  private pluginConnect: PluginConnect | undefined
+  // The navigator.webdriver override, kept so a context reset in place can remove it.
+  private webdriverScript: Disposable | undefined
   private ownsContext = true
   // Pages a reused context already had; cleanup leaves them open.
   private borrowedPages = new Set<Page>()
@@ -334,7 +340,38 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   operationCaptureSupport: OperationCaptureSupport | undefined
 
   async setup(config: PlatformConfig): Promise<void> {
+    this.setupConfig = config
     this.recordingConfig = config.recording
+    await this.openBrowser()
+    const remote = this.remote
+    if (remote === undefined) return this.openSession()
+    try {
+      await withinConnectTimeout(this.openSession(), remote, this.pluginConnect)
+    } catch (error) {
+      const scrubbed = this.withoutEndpoint(error)
+      if (!(scrubbed instanceof RemoteRefusalError)) throw scrubbed
+      throw this.options.refusalMemory?.remember(remote.name, scrubbed) ?? scrubbed
+    }
+    if (this.lease !== undefined) {
+      let started: { link?: string } = {}
+      try {
+        started = await this.lease.started({})
+      } catch {
+        // A plugin's started is a courtesy; the session it leased is already open.
+      }
+      this.link = started.link ?? this.lease.link
+    }
+  }
+
+  private keptConfig(): PlatformConfig {
+    if (this.setupConfig === undefined) throw new Error('WebPlatformAdapter has not been set up')
+    return this.setupConfig
+  }
+
+  // Leases or resolves the remote, then connects or launches, and binds the flags and listeners
+  // to the browser it got.
+  private async openBrowser(): Promise<void> {
+    const config = this.keptConfig()
     const configured = config.browser?.remote
     refuseLeakingEnvironment(configured)
     const browserName = config.browser?.name ?? 'chromium'
@@ -351,6 +388,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     } else {
       remote = configured
     }
+    this.pluginConnect = plugin
     const { chromium, firefox, webkit } = await import('playwright-core')
     const launchers = { chromium, firefox, webkit } as const
     this.browserName = browserName
@@ -423,28 +461,6 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     if (remote !== undefined) this.registerRelease(browser, releaseLease)
     const lease = this.lease
     if (remote !== undefined && lease !== undefined) this.watchLease(lease, browser, remote)
-
-    if (remote === undefined) return this.openSession(config, undefined, browserName, headless)
-    try {
-      await withinConnectTimeout(
-        this.openSession(config, remote, browserName, headless),
-        remote,
-        plugin,
-      )
-    } catch (error) {
-      const scrubbed = this.withoutEndpoint(error)
-      if (!(scrubbed instanceof RemoteRefusalError)) throw scrubbed
-      throw this.options.refusalMemory?.remember(remote.name, scrubbed) ?? scrubbed
-    }
-    if (this.lease !== undefined) {
-      let started: { link?: string } = {}
-      try {
-        started = await this.lease.started({})
-      } catch {
-        // A plugin's started is a courtesy; the session it leased is already open.
-      }
-      this.link = started.link ?? this.lease.link
-    }
   }
 
   // The plugin's answer becomes a url remote; the acquire's time comes out of its connect budget.
@@ -511,13 +527,13 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     return this.link
   }
 
-  private async openSession(
-    config: PlatformConfig,
-    remote: RemoteBrowserConfig | undefined,
-    browserName: 'chromium' | 'firefox' | 'webkit',
-    headless: boolean,
-  ): Promise<void> {
+  // Opens the context and its first page on the browser openBrowser left, from the kept config.
+  private async openSession(): Promise<void> {
     if (this.browser === null) throw new Error('WebPlatformAdapter has no browser to open')
+    const config = this.keptConfig()
+    const remote = this.remote
+    const browserName = this.browserName
+    const headless = config.browser?.headless ?? true
     const viewport = config.browser?.viewport ?? { width: 1280, height: 720 }
     const storageStatePath = config.authState?.storageStatePath
     const authState = storageStatePath ? await readAuthStateFile(storageStatePath) : undefined
@@ -556,7 +572,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     this.logCaptureConfig = { console: config.logCapture?.console !== false, network: config.logCapture?.network !== false }
 
     // Hide automation signals so bot-protected sites don't redirect
-    await this.context.addInitScript(() => {
+    this.webdriverScript = await this.context.addInitScript(() => {
       Object.defineProperty(navigator, 'webdriver', { get: () => false })
     })
 
@@ -1026,7 +1042,10 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     this.link = undefined
     this.releaseLease = undefined
     await releaseLease?.()
+    this.setupConfig = undefined
     this.remote = undefined
+    this.pluginConnect = undefined
+    this.webdriverScript = undefined
     this.remoteIsMac = undefined
     this.place = undefined
     this.ownsContext = true
