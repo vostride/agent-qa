@@ -620,7 +620,8 @@ export function startRun(config: RunConfig): RunSession {
       await settled
     }
 
-    // Each worker claims the next unit in order; a unit of one is a member as it always was.
+    // Each worker claims the next unit in order; a member that shares no group and lane with its
+    // neighbour is a unit of its own.
     const units = groupIntoUnits(config.members)
     let nextUnit = 0
     const worker = async (): Promise<void> => {
