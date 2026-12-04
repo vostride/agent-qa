@@ -156,6 +156,8 @@ export default {
   'editor.settings.execution': '실행',
   'editor.settings.parallel': '병렬',
   'editor.settings.retries': '재시도',
+  'editor.settings.retriesSuiteHint':
+    '스위트 안에서는 이 횟수가 적용되지 않습니다. 스위트 전체가 스위트 자체의 횟수에 따라 재시도됩니다.',
   'editor.settings.video': '동영상',
   'editor.settings.video.always': '모든 테스트',
   'editor.settings.video.onFailure': '통과하지 못한 테스트',
