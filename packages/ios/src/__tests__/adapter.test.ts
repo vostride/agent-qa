@@ -456,6 +456,154 @@ describe('IOSPlatformAdapter', () => {
     })
   })
 
+  describe('a fresh attempt reopens the app on a new session', () => {
+    const APP: PlatformConfig = {
+      platform: 'ios',
+      bundleId: 'com.example.shop',
+      device: { name: 'iphone', platform: 'ios' },
+    }
+
+    async function nextDriver(driver: Record<string, unknown> = createMockDriver()) {
+      const { remote } = await import('webdriverio')
+      vi.mocked(remote).mockResolvedValueOnce(driver as any)
+      return driver
+    }
+
+    async function sessionCapabilities() {
+      const { remote } = await import('webdriverio')
+      return vi.mocked(remote).mock.calls.map((call) => (call[0] as any).capabilities)
+    }
+
+    it('ends the first session and opens a second with the same capabilities, on which an observe succeeds', async () => {
+      const beforeSessionReplaced = vi.fn(async () => {})
+      await adapter.setup(APP)
+      const second = (await nextDriver()) as ReturnType<typeof createMockDriver>
+
+      const result = await adapter.startFreshAttempt({ beforeSessionReplaced })
+
+      expect(result).toEqual({ ok: true, sessionReplaced: true })
+      expect(mockDriver.deleteSession).toHaveBeenCalledTimes(1)
+      const [first, again] = await sessionCapabilities()
+      expect(again).toEqual(first)
+      expect(appium.stop).toHaveBeenCalledTimes(1)
+      expect(appium.start).toHaveBeenCalledTimes(2)
+      expect(second.activateApp).toHaveBeenCalledWith('com.example.shop')
+      const state = await adapter.observe()
+      expect(state.platform).toBe('ios')
+      expect(second.getPageSource).toHaveBeenCalled()
+      expect(second.deleteSession).not.toHaveBeenCalled()
+      expect(beforeSessionReplaced).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['reset', false],
+      ['preserve', true],
+    ] as const)('with appState %s the new session asks for noReset %s', async (appState, noReset) => {
+      await adapter.setup({ ...APP, appState })
+      await nextDriver()
+
+      await adapter.startFreshAttempt()
+
+      const [first, again] = await sessionCapabilities()
+      expect(first['appium:noReset']).toBe(noReset)
+      expect(again['appium:noReset']).toBe(noReset)
+    })
+
+    it("hands the next attempt only the new session's device log lines", async () => {
+      const first = mockDriver as ReturnType<typeof createMockDriver> & { getLogs?: unknown }
+      first.getLogs = vi.fn().mockResolvedValue([{ message: 'one' }, { message: 'two' }])
+      await adapter.setup(APP)
+      await adapter.pollDeviceLogs()
+      expect(adapter.drainConsoleLogs()).toHaveLength(2)
+      await nextDriver({ ...createMockDriver(), getLogs: vi.fn().mockResolvedValue([{ message: 'three' }]) })
+
+      await adapter.startFreshAttempt()
+      await adapter.pollDeviceLogs()
+
+      expect(adapter.drainConsoleLogs().map((entry) => entry.text)).toEqual(['three'])
+    })
+
+    it('answers that no app session could be started, and holds no session or Appium it started, when the new session cannot open', async () => {
+      await adapter.setup(APP)
+      const { remote } = await import('webdriverio')
+      vi.mocked(remote).mockRejectedValueOnce(new Error('session not created'))
+
+      const result = await adapter.startFreshAttempt()
+
+      expect(result).toMatchObject({
+        ok: false,
+        outcome: {
+          cause: 'session-unavailable',
+          message: expect.stringMatching(/^No app session could be started for this attempt\. .*session not created/),
+        },
+      })
+      expect(result.ok === false && result.outcome.remote).toBeUndefined()
+      expect(appium.start).toHaveBeenCalledTimes(2)
+      expect(appium.stop).toHaveBeenCalledTimes(2)
+      await expect(adapter.observe()).rejects.toThrow('not initialized')
+      await adapter.cleanup()
+      expect(appium.stop).toHaveBeenCalledTimes(2)
+    })
+
+    it('names a remote by name, protocol and origin, with no path or query, when the app will not open on the new session', async () => {
+      const remoteDriver = () => ({
+        ...createMockDriver(),
+        on: vi.fn(),
+        getTimeouts: vi.fn().mockResolvedValue({}),
+        sessionId: 'session-1',
+      })
+      const url = 'https://farm.example.com/wd/hub/path-token-mark?key=query-secret-mark'
+      const config: PlatformConfig = {
+        ...APP,
+        device: {
+          name: 'iphone-farm',
+          platform: 'ios',
+          remote: { name: 'farm', protocol: 'appium', url, connectTimeoutMs: 30_000 },
+        },
+      }
+      const { remote } = await import('webdriverio')
+      vi.mocked(remote).mockResolvedValueOnce(remoteDriver() as any)
+      await adapter.setup(config)
+      const origin = (adapter.placeEvidence as { origin: string }).origin
+      const second = remoteDriver()
+      second.activateApp.mockRejectedValue(
+        new Error(`POST ${url.replace('?', '/session/session-1/appium/device/activate_app?')} failed`),
+      )
+      await nextDriver(second)
+
+      const result = await adapter.startFreshAttempt()
+
+      expect(result).toMatchObject({
+        ok: false,
+        outcome: {
+          cause: 'session-unavailable',
+          message: expect.stringMatching(/^No app session could be started for this attempt\. Failed to launch iOS app "com\.example\.shop"/),
+          remote: { name: 'farm', protocol: 'appium', origin },
+        },
+      })
+      const text = JSON.stringify(result)
+      for (const leak of ['path-token-mark', 'query-secret-mark', '/wd/hub', '?key']) {
+        expect(text).not.toContain(leak)
+      }
+      expect(second.deleteSession).toHaveBeenCalledTimes(1)
+      expect(adapter.placeEvidence).toBeUndefined()
+    })
+
+    it('answers that no app session could be started on an adapter that was never set up', async () => {
+      const result = await adapter.startFreshAttempt()
+
+      expect(result).toEqual({
+        ok: false,
+        outcome: {
+          cause: 'session-unavailable',
+          message: 'No app session could be started for this attempt. The adapter was never set up.',
+        },
+      })
+      const { remote } = await import('webdriverio')
+      expect(remote).not.toHaveBeenCalled()
+    })
+  })
+
   describe('observe', () => {
     it('returns ScreenState with parsed iOS tree and elements', async () => {
       await adapter.setup({ platform: 'ios' })
