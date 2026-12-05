@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 2,
+  "frozen": true,
+  "source": {
+    "agentQaSha": "f71a06a8f95a1e4c6016703b4a0861a80dc1ab8f",
+    "released": false,
+    "sameTreeAs": "d8a838a20a6b5635e4be010fbafe7f3aae3c1343",
+    "build": "the agent-qa workspace build at f71a06a8f on branch v3-ctrl-core-480, whose tree is identical to main at d8a838a20",
+    "generator": "One `agent-qa run` of a suite of three web tests with use.retries 1 in a demo project on headless Chromium with the real model (openai-subscription, gpt-6.1-sol, through the saved sign-in), against a loopback page whose status reads BROKEN on its first load and OK after, so the third member failed attempt 1 and the whole suite ran again and passed; handoff.json and events.jsonl are copied unchanged, and runs.db is a copy of the project database with every other run deleted, owner_host replaced with host.example and the project folder replaced with /project, checkpointed and vacuumed.",
+    "capturedOn": "2026-12-05"
+  },
+  "files": [
+    {
+      "path": "handoff.json",
+      "sha256": "b2eb47367f33befa5407da872fe943dd14ef02bcd51154a82323537fd861d4c6",
+      "bytes": 85885
+    },
+    {
+      "path": "events.jsonl",
+      "sha256": "228a7faf3c8cc836b91d7f43b18bd369c016a73f74f4899900dd3f555d842459",
+      "bytes": 44059
+    },
+    {
+      "path": "runs.db",
+      "sha256": "bdc2fba06a3e47d62377f579314003772a768c42c5e7ccfeffaab2ee44d292a2",
+      "bytes": 155648
+    }
+  ],
+  "pins": {
+    "userVersion": 2,
+    "runIds": [
+      "r_pail-ague-plug-emu-christ-pen-indy-ose-gens-pink"
+    ],
+    "suiteId": "s_hidden-got-rosa-quo-alist-ought-moire-optic-data-ament",
+    "members": [
+      {
+        "testIndex": 0,
+        "attempts": 1,
+        "retried": false
+      },
+      {
+        "testIndex": 1,
+        "attempts": 1,
+        "retried": false
+      },
+      {
+        "testIndex": 2,
+        "attempts": 2,
+        "retried": true
+      }
+    ],
+    "failedTestIndex": 2,
+    "rerunOrigin": {
+      "testIndex": 2,
+      "attempt": 0,
+      "evidenceDigest": "df5fff452687d1ae44f764a14e624cf1baa89bdc5c3f1f5f12bc4f108c84031e",
+      "decisions": [
+        {
+          "testIndex": 2,
+          "stepIndex": 0,
+          "decisionOrdinal": 0,
+          "screenStateHash": "1a8d7fe6cfa9c2246a3e6539534feb462308dad9d53b2ac2f3686d4d46304bb4",
+          "evidenceDigest": "66a046b8cc3bb7c52d8b3d0fbbb417d45afdd0629dad43a682a26492a8d7134b"
+        },
+        {
+          "testIndex": 2,
+          "stepIndex": 0,
+          "decisionOrdinal": 1,
+          "screenStateHash": "27a573c26959121d9416f09ebd66ce5fb71bac237bb7ae168feea3a3fab939b8",
+          "evidenceDigest": "36df8e1fa9b1a212f896526ae4b6bc8d6c0be2f3e0bea4cddf071400c44bb08f"
+        },
+        {
+          "testIndex": 2,
+          "stepIndex": 0,
+          "decisionOrdinal": 2,
+          "screenStateHash": "5ef64e67e3ec6d2fcde54b6935f758a3a18c5950e6ae619ae22af59bfead7224",
+          "evidenceDigest": "863befe2605e7f5908c7e5ae636b2eebb8d9782f97a1687c8950c102da5995bc"
+        }
+      ]
+    }
+  }
+}
