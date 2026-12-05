@@ -82,6 +82,7 @@ export interface RunRow {
   createdAt: string
   members?: RunMemberSummary[]
   memberOutcome?: string | null
+  flakyTests?: number
 }
 
 export interface TestRef {
@@ -96,6 +97,7 @@ export interface RunMemberSummary {
   suiteId: string | null
   name: string | null
   outcome: string | null
+  flaky?: boolean
 }
 
 export interface RunArtifactRow {
@@ -1287,7 +1289,8 @@ export class DashboardDatabase {
     for (let offset = 0; offset < runs.length; offset += 400) {
       const batch = runs.slice(offset, offset + 400)
       const rows = this.db.prepare(`
-        SELECT run_id, test_index, test_id, file_path, suite_id, name, outcome FROM run_members
+        SELECT run_id, test_index, test_id, file_path, suite_id, name, outcome, attempts
+        FROM run_members
         WHERE run_id IN (${batch.map(() => '?').join(',')})
         ORDER BY run_id, test_index
       `).all(...batch.map(run => run.id)) as Array<{
@@ -1298,10 +1301,13 @@ export class DashboardDatabase {
         suite_id: string | null
         name: string | null
         outcome: string | null
+        attempts: number
       }>
       const byId = new Map<string, RunMemberSummary[]>()
       for (const row of rows) {
         const members = byId.get(row.run_id) ?? []
+        // Only the member whose failure started a retry has `attempts` above 1.
+        const flaky = row.attempts > 1 && (row.outcome === 'passed' || row.outcome === 'healed')
         members.push({
           testIndex: row.test_index,
           testId: row.test_id,
@@ -1309,10 +1315,15 @@ export class DashboardDatabase {
           suiteId: row.suite_id,
           name: row.name,
           outcome: row.outcome,
+          ...(flaky ? { flaky: true } : {}),
         })
         byId.set(row.run_id, members)
       }
-      for (const run of batch) run.members = byId.get(run.id) ?? []
+      for (const run of batch) {
+        run.members = byId.get(run.id) ?? []
+        const flakyTests = run.members.filter(member => member.flaky).length
+        if (flakyTests > 0) run.flakyTests = flakyTests
+      }
     }
     return runs
   }

@@ -1509,3 +1509,64 @@ describe('numbers summed over step rows of a retried run', () => {
     expect(db.getFlakyTests()).toEqual(before)
   })
 })
+
+describe('the flaky tests of a run', () => {
+  function member(runId: string, testIndex: number, outcome: string, attempts: number) {
+    db.upsertRunMember({ runId, testIndex, name: `Member ${testIndex}`, outcome })
+    for (let attempt = 1; attempt < attempts; attempt++) db.incrementRunMemberAttempts(runId, testIndex)
+  }
+
+  function listed(runId: string) {
+    return db.getRuns().find(run => run.id === runId)!
+  }
+
+  it('counts the flaky tests of a run: a member that failed an earlier attempt and then passed', () => {
+    const one = insertSampleRun()
+    member(one, 0, 'passed', 2)
+    const two = insertSampleRun()
+    member(two, 0, 'passed', 2)
+    member(two, 1, 'passed', 2)
+    expect(listed(one).flakyTests).toBe(1)
+    expect(listed(two).flakyTests).toBe(2)
+  })
+
+  it('counts a member that healed after a failed attempt among the flaky tests of a run', () => {
+    const runId = insertSampleRun({ status: 'healed' })
+    member(runId, 0, 'healed', 2)
+    expect(listed(runId).flakyTests).toBe(1)
+  })
+
+  it('leaves out of the flaky tests of a run a member that failed every attempt and one that passed at once', () => {
+    const runId = insertSampleRun({ status: 'failed' })
+    member(runId, 0, 'failed', 3)
+    member(runId, 1, 'passed', 1)
+    expect(Object.hasOwn(listed(runId), 'flakyTests')).toBe(false)
+  })
+
+  it('marks the member summary of each of the flaky tests of a run, and no other', () => {
+    const runId = insertSampleRun()
+    member(runId, 0, 'passed', 2)
+    member(runId, 1, 'passed', 1)
+    member(runId, 2, 'failed', 3)
+    const [flaky, atOnce, failedEvery] = listed(runId).members!
+    expect(flaky.flaky).toBe(true)
+    expect(Object.hasOwn(atOnce, 'flaky')).toBe(false)
+    expect(Object.hasOwn(failedEvery, 'flaky')).toBe(false)
+  })
+
+  it('reports the flaky tests of a run beside a failed status, which stays failed', () => {
+    const runId = insertSampleRun({ status: 'failed' })
+    member(runId, 0, 'passed', 2)
+    member(runId, 1, 'failed', 2)
+    expect(listed(runId)).toMatchObject({ status: 'failed', flakyTests: 1 })
+    expect(db.getRuns({ statuses: ['failed'] }).map(run => run.id)).toEqual([runId])
+    expect(db.getRuns({ statuses: ['passed'] })).toEqual([])
+  })
+
+  it('counts the flaky tests of a run the same under a filter value with a quote character', () => {
+    const runId = insertSampleRun({ name: "O'Brien's checkout" })
+    member(runId, 0, 'passed', 2)
+    expect(db.getRuns({ name: "O'Brien" }).map(run => [run.id, run.flakyTests])).toEqual([[runId, 1]])
+    expect(db.getRuns({ name: "' OR '1'='1" })).toEqual([])
+  })
+})
