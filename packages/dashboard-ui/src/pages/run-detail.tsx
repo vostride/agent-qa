@@ -18,7 +18,7 @@ import { EmptyState } from "@/components/empty-state"
 import { useOptionalProductTour } from "@/components/product-tour"
 import { RunNavbar } from "@/components/run-detail/run-navbar"
 import { ArtifactDrawer, type ArtifactDrawerTab } from "@/components/run-detail/artifact-drawer"
-import { StepTree } from "@/components/run-detail/step-tree"
+import { StepTree, type StepTreeAttemptUnit } from "@/components/run-detail/step-tree"
 import { FailureBanner } from "@/components/run-detail/failure-banner"
 import { TabPanels } from "@/components/run-detail/tab-panels"
 import { FeedbackComposer } from "@/components/run-detail/feedback-composer"
@@ -32,7 +32,12 @@ import { Timeline } from '@/components/run-detail/timeline'
 import type { ReasoningPipelineHandle } from "@/components/reasoning-pipeline"
 import { fetchRun, fetchRunAnalysis, fetchRunDetail, fetchRunKnowledge, triggerRun, fetchExecutionLogs, fetchRunArtifact, watchPostProcessing, markRun } from "@/lib/api"
 import type { RunRow, ExecutionLogEntry, RunArtifactResponse, KnowledgeRead, PostProcessingRead } from "@/lib/api"
-import type { AnalysisGetOutput, RunDetailProjection, RunDetailSubAction } from "@vostride/agent-qa-schema"
+import type {
+  AnalysisGetOutput,
+  RunDetailMember,
+  RunDetailProjection,
+  RunDetailSubAction,
+} from "@vostride/agent-qa-schema"
 import {
   ATTEMPT_PARAM,
   MEMBER_FILTER_ALL,
@@ -105,20 +110,35 @@ function getSelectionFromUrlOrFirst(
   return null
 }
 
-// The pane-level switcher governs a run that is one retried unit; the wire lists retried units.
-function paneAttemptUnit(projection: RunDetailProjection): RunDetailUnitView | undefined {
-  const units = runDetailUnits(projection)
-  const unit = units[0]
-  if (units.length !== 1 || unit === undefined || unit.attempts.length < 2) return undefined
+// Each unit that kept two or more attempts has a switcher; the wire lists retried units only.
+function retriedUnitsOf(projection: RunDetailProjection): RunDetailUnitView[] {
+  return runDetailUnits(projection).filter((unit) => unit.attempts.length > 1)
+}
+
+// The pane-level switcher governs a run that is one retried unit; any other run puts each
+// retried unit's switcher in the tree.
+function paneAttemptUnit(
+  projection: RunDetailProjection,
+  retried: readonly RunDetailUnitView[],
+): RunDetailUnitView | undefined {
+  const unit = retried[0]
+  if (retried.length !== 1 || unit === undefined) return undefined
   const covered = new Set(unit.testIndexes)
   return projection.members.every((member) => covered.has(member.testIndex)) ? unit : undefined
 }
 
 function readAttemptSelection(
-  unit: RunDetailUnitView | undefined,
+  units: readonly RunDetailUnitView[],
   searchParams: URLSearchParams,
 ): AttemptSelection {
-  return unit ? parseAttemptSelection(searchParams.getAll(ATTEMPT_PARAM), [unit]) : new Map()
+  return parseAttemptSelection(searchParams.getAll(ATTEMPT_PARAM), units)
+}
+
+// The sentence of the member that failed in the picked attempt, else any it recorded.
+function attemptFailure(members: readonly RunDetailMember[]): string | undefined {
+  const failed = members.find(member =>
+    member.failureSummary && runStatusClass(member.outcome ?? '') === 'fail')
+  return (failed ?? members.find(member => member.failureSummary))?.failureSummary
 }
 
 // The list scrolls inside the step tree, not the panel root, so every scrolling ancestor up to the
@@ -403,7 +423,7 @@ export default function RunDetailPage() {
           const groups = filterGroups(
             groupRunDetail(
               projection,
-              readAttemptSelection(paneAttemptUnit(projection), searchParams),
+              readAttemptSelection(retriedUnitsOf(projection), searchParams),
             ),
             parseMemberFilter(searchParams.get("member")),
           )
@@ -517,17 +537,28 @@ export default function RunDetailPage() {
   }, [])
 
   const memberFilter = parseMemberFilter(searchParams.get("member"))
-  const attemptUnit = useMemo(() => (detail ? paneAttemptUnit(detail) : undefined), [detail])
-  const selectedAttempt = attemptUnit
-    ? readAttemptSelection(attemptUnit, searchParams).get(attemptUnit.handle)
-      ?? attemptUnit.lastAttempt
-    : undefined
-  const attemptSelection = useMemo<AttemptSelection>(
-    () => attemptUnit && selectedAttempt !== undefined
-      ? new Map([[attemptUnit.handle, selectedAttempt]])
-      : new Map(),
-    [attemptUnit, selectedAttempt],
+  const attemptUnits = useMemo(() => (detail ? retriedUnitsOf(detail) : []), [detail])
+  const attemptUnit = useMemo(
+    () => (detail ? paneAttemptUnit(detail, attemptUnits) : undefined),
+    [detail, attemptUnits],
   )
+  const unitOfMember = useMemo(
+    () => new Map(
+      attemptUnits.flatMap(unit => unit.testIndexes.map(index => [index, unit] as const)),
+    ),
+    [attemptUnits],
+  )
+  // Keyed on the values themselves, so other address changes do not regroup the tree.
+  const attemptValues = JSON.stringify(searchParams.getAll(ATTEMPT_PARAM))
+  const attemptSelection = useMemo<AttemptSelection>(
+    () => parseAttemptSelection(JSON.parse(attemptValues) as string[], attemptUnits),
+    [attemptValues, attemptUnits],
+  )
+  const selectedFor = useCallback(
+    (unit: RunDetailUnitView) => attemptSelection.get(unit.handle) ?? unit.lastAttempt,
+    [attemptSelection],
+  )
+  const selectedAttempt = attemptUnit ? selectedFor(attemptUnit) : undefined
   const recordedGroups = useMemo(
     () => (detail ? groupRunDetail(detail, attemptSelection) : []),
     [detail, attemptSelection],
@@ -535,29 +566,56 @@ export default function RunDetailPage() {
   const onEarlierAttempt = attemptUnit !== undefined && selectedAttempt !== undefined
     && selectedAttempt < attemptUnit.lastAttempt
   // A pick's address lands after its selection, so the page's own writers wait for it.
-  const [pendingPick, setPendingPick] = useState<number>()
-  const pickPending = pendingPick !== undefined && pendingPick !== selectedAttempt
+  const [pendingPick, setPendingPick] = useState<{ unit: RunDetailUnitView; attempt: number }>()
+  const pickPending = pendingPick !== undefined
+    && selectedFor(pendingPick.unit) !== pendingPick.attempt
   useEffect(() => {
-    if (pendingPick !== undefined && pendingPick === selectedAttempt) setPendingPick(undefined)
-  }, [pendingPick, selectedAttempt])
+    if (pendingPick !== undefined && selectedFor(pendingPick.unit) === pendingPick.attempt) {
+      setPendingPick(undefined)
+    }
+  }, [pendingPick, selectedFor])
   useEffect(() => { setPendingPick(undefined) }, [id])
   const lastAttemptGroups = useMemo(() => (detail ? groupRunDetail(detail) : []), [detail])
-  // The sentence of the member that failed in the picked attempt, else any it recorded.
-  const earlierFailure = useMemo(() => {
-    if (!onEarlierAttempt) return undefined
-    const members = recordedGroups.map(group => group.member)
-    const failed = members.find(member =>
-      member.failureSummary && runStatusClass(member.outcome ?? '') === 'fail')
-    return (failed ?? members.find(member => member.failureSummary))?.failureSummary
-  }, [onEarlierAttempt, recordedGroups])
-  // Hook rows of every attempt arrive in one read; a row with none is the only kept attempt's.
+  const earlierFailure = useMemo(
+    () => onEarlierAttempt
+      ? attemptFailure(recordedGroups.map(group => group.member))
+      : undefined,
+    [onEarlierAttempt, recordedGroups],
+  )
+  // Layout B: each retried unit's block sits in the tree, named for its unit.
+  const treeAttemptUnits = useMemo<StepTreeAttemptUnit[]>(() => {
+    if (attemptUnit) return []
+    return attemptUnits.map((unit) => {
+      const selected = selectedFor(unit)
+      const members = recordedGroups
+        .map(group => group.member)
+        .filter(member => unit.testIndexes.includes(member.testIndex))
+      const first = members[0]
+      const suiteName = first?.suiteId === undefined ? undefined : unit.name
+      const failure = selected < unit.lastAttempt ? attemptFailure(members) : undefined
+      return {
+        unit,
+        selected,
+        name: unit.name ?? (first ? memberDisplayName(first) : memberHandleLabel(unit.handle)),
+        ...(suiteName === undefined ? {} : { suiteName }),
+        ...(failure === undefined ? {} : { failure }),
+      }
+    })
+  }, [attemptUnit, attemptUnits, selectedFor, recordedGroups, t])
+  // Hook rows of every attempt arrive in one read; a row with none is the only kept attempt's. A
+  // row follows its member's unit; a run-scoped row of a run of several units names none.
   const attemptLogs = useMemo(() => {
-    if (!attemptUnit || selectedAttempt === undefined) return allExecutionLogs
+    if (attemptUnits.length === 0) return allExecutionLogs
     const carriesAttempt = allExecutionLogs.some(log => typeof log.attempt === 'number')
-    return allExecutionLogs.filter(log => typeof log.attempt === 'number'
-      ? log.attempt === selectedAttempt
-      : !carriesAttempt && selectedAttempt === attemptUnit.lastAttempt)
-  }, [allExecutionLogs, attemptUnit, selectedAttempt])
+    return allExecutionLogs.filter(log => {
+      const unit = typeof log.testIndex === 'number' ? unitOfMember.get(log.testIndex) : attemptUnit
+      if (unit === undefined) return true
+      const selected = selectedFor(unit)
+      return typeof log.attempt === 'number'
+        ? log.attempt === selected
+        : !carriesAttempt && selected === unit.lastAttempt
+    })
+  }, [allExecutionLogs, attemptUnits, attemptUnit, unitOfMember, selectedFor])
   const selectedAttemptView = attemptUnit?.attempts.find(entry => entry.attempt === selectedAttempt)
   const attemptSummary = selectedAttemptView ? attemptSummaryLine(selectedAttemptView) : undefined
   const { groups, ready: mediaDurationsReady, decodedDurations } = useRecordingDurations(recordedGroups, id ?? '')
@@ -589,9 +647,11 @@ export default function RunDetailPage() {
     return displaySteps.find(s => s.id === selection.stepId) ?? null
   }, [selection, displaySteps])
   // The step unit's selected attempt, only below its last, so a last-attempt read is unchanged.
-  const evidenceAttempt = onEarlierAttempt && selectedStep?.testIndex !== undefined
-    && attemptUnit.testIndexes.includes(selectedStep.testIndex)
-    ? selectedAttempt
+  const stepUnit = selectedStep?.testIndex === undefined
+    ? undefined
+    : unitOfMember.get(selectedStep.testIndex)
+  const evidenceAttempt = stepUnit && selectedFor(stepUnit) < stepUnit.lastAttempt
+    ? selectedFor(stepUnit)
     : undefined
 
   // Page state held by a hook, so `onMark` stays the one writer.
@@ -909,11 +969,7 @@ export default function RunDetailPage() {
       : null
 
     // An `attempt` value naming no kept attempt is dropped here, unannounced.
-    const next = writeAttemptSelection(
-      searchParams,
-      attemptUnit ? [attemptUnit] : [],
-      attemptSelection,
-    )
+    const next = writeAttemptSelection(searchParams, attemptUnits, attemptSelection)
     if (step) {
       next.set('step', step.id)
     } else {
@@ -935,7 +991,7 @@ export default function RunDetailPage() {
       setSearchParams(next, { replace: true })
     }
   }, [selection, playhead, activeTab, displaySteps, searchParams, setSearchParams, isLoading,
-    detail, pendingCitationSha, attemptUnit, attemptSelection, pickPending])
+    detail, pendingCitationSha, attemptUnits, attemptSelection, pickPending])
 
   const selectedRow = useMemo(() => selectedRowAttribute(selection), [selection])
   const selectedRowKey = selectedRow?.key ?? null
@@ -967,36 +1023,44 @@ export default function RunDetailPage() {
   }, [searchParams, setSearchParams])
 
   // A pick is a history entry; the tree, the player and the timeline follow the regrouped detail.
+  const pickedWith = useCallback((unit: RunDetailUnitView, attempt: number): AttemptSelection => {
+    const picked = new Map(attemptSelection)
+    picked.set(unit.handle, attempt)
+    return picked
+  }, [attemptSelection])
+
   const moveToAttempt = useCallback((
+    unit: RunDetailUnitView,
     attempt: number,
     after: Selection | null,
     edit?: (next: URLSearchParams) => void,
   ) => {
-    if (!attemptUnit) return
-    const picked: AttemptSelection = new Map([[attemptUnit.handle, attempt]])
-    const next = writeAttemptSelection(searchParams, [attemptUnit], picked)
+    const next = writeAttemptSelection(searchParams, attemptUnits, pickedWith(unit, attempt))
     next.delete('sub')
     if (hasStepId(after)) next.set('step', after.stepId)
     else next.delete('step')
     edit?.(next)
-    setPendingPick(attempt)
+    setPendingPick({ unit, attempt })
     setSearchParams(next, { replace: false })
     setSelection(after)
-  }, [attemptUnit, searchParams, setSearchParams, setSelection])
+  }, [attemptUnits, pickedWith, searchParams, setSearchParams, setSelection])
 
-  const handleAttemptPick = useCallback((attempt: number) => {
-    if (!detail || !attemptUnit) return
-    const picked: AttemptSelection = new Map([[attemptUnit.handle, attempt]])
+  // One handler for every switcher: the unit's handle says which unit's attempt changes.
+  const handleAttemptPick = useCallback((handle: number, attempt: number) => {
+    const unit = attemptUnits.find(candidate => candidate.handle === handle)
+    if (!detail || !unit) return
     const after = selectionAfterPick(
-      filterGroups(groupRunDetail(detail, picked), memberFilter),
+      filterGroups(groupRunDetail(detail, pickedWith(unit, attempt)), memberFilter),
       selection,
     )
-    moveToAttempt(attempt, after)
-  }, [detail, attemptUnit, memberFilter, selection, moveToAttempt])
+    moveToAttempt(unit, attempt, after)
+  }, [detail, attemptUnits, pickedWith, memberFilter, selection, moveToAttempt])
 
-  // A link names a step of the last attempt, so under an earlier one it selects the last first.
+  // A link names a step of the last attempt, so under an earlier one of the step's unit it
+  // selects that unit's last attempt first.
   const openOnLastAttempt = useCallback((testIndex: number, stepIndex: number): boolean => {
-    if (!onEarlierAttempt || !attemptUnit) return false
+    const unit = unitOfMember.get(testIndex)
+    if (!unit || selectedFor(unit) >= unit.lastAttempt) return false
     const exists = lastAttemptGroups.some(
       (entry) =>
         entry.member.testIndex === testIndex
@@ -1006,12 +1070,13 @@ export default function RunDetailPage() {
     const hidden = !filterGroups(lastAttemptGroups, memberFilter)
       .some((entry) => entry.member.testIndex === testIndex)
     moveToAttempt(
-      attemptUnit.lastAttempt,
+      unit,
+      unit.lastAttempt,
       { type: 'step', stepId: runDetailStepKey(testIndex, stepIndex) },
       (next) => { if (hidden) next.delete('member') },
     )
     return true
-  }, [onEarlierAttempt, attemptUnit, lastAttemptGroups, memberFilter, moveToAttempt])
+  }, [unitOfMember, selectedFor, lastAttemptGroups, memberFilter, moveToAttempt])
 
   // A cited step with no row is a no-op; one the filter hides widens the filter first.
   const onCitedStep = useCallback((testIndex: number, stepIndex: number) => {
@@ -1141,7 +1206,7 @@ export default function RunDetailPage() {
                   handle={attemptUnit.handle}
                   attempts={attemptUnit.attempts}
                   selected={selectedAttempt}
-                  onPick={handleAttemptPick}
+                  onPick={(attempt) => handleAttemptPick(attemptUnit.handle, attempt)}
                   summary={attemptSummary}
                   earlierNote={onEarlierAttempt ? t('runDetail.attempts.earlierNote') : undefined}
                 />
@@ -1221,6 +1286,8 @@ export default function RunDetailPage() {
                   inlineLogs={stepExecutionLogs}
                   feedback={detail ? feedback.tree : undefined}
                   earlierAttempt={onEarlierAttempt}
+                  attemptUnits={treeAttemptUnits}
+                  onAttemptPick={handleAttemptPick}
                 />
               )}
             </div>

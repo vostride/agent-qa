@@ -65,15 +65,17 @@ type KnowledgeLink = {
 }
 
 vi.mock('@/components/run-detail/tab-panels', () => ({
-  TabPanels: ({ step, recording, timeline, knowledgeStepRefs }: {
+  TabPanels: ({ step, recording, timeline, knowledgeStepRefs, evidenceAttempt }: {
     step: { id: string } | null
     recording: Recorded
     timeline: { props: TimelineProps }
     knowledgeStepRefs?: KnowledgeLink
+    evidenceAttempt?: number
   }) => (
     <div
       data-testid="tab-panels"
       data-step-id={step?.id ?? ''}
+      data-evidence-attempt={evidenceAttempt ?? ''}
       data-recording={shaOf(recording)}
       data-timeline={timeline.props.model.members
         .map((entry) => shaOf(entry.group.member.recording))
@@ -620,6 +622,7 @@ function hookLog(
   id: string,
   phase: 'setup' | 'teardown',
   attempt?: number,
+  testIndex?: number,
 ): ExecutionLogEntry {
   return {
     id,
@@ -636,6 +639,7 @@ function hookLog(
     variables: null,
     createdAt: '2026-12-05T10:00:00.000Z',
     ...(attempt === undefined ? {} : { attempt }),
+    ...(testIndex === undefined ? {} : { testIndex }),
   }
 }
 
@@ -719,19 +723,6 @@ describe('a run the switcher does not govern', () => {
     expect(params(view).get('step')).toBe('0:0')
   })
 
-  it('draws no block for a run with several units, and shows the last attempt', async () => {
-    const run = retriedSuite()
-    run.members = [run.members[0]!, { testIndex: 1, name: 'Pay', attempts: 1, outcome: 'passed' }]
-    run.units = [{ ...run.units![0]!, testIndexes: [0] }]
-    fetchRunDetailMock.mockResolvedValue(run)
-
-    const view = await renderAt('/runs/run-1?attempt=1')
-
-    expect(view.querySelector('[data-attempts-block]')).toBeNull()
-    expect(view.textContent).toContain('Submit credentials')
-    expect(view.textContent).not.toContain('first try')
-  })
-
   it('shows the skeleton and no block while the detail is loading', async () => {
     fetchRunDetailMock.mockReturnValue(new Promise(() => {}))
 
@@ -748,5 +739,235 @@ describe('a run the switcher does not govern', () => {
 
     expect(view.textContent).toContain(RUN_DETAIL_UNAVAILABLE_LABEL())
     expect(view.querySelector('[data-attempts-block]')).toBeNull()
+  })
+})
+
+const billing = { suiteId: 'suite_billing', suiteName: 'billing', filePath: 'billing.yaml' }
+
+// The checkout suite of retriedSuite, then a billing suite of one test, retried on its own count.
+function twoSuites(): RunDetailProjection {
+  const run = retriedSuite()
+  const earlierRows = run.earlierAttempts!
+  return {
+    ...run,
+    members: [
+      ...run.members,
+      {
+        ...billing,
+        testIndex: 2,
+        name: 'Invoice',
+        attempts: 2,
+        attempt: 1,
+        outcome: 'passed',
+        recording: present('d'),
+      },
+    ],
+    steps: [...run.steps, step(2, 0, 'Open invoice')],
+    earlierAttempts: {
+      members: [
+        ...earlierRows.members,
+        earlier(2, { outcome: 'failed', failureSummary: 'no invoice', recording: present('e') }),
+      ],
+      steps: [
+        ...earlierRows.steps,
+        { ...step(2, 0, 'Open invoice, first try'), status: 'failed', attempt: 0 },
+      ],
+      subActions: [],
+    },
+    units: [
+      ...run.units!,
+      {
+        handle: 2,
+        name: 'billing',
+        testIndexes: [2],
+        attempts: [
+          { attempt: 0, durationMs: 12000, tokens: measured(800, 80) },
+          { attempt: 1, durationMs: 9000, tokens: measured(700, 70) },
+        ],
+      },
+    ],
+  }
+}
+
+function switcherHandles(view: HTMLElement): (string | null)[] {
+  return [...view.querySelectorAll('[data-attempt-switcher]')].map((node) =>
+    node.getAttribute('data-attempt-switcher'),
+  )
+}
+
+function checkedIn(view: HTMLElement, handle: number): string | null | undefined {
+  return view
+    .querySelector(`[data-attempt-switcher="${String(handle)}"] [aria-checked="true"]`)
+    ?.getAttribute('data-attempt')
+}
+
+async function pickIn(view: HTMLElement, handle: number, number: number) {
+  const switcher = `[data-attempt-switcher="${String(handle)}"]`
+  await click(view, `${switcher} [data-attempt="${String(number)}"]`)
+}
+
+describe('a run of several units, each retried unit with its own switcher', () => {
+  beforeEach(() => {
+    fetchRunDetailMock.mockResolvedValue(twoSuites())
+  })
+
+  it('gives each retried suite its own switcher in the tree and none in the pane', async () => {
+    const view = await renderAt('/runs/run-1')
+
+    expect(switcherHandles(view)).toEqual(['0', '2'])
+    const blocks = [...view.querySelectorAll('[data-attempts-block]')]
+    expect(blocks).toHaveLength(2)
+    for (const block of blocks) expect(block.closest('[data-attempt-unit]')).not.toBeNull()
+    expect(checkedIn(view, 0)).toBe('2')
+    expect(checkedIn(view, 2)).toBe('2')
+    expect(view.querySelector('[data-attempt-switcher="2"]')?.getAttribute('aria-label'))
+      .toBe('Attempts of billing')
+  })
+
+  it("picks in its own switcher: that suite's members swap and the other suite stays", async () => {
+    const view = await renderAt('/runs/run-1?step=1:0')
+
+    await pickIn(view, 2, 1)
+
+    expect(checkedIn(view, 2)).toBe('1')
+    expect(checkedIn(view, 0)).toBe('2')
+    expect(view.textContent).toContain('Open invoice, first try')
+    expect(view.textContent).toContain('Submit credentials')
+    expect(view.textContent).not.toContain('Open login, first try')
+    expect(memberOutcomes(view)).toEqual(['passed', 'passed', 'failed'])
+    expect(params(view).getAll('attempt')).toEqual(['2:1'])
+    expect(view.querySelector('[data-testid="location"]')?.getAttribute('data-navigation'))
+      .toBe('PUSH')
+  })
+
+  it('announces a pick in its own switcher with the name of its unit', async () => {
+    const view = await renderAt('/runs/run-1')
+
+    await pickIn(view, 2, 1)
+
+    expect(view.querySelector('[data-attempt-unit="2"] [role="status"]')?.textContent)
+      .toBe('Showing attempt 1 of billing')
+  })
+
+  it('opens every unit on the attempt its own switcher value in the address names', async () => {
+    const view = await renderAt('/runs/run-1?attempt=0:1&attempt=2:1')
+
+    expect(checkedIn(view, 0)).toBe('1')
+    expect(checkedIn(view, 2)).toBe('1')
+    expect(view.textContent).toContain('Open login, first try')
+    expect(view.textContent).toContain('Open invoice, first try')
+    expect(params(view).getAll('attempt')).toEqual(['0:1', '2:1'])
+  })
+
+  it('selects nothing for a bare attempt value when each unit has its own switcher', async () => {
+    const view = await renderAt('/runs/run-1?attempt=1')
+
+    expect(checkedIn(view, 0)).toBe('2')
+    expect(checkedIn(view, 2)).toBe('2')
+    expect(view.textContent).not.toContain('first try')
+    expect(params(view).has('attempt')).toBe(false)
+  })
+
+  it('draws the one retried suite of two with its own switcher inside the tree', async () => {
+    const run = retriedSuite()
+    run.members = [
+      run.members[0]!,
+      { ...billing, testIndex: 1, name: 'Invoice', attempts: 1, outcome: 'passed' },
+    ]
+    run.units = [{ ...run.units![0]!, testIndexes: [0] }]
+    fetchRunDetailMock.mockResolvedValue(run)
+
+    const view = await renderAt('/runs/run-1')
+
+    const blocks = view.querySelectorAll('[data-attempts-block]')
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0]!.closest('[data-attempt-unit]')?.getAttribute('data-attempt-unit')).toBe('0')
+    expect(view.querySelector('[data-member="1"]')?.closest('[data-attempt-unit]')).toBeNull()
+  })
+
+  it("keeps the pane's banner the run's and puts its own switcher's sentence below", async () => {
+    fetchRunMock.mockResolvedValue(failedRun())
+    const view = await renderAt('/runs/run-1')
+    expect(banners(view)).toEqual([{ text: RUN_SENTENCE, tone: 'fail' }])
+
+    await pickIn(view, 2, 1)
+
+    expect(banners(view)).toEqual([
+      { text: RUN_SENTENCE, tone: 'fail' },
+      { text: 'no invoice', tone: 'fail' },
+    ])
+    const [pane, unit] = [...view.querySelectorAll('[data-failure-banner]')]
+    expect(pane!.closest('[data-attempt-unit]')).toBeNull()
+    expect(unit!.closest('[data-attempt-unit]')?.getAttribute('data-attempt-unit')).toBe('2')
+    expect(view.textContent).toContain('Error Details')
+  })
+
+  it("hides the verdict of a unit on an earlier attempt in its own switcher only", async () => {
+    const verdicts = verdictOn(1)
+    const second = verdictOn(2)
+    fetchRunAnalysisMock.mockResolvedValue({
+      ...verdicts,
+      verdicts: [...verdicts.verdicts, ...second.verdicts],
+      sentences: [...verdicts.sentences, ...second.sentences],
+    })
+    const view = await renderAt('/runs/run-1')
+    const hasVerdict = (handle: number) =>
+      view.querySelector(`[data-member="${String(handle)}"] [data-member-has-verdict]`) !== null
+    expect([hasVerdict(1), hasVerdict(2)]).toEqual([true, true])
+
+    await pickIn(view, 2, 1)
+
+    expect([hasVerdict(1), hasVerdict(2)]).toEqual([true, false])
+    expect(view.querySelector('[data-attempt-unit="2"] [data-attempts-earlier-note]'))
+      .not.toBeNull()
+    expect(view.querySelector('[data-attempt-unit="0"] [data-attempts-earlier-note]')).toBeNull()
+  })
+
+  it("reads a step's hook rows and evidence through its own switcher's attempt", async () => {
+    fetchExecutionLogsMock.mockResolvedValue({
+      logs: [
+        hookLog('run-1:0:checkout', 'setup', 0, 0),
+        hookLog('run-1:1:checkout', 'setup', 1, 0),
+        hookLog('run-1:0:billing', 'setup', 0, 2),
+        hookLog('run-1:1:billing', 'setup', 1, 2),
+        hookLog('run-1:run', 'teardown'),
+      ],
+    })
+    const view = await renderAt('/runs/run-1?step=2:0')
+    expect(hookIds(view)).toEqual(['run-1:1:checkout', 'run-1:1:billing', 'run-1:run'])
+    expect(panels(view).getAttribute('data-evidence-attempt')).toBe('')
+
+    await pickIn(view, 2, 1)
+
+    expect(hookIds(view)).toEqual(['run-1:1:checkout', 'run-1:0:billing', 'run-1:run'])
+    expect(panels(view).getAttribute('data-step-id')).toBe('2:0')
+    expect(panels(view).getAttribute('data-evidence-attempt')).toBe('0')
+
+    await click(view, '[data-step-id="0:0"] button')
+
+    expect(panels(view).getAttribute('data-step-id')).toBe('0:0')
+    expect(panels(view).getAttribute('data-evidence-attempt')).toBe('')
+  })
+
+  it("plays the recording of the selected step's attempt in its own switcher", async () => {
+    const view = await renderAt('/runs/run-1?attempt=2:1&step=2:0')
+
+    expect(panels(view).getAttribute('data-recording')).toBe(sha('e'))
+    expect(panels(view).getAttribute('data-timeline')).toBe(`${sha('a')},${sha('b')},${sha('e')}`)
+
+    await click(view, '[data-step-id="0:0"] button')
+
+    expect(panels(view).getAttribute('data-recording')).toBe(sha('a'))
+  })
+
+  it("follows a link to the last attempt by picking it in that step's own switcher", async () => {
+    const view = await renderAt('/runs/run-1?attempt=0:1&attempt=2:1')
+
+    await click(view, '[data-knowledge-step="0:1"]')
+
+    expect(checkedIn(view, 0)).toBe('2')
+    expect(checkedIn(view, 2)).toBe('1')
+    expect(panels(view).getAttribute('data-step-id')).toBe('0:1')
+    expect(params(view).getAll('attempt')).toEqual(['2:1'])
   })
 })
