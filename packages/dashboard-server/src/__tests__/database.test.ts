@@ -1429,3 +1429,83 @@ describe('step, sub-action and hook rows per attempt', () => {
     expect(rows.subActions.map(one => one.plan)).toEqual(['Click Save'])
   })
 })
+
+describe('numbers summed over step rows of a retried run', () => {
+  const day = '2026-03-01T10:00:00Z'
+
+  function step(runId: string, testIndex: number, attempt: number, opts: { healed?: boolean; tokens?: [number, number] } = {}) {
+    db.insertRunStep({
+      runId, testIndex, attempt, stepIndex: 0, status: 'passed', cacheStatus: 'miss',
+      verifierVerdict: { pass: true, reasoning: 'ok' }, selfHealOccurred: opts.healed ?? false, briefDigest: 'digest',
+      ...(opts.tokens === undefined ? {} : { tokenUsage: {
+        promptTokens: opts.tokens[0], completionTokens: opts.tokens[1], totalTokens: opts.tokens[0] + opts.tokens[1],
+      } }),
+    })
+  }
+
+  function retriedRun(healedIn: 'first' | 'last'): string {
+    const runId = insertSampleRun({ status: 'passed', startedAt: day })
+    db.upsertRunMember({ runId, testIndex: 0, name: 'Checkout', filePath: 'tests/checkout.yaml', outcome: 'passed' })
+    db.upsertRunMemberAttempt({ runId, testIndex: 0, attempt: 0, outcome: 'failed' })
+    db.upsertRunMemberAttempt({ runId, testIndex: 0, attempt: 1, outcome: 'passed' })
+    step(runId, 0, 0, { healed: healedIn === 'first', tokens: [100, 10] })
+    step(runId, 0, 1, { healed: healedIn === 'last', tokens: [40, 4] })
+    return runId
+  }
+
+  it('does not count a run healed by a step that healed in an attempt a retry ended', () => {
+    retriedRun('first')
+    expect(db.getStats().flaky).toBe(0)
+    expect(db.getInsightsBreakdown('test')[0]?.flakeRate).toBe(0)
+  })
+
+  it('counts a run healed by a step that healed in its last attempt', () => {
+    retriedRun('last')
+    expect(db.getStats().flaky).toBe(1)
+    expect(db.getInsightsBreakdown('test')[0]?.flakeRate).toBe(1)
+  })
+
+  it('reads a healed step of a run with no retry as before, with or without a row per attempt', () => {
+    const recorded = insertSampleRun({ status: 'passed', startedAt: day })
+    db.upsertRunMemberAttempt({ runId: recorded, testIndex: 0, attempt: 0, outcome: 'passed' })
+    step(recorded, 0, 0, { healed: true })
+    const upgraded = insertSampleRun({ status: 'passed', startedAt: day })
+    step(upgraded, 0, 0, { healed: true })
+    insertSampleRun({ status: 'passed', startedAt: day })
+    expect(db.getStats()).toMatchObject({ totalRuns: 3, flaky: 2 })
+  })
+
+  it('totals the tokens of every attempt of a retried run in the stats, the cost table and the usage by model', () => {
+    const runId = retriedRun('last')
+    expect(db.getStats().totalTokens).toBe(154)
+    expect(db.getCostStats().runs.find(run => run.runId === runId)).toMatchObject({
+      promptTokens: 140, completionTokens: 14, totalTokens: 154,
+    })
+    expect(db.getTokenEventStats().totals).toEqual({ promptTokens: 140, completionTokens: 14 })
+  })
+
+  it('totals the tokens of a run with no retry as before', () => {
+    const runId = insertSampleRun({ status: 'passed', startedAt: day })
+    step(runId, 0, 0, { tokens: [70, 7] })
+    expect(db.getStats().totalTokens).toBe(77)
+    expect(db.getCostStats().totals).toEqual({ promptTokens: 70, completionTokens: 7, totalTokens: 77 })
+    expect(db.getTokenEventStats().totals).toEqual({ promptTokens: 70, completionTokens: 7 })
+  })
+
+  it('gives the same flaky tests when its runs keep the rows of an attempt a retry ended', () => {
+    const runIds = ['passed', 'failed', 'passed'].map((outcome) => {
+      const runId = insertSampleRun({ status: outcome, startedAt: day })
+      db.upsertRunMember({ runId, testIndex: 0, name: 'Checkout', filePath: 'tests/checkout.yaml', outcome })
+      return runId
+    })
+    const before = db.getFlakyTests()
+    for (const runId of runIds) {
+      db.upsertRunMemberAttempt({ runId, testIndex: 0, attempt: 0, outcome: 'failed' })
+      db.upsertRunMemberAttempt({ runId, testIndex: 0, attempt: 1, outcome: 'passed' })
+      step(runId, 0, 0, { healed: true })
+      step(runId, 0, 1)
+    }
+    expect(before.map(test => test.filePath)).toEqual(['tests/checkout.yaml'])
+    expect(db.getFlakyTests()).toEqual(before)
+  })
+})

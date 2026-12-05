@@ -1596,17 +1596,20 @@ export class DashboardDatabase {
     return { artifact: this.getRunArtifact(runId) }
   }
 
-  // Read off `run_steps.self_heal_occurred`, the bus payload's own boolean.
+  // Read off `run_steps.self_heal_occurred`, the bus payload's own boolean, on each member's last
+  // attempt only: a step healed in an attempt a retry ended does not make the run healed.
   private getHealedRunIds(runIds: string[]): Set<string> {
     if (runIds.length === 0) return new Set()
 
-    const placeholders = runIds.map(() => '?').join(', ')
     const rows = this.db.prepare(`
-      SELECT DISTINCT run_id
+      WITH wanted_runs AS (SELECT value AS run_id FROM json_each(?)), ${MEMBER_LAST_ATTEMPTS}
+      SELECT DISTINCT run_steps.run_id
       FROM run_steps
-      WHERE self_heal_occurred = 1
-        AND run_id IN (${placeholders})
-    `).all(...runIds) as Array<{ run_id: string }>
+      JOIN last_attempts ON last_attempts.run_id = run_steps.run_id
+        AND last_attempts.test_index = run_steps.test_index
+        AND last_attempts.attempt = run_steps.attempt
+      WHERE run_steps.self_heal_occurred = 1
+    `).all(JSON.stringify(runIds)) as Array<{ run_id: string }>
 
     return new Set(rows.map((row) => row.run_id))
   }
@@ -1709,6 +1712,7 @@ export class DashboardDatabase {
       })
 
     const runIds = runs.map((run) => run.id)
+    // A token total counts the steps of every attempt, so a retried run's cost includes its retries.
     const totalTokens = runIds.length > 0
       ? ((this.db.prepare(`
           SELECT COALESCE(SUM(total_tokens), 0) as total_tokens
@@ -1739,6 +1743,7 @@ export class DashboardDatabase {
     if (opts.to) { conditions.push('r.started_at <= ?'); params.push(opts.to) }
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
 
+    // A token total counts the steps of every attempt, so a retried run's cost includes its retries.
     const rows = this.db.prepare(`
       SELECT
         r.id as run_id,
@@ -1850,6 +1855,7 @@ export class DashboardDatabase {
     if (opts.from) { stepConditions.push('r.started_at >= ?'); stepParams.push(opts.from) }
     if (opts.to) { stepConditions.push('r.started_at <= ?'); stepParams.push(opts.to) }
     const stepWhere = stepConditions.length > 0 ? `WHERE ${stepConditions.join(' AND ')}` : ''
+    // A token total counts the steps of every attempt, and so does its count of unmeasured steps.
     const stepRows = this.db.prepare(`
       SELECT
         DATE(COALESCE(r.started_at, r.created_at)) as date,
