@@ -14,6 +14,7 @@ import type {
 } from '@vostride/agent-qa-schema'
 
 import { t } from '@/i18n'
+import { textTable } from '@/i18n/text-table'
 
 import { formatConjunctionList, formatNumber, formatTokens } from './format'
 import { hasStepId, parseRunDetailStepKey, runDetailStepKey, type Selection } from './selection'
@@ -493,6 +494,21 @@ export function memberDisplayName(member: Pick<RunDetailMember, 'testIndex' | 'n
 // `testIndex` is the handle, shown without `+ 1` so a copied number addresses the right member.
 export function memberHandleLabel(testIndex: number): string {
   return `#${String(testIndex)}`
+}
+
+// -------------------------- infrastructure outcome --------------------------
+
+const INFRASTRUCTURE_CAUSES = textTable({
+  'remote-refused': () => t('runDetail.infrastructure.cause.remoteRefused'),
+  'session-unavailable': () => t('runDetail.infrastructure.cause.sessionUnavailable'),
+  'session-disconnected': () => t('runDetail.infrastructure.cause.sessionDisconnected'),
+})
+
+// A cause a later version records reads as the stored code in the fallback sentence.
+export function infrastructureCauseSentence(cause: string): string {
+  return Object.hasOwn(INFRASTRUCTURE_CAUSES, cause)
+    ? INFRASTRUCTURE_CAUSES[cause as keyof typeof INFRASTRUCTURE_CAUSES]
+    : t('runDetail.infrastructure.cause.other', { cause })
 }
 
 // -------------------------- token line and usage --------------------------

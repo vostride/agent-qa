@@ -20,6 +20,8 @@ import { SubActionTreeItem } from "@/components/run-detail/sub-action-tree-item"
 import {
   DID_NOT_RUN_LABEL,
   flakyMembers,
+  groupRunDetail,
+  infrastructureCauseSentence,
   memberDisplayName,
   memberHandleLabel,
   type RunDetailGroup,
@@ -568,5 +570,179 @@ describe("a sub-action carries its action sentence and its result word", () => {
 
     const item = view.querySelector('[data-sub-action="2"]')
     expect(item?.getAttribute("data-sub-action-result")).toBe("failure")
+  })
+})
+
+describe("a test that ended on infrastructure says so", () => {
+  const UNAVAILABLE = "Infrastructure: no browser or device session could be started."
+
+  function ended(
+    testIndex: number,
+    cause: string,
+    extra: Partial<RunDetailMember> = {},
+  ): RunDetailMember {
+    return member(testIndex, {
+      name: `Test ${String(testIndex)}`,
+      outcome: "failed",
+      failureSummary: "No browser could be started for this attempt. The remote did not answer.",
+      infrastructure: {
+        cause: cause as "session-unavailable",
+        message: "No browser could be started for this attempt. The remote did not answer.",
+        remote: { name: "grid", protocol: "cdp", origin: "https://grid.example" },
+      },
+      ...extra,
+    })
+  }
+
+  function verdictFor(testIndex: number): MemberVerdictView {
+    return {
+      testIndex,
+      sentence: "observed (step 0): no session",
+      producer: "deterministic-classifier",
+      confidence: 0,
+      provenance: provenanceLabel("deterministic-classifier", 0),
+      citedSteps: [],
+      citedArtifacts: [],
+      siblings: [],
+    }
+  }
+
+  function pair(second: RunDetailMember, steps: RunDetailStep[] = [step(1, 0)]) {
+    return mount(
+      <ul role="tree">
+        <MemberGroup
+          group={group(member(0, { name: "Login", outcome: "passed" }), [step(0, 0)])}
+          showChrome
+        />
+        <MemberGroup group={group(second, steps)} showChrome verdict={verdictFor(1)} />
+      </ul>,
+    )
+  }
+
+  function headerOf(view: HTMLElement, testIndex: number): HTMLElement {
+    const toggle = view.querySelector(`[data-member="${String(testIndex)}"] [data-member-toggle]`)
+    return toggle!.parentElement!
+  }
+
+  it("ended on infrastructure: an Infrastructure badge directly before the Failed outcome", () => {
+    const view = pair(ended(1, "session-unavailable"))
+
+    const header = headerOf(view, 1)
+    const badge = header.querySelector<HTMLElement>("[data-member-infrastructure]")!
+    expect(badge.getAttribute("data-member-infrastructure")).toBe("session-unavailable")
+    expect(badge.textContent).toBe("Infrastructure")
+    expect(badge.tabIndex).toBe(0)
+    expect(badge.getAttribute("data-variant")).toBe("outline")
+    expect(badge.classList).toContain("shrink-0")
+    expect(badge.querySelector("svg.lucide-unplug")?.getAttribute("aria-hidden")).toBe("true")
+    const outcome = header.querySelector("[data-member-outcome]")!
+    expect(outcome.textContent).toBe(statusBadgeLook("failed").label)
+    expect(outcome.previousElementSibling).toBe(badge)
+    expect(header.textContent).toContain(UNAVAILABLE)
+    expect(headerOf(view, 0).querySelector("[data-member-infrastructure]")).toBeNull()
+  })
+
+  it("ended on infrastructure: one cause line under the header, above the verdict and the steps", () => {
+    const view = pair(ended(1, "session-unavailable"))
+
+    const header = headerOf(view, 1)
+    const line = header.nextElementSibling as HTMLElement
+    expect(line.getAttribute("data-member-infrastructure")).toBe("session-unavailable")
+    expect(line.textContent).toBe(UNAVAILABLE)
+    expect(line.nextElementSibling?.hasAttribute("data-verdict-block")).toBe(true)
+    expect(line.parentElement?.querySelector(':scope > ul[role="group"]')).not.toBeNull()
+    const tokens = ["items-start", "border-border/60", "bg-muted/10", "text-muted-foreground"]
+    for (const token of tokens) expect(line.className).toContain(token)
+    expect(line.className).not.toMatch(/red|gray|grey/)
+    const icon = line.querySelector("svg")!
+    expect(icon.getAttribute("aria-hidden")).toBe("true")
+    expect(icon.getAttribute("class")).toContain("size-3.5")
+    expect(icon.getAttribute("class")).toContain("shrink-0")
+    expect(line.querySelector("span")?.className).toContain("break-words")
+  })
+
+  it("ended on infrastructure: the line does not repeat the message or name the remote", () => {
+    const view = pair(ended(1, "session-unavailable"), [])
+
+    const line = headerOf(view, 1).nextElementSibling!
+    expect(line.textContent).not.toContain("The remote did not answer")
+    expect(view.textContent).not.toContain("grid.example")
+    expect(view.querySelectorAll("[data-member-failure-summary]")).toHaveLength(1)
+  })
+
+  it("ended on infrastructure: each cause has its own sentence", () => {
+    expect(infrastructureCauseSentence("remote-refused")).toBe(
+      "Infrastructure: the remote refused the session.",
+    )
+    expect(infrastructureCauseSentence("session-unavailable")).toBe(UNAVAILABLE)
+    expect(infrastructureCauseSentence("session-disconnected")).toBe(
+      "Infrastructure: the browser or device session dropped.",
+    )
+  })
+
+  it("ended on infrastructure: a cause in no table reads the fallback sentence with its code", () => {
+    const view = pair(ended(1, "<b>quota-exceeded</b>"))
+
+    const line = headerOf(view, 1).nextElementSibling!
+    expect(line.getAttribute("data-member-infrastructure")).toBe("<b>quota-exceeded</b>")
+    expect(line.textContent).toBe("Infrastructure ended this test (<b>quota-exceeded</b>).")
+    expect(line.querySelector("b")).toBeNull()
+    expect(infrastructureCauseSentence("toString")).toBe(
+      "Infrastructure ended this test (toString).",
+    )
+  })
+
+  it("ended on infrastructure: a run of one test shows the line first in the tree and no badge", () => {
+    const view = tree([group(ended(0, "session-disconnected"), [step(0, 0)])], false)
+
+    const marked = view.querySelectorAll("[data-member-infrastructure]")
+    expect(marked).toHaveLength(1)
+    const first = view.querySelector('[role="tree"]')!.firstElementChild!
+    expect(first.getAttribute("role")).toBe("none")
+    expect(first.firstElementChild).toBe(marked[0])
+    expect(marked[0]!.textContent).toBe("Infrastructure: the browser or device session dropped.")
+  })
+
+  it("ended on infrastructure: a test with no such outcome shows neither badge nor line", () => {
+    const view = pair(member(1, { name: "Cart", outcome: "failed", failureSummary: "no cart" }))
+
+    expect(view.querySelector("[data-member-infrastructure]")).toBeNull()
+    expect(view.textContent).not.toContain("Infrastructure")
+  })
+
+  it("ended on infrastructure: drawn in the selected attempt whose result carries it, else not", () => {
+    const outcome = { cause: "session-disconnected" as const, message: "The browser closed." }
+    const projection = {
+      runId: "run-1",
+      members: [member(0, { name: "Login", attempts: 2, attempt: 1, outcome: "passed" })],
+      steps: [step(0, 0)],
+      subActions: [],
+      earlierAttempts: {
+        members: [
+          { testIndex: 0, attempt: 0, outcome: "failed" as const, infrastructure: outcome },
+        ],
+        steps: [{ ...step(0, 0), attempt: 0 }],
+        subActions: [],
+      },
+      tokens: { measuredSteps: 0, unmeasuredSteps: 2 },
+      units: [{
+        handle: 0,
+        testIndexes: [0],
+        attempts: [
+          { attempt: 0, tokens: { measuredSteps: 0, unmeasuredSteps: 1 } },
+          { attempt: 1, tokens: { measuredSteps: 0, unmeasuredSteps: 1 } },
+        ],
+      }],
+    }
+
+    const last = tree(groupRunDetail(projection), false)
+    expect(last.querySelector("[data-member-infrastructure]")).toBeNull()
+    act(() => { root.unmount() })
+    container.remove()
+
+    const first = tree(groupRunDetail(projection, new Map([[0, 0]])), false)
+    expect(first.querySelector("[data-member-infrastructure]")?.textContent).toBe(
+      "Infrastructure: the browser or device session dropped.",
+    )
   })
 })
