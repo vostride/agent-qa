@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RunEventEnvelope, RunEventType } from '@vostride/agent-qa-schema'
 import { generateRunId } from '@vostride/agent-qa-ids'
 import { DashboardDatabase } from '../../db/database.js'
@@ -394,16 +394,34 @@ describe('createDashboardRunIngest', () => {
     }
 
     // A suite's restart names the member that failed; a single test's own retry names none.
-    function retry(testIndex: number, failedTestIndex?: number) {
+    function retry(testIndex: number, failedTestIndex?: number, extra: Record<string, unknown> = {}) {
       return ev('run-bus', 'testRetryScheduled', {
         testId: `t-${String(testIndex)}`,
         testIndex,
-        attempt: 2,
+        attempt: 1,
         maxAttempts: 2,
         ...(failedTestIndex === undefined
           ? {}
           : { failedTestIndex, failedTestName: `Test ${String(failedTestIndex)}` }),
+        ...extra,
       })
+    }
+
+    function attemptRows(testIndex: number, target: DashboardDatabase = db) {
+      const rows = target['db'].prepare(`
+        SELECT attempt, outcome, duration_ms, failure_summary, recording_json, infrastructure_json
+        FROM run_member_attempts WHERE run_id = ? AND test_index = ? ORDER BY attempt
+      `).all(retriedRunId, testIndex) as Array<Record<string, unknown>>
+      return rows.map((row) => ({
+        attempt: row.attempt,
+        ...(row.outcome === null ? {} : { outcome: row.outcome }),
+        ...(row.duration_ms === null ? {} : { durationMs: row.duration_ms }),
+        ...(row.failure_summary === null ? {} : { failureSummary: row.failure_summary }),
+        ...(row.recording_json === null ? {} : { recording: JSON.parse(row.recording_json as string) }),
+        ...(row.infrastructure_json === null
+          ? {}
+          : { infrastructure: JSON.parse(row.infrastructure_json as string) }),
+      }))
     }
 
     it('clears the outcome half of a member row that had finished, and keeps its name', () => {
@@ -422,7 +440,7 @@ describe('createDashboardRunIngest', () => {
       expect(row?.recording).toBeUndefined()
     })
 
-    it('shows a failed-then-passed member as passed, with nothing of the first attempt', () => {
+    it('shows a failed-then-passed member as passed, and keeps the first attempt on its row per attempt', () => {
       const ingest = startRun()
       ingest.handler(started(0))
       ingest.handler(failed(0))
@@ -436,6 +454,201 @@ describe('createDashboardRunIngest', () => {
       expect(row?.failureSummary).toBeUndefined()
       expect(row?.retryCount).toBeUndefined()
       expect(row?.recording).toBeUndefined()
+      expect(attemptRows(0)).toEqual([
+        {
+          attempt: 0, outcome: 'failed', durationMs: 700,
+          failureSummary: 'The Save button never appeared', recording,
+        },
+        { attempt: 1, outcome: 'passed', durationMs: 300 },
+      ])
+    })
+
+    function stamped(envelope: RunEventEnvelope, attempt: number): RunEventEnvelope {
+      return { ...envelope, payload: { ...envelope.payload, attempt } } as RunEventEnvelope
+    }
+
+    it("keeps every member's result per attempt in a suite whose third member fails once", () => {
+      const ingest = startRun()
+      const reason = 'The Save button never appeared'
+      for (const testIndex of [0, 1, 2]) {
+        ingest.handler(stamped(started(testIndex, 0), 0))
+        ingest.handler(stamped(testIndex === 2 ? failed(2) : passed(testIndex, 100), 0))
+      }
+      for (const testIndex of [0, 1, 2]) {
+        ingest.handler(retry(testIndex, 2, {
+          reason,
+          previous: testIndex === 2
+            ? { outcome: 'failed', durationMs: 700, recording }
+            : { outcome: 'passed', durationMs: 100 },
+        }))
+      }
+      for (const testIndex of [0, 1, 2]) {
+        ingest.handler(stamped(started(testIndex, 0), 1))
+        ingest.handler(stamped(passed(testIndex, 200), 1))
+      }
+
+      for (const testIndex of [0, 1]) {
+        expect(attemptRows(testIndex)).toEqual([
+          { attempt: 0, outcome: 'passed', durationMs: 100 },
+          { attempt: 1, outcome: 'passed', durationMs: 200 },
+        ])
+      }
+      expect(attemptRows(2)).toEqual([
+        { attempt: 0, outcome: 'failed', durationMs: 700, failureSummary: reason, recording },
+        { attempt: 1, outcome: 'passed', durationMs: 200 },
+      ])
+      expect(member(2)?.outcome).toBe('passed')
+      expect(member(2)?.attempts).toBe(2)
+    })
+
+    it('keeps a member skipped in an attempt as skipped per attempt', () => {
+      const ingest = startRun()
+      ingest.handler(stamped(started(0, 0), 0))
+      ingest.handler(stamped(failed(0), 0))
+      ingest.handler(stamped(ev('run-bus', 'testFinished', {
+        testId: 't-1', testIndex: 1, outcome: 'skipped', name: 'Test 1',
+      }), 0))
+      ingest.handler(retry(1, 0, { reason: 'The Save button never appeared', previous: { outcome: 'skipped' } }))
+
+      expect(attemptRows(1)).toEqual([{ attempt: 0, outcome: 'skipped' }, { attempt: 1 }])
+    })
+
+    it('writes a test run on its own per attempt from the retry event that ends each earlier one', () => {
+      const ingest = startRun()
+      ingest.handler(stamped(started(0), 0))
+      ingest.handler(retry(0, undefined, {
+        reason: 'Attempt 1 failed',
+        previous: { outcome: 'failed', durationMs: 650, recording },
+      }))
+      ingest.handler(ev('run-bus', 'testFinished', {
+        testId: 't-0', testIndex: 0, attempt: 1, outcome: 'passed', durationMs: 1500,
+        attemptDurationMs: 850, retryCount: 1,
+      }))
+
+      expect(attemptRows(0)).toEqual([
+        { attempt: 0, outcome: 'failed', durationMs: 650, failureSummary: 'Attempt 1 failed', recording },
+        { attempt: 1, outcome: 'passed', durationMs: 850 },
+      ])
+      expect(member(0)?.durationMs).toBe(1500)
+    })
+
+    it('files a stream with no attempt per attempt by the last retry event seen for each member', () => {
+      const ingest = startRun()
+      ingest.handler(started(0, 0))
+      ingest.handler(passed(0, 100))
+      ingest.handler(started(1, 0))
+      ingest.handler(failed(1))
+      for (const testIndex of [0, 1]) ingest.handler(retry(testIndex, 1))
+      for (const testIndex of [0, 1]) {
+        ingest.handler(started(testIndex, 0))
+        ingest.handler(passed(testIndex, 200))
+      }
+      ingest.handler(started(2))
+      ingest.handler(passed(2, 300))
+
+      expect(attemptRows(0).map((row) => [row.attempt, row.outcome])).toEqual([[0, 'passed'], [1, 'passed']])
+      expect(attemptRows(1).map((row) => [row.attempt, row.outcome])).toEqual([[0, 'failed'], [1, 'passed']])
+      expect(attemptRows(2).map((row) => [row.attempt, row.outcome])).toEqual([[0, 'passed']])
+    })
+
+    it('stores a member skipped by fail-fast with its name, file path and suite, and its row per attempt', () => {
+      const ingest = startRun()
+      ingest.handler(stamped(started(0, 0), 0))
+      ingest.handler(stamped(failed(0), 0))
+      ingest.handler(ev('run-bus', 'testFinished', {
+        testId: 't-1', testIndex: 1, attempt: 0, outcome: 'skipped', name: 'Test 1',
+        filePath: 'tests/one.yaml', suiteId: 's_checkout', suiteName: 'Checkout', suiteIndex: 1,
+        suiteTotal: 2,
+      }))
+
+      expect(member(1)).toMatchObject({
+        name: 'Test 1', filePath: 'tests/one.yaml', suiteId: 's_checkout', suiteName: 'Checkout',
+        suiteIndex: 1, outcome: 'skipped',
+      })
+      expect(attemptRows(1)).toEqual([{ attempt: 0, outcome: 'skipped' }])
+    })
+
+    it("keeps an infrastructure outcome on the member's row and on its row per attempt", () => {
+      const infrastructure = { cause: 'session-disconnected', message: 'The browser session ended.' }
+      const ingest = startRun()
+      ingest.handler(stamped(started(0), 0))
+      ingest.handler(ev('run-bus', 'testFinished', {
+        testId: 't-0', testIndex: 0, attempt: 0, outcome: 'failed', durationMs: 50, infrastructure,
+      }))
+
+      expect(member(0)?.infrastructure).toEqual(infrastructure)
+      expect(attemptRows(0)).toEqual([{ attempt: 0, outcome: 'failed', durationMs: 50, infrastructure }])
+    })
+
+    it('a member that failed and is then skipped shows its first attempt only on its row per attempt', () => {
+      const ingest = startRun()
+      ingest.handler(stamped(started(0, 0), 0))
+      ingest.handler(stamped(passed(0, 100), 0))
+      ingest.handler(stamped(started(1, 0), 0))
+      ingest.handler(stamped(failed(1), 0))
+      ingest.handler(retry(0, 1, { previous: { outcome: 'passed', durationMs: 100 } }))
+      ingest.handler(retry(1, 1, {
+        reason: 'The Save button never appeared',
+        previous: { outcome: 'failed', durationMs: 700, recording },
+      }))
+      ingest.handler(stamped(started(0, 0), 1))
+      ingest.handler(stamped(failed(0, 'The cart is empty'), 1))
+      ingest.handler(stamped(ev('run-bus', 'testFinished', {
+        testId: 't-1', testIndex: 1, outcome: 'skipped', name: 'Test 1',
+      }), 1))
+
+      const row = member(1)
+      expect(row?.outcome).toBe('skipped')
+      expect(row?.failureSummary).toBeUndefined()
+      expect(row?.recording).toBeUndefined()
+      expect(attemptRows(1)).toEqual([
+        {
+          attempt: 0, outcome: 'failed', durationMs: 700,
+          failureSummary: 'The Save button never appeared', recording,
+        },
+        { attempt: 1, outcome: 'skipped' },
+      ])
+    })
+
+    it('a row per attempt that will not write changes nothing on the run row or the member rows', () => {
+      function play(target: DashboardDatabase) {
+        const ingest = createDashboardRunIngest({
+          db: target,
+          sourceSnapshot: testSource(),
+          attributes,
+          runId: retriedRunId,
+          now: () => '2026-07-09T00:00:00.000Z',
+        })
+        ingest.handler(ev('run-bus', 'runStarted', {}))
+        for (const testIndex of [0, 1]) ingest.handler(stamped(started(testIndex, 0), 0))
+        ingest.handler(stamped(passed(0, 100), 0))
+        ingest.handler(stamped(failed(1, 'Test 1 failed'), 0))
+        for (const testIndex of [0, 1]) {
+          ingest.handler(retry(testIndex, 1, { reason: 'Test 1 failed', previous: { outcome: 'failed' } }))
+        }
+        ingest.handler(stamped(started(0, 0), 1))
+        ingest.handler(stamped(failed(0, 'Test 0 failed'), 1))
+        ingest.handler(ev('run-bus', 'verdict', { verdict: 'failed' }))
+        const run = target.getRun(retriedRunId)
+        return {
+          run: { status: run?.status, failureSummary: run?.failureSummary, duration: run?.duration },
+          members: target.readRunDetailRows(retriedRunId)?.members,
+        }
+      }
+
+      const healthy = play(db)
+      const broken = new DashboardDatabase({ dbPath: ':memory:' })
+      try {
+        const write = vi.spyOn(broken, 'upsertRunMemberAttempt').mockImplementation(() => {
+          throw new Error('disk I/O error')
+        })
+        expect(play(broken)).toEqual(healthy)
+        expect(write).toHaveBeenCalled()
+        expect(attemptRows(1, broken)).toEqual([])
+      } finally {
+        broken.close()
+      }
+      expect(healthy.run.failureSummary).toBe('Test 0 failed')
     })
 
     it("replaces a member's setup and teardown hook rows with the next attempt's", () => {

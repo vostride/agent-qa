@@ -112,6 +112,9 @@ export function createDashboardRunIngest(deps: DashboardRunIngestDeps): Dashboar
   const memberDurations = new Map<number, number | undefined>()
   // The run row shows the latest one; a retry drops its member's, so an abandoned attempt's goes.
   const memberFailureSummaries = new Map<number, string>()
+  // Each member's current attempt. A stream from before stamps none, so a member's attempt is the
+  // one its last retry event started, or 0.
+  const memberAttempts = new Map<number, number>()
   let idlessHookRows = 0
   let startedAtMs = 0
   let finalized = false
@@ -326,6 +329,20 @@ export function createDashboardRunIngest(deps: DashboardRunIngestDeps): Dashboar
     for (const held of heldSnapshots.splice(0)) applySnapshots(id, held)
   }
 
+  function currentAttempt(testIndex: number, stamped: number | undefined): number {
+    if (typeof stamped === 'number') memberAttempts.set(testIndex, stamped)
+    return memberAttempts.get(testIndex) ?? 0
+  }
+
+  // Its own `try`, so a per-attempt row that will not write changes no other write.
+  function writeMemberAttempt(row: Parameters<DashboardDatabase['upsertRunMemberAttempt']>[0]): void {
+    try {
+      db.upsertRunMemberAttempt(row)
+    } catch {
+      // Non-darkening, as every projection write.
+    }
+  }
+
   // A member writes only its own member row; the run row's identity is the claim's.
   function handleTestStarted(payload: TestStartedPayload): void {
     // The member row, keyed by the handle; `testFinished` supplies the outcome half.
@@ -346,6 +363,12 @@ export function createDashboardRunIngest(deps: DashboardRunIngestDeps): Dashboar
     } catch {
       // Projection rows are progress detail — the non-darkening rule.
     }
+    // A running attempt exists as a row before its result does.
+    writeMemberAttempt({
+      runId: id,
+      testIndex: payload.testIndex,
+      attempt: currentAttempt(payload.testIndex, payload.attempt),
+    })
   }
 
   // Every member's step, hook and status rows land on the one run row.
@@ -362,15 +385,33 @@ export function createDashboardRunIngest(deps: DashboardRunIngestDeps): Dashboar
         runId: id,
         testIndex: payload.testIndex,
         ...(payload.testId === undefined ? {} : { testId: payload.testId }),
+        // A skipped member has no `testStarted`, so its name and suite come from here.
+        ...(payload.name === undefined ? {} : { name: payload.name }),
+        ...(payload.filePath === undefined ? {} : { filePath: payload.filePath }),
+        ...(payload.suiteId === undefined ? {} : { suiteId: payload.suiteId }),
+        ...(payload.suiteName === undefined ? {} : { suiteName: payload.suiteName }),
+        ...(payload.suiteIndex === undefined ? {} : { suiteIndex: payload.suiteIndex }),
         outcome: payload.outcome,
         ...(payload.durationMs === undefined ? {} : { durationMs: payload.durationMs }),
         ...(payload.failureSummary === undefined ? {} : { failureSummary: payload.failureSummary }),
         ...(payload.retryCount === undefined ? {} : { retryCount: payload.retryCount }),
         ...(payload.recording === undefined ? {} : { recording: payload.recording }),
+        ...(payload.infrastructure === undefined ? {} : { infrastructure: payload.infrastructure }),
       })
     } catch {
       // Non-darkening: a member row that will not write must not change the run row below.
     }
+    const attemptDurationMs = payload.attemptDurationMs ?? payload.durationMs
+    writeMemberAttempt({
+      runId: id,
+      testIndex: payload.testIndex,
+      attempt: currentAttempt(payload.testIndex, payload.attempt),
+      outcome: payload.outcome,
+      ...(attemptDurationMs === undefined ? {} : { durationMs: attemptDurationMs }),
+      ...(payload.failureSummary === undefined ? {} : { failureSummary: payload.failureSummary }),
+      ...(payload.recording === undefined ? {} : { recording: payload.recording }),
+      ...(payload.infrastructure === undefined ? {} : { infrastructure: payload.infrastructure }),
+    })
     memberDurations.set(payload.testIndex, payload.durationMs)
     const failureSummary = readString(payload.failureSummary)
     if (failureSummary) {
@@ -487,12 +528,33 @@ export function createDashboardRunIngest(deps: DashboardRunIngestDeps): Dashboar
     }
   }
 
-  // Resets only this handle, a member that had finished included; the last attempt's
-  // `testFinished` counts. `attempts` counts the member's own failed attempts, so a suite
-  // retry raises it only for the member it names as failed.
+  // Resets only this handle's member row, a member that had finished included, after its ended
+  // attempt is kept on its own row; the last attempt's `testFinished` counts. `attempts` counts
+  // the member's own failed attempts, so a suite retry raises it only for the member it names as
+  // failed.
   function handleTestRetryScheduled(payload: TestRetryScheduledPayload): void {
     const id = targetForTest(payload)
     if (!id) return
+    const ended = typeof payload.attempt === 'number'
+      ? payload.attempt - 1
+      : currentAttempt(payload.testIndex, undefined)
+    const next = ended + 1
+    const failedHere = payload.failedTestIndex === undefined
+      || payload.failedTestIndex === payload.testIndex
+    // A test on its own publishes no `testFinished` for an attempt it retries; this is its result.
+    const previous = payload.previous
+    writeMemberAttempt({
+      runId: id,
+      testIndex: payload.testIndex,
+      attempt: ended,
+      ...(previous === undefined ? {} : { outcome: previous.outcome }),
+      ...(previous?.durationMs === undefined ? {} : { durationMs: previous.durationMs }),
+      ...(failedHere && payload.reason !== undefined ? { failureSummary: payload.reason } : {}),
+      ...(previous?.recording === undefined ? {} : { recording: previous.recording }),
+      ...(previous?.infrastructure === undefined ? {} : { infrastructure: previous.infrastructure }),
+    })
+    memberAttempts.set(payload.testIndex, next)
+    writeMemberAttempt({ runId: id, testIndex: payload.testIndex, attempt: next })
     memberDurations.delete(payload.testIndex)
     const shownSummary = [...memberFailureSummaries.keys()].at(-1)
     memberFailureSummaries.delete(payload.testIndex)
@@ -502,7 +564,7 @@ export function createDashboardRunIngest(deps: DashboardRunIngestDeps): Dashboar
       }
       db.deleteMemberProjection(id, payload.testIndex)
       db.clearRunMemberOutcome(id, payload.testIndex)
-      if (payload.failedTestIndex === undefined || payload.failedTestIndex === payload.testIndex) {
+      if (failedHere) {
         db.incrementRunMemberAttempts(id, payload.testIndex)
       }
     } catch {
