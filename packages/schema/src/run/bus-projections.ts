@@ -74,7 +74,7 @@ function walkTree(value: unknown, mask: MaskFn): unknown {
 // Only flags and digests travel: never the `selfHeal` body or the `ServedBrief` body.
 export function projectStepFinalized(
   evidence: StepEvidence,
-  ids: { testIndex: number; stepIndex: number },
+  ids: { testIndex: number; stepIndex: number; attempt?: number },
   mask: MaskFn,
   extra?: {
     status?: StepFinalizedPayload['status']
@@ -93,6 +93,7 @@ export function projectStepFinalized(
   } : projectObservedModelUsage(extra.modelObservations)
   const payload: StepFinalizedPayload = {
     testIndex: ids.testIndex,
+    ...(ids.attempt !== undefined ? { attempt: ids.attempt } : {}),
     stepIndex: ids.stepIndex,
     cacheStatus: evidence.cacheStatus,
     verifierVerdict: evidence.verifierVerdict,

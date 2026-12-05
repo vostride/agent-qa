@@ -154,6 +154,8 @@ export interface StepStartedPayload {
 // Only `briefDigest` travels; the `ServedBrief` body never rides the bus.
 export interface StepFinalizedPayload {
   testIndex: number
+  // Zero-based. Absent on a record from before attempts were stamped.
+  attempt?: number
   stepIndex: number
   cacheStatus: 'hit' | 'miss' | 'bypass' | 'disabled'
   verifierVerdict: VerifierVerdict
