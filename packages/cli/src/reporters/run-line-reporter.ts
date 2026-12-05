@@ -11,7 +11,7 @@ import type {
   TestStartedPayload,
 } from '@vostride/agent-qa-schema'
 
-import { humanDuration, infrastructureLabel } from './console-reporter.js'
+import { humanDuration, infrastructureLabel, retryEndsFailedAttempt } from './console-reporter.js'
 import { shortRunId } from './short-run-id.js'
 
 export interface RunLineReporterOptions {
@@ -40,6 +40,8 @@ interface TestFailure {
 
 interface FinishedTest {
   readonly passed: boolean
+  // Passed after a failed attempt: counted as flaky, not passed.
+  readonly flaky?: boolean
   readonly failure?: TestFailure
 }
 
@@ -62,6 +64,7 @@ export function createRunLineReporter(options: RunLineReporterOptions = {}): Run
   const failedSteps = new Map<number, FailedStep>()
   // By test index: a suite's retry event removes its tests, so the counts read the last attempt.
   const finishedTests = new Map<number, FinishedTest>()
+  const failedEarlier = new Set<number>()
 
   function failures(): TestFailure[] {
     return [...finishedTests.values()].flatMap((test) => (test.failure ? [test.failure] : []))
@@ -94,7 +97,8 @@ export function createRunLineReporter(options: RunLineReporterOptions = {}): Run
     // Deleted first, so the first failure named is the first of the last attempts to finish.
     finishedTests.delete(payload.testIndex)
     if (outcome !== 'failed' && outcome !== 'timeout') {
-      finishedTests.set(payload.testIndex, { passed })
+      const flaky = passed && failedEarlier.has(payload.testIndex)
+      finishedTests.set(payload.testIndex, { passed, ...(flaky ? { flaky } : {}) })
       return
     }
     const step = failedSteps.get(payload.testIndex)
@@ -119,16 +123,21 @@ export function createRunLineReporter(options: RunLineReporterOptions = {}): Run
     return firstLine === '' ? undefined : firstLine
   }
 
-  function outcomeWords(verdict: RunFinishedPayload['aggregateVerdict']): string {
+  function testWords(verdict: RunFinishedPayload['aggregateVerdict']): string {
     if (!severalTests) return verdict
     const total = Math.max(memberTestCount, finishedTests.size)
-    const testsPassed = [...finishedTests.values()].filter((test) => test.passed).length
+    const testsPassed = [...finishedTests.values()].filter((test) => test.passed && !test.flaky).length
     if (verdict === 'passed' || verdict === 'healed') {
       return testsPassed === total ? `${total} passed` : `${testsPassed} of ${total} passed`
     }
     const failed = failures().length
     if (verdict === 'failed' && failed > 0) return `${failed} of ${total} failed`
     return verdict
+  }
+
+  function outcomeWords(verdict: RunFinishedPayload['aggregateVerdict']): string {
+    const flaky = [...finishedTests.values()].filter((test) => test.flaky).length
+    return flaky > 0 ? `${testWords(verdict)}, ${flaky} flaky` : testWords(verdict)
   }
 
   function onRunFinished(envelope: RunEventEnvelope, payload: RunFinishedPayload): void {
@@ -177,9 +186,10 @@ export function createRunLineReporter(options: RunLineReporterOptions = {}): Run
           onStepFinalized(envelope.payload as StepFinalizedPayload)
           break
         case 'testRetryScheduled': {
-          const { testIndex } = envelope.payload as TestRetryScheduledPayload
-          failedSteps.delete(testIndex)
-          finishedTests.delete(testIndex)
+          const payload = envelope.payload as TestRetryScheduledPayload
+          if (retryEndsFailedAttempt(payload)) failedEarlier.add(payload.testIndex)
+          failedSteps.delete(payload.testIndex)
+          finishedTests.delete(payload.testIndex)
           break
         }
         case 'testFinished':

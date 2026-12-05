@@ -264,7 +264,7 @@ describe('createRunLineReporter', () => {
         stepFinalized(0, 1, 'passed'),
       ]),
     )
-    expect(passedOnRetry.messages[1]).toBe('✓ Cart total · passed · 2m 26s')
+    expect(passedOnRetry.messages[1]).toBe('✓ Cart total · passed, 1 flaky · 2m 26s')
 
     const failedAgain = record()
     failedAgain.feed(
@@ -278,7 +278,7 @@ describe('createRunLineReporter', () => {
     expect(failedAgain.messages[1]).toBe('✗ Cart total · failed · 2m 26s\nstep 4: second attempt')
   })
 
-  it('reports a suite that passed on its second attempt as all its tests passed', () => {
+  it('reports a suite that passed on its second attempt with the test that failed in the first counted flaky', () => {
     const { messages, feed } = record()
     feed(
       buildSuiteAttemptsStream({
@@ -289,7 +289,26 @@ describe('createRunLineReporter', () => {
       }),
     )
     expect(messages).toHaveLength(2)
+    expect(messages[1]).toMatch(/^✓ Shop · 2 of 3 passed, 1 flaky · \S+$/u)
+  })
+
+  it('reports a suite that passed in its first attempt as all its tests passed, with no flaky count', () => {
+    const { messages, feed } = record()
+    feed(buildSuiteAttemptsStream({ attempts: [['passed', 'passed', 'passed']] }))
     expect(messages[1]).toMatch(/^✓ Shop · 3 passed · \S+$/u)
+  })
+
+  it('counts a member that failed in the first attempt and passed in a failed last attempt as flaky', () => {
+    const { messages, feed } = record()
+    feed(
+      buildSuiteAttemptsStream({
+        attempts: [
+          ['failed', 'passed', 'passed'],
+          ['passed', 'passed', 'failed'],
+        ],
+      }),
+    )
+    expect(messages[1]?.split('\n')[0]).toMatch(/^✗ Shop · 1 of 3 failed, 1 flaky · \S+$/u)
   })
 
   it('names a test that failed again on the last attempt once', () => {
@@ -353,7 +372,7 @@ describe('createRunLineReporter', () => {
     const last = fixture.envelopes[fixture.envelopes.length - 1]
     expect(messages).toEqual([
       '▶ Auth · 2 tests · ios · run-fixture',
-      `✗ Auth · 1 of 2 failed · ${humanDuration((last?.ts ?? 0) - (first?.ts ?? 0))}\nCheckout test · step 1: Element not found`,
+      `✗ Auth · 1 of 2 failed, 1 flaky · ${humanDuration((last?.ts ?? 0) - (first?.ts ?? 0))}\nCheckout test · step 1: Element not found`,
     ])
     const output = messages.join('\n')
     expect(output).not.toContain(fixture.stepSecret)

@@ -112,6 +112,12 @@ interface StepTally {
   cacheUsed: boolean
 }
 
+interface FailedAttempt {
+  attempt: number
+  step?: string
+  sentence?: string
+}
+
 interface FinishedTest {
   outcome: 'passed' | 'failed' | 'skipped' | 'cancelled'
   name: string
@@ -119,6 +125,8 @@ interface FinishedTest {
   failureSummary?: string
   quarantined: boolean
   infrastructure?: InfrastructureOutcome
+  // Set on a test that passed after failed attempts: it counts as flaky, not passed.
+  flaky?: readonly FailedAttempt[]
   tally: StepTally
 }
 
@@ -170,12 +178,17 @@ export function createConsoleReporter(options: ConsoleReporterOptions = {}): Con
   // A suite that starts again removes its members, so every total reads the last attempt.
   const finished = new Map<number, FinishedTest>()
 
+  // By test index: the first failed step of the attempt in progress, and each earlier failed attempt.
+  const failedStepByTest = new Map<number, string>()
+  const failedAttempts = new Map<number, FailedAttempt[]>()
+
   const stepTextByIndex = new Map<number, string>()
   const testMeta = new Map<number, TestMeta>()
   const hookPhaseStarted = new Set<string>()
 
   function resetPerTest(testIndex: number): void {
     inProgress.set(testIndex, emptyTally())
+    failedStepByTest.delete(testIndex)
     stepTextByIndex.clear()
     hookPhaseStarted.clear()
   }
@@ -268,6 +281,9 @@ export function createConsoleReporter(options: ConsoleReporterOptions = {}): Con
     else tally.cacheUsed = true
 
     const stepText = stepTextByIndex.get(payload.stepIndex) ?? `Step ${payload.stepIndex + 1}`
+    if (status === 'failed' && !failedStepByTest.has(payload.testIndex)) {
+      failedStepByTest.set(payload.testIndex, `step ${payload.stepIndex + 1} (${stepText})`)
+    }
     const dur = humanDuration(payload.durationMs ?? 0)
     const lines = [`${statusIcon(status)} ${stepText} ${colors.dim(dur)}`]
     if (status === 'failed' && payload.error) {
@@ -316,7 +332,21 @@ export function createConsoleReporter(options: ConsoleReporterOptions = {}): Con
     return `${colors.yellow('↻')} "${name}" ${failed} Running the suite again, ${attempt}.`
   }
 
+  function rememberFailedAttempt(payload: TestRetryScheduledPayload): void {
+    const summary = finished.get(payload.testIndex)?.failureSummary ?? payload.reason
+    const sentence = summary?.split('\n')[0]?.trim()
+    const step = failedStepByTest.get(payload.testIndex)
+    const kept = failedAttempts.get(payload.testIndex) ?? []
+    kept.push({
+      attempt: payload.attempt - 1,
+      ...(step === undefined ? {} : { step }),
+      ...(sentence ? { sentence } : {}),
+    })
+    failedAttempts.set(payload.testIndex, kept)
+  }
+
   function onTestRetryScheduled(payload: TestRetryScheduledPayload): void {
+    if (retryEndsFailedAttempt(payload)) rememberFailedAttempt(payload)
     // A new attempt drops the aborted attempt's steps, and a suite's restart its finished tests.
     resetPerTest(payload.testIndex)
     finished.delete(payload.testIndex)
@@ -347,6 +377,8 @@ export function createConsoleReporter(options: ConsoleReporterOptions = {}): Con
         testName: name,
       })
     const infrastructure = failed ? payload.infrastructure : undefined
+    const earlier = failedAttempts.get(payload.testIndex)
+    const flaky = !failed && !skipped && !cancelled ? earlier : undefined
 
     // Deleted first, so the failed tests list in the order their last attempts finished.
     finished.delete(payload.testIndex)
@@ -357,6 +389,7 @@ export function createConsoleReporter(options: ConsoleReporterOptions = {}): Con
       ...(payload.failureSummary === undefined ? {} : { failureSummary: payload.failureSummary }),
       quarantined,
       ...(infrastructure === undefined ? {} : { infrastructure }),
+      ...(flaky === undefined ? {} : { flaky: [...flaky] }),
       tally,
     })
 
@@ -385,19 +418,26 @@ export function createConsoleReporter(options: ConsoleReporterOptions = {}): Con
     return `${tally} (disabled for ${disabled} ${disabled === 1 ? 'test' : 'tests'})`
   }
 
+  function failedAttemptText({ attempt, step, sentence }: FailedAttempt): string {
+    const at = step === undefined ? '' : ` at ${step}`
+    return `failed in attempt ${attempt + 1}${at}${sentence === undefined ? '' : `: ${sentence}`}`
+  }
+
   function onRunFinished(_payload: RunFinishedPayload): void {
     liveLine.stop()
     println('')
     const tests = [...finished.values()]
     const count = (outcome: FinishedTest['outcome']): number =>
       tests.filter((test) => test.outcome === outcome).length
-    const testsPassed = count('passed')
+    const flakyTests = tests.filter((test) => test.flaky !== undefined)
+    const testsPassed = count('passed') - flakyTests.length
     const testsCancelled = count('cancelled')
     const failedTests = tests.filter((test) => test.outcome === 'failed')
     // Counted apart and never subtracted from the failed tests, so the member outcome stays true.
     const quarantinedFailures = failedTests.filter((test) => test.quarantined).length
     const totalDurationMs = tests.reduce((total, test) => total + test.durationMs, 0)
     const cancelledSegment = testsCancelled > 0 ? `, ${testsCancelled} cancelled` : ''
+    const flakySegment = flakyTests.length > 0 ? `, ${flakyTests.length} flaky` : ''
     if (failedTests.length > 0) {
       println(colors.red('Failed tests:'))
       for (const failure of failedTests) {
@@ -414,7 +454,18 @@ export function createConsoleReporter(options: ConsoleReporterOptions = {}): Con
         printBlock(lines)
       }
     }
-    const segments = `${cancelledSegment}${renderQuarantineSummarySegment(quarantinedFailures)}`
+    if (flakyTests.length > 0) {
+      println(colors.yellow('Flaky tests:'))
+      for (const test of flakyTests) {
+        const [first, ...rest] = test.flaky ?? []
+        if (first === undefined) continue
+        const lines = [`  ${colors.yellow('✓')} ${test.name} ${failedAttemptText(first)}`]
+        for (const each of rest) lines.push(`    ${failedAttemptText(each)}`)
+        printBlock(lines)
+      }
+    }
+    const segments =
+      `${flakySegment}${cancelledSegment}${renderQuarantineSummarySegment(quarantinedFailures)}`
     println(`Tests:  ${testsPassed} of ${tests.length} passed${segments}`)
     println(`Steps:  ${formatStepsLine(tests)}`)
     println(`Cache:  ${formatCacheLine(tests)}`)
