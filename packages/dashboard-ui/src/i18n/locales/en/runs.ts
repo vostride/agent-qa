@@ -65,6 +65,8 @@ export default {
   'runs.table.starting': 'Starting...',
   'runs.table.verifyRun': 'Verify run',
   'runs.table.verifyRunHint': 'Started by authoring verify. Not used for learning.',
+  'runs.table.flakyHint_one': '{{count}} test failed, then passed on a retry',
+  'runs.table.flakyHint_other': '{{count}} tests failed, then passed on a retry',
   'runs.table.noResults': 'No results.',
   'runs.table.showing': 'Showing {{start}}-{{end}} of {{total}}',
   'runs.table.noRuns': 'No runs found',

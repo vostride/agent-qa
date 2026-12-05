@@ -72,6 +72,10 @@ export default {
   'runs.table.verifyRun': 'Prüflauf',
   'runs.table.verifyRunHint':
     'Von der Prüfung beim Erstellen gestartet. Wird nicht zum Lernen verwendet.',
+  'runs.table.flakyHint_one':
+    '{{count}} Test ist fehlgeschlagen und hat dann bei einer Wiederholung bestanden',
+  'runs.table.flakyHint_other':
+    '{{count}} Tests sind fehlgeschlagen und haben dann bei einer Wiederholung bestanden',
   'runs.table.noResults': 'Keine Ergebnisse.',
   'runs.table.showing': 'Anzeige {{start}}–{{end}} von {{total}}',
   'runs.table.noRuns': 'Keine Läufe gefunden',

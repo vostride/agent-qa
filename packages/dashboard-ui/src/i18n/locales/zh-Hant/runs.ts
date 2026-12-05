@@ -60,6 +60,7 @@ export default {
   'runs.table.starting': '正在啟動…',
   'runs.table.verifyRun': '驗證執行',
   'runs.table.verifyRunHint': '由撰寫時的驗證啟動，不會用於學習。',
+  'runs.table.flakyHint_other': '{{count}} 個測試失敗後在重試中通過',
   'runs.table.noResults': '沒有結果。',
   'runs.table.showing': '顯示第 {{start}}-{{end}} 項，共 {{total}} 項',
   'runs.table.noRuns': '找不到任何執行',

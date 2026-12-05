@@ -71,6 +71,9 @@ export default {
   'runs.table.verifyRun': 'Exécution de vérification',
   'runs.table.verifyRunHint':
     'Lancée par une vérification pendant la rédaction. Non utilisée pour l’apprentissage.',
+  'runs.table.flakyHint_one': '{{count}} test a échoué, puis réussi lors d’une nouvelle tentative',
+  'runs.table.flakyHint_other':
+    '{{count}} tests ont échoué, puis réussi lors d’une nouvelle tentative',
   'runs.table.noResults': 'Aucun résultat.',
   'runs.table.showing': '{{start}} à {{end}} sur {{total}}',
   'runs.table.noRuns': 'Aucune exécution trouvée',
