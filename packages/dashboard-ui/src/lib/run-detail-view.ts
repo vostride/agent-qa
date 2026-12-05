@@ -1,11 +1,14 @@
 // Absent is not zero: no sum here defaults to zero, so an unmeasured run never reads as free.
 
 import type {
+  MemberTestOutcome,
   RunDetailArtifactRef,
+  RunDetailEarlierMember,
   RunDetailMember,
   RunDetailProjection,
   RunDetailStep,
   RunDetailSubAction,
+  RunDetailUnit,
   RunModelSummary,
   RunTokenTotals,
 } from '@vostride/agent-qa-schema'
@@ -54,41 +57,218 @@ export interface RunDetailGroup {
   readonly steps: readonly RunDetailStepGroup[]
 }
 
-/** The composite key a step and its sub-actions are joined on — the handle plus the ordinal. */
-function stepKey(testIndex: number, stepIndex: number): string {
-  return `${String(testIndex)} ${String(stepIndex)}`
+/** A member's row in one attempt is joined on its handle plus the attempt. */
+function attemptKey(testIndex: number, attempt: number): string {
+  return `${String(testIndex)} ${String(attempt)}`
+}
+
+/** A unit's handle to the zero-based attempt picked for it; a unit not in it shows its last. */
+export type AttemptSelection = ReadonlyMap<number, number>
+
+function groupMember(
+  member: RunDetailMember,
+  steps: readonly RunDetailStep[],
+  subActions: readonly RunDetailSubAction[],
+): RunDetailGroup {
+  const subActionsByStep = new Map<number, RunDetailSubAction[]>()
+  for (const sub of subActions) {
+    const bucket = subActionsByStep.get(sub.stepIndex)
+    if (bucket === undefined) subActionsByStep.set(sub.stepIndex, [sub])
+    else bucket.push(sub)
+  }
+  return {
+    member,
+    steps: [...steps]
+      .sort((a, b) => a.stepIndex - b.stepIndex)
+      .map((step) => ({
+        step,
+        subActions: [...(subActionsByStep.get(step.stepIndex) ?? [])].sort(
+          (a, b) => a.subActionIndex - b.subActionIndex,
+        ),
+      })),
+  }
+}
+
+function bucketBy<T>(rows: readonly T[], key: (row: T) => string): Map<string, T[]> {
+  const buckets = new Map<string, T[]>()
+  for (const row of rows) {
+    const k = key(row)
+    const bucket = buckets.get(k)
+    if (bucket === undefined) buckets.set(k, [row])
+    else bucket.push(row)
+  }
+  return buckets
+}
+
+// The top level holds the attempt `attempt` names, or attempt 0 when it is absent.
+function memberLastAttempt(member: Pick<RunDetailMember, 'attempt'>): number {
+  return member.attempt ?? 0
+}
+
+function unitLastAttempt(unit: RunDetailUnit): number | undefined {
+  let last: number | undefined
+  for (const entry of unit.attempts) {
+    if (last === undefined || entry.attempt > last) last = entry.attempt
+  }
+  return last
+}
+
+// Identity from the top level, result from the attempt's own row; marks belong to the last attempt.
+function earlierMember(
+  member: RunDetailMember,
+  attempt: number,
+  row: RunDetailEarlierMember | undefined,
+): RunDetailMember {
+  const picked: RunDetailMember = { testIndex: member.testIndex, attempts: member.attempts, attempt }
+  if (member.testId !== undefined) picked.testId = member.testId
+  if (member.name !== undefined) picked.name = member.name
+  if (member.filePath !== undefined) picked.filePath = member.filePath
+  if (member.suiteId !== undefined) picked.suiteId = member.suiteId
+  if (member.suiteName !== undefined) picked.suiteName = member.suiteName
+  if (member.suiteIndex !== undefined) picked.suiteIndex = member.suiteIndex
+  if (member.totalSteps !== undefined) picked.totalSteps = member.totalSteps
+  if (row?.outcome !== undefined) picked.outcome = row.outcome
+  if (row?.durationMs !== undefined) picked.durationMs = row.durationMs
+  if (row?.failureSummary !== undefined) picked.failureSummary = row.failureSummary
+  if (row?.recording !== undefined) picked.recording = row.recording
+  if (row?.infrastructure !== undefined) picked.infrastructure = row.infrastructure
+  return picked
+}
+
+// Only an attempt below the unit's last changes anything, so no selection groups as before.
+function pickedAttempts(
+  projection: RunDetailProjection,
+  selection: AttemptSelection | undefined,
+): Map<number, number> {
+  const picked = new Map<number, number>()
+  if (selection === undefined || selection.size === 0) return picked
+  for (const unit of projection.units ?? []) {
+    const attempt = selection.get(unit.handle)
+    if (attempt === undefined || attempt === unitLastAttempt(unit)) continue
+    if (!unit.attempts.some((entry) => entry.attempt === attempt)) continue
+    for (const testIndex of unit.testIndexes) picked.set(testIndex, attempt)
+  }
+  return picked
 }
 
 // One group per member, even one with no steps, so a suite never looks like it ran fewer tests.
-export function groupRunDetail(projection: RunDetailProjection): RunDetailGroup[] {
-  const subActionsByStep = new Map<string, RunDetailSubAction[]>()
-  for (const sub of projection.subActions) {
-    const key = stepKey(sub.testIndex, sub.stepIndex)
-    const bucket = subActionsByStep.get(key)
-    if (bucket === undefined) subActionsByStep.set(key, [sub])
-    else bucket.push(sub)
-  }
-
-  const stepsByMember = new Map<number, RunDetailStep[]>()
-  for (const step of projection.steps) {
-    const bucket = stepsByMember.get(step.testIndex)
-    if (bucket === undefined) stepsByMember.set(step.testIndex, [step])
-    else bucket.push(step)
-  }
+export function groupRunDetail(
+  projection: RunDetailProjection,
+  selection?: AttemptSelection,
+): RunDetailGroup[] {
+  const stepsByMember = bucketBy(projection.steps, (step) => String(step.testIndex))
+  const subActionsByMember = bucketBy(projection.subActions, (sub) => String(sub.testIndex))
+  const picked = pickedAttempts(projection, selection)
+  const earlier = projection.earlierAttempts
+  const earlierMembers = new Map(
+    (earlier?.members ?? []).map((row) => [attemptKey(row.testIndex, row.attempt), row]),
+  )
+  const earlierSteps = bucketBy(earlier?.steps ?? [], (row) =>
+    attemptKey(row.testIndex, row.attempt),
+  )
+  const earlierSubActions = bucketBy(earlier?.subActions ?? [], (row) =>
+    attemptKey(row.testIndex, row.attempt),
+  )
 
   return [...projection.members]
     .sort((a, b) => a.testIndex - b.testIndex)
-    .map((member) => ({
-      member,
-      steps: [...(stepsByMember.get(member.testIndex) ?? [])]
-        .sort((a, b) => a.stepIndex - b.stepIndex)
-        .map((step) => ({
-          step,
-          subActions: [...(subActionsByStep.get(stepKey(step.testIndex, step.stepIndex)) ?? [])].sort(
-            (a, b) => a.subActionIndex - b.subActionIndex,
-          ),
-        })),
-    }))
+    .map((member) => {
+      const attempt = picked.get(member.testIndex)
+      if (attempt === undefined || attempt === memberLastAttempt(member)) {
+        const key = String(member.testIndex)
+        return groupMember(member, stepsByMember.get(key) ?? [], subActionsByMember.get(key) ?? [])
+      }
+      const key = attemptKey(member.testIndex, attempt)
+      return groupMember(
+        earlierMember(member, attempt, earlierMembers.get(key)),
+        earlierSteps.get(key) ?? [],
+        earlierSubActions.get(key) ?? [],
+      )
+    })
+}
+
+// ------------------------------- attempts ---------------------------------
+
+/** The one word for an attempt of a unit: a member outcome, or `running` on the live page. */
+export type AttemptOutcome = MemberTestOutcome | 'running'
+
+const ATTEMPT_OUTCOME_ORDER = [
+  'cancelled',
+  'failed',
+  'timeout',
+  'healed',
+  'passed',
+  'skipped',
+] as const satisfies readonly MemberTestOutcome[]
+
+// The order is the design contract's; no member with an outcome and no live run gives no word.
+export function attemptOutcome(
+  outcomes: readonly (MemberTestOutcome | undefined)[],
+  live: boolean,
+): AttemptOutcome | undefined {
+  if (live && outcomes.some((outcome) => outcome === undefined)) return 'running'
+  return ATTEMPT_OUTCOME_ORDER.find((word) => outcomes.includes(word))
+}
+
+export interface RunDetailAttemptView {
+  /** Zero-based; a label adds one. */
+  readonly attempt: number
+  readonly outcome?: AttemptOutcome
+  readonly durationMs?: number
+  readonly tokens: RunTokenTotals
+}
+
+export interface RunDetailUnitView {
+  readonly handle: number
+  readonly name?: string
+  readonly testIndexes: readonly number[]
+  /** In attempt order. */
+  readonly attempts: readonly RunDetailAttemptView[]
+  readonly lastAttempt: number
+}
+
+// One view per retried unit the wire lists; durations and token subtotals are the wire's own.
+export function runDetailUnits(projection: RunDetailProjection): RunDetailUnitView[] {
+  const members = new Map(projection.members.map((member) => [member.testIndex, member]))
+  const earlierOutcomes = new Map(
+    (projection.earlierAttempts?.members ?? []).map((row) => [
+      attemptKey(row.testIndex, row.attempt),
+      row.outcome,
+    ]),
+  )
+  const outcomeIn = (testIndex: number, attempt: number): MemberTestOutcome | undefined => {
+    const member = members.get(testIndex)
+    if (member !== undefined && memberLastAttempt(member) === attempt) return member.outcome
+    return earlierOutcomes.get(attemptKey(testIndex, attempt))
+  }
+
+  const views: RunDetailUnitView[] = []
+  for (const unit of projection.units ?? []) {
+    const lastAttempt = unitLastAttempt(unit)
+    if (lastAttempt === undefined) continue
+    const attempts = [...unit.attempts]
+      .sort((a, b) => a.attempt - b.attempt)
+      .map((entry): RunDetailAttemptView => {
+        const outcome = attemptOutcome(
+          unit.testIndexes.map((testIndex) => outcomeIn(testIndex, entry.attempt)),
+          false,
+        )
+        return {
+          attempt: entry.attempt,
+          ...(outcome === undefined ? {} : { outcome }),
+          ...(entry.durationMs === undefined ? {} : { durationMs: entry.durationMs }),
+          tokens: entry.tokens,
+        }
+      })
+    views.push({
+      handle: unit.handle,
+      ...(unit.name === undefined ? {} : { name: unit.name }),
+      testIndexes: unit.testIndexes,
+      attempts,
+      lastAttempt,
+    })
+  }
+  return views
 }
 
 // --------------------------------- filter ---------------------------------
