@@ -482,6 +482,39 @@ describe('RUN-KNOWLEDGE-WHOLE', () => {
   })
 })
 
+describe('the run overview tool lists each attempt', () => {
+  it('returns each attempt of a retried test exactly as runs.overview does', async () => {
+    const document = knowledgeHandoff()
+    const [first] = document.tests
+    const retried = {
+      ...first!,
+      attempts: [
+        { attempt: 0, outcome: 'failed', failureSummary: 'the total read 0',
+          steps: [{ ...first!.steps[0]!, verifierVerdict: { pass: false, reasoning: 'no' } }] },
+        { attempt: 1, outcome: 'passed' },
+      ],
+    } as CompletedRunHandoff['tests'][number]
+    const withAttempts = { ...document, tests: [retried, document.tests[1]!] }
+    const deps = knowledgeDeps()
+    const registry = registryWith({
+      ...deps,
+      runs: { ...(deps.runs as object), get: () => Promise.resolve(withAttempts) },
+      runDetail: { read: () => Promise.resolve(undefined) },
+    })
+    const direct = await invokeFunction(registry, 'runs.overview', { runId: 'r_whole-knowledge' }, READ_CALLER)
+    const client = await connect(registry, callerWith(['read']))
+
+    const result = await client.callTool({ name: 'agent_qa_get_run_overview', arguments: { runId: 'r_whole-knowledge' } })
+
+    expect(result.isError, JSON.stringify(result.content)).not.toBe(true)
+    expect(result.structuredContent).toEqual(JSON.parse(JSON.stringify(direct)))
+    const tests = (result.structuredContent as schema.RunOverviewProjection).tests
+    expect(tests[0]!.attempts?.map(entry => [entry.attempt, entry.outcome, entry.failedStep?.stepIndex]))
+      .toEqual([[0, 'failed', 0], [1, 'passed', undefined]])
+    expect('attempts' in tests[1]!).toBe(false)
+  })
+})
+
 describe('unprojected reads', () => {
   it('leaves runs.detail unprojected', () => {
     expect(UNPROJECTED_OPS.map((entry) => entry.opId)).toContain('runs.detail')

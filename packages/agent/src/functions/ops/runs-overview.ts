@@ -14,7 +14,7 @@ import type {
   MaskFn,
   RecordedTargets,
   RecordingEntry,
-  RunDetailMember,
+  PerTestAttempt,
   RunDetailRows,
   RunDetailStep,
   RunDetailSubAction,
@@ -46,6 +46,7 @@ export const RUNS_OVERVIEW_FUNCTION_ID = 'runs.overview'
 const SCREENSHOT_REF_PREFIX = 'decision-screenshot:'
 
 type ReadyKnowledge = Extract<RunKnowledgeProjection, { kind: 'ready' }>
+type RunOverviewAttempt = NonNullable<RunOverviewProjection['tests'][number]['attempts']>[number]
 type Presence = ReadonlyMap<string, boolean>
 type NonAriaKind = Exclude<EvidenceKind, 'aria'>
 type StoredEvidence = NonNullable<RunDetailStep['evidence']>
@@ -82,11 +83,17 @@ async function readPresence(
   deps: FunctionDeps,
   runId: RunsOverviewInput['runId'],
   rows: RunDetailRows | undefined,
+  document: CompletedRunHandoff,
 ): Promise<Presence> {
   if (rows === undefined) return new Map()
   const refs: { sha: string }[] = []
   for (const member of rows.members) {
     if (member.recording?.state === 'present') refs.push(member.recording.ref)
+  }
+  for (const test of document.tests) {
+    for (const entry of test.attempts ?? []) {
+      if (entry.recording?.state === 'present') refs.push(entry.recording.ref)
+    }
   }
   for (const step of rows.steps) {
     for (const entry of Object.values(step.evidence ?? {})) {
@@ -108,9 +115,8 @@ async function readPresence(
   return presence
 }
 
-function projectRecording(member: RunDetailMember | undefined, runId: string,
+function projectRecording(recording: RecordingEntry | undefined, runId: string,
   presence: Presence): RunOverviewRecording {
-  const recording: RecordingEntry | undefined = member?.recording
   if (recording === undefined) return { state: 'absent', reason: 'unavailable' }
   if (recording.state === 'absent') {
     return { state: 'absent', reason: recording.reason, ...withIncomplete(recording.evidenceIncomplete) }
@@ -250,6 +256,26 @@ function projectInfrastructure(outcome: InfrastructureOutcome, mask: MaskFn): In
   }
 }
 
+function projectAttempt(entry: PerTestAttempt, runId: string, presence: Presence,
+  mask: MaskFn): RunOverviewAttempt {
+  const failed = entry.steps?.find((step) => !step.verifierVerdict.pass)
+  return {
+    attempt: entry.attempt,
+    outcome: entry.outcome,
+    ...(failed === undefined
+      ? {}
+      : { failedStep: { stepIndex: failed.stepIndex, text: overviewText(failed.stepText, mask) } }),
+    ...(entry.failureSummary === undefined
+      ? {}
+      : { failureSummary: overviewText(entry.failureSummary, mask) }),
+    ...(entry.durationMs === undefined ? {} : { durationMs: entry.durationMs }),
+    ...(entry.infrastructure === undefined
+      ? {}
+      : { infrastructure: projectInfrastructure(entry.infrastructure, mask) }),
+    recording: projectRecording(entry.recording, runId, presence),
+  }
+}
+
 function projectSteps(
   test: CompletedRunHandoff['tests'][number],
   runId: string,
@@ -367,7 +393,7 @@ export const runsOverviewSpec: FunctionSpec<RunsOverviewInput, RunOverviewProjec
     const recordedTargets: RecordedTargets = deps.runs.getRecordedTargets === undefined
       ? { status: 'unknown' }
       : await deps.runs.getRecordedTargets(input.runId)
-    const presence = await readPresence(deps, input.runId, rows)
+    const presence = await readPresence(deps, input.runId, rows, document)
     const mask = requireSecretMask(deps, RUNS_OVERVIEW_FUNCTION_ID)
 
     return {
@@ -391,8 +417,12 @@ export const runsOverviewSpec: FunctionSpec<RunsOverviewInput, RunOverviewProjec
             ? {}
             : { infrastructure: projectInfrastructure(test.infrastructure, mask) }),
           recording: projectRecording(
-            rows?.members.find((member) => member.testIndex === test.testIndex), runId, presence),
+            rows?.members.find((member) => member.testIndex === test.testIndex)?.recording,
+            runId, presence),
           steps: projectSteps(test, runId, rows, knowledge, presence, mask),
+          ...(test.attempts === undefined
+            ? {}
+            : { attempts: test.attempts.map((entry) => projectAttempt(entry, runId, presence, mask)) }),
         })),
       learned: projectLearned(knowledge, document),
     }

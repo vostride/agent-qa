@@ -1,6 +1,7 @@
 // Driven through the real registry, so input, handoff gate, op and output contract are one path.
 
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 
 import { SecretRedactor, SecretStore } from '@vostride/agent-qa-runner'
 import {
@@ -11,6 +12,7 @@ import {
   MASKED_RESOLVED_CONFIG_SCHEMA_VERSION,
   RunOverviewProjectionSchema,
   asRunId,
+  guardCompletedRunHandoff,
   RETRIEVAL_TRACE_SCHEMA_VERSION,
   RUN_EVIDENCE_DOCUMENT_SCHEMA_VERSION,
   INSPECT_RECORD_VIEW_SCHEMA_VERSION,
@@ -811,5 +813,130 @@ describe('OVERVIEW-TRUNCATION: only labels and one-line summaries are cut', () =
     const result = JSON.stringify(await harness(scene).overview({ runId: RUN_ID }))
     expect(result).not.toContain('T-pem-sentinel')
     expect(result).toContain(JSON.stringify('Sign with [secret:PEM_KEY]').slice(1, -1))
+  })
+})
+
+describe('runs.overview lists each attempt of a test', () => {
+  const failingStep = (stepIndex: number, stepText: string): StepEvidence => ({
+    ...handoffStep(stepIndex, stepText),
+    verifierVerdict: { pass: false, reasoning: 'recorded reasoning' },
+  })
+  const video = (seed: string) => ({
+    state: 'present' as const,
+    ref: { id: `recording:${sha(seed)}` as const, sha: sha(seed) },
+    contentType: 'video/webm' as const,
+    byteLength: 2048,
+  })
+  function retriedScene(attempts: NonNullable<PerTestOutcome['attempts']>): Scene {
+    const scene = singleTestScene()
+    scene.document = completed([{
+      ...member(0, 'test-checkout', 'Checkout smoke', [
+        handoffStep(0, 'Open the home page'),
+        handoffStep(1, 'Click Pay'),
+      ]),
+      attempts,
+    }])
+    return scene
+  }
+  const attemptsOf = async (scene: Scene) => {
+    const result = RunOverviewProjectionSchema.parse(await harness(scene).overview({ runId: RUN_ID }))
+    return result.tests[0]!.attempts
+  }
+
+  it('reads each attempt with its outcome, failed step, sentence and video address', async () => {
+    const attempts = await attemptsOf(retriedScene([
+      { attempt: 0, outcome: 'failed', durationMs: 812.5, failureSummary: 'The total read 0.',
+        recording: video('first'),
+        steps: [handoffStep(0, 'Open the home page'), failingStep(1, 'Click Pay'),
+          failingStep(2, 'Check the total')] },
+      { attempt: 1, outcome: 'passed', durationMs: 640, recording: video('second') },
+    ]))
+
+    expect(attempts).toEqual([
+      {
+        attempt: 0,
+        outcome: 'failed',
+        failedStep: { stepIndex: 1, text: { text: 'Click Pay' } },
+        failureSummary: { text: 'The total read 0.' },
+        durationMs: 812.5,
+        recording: { state: 'present', address: { runId: RUN_ID, sha: sha('first') },
+          contentType: 'video/webm', byteLength: 2048 },
+      },
+      {
+        attempt: 1,
+        outcome: 'passed',
+        durationMs: 640,
+        recording: { state: 'present', address: { runId: RUN_ID, sha: sha('second') },
+          contentType: 'video/webm', byteLength: 2048 },
+      },
+    ])
+  })
+
+  it('reads each attempt whose video was not kept with its stated absence', async () => {
+    const attempts = await attemptsOf(retriedScene([
+      { attempt: 0, outcome: 'failed', recording: { state: 'absent', reason: 'not-captured' },
+        steps: [failingStep(0, 'Open the home page')] },
+      { attempt: 1, outcome: 'passed' },
+    ]))
+
+    expect(attempts?.map(entry => entry.recording)).toEqual([
+      { state: 'absent', reason: 'not-captured' },
+      { state: 'absent', reason: 'unavailable' },
+    ])
+  })
+
+  it("masks a declared secret in each attempt's sentence, failed step and infrastructure message, and cuts a long sentence", async () => {
+    const secret = 'T-attempt-sentinel'
+    const scene = retriedScene([
+      { attempt: 0, outcome: 'failed',
+        failureSummary: `Sign-in refused ${secret}.\n${'y'.repeat(200)}`,
+        steps: [failingStep(0, `Type ${secret} into the password field`)] },
+      { attempt: 1, outcome: 'failed',
+        infrastructure: { cause: 'session-disconnected', message: `grid dropped ${secret}` },
+        steps: [] },
+      { attempt: 2, outcome: 'passed' },
+    ])
+    scene.secretMask = declaredMask({ PASSWORD: secret })
+    const attempts = await attemptsOf(scene)
+
+    expect(JSON.stringify(attempts)).not.toContain(secret)
+    expect(attempts?.[0]?.failedStep).toEqual({
+      stepIndex: 0, text: { text: 'Type [secret:PASSWORD] into the password field' },
+    })
+    expect(attempts?.[0]?.failureSummary).toEqual({
+      text: `${`Sign-in refused [secret:PASSWORD]. ${'y'.repeat(200)}`.slice(0, 160)}…`,
+      truncated: true,
+    })
+    expect(attempts?.[1]?.infrastructure).toEqual({
+      cause: 'session-disconnected', message: 'grid dropped [secret:PASSWORD]',
+    })
+    expect('failedStep' in attempts![1]!).toBe(false)
+  })
+
+  it('reads a member skipped in each attempt it did not run as skipped, with no failed step', async () => {
+    const attempts = await attemptsOf(retriedScene([
+      { attempt: 0, outcome: 'skipped' },
+      { attempt: 1, outcome: 'passed' },
+    ]))
+
+    expect(attempts?.[0]).toEqual({
+      attempt: 0, outcome: 'skipped', recording: { state: 'absent', reason: 'unavailable' },
+    })
+  })
+
+  it('has no attempts key on a test from a run recorded before each attempt was listed', async () => {
+    const result = RunOverviewProjectionSchema.parse(
+      await harness(singleTestScene()).overview({ runId: RUN_ID }),
+    )
+    expect('attempts' in result.tests[0]!).toBe(false)
+
+    const stored = guardCompletedRunHandoff(JSON.parse(readFileSync(
+      new URL('../../../../../test-fixtures/retried-test-run/handoff.json', import.meta.url),
+      'utf8',
+    )))
+    const released = await harness({ document: stored, rows: undefined })
+      .overview({ runId: stored.runId }) as RunOverviewProjection
+    expect(released.tests[0]!.outcome).toBe('passed')
+    expect(released.tests.every(test => !('attempts' in test))).toBe(true)
   })
 })
