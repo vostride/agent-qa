@@ -7,8 +7,11 @@ import type {
   RunEventEnvelope,
   StepFinalizedPayload,
   TestFinishedPayload,
+  TestRetryScheduledPayload,
   TestStartedPayload,
 } from '@vostride/agent-qa-schema'
+
+import { retryEndsFailedAttempt } from './console-reporter.js'
 
 // A durable artifact CI archives, so it stays masked and never restores originals.
 
@@ -54,6 +57,12 @@ interface TestRecord {
   infrastructure?: InfrastructureOutcome
 }
 
+interface FailedAttempt {
+  message: string
+  details: string
+  infrastructure: boolean
+}
+
 function escapeXml(str: string): string {
   return str
     .replace(/&/g, '&amp;')
@@ -77,6 +86,8 @@ export function createJunitReporter(options: JunitReporterOptions): JunitReporte
   const stepsByTest = new Map<number, StepRecord[]>()
   // By test index: a later attempt's record replaces the earlier one, and a retry event removes it.
   const finished = new Map<number, TestRecord>()
+  // By test index, in attempt order: each earlier attempt that failed.
+  const failedAttempts = new Map<number, FailedAttempt[]>()
   let suiteMode = false
   let suiteName: string | undefined
 
@@ -126,6 +137,43 @@ export function createJunitReporter(options: JunitReporterOptions): JunitReporte
     })
   }
 
+  // A suite member's ended attempt is its own finished record; a test run on its own has none yet.
+  function endedAttemptRecord(payload: TestRetryScheduledPayload): TestRecord {
+    const own = finished.get(payload.testIndex)
+    if (own !== undefined) return own
+    const start = started.get(payload.testIndex)
+    const name = start?.name ?? `Test ${payload.testIndex + 1}`
+    const infrastructure = payload.previous?.infrastructure
+    return {
+      testIndex: payload.testIndex,
+      name,
+      filePath: start?.filePath ?? name,
+      outcome: payload.previous?.outcome ?? 'failed',
+      durationMs: payload.previous?.durationMs ?? 0,
+      ...(payload.reason === undefined ? {} : { failureSummary: payload.reason }),
+      steps: stepsByTest.get(payload.testIndex) ?? [],
+      quarantined: false,
+      ...(infrastructure === undefined ? {} : { infrastructure }),
+    }
+  }
+
+  function onTestRetryScheduled(payload: TestRetryScheduledPayload): void {
+    if (retryEndsFailedAttempt(payload)) {
+      const ended = endedAttemptRecord(payload)
+      const attempt = payload.attempt - 1
+      const kept = failedAttempts.get(payload.testIndex) ?? []
+      kept.push({
+        message: failureMessage(ended),
+        details: `Attempt: ${attempt + 1}\n${failureDetails(ended)}`,
+        infrastructure: ended.infrastructure !== undefined,
+      })
+      failedAttempts.set(payload.testIndex, kept)
+    }
+    // The next attempt starts with no steps, and a suite member with no finished record.
+    stepsByTest.set(payload.testIndex, [])
+    finished.delete(payload.testIndex)
+  }
+
   function handler(envelope: RunEventEnvelope): void {
     switch (envelope.type) {
       case 'testStarted':
@@ -139,14 +187,9 @@ export function createJunitReporter(options: JunitReporterOptions): JunitReporte
       case 'stepFinalized':
         onStepFinalized(envelope.payload as StepFinalizedPayload)
         break
-      case 'testRetryScheduled': {
-        // A new attempt begins: drop the aborted attempt's steps, and the test's record when a
-        // suite starting again had already finished it, so the file holds the last attempt only.
-        const p = envelope.payload as { testIndex: number }
-        stepsByTest.set(p.testIndex, [])
-        finished.delete(p.testIndex)
+      case 'testRetryScheduled':
+        onTestRetryScheduled(envelope.payload as TestRetryScheduledPayload)
         break
-      }
       case 'testFinished':
         onTestFinished(envelope.payload as TestFinishedPayload)
         break
@@ -161,6 +204,10 @@ export function createJunitReporter(options: JunitReporterOptions): JunitReporte
 
   function isSkipped(outcome: string): boolean {
     return outcome === 'skipped' || outcome === 'cancelled'
+  }
+
+  function isPassed(outcome: string): boolean {
+    return outcome === 'passed' || outcome === 'healed'
   }
 
   function stepSummary(test: TestRecord): string {
@@ -203,7 +250,17 @@ export function createJunitReporter(options: JunitReporterOptions): JunitReporte
       xml += `      <failure message="${escapeXml(failureMessage(test))}" type="${type}">\n`
       xml += escapeXml(failureDetails(test))
       xml += '      </failure>\n'
-    } else if (isSkipped(test.outcome)) {
+    }
+    // Surefire's rerun elements; a strict validator may still reject them. Here `failure` is the
+    // last attempt and `rerunFailure` an earlier one, where Surefire's `failure` is the first.
+    const element = isPassed(test.outcome) ? 'flakyFailure' : 'rerunFailure'
+    for (const earlier of failedAttempts.get(test.testIndex) ?? []) {
+      const type = earlier.infrastructure ? 'InfrastructureFailure' : 'TestFailure'
+      xml += `      <${element} message="${escapeXml(earlier.message)}" type="${type}">\n`
+      xml += `        <stackTrace>${escapeXml(earlier.details)}</stackTrace>\n`
+      xml += `      </${element}>\n`
+    }
+    if (isSkipped(test.outcome)) {
       xml += `      <skipped message="${escapeXml(test.outcome)}"/>\n`
     }
     xml += `      <system-out>${escapeXml(stepSummary(test))}</system-out>\n`

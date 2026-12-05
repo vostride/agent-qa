@@ -62,6 +62,14 @@ export function infrastructureLabel(outcome: InfrastructureOutcome | undefined):
   return ` (infrastructure: ${INFRASTRUCTURE_WORDS[outcome.cause] ?? outcome.cause})`
 }
 
+// A suite publishes its retry for every member and names the one whose failure started it; a test
+// run on its own names none, and its event's reason and ended outcome are its own.
+export function retryEndsFailedAttempt(payload: TestRetryScheduledPayload): boolean {
+  if (payload.failedTestIndex !== undefined) return payload.testIndex === payload.failedTestIndex
+  const outcome = payload.previous?.outcome
+  return outcome === undefined || outcome === 'failed' || outcome === 'timeout'
+}
+
 // `handler` attaches to the session bus; `flush` is awaited after `session.done`.
 export interface ConsoleReporterHandle {
   handler: (envelope: RunEventEnvelope) => void

@@ -210,36 +210,68 @@ export const QUARANTINED_ELSEWHERE: QuarantineAppliedEntry = {
 
 const SUITE_MEMBER_NAMES = ['Login', 'Cart', 'Checkout'] as const
 
+type SuiteMemberOutcome = 'passed' | 'failed' | 'timeout' | 'skipped'
+
 export interface SuiteAttemptsOptions {
   // One row per attempt, one outcome per member; the suite starts again after every row but the last.
-  attempts: readonly (readonly ('passed' | 'failed')[])[]
+  attempts: readonly (readonly SuiteMemberOutcome[])[]
+  // Defaults to Login, Cart and Checkout.
+  members?: readonly string[]
   // The member each restart names; defaults to the first that failed in that attempt.
   failedTestIndex?: number
   // Carried by every failed member of the last attempt.
   infrastructure?: InfrastructureOutcome
+  // Carried by every failed member of every attempt but the last.
+  earlierInfrastructure?: InfrastructureOutcome
+  // A failed member's sentence and the retry's reason.
+  failureSummary?: string
 }
 
 const SUITE_FAILURE_SUMMARY = 'Expected the order total\nsee the screenshot'
 
+function runStartedEnvelope(scope: RunStartedPayload['scope'], memberTestCount: number): RunStartedPayload {
+  return {
+    busSchemaVersion: CURRENT_BUS_SCHEMA_VERSION,
+    scope,
+    executionContext: 'local-headless',
+    buildOrdinal: 1,
+    configDigests: { suiteConfigDigest: 'aaaa', testConfigDigest: 'bbbb' },
+    memberTestCount,
+  }
+}
+
 // A suite of three, two steps each; a member's duration is 1000 ms per position plus 100 per attempt.
+// A skipped member publishes its test-finished event only, as the runner does.
 export function buildSuiteAttemptsStream(options: SuiteAttemptsOptions): RunEventEnvelope[] {
   let seq = 0
   const env = (type: RunEventType, payload: object): RunEventEnvelope =>
     ({ seq: seq++, ts: 1_000 + seq, runId: 'run-suite-attempts', type, payload }) as RunEventEnvelope
+  const members = options.members ?? SUITE_MEMBER_NAMES
+  const summary = options.failureSummary ?? SUITE_FAILURE_SUMMARY
   const envelopes: RunEventEnvelope[] = [
-    env('runStarted', {
-      busSchemaVersion: CURRENT_BUS_SCHEMA_VERSION,
-      scope: { tier: 'suite', key: 'shop' },
-      executionContext: 'local-headless',
-      buildOrdinal: 1,
-      configDigests: { suiteConfigDigest: 'aaaa', testConfigDigest: 'bbbb' },
-      memberTestCount: SUITE_MEMBER_NAMES.length,
-    } satisfies RunStartedPayload),
+    env('runStarted', runStartedEnvelope({ tier: 'suite', key: 'shop' }, members.length)),
   ]
   const last = options.attempts.length - 1
   options.attempts.forEach((outcomes, attempt) => {
-    SUITE_MEMBER_NAMES.forEach((name, testIndex) => {
-      const failed = outcomes[testIndex] === 'failed'
+    members.forEach((name, testIndex) => {
+      const outcome = outcomes[testIndex] ?? 'passed'
+      const failed = outcome === 'failed' || outcome === 'timeout'
+      if (outcome === 'skipped') {
+        envelopes.push(
+          env('testFinished', {
+            testId: `t${testIndex}`,
+            testIndex,
+            outcome: 'skipped',
+            name,
+            filePath: `tests/${name.toLowerCase()}.yaml`,
+            suiteId: 'suite-shop',
+            suiteName: 'Shop',
+            suiteIndex: 0,
+            suiteTotal: 1,
+          } satisfies TestFinishedPayload),
+        )
+        return
+      }
       envelopes.push(
         env('testStarted', {
           testId: `t${testIndex}`,
@@ -275,38 +307,134 @@ export function buildSuiteAttemptsStream(options: SuiteAttemptsOptions): RunEven
         )
       }
       // The runner's failure summary of a test the infrastructure ended is the outcome's sentence.
-      const infrastructure =
-        failed && attempt === last ? options.infrastructure : undefined
+      const infrastructure = !failed
+        ? undefined
+        : attempt === last
+          ? options.infrastructure
+          : options.earlierInfrastructure
       envelopes.push(
         env('testFinished', {
           testId: `t${testIndex}`,
           testIndex,
-          outcome: failed ? 'failed' : 'passed',
+          outcome,
           durationMs: 1_000 * (testIndex + 1) + 100 * attempt,
-          ...(failed ? { failureSummary: infrastructure?.message ?? SUITE_FAILURE_SUMMARY } : {}),
+          ...(failed ? { failureSummary: infrastructure?.message ?? summary } : {}),
           ...(infrastructure === undefined ? {} : { infrastructure }),
         } satisfies TestFinishedPayload),
       )
     })
     if (attempt === last) return
-    const failedTestIndex = options.failedTestIndex ?? outcomes.indexOf('failed')
-    for (const testIndex of SUITE_MEMBER_NAMES.keys()) {
+    const failedAt = outcomes.findIndex((outcome) => outcome === 'failed' || outcome === 'timeout')
+    const failedTestIndex = options.failedTestIndex ?? failedAt
+    for (const testIndex of members.keys()) {
       envelopes.push(
         env('testRetryScheduled', {
           testId: `t${testIndex}`,
           testIndex,
           attempt: attempt + 1,
           maxAttempts: options.attempts.length,
-          reason: SUITE_FAILURE_SUMMARY,
+          reason: summary,
           failedTestIndex,
-          failedTestName: SUITE_MEMBER_NAMES[failedTestIndex],
+          failedTestName: members[failedTestIndex],
+          previous: { outcome: outcomes[testIndex] ?? 'passed' },
         } satisfies TestRetryScheduledPayload),
       )
     }
   })
+  const lastOutcomes = options.attempts[last] ?? []
   envelopes.push(
     env('runFinished', {
-      aggregateVerdict: options.attempts[last]?.includes('failed') ? 'failed' : 'passed',
+      aggregateVerdict: lastOutcomes.some((outcome) => outcome === 'failed' || outcome === 'timeout')
+        ? 'failed'
+        : 'passed',
+      disposition: 'detached',
+      finalSeq: seq,
+    } satisfies RunFinishedPayload),
+  )
+  return envelopes
+}
+
+export interface SingleTestAttemptsOptions {
+  // One outcome per attempt; the test runs again after every one but the last.
+  attempts: readonly ('passed' | 'failed' | 'timeout')[]
+  // Carried by every failed attempt but the last.
+  earlierInfrastructure?: InfrastructureOutcome
+  // A failed attempt's sentence; defaults to one that names the attempt.
+  failureSummary?: (attempt: number) => string
+}
+
+// A test run on its own: one testStarted, a retry event between attempts, one testFinished.
+export function buildSingleTestAttemptsStream(options: SingleTestAttemptsOptions): RunEventEnvelope[] {
+  let seq = 0
+  const env = (type: RunEventType, payload: object): RunEventEnvelope =>
+    ({ seq: seq++, ts: 1_000 + seq, runId: 'run-single-attempts', type, payload }) as RunEventEnvelope
+  const summary =
+    options.failureSummary ?? ((attempt: number) => `The order total was missing in attempt ${attempt + 1}`)
+  const last = options.attempts.length - 1
+  const envelopes: RunEventEnvelope[] = [
+    env('runStarted', runStartedEnvelope({ tier: 'test', key: 'pay' }, 1)),
+    env('testStarted', {
+      testId: 't0',
+      testIndex: 0,
+      name: 'Pay',
+      filePath: 'tests/pay.yaml',
+      totalSteps: 2,
+    } satisfies TestStartedPayload),
+  ]
+  options.attempts.forEach((outcome, attempt) => {
+    const failed = outcome !== 'passed'
+    if (attempt > 0) {
+      const ended = options.attempts[attempt - 1] ?? 'failed'
+      const infrastructure = options.earlierInfrastructure
+      envelopes.push(
+        env('testRetryScheduled', {
+          testId: 't0',
+          testIndex: 0,
+          attempt,
+          maxAttempts: options.attempts.length,
+          reason: infrastructure?.message ?? summary(attempt - 1),
+          previous: {
+            outcome: ended,
+            durationMs: 1_000,
+            ...(infrastructure === undefined ? {} : { infrastructure }),
+          },
+        } satisfies TestRetryScheduledPayload),
+      )
+    }
+    for (const stepIndex of [0, 1]) {
+      const stepFailed = failed && stepIndex === 1
+      envelopes.push(
+        env('stepStarted', {
+          testIndex: 0,
+          stepIndex,
+          stepText: stepIndex === 0 ? 'Open the cart' : 'Click Pay',
+        } satisfies StepStartedPayload),
+        env('stepFinalized', {
+          testIndex: 0,
+          stepIndex,
+          cacheStatus: 'miss',
+          verifierVerdict: { pass: !stepFailed, reasoning: stepFailed ? 'failed' : 'ok' },
+          selfHealOccurred: false,
+          briefDigest: 'digest',
+          status: stepFailed ? 'failed' : 'passed',
+          durationMs: 100,
+          ...(stepFailed ? { error: `The Pay button stayed disabled in attempt ${attempt + 1}` } : {}),
+        } satisfies StepFinalizedPayload),
+      )
+    }
+  })
+  const final = options.attempts[last] ?? 'passed'
+  envelopes.push(
+    env('testFinished', {
+      testId: 't0',
+      testIndex: 0,
+      outcome: final,
+      durationMs: 1_000 * options.attempts.length,
+      retryCount: last,
+      ...(final === 'passed' ? {} : { failureSummary: summary(last) }),
+    } satisfies TestFinishedPayload),
+    env('runFinished', {
+      aggregateVerdict: final === 'passed' ? 'passed' : 'failed',
       disposition: 'detached',
       finalSeq: seq,
     } satisfies RunFinishedPayload),
