@@ -37,6 +37,7 @@ import {
   ATTEMPT_PARAM,
   MEMBER_FILTER_ALL,
   RUN_DETAIL_UNAVAILABLE_LABEL,
+  attemptSummaryLine,
   filterGroups,
   groupRunDetail,
   memberDisplayName,
@@ -531,6 +532,8 @@ export default function RunDetailPage() {
     () => (detail ? groupRunDetail(detail, attemptSelection) : []),
     [detail, attemptSelection],
   )
+  const selectedAttemptView = attemptUnit?.attempts.find(entry => entry.attempt === selectedAttempt)
+  const attemptSummary = selectedAttemptView ? attemptSummaryLine(selectedAttemptView) : undefined
   const { groups, ready: mediaDurationsReady, decodedDurations } = useRecordingDurations(recordedGroups, id ?? '')
   const visibleGroups = useMemo(() => filterGroups(groups, memberFilter), [groups, memberFilter])
   // The op's bytes and the chip word, joined to member handles. The page composes no sentence.
@@ -1075,6 +1078,7 @@ export default function RunDetailPage() {
                   attempts={attemptUnit.attempts}
                   selected={selectedAttempt}
                   onPick={handleAttemptPick}
+                  summary={attemptSummary}
                 />
               ) : null}
 

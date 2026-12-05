@@ -387,6 +387,31 @@ describe('the run page of a run with one retried unit', () => {
   })
 })
 
+describe("the selected attempt's summary line", () => {
+  it('says the time and tokens of the selected attempt, and follows the pick', async () => {
+    const view = await renderAt('/runs/run-1')
+    const summary = () => view.querySelector<HTMLElement>('[data-attempt-summary]')
+
+    expect(summary()?.textContent).toMatch(/^This attempt: 30s · .+ in · .+ out$/)
+    expect(summary()?.className).toContain('tabular-nums')
+
+    await pick(view, 1)
+
+    expect(summary()?.textContent).toMatch(/^This attempt: 41s · .+ in · .+ out$/)
+  })
+
+  it('draws no summary line for an attempt with no recorded duration', async () => {
+    const run = retriedSuite()
+    delete run.units![0]!.attempts[1]!.durationMs
+    fetchRunDetailMock.mockResolvedValue(run)
+
+    const view = await renderAt('/runs/run-1')
+
+    expect(view.querySelector('[data-attempts-block]')).not.toBeNull()
+    expect(view.querySelector('[data-attempt-summary]')).toBeNull()
+  })
+})
+
 describe('a run the switcher does not govern', () => {
   it('draws no block for a run with one kept attempt, and leaves its tree as it was', async () => {
     const run = retriedSuite()
