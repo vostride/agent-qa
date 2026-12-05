@@ -1,6 +1,6 @@
 {
   "name": "@vostride/agent-qa-ctrl",
-  "version": "0.3.13",
+  "version": "0.3.14",
   "private": false,
   "description": "The model-free control core of agent-qa: what the run loop and the platform adapters share.",
   "keywords": [
