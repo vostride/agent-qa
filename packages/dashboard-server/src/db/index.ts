@@ -1,5 +1,9 @@
 export { SCHEMA_VERSION, MIGRATIONS } from './schema.js'
-export { DashboardDatabase, RunsDatabaseVersionRefusedError } from './database.js'
+export {
+  DashboardDatabase,
+  RunsDatabaseUpgradeFailedError,
+  RunsDatabaseVersionRefusedError,
+} from './database.js'
 export {
   classifyRunOwner,
   completeRunOwnership,

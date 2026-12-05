@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import { MIGRATIONS, SCHEMA_VERSION, type DashboardMigration } from './schema.js'
+import {
+  MIGRATIONS,
+  SCHEMA_VERSION,
+  UPGRADE_FROM_VERSION_2,
+  type DashboardMigration,
+} from './schema.js'
 import {
   completeRunOwnership,
   defaultRunOwnership,
@@ -340,12 +345,29 @@ function mapRunSubActionRow(row: Record<string, unknown>): RunDetailSubAction {
   }
 }
 
+export interface DashboardUpgrade {
+  fromVersion: number
+  sql: readonly string[]
+}
+
+const UPGRADE: DashboardUpgrade = { fromVersion: 2, sql: UPGRADE_FROM_VERSION_2 }
+
+class UpgradeStatementFailedError extends Error {
+  constructor(cause: unknown) {
+    super('The runs database upgrade failed and was rolled back.', { cause })
+    this.name = 'UpgradeStatementFailedError'
+  }
+}
+
+// Returns whether this call upgraded the file; a fresh file is created at the current version.
 export function runSqliteMigrations(
   db: DashboardSqliteDatabase,
   migrations: readonly DashboardMigration[],
   schemaVersion: number,
-): void {
-  if (assertSupportedUserVersion(db, schemaVersion) === schemaVersion) return
+  upgrade?: DashboardUpgrade,
+): boolean {
+  const upgradable = upgrade?.fromVersion
+  if (assertSupportedUserVersion(db, schemaVersion, upgradable) === schemaVersion) return false
 
   const runnableMigrations = migrations.filter(migration => migration.version <= schemaVersion)
   const terminal = runnableMigrations.length === 1 ? runnableMigrations[0] : undefined
@@ -357,17 +379,36 @@ export function runSqliteMigrations(
     )
   }
 
+  const progress = { upgrading: false }
   db.pragma('foreign_keys = OFF')
   try {
     // Another opener may have stamped the file after the read above.
     const runAll = db.transaction(() => {
-      if (assertSupportedUserVersion(db, schemaVersion) === schemaVersion) return
-      for (const sql of terminal.sql) {
+      const version = assertSupportedUserVersion(db, schemaVersion, upgradable)
+      if (version === schemaVersion) return false
+      if (version === 0 || upgrade === undefined) {
+        for (const sql of terminal.sql) {
+          db.exec(sql)
+        }
+        db.pragma(`user_version = ${terminal.version}`)
+        return false
+      }
+      progress.upgrading = true
+      for (const sql of upgrade.sql) {
         db.exec(sql)
       }
-      db.pragma(`user_version = ${terminal.version}`)
+      const broken = db.pragma('foreign_key_check') as unknown[]
+      if (broken.length > 0) {
+        throw new Error(`foreign_key_check found ${broken.length} row(s) with a missing parent`)
+      }
+      db.pragma(`user_version = ${schemaVersion}`)
+      return true
     }, { immediate: true })
-    runAll()
+    return runAll()
+  } catch (error) {
+    // The transaction has rolled back; a commit that failed is a failed upgrade too.
+    if (progress.upgrading) throw new UpgradeStatementFailedError(error)
+    throw error
   } finally {
     db.pragma('foreign_keys = ON')
   }
@@ -390,9 +431,13 @@ class UnsupportedUserVersionError extends Error {
   }
 }
 
-function assertSupportedUserVersion(db: DashboardSqliteDatabase, schemaVersion: number): number {
+function assertSupportedUserVersion(
+  db: DashboardSqliteDatabase,
+  schemaVersion: number,
+  upgradable?: number,
+): number {
   const currentVersion = db.pragma('user_version', { simple: true }) as number
-  if (currentVersion !== 0 && currentVersion !== schemaVersion) {
+  if (currentVersion !== 0 && currentVersion !== schemaVersion && currentVersion !== upgradable) {
     throw new UnsupportedUserVersionError(currentVersion, schemaVersion)
   }
   return currentVersion
@@ -435,10 +480,27 @@ export class RunsDatabaseVersionRefusedError extends Error {
   }
 }
 
+// Names no row content: only the file and the SQLite error.
+export class RunsDatabaseUpgradeFailedError extends Error {
+  readonly dbPath: string
+
+  constructor(dbPath: string, cause: unknown) {
+    const reason = (cause instanceof Error ? cause.message : String(cause)).replace(/\.$/, '')
+    super(
+      `The dashboard database ${dbPath} could not be upgraded to version ${SCHEMA_VERSION}: ${reason}. `
+        + 'The file is unchanged. Fix the cause, such as a full disk, and run the command again.',
+      { cause },
+    )
+    this.name = 'RunsDatabaseUpgradeFailedError'
+    this.dbPath = dbPath
+  }
+}
+
 export class DashboardDatabase {
   private db: DashboardSqliteDatabase
   readonly runOwnership: RunOwnership
   readonly dbPath: string
+  readonly upgraded: boolean
   private readonly ownStamps = new Map<string, RunOwner>()
 
   constructor({
@@ -452,20 +514,23 @@ export class DashboardDatabase {
     try {
       this.db.pragma('busy_timeout = 5000')
       // Refuse before WAL mode rewrites the file header.
-      assertSupportedUserVersion(this.db, SCHEMA_VERSION)
+      assertSupportedUserVersion(this.db, SCHEMA_VERSION, UPGRADE.fromVersion)
       enableWalMode(this.db)
-      this.runMigrations()
+      this.upgraded = this.runMigrations()
     } catch (error) {
       this.db.close()
       if (error instanceof UnsupportedUserVersionError) {
         throw new RunsDatabaseVersionRefusedError(resolve(dbPath), error)
       }
+      if (error instanceof UpgradeStatementFailedError) {
+        throw new RunsDatabaseUpgradeFailedError(resolve(dbPath), error.cause)
+      }
       throw error
     }
   }
 
-  private runMigrations(): void {
-    runSqliteMigrations(this.db, MIGRATIONS, SCHEMA_VERSION)
+  private runMigrations(): boolean {
+    return runSqliteMigrations(this.db, MIGRATIONS, SCHEMA_VERSION, UPGRADE)
   }
 
   insertRun(run: {
