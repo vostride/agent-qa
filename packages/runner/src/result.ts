@@ -1,4 +1,9 @@
-import type { InfrastructureOutcome, RecordingEntry, StepEvidence } from '@vostride/agent-qa-schema'
+import type {
+  InfrastructureOutcome,
+  MemberTestOutcome,
+  RecordingEntry,
+  StepEvidence,
+} from '@vostride/agent-qa-schema'
 import type {
   AccessibilityViolation,
   ConsoleLogEntry,
@@ -128,10 +133,21 @@ export interface TestResult {
   infrastructure?: InfrastructureOutcome
   // Another attempt could not change this result, so it ends a suite's retries.
   noRetry?: true
+  // Every attempt before this one, in order, each detached from the attempts after it.
+  earlierAttempts?: EarlierAttempt[]
+  // This attempt's own duration, set beside a `duration` that spans every attempt.
+  lastAttemptDuration?: number
   /** One detached actual failure, retained only when a subsequent attempt runs. */
   firstFailedAttempt?: {
     /** Zero-based member attempt index, independently of the final retryCount. */
     attempt: number
     result: Omit<TestResult, 'firstFailedAttempt'>
   }
+}
+
+export interface EarlierAttempt {
+  attempt: number
+  outcome: MemberTestOutcome
+  // Absent for an attempt the member was skipped in.
+  result?: Omit<TestResult, 'earlierAttempts'>
 }

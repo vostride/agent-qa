@@ -18,7 +18,7 @@ import type {
   RuntimeAuthStateConfig,
 } from '@vostride/agent-qa-ctrl/adapter'
 import type { AccessibilityViolation } from '@vostride/agent-qa-ctrl/adapter'
-import type { StepResult, TestResult } from '../result.js'
+import type { EarlierAttempt, StepResult, TestResult } from '../result.js'
 import type {
   CarriedArtifacts,
   EvidenceArtifactStorePort,
@@ -1112,7 +1112,8 @@ async function runMemberAttempt(
   } }
 }
 
-// Attempts run inside the member; only the final attempt's TestResult leaves, with `retryCount`.
+// Attempts run inside the member; the final attempt's TestResult leaves, with `retryCount` and the
+// attempts before it.
 export async function runMemberTest(
   member: MemberTest,
   config: MemberRunConfig,
@@ -1135,6 +1136,7 @@ export async function runMemberTest(
   const retries = config.retries ?? 0
   const maxRetries = Number.isFinite(retries) && retries > 0 ? Math.floor(retries) : 0
   let firstFailedAttempt: TestResult['firstFailedAttempt']
+  const earlierAttempts: EarlierAttempt[] = []
   let previousFailureSummary: string | undefined
   let previous: TestRetryScheduledPayload['previous']
 
@@ -1192,11 +1194,18 @@ export async function runMemberTest(
       return {
         ...result, recording: entry, duration: performance.now() - startTime, retryCount: attempt,
         ...(firstFailedAttempt !== undefined ? { firstFailedAttempt } : {}),
+        ...(earlierAttempts.length > 0
+          ? { earlierAttempts, lastAttemptDuration: result.duration }
+          : {}),
       }
     }
 
+    // Detached, so a later attempt cannot change what this one kept.
+    const { firstFailedAttempt: _first, earlierAttempts: _earlier, ...ended } = result
+    earlierAttempts.push({ attempt, outcome, result: structuredClone({ ...ended, recording: entry }) })
+
     if (firstFailedAttempt === undefined && result.status === 'failed') {
-      // Detach before another attempt can mutate evidence; only one attempt is retained.
+      // Detach before another attempt can mutate evidence; this field keeps the first failure only.
       const { firstFailedAttempt: _nested, ...original } = result
       firstFailedAttempt = { attempt, result: structuredClone(original) }
     }
