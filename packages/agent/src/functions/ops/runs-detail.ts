@@ -6,9 +6,12 @@ import {
 } from '@vostride/agent-qa-schema'
 import type {
   MarkReceipt,
+  RunDetailMember,
   RunDetailMemberMark,
   RunDetailProjection,
+  RunDetailRows,
   RunDetailStep,
+  RunDetailUnit,
   RecordingEntry,
   RunId,
   RunTokenTotals,
@@ -87,6 +90,61 @@ export function projectRunModelSummary(steps: readonly RunDetailStep[]): RunMode
     ...(responding.size === 0 ? {} : { responding: [...responding.values()]
       .map(entry => ({ ...entry.identity, stepCount: entry.steps.size })) }),
   }
+}
+
+// A unit is what is retried as one: consecutive members sharing a suite, or one member with none.
+// Only a unit that kept an earlier attempt is listed, with every attempt it kept, the last included.
+function projectRunDetailUnits(rows: RunDetailRows): RunDetailUnit[] {
+  const earlier = rows.earlierAttempts
+  if (earlier === undefined) return []
+  const groups: RunDetailMember[][] = []
+  for (const member of rows.members) {
+    const current = groups.at(-1)
+    const suiteId = current?.[0]?.suiteId
+    if (current !== undefined && suiteId !== undefined && member.suiteId === suiteId) {
+      current.push(member)
+    } else {
+      groups.push([member])
+    }
+  }
+  const retried = new Set([...earlier.members, ...earlier.steps].map(row => row.testIndex))
+
+  return groups.filter(group => group.some(member => retried.has(member.testIndex))).map((group) => {
+    const testIndexes = new Set(group.map(member => member.testIndex))
+    const lastOf = new Map(group.map(member => [member.testIndex, member.attempt ?? 0]))
+    const attempts = new Set([
+      ...lastOf.values(),
+      ...[...earlier.members, ...earlier.steps]
+        .filter(row => testIndexes.has(row.testIndex)).map(row => row.attempt),
+    ])
+    const first = group[0]!
+    const name = first.suiteId === undefined ? first.name : first.suiteName
+    return {
+      handle: first.testIndex,
+      ...(name === undefined ? {} : { name }),
+      testIndexes: [...testIndexes],
+      attempts: [...attempts].sort((a, b) => a - b).map((attempt) => {
+        const steps = [
+          ...rows.steps.filter(step => lastOf.get(step.testIndex) === attempt),
+          ...earlier.steps.filter(step => testIndexes.has(step.testIndex) && step.attempt === attempt),
+        ]
+        const durations = [
+          ...group.filter(member => member.attempt === attempt).map(member => member.attemptDurationMs),
+          ...earlier.members
+            .filter(member => testIndexes.has(member.testIndex) && member.attempt === attempt)
+            .map(member => member.durationMs),
+        ].filter((duration): duration is number => duration !== undefined)
+        const durationMs = durations.length === 0
+          ? undefined
+          : durations.reduce((sum, one) => sum + one, 0)
+        return {
+          attempt,
+          ...(durationMs === undefined ? {} : { durationMs }),
+          tokens: projectRunTokenTotals(steps),
+        }
+      }),
+    }
+  })
 }
 
 async function projectMemberRecording(
@@ -193,14 +251,18 @@ export const runsDetailSpec: FunctionSpec<RunsDetailInput, RunDetailProjection> 
       } : step.evidence,
     }))
 
+    // Token totals count every attempt; every other fold reads the top level, the last attempts.
     const models = projectRunModelSummary(rows.steps)
+    const units = projectRunDetailUnits(rows)
     return {
       runId: rows.runId,
       members,
       steps,
       subActions,
-      tokens: projectRunTokenTotals(rows.steps),
+      ...(rows.earlierAttempts === undefined ? {} : { earlierAttempts: rows.earlierAttempts }),
+      tokens: projectRunTokenTotals([...rows.steps, ...rows.earlierAttempts?.steps ?? []]),
       ...(models === undefined ? {} : { models }),
+      ...(units.length === 0 ? {} : { units, lastAttemptTokens: projectRunTokenTotals(rows.steps) }),
     }
   },
 }
