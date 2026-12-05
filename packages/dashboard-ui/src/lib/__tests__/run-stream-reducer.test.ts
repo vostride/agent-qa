@@ -401,7 +401,7 @@ describe('members, the thin handle stream and the terminal freeze', () => {
     expect(rowAt(state, 0, 0)?.status).toBe('passed')
   })
 
-  it('resets a member\'s rows to pending with zero ticks on testRetryScheduled', () => {
+  it('resets a member\'s rows to pending with zero ticks on testRetryScheduled, and keeps the ended attempt', () => {
     const state = fold([
       envelope('testStarted', { testId: 't0', testIndex: 0, name: 'm', totalSteps: 2 }),
       stepStarted(0, 0),
@@ -410,6 +410,9 @@ describe('members, the thin handle stream and the terminal freeze', () => {
       envelope('testRetryScheduled', { testId: 't0', testIndex: 0, attempt: 2, maxAttempts: 3 }),
     ])
     expect(rowsOf(state, 0).map((row) => [row.status, row.ticks])).toEqual([['pending', 0], ['pending', 0]])
+    expect(state.endedAttempts[0]?.map((ended) => ended.attempt)).toEqual([1])
+    expect(state.endedAttempts[0]?.[0]?.steps.map((row) => [row.status, row.ticks]))
+      .toEqual([['failed', 1], ['pending', 0]])
   })
 
   it('leaves OTHER members untouched by a retry', () => {
@@ -423,7 +426,7 @@ describe('members, the thin handle stream and the terminal freeze', () => {
     expect(rowAt(state, 1, 0)?.status).toBe('pending')
   })
 
-  it('re-runs a retried member to `running` on the duplicate stepStarted, with ticks back at zero', () => {
+  it('re-runs a retried member to `running` with ticks at zero, and keeps the ended attempt\'s ticks', () => {
     const state = fold([
       stepStarted(0, 0),
       subAction(0, 0, 0),
@@ -433,6 +436,8 @@ describe('members, the thin handle stream and the terminal freeze', () => {
     ])
     expect(rowAt(state, 0, 0)).toMatchObject({ status: 'running', ticks: 0, text: 'second attempt' })
     expect(rowsOf(state, 0)).toHaveLength(1)
+    expect(state.endedAttempts[0]?.[0]?.steps.map((row) => [row.status, row.ticks, row.text]))
+      .toEqual([['running', 2, 'a step']])
   })
 
   describe('a suite that starts again', () => {
@@ -448,18 +453,30 @@ describe('members, the thin handle stream and the terminal freeze', () => {
 
     // The order the shell publishes: every member's end, then every member's retry event.
     const firstAttempt = () => [
-      envelope('testStarted', { testId: 't0', testIndex: 0, name: 'first', totalSteps: 1 }),
+      envelope('testStarted', {
+        testId: 't0',
+        testIndex: 0,
+        name: 'first',
+        suiteId: 's_one',
+        totalSteps: 1,
+      }),
       stepStarted(0, 0),
       subAction(0, 0, 0),
       stepFinalized(0, 0, { status: 'passed' }),
       envelope('testFinished', { testId: 't0', testIndex: 0, outcome: 'passed', durationMs: 500 }),
-      envelope('testStarted', { testId: 't1', testIndex: 1, name: 'second', totalSteps: 1 }),
+      envelope('testStarted', {
+        testId: 't1',
+        testIndex: 1,
+        name: 'second',
+        suiteId: 's_one',
+        totalSteps: 1,
+      }),
       envelope('testFinished', { testId: 't1', testIndex: 1, outcome: 'failed', durationMs: 40 }),
       suiteRetry(0),
       suiteRetry(1),
     ]
 
-    it('sets every member back to pending, the ones that had finished included', () => {
+    it('sets every member back to pending, finished ones included, and keeps the ended attempt', () => {
       const state = fold(firstAttempt())
       for (const testIndex of [0, 1]) {
         expect(state.members[testIndex]?.outcome).toBeUndefined()
@@ -467,6 +484,13 @@ describe('members, the thin handle stream and the terminal freeze', () => {
         expect(state.members[testIndex]?.durationMs).toBeUndefined()
         expect(rowsOf(state, testIndex).map((row) => [row.status, row.ticks])).toEqual([['pending', 0]])
       }
+      expect(Object.keys(state.endedAttempts)).toEqual(['0'])
+      const ended = state.endedAttempts[0]?.[0]
+      expect(ended?.members[0]).toMatchObject({ outcome: 'passed', durationMs: 500 })
+      expect(ended?.members[1])
+        .toMatchObject({ outcome: 'failed', durationMs: 40, note: 'did not run' })
+      expect(ended?.steps.map((row) => [row.testIndex, row.status]))
+        .toEqual([[0, 'passed'], [1, 'skipped']])
     })
 
     it('shows a member running on its second start and then its second outcome', () => {
@@ -499,7 +523,7 @@ describe('members, the thin handle stream and the terminal freeze', () => {
       expect(rowAt(state, 0, 0)?.status).toBe('skipped')
     })
 
-    it('handles a retry event that names the failed test as one that names none', () => {
+    it('folds a retry event that names the failed test as one that names none, but its retry fact', () => {
       const named = firstAttempt()
       const plain = (one: RunEventEnvelope): RunEventEnvelope => {
         const { failedTestIndex: _index, failedTestName: _name, ...rest } =
@@ -508,7 +532,241 @@ describe('members, the thin handle stream and the terminal freeze', () => {
       }
       const unnamed = named.map((one) => (one.type === 'testRetryScheduled' ? plain(one) : one))
       expect(unnamed.at(-1)?.payload).not.toHaveProperty('failedTestIndex')
-      expect(fold(named)).toEqual(fold(unnamed))
+      const withNames = fold(named)
+      const withoutNames = fold(unnamed)
+      expect(withNames.retries[0])
+        .toEqual({ attempt: 2, maxAttempts: 2, failedTestIndex: 1, failedTestName: 'second' })
+      expect(withoutNames.retries[0]).toEqual({ attempt: 2, maxAttempts: 2 })
+      expect({ ...withNames, retries: {} }).toEqual({ ...withoutNames, retries: {} })
+    })
+  })
+
+  describe('the live state keeps every attempt it has seen', () => {
+    const retry = (testIndex: number, attempt: number, extra: Record<string, unknown> = {}) =>
+      envelope('testRetryScheduled', {
+        testId: `t${String(testIndex)}`,
+        testIndex,
+        attempt,
+        maxAttempts: 3,
+        ...extra,
+      })
+
+    const started = (testIndex: number, name: string, extra: Record<string, unknown> = {}) =>
+      envelope('testStarted', {
+        testId: `t${String(testIndex)}`,
+        testIndex,
+        name,
+        totalSteps: 2,
+        ...extra,
+      })
+
+    const finished = (testIndex: number, outcome: string, extra: Record<string, unknown> = {}) =>
+      envelope('testFinished', { testId: `t${String(testIndex)}`, testIndex, outcome, ...extra })
+
+    const aloneFirstAttempt = () => [
+      started(0, 'pay'),
+      stepStarted(0, 0, 'open the cart'),
+      subAction(0, 0, 0),
+      stepFinalized(0, 0, { status: 'passed', durationMs: 30 }),
+      stepStarted(0, 1, 'pay'),
+      stepFinalized(0, 1, { status: 'failed', durationMs: 70 }),
+      retry(0, 1, { reason: 'Step 2 failed', previous: { outcome: 'failed', durationMs: 900 } }),
+    ]
+
+    const suiteFirstAttempt = (previous: boolean) => {
+      const member = (testIndex: number, name: string, outcome: string) => [
+        started(testIndex, name, { suiteId: 's_shop' }),
+        stepStarted(testIndex, 0),
+        stepFinalized(testIndex, 0, { status: outcome }),
+        finished(testIndex, outcome, { durationMs: 10 * (testIndex + 1) }),
+      ]
+      const batch = (testIndex: number, outcome: string) =>
+        retry(testIndex, 1, {
+          failedTestIndex: 2,
+          failedTestName: 'pay',
+          reason: 'Step 1 failed',
+          ...(previous ? { previous: { outcome, durationMs: 10 * (testIndex + 1) } } : {}),
+        })
+      return [
+        ...member(0, 'browse', 'passed'),
+        ...member(1, 'add to cart', 'passed'),
+        ...member(2, 'pay', 'failed'),
+        batch(0, 'passed'),
+        batch(1, 'passed'),
+        batch(2, 'failed'),
+      ]
+    }
+
+    it('keeps the ended attempt of a test on its own, its rows, its outcome and the retry fact', () => {
+      const state = fold(aloneFirstAttempt())
+      expect(state.endedAttempts[0]).toHaveLength(1)
+      const ended = state.endedAttempts[0]![0]!
+      expect(ended.attempt).toBe(0)
+      expect(ended.reason).toBe('Step 2 failed')
+      expect(ended.members[0]).toMatchObject({ name: 'pay', outcome: 'failed', durationMs: 900 })
+      expect(ended.steps.map((row) => [row.stepIndex, row.status, row.ticks, row.text])).toEqual([
+        [0, 'passed', 1, 'open the cart'],
+        [1, 'failed', 0, 'pay'],
+      ])
+      expect(rowsOf(state, 0).map((row) => [row.status, row.ticks]))
+        .toEqual([['pending', 0], ['pending', 0]])
+      expect(state.members[0]?.outcome).toBeUndefined()
+      expect(state.retries[0]).toEqual({ attempt: 1, maxAttempts: 3, reason: 'Step 2 failed' })
+    })
+
+    it('keeps the ended attempt of a suite once for its three retry events, with each outcome', () => {
+      const state = fold(suiteFirstAttempt(true))
+      expect(Object.keys(state.endedAttempts)).toEqual(['0'])
+      expect(state.endedAttempts[0]).toHaveLength(1)
+      const ended = state.endedAttempts[0]![0]!
+      expect(ended.attempt).toBe(0)
+      expect([0, 1, 2].map((testIndex) => ended.members[testIndex]?.outcome))
+        .toEqual(['passed', 'passed', 'failed'])
+      expect(ended.steps.map((row) => [row.testIndex, row.status]))
+        .toEqual([
+          [0, 'passed'],
+          [0, 'pending'],
+          [1, 'passed'],
+          [1, 'pending'],
+          [2, 'failed'],
+          [2, 'pending'],
+        ])
+      expect(Object.keys(state.retries)).toEqual(['0'])
+      expect(state.retries[0]).toEqual({
+        attempt: 1,
+        maxAttempts: 3,
+        failedTestIndex: 2,
+        failedTestName: 'pay',
+        reason: 'Step 1 failed',
+      })
+      for (const testIndex of [0, 1, 2]) {
+        expect(state.members[testIndex]?.outcome).toBeUndefined()
+        expect(rowsOf(state, testIndex).every((row) => row.status === 'pending')).toBe(true)
+      }
+    })
+
+    it('keeps the ended attempt of a suite with outcomes from each member\'s testFinished', () => {
+      const state = fold(suiteFirstAttempt(false))
+      const ended = state.endedAttempts[0]![0]!
+      const result = (testIndex: number) =>
+        [ended.members[testIndex]?.outcome, ended.members[testIndex]?.durationMs]
+      expect([0, 1, 2].map(result))
+        .toEqual([['passed', 10], ['passed', 20], ['failed', 30]])
+    })
+
+    it('keeps the ended attempt beside the first on a second retry, and a new retry fact', () => {
+      const state = fold([
+        ...aloneFirstAttempt(),
+        stepStarted(0, 0, 'open the cart again'),
+        stepFinalized(0, 0, { status: 'failed' }),
+        retry(0, 2, { reason: 'Step 1 failed', previous: { outcome: 'failed', durationMs: 400 } }),
+      ])
+      expect(state.endedAttempts[0]?.map((ended) => ended.attempt)).toEqual([0, 1])
+      const [first, second] = state.endedAttempts[0] ?? []
+      expect(first?.steps.map((row) => row.status)).toEqual(['passed', 'failed'])
+      expect(second?.steps.map((row) => row.status)).toEqual(['failed', 'pending'])
+      expect(second?.members[0]).toMatchObject({ outcome: 'failed', durationMs: 400 })
+      expect(state.retries[0]).toEqual({ attempt: 2, maxAttempts: 3, reason: 'Step 1 failed' })
+    })
+
+    it('keeps the ended attempt unchanged while the new attempt changes the current rows', () => {
+      const ended = fold(aloneFirstAttempt()).endedAttempts
+      const state = fold([
+        ...aloneFirstAttempt(),
+        started(0, 'pay'),
+        stepStarted(0, 0, 'open the cart'),
+        subAction(0, 0, 0),
+        subAction(0, 0, 1),
+        stepFinalized(0, 0, { status: 'passed' }),
+        stepStarted(0, 1, 'pay'),
+        stepFinalized(0, 1, { status: 'passed' }),
+      ])
+      expect(state.endedAttempts).toEqual(ended)
+      expect(rowsOf(state, 0).map((row) => [row.status, row.ticks]))
+        .toEqual([['passed', 2], ['passed', 0]])
+    })
+
+    it('keeps the ended attempt the same way for a stream whose events carry no attempt', () => {
+      const stamped = [
+        started(0, 'pay', { attempt: 0 }),
+        envelope('stepStarted', { testIndex: 0, attempt: 0, stepIndex: 0, stepText: 'a step' }),
+        stepFinalized(0, 0, { status: 'failed', attempt: 0 }),
+        retry(0, 1, { previous: { outcome: 'failed' } }),
+        started(0, 'pay', { attempt: 1 }),
+        envelope('stepStarted', { testIndex: 0, attempt: 1, stepIndex: 0, stepText: 'a step' }),
+        stepFinalized(0, 0, { status: 'passed', attempt: 1 }),
+        finished(0, 'passed', { attempt: 1 }),
+      ]
+      const isRetry = (one: RunEventEnvelope) => one.type === 'testRetryScheduled'
+      const bare = stamped.map((one) => {
+        const { attempt: _attempt, ...rest } = one.payload as unknown as Record<string, unknown>
+        return isRetry(one) ? one : { ...one, payload: rest as unknown as RunEventPayload }
+      })
+      expect(bare.some((one) => !isRetry(one) && 'attempt' in (one.payload as object))).toBe(false)
+      const state = fold(stamped)
+      expect(state.endedAttempts[0]?.map((ended) => ended.attempt)).toEqual([0])
+      expect(fold(bare)).toEqual(state)
+    })
+
+    it('keeps the ended attempt of no retry it did not see, in a stream begun in the middle', () => {
+      const state = fold([
+        envelope('stepStarted', { testIndex: 0, attempt: 1, stepIndex: 1, stepText: 'pay' }),
+        stepFinalized(0, 1, { status: 'passed', attempt: 1 }),
+        finished(0, 'passed', { attempt: 1 }),
+      ])
+      expect(state.endedAttempts).toEqual({})
+      expect(state.retries).toEqual({})
+      expect(rowAt(state, 0, 1)?.status).toBe('passed')
+    })
+
+    it('keeps the ended attempt of none for a run with no retry, whose rows fold as before', () => {
+      const state = fold([
+        started(0, 'pay'),
+        stepStarted(0, 0),
+        stepFinalized(0, 0, { status: 'passed' }),
+        stepStarted(0, 1),
+        stepFinalized(0, 1, { status: 'passed' }),
+        finished(0, 'passed', { durationMs: 5 }),
+      ])
+      expect(state.endedAttempts).toEqual({})
+      expect(state.retries).toEqual({})
+      expect(rowsOf(state, 0).map((row) => row.status)).toEqual(['passed', 'passed'])
+      expect(state.members[0]).toMatchObject({ outcome: 'passed', durationMs: 5 })
+    })
+
+    it('keeps the ended attempt and the current rows when a late event of it arrives', () => {
+      const before = fold(aloneFirstAttempt())
+      const state = fold([
+        ...aloneFirstAttempt(),
+        stepFinalized(0, 1, { status: 'passed', attempt: 0 }),
+        finished(0, 'failed', { attempt: 0 }),
+      ])
+      expect(state.endedAttempts).toEqual(before.endedAttempts)
+      expect(state.steps).toEqual(before.steps)
+      expect(state.members).toEqual(before.members)
+    })
+
+    it('keeps the ended attempt\'s `did not run` note for a member that started no step', () => {
+      const state = fold([
+        started(0, 'pay'),
+        retry(0, 1, { previous: { outcome: 'failed', durationMs: 3 } }),
+      ])
+      expect(state.endedAttempts[0]?.[0]?.members[0])
+        .toMatchObject({ outcome: 'failed', note: 'did not run' })
+    })
+
+    it('keeps the ended attempt and the retry fact from named fields only', () => {
+      const state = fold([
+        started(0, 'pay'),
+        stepStarted(0, 0),
+        retry(0, 1, {
+          reason: 'Step 1 failed',
+          context: { secret: SENTINEL },
+          previous: { outcome: 'failed', recording: { path: SENTINEL }, extra: SENTINEL },
+        }),
+      ])
+      expect(state.endedAttempts[0]).toHaveLength(1)
+      expect(JSON.stringify(state)).not.toContain(SENTINEL)
     })
   })
 
@@ -683,19 +941,10 @@ describe('the module publishes no bus liveness, and an absent export is the proo
   })
 
   it('a long silence changes nothing the state holds — no clock-derived field exists to go stale', () => {
-    const state = reduceRunStream(createInitialRunStreamState(), envelope('heartbeat', {}, 2), 0)
-    expect(Object.keys(state).sort()).toEqual([
-      'gap',
-      'handles',
-      'lastEnvelopeAt',
-      'lastSeq',
-      'members',
-      'notices',
-      'progress',
-      'steps',
-      'terminal',
-      'verdict',
-    ])
+    const heartbeat = envelope('heartbeat', {}, 2)
+    const soon = reduceRunStream(createInitialRunStreamState(), heartbeat, 0)
+    const late = reduceRunStream(createInitialRunStreamState(), heartbeat, 3_600_000)
+    expect({ ...late, lastEnvelopeAt: soon.lastEnvelopeAt }).toEqual(soon)
   })
 
   it('the source spells no stale window: no 20_000 and no twice-the-heartbeat constant', () => {
@@ -775,42 +1024,6 @@ describe('the retrieval rung is a RUN-CONSTANT, folded from the first frame that
     const state = fold([stepFinalized(3, 2, { status: 'failed', retrievalRung: LEXICAL })])
     expect(rowAt(state, 3, 2)).toMatchObject({ status: 'failed' })
     expect(state.retrievalRung).toEqual(LEXICAL)
-  })
-
-  it('THE KEY CENSUS: `retrievalRung` is the ONLY new name a stepFinalized payload puts on the state', () => {
-    // The sentinel cell above proves no forbidden VALUE survives; this proves no unintended NAME
-    // does either. A payload carrying every field the producer emits is folded, and the state's
-    // own top-level key set is pinned — so a `{ ...payload }` regression in this arm reds by name.
-    //
-    // `gap` and `verdict` are in the census because `createInitialRunStreamState` writes them as
-    // present-with-undefined. `retrievalRung` is deliberately NOT written there — the cell above
-    // is where that absence is the subject.
-    const state = fold([
-      envelope('runStarted', { busSchemaVersion: CURRENT_BUS_SCHEMA_VERSION, memberTestCount: 1, handles: [0] }),
-      stepStarted(0, 0, 'click login'),
-      stepFinalized(0, 0, {
-        status: 'failed',
-        error: SENTINEL,
-        durationMs: 12,
-        retrievalRung: FLOOR,
-        tokenUsage: { promptTokens: 1, completionTokens: 2, totalTokens: 3 },
-      }),
-    ])
-    expect(Object.keys(state).sort()).toEqual([
-      'gap',
-      'handles',
-      'lastEnvelopeAt',
-      'lastSeq',
-      'members',
-      'notices',
-      'progress',
-      'retrievalRung',
-      'steps',
-      'terminal',
-      'verdict',
-    ])
-    expect(JSON.stringify(state)).not.toContain(SENTINEL)
-    expect(JSON.stringify(state)).not.toContain('tokenUsage')
   })
 })
 

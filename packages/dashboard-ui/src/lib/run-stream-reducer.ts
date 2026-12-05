@@ -64,6 +64,25 @@ export interface MemberRow {
   note?: string
   /** Whether any `stepStarted` for this member was ever observed. Decides {@link DID_NOT_RUN_NOTE}. */
   sawStepStarted: boolean
+  // Members sharing a suite id side by side are one unit, retried as one.
+  suiteId?: string
+}
+
+// An attempt of a unit that a seen retry event closed: its members and rows as they ended.
+export interface EndedAttempt {
+  attempt: number
+  members: Readonly<Record<number, MemberRow>>
+  steps: readonly LiveStepRow[]
+  reason?: string
+}
+
+// The newest retry event of a unit, reduced to what the retry line says.
+export interface RetryFact {
+  attempt: number
+  maxAttempts: number
+  failedTestIndex?: number
+  failedTestName?: string
+  reason?: string
 }
 
 // A member stream can begin with a terminal event, so a member with no steps says it did not run.
@@ -111,12 +130,17 @@ export interface RunStreamState {
   gap?: RunStreamGap
   // Run-constant, so the first carrying frame wins; absent, never nulled, until one arrives.
   retrievalRung?: RecordedRetrievalRung
+  // By unit handle, its first member's test index. `members` and `steps` stay the running attempt.
+  endedAttempts: Readonly<Record<number, readonly EndedAttempt[]>>
+  retries: Readonly<Record<number, RetryFact>>
 }
 
 export function createInitialRunStreamState(): RunStreamState {
   return {
     members: {},
     steps: [],
+    endedAttempts: {},
+    retries: {},
     handles: undefined,
     lastEnvelopeAt: undefined,
     lastSeq: 0,
@@ -193,6 +217,129 @@ function withoutProgress(
 const rowIndexOf = (rows: readonly LiveStepRow[], testIndex: number, stepIndex: number): number =>
   rows.findIndex((row) => row.testIndex === testIndex && row.stepIndex === stepIndex)
 
+const suiteIdOf = (value: unknown, existing: string | undefined): string | undefined =>
+  typeof value === 'string' ? value : existing
+
+function unitOf(members: Readonly<Record<number, MemberRow>>, testIndex: number): number[] {
+  const suiteId = members[testIndex]?.suiteId
+  if (suiteId === undefined) return [testIndex]
+  const inSuite = (index: number) => members[index]?.suiteId === suiteId
+  let first = testIndex
+  while (inSuite(first - 1)) first -= 1
+  let last = testIndex
+  while (inSuite(last + 1)) last += 1
+  return Array.from({ length: last - first + 1 }, (_, offset) => first + offset)
+}
+
+// An event stamped with an attempt the unit already ended changes nothing the page shows.
+function isFromEndedAttempt(state: RunStreamState, testIndex: number, attempt: unknown): boolean {
+  if (typeof attempt !== 'number') return false
+  const running = state.retries[unitOf(state.members, testIndex)[0]!]?.attempt
+  return running !== undefined && attempt < running
+}
+
+function retryFactOf(payload: TestRetryScheduledPayload): RetryFact {
+  return {
+    attempt: payload.attempt,
+    maxAttempts: payload.maxAttempts,
+    ...(typeof payload.failedTestIndex === 'number'
+      ? { failedTestIndex: payload.failedTestIndex }
+      : {}),
+    ...(typeof payload.failedTestName === 'string'
+      ? { failedTestName: payload.failedTestName }
+      : {}),
+    ...(typeof payload.reason === 'string' ? { reason: payload.reason } : {}),
+  }
+}
+
+function endedMember(member: MemberRow, payload: TestRetryScheduledPayload): MemberRow {
+  const previous = payload.previous
+  if (previous === undefined) return member
+  return {
+    ...member,
+    outcome: previous.outcome,
+    durationMs: typeof previous.durationMs === 'number' ? previous.durationMs : member.durationMs,
+    note: member.sawStepStarted ? undefined : DID_NOT_RUN_NOTE,
+  }
+}
+
+function closeAttempt(base: RunStreamState, payload: TestRetryScheduledPayload): RunStreamState {
+  const unit = unitOf(base.members, payload.testIndex)
+  const handle = unit[0]!
+  const inUnit = (testIndex: number) => unit.includes(testIndex)
+  const ended: Record<number, MemberRow> = {}
+  const members: Record<number, MemberRow> = { ...base.members }
+  for (const testIndex of unit) {
+    const member = base.members[testIndex]
+    if (member === undefined && testIndex !== payload.testIndex) continue
+    const current = memberFor(base, testIndex)
+    ended[testIndex] = testIndex === payload.testIndex ? endedMember(current, payload) : current
+    members[testIndex] = {
+      ...current,
+      outcome: undefined,
+      durationMs: undefined,
+      note: undefined,
+      sawStepStarted: false,
+    }
+  }
+  const attempt: EndedAttempt = {
+    attempt: payload.attempt - 1,
+    members: ended,
+    steps: base.steps.filter((row) => inUnit(row.testIndex)),
+    ...(typeof payload.reason === 'string' ? { reason: payload.reason } : {}),
+  }
+  return {
+    ...base,
+    members,
+    steps: base.steps.map((row) =>
+      inUnit(row.testIndex)
+        ? {
+            ...row,
+            status: 'pending' as StepStatus,
+            ticks: 0,
+            lastTickAt: undefined,
+            startedAt: undefined,
+            durationMs: undefined,
+          }
+        : row,
+    ),
+    endedAttempts: {
+      ...base.endedAttempts,
+      [handle]: [...(base.endedAttempts[handle] ?? []), attempt],
+    },
+    retries: { ...base.retries, [handle]: retryFactOf(payload) },
+  }
+}
+
+// The later events of a suite's batch only bring their own member's result to the closed attempt.
+function fillClosedAttempt(
+  base: RunStreamState,
+  payload: TestRetryScheduledPayload,
+  handle: number,
+): RunStreamState {
+  const ended = base.endedAttempts[handle] ?? []
+  const last = ended.at(-1)
+  if (last === undefined || last.attempt !== payload.attempt - 1) return base
+  if (payload.previous === undefined) return base
+  const member = last.members[payload.testIndex] ?? memberFor(base, payload.testIndex)
+  const filled: EndedAttempt = {
+    ...last,
+    members: { ...last.members, [payload.testIndex]: endedMember(member, payload) },
+  }
+  return {
+    ...base,
+    endedAttempts: { ...base.endedAttempts, [handle]: [...ended.slice(0, -1), filled] },
+  }
+}
+
+const MEMBER_EVENT_TYPES: ReadonlySet<string> = new Set([
+  'testStarted',
+  'stepStarted',
+  'stepFinalized',
+  'subActionRecorded',
+  'testFinished',
+])
+
 // The default arm moves only `lastSeq` and `lastEnvelopeAt`; chips belong to the durable surface.
 export function reduceRunStream(state: RunStreamState, envelope: RunEventEnvelope, now: number): RunStreamState {
   // Every envelope is activity, whatever it says — that is what makes the bus `heartbeat` count.
@@ -206,6 +353,11 @@ export function reduceRunStream(state: RunStreamState, envelope: RunEventEnvelop
 
   // After `runFinished` nothing reopens a row, but seq keeps counting so a reattach resumes right.
   if (state.terminal) return base
+
+  if (MEMBER_EVENT_TYPES.has(envelope.type)) {
+    const { testIndex, attempt } = envelope.payload as { testIndex: number; attempt?: unknown }
+    if (isFromEndedAttempt(base, testIndex, attempt)) return base
+  }
 
   switch (envelope.type) {
     case 'runStarted': {
@@ -223,6 +375,7 @@ export function reduceRunStream(state: RunStreamState, envelope: RunEventEnvelop
         testIndex: payload.testIndex,
         name: payload.name,
         totalSteps: payload.totalSteps,
+        suiteId: suiteIdOf(payload.suiteId, existing.suiteId),
       }
       // Untrusted JSON: only string entries are read, and rows stay capped at `totalSteps`.
       const stepTexts: unknown = payload.stepTexts
@@ -329,6 +482,7 @@ export function reduceRunStream(state: RunStreamState, envelope: RunEventEnvelop
         outcome: payload.outcome,
         durationMs: payload.durationMs,
         note: existing.sawStepStarted ? undefined : DID_NOT_RUN_NOTE,
+        suiteId: suiteIdOf(payload.suiteId, existing.suiteId),
       }
       // Rows pre-populated from `totalSteps` for a member that never started one are `skipped`,
       // not left `pending` under a finished member — a pending row on a finished test reads as
@@ -370,27 +524,13 @@ export function reduceRunStream(state: RunStreamState, envelope: RunEventEnvelop
 
     case 'testRetryScheduled': {
       const payload = envelope.payload as TestRetryScheduledPayload
-      // The attempt's accumulated rows are cleared rather than appended to: the next attempt
-      // re-emits the same `(testIndex, stepIndex)` coordinates, and a subscriber that kept both
-      // would double-count a run that in fact ran the step once more. A member that had finished
-      // is reset too, so nothing of the abandoned attempt decides its next ending.
-      const member: MemberRow = {
-        ...memberFor(base, payload.testIndex),
-        testIndex: payload.testIndex,
-        outcome: undefined,
-        durationMs: undefined,
-        note: undefined,
-        sawStepStarted: false,
-      }
-      return {
-        ...base,
-        members: withMember(base, member),
-        steps: base.steps.map((row) =>
-          row.testIndex === payload.testIndex
-            ? { ...row, status: 'pending' as StepStatus, ticks: 0, lastTickAt: undefined, startedAt: undefined, durationMs: undefined }
-            : row,
-        ),
-      }
+      // The ended attempt moves to `endedAttempts` and the current rows start over: the next
+      // attempt re-emits the same `(testIndex, stepIndex)` coordinates. A suite publishes one
+      // event per member with the same attempt, and only the first of them opens the new attempt.
+      const handle = unitOf(base.members, payload.testIndex)[0]!
+      const running = base.retries[handle]?.attempt
+      if (running === undefined || payload.attempt > running) return closeAttempt(base, payload)
+      return fillClosedAttempt(base, payload, handle)
     }
 
     case 'verdict': {
