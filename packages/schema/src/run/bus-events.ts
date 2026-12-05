@@ -137,6 +137,8 @@ export interface TestFinishedPayload {
   outcome: MemberTestOutcome
   // From the runner's `TestResult`, not `PerTestOutcome`; `failureSummary` is masked at the sink.
   durationMs?: number
+  // The last attempt's own duration, set when `durationMs` spans several attempts.
+  attemptDurationMs?: number
   failureSummary?: string
   retryCount?: number
   recording?: RecordingEntry

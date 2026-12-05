@@ -514,6 +514,7 @@ export function startRun(config: RunConfig): RunSession {
         projectTestFinished(perTest, mask, {
           attempt: memberAttempt,
           durationMs: result.duration,
+          attemptDurationMs: result.lastAttemptDuration,
           failureSummary: result.failureSummary,
           retryCount: result.retryCount,
           ...(result.recording !== undefined ? { recording: result.recording } : {}),

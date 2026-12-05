@@ -404,9 +404,21 @@ describe('projectTestFinished widened fields (durationMs/failureSummary/retryCou
     expect(JSON.parse(JSON.stringify(payload))).toEqual(payload)
   })
 
+  it("carries the last attempt's own duration beside a duration that spans every attempt", () => {
+    const payload = projectTestFinished(makePerTestOutcome(), mask, {
+      durationMs: 4200,
+      attemptDurationMs: 1300,
+      retryCount: 1,
+    })
+    expect(payload.durationMs).toBe(4200)
+    expect(payload.attemptDurationMs).toBe(1300)
+    expect(JSON.parse(JSON.stringify(payload))).toEqual(payload)
+  })
+
   it('omits the widened fields when the optional inputs are absent (no undefined holes)', () => {
     const payload = projectTestFinished(makePerTestOutcome(), mask)
     expect(payload).not.toHaveProperty('durationMs')
+    expect(payload).not.toHaveProperty('attemptDurationMs')
     expect(payload).not.toHaveProperty('failureSummary')
     expect(payload).not.toHaveProperty('retryCount')
     expect(JSON.parse(JSON.stringify(payload))).toEqual(payload)

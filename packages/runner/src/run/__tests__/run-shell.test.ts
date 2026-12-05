@@ -1425,6 +1425,47 @@ describe('enriched testStarted / testFinished payloads', () => {
     expect(JSON.stringify(payload)).not.toContain(SECRET)
   })
 
+  it("testFinished carries the last attempt's own duration for a test run on its own that ran again", async () => {
+    const retried: TestResult = { ...passResult('a'), duration: 900, retryCount: 1, lastAttemptDuration: 400 }
+    const session = startRun(baseConfig({
+      members: [
+        { testId: 'a', name: 'test a', filePath: 'a.test.ts' },
+        { testId: 'b', name: 'test b', filePath: 'b.test.ts' },
+      ],
+      executor: scriptedExecutor({ a: retried }, []),
+    }))
+    const events = drain(session)
+    await done(session)
+
+    const finished = events
+      .filter(e => e.type === 'testFinished')
+      .map(e => e.payload as TestFinishedPayload)
+    expect(finished[0]).toMatchObject({ testId: 'a', durationMs: 900, attemptDurationMs: 400 })
+    expect(finished[1].testId).toBe('b')
+    expect(finished[1]).not.toHaveProperty('attemptDurationMs')
+  })
+
+  it('testFinished carries no attempt duration of its own for a suite member run again with its suite', async () => {
+    let attempts = 0
+    const session = startRun(baseConfig({
+      members: ['a', 'b'].map(id => ({
+        testId: id, name: `test ${id}`, filePath: `${id}.test.ts`,
+        failFastGroup: 'suite', exclusiveLane: 'suite-lane',
+      })),
+      executor: async (member) =>
+        member.testId === 'b' && attempts++ === 0 ? failResult('b') : passResult(member.testId),
+      groupAttempts: { retriesFor: () => 1, async restart() {} },
+    }))
+    const events = drain(session)
+    await done(session)
+
+    const finished = events
+      .filter(e => e.type === 'testFinished')
+      .map(e => e.payload as TestFinishedPayload)
+    expect(finished.map(p => p.testId)).toEqual(['a', 'b', 'a', 'b'])
+    for (const payload of finished) expect(payload).not.toHaveProperty('attemptDurationMs')
+  })
+
   it('testFinished carries the result\'s infrastructure outcome with its message masked, and the handoff loads', async () => {
     const sentence = `Remote grid ended the session while this test ran with ${SECRET}.`
     const result: TestResult = {
