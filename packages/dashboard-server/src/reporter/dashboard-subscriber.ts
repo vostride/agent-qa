@@ -106,7 +106,7 @@ export function createDashboardRunIngest(deps: DashboardRunIngestDeps): Dashboar
 
   /** The primary DB row id lifecycle status/finalize writes target. */
   let runId: string | undefined
-  /** `stepStarted.stepText` cached per `testIndex:stepIndex` for the step-row name. */
+  /** `stepStarted.stepText` cached per `testIndex:attempt:stepIndex` for the step-row name. */
   const stepNames = new Map<string, string>()
   // A terminal replay/replacement updates one handle, never adds another attempt's work.
   const memberDurations = new Map<number, number | undefined>()
@@ -432,26 +432,28 @@ export function createDashboardRunIngest(deps: DashboardRunIngestDeps): Dashboar
       : Date.now() - startedAtMs // Preserve the legacy fallback when execution timing is missing.
   }
 
-  function stepNameKey(testIndex: number, stepIndex: number): string {
-    return `${String(testIndex)}:${String(stepIndex)}`
+  function stepNameKey(testIndex: number, attempt: number, stepIndex: number): string {
+    return `${String(testIndex)}:${String(attempt)}:${String(stepIndex)}`
   }
 
   function handleStepStarted(payload: StepStartedPayload): void {
     const stepText = readString(payload.stepText)
     if (stepText === undefined) return
-    stepNames.set(stepNameKey(payload.testIndex, payload.stepIndex), stepText)
+    const attempt = currentAttempt(payload.testIndex, payload.attempt)
+    stepNames.set(stepNameKey(payload.testIndex, attempt, payload.stepIndex), stepText)
   }
 
   // The payload verbatim; `status` keeps its own word, and `stepText` needs a `stepStarted`.
   function handleStepFinalized(payload: StepFinalizedPayload): void {
     const id = targetForTest(payload)
     if (!id) return
-    const stepText = stepNames.get(stepNameKey(payload.testIndex, payload.stepIndex))
+    const attempt = currentAttempt(payload.testIndex, payload.attempt)
+    const stepText = stepNames.get(stepNameKey(payload.testIndex, attempt, payload.stepIndex))
     try {
       db.insertRunStep({
         runId: id,
         testIndex: payload.testIndex,
-        attempt: currentAttempt(payload.testIndex, payload.attempt),
+        attempt,
         stepIndex: payload.stepIndex,
         ...(stepText === undefined ? {} : { stepText }),
         cacheStatus: payload.cacheStatus,
@@ -507,10 +509,15 @@ export function createDashboardRunIngest(deps: DashboardRunIngestDeps): Dashboar
     if (!id) return
     const kind = payload.kind
     const hookExecutionId = readString(payload.hookExecutionId) ?? `hook-${now()}-${String(idlessHookRows++)}`
+    // A run-scoped hook outside any member has an attempt only when its event carries one.
+    const attempt = payload.testIndex === undefined
+      ? payload.attempt
+      : currentAttempt(payload.testIndex, payload.attempt)
     try {
-      // The run is in the key: `execution_logs.id` is unique database-wide and hook ids repeat.
+      // The run and the attempt are in the key: `execution_logs.id` is unique database-wide, hook
+      // ids repeat across runs, and a hook's execution id starts again in every attempt.
       db.insertExecutionLog({
-        id: `${id}:${hookExecutionId}`,
+        id: attempt === undefined ? `${id}:${hookExecutionId}` : `${id}:${String(attempt)}:${hookExecutionId}`,
         runId: id,
         type: kind === 'appium-script' || kind === 'runjs' ? kind : 'hook',
         name: readString(payload.hookName) ?? 'hook',
@@ -524,6 +531,7 @@ export function createDashboardRunIngest(deps: DashboardRunIngestDeps): Dashboar
         // Absent stays NULL: a run-scoped hook is a real state, not handle 0.
         ...(payload.testIndex === undefined ? {} : { testIndex: payload.testIndex }),
         ...(payload.stepIndex === undefined ? {} : { stepIndex: payload.stepIndex }),
+        ...(attempt === undefined ? {} : { attempt }),
       })
     } catch {
       // Hook rows are progress detail — same non-darkening rule as step rows.
@@ -531,9 +539,9 @@ export function createDashboardRunIngest(deps: DashboardRunIngestDeps): Dashboar
   }
 
   // Resets only this handle's member row, a member that had finished included, after its ended
-  // attempt is kept on its own row; the last attempt's `testFinished` counts. `attempts` counts
-  // the member's own failed attempts, so a suite retry raises it only for the member it names as
-  // failed.
+  // attempt is kept on its own row; the last attempt's `testFinished` counts. The ended attempt's
+  // step, sub-action and hook rows stay under its number. `attempts` counts the member's own
+  // failed attempts, so a suite retry raises it only for the member it names as failed.
   function handleTestRetryScheduled(payload: TestRetryScheduledPayload): void {
     const id = targetForTest(payload)
     if (!id) return
@@ -564,17 +572,12 @@ export function createDashboardRunIngest(deps: DashboardRunIngestDeps): Dashboar
       if (shownSummary === payload.testIndex) {
         db.updateRun(id, { failureSummary: [...memberFailureSummaries.values()].at(-1) ?? null })
       }
-      db.deleteMemberProjection(id, payload.testIndex)
       db.clearRunMemberOutcome(id, payload.testIndex)
       if (failedHere) {
         db.incrementRunMemberAttempts(id, payload.testIndex)
       }
     } catch {
       // Same non-darkening rule.
-    }
-    const prefix = `${String(payload.testIndex)}:`
-    for (const key of stepNames.keys()) {
-      if (key.startsWith(prefix)) stepNames.delete(key)
     }
   }
 

@@ -253,7 +253,7 @@ describe('hook log rows are kept per run', () => {
     expect(db.getExecutionLogs({ runId: RUN_A }).map((log) => log.name).sort()).toEqual(['first-hook', 'second-hook'])
   })
 
-  it("a retried member keeps only the final attempt's inline and setup hook rows", async () => {
+  it("the hook log route returns every attempt's hook rows of a retried member, each with its attempt", async () => {
     const ingest = createDashboardRunIngest({
       db,
       sourceSnapshot: { kind: 'test', testId: TEST_ID, name: 'Hooked test', filePath: 'tests/hooked.yaml', loadStatus: 'loaded' },
@@ -283,16 +283,21 @@ describe('hook log rows are kept per run', () => {
     })
     ingest.handler(inline('failed'))
     ingest.handler(ev(RUN_A, 'testRetryScheduled', { testId: TEST_ID, testIndex: 0, attempt: 1, maxAttempts: 2 }))
-    expect(db.getExecutionLogs({ runId: RUN_A })).toEqual([])
-    // Each attempt runs the member's setup hooks again.
+    // Each attempt runs the member's setup hooks again, with the same execution ids.
     await runHook(SEED_HOOK, emit, { phase: 'setup', scope: 'test', testIndex: 0 })
     ingest.handler(inline('passed'))
     ingest.handler(ev(RUN_A, 'testFinished', { testId: TEST_ID, testIndex: 0, outcome: 'passed', durationMs: 400 }))
 
-    const logs = db.getExecutionLogs({ runId: RUN_A })
-    const inlineRows = logs.filter((log) => log.phase === 'inline' && log.testIndex === 0 && log.stepIndex === 0)
-    expect(inlineRows.map((log) => [log.status, log.stdout])).toEqual([['passed', 'attempt passed']])
-    expect(logs.filter((log) => log.phase === 'setup').map((log) => [log.name, log.status, log.testIndex]))
-      .toEqual([['seed-db', 'passed', 0]])
+    const response = await invoke(createRouter({ db }), `/api/runs/${RUN_A}/execution-logs`)
+    expect(response.status).toBe(200)
+    const { logs } = JSON.parse(response.body) as {
+      logs: Array<{ phase: string; status: string; stdout: string; testIndex: number; attempt?: number }>
+    }
+    const rows = (phase: string) => logs
+      .filter((log) => log.phase === phase && log.testIndex === 0)
+      .map((log) => [log.attempt, log.status, log.stdout])
+      .sort((a, b) => Number(a[0]) - Number(b[0]))
+    expect(rows('setup')).toEqual([[0, 'passed', 'seed-db ran'], [1, 'passed', 'seed-db ran']])
+    expect(rows('inline')).toEqual([[0, 'failed', 'attempt failed'], [1, 'passed', 'attempt passed']])
   })
 })

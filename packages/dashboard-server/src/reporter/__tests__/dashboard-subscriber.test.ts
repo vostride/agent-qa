@@ -277,7 +277,7 @@ describe('createDashboardRunIngest', () => {
     expect(logs[0].testIndex).toBe(0)
   })
 
-  it('testRetryScheduled drops the abandoned attempt so step rows never duplicate', () => {
+  it("testRetryScheduled keeps both attempts' step rows, and the read lists each step once", () => {
     const runId = 'r_retried-alpha-bravo-charlie-delta-echo-foxtrot-golf-hotel-india'
     const ingest = createDashboardRunIngest({
       db,
@@ -296,19 +296,30 @@ describe('createDashboardRunIngest', () => {
     ingest.handler(ev('run-bus', 'stepStarted', { testIndex: 1, stepIndex: 0, stepText: 'Other step' }))
     ingest.handler(ev('run-bus', 'stepFinalized', stepFinalized({ testIndex: 1, durationMs: 30 })))
 
-    ingest.handler(ev('run-bus', 'testRetryScheduled', { testId: 't-1', testIndex: 0, attempt: 2, maxAttempts: 2 }))
-    ingest.handler(ev('run-bus', 'stepStarted', { testIndex: 0, stepIndex: 0, stepText: 'Login' }))
+    ingest.handler(ev('run-bus', 'testRetryScheduled', { testId: 't-1', testIndex: 0, attempt: 1, maxAttempts: 2 }))
+    ingest.handler(ev('run-bus', 'stepStarted', { testIndex: 0, stepIndex: 0, stepText: 'Login again' }))
     ingest.handler(ev('run-bus', 'stepFinalized', stepFinalized({ status: 'passed', durationMs: 90 })))
+    ingest.handler(ev('run-bus', 'stepFinalized', stepFinalized({ stepIndex: 1, status: 'passed', durationMs: 40 })))
     ingest.handler(ev('run-bus', 'testFinished', { testId: 't-1', testIndex: 0, outcome: 'passed', durationMs: 400 }))
+
+    const stored = db['db'].prepare(
+      'SELECT attempt, step_index, status FROM run_steps WHERE run_id = ? AND test_index = 0 ORDER BY attempt, step_index',
+    ).all(runId) as Array<{ attempt: number; step_index: number; status: string }>
+    expect(stored.map((row) => [row.attempt, row.step_index, row.status]))
+      .toEqual([[0, 0, 'failed'], [1, 0, 'passed'], [1, 1, 'passed']])
+    const storedSubActions = db['db'].prepare(
+      'SELECT attempt FROM run_sub_actions WHERE run_id = ? AND test_index = 0',
+    ).all(runId) as Array<{ attempt: number }>
+    expect(storedSubActions.map((row) => row.attempt)).toEqual([0])
 
     const rows = db.readRunDetailRows(runId)
     const memberSteps = (rows?.steps ?? []).filter((step) => step.testIndex === 0)
-    expect(memberSteps).toHaveLength(1)
+    expect(memberSteps.map((step) => step.stepIndex)).toEqual([0, 1])
     expect(memberSteps[0].status).toBe('passed')
-    expect(memberSteps[0].stepText).toBe('Login')
-    // The abandoned attempt's SUB-ACTIONS went with its steps.
+    // A step's name from the first attempt is not the second attempt's.
+    expect(memberSteps.map((step) => step.stepText)).toEqual(['Login again', undefined])
+    // The read lists the last attempt, which recorded no sub-action.
     expect((rows?.subActions ?? []).filter((one) => one.testIndex === 0)).toHaveLength(0)
-    // The OTHER member's history is untouched — the whole point of scoping the delete.
     expect((rows?.steps ?? []).filter((step) => step.testIndex === 1)).toHaveLength(1)
     // The attempt ordinal the member header renders.
     expect(rows?.members.find((member) => member.testIndex === 0)?.attempts).toBe(2)
@@ -651,7 +662,7 @@ describe('createDashboardRunIngest', () => {
       expect(healthy.run.failureSummary).toBe('Test 0 failed')
     })
 
-    it("replaces a member's setup and teardown hook rows with the next attempt's", () => {
+    it("keeps a member's setup and teardown hook rows of both attempts, each under its attempt", () => {
       const ingest = startRun()
       ingest.handler(started(0))
       ingest.handler(hook(0, 'setup', 'attempt 1 setup'))
@@ -659,14 +670,20 @@ describe('createDashboardRunIngest', () => {
       ingest.handler(failed(0))
 
       ingest.handler(retry(0, 0))
-      expect(hookRows(0)).toEqual([])
+      expect(hookRows(0)).toHaveLength(2)
 
       ingest.handler(hook(0, 'setup', 'attempt 2 setup'))
       ingest.handler(hook(0, 'teardown', 'attempt 2 teardown'))
 
-      expect(hookRows(0)).toEqual([
-        { phase: 'setup', stdout: 'attempt 2 setup' },
-        { phase: 'teardown', stdout: 'attempt 2 teardown' },
+      const rows = db.getExecutionLogs({ runId: retriedRunId })
+        .filter((log) => log.testIndex === 0)
+        .map((log) => ({ id: log.id, attempt: log.attempt, phase: log.phase, stdout: log.stdout }))
+        .sort((a, b) => a.id.localeCompare(b.id))
+      expect(rows).toEqual([
+        { id: `${retriedRunId}:0:hx-setup-0`, attempt: 0, phase: 'setup', stdout: 'attempt 1 setup' },
+        { id: `${retriedRunId}:0:hx-teardown-0`, attempt: 0, phase: 'teardown', stdout: 'attempt 1 teardown' },
+        { id: `${retriedRunId}:1:hx-setup-0`, attempt: 1, phase: 'setup', stdout: 'attempt 2 setup' },
+        { id: `${retriedRunId}:1:hx-teardown-0`, attempt: 1, phase: 'teardown', stdout: 'attempt 2 teardown' },
       ])
     })
 
@@ -692,7 +709,7 @@ describe('createDashboardRunIngest', () => {
       expect(steps.filter((step) => step.testIndex === 1)).toHaveLength(1)
     })
 
-    it("leaves the other suite's members alone when one suite of the run starts again", () => {
+    it("leaves the other suite's members alone, and keeps the restarted suite's hook rows, when one suite of the run starts again", () => {
       const ingest = startRun()
       for (const [testIndex, suiteIndex] of [[0, 0], [1, 0], [2, 1], [3, 1]]) {
         ingest.handler(started(testIndex, suiteIndex))
@@ -705,7 +722,7 @@ describe('createDashboardRunIngest', () => {
 
       for (const testIndex of [0, 1]) {
         expect(member(testIndex)?.outcome).toBeUndefined()
-        expect(hookRows(testIndex)).toEqual([])
+        expect(hookRows(testIndex)).toEqual([{ phase: 'setup', stdout: `setup ${String(testIndex)}` }])
       }
       for (const testIndex of [2, 3]) {
         expect(member(testIndex)?.outcome).toBe('passed')

@@ -939,13 +939,6 @@ export class DashboardDatabase {
     `).run(runId, testIndex)
   }
 
-  // Scoped to the handle: a retry drops its steps, sub-actions and hook rows; the member row stays.
-  deleteMemberProjection(runId: string, testIndex: number): void {
-    this.db.prepare('DELETE FROM run_steps WHERE run_id = ? AND test_index = ?').run(runId, testIndex)
-    this.db.prepare('DELETE FROM run_sub_actions WHERE run_id = ? AND test_index = ?').run(runId, testIndex)
-    this.db.prepare('DELETE FROM execution_logs WHERE run_id = ? AND test_index = ?').run(runId, testIndex)
-  }
-
   // `INSERT OR REPLACE`: a second write of the same step of the same attempt replaces the first,
   // and each attempt keeps its own row. Tokens stay NULL when absent, never 0.
   insertRunStep(step: {

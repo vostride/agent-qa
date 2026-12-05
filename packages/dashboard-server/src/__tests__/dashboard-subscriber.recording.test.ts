@@ -104,7 +104,7 @@ it('REC-SUB-OFFSET-MIRRORED: ordered rows retain zero and tied offsets verbatim'
   expect(rows?.subActions[3]).not.toHaveProperty('recordingOffsetMs')
 })
 
-it('REC-SUB-RETRY-DROPS: removes abandoned offsets and keeps only the final member entry', async () => {
+it("keeps both attempts' recording offsets, each under its attempt, and reads the final member entry", async () => {
   const { bus } = startBus()
   const testId = generateTestId()
   bus.publish('testStarted', { testIndex: 0, testId, name: 'Retry member' })
@@ -113,10 +113,10 @@ it('REC-SUB-RETRY-DROPS: removes abandoned offsets and keeps only the final memb
   for (const subActionIndex of [0, 1]) {
     bus.publish('subActionRecorded', { ...child, subActionIndex, recordingOffsetMs: 900 })
   }
-  bus.publish('testRetryScheduled', { testId, testIndex: 0, attempt: 2, maxAttempts: 2 })
-  const abandoned = await createDashboardRunDetailReader(db).read(runId)
-  expect(abandoned?.subActions.filter(row => row.testIndex === 0)).toEqual([])
-  expect(abandoned?.members[0]?.attempts).toBe(2)
+  bus.publish('testRetryScheduled', { testId, testIndex: 0, attempt: 1, maxAttempts: 2 })
+  const between = await createDashboardRunDetailReader(db).read(runId)
+  expect(between?.subActions.filter(row => row.testIndex === 0)).toEqual([])
+  expect(between?.members[0]?.attempts).toBe(2)
   bus.publish('subActionRecorded', { ...child, recordingOffsetMs: 0 })
   const finalEntry = RecordingEntrySchema.parse({ state: 'absent', reason: 'failed' })
   bus.publish('testFinished', { testIndex: 0, outcome: 'passed', recording: finalEntry })
@@ -126,6 +126,15 @@ it('REC-SUB-RETRY-DROPS: removes abandoned offsets and keeps only the final memb
     { ...child, recordingOffsetMs: 0 },
     { ...child, testIndex: 1, recordingOffsetMs: 55 },
   ])
+  const raw = createDashboardSqliteDatabase(dbPath)
+  try {
+    const kept = raw.prepare(`
+      SELECT attempt, sub_action_index, recording_offset_ms FROM run_sub_actions
+      WHERE run_id = ? AND test_index = 0 ORDER BY attempt, sub_action_index
+    `).all(runId) as Array<{ attempt: number; sub_action_index: number; recording_offset_ms: number }>
+    expect(kept.map(row => [row.attempt, row.sub_action_index, row.recording_offset_ms]))
+      .toEqual([[0, 0, 900], [0, 1, 900], [1, 0, 0]])
+  } finally { raw.close() }
 })
 
 it.each(['member', 'sub-action'] as const)(
