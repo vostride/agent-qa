@@ -1324,12 +1324,20 @@ export function composeCliLocalAgent(input: ComposeCliLocalAgentInput): LocalAge
   // Bound whenever the config parses; a read before the runs database exists creates nothing.
   let projectRunDetail: ReturnType<typeof import('../commands/dashboard.js').openProjectRunDetailReader> | undefined
   const runsDbPath = input.runDetail === undefined ? projectRunsDbPath(input.configPath) : undefined
+  const { warn: warnOfReads } = composeDoorOutput(input.runBridge?.terminalLines)
   const openRunDetail = (dbPath: string): NonNullable<typeof projectRunDetail> | undefined => {
     if (projectRunDetail === undefined) {
       if (!existsSync(dbPath)) return undefined
       // A failed open is not remembered: the next read tries again.
       const pending = import('../commands/dashboard.js')
         .then(({ openProjectRunDetailReader }) => openProjectRunDetailReader(dbPath))
+        .then(async (opened) => {
+          if (opened.upgraded) {
+            const { runsDatabaseUpgradedLine } = await import('../commands/run.js')
+            warnOfReads(runsDatabaseUpgradedLine(opened.dbPath))
+          }
+          return opened
+        })
       projectRunDetail = pending
       pending.catch(() => { if (projectRunDetail === pending) projectRunDetail = undefined })
     }

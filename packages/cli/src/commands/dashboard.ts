@@ -1034,7 +1034,13 @@ export async function openProjectRunDetailReader(dbPath: string) {
     dbPath,
     runOwnership: composeRunOwnership(),
   })
-  return { reader: createDashboardRunDetailReader(db), close: () => db.close() }
+  // The host prints the upgrade, so a door whose stdout is JSON or MCP keeps it on stderr.
+  return {
+    reader: createDashboardRunDetailReader(db),
+    upgraded: db.upgraded,
+    dbPath: db.dbPath,
+    close: () => db.close(),
+  }
 }
 
 export function createDashboardCommand(opener: DashboardOpener = systemDashboardOpener): Command {

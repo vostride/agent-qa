@@ -114,6 +114,25 @@ function userVersion(path: string): number {
   }
 }
 
+const STORED_RUN_ID = (JSON.parse(readFileSync(join(STORED_RUN, 'MANIFEST.json'), 'utf8')) as {
+  pins: { runIds: string[] }
+}).pins.runIds[0]!
+
+function spawnFn(project: Fixture, args: readonly string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((done) => {
+    const child = spawn(process.execPath, [CLI_ENTRY, '--config', project.configPath, 'fn', ...args], {
+      cwd: project.project,
+      env: { ...hermeticEnv(project.project), PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? '' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8') })
+    child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8') })
+    child.on('close', (code) => done({ code, stdout, stderr }))
+  })
+}
+
 function upgradeLines(lines: readonly string[], path: string): string[] {
   return lines.flatMap((line) => line.split('\n')).filter((line) => (
     line.includes(`agent-qa upgraded the dashboard database at ${path}. An older agent-qa can no longer open it.`)
@@ -310,6 +329,52 @@ describe('a run record that cannot open refuses the run', () => {
     expect(outcome.error, messageOf(outcome.error)).toBeInstanceOf(RunIdAlreadyInUseError)
     expect(rawRow(path, runId) === before, 'the other process row changed').toBe(true)
     expect(runDirs(project).length, 'run directories').toBe(0)
+  }, RUN_BUDGET_MS)
+
+  it('fn --json keeps stdout one JSON document when the read upgraded the runs database', async () => {
+    posixOnly()
+    expect(JSON.stringify(buildFreshness()), REBUILD_INSTRUCTION).toBe('{"missing":[],"stale":[]}')
+    const project = fixture()
+    const path = runsDbOf(project)
+    seedStoredVersion2(path)
+    const input = JSON.stringify({ runId: STORED_RUN_ID })
+
+    const first = await spawnFn(project, ['runs.detail', '--input', input, '--json'])
+
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(first.stdout)
+    } catch {
+      parsed = undefined
+    }
+    expect(parsed !== undefined, `stdout is not one JSON document: ${first.stdout.slice(0, 400)} | stderr: ${first.stderr.slice(0, 400)}`).toBe(true)
+    expect(JSON.stringify(parsed)).toContain(STORED_RUN_ID)
+    expect(userVersion(path)).toBe(3)
+    expect(upgradeLines([first.stderr], path), `stderr: ${first.stderr.slice(0, 400)}`).toHaveLength(1)
+
+    const second = await spawnFn(project, ['runs.detail', '--input', input, '--json'])
+
+    expect(() => JSON.parse(second.stdout) as unknown).not.toThrow()
+    expect(upgradeLines([second.stderr], path), `stderr: ${second.stderr.slice(0, 400)}`).toEqual([])
+  }, RUN_BUDGET_MS)
+
+  it('a read whose runs database cannot be upgraded fails naming the file and leaves it untouched', async () => {
+    posixOnly()
+    expect(JSON.stringify(buildFreshness()), REBUILD_INSTRUCTION).toBe('{"missing":[],"stale":[]}')
+    const project = fixture()
+    const path = runsDbOf(project)
+    seedStoredVersion2(path)
+    addOrphanMember(path)
+    const before = sha256(path)
+
+    const read = await spawnFn(project, ['runs.detail', '--input', JSON.stringify({ runId: STORED_RUN_ID }), '--json'])
+
+    expect(read.code, `stdout: ${read.stdout.slice(0, 400)} | stderr: ${read.stderr.slice(0, 400)}`).not.toBe(0)
+    expect(`${read.stdout}${read.stderr}`).toContain(
+      `The dashboard database ${path} could not be upgraded to version 3: `
+        + 'foreign_key_check found 1 row(s) with a missing parent.',
+    )
+    expect(sha256(path), 'the version 2 file changed').toBe(before)
   }, RUN_BUDGET_MS)
 
   it('fn --json keeps stdout one JSON document while the run is recorded', async () => {
