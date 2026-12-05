@@ -6,9 +6,15 @@ import { CheckCircle2, Circle, XCircle, Webhook } from "lucide-react"
 import { cn, formatDuration } from "@/lib/utils"
 import { MemberGroup } from "./member-group"
 import { StepTreeItem } from "./step-tree-item"
+import { AttemptsBlock } from "./attempt-switcher"
+import { FailureBanner } from "./failure-banner"
 import type { ExecutionLogEntry } from "@/lib/api"
 import { displayStepsForGroups, type DisplayStep } from "@/lib/display-step"
-import type { RunDetailGroup } from "@/lib/run-detail-view"
+import {
+  attemptSummaryLine,
+  type RunDetailGroup,
+  type RunDetailUnitView,
+} from "@/lib/run-detail-view"
 import type { MemberVerdictView } from "@/lib/analysis-view"
 import { hasStepId, selectedRowAttribute, type Selection } from "@/lib/selection"
 import { feedbackAddress } from "@/lib/feedback-view"
@@ -20,6 +26,19 @@ export interface StepTreeFeedback {
   composerId: string
   expandedAddress?: string
   onOpenStep: (testIndex: number, stepIndex: number, opener: HTMLElement) => void
+}
+
+/** A retried unit of a run of several, drawn with its own switcher at its head. */
+export interface StepTreeAttemptUnit {
+  readonly unit: RunDetailUnitView
+  /** Zero-based. */
+  readonly selected: number
+  /** The switcher's accessible name and its announcement. */
+  readonly name: string
+  /** Shown at the head of the block for a suite; a plain test shows none. */
+  readonly suiteName?: string
+  /** The selected attempt's failure sentence, drawn only below the unit's last attempt. */
+  readonly failure?: string
 }
 
 interface StepTreeProps {
@@ -42,6 +61,12 @@ interface StepTreeProps {
   inlineLogs?: ExecutionLogEntry[]
   // The verdict, marks and feedback doors address the last attempt, so an earlier one draws none.
   earlierAttempt?: boolean
+  attemptUnits?: readonly StepTreeAttemptUnit[]
+  onAttemptPick?: (handle: number, attempt: number) => void
+}
+
+function isEarlier(entry: StepTreeAttemptUnit | undefined): boolean {
+  return entry !== undefined && entry.selected < entry.unit.lastAttempt
 }
 
 function HookTreeItem({ log, isSelected, onSelect }: {
@@ -115,6 +140,12 @@ interface DisplayGroup {
   steps: DisplayStep[]
 }
 
+// A unit's members are consecutive, so a run of them becomes one item and the row order holds.
+interface TreeSegment {
+  unit?: StepTreeAttemptUnit
+  entries: DisplayGroup[]
+}
+
 export function StepTree({
   groups,
   showMemberChrome = false,
@@ -130,6 +161,8 @@ export function StepTree({
   inlineLogs = [],
   feedback,
   earlierAttempt = false,
+  attemptUnits,
+  onAttemptPick,
 }: StepTreeProps) {
   const { t } = useTranslation()
   const displayGroups = useMemo<DisplayGroup[]>(() => {
@@ -159,8 +192,85 @@ export function StepTree({
     return map
   }, [inlineLogs, displayGroups, groups.length])
 
+  const segments = useMemo<TreeSegment[]>(() => {
+    const unitOf = new Map<number, StepTreeAttemptUnit>()
+    for (const entry of attemptUnits ?? []) {
+      for (const testIndex of entry.unit.testIndexes) unitOf.set(testIndex, entry)
+    }
+    const out: TreeSegment[] = []
+    for (const entry of displayGroups) {
+      const unit = unitOf.get(entry.group.member.testIndex)
+      const open = out.at(-1)
+      if (unit !== undefined && open?.unit === unit) open.entries.push(entry)
+      else out.push({ unit, entries: [entry] })
+    }
+    return out
+  }, [attemptUnits, displayGroups])
+
   const hasAnyStep = displayGroups.some((entry) => entry.steps.length > 0)
   const selectionKey = selectedRowAttribute(selection)?.key ?? ""
+
+  const memberGroup = ({ group, steps }: DisplayGroup, earlier: boolean) => (
+    <MemberGroup
+      key={group.member.testIndex}
+      group={group}
+      showChrome={showMemberChrome}
+      verdict={analysisView?.get(group.member.testIndex)}
+      earlierAttempt={earlier}
+      onCitedStep={onCitedStep}
+      onSelectMember={onSelectMember}
+      onCitedArtifact={onCitedArtifact}
+      holdsSelection={hasStepId(selection) && steps.some((step) => step.id === selection.stepId)}
+      selectionKey={selectionKey}
+    >
+      {steps.map((step) => {
+        const { testIndex, stepIndex } = step
+        const addressed = !earlier && feedback !== undefined
+          && testIndex !== undefined && stepIndex !== undefined
+        return (
+        <StepTreeItem
+          key={step.id}
+          step={step}
+          onOpenFeedback={addressed ? (opener) => feedback.onOpenStep(testIndex, stepIndex, opener) : undefined}
+          feedbackExpanded={addressed && feedback.expandedAddress === feedbackAddress({ testIndex, stepIndex })}
+          composerId={feedback?.composerId}
+          marks={earlier ? undefined : group.member.marks}
+          isSelected={hasStepId(selection) && selection.stepId === step.id}
+          isExpanded={true}
+          selection={selection}
+          playhead={playhead}
+          onSelect={onSelect}
+          inlineLogs={logsByStep.get(step.id) ?? []}
+        />
+        )
+      })}
+    </MemberGroup>
+  )
+
+  const attemptUnit = (entry: StepTreeAttemptUnit, entries: DisplayGroup[]) => {
+    const { unit, selected } = entry
+    const earlier = isEarlier(entry)
+    const view = unit.attempts.find((candidate) => candidate.attempt === selected)
+    return (
+      <li key={`unit-${String(unit.handle)}`} role="none" data-attempt-unit={unit.handle}>
+        <AttemptsBlock
+          variant="tree"
+          handle={unit.handle}
+          attempts={unit.attempts}
+          selected={selected}
+          name={entry.name}
+          unitName={entry.suiteName}
+          onPick={(attempt) => onAttemptPick?.(unit.handle, attempt)}
+          summary={view ? attemptSummaryLine(view) : undefined}
+          earlierNote={earlier ? t('runDetail.attempts.earlierNote') : undefined}
+        />
+        {earlier && entry.failure ? <FailureBanner summary={entry.failure} /> : null}
+        <ul role="group" className="ml-2 border-l border-border/70">
+          {entries.map((member) => memberGroup(member, earlierAttempt || earlier))}
+        </ul>
+      </li>
+    )
+  }
 
   if (groups.length === 0 && !hasAnyStep) {
     if (setupHooks.length > 0 || teardownHooks.length > 0) {
@@ -188,42 +298,9 @@ export function StepTree({
 
         <SectionHeading title={t('runDetail.steps.heading')} />
         <ul role="tree" aria-label={t('runDetail.steps.treeLabel')} className="py-1">
-          {displayGroups.map(({ group, steps }) => (
-            <MemberGroup
-              key={group.member.testIndex}
-              group={group}
-              showChrome={showMemberChrome}
-              verdict={analysisView?.get(group.member.testIndex)}
-              earlierAttempt={earlierAttempt}
-              onCitedStep={onCitedStep}
-              onSelectMember={onSelectMember}
-              onCitedArtifact={onCitedArtifact}
-              holdsSelection={hasStepId(selection) && steps.some((step) => step.id === selection.stepId)}
-              selectionKey={selectionKey}
-            >
-              {steps.map((step) => {
-                const { testIndex, stepIndex } = step
-                const addressed = !earlierAttempt && feedback !== undefined
-                  && testIndex !== undefined && stepIndex !== undefined
-                return (
-                <StepTreeItem
-                  key={step.id}
-                  step={step}
-                  onOpenFeedback={addressed ? (opener) => feedback.onOpenStep(testIndex, stepIndex, opener) : undefined}
-                  feedbackExpanded={addressed && feedback.expandedAddress === feedbackAddress({ testIndex, stepIndex })}
-                  composerId={feedback?.composerId}
-                  marks={earlierAttempt ? undefined : group.member.marks}
-                  isSelected={hasStepId(selection) && selection.stepId === step.id}
-                  isExpanded={true}
-                  selection={selection}
-                  playhead={playhead}
-                  onSelect={onSelect}
-                  inlineLogs={logsByStep.get(step.id) ?? []}
-                />
-                )
-              })}
-            </MemberGroup>
-          ))}
+          {segments.flatMap(({ unit, entries }) => unit === undefined
+            ? entries.map((entry) => memberGroup(entry, earlierAttempt))
+            : attemptUnit(unit, entries))}
         </ul>
 
         <HookSection title={t('runDetail.steps.teardown')} hooks={teardownHooks} selection={selection} onSelect={onSelect} />
