@@ -336,18 +336,18 @@ describe('run lifecycle emission (spec §2.2)', () => {
       }))
     }
 
-    function groupAttempts(retries: number, restarts: { group: string; attempt: number }[]) {
+    function groupAttempts(retries: number, restarts: string[]) {
       return {
         retriesFor: () => retries,
-        async restart(group: string, next: { attempt: number }) {
-          restarts.push({ group, attempt: next.attempt })
+        async restart(group: string) {
+          restarts.push(group)
         },
       }
     }
 
     it('runs every member again when its third member fails once and the group has a retry left', async () => {
       const calls: string[] = []
-      const restarts: { group: string; attempt: number }[] = []
+      const restarts: string[] = []
       const session = startRun(
         baseConfig({
           members: groupMembers(['a', 'b', 'c']),
@@ -358,14 +358,14 @@ describe('run lifecycle emission (spec §2.2)', () => {
       const { verdict, handoff } = await done(session)
 
       expect(calls).toEqual(['a', 'b', 'c', 'a', 'b', 'c'])
-      expect(restarts).toEqual([{ group: 'suite', attempt: 1 }])
+      expect(restarts).toEqual(['suite'])
       expect(verdict).toBe('passed')
       expect(handoff.tests.map((test) => test.outcome)).toEqual(['passed', 'passed', 'passed'])
     })
 
     it('poisons the group and runs nothing again when the group has no retry', async () => {
       const calls: string[] = []
-      const restarts: { group: string; attempt: number }[] = []
+      const restarts: string[] = []
       const session = startRun(
         baseConfig({
           members: groupMembers(['a', 'b', 'c']),
@@ -388,7 +388,7 @@ describe('run lifecycle emission (spec §2.2)', () => {
 
     it('does not run a member with no group again, whatever the port answers', async () => {
       const calls: string[] = []
-      const restarts: { group: string; attempt: number }[] = []
+      const restarts: string[] = []
       const session = startRun(
         baseConfig({
           members: [
@@ -408,7 +408,7 @@ describe('run lifecycle emission (spec §2.2)', () => {
 
     it('starts no retry for a quarantined member\'s failure', async () => {
       const calls: string[] = []
-      const restarts: { group: string; attempt: number }[] = []
+      const restarts: string[] = []
       const session = startRun(
         baseConfig({
           members: groupMembers(['a', 'b']),
@@ -435,7 +435,7 @@ describe('run lifecycle emission (spec §2.2)', () => {
       'reads a retry count of %s as no retry',
       async (count) => {
         const calls: string[] = []
-        const restarts: { group: string; attempt: number }[] = []
+        const restarts: string[] = []
         const session = startRun(
           baseConfig({
             members: groupMembers(['a', 'b']),
@@ -506,33 +506,6 @@ describe('run lifecycle emission (spec §2.2)', () => {
         message: 'the attempt-end hook printed [secret:RESTART_TOKEN]',
       })
       expect(JSON.stringify(events)).not.toContain(secret)
-    })
-
-    it('passes each run of a member its attempt number', async () => {
-      const attempts: [string, number | undefined][] = []
-      let failedOnce = false
-      const session = startRun(
-        baseConfig({
-          members: groupMembers(['a', 'b']),
-          executor: async (member, ctx) => {
-            attempts.push([member.testId, ctx.attempt])
-            if (member.testId === 'b' && !failedOnce) {
-              failedOnce = true
-              return failResult('b')
-            }
-            return passResult(member.testId)
-          },
-          groupAttempts: groupAttempts(1, []),
-        }),
-      )
-      await done(session)
-
-      expect(attempts).toEqual([
-        ['a', 0],
-        ['b', 0],
-        ['a', 1],
-        ['b', 1],
-      ])
     })
 
     describe('the attempt every member event of a second run carries', () => {
@@ -646,7 +619,7 @@ describe('run lifecycle emission (spec §2.2)', () => {
     })
 
     describe('what a member that failed earlier carries', () => {
-      type Seen = [string, number | undefined, MemberTestRunContext['rerun']]
+      type Seen = [string, MemberTestRunContext['rerun']]
 
       // Answers each member's scripted results in turn and records the context of every call.
       function recordingExecutor(
@@ -655,7 +628,7 @@ describe('run lifecycle emission (spec §2.2)', () => {
       ): MemberTestExecutor {
         const count = new Map<string, number>()
         return async (member, ctx) => {
-          seen.push([member.testId, ctx.attempt, ctx.rerun])
+          seen.push([member.testId, ctx.rerun])
           const n = count.get(member.testId) ?? 0
           count.set(member.testId, n + 1)
           const results = script[member.testId]
@@ -733,12 +706,12 @@ describe('run lifecycle emission (spec §2.2)', () => {
         await done(session)
 
         expect(seen).toEqual([
-          ['a', 0, undefined],
-          ['b', 0, undefined],
-          ['c', 0, undefined],
-          ['a', 1, undefined],
-          ['b', 1, undefined],
-          ['c', 1, { attempt: 1, previousFailureSummary: 'c could not find the button' }],
+          ['a', undefined],
+          ['b', undefined],
+          ['c', undefined],
+          ['a', undefined],
+          ['b', undefined],
+          ['c', { attempt: 1, previousFailureSummary: 'c could not find the button' }],
         ])
       })
 
@@ -761,14 +734,14 @@ describe('run lifecycle emission (spec §2.2)', () => {
 
         expect(verdict).toBe('passed')
         expect(seen).toEqual([
-          ['a', 0, undefined],
-          ['b', 0, undefined],
-          ['c', 0, undefined],
-          ['a', 1, undefined],
-          ['b', 1, undefined],
-          ['a', 2, undefined],
-          ['b', 2, { attempt: 2, previousFailureSummary: 'b saw no total' }],
-          ['c', 2, { attempt: 2, previousFailureSummary: 'c could not find the button' }],
+          ['a', undefined],
+          ['b', undefined],
+          ['c', undefined],
+          ['a', undefined],
+          ['b', undefined],
+          ['a', undefined],
+          ['b', { attempt: 2, previousFailureSummary: 'b saw no total' }],
+          ['c', { attempt: 2, previousFailureSummary: 'c could not find the button' }],
         ])
         const [a, b, c] = loadedHandoff(handoff).tests
         expect(a).not.toHaveProperty('isRerun')
@@ -843,7 +816,7 @@ describe('run lifecycle emission (spec §2.2)', () => {
     describe('what ends the retries, and what the retry event says', () => {
       it('ends the retries when a member\'s executor throws, whatever the group\'s count', async () => {
         const calls: string[] = []
-        const restarts: { group: string; attempt: number }[] = []
+        const restarts: string[] = []
         const session = startRun(
           baseConfig({
             members: groupMembers(['a', 'b', 'c']),
@@ -872,7 +845,7 @@ describe('run lifecycle emission (spec §2.2)', () => {
           infrastructure: { cause: 'session-unavailable', message: SENTENCE },
         }
         const calls: string[] = []
-        const restarts: { group: string; attempt: number }[] = []
+        const restarts: string[] = []
         const session = startRun(
           baseConfig({
             members: groupMembers(['a', 'b', 'c']),
@@ -901,7 +874,7 @@ describe('run lifecycle emission (spec §2.2)', () => {
           infrastructure: { cause: 'session-disconnected', message: SENTENCE },
         }
         const calls: string[] = []
-        const restarts: { group: string; attempt: number }[] = []
+        const restarts: string[] = []
         const session = startRun(
           baseConfig({
             members: groupMembers(['a', 'b', 'c']),
@@ -912,7 +885,7 @@ describe('run lifecycle emission (spec §2.2)', () => {
         const { verdict } = await done(session)
 
         expect(calls).toEqual(['a', 'b', 'a', 'b', 'c'])
-        expect(restarts).toEqual([{ group: 'suite', attempt: 1 }])
+        expect(restarts).toEqual(['suite'])
         expect(verdict).toBe('passed')
       })
 

@@ -364,7 +364,6 @@ export function startRun(config: RunConfig): RunSession {
           registerLiveStream(capability, fallback) {
             liveStreams.register(testIndex, capability, fallback)
           },
-          attempt,
           warn(code, message) {
             guardEmit(bus, () => {
               bus.publish('runWarning', { code, message: mask(message) })
@@ -580,7 +579,7 @@ export function startRun(config: RunConfig): RunSession {
         }
         const next = attempt + 1
         try {
-          await groupAttempts.restart(group, { attempt: next })
+          await groupAttempts.restart(group)
         } catch (error) {
           bus.publish('runWarning', {
             code: 'group-restart-failed',

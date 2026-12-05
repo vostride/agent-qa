@@ -100,8 +100,8 @@ describe('a suite that starts again', () => {
       ports: { evidenceArtifacts: store },
       groupAttempts: {
         retriesFor: group => options.groups.find(candidate => candidate.name === group)?.retries ?? 0,
-        async restart(group, next) {
-          log.push(`restart ${group} ${next.attempt}`)
+        async restart(group) {
+          log.push(`restart ${group}`)
         },
       },
       executor: async member => {
@@ -137,7 +137,7 @@ describe('a suite that starts again', () => {
       },
     })
     expect(log).toEqual([
-      'run a', 'run b', 'run c', 'restart suite 1',
+      'run a', 'run b', 'run c', 'restart suite',
       'remove a', 'remove b', 'remove c',
       'run a', 'run b', 'run c',
     ])
@@ -191,7 +191,7 @@ describe('a suite that starts again', () => {
       script: { b: [{ status: 'failed', recording: present('b') }, { status: 'passed' }] },
       store: 'none',
     })
-    expect(log).toEqual(['run a', 'run b', 'restart suite 1', 'run a', 'run b'])
+    expect(log).toEqual(['run a', 'run b', 'restart suite', 'run a', 'run b'])
     expect(warnings).toEqual([])
   })
 
@@ -201,7 +201,7 @@ describe('a suite that starts again', () => {
       script: { b: [{ status: 'failed', recording: present('b') }, { status: 'passed' }] },
       store: 'throws',
     })
-    expect(log).toEqual(['run a', 'run b', 'restart suite 1', 'remove b', 'run a', 'run b'])
+    expect(log).toEqual(['run a', 'run b', 'restart suite', 'remove b', 'run a', 'run b'])
     expect(warnings).toEqual([
       { code: 'recording-remove-failed', message: 'disk refused [secret:SYNTHETIC_KEY]' },
     ])
@@ -221,6 +221,6 @@ describe('a suite that starts again', () => {
     })
     expect(passing.removed).toEqual([])
     expect(spent.removed).toEqual([])
-    expect(spent.log).not.toContain('restart suite 1')
+    expect(spent.log).not.toContain('restart suite')
   })
 })
