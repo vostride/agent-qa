@@ -123,40 +123,69 @@ for (const video of ['always', 'on-failure', 'never'] as const) {
   }
 }
 
-test('a retried attempt discards its staged video and the final attempt keeps its own', async () => {
-  const f = fixture()
-  f.config.retries = 1
-  f.stop.mockImplementationOnce(async () => {
-    f.order.push('stop')
-    return { stagingPath: 'first.webm', contentType: 'video/webm' }
+const shaOf: Record<string, string> = {
+  'first.webm': 'b'.repeat(64), 'second.webm': 'c'.repeat(64), 'third.webm': 'd'.repeat(64),
+  'staging.webm': ref.sha,
+}
+const refAt = (path: string) => ({ id: `recording:${shaOf[path]}` as const, sha: shaOf[path] })
+const presentAt = (path: string): RecordingEntry => ({ ...present, ref: refAt(path) })
+
+function stagesEachAttempt(f: ReturnType<typeof fixture>, paths: string[]) {
+  for (const path of paths) {
+    f.stop.mockImplementationOnce(async () => {
+      f.order.push('stop')
+      return { stagingPath: path, contentType: 'video/webm' }
+    })
+  }
+  f.persist.mockImplementation((path: string) => {
+    f.order.push(`persist:${path}`)
+    return { ref: refAt(path), byteLength: 42 }
   })
+}
+
+test('under always every attempt keeps its own video, one on each attempt', async () => {
+  const f = fixture()
+  f.config.retries = 2
+  stagesEachAttempt(f, ['first.webm', 'second.webm', 'third.webm'])
   let attempt = 0
-  f.config.executeStep = async name => ({ name, status: attempt++ === 0 ? 'failed' : 'passed', duration: 0 })
+  f.config.executeStep = async name => ({ name, status: attempt++ < 2 ? 'failed' : 'passed', duration: 0 })
   const result = await runMemberTest(f.member, f.config)
-  expect(result.recording).toEqual(present)
-  expect(result.firstFailedAttempt?.result).not.toHaveProperty('recording')
-  expect(result.retryCount).toBe(1)
-  expect(f.order).toEqual(['start', 'stop', 'discard:first.webm', 'start', 'stop', 'persist:staging.webm'])
+  expect(result.retryCount).toBe(2)
+  expect(result.earlierAttempts?.map(a => a.result?.recording))
+    .toEqual([presentAt('first.webm'), presentAt('second.webm')])
+  expect(result.recording).toEqual(presentAt('third.webm'))
+  expect(f.discard).not.toHaveBeenCalled()
+  expect(f.order).toEqual([
+    'start', 'stop', 'persist:first.webm',
+    'start', 'stop', 'persist:second.webm',
+    'start', 'stop', 'persist:third.webm',
+  ])
 })
 
-test('an attempt ends after its video is settled, and a retried attempt still discards its own', async () => {
+test('an attempt ends after its own video is settled', async () => {
   const f = fixture()
   f.config.retries = 1
-  f.stop.mockImplementationOnce(async () => {
-    f.order.push('stop')
-    return { stagingPath: 'first.webm', contentType: 'video/webm' }
-  })
+  stagesEachAttempt(f, ['first.webm'])
   let attempt = 0
   f.config.executeStep = async name => ({ name, status: attempt++ === 0 ? 'failed' : 'passed', duration: 0 })
   f.config.beginAttempt = async n => { f.order.push(`begin:${n}`); return {} }
   f.config.endAttempt = async n => { f.order.push(`end:${n}`) }
   const result = await runMemberTest(f.member, f.config)
-  expect(result.recording).toEqual(present)
+  expect(result.recording).toEqual(presentAt('staging.webm'))
   expect(result.retryCount).toBe(1)
   expect(f.order).toEqual([
-    'begin:0', 'start', 'stop', 'discard:first.webm', 'end:0',
+    'begin:0', 'start', 'stop', 'persist:first.webm', 'end:0',
     'begin:1', 'start', 'stop', 'persist:staging.webm', 'end:1',
   ])
+})
+
+test('an attempt that throws before it completes discards its own video', async () => {
+  const f = fixture()
+  f.config.retries = 1
+  f.config.sink = { ...f.config.sink, stepStarted: () => { throw new Error('sink failed') } }
+  await expect(runMemberTest(f.member, f.config)).rejects.toThrow('sink failed')
+  expect(f.persist).not.toHaveBeenCalled()
+  expect(f.order).toEqual(['start', 'stop', 'discard:staging.webm'])
 })
 
 test('an attempt whose begin answers a failed result records no video', async () => {
@@ -241,7 +270,8 @@ test('each attempt measures offsets from its own start, and no recording clock g
   expect(result.recording).toEqual({ ...present, durationMs: 50 })
   expect(f.children.map(child => [child.stepIndex, child.recordingOffsetMs]))
     .toEqual([[0, 25], [0, 50], [1, 50]])
-  expect(f.discard).toHaveBeenCalledOnce()
+  expect(f.persist).toHaveBeenCalledTimes(2)
+  expect(f.discard).not.toHaveBeenCalled()
   expect(f.start).toHaveBeenCalledTimes(2)
   expect(f.stop).toHaveBeenCalledTimes(2)
 
@@ -284,21 +314,44 @@ test('a recording failure leaves the verdict, steps and failure summary as witho
   for (const arm of ['start', 'stop', 'undefined', 'persist', 'missing', 'discard']) expect(await run(arm)).toEqual(control)
 })
 
-test('under on-failure a test that fails its first attempt and passes its second keeps no video', async () => {
+test("under on-failure a test that fails its first attempt and passes its second keeps the first attempt's own video only", async () => {
   const f = fixture()
   f.config.video = 'on-failure'
   f.config.retries = 1
-  f.stop.mockImplementationOnce(async () => {
-    f.order.push('stop')
-    return { stagingPath: 'first.webm', contentType: 'video/webm' }
-  })
+  stagesEachAttempt(f, ['first.webm'])
   let attempt = 0
   f.config.executeStep = async name => ({ name, status: attempt++ === 0 ? 'failed' : 'passed', duration: 0 })
   const result = await runMemberTest(f.member, f.config)
   expect(result.status).toBe('passed')
   expect(result.retryCount).toBe(1)
+  expect(result.earlierAttempts?.[0].result?.recording).toEqual(presentAt('first.webm'))
   expect(result.recording).toEqual(absent('not-captured'))
-  expect(f.persist).not.toHaveBeenCalled()
   expect(f.order)
-    .toEqual(['start', 'stop', 'discard:first.webm', 'start', 'stop', 'discard:staging.webm'])
+    .toEqual(['start', 'stop', 'persist:first.webm', 'start', 'stop', 'discard:staging.webm'])
+})
+
+test('under on-failure a test that fails every attempt keeps every attempt its own video', async () => {
+  const f = fixture()
+  f.config.video = 'on-failure'
+  f.config.retries = 1
+  stagesEachAttempt(f, ['first.webm', 'second.webm'])
+  f.config.executeStep = async name => ({ name, status: 'failed', duration: 0 })
+  const result = await runMemberTest(f.member, f.config)
+  expect(result.status).toBe('failed')
+  expect(result.earlierAttempts?.[0].result?.recording).toEqual(presentAt('first.webm'))
+  expect(result.recording).toEqual(presentAt('second.webm'))
+  expect(f.discard).not.toHaveBeenCalled()
+})
+
+test('under never no attempt records its own video', async () => {
+  const f = fixture()
+  f.config.video = 'never'
+  f.config.retries = 1
+  let attempt = 0
+  f.config.executeStep = async name => ({ name, status: attempt++ === 0 ? 'failed' : 'passed', duration: 0 })
+  const result = await runMemberTest(f.member, f.config)
+  expect(result.retryCount).toBe(1)
+  expect(result.earlierAttempts?.[0].result?.recording).toEqual(absent('not-captured'))
+  expect(result.recording).toEqual(absent('not-captured'))
+  expect(f.start).not.toHaveBeenCalled()
 })

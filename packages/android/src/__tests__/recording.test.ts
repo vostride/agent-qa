@@ -154,7 +154,7 @@ it('REC-ANDROID-RECOVERY-EXCLUSIVE: pending cleanup owns the guard and persisten
   await capability.stop()
 })
 
-it.each(['start', 'stop'] as const)('when the first attempt fails to %s its recording, only the recording of the retry reaches persistence', async failure => {
+it.each(['start', 'stop'] as const)("when the first attempt fails to %s its recording, the retry's recording reaches persistence and the first attempt's entry says it failed", async failure => {
   if (failure === 'start') driver.startRecordingScreen.mockRejectedValueOnce(new Error('first start failed'))
   else driver.stopRecordingScreen.mockRejectedValueOnce(new Error('first stop failed'))
   driver.stopRecordingScreen.mockResolvedValue(Buffer.from('retry recording').toString('base64'))
@@ -179,7 +179,7 @@ it.each(['start', 'stop'] as const)('when the first attempt fails to %s its reco
   expect(result.status).toBe('passed')
   expect(result.retryCount).toBe(1)
   expect(result.recording).toMatchObject({ state: 'present', ref })
-  expect(result.firstFailedAttempt?.result).not.toHaveProperty('recording')
+  expect(result.earlierAttempts?.[0].result?.recording).toEqual({ state: 'absent', reason: 'failed' })
   expect(persistRecording).toHaveBeenCalledOnce()
   expect(await readdir(videoDir)).toHaveLength(1)
 })

@@ -1179,10 +1179,10 @@ export async function runMemberTest(
       members: [{ result, outcome, quarantined: false }],
     })
     const willRetry = mayRetry()
-    // A healed test's status is passed, so on-failure reads the derived outcome.
-    const plainPass = outcome === 'passed'
+    // Each attempt's video is judged on that attempt alone. A healed test's status is passed, so
+    // on-failure reads the derived outcome.
     const entry = settleMemberRecording(recording, config,
-      willRetry || (config.video === 'on-failure' && plainPass))
+      config.video === 'on-failure' && outcome === 'passed')
     if (config.endAttempt) {
       try {
         await config.endAttempt(attempt, result)
