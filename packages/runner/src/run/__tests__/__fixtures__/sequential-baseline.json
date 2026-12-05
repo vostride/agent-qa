@@ -31,6 +31,7 @@
     "payload": {
       "testId": "alpha",
       "testIndex": 0,
+      "attempt": 0,
       "name": "alpha test",
       "filePath": "alpha.test.ts",
       "suiteId": "s1",
@@ -47,6 +48,7 @@
     "payload": {
       "testId": "alpha",
       "testIndex": 0,
+      "attempt": 0,
       "outcome": "passed",
       "durationMs": 1
     }
@@ -58,6 +60,7 @@
     "payload": {
       "testId": "bravo",
       "testIndex": 1,
+      "attempt": 0,
       "name": "bravo test",
       "filePath": "bravo.test.ts",
       "suiteId": "s1",
@@ -74,6 +77,7 @@
     "payload": {
       "testId": "bravo",
       "testIndex": 1,
+      "attempt": 0,
       "outcome": "failed",
       "durationMs": 1
     }
@@ -85,6 +89,7 @@
     "payload": {
       "testId": "charlie",
       "testIndex": 2,
+      "attempt": 0,
       "outcome": "skipped",
       "recording": {
         "state": "absent",
@@ -101,6 +106,7 @@
     "payload": {
       "testId": "delta",
       "testIndex": 3,
+      "attempt": 0,
       "name": "delta test",
       "filePath": "delta.test.ts",
       "totalSteps": 1
@@ -113,6 +119,7 @@
     "payload": {
       "testId": "delta",
       "testIndex": 3,
+      "attempt": 0,
       "outcome": "passed",
       "durationMs": 1
     }

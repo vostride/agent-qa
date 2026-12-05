@@ -170,6 +170,7 @@ export function projectTestFinished(
   outcome: PerTestOutcome,
   mask: MaskFn,
   extra?: {
+    attempt?: number
     durationMs?: number
     failureSummary?: string
     retryCount?: number
@@ -185,6 +186,7 @@ export function projectTestFinished(
   const payload: TestFinishedPayload = {
     testId: rest.testId,
     testIndex: rest.testIndex,
+    ...(extra?.attempt !== undefined ? { attempt: extra.attempt } : {}),
     outcome: rest.outcome,
     // `failureSummary` is a string, so it passes through the mask like every payload string.
     ...(extra?.durationMs !== undefined ? { durationMs: extra.durationMs } : {}),

@@ -22,7 +22,13 @@ import { mayStartAnotherAttempt } from './retry-rule.js'
 import { classifyRootCause } from './root-cause.js'
 import { createMemberEventSink, guardEmit } from './event-sink.js'
 import { assembleHandoff, assemblePerTestOutcome, skippedPerTestOutcome } from './handoff-assembly.js'
-import type { MemberEvidenceContext, PostVerdictOutcome, RunConfig, RunTimerPort } from './ports.js'
+import type {
+  MemberEventSink,
+  MemberEvidenceContext,
+  PostVerdictOutcome,
+  RunConfig,
+  RunTimerPort,
+} from './ports.js'
 import { POST_VERDICT_STEP_BUDGET_MS } from './ports.js'
 import type { RunMemberDescriptor } from './ports.js'
 import type { TestResult } from '../result.js'
@@ -272,6 +278,7 @@ export function startRun(config: RunConfig): RunSession {
         memberOutcomeSlots[i] = 'skipped'
         memberQuarantinedSlots[i] = quarantined
         bus.publish('testFinished', projectTestFinished(skip, mask, {
+          attempt,
           recording: { state: 'absent', reason: 'not-captured' },
           name: member.name,
           filePath: member.filePath,
@@ -286,6 +293,7 @@ export function startRun(config: RunConfig): RunSession {
         memberOutcomeSlots[i] = 'skipped'
         memberQuarantinedSlots[i] = quarantined
         bus.publish('testFinished', projectTestFinished(skip, mask, {
+          attempt,
           recording: { state: 'absent', reason: 'not-captured' },
           name: member.name,
           filePath: member.filePath,
@@ -297,6 +305,7 @@ export function startRun(config: RunConfig): RunSession {
       bus.publish('testStarted', {
         testId: member.testId,
         testIndex,
+        attempt,
         name,
         ...(member.filePath !== undefined ? { filePath: member.filePath } : {}),
         ...(member.suiteId !== undefined ? { suiteId: member.suiteId } : {}),
@@ -313,7 +322,16 @@ export function startRun(config: RunConfig): RunSession {
       if (runController.signal.aborted) memberController.abort()
       else runController.signal.addEventListener('abort', onRunAbort, { once: true })
 
-      const events = createMemberEventSink({ bus, mask, testIndex })
+      // A test's own retry events move the attempt its later events and its testFinished carry.
+      const sink = createMemberEventSink({ bus, mask, testIndex, attempt })
+      let memberAttempt = attempt
+      const events: MemberEventSink = {
+        ...sink,
+        testRetryScheduled(input) {
+          memberAttempt = input.attempt
+          sink.testRetryScheduled(input)
+        },
+      }
       let evidenceContext: MemberEvidenceContext | undefined
 
       // Race the executor against member abort, or an executor ignoring its signal hangs `done`.
@@ -486,6 +504,7 @@ export function startRun(config: RunConfig): RunSession {
       bus.publish(
         'testFinished',
         projectTestFinished(perTest, mask, {
+          attempt: memberAttempt,
           durationMs: result.duration,
           failureSummary: result.failureSummary,
           retryCount: result.retryCount,

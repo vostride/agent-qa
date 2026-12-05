@@ -271,7 +271,13 @@ it('ARIA-MEMBER-PROXY: real member preserves child extras through buffering and 
   const children = run.events.filter(event => event.type === 'subActionRecorded')
     .map(event => event.payload as SubActionRecordedPayload)
   expect(children).toHaveLength(2)
-  expect(run.rows.subActions).toEqual(children)
+  expect(children.map(child => child.attempt)).toEqual([0, 0])
+  // The stored rows keep no attempt; every other field of the published child reads back.
+  expect(run.rows.subActions).toEqual(children.map((child) => {
+    const row = { ...child }
+    delete row.attempt
+    return row
+  }))
   for (const child of children) {
     expect(child.ariaEvidence?.state).toBe('present')
     if (child.ariaEvidence?.state === 'present') {

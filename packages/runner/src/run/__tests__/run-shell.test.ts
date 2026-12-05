@@ -25,6 +25,7 @@ import type {
 import { POST_VERDICT_STEP_BUDGET_MS } from '../ports.js'
 import type { EvidenceArtifactStorePort } from '../../loop/ports.js'
 import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import {
   CURRENT_HANDOFF_SCHEMA_VERSION,
   CURRENT_BUS_SCHEMA_VERSION,
@@ -530,6 +531,116 @@ describe('run lifecycle emission (spec §2.2)', () => {
         ['a', 1],
         ['b', 1],
       ])
+    })
+
+    describe('the attempt every member event of a second run carries', () => {
+      const STEP_EVIDENCE = {
+        cacheStatus: 'miss',
+        verifierVerdict: { pass: true, reasoning: '' },
+        servedBrief: { briefDigest: 'digest' },
+      } as unknown as StepEvidence
+
+      // Publishes one step's events through the member's sink, as the member runner does.
+      function steppingExecutor(failOnce: string): MemberTestExecutor {
+        let failed = false
+        return async (member, ctx) => {
+          ctx.events.stepStarted({ stepIndex: 0, stepText: 'open the page' })
+          const emit = ctx.events.loopEmitFor(0)
+          emit.subActionRecorded({
+            plan: 'click open',
+            plannedAction: { type: 'click', ref: 'e1' } as never,
+            stateBefore: makeScreenState(),
+            result: { success: true },
+          }, 0)
+          emit.stepFinalized(STEP_EVIDENCE, { status: 'passed' })
+          if (member.testId === failOnce && !failed) {
+            failed = true
+            return failResult(member.testId)
+          }
+          return passResult(member.testId)
+        }
+      }
+
+      const MEMBER_EVENTS = [
+        'testStarted',
+        'testFinished',
+        'stepStarted',
+        'stepFinalized',
+        'subActionRecorded',
+      ]
+
+      function attemptsOf(events: RunEventEnvelope[]): unknown[] {
+        return events
+          .filter((e) => MEMBER_EVENTS.includes(e.type))
+          .map((e) => (e.payload as { attempt?: unknown }).attempt)
+      }
+
+      it('every member event of a suite\'s second run carries attempt 1', async () => {
+        const session = startRun(
+          baseConfig({
+            members: groupMembers(['a', 'b', 'c']),
+            executor: steppingExecutor('c'),
+            groupAttempts: groupAttempts(1, []),
+          }),
+        )
+        const events = drain(session)
+        await done(session)
+
+        const firstRetry = events.findIndex((e) => e.type === 'testRetryScheduled')
+        const lastRetry = events.map((e) => e.type).lastIndexOf('testRetryScheduled')
+        expect(firstRetry).toBeGreaterThan(0)
+        const firstRun = attemptsOf(events.slice(0, firstRetry))
+        const secondRun = attemptsOf(events.slice(lastRetry + 1))
+        // Three members, each one testStarted, three step events and one testFinished.
+        expect(firstRun).toEqual(Array(15).fill(0))
+        expect(secondRun).toEqual(Array(15).fill(1))
+      })
+
+      it('a member skipped in the first run and the second run finishes each with its attempt', async () => {
+        const session = startRun(
+          baseConfig({
+            members: groupMembers(['a', 'b', 'c']),
+            executor: attemptsExecutor({ b: [failResult('b')] }, []),
+            groupAttempts: groupAttempts(1, []),
+          }),
+        )
+        const events = drain(session)
+        await done(session)
+
+        const skipped = events
+          .filter((e) => e.type === 'testFinished')
+          .map((e) => e.payload as { testId: string; outcome: string; attempt?: number })
+          .filter((payload) => payload.testId === 'c')
+        expect(skipped).toEqual([
+          expect.objectContaining({ outcome: 'skipped', attempt: 0 }),
+          expect.objectContaining({ outcome: 'skipped', attempt: 1 }),
+        ])
+      })
+
+      it('a test run on its own that passes on its second run starts at attempt 0 and finishes at attempt 1', async () => {
+        const session = startRun(
+          baseConfig({
+            members: [{ testId: 'a', name: 'test a', filePath: 'a.test.ts' }],
+            // The member runner's own loop: a retry event through the sink, then the last result.
+            executor: async (member, ctx) => {
+              ctx.events.testRetryScheduled({
+                testId: member.testId,
+                testIndex: ctx.testIndex,
+                attempt: 1,
+                maxAttempts: 2,
+              })
+              return { ...passResult(member.testId), retryCount: 1 }
+            },
+          }),
+        )
+        const events = drain(session)
+        await done(session)
+
+        const started = events.find((e) => e.type === 'testStarted')!
+        const finished = events.find((e) => e.type === 'testFinished')!
+        expect((started.payload as { attempt?: number }).attempt).toBe(0)
+        expect((finished.payload as { attempt?: number }).attempt).toBe(1)
+      })
     })
 
     describe('what a member that failed earlier carries', () => {

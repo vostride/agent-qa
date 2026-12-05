@@ -115,6 +115,9 @@ export interface RemoteProgressPayload {
 export interface TestStartedPayload {
   testId: string
   testIndex: number
+  // Zero-based. In a suite it is published once per member per attempt. Absent on a record from
+  // before attempts were stamped.
+  attempt?: number
   name: string
   filePath?: string
   suiteId?: string
@@ -129,6 +132,8 @@ export interface TestStartedPayload {
 export interface TestFinishedPayload {
   testId: string
   testIndex: number
+  // Zero-based: the attempt of the result it carries. Absent on a record from before.
+  attempt?: number
   outcome: MemberTestOutcome
   // From the runner's `TestResult`, not `PerTestOutcome`; `failureSummary` is masked at the sink.
   durationMs?: number
