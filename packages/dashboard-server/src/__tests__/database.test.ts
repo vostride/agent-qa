@@ -8,7 +8,9 @@ import { DashboardDatabase, runSqliteMigrations } from '../db/database.js'
 import type { RunOwnership } from '../db/run-owner.js'
 import { createDashboardSqliteDatabase } from '../db/sqlite.js'
 import { SCHEMA_VERSION } from '../db/schema.js'
-import { RUN_ARTIFACT_SCHEMA_VERSION } from '@vostride/agent-qa-schema'
+import { createFunctionRegistry, invokeFunction, type FunctionDeps } from '@vostride/agent-qa-agent'
+import { asRunId, RUN_ARTIFACT_SCHEMA_VERSION, RunDetailProjectionSchema } from '@vostride/agent-qa-schema'
+import { createDashboardRunDetailReader } from '../run-service/run-detail-reader.js'
 
 let db: DashboardDatabase
 const HOOK_ID = 'h_amber-birch-coral-delta-ember-falcon-garden-harbor-island-jungle'
@@ -1257,5 +1259,72 @@ describe("a run row's platform and target are stored as given, never defaulted",
   it('a row whose stored platform is not one agent-qa runs on reads back as it was stored', () => {
     const id = insertSampleRun({ platform: 'desktop' })
     expect(db.getRun(id)?.platform).toBe('desktop')
+  })
+})
+
+describe("a member's result per attempt", () => {
+  const sha = 'a'.repeat(64)
+  const recording = {
+    state: 'present', ref: { id: `recording:${sha}`, sha }, contentType: 'video/webm', byteLength: 2048,
+  } as const
+  const infrastructure = { cause: 'session-disconnected', message: 'The browser session ended.' } as const
+
+  function attemptRows(runId: string): Array<Record<string, unknown>> {
+    return db['db'].prepare(
+      'SELECT * FROM run_member_attempts WHERE run_id = ? ORDER BY test_index, attempt',
+    ).all(runId) as Array<Record<string, unknown>>
+  }
+
+  it('upsertRunMemberAttempt keeps per attempt every value a later write did not supply', () => {
+    const runId = insertSampleRun()
+    db.upsertRunMemberAttempt({ runId, testIndex: 0, attempt: 0 })
+    db.upsertRunMemberAttempt({
+      runId, testIndex: 0, attempt: 0, outcome: 'failed', durationMs: 1200,
+      failureSummary: 'The cart is empty.', recording, infrastructure,
+    })
+    db.upsertRunMemberAttempt({ runId, testIndex: 0, attempt: 0, durationMs: 1300 })
+    expect(attemptRows(runId)).toEqual([{
+      run_id: runId,
+      test_index: 0,
+      attempt: 0,
+      outcome: 'failed',
+      duration_ms: 1300,
+      failure_summary: 'The cart is empty.',
+      recording_json: JSON.stringify(recording),
+      infrastructure_json: JSON.stringify(infrastructure),
+    }])
+  })
+
+  it('keeps two attempts of one member as two rows per attempt, and deleting the run removes both', () => {
+    const runId = insertSampleRun()
+    db.upsertRunMemberAttempt({ runId, testIndex: 1, attempt: 0, outcome: 'failed' })
+    db.upsertRunMemberAttempt({ runId, testIndex: 1, attempt: 1, outcome: 'passed' })
+    expect(attemptRows(runId).map(row => [row.attempt, row.outcome])).toEqual([[0, 'failed'], [1, 'passed']])
+    expect(db.deleteRun(runId).deleted).toBe(true)
+    expect(attemptRows(runId)).toEqual([])
+  })
+
+  it('upsertRunMember stores the infrastructure outcome and the member reads it back', () => {
+    const runId = insertSampleRun()
+    db.upsertRunMember({ runId, testIndex: 0, outcome: 'failed', infrastructure })
+    db.upsertRunMember({ runId, testIndex: 1, outcome: 'passed' })
+    const [failed, passed] = db.readRunDetailRows(runId)!.members
+    expect(failed.infrastructure).toEqual(infrastructure)
+    expect(Object.hasOwn(passed, 'infrastructure')).toBe(false)
+  })
+
+  it("a run's detail with a member that carries its infrastructure outcome passes the strict schema", async () => {
+    const runId = insertSampleRun()
+    db.upsertRunMember({ runId, testIndex: 0, name: 'Checkout', outcome: 'failed', infrastructure })
+    const forbidden = vi.fn(() => { throw new Error('read from the rows alone') })
+    const registry = createFunctionRegistry({
+      deps: {
+        runDetail: createDashboardRunDetailReader(db),
+        runs: { get: forbidden }, config: { getMasked: forbidden }, evidenceBlobs: { read: forbidden },
+      } as unknown as FunctionDeps,
+    })
+    const output = RunDetailProjectionSchema.parse(await invokeFunction(registry, 'runs.detail',
+      { runId: asRunId(runId) }, { surface: 'dashboard', origin: 'human' }))
+    expect(output.members[0]?.infrastructure).toEqual(infrastructure)
   })
 })

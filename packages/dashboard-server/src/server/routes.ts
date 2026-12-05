@@ -1639,6 +1639,8 @@ const RUN_READS_WITHOUT_ROWS: ReadonlySet<string> = new Set([
   'insertRunSubAction',
   'readRunDetailRows',
   'upsertRunMember',
+  // A write that returns nothing.
+  'upsertRunMemberAttempt',
   'deleteRun',
   'finalizeRunArtifact',
   'getRunsBySuiteIdCount',

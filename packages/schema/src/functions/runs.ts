@@ -426,6 +426,7 @@ export interface RunDetailMember {
   retryCount?: number
   attempts: number
   recording?: RecordingEntry
+  infrastructure?: InfrastructureOutcome
   // The latest mark per address: the run-level entry first, then steps ascending.
   marks?: readonly RunDetailMemberMark[]
 }
@@ -565,6 +566,7 @@ export const RunDetailMemberSchema = z.object({
   attempts: z.number().int().positive(),
   marks: z.array(RunDetailMemberMarkSchema).optional(),
   recording: RecordingEntrySchema.optional(),
+  infrastructure: InfrastructureOutcomeSchema.optional(),
 }).strict() satisfies z.ZodType<RunDetailMember>
 
 export const RunStepTokenUsageSchema = z.object({

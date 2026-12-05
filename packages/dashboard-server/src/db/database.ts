@@ -246,6 +246,7 @@ function parseJsonColumn(value: unknown): unknown {
 function mapRunMemberRow(row: Record<string, unknown>): RunDetailMember {
   const outcome = optionalText(row.outcome)
   const recording = parseJsonColumn(row.recording_json)
+  const infrastructure = parseJsonColumn(row.infrastructure_json)
   return {
     testIndex: row.test_index as number,
     ...(optionalText(row.test_id) === undefined ? {} : { testId: row.test_id as string }),
@@ -263,6 +264,9 @@ function mapRunMemberRow(row: Record<string, unknown>): RunDetailMember {
     ...(optionalInt(row.retry_count) === undefined ? {} : { retryCount: row.retry_count as number }),
     attempts: (optionalInt(row.attempts) ?? 1),
     ...(recording === undefined ? {} : { recording: recording as RunDetailMember['recording'] }),
+    ...(infrastructure === undefined
+      ? {}
+      : { infrastructure: infrastructure as RunDetailMember['infrastructure'] }),
   }
 }
 
@@ -819,13 +823,15 @@ export class DashboardDatabase {
     failureSummary?: string
     retryCount?: number
     recording?: RunDetailMember['recording']
+    infrastructure?: RunDetailMember['infrastructure']
   }): void {
     this.db.prepare(`
       INSERT INTO run_members (
         run_id, test_index, test_id, name, file_path, suite_id, suite_name, suite_index,
-        total_steps, outcome, duration_ms, failure_summary, retry_count, recording_json
+        total_steps, outcome, duration_ms, failure_summary, retry_count, recording_json,
+        infrastructure_json
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(run_id, test_index) DO UPDATE SET
         test_id = COALESCE(excluded.test_id, run_members.test_id),
         name = COALESCE(excluded.name, run_members.name),
@@ -838,7 +844,8 @@ export class DashboardDatabase {
         duration_ms = COALESCE(excluded.duration_ms, run_members.duration_ms),
         failure_summary = COALESCE(excluded.failure_summary, run_members.failure_summary),
         retry_count = COALESCE(excluded.retry_count, run_members.retry_count),
-        recording_json = COALESCE(excluded.recording_json, run_members.recording_json)
+        recording_json = COALESCE(excluded.recording_json, run_members.recording_json),
+        infrastructure_json = COALESCE(excluded.infrastructure_json, run_members.infrastructure_json)
     `).run(
       member.runId,
       member.testIndex,
@@ -854,6 +861,45 @@ export class DashboardDatabase {
       member.failureSummary ?? null,
       member.retryCount ?? null,
       member.recording === undefined ? null : JSON.stringify(member.recording),
+      member.infrastructure === undefined ? null : JSON.stringify(member.infrastructure),
+    )
+  }
+
+  // One row per member per attempt, in the same `COALESCE` form, so a later event keeps what an
+  // earlier one wrote.
+  upsertRunMemberAttempt(row: {
+    runId: string
+    testIndex: number
+    attempt: number
+    outcome?: string
+    durationMs?: number
+    failureSummary?: string
+    recording?: RunDetailMember['recording']
+    infrastructure?: RunDetailMember['infrastructure']
+  }): void {
+    this.db.prepare(`
+      INSERT INTO run_member_attempts (
+        run_id, test_index, attempt, outcome, duration_ms, failure_summary, recording_json,
+        infrastructure_json
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(run_id, test_index, attempt) DO UPDATE SET
+        outcome = COALESCE(excluded.outcome, run_member_attempts.outcome),
+        duration_ms = COALESCE(excluded.duration_ms, run_member_attempts.duration_ms),
+        failure_summary = COALESCE(excluded.failure_summary, run_member_attempts.failure_summary),
+        recording_json = COALESCE(excluded.recording_json, run_member_attempts.recording_json),
+        infrastructure_json = COALESCE(
+          excluded.infrastructure_json, run_member_attempts.infrastructure_json
+        )
+    `).run(
+      row.runId,
+      row.testIndex,
+      row.attempt,
+      row.outcome ?? null,
+      row.durationMs ?? null,
+      row.failureSummary ?? null,
+      row.recording === undefined ? null : JSON.stringify(row.recording),
+      row.infrastructure === undefined ? null : JSON.stringify(row.infrastructure),
     )
   }
 
