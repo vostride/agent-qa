@@ -1209,12 +1209,23 @@ export interface RunRecord {
   close(): void
 }
 
+// The database's own messages name the file and say what to do, so the door only adds its outcome.
+const RUNS_DATABASE_REFUSALS: ReadonlySet<string> = new Set([
+  'RunsDatabaseVersionRefusedError',
+  'RunsDatabaseUpgradeFailedError',
+  'RunsDatabaseUpgradeBusyError',
+])
+
+export function runsDatabaseUpgradedLine(dbPath: string): string {
+  return `agent-qa upgraded the dashboard database at ${dbPath}. An older agent-qa can no longer open it.`
+}
+
 export class RunRecordUnavailableError extends Error {
   readonly dbPath: string
 
   constructor(dbPath: string, cause: unknown) {
     super(
-      cause instanceof Error && cause.name === 'RunsDatabaseVersionRefusedError'
+      cause instanceof Error && RUNS_DATABASE_REFUSALS.has(cause.name)
         ? `${cause.message} The run was not started.`
         : `agent-qa could not open the runs database at ${dbPath}, so the run was not started: `
           + `${cause instanceof Error ? cause.message : String(cause)}`,
@@ -1281,6 +1292,8 @@ export function createRunRecord(input: {
     } catch (error) {
       throw new RunRecordUnavailableError(dbPath, error)
     }
+    // A lent handle's opener says so itself.
+    if (!useHost && handle.upgraded) input.warn(runsDatabaseUpgradedLine(handle.dbPath))
     // A close that landed during the open releases the handle it built.
     if (closed) {
       if (!useHost) handle.close()

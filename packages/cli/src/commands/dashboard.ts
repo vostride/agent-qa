@@ -90,7 +90,12 @@ import {
   type BrowserOpener,
   type BrowserOpenerChild,
 } from './open-url.js'
-import { processRemoteSessions, releaseRemoteSessions, REMOTE_RELEASE_BOUND_MS } from './run.js'
+import {
+  processRemoteSessions,
+  releaseRemoteSessions,
+  REMOTE_RELEASE_BOUND_MS,
+  runsDatabaseUpgradedLine,
+} from './run.js'
 
 // The dot-path the entity card's `url` is read from, spelled as the producer reads it.
 export const DASHBOARD_BASE_URL_CONFIG_KEY = 'services.dashboard.baseUrl'
@@ -828,6 +833,9 @@ async function startDashboardBackedServices(
       dbPath: resolveDashboardDbPath({ configDir, configuredDbPath }),
       runOwnership: composeRunOwnership(),
     })
+    if (db.upgraded) {
+      printLogLine({ tag: 'server', level: 'warn', message: runsDatabaseUpgradedLine(db.dbPath) })
+    }
 
     let uiDir: string | undefined
     try {

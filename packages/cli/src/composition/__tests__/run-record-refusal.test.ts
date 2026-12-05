@@ -2,10 +2,11 @@
 
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -82,6 +83,43 @@ function declareDbPath(project: Fixture, dbPath: string): void {
 
 const sha256 = (path: string): string => createHash('sha256').update(readFileSync(path)).digest('hex')
 
+const STORED_RUN = fileURLToPath(new URL('../../../../../test-fixtures/retried-test-run/', import.meta.url))
+
+// The stored file is checked against its manifest, then copied, because opening it upgrades it.
+function seedStoredVersion2(path: string): void {
+  const manifest = JSON.parse(readFileSync(join(STORED_RUN, 'MANIFEST.json'), 'utf8')) as {
+    files: Array<{ path: string; sha256: string }>
+  }
+  expect(sha256(join(STORED_RUN, 'runs.db'))).toBe(manifest.files.find((file) => file.path === 'runs.db')?.sha256)
+  mkdirSync(join(path, '..'), { recursive: true })
+  copyFileSync(join(STORED_RUN, 'runs.db'), path)
+}
+
+// A member row whose run is gone fails the upgrade's foreign key check, a real failure.
+function addOrphanMember(path: string): void {
+  const raw = new DatabaseSync(path, { enableForeignKeyConstraints: false })
+  try {
+    raw.prepare('INSERT INTO run_members (run_id, test_index) VALUES (?, 0)').run(generateRunId())
+  } finally {
+    raw.close()
+  }
+}
+
+function userVersion(path: string): number {
+  const raw = new DatabaseSync(path)
+  try {
+    return (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
+  } finally {
+    raw.close()
+  }
+}
+
+function upgradeLines(lines: readonly string[], path: string): string[] {
+  return lines.flatMap((line) => line.split('\n')).filter((line) => (
+    line.includes(`agent-qa upgraded the dashboard database at ${path}. An older agent-qa can no longer open it.`)
+  ))
+}
+
 async function start(
   project: Fixture,
   request: RunsStartInput,
@@ -132,6 +170,73 @@ describe('a run record that cannot open refuses the run', () => {
     expect(message).toContain(NOT_STARTED)
     expect(runDirs(project).length, 'run directories').toBe(0)
     expect(sha256(path), 'the version-4 file changed').toBe(before)
+  }, RUN_BUDGET_MS)
+
+  it('a version 2 runs.db that cannot be upgraded refuses the run naming the file and leaves it untouched', async () => {
+    const project = fixture()
+    const path = runsDbOf(project)
+    seedStoredVersion2(path)
+    addOrphanMember(path)
+    const before = sha256(path)
+
+    const outcome = await start(project, { patterns: [project.testPattern] })
+
+    expect(outcome.ack?.runId, 'the door acknowledged a run').toBeUndefined()
+    expect(messageOf(outcome.error)).toBe(
+      `The dashboard database ${path} could not be upgraded to version 3: `
+        + 'foreign_key_check found 1 row(s) with a missing parent. The file is unchanged. '
+        + `Fix the cause, such as a full disk, and run the command again. ${NOT_STARTED}`,
+    )
+    expect(runDirs(project).length, 'run directories').toBe(0)
+    expect(sha256(path), 'the version 2 file changed').toBe(before)
+  }, RUN_BUDGET_MS)
+
+  it('a version 2 runs.db another process keeps upgrading past the wait refuses the run', async () => {
+    const project = fixture()
+    const path = runsDbOf(project)
+    seedStoredVersion2(path)
+    // The other process: a write lock held for longer than the wait, whose clock runs fast here.
+    const holder = new DatabaseSync(path)
+    holder.exec('BEGIN IMMEDIATE')
+    opened.push(() => {
+      holder.exec('ROLLBACK')
+      holder.close()
+    })
+    let clock = Date.now()
+    vi.spyOn(Date, 'now').mockImplementation(() => (clock += 61_000))
+
+    const outcome = await start(project, { patterns: [project.testPattern] })
+
+    expect(outcome.ack?.runId, 'the door acknowledged a run').toBeUndefined()
+    expect(messageOf(outcome.error)).toBe(
+      `Another agent-qa process is upgrading the dashboard database at ${path}. `
+        + `Run the command again in a moment. ${NOT_STARTED}`,
+    )
+    expect(runDirs(project).length, 'run directories').toBe(0)
+  }, RUN_BUDGET_MS)
+
+  it('a run that upgraded the dashboard database says so once on stderr and runs; the next run says nothing', async () => {
+    const project = fixture()
+    const path = runsDbOf(project)
+    seedStoredVersion2(path)
+    const warned: string[] = []
+    const printed: string[] = []
+    vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => { warned.push(args.map(String).join(' ')) })
+    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { warned.push(args.map(String).join(' ')) })
+    vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => { printed.push(args.map(String).join(' ')) })
+
+    const first = await start(project, { patterns: [project.testPattern] })
+
+    expect(first.ack?.runId, messageOf(first.error)).toBeDefined()
+    expect(userVersion(path)).toBe(3)
+    expect(upgradeLines(warned, path), `stderr: ${warned.join(' | ')}`).toHaveLength(1)
+    expect(upgradeLines(printed, path), 'the upgrade line reached stdout').toEqual([])
+
+    warned.length = 0
+    const second = await start(project, { patterns: [project.testPattern] })
+
+    expect(second.ack?.runId, messageOf(second.error)).toBeDefined()
+    expect(upgradeLines(warned, path), `stderr: ${warned.join(' | ')}`).toEqual([])
   }, RUN_BUDGET_MS)
 
   it('an unwritable runs.db folder refuses the run in one plain sentence', async () => {
