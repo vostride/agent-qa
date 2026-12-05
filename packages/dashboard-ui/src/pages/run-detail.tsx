@@ -550,6 +550,14 @@ export default function RunDetailPage() {
       member.failureSummary && runStatusClass(member.outcome ?? '') === 'fail')
     return (failed ?? members.find(member => member.failureSummary))?.failureSummary
   }, [onEarlierAttempt, recordedGroups])
+  // Hook rows of every attempt arrive in one read; a row with none is the only kept attempt's.
+  const attemptLogs = useMemo(() => {
+    if (!attemptUnit || selectedAttempt === undefined) return allExecutionLogs
+    const carriesAttempt = allExecutionLogs.some(log => typeof log.attempt === 'number')
+    return allExecutionLogs.filter(log => typeof log.attempt === 'number'
+      ? log.attempt === selectedAttempt
+      : !carriesAttempt && selectedAttempt === attemptUnit.lastAttempt)
+  }, [allExecutionLogs, attemptUnit, selectedAttempt])
   const selectedAttemptView = attemptUnit?.attempts.find(entry => entry.attempt === selectedAttempt)
   const attemptSummary = selectedAttemptView ? attemptSummaryLine(selectedAttemptView) : undefined
   const { groups, ready: mediaDurationsReady, decodedDurations } = useRecordingDurations(recordedGroups, id ?? '')
@@ -711,28 +719,28 @@ export default function RunDetailPage() {
   const expandedStepId = hasStepId(selection) ? selection.stepId : null
 
   const setupHooks = useMemo(() =>
-    allExecutionLogs.filter(l => l.stepId === null && l.phase === 'setup'),
-    [allExecutionLogs]
+    attemptLogs.filter(l => l.stepId === null && l.phase === 'setup'),
+    [attemptLogs]
   )
   const teardownHooks = useMemo(() =>
-    allExecutionLogs.filter(l => l.stepId === null && l.phase === 'teardown'),
-    [allExecutionLogs]
+    attemptLogs.filter(l => l.stepId === null && l.phase === 'teardown'),
+    [attemptLogs]
   )
   const stepExecutionLogs = useMemo(() =>
-    allExecutionLogs.filter(l => l.stepId !== null),
-    [allExecutionLogs]
+    attemptLogs.filter(l => l.stepId !== null),
+    [attemptLogs]
   )
   const selectedHookLog = useMemo(() =>
     selection?.type === 'hook'
-      ? allExecutionLogs.find(l => l.id === selection.hookId) ?? null
+      ? attemptLogs.find(l => l.id === selection.hookId) ?? null
       : null,
-    [selection, allExecutionLogs]
+    [selection, attemptLogs]
   )
   const selectedExecutionLog = useMemo(() =>
     selection?.type === 'execution'
-      ? allExecutionLogs.find(l => l.id === selection.logId) ?? null
+      ? attemptLogs.find(l => l.id === selection.logId) ?? null
       : null,
-    [selection, allExecutionLogs]
+    [selection, attemptLogs]
   )
 
   const navItems = useMemo(() => {

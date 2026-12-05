@@ -1360,6 +1360,8 @@ export interface ExecutionLogEntry {
   returnData: unknown | null
   variables: Record<string, string> | null
   createdAt: string
+  // Zero-based; absent on a row written before attempts were kept.
+  attempt?: number | null
 }
 
 export interface LiveExecutionLogEntry {

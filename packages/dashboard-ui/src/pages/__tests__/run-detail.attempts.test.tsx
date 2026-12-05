@@ -18,6 +18,7 @@ import { generateTestId } from '@vostride/agent-qa-ids'
 
 import RunDetailPage from '@/pages/run-detail'
 import { RUN_DETAIL_UNAVAILABLE_LABEL } from '@/lib/run-detail-view'
+import type { ExecutionLogEntry } from '@/lib/api'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -613,6 +614,94 @@ describe('the run page under an earlier attempt', () => {
       expect(params(view).get('step')).toBe(stepId)
     },
   )
+})
+
+function hookLog(
+  id: string,
+  phase: 'setup' | 'teardown',
+  attempt?: number,
+): ExecutionLogEntry {
+  return {
+    id,
+    runId: 'run-1',
+    stepId: null,
+    type: 'hook',
+    name: `${phase} hook`,
+    phase,
+    status: 'passed',
+    duration: 120,
+    stdout: null,
+    stderr: null,
+    returnData: null,
+    variables: null,
+    createdAt: '2026-12-05T10:00:00.000Z',
+    ...(attempt === undefined ? {} : { attempt }),
+  }
+}
+
+function hookIds(view: HTMLElement): (string | null)[] {
+  return [...view.querySelectorAll('[data-hook-id]')].map((row) => row.getAttribute('data-hook-id'))
+}
+
+describe('the hook rows of the selected attempt', () => {
+  it('shows the hook rows of the selected attempt only, one row per hook', async () => {
+    fetchExecutionLogsMock.mockResolvedValue({
+      logs: [
+        hookLog('run-1:0:setup', 'setup', 0),
+        hookLog('run-1:1:setup', 'setup', 1),
+        hookLog('run-1:0:teardown', 'teardown', 0),
+        hookLog('run-1:1:teardown', 'teardown', 1),
+      ],
+    })
+    const view = await renderAt('/runs/run-1')
+    expect(hookIds(view)).toEqual(['run-1:1:setup', 'run-1:1:teardown'])
+
+    await pick(view, 1)
+
+    expect(hookIds(view)).toEqual(['run-1:0:setup', 'run-1:0:teardown'])
+
+    await pick(view, 2)
+
+    expect(hookIds(view)).toEqual(['run-1:1:setup', 'run-1:1:teardown'])
+  })
+
+  it('reads the hook rows of the selected attempt once across two picks', async () => {
+    fetchExecutionLogsMock.mockResolvedValue({
+      logs: [hookLog('run-1:0:setup', 'setup', 0), hookLog('run-1:1:setup', 'setup', 1)],
+    })
+    const view = await renderAt('/runs/run-1')
+
+    await pick(view, 1)
+    await pick(view, 2)
+
+    expect(fetchExecutionLogsMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows hook rows of the selected attempt that carry none only under the last', async () => {
+    fetchExecutionLogsMock.mockResolvedValue({
+      logs: [hookLog('run-1:setup', 'setup'), hookLog('run-1:teardown', 'teardown')],
+    })
+    const view = await renderAt('/runs/run-1')
+    expect(hookIds(view)).toEqual(['run-1:setup', 'run-1:teardown'])
+
+    await pick(view, 1)
+
+    expect(hookIds(view)).toEqual([])
+  })
+
+  it('keeps hook rows of the selected attempt as they were with one kept attempt', async () => {
+    const run = retriedSuite()
+    delete run.earlierAttempts
+    delete run.units
+    fetchRunDetailMock.mockResolvedValue(run)
+    fetchExecutionLogsMock.mockResolvedValue({
+      logs: [hookLog('run-1:setup', 'setup'), hookLog('run-1:0:teardown', 'teardown', 0)],
+    })
+
+    const view = await renderAt('/runs/run-1')
+
+    expect(hookIds(view)).toEqual(['run-1:setup', 'run-1:0:teardown'])
+  })
 })
 
 describe('a run the switcher does not govern', () => {
