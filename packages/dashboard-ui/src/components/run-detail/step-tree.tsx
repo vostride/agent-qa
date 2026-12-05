@@ -40,6 +40,8 @@ interface StepTreeProps {
   setupHooks?: ExecutionLogEntry[]
   teardownHooks?: ExecutionLogEntry[]
   inlineLogs?: ExecutionLogEntry[]
+  // The verdict, marks and feedback doors address the last attempt, so an earlier one draws none.
+  earlierAttempt?: boolean
 }
 
 function HookTreeItem({ log, isSelected, onSelect }: {
@@ -127,6 +129,7 @@ export function StepTree({
   teardownHooks = [],
   inlineLogs = [],
   feedback,
+  earlierAttempt = false,
 }: StepTreeProps) {
   const { t } = useTranslation()
   const displayGroups = useMemo<DisplayGroup[]>(() => {
@@ -191,6 +194,7 @@ export function StepTree({
               group={group}
               showChrome={showMemberChrome}
               verdict={analysisView?.get(group.member.testIndex)}
+              earlierAttempt={earlierAttempt}
               onCitedStep={onCitedStep}
               onSelectMember={onSelectMember}
               onCitedArtifact={onCitedArtifact}
@@ -199,7 +203,8 @@ export function StepTree({
             >
               {steps.map((step) => {
                 const { testIndex, stepIndex } = step
-                const addressed = feedback !== undefined && testIndex !== undefined && stepIndex !== undefined
+                const addressed = !earlierAttempt && feedback !== undefined
+                  && testIndex !== undefined && stepIndex !== undefined
                 return (
                 <StepTreeItem
                   key={step.id}
@@ -207,7 +212,7 @@ export function StepTree({
                   onOpenFeedback={addressed ? (opener) => feedback.onOpenStep(testIndex, stepIndex, opener) : undefined}
                   feedbackExpanded={addressed && feedback.expandedAddress === feedbackAddress({ testIndex, stepIndex })}
                   composerId={feedback?.composerId}
-                  marks={group.member.marks}
+                  marks={earlierAttempt ? undefined : group.member.marks}
                   isSelected={hasStepId(selection) && selection.stepId === step.id}
                   isExpanded={true}
                   selection={selection}

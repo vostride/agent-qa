@@ -7,29 +7,35 @@ import type {
   RecordingEntry,
   RunDetailEarlierMember,
   RunDetailMember,
+  RunDetailMemberMark,
   RunDetailProjection,
   RunDetailStep,
   RunDetailSubAction,
   RunTokenTotals,
 } from '@vostride/agent-qa-schema'
 import { asRef } from '@vostride/agent-qa-schema'
+import { generateTestId } from '@vostride/agent-qa-ids'
 
 import RunDetailPage from '@/pages/run-detail'
 import { RUN_DETAIL_UNAVAILABLE_LABEL } from '@/lib/run-detail-view'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const { fetchRunDetailMock } = vi.hoisted(() => ({ fetchRunDetailMock: vi.fn() }))
+const { fetchRunDetailMock, fetchRunMock, fetchRunAnalysisMock, fetchExecutionLogsMock } =
+  vi.hoisted(() => ({
+    fetchRunDetailMock: vi.fn(),
+    fetchRunMock: vi.fn(),
+    fetchRunAnalysisMock: vi.fn(),
+    fetchExecutionLogsMock: vi.fn(),
+  }))
 
 vi.mock('@/lib/api', () => ({
-  fetchRun: async (id: string) => ({
-    run: { id, name: 'Checkout run', status: 'passed', attributes: {}, platform: 'web' },
-  }),
+  fetchRun: fetchRunMock,
   fetchRunDetail: fetchRunDetailMock,
-  fetchRunAnalysis: () => Promise.resolve({ runId: '', verdicts: [], sentences: [], clusters: [] }),
+  fetchRunAnalysis: fetchRunAnalysisMock,
   fetchRunKnowledge: () => Promise.resolve({ kind: 'evidence-incomplete', runId: '' }),
   fetchRunArtifact: vi.fn(),
-  fetchExecutionLogs: () => Promise.resolve({ logs: [] }),
+  fetchExecutionLogs: fetchExecutionLogsMock,
   fetchRunEvidence: () => Promise.resolve({ kind: 'failed', error: 'No records in this fixture' }),
   triggerRun: vi.fn(),
   markRun: vi.fn(),
@@ -53,11 +59,16 @@ function shaOf(recording: Recorded): string {
   return recording?.state === 'present' ? (recording.ref?.sha ?? '') : (recording?.state ?? '')
 }
 
+type KnowledgeLink = {
+  onSelect: (address: { testIndex: number; stepIndex: number; stepText: string }) => void
+}
+
 vi.mock('@/components/run-detail/tab-panels', () => ({
-  TabPanels: ({ step, recording, timeline }: {
+  TabPanels: ({ step, recording, timeline, knowledgeStepRefs }: {
     step: { id: string } | null
     recording: Recorded
     timeline: { props: TimelineProps }
+    knowledgeStepRefs?: KnowledgeLink
   }) => (
     <div
       data-testid="tab-panels"
@@ -66,7 +77,16 @@ vi.mock('@/components/run-detail/tab-panels', () => ({
       data-timeline={timeline.props.model.members
         .map((entry) => shaOf(entry.group.member.recording))
         .join(',')}
-    />
+    >
+      {[0, 1].map((stepIndex) => (
+        <button
+          key={stepIndex}
+          type="button"
+          data-knowledge-step={`0:${String(stepIndex)}`}
+          onClick={() => knowledgeStepRefs?.onSelect({ testIndex: 0, stepIndex, stepText: '' })}
+        />
+      ))}
+    </div>
   ),
 }))
 vi.mock('@/components/ui/tooltip', () => ({
@@ -268,10 +288,71 @@ function memberOutcomes(view: HTMLElement): (string | null)[] {
   )
 }
 
+function runRow(status = 'passed', extra: Record<string, unknown> = {}) {
+  return {
+    run: { id: 'run-1', name: 'Checkout run', status, attributes: {}, platform: 'web', ...extra },
+  }
+}
+
+const RUN_SENTENCE = 'The run stopped on the pay step.'
+const ERROR_LOG = 'TimeoutError: waited 30000ms for the pay button'
+
+function failedRun() {
+  return runRow('failed', { failureSummary: RUN_SENTENCE, errorLog: ERROR_LOG })
+}
+
+function verdictOn(testIndex: number) {
+  return {
+    runId: 'run-1',
+    verdicts: [{
+      perTest: testIndex,
+      testId: generateTestId(),
+      class: 'unknown',
+      producer: 'deterministic-classifier',
+      confidence: 0,
+    }],
+    sentences: [{ perTest: testIndex, testId: generateTestId(), sentence: 'Pay never loaded.' }],
+    clusters: [],
+  }
+}
+
+function stepMark(stepIndex: number): RunDetailMemberMark {
+  return {
+    markId: `mark_${crypto.randomUUID().replaceAll('-', '').slice(0, 12)}`,
+    kind: 'false-fail',
+    ordinal: 1,
+    stepIndex,
+    disposition: {
+      kind: 'no-draftable-fix',
+      checked: { servedRecords: 0, procedureReads: 0, assertionDrift: false },
+    },
+  }
+}
+
+function banners(view: HTMLElement): { text: string; tone: string | null }[] {
+  return [...view.querySelectorAll('[data-failure-banner]')].map((banner) => ({
+    text: banner.querySelector('[data-failure-banner-text]')?.textContent ?? '',
+    tone: banner.getAttribute('data-failure-banner-tone'),
+  }))
+}
+
+async function click(view: HTMLElement, selector: string) {
+  await act(async () => {
+    view.querySelector<HTMLElement>(selector)!.click()
+  })
+  await flushRender()
+}
+
 beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn()
   fetchRunDetailMock.mockReset()
   fetchRunDetailMock.mockResolvedValue(retriedSuite())
+  fetchRunMock.mockReset()
+  fetchRunMock.mockResolvedValue(runRow())
+  fetchRunAnalysisMock.mockReset()
+  fetchRunAnalysisMock.mockResolvedValue({ runId: '', verdicts: [], sentences: [], clusters: [] })
+  fetchExecutionLogsMock.mockReset()
+  fetchExecutionLogsMock.mockResolvedValue({ logs: [] })
 })
 
 afterEach(() => {
@@ -410,6 +491,128 @@ describe("the selected attempt's summary line", () => {
     expect(view.querySelector('[data-attempts-block]')).not.toBeNull()
     expect(view.querySelector('[data-attempt-summary]')).toBeNull()
   })
+})
+
+describe('the run page under an earlier attempt', () => {
+  it("shows an earlier attempt's sentence in the fail tone and the run's on the last", async () => {
+    fetchRunMock.mockResolvedValue(failedRun())
+    const view = await renderAt('/runs/run-1')
+    expect(banners(view)).toEqual([{ text: RUN_SENTENCE, tone: 'fail' }])
+
+    await pick(view, 1)
+
+    expect(banners(view)).toEqual([{ text: 'no pay button', tone: 'fail' }])
+
+    await pick(view, 2)
+
+    expect(banners(view)).toEqual([{ text: RUN_SENTENCE, tone: 'fail' }])
+  })
+
+  it('shows the sentence of an earlier attempt of a run whose last attempt passed', async () => {
+    const view = await renderAt('/runs/run-1')
+    expect(banners(view)).toEqual([])
+
+    await pick(view, 1)
+
+    expect(banners(view)).toEqual([{ text: 'no pay button', tone: 'fail' }])
+  })
+
+  it('shows no banner for an earlier attempt with no recorded sentence', async () => {
+    const run = retriedSuite()
+    delete run.earlierAttempts!.members[1]!.failureSummary
+    fetchRunDetailMock.mockResolvedValue(run)
+    fetchRunMock.mockResolvedValue(failedRun())
+    const view = await renderAt('/runs/run-1')
+
+    await pick(view, 1)
+
+    expect(banners(view)).toEqual([])
+  })
+
+  it('says where the verdict is and draws no verdict block or Error Details', async () => {
+    fetchRunMock.mockResolvedValue(failedRun())
+    fetchRunAnalysisMock.mockResolvedValue(verdictOn(1))
+    const view = await renderAt('/runs/run-1')
+    const note = () => view.querySelector('[data-attempts-earlier-note]')
+    expect(note()).toBeNull()
+    expect(view.querySelector('[data-verdict-block]')).not.toBeNull()
+    expect(view.textContent).toContain('Error Details')
+
+    await pick(view, 1)
+
+    expect(note()?.textContent).toBe(
+      'Earlier attempt, kept as evidence. The verdict and marks are on the last attempt.',
+    )
+    expect(note()?.closest('[data-attempts-block]')).not.toBeNull()
+    expect(view.querySelector('[data-verdict-block]')).toBeNull()
+    expect(view.querySelector('[data-member-has-verdict]')).toBeNull()
+    expect(view.textContent).not.toContain('Error Details')
+
+    await pick(view, 2)
+
+    expect(note()).toBeNull()
+    expect(view.querySelector('[data-verdict-block]')).not.toBeNull()
+    expect(view.textContent).toContain('Error Details')
+  })
+
+  it('draws no mark glyph or step feedback door under an earlier attempt', async () => {
+    const run = retriedSuite()
+    run.members = [{ ...run.members[0]!, marks: [stepMark(1)] }, run.members[1]!]
+    fetchRunDetailMock.mockResolvedValue(run)
+    const view = await renderAt('/runs/run-1?step=0:0')
+    expect(view.querySelector('[data-step-id="0:1"] [data-feedback-mark-glyph="step"]'))
+      .not.toBeNull()
+    expect(view.querySelector('[data-step-id="0:0"] [data-feedback-entry="step"]')).not.toBeNull()
+
+    await pick(view, 1)
+
+    expect(panels(view).getAttribute('data-step-id')).toBe('0:0')
+    expect(view.querySelector('[data-feedback-mark-glyph]')).toBeNull()
+    expect(view.querySelector('[data-feedback-entry="step"]')).toBeNull()
+  })
+
+  it("shows each member's did-not-run body and sentence for an attempt with no steps", async () => {
+    const run = retriedSuite()
+    run.earlierAttempts = {
+      members: [
+        earlier(0, { outcome: 'failed', failureSummary: 'setup hook exited 1' }),
+        earlier(1, { outcome: 'skipped' }),
+      ],
+      steps: [],
+      subActions: [],
+    }
+    fetchRunDetailMock.mockResolvedValue(run)
+    const view = await renderAt('/runs/run-1')
+
+    await pick(view, 1)
+
+    expect([...view.querySelectorAll('[data-member-note]')].map((node) => node.textContent))
+      .toEqual(['did not run', 'did not run'])
+    expect(view.querySelector('[data-member-failure-summary]')?.textContent)
+      .toBe('setup hook exited 1')
+    expect(memberOutcomes(view)).toEqual(['failed', 'skipped'])
+    expect(view.querySelector('[data-member="1"] [data-member-outcome]')?.textContent)
+      .toBe('Skipped')
+    expect(banners(view)).toEqual([{ text: 'setup hook exited 1', tone: 'fail' }])
+    expect(panels(view).getAttribute('data-step-id')).toBe('')
+  })
+
+  it.each(['0:0', '0:1'])(
+    'follows a link to step %s of the last attempt by selecting the last attempt first',
+    async (stepId) => {
+      const view = await renderAt('/runs/run-1')
+      await pick(view, 1)
+      expect(checkedAttempt(view)).toBe('1')
+
+      await click(view, `[data-knowledge-step="${stepId}"]`)
+
+      expect(checkedAttempt(view)).toBe('2')
+      expect(view.textContent).toContain('Submit credentials')
+      expect(panels(view).getAttribute('data-step-id')).toBe(stepId)
+      expect(params(view).has('attempt')).toBe(false)
+      expect(params(view).get('step')).toBe(stepId)
+    },
+  )
 })
 
 describe('a run the switcher does not govern', () => {

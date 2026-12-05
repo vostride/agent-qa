@@ -264,4 +264,16 @@ describe("FailureBanner", () => {
     expect(view.querySelector("[data-failure-banner-text]")?.textContent)
       .toBe('<img src=x onerror="alert(1)">')
   })
+
+  it("draws a visible focus ring on the copy button and the toggle", () => {
+    const view = mount(<FailureBanner summary={summaryOverTheBudget()} />)
+
+    for (const button of [copyOf(view)!, toggleOf(view)!]) {
+      expect(button.className.split(" ")).toEqual(expect.arrayContaining([
+        "focus-visible:outline-none",
+        "focus-visible:ring-[3px]",
+        "focus-visible:ring-ring/50",
+      ]))
+    }
+  })
 })

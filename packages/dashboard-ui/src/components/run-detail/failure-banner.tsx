@@ -42,6 +42,10 @@ const TONE = {
   },
 } as const
 
+const BUTTON =
+  "shrink-0 mt-0.5 p-0.5 rounded-sm transition-colors focus-visible:outline-none " +
+  "focus-visible:ring-[3px] focus-visible:ring-ring/50"
+
 export function FailureBanner({
   summary,
   tone = "fail",
@@ -103,7 +107,7 @@ export function FailureBanner({
           data-failure-banner-copy
           data-copy-status={copyStatus}
           onClick={handleCopy}
-          className={cn("shrink-0 mt-0.5 p-0.5 rounded-sm transition-colors", style.button)}
+          className={cn(BUTTON, style.button)}
           aria-label={t("runDetail.banner.copy")}
           title={t("runDetail.banner.copy")}
         >
@@ -141,7 +145,7 @@ export function FailureBanner({
             data-failure-banner-toggle
             aria-label={open ? t("runDetail.banner.showLess") : t("runDetail.banner.showFull")}
             onClick={() => setOpen(o => !o)}
-            className={cn("shrink-0 mt-0.5 p-0.5 rounded-sm transition-colors", style.button)}
+            className={cn(BUTTON, style.button)}
           >
             <ChevronRight
               aria-hidden="true"

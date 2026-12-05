@@ -23,6 +23,8 @@ interface MemberGroupProps {
   showChrome: boolean
   // Absent is the common case and renders no block.
   verdict?: MemberVerdictView
+  // An earlier attempt draws no verdict and no mark: both belong to the last attempt.
+  earlierAttempt?: boolean
   // Optional with a no-op default, so a group mounted without them clicks nowhere.
   onCitedStep?: (testIndex: number, stepIndex: number) => void
   onSelectMember?: (testIndex: number) => void
@@ -56,7 +58,8 @@ function ThinMemberBody({ group }: { group: RunDetailGroup }) {
 export function MemberGroup({
   group,
   showChrome,
-  verdict,
+  verdict: lastVerdict,
+  earlierAttempt = false,
   onCitedStep = NO_OP,
   onSelectMember = NO_OP,
   onCitedArtifact = NO_OP,
@@ -73,11 +76,14 @@ export function MemberGroup({
     if (holdsSelection && !open) setOpen(true)
   }
   const { member } = group
+  const verdict = earlierAttempt ? undefined : lastVerdict
   const isThin = group.steps.length === 0
   // `undefined` when no outcome is recorded, so no badge grades a member nobody graded.
   const outcomeLook = member.outcome === undefined ? undefined : statusBadgeLook(member.outcome)
   // The whole-test trace; on a single-test run the header door carries it.
-  const testMark = member.marks?.find((entry) => entry.stepIndex === undefined)
+  const testMark = earlierAttempt
+    ? undefined
+    : member.marks?.find((entry) => entry.stepIndex === undefined)
 
   const body = isThin ? <ThinMemberBody group={group} /> : <ul role="group">{children}</ul>
 

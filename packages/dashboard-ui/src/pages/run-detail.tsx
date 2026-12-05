@@ -532,6 +532,24 @@ export default function RunDetailPage() {
     () => (detail ? groupRunDetail(detail, attemptSelection) : []),
     [detail, attemptSelection],
   )
+  const onEarlierAttempt = attemptUnit !== undefined && selectedAttempt !== undefined
+    && selectedAttempt < attemptUnit.lastAttempt
+  // A pick's address lands after its selection, so the page's own writers wait for it.
+  const [pendingPick, setPendingPick] = useState<number>()
+  const pickPending = pendingPick !== undefined && pendingPick !== selectedAttempt
+  useEffect(() => {
+    if (pendingPick !== undefined && pendingPick === selectedAttempt) setPendingPick(undefined)
+  }, [pendingPick, selectedAttempt])
+  useEffect(() => { setPendingPick(undefined) }, [id])
+  const lastAttemptGroups = useMemo(() => (detail ? groupRunDetail(detail) : []), [detail])
+  // The sentence of the member that failed in the picked attempt, else any it recorded.
+  const earlierFailure = useMemo(() => {
+    if (!onEarlierAttempt) return undefined
+    const members = recordedGroups.map(group => group.member)
+    const failed = members.find(member =>
+      member.failureSummary && runStatusClass(member.outcome ?? '') === 'fail')
+    return (failed ?? members.find(member => member.failureSummary))?.failureSummary
+  }, [onEarlierAttempt, recordedGroups])
   const selectedAttemptView = attemptUnit?.attempts.find(entry => entry.attempt === selectedAttempt)
   const attemptSummary = selectedAttemptView ? attemptSummaryLine(selectedAttemptView) : undefined
   const { groups, ready: mediaDurationsReady, decodedDurations } = useRecordingDurations(recordedGroups, id ?? '')
@@ -872,7 +890,7 @@ export default function RunDetailPage() {
 
   // The step param is the selection key itself; a stale `?run=` is deleted from the query.
   useEffect(() => {
-    if (isLoading || detail === undefined || pendingCitationSha) return
+    if (isLoading || detail === undefined || pendingCitationSha || pickPending) return
     const step = hasStepId(selection)
       ? displaySteps.find(s => s.id === selection.stepId)
       : null
@@ -904,7 +922,7 @@ export default function RunDetailPage() {
       setSearchParams(next, { replace: true })
     }
   }, [selection, playhead, activeTab, displaySteps, searchParams, setSearchParams, isLoading,
-    detail, pendingCitationSha, attemptUnit, attemptSelection])
+    detail, pendingCitationSha, attemptUnit, attemptSelection, pickPending])
 
   const selectedRow = useMemo(() => selectedRowAttribute(selection), [selection])
   const selectedRowKey = selectedRow?.key ?? null
@@ -936,6 +954,23 @@ export default function RunDetailPage() {
   }, [searchParams, setSearchParams])
 
   // A pick is a history entry; the tree, the player and the timeline follow the regrouped detail.
+  const moveToAttempt = useCallback((
+    attempt: number,
+    after: Selection | null,
+    edit?: (next: URLSearchParams) => void,
+  ) => {
+    if (!attemptUnit) return
+    const picked: AttemptSelection = new Map([[attemptUnit.handle, attempt]])
+    const next = writeAttemptSelection(searchParams, [attemptUnit], picked)
+    next.delete('sub')
+    if (hasStepId(after)) next.set('step', after.stepId)
+    else next.delete('step')
+    edit?.(next)
+    setPendingPick(attempt)
+    setSearchParams(next, { replace: false })
+    setSelection(after)
+  }, [attemptUnit, searchParams, setSearchParams, setSelection])
+
   const handleAttemptPick = useCallback((attempt: number) => {
     if (!detail || !attemptUnit) return
     const picked: AttemptSelection = new Map([[attemptUnit.handle, attempt]])
@@ -943,16 +978,31 @@ export default function RunDetailPage() {
       filterGroups(groupRunDetail(detail, picked), memberFilter),
       selection,
     )
-    const next = writeAttemptSelection(searchParams, [attemptUnit], picked)
-    next.delete('sub')
-    if (hasStepId(after)) next.set('step', after.stepId)
-    else next.delete('step')
-    setSearchParams(next, { replace: false })
-    setSelection(after)
-  }, [detail, attemptUnit, memberFilter, selection, searchParams, setSearchParams, setSelection])
+    moveToAttempt(attempt, after)
+  }, [detail, attemptUnit, memberFilter, selection, moveToAttempt])
+
+  // A link names a step of the last attempt, so under an earlier one it selects the last first.
+  const openOnLastAttempt = useCallback((testIndex: number, stepIndex: number): boolean => {
+    if (!onEarlierAttempt || !attemptUnit) return false
+    const exists = lastAttemptGroups.some(
+      (entry) =>
+        entry.member.testIndex === testIndex
+        && entry.steps.some(({ step }) => step.stepIndex === stepIndex),
+    )
+    if (!exists) return true
+    const hidden = !filterGroups(lastAttemptGroups, memberFilter)
+      .some((entry) => entry.member.testIndex === testIndex)
+    moveToAttempt(
+      attemptUnit.lastAttempt,
+      { type: 'step', stepId: runDetailStepKey(testIndex, stepIndex) },
+      (next) => { if (hidden) next.delete('member') },
+    )
+    return true
+  }, [onEarlierAttempt, attemptUnit, lastAttemptGroups, memberFilter, moveToAttempt])
 
   // A cited step with no row is a no-op; one the filter hides widens the filter first.
   const onCitedStep = useCallback((testIndex: number, stepIndex: number) => {
+    if (openOnLastAttempt(testIndex, stepIndex)) return
     const stepId = runDetailStepKey(testIndex, stepIndex)
     const exists = groups.some(
       (entry) =>
@@ -967,11 +1017,12 @@ export default function RunDetailPage() {
       setSearchParams(next, { replace: false })
     }
     setSelection({ type: 'step', stepId })
-  }, [groups, displaySteps, searchParams, setSearchParams])
+  }, [groups, displaySteps, searchParams, setSearchParams, openOnLastAttempt])
 
   // A hidden step is selected only after the widened tree renders, or the guard pulls it back.
   const [pendingKnowledgeStep, setPendingKnowledgeStep] = useState<string | null>(null)
   const onKnowledgeStep = useCallback((address: StepAddress) => {
+    if (openOnLastAttempt(address.testIndex, address.stepIndex)) return
     const stepId = runDetailStepKey(address.testIndex, address.stepIndex)
     if (displaySteps.some((step) => step.id === stepId)) {
       onCitedStep(address.testIndex, address.stepIndex)
@@ -987,7 +1038,7 @@ export default function RunDetailPage() {
     next.delete('member')
     setSearchParams(next, { replace: false })
     setPendingKnowledgeStep(stepId)
-  }, [displaySteps, groups, onCitedStep, searchParams, setSearchParams])
+  }, [displaySteps, groups, onCitedStep, searchParams, setSearchParams, openOnLastAttempt])
   useEffect(() => {
     if (pendingKnowledgeStep === null) return
     if (!displaySteps.some((step) => step.id === pendingKnowledgeStep)) return
@@ -997,7 +1048,7 @@ export default function RunDetailPage() {
 
   const knowledgeStepRefs = useMemo<StepRefContext>(() => ({
     onSelect: onKnowledgeStep,
-    resolvable: (address) => groups.some(
+    resolvable: (address) => lastAttemptGroups.some(
       (entry) =>
         entry.member.testIndex === address.testIndex
         && entry.steps.some(({ step }) => step.stepIndex === address.stepIndex),
@@ -1005,7 +1056,7 @@ export default function RunDetailPage() {
     testNames: groups.length > 1
       ? new Map(groups.map(({ member }) => [member.testIndex, memberDisplayName(member)]))
       : new Map(),
-  }), [groups, onKnowledgeStep, t])
+  }), [groups, lastAttemptGroups, onKnowledgeStep, t])
 
   // Writes `?member=`, the picker's own spelling, so the link and picker are one control.
   const onSelectMember = useCallback((testIndex: number) => {
@@ -1018,11 +1069,11 @@ export default function RunDetailPage() {
   // is filtered out) can leave `selection` pointing at a step nobody can see, and a highlighted row
   // with no row is a panel showing details for something off-screen.
   useEffect(() => {
-    if (isLoading) return
+    if (isLoading || pickPending) return
     if (!hasStepId(selection)) return
     if (displaySteps.some((step) => step.id === selection.stepId)) return
     setSelection(displaySteps.length > 0 ? { type: 'step', stepId: displaySteps[0].id } : null)
-  }, [displaySteps, selection, isLoading])
+  }, [displaySteps, selection, isLoading, pickPending])
 
   if (isLoading) return <DetailSkeleton />
 
@@ -1079,6 +1130,7 @@ export default function RunDetailPage() {
                   selected={selectedAttempt}
                   onPick={handleAttemptPick}
                   summary={attemptSummary}
+                  earlierNote={onEarlierAttempt ? t('runDetail.attempts.earlierNote') : undefined}
                 />
               ) : null}
 
@@ -1106,14 +1158,20 @@ export default function RunDetailPage() {
                 </div>
               ) : null}
 
-              {runStatusClass(run.status) === 'fail' && run.failureSummary && (
-                <FailureBanner summary={run.failureSummary} />
-              )}
-              {runStatusClass(run.status) === 'cancelled' && run.failureSummary && (
-                <FailureBanner summary={run.failureSummary} tone="neutral" />
+              {onEarlierAttempt ? (
+                earlierFailure && <FailureBanner summary={earlierFailure} />
+              ) : (
+                <>
+                  {runStatusClass(run.status) === 'fail' && run.failureSummary && (
+                    <FailureBanner summary={run.failureSummary} />
+                  )}
+                  {runStatusClass(run.status) === 'cancelled' && run.failureSummary && (
+                    <FailureBanner summary={run.failureSummary} tone="neutral" />
+                  )}
+                </>
               )}
 
-              {runStatusClass(run.status) === 'fail' && run.errorLog && (
+              {!onEarlierAttempt && runStatusClass(run.status) === 'fail' && run.errorLog && (
                 <Collapsible className="mx-2 mt-1">
                   <CollapsibleTrigger className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors group w-full">
                     <ChevronRight className="h-3 w-3 transition-transform group-data-[state=open]:rotate-90" />
@@ -1149,6 +1207,7 @@ export default function RunDetailPage() {
                   teardownHooks={teardownHooks}
                   inlineLogs={stepExecutionLogs}
                   feedback={detail ? feedback.tree : undefined}
+                  earlierAttempt={onEarlierAttempt}
                 />
               )}
             </div>
