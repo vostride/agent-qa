@@ -44,6 +44,7 @@ import {
   RUN_DETAIL_UNAVAILABLE_LABEL,
   attemptSummaryLine,
   filterGroups,
+  flakyMembers,
   groupRunDetail,
   memberDisplayName,
   memberHandleLabel,
@@ -576,6 +577,7 @@ export default function RunDetailPage() {
   }, [pendingPick, selectedFor])
   useEffect(() => { setPendingPick(undefined) }, [id])
   const lastAttemptGroups = useMemo(() => (detail ? groupRunDetail(detail) : []), [detail])
+  const runFlakyMembers = useMemo(() => (detail ? flakyMembers(detail) : undefined), [detail])
   const earlierFailure = useMemo(
     () => onEarlierAttempt
       ? attemptFailure(recordedGroups.map(group => group.member))
@@ -1275,6 +1277,7 @@ export default function RunDetailPage() {
                   groups={visibleGroups}
                   showMemberChrome={hasMemberChrome}
                   analysisView={analysisView}
+                  flakyMembers={runFlakyMembers}
                   onCitedStep={onCitedStep}
                   onSelectMember={onSelectMember}
                   onCitedArtifact={handleCitedArtifact}

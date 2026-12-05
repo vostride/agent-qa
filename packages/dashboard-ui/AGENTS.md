@@ -52,8 +52,8 @@ command palette behavior, charts, tables, and YAML authoring surfaces.
   formats in every browser. `formatRegionalNumber` and `formatRegionalDateTime` follow the
   browser's regional variant of the dashboard's language when the browser has one.
   `formatNumber`, `formatTokens`, `formatDateTime`, `formatPercent`, `formatUnit`,
-  `formatUnitList`, `formatTimeAgo` and `formatRelativeCompact` use the dashboard's language
-  alone.
+  `formatUnitList`, `formatConjunctionList`, `formatTimeAgo` and `formatRelativeCompact` use
+  the dashboard's language alone.
 - The language choice lives in the browser's storage only. It is never written to the config
   file or sent to the server.
 - A real-browser test states its language: a plain launch passes `--lang=en-US`, a persistent

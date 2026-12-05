@@ -15,7 +15,7 @@ import type {
 
 import { t } from '@/i18n'
 
-import { formatNumber, formatTokens } from './format'
+import { formatConjunctionList, formatNumber, formatTokens } from './format'
 import { hasStepId, parseRunDetailStepKey, runDetailStepKey, type Selection } from './selection'
 import { formatDuration } from './utils'
 
@@ -275,6 +275,52 @@ export function runDetailUnits(projection: RunDetailProjection): RunDetailUnitVi
     })
   }
   return views
+}
+
+// --------------------------------- flaky ----------------------------------
+
+/** A flaky member's failed attempts, zero-based; empty on a run that kept no earlier attempt. */
+export interface MemberFlakiness {
+  readonly failedAttempts: readonly number[]
+}
+
+type FlakinessMember = Pick<RunDetailMember, 'testIndex' | 'outcome' | 'attempts'>
+type FlakinessRow = Pick<RunDetailEarlierMember, 'testIndex' | 'attempt' | 'outcome'>
+
+// Flaky: a pass or a heal after a failed attempt. A run recorded before attempts were kept has
+// none of its earlier rows, so `attempts` alone says it was retried and no attempt is named.
+export function memberFlakiness(
+  member: FlakinessMember,
+  earlier: readonly FlakinessRow[] = [],
+): MemberFlakiness | undefined {
+  if (member.outcome !== 'passed' && member.outcome !== 'healed') return undefined
+  const kept = earlier.filter((row) => row.testIndex === member.testIndex)
+  if (kept.length === 0) return member.attempts > 1 ? { failedAttempts: [] } : undefined
+  const failedAttempts = kept
+    .filter((row) => row.outcome === 'failed' || row.outcome === 'timeout')
+    .map((row) => row.attempt)
+    .sort((a, b) => a - b)
+  return failedAttempts.length === 0 ? undefined : { failedAttempts }
+}
+
+export function flakyMembers(
+  projection: Pick<RunDetailProjection, 'members' | 'earlierAttempts'>,
+): Map<number, MemberFlakiness> {
+  const earlier = projection.earlierAttempts?.members ?? []
+  const flaky = new Map<number, MemberFlakiness>()
+  for (const member of projection.members) {
+    const flakiness = memberFlakiness(member, earlier)
+    if (flakiness !== undefined) flaky.set(member.testIndex, flakiness)
+  }
+  return flaky
+}
+
+export function flakyPhrase({ failedAttempts }: MemberFlakiness): string {
+  if (failedAttempts.length === 0) return t('runDetail.member.passedAfterRetry')
+  return t('runDetail.member.failedInAttempt', {
+    count: failedAttempts.length,
+    attempts: formatConjunctionList(failedAttempts.map((attempt) => formatNumber(attempt + 1))),
+  })
 }
 
 // --------------------------- the attempt address --------------------------

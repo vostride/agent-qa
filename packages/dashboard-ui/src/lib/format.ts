@@ -114,6 +114,15 @@ export function formatUnitList(parts: readonly string[]): string {
   return list.format(parts)
 }
 
+// Joined with the language's own word, "1 and 2", where `formatUnitList` joins without one.
+export function formatConjunctionList(parts: readonly string[]): string {
+  const locale = language()
+  const list = cached('conjunction', locale, {}, () => {
+    return new Intl.ListFormat(locale, { type: 'conjunction' })
+  })
+  return list.format(parts)
+}
+
 function formatRelative(value: number, unit: Intl.RelativeTimeFormatUnit): string {
   const locale = language()
   const relative = cached('relative', locale, {}, () => {

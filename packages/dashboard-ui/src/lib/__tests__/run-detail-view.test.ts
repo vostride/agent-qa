@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest'
 import type {
+  RunDetailEarlierMember,
   RunDetailMember,
   RunDetailProjection,
   RunDetailStep,
@@ -11,7 +12,7 @@ import type {
 } from '@vostride/agent-qa-schema'
 import { asRef } from '@vostride/agent-qa-schema'
 
-import { formatTokens } from '@/lib/format'
+import { formatConjunctionList, formatTokens } from '@/lib/format'
 import { DID_NOT_RUN_NOTE } from '@/lib/run-stream-reducer'
 import * as view from '@/lib/run-detail-view'
 import {
@@ -23,7 +24,10 @@ import {
   TOKENS_NOT_MEASURED_LABEL,
   cachedInputLine,
   filterGroups,
+  flakyMembers,
+  flakyPhrase,
   groupRunDetail,
+  memberFlakiness,
   memberNote,
   parseMemberFilter,
   screenStateChangeLabel,
@@ -156,6 +160,97 @@ describe('member copy', () => {
 })
 
 // Every caveat lives in the card, each line gated on its fact; absent is never printed as zero.
+function earlier(
+  testIndex: number,
+  attempt: number,
+  outcome: RunDetailEarlierMember['outcome'],
+): RunDetailEarlierMember {
+  return { testIndex, attempt, ...(outcome === undefined ? {} : { outcome }) }
+}
+
+describe('a test that passed after a retry reads as flaky', () => {
+  it('reads as flaky a test that failed in attempt 1 and passed in attempt 2, naming 1', () => {
+    const flakiness = memberFlakiness(member(0, { attempts: 2, attempt: 1, outcome: 'passed' }), [
+      earlier(0, 0, 'failed'),
+    ])
+
+    expect(flakiness).toEqual({ failedAttempts: [0] })
+    expect(flakyPhrase(flakiness!)).toBe('failed in attempt 1')
+  })
+
+  it('reads as flaky with every failed attempt in one phrase, the numbers in one list', () => {
+    const flakiness = memberFlakiness(member(0, { attempts: 3, attempt: 2, outcome: 'passed' }), [
+      earlier(0, 1, 'timeout'),
+      earlier(0, 0, 'failed'),
+    ])
+
+    expect(flakiness).toEqual({ failedAttempts: [0, 1] })
+    expect(flakyPhrase(flakiness!)).toBe(
+      `failed in attempts ${formatConjunctionList(['1', '2'])}`,
+    )
+    expect(flakyPhrase(flakiness!)).toBe('failed in attempts 1 and 2')
+  })
+
+  it('reads as flaky a test that healed after a failed attempt', () => {
+    const flakiness = memberFlakiness(member(0, { attempts: 2, attempt: 1, outcome: 'healed' }), [
+      earlier(0, 0, 'failed'),
+    ])
+
+    expect(flakiness).toEqual({ failedAttempts: [0] })
+  })
+
+  it('reads as flaky a retried test of a run recorded before, naming no attempt', () => {
+    const flakiness = memberFlakiness(member(0, { attempts: 2, outcome: 'passed' }), [])
+
+    expect(flakiness).toEqual({ failedAttempts: [] })
+    expect(flakyPhrase(flakiness!)).toBe('passed after a retry')
+  })
+
+  it('never reads as flaky a test that passed in every attempt or failed in every attempt', () => {
+    expect(memberFlakiness(member(0, { attempts: 1, outcome: 'passed' }), [])).toBeUndefined()
+    expect(
+      memberFlakiness(member(0, { attempts: 1, attempt: 1, outcome: 'passed' }), [
+        earlier(0, 0, 'passed'),
+      ]),
+    ).toBeUndefined()
+    expect(
+      memberFlakiness(member(0, { attempts: 2, attempt: 1, outcome: 'failed' }), [
+        earlier(0, 0, 'failed'),
+      ]),
+    ).toBeUndefined()
+    expect(memberFlakiness(member(0, { attempts: 2, outcome: 'failed' }), [])).toBeUndefined()
+  })
+
+  it("reads as flaky only from the member's own earlier rows", () => {
+    expect(
+      memberFlakiness(member(1, { attempts: 1, attempt: 1, outcome: 'passed' }), [
+        earlier(0, 0, 'failed'),
+        earlier(1, 0, 'skipped'),
+      ]),
+    ).toBeUndefined()
+  })
+
+  it('reads as flaky every such test of a run, also of a run that ended failed', () => {
+    const flaky = flakyMembers(
+      projection({
+        members: [
+          member(0, { attempts: 2, attempt: 1, outcome: 'passed' }),
+          member(1, { attempts: 1, attempt: 1, outcome: 'failed' }),
+          member(2, { attempts: 1, attempt: 1, outcome: 'healed' }),
+        ],
+        earlierAttempts: {
+          members: [earlier(0, 0, 'failed'), earlier(1, 0, 'passed'), earlier(2, 0, 'timeout')],
+          steps: [],
+          subActions: [],
+        },
+      }),
+    )
+
+    expect([...flaky.keys()]).toEqual([0, 2])
+    expect(flakyMembers(projection({ members: [member(0, { outcome: 'passed' })] })).size).toBe(0)
+  })
+})
+
 describe('the header token pair', () => {
   it('TOKEN-PAIR-LINE: labels the measured input and output, compactly', () => {
     expect(

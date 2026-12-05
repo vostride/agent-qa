@@ -11,9 +11,11 @@ import type { MemberVerdictView } from "@/lib/analysis-view"
 import { statusBadgeLook } from "@/lib/status"
 import { cn } from "@/lib/utils"
 import {
+  flakyPhrase,
   memberDisplayName,
   memberHandleLabel,
   memberNote,
+  type MemberFlakiness,
   type RunDetailGroup,
 } from "@/lib/run-detail-view"
 
@@ -23,8 +25,9 @@ interface MemberGroupProps {
   showChrome: boolean
   // Absent is the common case and renders no block.
   verdict?: MemberVerdictView
-  // An earlier attempt draws no verdict and no mark: both belong to the last attempt.
+  // An earlier attempt draws no verdict, no mark and no flaky wording: all belong to the last.
   earlierAttempt?: boolean
+  flaky?: MemberFlakiness
   // Optional with a no-op default, so a group mounted without them clicks nowhere.
   onCitedStep?: (testIndex: number, stepIndex: number) => void
   onSelectMember?: (testIndex: number) => void
@@ -37,6 +40,19 @@ interface MemberGroupProps {
 
 /** The default for every handle above, spelled once so the call sites cannot drift. */
 const NO_OP = () => {}
+
+function FlakyBadge() {
+  const look = statusBadgeLook("flaky")
+  return (
+    <Badge
+      data-member-flaky
+      variant={look.variant}
+      className={cn("shrink-0 text-[10px] uppercase tracking-wide", look.className)}
+    >
+      {look.label}
+    </Badge>
+  )
+}
 
 /** The did-not-run body: this product's note, the persisted outcome, and the runner's own line. */
 function ThinMemberBody({ group }: { group: RunDetailGroup }) {
@@ -60,6 +76,7 @@ export function MemberGroup({
   showChrome,
   verdict: lastVerdict,
   earlierAttempt = false,
+  flaky,
   onCitedStep = NO_OP,
   onSelectMember = NO_OP,
   onCitedArtifact = NO_OP,
@@ -85,6 +102,9 @@ export function MemberGroup({
     ? undefined
     : member.marks?.find((entry) => entry.stepIndex === undefined)
 
+  const flakiness = earlierAttempt ? undefined : flaky
+  const phrase = flakiness === undefined ? undefined : flakyPhrase(flakiness)
+
   const body = isThin ? <ThinMemberBody group={group} /> : <ul role="group">{children}</ul>
 
   // The verdict sits above the steps it cites, so the member filter narrows both at once.
@@ -101,15 +121,32 @@ export function MemberGroup({
   // single-member failed run still gets its sentence — the block is what the reader came for, and
   // withholding it because there is one member would make the view conditional on suite shape.
   if (!showChrome) {
-    if (isThin) return <li role="none">{verdictBlock}{body}</li>
+    const flakyRow = phrase === undefined ? null : (
+      <li role="none" className="mx-2 mb-1.5 flex items-center gap-2 px-3 text-xs">
+        <FlakyBadge />
+        <span className="shrink-0 text-muted-foreground">{phrase}</span>
+      </li>
+    )
+    if (isThin) return <>{flakyRow}<li role="none">{verdictBlock}{body}</li></>
     // Wrapped in its own `role="none"` row: the parent is a `role="tree"` list, and a bare `div`
     // between its items would be a child the tree role does not admit.
-    return <>{verdictBlock === null ? null : <li role="none">{verdictBlock}</li>}{children}</>
+    return (
+      <>
+        {flakyRow}
+        {verdictBlock === null ? null : <li role="none">{verdictBlock}</li>}
+        {children}
+      </>
+    )
   }
 
   return (
     <li role="none" data-member={String(member.testIndex)}>
-      <div className="mt-3 mb-1 flex items-center gap-2 bg-muted/30 px-3 py-1.5 text-xs font-medium text-muted-foreground first:mt-0">
+      <div
+        className={cn(
+          "@container/member mt-3 mb-1 flex flex-wrap items-center gap-2 bg-muted/30 px-3 py-1.5",
+          "text-xs font-medium text-muted-foreground first:mt-0",
+        )}
+      >
         <button
           type="button"
           data-member-toggle
@@ -121,12 +158,27 @@ export function MemberGroup({
         >
           <ChevronRight className={cn("h-3 w-3 transition-transform", open && "rotate-90")} />
         </button>
-        <span className="min-w-0 truncate">{memberDisplayName(member)}</span>
+        <span className="min-w-0 flex-1 truncate">{memberDisplayName(member)}</span>
         <span data-member-handle className="shrink-0 font-mono text-[10px] text-muted-foreground/70">
           {memberHandleLabel(member.testIndex)}
         </span>
         {testMark === undefined ? null : (
           <MarkGlyph scope="test" target={feedbackAddress({ testIndex: member.testIndex })} kind={testMark.kind} />
+        )}
+        {phrase === undefined ? null : (
+          <>
+            <FlakyBadge />
+            {/* Below 20rem the phrase takes its own line under the name, after the outcome. */}
+            <span
+              className={cn(
+                "shrink-0 font-normal text-muted-foreground",
+                "@max-[20rem]/member:order-last @max-[20rem]/member:basis-full",
+                "@max-[20rem]/member:pl-6",
+              )}
+            >
+              {phrase}
+            </span>
+          </>
         )}
         {outcomeLook === undefined ? null : (
           <Badge

@@ -5,6 +5,7 @@ import { act, type ReactElement, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type {
+  RunDetailEarlierMember,
   RunDetailMember,
   RunDetailStep,
   RunDetailSubAction,
@@ -12,15 +13,17 @@ import type {
 import { asRef } from "@vostride/agent-qa-schema"
 
 import { MemberGroup } from "@/components/run-detail/member-group"
-import { StepTree } from "@/components/run-detail/step-tree"
+import { StepTree, type StepTreeAttemptUnit } from "@/components/run-detail/step-tree"
 import { statusBadgeLook } from "@/lib/status"
 import { provenanceLabel, type MemberVerdictView } from "@/lib/analysis-view"
 import { SubActionTreeItem } from "@/components/run-detail/sub-action-tree-item"
 import {
   DID_NOT_RUN_LABEL,
+  flakyMembers,
   memberDisplayName,
   memberHandleLabel,
   type RunDetailGroup,
+  type RunDetailUnitView,
 } from "@/lib/run-detail-view"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -181,6 +184,197 @@ describe("every member wears its outcome, in the navbar's one palette", () => {
     const view = tree([group(member(0, { name: "Login" }), [step(0, 0)])], true)
 
     expect(view.querySelector("[data-member-outcome]"), "no outcome is no badge").toBeNull()
+  })
+})
+
+describe("a test that passed after a retry reads as flaky on its row", () => {
+  const unmeasured = { measuredSteps: 0, unmeasuredSteps: 0 }
+
+  function earlier(
+    testIndex: number,
+    attempt: number,
+    outcome: RunDetailEarlierMember["outcome"],
+  ): RunDetailEarlierMember {
+    return { testIndex, attempt, ...(outcome === undefined ? {} : { outcome }) }
+  }
+
+  // The tree is drawn from the last attempt's members, as the page draws it.
+  function flakyTree(
+    members: RunDetailMember[],
+    rows: RunDetailEarlierMember[],
+    extra: { earlierAttempt?: boolean; attemptUnits?: StepTreeAttemptUnit[] } = {},
+  ) {
+    const flaky = flakyMembers({
+      members,
+      earlierAttempts: { members: rows, steps: [], subActions: [] },
+    })
+    return mount(
+      <StepTree
+        groups={members.map((m) => group(m, [step(m.testIndex, 0)]))}
+        showMemberChrome={members.length > 1}
+        flakyMembers={flaky}
+        selection={null}
+        onSelect={() => {}}
+        {...extra}
+      />,
+    )
+  }
+
+  function rowOf(view: HTMLElement, testIndex: number) {
+    const row = view.querySelector(`[data-member="${String(testIndex)}"] [data-member-toggle]`)
+    return row?.parentElement ?? null
+  }
+
+  function phraseIn(row: Element | null, text: string) {
+    return [...(row?.querySelectorAll("span") ?? [])].find((el) => el.textContent === text)
+  }
+
+  it("reads as flaky after a failed attempt 1: badge, then phrase, before the outcome", () => {
+    const view = flakyTree(
+      [
+        member(0, { name: "Login", attempts: 2, attempt: 1, outcome: "passed" }),
+        member(1, { name: "Cart", attempt: 1, outcome: "passed" }),
+      ],
+      [earlier(0, 0, "failed"), earlier(1, 0, "passed")],
+    )
+    const row = rowOf(view, 0)
+    const badge = row?.querySelector("[data-member-flaky]")
+    const phrase = phraseIn(row, "failed in attempt 1")
+    const look = statusBadgeLook("flaky")
+
+    expect(badge?.textContent).toBe(look.label)
+    for (const cls of [...(look.className ?? "").split(" "), "shrink-0", "text-[10px]"]) {
+      expect(badge?.className).toContain(cls)
+    }
+    expect(phrase, "the phrase names the failed attempt").toBeDefined()
+    const order = [...(row?.children ?? [])]
+    const handle = row?.querySelector("[data-member-handle]")
+    const outcome = row?.querySelector("[data-member-outcome]")
+    expect(order.indexOf(handle!)).toBeLessThan(order.indexOf(badge!))
+    expect(order.indexOf(badge!)).toBeLessThan(order.indexOf(phrase!))
+    expect(order.indexOf(phrase!)).toBeLessThan(order.indexOf(outcome!))
+    expect(phrase?.className).toContain("text-muted-foreground")
+    expect(phrase?.className).toContain("shrink-0")
+  })
+
+  it("reads as flaky with several failed attempts in one phrase", () => {
+    const view = flakyTree(
+      [member(0, { attempts: 3, attempt: 2, outcome: "passed" }), member(1)],
+      [earlier(0, 0, "failed"), earlier(0, 1, "failed")],
+    )
+
+    expect(phraseIn(rowOf(view, 0), "failed in attempts 1 and 2")).toBeDefined()
+  })
+
+  it("reads as flaky a test that healed after a failed attempt", () => {
+    const view = flakyTree(
+      [member(0, { attempts: 2, attempt: 1, outcome: "healed" }), member(1)],
+      [earlier(0, 0, "failed")],
+    )
+
+    expect(rowOf(view, 0)?.querySelector("[data-member-flaky]")).not.toBeNull()
+    expect(phraseIn(rowOf(view, 0), "failed in attempt 1")).toBeDefined()
+  })
+
+  it("reads as flaky a retried test of a run recorded before, passed after a retry", () => {
+    const view = flakyTree(
+      [member(0, { attempts: 2, outcome: "passed" }), member(1, { outcome: "passed" })],
+      [],
+    )
+
+    expect(rowOf(view, 0)?.querySelector("[data-member-flaky]")).not.toBeNull()
+    expect(phraseIn(rowOf(view, 0), "passed after a retry")).toBeDefined()
+    expect(rowOf(view, 1)?.querySelector("[data-member-flaky]")).toBeNull()
+  })
+
+  it("never reads as flaky a test that passed in every attempt or failed in every attempt", () => {
+    const view = flakyTree(
+      [
+        member(0, { attempt: 1, outcome: "passed" }),
+        member(1, { attempts: 2, attempt: 1, outcome: "failed" }),
+      ],
+      [earlier(0, 0, "passed"), earlier(1, 0, "failed")],
+    )
+
+    expect(view.querySelector("[data-member-flaky]")).toBeNull()
+    expect(view.textContent).not.toContain("failed in attempt")
+    expect(view.textContent).not.toContain("passed after a retry")
+  })
+
+  it("reads as flaky on no row of a unit whose earlier attempt is selected", () => {
+    const members = [
+      member(0, { attempts: 2, attempt: 1, outcome: "passed", suiteId: "s" }),
+      member(1, { attempt: 1, outcome: "passed", suiteId: "s" }),
+      member(2, { attempts: 2, outcome: "passed" }),
+    ]
+    const unit: RunDetailUnitView = {
+      handle: 0,
+      testIndexes: [0, 1],
+      attempts: [
+        { attempt: 0, outcome: "failed", tokens: unmeasured },
+        { attempt: 1, outcome: "passed", tokens: unmeasured },
+      ],
+      lastAttempt: 1,
+    }
+    const rows = [earlier(0, 0, "failed"), earlier(1, 0, "skipped")]
+    const onEarlier = flakyTree(members, rows, {
+      attemptUnits: [{ unit, selected: 0, name: "Checkout" }],
+    })
+
+    expect(rowOf(onEarlier, 0)?.querySelector("[data-member-flaky]")).toBeNull()
+    expect(phraseIn(rowOf(onEarlier, 0), "failed in attempt 1")).toBeUndefined()
+    const outside = rowOf(onEarlier, 2)?.querySelector("[data-member-flaky]")
+    expect(outside, "a row outside the unit").not.toBeNull()
+    act(() => root.unmount())
+    container.remove()
+
+    const onLast = flakyTree(members, rows, {
+      attemptUnits: [{ unit, selected: 1, name: "Checkout" }],
+    })
+    expect(rowOf(onLast, 0)?.querySelector("[data-member-flaky]")).not.toBeNull()
+  })
+
+  it("reads as flaky on no row while the run's earlier attempt is selected", () => {
+    const view = flakyTree(
+      [member(0, { attempts: 2, attempt: 1, outcome: "passed" }), member(1)],
+      [earlier(0, 0, "failed")],
+      { earlierAttempt: true },
+    )
+
+    expect(view.querySelector("[data-member-flaky]")).toBeNull()
+    expect(view.textContent).not.toContain("failed in attempt 1")
+  })
+
+  it("reads as flaky with the phrase on its own line below 20rem of the header row", () => {
+    const view = flakyTree(
+      [member(0, { attempts: 2, attempt: 1, outcome: "passed" }), member(1)],
+      [earlier(0, 0, "failed")],
+    )
+    const row = rowOf(view, 0)
+    const classes = (el: Element | null | undefined) => (el?.className ?? "").split(/\s+/)
+
+    expect(classes(row)).toContain("@container/member")
+    expect(classes(row)).toContain("flex-wrap")
+    const phrase = phraseIn(row, "failed in attempt 1")
+    expect(classes(phrase)).toContain("@max-[20rem]/member:basis-full")
+    expect(classes(phrase)).toContain("@max-[20rem]/member:pl-6")
+  })
+
+  it("reads as flaky in the first row of the tree on a run with one test", () => {
+    const view = flakyTree(
+      [member(0, { attempts: 2, attempt: 1, outcome: "passed" })],
+      [earlier(0, 0, "failed")],
+    )
+    const first = view.querySelector('[role="tree"]')?.firstElementChild
+
+    expect(first?.getAttribute("role")).toBe("none")
+    expect(first?.querySelector("[data-member-flaky]")?.textContent).toBe(
+      statusBadgeLook("flaky").label,
+    )
+    expect(first?.textContent).toContain("failed in attempt 1")
+    for (const cls of ["mx-2", "mb-1.5", "flex", "items-center", "gap-2", "px-3", "text-xs"]) {
+      expect((first?.className ?? "").split(/\s+/)).toContain(cls)
+    }
   })
 })
 

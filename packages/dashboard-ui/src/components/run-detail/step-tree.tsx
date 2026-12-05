@@ -12,6 +12,7 @@ import type { ExecutionLogEntry } from "@/lib/api"
 import { displayStepsForGroups, type DisplayStep } from "@/lib/display-step"
 import {
   attemptSummaryLine,
+  type MemberFlakiness,
   type RunDetailGroup,
   type RunDetailUnitView,
 } from "@/lib/run-detail-view"
@@ -49,6 +50,8 @@ interface StepTreeProps {
   showMemberChrome?: boolean
   // Passed through, never read here; an empty map is a green run or a first read not landed.
   analysisView?: ReadonlyMap<number, MemberVerdictView>
+  // Read from every kept attempt, so a member filter or a selected attempt does not change it.
+  flakyMembers?: ReadonlyMap<number, MemberFlakiness>
   // Passed through, never called here: the page owns selection and the member filter.
   onCitedStep?: (testIndex: number, stepIndex: number) => void
   onSelectMember?: (testIndex: number) => void
@@ -150,6 +153,7 @@ export function StepTree({
   groups,
   showMemberChrome = false,
   analysisView,
+  flakyMembers,
   onCitedStep,
   onSelectMember,
   onCitedArtifact,
@@ -217,6 +221,7 @@ export function StepTree({
       showChrome={showMemberChrome}
       verdict={analysisView?.get(group.member.testIndex)}
       earlierAttempt={earlier}
+      flaky={flakyMembers?.get(group.member.testIndex)}
       onCitedStep={onCitedStep}
       onSelectMember={onSelectMember}
       onCitedArtifact={onCitedArtifact}
