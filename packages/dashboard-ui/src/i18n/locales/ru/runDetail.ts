@@ -32,7 +32,6 @@ export default {
   'runDetail.usage.respondedSteps_other': 'ответила модель {{model}} × {{count}} шага',
   'runDetail.member.didNotRun': 'не запускался',
   'runDetail.member.fallbackName': 'Тест {{number}}',
-  'runDetail.member.reran': 'перезапущен после сбоя ×{{times}}',
   'runDetail.evidence.incomplete': 'доказательства неполные',
   'runDetail.screenState.unchanged': 'состояние не изменилось',
   'runDetail.screenState.changed': 'состояние изменилось',

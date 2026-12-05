@@ -143,11 +143,6 @@ export function memberHandleLabel(testIndex: number): string {
   return `#${String(testIndex)}`
 }
 
-// `attempts` starts at 1, so re-runs are one less, and a first attempt says nothing.
-export function reranLabel(attempts: number): string | undefined {
-  return attempts > 1 ? t('runDetail.member.reran', { times: String(attempts - 1) }) : undefined
-}
-
 // -------------------------- token line and usage --------------------------
 
 // Absent sums read as not measured; a measured zero reads `0 in · 0 out`.

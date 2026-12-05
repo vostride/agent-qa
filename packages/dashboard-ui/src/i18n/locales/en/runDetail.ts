@@ -21,7 +21,6 @@ export default {
   'runDetail.usage.respondedSteps_other': 'responded as {{model}} × {{count}} steps',
   'runDetail.member.didNotRun': 'did not run',
   'runDetail.member.fallbackName': 'Test {{number}}',
-  'runDetail.member.reran': 're-ran after failure ×{{times}}',
   'runDetail.evidence.incomplete': 'evidence incomplete',
   'runDetail.screenState.unchanged': 'state unchanged',
   'runDetail.screenState.changed': 'state changed',

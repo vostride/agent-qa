@@ -26,7 +26,6 @@ import {
   groupRunDetail,
   memberNote,
   parseMemberFilter,
-  reranLabel,
   screenStateChangeLabel,
   screenStateChip,
   showMemberChrome,
@@ -153,13 +152,6 @@ describe('member copy', () => {
     expect(memberNote(ran!.member, ran!)).toBeUndefined()
     // The live surface and the durable surface must agree word for word.
     expect(DID_NOT_RUN_LABEL()).toBe(DID_NOT_RUN_NOTE)
-  })
-
-  it('counts RE-RUNS, not attempts, and stays silent on the first attempt', () => {
-    expect(reranLabel(3)).toBe('re-ran after failure ×2')
-    expect(reranLabel(2)).toBe('re-ran after failure ×1')
-    expect(reranLabel(1)).toBeUndefined()
-    expect(reranLabel(0)).toBeUndefined()
   })
 })
 

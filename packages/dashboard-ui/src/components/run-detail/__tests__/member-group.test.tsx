@@ -20,7 +20,6 @@ import {
   DID_NOT_RUN_LABEL,
   memberDisplayName,
   memberHandleLabel,
-  reranLabel,
   type RunDetailGroup,
 } from "@/lib/run-detail-view"
 
@@ -271,23 +270,6 @@ describe("a collapsed member opens when a new selection lands inside it", () => 
     rerender(checkout(true, "data-sub-action-id=1:1-0"))
     expect(toggle(view).getAttribute("aria-expanded")).toBe("true")
     expect(view.querySelector('[data-step-id="1:1"]')).not.toBeNull()
-  })
-})
-
-describe("a re-run says so, and a first attempt says nothing", () => {
-  it("reads the re-run count off `attempts` for a member that was re-run", () => {
-    const label = reranLabel(3)
-    expect(label).toBeDefined()
-
-    const view = tree([group(member(0, { name: "Flaky", attempts: 3 }), [step(0, 0)])], true)
-
-    expect(view.textContent).toContain(label!)
-  })
-
-  it("says nothing about a re-run that did not happen", () => {
-    const view = tree([group(member(0, { name: "Steady", attempts: 1 }), [step(0, 0)])], true)
-
-    expect(view.textContent).not.toContain("re-ran")
   })
 })
 

@@ -18,7 +18,6 @@ export default {
   'runDetail.usage.respondedSteps_other': '응답 모델: {{model}} × {{count}}단계',
   'runDetail.member.didNotRun': '실행되지 않음',
   'runDetail.member.fallbackName': '테스트 {{number}}',
-  'runDetail.member.reran': '실패 후 재실행 ×{{times}}',
   'runDetail.evidence.incomplete': '증거 불완전',
   'runDetail.screenState.unchanged': '상태 변경 없음',
   'runDetail.screenState.changed': '상태 변경됨',

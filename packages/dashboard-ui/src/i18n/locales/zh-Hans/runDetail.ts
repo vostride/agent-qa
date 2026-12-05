@@ -17,7 +17,6 @@ export default {
   'runDetail.usage.respondedSteps_other': '响应模型为 {{model}} × {{count}} 个步骤',
   'runDetail.member.didNotRun': '未运行',
   'runDetail.member.fallbackName': '测试 {{number}}',
-  'runDetail.member.reran': '失败后重新运行了 {{times}} 次',
   'runDetail.evidence.incomplete': '证据不完整',
   'runDetail.screenState.unchanged': '状态未变',
   'runDetail.screenState.changed': '状态已变',

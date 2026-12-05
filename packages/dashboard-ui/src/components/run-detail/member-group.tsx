@@ -14,7 +14,6 @@ import {
   memberDisplayName,
   memberHandleLabel,
   memberNote,
-  reranLabel,
   type RunDetailGroup,
 } from "@/lib/run-detail-view"
 
@@ -75,7 +74,6 @@ export function MemberGroup({
   }
   const { member } = group
   const isThin = group.steps.length === 0
-  const rerun = reranLabel(member.attempts)
   // `undefined` when no outcome is recorded, so no badge grades a member nobody graded.
   const outcomeLook = member.outcome === undefined ? undefined : statusBadgeLook(member.outcome)
   // The whole-test trace; on a single-test run the header door carries it.
@@ -124,11 +122,6 @@ export function MemberGroup({
         {testMark === undefined ? null : (
           <MarkGlyph scope="test" target={feedbackAddress({ testIndex: member.testIndex })} kind={testMark.kind} />
         )}
-        {rerun ? (
-          <span data-member-rerun className="shrink-0 text-[10px] text-amber-500">
-            {rerun}
-          </span>
-        ) : null}
         {outcomeLook === undefined ? null : (
           <Badge
             data-member-outcome={member.outcome}

@@ -18,7 +18,6 @@ export default {
   'runDetail.usage.respondedSteps_other': '応答したモデル：{{model}}×{{count}}ステップ',
   'runDetail.member.didNotRun': '未実行',
   'runDetail.member.fallbackName': 'テスト{{number}}',
-  'runDetail.member.reran': '失敗後に再実行×{{times}}',
   'runDetail.evidence.incomplete': 'エビデンスが不完全',
   'runDetail.screenState.unchanged': '状態の変化なし',
   'runDetail.screenState.changed': '状態が変化',

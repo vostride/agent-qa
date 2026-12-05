@@ -17,7 +17,6 @@ export default {
   'runDetail.usage.respondedSteps_other': '以 {{model}} 回應 × {{count}} 個步驟',
   'runDetail.member.didNotRun': '未執行',
   'runDetail.member.fallbackName': '測試 {{number}}',
-  'runDetail.member.reran': '失敗後重新執行 ×{{times}}',
   'runDetail.evidence.incomplete': '證據不完整',
   'runDetail.screenState.unchanged': '狀態未變更',
   'runDetail.screenState.changed': '狀態已變更',
