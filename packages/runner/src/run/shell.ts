@@ -9,6 +9,7 @@ import type {
   RunCompletion,
   RunSession,
   RunStatus,
+  TestRetryScheduledPayload,
 } from '@vostride/agent-qa-schema'
 import {
   CURRENT_BUS_SCHEMA_VERSION,
@@ -102,6 +103,17 @@ interface SettledMember {
   result?: TestResult
   outcome: MemberTestOutcome
   quarantined: boolean
+}
+
+// A member that did not run in the ended attempt has no result, so its retry event says skipped.
+function endedAttempt({ result, outcome }: SettledMember): TestRetryScheduledPayload['previous'] {
+  if (result === undefined) return { outcome }
+  return {
+    outcome,
+    durationMs: result.duration,
+    ...(result.recording !== undefined ? { recording: result.recording } : {}),
+    ...(result.infrastructure !== undefined ? { infrastructure: result.infrastructure } : {}),
+  }
 }
 
 // A member's failed runs in its unit; it outlives a skip, so a skipped member keeps its hint.
@@ -271,8 +283,8 @@ export function startRun(config: RunConfig): RunSession {
       const quarantined = isMemberQuarantined(member, config.quarantined)
       const quarantineMarker = quarantined ? (true as const) : undefined
 
-      // Run cancelled: skip the rest without the executor, published like the fail-fast skip.
-      if (runController.signal.aborted) {
+      // A skipped member has no testStarted, so its testFinished names it and places it in its suite.
+      const publishSkipped = (): SettledMember => {
         const skip = skippedPerTestOutcome(member, testIndex, quarantineMarker)
         outcomeSlots[i] = skip
         memberOutcomeSlots[i] = 'skipped'
@@ -282,23 +294,20 @@ export function startRun(config: RunConfig): RunSession {
           recording: { state: 'absent', reason: 'not-captured' },
           name: member.name,
           filePath: member.filePath,
+          suiteId: member.suiteId,
+          suiteName: member.suiteName,
+          suiteIndex: member.suiteIndex,
+          suiteTotal: member.suiteTotal,
         }))
         return { outcome: 'skipped', quarantined }
       }
 
+      // Run cancelled: skip the rest without the executor, published like the fail-fast skip.
+      if (runController.signal.aborted) return publishSkipped()
+
       // A poisoned same-group predecessor skips this member; the executor is never invoked.
       if (member.failFastGroup !== undefined && poisonedGroups.has(member.failFastGroup)) {
-        const skip = skippedPerTestOutcome(member, testIndex, quarantineMarker)
-        outcomeSlots[i] = skip
-        memberOutcomeSlots[i] = 'skipped'
-        memberQuarantinedSlots[i] = quarantined
-        bus.publish('testFinished', projectTestFinished(skip, mask, {
-          attempt,
-          recording: { state: 'absent', reason: 'not-captured' },
-          name: member.name,
-          filePath: member.filePath,
-        }))
-        return { outcome: 'skipped', quarantined }
+        return publishSkipped()
       }
 
       // Descriptor fields are structural identity and unmasked; `stepTexts` is authored, so masked.
@@ -590,10 +599,11 @@ export function startRun(config: RunConfig): RunSession {
         const failedIndex = unit.indices[failedAt]
         const failedMember = failedIndex === undefined ? undefined : config.members[failedIndex]
         const failure = settled[failedAt]?.result?.failureSummary
-        for (const i of unit.indices) {
+        for (const [n, i] of unit.indices.entries()) {
           const member = config.members[i]
           const testIndex = memberHandleIndex(member, i)
-          // The member's sink masks the reason and the failed member's name.
+          const ended = settled[n]
+          // The member's sink masks the reason, the failed member's name and the ended attempt.
           createMemberEventSink({ bus, mask, testIndex }).testRetryScheduled({
             testId: member.testId,
             testIndex,
@@ -606,6 +616,7 @@ export function startRun(config: RunConfig): RunSession {
                   failedTestName: failedMember.name,
                 }
               : {}),
+            ...(ended !== undefined ? { previous: endedAttempt(ended) } : {}),
           })
         }
       }

@@ -243,6 +243,63 @@ describe('runMemberTest — retry loop', () => {
   })
 })
 
+describe('runMemberTest — the retry event and the attempt it ends', () => {
+  function retryCapture(): { sink: MemberRunConfig['sink']; retries: TestRetryScheduledPayload[] } {
+    const base = makeSink().sink
+    const retries: TestRetryScheduledPayload[] = []
+    return { sink: { ...base, testRetryScheduled: (input) => { retries.push(input) } }, retries }
+  }
+
+  it('tells each retry event the outcome, duration and recording of the attempt it ends', async () => {
+    const { sink, retries } = retryCapture()
+    const rec = recordingExecuteStep((call) =>
+      call < 2 ? stepResult({ status: 'failed', error: `boom ${call}` }) : stepResult(),
+    )
+    const ends: TestResult[] = []
+    const result = await runMemberTest(member(), baseConfig({
+      retries: 2,
+      sink,
+      executeStep: rec.fn,
+      // The adapter has no recording capability, so each attempt settles its own absent entry.
+      video: 'always',
+      endAttempt: async (_attempt, attemptResult) => { ends.push(attemptResult) },
+    }))
+
+    expect(result.status).toBe('passed')
+    expect(retries.map(r => r.attempt)).toEqual([1, 2])
+    expect(retries.map(r => r.previous)).toEqual([
+      { outcome: 'failed', durationMs: ends[0].duration, recording: { state: 'absent', reason: 'unsupported' } },
+      { outcome: 'failed', durationMs: ends[1].duration, recording: { state: 'absent', reason: 'unsupported' } },
+    ])
+  })
+
+  it('carries the infrastructure outcome of the attempt it ends', async () => {
+    const { sink, retries } = retryCapture()
+    const infrastructure = {
+      cause: 'session-disconnected' as const,
+      message: 'The browser closed before this test finished.',
+    }
+    await runMemberTest(member(), baseConfig({
+      retries: 1,
+      sink,
+      executeStep: recordingExecuteStep([stepResult()]).fn,
+      beginAttempt: async (attempt): Promise<AttemptStart> =>
+        attempt === 0
+          ? { failed: failedStart({ failureSummary: infrastructure.message, infrastructure }) }
+          : {},
+    }))
+
+    expect(retries).toHaveLength(1)
+    expect(retries[0].reason).toBe(infrastructure.message)
+    expect(retries[0].previous).toEqual({
+      outcome: 'failed',
+      durationMs: 0,
+      recording: { state: 'absent', reason: 'not-captured' },
+      infrastructure,
+    })
+  })
+})
+
 // ---- attempt begin and end ------------------------------------------------
 
 function failedStart(overrides: Partial<TestResult> = {}): TestResult {
@@ -354,6 +411,11 @@ describe('runMemberTest — attempt begin and end', () => {
       attempt: 1,
       maxAttempts: 2,
       reason: 'Setup hook "seed" failed: [secret:TOKEN]',
+      previous: {
+        outcome: 'failed',
+        durationMs: 0,
+        recording: { state: 'absent', reason: 'not-captured' },
+      },
     }])
   })
 

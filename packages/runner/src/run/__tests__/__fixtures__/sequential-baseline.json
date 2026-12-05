@@ -96,7 +96,11 @@
         "reason": "not-captured"
       },
       "name": "charlie test",
-      "filePath": "charlie.test.ts"
+      "filePath": "charlie.test.ts",
+      "suiteId": "s1",
+      "suiteName": "suite one",
+      "suiteIndex": 0,
+      "suiteTotal": 1
     }
   },
   {

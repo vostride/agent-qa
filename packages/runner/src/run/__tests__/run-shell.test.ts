@@ -38,6 +38,8 @@ import type {
   RunEventEnvelope,
   RunSession,
   StepEvidence,
+  TestFinishedPayload,
+  TestRetryScheduledPayload,
 } from '@vostride/agent-qa-schema'
 
 // ---- Fakes ---------------------------------------------------------------
@@ -1014,6 +1016,122 @@ describe('run lifecycle emission (spec §2.2)', () => {
           expect(payload.reason).toContain('b was refused with')
           expect(payload.reason).not.toContain(secret)
         }
+      })
+
+      it('tells each member\'s retry event the attempt it ends, with that member\'s own result', async () => {
+        const secret = 'ended-attempt-sensitive-value'
+        const recordingOf = (hex: string) => ({
+          state: 'present' as const,
+          ref: { id: `recording:${hex.repeat(64)}` as const, sha: hex.repeat(64) },
+          contentType: 'video/webm' as const,
+          byteLength: 1024,
+        })
+        const SENTENCE = `The browser closed while sending ${secret}.`
+        const session = startRun(
+          baseConfig({
+            members: groupMembers(['a', 'b', 'c']),
+            secretRedactor: new SecretRedactor(new SecretStore({ SESSION_TOKEN: secret })),
+            executor: attemptsExecutor(
+              {
+                a: [{ ...passResult('a'), duration: 11, recording: recordingOf('a') }],
+                b: [{ ...passResult('b'), duration: 22, recording: recordingOf('b') }],
+                c: [
+                  {
+                    ...failResult('c', SENTENCE),
+                    duration: 33,
+                    recording: recordingOf('c'),
+                    failureSummary: SENTENCE,
+                    infrastructure: { cause: 'session-disconnected', message: SENTENCE },
+                  },
+                  passResult('c'),
+                ],
+              },
+              [],
+            ),
+            groupAttempts: groupAttempts(1, []),
+          }),
+        )
+        const events = drain(session)
+        await done(session)
+
+        const retries = events
+          .filter((e) => e.type === 'testRetryScheduled')
+          .map((e) => e.payload as TestRetryScheduledPayload)
+        expect(retries.map((payload) => [payload.testId, payload.attempt])).toEqual([
+          ['a', 1],
+          ['b', 1],
+          ['c', 1],
+        ])
+        expect(retries.map((payload) => payload.previous)).toEqual([
+          { outcome: 'passed', durationMs: 11, recording: recordingOf('a') },
+          { outcome: 'passed', durationMs: 22, recording: recordingOf('b') },
+          {
+            outcome: 'failed',
+            durationMs: 33,
+            recording: recordingOf('c'),
+            infrastructure: {
+              cause: 'session-disconnected',
+              message: 'The browser closed while sending [secret:SESSION_TOKEN].',
+            },
+          },
+        ])
+        expect(JSON.stringify(retries)).not.toContain(secret)
+      })
+
+      it('tells a member skipped in the attempt it ends that it was skipped', async () => {
+        const session = startRun(
+          baseConfig({
+            members: groupMembers(['a', 'b', 'c']),
+            executor: attemptsExecutor({ b: [failResult('b'), passResult('b')] }, []),
+            groupAttempts: groupAttempts(1, []),
+          }),
+        )
+        const events = drain(session)
+        await done(session)
+
+        const retries = events
+          .filter((e) => e.type === 'testRetryScheduled')
+          .map((e) => e.payload as TestRetryScheduledPayload)
+        expect(retries.map((payload) => [payload.testId, payload.previous?.outcome])).toEqual([
+          ['a', 'passed'],
+          ['b', 'failed'],
+          ['c', 'skipped'],
+        ])
+        expect(retries[2].previous).toEqual({ outcome: 'skipped' })
+      })
+
+      it('finishes a member skipped in a suite with its suite\'s id, name, index and total', async () => {
+        const members = groupMembers(['a', 'b', 'c']).map((member, index) => ({
+          ...member,
+          suiteId: 's_checkout',
+          suiteName: 'Checkout',
+          suiteIndex: 1,
+          suiteTotal: 2,
+          testIndex: index,
+        }))
+        const session = startRun(
+          baseConfig({
+            members,
+            executor: attemptsExecutor({ b: [failResult('b')] }, []),
+            groupAttempts: groupAttempts(0, []),
+          }),
+        )
+        const events = drain(session)
+        await done(session)
+
+        const skipped = events
+          .filter((e) => e.type === 'testFinished')
+          .map((e) => e.payload as TestFinishedPayload)
+          .find((payload) => payload.testId === 'c')
+        expect(skipped).toMatchObject({
+          outcome: 'skipped',
+          name: 'test c',
+          filePath: 'c.test.ts',
+          suiteId: 's_checkout',
+          suiteName: 'Checkout',
+          suiteIndex: 1,
+          suiteTotal: 2,
+        })
       })
 
       it('runs a second suite on the same lane only after the first suite\'s retry, one call at a time', async () => {

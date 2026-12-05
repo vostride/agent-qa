@@ -3,7 +3,12 @@
 import type { LanguageModel } from 'ai'
 import type { StepModelScopeFactory, StepModelScopeKey } from './ports.js'
 import { computeToolSchemaDigest, RecordingEntrySchema } from '@vostride/agent-qa-schema'
-import type { DeclaredModelProfile, RecordingEntry, VideoMode } from '@vostride/agent-qa-schema'
+import type {
+  DeclaredModelProfile,
+  RecordingEntry,
+  TestRetryScheduledPayload,
+  VideoMode,
+} from '@vostride/agent-qa-schema'
 import type {
   Action,
   ActionResult,
@@ -1131,6 +1136,7 @@ export async function runMemberTest(
   const maxRetries = Number.isFinite(retries) && retries > 0 ? Math.floor(retries) : 0
   let firstFailedAttempt: TestResult['firstFailedAttempt']
   let previousFailureSummary: string | undefined
+  let previous: TestRetryScheduledPayload['previous']
 
   for (let attempt = 0; ; attempt++) {
     if (attempt > 0) {
@@ -1140,6 +1146,7 @@ export async function runMemberTest(
         attempt,
         maxAttempts: maxRetries + 1,
         ...(previousFailureSummary !== undefined ? { reason: previousFailureSummary } : {}),
+        ...(previous !== undefined ? { previous } : {}),
       })
     }
     const rerunContext: RerunContext | undefined =
@@ -1194,5 +1201,11 @@ export async function runMemberTest(
       firstFailedAttempt = { attempt, result: structuredClone(original) }
     }
     previousFailureSummary = result.failureSummary || undefined
+    previous = {
+      outcome,
+      durationMs: result.duration,
+      recording: entry,
+      ...(result.infrastructure !== undefined ? { infrastructure: result.infrastructure } : {}),
+    }
   }
 }
