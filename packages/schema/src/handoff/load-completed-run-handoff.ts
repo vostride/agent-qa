@@ -14,6 +14,8 @@ import { sha256hex } from '../determinism/sha256'
 import { screenStateHash } from '../determinism/screen-hash'
 import type { StepEvidence } from './step-evidence'
 import { InfrastructureOutcomeSchema } from '../run/infrastructure-outcome'
+import type { MemberTestOutcome } from '../run/member-outcome'
+import { RecordingEntrySchema } from '../run/recording'
 import {
   CITATION_SOURCES,
   CONDITION_ENDINGS,
@@ -443,6 +445,36 @@ function hasRerunOriginShape(value: unknown, member: Record<string, unknown>, ru
   }
 }
 
+const MEMBER_OUTCOMES: readonly string[] = [
+  'passed', 'failed', 'healed', 'timeout', 'cancelled', 'skipped',
+] satisfies readonly MemberTestOutcome[]
+
+function hasAttemptEntryShape(value: unknown): boolean {
+  if (!isNonArrayObject(value)) return false
+  return (
+    isOrdinal(value.attempt) &&
+    isOneOf(MEMBER_OUTCOMES, value.outcome) &&
+    (!('durationMs' in value) ||
+      (typeof value.durationMs === 'number' &&
+        Number.isFinite(value.durationMs) &&
+        value.durationMs >= 0)) &&
+    (!('failureSummary' in value) || typeof value.failureSummary === 'string') &&
+    (!('recording' in value) || RecordingEntrySchema.safeParse(value.recording).success) &&
+    (!('infrastructure' in value) ||
+      InfrastructureOutcomeSchema.safeParse(value.infrastructure).success) &&
+    (!('steps' in value) ||
+      (Array.isArray(value.steps) && value.steps.every(hasCompleteStepShape))) &&
+    (!('rootCause' in value) || hasCompleteRootCauseShape(value.rootCause))
+  )
+}
+
+function hasAttemptsShape(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length === 0) return false
+  if (!value.every(hasAttemptEntryShape)) return false
+  const numbers = value.map(entry => (entry as { attempt: number }).attempt)
+  return numbers.every((attempt, index) => index === 0 || attempt > numbers[index - 1]!)
+}
+
 function hasCompleteTestShape(value: unknown, runId: string): boolean {
   if (!isNonArrayObject(value)) return false
 
@@ -453,12 +485,7 @@ function hasCompleteTestShape(value: unknown, runId: string): boolean {
     typeof value.filePath === 'string' &&
     value.filePath.length > 0 &&
     typeof value.testIndex === 'number' &&
-    (value.outcome === 'passed' ||
-      value.outcome === 'failed' ||
-      value.outcome === 'healed' ||
-      value.outcome === 'timeout' ||
-      value.outcome === 'cancelled' ||
-      value.outcome === 'skipped') &&
+    isOneOf(MEMBER_OUTCOMES, value.outcome) &&
     Array.isArray(value.steps) &&
     value.steps.every(hasCompleteStepShape) &&
     (!('rootCause' in value) || hasCompleteRootCauseShape(value.rootCause)) &&
@@ -472,6 +499,7 @@ function hasCompleteTestShape(value: unknown, runId: string): boolean {
       (typeof value.rerunAttempt === 'number' &&
         Number.isInteger(value.rerunAttempt) &&
         value.rerunAttempt >= 1)) &&
+    (!('attempts' in value) || hasAttemptsShape(value.attempts)) &&
     (!('rerunOrigin' in value) || hasRerunOriginShape(value.rerunOrigin, value, runId))
   )
 }

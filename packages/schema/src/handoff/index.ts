@@ -2,7 +2,7 @@ export { CURRENT_HANDOFF_SCHEMA_VERSION } from './completed-run-handoff'
 export type { CompletedRunHandoff } from './completed-run-handoff'
 // The one handoff version guard: any stamp other than the current one is refused.
 export { guardCompletedRunHandoff, HandoffVersionError, HANDOFF_MIGRATIONS } from './load-completed-run-handoff'
-export type { PerTestOutcome } from './per-test-outcome'
+export type { PerTestAttempt, PerTestOutcome } from './per-test-outcome'
 export type {
   DeclaredModelProfile,
   ModelCallRecord,

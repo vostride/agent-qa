@@ -228,6 +228,86 @@ describe('an infrastructure outcome on a failed test at the load boundary', () =
   })
 })
 
+describe("a test's attempts at the load boundary", () => {
+  const rootCause = {
+    class: 'app_bug',
+    producer: 'deterministic-classifier',
+    confidence: 0.7,
+    evidence: { citedSteps: [0], citedAnchors: [], citedArtifacts: [], rationale: 'r' },
+    memoryMisdirectionRuledOut: false,
+    perTest: 0,
+  }
+
+  function threeAttempts(): Record<string, unknown>[] {
+    return [
+      {
+        attempt: 0,
+        outcome: 'failed',
+        durationMs: 1200,
+        failureSummary: 'The status read BROKEN.',
+        recording: { state: 'absent', reason: 'not-captured' },
+        infrastructure: { cause: 'session-disconnected', message: 'The session was lost.' },
+        rootCause,
+        steps: [makeStepWithRung()],
+      },
+      { attempt: 1, outcome: 'timeout', durationMs: 3000, steps: [] },
+      { attempt: 2, outcome: 'passed', durationMs: 900 },
+    ]
+  }
+
+  function withAttempts(attempts: unknown): Record<string, unknown> {
+    const doc = makeHandoffWithStep()
+    const tests = doc.tests as Record<string, unknown>[]
+    return {
+      ...doc,
+      tests: tests.map((test) => ({ ...test, isRerun: true, rerunAttempt: 2, attempts })),
+    }
+  }
+
+  it('loads a test with three attempts and returns them as stored', () => {
+    const doc = withAttempts(threeAttempts())
+    const guarded = guardCompletedRunHandoff(JSON.parse(JSON.stringify(doc)))
+    expect(guarded.tests[0]?.attempts).toEqual(threeAttempts())
+  })
+
+  it('loads a test with no attempts as one attempt, unchanged', () => {
+    const doc = makeHandoffWithStep()
+    const guarded = guardCompletedRunHandoff(doc)
+    expect(guarded).toEqual(doc)
+    expect(guarded.tests[0]).not.toHaveProperty('attempts')
+  })
+
+  function withEntry(index: number, patch: Record<string, unknown>): unknown {
+    const attempts = threeAttempts()
+    attempts[index] = { ...attempts[index], ...patch }
+    return attempts
+  }
+
+  it.each([
+    ['not an array', { attempt: 0, outcome: 'passed' }],
+    ['empty', []],
+    ['an entry that is not an object', ['passed']],
+    ['a negative attempt', withEntry(0, { attempt: -1 })],
+    ['a fractional attempt', withEntry(1, { attempt: 1.5 })],
+    ['a missing attempt', withEntry(2, { attempt: undefined })],
+    ['entries out of order', withEntry(2, { attempt: 1 })],
+    ['an outcome outside the member outcomes', withEntry(1, { outcome: 'flaky' })],
+    ['a negative duration', withEntry(0, { durationMs: -5 })],
+    ['a failure sentence that is not a string', withEntry(0, { failureSummary: 42 })],
+    ['a recording entry that does not parse', withEntry(0, { recording: { state: 'gone' } })],
+    [
+      'an infrastructure outcome that does not parse',
+      withEntry(0, { infrastructure: { cause: 'x' } }),
+    ],
+    ['steps that are not an array', withEntry(0, { steps: {} })],
+    ['a step that fails the step check', withEntry(0, { steps: [{ stepIndex: 0 }] })],
+    ['a root cause that fails the root-cause check', withEntry(0, { rootCause: { class: 'x' } })],
+  ])('refuses attempts that are %s', (_shape, attempts) => {
+    const doc = JSON.parse(JSON.stringify(withAttempts(attempts))) as unknown
+    expect(() => guardCompletedRunHandoff(doc)).toThrow(/failed structural validation/)
+  })
+})
+
 describe('step cache status at the load boundary', () => {
   it('a handoff whose step records a disabled cache loads', () => {
     const doc = makeHandoffWithStep()
