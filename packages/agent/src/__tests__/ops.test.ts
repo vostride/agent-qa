@@ -16,8 +16,10 @@ import {
   MASKED_RESOLVED_CONFIG_SCHEMA_VERSION,
   RunDetailSchema,
   SUBSCRIPTION_AUTH_PACKAGE,
+  guardCompletedRunHandoff,
   stampReceiptDigest,
 } from '@vostride/agent-qa-schema'
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 import { invokeFunction } from '../functions/invoke.js'
@@ -288,6 +290,90 @@ describe('runs.get', () => {
     expect((error as RunNotFoundError).name).toBe('RunNotFoundError')
     expect((error as RunNotFoundError).runId).toBe('run-missing')
     expect((error as Error).message).toContain('run-missing')
+  })
+})
+
+describe("runs.get lists a test's attempts", () => {
+  const step = (pass: boolean) => ({ verifierVerdict: { pass, reasoning: 'r' } }) as never
+  const sha = 'a'.repeat(64)
+  const kept = {
+    state: 'present' as const,
+    ref: { id: `recording:${sha}` as const, sha },
+    contentType: 'video/webm' as const,
+    byteLength: 10,
+  }
+  const notKept = { state: 'absent' as const, reason: 'not-captured' as const }
+  const retriedTest = {
+    testId: 'test-1', testName: 'checks out', filePath: 'tests/checkout.yaml', testIndex: 0,
+    outcome: 'passed' as const, steps: [step(true), step(true)],
+  }
+
+  it('lists every attempt in order, the earlier ones with their step count and first failed step', () => {
+    const infrastructure = { cause: 'session-unavailable' as const, message: 'no browser' }
+    const detail = toRunDetail(handoff({
+      tests: [{
+        ...retriedTest,
+        attempts: [
+          { attempt: 0, outcome: 'failed', failureSummary: 'the total was wrong',
+            recording: kept, steps: [step(true), step(false), step(false)] },
+          { attempt: 1, outcome: 'failed', infrastructure, recording: notKept, steps: [] },
+          { attempt: 2, outcome: 'passed', recording: kept },
+        ],
+      }],
+    }))
+
+    expect(detail.tests[0]!.attempts).toEqual([
+      { attempt: 0, outcome: 'failed', stepCount: 3, failedStepIndex: 1, recording: kept },
+      { attempt: 1, outcome: 'failed', stepCount: 0, infrastructure, recording: notKept },
+      { attempt: 2, outcome: 'passed', recording: kept },
+    ])
+    expect(RunDetailSchema.parse(detail)).toEqual(detail)
+  })
+
+  it('carries no failure sentence and no step evidence of any attempt', () => {
+    const detail = toRunDetail(handoff({
+      tests: [{
+        ...retriedTest,
+        attempts: [
+          { attempt: 0, outcome: 'failed', failureSummary: 'the total was wrong',
+            durationMs: 40, steps: [step(false)] },
+          { attempt: 1, outcome: 'passed' },
+        ],
+      }],
+    }))
+
+    expect(JSON.stringify(detail)).not.toContain('the total was wrong')
+    expect(detail.tests[0]!.attempts!.every(entry => !('steps' in entry))).toBe(true)
+  })
+
+  it('has no attempts key on a test whose handoff lists none, through the strict output schema', () => {
+    const detail = RunDetailSchema.parse(toRunDetail(handoff({ tests: [retriedTest] })))
+
+    expect('attempts' in detail.tests[0]!).toBe(false)
+  })
+
+  it('refuses an attempt entry with an unknown key', () => {
+    const detail = toRunDetail(handoff({ tests: [retriedTest] }))
+    expect(RunDetailSchema.safeParse({ ...detail, tests: [{
+      ...detail.tests[0]!, attempts: [{ attempt: 0, outcome: 'failed', failureSummary: 'x' }],
+    }] }).success).toBe(false)
+  })
+
+  it('reads the handoff stored by the released build: its retried test has its outcome and no attempts', async () => {
+    const stored = guardCompletedRunHandoff(JSON.parse(readFileSync(
+      new URL('../../../../test-fixtures/retried-test-run/handoff.json', import.meta.url),
+      'utf8',
+    )))
+    const deps = fakeDeps({
+      runs: { ...fakeDeps().runs, get: () => Promise.resolve(stored) },
+    })
+
+    const detail = RunDetailSchema.parse(
+      await runsGetSpec.invoke({ runId: stored.runId }, deps),
+    )
+
+    expect(detail.tests[0]!.outcome).toBe('passed')
+    expect(detail.tests.every(test => !('attempts' in test))).toBe(true)
   })
 })
 

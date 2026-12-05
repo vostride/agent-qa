@@ -3,6 +3,7 @@
 import { RunDetailSchema, RunsGetInputSchema, resolveRunVerdicts } from '@vostride/agent-qa-schema'
 import type {
   CompletedRunHandoff,
+  PerTestAttempt,
   PerTestOutcome,
   RunDetail,
   RunId,
@@ -96,6 +97,19 @@ function toRunTestDetail(
       },
     }),
     ...(test.infrastructure === undefined ? {} : { infrastructure: test.infrastructure }),
+    ...(test.attempts === undefined ? {} : { attempts: test.attempts.map(toAttemptDetail) }),
+  }
+}
+
+function toAttemptDetail(entry: PerTestAttempt): NonNullable<RunTestDetail['attempts']>[number] {
+  const failedStepIndex = entry.steps?.findIndex(step => !step.verifierVerdict.pass) ?? -1
+  return {
+    attempt: entry.attempt,
+    outcome: entry.outcome,
+    ...(entry.steps === undefined ? {} : { stepCount: entry.steps.length }),
+    ...(failedStepIndex < 0 ? {} : { failedStepIndex }),
+    ...(entry.infrastructure === undefined ? {} : { infrastructure: entry.infrastructure }),
+    ...(entry.recording === undefined ? {} : { recording: entry.recording }),
   }
 }
 

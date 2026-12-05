@@ -591,7 +591,7 @@
       "classifies": true,
       "id": "runs.get",
       "inputSchemaDigest": "55df3bfd3c544e0140548637d1539243fb285899b52998dc36a6dbe1989aee6d",
-      "outputSchemaDigest": "4ebe2481a5b4c18446abd46d74d0dcf5223047b73dcf27fcf844195c1a3b4421",
+      "outputSchemaDigest": "b1ac4d008ea2259c68b35af469e0f563b9ce3bc4b77641759e9c3eb1f87fb7d9",
       "partition": {
         "kind": "unprojected",
         "reason": "not-mid-flight-read"

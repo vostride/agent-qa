@@ -174,6 +174,20 @@ export interface RunTestDetail {
     rationale: string
   }
   infrastructure?: InfrastructureOutcome
+  /**
+   * Every attempt in order, the last included; absent when the test ran once or its run was
+   * recorded before attempts were listed. The last entry has no step count, its steps being the
+   * test's own.
+   */
+  attempts?: {
+    /** Zero-based. */
+    attempt: number
+    outcome: MemberTestOutcome
+    stepCount?: number
+    failedStepIndex?: number
+    infrastructure?: InfrastructureOutcome
+    recording?: RecordingEntry
+  }[]
 }
 
 export interface RunDetail {
@@ -229,6 +243,14 @@ export const RunTestDetailSchema = z.object({
     rationale: z.string(),
   }).strict().optional(),
   infrastructure: InfrastructureOutcomeSchema.optional(),
+  attempts: z.array(z.object({
+    attempt: z.number().int().nonnegative(),
+    outcome: z.enum(memberTestOutcomeValues),
+    stepCount: z.number().int().nonnegative().optional(),
+    failedStepIndex: z.number().int().nonnegative().optional(),
+    infrastructure: InfrastructureOutcomeSchema.optional(),
+    recording: RecordingEntrySchema.optional(),
+  }).strict()).optional(),
 }).strict() satisfies z.ZodType<RunTestDetail>
 
 export const RunDetailSchema = z.object({
