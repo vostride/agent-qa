@@ -15,7 +15,7 @@ import type {
 import { canonicalJson, CURRENT_HANDOFF_SCHEMA_VERSION, maskPayloadStrings, screenStateHash, sha256hex } from '@vostride/agent-qa-schema'
 import type { MaskFn } from '@vostride/agent-qa-schema'
 import type { RunConfig, RunMemberDescriptor } from './ports.js'
-import type { StepResult, TestResult } from '../result.js'
+import type { EarlierAttempt, StepResult, TestResult } from '../result.js'
 import { makeEmptyServedBrief } from '../loop/evidence.js'
 
 interface SynthDeps {
@@ -206,11 +206,13 @@ export function assemblePerTestOutcome(
   }
 }
 
-// `quarantined` describes the test's standing, so it is stamped on a skipped member too.
+// `quarantined` describes the test's standing, so it is stamped on a skipped member too. The
+// attempts a member skipped in its unit's last attempt ran in are handed over, not yet written.
 export function skippedPerTestOutcome(
   member: RunMemberDescriptor,
   testIndex: number,
   quarantined?: true,
+  _earlierAttempts?: readonly EarlierAttempt[],
 ): PerTestOutcome {
   return {
     testId: member.testId,

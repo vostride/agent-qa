@@ -6,9 +6,10 @@
 //
 // Runner package convention: `.js`-suffixed relative import specifiers. Fully-faked
 // executor + ports — no real fs, providers, or timers.
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { startRun } from '../shell.js'
+import { assemblePerTestOutcome, skippedPerTestOutcome } from '../handoff-assembly.js'
 import type {
   MemberTestExecutor,
   MemberTestRunContext,
@@ -32,7 +33,7 @@ import {
   guardCompletedRunHandoff,
 } from '@vostride/agent-qa-schema'
 import type { RunArtifactStageInput, RunArtifactFinalizeInput } from '@vostride/agent-qa-schema'
-import type { StepResult, TestResult } from '../../result.js'
+import type { EarlierAttempt, StepResult, TestResult } from '../../result.js'
 import type {
   CompletedRunHandoff,
   RunEventEnvelope,
@@ -41,6 +42,16 @@ import type {
   TestFinishedPayload,
   TestRetryScheduledPayload,
 } from '@vostride/agent-qa-schema'
+
+// The assembly runs unchanged; the cells read what the shell handed it for each member.
+vi.mock(import('../handoff-assembly.js'), async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    assemblePerTestOutcome: vi.fn(actual.assemblePerTestOutcome),
+    skippedPerTestOutcome: vi.fn(actual.skippedPerTestOutcome),
+  }
+})
 
 // ---- Fakes ---------------------------------------------------------------
 
@@ -811,6 +822,220 @@ describe('run lifecycle emission (spec §2.2)', () => {
           rerunOrigin: { attempt: 0, outcome: 'timeout' },
         })
       })
+
+      it('with three attempts, a member that failed the first and one that failed the second are both flaky when the third passes', async () => {
+        const session = startRun(
+          baseConfig({
+            members: groupMembers(['a', 'b', 'c']),
+            executor: recordingExecutor(
+              {
+                a: [failedWith('a', 'a saw no total'), passResult('a')],
+                b: [failedWith('b', 'b could not log in'), passResult('b')],
+              },
+              [],
+            ),
+            groupAttempts: groupAttempts(2, []),
+          }),
+        )
+        const events = drain(session)
+        const { verdict, handoff } = await done(session)
+
+        expect(verdict).toBe('passed')
+        expect(finishedOf(events, 'a').at(-1)).toMatchObject({ outcome: 'passed', retryCount: 2 })
+        expect(finishedOf(events, 'b').at(-1)).toMatchObject({ outcome: 'passed', retryCount: 2 })
+        expect(finishedOf(events, 'c').at(-1)).toMatchObject({ outcome: 'passed' })
+        expect(finishedOf(events, 'c').at(-1)).not.toHaveProperty('retryCount')
+        const [a, b, c] = loadedHandoff(handoff).tests
+        expect(a).toMatchObject({ outcome: 'passed', rerunAttempt: 2, rootCause: { class: 'flake' } })
+        expect(b).toMatchObject({ outcome: 'passed', rerunAttempt: 2, rootCause: { class: 'flake' } })
+        expect(c).not.toHaveProperty('isRerun')
+        expect(c).not.toHaveProperty('rootCause')
+      })
+
+      it('marks a member that failed in the first attempt and passes in the last as flaky when the last attempt fails at a later member', async () => {
+        const session = startRun(
+          baseConfig({
+            members: groupMembers(['a', 'b', 'c']),
+            executor: recordingExecutor(
+              {
+                a: [failedWith('a', 'a saw no total'), passResult('a')],
+                b: [failedWith('b', 'b could not log in')],
+              },
+              [],
+            ),
+            groupAttempts: groupAttempts(1, []),
+          }),
+        )
+        const events = drain(session)
+        const { verdict, handoff } = await done(session)
+
+        expect(verdict).toBe('failed')
+        expect(finishedOf(events, 'a').at(-1)).toMatchObject({ outcome: 'passed', retryCount: 1 })
+        expect(finishedOf(events, 'b').at(-1)).toMatchObject({ outcome: 'failed' })
+        expect(finishedOf(events, 'b').at(-1)).not.toHaveProperty('retryCount')
+        const [a, b] = loadedHandoff(handoff).tests
+        expect(a).toMatchObject({
+          outcome: 'passed',
+          isRerun: true,
+          rerunAttempt: 1,
+          rootCause: { class: 'flake' },
+        })
+        expect(b).toMatchObject({ outcome: 'failed' })
+        expect(b).not.toHaveProperty('isRerun')
+      })
+    })
+
+    describe('what each attempt of a suite keeps', () => {
+      beforeEach(() => {
+        vi.mocked(assemblePerTestOutcome).mockClear()
+        vi.mocked(skippedPerTestOutcome).mockClear()
+      })
+
+      // The last result each member's outcome was assembled from.
+      function finalResults(): Map<string, TestResult> {
+        return new Map(
+          vi
+            .mocked(assemblePerTestOutcome)
+            .mock.calls.map(([member, result]) => [member.testId, result]),
+        )
+      }
+
+      // What the shell held for each member the last time it published the member skipped.
+      function heldForSkipped(): Map<string, readonly EarlierAttempt[] | undefined> {
+        return new Map(
+          vi
+            .mocked(skippedPerTestOutcome)
+            .mock.calls.map(([member, , , earlier]) => [member.testId, earlier]),
+        )
+      }
+
+      it('a suite that runs twice keeps both attempts on each member\'s result, each with that run\'s own result', async () => {
+        const first = {
+          a: { ...passResult('a'), duration: 11 },
+          b: { ...passResult('b'), duration: 12 },
+          c: { ...failResult('c', 'c saw no button'), duration: 13, failureSummary: 'c saw no button' },
+        }
+        const session = startRun(
+          baseConfig({
+            members: groupMembers(['a', 'b', 'c']),
+            executor: attemptsExecutor(
+              {
+                a: [first.a, { ...passResult('a'), duration: 21 }],
+                b: [first.b, { ...passResult('b'), duration: 22 }],
+                c: [first.c, { ...passResult('c'), duration: 23 }],
+              },
+              [],
+            ),
+            groupAttempts: groupAttempts(1, []),
+          }),
+        )
+        const { verdict } = await done(session)
+
+        expect(verdict).toBe('passed')
+        const results = finalResults()
+        expect(results.get('a')).toMatchObject({ status: 'passed', duration: 21 })
+        expect(results.get('a')?.earlierAttempts).toEqual([
+          { attempt: 0, outcome: 'passed', result: first.a },
+        ])
+        expect(results.get('b')).toMatchObject({ status: 'passed', duration: 22 })
+        expect(results.get('b')?.earlierAttempts).toEqual([
+          { attempt: 0, outcome: 'passed', result: first.b },
+        ])
+        expect(results.get('c')).toMatchObject({ status: 'passed', duration: 23, retryCount: 1 })
+        expect(results.get('c')?.earlierAttempts).toEqual([
+          { attempt: 0, outcome: 'failed', result: first.c },
+        ])
+        // Detached: each kept result is a copy, never the object the attempt answered.
+        expect(results.get('a')?.earlierAttempts?.[0].result).not.toBe(first.a)
+      })
+
+      it('a suite that runs twice keeps both attempts, and a member skipped in the first has no result for it', async () => {
+        const session = startRun(
+          baseConfig({
+            members: groupMembers(['a', 'b', 'c']),
+            executor: attemptsExecutor({ a: [failResult('a'), passResult('a')] }, []),
+            groupAttempts: groupAttempts(1, []),
+          }),
+        )
+        await done(session)
+
+        const results = finalResults()
+        expect(results.get('a')?.earlierAttempts).toEqual([
+          { attempt: 0, outcome: 'failed', result: failResult('a') },
+        ])
+        expect(results.get('b')?.earlierAttempts).toEqual([{ attempt: 0, outcome: 'skipped' }])
+        expect(results.get('c')?.earlierAttempts).toEqual([{ attempt: 0, outcome: 'skipped' }])
+      })
+
+      it('a suite whose last attempt fails at its first member keeps both attempts for each member it skipped', async () => {
+        const firstB = { ...passResult('b'), duration: 12 }
+        const firstC = { ...failResult('c', 'c saw no button'), duration: 13 }
+        const session = startRun(
+          baseConfig({
+            members: groupMembers(['a', 'b', 'c']),
+            executor: attemptsExecutor(
+              {
+                a: [passResult('a'), failResult('a', 'a broke')],
+                b: [firstB],
+                c: [firstC],
+              },
+              [],
+            ),
+            groupAttempts: groupAttempts(1, []),
+          }),
+        )
+        const { verdict } = await done(session)
+
+        expect(verdict).toBe('failed')
+        expect(finalResults().get('a')?.earlierAttempts).toEqual([
+          { attempt: 0, outcome: 'passed', result: passResult('a') },
+        ])
+        const held = heldForSkipped()
+        expect(held.get('b')).toEqual([{ attempt: 0, outcome: 'passed', result: firstB }])
+        expect(held.get('c')).toEqual([{ attempt: 0, outcome: 'failed', result: firstC }])
+      })
+
+      it('a run cancelled during its second attempt ends cancelled and keeps each member\'s first attempt', async () => {
+        let session: RunSession | undefined
+        let runsOfB = 0
+        session = startRun(
+          baseConfig({
+            members: groupMembers(['a', 'b', 'c']),
+            executor: async (member, ctx) => {
+              if (member.testId === 'c') return failResult('c', 'c saw no button')
+              if (member.testId === 'a') return passResult('a')
+              runsOfB += 1
+              if (runsOfB === 1) return passResult('b')
+              // The second run of b is in flight when the run is cancelled.
+              return new Promise<TestResult>((resolve) => {
+                ctx.abortSignal.addEventListener(
+                  'abort',
+                  () => resolve({ ...passResult('b'), status: 'cancelled', steps: [] }),
+                  { once: true },
+                )
+                cancel(session!)
+              })
+            },
+            groupAttempts: groupAttempts(2, []),
+          }),
+        )
+        const events = drain(session)
+        const { verdict } = await done(session)
+
+        expect(verdict).toBe('cancelled')
+        expect(events.filter((e) => e.type === 'testRetryScheduled')).toHaveLength(3)
+        const results = finalResults()
+        expect(results.get('a')?.earlierAttempts).toEqual([
+          { attempt: 0, outcome: 'passed', result: passResult('a') },
+        ])
+        expect(results.get('b')).toMatchObject({ status: 'cancelled' })
+        expect(results.get('b')?.earlierAttempts).toEqual([
+          { attempt: 0, outcome: 'passed', result: passResult('b') },
+        ])
+        expect(heldForSkipped().get('c')).toEqual([
+          { attempt: 0, outcome: 'failed', result: failResult('c', 'c saw no button') },
+        ])
+      })
     })
 
     describe('what ends the retries, and what the retry event says', () => {
@@ -921,6 +1146,91 @@ describe('run lifecycle emission (spec §2.2)', () => {
           .filter((e) => e.type === 'testFinished')
           .map((e) => e.payload as { testId: string; outcome: string })
         expect(finished).toContainEqual(expect.objectContaining({ testId: 'x', outcome: 'skipped' }))
+      })
+
+      describe('a suite member cancelled in the first attempt with retries left', () => {
+        function countRuns(runs: Map<string, number>, testId: string): void {
+          runs.set(testId, (runs.get(testId) ?? 0) + 1)
+        }
+
+        it('starts no second attempt when the run is cancelled in the first attempt while a member runs', async () => {
+          const runs = new Map<string, number>()
+          const restarts: string[] = []
+          let session: RunSession | undefined
+          session = startRun(
+            baseConfig({
+              members: groupMembers(['a', 'b', 'c']),
+              executor: async (member, ctx) => {
+                countRuns(runs, member.testId)
+                if (member.testId !== 'b') return passResult(member.testId)
+                return new Promise<TestResult>((resolve) => {
+                  ctx.abortSignal.addEventListener(
+                    'abort',
+                    () => resolve({ ...failResult('b'), status: 'cancelled' }),
+                    { once: true },
+                  )
+                  cancel(session!)
+                })
+              },
+              groupAttempts: groupAttempts(2, restarts),
+            }),
+          )
+          const events = drain(session)
+          const { verdict } = await done(session)
+
+          expect(verdict).toBe('cancelled')
+          expect(events.filter((e) => e.type === 'testRetryScheduled')).toEqual([])
+          expect(restarts).toEqual([])
+          expect(Object.fromEntries(runs)).toEqual({ a: 1, b: 1 })
+        })
+
+        it('starts no second attempt when the run is cancelled in the first attempt just after a member failed', async () => {
+          const runs = new Map<string, number>()
+          const restarts: string[] = []
+          const session = startRun(
+            baseConfig({
+              members: groupMembers(['a', 'b', 'c']),
+              executor: async (member) => {
+                countRuns(runs, member.testId)
+                return member.testId === 'b' ? failResult('b') : passResult(member.testId)
+              },
+              groupAttempts: groupAttempts(2, restarts),
+            }),
+          )
+          session.subscribe(1, (event) => {
+            const payload = event.payload as { testId?: string; outcome?: string }
+            if (event.type === 'testFinished' && payload.outcome === 'failed') cancel(session)
+          })
+          const events = drain(session)
+          const { verdict } = await done(session)
+
+          expect(verdict).toBe('cancelled')
+          expect(events.filter((e) => e.type === 'testRetryScheduled')).toEqual([])
+          expect(restarts).toEqual([])
+          expect(Object.fromEntries(runs)).toEqual({ a: 1, b: 1 })
+        })
+
+        it('starts no second attempt when a member ended cancelled in the first attempt and another failed', async () => {
+          const runs = new Map<string, number>()
+          const restarts: string[] = []
+          const session = startRun(
+            baseConfig({
+              members: groupMembers(['a', 'b', 'c']),
+              executor: async (member) => {
+                countRuns(runs, member.testId)
+                if (member.testId === 'a') return { ...passResult('a'), status: 'cancelled' }
+                return member.testId === 'b' ? failResult('b') : passResult(member.testId)
+              },
+              groupAttempts: groupAttempts(2, restarts),
+            }),
+          )
+          const events = drain(session)
+          await done(session)
+
+          expect(events.filter((e) => e.type === 'testRetryScheduled')).toEqual([])
+          expect(restarts).toEqual([])
+          expect(Object.fromEntries(runs)).toEqual({ a: 1, b: 1 })
+        })
       })
 
       it('announces the members an abandoned attempt did not reach before the retry events', async () => {

@@ -32,7 +32,7 @@ import type {
 } from './ports.js'
 import { POST_VERDICT_STEP_BUDGET_MS } from './ports.js'
 import type { RunMemberDescriptor } from './ports.js'
-import type { TestResult } from '../result.js'
+import type { EarlierAttempt, TestResult } from '../result.js'
 import { redactSecretValue } from '@vostride/agent-qa-ctrl'
 
 // Re-export the port contracts that `run-shell.test.ts` imports through `../shell.js`.
@@ -114,6 +114,13 @@ function endedAttempt({ result, outcome }: SettledMember): TestRetryScheduledPay
     ...(result.recording !== undefined ? { recording: result.recording } : {}),
     ...(result.infrastructure !== undefined ? { infrastructure: result.infrastructure } : {}),
   }
+}
+
+// Detached, so a later attempt cannot change what an ended one kept; a skipped member has no result.
+function keptAttempt(attempt: number, { result, outcome }: SettledMember): EarlierAttempt {
+  if (result === undefined) return { attempt, outcome }
+  const { earlierAttempts: _earlier, firstFailedAttempt: _first, ...ended } = result
+  return { attempt, outcome, result: structuredClone(ended) }
 }
 
 // A member's failed runs in its unit; it outlives a skip, so a skipped member keeps its hint.
@@ -267,6 +274,10 @@ export function startRun(config: RunConfig): RunSession {
     const memberQuarantinedSlots: (boolean | undefined)[] = new Array<boolean | undefined>(
       memberCount,
     )
+    // Every ended attempt of a member whose unit ran again, held also for a member never run again.
+    const earlierAttemptSlots: (EarlierAttempt[] | undefined)[] = new Array<
+      EarlierAttempt[] | undefined
+    >(memberCount)
     const poisonedGroups = new Set<string>()
     // The hash of each member's kept recording; equal bytes share one stored file.
     const keptRecordings = new Map<number, string>()
@@ -285,7 +296,12 @@ export function startRun(config: RunConfig): RunSession {
 
       // A skipped member has no testStarted, so its testFinished names it and places it in its suite.
       const publishSkipped = (): SettledMember => {
-        const skip = skippedPerTestOutcome(member, testIndex, quarantineMarker)
+        const skip = skippedPerTestOutcome(
+          member,
+          testIndex,
+          quarantineMarker,
+          earlierAttemptSlots[i],
+        )
         outcomeSlots[i] = skip
         memberOutcomeSlots[i] = 'skipped'
         memberQuarantinedSlots[i] = quarantined
@@ -444,6 +460,10 @@ export function startRun(config: RunConfig): RunSession {
             : {}),
         }
       }
+      const earlier = earlierAttemptSlots[i]
+      if (earlier !== undefined && earlier.length > 0) {
+        result = { ...result, earlierAttempts: [...earlier] }
+      }
 
       // Every arm converges here, so the handle withdraws its declaration once the race settles.
       liveStreams.register(testIndex, undefined)
@@ -551,7 +571,8 @@ export function startRun(config: RunConfig): RunSession {
     }
 
     // Runs the unit's members in index order, and runs them all again while the rule allows it.
-    // Each run of a member overwrites its own slots, so the slots keep the last attempt's values.
+    // Each run of a member overwrites its own slots, so the slots keep the last attempt's values;
+    // the attempts before it are kept in its earlier-attempt slot.
     const runUnit = async (unit: MemberUnit): Promise<void> => {
       const group = unit.group
       const groupAttempts = config.groupAttempts
@@ -592,6 +613,10 @@ export function startRun(config: RunConfig): RunSession {
         if (runController.signal.aborted) return
         poisonedGroups.delete(group)
         removeAbandonedRecordings(unit.indices, settled)
+        for (const [n, i] of unit.indices.entries()) {
+          const ended = settled[n]
+          if (ended !== undefined) (earlierAttemptSlots[i] ??= []).push(keptAttempt(attempt, ended))
+        }
         const failedAt = settled.findIndex(
           ({ outcome, quarantined }) =>
             (outcome === 'failed' || outcome === 'timeout') && !quarantined,
