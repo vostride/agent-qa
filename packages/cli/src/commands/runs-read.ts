@@ -27,6 +27,7 @@ import type {
   RunOverviewLearned,
   RunOverviewProjection,
   RunOverviewStep,
+  RunOverviewTest,
   RunSummary,
   RunsArtifactResult,
   RunsEvidenceResult,
@@ -231,6 +232,16 @@ function curationWord(curation: Pick<RunOverviewLearned['curation'], 'status' | 
     : `skipped (${POST_PROCESSING_SKIP_REASON_WORDS[curation.skipped.reason]})`
 }
 
+function foldLines(text: string): string {
+  return text.replace(/\s*[\r\n]+\s*/g, ' ')
+}
+
+function recordingLineOf(recording: RunOverviewTest['recording']): string | undefined {
+  if (recording.state !== 'present') return undefined
+  return `recording ${recording.address.sha} · ${recording.contentType}`
+    + ` · ${String(recording.byteLength)} bytes`
+}
+
 export function renderRunOverview(overview: RunOverviewProjection): string {
   const runId = overview.runId
   const target = overview.recordedTargets.status === 'recorded' && overview.recordedTargets.names.length > 0
@@ -246,11 +257,21 @@ export function renderRunOverview(overview: RunOverviewProjection): string {
     lines.push('', `Test ${String(test.testIndex)} · ${test.testId} · ${test.name.text} · ${test.outcome}`
       + (infrastructure === undefined ? '' : ` · infrastructure: ${infrastructure.cause}`))
     if (infrastructure !== undefined) {
-      lines.push(`  ${infrastructure.message.replace(/\s*[\r\n]+\s*/g, ' ')}`)
+      lines.push(`  ${foldLines(infrastructure.message)}`)
     }
-    if (test.recording.state === 'present') {
-      lines.push(`  recording ${test.recording.address.sha} · ${test.recording.contentType}`
-        + ` · ${String(test.recording.byteLength)} bytes`)
+    const recordingLine = recordingLineOf(test.recording)
+    if (recordingLine !== undefined) lines.push(`  ${recordingLine}`)
+    // JSON numbers attempts from 0; a person reads the first as attempt 1.
+    for (const entry of test.attempts ?? []) {
+      lines.push(`  attempt ${String(entry.attempt + 1)} · ${entry.outcome}`
+        + (entry.infrastructure === undefined ? '' : ` · infrastructure: ${entry.infrastructure.cause}`))
+      if (entry.infrastructure !== undefined) lines.push(`    ${foldLines(entry.infrastructure.message)}`)
+      if (entry.failedStep !== undefined) {
+        lines.push(`    step ${String(entry.failedStep.stepIndex)}: ${foldLines(entry.failedStep.text.text)}`)
+      }
+      if (entry.failureSummary !== undefined) lines.push(`    ${foldLines(entry.failureSummary.text)}`)
+      const entryRecording = recordingLineOf(entry.recording)
+      if (entryRecording !== undefined) lines.push(`    ${entryRecording}`)
     }
     for (const step of test.steps) {
       lines.push(`  step ${String(step.stepIndex)} · ${step.label?.text ?? '(no label)'} · ${step.status ?? 'no status'}`)

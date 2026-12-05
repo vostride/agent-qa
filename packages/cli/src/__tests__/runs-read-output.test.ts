@@ -6,12 +6,14 @@ import { DashboardDatabase } from '@vostride/agent-qa-dashboard'
 import { generateRunId, generateTestId } from '@vostride/agent-qa-ids'
 import { FsEvidenceArtifactStore, FsHandoffStore } from '@vostride/agent-qa-runner-local'
 import { CURRENT_HANDOFF_SCHEMA_VERSION, RUN_EVIDENCE_DOCUMENT_SCHEMA_VERSION } from '@vostride/agent-qa-schema'
-import type { CompletedRunHandoff, EvidenceDocument, PerTestOutcome } from '@vostride/agent-qa-schema'
+import type {
+  CompletedRunHandoff, EvidenceDocument, PerTestOutcome, RunOverviewProjection,
+} from '@vostride/agent-qa-schema'
 import { Command } from 'commander'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { createRunsCommand, renderMarkOutcome } from '../commands/runs.js'
-import { renderRunList } from '../commands/runs-read.js'
+import { renderRunList, renderRunOverview } from '../commands/runs-read.js'
 
 const CRAFTED_NAME = '##[error]x ::set-output name=x::y'
 const PAIR = /^::stop-commands::([0-9a-f]{32})\n[\s\S]*\n::\1::\n$/u
@@ -344,5 +346,129 @@ describe('agent-qa runs overview with an infrastructure outcome', () => {
 
     expect('infrastructure' in tests[0]!).toBe(false)
     expect(tests[1]!.infrastructure).toEqual(infrastructure)
+  })
+})
+
+describe('agent-qa runs overview prints each attempt', () => {
+  const firstSha = 'a'.repeat(64)
+  const secondSha = 'b'.repeat(64)
+  const video = (sha: string) => ({
+    state: 'present' as const,
+    ref: { id: `recording:${sha}` as const, sha },
+    contentType: 'video/webm' as const,
+    byteLength: 2048,
+  })
+  const step = (stepIndex: number, stepText: string, pass: boolean) => ({
+    stepIndex,
+    stepText,
+    cacheStatus: 'miss',
+    servedBrief: {
+      scope: { tier: 'product', key: 'shop' }, asOfBuild: 1, budget: 400, truncation: '',
+      channel1: [], channel2: [], channel3: [], briefDigest: `brief-${String(stepIndex)}`,
+    },
+    subActions: [],
+    verifierVerdict: { pass, reasoning: 'r' },
+  }) as unknown as PerTestOutcome['steps'][number]
+  const retried = (attempts: NonNullable<PerTestOutcome['attempts']>): PerTestOutcome => ({
+    testId: generateTestId(), testName: 'checks out', filePath: 'tests/checkout.yaml', testIndex: 1,
+    outcome: 'passed', steps: [step(0, 'Open the shop', true)], attempts,
+  })
+
+  const plain: RunOverviewProjection = {
+    runId: 'r_plain',
+    scope: { tier: 'product', key: 'shop' },
+    recordedTargets: { status: 'recorded', names: ['example-web'] },
+    aggregateVerdict: 'failed',
+    buildOrdinal: 3,
+    startedAt: 1_000,
+    endedAt: 9_000,
+    tests: [{
+      testIndex: 0,
+      testId: 't_plain',
+      name: { text: 'checks out' },
+      outcome: 'failed',
+      infrastructure: { cause: 'session-unavailable', message: 'no browser\ncould start' },
+      recording: { state: 'present', address: { runId: 'r_plain', sha: firstSha },
+        contentType: 'video/webm', byteLength: 2048 },
+      steps: [{ stepIndex: 0, label: { text: 'Open the shop' }, status: 'failed',
+        capture: { state: 'unavailable' }, knowledge: { state: 'unavailable' } }],
+    }],
+    learned: {
+      knowledgeStore: 'unbound',
+      curation: { status: 'pending' },
+      snapshot: { state: 'not-recorded' },
+      changes: [],
+    },
+  }
+
+  it('prints each attempt of a retried test under its line: outcome, failed step, sentence and recording', async () => {
+    const test = retried([
+      { attempt: 0, outcome: 'failed', failureSummary: 'The total read 0.\nExpected 12.',
+        recording: video(firstSha),
+        steps: [step(0, 'Open the shop', true), step(1, 'Add the mug', true),
+          step(2, 'Check the total', false)] },
+      { attempt: 1, outcome: 'passed', recording: video(secondSha) },
+    ])
+    const { configPath, runId } = project([test])
+
+    const lines = (await runs(configPath, ['overview', runId])).stdout.split('\n')
+
+    const at = lines.indexOf(`Test 1 · ${test.testId} · checks out · passed`)
+    expect(at).toBeGreaterThan(0)
+    expect(lines.slice(at + 1, at + 8)).toEqual([
+      '  attempt 1 · failed',
+      '    step 2: Check the total',
+      '    The total read 0. Expected 12.',
+      `    recording ${firstSha} · video/webm · 2048 bytes`,
+      '  attempt 2 · passed',
+      `    recording ${secondSha} · video/webm · 2048 bytes`,
+      '  step 0 · Open the shop · no status',
+    ])
+  })
+
+  it('prints each attempt that ended on infrastructure with its cause and its message beneath', async () => {
+    const test = retried([
+      { attempt: 0, outcome: 'failed', steps: [],
+        infrastructure: { cause: 'session-disconnected', message: 'the grid\ndropped the session' } },
+      { attempt: 1, outcome: 'passed' },
+    ])
+    const { configPath, runId } = project([test])
+
+    const lines = (await runs(configPath, ['overview', runId])).stdout.split('\n')
+
+    const at = lines.indexOf('  attempt 1 · failed · infrastructure: session-disconnected')
+    expect(at).toBeGreaterThan(0)
+    expect(lines.slice(at + 1, at + 3)).toEqual(['    the grid dropped the session', '  attempt 2 · passed'])
+  })
+
+  it('prints each attempt only where a test has them: a test with none prints the whole output as before', () => {
+    expect(renderRunOverview(plain)).toBe([
+      'Run r_plain · failed · example-web · build 3',
+      'Started 1970-01-01T00:00:01.000Z · ended 1970-01-01T00:00:09.000Z',
+      '',
+      'Test 0 · t_plain · checks out · failed · infrastructure: session-unavailable',
+      '  no browser could start',
+      `  recording ${firstSha} · video/webm · 2048 bytes`,
+      '  step 0 · Open the shop · failed',
+      '    capture unavailable',
+      '',
+      'Learned: snapshot not recorded · curation pending',
+    ].join('\n'))
+  })
+
+  it('prints each attempt in --json unchanged, numbered from 0', async () => {
+    const { configPath, runId } = project([retried([
+      { attempt: 0, outcome: 'failed', steps: [step(0, 'Open the shop', false)] },
+      { attempt: 1, outcome: 'passed' },
+    ])])
+
+    const { stdout } = await runs(configPath, ['overview', runId, '--json'])
+    const tests = (JSON.parse(stdout) as RunOverviewProjection).tests
+
+    expect('attempts' in tests[0]!).toBe(false)
+    expect(tests[1]!.attempts?.map(entry => [entry.attempt, entry.outcome])).toEqual([
+      [0, 'failed'], [1, 'passed'],
+    ])
+    expect(tests[1]!.attempts?.[0]?.failedStep).toEqual({ stepIndex: 0, text: { text: 'Open the shop' } })
   })
 })
