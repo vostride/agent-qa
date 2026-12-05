@@ -122,4 +122,14 @@ export default {
   'live.run.testFallback': '測試 {{number}}',
   'live.steps.empty': '正在等待第一個步驟',
   'live.steps.memberFallback': '成員 {{number}}',
+  'live.run.retry.suiteAtStep':
+    '「{{test}}」在步驟 {{step}} 失敗。正在重新執行套件，第 {{attempt}} 次嘗試，共 {{total}} 次。',
+  'live.run.retry.suite':
+    '「{{test}}」失敗。正在重新執行套件，第 {{attempt}} 次嘗試，共 {{total}} 次。',
+  'live.run.retry.testAtStep':
+    '「{{test}}」在步驟 {{step}} 失敗。正在重新執行此測試，第 {{attempt}} 次嘗試，共 {{total}} 次。',
+  'live.run.retry.test':
+    '「{{test}}」失敗。正在重新執行此測試，第 {{attempt}} 次嘗試，共 {{total}} 次。',
+  'live.run.attempts.viewingEarlier':
+    '正在顯示第 {{number}} 次嘗試。第 {{current}} 次嘗試正在執行，預覽中顯示的是它。',
 } satisfies Translation<typeof en>

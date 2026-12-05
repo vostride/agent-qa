@@ -125,4 +125,13 @@ export default {
   'live.run.testFallback': 'test {{number}}',
   'live.steps.empty': 'waiting for the first step',
   'live.steps.memberFallback': 'member {{number}}',
+  'live.run.retry.suiteAtStep':
+    '"{{test}}" failed at step {{step}}. Running the suite again, attempt {{attempt}} of {{total}}.',
+  'live.run.retry.suite':
+    '"{{test}}" failed. Running the suite again, attempt {{attempt}} of {{total}}.',
+  'live.run.retry.testAtStep':
+    '"{{test}}" failed at step {{step}}. Running it again, attempt {{attempt}} of {{total}}.',
+  'live.run.retry.test': '"{{test}}" failed. Running it again, attempt {{attempt}} of {{total}}.',
+  'live.run.attempts.viewingEarlier':
+    'Showing attempt {{number}}. Attempt {{current}} is running, and the preview shows it.',
 } as const

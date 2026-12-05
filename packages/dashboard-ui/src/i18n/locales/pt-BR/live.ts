@@ -136,4 +136,14 @@ export default {
   'live.run.testFallback': 'teste {{number}}',
   'live.steps.empty': 'aguardando a primeira etapa',
   'live.steps.memberFallback': 'membro {{number}}',
+  'live.run.retry.suiteAtStep':
+    '“{{test}}” falhou na etapa {{step}}. Executando a suíte novamente, tentativa {{attempt}} de {{total}}.',
+  'live.run.retry.suite':
+    '“{{test}}” falhou. Executando a suíte novamente, tentativa {{attempt}} de {{total}}.',
+  'live.run.retry.testAtStep':
+    '“{{test}}” falhou na etapa {{step}}. Executando o teste novamente, tentativa {{attempt}} de {{total}}.',
+  'live.run.retry.test':
+    '“{{test}}” falhou. Executando o teste novamente, tentativa {{attempt}} de {{total}}.',
+  'live.run.attempts.viewingEarlier':
+    'Mostrando a tentativa {{number}}. A tentativa {{current}} está em execução e aparece na pré-visualização.',
 } satisfies Translation<typeof en>

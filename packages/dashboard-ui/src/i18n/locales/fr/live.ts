@@ -137,4 +137,14 @@ export default {
   'live.run.testFallback': 'test {{number}}',
   'live.steps.empty': 'en attente de la première étape',
   'live.steps.memberFallback': 'membre {{number}}',
+  'live.run.retry.suiteAtStep':
+    '« {{test}} » a échoué à l’étape {{step}}. Nouvelle exécution de la suite, tentative {{attempt}} sur {{total}}.',
+  'live.run.retry.suite':
+    '« {{test}} » a échoué. Nouvelle exécution de la suite, tentative {{attempt}} sur {{total}}.',
+  'live.run.retry.testAtStep':
+    '« {{test}} » a échoué à l’étape {{step}}. Nouvelle exécution du test, tentative {{attempt}} sur {{total}}.',
+  'live.run.retry.test':
+    '« {{test}} » a échoué. Nouvelle exécution du test, tentative {{attempt}} sur {{total}}.',
+  'live.run.attempts.viewingEarlier':
+    'Tentative {{number}} affichée. La tentative {{current}} est en cours et s’affiche dans l’aperçu.',
 } satisfies Translation<typeof en>

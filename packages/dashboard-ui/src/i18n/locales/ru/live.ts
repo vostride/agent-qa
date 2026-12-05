@@ -138,4 +138,14 @@ export default {
   'live.run.testFallback': 'тест {{number}}',
   'live.steps.empty': 'ожидание первого шага',
   'live.steps.memberFallback': 'тест набора {{number}}',
+  'live.run.retry.suiteAtStep':
+    'Тест «{{test}}» провален на шаге {{step}}. Повторный запуск набора, попытка {{attempt}} из {{total}}.',
+  'live.run.retry.suite':
+    'Тест «{{test}}» провален. Повторный запуск набора, попытка {{attempt}} из {{total}}.',
+  'live.run.retry.testAtStep':
+    'Тест «{{test}}» провален на шаге {{step}}. Повторный запуск теста, попытка {{attempt}} из {{total}}.',
+  'live.run.retry.test':
+    'Тест «{{test}}» провален. Повторный запуск теста, попытка {{attempt}} из {{total}}.',
+  'live.run.attempts.viewingEarlier':
+    'Показана попытка {{number}}. Попытка {{current}} выполняется и видна в предпросмотре.',
 } satisfies Translation<typeof en>
