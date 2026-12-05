@@ -9,6 +9,7 @@ import type {
   RunSession,
   RunStatus,
   TestRetryScheduledPayload,
+  Verdict,
 } from '@vostride/agent-qa-schema'
 import {
   CURRENT_BUS_SCHEMA_VERSION,
@@ -291,14 +292,34 @@ export function startRun(config: RunConfig): RunSession {
       const quarantined = isMemberQuarantined(member, config.quarantined)
       const quarantineMarker = quarantined ? (true as const) : undefined
 
+      // Each failed earlier attempt is classed with this member's baseline; the last keeps its own.
+      const classifyEarlierAttempts = (
+        earlier: readonly EarlierAttempt[] | undefined,
+      ): Map<number, Verdict> => {
+        const causes = new Map<number, Verdict>()
+        for (const { attempt: ended, outcome, result } of earlier ?? []) {
+          if (result === undefined || (outcome !== 'failed' && outcome !== 'timeout')) continue
+          const cause = classifyRootCause({
+            result,
+            outcome,
+            testIndex,
+            ...(member.baselineProbe === undefined ? {} : { baselineProbe: member.baselineProbe }),
+            mask,
+          })
+          if (cause !== undefined) causes.set(ended, cause)
+        }
+        return causes
+      }
+
       // A skipped member has no testStarted, so its testFinished names it and places it in its suite.
       const publishSkipped = (): SettledMember => {
-        const skip = skippedPerTestOutcome(
-          member,
-          testIndex,
-          quarantineMarker,
-          earlierAttemptSlots[i],
-        )
+        const earlier = earlierAttemptSlots[i]
+        const skip = skippedPerTestOutcome(member, testIndex, quarantineMarker, earlier, {
+          scope: config.scope,
+          buildOrdinal: config.buildOrdinal,
+          mask,
+          attemptRootCauses: classifyEarlierAttempts(earlier),
+        })
         outcomeSlots[i] = skip
         memberOutcomeSlots[i] = 'skipped'
         memberQuarantinedSlots[i] = quarantined
@@ -485,26 +506,6 @@ export function startRun(config: RunConfig): RunSession {
         mask,
       })
 
-      // Classify the original evidence with this member's baseline; the final retry keeps its own.
-      const firstFailure = result.firstFailedAttempt
-      const originalOutcome = firstFailure === undefined
-        ? undefined
-        : deriveMemberOutcome(firstFailure.result)
-      const origin = firstFailure !== undefined &&
-        (originalOutcome === 'failed' || originalOutcome === 'timeout')
-        ? {
-            runId: config.runId,
-            outcome: originalOutcome,
-            rootCause: classifyRootCause({
-              result: firstFailure.result,
-              outcome: originalOutcome,
-              testIndex,
-              ...(member.baselineProbe === undefined ? {} : { baselineProbe: member.baselineProbe }),
-              mask,
-            }),
-          }
-        : undefined
-
       const perTest = assemblePerTestOutcome(
         member,
         result,
@@ -518,7 +519,7 @@ export function startRun(config: RunConfig): RunSession {
           ...(quarantineMarker !== undefined ? { quarantined: quarantineMarker } : {}),
         },
         rootCause,
-        origin,
+        { runId: config.runId, attemptRootCauses: classifyEarlierAttempts(result.earlierAttempts) },
       )
       outcomeSlots[i] = perTest
       memberOutcomeSlots[i] = outcome

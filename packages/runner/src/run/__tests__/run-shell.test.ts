@@ -797,32 +797,6 @@ describe('run lifecycle emission (spec §2.2)', () => {
         })
       })
 
-      it('keeps a first failed attempt the member\'s own result already carries', async () => {
-        const own: TestResult = {
-          ...passResult('c'),
-          firstFailedAttempt: {
-            attempt: 0,
-            result: failResult('c', 'Test timed out after 100ms'),
-          },
-        }
-        const session = startRun(
-          baseConfig({
-            members: groupMembers(['a', 'b', 'c']),
-            executor: recordingExecutor(
-              { c: [failedWith('c', 'c could not find the button'), own] },
-              [],
-            ),
-            groupAttempts: groupAttempts(1, []),
-          }),
-        )
-        const { handoff } = await done(session)
-
-        expect(loadedHandoff(handoff).tests[2]).toMatchObject({
-          rerunAttempt: 1,
-          rerunOrigin: { attempt: 0, outcome: 'timeout' },
-        })
-      })
-
       it('with three attempts, a member that failed the first and one that failed the second are both flaky when the third passes', async () => {
         const session = startRun(
           baseConfig({

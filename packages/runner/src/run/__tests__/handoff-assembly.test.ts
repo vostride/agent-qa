@@ -8,6 +8,7 @@ import type {
   InterpolatedVariable,
   MaskFn,
   ModelIdentity,
+  RecordingEntry,
   RunId,
   ScopeKey,
   StepEvidence,
@@ -20,7 +21,7 @@ import {
   guardCompletedRunHandoff,
 } from '@vostride/agent-qa-schema'
 import type { RunConfig, RunMemberDescriptor } from '../ports.js'
-import type { TestResult } from '../../result.js'
+import type { EarlierAttempt, TestResult } from '../../result.js'
 import {
   assembleHandoff,
   assemblePerTestOutcome,
@@ -599,5 +600,329 @@ describe('real step evidence is masked at rest', () => {
 
     expect(reloaded.tests[0].steps[0].subActions[0].result.error).toContain('[secret:LOGIN_USER]')
     expect(reloaded.tests[0].steps[0].stepText).toBe(STEP_TEXT)
+  })
+})
+
+describe('every earlier attempt on the assembled outcome', () => {
+  const SECRET = 'zz-attempt-secret-41d0'
+  const runId = 'run-attempts' as RunId
+
+  function attemptMask(): MaskFn {
+    const redactor = new SecretRedactor(new SecretStore({ ATTEMPT_TOKEN: SECRET }))
+    return (text: string) => redactor.redactString(text)
+  }
+
+  function video(char: string): RecordingEntry {
+    const sha = char.repeat(64)
+    return {
+      state: 'present',
+      ref: { id: `recording:${sha}`, sha },
+      contentType: 'video/webm',
+      byteLength: 10,
+    }
+  }
+
+  function stepEvidence(pass: boolean): StepEvidence {
+    return {
+      stepIndex: 0,
+      stepText: 'Open the status page',
+      cacheStatus: 'miss',
+      servedBrief: makeEmptyServedBrief(scope, 7),
+      subActions: [
+        {
+          plan: `Open the page with ${SECRET}`,
+          plannedAction: { type: 'navigate', to: 'url', url: 'https://example.test/status' },
+          stateBefore: makeScreenState({ timestamp: pass ? 2 : 1 }),
+          result: { success: pass, ...(pass ? {} : { error: `refused ${SECRET}` }) },
+        },
+      ],
+      verifierVerdict: { pass, reasoning: `the page showed ${SECRET}` },
+    }
+  }
+
+  function ranAttempt(
+    attempt: number,
+    outcome: 'passed' | 'failed' | 'timeout',
+    extra: Partial<TestResult> = {},
+  ): EarlierAttempt {
+    const passed = outcome === 'passed'
+    return {
+      attempt,
+      outcome,
+      result: {
+        name: 'status',
+        filePath: 'status.test.ts',
+        status: passed ? 'passed' : 'failed',
+        duration: 100 + attempt,
+        ...(passed ? {} : { failureSummary: `attempt ${attempt} saw ${SECRET}` }),
+        recording: video(String(attempt)),
+        steps: [
+          {
+            name: 'Open the status page',
+            status: passed ? 'passed' : 'failed',
+            duration: 1,
+            evidence: stepEvidence(passed),
+          },
+        ],
+        ...extra,
+      },
+    }
+  }
+
+  function finalResult(earlier: EarlierAttempt[], extra: Partial<TestResult> = {}): TestResult {
+    return {
+      name: 'status',
+      filePath: 'status.test.ts',
+      status: 'passed',
+      duration: 900,
+      lastAttemptDuration: 40,
+      recording: video('f'),
+      retryCount: earlier.length,
+      steps: [
+        {
+          name: 'Open the status page',
+          status: 'passed',
+          duration: 1,
+          evidence: stepEvidence(true),
+        },
+      ],
+      ...(earlier.length > 0 ? { earlierAttempts: earlier } : {}),
+      ...extra,
+    }
+  }
+
+  const firstCause: Verdict = {
+    class: 'app_bug',
+    producer: 'deterministic-classifier',
+    confidence: 0.6,
+    evidence: { citedSteps: [0], citedAnchors: [], citedArtifacts: [], rationale: 'refused' },
+    memoryMisdirectionRuledOut: true,
+    perTest: 0,
+  }
+
+  function assemble(result: TestResult, mask: MaskFn = attemptMask()) {
+    return assemblePerTestOutcome(
+      member,
+      result,
+      'passed',
+      { testIndex: 0, scope, buildOrdinal: 7, mask },
+      undefined,
+      { runId, attemptRootCauses: new Map([[0, firstCause]]) },
+    )
+  }
+
+  function twoEarlier(): EarlierAttempt[] {
+    return [
+      ranAttempt(0, 'failed', {
+        infrastructure: { cause: 'session-disconnected', message: `lost ${SECRET}` },
+      }),
+      ranAttempt(1, 'timeout', {
+        steps: [{ name: 'Open the status page', status: 'failed', duration: 1, error: 'late' }],
+      }),
+    ]
+  }
+
+  it('writes every earlier attempt with its own record, then the last with no steps', () => {
+    const mask = attemptMask()
+    const attempts = assemble(finalResult(twoEarlier()), mask).attempts
+
+    expect(attempts).toHaveLength(3)
+    expect(attempts?.[0]).toEqual({
+      attempt: 0,
+      outcome: 'failed',
+      durationMs: 100,
+      failureSummary: 'attempt 0 saw [secret:ATTEMPT_TOKEN]',
+      recording: video('0'),
+      infrastructure: { cause: 'session-disconnected', message: 'lost [secret:ATTEMPT_TOKEN]' },
+      rootCause: firstCause,
+      steps: [assemble(finalResult([], { steps: twoEarlier()[0]!.result!.steps }), mask).steps[0]],
+    })
+    expect(attempts?.[1]).toMatchObject({
+      attempt: 1,
+      outcome: 'timeout',
+      durationMs: 101,
+      recording: video('1'),
+    })
+    expect(attempts?.[1]).not.toHaveProperty('rootCause')
+    expect(attempts?.[2]).toEqual({
+      attempt: 2,
+      outcome: 'passed',
+      durationMs: 40,
+      recording: video('f'),
+    })
+  })
+
+  it.each([1, 2, 3])(
+    'every earlier attempt on a result is an entry of the handoff attempts, with %i earlier',
+    count => {
+      const earlier = Array.from({ length: count }, (_, attempt) => ranAttempt(attempt, 'failed'))
+      const attempts = assemble(finalResult(earlier)).attempts ?? []
+
+      expect(attempts.map(entry => [entry.attempt, entry.outcome])).toEqual([
+        ...earlier.map(entry => [entry.attempt, entry.outcome]),
+        [count, 'passed'],
+      ])
+      expect(attempts.slice(0, -1).every(entry => entry.steps?.length === 1)).toBe(true)
+      expect(attempts.at(-1)).not.toHaveProperty('steps')
+    },
+  )
+
+  it('a result with no earlier attempt writes no attempts key', () => {
+    expect(assemble(finalResult([]))).not.toHaveProperty('attempts')
+  })
+
+  it('masks a declared secret in every earlier attempt narration, sentence and infrastructure', () => {
+    const attempts = assemble(finalResult(twoEarlier())).attempts
+    const written = JSON.stringify(attempts)
+
+    expect(written).not.toContain(SECRET)
+    expect(attempts?.[0]?.steps?.[0]?.verifierVerdict.reasoning).toBe(
+      'the page showed [secret:ATTEMPT_TOKEN]',
+    )
+    expect(attempts?.[0]?.steps?.[0]?.subActions[0]?.plan).toBe(
+      'Open the page with [secret:ATTEMPT_TOKEN]',
+    )
+    expect(attempts?.[0]?.failureSummary).toBe('attempt 0 saw [secret:ATTEMPT_TOKEN]')
+    expect(attempts?.[0]?.infrastructure?.message).toBe('lost [secret:ATTEMPT_TOKEN]')
+  })
+
+  it('synthesizes evidence for an earlier attempt step that has none, as for the last attempt', () => {
+    const mask = attemptMask()
+    const step = { name: `Open ${SECRET}`, status: 'failed' as const, duration: 1, error: 'late' }
+    const earlier = [ranAttempt(0, 'failed', { steps: [step] })]
+    const outcome = assemble(finalResult(earlier, { steps: [step] }), mask)
+
+    expect(outcome.attempts?.[0]?.steps).toEqual([outcome.steps[0]])
+    expect(outcome.attempts?.[0]?.steps?.[0]).toMatchObject({
+      cacheStatus: 'bypass',
+      stepText: 'Open [secret:ATTEMPT_TOKEN]',
+    })
+  })
+
+  it('every earlier attempt a skipped member ran in is kept, then its skipped last attempt', () => {
+    const mask = attemptMask()
+    const earlier: EarlierAttempt[] = [ranAttempt(0, 'passed'), ranAttempt(1, 'failed')]
+    const skipped = skippedPerTestOutcome(member, 2, undefined, earlier, {
+      scope,
+      buildOrdinal: 7,
+      mask,
+      attemptRootCauses: new Map([[1, firstCause]]),
+    })
+
+    expect(skipped.outcome).toBe('skipped')
+    expect(skipped.steps).toEqual([])
+    expect(skipped.attempts?.map(entry => [entry.attempt, entry.outcome])).toEqual([
+      [0, 'passed'],
+      [1, 'failed'],
+      [2, 'skipped'],
+    ])
+    expect(skipped.attempts?.[1]).toMatchObject({ rootCause: firstCause, durationMs: 101 })
+    expect(skipped.attempts?.[2]).toEqual({ attempt: 2, outcome: 'skipped' })
+    expect(JSON.stringify(skipped)).not.toContain(SECRET)
+    expect(skippedPerTestOutcome(member, 2)).not.toHaveProperty('attempts')
+  })
+
+  it('derives rerunOrigin from the first earlier attempt that failed, after one that passed', () => {
+    const earlier = [ranAttempt(0, 'passed'), ranAttempt(1, 'failed'), ranAttempt(2, 'timeout')]
+    const outcome = assemblePerTestOutcome(
+      member,
+      finalResult(earlier),
+      'passed',
+      { testIndex: 0, scope, buildOrdinal: 7, mask: attemptMask() },
+      undefined,
+      { runId, attemptRootCauses: new Map([[1, { ...firstCause, perTest: 0 }]]) },
+    )
+
+    expect(outcome.rerunOrigin).toMatchObject({
+      attempt: 1,
+      outcome: 'failed',
+      rootCause: { class: 'app_bug' },
+    })
+    expect(outcome.rerunOrigin?.decisions).toHaveLength(1)
+  })
+
+  it('writes no rerunOrigin when no earlier attempt failed or none is below the retry count', () => {
+    expect(assemble(finalResult([ranAttempt(0, 'passed')]))).not.toHaveProperty('rerunOrigin')
+    expect(
+      assemble(finalResult([ranAttempt(0, 'failed')], { retryCount: undefined })),
+    ).not.toHaveProperty('rerunOrigin')
+  })
+
+  it('the handoff holding every earlier attempt passes the loader', () => {
+    const config = {
+      runId,
+      scope,
+      executionContext: 'local-headless',
+      configDigests: { suiteConfigDigest: 'suite-d', testConfigDigest: 'test-d' },
+      buildOrdinal: 7,
+      members: [member],
+      executor: async () => resultWithoutEvidence(),
+    } satisfies RunConfig
+    const outcome = assemble(finalResult(twoEarlier()))
+    const handoff = assembleHandoff(config, [outcome], 'passed', { startedAt: 1, endedAt: 2 })
+    const reloaded = guardCompletedRunHandoff(JSON.parse(JSON.stringify(handoff)))
+
+    expect(reloaded.tests[0]?.attempts).toEqual(JSON.parse(JSON.stringify(outcome.attempts)))
+    expect(reloaded.tests[0]?.rerunOrigin?.attempt).toBe(0)
+  })
+
+  it('a suite run writes every earlier attempt of each member, the skipped ones included', async () => {
+    const suite = (id: string): RunMemberDescriptor => ({
+      testId: id,
+      name: `test ${id}`,
+      filePath: `${id}.test.ts`,
+      failFastGroup: 'suite',
+      exclusiveLane: 'suite-lane',
+    })
+    const failed = (id: string): TestResult => ({
+      name: id,
+      filePath: `${id}.test.ts`,
+      status: 'failed',
+      duration: 2,
+      failureSummary: `${id} saw ${SECRET}`,
+      steps: [{ name: 'a step', status: 'failed', duration: 1, error: `${id} saw ${SECRET}` }],
+    })
+    const runs = new Map<string, number>()
+    const script: Record<string, (run: number) => TestResult> = {
+      a: run => (run === 0 ? { ...resultWithoutEvidence(), name: 'a' } : failed('a')),
+      b: () => failed('b'),
+    }
+    const config = {
+      runId,
+      scope,
+      executionContext: 'local-headless',
+      configDigests: { suiteConfigDigest: 'suite-d', testConfigDigest: 'test-d' },
+      buildOrdinal: 7,
+      secretRedactor: new SecretRedactor(new SecretStore({ ATTEMPT_TOKEN: SECRET })),
+      members: [suite('a'), suite('b'), suite('c')],
+      groupAttempts: { retriesFor: () => 1, restart: async () => {} },
+      executor: async (descriptor: RunMemberDescriptor) => {
+        const run = runs.get(descriptor.testId) ?? 0
+        runs.set(descriptor.testId, run + 1)
+        return script[descriptor.testId]!(run)
+      },
+    } satisfies RunConfig
+
+    const { handoff } = await startRun(config).done
+    const loaded = guardCompletedRunHandoff(JSON.parse(JSON.stringify(handoff)))
+    const [a, b, c] = loaded.tests
+
+    expect(a?.outcome).toBe('failed')
+    expect(a?.attempts?.map(entry => [entry.attempt, entry.outcome])).toEqual([
+      [0, 'passed'],
+      [1, 'failed'],
+    ])
+    expect(b?.outcome).toBe('skipped')
+    expect(b?.attempts?.map(entry => [entry.attempt, entry.outcome])).toEqual([
+      [0, 'failed'],
+      [1, 'skipped'],
+    ])
+    expect(b?.attempts?.[0]?.rootCause?.perTest).toBe(1)
+    expect(b?.attempts?.[0]?.steps).toHaveLength(1)
+    expect(c?.attempts?.map(entry => [entry.attempt, entry.outcome])).toEqual([
+      [0, 'skipped'],
+      [1, 'skipped'],
+    ])
+    expect(JSON.stringify(loaded.tests)).not.toContain(SECRET)
   })
 })

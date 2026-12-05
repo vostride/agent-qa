@@ -78,7 +78,7 @@ async function execute(options: {
             ...(options.noEvidence ? {} : { evidence: evidence(pass) }) }
         },
       }))
-      if (options.legacy) delete result.firstFailedAttempt
+      if (options.legacy) delete result.earlierAttempts
       results.push(result)
       return result
     },
