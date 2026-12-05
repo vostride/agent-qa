@@ -16,6 +16,7 @@ import type {
 import { t } from '@/i18n'
 
 import { formatNumber, formatTokens } from './format'
+import { hasStepId, parseRunDetailStepKey, runDetailStepKey, type Selection } from './selection'
 
 // ---------------------------------- copy ----------------------------------
 
@@ -119,7 +120,11 @@ function earlierMember(
   attempt: number,
   row: RunDetailEarlierMember | undefined,
 ): RunDetailMember {
-  const picked: RunDetailMember = { testIndex: member.testIndex, attempts: member.attempts, attempt }
+  const picked: RunDetailMember = {
+    testIndex: member.testIndex,
+    attempts: member.attempts,
+    attempt,
+  }
   if (member.testId !== undefined) picked.testId = member.testId
   if (member.name !== undefined) picked.name = member.name
   if (member.filePath !== undefined) picked.filePath = member.filePath
@@ -269,6 +274,126 @@ export function runDetailUnits(projection: RunDetailProjection): RunDetailUnitVi
     })
   }
   return views
+}
+
+// --------------------------- the attempt address --------------------------
+
+/** The run page's address key for a unit's picked attempt. */
+export const ATTEMPT_PARAM = 'attempt'
+
+type AttemptUnit = Pick<RunDetailUnitView, 'handle' | 'attempts' | 'lastAttempt'>
+
+// A unit with one kept attempt draws no switcher, so the address never names it.
+function retriedUnits(units: readonly AttemptUnit[]): AttemptUnit[] {
+  return units.filter((unit) => unit.attempts.length > 1)
+}
+
+function isKeptAttempt(unit: AttemptUnit, attempt: number): boolean {
+  return unit.attempts.some((entry) => entry.attempt === attempt)
+}
+
+// The address holds the number a person reads, so it is one above the data's attempt.
+function keptAttemptFromNumber(unit: AttemptUnit, digits: string): number | undefined {
+  const number = Number(digits)
+  if (!Number.isSafeInteger(number) || number < 1) return undefined
+  return isKeptAttempt(unit, number - 1) ? number - 1 : undefined
+}
+
+const BARE_ATTEMPT_VALUE = /^\d+$/
+const UNIT_ATTEMPT_VALUE = /^(\d+):(\d+)$/
+
+/**
+ * Read the `attempt` values of the run page's address.
+ *
+ * IT NEVER THROWS AND IT NEVER GUESSES. A value that names no kept attempt leaves its unit on the
+ * last attempt, which is also what a value naming the last attempt does. A bare number is read only
+ * when the run has exactly one retried unit, and `<handle>:<number>` only when it has several. The
+ * first value naming a kept attempt of a unit decides it.
+ */
+export function parseAttemptSelection(
+  values: readonly string[],
+  units: readonly AttemptUnit[],
+): AttemptSelection {
+  const selection = new Map<number, number>()
+  const retried = retriedUnits(units)
+  const decided = new Set<number>()
+  const decide = (unit: AttemptUnit, digits: string) => {
+    if (decided.has(unit.handle)) return
+    const attempt = keptAttemptFromNumber(unit, digits)
+    if (attempt === undefined) return
+    decided.add(unit.handle)
+    if (attempt !== unit.lastAttempt) selection.set(unit.handle, attempt)
+  }
+
+  const only = retried.length === 1 ? retried[0] : undefined
+  for (const value of values) {
+    if (only !== undefined) {
+      if (BARE_ATTEMPT_VALUE.test(value)) decide(only, value)
+      continue
+    }
+    const match = UNIT_ATTEMPT_VALUE.exec(value)
+    if (match === null) continue
+    const unit = retried.find((candidate) => candidate.handle === Number(match[1]))
+    if (unit !== undefined) decide(unit, match[2] ?? '')
+  }
+  return selection
+}
+
+// Only the `attempt` key changes; a unit on its last attempt writes nothing.
+export function writeAttemptSelection(
+  params: URLSearchParams,
+  units: readonly AttemptUnit[],
+  selection: AttemptSelection,
+): URLSearchParams {
+  const next = new URLSearchParams(params)
+  next.delete(ATTEMPT_PARAM)
+  const retried = retriedUnits(units)
+  for (const unit of retried) {
+    const attempt = selection.get(unit.handle)
+    if (attempt === undefined || attempt === unit.lastAttempt || !isKeptAttempt(unit, attempt)) {
+      continue
+    }
+    const number = String(attempt + 1)
+    next.append(ATTEMPT_PARAM, retried.length === 1 ? number : `${String(unit.handle)}:${number}`)
+  }
+  return next
+}
+
+function selectionTestIndex(previous: Selection): number | undefined {
+  if (hasStepId(previous)) return parseRunDetailStepKey(previous.stepId)?.testIndex
+  if (previous.type === 'test' || previous.type === 'test-hook') return previous.testIndex
+  return undefined
+}
+
+// The design contract's order: same test and step, the test's first step, the first step shown.
+export function selectionAfterPick(
+  groups: readonly RunDetailGroup[],
+  previous: Selection | null | undefined,
+): Selection | null {
+  const asStep = (group: RunDetailGroup, index: number): Selection | null => {
+    const picked = group.steps[index]?.step
+    if (picked === undefined) return null
+    return { type: 'step', stepId: runDetailStepKey(picked.testIndex, picked.stepIndex) }
+  }
+
+  if (previous !== null && previous !== undefined) {
+    const testIndex = selectionTestIndex(previous)
+    const group = groups.find((candidate) => candidate.member.testIndex === testIndex)
+    if (group !== undefined) {
+      const key = hasStepId(previous) ? parseRunDetailStepKey(previous.stepId) : null
+      const same = group.steps.findIndex((entry) => entry.step.stepIndex === key?.stepIndex)
+      const kept = same === -1 ? null : asStep(group, same)
+      if (kept !== null) return kept
+      const first = asStep(group, 0)
+      if (first !== null) return first
+    }
+  }
+
+  for (const group of groups) {
+    const first = asStep(group, 0)
+    if (first !== null) return first
+  }
+  return null
 }
 
 // --------------------------------- filter ---------------------------------

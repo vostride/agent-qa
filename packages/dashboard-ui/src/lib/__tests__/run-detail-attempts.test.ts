@@ -13,7 +13,15 @@ import type {
 } from '@vostride/agent-qa-schema'
 import { asRef } from '@vostride/agent-qa-schema'
 
-import { attemptOutcome, groupRunDetail, runDetailUnits } from '@/lib/run-detail-view'
+import {
+  attemptOutcome,
+  groupRunDetail,
+  parseAttemptSelection,
+  runDetailUnits,
+  selectionAfterPick,
+  writeAttemptSelection,
+} from '@/lib/run-detail-view'
+import type { RunDetailUnitView } from '@/lib/run-detail-view'
 
 function member(testIndex: number, extra: Partial<RunDetailMember> = {}): RunDetailMember {
   return { testIndex, attempts: 1, ...extra }
@@ -47,7 +55,11 @@ function earlierStep(testIndex: number, stepIndex: number, attempt: number): Run
   return { ...step(testIndex, stepIndex, `attempt ${String(attempt)}`), attempt }
 }
 
-function earlierSub(testIndex: number, stepIndex: number, attempt: number): RunDetailEarlierSubAction {
+function earlierSub(
+  testIndex: number,
+  stepIndex: number,
+  attempt: number,
+): RunDetailEarlierSubAction {
   return { ...subAction(testIndex, stepIndex, `attempt ${String(attempt)}`), attempt }
 }
 
@@ -237,7 +249,10 @@ describe('the groups of a picked attempt', () => {
     const run = retriedSuite()
     const two = projection({
       ...run,
-      members: [...run.members, member(3, { name: 'alone', attempts: 2, attempt: 1, outcome: 'passed' })],
+      members: [
+        ...run.members,
+        member(3, { name: 'alone', attempts: 2, attempt: 1, outcome: 'passed' }),
+      ],
       steps: [...run.steps, step(3, 0)],
       earlierAttempts: {
         members: [...(run.earlierAttempts?.members ?? []), earlierMember(3, 0, 'failed')],
@@ -261,5 +276,144 @@ describe('the groups of a picked attempt', () => {
 
     expect(groupRunDetail(run, new Map([[9, 0]]))).toEqual(before)
     expect(groupRunDetail(run, new Map([[0, 5]]))).toEqual(before)
+  })
+})
+
+function unitView(handle: number, attempts: number): RunDetailUnitView {
+  return {
+    handle,
+    testIndexes: [handle],
+    attempts: Array.from({ length: attempts }, (_, attempt) => ({ attempt, tokens: tokens(1) })),
+    lastAttempt: attempts - 1,
+  }
+}
+
+describe('the selected attempt read from the address', () => {
+  const one = [unitView(0, 2)]
+  const several = [unitView(0, 3), unitView(4, 2)]
+
+  it('reads a bare number as the attempt of the only retried unit, and the last as nothing', () => {
+    expect(parseAttemptSelection(['1'], one)).toEqual(new Map([[0, 0]]))
+    expect(parseAttemptSelection(['2'], one)).toEqual(new Map())
+  })
+
+  it('reads a handle and a number for each unit when several were retried', () => {
+    expect(parseAttemptSelection(['4:1'], several)).toEqual(new Map([[4, 0]]))
+    expect(parseAttemptSelection(['0:2', '4:1'], several)).toEqual(
+      new Map([
+        [0, 1],
+        [4, 0],
+      ]),
+    )
+    expect(parseAttemptSelection(['1'], several)).toEqual(new Map())
+  })
+
+  it.each([
+    ['an empty value', ''],
+    ['a word', 'first'],
+    ['zero', '0'],
+    ['a negative number', '-1'],
+    ['a fraction', '1.5'],
+    ['a number above the kept attempts', '3'],
+    ['a huge number', '99999999999999999999'],
+    ['an unknown handle', '7:1'],
+    ['a handle with no number', '0:'],
+  ])('selects nothing for %s', (_name, value) => {
+    expect(parseAttemptSelection([value], one)).toEqual(new Map())
+    expect(parseAttemptSelection([value], several)).toEqual(new Map())
+  })
+
+  it('selects nothing for a handle and a number above the kept attempts', () => {
+    expect(parseAttemptSelection(['4:3'], several)).toEqual(new Map())
+    expect(parseAttemptSelection(['0:0'], several)).toEqual(new Map())
+  })
+
+  it('selects nothing for any value on a run with no retried unit', () => {
+    expect(parseAttemptSelection(['1', '0:1'], [])).toEqual(new Map())
+    expect(parseAttemptSelection(['1', '0:1'], [unitView(0, 1)])).toEqual(new Map())
+  })
+})
+
+describe('the selected attempt written to the address', () => {
+  const one = [unitView(0, 2)]
+  const several = [unitView(0, 3), unitView(4, 2)]
+
+  it('removes the parameter when every unit is on its last attempt', () => {
+    const last = new Map([[0, 1]])
+    const next = writeAttemptSelection(new URLSearchParams('attempt=1&attempt=junk'), one, last)
+    expect(next.getAll('attempt')).toEqual([])
+    const none = writeAttemptSelection(new URLSearchParams('attempt=1'), one, new Map())
+    expect(none.has('attempt')).toBe(false)
+  })
+
+  it('writes the bare number for an earlier attempt of the only retried unit', () => {
+    const next = writeAttemptSelection(new URLSearchParams(), one, new Map([[0, 0]]))
+    expect(next.getAll('attempt')).toEqual(['1'])
+  })
+
+  it('writes the handle and the number for each unit off its last attempt among several', () => {
+    const next = writeAttemptSelection(
+      new URLSearchParams(),
+      several,
+      new Map([
+        [0, 1],
+        [4, 1],
+      ]),
+    )
+    expect(next.getAll('attempt')).toEqual(['0:2'])
+    const alone = writeAttemptSelection(new URLSearchParams(), several, new Map([[4, 0]]))
+    expect(alone.getAll('attempt')).toEqual(['4:1'])
+  })
+
+  it("leaves the page's other parameters as they were", () => {
+    const params = new URLSearchParams('tab=network&step=0%3A1&attempt=2&member=0&sub=3')
+    const next = writeAttemptSelection(params, one, new Map([[0, 0]]))
+
+    expect(next.get('tab')).toBe('network')
+    expect(next.get('step')).toBe('0:1')
+    expect(next.get('member')).toBe('0')
+    expect(next.get('sub')).toBe('3')
+    expect(next.getAll('attempt')).toEqual(['1'])
+    expect(params.getAll('attempt')).toEqual(['2'])
+  })
+
+  it('reads back what it writes', () => {
+    const selection = new Map([[4, 0]])
+    const next = writeAttemptSelection(new URLSearchParams(), several, selection)
+    expect(parseAttemptSelection(next.getAll('attempt'), several)).toEqual(selection)
+  })
+})
+
+describe('the selection after a pick', () => {
+  const groups = groupRunDetail(retriedSuite(), new Map([[0, 0]]))
+
+  it('keeps the same test and step when the picked attempt has it', () => {
+    expect(selectionAfterPick(groups, { type: 'subaction', stepId: '2:0', subIndex: 0 })).toEqual({
+      type: 'step',
+      stepId: '2:0',
+    })
+  })
+
+  it('selects the first step of the same test when the picked attempt lacks the step', () => {
+    expect(selectionAfterPick(groups, { type: 'step', stepId: '2:1' })).toEqual({
+      type: 'step',
+      stepId: '2:0',
+    })
+  })
+
+  it('selects the first step shown when the picked attempt has no step of the test', () => {
+    const thin = groups.map((group) =>
+      group.member.testIndex === 0 ? { ...group, steps: [] } : group,
+    )
+    expect(selectionAfterPick(thin, { type: 'step', stepId: '0:0' })).toEqual({
+      type: 'step',
+      stepId: '1:0',
+    })
+    expect(selectionAfterPick(groups, null)).toEqual({ type: 'step', stepId: '0:0' })
+  })
+
+  it('selects nothing when the picked attempt shows no step', () => {
+    const empty = groups.map((group) => ({ ...group, steps: [] }))
+    expect(selectionAfterPick(empty, { type: 'step', stepId: '0:0' })).toBeNull()
   })
 })
