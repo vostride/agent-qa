@@ -6,6 +6,7 @@ import {
   usageCoverageLine,
   usageModelLines,
   usageTotalsLine,
+  usageWithoutEarlierLine,
   type UsageLine,
 } from "@/lib/run-detail-view"
 import type { RunModelSummary, RunTokenTotals } from "@vostride/agent-qa-schema"
@@ -23,12 +24,16 @@ type CardLine = { kind: string; text: string }
  */
 function usageCardLines(
   tokens: RunTokenTotals,
+  lastAttemptTokens: RunTokenTotals | undefined,
   models: RunModelSummary | undefined,
 ): CardLine[] {
+  const withoutEarlier =
+    lastAttemptTokens === undefined ? undefined : usageWithoutEarlierLine(lastAttemptTokens)
   const cached = cachedInputLine(tokens)
   const coverage = usageCoverageLine(tokens)
   return [
     { kind: "totals", text: usageTotalsLine(tokens) },
+    ...(withoutEarlier === undefined ? [] : [{ kind: "without-earlier", text: withoutEarlier }]),
     ...(cached === undefined ? [] : [{ kind: "cached", text: cached }]),
     ...(coverage === undefined ? [] : [{ kind: "coverage", text: coverage }]),
     ...usageModelLines(models).map((line: UsageLine) => ({ kind: line.kind, text: line.text })),
@@ -36,14 +41,17 @@ function usageCardLines(
 }
 
 // `align="end"` and a wrapping `max-w-[320px]`, so a long model id grows the card downward.
+// `lastAttemptTokens` is present only when the run kept more than one attempt.
 export function RunUsageCard({
   tokens,
+  lastAttemptTokens,
   models,
 }: {
   tokens: RunTokenTotals
+  lastAttemptTokens?: RunTokenTotals | undefined
   models?: RunModelSummary | undefined
 }) {
-  const lines = usageCardLines(tokens, models)
+  const lines = usageCardLines(tokens, lastAttemptTokens, models)
   return (
     <TooltipContent
       side="bottom"

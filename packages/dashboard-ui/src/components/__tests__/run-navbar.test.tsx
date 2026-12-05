@@ -623,6 +623,43 @@ describe("RunNavbar", () => {
   })
 })
 
+describe("the run's header counts every attempt", () => {
+  it("shows the pair of every attempt and the card's line without earlier attempts", () => {
+    const tokens = {
+      measuredSteps: 6,
+      unmeasuredSteps: 0,
+      promptTokens: 11200,
+      completionTokens: 1000,
+      totalTokens: 12200,
+    }
+    const lastAttemptTokens = {
+      measuredSteps: 3,
+      unmeasuredSteps: 0,
+      promptTokens: 5600,
+      completionTokens: 500,
+      totalTokens: 6100,
+    }
+    mount(
+      <RunNavbar
+        run={baseRun}
+        tokens={tokens}
+        lastAttemptTokens={lastAttemptTokens}
+        shortcutsOpen={false}
+        onToggleShortcuts={() => {}}
+      />,
+    )
+
+    const line = container.querySelector("[data-run-token-summary]") as HTMLElement | null
+    expect(visibleTextOf(line!)).toBe(tokenPairLine(tokens))
+    expect(container.querySelector('[data-usage-line="totals"]')?.textContent).toBe(
+      usageTotalsLine(tokens),
+    )
+    expect(container.querySelector('[data-usage-line="without-earlier"]')?.textContent).toBe(
+      "without earlier attempts: 6,100 total · 5,600 in · 500 out",
+    )
+  })
+})
+
 describe("the run's header marks a run that holds a flaky test", () => {
   function header(status: string, flakyTests?: number) {
     mount(

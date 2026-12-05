@@ -12,6 +12,7 @@ import {
   MODELS_HEADING,
   TOKENS_NOT_MEASURED_LABEL,
   usageTotalsLine,
+  usageWithoutEarlierLine,
 } from "@/lib/run-detail-view"
 import type { RunModelSummary, RunTokenTotals } from "@vostride/agent-qa-schema"
 
@@ -28,7 +29,11 @@ afterEach(() => {
 })
 
 /** Mount the card behind a bare trigger and open it the way a keyboard reader does. */
-async function openCard(tokens: RunTokenTotals, models?: RunModelSummary): Promise<HTMLElement> {
+async function openCard(
+  tokens: RunTokenTotals,
+  models?: RunModelSummary,
+  lastAttemptTokens?: RunTokenTotals,
+): Promise<HTMLElement> {
   container = document.createElement("div")
   document.body.append(container)
   root = createRoot(container)
@@ -39,7 +44,7 @@ async function openCard(tokens: RunTokenTotals, models?: RunModelSummary): Promi
           <TooltipTrigger asChild>
             <span data-usage-probe tabIndex={0} />
           </TooltipTrigger>
-          <RunUsageCard tokens={tokens} models={models} />
+          <RunUsageCard tokens={tokens} lastAttemptTokens={lastAttemptTokens} models={models} />
         </Tooltip>
       </TooltipProvider>,
     )
@@ -199,5 +204,54 @@ describe("producer ids render as the stored text", () => {
     expect(model).not.toBeNull()
     expect(model?.textContent).toContain("[secret:MODEL_ID]")
     expect(model?.querySelector("[data-masked]")).toBeNull()
+  })
+})
+
+// `tokens` counts every attempt; `lastAttemptTokens` counts each unit's last attempt alone.
+const EVERY_ATTEMPT: RunTokenTotals = {
+  measuredSteps: 6,
+  unmeasuredSteps: 0,
+  promptTokens: 11200,
+  completionTokens: 1000,
+  totalTokens: 12200,
+}
+
+const LAST_ATTEMPTS: RunTokenTotals = {
+  measuredSteps: 3,
+  unmeasuredSteps: 0,
+  promptTokens: 5600,
+  completionTokens: 500,
+  totalTokens: 6100,
+}
+
+describe("a run that kept more than one attempt states its cost without earlier attempts", () => {
+  it("adds the total without earlier attempts after the totals line, which counts every attempt", async () => {
+    const card = await openCard(EVERY_ATTEMPT, ONE_MODEL, LAST_ATTEMPTS)
+
+    expect(lines(card)).toEqual([
+      ["totals", "12,200 total · 11,200 in · 1,000 out"],
+      ["without-earlier", "without earlier attempts: 6,100 total · 5,600 in · 500 out"],
+      ["model", "Model gpt-5.6-terra (openai)"],
+    ])
+    const line = card.querySelector('[data-usage-line="without-earlier"]')
+    expect(line?.className).toContain("text-muted-foreground")
+    expect(line?.closest(".tabular-nums")).not.toBeNull()
+  })
+
+  it("draws no line without earlier attempts for a run that kept one attempt or was recorded before", async () => {
+    const card = await openCard(EVERY_ATTEMPT, ONE_MODEL)
+
+    expect(card.querySelector('[data-usage-line="without-earlier"]')).toBeNull()
+    expect(card.textContent).not.toContain("without earlier attempts")
+  })
+
+  it("draws no line without earlier attempts when the last attempts' sum was not measured", async () => {
+    const unmeasured: RunTokenTotals = { measuredSteps: 0, unmeasuredSteps: 3 }
+    const card = await openCard(EVERY_ATTEMPT, ONE_MODEL, unmeasured)
+
+    expect(lines(card).map(([kind]) => kind)).toEqual(["totals", "model"])
+    expect(usageWithoutEarlierLine(unmeasured)).toBeUndefined()
+    const { totalTokens: _total, ...noTotal } = LAST_ATTEMPTS
+    expect(usageWithoutEarlierLine(noTotal)).toBeUndefined()
   })
 })

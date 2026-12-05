@@ -62,6 +62,8 @@ interface RunNavbarProps {
   run: RunRow
   // `undefined` means no answer yet and renders nothing; an unmeasured run renders its sentence.
   tokens?: RunTokenTotals
+  // The last attempts' sum, sent only when the run kept an earlier attempt.
+  lastAttemptTokens?: RunTokenTotals
   // Counted over every kept attempt, so the badge does not follow the selected attempt.
   flakyTests?: number
   // `undefined` renders no model line; the row's legacy model fields describe the host, not a run.
@@ -87,6 +89,7 @@ interface RunNavbarProps {
 export function RunNavbar({
   run,
   tokens,
+  lastAttemptTokens,
   flakyTests = 0,
   models,
   shortcutsOpen,
@@ -177,7 +180,7 @@ export function RunNavbar({
                 <span className="sr-only">{TOKEN_USAGE_TRIGGER_LABEL()}</span>
               </span>
             </TooltipTrigger>
-            <RunUsageCard tokens={tokens} models={models} />
+            <RunUsageCard tokens={tokens} lastAttemptTokens={lastAttemptTokens} models={models} />
           </Tooltip>
         )}
         <span data-run-duration className="text-xs text-muted-foreground flex items-center gap-1">

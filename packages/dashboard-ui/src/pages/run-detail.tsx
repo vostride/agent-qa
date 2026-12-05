@@ -1177,6 +1177,7 @@ export default function RunDetailPage() {
         <RunNavbar
           run={run}
           tokens={detail?.tokens}
+          lastAttemptTokens={detail?.lastAttemptTokens}
           flakyTests={runFlakyMembers?.size}
           models={detail?.models}
           shortcutsOpen={shortcutsOpen}

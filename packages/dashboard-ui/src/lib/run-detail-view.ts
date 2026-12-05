@@ -538,6 +538,24 @@ export function usageTotalsLine(tokens: RunTokenTotals): string {
   })
 }
 
+// What the run's result alone cost; an unmeasured sum has no line, never the not-measured label.
+export function usageWithoutEarlierLine(tokens: RunTokenTotals): string | undefined {
+  const { measuredSteps, promptTokens, completionTokens, totalTokens } = tokens
+  if (
+    measuredSteps === 0 ||
+    totalTokens === undefined ||
+    promptTokens === undefined ||
+    completionTokens === undefined
+  ) {
+    return undefined
+  }
+  return t('runDetail.usage.withoutEarlierAttempts', {
+    total: formatNumber(totalTokens),
+    prompt: formatNumber(promptTokens),
+    completion: formatNumber(completionTokens),
+  })
+}
+
 // A fully measured run renders nothing, so every card line is a reported fact.
 export function usageCoverageLine(tokens: RunTokenTotals): string | undefined {
   const { measuredSteps, unmeasuredSteps } = tokens
