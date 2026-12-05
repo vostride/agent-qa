@@ -61,7 +61,12 @@ import {
   type AttributeValueSuggestion,
   type RunRow,
 } from "@/lib/api"
-import { getRunStatusDescriptor, getStatusBadgeClassName, runStatusClass } from "@/lib/status"
+import {
+  getRunStatusDescriptor,
+  getStatusBadgeClassName,
+  runStatusClass,
+  statusBadgeLook,
+} from "@/lib/status"
 import { cn, formatDate, formatDateShort, formatDuration } from "@/lib/utils"
 
 export type SuiteRunRow = RunRow & { tests?: RunRow[] }
@@ -435,6 +440,34 @@ function StatusBadge({ status }: { status: string }) {
       {descriptor.label}
     </Badge>
   )
+}
+
+// A marker beside the status, never a status of its own: the tabs and filters read the status.
+function FlakyBadge({ count, focusable }: { count: number; focusable: boolean }) {
+  const { t } = useTranslation()
+  const { label, ...look } = statusBadgeLook("flaky")
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Badge data-run-flaky {...look} tabIndex={focusable ? 0 : -1} onKeyDown={stopRowKeys}>
+          {label}
+        </Badge>
+      </TooltipTrigger>
+      <TooltipContent side="top">{t("runs.table.flakyHint", { count })}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+// A child row names no member handle, so it finds its member by test id, else by file, and only
+// when exactly one member matches.
+function childIsFlaky(parent: RunRow, child: RunRow): boolean {
+  const members = parent.members ?? []
+  const matches = child.testId
+    ? members.filter((member) => member.testId === child.testId)
+    : child.filePath
+      ? members.filter((member) => member.filePath === child.filePath)
+      : []
+  return matches.length === 1 && matches[0]?.flaky === true
 }
 
 const runsTableFeatures = tableFeatures({
@@ -945,8 +978,11 @@ export function RunsTable({
                         )}
 
                         <TableCell className={getCellClassName("status", false)}>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                             <StatusBadge status={run.status} />
+                            {(run.flakyTests ?? 0) > 0 && (
+                              <FlakyBadge count={run.flakyTests ?? 0} focusable={rowIsActive} />
+                            )}
                             {isSuite && childTests.length > 0 && (
                               <span className="text-[11px] text-muted-foreground/80 tabular-nums">
                                 {passedCount}/{childTests.length}
@@ -1048,7 +1084,12 @@ export function RunsTable({
                             )}
 
                             <TableCell className={getCellClassName("status", true)}>
-                              <StatusBadge status={child.status} />
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                <StatusBadge status={child.status} />
+                                {childIsFlaky(run, child) && (
+                                  <FlakyBadge count={1} focusable={childIsActive} />
+                                )}
+                              </div>
                             </TableCell>
 
                             <TableCell className={getCellClassName("name", true)}>

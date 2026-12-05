@@ -56,6 +56,8 @@ export interface RunRow {
   tests?: RunRow[]
   members?: RunMemberSummary[]
   memberOutcome?: string | null
+  // Absent when no test of the run is flaky.
+  flakyTests?: number
 }
 
 export interface RunMemberSummary {
@@ -65,6 +67,7 @@ export interface RunMemberSummary {
   suiteId: string | null
   name: string | null
   outcome: string | null
+  flaky?: boolean
 }
 
 export interface AttributePredicate {
