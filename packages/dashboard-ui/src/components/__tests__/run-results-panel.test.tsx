@@ -152,6 +152,31 @@ describe('RunResultsPanel on the run stream', () => {
     expect(view.textContent).not.toContain('1.2s')
   })
 
+  it('shows the running attempt\'s rows after a retry, as it shows a run with no retry', async () => {
+    const statuses = (view: HTMLElement) =>
+      [...view.querySelectorAll('[data-step-status]')]
+        .map((row) => row.getAttribute('data-step-status'))
+    const retried = await renderPanel()
+    feed(
+      testStarted(2, ['Open the page', 'Pay']),
+      stepStarted('Open the page'),
+      stepFinalized({ status: 'passed' }),
+      stepStarted('Pay', 0, 1),
+      stepFinalized({ status: 'failed' }, 0, 1),
+      envelope('testRetryScheduled', { testId: 't0', testIndex: 0, attempt: 1, maxAttempts: 2 }),
+      stepStarted('Open the page'),
+    )
+    const afterRetry = statuses(retried)
+    act(() => root!.unmount())
+    container?.remove()
+
+    nextSeq = 1
+    const plain = await renderPanel()
+    feed(testStarted(2, ['Open the page', 'Pay']), stepStarted('Open the page'))
+    expect(afterRetry).toEqual(['running', 'pending'])
+    expect(afterRetry).toEqual(statuses(plain))
+  })
+
   it('renders the terminal badge from the verdict and marks still-running rows', async () => {
     const passing = await renderPanel()
     feed(stepStarted('Open the page'), stepFinalized({ status: 'passed', durationMs: 5 }), verdict('passed'), runFinished())
