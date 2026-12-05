@@ -1,6 +1,6 @@
 // The run-end flush masks every value with the declared mask, disposes the store, never throws.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdir, rm, readFile } from 'node:fs/promises'
+import { mkdir, readdir, rm, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { SecretRedactor, SecretStore } from '@vostride/agent-qa-runner'
@@ -78,5 +78,71 @@ describe('flushWorkingMemory — never throws', () => {
     const written = JSON.parse(await readFile(result.path, 'utf8')) as { entries: Entry[] }
     expect(written.entries[0]?.value).toBe('[mask-error]')
     expect(store.disposed).toBe(true)
+  })
+})
+
+describe('working-memory flush of one attempt', () => {
+  const flushedFiles = async (): Promise<string[]> =>
+    (await readdir(TMP_DIR)).filter((file) => file.startsWith('working-memory-flush-')).sort()
+
+  it('names the file after the attempt as a person reads it and records the attempt in the content', async () => {
+    const store = fakeStore([{ key: 'otp', value: '4821', kind: 'extracted-value', provenance: 'observation' }])
+    const result = await flushWorkingMemory(store, { artifactsDir: TMP_DIR, attempt: 1 })
+
+    expect(result.path.split('/').pop()).toMatch(/^working-memory-flush-attempt-2-\S+\.json$/u)
+    const written = JSON.parse(await readFile(result.path, 'utf8')) as { attempt?: number; entryCount: number }
+    expect(written.attempt).toBe(1)
+    expect(written.entryCount).toBe(1)
+  })
+
+  it('writes the file it always wrote when it is given no attempt', async () => {
+    const store = fakeStore([{ key: 'otp', value: '4821', kind: 'extracted-value', provenance: 'observation' }])
+    const result = await flushWorkingMemory(store, { artifactsDir: TMP_DIR })
+
+    expect(result.path.split('/').pop()).toMatch(/^working-memory-flush-\d{4}-\S+\.json$/u)
+    const written = JSON.parse(await readFile(result.path, 'utf8')) as Record<string, unknown>
+    expect('attempt' in written).toBe(false)
+  })
+
+  it('keeps the store of an ended attempt when told not to dispose it', async () => {
+    const store = fakeStore([{ key: 'otp', value: '4821', kind: 'extracted-value', provenance: 'observation' }])
+    await flushWorkingMemory(store, { artifactsDir: TMP_DIR, attempt: 0, dispose: false })
+
+    expect(store.disposed).toBe(false)
+    expect(store.entries()).toHaveLength(1)
+  })
+
+  it('leaves one file per attempt, the first holding what the first attempt remembered, masked', async () => {
+    const entries: Entry[] = [{ key: 'coupon', value: 'SAVE-10', kind: 'code', provenance: 'observation' }]
+    const store = { entries: () => entries, dispose: () => { entries.length = 0 } }
+    const mask = (value: string) => value.replace('SAVE-10', '[secret:COUPON]')
+
+    await flushWorkingMemory(store, { artifactsDir: TMP_DIR, mask, attempt: 0, dispose: false })
+    store.dispose()
+    entries.push({ key: 'basket', value: '3 items', kind: 'code', provenance: 'observation' })
+    await flushWorkingMemory(store, { artifactsDir: TMP_DIR, mask, attempt: 1 })
+
+    const files = await flushedFiles()
+    expect(files.map((file) => /attempt-(\d+)-/u.exec(file)?.[1])).toEqual(['1', '2'])
+    const contents = await Promise.all(
+      files.map(async (file) => JSON.parse(await readFile(join(TMP_DIR, file), 'utf8')) as { entries: Entry[] }),
+    )
+    expect(contents.map((each) => each.entries.map((entry) => `${entry.key}=${entry.value}`))).toEqual([
+      ['coupon=[secret:COUPON]'],
+      ['basket=3 items'],
+    ])
+  })
+
+  it('resolves with no path and leaves the exit code untouched when the write of an attempt fails', async () => {
+    const blocked = join(TMP_DIR, 'not-a-directory')
+    await writeFile(blocked, 'a file where the directory should be')
+    const store = fakeStore([{ key: 'otp', value: '4821', kind: 'extracted-value', provenance: 'observation' }])
+    const before = process.exitCode
+
+    const result = await flushWorkingMemory(store, { artifactsDir: blocked, attempt: 0, dispose: false })
+
+    expect(result).toEqual({ path: '', entriesWritten: 1 })
+    expect(process.exitCode).toBe(before)
+    expect(store.disposed).toBe(false)
   })
 })

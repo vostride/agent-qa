@@ -32,6 +32,10 @@ export interface FlushWorkingMemoryOptions {
   artifactsDir: string
   /** The run redactor's mask, applied to every value. */
   mask?: (value: string) => string
+  // The zero-based attempt whose memory this is; set when a run has more than one attempt.
+  attempt?: number
+  // False for an ended attempt whose store the next attempt still uses.
+  dispose?: boolean
 }
 
 export interface FlushWorkingMemoryResult {
@@ -42,14 +46,14 @@ export interface FlushWorkingMemoryResult {
 }
 
 /**
- * Flush the run-scoped working memory with every value masked, then dispose the store.
- * Resolves best-effort: a failed write leaves `path` empty, and the store is always disposed.
+ * Flush the run-scoped working memory with every value masked, then dispose the store unless told
+ * not to. Resolves best-effort: a failed write leaves `path` empty.
  */
 export async function flushWorkingMemory(
   store: WorkingMemoryFlushSource,
   options: FlushWorkingMemoryOptions,
 ): Promise<FlushWorkingMemoryResult> {
-  const { artifactsDir, mask = (value: string) => value } = options
+  const { artifactsDir, mask = (value: string) => value, attempt } = options
 
   try {
     const entries = [...store.entries()]
@@ -76,16 +80,18 @@ export async function flushWorkingMemory(
     const artifact = {
       kind: WORKING_MEMORY_FLUSH_KIND,
       flushedAt,
+      ...(attempt === undefined ? {} : { attempt }),
       entryCount: entries.length,
       entries: artifactEntries,
     }
+    const attemptPart = attempt === undefined ? '' : `attempt-${attempt + 1}-`
 
     let path = ''
     try {
       await mkdir(artifactsDir, { recursive: true })
       path = join(
         artifactsDir,
-        `working-memory-flush-${flushedAt.replace(/[:.]/g, '-')}.json`,
+        `working-memory-flush-${attemptPart}${flushedAt.replace(/[:.]/g, '-')}.json`,
       )
       await writeFile(path, JSON.stringify(artifact, null, 2), 'utf8')
     } catch {
@@ -95,11 +101,13 @@ export async function flushWorkingMemory(
 
     return { path, entriesWritten: entries.length }
   } finally {
-    // Disposal always runs, on the clean path and any error path.
-    try {
-      store.dispose()
-    } catch {
-      /* disposal must never throw out of teardown */
+    // Disposal runs on the clean path and any error path, unless the caller keeps the store.
+    if (options.dispose !== false) {
+      try {
+        store.dispose()
+      } catch {
+        /* disposal must never throw out of teardown */
+      }
     }
   }
 }

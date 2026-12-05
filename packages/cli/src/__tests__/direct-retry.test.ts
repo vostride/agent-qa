@@ -247,6 +247,27 @@ it('keeps the working memory of a test that passes on its first attempt and writ
   expect(flushedKeys()).toEqual([['coupon']])
 })
 
+it("writes each attempt's working memory to its own file, the first holding what the first attempt remembered", async () => {
+  let steps = 0
+  boundary.onStep = (_name, memory) => {
+    steps += 1
+    remember(memory, steps === 1 ? 'coupon' : 'basket')
+    return steps === 1 ? { success: false, error: 'first attempt fails' } : { success: true }
+  }
+  await runFiles([{ name: 'Retried', use: { retries: 1 } }])
+  const dir = join(root, '.agent-qa', 'artifacts')
+  const files = readdirSync(dir).filter(file => file.startsWith('working-memory-flush-')).sort()
+  expect(files.map(file => /^working-memory-flush-attempt-(\d+)-/u.exec(file)?.[1])).toEqual(['1', '2'])
+  const written = files.map(file => JSON.parse(readFileSync(join(dir, file), 'utf8')) as {
+    attempt: number
+    entries: Array<{ key: string }>
+  })
+  expect(written.map(({ attempt, entries }) => [attempt, entries.map(entry => entry.key)])).toEqual([
+    [0, ['coupon']],
+    [1, ['basket']],
+  ])
+})
+
 it('gives each of two test files run in one command its own working memory', async () => {
   boundary.onStep = (name, memory) => {
     remember(memory, name === 'First' ? 'coupon' : 'basket')

@@ -4087,12 +4087,19 @@ export async function produceSuiteRunMembers(
     // Set first, so a cancel while the hooks run does not lead the final teardown to run them again.
     prepared.attemptHooksEnded = true
     await runSuiteTeardownHooks(prepared)
+    // The next attempt's setup empties the store, so the ended attempt's memory is written first.
+    await flushWorkingMemory(prepared.suiteWorkingMemory, {
+      artifactsDir: resolvePath(configDir, config.services?.dashboard?.artifactsDir ?? RUNTIME_ARTIFACTS_DIR),
+      mask: suiteRunMask,
+      attempt: prepared.attempt,
+      dispose: false,
+    })
     prepared.attempt += 1
   }
 
   // Runs once, at a suite boundary or at finalize, on the last attempt's results: the capture (when
   // every member passed), the teardown hooks unless that attempt's end already ran them, the
-  // session's one mark, the adapter's cleanup and the working-memory flush.
+  // session's one mark, the adapter's cleanup and the last attempt's working-memory flush.
   const suiteTeardown = async (prepared: PreparedSuite): Promise<void> => {
     const { suiteConfig, suiteRunId, results } = prepared
     const totalMembers = prepared.testEntries.length
@@ -4133,6 +4140,7 @@ export async function produceSuiteRunMembers(
     await flushWorkingMemory(prepared.suiteWorkingMemory, {
       artifactsDir: resolvePath(configDir, config.services?.dashboard?.artifactsDir ?? RUNTIME_ARTIFACTS_DIR),
       mask: suiteRunMask,
+      ...(prepared.attempt > 0 ? { attempt: prepared.attempt } : {}),
     })
     input.terminal?.printRunAttributes(prepared.suiteAttributes)
   }
@@ -4770,6 +4778,8 @@ export async function produceDirectRunMembers(
     // Each test has its own working memory, redacting at capture and flushed redacted at its end,
     // so tests run at the same time stay apart.
     const singleWorkingMemory = new WorkingMemoryStore(runtimeSecrets.secretRedactor)
+    // The attempt whose memory the store holds; a later attempt flushes the one before it.
+    let workingMemoryAttempt = 0
     let currentPlatform: 'web' | 'android' | 'ios' | null = null
     let currentAdapterKey: string | null = null
     let adapter: import('@vostride/agent-qa-runner').PlatformAdapter | null = null
@@ -5159,8 +5169,17 @@ export async function produceDirectRunMembers(
       // Every attempt starts with the test's setup hooks, and a later one then starts fresh; a
       // failed start is that attempt's result.
       const beginAttempt = async (attempt: number): Promise<AttemptStart> => {
-        // A later attempt remembers nothing the earlier one captured.
-        if (attempt > 0) singleWorkingMemory.dispose()
+        // A later attempt remembers nothing the earlier one captured, which is written first.
+        if (attempt > 0) {
+          await flushWorkingMemory(singleWorkingMemory, {
+            artifactsDir: resolvePath(configDir, config.services?.dashboard?.artifactsDir ?? RUNTIME_ARTIFACTS_DIR),
+            mask: singleRunMask,
+            attempt: attempt - 1,
+            dispose: false,
+          })
+          singleWorkingMemory.dispose()
+        }
+        workingMemoryAttempt = attempt
         attemptSetupVars = {}
         const hooksStart = await runAttemptSetupHooks()
         if (attempt === 0 || 'failed' in hooksStart) return hooksStart
@@ -5350,6 +5369,7 @@ export async function produceDirectRunMembers(
       await flushWorkingMemory(singleWorkingMemory, {
         artifactsDir: resolvePath(configDir, config.services?.dashboard?.artifactsDir ?? RUNTIME_ARTIFACTS_DIR),
         mask: singleRunMask,
+        ...(workingMemoryAttempt > 0 ? { attempt: workingMemoryAttempt } : {}),
       })
     }
     } catch (err) {

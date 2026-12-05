@@ -326,7 +326,8 @@ export function createRunTraceSubscriber(input: RunTraceSubscriberInput): RunTra
         if (step !== undefined) endStep(step, 'ok')
         break
       }
-      // The attempt ends here; the next one opens its own test span, since no testStarted follows.
+      // A test run on its own publishes no testStarted for its next attempt, so its next test span
+      // opens here. A suite member has already finished, and publishes testStarted again.
       case 'testRetryScheduled':
         if (testIndex !== undefined && tests.has(testIndex)) {
           endStepsOf(testIndex, 'error')

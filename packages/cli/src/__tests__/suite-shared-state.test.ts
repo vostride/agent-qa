@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -349,6 +349,28 @@ it("shares one working memory inside an attempt and starts the next attempt's em
   expect(boundary.handed.map(({ memoryKeys }) => memoryKeys)).toEqual([[], ['coupon'], [], []])
   const memories = new Set(boundary.handed.map(({ memory }) => memory))
   expect(memories.size).toBe(1)
+})
+
+it("writes each attempt's working memory of a suite to its own file, the first holding what the first attempt remembered", async () => {
+  boundary.failing.set('Member 1', 1)
+  let runs = 0
+  boundary.onMember = (name, config) => {
+    if (name !== 'Member 0') return
+    runs += 1
+    rememberOnce(config, runs === 1 ? 'coupon' : 'basket')
+  }
+  await runSuite(2, { retries: 1 })
+  const dir = join(root, '.agent-qa', 'artifacts')
+  const files = readdirSync(dir).filter(file => file.startsWith('working-memory-flush-')).sort()
+  expect(files.map(file => /^working-memory-flush-attempt-(\d+)-/u.exec(file)?.[1])).toEqual(['1', '2'])
+  const written = files.map(file => JSON.parse(readFileSync(join(dir, file), 'utf8')) as {
+    attempt: number
+    entries: Array<{ key: string }>
+  })
+  expect(written.map(({ attempt, entries }) => [attempt, entries.map(entry => entry.key)])).toEqual([
+    [0, ['coupon']],
+    [1, ['basket']],
+  ])
 })
 
 it('hands the re-run context only to the test that failed, with the attempt and its own failure', async () => {
