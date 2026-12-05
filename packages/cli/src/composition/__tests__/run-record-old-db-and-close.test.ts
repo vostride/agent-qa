@@ -50,7 +50,7 @@ describe("an old runs database and the incomplete record's close", () => {
     expect(refusal, 'the record opened a version 5 runs.db').toBeInstanceOf(RunRecordUnavailableError)
     const message = (refusal as Error).message
     expect(message).toBe(
-      `${dbPath}: SQLite database user_version 5 is not compatible with schema version 2. `
+      `${dbPath}: SQLite database user_version 5 is not compatible with schema version 3. `
         + 'Remove the dashboard database or use a compatible agent-qa version. The run was not started.',
     )
     expect(message.endsWith('The run was not started.')).toBe(true)
