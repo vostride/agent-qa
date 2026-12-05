@@ -178,6 +178,10 @@ export function projectTestFinished(
     infrastructure?: TestFinishedPayload['infrastructure']
     name?: string
     filePath?: string
+    suiteId?: string
+    suiteName?: string
+    suiteIndex?: number
+    suiteTotal?: number
   },
 ): TestFinishedPayload {
   const { steps, ...rest } = outcome
@@ -198,6 +202,10 @@ export function projectTestFinished(
     ...(extra?.infrastructure !== undefined ? { infrastructure: extra.infrastructure } : {}),
     ...(extra?.name !== undefined ? { name: extra.name } : {}),
     ...(extra?.filePath !== undefined ? { filePath: extra.filePath } : {}),
+    ...(extra?.suiteId !== undefined ? { suiteId: extra.suiteId } : {}),
+    ...(extra?.suiteName !== undefined ? { suiteName: extra.suiteName } : {}),
+    ...(extra?.suiteIndex !== undefined ? { suiteIndex: extra.suiteIndex } : {}),
+    ...(extra?.suiteTotal !== undefined ? { suiteTotal: extra.suiteTotal } : {}),
   }
   return maskPayloadStrings(payload, mask)
 }
@@ -245,7 +253,8 @@ export function projectHookFinished(
 }
 
 // The reason is a failure summary, which can quote a hook's output, so it and the failed member's
-// name are masked; the identifiers and the retry counts pass as they are.
+// name are masked, as is every string of the ended attempt (its infrastructure message is free
+// text); the identifiers and the retry counts pass as they are.
 export function projectTestRetryScheduled(
   input: TestRetryScheduledPayload,
   mask: MaskFn,
@@ -258,5 +267,8 @@ export function projectTestRetryScheduled(
     ...(input.reason !== undefined ? { reason: mask(input.reason) } : {}),
     ...(input.failedTestIndex !== undefined ? { failedTestIndex: input.failedTestIndex } : {}),
     ...(input.failedTestName !== undefined ? { failedTestName: mask(input.failedTestName) } : {}),
+    ...(input.previous !== undefined
+      ? { previous: maskPayloadStrings(input.previous, mask) }
+      : {}),
   }
 }

@@ -244,6 +244,27 @@ describe('bus schema v1 — parity event vocabulary (spec §2.2)', () => {
     expect(JSON.parse(JSON.stringify(minimal))).toEqual(minimal)
   })
 
+  it('TestRetryScheduledPayload carries the result of the attempt it ends, and stays valid without it', () => {
+    const payload: TestRetryScheduledPayload = {
+      testId: 'checkout::totals',
+      testIndex: 2,
+      attempt: 1,
+      maxAttempts: 2,
+      previous: {
+        outcome: 'failed',
+        durationMs: 5400,
+        recording: { state: 'absent', reason: 'not-captured' },
+        infrastructure: { cause: 'remote-refused', message: 'The grid refused the session.' },
+      },
+    }
+    expect(JSON.parse(JSON.stringify(payload))).toEqual(payload)
+    expect(projectTestRetryScheduled(payload, (text) => text)).toEqual(payload)
+    const skippedOnly: TestRetryScheduledPayload = { ...payload, previous: { outcome: 'skipped' } }
+    expect(projectTestRetryScheduled(skippedOnly, (text) => text)).toEqual(skippedOnly)
+    const { previous: _previous, ...withoutPrevious } = payload
+    expect(projectTestRetryScheduled(withoutPrevious, (text) => text)).toEqual(withoutPrevious)
+  })
+
   it('projectTestRetryScheduled carries the failed member\'s index and name when given', () => {
     const payload: TestRetryScheduledPayload = {
       testId: 'checkout::totals',
@@ -323,6 +344,39 @@ describe('bus schema v1 — widened payload fields (additive-optional, §2.2)', 
       retryCount: 2,
     }
     expect(JSON.parse(JSON.stringify(widened))).toEqual(widened)
+  })
+
+  it('TestFinishedPayload of a skipped member carries its suite, and stays valid without it', () => {
+    const skipped: TestFinishedPayload = {
+      testId: 't3',
+      testIndex: 2,
+      outcome: 'skipped',
+      name: 'pays by card',
+      filePath: 'suites/checkout.suite.yaml',
+      suiteId: 'checkout',
+      suiteName: 'Checkout',
+      suiteIndex: 2,
+      suiteTotal: 3,
+    }
+    expect(JSON.parse(JSON.stringify(skipped))).toEqual(skipped)
+    const outcome: PerTestOutcome = {
+      testId: 't3',
+      testName: 'pays by card',
+      filePath: 'suites/checkout.suite.yaml',
+      testIndex: 2,
+      outcome: 'skipped',
+      steps: [],
+    }
+    const { testId: _id, testIndex: _index, outcome: _outcome, ...extra } = skipped
+    expect(projectTestFinished(outcome, (text) => text, extra)).toEqual(skipped)
+    const { suiteId: _s, suiteName: _n, suiteIndex: _i, suiteTotal: _t, ...withoutSuite } = extra
+    expect(projectTestFinished(outcome, (text) => text, withoutSuite)).toEqual({
+      testId: 't3',
+      testIndex: 2,
+      outcome: 'skipped',
+      name: 'pays by card',
+      filePath: 'suites/checkout.suite.yaml',
+    })
   })
 })
 

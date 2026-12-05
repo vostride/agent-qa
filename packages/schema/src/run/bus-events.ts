@@ -42,7 +42,7 @@ export const RUN_EVENT_TYPES = [
   'curationStarted',
   'curationCompleted',
   'curationFailed',
-  // `testRetryScheduled` marks a per-test attempt reset so subscribers do not double-count retries.
+  // `testRetryScheduled` closes a member's attempt, so a subscriber can tell one attempt from the next.
   'hookStarted',
   'hookFinished',
   'testRetryScheduled',
@@ -144,6 +144,10 @@ export interface TestFinishedPayload {
   // Set only on a skipped member, which has no `testStarted` to name it.
   name?: string
   filePath?: string
+  suiteId?: string
+  suiteName?: string
+  suiteIndex?: number
+  suiteTotal?: number
   readonly steps?: never
 }
 
@@ -232,8 +236,9 @@ export interface HookFinishedPayload extends HookStartedPayload {
   kind?: 'hook' | 'appium-script' | 'runjs'
 }
 
-// Resets a subscriber's per-test counts. On a suite retry it is published for every member, and
-// a member that passed in the abandoned attempt has already published `testFinished`.
+// Closes the attempt it follows: `attempt` is the one about to start. When a suite starts again it
+// is published for every member, and a member that finished in the ended attempt has already
+// published its own `testFinished`.
 export interface TestRetryScheduledPayload {
   testId: string
   testIndex: number
@@ -243,6 +248,13 @@ export interface TestRetryScheduledPayload {
   // On a suite retry: the handle index and name of the member whose failure started it.
   failedTestIndex?: number
   failedTestName?: string
+  // The result of the attempt this event ends, for the member the event is for.
+  previous?: {
+    outcome: MemberTestOutcome
+    durationMs?: number
+    recording?: RecordingEntry
+    infrastructure?: InfrastructureOutcome
+  }
 }
 
 // --- Post-processing chip payloads -----------------------------------------
