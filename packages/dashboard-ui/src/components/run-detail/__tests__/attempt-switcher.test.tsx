@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
 // `data-*` attributes carry raw words, not labels, because DOM cells address the built bundle.
 
-import { act, createElement, type ReactElement } from 'react'
+import { act, createElement, useState, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { LIVE_STEP_GLYPHS } from '@/components/live-step-row'
 import {
+  AttemptsBlock,
   AttemptSwitcher,
+  type AttemptsBlockProps,
   type AttemptSwitcherProps,
 } from '@/components/run-detail/attempt-switcher'
 import type { AttemptOutcome } from '@/lib/run-detail-view'
@@ -28,7 +30,15 @@ function mount(element: ReactElement): HTMLDivElement {
   return container
 }
 
+const scrolled = vi.fn()
+
+beforeEach(() => {
+  scrolled.mockClear()
+  Element.prototype.scrollIntoView = scrolled
+})
+
 afterEach(() => {
+  vi.restoreAllMocks()
   act(() => {
     root?.unmount()
   })
@@ -178,5 +188,219 @@ describe('the attempt switcher', () => {
   it('selects the last attempt when the selection names no kept attempt', () => {
     const view = mount(switcher({ selected: 7 }))
     expect(items(view).map((item) => item.getAttribute('aria-checked'))).toEqual(['false', 'true'])
+  })
+})
+
+function Page(props: Partial<AttemptsBlockProps>) {
+  const [selected, setSelected] = useState(props.selected ?? 1)
+  return (
+    <AttemptsBlock
+      handle={0}
+      attempts={attempts('failed', 'passed')}
+      variant="pane"
+      {...props}
+      selected={selected}
+      onPick={(attempt) => {
+        setSelected(attempt)
+        props.onPick?.(attempt)
+      }}
+    />
+  )
+}
+
+function block(view: HTMLElement): HTMLElement {
+  return view.querySelector<HTMLElement>('[data-attempts-block]')!
+}
+
+function liveRegion(view: HTMLElement): HTMLElement {
+  return view.querySelector<HTMLElement>('[role="status"]')!
+}
+
+async function press(target: HTMLElement, key: string): Promise<KeyboardEvent> {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+  act(() => {
+    target.dispatchEvent(event)
+  })
+  // Radix moves focus on the next task.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+  return event
+}
+
+describe('the attempts block', () => {
+  it('is one column container with one 8px gap, and no line sets its own top margin', () => {
+    const view = mount(<Page summary="This attempt: 41s" earlierNote="Earlier" liveNote="Live" />)
+    const outer = block(view)
+    for (const word of ['@container/attempts', 'flex', 'flex-col', 'gap-2', 'px-3', 'py-2']) {
+      expect(outer.classList.contains(word)).toBe(true)
+    }
+    expect(outer.classList.contains('shrink-0')).toBe(true)
+    for (const line of outer.querySelectorAll('*')) {
+      expect([...line.classList].filter((word) => /^-?mt-/.test(word))).toEqual([])
+    }
+  })
+
+  it('takes the pane chrome or the tree chrome from its variant', () => {
+    const view = mount(<Page variant="pane" />)
+    expect(block(view).classList.contains('border-b')).toBe(true)
+    act(() => {
+      root?.render(<Page variant="tree" />)
+    })
+    for (const word of ['mt-3', 'border-y', 'border-border/60', 'bg-muted/15']) {
+      expect(block(view).classList.contains(word)).toBe(true)
+    }
+    expect(block(view).classList.contains('border-b')).toBe(false)
+  })
+
+  it('wraps a first row: the unit name, the switcher and the summary line at the end', () => {
+    const view = mount(<Page unitName="checkout suite" summary="This attempt: 41s" />)
+    const row = block(view).firstElementChild as HTMLElement
+    for (const word of ['flex', 'flex-wrap', 'items-center', 'gap-x-4', 'gap-y-2']) {
+      expect(row.classList.contains(word)).toBe(true)
+    }
+    const [name, scroller, summary] = [...row.children] as HTMLElement[]
+    expect(name?.textContent).toBe('checkout suite')
+    expect(name?.classList.contains('truncate')).toBe(true)
+    expect(scroller?.querySelector('[data-attempt-switcher]')).not.toBeNull()
+    expect(summary?.hasAttribute('data-attempt-summary')).toBe(true)
+    expect(summary?.textContent).toBe('This attempt: 41s')
+    for (const word of ['ml-auto', 'text-xs', 'text-muted-foreground', 'tabular-nums']) {
+      expect(summary?.classList.contains(word)).toBe(true)
+    }
+  })
+
+  it('scrolls the switcher sideways with room for its focus ring, never wrapping it', () => {
+    const view = mount(<Page attempts={attempts('failed', 'failed', 'failed', 'passed')} />)
+    const group = view.querySelector<HTMLElement>('[data-attempt-switcher]')!
+    const scroller = group.parentElement!
+    for (const word of ['min-w-0', 'overflow-x-auto', 'p-1']) {
+      expect(scroller.classList.contains(word)).toBe(true)
+    }
+    expect(group.classList.contains('flex-nowrap')).toBe(true)
+  })
+
+  it('hides the status word below 22rem of the block, keeping the glyph and the name', () => {
+    const view = mount(<Page />)
+    const item = items(view)[0]!
+    const status = item.querySelectorAll('span')[1]!
+    expect(status.classList.contains('@max-[22rem]/attempts:hidden')).toBe(true)
+    expect(item.querySelector('svg')?.getAttribute('class')).not.toContain('hidden')
+    expect(item.getAttribute('aria-label')).toBe('Attempt 1, failed')
+  })
+
+  it('scrolls the selected item into view on mount and after each pick', () => {
+    const view = mount(<Page attempts={attempts('failed', 'failed', 'passed')} selected={2} />)
+    expect(scrolled).toHaveBeenLastCalledWith({
+      inline: 'nearest',
+      block: 'nearest',
+      behavior: 'smooth',
+    })
+    expect(scrolled.mock.contexts.at(-1)).toBe(items(view)[2])
+    act(() => {
+      items(view)[0]!.click()
+    })
+    expect(scrolled.mock.contexts.at(-1)).toBe(items(view)[0])
+  })
+
+  it('scrolls without animation when the user asks for reduced motion', () => {
+    vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true } as MediaQueryList)
+    mount(<Page />)
+    expect(scrolled).toHaveBeenLastCalledWith({
+      inline: 'nearest',
+      block: 'nearest',
+      behavior: 'auto',
+    })
+  })
+
+  it('has a polite live region from first render, empty until a pick', () => {
+    const view = mount(<Page />)
+    const region = liveRegion(view)
+    expect(region.getAttribute('aria-live')).toBe('polite')
+    expect(region.classList.contains('sr-only')).toBe(true)
+    expect(region.textContent).toBe('')
+    act(() => {
+      items(view)[0]!.click()
+    })
+    expect(liveRegion(view).textContent).toBe('Showing attempt 1')
+  })
+
+  it('names the suite in the announcement when a name is given', () => {
+    const view = mount(<Page name="checkout suite" />)
+    act(() => {
+      items(view)[0]!.click()
+    })
+    expect(liveRegion(view).textContent).toBe('Showing attempt 1 of checkout suite')
+  })
+
+  it('is one tab stop that enters at the selected item', () => {
+    const view = mount(<Page attempts={attempts('failed', 'passed', 'failed')} selected={1} />)
+    const group = view.querySelector<HTMLElement>('[data-attempt-switcher]')!
+    const stops = [...view.querySelectorAll<HTMLElement>('[tabindex]')].filter(
+      (node) => node.tabIndex >= 0,
+    )
+    expect(stops).toEqual([group])
+    act(() => {
+      group.focus()
+    })
+    expect(document.activeElement).toBe(items(view)[1])
+  })
+
+  it('moves with Left and Right, wrapping, and goes to the ends with Home and End', async () => {
+    const view = mount(<Page attempts={attempts('failed', 'failed', 'passed')} selected={2} />)
+    const [first, middle, last] = items(view) as [HTMLElement, HTMLElement, HTMLElement]
+    act(() => {
+      last.focus()
+    })
+    await press(last, 'ArrowRight')
+    expect(document.activeElement).toBe(first)
+    await press(first, 'ArrowLeft')
+    expect(document.activeElement).toBe(last)
+    await press(last, 'Home')
+    expect(document.activeElement).toBe(first)
+    await press(first, 'ArrowRight')
+    expect(document.activeElement).toBe(middle)
+    await press(middle, 'End')
+    expect(document.activeElement).toBe(last)
+  })
+
+  it('leaves Up and Down to the page', async () => {
+    const view = mount(<Page attempts={attempts('failed', 'failed', 'passed')} selected={1} />)
+    const middle = items(view)[1]!
+    act(() => {
+      middle.focus()
+    })
+    for (const key of ['ArrowUp', 'ArrowDown']) {
+      const event = await press(middle, key)
+      expect(event.defaultPrevented).toBe(false)
+      expect(document.activeElement).toBe(middle)
+    }
+  })
+
+  it('keeps focus on the picked item', () => {
+    const view = mount(<Page />)
+    const first = items(view)[0]!
+    act(() => {
+      first.focus()
+      first.click()
+    })
+    expect(document.activeElement).toBe(first)
+    expect(first.getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('draws the earlier-attempt note and the live note only when given', () => {
+    const bare = mount(<Page />)
+    expect(bare.querySelector('[data-attempts-earlier-note]')).toBeNull()
+    expect(bare.querySelector('[data-attempt-summary]')).toBeNull()
+    act(() => {
+      root?.render(<Page earlierNote="Earlier attempt, kept as evidence." liveNote="Preview" />)
+    })
+    const note = bare.querySelector<HTMLElement>('[data-attempts-earlier-note]')!
+    expect(note.textContent).toBe('Earlier attempt, kept as evidence.')
+    expect(note.classList.contains('text-muted-foreground')).toBe(true)
+    expect(block(bare).textContent).toContain('Preview')
+  })
+
+  it('draws nothing for one attempt', () => {
+    const view = mount(<Page attempts={attempts('passed')} selected={0} />)
+    expect(view.innerHTML).toBe('')
   })
 })

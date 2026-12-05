@@ -1,4 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { LIVE_STEP_GLYPHS } from '@/components/live-step-row'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
@@ -25,6 +26,10 @@ const ITEM_CLASS =
   'data-[state=on]:bg-primary/10 data-[state=on]:text-foreground data-[state=on]:ring-1 ' +
   'data-[state=on]:ring-inset data-[state=on]:ring-primary/30'
 
+function prefersReducedMotion(): boolean {
+  return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+}
+
 export type AttemptSwitcherAttempt = Pick<RunDetailAttemptView, 'attempt' | 'outcome'>
 
 export interface AttemptSwitcherProps {
@@ -45,17 +50,31 @@ export function AttemptSwitcher({
   onPick,
 }: AttemptSwitcherProps) {
   const { t } = useTranslation()
+  const group = useRef<HTMLDivElement>(null)
   const last = attempts.at(-1)
+  const current =
+    last && !attempts.some((entry) => entry.attempt === selected) ? last.attempt : selected
+
+  useEffect(() => {
+    const item = group.current?.querySelector<HTMLElement>(`[data-attempt="${current + 1}"]`)
+    item?.scrollIntoView?.({
+      inline: 'nearest',
+      block: 'nearest',
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    })
+  }, [current, attempts.length])
+
   if (attempts.length < 2 || !last) return null
-  const current = attempts.some((entry) => entry.attempt === selected) ? selected : last.attempt
 
   return (
     <ToggleGroup
+      ref={group}
       type="single"
       variant="outline"
       size="sm"
       spacing={0}
       orientation="horizontal"
+      className="flex-nowrap"
       data-attempt-switcher={handle}
       aria-label={name ? t('runDetail.attempts.labelFor', { name }) : t('runDetail.attempts.label')}
       value={String(current)}
@@ -86,10 +105,85 @@ export function AttemptSwitcher({
           >
             <Glyph aria-hidden="true" className={cn('size-3.5', tone)} />
             <span className="font-medium">{t('runDetail.attempts.item', { number })}</span>
-            {word && <span className="font-normal text-muted-foreground">{word}</span>}
+            {word && (
+              <span className="font-normal text-muted-foreground @max-[22rem]/attempts:hidden">
+                {word}
+              </span>
+            )}
           </ToggleGroupItem>
         )
       })}
     </ToggleGroup>
+  )
+}
+
+export interface AttemptsBlockProps extends AttemptSwitcherProps {
+  readonly variant: 'pane' | 'tree'
+  readonly unitName?: string
+  readonly summary?: ReactNode
+  readonly earlierNote?: ReactNode
+  readonly liveNote?: ReactNode
+}
+
+const BLOCK_CHROME: Record<AttemptsBlockProps['variant'], string> = {
+  pane: 'border-b',
+  tree: 'mt-3 border-y border-border/60 bg-muted/15',
+}
+
+export function AttemptsBlock({
+  variant,
+  unitName,
+  summary,
+  earlierNote,
+  liveNote,
+  onPick,
+  ...switcher
+}: AttemptsBlockProps) {
+  const { t } = useTranslation()
+  const [announced, setAnnounced] = useState<number>()
+  if (switcher.attempts.length < 2) return null
+  const number = announced === undefined ? undefined : formatNumber(announced + 1)
+
+  return (
+    <div
+      data-attempts-block
+      className={cn(
+        '@container/attempts flex shrink-0 flex-col gap-2 px-3 py-2',
+        BLOCK_CHROME[variant],
+      )}
+    >
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        {unitName && (
+          <span className="min-w-0 truncate text-xs font-medium text-foreground">{unitName}</span>
+        )}
+        <div className="min-w-0 overflow-x-auto p-1">
+          <AttemptSwitcher
+            {...switcher}
+            onPick={(attempt) => {
+              setAnnounced(attempt)
+              onPick(attempt)
+            }}
+          />
+        </div>
+        {summary && (
+          <span data-attempt-summary className="ml-auto text-xs text-muted-foreground tabular-nums">
+            {summary}
+          </span>
+        )}
+      </div>
+      {earlierNote && (
+        <p data-attempts-earlier-note className="text-xs text-muted-foreground">
+          {earlierNote}
+        </p>
+      )}
+      {liveNote && <p className="text-xs text-muted-foreground">{liveNote}</p>}
+      <span role="status" aria-live="polite" className="sr-only">
+        {number === undefined
+          ? ''
+          : switcher.name
+            ? t('runDetail.attempts.showingFor', { number, name: switcher.name })
+            : t('runDetail.attempts.showing', { number })}
+      </span>
+    </div>
   )
 }
