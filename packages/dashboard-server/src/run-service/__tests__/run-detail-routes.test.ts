@@ -462,6 +462,28 @@ describe('typed evidence HTTP doors', () => {
     }
     expect(f.seen).toEqual([])
   })
+  it('an evidence address that names its attempt reaches the operation with the attempt', async () => {
+    const f = await serveEvidence()
+    for (const [origin, headers] of [[f.local, {}], [f.remote, f.headers]] as const) {
+      const first = await fetch(`${origin}/evidence${query}&attempt=0`, { headers })
+      expect(first.status).toBe(200)
+      expect(await first.json()).toMatchObject({ address: { attempt: 0 }, outcome: 'ready', document: { kind: 'console' } })
+      const unheld = await fetch(`${origin}/evidence${query}&attempt=1`, { headers })
+      expect(unheld.status).toBe(200)
+      expect(await unheld.json()).toMatchObject({ address: { attempt: 1 }, outcome: 'read-error', code: 'address-not-found' })
+    }
+  })
+  it.each(['attempt=', 'attempt=-1', 'attempt=1.5', 'attempt=1e0', 'attempt=one', 'attempt=0&attempt=1'])(
+    'an evidence address that names its attempt as %s is refused as invalid input', async attempt => {
+      const f = await serveEvidence()
+      for (const [origin, headers] of [[f.local, {}], [f.remote, f.headers]] as const) {
+        const response = await fetch(`${origin}/evidence${query}&${attempt}`, { headers })
+        expect(response.status).toBe(400)
+        expect(await response.json()).toEqual({ error: 'invalid_evidence_input' })
+      }
+      expect(f.seen).toEqual([])
+    },
+  )
   it('RAW-SHA-BYTE-IDENTITY/ETAG/304 preserves the stored JSON on both raw doors and runs.artifact', async () => {
     const f = await serveEvidence()
     const bytes = Buffer.from(JSON.stringify(f.document))

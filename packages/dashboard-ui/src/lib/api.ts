@@ -359,6 +359,7 @@ export async function fetchRunEvidence(input: RunsEvidenceInput): Promise<RunEvi
     kind: input.kind,
   })
   if (input.subActionIndex !== undefined) query.set('subActionIndex', String(input.subActionIndex))
+  if (input.attempt !== undefined) query.set('attempt', String(input.attempt))
   try {
     const result = await request<RunsEvidenceResult>(`/api/runs/${encodeURIComponent(input.runId)}/evidence?${query}`)
     return { kind: 'read', result }

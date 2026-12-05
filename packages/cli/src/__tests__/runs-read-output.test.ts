@@ -1,11 +1,12 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
+import { DashboardDatabase } from '@vostride/agent-qa-dashboard'
 import { generateRunId, generateTestId } from '@vostride/agent-qa-ids'
-import { FsHandoffStore } from '@vostride/agent-qa-runner-local'
-import { CURRENT_HANDOFF_SCHEMA_VERSION } from '@vostride/agent-qa-schema'
-import type { CompletedRunHandoff, PerTestOutcome } from '@vostride/agent-qa-schema'
+import { FsEvidenceArtifactStore, FsHandoffStore } from '@vostride/agent-qa-runner-local'
+import { CURRENT_HANDOFF_SCHEMA_VERSION, RUN_EVIDENCE_DOCUMENT_SCHEMA_VERSION } from '@vostride/agent-qa-schema'
+import type { CompletedRunHandoff, EvidenceDocument, PerTestOutcome } from '@vostride/agent-qa-schema'
 import { Command } from 'commander'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -212,6 +213,90 @@ describe('agent-qa runs output off GitHub Actions', () => {
     expect(human.writes).toEqual([])
     expect(human.stdout).toBe(renderMarkOutcome(JSON.parse(json.stdout)))
     expect(json.stdout).toBe(JSON.stringify(JSON.parse(json.stdout)))
+  })
+})
+
+describe('agent-qa runs evidence --attempt', () => {
+  const address = ['--test', '0', '--step', '0', '--kind', 'console', '--json']
+  const recorded: EvidenceDocument = {
+    schemaVersion: RUN_EVIDENCE_DOCUMENT_SCHEMA_VERSION, kind: 'console',
+    records: [{ level: 'error', text: 'the first attempt failed here', timestamp: 1 }],
+  }
+
+  // Test 0 ran twice: its first attempt recorded a console document at step 0, its second none.
+  function retriedProject(): { configPath: string; runId: string } {
+    const { configPath, runId } = project()
+    const agentQaRoot = join(dirname(configPath), '.agent-qa')
+    const ref = new FsEvidenceArtifactStore({ root: agentQaRoot, runId: runId as CompletedRunHandoff['runId'] })
+      .persistEvidenceDocument(recorded)
+    const db = new DashboardDatabase({ dbPath: join(agentQaRoot, 'runs.db') })
+    try {
+      db.insertRun({ id: runId, name: 'Retried', status: 'failed', duration: 1,
+        startedAt: new Date(50).toISOString(), endedAt: new Date(100).toISOString() })
+      db.upsertRunMember({ runId, testIndex: 0, name: 'retried', totalSteps: 1, outcome: 'failed' })
+      const absent = (kind: 'console' | 'network' | 'a11y' | 'variables') => ({ kind, state: 'absent' as const, reason: 'empty' as const })
+      for (const attempt of [0, 1]) {
+        db.upsertRunMemberAttempt({ runId, testIndex: 0, attempt, outcome: 'failed' })
+        db.insertRunStep({ runId, testIndex: 0, attempt, stepIndex: 0, cacheStatus: 'miss', verifierVerdict: null,
+          selfHealOccurred: false, briefDigest: '', status: 'failed', evidence: {
+            console: attempt === 0
+              ? { kind: 'console', state: 'present', ref: ref as never, counts: { total: 1, errors: 1, warnings: 0 } }
+              : absent('console'),
+            network: absent('network'), a11y: absent('a11y'), variables: absent('variables'),
+          } })
+      }
+    } finally {
+      db.close()
+    }
+    return { configPath, runId }
+  }
+
+  it('--attempt 1 reads the first attempt\'s evidence, attempt 0 to the function layer', async () => {
+    const { configPath, runId } = retriedProject()
+
+    const invocation = await runs(configPath, ['evidence', runId, ...address, '--attempt', '1'])
+
+    expect(JSON.parse(invocation.stdout)).toMatchObject({
+      address: { runId, testIndex: 0, stepIndex: 0, attempt: 0 }, outcome: 'ready', document: recorded,
+    })
+    expect(invocation.exitCode).toBeUndefined()
+  })
+
+  it('without --attempt the read names no attempt and answers for the last attempt', async () => {
+    const { configPath, runId } = retriedProject()
+
+    const invocation = await runs(configPath, ['evidence', runId, ...address])
+
+    const result = JSON.parse(invocation.stdout) as { address: object }
+    expect(result).toMatchObject({ outcome: 'absent', evidence: { kind: 'console', reason: 'empty' } })
+    expect(result.address).not.toHaveProperty('attempt')
+  })
+
+  it('--attempt 3 names an attempt the run does not hold, and the address is not found', async () => {
+    const { configPath, runId } = retriedProject()
+
+    const invocation = await runs(configPath, ['evidence', runId, ...address, '--attempt', '3'])
+
+    expect(JSON.parse(invocation.stdout)).toMatchObject({ address: { attempt: 2 }, outcome: 'read-error', code: 'address-not-found' })
+    expect(invocation.exitCode).toBe(1)
+  })
+
+  it('the text line names the attempt as a person counts it', async () => {
+    const { configPath, runId } = retriedProject()
+
+    const invocation = await runs(configPath, ['evidence', runId, '--test', '0', '--step', '0', '--kind', 'console', '--attempt', '2'])
+
+    expect(invocation.stdout).toBe(`console evidence · run ${runId} · test 0 · step 0 · attempt 2 · absent (empty)`)
+  })
+
+  it.each(['0', '1.5', 'one', '-1', ''])('--attempt %j is refused before any read, saying the first attempt is 1', async value => {
+    const { configPath, runId } = project()
+
+    const invocation = await runs(configPath, ['evidence', runId, ...address, `--attempt=${value}`])
+
+    expect(invocation.exitCode).toBe(1)
+    expect(invocation.stdout).toBe('')
+    expect(invocation.stderr).toBe(`agent-qa runs evidence: --attempt takes a whole number from 1, not ${JSON.stringify(value)}: the first attempt is 1`)
   })
 })
 

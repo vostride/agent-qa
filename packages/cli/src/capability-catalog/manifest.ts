@@ -37,7 +37,8 @@ export const DEDICATED_READ_VERBS: readonly DedicatedReadVerb[] = Object.freeze(
   { verb: 'runs knowledge', flags: ['--json'], opIds: ['runs.knowledge'] },
   {
     verb: 'runs evidence',
-    flags: ['--test', '--step', '--sub-action', '--kind', '--screenshot', '--out', '--range-start', '--range-end', '--json'],
+    flags: ['--test', '--step', '--sub-action', '--attempt', '--kind', '--screenshot', '--out', '--range-start',
+      '--range-end', '--json'],
     opIds: ['runs.evidence', 'runs.artifact'],
   },
   { verb: 'knowledge show', flags: ['--json'], opIds: ['knowledge.record.show'] },

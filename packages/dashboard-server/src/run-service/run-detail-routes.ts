@@ -123,7 +123,7 @@ export function serveRunEvidenceRead(
       return
     }
     seen.add(key)
-    if (key === 'testIndex' || key === 'stepIndex' || key === 'subActionIndex') {
+    if (key === 'testIndex' || key === 'stepIndex' || key === 'subActionIndex' || key === 'attempt') {
       // Do not coerce blanks, fractions, exponents or signed values into a recorded index.
       entries.push([key, /^(0|[1-9][0-9]*)$/.test(value) ? Number(value) : value])
     } else entries.push([key, value])
