@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { DashboardDatabase, runSqliteMigrations } from '../db/database.js'
 import type { RunOwnership } from '../db/run-owner.js'
 import { createDashboardSqliteDatabase } from '../db/sqlite.js'
-import { SCHEMA_VERSION, MIGRATIONS } from '../db/schema.js'
+import { SCHEMA_VERSION } from '../db/schema.js'
 import { RUN_ARTIFACT_SCHEMA_VERSION } from '@vostride/agent-qa-schema'
 
 let db: DashboardDatabase
@@ -77,16 +77,10 @@ describe('DashboardDatabase', () => {
   })
 
   describe('schema creation', () => {
-    // `MIGRATIONS` is the ONE terminal entry stamped at `SCHEMA_VERSION`: no database is migrated
-    // from another shape (any other stamp is refused by name), so a chain of intermediate versions
-    // would be sql nothing can ever walk.
-    it('SCHEMA_VERSION is 2', () => {
-      expect(SCHEMA_VERSION).toBe(2)
-    })
-
-    it('MIGRATIONS is exactly one entry, stamped at the current schema version', () => {
-      expect(MIGRATIONS).toHaveLength(1)
-      expect(MIGRATIONS[0].version).toBe(SCHEMA_VERSION)
+    // `MIGRATIONS` creates a fresh file at `SCHEMA_VERSION`; a version 2 file is upgraded by its
+    // own fixed statement list, and any other stamp is refused by name.
+    it('SCHEMA_VERSION is 3', () => {
+      expect(SCHEMA_VERSION).toBe(3)
     })
 
     it('creates all expected tables', () => {
@@ -99,6 +93,7 @@ describe('DashboardDatabase', () => {
       expect(names).toContain('token_events')
       expect(names).toContain('run_artifacts')
       expect(names).toContain('run_members')
+      expect(names).toContain('run_member_attempts')
       expect(names).toContain('run_steps')
       expect(names).toContain('run_sub_actions')
       // Each needle is built from two halves, so the assertion is not itself a text-search hit.
@@ -112,7 +107,7 @@ describe('DashboardDatabase', () => {
       expect(version).toBe(SCHEMA_VERSION)
     })
 
-    it('creates the current final runs columns directly at v2', () => {
+    it('creates the current final runs columns directly at version 3', () => {
       expect(columnNames('runs')).toEqual([
         'id',
         'name',
@@ -150,7 +145,7 @@ describe('DashboardDatabase', () => {
       expect(names).not.toContain('max_' + 'retries')
     })
 
-    it('creates the current final auxiliary table shapes directly at v2', () => {
+    it('creates the current final auxiliary table shapes directly at version 3', () => {
       expect(columnNames('execution_logs')).toEqual([
         'id',
         'run_id',
@@ -169,6 +164,7 @@ describe('DashboardDatabase', () => {
         // Where in the run tree the hook ran; NULL means run-scoped.
         'test_index',
         'step_index',
+        'attempt',
       ])
       expect(columnNames('token_events')).toEqual(['id', 'model_name', 'prompt_tokens', 'completion_tokens', 'source', 'created_at'])
       expect(columnNames('run_artifacts')).toEqual([
@@ -259,7 +255,7 @@ describe('DashboardDatabase', () => {
       }
     })
 
-    it('REFUSES a database stamped at an older version rather than migrating it', () => {
+    it('REFUSES a database stamped below the version it upgrades rather than migrating it', () => {
       const raw = createDashboardSqliteDatabase(':memory:')
       try {
         raw.exec(`
@@ -268,8 +264,9 @@ describe('DashboardDatabase', () => {
         `)
 
         expect(() => runSqliteMigrations(raw, [
-          { version: 2, sql: ['CREATE TABLE should_not_run (id TEXT PRIMARY KEY)'] },
-        ], 2)).toThrow('Remove the dashboard database')
+          { version: 3, sql: ['CREATE TABLE should_not_run (id TEXT PRIMARY KEY)'] },
+        ], 3, { fromVersion: 2, sql: ['CREATE TABLE should_not_run (id TEXT PRIMARY KEY)'] }))
+          .toThrow('Remove the dashboard database')
 
         // Nothing ran, and the old file is left byte for byte.
         expect(raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = 'should_not_run'").get())
@@ -1022,7 +1019,7 @@ const inertProbe = { isAlive: () => true, incarnationOf: () => undefined }
 
 describe('the runs table owner columns', () => {
   it('a fresh runs database opens at the current version with the owner columns', () => {
-    expect(db['db'].pragma('user_version', { simple: true })).toBe(2)
+    expect(db['db'].pragma('user_version', { simple: true })).toBe(3)
     const columns = columnNames('runs')
     for (const name of ['owner_pid', 'owner_incarnation', 'owner_host']) expect(columns).toContain(name)
   })

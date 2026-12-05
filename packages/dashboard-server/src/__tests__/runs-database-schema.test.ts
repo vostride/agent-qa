@@ -1,4 +1,5 @@
-// An older database is refused by name; `IF NOT EXISTS` would carry it forward half-old.
+// A version 2 database is upgraded; an older or newer one is refused by name, because
+// `IF NOT EXISTS` would carry it forward half-old.
 
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -8,12 +9,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { DashboardDatabase, RunsDatabaseVersionRefusedError, runSqliteMigrations } from '../db/database.js'
 import { createDashboardSqliteDatabase } from '../db/sqlite.js'
-import { MIGRATIONS, SCHEMA_VERSION } from '../db/schema.js'
+import { SCHEMA_VERSION } from '../db/schema.js'
 
 let workDir: string
 
 beforeEach(() => {
-  workDir = mkdtempSync(join(tmpdir(), 'agent-qa-schema-v2-'))
+  workDir = mkdtempSync(join(tmpdir(), 'agent-qa-runs-schema-'))
 })
 
 afterEach(() => {
@@ -40,17 +41,18 @@ function writeV1Database(dbPath: string): void {
 }
 
 describe('a fresh dashboard database opens at the current version', () => {
-  it('stamps user_version 2 and creates the three bus-shaped projection tables', () => {
+  it('stamps user_version 3 and creates the bus-shaped projection tables', () => {
     const db = new DashboardDatabase({ dbPath: join(workDir, 'fresh.db') })
     try {
       const raw = db as unknown as { db: { pragma(q: string, o?: { simple?: boolean }): unknown; prepare(sql: string): { all(): unknown[] } } }
-      expect(raw.db.pragma('user_version', { simple: true })).toBe(2)
-      expect(SCHEMA_VERSION).toBe(2)
+      expect(raw.db.pragma('user_version', { simple: true })).toBe(3)
+      expect(SCHEMA_VERSION).toBe(3)
 
       const tables = (raw.db
         .prepare("SELECT name FROM sqlite_master WHERE type='table'")
         .all() as Array<{ name: string }>).map((row) => row.name)
       expect(tables).toContain('run_members')
+      expect(tables).toContain('run_member_attempts')
       expect(tables).toContain('run_steps')
       expect(tables).toContain('run_sub_actions')
 
@@ -74,14 +76,9 @@ describe('a fresh dashboard database opens at the current version', () => {
       db.close()
     }
   })
-
-  it('ships ONE migration entry, stamped at the current version', () => {
-    expect(MIGRATIONS).toHaveLength(1)
-    expect(MIGRATIONS[0].version).toBe(SCHEMA_VERSION)
-  })
 })
 
-describe('an older or newer database is refused BY NAME, never migrated', () => {
+describe('a database older than version 2 or newer than version 3 is refused BY NAME; version 2 is upgraded', () => {
   it('refuses a v1 database with the remove-the-database message', () => {
     const dbPath = join(workDir, 'legacy-v1.db')
     writeV1Database(dbPath)
@@ -125,7 +122,7 @@ describe('an older or newer database is refused BY NAME, never migrated', () => 
 
     expect(() => new DashboardDatabase({ dbPath })).toThrow(RunsDatabaseVersionRefusedError)
     expect(() => new DashboardDatabase({ dbPath })).toThrow(
-      `${dbPath}: SQLite database user_version 5 is not compatible with schema version 2. `
+      `${dbPath}: SQLite database user_version 5 is not compatible with schema version 3. `
         + 'Remove the dashboard database or use a compatible agent-qa version.',
     )
   })
@@ -140,7 +137,7 @@ describe('an older or newer database is refused BY NAME, never migrated', () => 
     }
 
     expect(() => new DashboardDatabase({ dbPath }))
-      .toThrow(/user_version 7 is not compatible with schema version 2/)
+      .toThrow(/user_version 7 is not compatible with schema version 3/)
     expect(() => new DashboardDatabase({ dbPath })).toThrow(`${dbPath}: `)
   })
 })
@@ -156,7 +153,7 @@ describe('the single-entry migration contract', () => {
     }
   })
 
-  it('refuses a two-entry chain, because no database is ever walked forward through one', () => {
+  it('refuses a two-entry chain, because a fresh file is created by one terminal entry', () => {
     const raw = createDashboardSqliteDatabase(':memory:')
     try {
       expect(() => runSqliteMigrations(raw, [

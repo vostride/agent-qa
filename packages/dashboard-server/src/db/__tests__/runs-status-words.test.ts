@@ -30,10 +30,10 @@ function freshFile(name: string): string {
 }
 
 describe('runs status words and the schema version', () => {
-  it('a fresh runs database opens at version 2', () => {
+  it('a fresh runs database opens at version 3', () => {
     const raw = createDashboardSqliteDatabase(freshFile('fresh'))
     try {
-      expect(raw.pragma('user_version', { simple: true })).toBe(2)
+      expect(raw.pragma('user_version', { simple: true })).toBe(3)
     } finally {
       raw.close()
     }
@@ -80,7 +80,7 @@ describe('runs status words and the schema version', () => {
 
     expect((refusal as Error | undefined)?.name).toBe('RunsDatabaseVersionRefusedError')
     expect((refusal as Error).message).toBe(
-      `${dbPath}: SQLite database user_version 5 is not compatible with schema version 2. `
+      `${dbPath}: SQLite database user_version 5 is not compatible with schema version 3. `
         + 'Remove the dashboard database or use a compatible agent-qa version.',
     )
     expect(sha256(dbPath)).toBe(before)

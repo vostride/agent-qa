@@ -21,7 +21,8 @@ import type { PlatformAdapter, StepModelScope } from '@vostride/agent-qa-runner'
 import { createCtrlSession } from '@vostride/agent-qa-ctrl'
 import { FsEvidenceArtifactStore } from '@vostride/agent-qa-runner-local'
 
-// Frozen v2 DDL, copied before the v3 change. Never derived from current MIGRATIONS.
+// An early runs schema, older than the released version 2: no owner, evidence or recording
+// columns. Never derived from current MIGRATIONS.
 const V2_SQL: string[] = [
   "CREATE TABLE IF NOT EXISTS runs (\n        id TEXT PRIMARY KEY,\n        name TEXT NOT NULL,\n        file_path TEXT,\n        status TEXT NOT NULL CHECK(status IN ('passed','failed','skipped','running','cancelled','pending','flaky')),\n        priority INTEGER NOT NULL DEFAULT 0,\n        duration INTEGER NOT NULL DEFAULT 0,\n        attributes TEXT NOT NULL DEFAULT '{}',\n        environment TEXT,\n        metadata TEXT,\n        started_at TEXT,\n        ended_at TEXT,\n        created_at TEXT DEFAULT CURRENT_TIMESTAMP,\n        failure_summary TEXT,\n        platform TEXT DEFAULT 'web',\n        test_file_content TEXT,\n        model_name TEXT,\n        llm_provider TEXT,\n        parallel INTEGER DEFAULT 0,\n        error_log TEXT,\n        memory_log TEXT,\n        test_id TEXT,\n        suite_id TEXT\n      )",
   "CREATE TABLE IF NOT EXISTS execution_logs (\n        id TEXT PRIMARY KEY,\n        run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,\n        step_id TEXT,\n        type TEXT NOT NULL CHECK(type IN ('hook', 'appium-script', 'runjs')),\n        name TEXT NOT NULL,\n        phase TEXT NOT NULL CHECK(phase IN ('setup', 'teardown', 'inline')),\n        status TEXT NOT NULL CHECK(status IN ('passed', 'failed')),\n        duration INTEGER NOT NULL DEFAULT 0,\n        stdout TEXT,\n        stderr TEXT,\n        return_data TEXT,\n        variables TEXT,\n        created_at TEXT DEFAULT CURRENT_TIMESTAMP,\n        hook_id TEXT,\n        test_index INTEGER,\n        step_index INTEGER\n      )",
@@ -385,7 +386,8 @@ function seedRefused(db: DashboardSqliteDatabase, stamp = 6): void {
     PRAGMA foreign_keys = ON;
   `)
 }
-// No older file is upgraded, so historical rows are seeded into the current version.
+// V2_SQL predates the released version 2 that the upgrade reads, so historical rows are seeded
+// into the current version; the upgrade's own cells open the stored version 2 files.
 function seedHistoricalRowsIntoCurrent(dbPath: string, extraSql = ''): void {
   new DashboardDatabase({ dbPath }).close()
   const raw = createDashboardSqliteDatabase(dbPath)
@@ -410,7 +412,7 @@ function nullableColumns(db: DashboardSqliteDatabase): void {
 it('MIGRATION-FRESH: creates the complete nullable current version directly on a SQLite file', () => {
   const db = open('fresh.db')
   runSqliteMigrations(db, MIGRATIONS, SCHEMA_VERSION)
-  expect(db.pragma('user_version', { simple: true })).toBe(2)
+  expect(db.pragma('user_version', { simple: true })).toBe(3)
   nullableColumns(db)
   expect(Object.keys(MIGRATIONS[0]!).sort()).toEqual(['sql', 'version'])
   expect(db.pragma('foreign_keys', { simple: true })).toBe(1)
@@ -460,7 +462,7 @@ it('EVID-OTHER-STAMP: refuses a database stamped 6 untouched; historical NULLs a
   seedRefused(raw)
   const before = { data: data(raw), schema: schema(raw) }
   expect(() => new DashboardDatabase({ dbPath: join(dir, 'refused-6.db') }))
-    .toThrow('user_version 6 is not compatible with schema version 2')
+    .toThrow('user_version 6 is not compatible with schema version 3')
   expect({ data: data(raw), schema: schema(raw) }).toEqual(before)
   expect(raw.pragma('user_version', { simple: true })).toBe(6)
   // A valid historical action, independent of new producer payloads.
@@ -573,12 +575,12 @@ it('ARIA-COLD-READBACK: subscriber preserves ordered child ownership and empty e
     expect(output.steps.find(item => item.stepIndex === 2)).not.toHaveProperty('ariaEvidence')
   } finally { cold.close() }
 })
-it.each([3, 4, 5, 6])('MIGRATION-NEWER-STAMP: refuses a database stamped %i by name without changing schema, data or version', stamp => {
+it.each([4, 5, 6])('MIGRATION-NEWER-STAMP: refuses a database stamped %i by name without changing schema, data or version', stamp => {
   const db = open(`history-${stamp}.db`)
   seedRefused(db, stamp)
   const before = { data: data(db), schema: schema(db) }
   expect(() => runSqliteMigrations(db, MIGRATIONS, SCHEMA_VERSION))
-    .toThrow(`user_version ${stamp} is not compatible with schema version 2`)
+    .toThrow(`user_version ${stamp} is not compatible with schema version 3`)
   expect({ data: data(db), schema: schema(db) }).toEqual(before)
   expect(db.pragma('user_version', { simple: true })).toBe(stamp)
 })
