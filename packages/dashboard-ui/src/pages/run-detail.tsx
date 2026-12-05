@@ -34,15 +34,23 @@ import { fetchRun, fetchRunAnalysis, fetchRunDetail, fetchRunKnowledge, triggerR
 import type { RunRow, ExecutionLogEntry, RunArtifactResponse, KnowledgeRead, PostProcessingRead } from "@/lib/api"
 import type { AnalysisGetOutput, RunDetailProjection, RunDetailSubAction } from "@vostride/agent-qa-schema"
 import {
+  ATTEMPT_PARAM,
   MEMBER_FILTER_ALL,
   RUN_DETAIL_UNAVAILABLE_LABEL,
   filterGroups,
   groupRunDetail,
   memberDisplayName,
   memberHandleLabel,
+  parseAttemptSelection,
   parseMemberFilter,
+  runDetailUnits,
+  selectionAfterPick,
   showMemberChrome,
+  writeAttemptSelection,
+  type AttemptSelection,
+  type RunDetailUnitView,
 } from "@/lib/run-detail-view"
+import { AttemptsBlock } from "@/components/run-detail/attempt-switcher"
 import { projectPostProcessingView } from "@/lib/post-processing-view"
 import { bannerRung, projectKnowledgeView, type StepAddress, type StepRefContext } from "@/lib/knowledge-view"
 import { projectAnalysisView, type OnMark, type MarkDenial } from "@/lib/analysis-view"
@@ -94,6 +102,22 @@ function getSelectionFromUrlOrFirst(
   }
 
   return null
+}
+
+// The pane-level switcher governs a run that is one retried unit; the wire lists retried units.
+function paneAttemptUnit(projection: RunDetailProjection): RunDetailUnitView | undefined {
+  const units = runDetailUnits(projection)
+  const unit = units[0]
+  if (units.length !== 1 || unit === undefined || unit.attempts.length < 2) return undefined
+  const covered = new Set(unit.testIndexes)
+  return projection.members.every((member) => covered.has(member.testIndex)) ? unit : undefined
+}
+
+function readAttemptSelection(
+  unit: RunDetailUnitView | undefined,
+  searchParams: URLSearchParams,
+): AttemptSelection {
+  return unit ? parseAttemptSelection(searchParams.getAll(ATTEMPT_PARAM), [unit]) : new Map()
 }
 
 // The list scrolls inside the step tree, not the panel root, so every scrolling ancestor up to the
@@ -376,7 +400,10 @@ export default function RunDetailPage() {
           if (cancelled) return
           if (projection === undefined) return
           const groups = filterGroups(
-            groupRunDetail(projection),
+            groupRunDetail(
+              projection,
+              readAttemptSelection(paneAttemptUnit(projection), searchParams),
+            ),
             parseMemberFilter(searchParams.get("member")),
           )
           const first = getSelectionFromUrlOrFirst(displayStepsForGroups(groups), searchParams)
@@ -489,9 +516,20 @@ export default function RunDetailPage() {
   }, [])
 
   const memberFilter = parseMemberFilter(searchParams.get("member"))
+  const attemptUnit = useMemo(() => (detail ? paneAttemptUnit(detail) : undefined), [detail])
+  const selectedAttempt = attemptUnit
+    ? readAttemptSelection(attemptUnit, searchParams).get(attemptUnit.handle)
+      ?? attemptUnit.lastAttempt
+    : undefined
+  const attemptSelection = useMemo<AttemptSelection>(
+    () => attemptUnit && selectedAttempt !== undefined
+      ? new Map([[attemptUnit.handle, selectedAttempt]])
+      : new Map(),
+    [attemptUnit, selectedAttempt],
+  )
   const recordedGroups = useMemo(
-    () => (detail ? groupRunDetail(detail) : []),
-    [detail],
+    () => (detail ? groupRunDetail(detail, attemptSelection) : []),
+    [detail, attemptSelection],
   )
   const { groups, ready: mediaDurationsReady, decodedDurations } = useRecordingDurations(recordedGroups, id ?? '')
   const visibleGroups = useMemo(() => filterGroups(groups, memberFilter), [groups, memberFilter])
@@ -836,7 +874,12 @@ export default function RunDetailPage() {
       ? displaySteps.find(s => s.id === selection.stepId)
       : null
 
-    const next = new URLSearchParams(searchParams)
+    // An `attempt` value naming no kept attempt is dropped here, unannounced.
+    const next = writeAttemptSelection(
+      searchParams,
+      attemptUnit ? [attemptUnit] : [],
+      attemptSelection,
+    )
     if (step) {
       next.set('step', step.id)
     } else {
@@ -857,7 +900,8 @@ export default function RunDetailPage() {
     if (next.toString() !== searchParams.toString()) {
       setSearchParams(next, { replace: true })
     }
-  }, [selection, playhead, activeTab, displaySteps, searchParams, setSearchParams, isLoading, detail, pendingCitationSha])
+  }, [selection, playhead, activeTab, displaySteps, searchParams, setSearchParams, isLoading,
+    detail, pendingCitationSha, attemptUnit, attemptSelection])
 
   const selectedRow = useMemo(() => selectedRowAttribute(selection), [selection])
   const selectedRowKey = selectedRow?.key ?? null
@@ -887,6 +931,22 @@ export default function RunDetailPage() {
     // selection from the URL below, and an unrenderable key falls back to the first visible step.
     setSearchParams(next, { replace: false })
   }, [searchParams, setSearchParams])
+
+  // A pick is a history entry; the tree, the player and the timeline follow the regrouped detail.
+  const handleAttemptPick = useCallback((attempt: number) => {
+    if (!detail || !attemptUnit) return
+    const picked: AttemptSelection = new Map([[attemptUnit.handle, attempt]])
+    const after = selectionAfterPick(
+      filterGroups(groupRunDetail(detail, picked), memberFilter),
+      selection,
+    )
+    const next = writeAttemptSelection(searchParams, [attemptUnit], picked)
+    next.delete('sub')
+    if (hasStepId(after)) next.set('step', after.stepId)
+    else next.delete('step')
+    setSearchParams(next, { replace: false })
+    setSelection(after)
+  }, [detail, attemptUnit, memberFilter, selection, searchParams, setSearchParams, setSelection])
 
   // A cited step with no row is a no-op; one the filter hides widens the filter first.
   const onCitedStep = useCallback((testIndex: number, stepIndex: number) => {
@@ -1008,6 +1068,16 @@ export default function RunDetailPage() {
         >
           <ResizablePanel key="tree" id={panelIds.tree} defaultSize={35} minSize={20}>
             <div ref={stepTreeScrollRef} className="flex h-full min-h-0 min-w-0 flex-col overflow-y-auto">
+              {attemptUnit && selectedAttempt !== undefined ? (
+                <AttemptsBlock
+                  variant="pane"
+                  handle={attemptUnit.handle}
+                  attempts={attemptUnit.attempts}
+                  selected={selectedAttempt}
+                  onPick={handleAttemptPick}
+                />
+              ) : null}
+
               {/* One member filter that fetches nothing, absent on a single-member run. */}
               {hasMemberChrome ? (
                 <div className="border-b px-3 py-2 shrink-0">
