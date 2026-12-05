@@ -263,4 +263,27 @@ export default {
   'runDetail.steps.allCached': '모든 동작이 캐시됨',
   'runDetail.steps.cachedAction': '캐시된 동작',
   'runDetail.steps.inlinePhase': '사전',
+  'runDetail.attempts.label': '시도',
+  'runDetail.attempts.labelFor': '{{name}}의 시도',
+  'runDetail.attempts.item': '시도 {{number}}',
+  'runDetail.attempts.itemName': '시도 {{number}}, {{outcome}}',
+  'runDetail.attempts.showing': '시도 {{number}} 표시 중',
+  'runDetail.attempts.showingFor': '{{name}}의 시도 {{number}} 표시 중',
+  'runDetail.attempts.summary': '이번 시도: {{duration}} · {{tokens}}',
+  'runDetail.attempts.earlierNote':
+    '이전 시도이며 증거로 보관되어 있습니다. 판정과 평가는 마지막 시도에 있습니다.',
+  'runDetail.attempts.notKept':
+    '이 실행은 재시도되었습니다. 이전 시도는 보관되지 않아 마지막 시도만 표시합니다.',
+  'runDetail.member.failedInAttempt_other': '시도 {{attempts}}에서 실패',
+  'runDetail.member.passedAfterRetry': '재시도 후 통과',
+  'runDetail.navbar.flakyHint_other': '테스트 {{count}}개가 실패한 뒤 재시도에서 통과함',
+  'runDetail.infrastructure.badge': '인프라',
+  'runDetail.infrastructure.cause.remoteRefused': '인프라: 원격 환경이 세션을 거부했습니다.',
+  'runDetail.infrastructure.cause.sessionUnavailable':
+    '인프라: 브라우저 또는 기기 세션을 시작하지 못했습니다.',
+  'runDetail.infrastructure.cause.sessionDisconnected':
+    '인프라: 브라우저 또는 기기 세션이 끊겼습니다.',
+  'runDetail.infrastructure.cause.other': '인프라 문제로 이 테스트가 종료되었습니다({{cause}}).',
+  'runDetail.usage.withoutEarlierAttempts':
+    '이전 시도 제외: 총 {{total}} · 입력 {{prompt}} · 출력 {{completion}}',
 } satisfies Translation<typeof en>

@@ -263,4 +263,27 @@ export default {
   'runDetail.steps.allCached': 'すべてのアクションがキャッシュ済み',
   'runDetail.steps.cachedAction': 'キャッシュ済みのアクション',
   'runDetail.steps.inlinePhase': '事前',
+  'runDetail.attempts.label': '試行',
+  'runDetail.attempts.labelFor': '{{name}}の試行',
+  'runDetail.attempts.item': '試行{{number}}',
+  'runDetail.attempts.itemName': '試行{{number}}、{{outcome}}',
+  'runDetail.attempts.showing': '試行{{number}}を表示中',
+  'runDetail.attempts.showingFor': '{{name}}の試行{{number}}を表示中',
+  'runDetail.attempts.summary': 'この試行：{{duration}}・{{tokens}}',
+  'runDetail.attempts.earlierNote':
+    '以前の試行で、エビデンスとして保存されています。判定とマークは最後の試行にあります。',
+  'runDetail.attempts.notKept':
+    'この実行は再試行されました。以前の試行は保存されていないため、最後の試行のみを表示しています。',
+  'runDetail.member.failedInAttempt_other': '試行{{attempts}}で失敗',
+  'runDetail.member.passedAfterRetry': '再試行で成功',
+  'runDetail.navbar.flakyHint_other': '{{count}}件のテストが失敗後、再試行で成功',
+  'runDetail.infrastructure.badge': 'インフラ',
+  'runDetail.infrastructure.cause.remoteRefused': 'インフラ：リモートがセッションを拒否しました。',
+  'runDetail.infrastructure.cause.sessionUnavailable':
+    'インフラ：ブラウザーまたはデバイスのセッションを開始できませんでした。',
+  'runDetail.infrastructure.cause.sessionDisconnected':
+    'インフラ：ブラウザーまたはデバイスのセッションが切断されました。',
+  'runDetail.infrastructure.cause.other': 'インフラが原因でこのテストは終了しました（{{cause}}）。',
+  'runDetail.usage.withoutEarlierAttempts':
+    '以前の試行を除く：合計{{total}}・入力{{prompt}}・出力{{completion}}',
 } satisfies Translation<typeof en>

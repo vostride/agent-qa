@@ -288,4 +288,31 @@ export default {
   'runDetail.steps.allCached': 'Todas as ações em cache',
   'runDetail.steps.cachedAction': 'Ação em cache',
   'runDetail.steps.inlinePhase': 'pré',
+  'runDetail.attempts.label': 'Tentativas',
+  'runDetail.attempts.labelFor': 'Tentativas de {{name}}',
+  'runDetail.attempts.item': 'Tentativa {{number}}',
+  'runDetail.attempts.itemName': 'Tentativa {{number}}, {{outcome}}',
+  'runDetail.attempts.showing': 'Mostrando a tentativa {{number}}',
+  'runDetail.attempts.showingFor': 'Mostrando a tentativa {{number}} de {{name}}',
+  'runDetail.attempts.summary': 'Esta tentativa: {{duration}} · {{tokens}}',
+  'runDetail.attempts.earlierNote':
+    'Tentativa anterior, mantida como evidência. O veredito e as marcações estão na última tentativa.',
+  'runDetail.attempts.notKept':
+    'Esta execução teve novas tentativas. As tentativas anteriores não foram mantidas, então só a última tentativa é mostrada.',
+  'runDetail.member.failedInAttempt_one': 'com falha na tentativa {{attempts}}',
+  'runDetail.member.failedInAttempt_other': 'com falha nas tentativas {{attempts}}',
+  'runDetail.member.passedAfterRetry': 'aprovado após uma nova tentativa',
+  'runDetail.navbar.flakyHint_one':
+    '{{count}} teste falhou e depois foi aprovado em uma nova tentativa',
+  'runDetail.navbar.flakyHint_other':
+    '{{count}} testes falharam e depois foram aprovados em uma nova tentativa',
+  'runDetail.infrastructure.badge': 'Infraestrutura',
+  'runDetail.infrastructure.cause.remoteRefused': 'Infraestrutura: o remoto recusou a sessão.',
+  'runDetail.infrastructure.cause.sessionUnavailable':
+    'Infraestrutura: não foi possível iniciar nenhuma sessão de navegador ou de dispositivo.',
+  'runDetail.infrastructure.cause.sessionDisconnected':
+    'Infraestrutura: a sessão do navegador ou do dispositivo caiu.',
+  'runDetail.infrastructure.cause.other': 'A infraestrutura encerrou este teste ({{cause}}).',
+  'runDetail.usage.withoutEarlierAttempts':
+    'sem as tentativas anteriores: {{total}} no total · {{prompt}} de entrada · {{completion}} de saída',
 } satisfies Translation<typeof en>

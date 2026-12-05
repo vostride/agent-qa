@@ -291,4 +291,32 @@ export default {
   'runDetail.steps.allCached': 'Alle Aktionen aus dem Cache',
   'runDetail.steps.cachedAction': 'Aktion aus dem Cache',
   'runDetail.steps.inlinePhase': 'vorab',
+  'runDetail.attempts.label': 'Versuche',
+  'runDetail.attempts.labelFor': 'Versuche von {{name}}',
+  'runDetail.attempts.item': 'Versuch {{number}}',
+  'runDetail.attempts.itemName': 'Versuch {{number}}, {{outcome}}',
+  'runDetail.attempts.showing': 'Versuch {{number}} wird angezeigt',
+  'runDetail.attempts.showingFor': 'Versuch {{number}} von {{name}} wird angezeigt',
+  'runDetail.attempts.summary': 'Dieser Versuch: {{duration}} · {{tokens}}',
+  'runDetail.attempts.earlierNote':
+    'Früherer Versuch, als Beleg aufbewahrt. Urteil und Bewertungen gehören zum letzten Versuch.',
+  'runDetail.attempts.notKept':
+    'Dieser Lauf wurde wiederholt. Seine früheren Versuche wurden nicht aufbewahrt, daher wird nur der letzte Versuch angezeigt.',
+  'runDetail.member.failedInAttempt_one': 'in Versuch {{attempts}} fehlgeschlagen',
+  'runDetail.member.failedInAttempt_other': 'in den Versuchen {{attempts}} fehlgeschlagen',
+  'runDetail.member.passedAfterRetry': 'nach einer Wiederholung bestanden',
+  'runDetail.navbar.flakyHint_one':
+    '{{count}} Test ist fehlgeschlagen und hat dann bei einer Wiederholung bestanden',
+  'runDetail.navbar.flakyHint_other':
+    '{{count}} Tests sind fehlgeschlagen und haben dann bei einer Wiederholung bestanden',
+  'runDetail.infrastructure.badge': 'Infrastruktur',
+  'runDetail.infrastructure.cause.remoteRefused':
+    'Infrastruktur: Der Remote hat die Sitzung abgelehnt.',
+  'runDetail.infrastructure.cause.sessionUnavailable':
+    'Infrastruktur: Es konnte keine Browser- oder Gerätesitzung gestartet werden.',
+  'runDetail.infrastructure.cause.sessionDisconnected':
+    'Infrastruktur: Die Browser- oder Gerätesitzung ist abgebrochen.',
+  'runDetail.infrastructure.cause.other': 'Die Infrastruktur hat diesen Test beendet ({{cause}}).',
+  'runDetail.usage.withoutEarlierAttempts':
+    'ohne frühere Versuche: {{total}} gesamt · {{prompt}} Eingabe · {{completion}} Ausgabe',
 } satisfies Translation<typeof en>

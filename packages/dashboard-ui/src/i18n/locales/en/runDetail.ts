@@ -284,4 +284,29 @@ export default {
   'runDetail.steps.allCached': 'All actions cached',
   'runDetail.steps.cachedAction': 'Cached action',
   'runDetail.steps.inlinePhase': 'pre',
+  'runDetail.attempts.label': 'Attempts',
+  'runDetail.attempts.labelFor': 'Attempts of {{name}}',
+  'runDetail.attempts.item': 'Attempt {{number}}',
+  'runDetail.attempts.itemName': 'Attempt {{number}}, {{outcome}}',
+  'runDetail.attempts.showing': 'Showing attempt {{number}}',
+  'runDetail.attempts.showingFor': 'Showing attempt {{number}} of {{name}}',
+  'runDetail.attempts.summary': 'This attempt: {{duration}} · {{tokens}}',
+  'runDetail.attempts.earlierNote':
+    'Earlier attempt, kept as evidence. The verdict and marks are on the last attempt.',
+  'runDetail.attempts.notKept':
+    'This run was retried. Its earlier attempts were not kept, so only the last attempt is shown.',
+  'runDetail.member.failedInAttempt_one': 'failed in attempt {{attempts}}',
+  'runDetail.member.failedInAttempt_other': 'failed in attempts {{attempts}}',
+  'runDetail.member.passedAfterRetry': 'passed after a retry',
+  'runDetail.navbar.flakyHint_one': '{{count}} test failed, then passed on a retry',
+  'runDetail.navbar.flakyHint_other': '{{count}} tests failed, then passed on a retry',
+  'runDetail.infrastructure.badge': 'Infrastructure',
+  'runDetail.infrastructure.cause.remoteRefused': 'Infrastructure: the remote refused the session.',
+  'runDetail.infrastructure.cause.sessionUnavailable':
+    'Infrastructure: no browser or device session could be started.',
+  'runDetail.infrastructure.cause.sessionDisconnected':
+    'Infrastructure: the browser or device session dropped.',
+  'runDetail.infrastructure.cause.other': 'Infrastructure ended this test ({{cause}}).',
+  'runDetail.usage.withoutEarlierAttempts':
+    'without earlier attempts: {{total}} total · {{prompt}} in · {{completion}} out',
 } as const

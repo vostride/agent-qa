@@ -288,4 +288,30 @@ export default {
   'runDetail.steps.allCached': 'Todas las acciones en caché',
   'runDetail.steps.cachedAction': 'Acción en caché',
   'runDetail.steps.inlinePhase': 'pre',
+  'runDetail.attempts.label': 'Intentos',
+  'runDetail.attempts.labelFor': 'Intentos de {{name}}',
+  'runDetail.attempts.item': 'Intento {{number}}',
+  'runDetail.attempts.itemName': 'Intento {{number}}, {{outcome}}',
+  'runDetail.attempts.showing': 'Se muestra el intento {{number}}',
+  'runDetail.attempts.showingFor': 'Se muestra el intento {{number}} de {{name}}',
+  'runDetail.attempts.summary': 'Este intento: {{duration}} · {{tokens}}',
+  'runDetail.attempts.earlierNote':
+    'Intento anterior, conservado como evidencia. El veredicto y las marcas están en el último intento.',
+  'runDetail.attempts.notKept':
+    'Esta ejecución tuvo reintentos. Sus intentos anteriores no se conservaron, así que solo se muestra el último intento.',
+  'runDetail.member.failedInAttempt_one': 'fallido en el intento {{attempts}}',
+  'runDetail.member.failedInAttempt_other': 'fallido en los intentos {{attempts}}',
+  'runDetail.member.passedAfterRetry': 'aprobado tras un reintento',
+  'runDetail.navbar.flakyHint_one': '{{count}} prueba falló y luego se aprobó en un reintento',
+  'runDetail.navbar.flakyHint_other':
+    '{{count}} pruebas fallaron y luego se aprobaron en un reintento',
+  'runDetail.infrastructure.badge': 'Infraestructura',
+  'runDetail.infrastructure.cause.remoteRefused': 'Infraestructura: el remoto rechazó la sesión.',
+  'runDetail.infrastructure.cause.sessionUnavailable':
+    'Infraestructura: no se pudo iniciar ninguna sesión de navegador ni de dispositivo.',
+  'runDetail.infrastructure.cause.sessionDisconnected':
+    'Infraestructura: la sesión del navegador o del dispositivo se cortó.',
+  'runDetail.infrastructure.cause.other': 'La infraestructura terminó esta prueba ({{cause}}).',
+  'runDetail.usage.withoutEarlierAttempts':
+    'sin intentos anteriores: {{total}} en total · {{prompt}} de entrada · {{completion}} de salida',
 } satisfies Translation<typeof en>
