@@ -147,6 +147,8 @@ export interface TestFinishedPayload {
 /** `stepStarted`: the owning `testIndex`, `stepIndex`, and `stepText`. */
 export interface StepStartedPayload {
   testIndex: number
+  // Zero-based. Absent on a record from before attempts were stamped.
+  attempt?: number
   stepIndex: number
   stepText: string
 }
@@ -182,6 +184,8 @@ export interface StepFinalizedPayload {
 // Raw `stateBefore` and `screenshot` are type errors here, not stripped at runtime.
 export interface SubActionRecordedPayload {
   testIndex: number
+  // Zero-based. Absent on a record from before attempts were stamped.
+  attempt?: number
   stepIndex: number
   subActionIndex: number
   plan: string
@@ -207,6 +211,8 @@ export interface HookStartedPayload {
   hookId?: string
   scope?: 'suite' | 'test' | 'step'
   testIndex?: number
+  // Zero-based, stamped by the member's event sink. Absent on a record from before.
+  attempt?: number
   stepIndex?: number
 }
 

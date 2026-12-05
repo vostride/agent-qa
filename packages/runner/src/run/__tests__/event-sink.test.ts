@@ -1,5 +1,6 @@
 // The event sink is the single masking chokepoint every parity payload crosses.
 import { describe, expect, it } from 'vitest'
+import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 
 import { createRunEventBus } from '../bus.js'
 import type { RunEventBus } from '../bus.js'
@@ -175,6 +176,98 @@ describe('event sink — hook lifecycle legs', () => {
     // Keys pass through; values are masked.
     expect(payload.variables).toEqual({ API_KEY: '[masked]', PLAIN: 'ok' })
     expect(JSON.stringify(payload)).not.toContain(SECRET)
+  })
+})
+
+// ---- the attempt every member event carries ----
+
+const MEMBER_EVENTS = [
+  'stepStarted',
+  'stepFinalized',
+  'subActionRecorded',
+  'hookStarted',
+  'hookFinished',
+] as const
+
+const HOOK_STARTED: HookStartedPayload = {
+  hookName: 'seed-db',
+  phase: 'inline',
+  hookExecutionId: 'hx-3',
+  scope: 'step',
+  testIndex: 2,
+  stepIndex: 0,
+}
+
+function publishEveryMemberEvent(sink: ReturnType<typeof createMemberEventSink>): void {
+  sink.stepStarted({ stepIndex: 0, stepText: 'open the panel' })
+  sink.loopEmitFor(0).subActionRecorded({
+    plan: 'click open',
+    plannedAction: { type: 'click', ref: 'e1' } as never,
+    stateBefore: makeScreenState(),
+    result: { success: true },
+  }, 0)
+  sink.loopEmitFor(0).stepFinalized(makeStepEvidence(), { status: 'passed' })
+  sink.hookStarted(HOOK_STARTED)
+  sink.hookFinished({
+    ...HOOK_STARTED,
+    status: 'passed',
+    durationMs: 3,
+    stdout: '',
+    stderr: '',
+    variables: {},
+  })
+}
+
+function attemptsByType(received: RunEventEnvelope[]): Record<string, unknown[]> {
+  const byType: Record<string, unknown[]> = {}
+  for (const envelope of received) {
+    if (!(MEMBER_EVENTS as readonly string[]).includes(envelope.type)) continue
+    ;(byType[envelope.type] ??= []).push((envelope.payload as { attempt?: unknown }).attempt)
+  }
+  return byType
+}
+
+describe('event sink — the attempt on every member event', () => {
+  it('every member event of a sink made for attempt 1 carries its attempt', () => {
+    const bus = createRunEventBus({ runId: 'run-1' })
+    const received = collect(bus)
+    publishEveryMemberEvent(createMemberEventSink({ bus, mask: MASK, testIndex: 2, attempt: 1 }))
+
+    expect(attemptsByType(received)).toEqual(
+      Object.fromEntries(MEMBER_EVENTS.map(type => [type, [1]])),
+    )
+  })
+
+  it('every member event of a sink made with no attempt carries its attempt as 0', () => {
+    const { received, sink } = makeSink()
+    publishEveryMemberEvent(sink)
+
+    expect(attemptsByType(received)).toEqual(
+      Object.fromEntries(MEMBER_EVENTS.map(type => [type, [0]])),
+    )
+  })
+
+  it('every member event after a retry event carries its attempt from that event', () => {
+    const { received, sink } = makeSink()
+    publishEveryMemberEvent(sink)
+    sink.testRetryScheduled({ testId: 'checkout-happy', testIndex: 2, attempt: 2, maxAttempts: 3 })
+    publishEveryMemberEvent(sink)
+
+    expect(attemptsByType(received)).toEqual(
+      Object.fromEntries(MEMBER_EVENTS.map(type => [type, [0, 2]])),
+    )
+  })
+
+  it("a hook payload a host hands over with no attempt carries its attempt from the sink", () => {
+    const bus = createRunEventBus({ runId: 'run-1' })
+    const received = collect(bus)
+    const sink = createMemberEventSink({ bus, mask: MASK, testIndex: 2, attempt: 1 })
+    const started = { ...HOOK_STARTED }
+    sink.hookStarted(started)
+
+    expect(started).not.toHaveProperty('attempt')
+    const envelope = received.find((e) => e.type === 'hookStarted')
+    expect(envelope!.payload).toEqual({ ...HOOK_STARTED, attempt: 1 })
   })
 })
 

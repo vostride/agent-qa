@@ -449,3 +449,45 @@ describe('projectStepFinalized retrievalRung (read from the EVIDENCE, not from e
     expect(JSON.parse(JSON.stringify(payload))).toEqual(payload)
   })
 })
+
+describe('the attempt on a projected member event', () => {
+  it('projectStepFinalized given no attempt returns a payload with no attempt key', () => {
+    const payload = projectStepFinalized(makeStepEvidence(false), { testIndex: 0, stepIndex: 0 }, mask)
+    expect('attempt' in payload).toBe(false)
+  })
+
+  it('projectSubActionRecorded given no attempt returns a payload with no attempt key', () => {
+    const payload = projectSubActionRecorded(
+      makeSubActionEvidence(),
+      { testIndex: 0, stepIndex: 0, subActionIndex: 0 },
+      mask,
+    )
+    expect('attempt' in payload).toBe(false)
+  })
+
+  it('projectHookStarted given no attempt returns a payload with no attempt key', () => {
+    const payload = projectHookStarted(
+      { hookName: 'seed-db', phase: 'setup', hookExecutionId: 'hx-1', testIndex: 0 },
+      mask,
+    )
+    expect('attempt' in payload).toBe(false)
+  })
+
+  it('projectHookFinished given no attempt returns a payload with no attempt key', () => {
+    const payload = projectHookFinished(
+      {
+        hookName: 'seed-db',
+        phase: 'setup',
+        hookExecutionId: 'hx-1',
+        testIndex: 0,
+        status: 'passed',
+        durationMs: 5,
+        stdout: '',
+        stderr: '',
+        variables: {},
+      },
+      mask,
+    )
+    expect('attempt' in payload).toBe(false)
+  })
+})

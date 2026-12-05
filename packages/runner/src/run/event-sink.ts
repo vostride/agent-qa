@@ -51,6 +51,7 @@ export function createMemberEventSink(deps: {
       guardEmit(bus, () => {
         bus.publish('stepStarted', {
           testIndex,
+          attempt,
           stepIndex: input.stepIndex,
           stepText: mask(input.stepText),
         })
@@ -79,23 +80,26 @@ export function createMemberEventSink(deps: {
           guardEmit(bus, () => {
             bus.publish(
               'subActionRecorded',
-              projectSubActionRecorded(evidence, { testIndex, stepIndex, subActionIndex }, mask, extra),
+              projectSubActionRecorded(
+                evidence, { testIndex, stepIndex, subActionIndex, attempt }, mask, extra,
+              ),
             )
           })
         },
       }
     },
 
-    // Hook lifecycle and retry legs cross the same projection and mask as every other payload.
+    // Hook lifecycle and retry legs cross the same projection and mask as every other payload. A
+    // host hands over a hook payload with no attempt; the sink's own is the one published.
     hookStarted(input: HookStartedPayload): void {
       guardEmit(bus, () => {
-        bus.publish('hookStarted', projectHookStarted(input, mask))
+        bus.publish('hookStarted', projectHookStarted({ ...input, attempt }, mask))
       })
     },
     hookFinished(input: HookFinishedPayload): void {
       guardEmit(bus, () => {
         // stdout/stderr/error + every `variables` VALUE are masked at projection (keys preserved).
-        bus.publish('hookFinished', projectHookFinished(input, mask))
+        bus.publish('hookFinished', projectHookFinished({ ...input, attempt }, mask))
       })
     },
     testRetryScheduled(input: TestRetryScheduledPayload): void {

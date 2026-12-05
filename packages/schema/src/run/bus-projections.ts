@@ -128,7 +128,7 @@ export function projectStepFinalized(
 // The decision screenshot ref is appended to `artifactRefs`, never replacing a store-written ref.
 export function projectSubActionRecorded(
   evidence: SubActionEvidence,
-  ids: { testIndex: number; stepIndex: number; subActionIndex: number },
+  ids: { testIndex: number; stepIndex: number; subActionIndex: number; attempt?: number },
   mask: MaskFn,
   extra?: {
     ariaEvidence?: SubActionRecordedPayload['ariaEvidence']
@@ -148,6 +148,7 @@ export function projectSubActionRecorded(
 
   const payload: SubActionRecordedPayload = {
     testIndex: ids.testIndex,
+    ...(ids.attempt !== undefined ? { attempt: ids.attempt } : {}),
     stepIndex: ids.stepIndex,
     subActionIndex: ids.subActionIndex,
     plan: rest.plan,
@@ -210,6 +211,7 @@ export function projectHookStarted(
     ...(input.hookId !== undefined ? { hookId: input.hookId } : {}),
     ...(input.scope !== undefined ? { scope: input.scope } : {}),
     ...(input.testIndex !== undefined ? { testIndex: input.testIndex } : {}),
+    ...(input.attempt !== undefined ? { attempt: input.attempt } : {}),
     ...(input.stepIndex !== undefined ? { stepIndex: input.stepIndex } : {}),
   }
   return maskPayloadStrings(payload, mask)
@@ -232,6 +234,7 @@ export function projectHookFinished(
     ...(input.hookId !== undefined ? { hookId: input.hookId } : {}),
     ...(input.scope !== undefined ? { scope: input.scope } : {}),
     ...(input.testIndex !== undefined ? { testIndex: input.testIndex } : {}),
+    ...(input.attempt !== undefined ? { attempt: input.attempt } : {}),
     ...(input.stepIndex !== undefined ? { stepIndex: input.stepIndex } : {}),
     ...(input.error !== undefined ? { error: input.error } : {}),
     ...(input.kind !== undefined ? { kind: input.kind } : {}),
