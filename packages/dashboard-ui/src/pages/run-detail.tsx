@@ -1177,6 +1177,7 @@ export default function RunDetailPage() {
         <RunNavbar
           run={run}
           tokens={detail?.tokens}
+          flakyTests={runFlakyMembers?.size}
           models={detail?.models}
           shortcutsOpen={shortcutsOpen}
           onToggleShortcuts={() => setShortcutsOpen(prev => !prev)}

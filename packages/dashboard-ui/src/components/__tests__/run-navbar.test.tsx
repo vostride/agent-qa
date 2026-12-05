@@ -14,6 +14,7 @@ import {
   usageCoverageLine,
   usageTotalsLine,
 } from "@/lib/run-detail-view"
+import { statusBadgeLook } from "@/lib/status"
 import { formatDuration } from "@/lib/utils"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -619,5 +620,65 @@ describe("RunNavbar", () => {
       file: "suites/sample-basic.suite.yaml",
     })
     expect(readKeys).not.toContain("agent-qa.runner")
+  })
+})
+
+describe("the run's header marks a run that holds a flaky test", () => {
+  function header(status: string, flakyTests?: number) {
+    mount(
+      <RunNavbar
+        run={{ ...baseRun, status }}
+        flakyTests={flakyTests}
+        shortcutsOpen={false}
+        onToggleShortcuts={() => {}}
+      />,
+    )
+    return {
+      status: container.querySelector<HTMLElement>("[data-verdict-badge]"),
+      flaky: container.querySelector<HTMLElement>("[data-run-flaky]"),
+    }
+  }
+
+  it("shows a focusable Flaky badge directly after the status badge, with its hint", () => {
+    const { status, flaky } = header("passed", 1)
+    const look = statusBadgeLook("flaky")
+
+    expect(flaky?.textContent).toBe(look.label)
+    expect(flaky?.getAttribute("tabindex")).toBe("0")
+    expect(status?.nextElementSibling).toBe(flaky)
+    const classes = flaky?.className.split(/\s+/) ?? []
+    const wanted = [...(look.className ?? "").split(" "), "text-sm", "font-medium", "shrink-0"]
+    for (const cls of wanted) {
+      expect(classes).toContain(cls)
+    }
+    expect(container.textContent).toContain("1 test failed, then passed on a retry")
+  })
+
+  it("says how many tests were flaky in the plural", () => {
+    header("passed", 2)
+
+    expect(container.textContent).toContain("2 tests failed, then passed on a retry")
+  })
+
+  it("shows the Flaky badge beside a failed run's status badge, which still reads Failed", () => {
+    const { status, flaky } = header("failed", 1)
+
+    expect(status?.getAttribute("data-verdict-badge")).toBe("failed")
+    expect(status?.textContent).toBe(statusBadgeLook("failed").label)
+    expect(flaky).not.toBeNull()
+  })
+
+  it("shows no Flaky badge on a run with no flaky test, and the same status badge", () => {
+    const flakyRun = header("passed", 1)
+    const statusClass = flakyRun.status?.className
+    const statusText = flakyRun.status?.textContent
+    act(() => root.unmount())
+    container.remove()
+    const none = header("passed", 0)
+
+    expect(none.flaky).toBeNull()
+    expect(none.status?.className).toBe(statusClass)
+    expect(none.status?.textContent).toBe(statusText)
+    expect(container.textContent).not.toContain("passed on a retry")
   })
 })

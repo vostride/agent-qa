@@ -13,7 +13,7 @@ import { PostProcessingChips } from "@/components/run-detail/post-processing-chi
 import { RetrievalRungBanner } from "@/components/run-detail/retrieval-rung-banner"
 import { RunUsageCard } from "@/components/run-detail/run-usage-card"
 import { FeedbackEntryButton, type FeedbackEntryButtonProps } from "@/components/run-detail/feedback-entry"
-import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { PostProcessingView } from "@/lib/post-processing-view"
 import type { RunRow } from "@/lib/api"
 import { triggerRun } from "@/lib/api"
@@ -37,10 +37,33 @@ function StatusBadge({ status }: { status: string }) {
   )
 }
 
+// Beside the status, never in place of it: a failed run can hold a flaky test.
+function FlakyBadge({ count }: { count: number }) {
+  const { t } = useTranslation()
+  const { label, ...look } = statusBadgeLook("flaky")
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Badge
+          data-run-flaky
+          tabIndex={0}
+          {...look}
+          className={cn(look.className, "text-sm font-medium px-2 py-1 rounded-sm shrink-0")}
+        >
+          {label}
+        </Badge>
+      </TooltipTrigger>
+      <TooltipContent>{t("runDetail.navbar.flakyHint", { count })}</TooltipContent>
+    </Tooltip>
+  )
+}
+
 interface RunNavbarProps {
   run: RunRow
   // `undefined` means no answer yet and renders nothing; an unmeasured run renders its sentence.
   tokens?: RunTokenTotals
+  // Counted over every kept attempt, so the badge does not follow the selected attempt.
+  flakyTests?: number
   // `undefined` renders no model line; the row's legacy model fields describe the host, not a run.
   models?: RunModelSummary
   shortcutsOpen: boolean
@@ -64,6 +87,7 @@ interface RunNavbarProps {
 export function RunNavbar({
   run,
   tokens,
+  flakyTests = 0,
   models,
   shortcutsOpen,
   onToggleShortcuts,
@@ -123,6 +147,7 @@ export function RunNavbar({
         ) : null}
         {/* The verdict, then the feedback entry's slot after it. */}
         <StatusBadge status={run.status} />
+        {flakyTests > 0 ? <FlakyBadge count={flakyTests} /> : null}
         {feedbackEntry === undefined ? null : (
           <FeedbackEntryButton scope="test" {...feedbackEntry} />
         )}

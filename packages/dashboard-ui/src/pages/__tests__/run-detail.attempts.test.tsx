@@ -50,7 +50,9 @@ vi.mock('@/components/page-skeleton', () => ({
   DetailSkeleton: () => <div data-testid="skeleton">Loading...</div>,
 }))
 vi.mock('@/components/run-detail/run-navbar', () => ({
-  RunNavbar: () => <div data-testid="run-navbar" />,
+  RunNavbar: ({ flakyTests }: { flakyTests?: number }) => (
+    <div data-testid="run-navbar" data-flaky-tests={flakyTests} />
+  ),
 }))
 
 type Recorded = { state: string; ref?: { sha: string } } | undefined
@@ -616,6 +618,27 @@ describe('the run page under an earlier attempt', () => {
       expect(params(view).get('step')).toBe(stepId)
     },
   )
+})
+
+describe('the flaky marker under a selected attempt', () => {
+  function headerFlakyTests(view: HTMLElement): string | null | undefined {
+    return view.querySelector('[data-testid="run-navbar"]')?.getAttribute('data-flaky-tests')
+  }
+
+  it("keeps the header's flaky count under every attempt, the row's on the last", async () => {
+    const view = await renderAt('/runs/run-1')
+    expect(headerFlakyTests(view)).toBe('1')
+    expect(view.querySelector('[data-member="1"] [data-member-flaky]')).not.toBeNull()
+
+    await pick(view, 1)
+
+    expect(headerFlakyTests(view)).toBe('1')
+    expect(view.querySelector('[data-member-flaky]')).toBeNull()
+
+    await pick(view, 2)
+
+    expect(view.querySelector('[data-member="1"] [data-member-flaky]')).not.toBeNull()
+  })
 })
 
 function hookLog(
