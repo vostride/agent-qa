@@ -193,6 +193,25 @@ describe('createSuiteLifecycle — a restart between two attempts of one suite',
     expect(log).toEqual(['setup:A', 'attempt-end:A', 'setup:A', 'teardown:A'])
   })
 
+  it('takes the suite down without waiting for its first setup still in flight', async () => {
+    const log: string[] = []
+    const gate = deferred()
+    const hooks = recordingHooks('A', log, gate.promise)
+    const lifecycle = createSuiteLifecycle()
+
+    const first = lifecycle.ensureReady('A', hooks)
+    let finalized = false
+    void lifecycle.finalize().then(() => {
+      finalized = true
+    })
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(finalized).toBe(true)
+    expect(log).toEqual(['setup:A', 'teardown:A'])
+
+    gate.resolve()
+    ;(await first).release()
+  })
+
   it('takes the suite down only after a later attempt setup still in flight has settled', async () => {
     const log: string[] = []
     const gate = deferred()
