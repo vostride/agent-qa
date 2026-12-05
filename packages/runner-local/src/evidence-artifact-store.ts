@@ -11,7 +11,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { RECORDING_REF_PREFIX } from '@vostride/agent-qa-schema'
 import type { PersistedRecording } from '@vostride/agent-qa-runner'
 
-import type { ArtifactRef, EvidenceDocument, RecordingRef } from '@vostride/agent-qa-schema'
+import type { ArtifactRef, EvidenceDocument } from '@vostride/agent-qa-schema'
 import { EvidenceArtifactRefSchema, EvidenceDocumentSchema } from '@vostride/agent-qa-schema'
 import type { EvidenceArtifactStorePort } from '@vostride/agent-qa-runner'
 
@@ -213,19 +213,6 @@ export class FsEvidenceArtifactStore implements EvidenceArtifactStorePort {
   discardRecording(stagingPath: string): void {
     this.assertRecordingStagingPath(stagingPath)
     this.unlinkRecordingStaging(stagingPath)
-  }
-
-  removeRecording(ref: RecordingRef): void {
-    if (!SHA256_HEX_RE.test(ref.sha) || ref.id !== `${RECORDING_REF_PREFIX}${ref.sha}`) {
-      throw new Error('Not a saved recording ref')
-    }
-    try {
-      unlinkSync(join(this.dir, ref.sha))
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
-      throw error
-    }
-    this.syncDirectories()
   }
 
   private assertRecordingStagingPath(stagingPath: string): void {
