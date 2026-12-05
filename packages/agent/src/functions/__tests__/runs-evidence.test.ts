@@ -267,6 +267,103 @@ it('EVIDENCE-CONTRACT rejects crossed documents, extra fields and false ready st
   expect(sniffEvidenceContentType(f.bytes)).toBe('application/octet-stream')
 })
 
+describe('an evidence read that names its attempt', () => {
+  // The kind's recorded document is on attempt 0; attempts 1 and 2 recorded every kind absent at
+  // the same address, and attempt 2 is the member's last.
+  function retried(kind: EvidenceKind) {
+    const f = fixture(kind)
+    const absentEvidence = (reason: 'failed' | 'empty') => ({
+      console: { kind: 'console', state: 'absent', reason },
+      network: { kind: 'network', state: 'absent', reason },
+      a11y: { kind: 'a11y', state: 'absent', reason },
+      variables: { kind: 'variables', state: 'absent', reason },
+    }) as RunDetailStep['evidence']
+    const lastStep: RunDetailStep = { ...f.step, evidence: absentEvidence('failed') }
+    delete lastStep.variableSnapshot
+    const lastChild: RunDetailSubAction = { ...f.child, ariaEvidence: { kind: 'aria', state: 'absent', reason: 'failed' } }
+    delete lastChild.artifactRefs
+    const middleStep = { ...lastStep, evidence: absentEvidence('empty'), attempt: 1 }
+    const middleChild = { ...lastChild, ariaEvidence: { kind: 'aria' as const, state: 'absent' as const, reason: 'empty' as const }, attempt: 1 }
+    f.rows.members = [{ testIndex: 2, attempts: 3, attempt: 2 }]
+    f.rows.steps = [lastStep]
+    f.rows.subActions = [lastChild]
+    f.rows.earlierAttempts = {
+      members: [{ testIndex: 2, attempt: 0, outcome: 'failed' }, { testIndex: 2, attempt: 1, outcome: 'failed' }],
+      steps: [{ ...f.step, attempt: 0 }, middleStep],
+      subActions: [{ ...f.child, attempt: 0 }, middleChild],
+    }
+    const readAt = (attempt?: number) => {
+      const address: RunsEvidenceInput = { ...f.address, ...(attempt === undefined ? {} : { attempt }) }
+      return { address, result: runsEvidenceSpec.invoke(address, f.deps) }
+    }
+    return { ...f, readAt }
+  }
+  const lastCapture = (kind: EvidenceKind, reason: 'failed' | 'empty') => ({ kind, state: 'absent', reason })
+
+  it.each(kinds)('a %s read that names no attempt answers for the last attempt', async kind => {
+    const f = retried(kind)
+    const { address, result } = f.readAt()
+    expect(await result).toEqual({ address, outcome: 'absent', evidence: lastCapture(kind, 'failed') })
+    expect(address).not.toHaveProperty('attempt')
+    expect(f.readBlob).not.toHaveBeenCalled()
+  })
+
+  it.each(kinds)('a %s read that names its attempt as the last answers as a read naming none', async kind => {
+    const f = retried(kind)
+    const { address, result } = f.readAt(2)
+    expect(await result).toEqual({ address, outcome: 'absent', evidence: lastCapture(kind, 'failed') })
+    expect((await result).address.attempt).toBe(2)
+  })
+
+  it.each(kinds)('a %s read that names its attempt reads that earlier attempt\'s recorded row', async kind => {
+    const f = retried(kind)
+    const first = f.readAt(0)
+    expect(await first.result).toEqual({ address: first.address, outcome: 'ready', evidence: f.entry, document: documents[kind] })
+    expect((await first.result).address.attempt).toBe(0)
+    const second = f.readAt(1)
+    expect(await second.result).toEqual({ address: second.address, outcome: 'absent', evidence: lastCapture(kind, 'empty') })
+  })
+
+  it('an ARIA read that names its attempt reads the before tree of that attempt\'s sub-action', async () => {
+    const f = retried('aria')
+    const { result } = f.readAt(0)
+    expect(await result).toMatchObject({ outcome: 'ready', document: documents.aria })
+    expect(f.readBlob).toHaveBeenCalledWith(runId, 'ref' in f.entry ? f.entry.ref.sha : '')
+    f.rows.earlierAttempts = { ...f.rows.earlierAttempts!, subActions: f.rows.earlierAttempts!.subActions.filter(row => row.attempt !== 0) }
+    expect(await f.readAt(0).result).toMatchObject({ outcome: 'read-error', code: 'address-not-found' })
+  })
+
+  it.each([3, 7])('a read that names its attempt %i, which the member does not hold, answers address-not-found', async attempt => {
+    const f = retried('console')
+    expect(await f.readAt(attempt).result).toMatchObject({ outcome: 'read-error', code: 'address-not-found', address: { attempt } })
+    expect(f.readBlob).not.toHaveBeenCalled()
+  })
+
+  it('a read of a run with no retry that names its attempt answers for attempt 0 alone', async () => {
+    const f = fixture('console')
+    const zero: RunsEvidenceInput = { ...f.address, attempt: 0 }
+    expect(await runsEvidenceSpec.invoke(zero, f.deps)).toEqual({ address: zero, outcome: 'ready', evidence: f.entry, document: documents.console })
+    const one: RunsEvidenceInput = { ...f.address, attempt: 1 }
+    expect(await runsEvidenceSpec.invoke(one, f.deps)).toMatchObject({ outcome: 'read-error', code: 'address-not-found' })
+  })
+
+  it('no read of a retried run that names its attempt answers ambiguous-address', async () => {
+    const f = retried('aria')
+    for (const attempt of [undefined, 0, 1, 2, 3]) {
+      expect(await f.readAt(attempt).result).not.toMatchObject({ code: 'ambiguous-address' })
+    }
+  })
+
+  it('an address that names its attempt takes a non-negative whole number', () => {
+    const f = fixture('console')
+    expect(RunsEvidenceInputSchema.safeParse({ ...f.address, attempt: 0 }).success).toBe(true)
+    expect(RunsEvidenceInputSchema.safeParse({ ...f.address, attempt: 4 }).success).toBe(true)
+    for (const attempt of [-1, 0.5, '1', null]) {
+      expect(RunsEvidenceInputSchema.safeParse({ ...f.address, attempt }).success).toBe(false)
+    }
+  })
+})
+
 describe('runs.evidence masks with the declared mask', () => {
   const caller = { surface: 'test', origin: 'agent' } as FunctionCaller
   const aria: EvidenceDocument = { schemaVersion: RUN_EVIDENCE_DOCUMENT_SCHEMA_VERSION, kind: 'aria',

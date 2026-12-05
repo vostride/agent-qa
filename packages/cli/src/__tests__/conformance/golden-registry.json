@@ -573,8 +573,8 @@
       "bindingStatusAtRoot": "bound",
       "classifies": true,
       "id": "runs.evidence",
-      "inputSchemaDigest": "f93fb418e51869c67457b37b03d4af0a9b55621d81bac733aa239b599426bb9a",
-      "outputSchemaDigest": "c30a7be0670302df09a53d46105ee6505916fa4441fc97add041d2c385060e90",
+      "inputSchemaDigest": "f4b83aaa21bd2a34d61cb6bc236773c2842981e4f5cad517aa293e645f561a82",
+      "outputSchemaDigest": "6d9a3dd3bc865716a8d83239bddd733fb1160482b1475c3e0417e62bd509cf35",
       "partition": {
         "kind": "projected",
         "tool": "agent_qa_get_run_evidence"

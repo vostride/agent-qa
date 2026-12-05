@@ -1471,6 +1471,11 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "attempt": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
           "kind": {
             "enum": [
               "console",
@@ -1918,5 +1923,5 @@
       "shortDescription": "Triage agent-qa run failures"
     }
   ],
-  "rowsDigest": "969c837ed9da12e271ef0dec7dfaff6a0d9adbadf829be300a5c081a998cc97d"
+  "rowsDigest": "021b74bdfda45532114a305ebd8b9108e497e70d72d93805ad282be2e5e94ad9"
 }

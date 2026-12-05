@@ -753,6 +753,8 @@ export const RunsEvidenceInputSchema = z.strictObject({
   testIndex: z.number().int().nonnegative(),
   stepIndex: z.number().int().nonnegative(),
   subActionIndex: z.number().int().nonnegative().optional(),
+  // Zero-based. A read that names no attempt answers for the member's last attempt.
+  attempt: z.number().int().nonnegative().optional(),
   kind: EvidenceKindSchema,
 }).refine(value => value.kind === 'aria' || value.subActionIndex === undefined, {
   error: 'Only ARIA evidence addresses a sub-action',

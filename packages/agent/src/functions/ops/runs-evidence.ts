@@ -43,6 +43,19 @@ function maskDocument(document: EvidenceDocument, mask: MaskFn): EvidenceDocumen
   }
 }
 
+// The top level holds each member's last attempt and `earlierAttempts` every one below it, so an
+// attempt picks one row set and the test and step indexes then name at most one row in it.
+function rowsOfAttempt(rows: RunDetailRows, address: RunsEvidenceInput):
+  Pick<RunDetailRows, 'steps' | 'subActions'> | undefined {
+  if (address.attempt === undefined) return rows
+  const last = rows.members.find(member => member.testIndex === address.testIndex)?.attempt ?? 0
+  if (address.attempt === last) return rows
+  if (address.attempt > last) return undefined
+  const ofAttempt = <T extends { testIndex: number, attempt: number }>(list: readonly T[] = []) =>
+    list.filter(row => row.testIndex === address.testIndex && row.attempt === address.attempt)
+  return { steps: ofAttempt(rows.earlierAttempts?.steps), subActions: ofAttempt(rows.earlierAttempts?.subActions) }
+}
+
 export const runsEvidenceSpec: FunctionSpec<RunsEvidenceInput, RunsEvidenceResult> = {
   id: RUNS_EVIDENCE_FUNCTION_ID,
   summary: 'Read validated evidence recorded on one run step or ARIA sub-action.',
@@ -73,7 +86,9 @@ export const runsEvidenceSpec: FunctionSpec<RunsEvidenceInput, RunsEvidenceResul
     try { rows = await detail.read(address.runId) } catch { return error('storage-read-failed') }
     if (rows === undefined) throw new RunNotFoundError(String(address.runId), IN_RUNS_DATABASE)
     if (rows.runId !== address.runId) return error('ref-not-owned')
-    const steps = rows.steps.filter(row => row.testIndex === address.testIndex && row.stepIndex === address.stepIndex)
+    const attemptRows = rowsOfAttempt(rows, address)
+    if (attemptRows === undefined) return error('address-not-found')
+    const steps = attemptRows.steps.filter(row => row.testIndex === address.testIndex && row.stepIndex === address.stepIndex)
     if (steps.length === 0) return error('address-not-found')
     if (steps.length !== 1) return error('ambiguous-address')
     const step = steps[0]!
@@ -81,7 +96,7 @@ export const runsEvidenceSpec: FunctionSpec<RunsEvidenceInput, RunsEvidenceResul
     let child: RunDetailRows['subActions'][number] | undefined
     if (address.kind === 'aria') {
       if (address.subActionIndex === undefined) return absent('not-captured')
-      const children = rows.subActions.filter(row => row.testIndex === address.testIndex
+      const children = attemptRows.subActions.filter(row => row.testIndex === address.testIndex
         && row.stepIndex === address.stepIndex && row.subActionIndex === address.subActionIndex)
       if (children.length === 0) return error('address-not-found')
       if (children.length !== 1) return error('ambiguous-address')
