@@ -128,6 +128,8 @@ interface ExecutionLogRow {
   returnData: unknown | null
   variables: Record<string, string> | null
   createdAt: string
+  // Absent on a row written before attempts were kept, or for a hook run outside any member.
+  attempt?: number
 }
 
 interface InsertExecutionLogInput {
@@ -147,6 +149,7 @@ interface InsertExecutionLogInput {
   stderr?: string | null
   returnData?: unknown | null
   variables?: Record<string, string> | null
+  attempt?: number
 }
 
 interface RunsFilter {
@@ -278,6 +281,22 @@ function stepModelName(usage: ModelUsage): string | undefined {
   const names = [...new Set(responding.length > 0 ? responding : declared)].sort()
   return names.length > 0 ? names.join(' + ') : undefined
 }
+
+// Each member's last attempt in one run, bound to the run id three times. It is the highest
+// attempt of the member's rows per attempt, which a skipped member has too; a member with none,
+// as in a file upgraded from version 2, takes the highest attempt its own step and sub-action rows
+// have, its only kept attempt.
+const MEMBER_LAST_ATTEMPTS = `
+  WITH kept_attempts AS (
+    SELECT test_index, attempt, 1 AS recorded FROM run_member_attempts WHERE run_id = ?
+    UNION ALL SELECT test_index, attempt, 0 FROM run_steps WHERE run_id = ?
+    UNION ALL SELECT test_index, attempt, 0 FROM run_sub_actions WHERE run_id = ?
+  ),
+  last_attempts AS (
+    SELECT test_index, COALESCE(MAX(CASE WHEN recorded = 1 THEN attempt END), MAX(attempt)) AS attempt
+    FROM kept_attempts GROUP BY test_index
+  )
+`
 
 function mapRunStepRow(row: Record<string, unknown>): RunDetailStep {
   const evidence = parseJsonColumn(row.evidence_json)
@@ -927,10 +946,12 @@ export class DashboardDatabase {
     this.db.prepare('DELETE FROM execution_logs WHERE run_id = ? AND test_index = ?').run(runId, testIndex)
   }
 
-  // `INSERT OR REPLACE`, so a re-run's last attempt wins; tokens stay NULL when absent, never 0.
+  // `INSERT OR REPLACE`: a second write of the same step of the same attempt replaces the first,
+  // and each attempt keeps its own row. Tokens stay NULL when absent, never 0.
   insertRunStep(step: {
     runId: string
     testIndex: number
+    attempt?: number
     stepIndex: number
     stepText?: string
     cacheStatus: string
@@ -947,14 +968,15 @@ export class DashboardDatabase {
   }): void {
     this.db.prepare(`
       INSERT OR REPLACE INTO run_steps (
-        run_id, test_index, step_index, step_text, cache_status, verifier_verdict,
+        run_id, test_index, attempt, step_index, step_text, cache_status, verifier_verdict,
         self_heal_occurred, brief_digest, status, duration_ms, error,
         prompt_tokens, completion_tokens, total_tokens, evidence_json, variable_snapshot_json, model_usage_json
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       step.runId,
       step.testIndex,
+      step.attempt ?? 0,
       step.stepIndex,
       step.stepText ?? null,
       step.cacheStatus,
@@ -983,6 +1005,7 @@ export class DashboardDatabase {
   insertRunSubAction(subAction: {
     runId: string
     testIndex: number
+    attempt?: number
     stepIndex: number
     subActionIndex: number
     plan: string
@@ -997,14 +1020,15 @@ export class DashboardDatabase {
   }): void {
     this.db.prepare(`
       INSERT OR REPLACE INTO run_sub_actions (
-        run_id, test_index, step_index, sub_action_index, plan, planned_action, grounding,
+        run_id, test_index, attempt, step_index, sub_action_index, plan, planned_action, grounding,
         result, screen_state_hash, screen_state_hash_after, artifact_refs, evidence_state_json,
         recording_offset_ms
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       subAction.runId,
       subAction.testIndex,
+      subAction.attempt ?? 0,
       subAction.stepIndex,
       subAction.subActionIndex,
       subAction.plan,
@@ -1020,6 +1044,7 @@ export class DashboardDatabase {
   }
 
   // `undefined` when no run row exists; a run that projected nothing answers three empty arrays.
+  // Steps and sub-actions are each member's last attempt only, so a step index names one row.
   readRunDetailRows(runId: string): RunDetailRows | undefined {
     const run = this.db.prepare('SELECT id FROM runs WHERE id = ?').get(runId) as { id: string } | undefined
     if (run === undefined) return undefined
@@ -1027,12 +1052,22 @@ export class DashboardDatabase {
     const memberRows = this.db.prepare(
       'SELECT * FROM run_members WHERE run_id = ? ORDER BY test_index',
     ).all(runId) as Record<string, unknown>[]
-    const stepRows = this.db.prepare(
-      'SELECT * FROM run_steps WHERE run_id = ? ORDER BY test_index, step_index',
-    ).all(runId) as Record<string, unknown>[]
-    const subActionRows = this.db.prepare(
-      'SELECT * FROM run_sub_actions WHERE run_id = ? ORDER BY test_index, step_index, sub_action_index',
-    ).all(runId) as Record<string, unknown>[]
+    const stepRows = this.db.prepare(`
+      ${MEMBER_LAST_ATTEMPTS}
+      SELECT run_steps.* FROM run_steps
+      JOIN last_attempts ON last_attempts.test_index = run_steps.test_index
+        AND last_attempts.attempt = run_steps.attempt
+      WHERE run_steps.run_id = ?
+      ORDER BY run_steps.test_index, run_steps.step_index
+    `).all(runId, runId, runId, runId) as Record<string, unknown>[]
+    const subActionRows = this.db.prepare(`
+      ${MEMBER_LAST_ATTEMPTS}
+      SELECT run_sub_actions.* FROM run_sub_actions
+      JOIN last_attempts ON last_attempts.test_index = run_sub_actions.test_index
+        AND last_attempts.attempt = run_sub_actions.attempt
+      WHERE run_sub_actions.run_id = ?
+      ORDER BY run_sub_actions.test_index, run_sub_actions.step_index, run_sub_actions.sub_action_index
+    `).all(runId, runId, runId, runId) as Record<string, unknown>[]
 
     return {
       runId,
@@ -2077,8 +2112,8 @@ export class DashboardDatabase {
 
   insertExecutionLog(data: InsertExecutionLogInput): void {
     const stmt = this.db.prepare(`
-      INSERT INTO execution_logs (id, run_id, step_id, type, name, hook_id, phase, status, duration, stdout, stderr, return_data, variables, test_index, step_index)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO execution_logs (id, run_id, step_id, type, name, hook_id, phase, status, duration, stdout, stderr, return_data, variables, test_index, step_index, attempt)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     stmt.run(
       data.id,
@@ -2096,6 +2131,7 @@ export class DashboardDatabase {
       data.variables != null ? JSON.stringify(data.variables) : null,
       data.testIndex ?? null,
       data.stepIndex ?? null,
+      data.attempt ?? null,
     )
   }
 
@@ -2124,6 +2160,7 @@ export class DashboardDatabase {
       returnData: r.return_data ? JSON.parse(r.return_data as string) : null,
       variables: r.variables ? JSON.parse(r.variables as string) : null,
       createdAt: r.created_at as string,
+      ...(typeof r.attempt === 'number' ? { attempt: r.attempt } : {}),
     }))
   }
 

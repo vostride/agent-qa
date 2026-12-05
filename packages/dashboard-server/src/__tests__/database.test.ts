@@ -1328,3 +1328,104 @@ describe("a member's result per attempt", () => {
     expect(output.members[0]?.infrastructure).toEqual(infrastructure)
   })
 })
+
+describe('step, sub-action and hook rows per attempt', () => {
+  function step(runId: string, testIndex: number, stepIndex: number, status: string, attempt?: number) {
+    db.insertRunStep({
+      runId, testIndex, stepIndex, status, cacheStatus: 'miss', verifierVerdict: { pass: true, reasoning: 'ok' },
+      selfHealOccurred: false, briefDigest: `brief-${status}`, ...(attempt === undefined ? {} : { attempt }),
+    })
+  }
+
+  function subAction(runId: string, testIndex: number, plan: string, attempt?: number) {
+    db.insertRunSubAction({
+      runId, testIndex, stepIndex: 0, subActionIndex: 0, plan, plannedAction: { type: 'click', ref: 'e2' },
+      result: { success: true }, screenStateHash: 'b'.repeat(64), ...(attempt === undefined ? {} : { attempt }),
+    })
+  }
+
+  function stored(table: 'run_steps' | 'run_sub_actions', runId: string) {
+    const column = table === 'run_steps' ? 'status' : 'plan'
+    return db['db'].prepare(
+      `SELECT test_index, attempt, ${column} AS value FROM ${table} WHERE run_id = ? ORDER BY test_index, attempt`,
+    ).all(runId) as Array<{ test_index: number; attempt: number; value: string }>
+  }
+
+  it('a step row is kept under its attempt beside the same step of another attempt', () => {
+    const runId = insertSampleRun()
+    step(runId, 0, 0, 'failed', 0)
+    step(runId, 0, 0, 'passed', 1)
+    step(runId, 0, 0, 'healed', 1)
+    expect(stored('run_steps', runId).map(row => [row.attempt, row.value])).toEqual([[0, 'failed'], [1, 'healed']])
+  })
+
+  it('a sub-action row is kept under its attempt beside the same sub-action of another attempt', () => {
+    const runId = insertSampleRun()
+    subAction(runId, 0, 'Click Save', 0)
+    subAction(runId, 0, 'Click Save again', 1)
+    expect(stored('run_sub_actions', runId).map(row => [row.attempt, row.value]))
+      .toEqual([[0, 'Click Save'], [1, 'Click Save again']])
+  })
+
+  it('a step or sub-action row written with no attempt is kept under its attempt 0', () => {
+    const runId = insertSampleRun()
+    step(runId, 0, 0, 'passed')
+    subAction(runId, 0, 'Click Save')
+    expect(stored('run_steps', runId).map(row => row.attempt)).toEqual([0])
+    expect(stored('run_sub_actions', runId).map(row => row.attempt)).toEqual([0])
+  })
+
+  it('a hook log row is kept under its attempt, and one written with none reads no attempt', () => {
+    const runId = insertSampleRun()
+    for (const [id, attempt] of [['first', 0], ['second', 1], ['run-scoped', undefined]] as const) {
+      db.insertExecutionLog({
+        id: `${runId}:${id}`, runId, type: 'hook', name: id, phase: 'setup', status: 'passed', duration: 5,
+        ...(attempt === undefined ? {} : { testIndex: 0, attempt }),
+      })
+    }
+    const logs = db.getExecutionLogs({ runId })
+    expect(logs.map(log => [log.name, log.attempt])).toEqual([['first', 0], ['second', 1], ['run-scoped', undefined]])
+    expect(Object.hasOwn(logs[2]!, 'attempt')).toBe(false)
+  })
+
+  it('reads the steps and sub-actions of the last attempt of each member', () => {
+    const runId = insertSampleRun()
+    for (const testIndex of [0, 1]) {
+      db.upsertRunMemberAttempt({ runId, testIndex, attempt: 0, outcome: testIndex === 1 ? 'failed' : 'passed' })
+      db.upsertRunMemberAttempt({ runId, testIndex, attempt: 1, outcome: 'passed' })
+      step(runId, testIndex, 0, 'failed', 0)
+      step(runId, testIndex, 1, 'failed', 0)
+      step(runId, testIndex, 0, 'passed', 1)
+      subAction(runId, testIndex, 'first attempt', 0)
+      subAction(runId, testIndex, 'second attempt', 1)
+    }
+    const rows = db.readRunDetailRows(runId)!
+    expect(Object.keys(rows).sort()).toEqual(['members', 'runId', 'steps', 'subActions'])
+    expect(rows.steps.map(one => [one.testIndex, one.stepIndex, one.status])).toEqual([[0, 0, 'passed'], [1, 0, 'passed']])
+    expect(rows.subActions.map(one => [one.testIndex, one.plan])).toEqual([[0, 'second attempt'], [1, 'second attempt']])
+    expect(rows.steps.some(one => Object.hasOwn(one, 'attempt'))).toBe(false)
+  })
+
+  it('a member skipped in its last attempt reads no steps as the last attempt of each member', () => {
+    const runId = insertSampleRun()
+    db.upsertRunMemberAttempt({ runId, testIndex: 1, attempt: 0, outcome: 'failed' })
+    db.upsertRunMemberAttempt({ runId, testIndex: 1, attempt: 1, outcome: 'skipped' })
+    step(runId, 1, 0, 'failed', 0)
+    subAction(runId, 1, 'first attempt', 0)
+    const rows = db.readRunDetailRows(runId)!
+    expect(rows.steps.filter(one => one.testIndex === 1)).toEqual([])
+    expect(rows.subActions.filter(one => one.testIndex === 1)).toEqual([])
+  })
+
+  it('a member with no row per attempt reads its only kept attempt as the last attempt of each member', () => {
+    const runId = insertSampleRun()
+    db.upsertRunMember({ runId, testIndex: 0, name: 'Checkout', outcome: 'passed' })
+    step(runId, 0, 0, 'passed', 0)
+    step(runId, 0, 1, 'passed', 0)
+    subAction(runId, 0, 'Click Save', 0)
+    const rows = db.readRunDetailRows(runId)!
+    expect(rows.members.map(one => one.name)).toEqual(['Checkout'])
+    expect(rows.steps.map(one => one.stepIndex)).toEqual([0, 1])
+    expect(rows.subActions.map(one => one.plan)).toEqual(['Click Save'])
+  })
+})

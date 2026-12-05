@@ -451,6 +451,7 @@ export function createDashboardRunIngest(deps: DashboardRunIngestDeps): Dashboar
       db.insertRunStep({
         runId: id,
         testIndex: payload.testIndex,
+        attempt: currentAttempt(payload.testIndex, payload.attempt),
         stepIndex: payload.stepIndex,
         ...(stepText === undefined ? {} : { stepText }),
         cacheStatus: payload.cacheStatus,
@@ -479,6 +480,7 @@ export function createDashboardRunIngest(deps: DashboardRunIngestDeps): Dashboar
       db.insertRunSubAction({
         runId: id,
         testIndex: payload.testIndex,
+        attempt: currentAttempt(payload.testIndex, payload.attempt),
         stepIndex: payload.stepIndex,
         subActionIndex: payload.subActionIndex,
         plan: payload.plan,
