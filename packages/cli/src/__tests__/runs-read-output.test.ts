@@ -218,7 +218,7 @@ describe('agent-qa runs output off GitHub Actions', () => {
 
 describe('agent-qa runs evidence --attempt', () => {
   const address = ['--test', '0', '--step', '0', '--kind', 'console', '--json']
-  const recorded: EvidenceDocument = {
+  const recorded: Extract<EvidenceDocument, { kind: 'console' }> = {
     schemaVersion: RUN_EVIDENCE_DOCUMENT_SCHEMA_VERSION, kind: 'console',
     records: [{ level: 'error', text: 'the first attempt failed here', timestamp: 1 }],
   }
@@ -234,7 +234,8 @@ describe('agent-qa runs evidence --attempt', () => {
       db.insertRun({ id: runId, name: 'Retried', status: 'failed', duration: 1,
         startedAt: new Date(50).toISOString(), endedAt: new Date(100).toISOString() })
       db.upsertRunMember({ runId, testIndex: 0, name: 'retried', totalSteps: 1, outcome: 'failed' })
-      const absent = (kind: 'console' | 'network' | 'a11y' | 'variables') => ({ kind, state: 'absent' as const, reason: 'empty' as const })
+      const absent = <K extends 'console' | 'network' | 'a11y' | 'variables'>(kind: K) =>
+        ({ kind, state: 'absent' as const, reason: 'empty' as const })
       for (const attempt of [0, 1]) {
         db.upsertRunMemberAttempt({ runId, testIndex: 0, attempt, outcome: 'failed' })
         db.insertRunStep({ runId, testIndex: 0, attempt, stepIndex: 0, cacheStatus: 'miss', verifierVerdict: null,
