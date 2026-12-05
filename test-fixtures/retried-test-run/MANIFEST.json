@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 2,
+  "frozen": true,
+  "source": {
+    "agentQaSha": "11afb0c8b96f979a454d579c977547bbc57020a8",
+    "released": true,
+    "build": "agent-qa 0.3.13 built from the tag v0.3.13 in a detached worktree (pnpm install --frozen-lockfile, pnpm build)",
+    "generator": "One `agent-qa run` of two web tests in a new project on headless Chromium with the real model (openai-subscription, gpt-6.1-sol, through the saved sign-in), against a loopback page whose status reads BROKEN on its first load and OK after, so the test with meta.retries 1 failed attempt 1 and passed attempt 2; runs.db then had owner_host replaced with host.example and the project folder replaced with /project, was checkpointed and vacuumed.",
+    "capturedOn": "2026-12-05"
+  },
+  "files": [
+    {
+      "path": "handoff.json",
+      "sha256": "5466aaa6011448e09f636fe32710ea63f9bcfd0116f43e21d2831ca6ad3a90d9",
+      "bytes": 37747
+    },
+    {
+      "path": "events.jsonl",
+      "sha256": "4cb107eda8781b8a3c0ee625d7fa8227ba40779455df21f9343feb2107987c02",
+      "bytes": 23228
+    },
+    {
+      "path": "runs.db",
+      "sha256": "192a8379c7eab535d0a4e9c49fe624c01ebbe9f8410e87006214cc3691d195bf",
+      "bytes": 135168
+    }
+  ],
+  "pins": {
+    "userVersion": 2,
+    "runIds": [
+      "r_gez-launch-kenn-swift-draw-iba-antara-endere-setup-pir"
+    ],
+    "members": [
+      {
+        "testIndex": 0,
+        "attempts": 2,
+        "retried": true
+      },
+      {
+        "testIndex": 1,
+        "attempts": 1,
+        "retried": false
+      }
+    ],
+    "rerunOrigin": {
+      "testIndex": 0,
+      "attempt": 0,
+      "evidenceDigest": "4744ff0ae9bc6c6249a86d5b4d98e07d2f5c1a985134bfc10d59745e42ab7ae0",
+      "decisions": [
+        {
+          "testIndex": 0,
+          "stepIndex": 0,
+          "decisionOrdinal": 0,
+          "screenStateHash": "f6f5eb9a62f770218a6a4a10dc1456a051b188413c8e7d4c4b9b5d123ca7abcd",
+          "evidenceDigest": "ace2d178d90332ce8c283732cb0144f96400e67b3d04f891aa554580ad0bfb91"
+        },
+        {
+          "testIndex": 0,
+          "stepIndex": 1,
+          "decisionOrdinal": 0,
+          "screenStateHash": "f2f079ad55630be1d380977c2889e1c269197b8ca7275daa7091f6cf8e979f58",
+          "evidenceDigest": "a7dfd10d603dd75f77335a96865141ea1a00e0eac48a6737a46616191dbc6ecb"
+        },
+        {
+          "testIndex": 0,
+          "stepIndex": 1,
+          "decisionOrdinal": 1,
+          "screenStateHash": "085138e0d6e6a9ed01fd2a223a785da604751e471bdb3b78bb29865fd0734526",
+          "evidenceDigest": "2a7f3ee3012edd4be824b1d692df2c163d7f42ab7ba70ef08a2d7a35788a1122"
+        }
+      ]
+    }
+  }
+}

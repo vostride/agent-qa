@@ -29,6 +29,7 @@ blob-report/
 # Logs, databases, and package artifacts
 *.log
 *.db
+!test-fixtures/**/runs.db
 *.db-*
 *.sqlite
 *.sqlite-*
