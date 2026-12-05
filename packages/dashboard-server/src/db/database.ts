@@ -359,6 +359,13 @@ class UpgradeStatementFailedError extends Error {
   }
 }
 
+class UpgradeLockHeldError extends Error {
+  constructor(cause: unknown) {
+    super('Another process held the runs database write lock past the upgrade wait.', { cause })
+    this.name = 'UpgradeLockHeldError'
+  }
+}
+
 // Returns whether this call upgraded the file; a fresh file is created at the current version.
 export function runSqliteMigrations(
   db: DashboardSqliteDatabase,
@@ -367,7 +374,8 @@ export function runSqliteMigrations(
   upgrade?: DashboardUpgrade,
 ): boolean {
   const upgradable = upgrade?.fromVersion
-  if (assertSupportedUserVersion(db, schemaVersion, upgradable) === schemaVersion) return false
+  const opened = assertSupportedUserVersion(db, schemaVersion, upgradable)
+  if (opened === schemaVersion) return false
 
   const runnableMigrations = migrations.filter(migration => migration.version <= schemaVersion)
   const terminal = runnableMigrations.length === 1 ? runnableMigrations[0] : undefined
@@ -404,11 +412,21 @@ export function runSqliteMigrations(
       db.pragma(`user_version = ${schemaVersion}`)
       return true
     }, { immediate: true })
-    return runAll()
-  } catch (error) {
-    // The transaction has rolled back; a commit that failed is a failed upgrade too.
-    if (progress.upgrading) throw new UpgradeStatementFailedError(error)
-    throw error
+    const pause = new Int32Array(new SharedArrayBuffer(4))
+    const started = Date.now()
+    for (;;) {
+      try {
+        return runAll()
+      } catch (error) {
+        // The transaction has rolled back; a commit that failed is a failed upgrade too.
+        if (progress.upgrading) throw new UpgradeStatementFailedError(error)
+        // A busy BEGIN IMMEDIATE on a version 2 file means another process is upgrading it.
+        if (opened !== upgradable || !isSqliteBusy(error)) throw error
+        if (db.pragma('user_version', { simple: true }) === schemaVersion) return false
+        if (Date.now() - started >= UPGRADE_WAIT_LIMIT_MS) throw new UpgradeLockHeldError(error)
+        Atomics.wait(pause, 0, 0, WAL_RETRY_STEP_MS)
+      }
+    }
   } finally {
     db.pragma('foreign_keys = ON')
   }
@@ -446,6 +464,13 @@ function assertSupportedUserVersion(
 const SQLITE_BUSY = 5
 const WAL_RETRY_STEP_MS = 25
 const WAL_RETRY_LIMIT_MS = 5000
+// The largest file probed took 15.8 s to upgrade.
+const UPGRADE_WAIT_LIMIT_MS = 60_000
+
+function isSqliteBusy(error: unknown): boolean {
+  const errcode = (error as { errcode?: unknown } | null)?.errcode
+  return typeof errcode === 'number' && (errcode & 0xff) === SQLITE_BUSY
+}
 
 // A fresh file's WAL switch can return SQLITE_BUSY past busy_timeout; the wait is `Atomics.wait`.
 function enableWalMode(db: DashboardSqliteDatabase): void {
@@ -455,9 +480,7 @@ function enableWalMode(db: DashboardSqliteDatabase): void {
       db.pragma('journal_mode = WAL')
       return
     } catch (error) {
-      const errcode = (error as { errcode?: unknown } | null)?.errcode
-      const busy = typeof errcode === 'number' && (errcode & 0xff) === SQLITE_BUSY
-      if (!busy || waited >= WAL_RETRY_LIMIT_MS) throw error
+      if (!isSqliteBusy(error) || waited >= WAL_RETRY_LIMIT_MS) throw error
       Atomics.wait(pause, 0, 0, WAL_RETRY_STEP_MS)
     }
   }
@@ -496,6 +519,20 @@ export class RunsDatabaseUpgradeFailedError extends Error {
   }
 }
 
+export class RunsDatabaseUpgradeBusyError extends Error {
+  readonly dbPath: string
+
+  constructor(dbPath: string, cause: unknown) {
+    super(
+      `Another agent-qa process is upgrading the dashboard database at ${dbPath}. `
+        + 'Run the command again in a moment.',
+      { cause },
+    )
+    this.name = 'RunsDatabaseUpgradeBusyError'
+    this.dbPath = dbPath
+  }
+}
+
 export class DashboardDatabase {
   private db: DashboardSqliteDatabase
   readonly runOwnership: RunOwnership
@@ -524,6 +561,9 @@ export class DashboardDatabase {
       }
       if (error instanceof UpgradeStatementFailedError) {
         throw new RunsDatabaseUpgradeFailedError(resolve(dbPath), error.cause)
+      }
+      if (error instanceof UpgradeLockHeldError) {
+        throw new RunsDatabaseUpgradeBusyError(resolve(dbPath), error.cause)
       }
       throw error
     }

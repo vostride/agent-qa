@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -90,6 +91,7 @@ try {
         probe: { isAlive: () => true, incarnationOf: () => undefined },
       }
   const db = new DashboardDatabase(runOwnership === undefined ? { dbPath } : { dbPath, runOwnership })
+  const upgraded = db.upgraded
   const id = generateRunId()
   const at = new Date().toISOString()
   try {
@@ -101,7 +103,7 @@ try {
   } finally {
     db.close()
   }
-  process.stdout.write('ok ' + id + '\\n')
+  process.stdout.write('ok ' + id + (upgraded ? ' upgraded' : '') + '\\n')
 } catch (error) {
   process.stdout.write('ERR ' + JSON.stringify({
     name: error?.name,
@@ -116,6 +118,7 @@ interface ChildOutcome {
   readonly line: string
   readonly ok: boolean
   readonly id?: string
+  readonly upgraded?: boolean
   readonly error?: { name?: string; code?: string; errcode?: number; message?: string }
 }
 
@@ -147,7 +150,10 @@ function parseOutcome(stdout: string, stderr: string): ChildOutcome {
       .map((one) => one.trim())
       .filter((one) => one !== '' && one !== 'ready')
       .at(-1) ?? `no outcome; stderr: ${stderr.trim()}`
-  if (line.startsWith('ok ')) return { line, ok: true, id: line.slice(3) }
+  if (line.startsWith('ok ')) {
+    const [id, upgraded] = line.slice(3).split(' ')
+    return { line, ok: true, id, upgraded: upgraded === 'upgraded' }
+  }
   if (line.startsWith('ERR ')) return { line, ok: false, error: JSON.parse(line.slice(4)) }
   return { line, ok: false }
 }
@@ -235,6 +241,41 @@ function schemaOf(dbPath: string): string {
 const sha256 = (path: string): string =>
   createHash('sha256').update(readFileSync(path)).digest('hex')
 
+const STORED_FOLDER = resolve(PACKAGE_ROOT, '../../test-fixtures/retried-test-run')
+const STORED_VERSION_2 = join(STORED_FOLDER, 'runs.db')
+const COUNTED_TABLES = ['runs', 'run_members', 'run_steps', 'run_sub_actions', 'execution_logs']
+
+function storedVersion2Copy(name: string): string {
+  const manifest = JSON.parse(readFileSync(join(STORED_FOLDER, 'MANIFEST.json'), 'utf8')) as {
+    files: Array<{ path: string; sha256: string }>
+  }
+  expect(sha256(STORED_VERSION_2)).toBe(
+    manifest.files.find((file) => file.path === 'runs.db')?.sha256,
+  )
+  const dbPath = join(root, name, 'runs.db')
+  mkdirSync(dirname(dbPath), { recursive: true })
+  copyFileSync(STORED_VERSION_2, dbPath)
+  return dbPath
+}
+
+function withRows<T>(dbPath: string, read: (raw: ReturnType<typeof createDashboardSqliteDatabase>) => T): T {
+  const raw = createDashboardSqliteDatabase(dbPath)
+  try {
+    return read(raw)
+  } finally {
+    raw.close()
+  }
+}
+
+function countRows(raw: ReturnType<typeof createDashboardSqliteDatabase>): Record<string, number> {
+  return Object.fromEntries(
+    COUNTED_TABLES.map((table) => [
+      table,
+      (raw.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n,
+    ]),
+  )
+}
+
 describe('concurrent first open of a fresh runs database', () => {
   it('eight processes opening one fresh runs.db at once all succeed', async () => {
     const tally = new Map<string, number>()
@@ -261,6 +302,38 @@ describe('concurrent first open of a fresh runs database', () => {
     }
     const summary = [...tally].map(([outcome, count]) => `${count} x ${outcome}`).join('; ')
     expect(okOpens, `ok opens of ${PROCESSES * TRIALS} (${summary})`).toBe(PROCESSES * TRIALS)
+  }, 120_000)
+
+  it('eight processes opening one version 2 file at once all succeed and exactly one upgrades it', async () => {
+    const before = withRows(STORED_VERSION_2, (raw) => ({
+      version: raw.pragma('user_version', { simple: true }) as number,
+      counts: countRows(raw),
+    }))
+    expect(before.version).toBe(2)
+    for (let trial = 0; trial < TRIALS; trial += 1) {
+      const dbPath = storedVersion2Copy(`version-2-trial-${trial}`)
+      const outcomes = await openTogether(
+        dbPath,
+        Array.from({ length: PROCESSES }, () => undefined),
+      )
+      expect(
+        outcomes.filter((outcome) => !outcome.ok).map((outcome) => outcome.line),
+        `trial ${trial} failed opens`,
+      ).toEqual([])
+      expect(
+        outcomes.filter((outcome) => outcome.upgraded).length,
+        `trial ${trial} openers that upgraded`,
+      ).toBe(1)
+      const inserted = outcomes.flatMap((outcome) => (outcome.id === undefined ? [] : [outcome.id]))
+      withRows(dbPath, (raw) => {
+        expect(raw.pragma('user_version', { simple: true }), `trial ${trial} user_version`).toBe(3)
+        expect(raw.pragma('integrity_check', { simple: true })).toBe('ok')
+        expect(countRows(raw), `trial ${trial} rows`).toEqual({
+          ...before.counts,
+          runs: before.counts.runs + inserted.length,
+        })
+      })
+    }
   }, 120_000)
 
   it('two processes claiming different ids on one file each keep their own row', async () => {

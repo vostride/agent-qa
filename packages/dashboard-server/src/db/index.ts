@@ -1,6 +1,7 @@
 export { SCHEMA_VERSION, MIGRATIONS } from './schema.js'
 export {
   DashboardDatabase,
+  RunsDatabaseUpgradeBusyError,
   RunsDatabaseUpgradeFailedError,
   RunsDatabaseVersionRefusedError,
 } from './database.js'
