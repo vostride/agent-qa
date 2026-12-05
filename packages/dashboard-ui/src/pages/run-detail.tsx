@@ -63,8 +63,8 @@ import { bannerRung, projectKnowledgeView, type StepAddress, type StepRefContext
 import { projectAnalysisView, type OnMark, type MarkDenial } from "@/lib/analysis-view"
 import { runStatusClass, shouldRouteRunToLive } from "@/lib/status"
 import { useKeyboardShortcuts } from "@/hooks/use-keyboard-shortcuts"
-import { RunNotice } from '@/components/run-detail/run-notice'
-import { isPreMilestoneRun } from '@/lib/run-notice-view'
+import { AttemptsNotKeptNotice, RunNotice } from '@/components/run-detail/run-notice'
+import { earlierAttemptsNotKept, isPreMilestoneRun } from '@/lib/run-notice-view'
 import { usePageTitle } from "@/hooks/use-page-title"
 import { useTranslation } from "@/i18n"
 import { getRunFaviconState, useRunStatusFavicon } from "@/hooks/use-run-status-favicon"
@@ -1195,6 +1195,9 @@ export default function RunDetailPage() {
         />
 
         {detail && isPreMilestoneRun(detail) && <RunNotice key={run.id} runId={run.id} />}
+        {detail && earlierAttemptsNotKept(detail) && (
+          <AttemptsNotKeptNotice key={run.id} runId={run.id} />
+        )}
 
         <ResizablePanelGroup
           groupRef={panelGroup}

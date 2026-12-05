@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { RunDetailProjection } from '@vostride/agent-qa-schema'
-import { isPreMilestoneRun } from '../run-notice-view'
+import { earlierAttemptsNotKept, isPreMilestoneRun } from '../run-notice-view'
 
 const unavailable = { state: 'absent', reason: 'unavailable' } as const
 function historical(): RunDetailProjection {
@@ -60,4 +60,34 @@ it('NOTICE-HIDDEN-FOR-BYTES-GONE never labels missing bytes as never recorded', 
     Object.assign(entry, { evidenceIncomplete: true })
     expect(isPreMilestoneRun(detail), kind).toBe(false)
   }
+})
+
+function retriedBefore(): RunDetailProjection {
+  const detail = historical()
+  detail.members[1]!.attempts = 2
+  return detail
+}
+
+it('says the earlier attempts were not kept for a retried run with one attempt\'s rows', () => {
+  expect(earlierAttemptsNotKept(retriedBefore())).toBe(true)
+  const emptyEarlier = retriedBefore()
+  emptyEarlier.earlierAttempts = { members: [], steps: [], subActions: [] }
+  expect(earlierAttemptsNotKept(emptyEarlier)).toBe(true)
+})
+
+it('does not say the earlier attempts were not kept for a run that kept one of them', () => {
+  const keptMember = retriedBefore()
+  keptMember.earlierAttempts = {
+    members: [{ testIndex: 1, attempt: 0, outcome: 'failed' }], steps: [], subActions: [],
+  }
+  expect(earlierAttemptsNotKept(keptMember)).toBe(false)
+  const keptStep = retriedBefore()
+  keptStep.earlierAttempts = {
+    members: [], steps: [{ ...keptStep.steps[2]!, attempt: 0 }], subActions: [],
+  }
+  expect(earlierAttemptsNotKept(keptStep)).toBe(false)
+})
+
+it('does not say the earlier attempts were not kept for a run nobody retried', () => {
+  expect(earlierAttemptsNotKept(historical())).toBe(false)
 })

@@ -765,6 +765,119 @@ describe('a run the switcher does not govern', () => {
   })
 })
 
+// A retried suite recorded before earlier attempts were kept: attempts 2, one attempt's rows.
+function retriedBeforeKept(): RunDetailProjection {
+  const run = retriedSuite()
+  delete run.earlierAttempts
+  delete run.units
+  delete run.lastAttemptTokens
+  return run
+}
+
+const unavailable = { state: 'absent', reason: 'unavailable' } as const
+
+// Also recorded before evidence was kept, so the page's evidence notice shows as well.
+function retriedBeforeEvidence(): RunDetailProjection {
+  const run = retriedBeforeKept()
+  return {
+    ...run,
+    members: run.members.map((member) => ({ ...member, recording: { ...unavailable } })),
+    steps: run.steps.map((entry) => ({
+      ...entry,
+      evidence: {
+        variables: { kind: 'variables', ...unavailable },
+        network: { kind: 'network', ...unavailable },
+        console: { kind: 'console', ...unavailable },
+        a11y: { kind: 'a11y', ...unavailable },
+      },
+    })),
+    subActions: run.subActions.map((entry) => ({
+      ...entry,
+      ariaEvidence: { kind: 'aria', ...unavailable },
+    })),
+  }
+}
+
+const NOT_KEPT =
+  'This run was retried. Its earlier attempts were not kept, so only the last attempt is shown.'
+
+describe('a retried run whose earlier attempts were not kept', () => {
+  beforeEach(() => {
+    sessionStorage.clear()
+  })
+
+  it('shows one status strip under the header saying only the last attempt is shown', async () => {
+    fetchRunDetailMock.mockResolvedValue(retriedBeforeKept())
+
+    const view = await renderAt('/runs/run-1')
+
+    const strips = view.querySelectorAll('[data-attempts-not-kept]')
+    expect(strips).toHaveLength(1)
+    const strip = strips[0]!
+    expect(strip.getAttribute('role')).toBe('status')
+    expect(strip.textContent).toBe(NOT_KEPT)
+    expect(strip.querySelector('svg.lucide-info')?.getAttribute('aria-hidden')).toBe('true')
+    expect(strip.querySelector('button')?.getAttribute('aria-label')).toBe('Dismiss notice')
+    const navbar = view.querySelector('[data-testid="run-navbar"]')!
+    expect(navbar.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('draws no switcher, ignores an attempt value and drops it from the address', async () => {
+    fetchRunDetailMock.mockResolvedValue(retriedBeforeKept())
+
+    const view = await renderAt('/runs/run-1?attempt=1')
+
+    expect(view.querySelector('[data-attempts-block]')).toBeNull()
+    expect(view.querySelector('[data-attempt-switcher]')).toBeNull()
+    expect(view.textContent).toContain('Submit credentials')
+    expect(view.textContent).not.toContain('first try')
+    expect(panels(view).getAttribute('data-recording')).toBe(sha('a'))
+    expect(params(view).getAll('attempt')).toEqual([])
+  })
+
+  it('shows no such strip for a run that kept its attempts or that nobody retried', async () => {
+    const kept = await renderAt('/runs/run-1')
+    expect(kept.querySelector('[data-attempts-not-kept]')).toBeNull()
+    act(() => root!.unmount())
+    container!.remove()
+
+    const once = retriedBeforeKept()
+    once.members = once.members.map((member) => ({ ...member, attempts: 1 }))
+    fetchRunDetailMock.mockResolvedValue(once)
+    const view = await renderAt('/runs/run-1')
+    expect(view.querySelector('[data-attempts-not-kept]')).toBeNull()
+  })
+
+  it('comes second when the evidence notice is also shown', async () => {
+    fetchRunDetailMock.mockResolvedValue(retriedBeforeEvidence())
+
+    const view = await renderAt('/runs/run-1')
+
+    const evidence = view.querySelector('[data-run-notice]')!
+    const notKept = view.querySelector('[data-attempts-not-kept]')!
+    expect(evidence).not.toBeNull()
+    expect(notKept).not.toBeNull()
+    const order = evidence.compareDocumentPosition(notKept)
+    expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('stays dismissed for the session under a key of its own', async () => {
+    fetchRunDetailMock.mockResolvedValue(retriedBeforeEvidence())
+
+    const view = await renderAt('/runs/run-1')
+    await click(view, '[data-attempts-not-kept] button')
+
+    expect(view.querySelector('[data-attempts-not-kept]')).toBeNull()
+    expect(view.querySelector('[data-run-notice]')).not.toBeNull()
+    act(() => root!.unmount())
+    container!.remove()
+
+    const again = await renderAt('/runs/run-1')
+    expect(again.querySelector('[data-attempts-not-kept]')).toBeNull()
+    expect(again.querySelector('[data-run-notice]')).not.toBeNull()
+  })
+})
+
 const billing = { suiteId: 'suite_billing', suiteName: 'billing', filePath: 'billing.yaml' }
 
 // The checkout suite of retriedSuite, then a billing suite of one test, retried on its own count.

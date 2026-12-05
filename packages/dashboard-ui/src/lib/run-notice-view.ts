@@ -24,3 +24,15 @@ export function isPreMilestoneRun(detail: RunDetailProjection): boolean {
     && detail.subActions.every(subAction => unavailable(subAction.ariaEvidence))
     && detail.members.every(member => unavailable(member.recording))
 }
+
+export function attemptsNotKeptDismissKey(runId: string): string {
+  return `agent-qa.run-detail.attempts-not-kept-dismissed:${runId}`
+}
+
+// A retried run recorded before earlier attempts were kept holds the last attempt's rows only.
+export function earlierAttemptsNotKept(detail: RunDetailProjection): boolean {
+  const earlier = detail.earlierAttempts
+  const keptEarlier = earlier !== undefined
+    && (earlier.members.length > 0 || earlier.steps.length > 0 || earlier.subActions.length > 0)
+  return !keptEarlier && detail.members.some(member => member.attempts > 1)
+}
