@@ -588,6 +588,11 @@ export default function RunDetailPage() {
     if (!hasStepId(selection)) return null
     return displaySteps.find(s => s.id === selection.stepId) ?? null
   }, [selection, displaySteps])
+  // The step unit's selected attempt, only below its last, so a last-attempt read is unchanged.
+  const evidenceAttempt = onEarlierAttempt && selectedStep?.testIndex !== undefined
+    && attemptUnit.testIndexes.includes(selectedStep.testIndex)
+    ? selectedAttempt
+    : undefined
 
   // Page state held by a hook, so `onMark` stays the one writer.
   const feedback = useRunFeedback({
@@ -1263,6 +1268,7 @@ export default function RunDetailPage() {
                   knowledge={knowledgeView}
                   knowledgeStepRefs={knowledgeStepRefs}
                   onSelectStep={stepId => setSelection({ type: 'step', stepId })}
+                  evidenceAttempt={evidenceAttempt}
                 />
                 </div>
               </>}

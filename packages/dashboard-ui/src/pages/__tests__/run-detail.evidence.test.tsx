@@ -446,3 +446,146 @@ it('PRE-MILESTONE-RUN-WHOLE retains the ordinal timeline, Video and five unavail
   }
   expect(fetchMock.mock.calls.some(([input]) => String(input).includes('/evidence?'))).toBe(false)
 })
+
+it('sends the selected attempt with the evidence read of each of the five tabs', async () => {
+  const selected = completeStep()
+  selected.evidence!.variables = { kind: 'variables', state: 'present', counts: { count: 1 } }
+  const base = `/api/runs/${runId}/evidence?testIndex=0&stepIndex=0`
+  for (const [tab, query] of [
+    ['env', 'kind=variables'],
+    ['network', 'kind=network'],
+    ['console', 'kind=console'],
+    ['aria', 'kind=aria&subActionIndex=2'],
+    ['a11y', 'kind=a11y'],
+  ] as const) {
+    fetchMock.mockClear()
+    await act(async () => { root.render(<TabPanels activeTab={tab} onTabChange={() => {}}
+      step={selected} subAction={subAction} runId={runId} allSteps={[selected]}
+      evidenceAttempt={0} />) })
+    await flushRecords()
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(`${base}&${query}&attempt=0`)
+  }
+})
+
+const tokens = { measuredSteps: 0, unmeasuredSteps: 1 }
+
+function retriedStep(a11y: StepEvidenceEntries['a11y'] = present) {
+  return {
+    testIndex: 0, stepIndex: 0, stepText: 'Check checkout', cacheStatus: 'miss',
+    verifierVerdict: { pass: true, reasoning: '' }, selfHealOccurred: false, briefDigest: '',
+    evidence: step(0, a11y).evidence,
+  }
+}
+
+function retriedPage(
+  evidence: (url: string) => Promise<unknown>,
+  earlierA11y: StepEvidenceEntries['a11y'] = present,
+) {
+  fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    let body: unknown
+    if (url.includes('/evidence?')) body = await evidence(url)
+    else if (url.endsWith('/detail')) body = {
+      runId,
+      members: [{ testIndex: 0, name: 'Checkout', attempts: 2, attempt: 1, outcome: 'passed' }],
+      steps: [retriedStep()],
+      subActions: [],
+      earlierAttempts: {
+        members: [{ testIndex: 0, attempt: 0, outcome: 'failed', failureSummary: 'no total' }],
+        steps: [{ ...retriedStep(earlierA11y), attempt: 0 }],
+        subActions: [],
+      },
+      tokens,
+      units: [{ handle: 0, name: 'Checkout', testIndexes: [0], attempts: [
+        { attempt: 0, durationMs: 1000, tokens }, { attempt: 1, durationMs: 1000, tokens },
+      ] }],
+      lastAttemptTokens: tokens,
+    }
+    else if (url.endsWith('/analysis')) body = { runId, verdicts: [], sentences: [], clusters: [] }
+    else if (url.endsWith('/knowledge')) body = { kind: 'evidence-incomplete', runId }
+    else if (url.includes('/execution-logs')) body = { logs: [] }
+    else if (url === `/api/runs/${runId}`) body = { run: {
+      id: runId, name: 'Checkout', status: 'passed', platform: 'web', duration: 0,
+      attributes: {}, metadata: null, startedAt: null, endedAt: null, createdAt: '2026-09-20',
+    } }
+    else throw new Error(`Unexpected test request: ${url}`)
+    return { ok: true, json: async () => body }
+  })
+}
+
+const rule = (ruleId: string) => ({ ruleId, impact: 'critical' as const, help: ruleId,
+  description: '', helpUrl: '', nodes: [] })
+
+async function renderRetried(search: string) {
+  await act(async () => { root.render(<MemoryRouter initialEntries={[`/runs/${runId}?${search}`]}>
+    <Routes><Route path="/runs/:id" element={<RunDetailPage />} /></Routes>
+  </MemoryRouter>) })
+  await flushRecords()
+}
+
+async function pickAttempt(number: number) {
+  await act(async () => {
+    container.querySelector<HTMLButtonElement>(`[data-attempt="${String(number)}"]`)!.click()
+  })
+  await flushRecords()
+}
+
+function evidenceUrls(): string[] {
+  return fetchMock.mock.calls.map(([input]) => String(input))
+    .filter(url => url.includes('/evidence?'))
+}
+
+it("reads each selected attempt's own evidence for the same step, and sends none for the last",
+  async () => {
+    retriedPage(async url => ready(0, [rule(url.includes('attempt=') ? 'first-try' : 'last-try')]))
+    await renderRetried('attempt=1&step=0:0&tab=a11y')
+    expect(evidenceUrls()).toEqual([
+      `/api/runs/${runId}/evidence?testIndex=0&stepIndex=0&kind=a11y&attempt=0`,
+    ])
+    expect(container.textContent).toContain('first-try')
+
+    await pickAttempt(2)
+
+    expect(evidenceUrls().at(-1))
+      .toBe(`/api/runs/${runId}/evidence?testIndex=0&stepIndex=0&kind=a11y`)
+    expect(container.textContent).toContain('last-try')
+    expect(container.textContent).not.toContain('first-try')
+
+    await pickAttempt(1)
+
+    expect(evidenceUrls().at(-1)).toBe(
+      `/api/runs/${runId}/evidence?testIndex=0&stepIndex=0&kind=a11y&attempt=0`,
+    )
+    expect(container.textContent).toContain('first-try')
+    expect(container.textContent).not.toContain('last-try')
+  })
+
+it("shows the tab's not-recorded state for a selected attempt's step that captured none",
+  async () => {
+    retriedPage(async () => ready(), { kind: 'a11y', state: 'absent', reason: 'not-captured' })
+    await renderRetried('attempt=1&step=0:0&tab=a11y')
+    expect(container.querySelector(
+      '[data-evidence-kind="a11y"][data-evidence-state="not-captured"]',
+    )).not.toBeNull()
+    expect(container.textContent).toContain(EVIDENCE_COPY.a11y['not-captured'].title)
+    const trigger = container.querySelector<HTMLElement>('[role="tab"][aria-controls$="-a11y"]')!
+    expect(trigger.className).toContain('opacity-60')
+    expect(evidenceUrls()).toEqual([])
+  })
+
+it("shows the tab's load-failed and loading states under a selected attempt", async () => {
+  let fail!: (error: Error) => void
+  retriedPage(() => new Promise((_, reject) => { fail = reject }))
+  await renderRetried('attempt=1&step=0:0&tab=a11y')
+  expect(container.querySelector('[data-evidence-loading][data-evidence-kind="a11y"]'))
+    .not.toBeNull()
+
+  await act(async () => { fail(new Error('offline')) })
+  await flushRecords()
+
+  expect(container.querySelector(
+    '[data-evidence-kind="a11y"][data-evidence-state="failed"][data-evidence-failure="load"]',
+  )).not.toBeNull()
+  expect(container.querySelector('[data-attempt="1"][aria-checked="true"]')).not.toBeNull()
+  expect(container.querySelector('[data-step-id="0:0"]')).not.toBeNull()
+})

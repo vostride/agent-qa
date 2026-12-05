@@ -21,6 +21,7 @@ import { absentTriggerName, countedTriggerName, PROBLEM_COUNT_TONES, tabCounts }
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { EvidenceScopeLine, type EvidenceScope } from './evidence-scope-line'
 import { useTranslation } from '@/i18n'
+import { EvidenceAttemptContext } from '@/hooks/use-evidence-records'
 
 interface TabPanelsProps extends OverviewPlayerProps {
   activeTab: string
@@ -37,6 +38,8 @@ interface TabPanelsProps extends OverviewPlayerProps {
   // The page's step-reference callback and resolver; the tab only calls back.
   knowledgeStepRefs?: StepRefContext
   onSelectStep?: (stepId: string) => void
+  // Zero-based, set only for an attempt below its unit's last; every evidence read names it.
+  evidenceAttempt?: number
 }
 
 export function TabPanels({
@@ -53,6 +56,7 @@ export function TabPanels({
   knowledge,
   knowledgeStepRefs,
   onSelectStep,
+  evidenceAttempt,
 }: TabPanelsProps) {
   const { t } = useTranslation()
   const hasExecutionLogs = executionLogs.length > 0
@@ -121,6 +125,7 @@ export function TabPanels({
   }
 
   return (
+    <EvidenceAttemptContext value={evidenceAttempt}>
     <TooltipProvider>
     <Tabs
       value={activeTab}
@@ -204,5 +209,6 @@ export function TabPanels({
       </TabsContent>
     </Tabs>
     </TooltipProvider>
+    </EvidenceAttemptContext>
   )
 }
