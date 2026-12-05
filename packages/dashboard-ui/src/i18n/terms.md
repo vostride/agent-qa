@@ -72,8 +72,9 @@ The languages, with their codes and their own names: `zh-Hans` 简体中文, `zh
   accessible name a screen reader speaks. Each must read as a complete word or short phrase on its
   own, and stay short, because a badge has little room: every `status.*` and `status.name.*` value,
   `action.result.*`, `nav.palette.kind.*`, `knowledge.changes.bucket.*`,
-  `live.preview.waitingGaveUpLabel`, `config.videoMode.*`, `editor.settings.video.*`. Some short
-  values are put inside other sentences and must read as a noun phrase there:
+  `live.preview.waitingGaveUpLabel`, `config.videoMode.*`, `editor.settings.video.*`,
+  `runDetail.infrastructure.badge`, `runDetail.attempts.item`. Some short values are put inside
+  other sentences and must read as a noun phrase there:
   `runDetail.postProcessing.verdictClass.*` and `evidence.drawer.deviceType.*`.
 - **Plain text only.** English writes `...` for an ellipsis and ` — ` for a dash; use the
   language's own marks. Title Case in English buttons and titles (`Go Back`, `Command Palette`) is
@@ -251,6 +252,10 @@ for slots.
   language has.
 - `runDetail.postProcessing.verdictClass.*` appears inside other sentences: write each as a noun
   phrase.
+- The `{{tokens}}` slot of `runDetail.attempts.summary` holds either a token count or a short
+  sentence ("tokens not measured", `runDetail.usage.tokensNotMeasured`): the text around it must
+  read with both. The `{{attempts}}` slot of `runDetail.member.failedInAttempt_*` holds a list of
+  attempt numbers the code formats; write no separator or conjunction around it.
 
 ### evidence
 
@@ -312,6 +317,10 @@ for slots.
   differ; `live.pane.hook.withStatus` keeps `{{name}}` and `{{status}}`;
   `live.pane.test.stepNumber`, `live.run.testFallback` and `live.steps.memberFallback` keep
   `{{number}}`.
+- The `live.run.retry.*` sentences put `{{test}}` in the language's own quotation marks and keep
+  `{{attempt}}` and `{{total}}`, and `{{step}}` where the English has it;
+  `live.run.attempts.viewingEarlier` keeps `{{number}}` and `{{current}}`. The word for attempt is
+  the language's "Attempt" row.
 
 ### time
 
@@ -349,6 +358,8 @@ with the agent as the unstated subject: `Hizo clic en {{target}}`, `Intentó hac
 | Evidence | evidencias | Plural, as in QA: screenshots, video and logs a run kept. |
 | Recording | grabación, grabaciones | Video recording. Verb `grabar`. |
 | Retry | reintento, reintentos | A failed test run again (`use.retries`). |
+| Attempt | intento, intentos | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `Intento {{number}}`; reads alone. |
+| Infrastructure | Infraestructura | The badge on a test that the browser, the device or the remote ended (`runDetail.infrastructure.badge`). Reads alone. |
 | Video | video, videos | The video of a test's session (`use.video`, `player.video`). |
 | Every test | Todas las pruebas | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | Pruebas no aprobadas | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -442,6 +453,8 @@ transferência`.
 | Evidence | evidências | Plural: screenshots, video and logs a run kept. |
 | Recording | gravação, gravações | Video recording. Verb `gravar`. |
 | Retry | nova tentativa, novas tentativas | A failed test run again (`use.retries`). |
+| Attempt | tentativa, tentativas | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `Tentativa {{number}}`; reads alone. |
+| Infrastructure | Infraestrutura | The badge on a test that the browser, the device or the remote ended (`runDetail.infrastructure.badge`). Reads alone. |
 | Video | vídeo, vídeos | The video of a test's session (`use.video`, `player.video`). |
 | Every test | Todos os testes | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | Testes não aprovados | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -536,6 +549,8 @@ no article, so no case ending depends on the code. Two words are named by tests:
 | Evidence | Belege | Plural: screenshots, video and logs a run kept. |
 | Recording | Aufzeichnung, Aufzeichnungen | Video recording. Verb `aufzeichnen`. |
 | Retry | Wiederholung, Wiederholungen | A failed test run again (`use.retries`). |
+| Attempt | Versuch, Versuche | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `Versuch {{number}}`; reads alone. |
+| Infrastructure | Infrastruktur | The badge on a test that the browser, the device or the remote ended (`runDetail.infrastructure.badge`). Reads alone. |
 | Video | Video, Videos | The video of a test's session (`use.video`, `player.video`). |
 | Every test | Jeder Test | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | Nicht bestandene Tests | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -630,6 +645,8 @@ action sentences put `de` before the target, and `de un élément` is not French
 | Evidence | preuves | Plural: screenshots, video and logs a run kept. |
 | Recording | enregistrement, enregistrements | Video recording. Verb `enregistrer`. |
 | Retry | nouvelle tentative, nouvelles tentatives | A failed test run again (`use.retries`). |
+| Attempt | tentative, tentatives | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `Tentative {{number}}`; reads alone. |
+| Infrastructure | Infrastructure | The badge on a test that the browser, the device or the remote ended (`runDetail.infrastructure.badge`). Reads alone. |
 | Video | vidéo, vidéos | The video of a test's session (`use.video`, `player.video`). |
 | Every test | Tous les tests | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | Tests non réussis | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -725,6 +742,8 @@ Action sentences are a neuter short participle and a colon, which needs no subje
 | Evidence | доказательства | Plural: screenshots, video and logs a run kept. |
 | Recording | запись, записи | Video recording. Verb `записывать`. |
 | Retry | повтор, повторы | A failed test run again (`use.retries`). |
+| Attempt | попытка, попытки | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `Попытка {{number}}`; reads alone. |
+| Infrastructure | Инфраструктура | The badge on a test that the browser, the device or the remote ended (`runDetail.infrastructure.badge`). Reads alone. |
 | Video | видео | The video of a test's session (`use.video`, `player.video`). |
 | Every test | Все тесты | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | Непройденные тесты | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -819,6 +838,8 @@ Action sentences are polite past: `{{target}}をクリックしました`, `{{ta
 | Evidence | エビデンス | The usual QA word for screenshots, video and logs a run kept. |
 | Recording | 録画 | Video recording. |
 | Retry | 再試行 | A failed test run again (`use.retries`). `再試行回数` for the count. |
+| Attempt | 試行 | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `試行{{number}}`; reads alone. |
+| Infrastructure | インフラ | The badge on a test that the browser, the device or the remote ended (`runDetail.infrastructure.badge`). Reads alone. |
 | Video | 動画 | The video of a test's session (`use.video`, `player.video`). |
 | Every test | すべてのテスト | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | 成功しなかったテスト | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -911,6 +932,8 @@ polite past: `{{target}}을(를) 클릭했습니다`, `{{target}}을(를) 클릭
 | Evidence | 증거 | Screenshots, video and logs a run kept. |
 | Recording | 녹화 | Video recording. |
 | Retry | 재시도 | A failed test run again (`use.retries`). `재시도 횟수` for the count. |
+| Attempt | 시도 | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `시도 {{number}}`; reads alone. |
+| Infrastructure | 인프라 | The badge on a test that the browser, the device or the remote ended (`runDetail.infrastructure.badge`). Reads alone. |
 | Video | 동영상 | The video of a test's session (`use.video`, `player.video`). |
 | Every test | 모든 테스트 | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | 통과하지 못한 테스트 | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -1003,6 +1026,8 @@ are short, with `已` for done: `已点击 {{target}}`, `尝试点击 {{target}}
 | Evidence | 证据 | Screenshots, video and logs a run kept. |
 | Recording | 录制 | Video recording. |
 | Retry | 重试 | A failed test run again (`use.retries`). `重试次数` for the count. |
+| Attempt | 尝试 | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `第 {{number}} 次尝试`; reads alone. |
+| Infrastructure | 基础设施 | The badge on a test that the browser, the device or the remote ended (`runDetail.infrastructure.badge`). Reads alone. |
 | Video | 视频 | The video of a test's session (`use.video`, `player.video`). |
 | Every test | 所有测试 | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | 未通过的测试 | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -1102,6 +1127,8 @@ A plural key writes `_other` only.
 | Evidence | 證據 | Screenshots, video and logs a run kept. |
 | Recording | 錄影 | Video recording. |
 | Retry | 重試 | A failed test run again (`use.retries`). `重試次數` for the count. |
+| Attempt | 嘗試 | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `第 {{number}} 次嘗試`; reads alone. |
+| Infrastructure | 基礎設施 | The badge on a test that the browser, the device or the remote ended (`runDetail.infrastructure.badge`). Reads alone. |
 | Video | 影片 | The video of a test's session (`use.video`, `player.video`). |
 | Every test | 所有測試 | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | 未通過的測試 | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
