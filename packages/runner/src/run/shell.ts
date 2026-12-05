@@ -119,34 +119,23 @@ function endedAttempt({ result, outcome }: SettledMember): TestRetryScheduledPay
 // Detached, so a later attempt cannot change what an ended one kept; a skipped member has no result.
 function keptAttempt(attempt: number, { result, outcome }: SettledMember): EarlierAttempt {
   if (result === undefined) return { attempt, outcome }
-  const { earlierAttempts: _earlier, firstFailedAttempt: _first, ...ended } = result
+  const { earlierAttempts: _earlier, ...ended } = result
   return { attempt, outcome, result: structuredClone(ended) }
 }
 
 // A member's failed runs in its unit; it outlives a skip, so a skipped member keeps its hint.
 interface MemberFailureRecord {
-  first?: NonNullable<TestResult['firstFailedAttempt']>
   latestSummary?: string
 }
 
 function recordFailure(
   failures: Map<number, MemberFailureRecord>,
   i: number,
-  attempt: number,
   { result, outcome }: SettledMember,
 ): void {
   if (result === undefined || (outcome !== 'failed' && outcome !== 'timeout')) return
-  let first = failures.get(i)?.first
-  if (first === undefined && result.status === 'failed') {
-    // Detached as the member runner keeps a single test's, before another attempt can mutate it.
-    const { firstFailedAttempt: _nested, ...original } = result
-    first = { attempt, result: structuredClone(original) }
-  }
   const latestSummary = result.failureSummary || undefined
-  failures.set(i, {
-    ...(first !== undefined ? { first } : {}),
-    ...(latestSummary !== undefined ? { latestSummary } : {}),
-  })
+  failures.set(i, latestSummary !== undefined ? { latestSummary } : {})
 }
 
 // Consecutive members sharing a fail-fast group and a lane run, and run again, as one unit.
@@ -470,13 +459,7 @@ export function startRun(config: RunConfig): RunSession {
 
       // Only a member that failed earlier in its unit is a re-run, so only it can be classed flaky.
       if (failure !== undefined) {
-        result = {
-          ...result,
-          retryCount: attempt,
-          ...(result.firstFailedAttempt === undefined && failure.first !== undefined
-            ? { firstFailedAttempt: failure.first }
-            : {}),
-        }
+        result = { ...result, retryCount: attempt }
       }
       const earlier = earlierAttemptSlots[i]
       if (earlier !== undefined && earlier.length > 0) {
@@ -556,7 +539,7 @@ export function startRun(config: RunConfig): RunSession {
         for (const i of unit.indices) {
           const member = await runMember(i, attempt, failures.get(i))
           settled.push(member)
-          if (maxRetries > 0) recordFailure(failures, i, attempt, member)
+          if (maxRetries > 0) recordFailure(failures, i, member)
         }
         if (group === undefined || groupAttempts === undefined) return
         if (

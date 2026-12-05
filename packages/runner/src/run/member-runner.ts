@@ -1135,7 +1135,6 @@ export async function runMemberTest(
   // The rule alone ends the loop, so a count it cannot compare reads as no retry.
   const retries = config.retries ?? 0
   const maxRetries = Number.isFinite(retries) && retries > 0 ? Math.floor(retries) : 0
-  let firstFailedAttempt: TestResult['firstFailedAttempt']
   const earlierAttempts: EarlierAttempt[] = []
   let previousFailureSummary: string | undefined
   let previous: TestRetryScheduledPayload['previous']
@@ -1193,7 +1192,6 @@ export async function runMemberTest(
     if (!willRetry || !mayRetry()) {
       return {
         ...result, recording: entry, duration: performance.now() - startTime, retryCount: attempt,
-        ...(firstFailedAttempt !== undefined ? { firstFailedAttempt } : {}),
         ...(earlierAttempts.length > 0
           ? { earlierAttempts, lastAttemptDuration: result.duration }
           : {}),
@@ -1201,14 +1199,9 @@ export async function runMemberTest(
     }
 
     // Detached, so a later attempt cannot change what this one kept.
-    const { firstFailedAttempt: _first, earlierAttempts: _earlier, ...ended } = result
+    const { earlierAttempts: _earlier, ...ended } = result
     earlierAttempts.push({ attempt, outcome, result: structuredClone({ ...ended, recording: entry }) })
 
-    if (firstFailedAttempt === undefined && result.status === 'failed') {
-      // Detach before another attempt can mutate evidence; this field keeps the first failure only.
-      const { firstFailedAttempt: _nested, ...original } = result
-      firstFailedAttempt = { attempt, result: structuredClone(original) }
-    }
     previousFailureSummary = result.failureSummary || undefined
     previous = {
       outcome,

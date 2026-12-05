@@ -274,7 +274,6 @@ describe('runMemberTest — keeps every earlier attempt', () => {
       expect(earlier.result?.duration).toBe(ends[n].duration)
       expect(earlier.result?.recording).toEqual({ state: 'absent', reason: 'unsupported' })
       expect(earlier.result).not.toHaveProperty('earlierAttempts')
-      expect(earlier.result).not.toHaveProperty('firstFailedAttempt')
     }
     expect(result.status).toBe('passed')
     expect(result.retryCount).toBe(2)
@@ -479,7 +478,7 @@ describe('runMemberTest — attempt begin and end', () => {
     expect(ends[1].attempt).toBe(1)
     expect(result.status).toBe('passed')
     expect(result.retryCount).toBe(1)
-    expect(result.firstFailedAttempt?.result.failureSummary).toBe('setup hook failed')
+    expect(result.earlierAttempts?.[0].result?.failureSummary).toBe('setup hook failed')
   })
 
   it('publishes a masked retry reason when a begin answers a failed result holding a declared secret', async () => {
@@ -610,7 +609,7 @@ describe("runMemberTest — what ends a test's attempts", () => {
       expect(end).toHaveBeenCalledExactlyOnceWith(0, started)
       expect(sink.testRetryScheduled).toEqual([])
       expect(result).toMatchObject({ ...fields, status: 'failed', retryCount: 0 })
-      expect(result.firstFailedAttempt).toBeUndefined()
+      expect(result).not.toHaveProperty('earlierAttempts')
     })
   }
 
@@ -629,7 +628,7 @@ describe("runMemberTest — what ends a test's attempts", () => {
     expect(rec.instructions).toHaveLength(2)
     expect(result.status).toBe('passed')
     expect(result.retryCount).toBe(1)
-    expect(result.firstFailedAttempt?.result.infrastructure?.cause).toBe('session-disconnected')
+    expect(result.earlierAttempts?.[0].result?.infrastructure?.cause).toBe('session-disconnected')
   })
 
   it('does not run a passed test again when its after-pass step fails it', async () => {
@@ -671,7 +670,7 @@ describe("runMemberTest — what ends a test's attempts", () => {
     expect(result.status).toBe('failed')
     expect(result.noRetry).toBe(true)
     expect(result.retryCount).toBe(1)
-    expect(result.firstFailedAttempt?.attempt).toBe(0)
+    expect(result.earlierAttempts?.map(a => a.attempt)).toEqual([0])
   })
 })
 

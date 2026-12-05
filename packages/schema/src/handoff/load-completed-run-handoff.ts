@@ -427,7 +427,7 @@ function hasRerunOriginShape(value: unknown, member: Record<string, unknown>, ru
           !safeIndex(decision.decisionOrdinal) || !digest(decision.screenStateHash) ||
           !digest(decision.evidenceDigest) || !hasCompleteStepShape(decision.evidence)) return false
       const step = decision.evidence as StepEvidence
-      if (step.stepIndex !== decision.stepIndex || 'rerunOrigin' in step || 'firstFailedAttempt' in step) return false
+      if (step.stepIndex !== decision.stepIndex || 'rerunOrigin' in step) return false
       const action = step.subActions[decision.decisionOrdinal]
       if (action === undefined || typeof action.result?.success !== 'boolean' ||
           screenStateHash(action.stateBefore) !== decision.screenStateHash) return false

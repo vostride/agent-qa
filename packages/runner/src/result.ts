@@ -137,12 +137,6 @@ export interface TestResult {
   earlierAttempts?: EarlierAttempt[]
   // This attempt's own duration, set beside a `duration` that spans every attempt.
   lastAttemptDuration?: number
-  /** One detached actual failure, retained only when a subsequent attempt runs. */
-  firstFailedAttempt?: {
-    /** Zero-based member attempt index, independently of the final retryCount. */
-    attempt: number
-    result: Omit<TestResult, 'firstFailedAttempt'>
-  }
 }
 
 export interface EarlierAttempt {

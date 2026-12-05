@@ -3,7 +3,7 @@ import type { LanguageModel } from 'ai'
 import { runMemberTest } from '../member-runner.js'
 import type { MemberRunConfig } from '../member-runner.js'
 import { withCtrlSession } from '../../loop/__tests__/loop-harness.js'
-import type { StepResult, TestResult } from '../../result.js'
+import type { StepResult } from '../../result.js'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 
 function fixture(statuses: StepResult['status'][], retries: number) {
@@ -44,44 +44,37 @@ function fixture(statuses: StepResult['status'][], retries: number) {
   }, config) }
 }
 
-// A structural view of the first-failed-attempt snapshot on a TestResult.
-type WithOrigin = TestResult & {
-  firstFailedAttempt?: { attempt: number; result: TestResult }
-}
-
 describe('retry origin', () => {
   it('retains the first failure through differing failures and a successful final attempt', async () => {
     const f = fixture(['failed', 'failed', 'passed'], 2)
-    const result: WithOrigin = await f.run()
-    expect(result.firstFailedAttempt?.attempt).toBe(0)
-    expect(result.firstFailedAttempt?.result.steps[0].error).toBe('failure 0')
-    expect(result.firstFailedAttempt?.result.failureSummary).toContain('failure 0')
-    expect(result.firstFailedAttempt?.result).not.toHaveProperty('firstFailedAttempt')
+    const result = await f.run()
+    const first = result.earlierAttempts?.find(a => a.outcome === 'failed')
+    expect(first?.attempt).toBe(0)
+    expect(first?.result?.steps[0].error).toBe('failure 0')
+    expect(first?.result?.failureSummary).toContain('failure 0')
+    expect(first?.result).not.toHaveProperty('earlierAttempts')
+    expect(result.earlierAttempts?.[1].result?.steps[0].error).toBe('failure 1')
     expect(result).toMatchObject({ status: 'passed', retryCount: 2, steps: [f.steps[2]] })
-    expect(result.duration).toBeGreaterThanOrEqual(result.firstFailedAttempt!.result.duration)
+    expect(result.duration).toBeGreaterThanOrEqual(first!.result!.duration)
     expect(f.scheduled.mock.calls.map(([event]) => event.attempt)).toEqual([1, 2])
     expect(f.execute).toHaveBeenCalledTimes(3)
     expect(f.planner.plan).not.toHaveBeenCalled()
     f.steps[0].trace!.reasoning = 'later mutation'
     result.steps[0].trace!.reasoning = 'final mutation'
-    expect(result.firstFailedAttempt!.result.steps[0].trace!.reasoning).toBe('reason 0')
+    expect(first!.result!.steps[0].trace!.reasoning).toBe('reason 0')
   })
 
   it('retains the first failure when retries are exhausted', async () => {
-    const result: WithOrigin = await fixture(['failed', 'failed', 'failed'], 2).run()
-    expect(result.firstFailedAttempt?.result.steps[0].error).toBe('failure 0')
+    const result = await fixture(['failed', 'failed', 'failed'], 2).run()
+    expect(result.earlierAttempts?.[0].result?.steps[0].error).toBe('failure 0')
     expect(result).toMatchObject({ status: 'failed', retryCount: 2 })
     expect(result.steps[0].error).toBe('failure 2')
-    expect(JSON.stringify(result).match(/firstFailedAttempt/g)).toHaveLength(1)
-  })
-
-  it.each(['passed', 'failed'] as const)('omits origin on ordinary %s runs', async (status) => {
-    expect(await fixture([status], 0).run()).not.toHaveProperty('firstFailedAttempt')
+    expect(JSON.stringify(result).match(/earlierAttempts/g)).toHaveLength(1)
   })
 
   it('omits origin when the first attempt succeeds with retries available', async () => {
     const f = fixture(['passed'], 3)
-    expect(await f.run()).not.toHaveProperty('firstFailedAttempt')
+    expect(await f.run()).not.toHaveProperty('earlierAttempts')
     expect(f.execute).toHaveBeenCalledTimes(1)
     expect(f.scheduled).not.toHaveBeenCalled()
   })
