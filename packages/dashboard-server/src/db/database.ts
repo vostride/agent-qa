@@ -30,6 +30,8 @@ import {
   ModelUsageSchema,
   type ModelUsage,
   RunStepTokenUsageSchema,
+  type RunDetailEarlierAttempts,
+  type RunDetailEarlierMember,
   type RunDetailMember,
   type RunDetailRows,
   type RunDetailStep,
@@ -282,21 +284,47 @@ function stepModelName(usage: ModelUsage): string | undefined {
   return names.length > 0 ? names.join(' + ') : undefined
 }
 
-// Each member's last attempt in one run, bound to the run id three times. It is the highest
-// attempt of the member's rows per attempt, which a skipped member has too; a member with none,
-// as in a file upgraded from version 2, takes the highest attempt its own step and sub-action rows
-// have, its only kept attempt.
+// Each member's last attempt in the runs `wanted_runs` lists. It is the highest attempt of the
+// member's rows per attempt, which a skipped member has too; a member with none, as in a file
+// upgraded from version 2, takes the highest attempt its own step and sub-action rows have, its
+// only kept attempt.
 const MEMBER_LAST_ATTEMPTS = `
-  WITH kept_attempts AS (
-    SELECT test_index, attempt, 1 AS recorded FROM run_member_attempts WHERE run_id = ?
-    UNION ALL SELECT test_index, attempt, 0 FROM run_steps WHERE run_id = ?
-    UNION ALL SELECT test_index, attempt, 0 FROM run_sub_actions WHERE run_id = ?
+  kept_attempts AS (
+    SELECT run_id, test_index, attempt, 1 AS recorded FROM run_member_attempts
+    WHERE run_id IN (SELECT run_id FROM wanted_runs)
+    UNION ALL SELECT run_id, test_index, attempt, 0 FROM run_steps
+    WHERE run_id IN (SELECT run_id FROM wanted_runs)
+    UNION ALL SELECT run_id, test_index, attempt, 0 FROM run_sub_actions
+    WHERE run_id IN (SELECT run_id FROM wanted_runs)
   ),
   last_attempts AS (
-    SELECT test_index, COALESCE(MAX(CASE WHEN recorded = 1 THEN attempt END), MAX(attempt)) AS attempt
-    FROM kept_attempts GROUP BY test_index
+    SELECT run_id, test_index,
+      COALESCE(MAX(CASE WHEN recorded = 1 THEN attempt END), MAX(attempt)) AS attempt
+    FROM kept_attempts GROUP BY run_id, test_index
   )
 `
+
+// Bound to one run id.
+const ONE_RUN_LAST_ATTEMPTS = `WITH wanted_runs AS (SELECT ? AS run_id), ${MEMBER_LAST_ATTEMPTS}`
+
+function mapEarlierMemberRow(row: Record<string, unknown>): RunDetailEarlierMember {
+  const outcome = optionalText(row.outcome)
+  const recording = parseJsonColumn(row.recording_json)
+  const infrastructure = parseJsonColumn(row.infrastructure_json)
+  return {
+    testIndex: row.test_index as number,
+    attempt: row.attempt as number,
+    ...(outcome === undefined ? {} : { outcome: outcome as RunDetailEarlierMember['outcome'] }),
+    ...(optionalInt(row.duration_ms) === undefined ? {} : { durationMs: row.duration_ms as number }),
+    ...(optionalText(row.failure_summary) === undefined
+      ? {}
+      : { failureSummary: row.failure_summary as string }),
+    ...(recording === undefined ? {} : { recording: recording as RunDetailEarlierMember['recording'] }),
+    ...(infrastructure === undefined
+      ? {}
+      : { infrastructure: infrastructure as RunDetailEarlierMember['infrastructure'] }),
+  }
+}
 
 function mapRunStepRow(row: Record<string, unknown>): RunDetailStep {
   const evidence = parseJsonColumn(row.evidence_json)
@@ -1037,7 +1065,8 @@ export class DashboardDatabase {
   }
 
   // `undefined` when no run row exists; a run that projected nothing answers three empty arrays.
-  // Steps and sub-actions are each member's last attempt only, so a step index names one row.
+  // The top level is each member's last attempt only, so a step index names one row there; the
+  // attempts below it ride `earlierAttempts`, present only when a member kept one.
   readRunDetailRows(runId: string): RunDetailRows | undefined {
     const run = this.db.prepare('SELECT id FROM runs WHERE id = ?').get(runId) as { id: string } | undefined
     if (run === undefined) return undefined
@@ -1045,28 +1074,53 @@ export class DashboardDatabase {
     const memberRows = this.db.prepare(
       'SELECT * FROM run_members WHERE run_id = ? ORDER BY test_index',
     ).all(runId) as Record<string, unknown>[]
-    const stepRows = this.db.prepare(`
-      ${MEMBER_LAST_ATTEMPTS}
-      SELECT run_steps.* FROM run_steps
-      JOIN last_attempts ON last_attempts.test_index = run_steps.test_index
-        AND last_attempts.attempt = run_steps.attempt
-      WHERE run_steps.run_id = ?
-      ORDER BY run_steps.test_index, run_steps.step_index
-    `).all(runId, runId, runId, runId) as Record<string, unknown>[]
-    const subActionRows = this.db.prepare(`
-      ${MEMBER_LAST_ATTEMPTS}
-      SELECT run_sub_actions.* FROM run_sub_actions
-      JOIN last_attempts ON last_attempts.test_index = run_sub_actions.test_index
-        AND last_attempts.attempt = run_sub_actions.attempt
-      WHERE run_sub_actions.run_id = ?
-      ORDER BY run_sub_actions.test_index, run_sub_actions.step_index, run_sub_actions.sub_action_index
-    `).all(runId, runId, runId, runId) as Record<string, unknown>[]
+    const attemptRows = this.db.prepare(
+      'SELECT * FROM run_member_attempts WHERE run_id = ? ORDER BY test_index, attempt',
+    ).all(runId) as Record<string, unknown>[]
+    const rowsOfAttempts = (table: 'run_steps' | 'run_sub_actions', kept: '=' | '<', order: string) =>
+      this.db.prepare(`
+        ${ONE_RUN_LAST_ATTEMPTS}
+        SELECT ${table}.* FROM ${table}
+        JOIN last_attempts ON last_attempts.run_id = ${table}.run_id
+          AND last_attempts.test_index = ${table}.test_index
+          AND ${table}.attempt ${kept} last_attempts.attempt
+        WHERE ${table}.run_id = ?
+        ORDER BY ${order}
+      `).all(runId, runId) as Record<string, unknown>[]
+    const stepOrder = 'run_steps.test_index, run_steps.attempt, run_steps.step_index'
+    const subActionOrder = 'run_sub_actions.test_index, run_sub_actions.attempt, '
+      + 'run_sub_actions.step_index, run_sub_actions.sub_action_index'
+
+    // A member's rows per attempt decide its last attempt, as `last_attempts` reads them.
+    const lastAttempt = new Map<number, Record<string, unknown>>()
+    for (const row of attemptRows) lastAttempt.set(row.test_index as number, row)
+    const earlierMembers = attemptRows
+      .filter(row => lastAttempt.get(row.test_index as number) !== row)
+      .map(row => mapEarlierMemberRow(row))
+    const earlierAttempts: RunDetailEarlierAttempts = {
+      members: earlierMembers,
+      steps: rowsOfAttempts('run_steps', '<', stepOrder)
+        .map(row => ({ ...mapRunStepRow(row), attempt: row.attempt as number })),
+      subActions: rowsOfAttempts('run_sub_actions', '<', subActionOrder)
+        .map(row => ({ ...mapRunSubActionRow(row), attempt: row.attempt as number })),
+    }
+    const keptEarlier = earlierAttempts.members.length > 0 || earlierAttempts.steps.length > 0
+      || earlierAttempts.subActions.length > 0
 
     return {
       runId,
-      members: memberRows.map(row => mapRunMemberRow(row)),
-      steps: stepRows.map(row => mapRunStepRow(row)),
-      subActions: subActionRows.map(row => mapRunSubActionRow(row)),
+      members: memberRows.map((row) => {
+        const member = mapRunMemberRow(row)
+        const last = lastAttempt.get(member.testIndex)
+        const attempt = optionalInt(last?.attempt)
+        if (attempt === undefined || attempt === 0) return member
+        const attemptDurationMs = optionalInt(last?.duration_ms)
+        return { ...member, attempt, ...(attemptDurationMs === undefined ? {} : { attemptDurationMs }) }
+      }),
+      steps: rowsOfAttempts('run_steps', '=', stepOrder).map(row => mapRunStepRow(row)),
+      subActions: rowsOfAttempts('run_sub_actions', '=', subActionOrder)
+        .map(row => mapRunSubActionRow(row)),
+      ...(keptEarlier ? { earlierAttempts } : {}),
     }
   }
 

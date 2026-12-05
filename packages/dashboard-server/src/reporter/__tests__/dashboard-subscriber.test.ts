@@ -641,9 +641,12 @@ describe('createDashboardRunIngest', () => {
         ingest.handler(stamped(failed(0, 'Test 0 failed'), 1))
         ingest.handler(ev('run-bus', 'verdict', { verdict: 'failed' }))
         const run = target.getRun(retriedRunId)
+        // The read takes a member's attempt and its own duration from its rows per attempt.
+        const members = target.readRunDetailRows(retriedRunId)?.members
+          .map(({ attempt: _attempt, attemptDurationMs: _duration, ...member }) => member)
         return {
           run: { status: run?.status, failureSummary: run?.failureSummary, duration: run?.duration },
-          members: target.readRunDetailRows(retriedRunId)?.members,
+          members,
         }
       }
 

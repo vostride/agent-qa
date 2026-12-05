@@ -1400,7 +1400,7 @@ describe('step, sub-action and hook rows per attempt', () => {
       subAction(runId, testIndex, 'second attempt', 1)
     }
     const rows = db.readRunDetailRows(runId)!
-    expect(Object.keys(rows).sort()).toEqual(['members', 'runId', 'steps', 'subActions'])
+    expect(Object.keys(rows).sort()).toEqual(['earlierAttempts', 'members', 'runId', 'steps', 'subActions'])
     expect(rows.steps.map(one => [one.testIndex, one.stepIndex, one.status])).toEqual([[0, 0, 'passed'], [1, 0, 'passed']])
     expect(rows.subActions.map(one => [one.testIndex, one.plan])).toEqual([[0, 'second attempt'], [1, 'second attempt']])
     expect(rows.steps.some(one => Object.hasOwn(one, 'attempt'))).toBe(false)
