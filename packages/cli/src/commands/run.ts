@@ -3409,6 +3409,8 @@ export async function produceSuiteRunMembers(
     adapterSetUp: boolean
     // The current attempt's teardown hooks ran, so the final teardown does not run them again.
     attemptHooksEnded: boolean
+    // The store's content is already in an ended attempt's file, so the final teardown writes none.
+    memoryWritten: boolean
     // The latest member's signal, which a cancel of the run aborts.
     memberSignal: AbortSignal | undefined
     // Teardown-time composition side effects.
@@ -3885,6 +3887,7 @@ export async function produceSuiteRunMembers(
       attempt: 0,
       adapterSetUp: false,
       attemptHooksEnded: false,
+      memoryWritten: false,
       memberSignal: undefined,
       suiteWorkingMemory,
       suitePlace,
@@ -3926,6 +3929,7 @@ export async function produceSuiteRunMembers(
   const suiteSetup = async (prepared: PreparedSuite): Promise<void> => {
     const { suite, suiteConfig, testEntries } = prepared
     if (prepared.attempt > 0) prepared.suiteWorkingMemory.dispose()
+    prepared.memoryWritten = false
     // The final teardown destructures `results`, so it is emptied in place.
     prepared.results.length = 0
     prepared.bootstrapFailure = undefined
@@ -4082,7 +4086,7 @@ export async function produceSuiteRunMembers(
 
   // Ends an attempt another attempt follows: its teardown hooks and its working-memory file. The
   // adapter stays for the next attempt, which starts it fresh; the final teardown cleans it up and
-  // writes the last attempt's working memory.
+  // writes the working memory of an attempt that started after this one, if one did.
   const suiteAttemptEnd = async (prepared: PreparedSuite): Promise<void> => {
     prepared.endedAttemptResults = [...prepared.results]
     // Set first, so a cancel while the hooks run does not lead the final teardown to run them again.
@@ -4095,12 +4099,14 @@ export async function produceSuiteRunMembers(
       attempt: prepared.attempt,
       dispose: false,
     })
+    prepared.memoryWritten = true
     prepared.attempt += 1
   }
 
   // Runs once, at a suite boundary or at finalize, on the last attempt's results: the capture (when
   // every member passed), the teardown hooks unless that attempt's end already ran them, the
-  // session's one mark, the adapter's cleanup and the last attempt's working-memory flush.
+  // session's one mark, the adapter's cleanup and the last attempt's working-memory flush, which an
+  // attempt end already wrote when no attempt started after it.
   const suiteTeardown = async (prepared: PreparedSuite): Promise<void> => {
     const { suiteConfig, suiteRunId, results } = prepared
     const totalMembers = prepared.testEntries.length
@@ -4138,11 +4144,18 @@ export async function produceSuiteRunMembers(
     )
     try { await suiteConfig.adapter.cleanup() } catch {}
 
-    await flushWorkingMemory(prepared.suiteWorkingMemory, {
-      artifactsDir: resolvePath(configDir, config.services?.dashboard?.artifactsDir ?? RUNTIME_ARTIFACTS_DIR),
-      mask: suiteRunMask,
-      ...(prepared.attempt > 0 ? { attempt: prepared.attempt } : {}),
-    })
+    if (prepared.memoryWritten) {
+      prepared.suiteWorkingMemory.dispose()
+    } else {
+      await flushWorkingMemory(prepared.suiteWorkingMemory, {
+        artifactsDir: resolvePath(
+          configDir,
+          config.services?.dashboard?.artifactsDir ?? RUNTIME_ARTIFACTS_DIR,
+        ),
+        mask: suiteRunMask,
+        ...(prepared.attempt > 0 ? { attempt: prepared.attempt } : {}),
+      })
+    }
     input.terminal?.printRunAttributes(prepared.suiteAttributes)
   }
 

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -40,6 +40,8 @@ const boundary = vi.hoisted(() => ({
   // The member whose browser drops, and the place the adapter reports.
   dropped: undefined as string | undefined,
   place: undefined as unknown,
+  // A key each member's run puts in the suite's working memory.
+  remember: undefined as string | undefined,
   log: [] as string[],
 }))
 vi.mock('@vostride/agent-qa-model', async importOriginal => ({
@@ -59,6 +61,11 @@ vi.mock('@vostride/agent-qa-runner', async importOriginal => {
       boundary.log.push(`test:${args[0].name}`)
       boundary.member(args[0].name, args[1].retries)
       boundary.handed.push({ name: args[0].name, freshStart: args[1].rerunFreshStart, rerun: args[1].rerun })
+      if (boundary.remember !== undefined) {
+        args[1].workingMemory?.capture([
+          { key: boundary.remember, value: 'remembered', kind: 'code', provenance: 'observation' },
+        ])
+      }
       return original.runMemberTest(...args)
     },
   }
@@ -100,6 +107,7 @@ beforeEach(() => {
   boundary.lease = { end: boundary.leaseEnd }
   boundary.link = undefined
   boundary.handed.length = 0
+  boundary.remember = undefined
   liveSession = undefined
   boundary.setups.mockImplementation(async () => {
     boundary.log.push('adapter:setup')
@@ -473,6 +481,32 @@ it("runs a failed attempt's teardown hooks once when the run is cancelled while 
   expect(memberOrder()).toEqual(['Member 0', 'Member 1'])
   expect(boundary.cleanup).toHaveBeenCalledOnce()
   expect(boundary.leaseEnd).toHaveBeenCalledOnce()
+})
+
+it("leaves one working-memory file, the failed attempt's, when the run is cancelled while that attempt's teardown hooks run", async () => {
+  const { setup, teardown, suite } = suiteHooks()
+  boundary.failing.set('Member 1', 1)
+  boundary.remember = 'coupon'
+  await runSuite([{}, {}], {
+    suite,
+    hooks: [setup, teardown],
+    hookExecutor: async definition => {
+      boundary.log.push(`hook:${definition.name}`)
+      if (definition.id === teardown.id) liveSession?.cancel()
+      return hookResult(true)
+    },
+  })
+  const dir = join(root, '.agent-qa', 'artifacts')
+  const files = readdirSync(dir).filter(file => file.startsWith('working-memory-flush-')).sort()
+  const written = files.map(file => {
+    const { attempt, entries } = JSON.parse(readFileSync(join(dir, file), 'utf8')) as {
+      attempt: number
+      entries: Array<{ key: string }>
+    }
+    const named = /^working-memory-flush-attempt-(\d+)-/u.exec(file)?.[1]
+    return [named, attempt, entries.map(({ key }) => key)]
+  })
+  expect(written).toEqual([['1', 0, ['coupon']]])
 })
 
 it('does not run a suite again when its first adapter setup throws an error that is not a refusal', async () => {
