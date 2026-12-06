@@ -21,4 +21,5 @@ export default {
   'status.name.skipped': 'skipped',
   'status.name.cancelled': 'cancelled',
   'status.name.timeout': 'timed out',
+  'status.hint.healed': 'Healed: a cached or recorded path failed, and agent-qa repaired it',
 } as const

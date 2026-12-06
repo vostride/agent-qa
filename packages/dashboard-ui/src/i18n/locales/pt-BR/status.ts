@@ -24,4 +24,5 @@ export default {
   'status.name.skipped': 'ignorado',
   'status.name.cancelled': 'cancelado',
   'status.name.timeout': 'tempo esgotado',
+  'status.hint.healed': 'Reparado: um caminho em cache ou gravado falhou, e o agent-qa o reparou',
 } satisfies Translation<typeof en>

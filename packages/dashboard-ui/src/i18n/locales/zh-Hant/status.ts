@@ -24,4 +24,5 @@ export default {
   'status.name.skipped': '已略過',
   'status.name.cancelled': '已取消',
   'status.name.timeout': '逾時',
+  'status.hint.healed': '已修復：快取或錄製的路徑失敗，agent-qa 已將其修復',
 } satisfies Translation<typeof en>

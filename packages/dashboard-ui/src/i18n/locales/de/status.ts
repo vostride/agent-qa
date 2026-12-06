@@ -24,4 +24,6 @@ export default {
   'status.name.skipped': 'übersprungen',
   'status.name.cancelled': 'abgebrochen',
   'status.name.timeout': 'Timeout',
+  'status.hint.healed':
+    'Repariert: Ein zwischengespeicherter oder aufgezeichneter Pfad ist fehlgeschlagen, und agent-qa hat ihn repariert',
 } satisfies Translation<typeof en>

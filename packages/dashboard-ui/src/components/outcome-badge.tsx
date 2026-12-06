@@ -1,0 +1,84 @@
+import type * as React from "react"
+import { RefreshCw, ShieldCheck, Unplug, type LucideIcon } from "lucide-react"
+
+import { Badge } from "@/components/ui/badge"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useTranslation } from "@/i18n"
+import { outcomeBadgeLook, type OutcomeQualifier } from "@/lib/status"
+import { cn } from "@/lib/utils"
+
+const QUALIFIER_ICONS: Record<OutcomeQualifier, LucideIcon> = {
+  flaky: RefreshCw,
+  healed: ShieldCheck,
+  infrastructure: Unplug,
+}
+
+export interface OutcomeBadgeProps extends Omit<React.ComponentProps<"span">, "children"> {
+  status: string
+  flaky?: boolean
+  infrastructure?: boolean
+  hint?: readonly string[]
+  side?: React.ComponentProps<typeof TooltipContent>["side"]
+  align?: React.ComponentProps<typeof TooltipContent>["align"]
+}
+
+export function OutcomeBadge({
+  status,
+  flaky,
+  infrastructure,
+  hint = [],
+  className,
+  side,
+  align,
+  ...rest
+}: OutcomeBadgeProps) {
+  const { t } = useTranslation()
+  const { label, qualifier, className: lookClassName, ...look } = outcomeBadgeLook(status, {
+    flaky,
+    infrastructure,
+  })
+  const badgeClassName = cn(lookClassName, className)
+
+  if (!qualifier) {
+    return (
+      <Badge {...look} {...rest} className={badgeClassName}>
+        {label}
+      </Badge>
+    )
+  }
+
+  const Icon = QUALIFIER_ICONS[qualifier]
+  const sentences = qualifier === "healed" && hint.length === 0 ? [t("status.hint.healed")] : hint
+
+  return (
+    <>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Badge
+            data-slot="badge"
+            tabIndex={0}
+            {...look}
+            {...rest}
+            data-outcome-qualifier={qualifier}
+            className={badgeClassName}
+          >
+            <Icon aria-hidden="true" />
+            {label}
+          </Badge>
+        </TooltipTrigger>
+        <TooltipContent side={side} align={align} className="max-w-64 text-left">
+          {sentences.map((sentence, index) => (
+            <span key={index}>{sentence}</span>
+          ))}
+        </TooltipContent>
+      </Tooltip>
+      <span className="sr-only">
+        {sentences.map((sentence, index) => (
+          <span key={index} className="block">
+            {sentence}
+          </span>
+        ))}
+      </span>
+    </>
+  )
+}

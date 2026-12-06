@@ -24,4 +24,6 @@ export default {
   'status.name.skipped': 'пропущен',
   'status.name.cancelled': 'отменён',
   'status.name.timeout': 'тайм-аут',
+  'status.hint.healed':
+    'Исправлен: сохранённый или записанный путь не сработал, и agent-qa его исправил',
 } satisfies Translation<typeof en>

@@ -258,3 +258,33 @@ export function statusBadgeLook(status: string): StatusBadgeLook {
       return { label: status, variant: 'outline' }
   }
 }
+
+export type OutcomeQualifier = 'flaky' | 'healed' | 'infrastructure'
+
+export interface OutcomeFacts {
+  flaky?: boolean
+  infrastructure?: boolean
+}
+
+export interface OutcomeBadgeLook extends StatusBadgeLook {
+  qualifier?: OutcomeQualifier
+}
+
+// A qualifier only says what kind of outcome the badge's own word names.
+export function outcomeBadgeLook(status: string, facts: OutcomeFacts = {}): OutcomeBadgeLook {
+  switch (status) {
+    case 'passed':
+      return facts.flaky
+        ? { ...statusBadgeLook('passed'), qualifier: 'flaky' }
+        : statusBadgeLook('passed')
+    case 'healed':
+      return { ...statusBadgeLook('passed'), qualifier: facts.flaky ? 'flaky' : 'healed' }
+    case 'failed':
+    case 'timeout':
+      return facts.infrastructure
+        ? { ...statusBadgeLook(status), qualifier: 'infrastructure' }
+        : statusBadgeLook(status)
+    default:
+      return statusBadgeLook(status)
+  }
+}

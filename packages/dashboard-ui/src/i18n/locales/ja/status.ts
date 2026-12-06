@@ -24,4 +24,5 @@ export default {
   'status.name.skipped': 'スキップ',
   'status.name.cancelled': 'キャンセル済み',
   'status.name.timeout': 'タイムアウト',
+  'status.hint.healed': '修復済み：キャッシュまたは記録されたパスが失敗し、agent-qaが修復しました',
 } satisfies Translation<typeof en>
