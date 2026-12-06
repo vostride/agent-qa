@@ -2,8 +2,9 @@
 import type * as React from 'react'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { OutcomeBadge } from '@/components/outcome-badge'
 import { RunStatusBadge } from '@/components/run-status-badge'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { statusBadgeLook } from '@/lib/status'
@@ -33,7 +34,9 @@ function mount(node: React.ReactNode): HTMLDivElement {
 const badgeIn = (view: HTMLElement) => view.querySelector<HTMLElement>('[data-slot="badge"]')!
 
 const tooltipText = () =>
-  [...document.querySelectorAll('[data-slot="tooltip-content"]')].map((el) => el.textContent ?? '').join('|')
+  [...document.querySelectorAll('[data-slot="tooltip-content"]')]
+    .map((el) => el.textContent ?? '')
+    .join('|')
 
 describe('the shared status badge draws a healed run as a pass with the healed icon', () => {
   it('reads Passed in the Passed fill, with the shield first and the healed qualifier', () => {
@@ -70,7 +73,7 @@ describe('the shared status badge draws a healed run as a pass with the healed i
     expect(content.classList.contains('text-left'), 'the tooltip is set left').toBe(true)
   })
 
-  it.each(['passed', 'failed', 'running'])('draws %s as its plain word, unfocusable and alone', (status) => {
+  it.each(['passed', 'failed', 'running'])('draws %s as its plain word, alone', (status) => {
     const view = mount(<RunStatusBadge status={status} />)
     const badge = badgeIn(view)
     expect([...badge.childNodes].map((node) => node.nodeType), "the badge's content").toEqual([
@@ -87,5 +90,102 @@ describe('the shared status badge draws a healed run as a pass with the healed i
       badge,
       badge,
     ])
+  })
+})
+
+const FLAKY_HINT = 'Flaky: failed in attempt 1, then passed'
+const SECOND_SENTENCE = 'A second sentence of the same hint'
+
+const hiddenLines = (badge: HTMLElement) =>
+  [...((badge.nextElementSibling as HTMLElement | null)?.children ?? [])] as HTMLElement[]
+
+async function openHint(badge: HTMLElement): Promise<HTMLElement> {
+  await act(async () => {
+    badge.focus()
+  })
+  return document.querySelector<HTMLElement>('[data-slot="tooltip-content"]')!
+}
+
+describe('the outcome badge draws its icon and its hint', () => {
+  it('reads its own word alone, the hint standing outside it', () => {
+    const badge = badgeIn(mount(<OutcomeBadge status="passed" flaky hint={[FLAKY_HINT]} />))
+    expect(badge.textContent).toBe('Passed')
+    expect(badge.getAttribute('data-outcome-qualifier')).toBe('flaky')
+    expect(badge.firstElementChild?.classList.contains('lucide-refresh-cw'), 'the flaky icon').toBe(
+      true,
+    )
+    expect(hiddenLines(badge).map((line) => line.textContent)).toEqual([FLAKY_HINT])
+  })
+
+  it('draws the infrastructure icon on a failure the infrastructure ended', () => {
+    const badge = badgeIn(
+      mount(
+        <OutcomeBadge
+          status="failed"
+          infrastructure
+          hint={['Infrastructure: the session dropped.']}
+        />,
+      ),
+    )
+    expect(badge.textContent).toBe('Failed')
+    expect(badge.getAttribute('data-outcome-qualifier')).toBe('infrastructure')
+    const icon = badge.firstElementChild
+    expect(icon?.classList.contains('lucide-unplug'), 'the infrastructure icon').toBe(true)
+  })
+
+  it('draws two sentences as two hidden blocks and two tooltip lines, in order', async () => {
+    const badge = badgeIn(
+      mount(<OutcomeBadge status="passed" flaky hint={[FLAKY_HINT, SECOND_SENTENCE]} />),
+    )
+    const lines = hiddenLines(badge)
+    expect(lines.map((line) => line.textContent)).toEqual([FLAKY_HINT, SECOND_SENTENCE])
+    expect(lines.map((line) => line.classList.contains('block'))).toEqual([true, true])
+    const content = await openHint(badge)
+    for (const name of ['flex', 'flex-col', 'gap-1', 'max-w-64', 'text-left']) {
+      expect(content.classList.contains(name), `the tooltip's class ${name}`).toBe(true)
+    }
+    const shown = [...content.children].map((child) => child.textContent).filter(Boolean)
+    expect(shown, "the tooltip's lines of text").toEqual([FLAKY_HINT, SECOND_SENTENCE])
+  })
+
+  it('draws a healed, flaky pass with the flaky icon, the flaky sentence then the healed', () => {
+    const badge = badgeIn(mount(<OutcomeBadge status="healed" flaky hint={[FLAKY_HINT]} />))
+    expect(badge.textContent).toBe('Passed')
+    expect(badge.getAttribute('data-outcome-qualifier')).toBe('flaky')
+    expect(badge.firstElementChild?.classList.contains('lucide-refresh-cw'), 'the flaky icon').toBe(
+      true,
+    )
+    expect(hiddenLines(badge).map((line) => line.textContent)).toEqual([FLAKY_HINT, HEALED_HINT])
+  })
+
+  it("hands the attributes it is given to the badge, the caller's tab order winning", () => {
+    const onKeyDown = vi.fn()
+    const badge = badgeIn(
+      mount(
+        <OutcomeBadge
+          status="healed"
+          data-verdict-badge="healed"
+          data-member-outcome="healed"
+          className="text-sm"
+          tabIndex={-1}
+          onKeyDown={onKeyDown}
+        />,
+      ),
+    )
+    expect(badge.getAttribute('data-verdict-badge')).toBe('healed')
+    expect(badge.getAttribute('data-member-outcome')).toBe('healed')
+    expect(badge.classList.contains('text-sm'), "the caller's class").toBe(true)
+    expect(badge.getAttribute('tabindex')).toBe('-1')
+    act(() => {
+      badge.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    expect(onKeyDown).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens its tooltip on the side and with the alignment it is given', async () => {
+    const badge = badgeIn(mount(<OutcomeBadge status="healed" side="top" align="end" />))
+    const content = await openHint(badge)
+    expect(content.getAttribute('data-side')).toBe('top')
+    expect(content.getAttribute('data-align')).toBe('end')
   })
 })

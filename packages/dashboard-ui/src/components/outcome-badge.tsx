@@ -48,7 +48,7 @@ export function OutcomeBadge({
   }
 
   const Icon = QUALIFIER_ICONS[qualifier]
-  const sentences = qualifier === "healed" && hint.length === 0 ? [t("status.hint.healed")] : hint
+  const sentences = status === "healed" ? [...hint, t("status.hint.healed")] : hint
 
   return (
     <>
@@ -66,7 +66,11 @@ export function OutcomeBadge({
             {label}
           </Badge>
         </TooltipTrigger>
-        <TooltipContent side={side} align={align} className="max-w-64 text-left">
+        <TooltipContent
+          side={side}
+          align={align}
+          className={cn("max-w-64 text-left", sentences.length > 1 && "flex flex-col gap-1")}
+        >
           {sentences.map((sentence, index) => (
             <span key={index}>{sentence}</span>
           ))}
