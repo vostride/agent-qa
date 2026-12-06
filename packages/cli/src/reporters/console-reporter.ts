@@ -334,7 +334,11 @@ export function createConsoleReporter(options: ConsoleReporterOptions = {}): Con
   }
 
   function rememberFailedAttempt(payload: TestRetryScheduledPayload): void {
-    const summary = finished.get(payload.testIndex)?.failureSummary ?? payload.reason
+    // The event's reason is the sentence of the member it names only.
+    const named =
+      payload.failedTestIndex === undefined || payload.failedTestIndex === payload.testIndex
+    const summary =
+      finished.get(payload.testIndex)?.failureSummary ?? (named ? payload.reason : undefined)
     const sentence = summary?.split('\n')[0]?.trim()
     const step = failedStepByTest.get(payload.testIndex)
     const kept = failedAttempts.get(payload.testIndex) ?? []

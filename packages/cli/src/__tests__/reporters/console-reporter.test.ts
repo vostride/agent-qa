@@ -897,6 +897,27 @@ describe('the console when a suite starts again', () => {
     ])
   })
 
+  it('prints no other member\'s sentence on the flaky line of a member that failed with no sentence of its own', () => {
+    const output = render(
+      {
+        members: ['Login', 'Cart'],
+        attempts: [
+          ['threw', 'failed'],
+          ['passed', 'passed'],
+        ],
+        failedTestIndex: 1,
+        failureSummary: (member) => `${member} could not finish`,
+      },
+      quarantinedLogin,
+    )
+    expect(output).toContain(
+      'Flaky tests:\n'
+      + '  ✓ Login failed in attempt 1\n'
+      + '  ✓ Cart failed in attempt 1 at step 2 (Cart step 2): Cart could not finish\n'
+      + 'Tests:  0 of 2 passed, 2 flaky\n',
+    )
+  })
+
   it('counts only the member a retry names when its events say nothing of the ended attempt', () => {
     const capture = createCapture()
     const reporter = createConsoleReporter({

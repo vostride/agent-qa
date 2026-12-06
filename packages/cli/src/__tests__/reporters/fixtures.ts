@@ -210,7 +210,8 @@ export const QUARANTINED_ELSEWHERE: QuarantineAppliedEntry = {
 
 const SUITE_MEMBER_NAMES = ['Login', 'Cart', 'Checkout'] as const
 
-type SuiteMemberOutcome = 'passed' | 'failed' | 'timeout' | 'skipped'
+// `threw` is a member whose run threw: it starts, runs no step and fails with no sentence.
+type SuiteMemberOutcome = 'passed' | 'failed' | 'timeout' | 'skipped' | 'threw'
 
 export interface SuiteAttemptsOptions {
   // One row per attempt, one outcome per member; the suite starts again after every row but the last.
@@ -257,7 +258,8 @@ export function buildSuiteAttemptsStream(options: SuiteAttemptsOptions): RunEven
   options.attempts.forEach((outcomes, attempt) => {
     members.forEach((name, testIndex) => {
       const outcome = outcomes[testIndex] ?? 'passed'
-      const failed = outcome === 'failed' || outcome === 'timeout'
+      const threw = outcome === 'threw'
+      const failed = outcome === 'failed' || outcome === 'timeout' || threw
       if (outcome === 'skipped') {
         envelopes.push(
           env('testFinished', {
@@ -287,7 +289,7 @@ export function buildSuiteAttemptsStream(options: SuiteAttemptsOptions): RunEven
           totalSteps: 2,
         } satisfies TestStartedPayload),
       )
-      for (const stepIndex of [0, 1]) {
+      for (const stepIndex of threw ? [] : [0, 1]) {
         const stepFailed = failed && stepIndex === 1
         envelopes.push(
           env('stepStarted', {
@@ -309,7 +311,7 @@ export function buildSuiteAttemptsStream(options: SuiteAttemptsOptions): RunEven
         )
       }
       // The runner's failure summary of a test the infrastructure ended is the outcome's sentence.
-      const infrastructure = !failed
+      const infrastructure = !failed || threw
         ? undefined
         : attempt === last
           ? options.infrastructure
@@ -318,15 +320,17 @@ export function buildSuiteAttemptsStream(options: SuiteAttemptsOptions): RunEven
         env('testFinished', {
           testId: `t${testIndex}`,
           testIndex,
-          outcome,
+          outcome: threw ? 'failed' : outcome,
           durationMs: 1_000 * (testIndex + 1) + 100 * attempt,
-          ...(failed ? { failureSummary: infrastructure?.message ?? summary(name) } : {}),
+          ...(failed && !threw ? { failureSummary: infrastructure?.message ?? summary(name) } : {}),
           ...(infrastructure === undefined ? {} : { infrastructure }),
         } satisfies TestFinishedPayload),
       )
     })
     if (attempt === last) return
-    const failedAt = outcomes.findIndex((outcome) => outcome === 'failed' || outcome === 'timeout')
+    const failedAt = outcomes.findIndex(
+      (outcome) => outcome === 'failed' || outcome === 'timeout' || outcome === 'threw',
+    )
     const failedTestIndex = options.failedTestIndex ?? failedAt
     for (const testIndex of members.keys()) {
       envelopes.push(
@@ -338,7 +342,9 @@ export function buildSuiteAttemptsStream(options: SuiteAttemptsOptions): RunEven
           reason: summary(members[failedTestIndex] ?? ''),
           failedTestIndex,
           failedTestName: members[failedTestIndex],
-          previous: { outcome: outcomes[testIndex] ?? 'passed' },
+          previous: {
+            outcome: outcomes[testIndex] === 'threw' ? 'failed' : outcomes[testIndex] ?? 'passed',
+          },
         } satisfies TestRetryScheduledPayload),
       )
     }
@@ -346,7 +352,9 @@ export function buildSuiteAttemptsStream(options: SuiteAttemptsOptions): RunEven
   const lastOutcomes = options.attempts[last] ?? []
   envelopes.push(
     env('runFinished', {
-      aggregateVerdict: lastOutcomes.some((outcome) => outcome === 'failed' || outcome === 'timeout')
+      aggregateVerdict: lastOutcomes.some(
+        (outcome) => outcome === 'failed' || outcome === 'timeout' || outcome === 'threw',
+      )
         ? 'failed'
         : 'passed',
       disposition: 'detached',
