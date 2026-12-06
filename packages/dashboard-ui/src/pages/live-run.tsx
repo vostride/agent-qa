@@ -127,7 +127,7 @@ function unitTestIndexes(state: RunStreamState, handle: number): number[] {
 }
 
 // Items come only from attempts a seen retry event closed, so a missed one is never drawn.
-export function liveAttemptUnits(state: RunStreamState): LiveAttemptUnit[] {
+function liveAttemptUnits(state: RunStreamState): LiveAttemptUnit[] {
   return Object.entries(state.retries).map(([key, fact]) => {
     const handle = Number(key)
     const testIndexes = unitTestIndexes(state, handle)
@@ -164,7 +164,7 @@ function endedMemberRow(member: MemberRow): MemberRow {
 }
 
 // The running members and rows, with each unit's earlier attempt put in where one is selected.
-export function shownAttemptRows(
+function shownAttemptRows(
   members: readonly MemberRow[],
   steps: readonly LiveStepRow[],
   earlier: readonly { testIndexes: readonly number[]; attempt: EndedAttempt }[],
