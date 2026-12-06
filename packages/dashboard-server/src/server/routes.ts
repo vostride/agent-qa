@@ -1678,6 +1678,7 @@ const RUN_MEMBERS_NOT_ON_THE_TYPE: ReadonlySet<string> = new Set([
   'mapRunRow',
   'parseRunAttributes',
   'queryRunsWithAttributePredicates',
+  'readRunDetailRowsInSnapshot',
   'runMigrations',
   'summarizeAnalyticsRuns',
 ])

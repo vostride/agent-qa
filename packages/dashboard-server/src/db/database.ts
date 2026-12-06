@@ -1068,9 +1068,14 @@ export class DashboardDatabase {
 
   // `undefined` when no run row exists; a run that projected nothing answers three empty arrays.
   // The top level is each member's last attempt only, so a step index names one row there; the
-  // attempts below it ride `earlierAttempts`, present only when a member kept one.
+  // attempts below it ride `earlierAttempts`, present only when a member kept one. A plain `BEGIN`
+  // pins one snapshot for all its statements and takes no write lock.
   readRunDetailRows(runId: string): RunDetailRows | undefined {
-    const run = this.db.prepare('SELECT id FROM runs WHERE id = ?').get(runId) as { id: string } | undefined
+    return this.db.transaction(() => this.readRunDetailRowsInSnapshot(runId))()
+  }
+
+  private readRunDetailRowsInSnapshot(runId: string): RunDetailRows | undefined {
+    const run =this.db.prepare('SELECT id FROM runs WHERE id = ?').get(runId) as { id: string } | undefined
     if (run === undefined) return undefined
 
     const memberRows = this.db.prepare(
