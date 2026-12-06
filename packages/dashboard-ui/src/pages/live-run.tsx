@@ -6,10 +6,7 @@ import { MonitorPlay, XCircle } from 'lucide-react'
 import { EmptyState } from '@/components/empty-state'
 import { LivePreview } from '@/components/live-preview/live-preview'
 import { StepList, type StepListUnit } from '@/components/live-run/step-list'
-import {
-  AttemptsBlock,
-  type AttemptSwitcherAttempt,
-} from '@/components/run-detail/attempt-switcher'
+import { AttemptsBlock, type AttemptPickerAttempt } from '@/components/run-detail/attempt-picker'
 import { FailureBanner } from '@/components/run-detail/failure-banner'
 import { RetrievalRungBanner } from '@/components/run-detail/retrieval-rung-banner'
 import { Badge } from '@/components/ui/badge'
@@ -20,7 +17,7 @@ import { getRunFaviconState, type RunFaviconState, useRunStatusFavicon } from '@
 import { t, useTranslation } from '@/i18n'
 import { ApiError, cancelRun, classifyRunStreamClose, fetchRun, openRunStream } from '@/lib/api'
 import type { RunRow } from '@/lib/api'
-import { formatNumber, formatPercent } from '@/lib/format'
+import { formatPercent } from '@/lib/format'
 import { rungBannerText } from '@/lib/knowledge-view'
 import { liveRunLayoutOf, liveRunPanelIds } from '@/lib/live-run-layout'
 import { retryLineText } from '@/lib/live-step-row'
@@ -107,7 +104,7 @@ export interface LiveAttemptUnit {
   handle: number
   testIndexes: readonly number[]
   ended: readonly EndedAttempt[]
-  attempts: readonly AttemptSwitcherAttempt[]
+  attempts: readonly AttemptPickerAttempt[]
   newest: number
   newestRunning: boolean
 }
@@ -429,6 +426,7 @@ export default function LiveRunPage() {
     return (
       <>
         <AttemptsBlock
+          key={unit.handle}
           variant={variant}
           handle={unit.handle}
           attempts={unit.attempts}
@@ -436,12 +434,7 @@ export default function LiveRunPage() {
           selected={earlier?.attempt ?? unit.newest}
           {...(name === undefined ? {} : { name })}
           onPick={(attempt) => { handleAttemptPick(unit, attempt) }}
-          liveNote={earlier && unit.newestRunning
-            ? t('live.run.attempts.viewingEarlier', {
-                number: formatNumber(earlier.attempt + 1),
-                current: formatNumber(unit.newest + 1),
-              })
-            : undefined}
+          showDuration={false}
         />
         {earlier?.reason ? <FailureBanner summary={earlier.reason} /> : null}
       </>

@@ -2,8 +2,9 @@
 
 // Cells assert on `outerHTML`, as an attribute or hidden node would still expose provisional text.
 
-import { act, useEffect, type ReactNode } from 'react'
+import { act, createElement, useEffect, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -12,6 +13,7 @@ import i18n from '@/i18n'
 import { ApiError } from '@/lib/api'
 import LiveRunPage from '@/pages/live-run'
 import { STEPS_EMPTY_TEXT } from '@/components/live-run/step-list'
+import { LIVE_STEP_GLYPHS } from '@/components/live-step-row'
 import {
   NO_STREAM_RETRY_MS,
   NO_STREAM_TEXT,
@@ -27,6 +29,17 @@ import { CURRENT_BUS_SCHEMA_VERSION } from '@vostride/agent-qa-schema'
 import type { RunEventEnvelope, RunEventPayload, RunEventType } from '@vostride/agent-qa-schema'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+// The attempt picker's list is the Select primitive, which calls these; jsdom has none of them.
+if (!Element.prototype.hasPointerCapture) {
+  Element.prototype.hasPointerCapture = () => false
+}
+if (!Element.prototype.releasePointerCapture) {
+  Element.prototype.releasePointerCapture = () => {}
+}
+if (!Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = () => {}
+}
 
 // One constant per sentinel for feed and assertion, so no cell hunts for a string nothing makes.
 const SENTINEL_REASONING = 'SENTINEL-REASONING-7f3a'
@@ -1749,23 +1762,102 @@ describe('below 768 px the page stacks with the preview on top', () => {
 
 describe('the live page keeps every attempt it has seen', () => {
   const REASON = 'Step 2/2: the total did not read 12.00'
-  const items = () => qa('[data-attempt-switcher] [data-attempt]')
-  const itemFacts = () =>
-    items().map((item) => [
-      item.getAttribute('data-attempt'),
-      item.getAttribute('data-attempt-outcome'),
-      item.getAttribute('aria-checked'),
-    ])
-  const item = (number: number): HTMLElement => {
-    const found = q(`[data-attempt-switcher] [data-attempt="${String(number)}"]`)
-    if (!(found instanceof HTMLElement)) throw new Error(`no item for attempt ${String(number)}`)
+
+  const classesOf = (element: Element) => element.className.split(/\s+/)
+  const glyphName = (svg: Element): string => {
+    const names = Object.keys(LIVE_STEP_GLYPHS) as (keyof typeof LIVE_STEP_GLYPHS)[]
+    const name = names.find((key) => {
+      const holder = document.createElement('div')
+      holder.innerHTML = renderToStaticMarkup(createElement(LIVE_STEP_GLYPHS[key]))
+      return holder.querySelector('svg')?.innerHTML === svg.innerHTML
+    })
+    return `glyph: ${name ?? 'unknown'}`
+  }
+  // The trigger's value in order: the glyph, the label, the hidden word, "Latest".
+  const valueParts = (element: Element) =>
+    [...(element.querySelector('[data-slot="select-value"]')?.children ?? [])].map((child) =>
+      child.tagName.toLowerCase() === 'svg' ? glyphName(child) : (child.textContent ?? ''),
+    )
+  // A row starts with the check of the selected row, so its own parts are in its last span.
+  const rowParts = (row: Element): (string | string[])[] =>
+    [...(row.querySelector(':scope > span:last-child')?.children ?? [])].map((child) =>
+      child.tagName.toLowerCase() === 'svg'
+        ? glyphName(child)
+        : child.classList.contains('ml-auto')
+          ? [...child.children].map((part) => part.textContent ?? '')
+          : (child.textContent ?? ''),
+    )
+  // What an attempts block holds, in order.
+  const blockParts = (block: Element) =>
+    [...block.children].map((child) =>
+      child.hasAttribute('title')
+        ? `name: ${child.textContent ?? ''}`
+        : child.hasAttribute('data-attempt-switcher')
+          ? 'picker'
+          : child.getAttribute('role') === 'status'
+            ? `announcement: ${child.textContent ?? ''}`
+            : child.outerHTML,
+    )
+
+  const trigger = (handle = 0): HTMLElement => {
+    const found = q(`[data-attempt-switcher="${String(handle)}"]`)
+    if (!(found instanceof HTMLElement)) throw new Error(`no picker for unit ${String(handle)}`)
     return found
   }
-  const pick = async (number: number) => {
-    await act(async () => { item(number).click() })
+  const triggerFacts = (handle = 0) => {
+    const element = trigger(handle)
+    return {
+      selected: element.getAttribute('data-attempt-selected'),
+      outcome: element.getAttribute('data-attempt-outcome'),
+      earlier: element.hasAttribute('data-attempt-earlier'),
+      value: valueParts(element),
+    }
+  }
+  const press = async (target: HTMLElement, key: string) => {
+    await act(async () => {
+      target.focus()
+      target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+      await Promise.resolve()
+    })
+    await flush()
+  }
+  // Rows exist only while the list is open, in a portal under the body.
+  const openRows = async (handle = 0): Promise<HTMLElement[]> => {
+    await press(trigger(handle), 'Enter')
+    return [...document.body.querySelectorAll<HTMLElement>('[role="option"]')]
+  }
+  // Each row of the open list, top first, then the list closed again.
+  const listRows = async (handle = 0) => {
+    const rows = await openRows(handle)
+    const facts = rows.map((row) => ({
+      attempt: row.getAttribute('data-attempt'),
+      checked: row.getAttribute('data-state') === 'checked',
+      parts: rowParts(row),
+    }))
+    const first = rows[0]
+    if (first !== undefined) await press(first, 'Escape')
+    return facts
+  }
+  const pickFrom = async (number: number, handle = 0) => {
+    const row = (await openRows(handle)).find(
+      (option) => option.getAttribute('data-attempt') === String(number),
+    )
+    if (row === undefined) throw new Error(`no row for attempt ${String(number)}`)
+    await press(row, 'Enter')
   }
   const rowStatuses = () =>
     [...stepsPane().querySelectorAll('li')].map((row) => row.getAttribute('data-step-status'))
+  // What the steps pane holds, in order.
+  const paneParts = () =>
+    [...stepsPane().children].map((child) =>
+      child.hasAttribute('data-attempts-block')
+        ? 'attempts block'
+        : child.hasAttribute('data-failure-banner')
+          ? `banner (${child.getAttribute('data-failure-banner-tone') ?? ''}): ${
+              child.querySelector('[data-failure-banner-text]')?.textContent ?? ''
+            }`
+          : 'step list',
+    )
 
   const firstAttemptOfOneTest = () => [
     runStarted([0]),
@@ -1779,34 +1871,42 @@ describe('the live page keeps every attempt it has seen', () => {
   const firstRetry = () =>
     retryScheduled(0, 1, { reason: REASON, previous: { outcome: 'failed', durationMs: 10 } })
 
-  it('draws no attempts block before a retry event', async () => {
+  it('holds the step list alone in the steps pane before a retry event', async () => {
     await mount()
     await open()
     await emit(...firstAttemptOfOneTest())
 
-    expect(qa('[data-attempts-block]')).toHaveLength(0)
-    expect(qa('[data-attempt-switcher]')).toHaveLength(0)
+    expect(paneParts()).toEqual(['step list'])
+    expect(rowStatuses()).toEqual(['passed', 'failed'])
   })
 
-  it('draws the block first in the steps pane at the first retry, with attempt 2 running and selected and its rows pending', async () => {
+  it('puts the picker first in the steps pane at the first retry, on attempt 2', async () => {
     await mount()
     await open()
     await emit(...firstAttemptOfOneTest(), firstRetry())
 
-    const block = q('[data-attempts-block]')
-    expect(stepsPane().firstElementChild).toBe(block)
-    const switcher = block?.querySelector('[data-attempt-switcher]')
-    expect(switcher?.getAttribute('data-attempt-switcher')).toBe('0')
-    expect(itemFacts()).toEqual([
-      ['1', 'failed', 'false'],
-      ['2', 'running', 'true'],
+    expect(paneParts()).toEqual(['attempts block', 'step list'])
+    const block = stepsPane().firstElementChild!
+    expect(classesOf(block)).toContain('border-b')
+    expect(blockParts(block)).toEqual(['picker', 'announcement: '])
+    expect(triggerFacts()).toEqual({
+      selected: '2',
+      outcome: 'running',
+      earlier: false,
+      value: ['glyph: running', 'Attempt 2', 'running', 'Latest'],
+    })
+    expect(await listRows()).toEqual([
+      {
+        attempt: '2',
+        checked: true,
+        parts: ['glyph: running', 'Attempt 2', 'Latest', ['running']],
+      },
+      { attempt: '1', checked: false, parts: ['glyph: failed', 'Attempt 1', ['failed']] },
     ])
-    expect(item(2).textContent).toBe('Attempt 2running')
     expect(rowStatuses()).toEqual(['pending', 'pending'])
-    expect(q('[data-attempt-summary]')).toBeNull()
   })
 
-  it('adds an item for each further retry, and the selection follows the newest attempt', async () => {
+  it('adds a row at the top at each further retry; the trigger follows the newest', async () => {
     await mount()
     await open()
     await emit(...firstAttemptOfOneTest(), firstRetry())
@@ -1817,14 +1917,15 @@ describe('the live page keeps every attempt it has seen', () => {
       retryScheduled(0, 2, { previous: { outcome: 'failed' } }),
     )
 
-    expect(itemFacts()).toEqual([
-      ['1', 'failed', 'false'],
-      ['2', 'failed', 'false'],
-      ['3', 'running', 'true'],
+    expect(triggerFacts()).toMatchObject({ selected: '3', outcome: 'running', earlier: false })
+    expect((await listRows()).map(({ attempt, parts }) => [attempt, parts.at(-1)])).toEqual([
+      ['3', ['running']],
+      ['2', ['failed']],
+      ['1', ['failed']],
     ])
   })
 
-  it('shows an earlier attempt picked by the viewer with its final rows, its failure and one line about the preview, and leaves the preview and the address alone', async () => {
+  it("shows a picked earlier attempt's rows and failure, the preview unchanged", async () => {
     await mount()
     await open()
     await emit(...firstAttemptOfOneTest(), firstRetry(), stepStarted(0, 0, 'open the cart'))
@@ -1832,58 +1933,54 @@ describe('the live page keeps every attempt it has seen', () => {
     const mints = fetchLiveUrlMock.mock.calls.length
     const path = observedPath
 
-    await pick(1)
+    await pickFrom(1)
 
-    expect(itemFacts()).toEqual([
-      ['1', 'failed', 'true'],
-      ['2', 'running', 'false'],
-    ])
+    expect(triggerFacts()).toEqual({
+      selected: '1',
+      outcome: 'failed',
+      earlier: true,
+      value: ['glyph: failed', 'Attempt 1', 'failed'],
+    })
     expect(rowStatuses()).toEqual(['passed', 'failed'])
-    const banner = stepsPane().querySelector('[data-failure-banner]')
-    expect(banner?.getAttribute('data-failure-banner-tone')).toBe('fail')
-    expect(banner?.querySelector('[data-failure-banner-text]')?.textContent).toBe(REASON)
-    const block = q('[data-attempts-block]')
-    expect(block?.nextElementSibling).toBe(banner)
-    expect(block?.textContent).toContain(
-      'Showing attempt 1. Attempt 2 is running, and the preview shows it.',
-    )
+    expect(paneParts()).toEqual(['attempts block', `banner (fail): ${REASON}`, 'step list'])
+    expect(blockParts(stepsPane().firstElementChild!)).toEqual([
+      'picker',
+      'announcement: Showing attempt 1',
+    ])
     expect(q('[data-live-pane="preview"]')?.outerHTML).toBe(preview)
     expect(fetchLiveUrlMock.mock.calls.length).toBe(mints)
     expect(observedPath).toBe(path)
     expect(navigateMock).not.toHaveBeenCalled()
 
-    await pick(2)
+    await pickFrom(2)
+    expect(triggerFacts()).toMatchObject({ selected: '2', outcome: 'running', earlier: false })
     expect(rowStatuses()).toEqual(['running', 'pending'])
-    expect(stepsPane().querySelector('[data-failure-banner]')).toBeNull()
-    expect(block?.textContent).not.toContain('Showing attempt 1.')
+    expect(paneParts()).toEqual(['attempts block', 'step list'])
   })
 
-  it('keeps an earlier attempt the viewer picked when another attempt starts, and follows again once the newest is picked', async () => {
+  it('keeps a picked earlier attempt as attempts start; the first row follows again', async () => {
     await mount()
     await open()
     await emit(...firstAttemptOfOneTest(), firstRetry())
-    await pick(1)
+    await pickFrom(1)
     await emit(testFinished(0, 'failed'), retryScheduled(0, 2, { previous: { outcome: 'failed' } }))
 
-    expect(itemFacts().map(([number, , checked]) => [number, checked])).toEqual([
-      ['1', 'true'],
-      ['2', 'false'],
-      ['3', 'false'],
+    expect(triggerFacts()).toMatchObject({ selected: '1', earlier: true })
+    expect((await listRows()).map(({ attempt, checked }) => [attempt, checked])).toEqual([
+      ['3', false],
+      ['2', false],
+      ['1', true],
     ])
     expect(rowStatuses()).toEqual(['passed', 'failed'])
 
-    await pick(3)
+    await pickFrom(3)
     await emit(testFinished(0, 'failed'), retryScheduled(0, 3, { previous: { outcome: 'failed' } }))
-    expect(itemFacts().map(([number, , checked]) => [number, checked])).toEqual([
-      ['1', 'false'],
-      ['2', 'false'],
-      ['3', 'false'],
-      ['4', 'true'],
-    ])
+    expect(triggerFacts()).toMatchObject({ selected: '4', outcome: 'running', earlier: false })
   })
 
   it("shows a suite's earlier attempt with each member's outcome", async () => {
     const failedPay = { failedTestIndex: 1, failedTestName: 'pay' }
+    const headers = () => qa('[data-member] h3').map((header) => header.textContent)
     await mount()
     await open()
     await emit(
@@ -1900,18 +1997,16 @@ describe('the live page keeps every attempt it has seen', () => {
       retryScheduled(1, 1, { ...failedPay, previous: { outcome: 'failed' } }),
     )
 
-    expect(qa('[data-attempts-block]')).toHaveLength(1)
-    expect(stepsPane().firstElementChild).toBe(q('[data-attempts-block]'))
-    expect(qa('[data-member-outcome]')).toHaveLength(0)
+    expect(paneParts()).toEqual(['attempts block', 'step list'])
+    expect(blockParts(stepsPane().firstElementChild!)).toEqual(['picker', 'announcement: '])
+    expect(headers()).toEqual(['sign in', 'pay'])
 
-    await pick(1)
-    const outcomes = qa('[data-member] [data-member-outcome]')
-    expect(outcomes.map((one) => one.getAttribute('data-member-outcome')))
-      .toEqual(['passed', 'failed'])
+    await pickFrom(1)
+    expect(headers()).toEqual(['sign inpassed', 'payfailed'])
     expect(rowStatuses()).toEqual(['passed', 'failed'])
   })
 
-  it("draws a retried unit's block inside the step list, above the unit's first member, when the run has several units", async () => {
+  it('heads a retried unit inside the step list when the roster has several tests', async () => {
     await mount()
     await open()
     await emit(
@@ -1927,33 +2022,48 @@ describe('the live page keeps every attempt it has seen', () => {
       testStarted(1, 'refund', 1),
     )
 
-    const unit = q('[data-attempt-unit="0"]')
-    expect(stepsPane().firstElementChild).not.toBe(q('[data-attempts-block]'))
-    expect(unit?.firstElementChild).toBe(q('[data-attempts-block]'))
-    expect(unit?.querySelector('[data-member="0"]')).not.toBeNull()
-    expect(unit?.querySelector('[data-member="1"]')).toBeNull()
-    expect(itemFacts()).toEqual([
-      ['1', 'failed', 'false'],
-      ['2', 'passed', 'true'],
+    expect(paneParts()).toEqual(['step list'])
+    const unit = q('[data-attempt-unit="0"]')!
+    const block = unit.firstElementChild!
+    expect(block.hasAttribute('data-attempts-block')).toBe(true)
+    expect(classesOf(block)).toEqual(expect.arrayContaining(['mt-3', 'flex-nowrap', 'border-y']))
+    expect(blockParts(block)).toEqual(['picker', 'announcement: '])
+    expect(qa('[data-attempt-unit="0"] [data-member]').map((m) => m.getAttribute('data-member')))
+      .toEqual(['0'])
+    expect(trigger().getAttribute('aria-label')).toBe('Attempts of pay')
+    expect(triggerFacts()).toMatchObject({ selected: '2', outcome: 'passed', earlier: false })
+    expect((await listRows()).map(({ attempt, parts }) => [attempt, parts.at(-1)])).toEqual([
+      ['2', ['passed']],
+      ['1', ['failed']],
     ])
-    expect(q('[data-attempt-switcher]')?.getAttribute('aria-label')).toBe('Attempts of pay')
   })
 
-  it('keeps a retried test\'s block and the focus in it at the head of the test while other tests still to start begin', async () => {
+  it('keeps the trigger and its focus as the test retries and the next test starts', async () => {
     await mount()
     await open()
     await emit(runStarted([0, 1, 2]), ...firstAttemptOfOneTest().slice(1), firstRetry())
-    const block = q('[data-attempts-block]')
-    const focused = item(2)
+    const focused = trigger()
     act(() => { focused.focus() })
 
+    await emit(testFinished(0, 'failed'), retryScheduled(0, 2, { previous: { outcome: 'failed' } }))
+    const afterRetry = {
+      sameTrigger: trigger() === focused,
+      focusKept: document.activeElement === focused,
+      selected: focused.getAttribute('data-attempt-selected'),
+    }
     await emit(testFinished(0, 'passed'), testStarted(1, 'refund', 1))
 
     expect({
-      sameBlock: q('[data-attempts-block]') === block,
+      afterRetry,
+      sameTrigger: trigger() === focused,
       focusKept: document.activeElement === focused,
-      atHeadOfTest: q('[data-attempt-unit="0"]')?.firstElementChild === block,
-    }).toEqual({ sameBlock: true, focusKept: true, atHeadOfTest: true })
+      headOfTest: q('[data-attempt-unit="0"] [data-attempts-block]')?.contains(focused),
+    }).toEqual({
+      afterRetry: { sameTrigger: true, focusKept: true, selected: '3' },
+      sameTrigger: true,
+      focusKept: true,
+      headOfTest: true,
+    })
   })
 
   it('places the block from the tests seen when the stream announced no roster', async () => {
@@ -1973,11 +2083,11 @@ describe('the live page keeps every attempt it has seen', () => {
       retryScheduled(0, 1, { previous: { outcome: 'failed' } }),
     )
 
-    await pick(1)
+    await pickFrom(1)
     expect(qa('[data-member-note]').map((one) => one.textContent)).toEqual([DID_NOT_RUN_NOTE])
   })
 
-  it('keeps the gap marker after missed events and draws no item for an attempt whose retry event was missed', async () => {
+  it('keeps the gap marker and lists only attempts whose retry event was read', async () => {
     classifyRunStreamCloseMock.mockResolvedValue({ kind: 'replay_floor', earliestAvailableSeq: 40 })
     await mount()
     await open()
@@ -1986,7 +2096,7 @@ describe('the live page keeps every attempt it has seen', () => {
     await emit(retryScheduled(0, 2, { previous: { outcome: 'failed' } }, 41))
 
     expect(q('[data-gap-marker]')).not.toBeNull()
-    expect(itemFacts().map(([number]) => number)).toEqual(['2', '3'])
+    expect((await listRows()).map(({ attempt }) => attempt)).toEqual(['3', '2'])
   })
 })
 
