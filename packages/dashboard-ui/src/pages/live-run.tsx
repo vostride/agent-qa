@@ -5,7 +5,12 @@ import { MonitorPlay, XCircle } from 'lucide-react'
 
 import { EmptyState } from '@/components/empty-state'
 import { LivePreview } from '@/components/live-preview/live-preview'
-import { StepList } from '@/components/live-run/step-list'
+import { StepList, type StepListUnit } from '@/components/live-run/step-list'
+import {
+  AttemptsBlock,
+  type AttemptSwitcherAttempt,
+} from '@/components/run-detail/attempt-switcher'
+import { FailureBanner } from '@/components/run-detail/failure-banner'
 import { RetrievalRungBanner } from '@/components/run-detail/retrieval-rung-banner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -15,15 +20,20 @@ import { getRunFaviconState, type RunFaviconState, useRunStatusFavicon } from '@
 import { t, useTranslation } from '@/i18n'
 import { ApiError, cancelRun, classifyRunStreamClose, fetchRun, openRunStream } from '@/lib/api'
 import type { RunRow } from '@/lib/api'
-import { formatPercent } from '@/lib/format'
+import { formatNumber, formatPercent } from '@/lib/format'
 import { rungBannerText } from '@/lib/knowledge-view'
 import { liveRunLayoutOf, liveRunPanelIds } from '@/lib/live-run-layout'
 import { watchedHandleOf } from '@/lib/live-run-watch'
 import { routes, type RunDetailNavigationState } from '@/lib/routes'
+import { attemptOutcome } from '@/lib/run-detail-view'
 import {
   createInitialRunStreamState,
+  DID_NOT_RUN_NOTE,
   markGap,
   reduceRunStream,
+  type EndedAttempt,
+  type LiveStepRow,
+  type MemberRow,
   type RemoteProgressLine,
   type RunStreamState,
 } from '@/lib/run-stream-reducer'
@@ -91,6 +101,87 @@ function remoteProgressRowText(
   return t('live.run.remoteProgressNamed', { tests: tests.join(', '), line })
 }
 
+// A unit the page has seen retried: its ended attempts and the attempt that started last.
+export interface LiveAttemptUnit {
+  handle: number
+  testIndexes: readonly number[]
+  ended: readonly EndedAttempt[]
+  attempts: readonly AttemptSwitcherAttempt[]
+  newest: number
+  newestRunning: boolean
+}
+
+function unitTestIndexes(state: RunStreamState, handle: number): number[] {
+  const indexes = new Set<number>([handle])
+  for (const ended of state.endedAttempts[handle] ?? []) {
+    for (const key of Object.keys(ended.members)) indexes.add(Number(key))
+  }
+  const suiteId = state.members[handle]?.suiteId
+  if (suiteId !== undefined) {
+    for (let index = handle + 1; state.members[index]?.suiteId === suiteId; index += 1) {
+      indexes.add(index)
+    }
+  }
+  return [...indexes].sort((a, b) => a - b)
+}
+
+// Items come only from attempts a seen retry event closed, so a missed one is never drawn.
+export function liveAttemptUnits(state: RunStreamState): LiveAttemptUnit[] {
+  return Object.entries(state.retries).map(([key, fact]) => {
+    const handle = Number(key)
+    const testIndexes = unitTestIndexes(state, handle)
+    const ended = state.endedAttempts[handle] ?? []
+    const endedItems = ended.map((entry) => {
+      const outcome = attemptOutcome(
+        Object.values(entry.members).map((member) => member.outcome),
+        false,
+      )
+      return { attempt: entry.attempt, ...(outcome === undefined ? {} : { outcome }) }
+    })
+    const outcome = attemptOutcome(
+      testIndexes.map((testIndex) => state.members[testIndex]?.outcome),
+      !state.terminal,
+    )
+    return {
+      handle,
+      testIndexes,
+      ended,
+      attempts: [
+        ...endedItems,
+        { attempt: fact.attempt, ...(outcome === undefined ? {} : { outcome }) },
+      ],
+      newest: fact.attempt,
+      newestRunning: outcome === 'running',
+    }
+  })
+}
+
+// An ended member that started no step did not run in that attempt.
+function endedMemberRow(member: MemberRow): MemberRow {
+  if (member.sawStepStarted || member.note !== undefined) return member
+  return { ...member, note: DID_NOT_RUN_NOTE }
+}
+
+// The running members and rows, with each unit's earlier attempt put in where one is selected.
+export function shownAttemptRows(
+  members: readonly MemberRow[],
+  steps: readonly LiveStepRow[],
+  earlier: readonly { testIndexes: readonly number[]; attempt: EndedAttempt }[],
+): { members: MemberRow[]; steps: LiveStepRow[] } {
+  if (earlier.length === 0) return { members: [...members], steps: [...steps] }
+  const replaced = new Set(earlier.flatMap((entry) => entry.testIndexes))
+  return {
+    members: [
+      ...members.filter((member) => !replaced.has(member.testIndex)),
+      ...earlier.flatMap((entry) => Object.values(entry.attempt.members).map(endedMemberRow)),
+    ].sort((a, b) => a.testIndex - b.testIndex),
+    steps: [
+      ...steps.filter((row) => !replaced.has(row.testIndex)),
+      ...earlier.flatMap((entry) => entry.attempt.steps),
+    ],
+  }
+}
+
 /** What the terminal band says beside the verdict. */
 export const RUN_ENDED_TEXT = () => t('live.run.ended')
 
@@ -119,6 +210,8 @@ export default function LiveRunPage() {
   const [fallbackRun, setFallbackRun] = useState<RunRow | null>(null)
   const [runMetaFailed, setRunMetaFailed] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
+  // Per unit handle, the earlier attempt the viewer picked; absent follows the newest attempt.
+  const [pickedAttempts, setPickedAttempts] = useState<Readonly<Record<number, number>>>({})
 
   // Resumes from the reducer's highest `lastSeq`, so an out-of-order delivery never walks it back.
   const resumeRef = useRef<number | undefined>(undefined)
@@ -243,6 +336,16 @@ export default function LiveRunPage() {
   }, [id, attachToken, onEvent])
 
   const members = useMemo(() => Object.values(state.members), [state.members])
+  const attemptUnits = useMemo(() => liveAttemptUnits(state), [state])
+
+  const handleAttemptPick = useCallback((unit: LiveAttemptUnit, attempt: number) => {
+    setPickedAttempts((previous) => {
+      const next = { ...previous }
+      if (attempt === unit.newest) delete next[unit.handle]
+      else next[unit.handle] = attempt
+      return next
+    })
+  }, [])
 
   // The ref holds the last watched handle, so a finished member is held until the next one starts.
   const watchedRef = useRef<number | undefined>(undefined)
@@ -300,10 +403,66 @@ export default function LiveRunPage() {
   const panelIds = liveRunPanelIds(layout)
   const stacked = layout === 'stacked'
 
+  const earlierOf = (unit: LiveAttemptUnit) => {
+    const picked = pickedAttempts[unit.handle]
+    return picked === undefined ? undefined : unit.ended.find((entry) => entry.attempt === picked)
+  }
+  const paneUnit = attemptUnits.length === 1
+    && members.every((member) => attemptUnits[0]!.testIndexes.includes(member.testIndex))
+    ? attemptUnits[0]
+    : undefined
+  const attemptsHead = (unit: LiveAttemptUnit, variant: 'pane' | 'tree') => {
+    const earlier = earlierOf(unit)
+    const name = variant === 'tree' && state.members[unit.handle]?.suiteId === undefined
+      ? state.members[unit.handle]?.name || undefined
+      : undefined
+    return (
+      <>
+        <AttemptsBlock
+          variant={variant}
+          handle={unit.handle}
+          attempts={unit.attempts}
+          {...(unit.newestRunning ? { runningAttempt: unit.newest } : {})}
+          selected={earlier?.attempt ?? unit.newest}
+          {...(name === undefined ? {} : { name })}
+          onPick={(attempt) => { handleAttemptPick(unit, attempt) }}
+          liveNote={earlier && unit.newestRunning
+            ? t('live.run.attempts.viewingEarlier', {
+                number: formatNumber(earlier.attempt + 1),
+                current: formatNumber(unit.newest + 1),
+              })
+            : undefined}
+        />
+        {earlier?.reason ? <FailureBanner summary={earlier.reason} /> : null}
+      </>
+    )
+  }
+  const shown = shownAttemptRows(
+    members,
+    state.steps,
+    attemptUnits.flatMap((unit) => {
+      const attempt = earlierOf(unit)
+      return attempt === undefined ? [] : [{ testIndexes: unit.testIndexes, attempt }]
+    }),
+  )
+  const listUnits: StepListUnit[] = paneUnit
+    ? []
+    : attemptUnits.map((unit) => ({
+        handle: unit.handle,
+        testIndexes: unit.testIndexes,
+        head: attemptsHead(unit, 'tree'),
+      }))
+
   const stepsPanel = (
     <ResizablePanel key="steps" id={panelIds.steps} defaultSize={stacked ? '55%' : 40} minSize={stacked ? '20%' : 20}>
       <section data-live-pane="steps" className="flex h-full min-h-0 min-w-[280px] flex-col overflow-y-auto">
-        <StepList members={members} steps={state.steps} terminal={state.terminal} />
+        {paneUnit && attemptsHead(paneUnit, 'pane')}
+        <StepList
+          members={shown.members}
+          steps={shown.steps}
+          terminal={state.terminal}
+          units={listUnits}
+        />
       </section>
     </ResizablePanel>
   )

@@ -94,3 +94,45 @@ describe('the live step list in another language', () => {
     expect(container.querySelector('[data-member-note]')?.textContent).toBe('held by the farm')
   })
 })
+
+describe("a retried unit's block in the live step list", () => {
+  const SUITE_MEMBERS: MemberRow[] = [
+    { testIndex: 0, name: 'sign in', sawStepStarted: true },
+    { testIndex: 1, name: 'pay', sawStepStarted: true },
+    { testIndex: 2, name: 'refund', sawStepStarted: false },
+  ]
+
+  function mountUnits(terminal = false): HTMLDivElement {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <StepList
+          members={SUITE_MEMBERS}
+          steps={[]}
+          terminal={terminal}
+          units={[{ handle: 0, testIndexes: [0, 1], head: <div data-unit-head /> }]}
+        />,
+      )
+    })
+    return container
+  }
+
+  it("draws the unit's head above its first member header, with its members under it and the others outside", () => {
+    const view = mountUnits()
+    const unit = view.querySelector('[data-attempt-unit="0"]')
+    expect(unit?.firstElementChild?.hasAttribute('data-unit-head')).toBe(true)
+    const inUnit = [...(unit?.querySelectorAll('[data-member]') ?? [])]
+    expect(inUnit.map((one) => one.getAttribute('data-member'))).toEqual(['0', '1'])
+    expect(view.querySelector('[data-member="2"]')?.closest('[data-attempt-unit]')).toBeNull()
+    expect(view.querySelectorAll('[data-unit-head]')).toHaveLength(1)
+    expect(view.querySelectorAll('h3')).toHaveLength(3)
+  })
+
+  it('draws the head even when no row has text yet', () => {
+    const view = mountUnits()
+    expect(view.querySelector('[data-steps-empty]')).toBeNull()
+    expect(view.querySelector('[data-unit-head]')).not.toBeNull()
+  })
+})

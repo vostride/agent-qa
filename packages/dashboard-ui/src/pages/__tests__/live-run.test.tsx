@@ -206,6 +206,27 @@ const subActionRecorded = (testIndex = 0, stepIndex = 0, subActionIndex = 0) =>
 const testFinished = (testIndex = 0, outcome = 'failed') =>
   envelope('testFinished', { testId: `t${String(testIndex)}`, testIndex, outcome, durationMs: 10 })
 
+const suiteMemberStarted = (testIndex: number, name: string, totalSteps?: number) =>
+  envelope('testStarted', {
+    testId: `t${String(testIndex)}`,
+    testIndex,
+    name,
+    totalSteps,
+    suiteId: 's1',
+  })
+
+const retryScheduled = (
+  testIndex: number,
+  attempt: number,
+  extra: Record<string, unknown> = {},
+  seq?: number,
+) =>
+  envelope(
+    'testRetryScheduled',
+    { testId: `t${String(testIndex)}`, testIndex, attempt, maxAttempts: 3, ...extra },
+    seq,
+  )
+
 const heartbeat = () => envelope('heartbeat', {})
 const verdict = (word = 'passed') => envelope('verdict', { verdict: word })
 const runFinished = () => envelope('runFinished', { status: 'passed', durationMs: 100 })
@@ -1693,6 +1714,23 @@ describe('below 768 px the page stacks with the preview on top', () => {
     }).toEqual({ flippedTo: 'vertical', backTo: 'horizontal', sameGroup: true, sameSteps: true, mints: 0 })
   })
 
+  it('keeps the attempts block first in the steps pane when the page stacks', async () => {
+    await mount()
+    await open()
+    await emit(
+      runStarted([0]),
+      testStarted(0, 'pay', 1),
+      testFinished(0, 'failed'),
+      retryScheduled(0, 1, { previous: { outcome: 'failed' } }),
+    )
+
+    await resizePage(400)
+    expect(group().getAttribute('data-orientation')).toBe('vertical')
+    expect(stepsPane().firstElementChild).toBe(q('[data-attempts-block]'))
+    await resizePage(1280)
+    expect(stepsPane().firstElementChild).toBe(q('[data-attempts-block]'))
+  })
+
   it('TWO-PANES-BOTH-LAYOUTS: exactly two [data-live-pane] docked, stacked and unmeasured', async () => {
     await mount()
     const unmeasured = { orientation: group().getAttribute('data-orientation'), panes: qa('[data-live-pane]').length }
@@ -1706,5 +1744,223 @@ describe('below 768 px the page stacks with the preview on top', () => {
       stacked: { orientation: 'vertical', panes: 2 },
       docked: { orientation: 'horizontal', panes: 2 },
     })
+  })
+})
+
+describe('the live page keeps every attempt it has seen', () => {
+  const REASON = 'Step 2/2: the total did not read 12.00'
+  const items = () => qa('[data-attempt-switcher] [data-attempt]')
+  const itemFacts = () =>
+    items().map((item) => [
+      item.getAttribute('data-attempt'),
+      item.getAttribute('data-attempt-outcome'),
+      item.getAttribute('aria-checked'),
+    ])
+  const item = (number: number): HTMLElement => {
+    const found = q(`[data-attempt-switcher] [data-attempt="${String(number)}"]`)
+    if (!(found instanceof HTMLElement)) throw new Error(`no item for attempt ${String(number)}`)
+    return found
+  }
+  const pick = async (number: number) => {
+    await act(async () => { item(number).click() })
+  }
+  const rowStatuses = () =>
+    [...stepsPane().querySelectorAll('li')].map((row) => row.getAttribute('data-step-status'))
+
+  const firstAttemptOfOneTest = () => [
+    runStarted([0]),
+    testStarted(0, 'pay', 2, ['open the cart', 'read the total']),
+    stepStarted(0, 0, 'open the cart'),
+    stepFinalized(0, 0, { status: 'passed' }),
+    stepStarted(0, 1, 'read the total'),
+    stepFinalized(0, 1, { status: 'failed' }),
+    testFinished(0, 'failed'),
+  ]
+  const firstRetry = () =>
+    retryScheduled(0, 1, { reason: REASON, previous: { outcome: 'failed', durationMs: 10 } })
+
+  it('draws no attempts block before a retry event', async () => {
+    await mount()
+    await open()
+    await emit(...firstAttemptOfOneTest())
+
+    expect(qa('[data-attempts-block]')).toHaveLength(0)
+    expect(qa('[data-attempt-switcher]')).toHaveLength(0)
+  })
+
+  it('draws the block first in the steps pane at the first retry, with attempt 2 running and selected and its rows pending', async () => {
+    await mount()
+    await open()
+    await emit(...firstAttemptOfOneTest(), firstRetry())
+
+    const block = q('[data-attempts-block]')
+    expect(stepsPane().firstElementChild).toBe(block)
+    const switcher = block?.querySelector('[data-attempt-switcher]')
+    expect(switcher?.getAttribute('data-attempt-switcher')).toBe('0')
+    expect(itemFacts()).toEqual([
+      ['1', 'failed', 'false'],
+      ['2', 'running', 'true'],
+    ])
+    expect(item(2).textContent).toBe('Attempt 2running')
+    expect(rowStatuses()).toEqual(['pending', 'pending'])
+    expect(q('[data-attempt-summary]')).toBeNull()
+  })
+
+  it('adds an item for each further retry, and the selection follows the newest attempt', async () => {
+    await mount()
+    await open()
+    await emit(...firstAttemptOfOneTest(), firstRetry())
+    await emit(
+      stepStarted(0, 0, 'open the cart'),
+      stepFinalized(0, 0, { status: 'failed' }),
+      testFinished(0, 'failed'),
+      retryScheduled(0, 2, { previous: { outcome: 'failed' } }),
+    )
+
+    expect(itemFacts()).toEqual([
+      ['1', 'failed', 'false'],
+      ['2', 'failed', 'false'],
+      ['3', 'running', 'true'],
+    ])
+  })
+
+  it('shows an earlier attempt picked by the viewer with its final rows, its failure and one line about the preview, and leaves the preview and the address alone', async () => {
+    await mount()
+    await open()
+    await emit(...firstAttemptOfOneTest(), firstRetry(), stepStarted(0, 0, 'open the cart'))
+    const preview = q('[data-live-pane="preview"]')?.outerHTML
+    const mints = fetchLiveUrlMock.mock.calls.length
+    const path = observedPath
+
+    await pick(1)
+
+    expect(itemFacts()).toEqual([
+      ['1', 'failed', 'true'],
+      ['2', 'running', 'false'],
+    ])
+    expect(rowStatuses()).toEqual(['passed', 'failed'])
+    const banner = stepsPane().querySelector('[data-failure-banner]')
+    expect(banner?.getAttribute('data-failure-banner-tone')).toBe('fail')
+    expect(banner?.querySelector('[data-failure-banner-text]')?.textContent).toBe(REASON)
+    const block = q('[data-attempts-block]')
+    expect(block?.nextElementSibling).toBe(banner)
+    expect(block?.textContent).toContain(
+      'Showing attempt 1. Attempt 2 is running, and the preview shows it.',
+    )
+    expect(q('[data-live-pane="preview"]')?.outerHTML).toBe(preview)
+    expect(fetchLiveUrlMock.mock.calls.length).toBe(mints)
+    expect(observedPath).toBe(path)
+    expect(navigateMock).not.toHaveBeenCalled()
+
+    await pick(2)
+    expect(rowStatuses()).toEqual(['running', 'pending'])
+    expect(stepsPane().querySelector('[data-failure-banner]')).toBeNull()
+    expect(block?.textContent).not.toContain('Showing attempt 1.')
+  })
+
+  it('keeps an earlier attempt the viewer picked when another attempt starts, and follows again once the newest is picked', async () => {
+    await mount()
+    await open()
+    await emit(...firstAttemptOfOneTest(), firstRetry())
+    await pick(1)
+    await emit(testFinished(0, 'failed'), retryScheduled(0, 2, { previous: { outcome: 'failed' } }))
+
+    expect(itemFacts().map(([number, , checked]) => [number, checked])).toEqual([
+      ['1', 'true'],
+      ['2', 'false'],
+      ['3', 'false'],
+    ])
+    expect(rowStatuses()).toEqual(['passed', 'failed'])
+
+    await pick(3)
+    await emit(testFinished(0, 'failed'), retryScheduled(0, 3, { previous: { outcome: 'failed' } }))
+    expect(itemFacts().map(([number, , checked]) => [number, checked])).toEqual([
+      ['1', 'false'],
+      ['2', 'false'],
+      ['3', 'false'],
+      ['4', 'true'],
+    ])
+  })
+
+  it("shows a suite's earlier attempt with each member's outcome", async () => {
+    const failedPay = { failedTestIndex: 1, failedTestName: 'pay' }
+    await mount()
+    await open()
+    await emit(
+      runStarted([0, 1]),
+      suiteMemberStarted(0, 'sign in', 1),
+      stepStarted(0, 0, 'sign in'),
+      stepFinalized(0, 0, { status: 'passed' }),
+      testFinished(0, 'passed'),
+      suiteMemberStarted(1, 'pay', 1),
+      stepStarted(1, 0, 'pay'),
+      stepFinalized(1, 0, { status: 'failed' }),
+      testFinished(1, 'failed'),
+      retryScheduled(0, 1, { ...failedPay, previous: { outcome: 'passed' } }),
+      retryScheduled(1, 1, { ...failedPay, previous: { outcome: 'failed' } }),
+    )
+
+    expect(qa('[data-attempts-block]')).toHaveLength(1)
+    expect(stepsPane().firstElementChild).toBe(q('[data-attempts-block]'))
+    expect(qa('[data-member-outcome]')).toHaveLength(0)
+
+    await pick(1)
+    const outcomes = qa('[data-member] [data-member-outcome]')
+    expect(outcomes.map((one) => one.getAttribute('data-member-outcome')))
+      .toEqual(['passed', 'failed'])
+    expect(rowStatuses()).toEqual(['passed', 'failed'])
+  })
+
+  it("draws a retried unit's block inside the step list, above the unit's first member, when the run has several units", async () => {
+    await mount()
+    await open()
+    await emit(
+      runStarted([0, 1]),
+      testStarted(0, 'pay', 1),
+      stepStarted(0, 0, 'pay'),
+      stepFinalized(0, 0, { status: 'failed' }),
+      testFinished(0, 'failed'),
+      retryScheduled(0, 1, { previous: { outcome: 'failed' } }),
+      stepStarted(0, 0, 'pay'),
+      stepFinalized(0, 0, { status: 'passed' }),
+      testFinished(0, 'passed'),
+      testStarted(1, 'refund', 1),
+    )
+
+    const unit = q('[data-attempt-unit="0"]')
+    expect(stepsPane().firstElementChild).not.toBe(q('[data-attempts-block]'))
+    expect(unit?.firstElementChild).toBe(q('[data-attempts-block]'))
+    expect(unit?.querySelector('[data-member="0"]')).not.toBeNull()
+    expect(unit?.querySelector('[data-member="1"]')).toBeNull()
+    expect(itemFacts()).toEqual([
+      ['1', 'failed', 'false'],
+      ['2', 'passed', 'true'],
+    ])
+    expect(q('[data-attempt-switcher]')?.getAttribute('aria-label')).toBe('Attempts of pay')
+  })
+
+  it('shows the did-not-run note for an ended attempt with no steps', async () => {
+    await mount()
+    await open()
+    await emit(
+      runStarted([0]),
+      testStarted(0, 'pay'),
+      retryScheduled(0, 1, { previous: { outcome: 'failed' } }),
+    )
+
+    await pick(1)
+    expect(qa('[data-member-note]').map((one) => one.textContent)).toEqual([DID_NOT_RUN_NOTE])
+  })
+
+  it('keeps the gap marker after missed events and draws no item for an attempt whose retry event was missed', async () => {
+    classifyRunStreamCloseMock.mockResolvedValue({ kind: 'replay_floor', earliestAvailableSeq: 40 })
+    await mount()
+    await open()
+    await emit(runStarted([0]), testStarted(0, 'pay', 1), envelope('heartbeat', {}, 12))
+    await fail(CLOSED)
+    await emit(retryScheduled(0, 2, { previous: { outcome: 'failed' } }, 41))
+
+    expect(q('[data-gap-marker]')).not.toBeNull()
+    expect(itemFacts().map(([number]) => number)).toEqual(['2', '3'])
   })
 })
