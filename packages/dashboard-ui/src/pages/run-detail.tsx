@@ -635,7 +635,7 @@ export default function RunDetailPage() {
     [analysis, analysisChip, detail, t],
   )
   // Moves scroll and focus only; `preventScroll` keeps focus from scrolling a second time.
-  const openVerdict = useCallback(() => {
+  const revealVerdict = useCallback(() => {
     const container: ParentNode = stepTreeScrollRef.current ?? document
     const target =
       container.querySelector<HTMLElement>('[data-verdict-block]')
@@ -724,6 +724,29 @@ export default function RunDetailPage() {
     if (openOnLastAttempt(testIndex, stepIndex)) return
     setSelection({ type: 'step', stepId: runDetailStepKey(testIndex, stepIndex) })
   }, [openOnLastAttempt, setSelection])
+
+  // The verdict is drawn on the last attempt only, so the door picks that first and reveals the
+  // verdict once the address names it.
+  const verdictBehind = useMemo(
+    () => attemptUnits.find(unit => selectedFor(unit) < unit.lastAttempt
+      && unit.testIndexes.some(index => analysisView.has(index))),
+    [attemptUnits, selectedFor, analysisView],
+  )
+  const [pendingVerdict, setPendingVerdict] = useState(false)
+  useEffect(() => { setPendingVerdict(false) }, [id])
+  const openVerdict = useCallback(() => {
+    if (verdictBehind === undefined) {
+      revealVerdict()
+      return
+    }
+    handleAttemptPick(verdictBehind.handle, verdictBehind.lastAttempt)
+    setPendingVerdict(true)
+  }, [verdictBehind, revealVerdict, handleAttemptPick])
+  useEffect(() => {
+    if (!pendingVerdict || verdictBehind !== undefined || pickPending) return
+    setPendingVerdict(false)
+    revealVerdict()
+  }, [pendingVerdict, verdictBehind, pickPending, revealVerdict])
 
   // Page state held by a hook, so `onMark` stays the one writer.
   const feedback = useRunFeedback({

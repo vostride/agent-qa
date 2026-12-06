@@ -813,6 +813,44 @@ describe('feedback under an earlier attempt', () => {
   })
 })
 
+describe("the header's verdict door under an earlier attempt", () => {
+  it('verdict door selects the last attempt and shows the verdict', async () => {
+    fetchRunDetailMock.mockResolvedValue(retriedTest('failed'))
+    fetchRunMock.mockResolvedValue(failedRun())
+    fetchRunAnalysisMock.mockResolvedValue(verdictOn(0))
+    const view = await renderAt('/runs/run-1?attempt=1')
+    expect(checkedAttempt(view)).toBe('1')
+    expect(view.querySelector('[data-verdict-block]')).toBeNull()
+
+    await click(view, '[data-navbar-verdict]')
+
+    expect(checkedAttempt(view)).toBe('2')
+    expect(params(view).has('attempt')).toBe(false)
+    expect(view.querySelector('[data-testid="location"]')?.getAttribute('data-navigation'))
+      .toBe('PUSH')
+    const block = view.querySelector('[data-verdict-block]')
+    expect(block).not.toBeNull()
+    expect(document.activeElement).toBe(block)
+    expect(block!.scrollIntoView).toHaveBeenCalledWith({ block: 'center', behavior: 'smooth' })
+  })
+
+  it('verdict door selects the last attempt of the unit holding the verdict only', async () => {
+    fetchRunDetailMock.mockResolvedValue(twoSuites())
+    fetchRunMock.mockResolvedValue(failedRun())
+    fetchRunAnalysisMock.mockResolvedValue(verdictOn(2))
+    const view = await renderAt('/runs/run-1?attempt=0:1&attempt=2:1')
+
+    await click(view, '[data-navbar-verdict]')
+
+    expect(checkedIn(view, 0)).toBe('1')
+    expect(checkedIn(view, 2)).toBe('2')
+    expect(params(view).getAll('attempt')).toEqual(['0:1'])
+    const block = view.querySelector('[data-member="2"] [data-verdict-block]')
+    expect(block).not.toBeNull()
+    expect(document.activeElement).toBe(block)
+  })
+})
+
 describe('the flaky marker under a selected attempt', () => {
   function headerFlakyTests(view: HTMLElement): string | null | undefined {
     return view.querySelector('[data-testid="run-navbar"]')?.getAttribute('data-flaky-tests')
