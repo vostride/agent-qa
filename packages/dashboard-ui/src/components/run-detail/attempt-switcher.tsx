@@ -55,13 +55,20 @@ export function AttemptSwitcher({
   const current =
     last && !attempts.some((entry) => entry.attempt === selected) ? last.attempt : selected
 
+  // Only the group's own row moves: scrollIntoView would also scroll the tree and the pane.
   useEffect(() => {
     const item = group.current?.querySelector<HTMLElement>(`[data-attempt="${current + 1}"]`)
-    item?.scrollIntoView?.({
-      inline: 'nearest',
-      block: 'nearest',
-      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-    })
+    const scroller = group.current?.parentElement
+    if (!item || !scroller) return
+    const overflow = getComputedStyle(scroller).overflowX
+    if (overflow !== 'auto' && overflow !== 'scroll') return
+    const box = scroller.getBoundingClientRect()
+    const at = item.getBoundingClientRect()
+    const left =
+      at.left < box.left ? at.left - box.left : at.right > box.right ? at.right - box.right : 0
+    if (left !== 0) {
+      scroller.scrollBy?.({ left, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
+    }
   }, [current, attempts.length])
 
   if (attempts.length < 2 || !last) return null

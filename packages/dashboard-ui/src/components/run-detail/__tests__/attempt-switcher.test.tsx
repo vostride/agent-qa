@@ -31,11 +31,36 @@ function mount(element: ReactElement): HTMLDivElement {
 }
 
 const scrolled = vi.fn()
+const slid = vi.fn()
+
+// jsdom loads no Tailwind: this is the one rule of the block's scroller the switcher reads.
+const scrollerRule = document.createElement('style')
+scrollerRule.textContent = '.overflow-x-auto { overflow-x: auto }'
+document.head.appendChild(scrollerRule)
 
 beforeEach(() => {
   scrolled.mockClear()
+  slid.mockClear()
   Element.prototype.scrollIntoView = scrolled
+  Element.prototype.scrollBy = slid
 })
+
+// jsdom lays nothing out: the scroller spans 100 to 300, and attempt n spans (n-1)*120 to n*120.
+function stubBoxes() {
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: Element,
+  ) {
+    const number = Number(this.getAttribute('data-attempt'))
+    const [left, right] =
+      number > 0
+        ? [(number - 1) * 120, number * 120]
+        : this.classList.contains('overflow-x-auto')
+          ? [100, 300]
+          : [0, 0]
+    const width = right - left
+    return { left, right, width, x: left, top: 0, bottom: 32, height: 32, y: 0 } as DOMRect
+  })
+}
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -287,28 +312,36 @@ describe('the attempts block', () => {
     expect(item.getAttribute('aria-label')).toBe('Attempt 1, failed')
   })
 
-  it('scrolls the selected item into view on mount and after each pick', () => {
+  it('brings the selected item into view by moving only its own sideways scroller', () => {
+    stubBoxes()
     const view = mount(<Page attempts={attempts('failed', 'failed', 'passed')} selected={2} />)
-    expect(scrolled).toHaveBeenLastCalledWith({
-      inline: 'nearest',
-      block: 'nearest',
-      behavior: 'smooth',
-    })
-    expect(scrolled.mock.contexts.at(-1)).toBe(items(view)[2])
+    const scroller = view.querySelector<HTMLElement>('[data-attempt-switcher]')!.parentElement
+    expect(slid.mock.calls).toEqual([[{ left: 60, behavior: 'smooth' }]])
+    expect(slid.mock.contexts).toEqual([scroller])
     act(() => {
       items(view)[0]!.click()
     })
-    expect(scrolled.mock.contexts.at(-1)).toBe(items(view)[0])
+    expect(slid).toHaveBeenLastCalledWith({ left: -100, behavior: 'smooth' })
+    expect(slid.mock.contexts.at(-1)).toBe(scroller)
+    act(() => {
+      items(view)[1]!.click()
+    })
+    expect(slid).toHaveBeenCalledTimes(2)
+    expect(scrolled).not.toHaveBeenCalled()
   })
 
-  it('scrolls without animation when the user asks for reduced motion', () => {
+  it('moves its sideways scroller without animation when the user asks for reduced motion', () => {
+    stubBoxes()
     vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true } as MediaQueryList)
-    mount(<Page />)
-    expect(scrolled).toHaveBeenLastCalledWith({
-      inline: 'nearest',
-      block: 'nearest',
-      behavior: 'auto',
-    })
+    mount(<Page attempts={attempts('failed', 'failed', 'passed')} selected={2} />)
+    expect(slid).toHaveBeenLastCalledWith({ left: 60, behavior: 'auto' })
+  })
+
+  it('moves nothing when no sideways scroller holds the switcher', () => {
+    stubBoxes()
+    mount(switcher({ attempts: attempts('failed', 'failed', 'passed'), selected: 2 }))
+    expect(slid).not.toHaveBeenCalled()
+    expect(scrolled).not.toHaveBeenCalled()
   })
 
   it('has a polite live region from first render, empty until a pick', () => {
