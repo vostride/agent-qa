@@ -986,19 +986,26 @@ describe('the flaky marker under a selected attempt', () => {
     return view.querySelector('[data-testid="run-navbar"]')?.getAttribute('data-flaky-tests')
   }
 
-  it("keeps the header's flaky count under every attempt, the row's on the last", async () => {
+  function rowBadge(view: HTMLElement, testIndex: number): Element | null {
+    return view.querySelector(`[data-member="${String(testIndex)}"] [data-member-outcome]`)
+  }
+
+  it("keeps the header's flaky count under every attempt, the row's flaky icon on the last", async () => {
     const view = await renderAt('/runs/run-1')
     expect(headerFlakyTests(view)).toBe('1')
-    expect(view.querySelector('[data-member="1"] [data-member-flaky]')).not.toBeNull()
+    expect(rowBadge(view, 1)?.getAttribute('data-member-outcome')).toBe('passed')
+    expect(rowBadge(view, 1)?.getAttribute('data-outcome-qualifier')).toBe('flaky')
 
     await pick(view, 1)
 
     expect(headerFlakyTests(view)).toBe('1')
-    expect(view.querySelector('[data-member-flaky]')).toBeNull()
+    expect(rowBadge(view, 1)?.getAttribute('data-member-outcome')).toBe('failed')
+    expect(rowBadge(view, 1)?.hasAttribute('data-outcome-qualifier')).toBe(false)
 
     await pick(view, 2)
 
-    expect(view.querySelector('[data-member="1"] [data-member-flaky]')).not.toBeNull()
+    expect(rowBadge(view, 1)?.getAttribute('data-member-outcome')).toBe('passed')
+    expect(rowBadge(view, 1)?.getAttribute('data-outcome-qualifier')).toBe('flaky')
   })
 })
 
