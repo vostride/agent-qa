@@ -1,4 +1,5 @@
-// Masks narration at rest, never `stepText`, `plannedAction` or `interpolatedVariables`.
+// Narration is masked at rest; an earlier attempt's steps and the re-run origin are masked whole.
+// The last attempt's `stepText`, `plannedAction` and `interpolatedVariables` stay exact.
 
 import type {
   CompletedRunHandoff,
