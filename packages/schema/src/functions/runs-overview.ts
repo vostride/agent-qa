@@ -182,9 +182,8 @@ export const RunOverviewRecordingSchema = z.union([
   }).strict(),
 ])
 
-/** One attempt of a test; `failedStep` is the first step of that attempt that did not pass. */
+// `attempt` is zero-based; `failedStep` is the first step of that attempt that did not pass.
 const RunOverviewAttemptSchema = z.object({
-  /** Zero-based. */
   attempt: index,
   outcome: RunTestDetailSchema.shape.outcome,
   failedStep: z.object({ stepIndex: index, text: RunOverviewTextSchema }).strict().optional(),

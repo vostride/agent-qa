@@ -29,16 +29,14 @@ export interface StepTreeFeedback {
   onOpenStep: (testIndex: number, stepIndex: number, opener: HTMLElement) => void
 }
 
-/** A retried unit of a run of several, drawn with its own switcher at its head. */
+// A retried unit of a run of several, drawn with its own switcher at its head. `selected` is
+// zero-based, `name` is the switcher's accessible name and its announcement, and `failure`, the
+// selected attempt's failure sentence, is drawn only below the unit's last attempt.
 export interface StepTreeAttemptUnit {
   readonly unit: RunDetailUnitView
-  /** Zero-based. */
   readonly selected: number
-  /** The switcher's accessible name and its announcement. */
   readonly name: string
-  /** Shown at the head of the block for a suite; a plain test shows none. */
   readonly suiteName?: string
-  /** The selected attempt's failure sentence, drawn only below the unit's last attempt. */
   readonly failure?: string
 }
 

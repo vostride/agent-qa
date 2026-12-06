@@ -174,13 +174,10 @@ export interface RunTestDetail {
     rationale: string
   }
   infrastructure?: InfrastructureOutcome
-  /**
-   * Every attempt in order, the last included; absent when the test ran once or its run was
-   * recorded before attempts were listed. The last entry has no step count, its steps being the
-   * test's own.
-   */
+  // Every attempt in order, numbered from zero, the last included; absent when the test ran once
+  // or its run was recorded before attempts were listed. The last entry has no step count, its
+  // steps being the test's own.
   attempts?: {
-    /** Zero-based. */
     attempt: number
     outcome: MemberTestOutcome
     stepCount?: number

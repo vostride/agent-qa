@@ -60,12 +60,11 @@ export interface RunDetailGroup {
   readonly steps: readonly RunDetailStepGroup[]
 }
 
-/** A member's row in one attempt is joined on its handle plus the attempt. */
 function attemptKey(testIndex: number, attempt: number): string {
   return `${String(testIndex)} ${String(attempt)}`
 }
 
-/** A unit's handle to the zero-based attempt picked for it; a unit not in it shows its last. */
+// A unit's handle to the zero-based attempt picked for it; a unit not in it shows its last.
 export type AttemptSelection = ReadonlyMap<number, number>
 
 function groupMember(
@@ -196,7 +195,7 @@ export function groupRunDetail(
 
 // ------------------------------- attempts ---------------------------------
 
-/** The one word for an attempt of a unit: a member outcome, or `running` on the live page. */
+// `running` is the live page's word only.
 export type AttemptOutcome = MemberTestOutcome | 'running'
 
 const ATTEMPT_OUTCOME_ORDER = [
@@ -218,7 +217,7 @@ export function attemptOutcome(
 }
 
 export interface RunDetailAttemptView {
-  /** Zero-based; a label adds one. */
+  // Zero-based; a label adds one.
   readonly attempt: number
   readonly outcome?: AttemptOutcome
   readonly durationMs?: number
@@ -229,7 +228,6 @@ export interface RunDetailUnitView {
   readonly handle: number
   readonly name?: string
   readonly testIndexes: readonly number[]
-  /** In attempt order. */
   readonly attempts: readonly RunDetailAttemptView[]
   readonly lastAttempt: number
 }
@@ -280,7 +278,7 @@ export function runDetailUnits(projection: RunDetailProjection): RunDetailUnitVi
 
 // --------------------------------- flaky ----------------------------------
 
-/** A flaky member's failed attempts, zero-based; empty on a run that kept no earlier attempt. */
+// A flaky member's failed attempts, zero-based; empty on a run that kept no earlier attempt.
 export interface MemberFlakiness {
   readonly failedAttempts: readonly number[]
 }
@@ -326,7 +324,6 @@ export function flakyPhrase({ failedAttempts }: MemberFlakiness): string {
 
 // --------------------------- the attempt address --------------------------
 
-/** The run page's address key for a unit's picked attempt. */
 export const ATTEMPT_PARAM = 'attempt'
 
 type AttemptUnit = Pick<RunDetailUnitView, 'handle' | 'attempts' | 'lastAttempt'>
@@ -350,14 +347,10 @@ function keptAttemptFromNumber(unit: AttemptUnit, digits: string): number | unde
 const BARE_ATTEMPT_VALUE = /^\d+$/
 const UNIT_ATTEMPT_VALUE = /^(\d+):(\d+)$/
 
-/**
- * Read the `attempt` values of the run page's address.
- *
- * IT NEVER THROWS AND IT NEVER GUESSES. A value that names no kept attempt leaves its unit on the
- * last attempt, which is also what a value naming the last attempt does. A bare number is read only
- * when the run has exactly one retried unit, and `<handle>:<number>` only when it has several. The
- * first value naming a kept attempt of a unit decides it.
- */
+// Never throws and never guesses. A value that names no kept attempt leaves its unit on the last
+// attempt, which is also what a value naming the last attempt does. A bare number is read only
+// when the run has exactly one retried unit, and `<handle>:<number>` only when it has several. The
+// first value naming a kept attempt of a unit decides it.
 export function parseAttemptSelection(
   values: readonly string[],
   units: readonly AttemptUnit[],

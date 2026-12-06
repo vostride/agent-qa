@@ -5,7 +5,7 @@ import type { StepEvidence } from './step-evidence'
 import type { Verdict } from '../verdict/verdict'
 
 export interface PerTestAttempt {
-  /** Zero-based. */
+  // Zero-based.
   attempt: number
   outcome: MemberTestOutcome
   durationMs?: number
