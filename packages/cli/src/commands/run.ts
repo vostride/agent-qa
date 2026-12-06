@@ -5311,6 +5311,7 @@ export async function produceDirectRunMembers(
         video: memberSettings.video,
         modelProfiles: { planner: plannerDeclared, verifier: verifierDeclared },
         onEvidenceContext: ctx.setEvidenceContext,
+        keepEarlierAttempt: ctx.keepEarlierAttempt,
         beginAttempt,
         endAttempt,
         // A capture that fails makes the test failed, and its video is settled on that result.

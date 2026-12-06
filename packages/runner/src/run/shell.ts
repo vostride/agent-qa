@@ -392,6 +392,9 @@ export function startRun(config: RunConfig): RunSession {
               bus.publish('runWarning', { code, message: mask(message) })
             })
           },
+          keepEarlierAttempt(entry) {
+            (earlierAttemptSlots[i] ??= []).push(entry)
+          },
           ...(failure !== undefined
             ? {
                 rerun: {

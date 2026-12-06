@@ -236,6 +236,7 @@ export interface MemberRunConfig {
   beginAttempt?: (attempt: number) => Promise<AttemptStart>
   // Runs after every attempt that began, once its video is settled; a throw is ignored.
   endAttempt?: (attempt: number, result: TestResult) => Promise<void>
+  keepEarlierAttempt?: (entry: EarlierAttempt) => void
   plannerConfig?: PlannerConfig
   logger?: LoopLogger
   logCapture?: { console?: boolean; network?: boolean }
@@ -1200,7 +1201,11 @@ export async function runMemberTest(
 
     // Detached, so a later attempt cannot change what this one kept.
     const { earlierAttempts: _earlier, ...ended } = result
-    earlierAttempts.push({ attempt, outcome, result: structuredClone({ ...ended, recording: entry }) })
+    const kept: EarlierAttempt = {
+      attempt, outcome, result: structuredClone({ ...ended, recording: entry }),
+    }
+    earlierAttempts.push(kept)
+    config.keepEarlierAttempt?.(kept)
 
     previousFailureSummary = result.failureSummary || undefined
     previous = {

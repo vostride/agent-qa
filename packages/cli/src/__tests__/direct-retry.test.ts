@@ -128,6 +128,7 @@ interface RunOptions {
   // Registry entries that replace the default ones, such as an Android target.
   readonly registry?: Record<string, unknown>
   readonly hooks?: readonly HookDefinition[]
+  readonly allowFrameworkError?: boolean
 }
 
 function writeTest(fileName: string, { name, use, setup, teardown }: TestShape) {
@@ -197,9 +198,11 @@ async function runFiles(tests: readonly TestShape[], options: RunOptions = {}) {
     },
     onSession: session => produced.bindSession(session),
   })
+  let frameworkError: unknown
   try {
     await core.execute({})
-    expect(produced.takeFrameworkError()).toBeUndefined()
+    frameworkError = produced.takeFrameworkError()
+    if (options.allowFrameworkError !== true) expect(frameworkError).toBeUndefined()
   } finally {
     await produced.finalize?.()
   }
@@ -207,7 +210,7 @@ async function runFiles(tests: readonly TestShape[], options: RunOptions = {}) {
   produced.onMemberSnapshot?.((snapshot) => {
     places.push((snapshot.config?.runtime as { place?: unknown } | undefined)?.place)
   })
-  return { places }
+  return { places, frameworkError }
 }
 
 function remember(memory: WorkingMemoryPort | undefined, key: string) {
@@ -361,6 +364,31 @@ it("reopens a single Android test's app for its retry, and tells it the app's da
   expect(boundary.fresh).toHaveBeenCalledOnce()
   expect(boundary.handed.map(({ freshStart }) => freshStart)).toEqual(['app-reset'])
   expect(boundary.results[0]).toMatchObject({ status: 'passed', retryCount: 1 })
+})
+
+it('keeps the first attempt in the handoff of a test run on its own whose second attempt throws', async () => {
+  boundary.onStep = () => ({ success: false, error: 'first attempt fails' })
+  boundary.fresh.mockImplementation(async () => {
+    throw new Error('the fresh start broke')
+  })
+  const { frameworkError } = await runFiles([{ name: 'Retried', use: { retries: 1 } }], {
+    allowFrameworkError: true,
+  })
+  expect(frameworkError).toEqual(new Error('the fresh start broke'))
+  const runsDir = join(root, '.agent-qa', 'runs')
+  const handoffs = readdirSync(runsDir, { recursive: true, encoding: 'utf8' })
+    .filter(file => file.endsWith('handoff.json'))
+  expect(handoffs).toHaveLength(1)
+  const handoff = JSON.parse(readFileSync(join(runsDir, handoffs[0]!), 'utf8')) as {
+    tests: Array<{ outcome: string; attempts?: Array<{ attempt: number; outcome: string; steps?: unknown[] }> }>
+  }
+  const [test] = handoff.tests
+  expect(test?.outcome).toBe('failed')
+  expect(test?.attempts?.map(({ attempt, outcome }) => ({ attempt, outcome }))).toEqual([
+    { attempt: 0, outcome: 'failed' },
+    { attempt: 1, outcome: 'failed' },
+  ])
+  expect(test?.attempts?.[0]?.steps).toHaveLength(1)
 })
 
 it('starts no fresh attempt for a test with no retries', async () => {

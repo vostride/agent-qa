@@ -19,7 +19,7 @@ import type {
   RunArtifactFinalizeInput,
   RemoteProgressPayload,
 } from '@vostride/agent-qa-schema'
-import type { TestResult } from '../result.js'
+import type { EarlierAttempt, TestResult } from '../result.js'
 import type { EvidenceArtifactStorePort, LoopEventEmitPort, SecretRedactorPort } from '../loop/ports.js'
 import type { HookDefinition, HookResult } from '../hooks/types.js'
 import type { LiveStreamCapability, RuntimeAuthStateConfig } from '@vostride/agent-qa-ctrl/adapter'
@@ -161,6 +161,8 @@ export interface MemberTestRunContext {
   rerun?: MemberRerun
   // Records a masked `runWarning` on the run and changes no result; absent on a host with no shell.
   warn?(code: string, message: string): void
+  // An attempt this member's own loop ended; the shell holds it whatever settles the member.
+  keepEarlierAttempt?(entry: EarlierAttempt): void
 }
 
 // The attempt a member runs again in, and where its own latest run failed.
