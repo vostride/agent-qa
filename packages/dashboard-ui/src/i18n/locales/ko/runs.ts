@@ -60,7 +60,7 @@ export default {
   'runs.table.starting': '시작하는 중…',
   'runs.table.verifyRun': '검증 실행',
   'runs.table.verifyRunHint': '작성 중 검증으로 시작한 실행입니다. 학습에는 사용하지 않습니다.',
-  'runs.table.flakyHint_other': '테스트 {{count}}개가 실패한 뒤 재시도에서 통과함',
+  'runs.table.flakyHint_other': '불안정: 테스트 {{count}}개가 실패한 뒤 재시도에서 통과함',
   'runs.table.noResults': '결과가 없습니다.',
   'runs.table.showing': '전체 {{total}}개 중 {{start}}–{{end}}',
   'runs.table.noRuns': '실행이 없습니다',

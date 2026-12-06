@@ -60,7 +60,7 @@ export default {
   'runs.table.starting': '開始中…',
   'runs.table.verifyRun': '検証用の実行',
   'runs.table.verifyRunHint': 'テスト作成時の検証で開始されました。学習には使われません。',
-  'runs.table.flakyHint_other': '{{count}}件のテストが失敗後、再試行で成功',
+  'runs.table.flakyHint_other': '不安定：{{count}}件のテストが失敗後、再試行で成功',
   'runs.table.noResults': '結果がありません。',
   'runs.table.showing': '{{total}}件中{{start}}～{{end}}件を表示',
   'runs.table.noRuns': '実行が見つかりません',

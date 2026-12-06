@@ -25,6 +25,7 @@ import {
 import { ArrowUpDown, ChevronDown, ChevronRight, Plus, SlidersHorizontal, Trash } from "lucide-react"
 
 import { ElapsedTimer } from "@/components/elapsed-timer"
+import { OutcomeBadge } from "@/components/outcome-badge"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -61,12 +62,7 @@ import {
   type AttributeValueSuggestion,
   type RunRow,
 } from "@/lib/api"
-import {
-  getRunStatusDescriptor,
-  getStatusBadgeClassName,
-  runStatusClass,
-  statusBadgeLook,
-} from "@/lib/status"
+import { normalizeRunStatus, outcomeBadgeLook, runStatusClass } from "@/lib/status"
 import { cn, formatDate, formatDateShort, formatDuration } from "@/lib/utils"
 
 export type SuiteRunRow = RunRow & { tests?: RunRow[] }
@@ -433,28 +429,30 @@ function AttributeFilterControl({
   )
 }
 
-function StatusBadge({ status }: { status: string }) {
-  const descriptor = getRunStatusDescriptor(status)
-  return (
-    <Badge className={getStatusBadgeClassName(descriptor.tone)}>
-      {descriptor.label}
-    </Badge>
-  )
-}
-
-// A marker beside the status, never a status of its own: the tabs and filters read the status.
-function FlakyBadge({ count, focusable }: { count: number; focusable: boolean }) {
+// The tabs and filters read the run's own status; the badge only draws it.
+function RunOutcomeBadge({
+  status,
+  flakyTests,
+  focusable,
+}: {
+  status: string
+  flakyTests: number
+  focusable: boolean
+}) {
   const { t } = useTranslation()
-  const { label, ...look } = statusBadgeLook("flaky")
+  const normalized = normalizeRunStatus(status)
+  const word = normalized === "unknown" ? status : normalized
+  const flaky = flakyTests > 0
+  // Only a badge with an icon is a tooltip trigger, so only it takes the row's tab stop.
+  const { qualifier } = outcomeBadgeLook(word, { flaky })
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Badge data-run-flaky {...look} tabIndex={focusable ? 0 : -1} onKeyDown={stopRowKeys}>
-          {label}
-        </Badge>
-      </TooltipTrigger>
-      <TooltipContent side="top">{t("runs.table.flakyHint", { count })}</TooltipContent>
-    </Tooltip>
+    <OutcomeBadge
+      status={word}
+      flaky={flaky}
+      hint={flaky ? [t("runs.table.flakyHint", { count: flakyTests })] : []}
+      side="top"
+      {...(qualifier ? { tabIndex: focusable ? 0 : -1, onKeyDown: stopRowKeys } : {})}
+    />
   )
 }
 
@@ -979,10 +977,11 @@ export function RunsTable({
 
                         <TableCell className={getCellClassName("status", false)}>
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                            <StatusBadge status={run.status} />
-                            {(run.flakyTests ?? 0) > 0 && (
-                              <FlakyBadge count={run.flakyTests ?? 0} focusable={rowIsActive} />
-                            )}
+                            <RunOutcomeBadge
+                              status={run.status}
+                              flakyTests={run.flakyTests ?? 0}
+                              focusable={rowIsActive}
+                            />
                             {isSuite && childTests.length > 0 && (
                               <span className="text-[11px] text-muted-foreground/80 tabular-nums">
                                 {passedCount}/{childTests.length}
@@ -1085,10 +1084,11 @@ export function RunsTable({
 
                             <TableCell className={getCellClassName("status", true)}>
                               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                                <StatusBadge status={child.status} />
-                                {childIsFlaky(run, child) && (
-                                  <FlakyBadge count={1} focusable={childIsActive} />
-                                )}
+                                <RunOutcomeBadge
+                                  status={child.status}
+                                  flakyTests={childIsFlaky(run, child) ? 1 : 0}
+                                  focusable={childIsActive}
+                                />
                               </div>
                             </TableCell>
 

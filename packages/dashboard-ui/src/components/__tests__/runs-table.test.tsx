@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { RunsTable, type SuiteRunRow, type VisibleRunRow } from "@/components/runs-table"
 import type { RunMemberSummary } from "@/lib/api"
-import { statusBadgeLook } from "@/lib/status"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -769,8 +768,9 @@ describe("the runs table's badge, tab stops and truncated cells", () => {
   })
 })
 
-describe("the runs list marks a run that holds a flaky test", () => {
+describe("the runs list says a run's outcome in one badge", () => {
   const single = runs[1]!
+  const HEALED = "Healed: a cached or recorded path failed, and agent-qa repaired it"
 
   function statusCellOf(view: HTMLDivElement, id: string): HTMLElement {
     const heads = Array.from(view.querySelectorAll("thead th"))
@@ -779,6 +779,16 @@ describe("the runs list marks a run that holds a flaky test", () => {
     const cell = (row?.querySelectorAll("td")[index] ?? null) as HTMLElement | null
     expect(cell, `the status cell of ${id}`).not.toBeNull()
     return cell!
+  }
+
+  function badgeIn(cell: HTMLElement): HTMLElement {
+    const badges = cell.querySelectorAll<HTMLElement>('[data-slot="badge"]')
+    expect(badges.length, "the badges in the status cell").toBe(1)
+    return badges[0]!
+  }
+
+  function hintOf(cell: HTMLElement): string[] {
+    return Array.from(cell.querySelectorAll(".sr-only > .block")).map((block) => block.textContent ?? "")
   }
 
   function loginMember(flaky: boolean): RunMemberSummary {
@@ -793,38 +803,66 @@ describe("the runs list marks a run that holds a flaky test", () => {
     }
   }
 
-  it("shows a Flaky badge after a run's status badge, with its hint", async () => {
+  it("reads a passed run holding one flaky test as Passed with the flaky icon, and its hint", async () => {
     const { view } = await renderTable({ tableRuns: [{ ...single, flakyTests: 1 }] })
     const cell = statusCellOf(view, single.id)
-    const badge = cell.querySelector<HTMLElement>("[data-run-flaky]")
-    const look = statusBadgeLook("flaky")
+    const badge = badgeIn(cell)
 
-    expect(badge?.textContent).toBe(look.label)
-    for (const cls of (look.className ?? "").split(" ")) expect(badge?.className).toContain(cls)
-    const row = cell.firstElementChild
-    expect(row?.firstElementChild?.textContent).toBe("Passed")
-    expect([...(row?.children ?? [])].indexOf(badge!)).toBe(1)
-    expect(cell.querySelector("[data-tooltip-content]")?.textContent).toBe(
-      "1 test failed, then passed on a retry",
-    )
+    expect(badge.textContent, "the badge's word").toBe("Passed")
+    expect(badge.getAttribute("data-outcome-qualifier")).toBe("flaky")
+    expect(badge.firstElementChild?.tagName.toLowerCase(), "the icon comes first").toBe("svg")
+    expect(hintOf(cell)).toEqual(["Flaky: 1 test failed, then passed on a retry"])
   })
 
   it("says how many tests were flaky in the plural", async () => {
     const { view } = await renderTable({ tableRuns: [{ ...single, flakyTests: 2 }] })
 
-    expect(statusCellOf(view, single.id).querySelector("[data-tooltip-content]")?.textContent).toBe(
-      "2 tests failed, then passed on a retry",
-    )
+    expect(hintOf(statusCellOf(view, single.id))).toEqual([
+      "Flaky: 2 tests failed, then passed on a retry",
+    ])
   })
 
-  it("shows no Flaky badge on a run with no flaky test", async () => {
-    const { view } = await renderTable({ tableRuns: [single] })
+  it("reads a passed run with no flaky test as a plain Passed that takes no tab stop", async () => {
+    const { view } = await renderTable({ selectedRunId: single.id, tableRuns: [single] })
+    const cell = statusCellOf(view, single.id)
+    const badge = badgeIn(cell)
 
-    expect(view.querySelector("[data-run-flaky]")).toBeNull()
-    expect(view.textContent).not.toContain("passed on a retry")
+    expect(badge.textContent).toBe("Passed")
+    expect(badge.hasAttribute("data-outcome-qualifier")).toBe(false)
+    expect(badge.hasAttribute("tabindex"), "the plain badge's tabindex").toBe(false)
+    expect(hintOf(cell)).toEqual([])
   })
 
-  it("wraps the marker under the status badge and keeps the Status column's width", async () => {
+  it("reads a healed run as Passed with the healed icon, its hint the healed sentence", async () => {
+    const { view } = await renderTable({ tableRuns: [{ ...single, status: "healed" }] })
+    const cell = statusCellOf(view, single.id)
+    const badge = badgeIn(cell)
+
+    expect(badge.textContent).toBe("Passed")
+    expect(badge.getAttribute("data-outcome-qualifier")).toBe("healed")
+    expect(hintOf(cell)).toEqual([HEALED])
+  })
+
+  it("reads a healed run holding a flaky test with the flaky icon, the flaky sentence then the healed", async () => {
+    const { view } = await renderTable({ tableRuns: [{ ...single, status: "healed", flakyTests: 1 }] })
+    const cell = statusCellOf(view, single.id)
+
+    expect(badgeIn(cell).getAttribute("data-outcome-qualifier")).toBe("flaky")
+    expect(hintOf(cell)).toEqual(["Flaky: 1 test failed, then passed on a retry", HEALED])
+  })
+
+  it("reads a failed run holding a flaky test as Failed with no icon", async () => {
+    const { view } = await renderTable({ tableRuns: [{ ...single, status: "failed", flakyTests: 1 }] })
+    const cell = statusCellOf(view, single.id)
+    const badge = badgeIn(cell)
+
+    expect(badge.textContent).toBe("Failed")
+    expect(badge.hasAttribute("data-outcome-qualifier")).toBe(false)
+    expect(badge.querySelector("svg")).toBeNull()
+    expect(hintOf(cell)).toEqual([])
+  })
+
+  it("keeps the cell's wrapping row and the Status column's width", async () => {
     const { view } = await renderTable({ tableRuns: [{ ...single, flakyTests: 1 }] })
     const cell = statusCellOf(view, single.id)
     const classes = (cell.firstElementChild?.className ?? "").split(/\s+/)
@@ -835,36 +873,63 @@ describe("the runs list marks a run that holds a flaky test", () => {
     expect(cell.className.split(/\s+/)).toContain("w-[clamp(112px,13cqw,136px)]")
   })
 
-  it("shows the Flaky badge on a failed run beside a status badge reading Failed", async () => {
-    const failed = { ...single, status: "failed", flakyTests: 1 }
-    const { view } = await renderTable({ tableRuns: [failed] })
-    const row = statusCellOf(view, single.id).firstElementChild
+  it("puts a suite's count after its badge", async () => {
+    const suite: SuiteRunRow = {
+      ...runs[0]!,
+      status: "passed",
+      members: [loginMember(true)],
+      flakyTests: 1,
+    }
+    const { view } = await renderTable({ tableRuns: [suite] })
+    const cell = statusCellOf(view, "suite_run_1")
+    const badge = badgeIn(cell)
+    const count = Array.from(cell.querySelectorAll("span")).find((span) => span.textContent === "1/1")
 
-    expect(row?.firstElementChild?.textContent).toBe("Failed")
-    expect(row?.querySelector("[data-run-flaky]")).not.toBeNull()
+    expect(badge.getAttribute("data-outcome-qualifier")).toBe("flaky")
+    expect(count, "the suite's count").toBeDefined()
+    expect(badge.compareDocumentPosition(count!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  it("shows the Flaky badge on a suite's child row whose member is flaky", async () => {
+  it("draws the flaky icon on a suite's child row whose test is flaky, with the hint for one test", async () => {
     const suite: SuiteRunRow = { ...runs[0]!, members: [loginMember(true)], flakyTests: 1 }
     const { view } = await renderTable({
       tableRuns: [suite],
       expandedSuites: new Set(["suite_run_1"]),
     })
+    const cell = statusCellOf(view, "child_run_1")
 
-    expect(statusCellOf(view, "child_run_1").querySelector("[data-run-flaky]")).not.toBeNull()
-    expect(
-      statusCellOf(view, "child_run_1").querySelector("[data-tooltip-content]")?.textContent,
-    ).toBe("1 test failed, then passed on a retry")
+    expect(badgeIn(cell).getAttribute("data-outcome-qualifier")).toBe("flaky")
+    expect(hintOf(cell)).toEqual(["Flaky: 1 test failed, then passed on a retry"])
   })
 
-  it("shows no Flaky badge on a suite's child row whose member is not flaky", async () => {
+  it("draws the healed icon on a suite's child row whose test healed", async () => {
+    const suite: SuiteRunRow = {
+      ...runs[0]!,
+      members: [loginMember(false)],
+      tests: [{ ...runs[0]!.tests![0]!, status: "healed" }],
+    }
+    const { view } = await renderTable({
+      tableRuns: [suite],
+      expandedSuites: new Set(["suite_run_1"]),
+    })
+    const cell = statusCellOf(view, "child_run_1")
+    const badge = badgeIn(cell)
+
+    expect(badge.textContent).toBe("Passed")
+    expect(badge.getAttribute("data-outcome-qualifier")).toBe("healed")
+    expect(hintOf(cell)).toEqual([HEALED])
+  })
+
+  it("reads a suite's child row whose test is not flaky as a plain Passed", async () => {
     const suite: SuiteRunRow = { ...runs[0]!, members: [loginMember(false)] }
     const { view } = await renderTable({
       tableRuns: [suite],
       expandedSuites: new Set(["suite_run_1"]),
     })
+    const badge = badgeIn(statusCellOf(view, "child_run_1"))
 
-    expect(view.querySelector("[data-run-flaky]")).toBeNull()
+    expect(badge.textContent).toBe("Passed")
+    expect(badge.hasAttribute("data-outcome-qualifier")).toBe(false)
   })
 
   it("takes the row's tab stop on the active row only; its keys never open the run", async () => {
@@ -876,8 +941,7 @@ describe("the runs list marks a run that holds a flaky test", () => {
       tableRuns: [flaky, other],
       onOpenRun,
     })
-    const badge = () =>
-      statusCellOf(view, single.id).querySelector<HTMLElement>("[data-run-flaky]")!
+    const badge = () => badgeIn(statusCellOf(view, single.id))
     expect(badge().getAttribute("tabindex")).toBe("0")
 
     for (const key of ["Enter", " "]) {

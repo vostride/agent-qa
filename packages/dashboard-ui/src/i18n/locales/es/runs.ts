@@ -69,8 +69,9 @@ export default {
   'runs.table.verifyRun': 'Ejecución de verificación',
   'runs.table.verifyRunHint':
     'Iniciada por la verificación al redactar una prueba. No se usa para el aprendizaje.',
-  'runs.table.flakyHint_one': '{{count}} prueba falló y luego se aprobó en un reintento',
-  'runs.table.flakyHint_other': '{{count}} pruebas fallaron y luego se aprobaron en un reintento',
+  'runs.table.flakyHint_one': 'Inestable: {{count}} prueba falló y luego se aprobó en un reintento',
+  'runs.table.flakyHint_other':
+    'Inestable: {{count}} pruebas fallaron y luego se aprobaron en un reintento',
   'runs.table.noResults': 'Sin resultados.',
   'runs.table.showing': 'Mostrando {{start}}-{{end}} de {{total}}',
   'runs.table.noRuns': 'No se encontraron ejecuciones',

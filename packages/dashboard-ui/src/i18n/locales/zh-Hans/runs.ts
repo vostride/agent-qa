@@ -60,7 +60,7 @@ export default {
   'runs.table.starting': '正在启动…',
   'runs.table.verifyRun': '验证运行',
   'runs.table.verifyRunHint': '由编写时的验证启动，不用于学习。',
-  'runs.table.flakyHint_other': '{{count}} 个测试失败后在重试中通过',
+  'runs.table.flakyHint_other': '不稳定：{{count}} 个测试失败后在重试中通过',
   'runs.table.noResults': '无结果。',
   'runs.table.showing': '显示第 {{start}}-{{end}} 条，共 {{total}} 条',
   'runs.table.noRuns': '未找到运行',
