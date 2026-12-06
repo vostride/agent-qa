@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
-import type { KeyboardEvent } from 'react'
+import { useState, type KeyboardEvent, type ReactNode } from 'react'
 
 import { LIVE_STEP_GLYPHS } from '@/components/live-step-row'
 import {
@@ -137,5 +137,57 @@ export function AttemptPicker({
         })}
       </SelectContent>
     </Select>
+  )
+}
+
+export interface AttemptsBlockProps extends AttemptPickerProps {
+  readonly variant: 'pane' | 'tree'
+  readonly unitName?: string
+  readonly trailing?: ReactNode
+}
+
+const BLOCK_CHROME: Record<AttemptsBlockProps['variant'], string> = {
+  pane: 'flex-wrap border-b',
+  tree: 'mt-3 flex-nowrap border-y border-border/60 bg-muted/15',
+}
+
+export function AttemptsBlock({
+  variant,
+  unitName,
+  trailing,
+  onPick,
+  ...picker
+}: AttemptsBlockProps) {
+  const { t } = useTranslation()
+  const [announced, setAnnounced] = useState<number>()
+  if (picker.attempts.length < 2) return <>{trailing}</>
+  const number = announced === undefined ? undefined : formatNumber(announced + 1)
+
+  return (
+    <div
+      data-attempts-block
+      className={cn('flex shrink-0 items-center gap-2 px-3 py-2', BLOCK_CHROME[variant])}
+    >
+      {unitName && (
+        <span title={unitName} className="min-w-0 truncate text-xs font-medium text-foreground">
+          {unitName}
+        </span>
+      )}
+      <AttemptPicker
+        {...picker}
+        onPick={(attempt) => {
+          setAnnounced(attempt)
+          onPick(attempt)
+        }}
+      />
+      {trailing}
+      <span role="status" aria-live="polite" className="sr-only">
+        {number === undefined
+          ? ''
+          : picker.name
+            ? t('runDetail.attempts.showingFor', { number, name: picker.name })
+            : t('runDetail.attempts.showing', { number })}
+      </span>
+    </div>
   )
 }

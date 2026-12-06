@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // `data-*` attributes carry raw words, not labels, because DOM cells address the built bundle.
 
-import { act, createElement, type ReactElement } from 'react'
+import { act, createElement, useState, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -9,8 +9,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LIVE_STEP_GLYPHS } from '@/components/live-step-row'
 import {
   AttemptPicker,
+  AttemptsBlock,
   type AttemptPickerAttempt,
   type AttemptPickerProps,
+  type AttemptsBlockProps,
 } from '@/components/run-detail/attempt-picker'
 import { formatDuration } from '@/lib/utils'
 
@@ -340,5 +342,115 @@ describe('the attempt picker', () => {
     const event = press(triggerOf(view), key, init)
     expect(event.defaultPrevented).toBe(false)
     expect(onPick).not.toHaveBeenCalled()
+  })
+})
+
+function Block(props: Partial<AttemptsBlockProps>) {
+  const [selected, setSelected] = useState(2)
+  return (
+    <AttemptsBlock
+      variant="pane"
+      handle={0}
+      attempts={THREE}
+      selected={selected}
+      onPick={setSelected}
+      {...props}
+    />
+  )
+}
+
+function blockOf(view: HTMLElement): HTMLElement {
+  const block = view.querySelector<HTMLElement>('[data-attempts-block]')
+  expect(block, 'the attempts block').not.toBeNull()
+  return block!
+}
+
+function liveRegion(block: HTMLElement): HTMLElement {
+  const region = block.querySelector<HTMLElement>('[role="status"]')
+  expect(region, 'the live region').not.toBeNull()
+  return region!
+}
+
+describe('the attempts block', () => {
+  it('is one row: the unit name, the trigger, the trailing content and the live region', () => {
+    const view = mount(
+      <Block unitName="checkout suite" trailing={<span data-member-filter="">filter</span>} />,
+    )
+    const block = blockOf(view)
+    for (const word of ['flex', 'shrink-0', 'items-center', 'gap-2', 'px-3', 'py-2']) {
+      expect(block.classList.contains(word), word).toBe(true)
+    }
+    const parts = [...block.children]
+    expect(
+      parts.map((part) =>
+        part.hasAttribute('data-attempt-switcher')
+          ? 'trigger'
+          : part.hasAttribute('data-member-filter')
+            ? 'trailing'
+            : part.getAttribute('role') === 'status'
+              ? 'live region'
+              : 'name',
+      ),
+    ).toEqual(['name', 'trigger', 'trailing', 'live region'])
+    const name = parts[0]!
+    expect(name.textContent).toBe('checkout suite')
+    expect(name.getAttribute('title')).toBe('checkout suite')
+    for (const word of ['min-w-0', 'truncate', 'text-xs', 'font-medium', 'text-foreground']) {
+      expect(name.classList.contains(word), word).toBe(true)
+    }
+  })
+
+  it('has a polite live region from first render, empty until a pick', () => {
+    const region = liveRegion(blockOf(mount(<Block />)))
+    expect(region.getAttribute('aria-live')).toBe('polite')
+    expect(region.classList.contains('sr-only')).toBe(true)
+    expect(region.textContent).toBe('')
+  })
+
+  it('announces a pick of another attempt', () => {
+    const view = mount(<Block />)
+    choose(openList(view)[2]!)
+    expect(liveRegion(blockOf(view)).textContent).toBe('Showing attempt 1')
+    expect(triggerOf(view).getAttribute('data-attempt-selected')).toBe('1')
+  })
+
+  it('names the suite in the announcement when the picker has a name', () => {
+    const view = mount(<Block name="checkout suite" />)
+    choose(openList(view)[2]!)
+    expect(liveRegion(blockOf(view)).textContent).toBe('Showing attempt 1 of checkout suite')
+  })
+
+  it('announces nothing for a pick of the selected attempt', () => {
+    const onPick = vi.fn()
+    const view = mount(<Block onPick={onPick} />)
+    choose(openList(view)[0]!)
+    expect(liveRegion(blockOf(view)).textContent).toBe('')
+    expect(onPick).not.toHaveBeenCalled()
+  })
+
+  it('takes the pane chrome, which may wrap, or the tree chrome, which does not', () => {
+    const pane = blockOf(mount(<Block variant="pane" />))
+    for (const word of ['border-b', 'flex-wrap']) {
+      expect(pane.classList.contains(word), word).toBe(true)
+    }
+    act(() => {
+      root?.render(<Block variant="tree" />)
+    })
+    const tree = blockOf(container!)
+    for (const word of ['mt-3', 'border-y', 'border-border/60', 'bg-muted/15', 'flex-nowrap']) {
+      expect(tree.classList.contains(word), word).toBe(true)
+    }
+  })
+
+  it('draws the trailing content alone for a unit with one attempt, and nothing without it', () => {
+    const one = [THREE[2]!]
+    const view = mount(
+      <Block attempts={one} trailing={<span data-member-filter="">filter</span>} />,
+    )
+    expect(view.innerHTML).toBe('<span data-member-filter="">filter</span>')
+    act(() => {
+      root?.render(<Block attempts={one} />)
+    })
+    expect(container!.innerHTML).toBe('')
   })
 })
