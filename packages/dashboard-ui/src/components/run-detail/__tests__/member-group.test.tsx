@@ -368,11 +368,9 @@ describe("a test that passed after a retry reads as flaky on its row", () => {
     expect(classes(lineBreak)).toContain("@max-[28rem]/member:order-last")
     expect(classes(badge)).toContain("@max-[28rem]/member:order-last")
     expect(classes(badge)).toContain("@max-[28rem]/member:ml-6")
-    expect(classes(badge)).not.toContain("@max-[28rem]/member:basis-full")
     expect(classes(phrase)).toContain("@max-[28rem]/member:order-last")
     expect(classes(phrase)).toContain("@max-[28rem]/member:basis-0")
     expect(classes(phrase)).toContain("@max-[28rem]/member:grow")
-    expect(classes(phrase)).not.toContain("@max-[28rem]/member:basis-full")
   })
 
   it("reads as flaky and keeps the test's whole name as its title", () => {

@@ -122,17 +122,18 @@ describe('the attempt switcher', () => {
       for (const word of ['h-8', 'gap-1', 'px-2', 'text-xs', 'shrink-0', 'focus-visible:z-10']) {
         expect(item.classList.contains(word)).toBe(true)
       }
-      expect(item.className).toContain('data-[state=on]:bg-primary/10')
-      expect(item.className).toContain('data-[state=on]:text-foreground')
-      expect(item.className).toContain('data-[state=on]:inset-ring-1')
-      expect(item.className).toContain('data-[state=on]:inset-ring-primary/30')
       for (const word of ['focus-visible:ring-[3px]', 'focus-visible:ring-ring/50']) {
         expect(item.classList.contains(word)).toBe(true)
       }
-      const selectedRing = [...item.classList].filter((word) =>
-        word.startsWith('data-[state=on]:ring'),
+      const selectedLook = [...item.classList].filter((word) =>
+        word.startsWith('data-[state=on]:'),
       )
-      expect(selectedRing).toEqual([])
+      expect(selectedLook.sort()).toEqual([
+        'data-[state=on]:bg-primary/10',
+        'data-[state=on]:inset-ring-1',
+        'data-[state=on]:inset-ring-primary/30',
+        'data-[state=on]:text-foreground',
+      ])
     }
   })
 
