@@ -62,12 +62,13 @@ export function infrastructureLabel(outcome: InfrastructureOutcome | undefined):
   return ` (infrastructure: ${INFRASTRUCTURE_WORDS[outcome.cause] ?? outcome.cause})`
 }
 
-// A suite publishes its retry for every member and names the one whose failure started it; a test
-// run on its own names none, and its event's reason and ended outcome are its own.
+// The event's own ended outcome decides, so in a suite every member that failed counts, a
+// quarantined one too, not only the member the event names. An event with no ended outcome is a
+// record from before and is read by the name it gives.
 export function retryEndsFailedAttempt(payload: TestRetryScheduledPayload): boolean {
-  if (payload.failedTestIndex !== undefined) return payload.testIndex === payload.failedTestIndex
   const outcome = payload.previous?.outcome
-  return outcome === undefined || outcome === 'failed' || outcome === 'timeout'
+  if (outcome !== undefined) return outcome === 'failed' || outcome === 'timeout'
+  return payload.failedTestIndex === undefined || payload.testIndex === payload.failedTestIndex
 }
 
 // `handler` attaches to the session bus; `flush` is awaited after `session.done`.

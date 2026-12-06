@@ -7,6 +7,7 @@ import type {
   RunEventEnvelope,
   RunEventType,
   StepStartedPayload,
+  TestRetryScheduledPayload,
 } from '@vostride/agent-qa-schema'
 
 import {
@@ -868,6 +869,54 @@ describe('the console when a suite starts again', () => {
     )
     expect(output).toContain('Tests:  1 of 3 passed, 1 flaky · 1 quarantined failure\n')
     expect(output.split(`  ✗ Login ${QUARANTINE_TEST_ANNOTATION}\n`)).toHaveLength(2)
+  })
+
+  const quarantinedLoginFailsBesideCart: SuiteAttemptsOptions = {
+    attempts: [
+      ['failed', 'failed', 'skipped'],
+      ['passed', 'passed', 'passed'],
+    ],
+    failedTestIndex: 1,
+    failureSummary: (member) => `${member} could not finish`,
+  }
+  const quarantinedLogin = [
+    { ...QUARANTINED_CHECKOUT, filePath: 'tests/login.yaml', testName: 'Login' },
+  ]
+
+  it('counts a quarantined member that failed and then passed as flaky, beside the member the retry names', () => {
+    const output = render(quarantinedLoginFailsBesideCart, quarantinedLogin)
+    expect(output).toContain(
+      'Flaky tests:\n'
+      + '  ✓ Login failed in attempt 1 at step 2 (Login step 2): Login could not finish\n'
+      + '  ✓ Cart failed in attempt 1 at step 2 (Cart step 2): Cart could not finish\n'
+      + 'Tests:  1 of 3 passed, 2 flaky\n',
+    )
+    expect(output).not.toContain('Checkout failed in attempt')
+    expect(retryLines(output)).toEqual([
+      '↻ "Cart" failed: Cart could not finish. Running the suite again, attempt 2 of 2.',
+    ])
+  })
+
+  it('counts only the member a retry names when its events say nothing of the ended attempt', () => {
+    const capture = createCapture()
+    const reporter = createConsoleReporter({
+      colors: COLOURS_OFF,
+      env: {},
+      write: capture.write,
+      quarantined: quarantinedLogin,
+    })
+    for (const envelope of buildSuiteAttemptsStream(quarantinedLoginFailsBesideCart)) {
+      if (envelope.type !== 'testRetryScheduled') {
+        reporter.handler(envelope)
+        continue
+      }
+      const { previous: _previous, ...payload } = envelope.payload as TestRetryScheduledPayload
+      reporter.handler({ ...envelope, payload } as RunEventEnvelope)
+    }
+    const output = capture.output()
+    expect(output).toContain('Tests:  2 of 3 passed, 1 flaky\n')
+    expect(output).not.toContain('Login failed in attempt')
+    expect(output).toContain('  ✓ Cart failed in attempt 1 at step 2 (Cart step 2): Cart could not finish\n')
   })
 
   it('prints no suite line when a single test retries', () => {

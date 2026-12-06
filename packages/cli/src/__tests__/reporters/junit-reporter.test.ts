@@ -271,6 +271,28 @@ describe('JUnit for a test that failed in an earlier attempt', () => {
     expect(testcases(xml).map((each) => each.split('<flakyFailure ').length - 1)).toEqual([0, 0, 1])
   })
 
+  it('gives each member that failed in the ended attempt its own flakyFailure, the quarantined one included', async () => {
+    const xml = await junitOf(
+      buildSuiteAttemptsStream({
+        attempts: [
+          ['failed', 'failed', 'skipped'],
+          ['passed', 'passed', 'passed'],
+        ],
+        failedTestIndex: 1,
+        failureSummary: (member) => `${member} could not finish`,
+      }),
+    )
+    const [login, cart, checkout] = testcases(xml)
+    expect(login).toContain('<flakyFailure message="Login could not finish" type="TestFailure">')
+    expect(login).toContain('<stackTrace>Attempt: 1\nTest: Login\nFile: tests/login.yaml\n')
+    expect(login?.split('<flakyFailure ')).toHaveLength(2)
+    expect(cart).toContain('<flakyFailure message="Cart could not finish" type="TestFailure">')
+    expect(cart).toContain('<stackTrace>Attempt: 1\nTest: Cart\nFile: tests/cart.yaml\n')
+    expect(cart?.split('<flakyFailure ')).toHaveLength(2)
+    expect(checkout).not.toContain('flakyFailure')
+    expect(xml).toContain('<testsuites name="agent-qa" tests="3" failures="0" skipped="0"')
+  })
+
   it('gives a test run on its own one flakyFailure per failed attempt, in attempt order', async () => {
     const xml = await junitOf(buildSingleTestAttemptsStream({ attempts: ['failed', 'failed', 'passed'] }))
     const flaky = [...xml.matchAll(/<flakyFailure message="([^"]*)" type="TestFailure">/gu)]

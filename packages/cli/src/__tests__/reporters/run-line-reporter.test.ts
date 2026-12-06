@@ -311,6 +311,21 @@ describe('createRunLineReporter', () => {
     expect(messages[1]?.split('\n')[0]).toMatch(/^✗ Shop · 1 of 3 failed, 1 flaky · \S+$/u)
   })
 
+  it('counts a quarantined member that failed and then passed as flaky, beside the member the retry names', () => {
+    const { messages, feed } = record()
+    feed(
+      buildSuiteAttemptsStream({
+        attempts: [
+          ['failed', 'failed', 'skipped'],
+          ['passed', 'passed', 'passed'],
+        ],
+        failedTestIndex: 1,
+      }),
+    )
+    expect(messages).toHaveLength(2)
+    expect(messages[1]).toMatch(/^✓ Shop · 1 of 3 passed, 2 flaky · \S+$/u)
+  })
+
   it('names a test that failed again on the last attempt once', () => {
     const { messages, feed } = record()
     feed(

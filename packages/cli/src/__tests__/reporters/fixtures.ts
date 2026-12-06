@@ -223,8 +223,8 @@ export interface SuiteAttemptsOptions {
   infrastructure?: InfrastructureOutcome
   // Carried by every failed member of every attempt but the last.
   earlierInfrastructure?: InfrastructureOutcome
-  // A failed member's sentence and the retry's reason.
-  failureSummary?: string
+  // A failed member's sentence, or one per member name; the retry's reason is the named member's.
+  failureSummary?: string | ((member: string) => string)
 }
 
 const SUITE_FAILURE_SUMMARY = 'Expected the order total\nsee the screenshot'
@@ -247,7 +247,9 @@ export function buildSuiteAttemptsStream(options: SuiteAttemptsOptions): RunEven
   const env = (type: RunEventType, payload: object): RunEventEnvelope =>
     ({ seq: seq++, ts: 1_000 + seq, runId: 'run-suite-attempts', type, payload }) as RunEventEnvelope
   const members = options.members ?? SUITE_MEMBER_NAMES
-  const summary = options.failureSummary ?? SUITE_FAILURE_SUMMARY
+  const sentence = options.failureSummary ?? SUITE_FAILURE_SUMMARY
+  const summary = (member: string): string =>
+    typeof sentence === 'function' ? sentence(member) : sentence
   const envelopes: RunEventEnvelope[] = [
     env('runStarted', runStartedEnvelope({ tier: 'suite', key: 'shop' }, members.length)),
   ]
@@ -318,7 +320,7 @@ export function buildSuiteAttemptsStream(options: SuiteAttemptsOptions): RunEven
           testIndex,
           outcome,
           durationMs: 1_000 * (testIndex + 1) + 100 * attempt,
-          ...(failed ? { failureSummary: infrastructure?.message ?? summary } : {}),
+          ...(failed ? { failureSummary: infrastructure?.message ?? summary(name) } : {}),
           ...(infrastructure === undefined ? {} : { infrastructure }),
         } satisfies TestFinishedPayload),
       )
@@ -333,7 +335,7 @@ export function buildSuiteAttemptsStream(options: SuiteAttemptsOptions): RunEven
           testIndex,
           attempt: attempt + 1,
           maxAttempts: options.attempts.length,
-          reason: summary,
+          reason: summary(members[failedTestIndex] ?? ''),
           failedTestIndex,
           failedTestName: members[failedTestIndex],
           previous: { outcome: outcomes[testIndex] ?? 'passed' },
