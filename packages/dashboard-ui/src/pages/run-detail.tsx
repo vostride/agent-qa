@@ -42,7 +42,6 @@ import {
   ATTEMPT_PARAM,
   MEMBER_FILTER_ALL,
   RUN_DETAIL_UNAVAILABLE_LABEL,
-  attemptSummaryLine,
   filterGroups,
   flakyMembers,
   groupRunDetail,
@@ -58,7 +57,7 @@ import {
   type AttemptSelection,
   type RunDetailUnitView,
 } from "@/lib/run-detail-view"
-import { AttemptsBlock } from "@/components/run-detail/attempt-switcher"
+import { AttemptsBlock } from "@/components/run-detail/attempt-picker"
 import { projectPostProcessingView } from "@/lib/post-processing-view"
 import { bannerRung, projectKnowledgeView, type StepAddress, type StepRefContext } from "@/lib/knowledge-view"
 import { projectAnalysisView, type OnMark, type MarkDenial } from "@/lib/analysis-view"
@@ -630,8 +629,6 @@ export default function RunDetailPage() {
         : !carriesAttempt && selected === unit.lastAttempt
     })
   }, [allExecutionLogs, attemptUnits, attemptUnit, unitOfMember, selectedFor])
-  const selectedAttemptView = attemptUnit?.attempts.find(entry => entry.attempt === selectedAttempt)
-  const attemptSummary = selectedAttemptView ? attemptSummaryLine(selectedAttemptView) : undefined
   const { groups, ready: mediaDurationsReady, decodedDurations } = useRecordingDurations(recordedGroups, id ?? '')
   const visibleGroups = useMemo(() => filterGroups(groups, memberFilter), [groups, memberFilter])
   // The op's bytes and the chip word, joined to member handles. The page composes no sentence.
@@ -1215,6 +1212,29 @@ export default function RunDetailPage() {
     )
   }
 
+  // One member filter that fetches nothing, absent on a single-member run. It shares the pane's
+  // toolbar row with the attempt picker of a run of one retried unit.
+  const memberFilterControl = hasMemberChrome ? (
+    <Select
+      value={memberFilter === MEMBER_FILTER_ALL ? MEMBER_FILTER_ALL : String(memberFilter)}
+      onValueChange={handleMemberFilterChange}
+    >
+      <SelectTrigger className="min-w-40 flex-1 h-8 text-xs" data-member-filter>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={MEMBER_FILTER_ALL}>
+          {t('runDetail.page.allTestsCount', { count: groups.length })}
+        </SelectItem>
+        {groups.map(({ member }) => (
+          <SelectItem key={member.testIndex} value={String(member.testIndex)}>
+            {memberDisplayName(member)}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  ) : undefined
+
   return (
     <TooltipProvider>
       {lightboxSha && <PlayerLightbox runId={run.id} sha={lightboxSha} open onOpenChange={open => { if (!open) setLightboxSha(null) }} returnFocus={citationOpener.current} />}
@@ -1260,32 +1280,11 @@ export default function RunDetailPage() {
                   attempts={attemptUnit.attempts}
                   selected={selectedAttempt}
                   onPick={(attempt) => handleAttemptPick(attemptUnit.handle, attempt)}
-                  summary={attemptSummary}
-                  earlierNote={onEarlierAttempt ? t('runDetail.attempts.earlierNote') : undefined}
+                  trailing={memberFilterControl}
                 />
-              ) : null}
-
-              {/* One member filter that fetches nothing, absent on a single-member run. */}
-              {hasMemberChrome ? (
-                <div className="border-b px-3 py-2 shrink-0">
-                  <Select
-                    value={memberFilter === MEMBER_FILTER_ALL ? MEMBER_FILTER_ALL : String(memberFilter)}
-                    onValueChange={handleMemberFilterChange}
-                  >
-                    <SelectTrigger className="w-full h-8 text-xs" data-member-filter>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={MEMBER_FILTER_ALL}>
-                        {t('runDetail.page.allTestsCount', { count: groups.length })}
-                      </SelectItem>
-                      {groups.map(({ member }) => (
-                        <SelectItem key={member.testIndex} value={String(member.testIndex)}>
-                          {memberDisplayName(member)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+              ) : memberFilterControl ? (
+                <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2">
+                  {memberFilterControl}
                 </div>
               ) : null}
 

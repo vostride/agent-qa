@@ -137,17 +137,13 @@ vi.mock('@/components/ui/tooltip', () => ({
   TooltipTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
   TooltipContent: ({ children }: { children: ReactNode }) => <>{children}</>,
 }))
-vi.mock('@/components/ui/select', () => ({
-  Select: ({ children }: { children: ReactNode }) => (
-    <div data-testid="member-select">{children}</div>
-  ),
-  SelectTrigger: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  SelectValue: () => <span>member filter</span>,
-  SelectContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  SelectItem: ({ children, value }: { children: ReactNode; value: string }) => (
-    <div data-select-item={value}>{children}</div>
-  ),
-}))
+if (!Element.prototype.hasPointerCapture) {
+  Element.prototype.hasPointerCapture = () => false
+}
+if (!Element.prototype.releasePointerCapture) {
+  Element.prototype.releasePointerCapture = () => {}
+}
+
 vi.mock('@/components/ui/resizable', () => ({
   ResizablePanelGroup: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   ResizablePanel: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -330,16 +326,57 @@ function panels(view: HTMLElement): HTMLElement {
   return view.querySelector<HTMLElement>('[data-testid="tab-panels"]')!
 }
 
+function pickerTrigger(view: HTMLElement): HTMLElement {
+  const trigger = view.querySelector<HTMLElement>('[data-attempt-switcher]')
+  expect(trigger, 'the picker trigger').not.toBeNull()
+  return trigger!
+}
+
 function checkedAttempt(view: HTMLElement): string | null | undefined {
-  return view.querySelector('[data-attempt][aria-checked="true"]')?.getAttribute('data-attempt')
+  return view.querySelector('[data-attempt-switcher]')?.getAttribute('data-attempt-selected')
+}
+
+async function press(target: HTMLElement, key: string) {
+  await act(async () => {
+    target.focus()
+    target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  })
+  await flushRender()
+}
+
+// Rows exist only while the list is open, in a portal under the body.
+async function openList(trigger: HTMLElement): Promise<HTMLElement[]> {
+  await press(trigger, 'Enter')
+  return [...document.body.querySelectorAll<HTMLElement>('[role="option"]')]
+}
+
+async function pickFrom(trigger: HTMLElement, number: number) {
+  const row = (await openList(trigger)).find(
+    (option) => option.getAttribute('data-attempt') === String(number),
+  )
+  expect(row, `the row of attempt ${String(number)}`).toBeDefined()
+  await press(row!, 'Enter')
 }
 
 async function pick(view: HTMLElement, number: number) {
-  const item = view.querySelector<HTMLButtonElement>(`[data-attempt="${String(number)}"]`)!
-  await act(async () => {
-    item.click()
-  })
-  await flushRender()
+  await pickFrom(pickerTrigger(view), number)
+}
+
+// What the attempts block holds, in order.
+function blockParts(block: Element): string[] {
+  return [...block.children].map((child) =>
+    child.hasAttribute('data-attempt-switcher')
+      ? 'picker'
+      : child.hasAttribute('data-member-filter')
+        ? 'member filter'
+        : child.getAttribute('role') === 'status'
+          ? `announcement: ${child.textContent ?? ''}`
+          : child.outerHTML,
+  )
+}
+
+function classesOf(element: Element): string[] {
+  return element.className.split(/\s+/)
 }
 
 function memberOutcomes(view: HTMLElement): (string | null)[] {
@@ -426,16 +463,63 @@ afterEach(() => {
 })
 
 describe('the run page of a run with one retried unit', () => {
-  it('draws one attempts block first in the tree pane, above the member filter', async () => {
+  it("draws the picker first in the pane's toolbar row, the member filter after it", async () => {
     const view = await renderAt('/runs/run-1')
 
     const blocks = view.querySelectorAll('[data-attempts-block]')
     expect(blocks).toHaveLength(1)
     const block = blocks[0]!
-    const filter = view.querySelector('[data-testid="member-select"]')!
     expect(block.parentElement?.firstElementChild).toBe(block)
-    expect(block.compareDocumentPosition(filter) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(classesOf(block)).toEqual(expect.arrayContaining(['border-b', 'shrink-0']))
+    expect(blockParts(block)).toEqual(['picker', 'member filter', 'announcement: '])
+    expect(classesOf(block.querySelector('[data-member-filter]')!))
+      .toEqual(expect.arrayContaining(['min-w-40', 'flex-1', 'h-8', 'text-xs']))
     expect(checkedAttempt(view)).toBe('2')
+    expect(pickerTrigger(view).textContent).toContain('Latest')
+  })
+
+  it('keeps the member filter of a run with no retried unit in that row alone', async () => {
+    const run = retriedSuite()
+    delete run.earlierAttempts
+    delete run.units
+    run.members = run.members.map((member) => ({ ...member, attempts: 1, attempt: 0 }))
+    fetchRunDetailMock.mockResolvedValue(run)
+
+    const view = await renderAt('/runs/run-1')
+
+    const filter = view.querySelector('[data-member-filter]')!
+    const row = filter.parentElement!
+    expect(row.parentElement?.firstElementChild).toBe(row)
+    expect(row.getAttributeNames()).toEqual(['class'])
+    expect(classesOf(row)).toEqual(expect.arrayContaining([
+      'flex', 'flex-wrap', 'items-center', 'gap-2', 'border-b', 'shrink-0',
+    ]))
+    expect([...row.children]).toEqual([filter])
+    expect(classesOf(filter)).toEqual(expect.arrayContaining(['min-w-40', 'flex-1']))
+  })
+
+  it('marks an earlier attempt on the trigger after a pick and keeps focus on it', async () => {
+    const view = await renderAt('/runs/run-1')
+
+    await pick(view, 1)
+
+    const trigger = pickerTrigger(view)
+    expect(trigger.getAttribute('data-attempt-selected')).toBe('1')
+    expect(trigger.getAttribute('data-attempt-earlier')).toBe('')
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it("puts an earlier attempt's sentence right under the block, the tree under it", async () => {
+    fetchRunMock.mockResolvedValue(failedRun())
+    const view = await renderAt('/runs/run-1')
+
+    await pick(view, 1)
+
+    const block = view.querySelector('[data-attempts-block]')!
+    const banner = block.nextElementSibling!
+    expect(banner.querySelector('[data-failure-banner-text]')?.textContent).toBe('no pay button')
+    expect(banner.getAttribute('data-failure-banner-tone')).toBe('fail')
+    expect(banner.nextElementSibling?.hasAttribute('data-scroll-area')).toBe(true)
   })
 
   it('keeps the block out of the tree that scrolls', async () => {
@@ -557,28 +641,31 @@ describe('the address of a run left and come back to', () => {
   })
 })
 
-describe("the selected attempt's summary line", () => {
-  it('says the time and tokens of the selected attempt, and follows the pick', async () => {
+describe('what the attempts block holds', () => {
+  it('holds the picker and the member filter on the last and on an earlier attempt', async () => {
     const view = await renderAt('/runs/run-1')
-    const summary = () => view.querySelector<HTMLElement>('[data-attempt-summary]')
+    const block = () => view.querySelector('[data-attempts-block]')!
 
-    expect(summary()?.textContent).toMatch(/^This attempt: 30s · .+ in · .+ out$/)
-    expect(summary()?.className).toContain('tabular-nums')
+    expect(blockParts(block())).toEqual(['picker', 'member filter', 'announcement: '])
 
     await pick(view, 1)
 
-    expect(summary()?.textContent).toMatch(/^This attempt: 41s · .+ in · .+ out$/)
+    expect(blockParts(block()))
+      .toEqual(['picker', 'member filter', 'announcement: Showing attempt 1'])
   })
 
-  it('draws no summary line for an attempt with no recorded duration', async () => {
+  it("keeps each attempt's time in its row of the list, empty with none recorded", async () => {
     const run = retriedSuite()
     delete run.units![0]!.attempts[1]!.durationMs
     fetchRunDetailMock.mockResolvedValue(run)
-
     const view = await renderAt('/runs/run-1')
 
-    expect(view.querySelector('[data-attempts-block]')).not.toBeNull()
-    expect(view.querySelector('[data-attempt-summary]')).toBeNull()
+    const rows = await openList(pickerTrigger(view))
+
+    expect(rows.map((row) => [
+      row.getAttribute('data-attempt'),
+      row.querySelector('.tabular-nums')?.textContent,
+    ])).toEqual([['2', ''], ['1', '41s']])
   })
 })
 
@@ -618,28 +705,26 @@ describe('the run page under an earlier attempt', () => {
     expect(banners(view)).toEqual([])
   })
 
-  it('says where the verdict is and draws no verdict block or Error Details', async () => {
+  it('draws no verdict block or Error Details, and the block holds only its controls', async () => {
     fetchRunMock.mockResolvedValue(failedRun())
     fetchRunAnalysisMock.mockResolvedValue(verdictOn(1))
     const view = await renderAt('/runs/run-1')
-    const note = () => view.querySelector('[data-attempts-earlier-note]')
-    expect(note()).toBeNull()
+    const block = () => view.querySelector('[data-attempts-block]')!
     expect(view.querySelector('[data-verdict-block]')).not.toBeNull()
     expect(view.textContent).toContain('Error Details')
 
     await pick(view, 1)
 
-    expect(note()?.textContent).toBe(
-      'Earlier attempt, kept as evidence. The verdict and marks are on the last attempt.',
-    )
-    expect(note()?.closest('[data-attempts-block]')).not.toBeNull()
+    expect(blockParts(block()))
+      .toEqual(['picker', 'member filter', 'announcement: Showing attempt 1'])
     expect(view.querySelector('[data-verdict-block]')).toBeNull()
     expect(view.querySelector('[data-member-has-verdict]')).toBeNull()
     expect(view.textContent).not.toContain('Error Details')
 
     await pick(view, 2)
 
-    expect(note()).toBeNull()
+    expect(blockParts(block()))
+      .toEqual(['picker', 'member filter', 'announcement: Showing attempt 2'])
     expect(view.querySelector('[data-verdict-block]')).not.toBeNull()
     expect(view.textContent).toContain('Error Details')
   })

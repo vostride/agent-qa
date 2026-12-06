@@ -30,6 +30,16 @@ vi.mock('@/components/ui/scroll-area', () => ({
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+if (!Element.prototype.hasPointerCapture) {
+  Element.prototype.hasPointerCapture = () => false
+}
+if (!Element.prototype.releasePointerCapture) {
+  Element.prototype.releasePointerCapture = () => {}
+}
+if (!Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = () => {}
+}
+
 const runId = asRunId(generateRunId())
 const sha = 'a'.repeat(64)
 const present: StepEvidenceEntries['a11y'] = {
@@ -523,11 +533,22 @@ async function renderRetried(search: string) {
   await flushRecords()
 }
 
-async function pickAttempt(number: number) {
+async function press(target: HTMLElement, key: string) {
   await act(async () => {
-    container.querySelector<HTMLButtonElement>(`[data-attempt="${String(number)}"]`)!.click()
+    target.focus()
+    target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
   })
   await flushRecords()
+}
+
+// The picker's rows exist only while its list is open, in a portal under the body.
+async function pickAttempt(number: number) {
+  await press(container.querySelector<HTMLElement>('[data-attempt-switcher]')!, 'Enter')
+  const row = document.body.querySelector<HTMLElement>(
+    `[role="option"][data-attempt="${String(number)}"]`,
+  )
+  expect(row, `the row of attempt ${String(number)}`).not.toBeNull()
+  await press(row!, 'Enter')
 }
 
 function evidenceUrls(): string[] {
@@ -586,6 +607,7 @@ it("shows the tab's load-failed and loading states under a selected attempt", as
   expect(container.querySelector(
     '[data-evidence-kind="a11y"][data-evidence-state="failed"][data-evidence-failure="load"]',
   )).not.toBeNull()
-  expect(container.querySelector('[data-attempt="1"][aria-checked="true"]')).not.toBeNull()
+  expect(container.querySelector('[data-attempt-switcher]')?.getAttribute('data-attempt-selected'))
+    .toBe('1')
   expect(container.querySelector('[data-step-id="0:0"]')).not.toBeNull()
 })
