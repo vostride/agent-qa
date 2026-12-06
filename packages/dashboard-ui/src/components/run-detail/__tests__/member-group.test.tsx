@@ -366,8 +366,13 @@ describe("a test that passed after a retry reads as flaky on its row", () => {
       expect(classes(lineBreak)).toContain(cls)
     }
     expect(classes(lineBreak)).toContain("@max-[28rem]/member:order-last")
-    expect(classes(badge)).toContain("@max-[28rem]/member:order-last")
-    expect(classes(badge)).toContain("@max-[28rem]/member:ml-6")
+    expect(
+      classes(badge).filter((cls) => cls.startsWith("@max-[28rem]/member:")).sort(),
+    ).toEqual([
+      "@max-[28rem]/member:-mt-2",
+      "@max-[28rem]/member:ml-6",
+      "@max-[28rem]/member:order-last",
+    ])
     expect(classes(phrase)).toContain("@max-[28rem]/member:order-last")
     expect(classes(phrase)).toContain("@max-[28rem]/member:basis-0")
     expect(classes(phrase)).toContain("@max-[28rem]/member:grow")
