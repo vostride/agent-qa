@@ -2,14 +2,16 @@
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useLocation, useNavigationType } from 'react-router'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { asRef, type RunDetailProjection } from '@vostride/agent-qa-schema'
 import { routes } from '@/lib/routes'
 import RunDetailPage from '@/pages/run-detail'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const { detailRead, analysisRead, executionRead } = vi.hoisted(() => ({ detailRead: vi.fn(), analysisRead: vi.fn(), executionRead: vi.fn() }))
+const { detailRead, analysisRead, executionRead, rerun } = vi.hoisted(() => ({
+  detailRead: vi.fn(), analysisRead: vi.fn(), executionRead: vi.fn(), rerun: vi.fn(),
+}))
 vi.mock('@/lib/api', () => ({
   fetchRun: async () => ({ run: { id: 'run-1', name: 'Checkout run', status: 'passed', attributes: {}, platform: 'web' } }),
   fetchRunDetail: detailRead,
@@ -17,7 +19,7 @@ vi.mock('@/lib/api', () => ({
   fetchRunKnowledge: async () => ({ kind: 'evidence-incomplete', runId: '' }),
   fetchExecutionLogs: executionRead,
   fetchRunEvidence: async () => ({ kind: 'failed', error: 'No records in this fixture' }),
-  fetchRunArtifact: vi.fn(), triggerRun: vi.fn(), markRun: vi.fn(),
+  fetchRunArtifact: vi.fn(), triggerRun: rerun, markRun: vi.fn(),
   watchPostProcessing: () => () => {},
 }))
 vi.mock('@/hooks/use-page-title', () => ({ usePageTitle: () => {} }))
@@ -723,4 +725,145 @@ it('SUITE-PLAYBACK continues at local zero, then stops at a missing member witho
   expect(host.querySelectorAll('[data-timeline-member-span]')).toHaveLength(4)
   expect(play).toHaveBeenCalledTimes(2)
   vi.restoreAllMocks()
+})
+
+describe('the page keys beside the attempt picker and the member filter', () => {
+  const prototype = Element.prototype as Partial<Element>
+  const stubbed = ['hasPointerCapture', 'releasePointerCapture', 'scrollIntoView'] as const
+  const originals = stubbed.map(name => prototype[name])
+  beforeEach(() => {
+    prototype.hasPointerCapture = () => false
+    prototype.releasePointerCapture = () => {}
+    prototype.scrollIntoView = () => {}
+    rerun.mockReset()
+    rerun.mockReturnValue(new Promise(() => {}))
+  })
+  afterEach(() => {
+    stubbed.forEach((name, index) => { Object.assign(prototype, { [name]: originals[index] }) })
+  })
+
+  // A suite of two tests run twice, one retried unit, so the pane draws the picker and the filter.
+  function retriedProjection() {
+    const detail = recordedProjection()
+    const suite = { suiteId: 'suite_checkout', suiteName: 'checkout', filePath: 'checkout.yaml' }
+    const tokens = { measuredSteps: 0, unmeasuredSteps: 2 }
+    detail.members = [
+      { ...suite, testIndex: 0, name: 'Login', attempts: 2, attempt: 1, outcome: 'passed',
+        recording: detail.members[0]!.recording },
+      { ...suite, testIndex: 1, name: 'Pay', attempts: 2, attempt: 1, outcome: 'passed' },
+    ]
+    detail.steps = [...detail.steps, { ...detail.steps[0]!, testIndex: 1 }]
+    detail.earlierAttempts = {
+      members: [
+        { testIndex: 0, attempt: 0, outcome: 'passed' },
+        { testIndex: 1, attempt: 0, outcome: 'failed', failureSummary: 'No pay button' },
+      ],
+      steps: [],
+      subActions: [],
+    }
+    detail.units = [{ handle: 0, name: 'checkout', testIndexes: [0, 1], attempts: [
+      { attempt: 0, durationMs: 41000, tokens },
+      { attempt: 1, durationMs: 30000, tokens },
+    ] }]
+    detailRead.mockResolvedValue(detail)
+  }
+
+  async function settle() {
+    await act(async () => { for (let index = 0; index < 6; index += 1) await Promise.resolve() })
+  }
+  async function pressOn(target: Element, key: string) {
+    await act(async () => {
+      target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+    })
+    await settle()
+  }
+  async function pressFocused(key: string) {
+    await pressOn(document.activeElement!, key)
+  }
+  function picker() { return host.querySelector<HTMLElement>('[data-attempt-switcher]')! }
+  function memberFilter() { return host.querySelector<HTMLElement>('[data-member-filter]')! }
+  function focused() {
+    const element = document.activeElement
+    if (element === picker()) return 'the picker'
+    if (element === memberFilter()) return 'the member filter'
+    return element?.getAttribute('role') ?? element?.tagName
+  }
+  async function openList(trigger: HTMLElement) {
+    act(() => trigger.focus())
+    await pressOn(trigger, 'Enter')
+    expect(focused(), 'focus once the list opens').toBe('option')
+  }
+  function reading() {
+    return {
+      tab: query().get('tab') ?? 'overview',
+      step: selected()?.getAttribute('data-sub-action-id'),
+      attempt: picker().getAttribute('data-attempt-selected'),
+      focus: focused(),
+    }
+  }
+
+  it.each([
+    ['the attempt picker', picker, 'the picker'],
+    ['the member filter', memberFilter, 'the member filter'],
+  ])('keeps the page keys out of %s while the list is open', async (_, trigger, name) => {
+    retriedProjection()
+    await render()
+    child(0)
+    await openList(trigger())
+    for (const key of ['2', 'm', 'r', 'j', 'k', 'ArrowDown', 'ArrowUp']) await pressFocused(key)
+    expect(reading()).toEqual({ tab: 'overview', step: '0:0-0', attempt: '2', focus: 'option' })
+    await pressFocused('Escape')
+    expect(reading()).toEqual({ tab: 'overview', step: '0:0-0', attempt: '2', focus: name })
+    await pressFocused('r')
+    expect(rerun.mock.calls).toEqual([[{ file: 'Checkout run' }]])
+  })
+
+  it('does not play the recording for Space while the list is open', async () => {
+    retriedProjection()
+    await render()
+    const video = host.querySelector('video')!
+    let paused = true
+    vi.spyOn(video, 'paused', 'get').mockImplementation(() => paused)
+    vi.spyOn(video, 'play').mockImplementation(async () => { paused = false })
+    vi.spyOn(video, 'pause').mockImplementation(() => { paused = true })
+    act(() => video.dispatchEvent(new Event('loadedmetadata')))
+    await openList(picker())
+    await pressFocused(' ')
+    expect({ paused: video.paused, focus: focused() })
+      .toEqual({ paused: true, focus: 'the picker' })
+    press(' ')
+    expect(video.paused).toBe(false)
+  })
+
+  it('puts focus back on the trigger after a pick and keeps it once the page swaps', async () => {
+    retriedProjection()
+    await render()
+    await openList(picker())
+    const row = document.body.querySelector<HTMLElement>('[role="option"][data-attempt="1"]')!
+    act(() => row.focus())
+    await pressFocused('Enter')
+    await settle()
+    expect({ attempt: reading().attempt, focus: focused() })
+      .toEqual({ attempt: '1', focus: 'the picker' })
+    const block = host.querySelector('[data-attempts-block]')!
+    const stops = [...block.querySelectorAll<HTMLElement>('button, [tabindex]')]
+      .filter(element => element.tabIndex >= 0)
+    expect(stops).toEqual([picker(), memberFilter()])
+  })
+
+  it('switches the tab and starts a re-run on the closed trigger, and moves no step', async () => {
+    retriedProjection()
+    await render()
+    child(0)
+    act(() => picker().focus())
+    await pressFocused('2')
+    expect(reading()).toEqual({ tab: 'env', step: '0:0-0', attempt: '2', focus: 'the picker' })
+    await pressFocused('r')
+    expect(rerun.mock.calls).toEqual([[{ file: 'Checkout run' }]])
+    await pressFocused('j')
+    await pressFocused('k')
+    expect(reading()).toEqual({ tab: 'env', step: '0:0-0', attempt: '2', focus: 'the picker' })
+    await pressFocused('ArrowDown')
+    expect(reading()).toEqual({ tab: 'env', step: '0:0-0', attempt: '2', focus: 'option' })
+  })
 })

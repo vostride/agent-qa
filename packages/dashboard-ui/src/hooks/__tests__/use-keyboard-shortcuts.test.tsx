@@ -32,3 +32,42 @@ it('HOOK-DECLINED-KEY-NOT-PREVENTED preserves defaults for simple and compound r
     host.remove()
   }
 })
+
+it('leaves every key pressed inside a list to the list', () => {
+  const host = document.createElement('div')
+  host.dataset.where = 'page'
+  const list = document.createElement('div')
+  list.setAttribute('role', 'listbox')
+  const row = document.createElement('div')
+  row.setAttribute('role', 'option')
+  row.dataset.where = 'row'
+  list.appendChild(row)
+  document.body.append(host, list)
+  const root = createRoot(host)
+  const seen: string[] = []
+  const record = (event: KeyboardEvent) => {
+    seen.push(`${(event.target as HTMLElement).dataset.where ?? ''}:${event.key}`)
+  }
+  function Shortcuts() {
+    useKeyboardShortcuts({ '2': record, r: record, ' ': record, escape: record, 'shift+?': record })
+    return null
+  }
+  try {
+    act(() => root.render(<Shortcuts />))
+    const keys = [['2', false], ['r', false], [' ', false], ['Escape', false], ['?', true]] as const
+    for (const target of [row, host]) {
+      for (const [key, shiftKey] of keys) {
+        const event = new KeyboardEvent('keydown', {
+          key, shiftKey, bubbles: true, cancelable: true,
+        })
+        act(() => target.dispatchEvent(event))
+        expect(event.defaultPrevented, `${target.dataset.where ?? ''}:${key}`).toBe(target === host)
+      }
+    }
+    expect(seen).toEqual(['page:2', 'page:r', 'page: ', 'page:Escape', 'page:?'])
+  } finally {
+    act(() => root.unmount())
+    host.remove()
+    list.remove()
+  }
+})

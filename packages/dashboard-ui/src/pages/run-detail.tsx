@@ -970,7 +970,9 @@ export default function RunDetailPage() {
 
   const shortcuts = useMemo(() => {
     const navigationIgnored = (event: KeyboardEvent) => event.target instanceof Element
-      && event.target.closest('[role="dialog"]:not([data-state="closed"]), dialog[open], [role="listbox"], [role="combobox"]') !== null
+      && event.target.closest(
+        '[role="dialog"]:not([data-state="closed"]), dialog[open], [role="combobox"]',
+      ) !== null
     const moveMarker = (event: KeyboardEvent, direction: number) => {
       if (isTimelineKeyIgnored(event)) return false
       const markers = visibleGroups.flatMap(group => buildTimelineModel(group).markers)

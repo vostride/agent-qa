@@ -31,6 +31,9 @@ export function useKeyboardShortcuts(shortcuts: ShortcutMap): void {
         }
       }
 
+      // An open list owns every key: its type-ahead, its rows, picking and closing.
+      if (target.closest?.('[role="listbox"]')) return
+
       // A focused control owns its activation key, so a page's bare Enter skips buttons and links.
       if (
         (e.key === "Enter" || e.key === " ") &&
