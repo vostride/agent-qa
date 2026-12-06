@@ -124,8 +124,15 @@ describe('the attempt switcher', () => {
       }
       expect(item.className).toContain('data-[state=on]:bg-primary/10')
       expect(item.className).toContain('data-[state=on]:text-foreground')
-      expect(item.className).toContain('data-[state=on]:ring-inset')
-      expect(item.className).toContain('data-[state=on]:ring-primary/30')
+      expect(item.className).toContain('data-[state=on]:inset-ring-1')
+      expect(item.className).toContain('data-[state=on]:inset-ring-primary/30')
+      for (const word of ['focus-visible:ring-[3px]', 'focus-visible:ring-ring/50']) {
+        expect(item.classList.contains(word)).toBe(true)
+      }
+      const selectedRing = [...item.classList].filter((word) =>
+        word.startsWith('data-[state=on]:ring'),
+      )
+      expect(selectedRing).toEqual([])
     }
   })
 

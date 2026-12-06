@@ -23,8 +23,8 @@ const ATTEMPT_GLYPHS = {
 
 const ITEM_CLASS =
   'h-8 shrink-0 gap-1 px-2 text-xs text-muted-foreground focus-visible:z-10 ' +
-  'data-[state=on]:bg-primary/10 data-[state=on]:text-foreground data-[state=on]:ring-1 ' +
-  'data-[state=on]:ring-inset data-[state=on]:ring-primary/30'
+  'data-[state=on]:bg-primary/10 data-[state=on]:text-foreground ' +
+  'data-[state=on]:inset-ring-1 data-[state=on]:inset-ring-primary/30'
 
 function prefersReducedMotion(): boolean {
   return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
