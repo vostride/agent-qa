@@ -1,7 +1,15 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { MemoryRouter, Route, Routes, useLocation, useNavigationType } from 'react-router'
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useNavigationType,
+  type NavigateFunction,
+} from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   RecordingEntry,
@@ -226,10 +234,28 @@ function retriedSuite(): RunDetailProjection {
   }
 }
 
+let navigateTo: NavigateFunction | undefined
+
 function LocationProbe() {
   const location = useLocation()
   const type = useNavigationType()
-  return <output data-testid="location" data-search={location.search} data-navigation={type} />
+  navigateTo = useNavigate()
+  return (
+    <output
+      data-testid="location"
+      data-path={location.pathname}
+      data-search={location.search}
+      data-navigation={type}
+    />
+  )
+}
+
+async function go(to: string | number) {
+  await act(async () => {
+    if (typeof to === 'number') await navigateTo!(to)
+    else await navigateTo!(to)
+  })
+  await flushRender()
 }
 
 let container: HTMLDivElement | null = null
@@ -470,6 +496,33 @@ describe('the run page of a run with one retried unit', () => {
 
     expect(panels(view).getAttribute('data-step-id')).toBe('0:0')
     expect(params(view).get('step')).toBe('0:0')
+  })
+})
+
+describe('the address of a run left and come back to', () => {
+  it('keeps the selected attempt in the address when going back from another run', async () => {
+    const other = retriedBeforeKept()
+    other.runId = 'run-2'
+    other.members = other.members.map((member) => ({ ...member, attempts: 1 }))
+    fetchRunDetailMock.mockImplementation(async (id: string) =>
+      id === 'run-2' ? other : retriedSuite(),
+    )
+    fetchRunMock.mockImplementation(async (id: string) => runRow('passed', { id }))
+    const view = await renderAt('/runs/run-1?attempt=1')
+    expect(checkedAttempt(view)).toBe('1')
+    const probe = () => view.querySelector('[data-testid="location"]')
+
+    await go('/runs/run-2')
+
+    expect(probe()?.getAttribute('data-path')).toBe('/runs/run-2')
+    expect(params(view).has('attempt')).toBe(false)
+
+    await go(-1)
+
+    expect(probe()?.getAttribute('data-path')).toBe('/runs/run-1')
+    expect(params(view).getAll('attempt')).toEqual(['1'])
+    expect(checkedAttempt(view)).toBe('1')
+    expect(view.textContent).toContain('Open login, first try')
   })
 })
 

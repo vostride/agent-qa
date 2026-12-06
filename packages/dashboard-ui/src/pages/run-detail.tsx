@@ -196,6 +196,8 @@ export default function RunDetailPage() {
   useRunStatusFavicon(getRunFaviconState(run?.status))
   // `undefined` is not asked yet and `null` a failed read; both differ from an empty projection.
   const [detail, setDetail] = useState<RunDetailProjection | null | undefined>(undefined)
+  // The run id `detail` was read for; the page stays mounted when only the route's id changes.
+  const [detailFor, setDetailFor] = useState<string>()
   const [markDenial, setMarkDenial] = useState<MarkDenialCode & { testIndex: number; stepIndex?: number }>()
   const [markPending, setMarkPending] = useState(false)
   const markingRef = useRef<object | undefined>(undefined)
@@ -208,6 +210,7 @@ export default function RunDetailPage() {
     setMarkPending(false)
     setMarkDenial(undefined)
     setDetail(undefined)
+    setDetailFor(undefined)
     return () => { markRunRef.current = undefined; markGeneration.current += 1 }
   }, [id])
 
@@ -215,7 +218,10 @@ export default function RunDetailPage() {
     if (!id) return undefined
     const projection = await fetchRunDetail(id)
     if (markRunRef.current !== id || markGeneration.current !== generation) return undefined
-    if (projection.runId === id) setDetail(projection)
+    if (projection.runId === id) {
+      setDetail(projection)
+      setDetailFor(id)
+    }
     return projection
   }, [id])
 
@@ -436,6 +442,7 @@ export default function RunDetailPage() {
         } catch {
           if (cancelled) return
           setDetail(null)
+          setDetailFor(id)
           setSelection(null)
         }
       } catch (err) {
@@ -965,7 +972,8 @@ export default function RunDetailPage() {
 
   // The step param is the selection key itself; a stale `?run=` is deleted from the query.
   useEffect(() => {
-    if (isLoading || detail === undefined || pendingCitationSha || pickPending) return
+    if (isLoading || detail === undefined || detailFor !== id) return
+    if (pendingCitationSha || pickPending) return
     const step = hasStepId(selection)
       ? displaySteps.find(s => s.id === selection.stepId)
       : null
@@ -993,7 +1001,7 @@ export default function RunDetailPage() {
       setSearchParams(next, { replace: true })
     }
   }, [selection, playhead, activeTab, displaySteps, searchParams, setSearchParams, isLoading,
-    detail, pendingCitationSha, attemptUnits, attemptSelection, pickPending])
+    detail, detailFor, id, pendingCitationSha, attemptUnits, attemptSelection, pickPending])
 
   const selectedRow = useMemo(() => selectedRowAttribute(selection), [selection])
   const selectedRowKey = selectedRow?.key ?? null
