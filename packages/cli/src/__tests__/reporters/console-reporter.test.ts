@@ -969,7 +969,7 @@ describe('the console counts flaky tests apart from passes', () => {
     expect(output).toContain('Tests:  0 of 1 passed, 1 flaky\n')
   })
 
-  it('prints the summary it always printed when no test is flaky', () => {
+  it('prints no flaky count and no flaky block when no test is flaky', () => {
     const output = render(
       buildSuiteAttemptsStream({ attempts: [['passed', 'passed', 'passed']] }),
     )

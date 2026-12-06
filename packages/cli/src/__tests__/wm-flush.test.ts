@@ -95,7 +95,7 @@ describe('working-memory flush of one attempt', () => {
     expect(written.entryCount).toBe(1)
   })
 
-  it('writes the file it always wrote when it is given no attempt', async () => {
+  it('names the file without an attempt and writes no attempt key when it is given none', async () => {
     const store = fakeStore([{ key: 'otp', value: '4821', kind: 'extracted-value', provenance: 'observation' }])
     const result = await flushWorkingMemory(store, { artifactsDir: TMP_DIR })
 

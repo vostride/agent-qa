@@ -441,7 +441,7 @@ describe('agent-qa runs overview prints each attempt', () => {
     expect(lines.slice(at + 1, at + 3)).toEqual(['    the grid dropped the session', '  attempt 2 · passed'])
   })
 
-  it('prints each attempt only where a test has them: a test with none prints the whole output as before', () => {
+  it('prints each attempt only where a test has them: a test with none prints no attempt lines', () => {
     expect(renderRunOverview(plain)).toBe([
       'Run r_plain · failed · example-web · build 3',
       'Started 1970-01-01T00:00:01.000Z · ended 1970-01-01T00:00:09.000Z',
