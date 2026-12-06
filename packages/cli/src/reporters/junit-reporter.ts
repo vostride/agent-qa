@@ -63,8 +63,14 @@ interface FailedAttempt {
   infrastructure: boolean
 }
 
+const ANSI_SEQUENCE = /\u001b\[[0-?]*[ -/]*[@-~]/gu
+// XML 1.0 allows only tab, newline and carriage return below U+0020.
+const XML_FORBIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/gu
+
 function escapeXml(str: string): string {
   return str
+    .replace(ANSI_SEQUENCE, '')
+    .replace(XML_FORBIDDEN, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')

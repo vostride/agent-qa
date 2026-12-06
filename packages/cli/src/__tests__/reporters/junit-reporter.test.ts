@@ -411,6 +411,36 @@ describe('JUnit for a test that failed in an earlier attempt', () => {
     expect(xml).toContain(`Failure summary: ${escaped}\n`)
     expect(xml).not.toContain(sentence)
   })
+
+  it('leaves out the characters XML forbids and keeps the words, tab, newline and carriage return', async () => {
+    const sentence =
+      '\u001b[31mSetup hook "seed" failed:\u001b[0m\tcode\u0000 7\r\nsee \u001bthe log\uffff'
+    const stepError = '\u001b[1;33mThe Pay button\u0007 stayed disabled\u001b[0m'
+    const written = 'Setup hook &quot;seed&quot; failed:\tcode 7\r\nsee the log'
+    const withColour = (envelopes: RunEventEnvelope[]): RunEventEnvelope[] =>
+      envelopes.map((envelope) =>
+        envelope.type === 'stepFinalized' && 'error' in envelope.payload
+          ? ({ ...envelope, payload: { ...envelope.payload, error: stepError } } as
+              RunEventEnvelope)
+          : envelope,
+      )
+    const forbidden = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/u
+    const junitWith = (attempts: ('failed' | 'passed')[]): Promise<string> =>
+      junitOf(
+        withColour(buildSingleTestAttemptsStream({ attempts, failureSummary: () => sentence })),
+      )
+    const passing = await junitWith(['failed', 'passed'])
+    const failing = await junitWith(['failed', 'failed'])
+    for (const xml of [passing, failing]) {
+      expect(xml).not.toMatch(forbidden)
+      expect(xml).toContain(`Failure summary: ${written}\n`)
+      expect(xml).toContain('Error: The Pay button stayed disabled\n')
+    }
+    expect(passing).toContain(`<flakyFailure message="${written}" type="TestFailure">`)
+    expect(failing).toContain(`<failure message="${written}" type="TestFailure">`)
+    expect(failing).toContain(`<rerunFailure message="${written}" type="TestFailure">`)
+    expect(failing).toMatch(/<system-out>[^<]*\n {3}Error: The Pay button stayed disabled\n/u)
+  })
 })
 
 describe('JUnit for a test that ended on the infrastructure', () => {
