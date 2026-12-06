@@ -6,6 +6,7 @@ import { MemoryRouter } from "react-router"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { RunNavbar } from "@/components/run-detail/run-navbar"
+import { t } from "@/i18n"
 import { triggerRun } from "@/lib/api"
 import {
   TOKENS_NOT_MEASURED_LABEL,
@@ -660,62 +661,104 @@ describe("the run's header counts every attempt", () => {
   })
 })
 
-describe("the run's header marks a run that holds a flaky test", () => {
-  function header(status: string, flakyTests?: number) {
+describe("the run's header says its result in one outcome badge", () => {
+  type Outcome = { flaky: boolean; infrastructure: boolean; hint: readonly string[] }
+
+  function header(status: string, outcome?: Outcome) {
     mount(
       <RunNavbar
         run={{ ...baseRun, status }}
-        flakyTests={flakyTests}
+        outcome={outcome}
         shortcutsOpen={false}
         onToggleShortcuts={() => {}}
       />,
     )
-    return {
-      status: container.querySelector<HTMLElement>("[data-verdict-badge]"),
-      flaky: container.querySelector<HTMLElement>("[data-run-flaky]"),
-    }
+    return container.querySelector<HTMLElement>("[data-verdict-badge]")!
   }
 
-  it("shows a focusable Flaky badge directly after the status badge, with its hint", () => {
-    const { status, flaky } = header("passed", 1)
-    const look = statusBadgeLook("flaky")
+  function hintOf(badge: HTMLElement): string[] {
+    const hidden = badge.parentElement?.querySelector(":scope > [data-verdict-badge] ~ .sr-only")
+    return [...(hidden?.children ?? [])].map(sentence => sentence.textContent ?? "")
+  }
 
-    expect(flaky?.textContent).toBe(look.label)
-    expect(flaky?.getAttribute("tabindex")).toBe("0")
-    expect(status?.nextElementSibling).toBe(flaky)
-    const classes = flaky?.className.split(/\s+/) ?? []
-    const wanted = [...(look.className ?? "").split(" "), "text-sm", "font-medium", "shrink-0"]
-    for (const cls of wanted) {
+  const flakyOne = {
+    flaky: true,
+    infrastructure: false,
+    hint: [t("runDetail.navbar.flakyHint", { count: 1 })],
+  }
+
+  it("reads Passed with the flaky icon at 14px for a run with a flaky test, and its hint", () => {
+    const badge = header("passed", flakyOne)
+
+    expect(badge.getAttribute("data-verdict-badge")).toBe("passed")
+    expect(visibleTextOf(badge)).toBe("Passed")
+    expect(badge.getAttribute("data-outcome-qualifier")).toBe("flaky")
+    expect(badge.firstElementChild?.tagName.toLowerCase()).toBe("svg")
+    expect(badge.getAttribute("tabindex")).toBe("0")
+    const classes = badge.className.split(/\s+/)
+    const sizes = ["text-sm", "font-medium", "px-2", "py-1", "rounded-sm", "[&>svg]:size-3.5"]
+    for (const cls of sizes) {
       expect(classes).toContain(cls)
     }
-    expect(container.textContent).toContain("1 test failed, then passed on a retry")
+    expect(hintOf(badge)).toEqual(["Flaky: 1 test failed, then passed on a retry"])
+    expect(headerRow().querySelectorAll('[data-slot="badge"]')).toHaveLength(1)
   })
 
   it("says how many tests were flaky in the plural", () => {
-    header("passed", 2)
+    const badge = header("passed", {
+      ...flakyOne,
+      hint: [t("runDetail.navbar.flakyHint", { count: 2 })],
+    })
 
-    expect(container.textContent).toContain("2 tests failed, then passed on a retry")
+    expect(hintOf(badge)).toEqual(["Flaky: 2 tests failed, then passed on a retry"])
   })
 
-  it("shows the Flaky badge beside a failed run's status badge, which still reads Failed", () => {
-    const { status, flaky } = header("failed", 1)
+  it("reads a healed run Passed with the healed icon, or the flaky icon and both sentences", () => {
+    const healed = header("healed", { flaky: false, infrastructure: false, hint: [] })
 
-    expect(status?.getAttribute("data-verdict-badge")).toBe("failed")
-    expect(status?.textContent).toBe(statusBadgeLook("failed").label)
-    expect(flaky).not.toBeNull()
-  })
+    expect(visibleTextOf(healed)).toBe("Passed")
+    expect(healed.getAttribute("data-outcome-qualifier")).toBe("healed")
+    expect(hintOf(healed)).toEqual([
+      "Healed: a cached or recorded path failed, and agent-qa repaired it",
+    ])
 
-  it("shows no Flaky badge on a run with no flaky test, and the same status badge", () => {
-    const flakyRun = header("passed", 1)
-    const statusClass = flakyRun.status?.className
-    const statusText = flakyRun.status?.textContent
     act(() => root.unmount())
     container.remove()
-    const none = header("passed", 0)
+    const flaky = header("healed", flakyOne)
 
-    expect(none.flaky).toBeNull()
-    expect(none.status?.className).toBe(statusClass)
-    expect(none.status?.textContent).toBe(statusText)
-    expect(container.textContent).not.toContain("passed on a retry")
+    expect(flaky.getAttribute("data-outcome-qualifier")).toBe("flaky")
+    expect(hintOf(flaky)).toEqual([
+      "Flaky: 1 test failed, then passed on a retry",
+      "Healed: a cached or recorded path failed, and agent-qa repaired it",
+    ])
+  })
+
+  it("reads Failed with the infrastructure icon for a run the infrastructure ended", () => {
+    const badge = header("failed", {
+      flaky: false,
+      infrastructure: true,
+      hint: [t("runDetail.navbar.infrastructureHint", { count: 2 })],
+    })
+
+    expect(badge.getAttribute("data-verdict-badge")).toBe("failed")
+    expect(visibleTextOf(badge)).toBe("Failed")
+    expect(badge.getAttribute("data-outcome-qualifier")).toBe("infrastructure")
+    expect(hintOf(badge)).toEqual(["Infrastructure ended 2 tests"])
+  })
+
+  it("reads a plain run as its status, unfocusable, as before the read lands", () => {
+    const plain = header("failed", { flaky: false, infrastructure: false, hint: [] })
+    const look = statusBadgeLook("failed")
+
+    expect(plain.textContent).toBe(look.label)
+    expect(plain.hasAttribute("tabindex")).toBe(false)
+    expect(plain.hasAttribute("data-outcome-qualifier")).toBe(false)
+
+    act(() => root.unmount())
+    container.remove()
+    const unread = header("failed")
+
+    expect(unread.className).toBe(plain.className)
+    expect(unread.textContent).toBe(look.label)
   })
 })

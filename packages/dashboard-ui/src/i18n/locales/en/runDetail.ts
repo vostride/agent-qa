@@ -297,8 +297,10 @@ export default {
   'runDetail.member.failedInAttempt_one': 'Flaky: failed in attempt {{attempts}}, then passed',
   'runDetail.member.failedInAttempt_other': 'Flaky: failed in attempts {{attempts}}, then passed',
   'runDetail.member.passedAfterRetry': 'Flaky: passed after a retry',
-  'runDetail.navbar.flakyHint_one': '{{count}} test failed, then passed on a retry',
-  'runDetail.navbar.flakyHint_other': '{{count}} tests failed, then passed on a retry',
+  'runDetail.navbar.flakyHint_one': 'Flaky: {{count}} test failed, then passed on a retry',
+  'runDetail.navbar.flakyHint_other': 'Flaky: {{count}} tests failed, then passed on a retry',
+  'runDetail.navbar.infrastructureHint_one': 'Infrastructure ended {{count}} test',
+  'runDetail.navbar.infrastructureHint_other': 'Infrastructure ended {{count}} tests',
   'runDetail.infrastructure.cause.remoteRefused': 'Infrastructure: the remote refused the session.',
   'runDetail.infrastructure.cause.sessionUnavailable':
     'Infrastructure: no browser or device session could be started.',

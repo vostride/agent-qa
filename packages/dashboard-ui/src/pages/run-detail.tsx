@@ -51,6 +51,7 @@ import {
   parseAttemptSelection,
   parseMemberFilter,
   runDetailUnits,
+  runHeaderOutcome,
   selectionAfterPick,
   showMemberChrome,
   writeAttemptSelection,
@@ -585,6 +586,10 @@ export default function RunDetailPage() {
   useEffect(() => { setPendingPick(undefined) }, [id])
   const lastAttemptGroups = useMemo(() => (detail ? groupRunDetail(detail) : []), [detail])
   const runFlakyMembers = useMemo(() => (detail ? flakyMembers(detail) : undefined), [detail])
+  const headerOutcome = useMemo(
+    () => (detail && run ? runHeaderOutcome(run.status, detail) : undefined),
+    [detail, run],
+  )
   const earlierFailure = useMemo(
     () => onEarlierAttempt
       ? attemptFailure(recordedGroups.map(group => group.member))
@@ -1219,7 +1224,7 @@ export default function RunDetailPage() {
           run={run}
           tokens={detail?.tokens}
           lastAttemptTokens={detail?.lastAttemptTokens}
-          flakyTests={runFlakyMembers?.size}
+          outcome={headerOutcome}
           models={detail?.models}
           shortcutsOpen={shortcutsOpen}
           onToggleShortcuts={() => setShortcutsOpen(prev => !prev)}

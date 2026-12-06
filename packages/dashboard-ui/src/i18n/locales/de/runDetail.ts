@@ -307,9 +307,11 @@ export default {
     'Instabil: In den Versuchen {{attempts}} fehlgeschlagen, dann bestanden',
   'runDetail.member.passedAfterRetry': 'Instabil: Nach einer Wiederholung bestanden',
   'runDetail.navbar.flakyHint_one':
-    '{{count}} Test ist fehlgeschlagen und hat dann bei einer Wiederholung bestanden',
+    'Instabil: {{count}} Test ist fehlgeschlagen und hat dann bei einer Wiederholung bestanden',
   'runDetail.navbar.flakyHint_other':
-    '{{count}} Tests sind fehlgeschlagen und haben dann bei einer Wiederholung bestanden',
+    'Instabil: {{count}} Tests sind fehlgeschlagen und haben dann bei einer Wiederholung bestanden',
+  'runDetail.navbar.infrastructureHint_one': 'Infrastruktur: {{count}} Test beendet',
+  'runDetail.navbar.infrastructureHint_other': 'Infrastruktur: {{count}} Tests beendet',
   'runDetail.infrastructure.cause.remoteRefused':
     'Infrastruktur: Der Remote hat die Sitzung abgelehnt.',
   'runDetail.infrastructure.cause.sessionUnavailable':

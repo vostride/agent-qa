@@ -67,12 +67,17 @@ vi.mock('@/components/page-skeleton', () => ({
   DetailSkeleton: () => <div data-testid="skeleton">Loading...</div>,
 }))
 vi.mock('@/components/run-detail/run-navbar', () => ({
-  RunNavbar: ({ flakyTests, feedbackEntry, onOpenVerdict }: {
-    flakyTests?: number
+  RunNavbar: ({ outcome, feedbackEntry, onOpenVerdict }: {
+    outcome?: { flaky: boolean; infrastructure: boolean; hint: readonly string[] }
     feedbackEntry?: { onOpen: (opener: HTMLElement) => void }
     onOpenVerdict?: () => void
   }) => (
-    <div data-testid="run-navbar" data-flaky-tests={flakyTests}>
+    <div
+      data-testid="run-navbar"
+      data-header-flaky={outcome?.flaky}
+      data-header-infrastructure={outcome?.infrastructure}
+      data-header-hint={outcome?.hint.join('\n')}
+    >
       {feedbackEntry === undefined ? null : (
         <button
           type="button"
@@ -982,28 +987,40 @@ describe("the header's verdict door under an earlier attempt", () => {
 })
 
 describe('the flaky marker under a selected attempt', () => {
-  function headerFlakyTests(view: HTMLElement): string | null | undefined {
-    return view.querySelector('[data-testid="run-navbar"]')?.getAttribute('data-flaky-tests')
+  function headerOutcome(view: HTMLElement) {
+    const navbar = view.querySelector('[data-testid="run-navbar"]')
+    return {
+      flaky: navbar?.getAttribute('data-header-flaky'),
+      infrastructure: navbar?.getAttribute('data-header-infrastructure'),
+      hint: navbar?.getAttribute('data-header-hint'),
+    }
   }
 
   function rowBadge(view: HTMLElement, testIndex: number): Element | null {
     return view.querySelector(`[data-member="${String(testIndex)}"] [data-member-outcome]`)
   }
 
-  it("keeps the header's flaky count under every attempt, the row's flaky icon on the last", async () => {
+  const runIsFlaky = {
+    flaky: 'true',
+    infrastructure: 'false',
+    hint: 'Flaky: 1 test failed, then passed on a retry',
+  }
+
+  it("keeps the header's flaky outcome under every attempt, the row's flaky icon on the last", async () => {
     const view = await renderAt('/runs/run-1')
-    expect(headerFlakyTests(view)).toBe('1')
+    expect(headerOutcome(view)).toEqual(runIsFlaky)
     expect(rowBadge(view, 1)?.getAttribute('data-member-outcome')).toBe('passed')
     expect(rowBadge(view, 1)?.getAttribute('data-outcome-qualifier')).toBe('flaky')
 
     await pick(view, 1)
 
-    expect(headerFlakyTests(view)).toBe('1')
+    expect(headerOutcome(view)).toEqual(runIsFlaky)
     expect(rowBadge(view, 1)?.getAttribute('data-member-outcome')).toBe('failed')
     expect(rowBadge(view, 1)?.hasAttribute('data-outcome-qualifier')).toBe(false)
 
     await pick(view, 2)
 
+    expect(headerOutcome(view)).toEqual(runIsFlaky)
     expect(rowBadge(view, 1)?.getAttribute('data-member-outcome')).toBe('passed')
     expect(rowBadge(view, 1)?.getAttribute('data-outcome-qualifier')).toBe('flaky')
   })

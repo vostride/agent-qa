@@ -30,6 +30,7 @@ import {
   memberNote,
   memberOutcomeHint,
   parseMemberFilter,
+  runHeaderOutcome,
   screenStateChangeLabel,
   screenStateChip,
   showMemberChrome,
@@ -283,6 +284,106 @@ describe("a test row's badge hint", () => {
       'Infrastructure: the browser or device session dropped.',
     ])
     expect(memberOutcomeHint('passed', {})).toEqual([])
+  })
+})
+
+describe("the run header's outcome", () => {
+  const plain = { flaky: false, infrastructure: false, hint: [] }
+
+  function retried(outcomes: readonly RunDetailMember['outcome'][], failedFirst: number[]) {
+    return projection({
+      members: outcomes.map((outcome, testIndex) =>
+        member(testIndex, { attempts: 2, attempt: 1, ...(outcome ? { outcome } : {}) }),
+      ),
+      earlierAttempts: {
+        members: outcomes.map((_, testIndex) =>
+          earlier(testIndex, 0, failedFirst.includes(testIndex) ? 'failed' : 'passed'),
+        ),
+        steps: [],
+        subActions: [],
+      },
+    })
+  }
+
+  type Cause = NonNullable<RunDetailMember['infrastructure']>['cause']
+
+  function ended(causes: readonly (Cause | undefined)[]) {
+    return projection({
+      members: causes.map((cause, testIndex) =>
+        member(testIndex, {
+          outcome: 'failed',
+          ...(cause === undefined ? {} : { infrastructure: { cause, message: 'lost' } }),
+        }),
+      ),
+    })
+  }
+
+  it('marks a passed run of several tests flaky, counting its flaky tests in the hint', () => {
+    expect(runHeaderOutcome('passed', retried(['passed', 'passed', 'passed'], [1]))).toEqual({
+      flaky: true,
+      infrastructure: false,
+      hint: ['Flaky: 1 test failed, then passed on a retry'],
+    })
+    expect(runHeaderOutcome('passed', retried(['passed', 'passed', 'passed'], [0, 2]))).toEqual({
+      flaky: true,
+      infrastructure: false,
+      hint: ['Flaky: 2 tests failed, then passed on a retry'],
+    })
+  })
+
+  it("gives a flaky run of one test that test's own flaky sentence", () => {
+    expect(runHeaderOutcome('passed', retried(['passed'], [0]))).toEqual({
+      flaky: true,
+      infrastructure: false,
+      hint: ['Flaky: failed in attempt 1, then passed'],
+    })
+  })
+
+  it('leaves a healed run with no flaky test to the badge, and marks a flaky one flaky', () => {
+    expect(runHeaderOutcome('healed', retried(['healed', 'passed'], []))).toEqual(plain)
+    expect(runHeaderOutcome('healed', retried(['healed', 'passed'], [0]))).toEqual({
+      flaky: true,
+      infrastructure: false,
+      hint: ['Flaky: 1 test failed, then passed on a retry'],
+    })
+  })
+
+  it('marks a failed run whose every failed test the infrastructure ended', () => {
+    expect(runHeaderOutcome('failed', ended(['session-disconnected', 'remote-refused']))).toEqual({
+      flaky: false,
+      infrastructure: true,
+      hint: ['Infrastructure ended 2 tests'],
+    })
+    expect(
+      runHeaderOutcome('timeout', {
+        ...ended(['remote-refused']),
+        members: [
+          member(0, {
+            outcome: 'timeout',
+            infrastructure: { cause: 'remote-refused', message: 'refused' },
+          }),
+          member(1, { outcome: 'passed' }),
+        ],
+      }),
+    ).toEqual({ flaky: false, infrastructure: true, hint: ['Infrastructure ended 1 test'] })
+  })
+
+  it("gives a failed run of one test that test's cause sentence", () => {
+    expect(runHeaderOutcome('failed', ended(['session-disconnected']))).toEqual({
+      flaky: false,
+      infrastructure: true,
+      hint: ['Infrastructure: the browser or device session dropped.'],
+    })
+  })
+
+  it('reads a failed run plain when one failed test carries no cause, or it holds a flaky test', () => {
+    expect(runHeaderOutcome('failed', ended(['session-disconnected', undefined]))).toEqual(plain)
+    expect(runHeaderOutcome('failed', retried(['passed', 'failed'], [0]))).toEqual(plain)
+  })
+
+  it('reads a cancelled run and a running run plain', () => {
+    expect(runHeaderOutcome('cancelled', retried(['passed', 'cancelled'], [0]))).toEqual(plain)
+    expect(runHeaderOutcome('running', retried(['passed', undefined], [0]))).toEqual(plain)
   })
 })
 

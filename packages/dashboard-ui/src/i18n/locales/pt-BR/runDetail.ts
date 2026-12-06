@@ -304,9 +304,11 @@ export default {
     'Instável: com falha nas tentativas {{attempts}}, depois aprovado',
   'runDetail.member.passedAfterRetry': 'Instável: aprovado após uma nova tentativa',
   'runDetail.navbar.flakyHint_one':
-    '{{count}} teste falhou e depois foi aprovado em uma nova tentativa',
+    'Instável: {{count}} teste falhou e depois foi aprovado em uma nova tentativa',
   'runDetail.navbar.flakyHint_other':
-    '{{count}} testes falharam e depois foram aprovados em uma nova tentativa',
+    'Instável: {{count}} testes falharam e depois foram aprovados em uma nova tentativa',
+  'runDetail.navbar.infrastructureHint_one': 'Infraestrutura: encerrou {{count}} teste',
+  'runDetail.navbar.infrastructureHint_other': 'Infraestrutura: encerrou {{count}} testes',
   'runDetail.infrastructure.cause.remoteRefused': 'Infraestrutura: o remoto recusou a sessão.',
   'runDetail.infrastructure.cause.sessionUnavailable':
     'Infraestrutura: não foi possível iniciar nenhuma sessão de navegador ou de dispositivo.',

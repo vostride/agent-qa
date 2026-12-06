@@ -275,7 +275,8 @@ export default {
     'この実行は再試行されました。以前の試行は保存されていないため、最後の試行のみを表示しています。',
   'runDetail.member.failedInAttempt_other': '不安定：試行{{attempts}}で失敗した後、成功',
   'runDetail.member.passedAfterRetry': '不安定：再試行で成功',
-  'runDetail.navbar.flakyHint_other': '{{count}}件のテストが失敗後、再試行で成功',
+  'runDetail.navbar.flakyHint_other': '不安定：{{count}}件のテストが失敗後、再試行で成功',
+  'runDetail.navbar.infrastructureHint_other': 'インフラが原因で{{count}}件のテストが終了',
   'runDetail.infrastructure.cause.remoteRefused': 'インフラ：リモートがセッションを拒否しました。',
   'runDetail.infrastructure.cause.sessionUnavailable':
     'インフラ：ブラウザーまたはデバイスのセッションを開始できませんでした。',

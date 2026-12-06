@@ -275,7 +275,8 @@ export default {
     '이 실행은 재시도되었습니다. 이전 시도는 보관되지 않아 마지막 시도만 표시합니다.',
   'runDetail.member.failedInAttempt_other': '불안정: 시도 {{attempts}}에서 실패한 후 통과',
   'runDetail.member.passedAfterRetry': '불안정: 재시도 후 통과',
-  'runDetail.navbar.flakyHint_other': '테스트 {{count}}개가 실패한 뒤 재시도에서 통과함',
+  'runDetail.navbar.flakyHint_other': '불안정: 테스트 {{count}}개가 실패한 뒤 재시도에서 통과함',
+  'runDetail.navbar.infrastructureHint_other': '인프라 문제로 테스트 {{count}}개가 종료됨',
   'runDetail.infrastructure.cause.remoteRefused': '인프라: 원격 환경이 세션을 거부했습니다.',
   'runDetail.infrastructure.cause.sessionUnavailable':
     '인프라: 브라우저 또는 기기 세션을 시작하지 못했습니다.',

@@ -306,9 +306,11 @@ export default {
     'Instable : échoué aux tentatives {{attempts}}, puis réussi',
   'runDetail.member.passedAfterRetry': 'Instable : réussi après une nouvelle tentative',
   'runDetail.navbar.flakyHint_one':
-    '{{count}} test a échoué, puis réussi lors d’une nouvelle tentative',
+    'Instable : {{count}} test a échoué, puis réussi lors d’une nouvelle tentative',
   'runDetail.navbar.flakyHint_other':
-    '{{count}} tests ont échoué, puis réussi lors d’une nouvelle tentative',
+    'Instable : {{count}} tests ont échoué, puis réussi lors d’une nouvelle tentative',
+  'runDetail.navbar.infrastructureHint_one': 'Infrastructure : a mis fin à {{count}} test',
+  'runDetail.navbar.infrastructureHint_other': 'Infrastructure : a mis fin à {{count}} tests',
   'runDetail.infrastructure.cause.remoteRefused':
     'Infrastructure : le service distant a refusé la session.',
   'runDetail.infrastructure.cause.sessionUnavailable':

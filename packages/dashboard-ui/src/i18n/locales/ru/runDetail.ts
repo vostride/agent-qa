@@ -350,10 +350,18 @@ export default {
   'runDetail.member.failedInAttempt_other':
     'Нестабилен: провален в попытках {{attempts}}, затем пройден',
   'runDetail.member.passedAfterRetry': 'Нестабилен: пройден после повтора',
-  'runDetail.navbar.flakyHint_one': '{{count}} тест провалился, затем прошёл при повторе',
-  'runDetail.navbar.flakyHint_few': '{{count}} теста провалились, затем прошли при повторе',
-  'runDetail.navbar.flakyHint_many': '{{count}} тестов провалились, затем прошли при повторе',
-  'runDetail.navbar.flakyHint_other': '{{count}} теста провалились, затем прошли при повторе',
+  'runDetail.navbar.flakyHint_one':
+    'Нестабилен: {{count}} тест провалился, затем прошёл при повторе',
+  'runDetail.navbar.flakyHint_few':
+    'Нестабилен: {{count}} теста провалились, затем прошли при повторе',
+  'runDetail.navbar.flakyHint_many':
+    'Нестабилен: {{count}} тестов провалились, затем прошли при повторе',
+  'runDetail.navbar.flakyHint_other':
+    'Нестабилен: {{count}} теста провалились, затем прошли при повторе',
+  'runDetail.navbar.infrastructureHint_one': 'Инфраструктура завершила {{count}} тест',
+  'runDetail.navbar.infrastructureHint_few': 'Инфраструктура завершила {{count}} теста',
+  'runDetail.navbar.infrastructureHint_many': 'Инфраструктура завершила {{count}} тестов',
+  'runDetail.navbar.infrastructureHint_other': 'Инфраструктура завершила {{count}} теста',
   'runDetail.infrastructure.cause.remoteRefused':
     'Инфраструктура: удалённая среда отклонила сеанс.',
   'runDetail.infrastructure.cause.sessionUnavailable':

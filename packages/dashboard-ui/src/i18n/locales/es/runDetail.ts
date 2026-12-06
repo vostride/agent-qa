@@ -303,9 +303,12 @@ export default {
   'runDetail.member.failedInAttempt_other':
     'Inestable: fallido en los intentos {{attempts}}, luego aprobado',
   'runDetail.member.passedAfterRetry': 'Inestable: aprobado tras un reintento',
-  'runDetail.navbar.flakyHint_one': '{{count}} prueba falló y luego se aprobó en un reintento',
+  'runDetail.navbar.flakyHint_one':
+    'Inestable: {{count}} prueba falló y luego se aprobó en un reintento',
   'runDetail.navbar.flakyHint_other':
-    '{{count}} pruebas fallaron y luego se aprobaron en un reintento',
+    'Inestable: {{count}} pruebas fallaron y luego se aprobaron en un reintento',
+  'runDetail.navbar.infrastructureHint_one': 'Infraestructura: terminó {{count}} prueba',
+  'runDetail.navbar.infrastructureHint_other': 'Infraestructura: terminó {{count}} pruebas',
   'runDetail.infrastructure.cause.remoteRefused': 'Infraestructura: el remoto rechazó la sesión.',
   'runDetail.infrastructure.cause.sessionUnavailable':
     'Infraestructura: no se pudo iniciar ninguna sesión de navegador ni de dispositivo.',

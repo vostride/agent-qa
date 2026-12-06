@@ -337,6 +337,43 @@ export function memberOutcomeHint(
   return []
 }
 
+export interface RunHeaderOutcome {
+  readonly flaky: boolean
+  readonly infrastructure: boolean
+  readonly hint: readonly string[]
+}
+
+const PLAIN_HEADER: RunHeaderOutcome = { flaky: false, infrastructure: false, hint: [] }
+
+// The run's result, read from every kept attempt, so it does not follow the selected attempt.
+// The infrastructure icon needs every test that failed in its last attempt to carry a cause.
+export function runHeaderOutcome(
+  status: string,
+  projection: Pick<RunDetailProjection, 'members' | 'earlierAttempts'>,
+): RunHeaderOutcome {
+  const one = projection.members.length === 1
+  if (status === 'passed' || status === 'healed') {
+    const flaky = [...flakyMembers(projection).values()]
+    if (flaky.length === 0) return PLAIN_HEADER
+    const hint = one
+      ? flaky.map(flakySentence)
+      : [t('runDetail.navbar.flakyHint', { count: flaky.length })]
+    return { flaky: true, infrastructure: false, hint }
+  }
+  if (status === 'failed' || status === 'timeout') {
+    const ended = projection.members.filter(
+      (member) => member.outcome === 'failed' || member.outcome === 'timeout',
+    )
+    const causes = ended.flatMap((member) => member.infrastructure?.cause ?? [])
+    if (ended.length === 0 || causes.length < ended.length) return PLAIN_HEADER
+    const hint = one
+      ? causes.map(infrastructureCauseSentence)
+      : [t('runDetail.navbar.infrastructureHint', { count: ended.length })]
+    return { flaky: false, infrastructure: true, hint }
+  }
+  return PLAIN_HEADER
+}
+
 // --------------------------- the attempt address --------------------------
 
 export const ATTEMPT_PARAM = 'attempt'

@@ -6,57 +6,25 @@ import {
   ArrowUpRight, Clock, Cpu,
   RotateCcw, ChevronRight, Keyboard, PanelRightOpen,
 } from "lucide-react"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { OutcomeBadge } from "@/components/outcome-badge"
 import { ShortcutLegend } from "@/components/shortcut-hints"
 import { PostProcessingChips } from "@/components/run-detail/post-processing-chips"
 import { RetrievalRungBanner } from "@/components/run-detail/retrieval-rung-banner"
 import { RunUsageCard } from "@/components/run-detail/run-usage-card"
 import { FeedbackEntryButton, type FeedbackEntryButtonProps } from "@/components/run-detail/feedback-entry"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip"
 import type { PostProcessingView } from "@/lib/post-processing-view"
 import type { RunRow } from "@/lib/api"
 import { triggerRun } from "@/lib/api"
-import { TOKEN_USAGE_TRIGGER_LABEL, tokenPairLine } from "@/lib/run-detail-view"
-import { statusBadgeLook } from "@/lib/status"
+import {
+  TOKEN_USAGE_TRIGGER_LABEL,
+  tokenPairLine,
+  type RunHeaderOutcome,
+} from "@/lib/run-detail-view"
 import { useTranslation } from "@/i18n"
-import { cn, formatDuration } from "@/lib/utils"
+import { formatDuration } from "@/lib/utils"
 import type { RecordedRetrievalRung, RunModelSummary, RunTokenTotals } from "@vostride/agent-qa-schema"
-
-// The badge root carries the raw status for DOM cells, as its visible text is a title-cased label.
-function StatusBadge({ status }: { status: string }) {
-  const { label, ...look } = statusBadgeLook(status)
-  return (
-    <Badge
-      data-verdict-badge={status}
-      {...look}
-      className={cn(look.className, "text-sm font-medium px-2 py-1 rounded-sm")}
-    >
-      {label}
-    </Badge>
-  )
-}
-
-// Beside the status, never in place of it: a failed run can hold a flaky test.
-function FlakyBadge({ count }: { count: number }) {
-  const { t } = useTranslation()
-  const { label, ...look } = statusBadgeLook("flaky")
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Badge
-          data-run-flaky
-          tabIndex={0}
-          {...look}
-          className={cn(look.className, "text-sm font-medium px-2 py-1 rounded-sm shrink-0")}
-        >
-          {label}
-        </Badge>
-      </TooltipTrigger>
-      <TooltipContent>{t("runDetail.navbar.flakyHint", { count })}</TooltipContent>
-    </Tooltip>
-  )
-}
 
 interface RunNavbarProps {
   run: RunRow
@@ -64,8 +32,8 @@ interface RunNavbarProps {
   tokens?: RunTokenTotals
   // The last attempts' sum, sent only when the run kept an earlier attempt.
   lastAttemptTokens?: RunTokenTotals
-  // Counted over every kept attempt, so the badge does not follow the selected attempt.
-  flakyTests?: number
+  // Worked out by the page from every kept attempt, so it never follows the selected attempt.
+  outcome?: RunHeaderOutcome
   // `undefined` renders no model line; the row's legacy model fields describe the host, not a run.
   models?: RunModelSummary
   shortcutsOpen: boolean
@@ -90,7 +58,7 @@ export function RunNavbar({
   run,
   tokens,
   lastAttemptTokens,
-  flakyTests = 0,
+  outcome,
   models,
   shortcutsOpen,
   onToggleShortcuts,
@@ -149,8 +117,14 @@ export function RunNavbar({
           </a>
         ) : null}
         {/* The verdict, then the feedback entry's slot after it. */}
-        <StatusBadge status={run.status} />
-        {flakyTests > 0 ? <FlakyBadge count={flakyTests} /> : null}
+        <OutcomeBadge
+          status={run.status}
+          flaky={outcome?.flaky}
+          infrastructure={outcome?.infrastructure}
+          hint={outcome?.hint}
+          data-verdict-badge={run.status}
+          className="text-sm font-medium px-2 py-1 rounded-sm [&>svg]:size-3.5"
+        />
         {feedbackEntry === undefined ? null : (
           <FeedbackEntryButton scope="test" {...feedbackEntry} />
         )}
