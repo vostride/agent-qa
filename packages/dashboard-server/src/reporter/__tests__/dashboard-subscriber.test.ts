@@ -591,6 +591,31 @@ describe('createDashboardRunIngest', () => {
       expect(attemptRows(0)).toEqual([{ attempt: 0, outcome: 'failed', durationMs: 50, infrastructure }])
     })
 
+    it('a suite member that passes after its session dropped reads no infrastructure on its row', () => {
+      const infrastructure = { cause: 'session-disconnected', message: 'the remote session dropped' }
+      const ingest = startRun()
+      ingest.handler(stamped(started(0, 0), 0))
+      ingest.handler(stamped(passed(0, 100), 0))
+      ingest.handler(stamped(started(1, 0), 0))
+      ingest.handler(ev('run-bus', 'testFinished', {
+        testId: 't-1', testIndex: 1, attempt: 0, outcome: 'failed', durationMs: 50, infrastructure,
+      }))
+      ingest.handler(retry(0, 1, { previous: { outcome: 'passed', durationMs: 100 } }))
+      ingest.handler(retry(1, 1, { previous: { outcome: 'failed', durationMs: 50, infrastructure } }))
+      for (const testIndex of [0, 1]) {
+        ingest.handler(stamped(started(testIndex, 0), 1))
+        ingest.handler(stamped(passed(testIndex, 200), 1))
+      }
+
+      const rows = db.readRunDetailRows(retriedRunId)
+      const top = rows?.members.find((one) => one.testIndex === 1)
+      expect(top).toMatchObject({ outcome: 'passed', attempt: 1 })
+      expect(top).not.toHaveProperty('infrastructure')
+      expect(rows?.earlierAttempts?.members.find((one) => one.testIndex === 1)).toMatchObject({
+        attempt: 0, outcome: 'failed', infrastructure,
+      })
+    })
+
     it('a member that failed and is then skipped shows its first attempt only on its row per attempt', () => {
       const ingest = startRun()
       ingest.handler(stamped(started(0, 0), 0))

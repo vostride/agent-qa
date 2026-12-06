@@ -964,7 +964,7 @@ export class DashboardDatabase {
     this.db.prepare(`
       UPDATE run_members
       SET outcome = NULL, duration_ms = NULL, failure_summary = NULL, retry_count = NULL,
-        recording_json = NULL
+        recording_json = NULL, infrastructure_json = NULL
       WHERE run_id = ? AND test_index = ?
     `).run(runId, testIndex)
   }
