@@ -1311,7 +1311,7 @@ export class DashboardDatabase {
       const byId = new Map<string, RunMemberSummary[]>()
       for (const row of rows) {
         const members = byId.get(row.run_id) ?? []
-        // Only the member whose failure started a retry has `attempts` above 1.
+        // `attempts` is the member's own failed attempts plus one, a quarantined member's too.
         const flaky = row.attempts > 1 && (row.outcome === 'passed' || row.outcome === 'healed')
         members.push({
           testIndex: row.test_index,

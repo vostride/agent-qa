@@ -762,7 +762,7 @@ describe('createDashboardRunIngest', () => {
       }
     })
 
-    it('raises the attempt count only for the member a suite retry names as failed', () => {
+    it('raises the attempt count only for the member a suite retry names as failed when the retry says nothing of the ended attempt', () => {
       const ingest = startRun()
       for (const testIndex of [0, 1, 2]) ingest.handler(started(testIndex, 0))
       ingest.handler(passed(0, 100))
@@ -784,6 +784,34 @@ describe('createDashboardRunIngest', () => {
       ingest.handler(retry(0))
 
       expect(member(0)?.attempts).toBe(2)
+    })
+
+    it('raises the attempt count of every member that failed in the ended attempt, the quarantined one included, and the runs list counts each flaky', () => {
+      const ingest = startRun()
+      for (const testIndex of [0, 1]) ingest.handler(started(testIndex, 0))
+      ingest.handler(failed(0, 'Test 0 failed'))
+      ingest.handler(failed(1, 'Test 1 failed'))
+      ingest.handler(ev('run-bus', 'testFinished', {
+        testId: 't-2', testIndex: 2, outcome: 'skipped', name: 'Test 2', suiteIndex: 0,
+      }))
+      const ended = ['failed', 'failed', 'skipped'] as const
+      for (const testIndex of [0, 1, 2]) {
+        ingest.handler(retry(testIndex, 1, {
+          reason: 'Test 1 failed',
+          previous: { outcome: ended[testIndex] },
+        }))
+      }
+      for (const testIndex of [0, 1, 2]) {
+        ingest.handler(started(testIndex, 0))
+        ingest.handler(passed(testIndex, 100))
+      }
+
+      expect([0, 1, 2].map((testIndex) => member(testIndex)?.attempts)).toEqual([2, 2, 1])
+      const listed = db.getRuns().find((run) => run.id === retriedRunId)
+      expect(listed?.flakyTests).toBe(2)
+      expect(listed?.members?.map((summary) => summary.flaky === true)).toEqual([true, true, false])
+      expect(attemptRows(0)[0]?.failureSummary).toBe('Test 0 failed')
+      expect(attemptRows(1)[0]?.failureSummary).toBe('Test 1 failed')
     })
 
     function runReason() {

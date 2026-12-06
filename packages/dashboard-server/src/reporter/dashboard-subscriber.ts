@@ -542,7 +542,9 @@ export function createDashboardRunIngest(deps: DashboardRunIngestDeps): Dashboar
   // Resets only this handle's member row, a member that had finished included, after its ended
   // attempt is kept on its own row; the last attempt's `testFinished` counts. The ended attempt's
   // step, sub-action and hook rows stay under its number. `attempts` counts the member's own
-  // failed attempts, so a suite retry raises it only for the member it names as failed.
+  // failed attempts: a suite retry raises it for every member whose own ended outcome failed, a
+  // quarantined one too. An event with no ended outcome is a record from before and is read by the
+  // member it names. The event's reason is the sentence of the named member only.
   function handleTestRetryScheduled(payload: TestRetryScheduledPayload): void {
     const id = targetForTest(payload)
     if (!id) return
@@ -554,6 +556,9 @@ export function createDashboardRunIngest(deps: DashboardRunIngestDeps): Dashboar
       || payload.failedTestIndex === payload.testIndex
     // A test on its own publishes no `testFinished` for an attempt it retries; this is its result.
     const previous = payload.previous
+    const endedFailed = previous === undefined
+      ? failedHere
+      : previous.outcome === 'failed' || previous.outcome === 'timeout'
     writeMemberAttempt({
       runId: id,
       testIndex: payload.testIndex,
@@ -574,7 +579,7 @@ export function createDashboardRunIngest(deps: DashboardRunIngestDeps): Dashboar
         db.updateRun(id, { failureSummary: [...memberFailureSummaries.values()].at(-1) ?? null })
       }
       db.clearRunMemberOutcome(id, payload.testIndex)
-      if (failedHere) {
+      if (endedFailed) {
         db.incrementRunMemberAttempts(id, payload.testIndex)
       }
     } catch {
