@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import type * as React from "react"
 import { Children, act, cloneElement, isValidElement, type ButtonHTMLAttributes, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router"
@@ -48,15 +49,28 @@ vi.mock("@/components/empty-state", () => ({
   EmptyState: ({ title }: { title: string }) => <div>{title}</div>,
 }))
 vi.mock("@/components/shortcut-hints", () => ({ ShortcutLegend: () => <div /> }))
-vi.mock("@/components/ui/tooltip", () => ({
-  TooltipProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
-  Tooltip: ({ children }: { children: ReactNode }) => <>{children}</>,
-  TooltipTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
-  TooltipContent: ({ children }: { children: ReactNode }) => <>{children}</>,
-}))
-vi.mock("@/components/ui/badge", () => ({
-  Badge: ({ children }: { children: ReactNode }) => <span>{children}</span>,
-}))
+// A cell that reads a badge's own attributes and its tooltip turns the real primitives on.
+const primitives = vi.hoisted(() => ({ real: false }))
+vi.mock("@/components/ui/tooltip", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/ui/tooltip")>()
+  return {
+    TooltipProvider: (props: React.ComponentProps<typeof actual.TooltipProvider>) =>
+      primitives.real ? <actual.TooltipProvider {...props} /> : <>{props.children}</>,
+    Tooltip: (props: React.ComponentProps<typeof actual.Tooltip>) =>
+      primitives.real ? <actual.Tooltip {...props} /> : <>{props.children}</>,
+    TooltipTrigger: (props: React.ComponentProps<typeof actual.TooltipTrigger>) =>
+      primitives.real ? <actual.TooltipTrigger {...props} /> : <>{props.children}</>,
+    TooltipContent: (props: React.ComponentProps<typeof actual.TooltipContent>) =>
+      primitives.real ? <actual.TooltipContent {...props} /> : <>{props.children}</>,
+  }
+})
+vi.mock("@/components/ui/badge", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/ui/badge")>()
+  return {
+    Badge: (props: React.ComponentProps<typeof actual.Badge>) =>
+      primitives.real ? <actual.Badge {...props} /> : <span>{props.children}</span>,
+  }
+})
 vi.mock("@/components/ui/button", () => ({
   Button: ({
     children,
@@ -487,6 +501,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  primitives.real = false
   if (root) {
     act(() => {
       root!.unmount()
@@ -605,6 +620,37 @@ describe("TestsPage", () => {
     expect(container?.textContent).not.toContain("File")
     expect(container?.textContent).not.toContain("Modified")
     expect(container?.querySelector('a[href="/runs/run_login_latest"]')).toBeTruthy()
+  })
+
+  it("shows a test whose last run healed as Passed with the healed icon, and opens its hint", async () => {
+    primitives.real = true
+    fetchTestSummariesMock.mockResolvedValue({
+      tests: [
+        testSummary("tests/android/signup.yaml", "test_signup", 1, 1, 1, {
+          id: "run_signup_latest",
+          status: "healed",
+          createdAt: "2026-04-18T03:00:00.000Z",
+          memberOutcome: "healed",
+        }),
+      ],
+    })
+    await renderAt()
+
+    const link = container?.querySelector<HTMLAnchorElement>('a[href="/runs/run_signup_latest"]')
+    const badge = link?.querySelector<HTMLElement>('[data-slot="badge"]')
+    expect(badge?.textContent, "the last run's badge").toBe("Passed")
+    expect(badge?.getAttribute("data-outcome-qualifier")).toBe("healed")
+    // Focus reaches the badge from its row, as Tab does from the active row.
+    await act(async () => {
+      link!.closest("tr")!.focus()
+    })
+    await act(async () => {
+      badge!.focus()
+    })
+    const hint = [...document.querySelectorAll('[data-slot="tooltip-content"]')]
+      .map((element) => element.textContent ?? "")
+      .join("|")
+    expect(hint).toContain("Healed: a cached or recorded path failed, and agent-qa repaired it")
   })
 
   it("shows explicit no-runs copy and the active row focus contract", async () => {

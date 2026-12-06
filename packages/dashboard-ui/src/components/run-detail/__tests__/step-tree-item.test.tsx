@@ -166,3 +166,27 @@ describe('the passive trace on a marked row', () => {
     expect(trigger.getAttribute('aria-label')?.endsWith(` — already marked: ${CHOICE_LABELS['false-fail']}`)).toBe(true)
   })
 })
+
+describe("the step row's own status icon", () => {
+  function mountStep(overrides: { status?: string; selfHealOccurred?: boolean }) {
+    container = document.createElement('div')
+    document.body.append(container)
+    root = createRoot(container)
+    act(() => root.render(<MemoryRouter><TooltipProvider delayDuration={0}><ul><StepTreeItem
+      step={{ ...step, ...overrides }} isSelected={false} isExpanded selection={null}
+      onSelect={() => {}} /></ul></TooltipProvider></MemoryRouter>))
+    return row().querySelector<SVGElement>(':scope > button svg')!
+  }
+
+  it('draws a healed step as the shield in amber', () => {
+    const icon = mountStep({ status: 'passed', selfHealOccurred: true })
+    expect(icon.classList.contains('lucide-shield-check'), 'the shield').toBe(true)
+    expect(icon.classList.contains('text-amber-500'), 'the amber').toBe(true)
+  })
+
+  it('draws a flaky step as the refresh icon in amber', () => {
+    const icon = mountStep({ status: 'flaky' })
+    expect(icon.classList.contains('lucide-refresh-cw'), 'the refresh icon').toBe(true)
+    expect(icon.classList.contains('text-amber-500'), 'the amber').toBe(true)
+  })
+})

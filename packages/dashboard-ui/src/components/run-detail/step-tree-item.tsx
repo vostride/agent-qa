@@ -1,5 +1,5 @@
 import type { RunDetailMemberMark } from '@vostride/agent-qa-schema'
-import { CheckCircle2, XCircle, RefreshCw, Circle } from "lucide-react"
+import { CheckCircle2, XCircle, RefreshCw, Circle, ShieldCheck } from "lucide-react"
 import { SubActionTreeItem } from "./sub-action-tree-item"
 import { ExecutionTreeItem } from "./execution-tree-item"
 import { StepNameWithPills } from "./step-name-pills"
@@ -20,6 +20,7 @@ function StepStatusIcon({ status }: { status: string }) {
     case "failed":
       return <XCircle className="h-4 w-4 text-red-500 shrink-0 mt-0.5" />
     case "healed":
+      return <ShieldCheck className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
     case "flaky":
       return <RefreshCw className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
     default:
