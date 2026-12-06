@@ -73,8 +73,8 @@ The languages, with their codes and their own names: `zh-Hans` 简体中文, `zh
   own, and stay short, because a badge has little room: every `status.*` and `status.name.*` value,
   `action.result.*`, `nav.palette.kind.*`, `knowledge.changes.bucket.*`,
   `live.preview.waitingGaveUpLabel`, `config.videoMode.*`, `editor.settings.video.*`,
-  `runDetail.infrastructure.badge`, `runDetail.attempts.item`. Some short values are put inside
-  other sentences and must read as a noun phrase there:
+  `runDetail.attempts.item`. Some short values are put inside other sentences and must read as a
+  noun phrase there:
   `runDetail.postProcessing.verdictClass.*` and `evidence.drawer.deviceType.*`.
 - **Plain text only.** English writes `...` for an ellipsis and ` — ` for a dash; use the
   language's own marks. Title Case in English buttons and titles (`Go Back`, `Command Palette`) is
@@ -207,6 +207,13 @@ for slots.
 - `status.*` (capitalised) is the label of a run, test or step status; `status.name.*` (lowercase in
   English) is the status word shown in a step list, a log and the command palette, as a badge and as
   an accessible name. Both read alone. Each table below gives both.
+- An outcome badge's hint is a whole sentence that opens with the word for the kind of outcome
+  (English `Flaky: 1 test failed, then passed on a retry`, `Infrastructure ended 2 tests`): the
+  language's "Healed" row opens `status.hint.healed`; its "Flaky" row opens
+  `runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`,
+  `runDetail.navbar.flakyHint_*` and `runs.table.flakyHint_*`; its "Infrastructure" row opens
+  `runDetail.infrastructure.cause.*` and `runDetail.navbar.infrastructureHint_*`. A hint has no
+  full stop of its own; the cause sentences keep theirs, because the cause line shows them too.
 
 ### nav and config
 
@@ -254,8 +261,11 @@ for slots.
   phrase.
 - The `{{tokens}}` slot of `runDetail.attempts.summary` holds either a token count or a short
   sentence ("tokens not measured", `runDetail.usage.tokensNotMeasured`): the text around it must
-  read with both. The `{{attempts}}` slot of `runDetail.member.failedInAttempt_*` holds a list of
-  attempt numbers the code formats; write no separator or conjunction around it.
+  read with both.
+- The `{{attempts}}` slot of `runDetail.member.failedInAttempt_*` holds a list of attempt numbers
+  the code formats; write no separator or conjunction around it. The text around the slot is a
+  whole sentence that opens with the language's word for flaky, its "Flaky" row, as
+  `runDetail.member.passedAfterRetry` does.
 
 ### evidence
 
@@ -359,7 +369,7 @@ with the agent as the unstated subject: `Hizo clic en {{target}}`, `Intentó hac
 | Recording | grabación, grabaciones | Video recording. Verb `grabar`. |
 | Retry | reintento, reintentos | A failed test run again (`use.retries`). |
 | Attempt | intento, intentos | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `Intento {{number}}`; reads alone. |
-| Infrastructure | Infraestructura | The badge on a test that the browser, the device or the remote ended (`runDetail.infrastructure.badge`). Reads alone. |
+| Infrastructure | Infraestructura | What ended a test when the browser, the device or the remote did. The word that opens the cause sentences (`runDetail.infrastructure.cause.*`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). |
 | Video | video, videos | The video of a test's session (`use.video`, `player.video`). |
 | Every test | Todas las pruebas | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | Pruebas no aprobadas | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -373,8 +383,8 @@ with the agent as the unstated subject: `Hizo clic en {{target}}`, `Intentó hac
 | Failed | Fallido | |
 | Timed out | Tiempo agotado | |
 | Cancelled | Cancelado | |
-| Healed | Reparado | The test repaired itself (self-healing). |
-| Flaky | Inestable | |
+| Healed | Reparado | `status.healed`. The test repaired itself (self-healing). The word that opens `status.hint.healed`. |
+| Flaky | Inestable | `status.flaky`. The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
 | Skipped | Omitido | |
 | Running | En curso | |
 | Pending | Pendiente | |
@@ -454,7 +464,7 @@ transferência`.
 | Recording | gravação, gravações | Video recording. Verb `gravar`. |
 | Retry | nova tentativa, novas tentativas | A failed test run again (`use.retries`). |
 | Attempt | tentativa, tentativas | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `Tentativa {{number}}`; reads alone. |
-| Infrastructure | Infraestrutura | The badge on a test that the browser, the device or the remote ended (`runDetail.infrastructure.badge`). Reads alone. |
+| Infrastructure | Infraestrutura | What ended a test when the browser, the device or the remote did. The word that opens the cause sentences (`runDetail.infrastructure.cause.*`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). |
 | Video | vídeo, vídeos | The video of a test's session (`use.video`, `player.video`). |
 | Every test | Todos os testes | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | Testes não aprovados | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -468,8 +478,8 @@ transferência`.
 | Failed | Com falha | |
 | Timed out | Tempo esgotado | |
 | Cancelled | Cancelado | |
-| Healed | Reparado | The test repaired itself (self-healing). |
-| Flaky | Instável | |
+| Healed | Reparado | `status.healed`. The test repaired itself (self-healing). The word that opens `status.hint.healed`. |
+| Flaky | Instável | `status.flaky`. The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
 | Skipped | Ignorado | |
 | Running | Em execução | |
 | Pending | Pendente | |
@@ -550,7 +560,7 @@ no article, so no case ending depends on the code. Two words are named by tests:
 | Recording | Aufzeichnung, Aufzeichnungen | Video recording. Verb `aufzeichnen`. |
 | Retry | Wiederholung, Wiederholungen | A failed test run again (`use.retries`). |
 | Attempt | Versuch, Versuche | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `Versuch {{number}}`; reads alone. |
-| Infrastructure | Infrastruktur | The badge on a test that the browser, the device or the remote ended (`runDetail.infrastructure.badge`). Reads alone. |
+| Infrastructure | Infrastruktur | What ended a test when the browser, the device or the remote did. The word that opens the cause sentences (`runDetail.infrastructure.cause.*`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). |
 | Video | Video, Videos | The video of a test's session (`use.video`, `player.video`). |
 | Every test | Jeder Test | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | Nicht bestandene Tests | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -564,8 +574,8 @@ no article, so no case ending depends on the code. Two words are named by tests:
 | Failed | Fehlgeschlagen | |
 | Timed out | Timeout | Short for a badge; `Zeitüberschreitung` in a sentence. |
 | Cancelled | Abgebrochen | |
-| Healed | Repariert | The test repaired itself (self-healing). |
-| Flaky | Instabil | |
+| Healed | Repariert | `status.healed`. The test repaired itself (self-healing). The word that opens `status.hint.healed`. |
+| Flaky | Instabil | `status.flaky`. The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
 | Skipped | Übersprungen | |
 | Running | Läuft | |
 | Pending | Ausstehend | |
@@ -646,7 +656,7 @@ action sentences put `de` before the target, and `de un élément` is not French
 | Recording | enregistrement, enregistrements | Video recording. Verb `enregistrer`. |
 | Retry | nouvelle tentative, nouvelles tentatives | A failed test run again (`use.retries`). |
 | Attempt | tentative, tentatives | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `Tentative {{number}}`; reads alone. |
-| Infrastructure | Infrastructure | The badge on a test that the browser, the device or the remote ended (`runDetail.infrastructure.badge`). Reads alone. |
+| Infrastructure | Infrastructure | What ended a test when the browser, the device or the remote did. The word that opens the cause sentences (`runDetail.infrastructure.cause.*`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). |
 | Video | vidéo, vidéos | The video of a test's session (`use.video`, `player.video`). |
 | Every test | Tous les tests | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | Tests non réussis | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -660,8 +670,8 @@ action sentences put `de` before the target, and `de un élément` is not French
 | Failed | Échoué | |
 | Timed out | Expiré | Short for a badge; `délai dépassé` in a sentence. |
 | Cancelled | Annulé | |
-| Healed | Réparé | The test repaired itself (self-healing). |
-| Flaky | Instable | |
+| Healed | Réparé | `status.healed`. The test repaired itself (self-healing). The word that opens `status.hint.healed`. |
+| Flaky | Instable | `status.flaky`. The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
 | Skipped | Ignoré | |
 | Running | En cours | |
 | Pending | En attente | |
@@ -743,7 +753,7 @@ Action sentences are a neuter short participle and a colon, which needs no subje
 | Recording | запись, записи | Video recording. Verb `записывать`. |
 | Retry | повтор, повторы | A failed test run again (`use.retries`). |
 | Attempt | попытка, попытки | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `Попытка {{number}}`; reads alone. The switcher's name `Попытки: {{name}}` and its announcement `Показана попытка {{number}}: {{name}}` name no kind, because the name in the slot can be a suite's or a test's. |
-| Infrastructure | Инфраструктура | The badge on a test that the browser, the device or the remote ended (`runDetail.infrastructure.badge`). Reads alone. |
+| Infrastructure | Инфраструктура | What ended a test when the browser, the device or the remote did. The word that opens the cause sentences (`runDetail.infrastructure.cause.*`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). |
 | Video | видео | The video of a test's session (`use.video`, `player.video`). |
 | Every test | Все тесты | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | Непройденные тесты | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -757,8 +767,8 @@ Action sentences are a neuter short participle and a colon, which needs no subje
 | Failed | Провален | |
 | Timed out | Тайм-аут | |
 | Cancelled | Отменён | |
-| Healed | Исправлен | The test repaired itself (self-healing). |
-| Flaky | Нестабилен | |
+| Healed | Исправлен | `status.healed`. The test repaired itself (self-healing). The word that opens `status.hint.healed`. |
+| Flaky | Нестабилен | `status.flaky`. The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
 | Skipped | Пропущен | |
 | Running | Выполняется | |
 | Pending | Ожидает | |
@@ -839,7 +849,7 @@ Action sentences are polite past: `{{target}}をクリックしました`, `{{ta
 | Recording | 録画 | Video recording. |
 | Retry | 再試行 | A failed test run again (`use.retries`). `再試行回数` for the count. |
 | Attempt | 試行 | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `試行{{number}}`; reads alone. |
-| Infrastructure | インフラ | The badge on a test that the browser, the device or the remote ended (`runDetail.infrastructure.badge`). Reads alone. |
+| Infrastructure | インフラ | What ended a test when the browser, the device or the remote did. The word that opens the cause sentences (`runDetail.infrastructure.cause.*`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). |
 | Video | 動画 | The video of a test's session (`use.video`, `player.video`). |
 | Every test | すべてのテスト | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | 成功しなかったテスト | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -853,8 +863,8 @@ Action sentences are polite past: `{{target}}をクリックしました`, `{{ta
 | Failed | 失敗 | |
 | Timed out | タイムアウト | |
 | Cancelled | キャンセル済み | |
-| Healed | 修復済み | The test repaired itself (self-healing). |
-| Flaky | 不安定 | |
+| Healed | 修復済み | `status.healed`. The test repaired itself (self-healing). The word that opens `status.hint.healed`. |
+| Flaky | 不安定 | `status.flaky`. The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
 | Skipped | スキップ | |
 | Running | 実行中 | |
 | Pending | 保留中 | |
@@ -933,7 +943,7 @@ polite past: `{{target}}을(를) 클릭했습니다`, `{{target}}을(를) 클릭
 | Recording | 녹화 | Video recording. |
 | Retry | 재시도 | A failed test run again (`use.retries`). `재시도 횟수` for the count. |
 | Attempt | 시도 | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `시도 {{number}}`; reads alone. |
-| Infrastructure | 인프라 | The badge on a test that the browser, the device or the remote ended (`runDetail.infrastructure.badge`). Reads alone. |
+| Infrastructure | 인프라 | What ended a test when the browser, the device or the remote did. The word that opens the cause sentences (`runDetail.infrastructure.cause.*`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). |
 | Video | 동영상 | The video of a test's session (`use.video`, `player.video`). |
 | Every test | 모든 테스트 | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | 통과하지 못한 테스트 | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -947,8 +957,8 @@ polite past: `{{target}}을(를) 클릭했습니다`, `{{target}}을(를) 클릭
 | Failed | 실패 | |
 | Timed out | 시간 초과 | |
 | Cancelled | 취소됨 | |
-| Healed | 복구됨 | The test repaired itself (self-healing). |
-| Flaky | 불안정 | |
+| Healed | 복구됨 | `status.healed`. The test repaired itself (self-healing). The word that opens `status.hint.healed`. |
+| Flaky | 불안정 | `status.flaky`. The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
 | Skipped | 건너뜀 | |
 | Running | 실행 중 | |
 | Pending | 대기 중 | |
@@ -1027,7 +1037,7 @@ are short, with `已` for done: `已点击 {{target}}`, `尝试点击 {{target}}
 | Recording | 录制 | Video recording. |
 | Retry | 重试 | A failed test run again (`use.retries`). `重试次数` for the count. |
 | Attempt | 尝试 | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `第 {{number}} 次尝试`; reads alone. |
-| Infrastructure | 基础设施 | The badge on a test that the browser, the device or the remote ended (`runDetail.infrastructure.badge`). Reads alone. |
+| Infrastructure | 基础设施 | What ended a test when the browser, the device or the remote did. The word that opens the cause sentences (`runDetail.infrastructure.cause.*`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). |
 | Video | 视频 | The video of a test's session (`use.video`, `player.video`). |
 | Every test | 所有测试 | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | 未通过的测试 | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -1041,8 +1051,8 @@ are short, with `已` for done: `已点击 {{target}}`, `尝试点击 {{target}}
 | Failed | 失败 | |
 | Timed out | 超时 | |
 | Cancelled | 已取消 | |
-| Healed | 已修复 | The test repaired itself (self-healing). |
-| Flaky | 不稳定 | |
+| Healed | 已修复 | `status.healed`. The test repaired itself (self-healing). The word that opens `status.hint.healed`. |
+| Flaky | 不稳定 | `status.flaky`. The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
 | Skipped | 已跳过 | |
 | Running | 运行中 | |
 | Pending | 待处理 | |
@@ -1128,7 +1138,7 @@ A plural key writes `_other` only.
 | Recording | 錄影 | Video recording. |
 | Retry | 重試 | A failed test run again (`use.retries`). `重試次數` for the count. |
 | Attempt | 嘗試 | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `第 {{number}} 次嘗試`; reads alone. |
-| Infrastructure | 基礎設施 | The badge on a test that the browser, the device or the remote ended (`runDetail.infrastructure.badge`). Reads alone. |
+| Infrastructure | 基礎設施 | What ended a test when the browser, the device or the remote did. The word that opens the cause sentences (`runDetail.infrastructure.cause.*`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). |
 | Video | 影片 | The video of a test's session (`use.video`, `player.video`). |
 | Every test | 所有測試 | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | 未通過的測試 | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -1142,8 +1152,8 @@ A plural key writes `_other` only.
 | Failed | 失敗 | |
 | Timed out | 逾時 | |
 | Cancelled | 已取消 | |
-| Healed | 已修復 | The test repaired itself (self-healing). |
-| Flaky | 不穩定 | |
+| Healed | 已修復 | `status.healed`. The test repaired itself (self-healing). The word that opens `status.hint.healed`. |
+| Flaky | 不穩定 | `status.flaky`. The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
 | Skipped | 已略過 | |
 | Running | 執行中 | |
 | Pending | 擱置中 | |
