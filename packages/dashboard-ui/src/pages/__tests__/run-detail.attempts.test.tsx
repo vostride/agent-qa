@@ -813,6 +813,56 @@ describe('feedback under an earlier attempt', () => {
   })
 })
 
+// Two tests, each retried on its own count, both failing both attempts.
+function twoRetriedTests(): RunDetailProjection {
+  const names = ['Checkout', 'Refund']
+  return {
+    runId: 'run-1',
+    members: names.map((name, testIndex) => ({
+      testIndex,
+      testId: generateTestId(),
+      name,
+      attempts: 2,
+      attempt: 1,
+      outcome: 'failed',
+      marks: [],
+    })),
+    steps: names.map((name, testIndex) => ({ ...step(testIndex, 0, name), status: 'failed' })),
+    subActions: [],
+    earlierAttempts: {
+      members: names.map((_, testIndex) =>
+        earlier(testIndex, { outcome: 'failed', failureSummary: 'no pay button' }),
+      ),
+      steps: names.map((name, testIndex) => ({
+        ...step(testIndex, 0, `${name}, first try`),
+        status: 'failed',
+        attempt: 0,
+      })),
+      subActions: [],
+    },
+    tokens: measured(8000, 800),
+    units: names.map((_, testIndex) => ({
+      handle: testIndex,
+      testIndexes: [testIndex],
+      attempts: [
+        { attempt: 0, durationMs: 20000, tokens: measured(2000, 200) },
+        { attempt: 1, durationMs: 18000, tokens: measured(2000, 200) },
+      ],
+    })),
+    lastAttemptTokens: measured(4000, 400),
+  }
+}
+
+function verdictsOn(...testIndexes: number[]) {
+  const each = testIndexes.map(verdictOn)
+  return {
+    runId: 'run-1',
+    verdicts: each.flatMap((analysis) => analysis.verdicts),
+    sentences: each.flatMap((analysis) => analysis.sentences),
+    clusters: [],
+  }
+}
+
 describe("the header's verdict door under an earlier attempt", () => {
   it('verdict door selects the last attempt and shows the verdict', async () => {
     fetchRunDetailMock.mockResolvedValue(retriedTest('failed'))
@@ -846,6 +896,53 @@ describe("the header's verdict door under an earlier attempt", () => {
     expect(checkedIn(view, 2)).toBe('2')
     expect(params(view).getAll('attempt')).toEqual(['0:1'])
     const block = view.querySelector('[data-member="2"] [data-verdict-block]')
+    expect(block).not.toBeNull()
+    expect(document.activeElement).toBe(block)
+  })
+
+  it('verdict door reveals the first verdict on one press when two units are behind', async () => {
+    fetchRunDetailMock.mockResolvedValue(twoRetriedTests())
+    fetchRunMock.mockResolvedValue(failedRun())
+    fetchRunAnalysisMock.mockResolvedValue(verdictsOn(0, 1))
+    const view = await renderAt('/runs/run-1?attempt=0:1&attempt=1:1')
+
+    await click(view, '[data-navbar-verdict]')
+
+    expect(checkedIn(view, 0)).toBe('2')
+    expect(checkedIn(view, 1)).toBe('1')
+    expect(params(view).getAll('attempt')).toEqual(['1:1'])
+    const block = view.querySelector('[data-member="0"] [data-verdict-block]')
+    expect(block).not.toBeNull()
+    expect(document.activeElement).toBe(block)
+    expect(block!.scrollIntoView).toHaveBeenCalledWith({ block: 'center', behavior: 'smooth' })
+
+    vi.mocked(Element.prototype.scrollIntoView).mockClear()
+    const item = view.querySelector<HTMLButtonElement>(
+      '[data-attempt-switcher="1"] [data-attempt="2"]',
+    )!
+    await act(async () => {
+      item.focus()
+      item.click()
+    })
+    await flushRender()
+
+    expect(checkedIn(view, 1)).toBe('2')
+    expect(document.activeElement).toBe(item)
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled()
+  })
+
+  it('verdict door reveals the verdict of a unit on its last attempt and moves no unit', async () => {
+    fetchRunDetailMock.mockResolvedValue(twoRetriedTests())
+    fetchRunMock.mockResolvedValue(failedRun())
+    fetchRunAnalysisMock.mockResolvedValue(verdictsOn(0, 1))
+    const view = await renderAt('/runs/run-1?attempt=1:1')
+
+    await click(view, '[data-navbar-verdict]')
+
+    expect(checkedIn(view, 0)).toBe('2')
+    expect(checkedIn(view, 1)).toBe('1')
+    expect(params(view).getAll('attempt')).toEqual(['1:1'])
+    const block = view.querySelector('[data-member="0"] [data-verdict-block]')
     expect(block).not.toBeNull()
     expect(document.activeElement).toBe(block)
   })

@@ -726,12 +726,12 @@ export default function RunDetailPage() {
   }, [openOnLastAttempt, setSelection])
 
   // The verdict is drawn on the last attempt only, so the door picks that first and reveals the
-  // verdict once the address names it.
-  const verdictBehind = useMemo(
-    () => attemptUnits.find(unit => selectedFor(unit) < unit.lastAttempt
-      && unit.testIndexes.some(index => analysisView.has(index))),
-    [attemptUnits, selectedFor, analysisView],
-  )
+  // verdict once the address names it. It reveals the first verdict in the tree, so only that
+  // member's unit can be in the way.
+  const verdictBehind = useMemo(() => {
+    const unit = unitOfMember.get(Math.min(...analysisView.keys()))
+    return unit !== undefined && selectedFor(unit) < unit.lastAttempt ? unit : undefined
+  }, [unitOfMember, selectedFor, analysisView])
   const [pendingVerdict, setPendingVerdict] = useState(false)
   useEffect(() => { setPendingVerdict(false) }, [id])
   const openVerdict = useCallback(() => {
@@ -743,10 +743,10 @@ export default function RunDetailPage() {
     setPendingVerdict(true)
   }, [verdictBehind, revealVerdict, handleAttemptPick])
   useEffect(() => {
-    if (!pendingVerdict || verdictBehind !== undefined || pickPending) return
+    if (!pendingVerdict || pickPending) return
     setPendingVerdict(false)
     revealVerdict()
-  }, [pendingVerdict, verdictBehind, pickPending, revealVerdict])
+  }, [pendingVerdict, pickPending, revealVerdict])
 
   // Page state held by a hook, so `onMark` stays the one writer.
   const feedback = useRunFeedback({
