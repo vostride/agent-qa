@@ -1075,7 +1075,7 @@ export class DashboardDatabase {
   }
 
   private readRunDetailRowsInSnapshot(runId: string): RunDetailRows | undefined {
-    const run =this.db.prepare('SELECT id FROM runs WHERE id = ?').get(runId) as { id: string } | undefined
+    const run = this.db.prepare('SELECT id FROM runs WHERE id = ?').get(runId) as { id: string } | undefined
     if (run === undefined) return undefined
 
     const memberRows = this.db.prepare(
