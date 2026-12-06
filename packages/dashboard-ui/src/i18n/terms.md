@@ -742,7 +742,7 @@ Action sentences are a neuter short participle and a colon, which needs no subje
 | Evidence | доказательства | Plural: screenshots, video and logs a run kept. |
 | Recording | запись, записи | Video recording. Verb `записывать`. |
 | Retry | повтор, повторы | A failed test run again (`use.retries`). |
-| Attempt | попытка, попытки | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `Попытка {{number}}`; reads alone. |
+| Attempt | попытка, попытки | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `Попытка {{number}}`; reads alone. The switcher's name `Попытки: {{name}}` and its announcement `Показана попытка {{number}}: {{name}}` name no kind, because the name in the slot can be a suite's or a test's. |
 | Infrastructure | Инфраструктура | The badge on a test that the browser, the device or the remote ended (`runDetail.infrastructure.badge`). Reads alone. |
 | Video | видео | The video of a test's session (`use.video`, `player.video`). |
 | Every test | Все тесты | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |

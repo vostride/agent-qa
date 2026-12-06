@@ -331,11 +331,11 @@ export default {
   'runDetail.steps.cachedAction': 'Действие из кеша',
   'runDetail.steps.inlinePhase': 'до',
   'runDetail.attempts.label': 'Попытки',
-  'runDetail.attempts.labelFor': 'Попытки теста {{name}}',
+  'runDetail.attempts.labelFor': 'Попытки: {{name}}',
   'runDetail.attempts.item': 'Попытка {{number}}',
   'runDetail.attempts.itemName': 'Попытка {{number}}: {{outcome}}',
   'runDetail.attempts.showing': 'Показана попытка {{number}}',
-  'runDetail.attempts.showingFor': 'Показана попытка {{number}} теста {{name}}',
+  'runDetail.attempts.showingFor': 'Показана попытка {{number}}: {{name}}',
   'runDetail.attempts.summary': 'Эта попытка: {{duration}} · {{tokens}}',
   'runDetail.attempts.earlierNote':
     'Предыдущая попытка, сохранённая как доказательство. Вердикт и отметки относятся к последней попытке.',
