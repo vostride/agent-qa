@@ -21,7 +21,7 @@ import {
   guardCompletedRunHandoff,
 } from '@vostride/agent-qa-schema'
 import type { RunConfig, RunMemberDescriptor } from '../ports.js'
-import type { EarlierAttempt, TestResult } from '../../result.js'
+import type { EarlierAttempt, StepResult, TestResult } from '../../result.js'
 import {
   assembleHandoff,
   assemblePerTestOutcome,
@@ -784,6 +784,62 @@ describe('every earlier attempt on the assembled outcome', () => {
     )
     expect(attempts?.[0]?.failureSummary).toBe('attempt 0 saw [secret:ATTEMPT_TOKEN]')
     expect(attempts?.[0]?.infrastructure?.message).toBe('lost [secret:ATTEMPT_TOKEN]')
+  })
+
+  it('masks a declared secret in an earlier attempt step text, planned action, screen state and values', () => {
+    const base = stepEvidence(false)
+    const evidence: StepEvidence = {
+      ...base,
+      stepText: `Sign in as ${SECRET}`,
+      subActions: [
+        {
+          ...base.subActions[0]!,
+          plannedAction: {
+            type: 'fill',
+            ref: asRef('e1'),
+            text: SECRET,
+            clearMode: 'replace',
+            submit: false,
+          },
+          stateBefore: makeScreenState({ url: `https://example.test/?token=${SECRET}` }),
+        },
+      ],
+      interpolatedVariables: [{ name: 'ATTEMPT_TOKEN', value: SECRET }],
+    }
+    const step: StepResult = { name: evidence.stepText, status: 'failed', duration: 1, evidence }
+    const outcome = assemble(
+      finalResult([ranAttempt(0, 'failed', { steps: [step] })], { steps: [step] }),
+    )
+
+    const kept = outcome.attempts?.[0]?.steps?.[0]
+    expect(kept?.stepText).toBe('Sign in as [secret:ATTEMPT_TOKEN]')
+    expect(kept?.subActions[0]?.plannedAction).toMatchObject({ text: '[secret:ATTEMPT_TOKEN]' })
+    expect(kept?.subActions[0]?.stateBefore.url).toBe(
+      'https://example.test/?token=[secret:ATTEMPT_TOKEN]',
+    )
+    expect(kept?.interpolatedVariables).toEqual([
+      { name: 'ATTEMPT_TOKEN', value: '[secret:ATTEMPT_TOKEN]' },
+    ])
+    expect(JSON.stringify(outcome.attempts)).not.toContain(SECRET)
+
+    const last = outcome.steps[0]
+    expect(last?.stepText).toBe(evidence.stepText)
+    expect(last?.subActions[0]?.plannedAction).toEqual(evidence.subActions[0]!.plannedAction)
+    expect(last?.subActions[0]?.stateBefore.url).toBe(evidence.subActions[0]!.stateBefore.url)
+    expect(last?.interpolatedVariables).toEqual(evidence.interpolatedVariables)
+
+    const config = {
+      runId,
+      scope,
+      executionContext: 'local-headless',
+      configDigests: { suiteConfigDigest: 'suite-d', testConfigDigest: 'test-d' },
+      buildOrdinal: 7,
+      members: [member],
+      executor: async () => resultWithoutEvidence(),
+    } satisfies RunConfig
+    const handoff = assembleHandoff(config, [outcome], 'passed', { startedAt: 1, endedAt: 2 })
+    const reloaded = guardCompletedRunHandoff(JSON.parse(JSON.stringify(handoff)))
+    expect(reloaded.tests[0]?.attempts).toEqual(JSON.parse(JSON.stringify(outcome.attempts)))
   })
 
   it('synthesizes evidence for an earlier attempt step that has none, as for the last attempt', () => {

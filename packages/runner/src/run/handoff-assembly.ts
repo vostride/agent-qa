@@ -121,7 +121,7 @@ function maskStepNarration(evidence: StepEvidence, mask: MaskFn): StepEvidence {
   }
 }
 
-// The two calls every step takes to the handoff, for the last attempt and the earlier ones alike.
+// The two calls every step takes to the handoff; an earlier attempt's are then masked whole.
 function maskedSteps(steps: readonly StepResult[], deps: SynthDeps): StepEvidence[] {
   return steps.map((step, index) =>
     step.evidence !== undefined
@@ -152,7 +152,8 @@ function earlierAttemptEntry(
       ? { infrastructure: maskPayloadStrings(result.infrastructure, deps.mask) }
       : {}),
     ...(rootCause !== undefined ? { rootCause: maskPayloadStrings(rootCause, deps.mask) } : {}),
-    steps: maskedSteps(result.steps, deps),
+    // Nothing replays an earlier attempt, so none of its step bytes need to stay exact.
+    steps: maskPayloadStrings(maskedSteps(result.steps, deps), deps.mask),
   }
 }
 
