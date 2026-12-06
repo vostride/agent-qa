@@ -3753,8 +3753,9 @@ export async function produceSuiteRunMembers(
       actionCache = ctx.cache
     }
 
-    // One working-memory store spans the suite's members inside an attempt; the next attempt's setup
-    // empties it, and the last attempt's is flushed redacted at suite end.
+    // One working-memory store spans the suite's members inside an attempt. Each attempt's is
+    // written masked when it ends, before the next attempt's setup empties it; the last one's is
+    // written at suite end.
     const suiteWorkingMemory = new WorkingMemoryStore(variableContext?.secretRedactor)
 
     // One run-scoped storage-state store; the runner loop records only `{ name, fingerprint }`.
@@ -4079,9 +4080,9 @@ export async function produceSuiteRunMembers(
     }
   }
 
-  // Ends an attempt another attempt follows: its teardown hooks only. The adapter stays for the
-  // next attempt, which starts it fresh; the final teardown cleans it up and flushes working memory
-  // once.
+  // Ends an attempt another attempt follows: its teardown hooks and its working-memory file. The
+  // adapter stays for the next attempt, which starts it fresh; the final teardown cleans it up and
+  // writes the last attempt's working memory.
   const suiteAttemptEnd = async (prepared: PreparedSuite): Promise<void> => {
     prepared.endedAttemptResults = [...prepared.results]
     // Set first, so a cancel while the hooks run does not lead the final teardown to run them again.

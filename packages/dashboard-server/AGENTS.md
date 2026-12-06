@@ -6,6 +6,12 @@ This package owns the local dashboard server, SQLite database, routes, run queue
 dashboard reporter, test and suite file managers, live editor sessions, Appium
 ownership, and dashboard-started MCP service lifecycle.
 
+The database keeps every attempt of a retried test: a retry deletes no row, and
+each attempt's steps, sub-actions, hook logs and result are stored under its
+number. A version 2 file is upgraded to version 3 on open, in one transaction
+(`UPGRADE_FROM_VERSION_2` in `src/db/schema.ts`), a new file is created at
+version 3, and any other version is refused.
+
 ## Read First
 
 - `package.json`

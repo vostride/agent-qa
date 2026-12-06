@@ -25,6 +25,9 @@ start: add no second comparison. A member that passed in every attempt of a
 suite carries no retry count; only the member that failed earlier does. The
 runner calls neither `undoMemberLeaks` nor `startFreshAttempt`: a host calls
 them, and the member runner's direct adapter calls stay the ones listed above.
+A result's top level is its last attempt, and `earlierAttempts` keeps every
+attempt before it, with the result of each one the member ran in and that
+attempt's video settled on its own outcome.
 
 The `PlatformAdapter` port and the model-free modules live in
 `@vostride/agent-qa-ctrl`, and the runner imports them from there. Its barrel

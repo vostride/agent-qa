@@ -25,7 +25,7 @@ export const RUN_EVENT_SCOPE = {
   stepFinalized: 'member',
   // Sub-action evidence tick
   subActionRecorded: 'member',
-  // Per-member attempt reset
+  // A member's next attempt begins; the ended one's result rides `previous`
   testRetryScheduled: 'member',
   // Hook lifecycle — scope is a property of the instance (see header)
   hookStarted: 'member-when-addressed',

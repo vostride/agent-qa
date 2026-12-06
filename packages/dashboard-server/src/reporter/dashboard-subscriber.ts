@@ -110,7 +110,8 @@ export function createDashboardRunIngest(deps: DashboardRunIngestDeps): Dashboar
   const stepNames = new Map<string, string>()
   // A terminal replay/replacement updates one handle, never adds another attempt's work.
   const memberDurations = new Map<number, number | undefined>()
-  // The run row shows the latest one; a retry drops its member's, so an abandoned attempt's goes.
+  // The run row shows the latest one; a retry drops its member's from the run row, and the ended
+  // attempt's stays on that attempt's own row.
   const memberFailureSummaries = new Map<number, string>()
   // Each member's current attempt. A stream from before stamps none, so a member's attempt is the
   // one its last retry event started, or 0.
