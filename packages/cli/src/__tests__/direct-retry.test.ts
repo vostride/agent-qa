@@ -384,7 +384,7 @@ it('keeps the first attempt in the handoff of a test run on its own whose second
       outcome: string
       isRerun?: boolean
       rerunAttempt?: number
-      attempts?: Array<{ attempt: number; outcome: string; steps?: unknown[] }>
+      attempts?: Array<{ attempt: number; outcome: string; durationMs: number; steps?: unknown[] }>
     }>
   }
   const [test] = handoff.tests
@@ -394,6 +394,21 @@ it('keeps the first attempt in the handoff of a test run on its own whose second
     { attempt: 1, outcome: 'failed' },
   ])
   expect(test?.attempts?.[0]?.steps).toHaveLength(1)
+  const eventsPath = join(runsDir, handoffs[0]!.replace(/handoff\.json$/u, 'events.jsonl'))
+  const events = readFileSync(eventsPath, 'utf8')
+    .split('\n')
+    .filter(line => line.trim() !== '')
+    .map(line => JSON.parse(line) as {
+      type?: string
+      payload?: { durationMs: number; attemptDurationMs?: number }
+    })
+  const finished = events.find(event => event.type === 'testFinished')?.payload
+  const total = finished!.durationMs
+  const [first, last] = test!.attempts!
+  expect(total).toBeGreaterThan(0)
+  expect(last!.durationMs).toBeLessThan(total)
+  expect(first!.durationMs + last!.durationMs).toBeLessThanOrEqual(total)
+  expect(finished?.attemptDurationMs).toBe(last!.durationMs)
 })
 
 it('starts no fresh attempt for a test with no retries', async () => {

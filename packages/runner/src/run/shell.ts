@@ -357,10 +357,12 @@ export function startRun(config: RunConfig): RunSession {
       // A test's own retry events move the attempt its later events and its testFinished carry.
       const sink = createMemberEventSink({ bus, mask, testIndex, attempt })
       let memberAttempt = attempt
+      let memberAttemptStartedAt = 0
       const events: MemberEventSink = {
         ...sink,
         testRetryScheduled(input) {
           memberAttempt = input.attempt
+          memberAttemptStartedAt = performance.now()
           sink.testRetryScheduled(input)
         },
       }
@@ -460,9 +462,15 @@ export function startRun(config: RunConfig): RunSession {
         }
       }
 
-      // A result its own loop did not return still says which of the test's own attempts it ended.
+      // A result its own loop did not return gets its attempt, its total and that attempt's time.
       if (memberAttempt > attempt && result.retryCount === undefined) {
-        result = { ...result, retryCount: memberAttempt }
+        const endedAt = performance.now()
+        result = {
+          ...result,
+          retryCount: memberAttempt,
+          duration: endedAt - memberStartedAt,
+          lastAttemptDuration: endedAt - memberAttemptStartedAt,
+        }
       }
       // Only a member that failed earlier in its unit is a re-run, so only it can be classed flaky.
       if (failure !== undefined) {

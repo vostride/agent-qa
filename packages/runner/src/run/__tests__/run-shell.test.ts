@@ -1017,7 +1017,7 @@ describe('run lifecycle emission (spec §2.2)', () => {
         ctx.keepEarlierAttempt?.({
           attempt: 0,
           outcome: 'failed',
-          result: failResult('a', 'a saw no button'),
+          result: { ...failResult('a', 'a saw no button'), duration: 200 },
         })
         ctx.events.testRetryScheduled({
           testId: 'a',
@@ -1029,60 +1029,98 @@ describe('run lifecycle emission (spec §2.2)', () => {
       }
 
       it('a test run on its own cancelled during its second attempt ends cancelled and keeps its first attempt', async () => {
-        let session: RunSession | undefined
-        session = startRun(
-          baseConfig({
-            members: [{ testId: 'a', name: 'test a', filePath: 'a.test.ts' }],
-            executor: async (_member, ctx) => {
-              startSecondAttempt(ctx)
-              // The first member starts inside startRun, before the session is assigned.
-              await Promise.resolve()
-              return new Promise<TestResult>((resolve) => {
-                ctx.abortSignal.addEventListener(
-                  'abort',
-                  () => resolve({ ...passResult('a'), status: 'cancelled', steps: [] }),
-                  { once: true },
-                )
-                cancel(session!)
-              })
-            },
-          }),
-        )
-        const events = drain(session)
-        const { verdict, handoff } = await done(session)
+        let now = 0
+        const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+        try {
+          let session: RunSession | undefined
+          session = startRun(
+            baseConfig({
+              members: [{ testId: 'a', name: 'test a', filePath: 'a.test.ts' }],
+              executor: async (_member, ctx) => {
+                now = 200
+                startSecondAttempt(ctx)
+                // The first member starts inside startRun, before the session is assigned.
+                await Promise.resolve()
+                now = 220
+                return new Promise<TestResult>((resolve) => {
+                  ctx.abortSignal.addEventListener(
+                    'abort',
+                    () => resolve({ ...passResult('a'), status: 'cancelled', steps: [] }),
+                    { once: true },
+                  )
+                  cancel(session!)
+                })
+              },
+            }),
+          )
+          const events = drain(session)
+          const { verdict, handoff } = await done(session)
 
-        expect(verdict).toBe('cancelled')
-        const finished = events.find((e) => e.type === 'testFinished')
-        expect((finished?.payload as TestFinishedPayload).attempt).toBe(1)
-        const [test] = handoff.tests
-        expect(test).toMatchObject({ outcome: 'cancelled', isRerun: true, rerunAttempt: 1 })
-        expect(test?.attempts?.map(({ attempt, outcome }) => ({ attempt, outcome }))).toEqual([
-          { attempt: 0, outcome: 'failed' },
-          { attempt: 1, outcome: 'cancelled' },
-        ])
+          expect(verdict).toBe('cancelled')
+          const finished = events.find((e) => e.type === 'testFinished')
+          expect(finished?.payload as TestFinishedPayload).toMatchObject({
+            attempt: 1,
+            durationMs: 220,
+            attemptDurationMs: 20,
+          })
+          const [test] = handoff.tests
+          expect(test).toMatchObject({ outcome: 'cancelled', isRerun: true, rerunAttempt: 1 })
+          expect(
+            test?.attempts?.map(({ attempt, outcome, durationMs }) => ({
+              attempt,
+              outcome,
+              durationMs,
+            })),
+          ).toEqual([
+            { attempt: 0, outcome: 'failed', durationMs: 200 },
+            { attempt: 1, outcome: 'cancelled', durationMs: 20 },
+          ])
+        } finally {
+          clock.mockRestore()
+        }
       })
 
       it('a test run on its own whose second attempt throws ends failed and keeps its first attempt', async () => {
-        const session = startRun(
-          baseConfig({
-            members: [{ testId: 'a', name: 'test a', filePath: 'a.test.ts' }],
-            executor: async (_member, ctx) => {
-              startSecondAttempt(ctx)
-              throw new Error('the second attempt broke')
-            },
-          }),
-        )
-        const events = drain(session)
-        const { verdict, handoff } = await done(session)
+        let now = 0
+        const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+        try {
+          const session = startRun(
+            baseConfig({
+              members: [{ testId: 'a', name: 'test a', filePath: 'a.test.ts' }],
+              executor: async (_member, ctx) => {
+                now = 200
+                startSecondAttempt(ctx)
+                now = 220
+                throw new Error('the second attempt broke')
+              },
+            }),
+          )
+          const events = drain(session)
+          const { verdict, handoff } = await done(session)
 
-        expect(verdict).toBe('failed')
-        expect(warningsOf(events, 'member-executor-error')).toHaveLength(1)
-        const [test] = handoff.tests
-        expect(test).toMatchObject({ outcome: 'failed', isRerun: true, rerunAttempt: 1 })
-        expect(test?.attempts?.map(({ attempt, outcome }) => ({ attempt, outcome }))).toEqual([
-          { attempt: 0, outcome: 'failed' },
-          { attempt: 1, outcome: 'failed' },
-        ])
+          expect(verdict).toBe('failed')
+          expect(warningsOf(events, 'member-executor-error')).toHaveLength(1)
+          const finished = events.find((e) => e.type === 'testFinished')
+          expect(finished?.payload as TestFinishedPayload).toMatchObject({
+            attempt: 1,
+            durationMs: 220,
+            attemptDurationMs: 20,
+          })
+          const [test] = handoff.tests
+          expect(test).toMatchObject({ outcome: 'failed', isRerun: true, rerunAttempt: 1 })
+          expect(
+            test?.attempts?.map(({ attempt, outcome, durationMs }) => ({
+              attempt,
+              outcome,
+              durationMs,
+            })),
+          ).toEqual([
+            { attempt: 0, outcome: 'failed', durationMs: 200 },
+            { attempt: 1, outcome: 'failed', durationMs: 20 },
+          ])
+        } finally {
+          clock.mockRestore()
+        }
       })
     })
 
