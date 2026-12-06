@@ -265,6 +265,7 @@ export default {
   'runDetail.attempts.label': '試行',
   'runDetail.attempts.labelFor': '{{name}}の試行',
   'runDetail.attempts.item': '試行{{number}}',
+  'runDetail.attempts.latest': '最新',
   'runDetail.attempts.itemName': '試行{{number}}、{{outcome}}',
   'runDetail.attempts.showing': '試行{{number}}を表示中',
   'runDetail.attempts.showingFor': '{{name}}の試行{{number}}を表示中',

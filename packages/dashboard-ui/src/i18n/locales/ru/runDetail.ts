@@ -333,6 +333,7 @@ export default {
   'runDetail.attempts.label': 'Попытки',
   'runDetail.attempts.labelFor': 'Попытки: {{name}}',
   'runDetail.attempts.item': 'Попытка {{number}}',
+  'runDetail.attempts.latest': 'Последняя',
   'runDetail.attempts.itemName': 'Попытка {{number}}: {{outcome}}',
   'runDetail.attempts.showing': 'Показана попытка {{number}}',
   'runDetail.attempts.showingFor': 'Показана попытка {{number}}: {{name}}',

@@ -290,6 +290,7 @@ export default {
   'runDetail.attempts.label': 'Tentativas',
   'runDetail.attempts.labelFor': 'Tentativas de {{name}}',
   'runDetail.attempts.item': 'Tentativa {{number}}',
+  'runDetail.attempts.latest': 'Mais recente',
   'runDetail.attempts.itemName': 'Tentativa {{number}}, {{outcome}}',
   'runDetail.attempts.showing': 'Mostrando a tentativa {{number}}',
   'runDetail.attempts.showingFor': 'Mostrando a tentativa {{number}} de {{name}}',

@@ -286,6 +286,7 @@ export default {
   'runDetail.attempts.label': 'Attempts',
   'runDetail.attempts.labelFor': 'Attempts of {{name}}',
   'runDetail.attempts.item': 'Attempt {{number}}',
+  'runDetail.attempts.latest': 'Latest',
   'runDetail.attempts.itemName': 'Attempt {{number}}, {{outcome}}',
   'runDetail.attempts.showing': 'Showing attempt {{number}}',
   'runDetail.attempts.showingFor': 'Showing attempt {{number}} of {{name}}',
