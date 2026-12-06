@@ -44,13 +44,13 @@ interface MemberGroupProps {
 /** The default for every handle above, spelled once so the call sites cannot drift. */
 const NO_OP = () => {}
 
-function FlakyBadge() {
+function FlakyBadge({ className }: { className?: string }) {
   const look = statusBadgeLook("flaky")
   return (
     <Badge
       data-member-flaky
       variant={look.variant}
-      className={cn("shrink-0 text-[10px] uppercase tracking-wide", look.className)}
+      className={cn("shrink-0 text-[10px] uppercase tracking-wide", look.className, className)}
     >
       {look.label}
     </Badge>
@@ -207,7 +207,9 @@ export function MemberGroup({
         >
           <ChevronRight className={cn("h-3 w-3 transition-transform", open && "rotate-90")} />
         </button>
-        <span className="min-w-0 flex-1 truncate">{memberDisplayName(member)}</span>
+        <span className="min-w-0 flex-1 truncate" title={memberDisplayName(member)}>
+          {memberDisplayName(member)}
+        </span>
         <span data-member-handle className="shrink-0 font-mono text-[10px] text-muted-foreground/70">
           {memberHandleLabel(member.testIndex)}
         </span>
@@ -216,13 +218,28 @@ export function MemberGroup({
         )}
         {phrase === undefined ? null : (
           <>
-            <FlakyBadge />
-            {/* Below 20rem the phrase takes its own line under the name, after the outcome. */}
+            {/*
+              Below 28rem the phrase takes its own line under the name. Below 20rem the badge joins
+              it after the empty item breaks the line, which order alone cannot do: the name's zero
+              basis never fills the first line. Both pull up by the row gap the empty line adds.
+            */}
+            <span
+              aria-hidden="true"
+              className="hidden basis-full @max-[20rem]/member:block @max-[20rem]/member:order-last"
+            />
+            <FlakyBadge
+              className={cn(
+                "@max-[20rem]/member:order-last @max-[20rem]/member:ml-6",
+                "@max-[20rem]/member:-mt-2",
+              )}
+            />
             <span
               className={cn(
                 "shrink-0 font-normal text-muted-foreground",
-                "@max-[20rem]/member:order-last @max-[20rem]/member:basis-full",
-                "@max-[20rem]/member:pl-6",
+                "@max-[28rem]/member:order-last @max-[28rem]/member:basis-full",
+                "@max-[28rem]/member:pl-6",
+                "@max-[20rem]/member:basis-0 @max-[20rem]/member:grow @max-[20rem]/member:pl-0",
+                "@max-[20rem]/member:-mt-2",
               )}
             >
               {phrase}
