@@ -77,6 +77,72 @@ it('DETAIL-REC-PRESENCE-UNKNOWN: a rejected presence check never claims missing 
     .members[0]?.recording).toEqual(present)
 })
 
+async function readEarlier(has: EvidenceBlobReaderPort['has']) {
+  const shot = 'b'.repeat(64)
+  const rows: RunDetailRows = {
+    runId,
+    members: [
+      { testIndex: 0, attempts: 2, attempt: 1, outcome: 'passed' },
+      { testIndex: 1, attempts: 1, attempt: 1, outcome: 'passed' },
+    ],
+    steps: [{
+      testIndex: 0, stepIndex: 0, cacheStatus: 'miss', verifierVerdict: { pass: true, reasoning: 'ok' },
+      selfHealOccurred: false, briefDigest: 'digest',
+    }],
+    subActions: [],
+    earlierAttempts: {
+      members: [
+        { testIndex: 0, attempt: 0, outcome: 'failed', recording: present },
+        { testIndex: 1, attempt: 0, outcome: 'passed' },
+      ],
+      steps: [{
+        testIndex: 0, attempt: 0, stepIndex: 0, cacheStatus: 'miss', verifierVerdict: { pass: true, reasoning: 'ok' },
+        selfHealOccurred: false, briefDigest: 'digest',
+      }],
+      subActions: [{
+        testIndex: 0, attempt: 0, stepIndex: 0, subActionIndex: 0, plan: 'recorded',
+        plannedAction: { type: 'navigate', to: 'url', url: 'https://example.invalid' },
+        result: { success: true }, screenStateHash: 'recorded',
+        artifactRefs: [{ id: `decision-screenshot:${shot}`, sha: shot }],
+      }],
+    },
+  }
+  const before = JSON.stringify(rows)
+  const forbidden = vi.fn(() => { throw new Error('No config, handoff or blob content reads') })
+  const output = await runsDetailSpec.invoke({ runId }, {
+    runDetail: { read: async () => rows }, runs: { get: forbidden },
+    config: { getMasked: forbidden }, evidenceBlobs: { read: forbidden, has },
+  } as unknown as FunctionDeps)
+  expect(RunDetailProjectionSchema.parse(output)).toEqual(output)
+  expect(JSON.stringify(rows)).toBe(before)
+  expect(forbidden).not.toHaveBeenCalled()
+  return output
+}
+
+it('an earlier attempt recording whose bytes are gone reads unavailable, as the last attempt one does', async () => {
+  const output = await readEarlier(async () => 'blob_absent')
+  expect(output.earlierAttempts?.members).toEqual([
+    { testIndex: 0, attempt: 0, outcome: 'failed', recording: { ...unavailable, evidenceIncomplete: true } },
+    { testIndex: 1, attempt: 0, outcome: 'passed' },
+  ])
+})
+
+it("an earlier attempt's artifact refs say whether they are present, and its absent evidence reads unavailable", async () => {
+  const output = await readEarlier(async () => 'blob_absent')
+  const [subAction] = output.earlierAttempts?.subActions ?? []
+  expect(subAction?.artifactRefs?.map(ref => ref.present)).toEqual([false])
+  expect(subAction?.ariaEvidence).toEqual({ kind: 'aria', ...unavailable })
+  expect(output.earlierAttempts?.steps[0]?.evidence).toEqual(output.steps[0]?.evidence)
+  expect(output.earlierAttempts?.steps[0]?.evidence).toEqual({
+    console: { kind: 'console', ...unavailable },
+    network: { kind: 'network', ...unavailable },
+    a11y: { kind: 'a11y', ...unavailable },
+    variables: { kind: 'variables', ...unavailable },
+  })
+  expect(output.tokens).toEqual({ measuredSteps: 0, unmeasuredSteps: 2 })
+  expect(output.units?.map(unit => unit.handle)).toEqual([0, 1])
+})
+
 it('DETAIL-OFFSET-PASSTHROUGH: zero and fractional offsets remain unchanged', async () => {
   const output = await read(present)
   expect(output.subActions.map(row => row.recordingOffsetMs)).toEqual([0, undefined, 1250.5])

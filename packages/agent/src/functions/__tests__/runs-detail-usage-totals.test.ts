@@ -152,7 +152,10 @@ test('a test retried once totals its tokens over every attempt, with each attemp
     { attempt: 1, durationMs: 900, tokens: projectRunTokenTotals(last) },
   ] }])
   expect(result.lastAttemptTokens).toEqual(projectRunTokenTotals(last))
-  expect(result.earlierAttempts).toEqual(earlierAttempts)
+  expect(result.earlierAttempts).toEqual({
+    ...earlierAttempts,
+    steps: first.map(one => ({ ...one, evidence: result.steps[0]?.evidence })),
+  })
   expect(RunDetailProjectionSchema.parse(result)).toEqual(result)
 })
 
