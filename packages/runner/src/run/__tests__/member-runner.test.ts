@@ -4,7 +4,7 @@ import type { LanguageModel } from 'ai'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import type { PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import type { TestRetryScheduledPayload } from '@vostride/agent-qa-schema'
-import type { StepResult, TestResult } from '../../result.js'
+import type { EarlierAttempt, StepResult, TestResult } from '../../result.js'
 import type { EvidenceArtifactStorePort, LoopPorts } from '../../loop/ports.js'
 import type { StepContext, VariableExtractor } from '../../loop/types.js'
 import type { HookExecutorPort } from '../ports.js'
@@ -310,6 +310,31 @@ describe('runMemberTest — keeps every earlier attempt', () => {
     expect(result.earlierAttempts?.[0].result?.steps[0].trace?.reasoning).toBe('did the thing')
     expect(result.earlierAttempts?.[1].result?.steps[0].trace?.reasoning).toBe('changed by attempt 1')
     expect(result.earlierAttempts?.map(a => a.result?.steps[0].error)).toEqual(['boom', 'boom'])
+  })
+
+  it('hands each attempt it ends to its caller before announcing the next attempt', async () => {
+    const order: string[] = []
+    const sink = makeSink()
+    const announce = sink.sink.testRetryScheduled
+    sink.sink.testRetryScheduled = (input) => {
+      order.push(`retry ${input.attempt}`)
+      announce(input)
+    }
+    const keepEarlierAttempt = vi.fn((entry: EarlierAttempt) => {
+      order.push(`kept ${entry.attempt}`)
+    })
+    const rec = recordingExecuteStep((call) =>
+      call < 2 ? stepResult({ status: 'failed', error: `boom ${call}` }) : stepResult(),
+    )
+    const result = await runMemberTest(member(), baseConfig({
+      retries: 2,
+      sink: sink.sink,
+      executeStep: rec.fn,
+      keepEarlierAttempt,
+    }))
+    expect(order).toEqual(['kept 0', 'retry 1', 'kept 1', 'retry 2'])
+    expect(keepEarlierAttempt.mock.calls.map(([entry]) => entry)).toEqual(result.earlierAttempts)
+    expect(result.status).toBe('passed')
   })
 
   it("keeps every earlier attempt beside the last attempt's own duration, under a total that spans them all", async () => {

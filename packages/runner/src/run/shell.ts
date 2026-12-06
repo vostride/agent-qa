@@ -460,6 +460,10 @@ export function startRun(config: RunConfig): RunSession {
         }
       }
 
+      // A result its own loop did not return still says which of the test's own attempts it ended.
+      if (memberAttempt > attempt && result.retryCount === undefined) {
+        result = { ...result, retryCount: memberAttempt }
+      }
       // Only a member that failed earlier in its unit is a re-run, so only it can be classed flaky.
       if (failure !== undefined) {
         result = { ...result, retryCount: attempt }

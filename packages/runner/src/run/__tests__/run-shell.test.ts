@@ -1003,11 +1003,85 @@ describe('run lifecycle emission (spec §2.2)', () => {
           { attempt: 0, outcome: 'passed', result: passResult('a') },
         ])
         expect(results.get('b')).toMatchObject({ status: 'cancelled' })
+        expect(results.get('b')?.retryCount).toBeUndefined()
         expect(results.get('b')?.earlierAttempts).toEqual([
           { attempt: 0, outcome: 'passed', result: passResult('b') },
         ])
         expect(heldForSkipped().get('c')).toEqual([
           { attempt: 0, outcome: 'failed', result: failResult('c', 'c saw no button') },
+        ])
+      })
+
+      // A test's own loop keeps its first attempt and announces its second, as the member runner does.
+      function startSecondAttempt(ctx: MemberTestRunContext): void {
+        ctx.keepEarlierAttempt?.({
+          attempt: 0,
+          outcome: 'failed',
+          result: failResult('a', 'a saw no button'),
+        })
+        ctx.events.testRetryScheduled({
+          testId: 'a',
+          testIndex: ctx.testIndex,
+          attempt: 1,
+          maxAttempts: 2,
+          previous: { outcome: 'failed' },
+        })
+      }
+
+      it('a test run on its own cancelled during its second attempt ends cancelled and keeps its first attempt', async () => {
+        let session: RunSession | undefined
+        session = startRun(
+          baseConfig({
+            members: [{ testId: 'a', name: 'test a', filePath: 'a.test.ts' }],
+            executor: async (_member, ctx) => {
+              startSecondAttempt(ctx)
+              // The first member starts inside startRun, before the session is assigned.
+              await Promise.resolve()
+              return new Promise<TestResult>((resolve) => {
+                ctx.abortSignal.addEventListener(
+                  'abort',
+                  () => resolve({ ...passResult('a'), status: 'cancelled', steps: [] }),
+                  { once: true },
+                )
+                cancel(session!)
+              })
+            },
+          }),
+        )
+        const events = drain(session)
+        const { verdict, handoff } = await done(session)
+
+        expect(verdict).toBe('cancelled')
+        const finished = events.find((e) => e.type === 'testFinished')
+        expect((finished?.payload as TestFinishedPayload).attempt).toBe(1)
+        const [test] = handoff.tests
+        expect(test).toMatchObject({ outcome: 'cancelled', isRerun: true, rerunAttempt: 1 })
+        expect(test?.attempts?.map(({ attempt, outcome }) => ({ attempt, outcome }))).toEqual([
+          { attempt: 0, outcome: 'failed' },
+          { attempt: 1, outcome: 'cancelled' },
+        ])
+      })
+
+      it('a test run on its own whose second attempt throws ends failed and keeps its first attempt', async () => {
+        const session = startRun(
+          baseConfig({
+            members: [{ testId: 'a', name: 'test a', filePath: 'a.test.ts' }],
+            executor: async (_member, ctx) => {
+              startSecondAttempt(ctx)
+              throw new Error('the second attempt broke')
+            },
+          }),
+        )
+        const events = drain(session)
+        const { verdict, handoff } = await done(session)
+
+        expect(verdict).toBe('failed')
+        expect(warningsOf(events, 'member-executor-error')).toHaveLength(1)
+        const [test] = handoff.tests
+        expect(test).toMatchObject({ outcome: 'failed', isRerun: true, rerunAttempt: 1 })
+        expect(test?.attempts?.map(({ attempt, outcome }) => ({ attempt, outcome }))).toEqual([
+          { attempt: 0, outcome: 'failed' },
+          { attempt: 1, outcome: 'failed' },
         ])
       })
     })

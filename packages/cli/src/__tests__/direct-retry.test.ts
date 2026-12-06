@@ -380,10 +380,15 @@ it('keeps the first attempt in the handoff of a test run on its own whose second
     .filter(file => file.endsWith('handoff.json'))
   expect(handoffs).toHaveLength(1)
   const handoff = JSON.parse(readFileSync(join(runsDir, handoffs[0]!), 'utf8')) as {
-    tests: Array<{ outcome: string; attempts?: Array<{ attempt: number; outcome: string; steps?: unknown[] }> }>
+    tests: Array<{
+      outcome: string
+      isRerun?: boolean
+      rerunAttempt?: number
+      attempts?: Array<{ attempt: number; outcome: string; steps?: unknown[] }>
+    }>
   }
   const [test] = handoff.tests
-  expect(test?.outcome).toBe('failed')
+  expect(test).toMatchObject({ outcome: 'failed', isRerun: true, rerunAttempt: 1 })
   expect(test?.attempts?.map(({ attempt, outcome }) => ({ attempt, outcome }))).toEqual([
     { attempt: 0, outcome: 'failed' },
     { attempt: 1, outcome: 'failed' },
