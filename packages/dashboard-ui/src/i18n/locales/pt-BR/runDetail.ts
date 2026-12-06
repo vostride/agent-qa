@@ -298,14 +298,15 @@ export default {
     'Tentativa anterior, mantida como evidência. O veredito e as marcações estão na última tentativa.',
   'runDetail.attempts.notKept':
     'Esta execução teve novas tentativas. As tentativas anteriores não foram mantidas, então só a última tentativa é mostrada.',
-  'runDetail.member.failedInAttempt_one': 'com falha na tentativa {{attempts}}',
-  'runDetail.member.failedInAttempt_other': 'com falha nas tentativas {{attempts}}',
-  'runDetail.member.passedAfterRetry': 'aprovado após uma nova tentativa',
+  'runDetail.member.failedInAttempt_one':
+    'Instável: com falha na tentativa {{attempts}}, depois aprovado',
+  'runDetail.member.failedInAttempt_other':
+    'Instável: com falha nas tentativas {{attempts}}, depois aprovado',
+  'runDetail.member.passedAfterRetry': 'Instável: aprovado após uma nova tentativa',
   'runDetail.navbar.flakyHint_one':
     '{{count}} teste falhou e depois foi aprovado em uma nova tentativa',
   'runDetail.navbar.flakyHint_other':
     '{{count}} testes falharam e depois foram aprovados em uma nova tentativa',
-  'runDetail.infrastructure.badge': 'Infraestrutura',
   'runDetail.infrastructure.cause.remoteRefused': 'Infraestrutura: o remoto recusou a sessão.',
   'runDetail.infrastructure.cause.sessionUnavailable':
     'Infraestrutura: não foi possível iniciar nenhuma sessão de navegador ou de dispositivo.',

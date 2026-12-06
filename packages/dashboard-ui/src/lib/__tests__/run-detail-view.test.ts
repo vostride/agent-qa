@@ -25,10 +25,10 @@ import {
   cachedInputLine,
   filterGroups,
   flakyMembers,
-  flakyPhrase,
   groupRunDetail,
   memberFlakiness,
   memberNote,
+  memberOutcomeHint,
   parseMemberFilter,
   screenStateChangeLabel,
   screenStateChip,
@@ -175,20 +175,24 @@ describe('a test that passed after a retry reads as flaky', () => {
     ])
 
     expect(flakiness).toEqual({ failedAttempts: [0] })
-    expect(flakyPhrase(flakiness!)).toBe('failed in attempt 1')
+    expect(memberOutcomeHint('passed', { flakiness })).toEqual([
+      'Flaky: failed in attempt 1, then passed',
+    ])
   })
 
-  it('reads as flaky with every failed attempt in one phrase, the numbers in one list', () => {
+  it('reads as flaky with every failed attempt in one sentence, the numbers in one list', () => {
     const flakiness = memberFlakiness(member(0, { attempts: 3, attempt: 2, outcome: 'passed' }), [
       earlier(0, 1, 'timeout'),
       earlier(0, 0, 'failed'),
     ])
 
     expect(flakiness).toEqual({ failedAttempts: [0, 1] })
-    expect(flakyPhrase(flakiness!)).toBe(
-      `failed in attempts ${formatConjunctionList(['1', '2'])}`,
-    )
-    expect(flakyPhrase(flakiness!)).toBe('failed in attempts 1 and 2')
+    expect(memberOutcomeHint('passed', { flakiness })).toEqual([
+      `Flaky: failed in attempts ${formatConjunctionList(['1', '2'])}, then passed`,
+    ])
+    expect(memberOutcomeHint('passed', { flakiness })).toEqual([
+      'Flaky: failed in attempts 1 and 2, then passed',
+    ])
   })
 
   it('reads as flaky a test that healed after a failed attempt', () => {
@@ -197,13 +201,16 @@ describe('a test that passed after a retry reads as flaky', () => {
     ])
 
     expect(flakiness).toEqual({ failedAttempts: [0] })
+    expect(memberOutcomeHint('healed', { flakiness })).toEqual([
+      'Flaky: failed in attempt 1, then passed',
+    ])
   })
 
   it('reads as flaky a retried test of a run recorded before, naming no attempt', () => {
     const flakiness = memberFlakiness(member(0, { attempts: 2, outcome: 'passed' }), [])
 
     expect(flakiness).toEqual({ failedAttempts: [] })
-    expect(flakyPhrase(flakiness!)).toBe('passed after a retry')
+    expect(memberOutcomeHint('passed', { flakiness })).toEqual(['Flaky: passed after a retry'])
   })
 
   it('never reads as flaky a test that passed in every attempt or failed in every attempt', () => {
@@ -248,6 +255,34 @@ describe('a test that passed after a retry reads as flaky', () => {
 
     expect([...flaky.keys()]).toEqual([0, 2])
     expect(flakyMembers(projection({ members: [member(0, { outcome: 'passed' })] })).size).toBe(0)
+  })
+})
+
+describe("a test row's badge hint", () => {
+  it('is the cause sentence for a failure or a timeout the infrastructure ended', () => {
+    expect(memberOutcomeHint('failed', { cause: 'session-disconnected' })).toEqual([
+      'Infrastructure: the browser or device session dropped.',
+    ])
+    expect(memberOutcomeHint('timeout', { cause: 'remote-refused' })).toEqual([
+      'Infrastructure: the remote refused the session.',
+    ])
+  })
+
+  it('shows a cause code with no sentence as recorded, in the fallback sentence', () => {
+    expect(memberOutcomeHint('failed', { cause: 'quota-exceeded' })).toEqual([
+      'Infrastructure ended this test (quota-exceeded).',
+    ])
+  })
+
+  it('speaks of the outcome the badge reads: a flaky pass, or a failure and its cause', () => {
+    const flakiness = { failedAttempts: [0] }
+    expect(
+      memberOutcomeHint('passed', { flakiness, cause: 'session-disconnected' }),
+    ).toEqual(['Flaky: failed in attempt 1, then passed'])
+    expect(memberOutcomeHint('failed', { flakiness, cause: 'session-disconnected' })).toEqual([
+      'Infrastructure: the browser or device session dropped.',
+    ])
+    expect(memberOutcomeHint('passed', {})).toEqual([])
   })
 })
 

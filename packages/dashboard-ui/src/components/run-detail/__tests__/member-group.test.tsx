@@ -189,15 +189,19 @@ describe("every member wears its outcome, in the navbar's one palette", () => {
   })
 })
 
-describe("a test that passed after a retry reads as flaky on its row", () => {
+describe("a test's row says its outcome in one badge, with an icon for a flaky pass", () => {
   const unmeasured = { measuredSteps: 0, unmeasuredSteps: 0 }
+  const FLAKY_ONE = "Flaky: failed in attempt 1, then passed"
+  const HEALED = "Healed: a cached or recorded path failed, and agent-qa repaired it"
+  const DROPPED = "Infrastructure: the browser or device session dropped."
 
   function earlier(
     testIndex: number,
     attempt: number,
     outcome: RunDetailEarlierMember["outcome"],
+    extra: Partial<RunDetailEarlierMember> = {},
   ): RunDetailEarlierMember {
-    return { testIndex, attempt, ...(outcome === undefined ? {} : { outcome }) }
+    return { testIndex, attempt, ...(outcome === undefined ? {} : { outcome }), ...extra }
   }
 
   // The tree is drawn from the last attempt's members, as the page draws it.
@@ -205,6 +209,7 @@ describe("a test that passed after a retry reads as flaky on its row", () => {
     members: RunDetailMember[],
     rows: RunDetailEarlierMember[],
     extra: { earlierAttempt?: boolean; attemptUnits?: StepTreeAttemptUnit[] } = {},
+    groups: RunDetailGroup[] = members.map((m) => group(m, [step(m.testIndex, 0)])),
   ) {
     const flaky = flakyMembers({
       members,
@@ -212,7 +217,7 @@ describe("a test that passed after a retry reads as flaky on its row", () => {
     })
     return mount(
       <StepTree
-        groups={members.map((m) => group(m, [step(m.testIndex, 0)]))}
+        groups={groups}
         showMemberChrome={members.length > 1}
         flakyMembers={flaky}
         selection={null}
@@ -227,11 +232,19 @@ describe("a test that passed after a retry reads as flaky on its row", () => {
     return row?.parentElement ?? null
   }
 
-  function phraseIn(row: Element | null, text: string) {
-    return [...(row?.querySelectorAll("span") ?? [])].find((el) => el.textContent === text)
+  function badgeOf(view: HTMLElement, testIndex: number) {
+    return rowOf(view, testIndex)?.querySelector<HTMLElement>("[data-member-outcome]") ?? null
   }
 
-  it("reads as flaky after a failed attempt 1: badge, then phrase, before the outcome", () => {
+  // The hint as a screen reader meets it: the hidden element after the badge, one block a sentence.
+  function hintOf(view: HTMLElement, testIndex: number) {
+    const hidden = rowOf(view, testIndex)?.querySelector(":scope > .sr-only")
+    return [...(hidden?.children ?? [])].map((sentence) => sentence.textContent)
+  }
+
+  const classes = (el: Element | null | undefined) => (el?.className ?? "").split(/\s+/)
+
+  it("reads PASSED with the flaky icon after a failed attempt 1, its hint naming the attempt", () => {
     const view = flakyTree(
       [
         member(0, { name: "Login", attempts: 2, attempt: 1, outcome: "passed" }),
@@ -239,57 +252,62 @@ describe("a test that passed after a retry reads as flaky on its row", () => {
       ],
       [earlier(0, 0, "failed"), earlier(1, 0, "passed")],
     )
-    const row = rowOf(view, 0)
-    const badge = row?.querySelector("[data-member-flaky]")
-    const phrase = phraseIn(row, "failed in attempt 1")
-    const look = statusBadgeLook("flaky")
+    const badge = badgeOf(view, 0)
 
-    expect(badge?.textContent).toBe(look.label)
-    for (const cls of [...(look.className ?? "").split(" "), "shrink-0", "text-[10px]"]) {
-      expect(badge?.className).toContain(cls)
-    }
-    expect(phrase, "the phrase names the failed attempt").toBeDefined()
-    const order = [...(row?.children ?? [])]
-    const handle = row?.querySelector("[data-member-handle]")
-    const outcome = row?.querySelector("[data-member-outcome]")
-    expect(order.indexOf(handle!)).toBeLessThan(order.indexOf(badge!))
-    expect(order.indexOf(badge!)).toBeLessThan(order.indexOf(phrase!))
-    expect(order.indexOf(phrase!)).toBeLessThan(order.indexOf(outcome!))
-    expect(phrase?.className).toContain("text-muted-foreground")
-    expect(phrase?.className).toContain("shrink-0")
+    expect(badge?.textContent).toBe(statusBadgeLook("passed").label)
+    expect(badge?.getAttribute("data-member-outcome")).toBe("passed")
+    expect(badge?.getAttribute("data-outcome-qualifier")).toBe("flaky")
+    expect(badge?.firstElementChild?.getAttribute("class")).toContain("lucide-refresh-cw")
+    expect(badge?.firstElementChild?.getAttribute("aria-hidden")).toBe("true")
+    expect(badge?.tabIndex).toBe(0)
+    expect(hintOf(view, 0)).toEqual([FLAKY_ONE])
+    expect(badgeOf(view, 1)?.textContent).toBe(statusBadgeLook("passed").label)
   })
 
-  it("reads as flaky with several failed attempts in one phrase", () => {
+  it("reads several failed attempts as one list of numbers in the hint's one sentence", () => {
     const view = flakyTree(
       [member(0, { attempts: 3, attempt: 2, outcome: "passed" }), member(1)],
       [earlier(0, 0, "failed"), earlier(0, 1, "failed")],
     )
 
-    expect(phraseIn(rowOf(view, 0), "failed in attempts 1 and 2")).toBeDefined()
+    expect(hintOf(view, 0)).toEqual(["Flaky: failed in attempts 1 and 2, then passed"])
   })
 
-  it("reads as flaky a test that healed after a failed attempt", () => {
+  it("reads PASSED with the healed icon for a healed test, its hint the healed sentence", () => {
+    const view = flakyTree(
+      [member(0, { attempts: 1, attempt: 0, outcome: "healed" }), member(1)],
+      [],
+    )
+    const badge = badgeOf(view, 0)
+
+    expect(badge?.textContent).toBe(statusBadgeLook("passed").label)
+    expect(badge?.getAttribute("data-member-outcome")).toBe("healed")
+    expect(badge?.getAttribute("data-outcome-qualifier")).toBe("healed")
+    expect(badge?.firstElementChild?.getAttribute("class")).toContain("lucide-shield-check")
+    expect(hintOf(view, 0)).toEqual([HEALED])
+  })
+
+  it("reads a test that healed after a failed attempt with the flaky icon and both sentences", () => {
     const view = flakyTree(
       [member(0, { attempts: 2, attempt: 1, outcome: "healed" }), member(1)],
       [earlier(0, 0, "failed")],
     )
 
-    expect(rowOf(view, 0)?.querySelector("[data-member-flaky]")).not.toBeNull()
-    expect(phraseIn(rowOf(view, 0), "failed in attempt 1")).toBeDefined()
+    expect(badgeOf(view, 0)?.getAttribute("data-outcome-qualifier")).toBe("flaky")
+    expect(hintOf(view, 0)).toEqual([FLAKY_ONE, HEALED])
   })
 
-  it("reads as flaky a retried test of a run recorded before, passed after a retry", () => {
+  it("reads a retried test of a run that kept no earlier attempt as passed after a retry", () => {
     const view = flakyTree(
       [member(0, { attempts: 2, outcome: "passed" }), member(1, { outcome: "passed" })],
       [],
     )
 
-    expect(rowOf(view, 0)?.querySelector("[data-member-flaky]")).not.toBeNull()
-    expect(phraseIn(rowOf(view, 0), "passed after a retry")).toBeDefined()
-    expect(rowOf(view, 1)?.querySelector("[data-member-flaky]")).toBeNull()
+    expect(badgeOf(view, 0)?.getAttribute("data-outcome-qualifier")).toBe("flaky")
+    expect(hintOf(view, 0)).toEqual(["Flaky: passed after a retry"])
   })
 
-  it("never reads as flaky a test that passed in every attempt or failed in every attempt", () => {
+  it("reads a test that passed or failed in every attempt as its plain outcome", () => {
     const view = flakyTree(
       [
         member(0, { attempt: 1, outcome: "passed" }),
@@ -298,17 +316,40 @@ describe("a test that passed after a retry reads as flaky on its row", () => {
       [earlier(0, 0, "passed"), earlier(1, 0, "failed")],
     )
 
-    expect(view.querySelector("[data-member-flaky]")).toBeNull()
-    expect(view.textContent).not.toContain("failed in attempt")
-    expect(view.textContent).not.toContain("passed after a retry")
+    expect(badgeOf(view, 0)?.textContent).toBe(statusBadgeLook("passed").label)
+    expect(badgeOf(view, 0)?.hasAttribute("data-outcome-qualifier")).toBe(false)
+    expect(badgeOf(view, 1)?.textContent).toBe(statusBadgeLook("failed").label)
+    expect(badgeOf(view, 1)?.hasAttribute("data-outcome-qualifier")).toBe(false)
   })
 
-  it("reads as flaky on no row of a unit whose earlier attempt is selected", () => {
+  it("draws a unit's earlier attempt with that attempt's outcomes and their icons", () => {
     const members = [
-      member(0, { attempts: 2, attempt: 1, outcome: "passed", suiteId: "s" }),
-      member(1, { attempt: 1, outcome: "passed", suiteId: "s" }),
-      member(2, { attempts: 2, outcome: "passed" }),
+      member(0, { name: "Login", attempts: 2, attempt: 1, outcome: "passed", suiteId: "s" }),
+      member(1, { name: "Cart", attempt: 1, outcome: "passed", suiteId: "s" }),
+      member(2, { name: "Search", attempts: 2, outcome: "passed" }),
     ]
+    const outcome = { cause: "session-disconnected" as const, message: "The browser closed." }
+    const rows = [
+      earlier(0, 0, "failed", { infrastructure: outcome }),
+      earlier(1, 0, "healed"),
+    ]
+    const projection = {
+      runId: "run-1",
+      members,
+      steps: members.map((m) => step(m.testIndex, 0)),
+      subActions: [],
+      earlierAttempts: {
+        members: rows,
+        steps: [{ ...step(0, 0), attempt: 0 }, { ...step(1, 0), attempt: 0 }],
+        subActions: [],
+      },
+      tokens: unmeasured,
+      units: [{
+        handle: 0,
+        testIndexes: [0, 1],
+        attempts: [{ attempt: 0, tokens: unmeasured }, { attempt: 1, tokens: unmeasured }],
+      }],
+    }
     const unit: RunDetailUnitView = {
       handle: 0,
       testIndexes: [0, 1],
@@ -318,67 +359,44 @@ describe("a test that passed after a retry reads as flaky on its row", () => {
       ],
       lastAttempt: 1,
     }
-    const rows = [earlier(0, 0, "failed"), earlier(1, 0, "skipped")]
-    const onEarlier = flakyTree(members, rows, {
-      attemptUnits: [{ unit, selected: 0, name: "Checkout" }],
-    })
+    const onEarlier = flakyTree(
+      members,
+      rows,
+      { attemptUnits: [{ unit, selected: 0, name: "Checkout" }] },
+      groupRunDetail(projection, new Map([[0, 0]])),
+    )
 
-    expect(rowOf(onEarlier, 0)?.querySelector("[data-member-flaky]")).toBeNull()
-    expect(phraseIn(rowOf(onEarlier, 0), "failed in attempt 1")).toBeUndefined()
-    const outside = rowOf(onEarlier, 2)?.querySelector("[data-member-flaky]")
-    expect(outside, "a row outside the unit").not.toBeNull()
+    expect(badgeOf(onEarlier, 0)?.textContent).toBe(statusBadgeLook("failed").label)
+    expect(badgeOf(onEarlier, 0)?.getAttribute("data-outcome-qualifier")).toBe("infrastructure")
+    expect(hintOf(onEarlier, 0)).toEqual([DROPPED])
+    expect(badgeOf(onEarlier, 1)?.getAttribute("data-outcome-qualifier")).toBe("healed")
+    expect(badgeOf(onEarlier, 2)?.getAttribute("data-outcome-qualifier"), "outside the unit")
+      .toBe("flaky")
     act(() => root.unmount())
     container.remove()
 
-    const onLast = flakyTree(members, rows, {
-      attemptUnits: [{ unit, selected: 1, name: "Checkout" }],
-    })
-    expect(rowOf(onLast, 0)?.querySelector("[data-member-flaky]")).not.toBeNull()
+    const onLast = flakyTree(
+      members,
+      rows,
+      { attemptUnits: [{ unit, selected: 1, name: "Checkout" }] },
+      groupRunDetail(projection, new Map([[0, 1]])),
+    )
+    expect(badgeOf(onLast, 0)?.getAttribute("data-outcome-qualifier")).toBe("flaky")
+    expect(hintOf(onLast, 0)).toEqual([FLAKY_ONE])
   })
 
-  it("reads as flaky on no row while the run's earlier attempt is selected", () => {
+  it("reads a passed test as a plain PASSED while the run's earlier attempt is selected", () => {
     const view = flakyTree(
       [member(0, { attempts: 2, attempt: 1, outcome: "passed" }), member(1)],
       [earlier(0, 0, "failed")],
       { earlierAttempt: true },
     )
 
-    expect(view.querySelector("[data-member-flaky]")).toBeNull()
-    expect(view.textContent).not.toContain("failed in attempt 1")
+    expect(badgeOf(view, 0)?.textContent).toBe(statusBadgeLook("passed").label)
+    expect(badgeOf(view, 0)?.hasAttribute("data-outcome-qualifier")).toBe(false)
   })
 
-  const classes = (el: Element | null | undefined) => (el?.className ?? "").split(/\s+/)
-
-  it("reads as flaky with the badge and the phrase on their own line below 28rem of the header row", () => {
-    const view = flakyTree(
-      [member(0, { attempts: 2, attempt: 1, outcome: "passed" }), member(1)],
-      [earlier(0, 0, "failed")],
-    )
-    const row = rowOf(view, 0)
-    const badge = row?.querySelector("[data-member-flaky]")
-    const lineBreak = badge?.previousElementSibling
-    const phrase = phraseIn(row, "failed in attempt 1")
-
-    expect(classes(row)).toContain("@container/member")
-    expect(classes(row)).toContain("flex-wrap")
-    expect(lineBreak?.textContent).toBe("")
-    for (const cls of ["hidden", "basis-full", "@max-[28rem]/member:block"]) {
-      expect(classes(lineBreak)).toContain(cls)
-    }
-    expect(classes(lineBreak)).toContain("@max-[28rem]/member:order-last")
-    expect(
-      classes(badge).filter((cls) => cls.startsWith("@max-[28rem]/member:")).sort(),
-    ).toEqual([
-      "@max-[28rem]/member:-mt-2",
-      "@max-[28rem]/member:ml-6",
-      "@max-[28rem]/member:order-last",
-    ])
-    expect(classes(phrase)).toContain("@max-[28rem]/member:order-last")
-    expect(classes(phrase)).toContain("@max-[28rem]/member:basis-0")
-    expect(classes(phrase)).toContain("@max-[28rem]/member:grow")
-  })
-
-  it("reads as flaky and keeps the test's whole name as its title", () => {
+  it("draws the header row as one line: the name gives way and the badge keeps its size", () => {
     const view = flakyTree(
       [
         member(0, {
@@ -391,30 +409,42 @@ describe("a test that passed after a retry reads as flaky on its row", () => {
       ],
       [earlier(0, 0, "failed")],
     )
-    const name = phraseIn(rowOf(view, 0), "The third member status reads OK")
+    const row = rowOf(view, 0)
+    const name = [...(row?.children ?? [])].find(
+      (el) => el.textContent === "The third member status reads OK",
+    )
+    const badge = badgeOf(view, 0)
 
-    expect(rowOf(view, 0)?.querySelector("[data-member-flaky]")).not.toBeNull()
+    expect(classes(row).sort()).toEqual([
+      "bg-muted/30",
+      "first:mt-0",
+      "flex",
+      "font-medium",
+      "gap-2",
+      "items-center",
+      "mb-1",
+      "mt-3",
+      "px-3",
+      "py-1.5",
+      "text-muted-foreground",
+      "text-xs",
+    ])
     expect(name?.getAttribute("title")).toBe("The third member status reads OK")
-    expect(classes(name)).toContain("truncate")
-    expect(classes(name)).toContain("flex-1")
-    expect(phraseIn(rowOf(view, 1), "Cart")?.getAttribute("title")).toBe("Cart")
+    for (const cls of ["min-w-0", "flex-1", "truncate"]) expect(classes(name)).toContain(cls)
+    for (const cls of ["ml-auto", "shrink-0", "text-[10px]", "uppercase", "tracking-wide"]) {
+      expect(classes(badge)).toContain(cls)
+    }
   })
 
-  it("reads as flaky in the first row of the tree on a run with one test", () => {
+  it("starts the tree of a run with one test at that test's first step", () => {
     const view = flakyTree(
       [member(0, { attempts: 2, attempt: 1, outcome: "passed" })],
       [earlier(0, 0, "failed")],
     )
     const first = view.querySelector('[role="tree"]')?.firstElementChild
 
-    expect(first?.getAttribute("role")).toBe("none")
-    expect(first?.querySelector("[data-member-flaky]")?.textContent).toBe(
-      statusBadgeLook("flaky").label,
-    )
-    expect(first?.textContent).toContain("failed in attempt 1")
-    for (const cls of ["mx-2", "mb-1.5", "flex", "items-center", "gap-2", "px-3", "text-xs"]) {
-      expect((first?.className ?? "").split(/\s+/)).toContain(cls)
-    }
+    expect(first?.getAttribute("role")).toBe("treeitem")
+    expect(first?.textContent).toContain("Step 0 of member 0")
   })
 })
 
@@ -662,22 +692,32 @@ describe("a test that ended on infrastructure says so", () => {
     return toggle!.parentElement!
   }
 
-  it("ended on infrastructure: an Infrastructure badge directly before the Failed outcome", () => {
-    const view = pair(ended(1, "session-unavailable"))
+  it("ended on infrastructure: FAILED with the infrastructure icon, its hint the cause", () => {
+    const view = pair(ended(1, "session-disconnected"))
 
     const header = headerOf(view, 1)
-    const badge = header.querySelector<HTMLElement>("[data-member-infrastructure]")!
-    expect(badge.getAttribute("data-member-infrastructure")).toBe("session-unavailable")
-    expect(badge.textContent).toBe("Infrastructure")
+    const badge = header.querySelector<HTMLElement>("[data-member-outcome]")!
+    expect(badge.getAttribute("data-member-outcome")).toBe("failed")
+    expect(badge.textContent).toBe(statusBadgeLook("failed").label)
+    expect(badge.getAttribute("data-outcome-qualifier")).toBe("infrastructure")
     expect(badge.tabIndex).toBe(0)
-    expect(badge.getAttribute("data-variant")).toBe("outline")
-    expect(badge.classList).toContain("shrink-0")
     expect(badge.querySelector("svg.lucide-unplug")?.getAttribute("aria-hidden")).toBe("true")
-    const outcome = header.querySelector("[data-member-outcome]")!
-    expect(outcome.textContent).toBe(statusBadgeLook("failed").label)
-    expect(outcome.previousElementSibling).toBe(badge)
-    expect(header.textContent).toContain(UNAVAILABLE)
-    expect(headerOf(view, 0).querySelector("[data-member-infrastructure]")).toBeNull()
+    for (const cls of ["ml-auto", "shrink-0"]) expect(badge.classList).toContain(cls)
+    const hint = header.querySelector(":scope > .sr-only")
+    expect([...(hint?.children ?? [])].map((sentence) => sentence.textContent)).toEqual([
+      "Infrastructure: the browser or device session dropped.",
+    ])
+    expect(header.nextElementSibling?.getAttribute("data-member-infrastructure")).toBe(
+      "session-disconnected",
+    )
+  })
+
+  it("ended on infrastructure: TIMED OUT keeps its word with the infrastructure icon", () => {
+    const view = pair(ended(1, "remote-refused", { outcome: "timeout" }))
+
+    const badge = headerOf(view, 1).querySelector<HTMLElement>("[data-member-outcome]")!
+    expect(badge.textContent).toBe(statusBadgeLook("timeout").label)
+    expect(badge.getAttribute("data-outcome-qualifier")).toBe("infrastructure")
   })
 
   it("ended on infrastructure: one cause line under the header, above the verdict and the steps", () => {
@@ -721,31 +761,37 @@ describe("a test that ended on infrastructure says so", () => {
   it("ended on infrastructure: a cause in no table reads the fallback sentence with its code", () => {
     const view = pair(ended(1, "<b>quota-exceeded</b>"))
 
-    const line = headerOf(view, 1).nextElementSibling!
+    const header = headerOf(view, 1)
+    const line = header.nextElementSibling!
     expect(line.getAttribute("data-member-infrastructure")).toBe("<b>quota-exceeded</b>")
     expect(line.textContent).toBe("Infrastructure ended this test (<b>quota-exceeded</b>).")
     expect(line.querySelector("b")).toBeNull()
+    expect(header.querySelector(":scope > .sr-only")?.textContent).toBe(
+      "Infrastructure ended this test (<b>quota-exceeded</b>).",
+    )
     expect(infrastructureCauseSentence("toString")).toBe(
       "Infrastructure ended this test (toString).",
     )
   })
 
-  it("ended on infrastructure: a run of one test shows the line first in the tree and no badge", () => {
+  it("ended on infrastructure: a run of one test starts its tree with the cause line", () => {
     const view = tree([group(ended(0, "session-disconnected"), [step(0, 0)])], false)
 
-    const marked = view.querySelectorAll("[data-member-infrastructure]")
-    expect(marked).toHaveLength(1)
     const first = view.querySelector('[role="tree"]')!.firstElementChild!
     expect(first.getAttribute("role")).toBe("none")
-    expect(first.firstElementChild).toBe(marked[0])
-    expect(marked[0]!.textContent).toBe("Infrastructure: the browser or device session dropped.")
+    const line = first.firstElementChild!
+    expect(line.getAttribute("data-member-infrastructure")).toBe("session-disconnected")
+    expect(line.textContent).toBe("Infrastructure: the browser or device session dropped.")
   })
 
-  it("ended on infrastructure: a test with no such outcome shows neither badge nor line", () => {
+  it("ended on infrastructure: a failure with no cause reads a plain FAILED above its verdict", () => {
     const view = pair(member(1, { name: "Cart", outcome: "failed", failureSummary: "no cart" }))
 
-    expect(view.querySelector("[data-member-infrastructure]")).toBeNull()
-    expect(view.textContent).not.toContain("Infrastructure")
+    const header = headerOf(view, 1)
+    const badge = header.querySelector("[data-member-outcome]")!
+    expect(badge.textContent).toBe(statusBadgeLook("failed").label)
+    expect(badge.hasAttribute("data-outcome-qualifier")).toBe(false)
+    expect(header.nextElementSibling?.hasAttribute("data-verdict-block")).toBe(true)
   })
 
   it("ended on infrastructure: drawn in the selected attempt whose result carries it, else not", () => {

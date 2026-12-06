@@ -298,13 +298,14 @@ export default {
     'Intento anterior, conservado como evidencia. El veredicto y las marcas están en el último intento.',
   'runDetail.attempts.notKept':
     'Esta ejecución tuvo reintentos. Sus intentos anteriores no se conservaron, así que solo se muestra el último intento.',
-  'runDetail.member.failedInAttempt_one': 'fallido en el intento {{attempts}}',
-  'runDetail.member.failedInAttempt_other': 'fallido en los intentos {{attempts}}',
-  'runDetail.member.passedAfterRetry': 'aprobado tras un reintento',
+  'runDetail.member.failedInAttempt_one':
+    'Inestable: fallido en el intento {{attempts}}, luego aprobado',
+  'runDetail.member.failedInAttempt_other':
+    'Inestable: fallido en los intentos {{attempts}}, luego aprobado',
+  'runDetail.member.passedAfterRetry': 'Inestable: aprobado tras un reintento',
   'runDetail.navbar.flakyHint_one': '{{count}} prueba falló y luego se aprobó en un reintento',
   'runDetail.navbar.flakyHint_other':
     '{{count}} pruebas fallaron y luego se aprobaron en un reintento',
-  'runDetail.infrastructure.badge': 'Infraestructura',
   'runDetail.infrastructure.cause.remoteRefused': 'Infraestructura: el remoto rechazó la sesión.',
   'runDetail.infrastructure.cause.sessionUnavailable':
     'Infraestructura: no se pudo iniciar ninguna sesión de navegador ni de dispositivo.',

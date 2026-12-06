@@ -301,14 +301,15 @@ export default {
     'Früherer Versuch, als Beleg aufbewahrt. Urteil und Bewertungen gehören zum letzten Versuch.',
   'runDetail.attempts.notKept':
     'Dieser Lauf wurde wiederholt. Seine früheren Versuche wurden nicht aufbewahrt, daher wird nur der letzte Versuch angezeigt.',
-  'runDetail.member.failedInAttempt_one': 'in Versuch {{attempts}} fehlgeschlagen',
-  'runDetail.member.failedInAttempt_other': 'in den Versuchen {{attempts}} fehlgeschlagen',
-  'runDetail.member.passedAfterRetry': 'nach einer Wiederholung bestanden',
+  'runDetail.member.failedInAttempt_one':
+    'Instabil: In Versuch {{attempts}} fehlgeschlagen, dann bestanden',
+  'runDetail.member.failedInAttempt_other':
+    'Instabil: In den Versuchen {{attempts}} fehlgeschlagen, dann bestanden',
+  'runDetail.member.passedAfterRetry': 'Instabil: Nach einer Wiederholung bestanden',
   'runDetail.navbar.flakyHint_one':
     '{{count}} Test ist fehlgeschlagen und hat dann bei einer Wiederholung bestanden',
   'runDetail.navbar.flakyHint_other':
     '{{count}} Tests sind fehlgeschlagen und haben dann bei einer Wiederholung bestanden',
-  'runDetail.infrastructure.badge': 'Infrastruktur',
   'runDetail.infrastructure.cause.remoteRefused':
     'Infrastruktur: Der Remote hat die Sitzung abgelehnt.',
   'runDetail.infrastructure.cause.sessionUnavailable':

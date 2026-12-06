@@ -300,14 +300,15 @@ export default {
     'Tentative précédente, conservée comme preuve. Le verdict et les marquages figurent sur la dernière tentative.',
   'runDetail.attempts.notKept':
     'Cette exécution a été relancée. Ses tentatives précédentes n’ont pas été conservées, seule la dernière tentative est donc affichée.',
-  'runDetail.member.failedInAttempt_one': 'échoué à la tentative {{attempts}}',
-  'runDetail.member.failedInAttempt_other': 'échoué aux tentatives {{attempts}}',
-  'runDetail.member.passedAfterRetry': 'réussi après une nouvelle tentative',
+  'runDetail.member.failedInAttempt_one':
+    'Instable : échoué à la tentative {{attempts}}, puis réussi',
+  'runDetail.member.failedInAttempt_other':
+    'Instable : échoué aux tentatives {{attempts}}, puis réussi',
+  'runDetail.member.passedAfterRetry': 'Instable : réussi après une nouvelle tentative',
   'runDetail.navbar.flakyHint_one':
     '{{count}} test a échoué, puis réussi lors d’une nouvelle tentative',
   'runDetail.navbar.flakyHint_other':
     '{{count}} tests ont échoué, puis réussi lors d’une nouvelle tentative',
-  'runDetail.infrastructure.badge': 'Infrastructure',
   'runDetail.infrastructure.cause.remoteRefused':
     'Infrastructure : le service distant a refusé la session.',
   'runDetail.infrastructure.cause.sessionUnavailable':

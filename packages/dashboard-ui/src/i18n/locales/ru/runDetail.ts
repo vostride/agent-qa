@@ -341,16 +341,19 @@ export default {
     'Предыдущая попытка, сохранённая как доказательство. Вердикт и отметки относятся к последней попытке.',
   'runDetail.attempts.notKept':
     'Этот запуск повторялся. Его предыдущие попытки не сохранены, поэтому показана только последняя попытка.',
-  'runDetail.member.failedInAttempt_one': 'провален в попытке {{attempts}}',
-  'runDetail.member.failedInAttempt_few': 'провален в попытках {{attempts}}',
-  'runDetail.member.failedInAttempt_many': 'провален в попытках {{attempts}}',
-  'runDetail.member.failedInAttempt_other': 'провален в попытках {{attempts}}',
-  'runDetail.member.passedAfterRetry': 'пройден после повтора',
+  'runDetail.member.failedInAttempt_one':
+    'Нестабилен: провален в попытке {{attempts}}, затем пройден',
+  'runDetail.member.failedInAttempt_few':
+    'Нестабилен: провален в попытках {{attempts}}, затем пройден',
+  'runDetail.member.failedInAttempt_many':
+    'Нестабилен: провален в попытках {{attempts}}, затем пройден',
+  'runDetail.member.failedInAttempt_other':
+    'Нестабилен: провален в попытках {{attempts}}, затем пройден',
+  'runDetail.member.passedAfterRetry': 'Нестабилен: пройден после повтора',
   'runDetail.navbar.flakyHint_one': '{{count}} тест провалился, затем прошёл при повторе',
   'runDetail.navbar.flakyHint_few': '{{count}} теста провалились, затем прошли при повторе',
   'runDetail.navbar.flakyHint_many': '{{count}} тестов провалились, затем прошли при повторе',
   'runDetail.navbar.flakyHint_other': '{{count}} теста провалились, затем прошли при повторе',
-  'runDetail.infrastructure.badge': 'Инфраструктура',
   'runDetail.infrastructure.cause.remoteRefused':
     'Инфраструктура: удалённая среда отклонила сеанс.',
   'runDetail.infrastructure.cause.sessionUnavailable':

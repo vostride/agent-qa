@@ -294,12 +294,11 @@ export default {
     'Earlier attempt, kept as evidence. The verdict and marks are on the last attempt.',
   'runDetail.attempts.notKept':
     'This run was retried. Its earlier attempts were not kept, so only the last attempt is shown.',
-  'runDetail.member.failedInAttempt_one': 'failed in attempt {{attempts}}',
-  'runDetail.member.failedInAttempt_other': 'failed in attempts {{attempts}}',
-  'runDetail.member.passedAfterRetry': 'passed after a retry',
+  'runDetail.member.failedInAttempt_one': 'Flaky: failed in attempt {{attempts}}, then passed',
+  'runDetail.member.failedInAttempt_other': 'Flaky: failed in attempts {{attempts}}, then passed',
+  'runDetail.member.passedAfterRetry': 'Flaky: passed after a retry',
   'runDetail.navbar.flakyHint_one': '{{count}} test failed, then passed on a retry',
   'runDetail.navbar.flakyHint_other': '{{count}} tests failed, then passed on a retry',
-  'runDetail.infrastructure.badge': 'Infrastructure',
   'runDetail.infrastructure.cause.remoteRefused': 'Infrastructure: the remote refused the session.',
   'runDetail.infrastructure.cause.sessionUnavailable':
     'Infrastructure: no browser or device session could be started.',

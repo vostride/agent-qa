@@ -314,12 +314,27 @@ export function flakyMembers(
   return flaky
 }
 
-export function flakyPhrase({ failedAttempts }: MemberFlakiness): string {
+function flakySentence({ failedAttempts }: MemberFlakiness): string {
   if (failedAttempts.length === 0) return t('runDetail.member.passedAfterRetry')
   return t('runDetail.member.failedInAttempt', {
     count: failedAttempts.length,
     attempts: formatConjunctionList(failedAttempts.map((attempt) => formatNumber(attempt + 1))),
   })
+}
+
+// The sentences behind a test row's outcome badge. It speaks only of the outcome the badge reads:
+// a flaky fact on a failure and a cause on a pass are not drawn. A healed badge adds its own.
+export function memberOutcomeHint(
+  outcome: string | undefined,
+  { flakiness, cause }: { flakiness?: MemberFlakiness; cause?: string },
+): string[] {
+  if ((outcome === 'passed' || outcome === 'healed') && flakiness !== undefined) {
+    return [flakySentence(flakiness)]
+  }
+  if ((outcome === 'failed' || outcome === 'timeout') && cause !== undefined) {
+    return [infrastructureCauseSentence(cause)]
+  }
+  return []
 }
 
 // --------------------------- the attempt address --------------------------

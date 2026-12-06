@@ -3,21 +3,18 @@
 import { useState, type ReactNode } from "react"
 import { ChevronRight, Unplug } from "lucide-react"
 
-import { Badge } from "@/components/ui/badge"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { useTranslation } from "@/i18n"
+import { OutcomeBadge } from "@/components/outcome-badge"
 import { VerdictBlock } from "@/components/run-detail/verdict-block"
 import { MarkGlyph } from "@/components/run-detail/feedback-entry"
 import { feedbackAddress } from "@/lib/feedback-view"
 import type { MemberVerdictView } from "@/lib/analysis-view"
-import { statusBadgeLook } from "@/lib/status"
 import { cn } from "@/lib/utils"
 import {
-  flakyPhrase,
   infrastructureCauseSentence,
   memberDisplayName,
   memberHandleLabel,
   memberNote,
+  memberOutcomeHint,
   type MemberFlakiness,
   type RunDetailGroup,
 } from "@/lib/run-detail-view"
@@ -28,7 +25,7 @@ interface MemberGroupProps {
   showChrome: boolean
   // Absent is the common case and renders no block.
   verdict?: MemberVerdictView
-  // An earlier attempt draws no verdict, no mark and no flaky wording: all belong to the last.
+  // An earlier attempt draws no verdict, no mark and no flaky icon: all belong to the last.
   earlierAttempt?: boolean
   flaky?: MemberFlakiness
   // Optional with a no-op default, so a group mounted without them clicks nowhere.
@@ -43,41 +40,6 @@ interface MemberGroupProps {
 
 /** The default for every handle above, spelled once so the call sites cannot drift. */
 const NO_OP = () => {}
-
-function FlakyBadge({ className }: { className?: string }) {
-  const look = statusBadgeLook("flaky")
-  return (
-    <Badge
-      data-member-flaky
-      variant={look.variant}
-      className={cn("shrink-0 text-[10px] uppercase tracking-wide", look.className, className)}
-    >
-      {look.label}
-    </Badge>
-  )
-}
-
-// A cause, not a status: the outcome badge beside it still reads Failed. It takes the outcome
-// badge's `ml-auto`, so the two sit together at the row's end.
-function InfrastructureBadge({ cause }: { cause: string }) {
-  const { t } = useTranslation()
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Badge
-          data-member-infrastructure={cause}
-          variant="outline"
-          tabIndex={0}
-          className="ml-auto shrink-0 text-[10px] uppercase tracking-wide"
-        >
-          <Unplug aria-hidden="true" />
-          {t("runDetail.infrastructure.badge")}
-        </Badge>
-      </TooltipTrigger>
-      <TooltipContent>{infrastructureCauseSentence(cause)}</TooltipContent>
-    </Tooltip>
-  )
-}
 
 // The outcome's message is the member's failure sentence, drawn elsewhere, so it is not repeated.
 function InfrastructureLine({ cause }: { cause: string }) {
@@ -136,15 +98,12 @@ export function MemberGroup({
   const { member } = group
   const verdict = earlierAttempt ? undefined : lastVerdict
   const isThin = group.steps.length === 0
-  // `undefined` when no outcome is recorded, so no badge grades a member nobody graded.
-  const outcomeLook = member.outcome === undefined ? undefined : statusBadgeLook(member.outcome)
   // The whole-test trace; on a single-test run the header door carries it.
   const testMark = earlierAttempt
     ? undefined
     : member.marks?.find((entry) => entry.stepIndex === undefined)
 
   const flakiness = earlierAttempt ? undefined : flaky
-  const phrase = flakiness === undefined ? undefined : flakyPhrase(flakiness)
 
   const body = isThin ? <ThinMemberBody group={group} /> : <ul role="group">{children}</ul>
   const cause = member.infrastructure?.cause
@@ -164,24 +123,17 @@ export function MemberGroup({
   // single-member failed run still gets its sentence — the block is what the reader came for, and
   // withholding it because there is one member would make the view conditional on suite shape.
   if (!showChrome) {
-    const flakyRow = phrase === undefined ? null : (
-      <li role="none" className="mx-2 mb-1.5 flex items-center gap-2 px-3 text-xs">
-        <FlakyBadge />
-        <span className="shrink-0 text-muted-foreground">{phrase}</span>
-      </li>
-    )
     const infrastructureRow = infrastructureLine === null ? null : (
       <li role="none">{infrastructureLine}</li>
     )
     if (isThin) {
-      return <>{infrastructureRow}{flakyRow}<li role="none">{verdictBlock}{body}</li></>
+      return <>{infrastructureRow}<li role="none">{verdictBlock}{body}</li></>
     }
     // Wrapped in its own `role="none"` row: the parent is a `role="tree"` list, and a bare `div`
     // between its items would be a child the tree role does not admit.
     return (
       <>
         {infrastructureRow}
-        {flakyRow}
         {verdictBlock === null ? null : <li role="none">{verdictBlock}</li>}
         {children}
       </>
@@ -192,7 +144,7 @@ export function MemberGroup({
     <li role="none" data-member={String(member.testIndex)}>
       <div
         className={cn(
-          "@container/member mt-3 mb-1 flex flex-wrap items-center gap-2 bg-muted/30 px-3 py-1.5",
+          "mt-3 mb-1 flex items-center gap-2 bg-muted/30 px-3 py-1.5",
           "text-xs font-medium text-muted-foreground first:mt-0",
         )}
       >
@@ -216,47 +168,18 @@ export function MemberGroup({
         {testMark === undefined ? null : (
           <MarkGlyph scope="test" target={feedbackAddress({ testIndex: member.testIndex })} kind={testMark.kind} />
         )}
-        {phrase === undefined ? null : (
-          <>
-            {/*
-              Below 28rem the badge and the phrase take their own line under the name, after the
-              empty item breaks the line, which order alone cannot do: the name's zero basis never
-              fills the first line. Both pull up by the row gap the empty line adds.
-            */}
-            <span
-              aria-hidden="true"
-              className="hidden basis-full @max-[28rem]/member:block @max-[28rem]/member:order-last"
-            />
-            <FlakyBadge
-              className={cn(
-                "@max-[28rem]/member:order-last @max-[28rem]/member:ml-6",
-                "@max-[28rem]/member:-mt-2",
-              )}
-            />
-            <span
-              className={cn(
-                "shrink-0 font-normal text-muted-foreground",
-                "@max-[28rem]/member:order-last @max-[28rem]/member:basis-0",
-                "@max-[28rem]/member:grow @max-[28rem]/member:-mt-2",
-              )}
-            >
-              {phrase}
-            </span>
-          </>
-        )}
-        {cause === undefined ? null : <InfrastructureBadge cause={cause} />}
-        {outcomeLook === undefined ? null : (
-          <Badge
+        {/* `undefined` when no outcome is recorded, so no badge grades a member nobody graded. */}
+        {member.outcome === undefined ? null : (
+          <OutcomeBadge
+            status={member.outcome}
+            flaky={flakiness !== undefined}
+            infrastructure={cause !== undefined}
+            hint={memberOutcomeHint(member.outcome, { flakiness, cause })}
+            side="top"
+            align="end"
             data-member-outcome={member.outcome}
-            variant={outcomeLook.variant}
-            className={cn(
-              "shrink-0 text-[10px] uppercase tracking-wide",
-              cause === undefined && "ml-auto",
-              outcomeLook.className,
-            )}
-          >
-            {outcomeLook.label}
-          </Badge>
+            className="ml-auto shrink-0 text-[10px] uppercase tracking-wide"
+          />
         )}
       </div>
       {open ? infrastructureLine : null}
