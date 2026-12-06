@@ -219,27 +219,25 @@ export function MemberGroup({
         {phrase === undefined ? null : (
           <>
             {/*
-              Below 28rem the phrase takes its own line under the name. Below 20rem the badge joins
-              it after the empty item breaks the line, which order alone cannot do: the name's zero
-              basis never fills the first line. Both pull up by the row gap the empty line adds.
+              Below 28rem the badge and the phrase take their own line under the name, after the
+              empty item breaks the line, which order alone cannot do: the name's zero basis never
+              fills the first line. Both pull up by the row gap the empty line adds.
             */}
             <span
               aria-hidden="true"
-              className="hidden basis-full @max-[20rem]/member:block @max-[20rem]/member:order-last"
+              className="hidden basis-full @max-[28rem]/member:block @max-[28rem]/member:order-last"
             />
             <FlakyBadge
               className={cn(
-                "@max-[20rem]/member:order-last @max-[20rem]/member:ml-6",
-                "@max-[20rem]/member:-mt-2",
+                "@max-[28rem]/member:order-last @max-[28rem]/member:ml-6",
+                "@max-[28rem]/member:-mt-2",
               )}
             />
             <span
               className={cn(
                 "shrink-0 font-normal text-muted-foreground",
-                "@max-[28rem]/member:order-last @max-[28rem]/member:basis-full",
-                "@max-[28rem]/member:pl-6",
-                "@max-[20rem]/member:basis-0 @max-[20rem]/member:grow @max-[20rem]/member:pl-0",
-                "@max-[20rem]/member:-mt-2",
+                "@max-[28rem]/member:order-last @max-[28rem]/member:basis-0",
+                "@max-[28rem]/member:grow @max-[28rem]/member:-mt-2",
               )}
             >
               {phrase}

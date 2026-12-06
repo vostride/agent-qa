@@ -349,22 +349,7 @@ describe("a test that passed after a retry reads as flaky on its row", () => {
 
   const classes = (el: Element | null | undefined) => (el?.className ?? "").split(/\s+/)
 
-  it("reads as flaky with the phrase on its own line below 28rem of the header row", () => {
-    const view = flakyTree(
-      [member(0, { attempts: 2, attempt: 1, outcome: "passed" }), member(1)],
-      [earlier(0, 0, "failed")],
-    )
-    const row = rowOf(view, 0)
-
-    expect(classes(row)).toContain("@container/member")
-    expect(classes(row)).toContain("flex-wrap")
-    const phrase = phraseIn(row, "failed in attempt 1")
-    expect(classes(phrase)).toContain("@max-[28rem]/member:order-last")
-    expect(classes(phrase)).toContain("@max-[28rem]/member:basis-full")
-    expect(classes(phrase)).toContain("@max-[28rem]/member:pl-6")
-  })
-
-  it("reads as flaky with the badge on the phrase's line below 20rem of the header row", () => {
+  it("reads as flaky with the badge and the phrase on their own line below 28rem of the header row", () => {
     const view = flakyTree(
       [member(0, { attempts: 2, attempt: 1, outcome: "passed" }), member(1)],
       [earlier(0, 0, "failed")],
@@ -372,15 +357,22 @@ describe("a test that passed after a retry reads as flaky on its row", () => {
     const row = rowOf(view, 0)
     const badge = row?.querySelector("[data-member-flaky]")
     const lineBreak = badge?.previousElementSibling
+    const phrase = phraseIn(row, "failed in attempt 1")
 
-    expect(classes(badge)).toContain("@max-[20rem]/member:order-last")
-    expect(classes(badge)).not.toContain("@max-[20rem]/member:basis-full")
+    expect(classes(row)).toContain("@container/member")
+    expect(classes(row)).toContain("flex-wrap")
     expect(lineBreak?.textContent).toBe("")
-    for (const cls of ["hidden", "basis-full", "@max-[20rem]/member:block"]) {
+    for (const cls of ["hidden", "basis-full", "@max-[28rem]/member:block"]) {
       expect(classes(lineBreak)).toContain(cls)
     }
-    expect(classes(lineBreak)).toContain("@max-[20rem]/member:order-last")
-    expect(classes(phraseIn(row, "failed in attempt 1"))).toContain("@max-[20rem]/member:grow")
+    expect(classes(lineBreak)).toContain("@max-[28rem]/member:order-last")
+    expect(classes(badge)).toContain("@max-[28rem]/member:order-last")
+    expect(classes(badge)).toContain("@max-[28rem]/member:ml-6")
+    expect(classes(badge)).not.toContain("@max-[28rem]/member:basis-full")
+    expect(classes(phrase)).toContain("@max-[28rem]/member:order-last")
+    expect(classes(phrase)).toContain("@max-[28rem]/member:basis-0")
+    expect(classes(phrase)).toContain("@max-[28rem]/member:grow")
+    expect(classes(phrase)).not.toContain("@max-[28rem]/member:basis-full")
   })
 
   it("reads as flaky and keeps the test's whole name as its title", () => {
