@@ -726,12 +726,14 @@ export default function RunDetailPage() {
   }, [openOnLastAttempt, setSelection])
 
   // The verdict is drawn on the last attempt only, so the door picks that first and reveals the
-  // verdict once the address names it. It reveals the first verdict in the tree, so only that
-  // member's unit can be in the way.
+  // verdict once the address names it. It reveals the first verdict among the members the filter
+  // lets through, so only that member's unit can be in the way.
   const verdictBehind = useMemo(() => {
-    const unit = unitOfMember.get(Math.min(...analysisView.keys()))
+    const first = filterGroups(lastAttemptGroups, memberFilter)
+      .find(group => analysisView.has(group.member.testIndex))
+    const unit = first === undefined ? undefined : unitOfMember.get(first.member.testIndex)
     return unit !== undefined && selectedFor(unit) < unit.lastAttempt ? unit : undefined
-  }, [unitOfMember, selectedFor, analysisView])
+  }, [lastAttemptGroups, memberFilter, analysisView, unitOfMember, selectedFor])
   const [pendingVerdict, setPendingVerdict] = useState(false)
   useEffect(() => { setPendingVerdict(false) }, [id])
   const openVerdict = useCallback(() => {

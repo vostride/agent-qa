@@ -946,6 +946,39 @@ describe("the header's verdict door under an earlier attempt", () => {
     expect(block).not.toBeNull()
     expect(document.activeElement).toBe(block)
   })
+
+  it("verdict door under a member filter shows the drawn test's verdict on one press with both units behind", async () => {
+    fetchRunDetailMock.mockResolvedValue(twoRetriedTests())
+    fetchRunMock.mockResolvedValue(failedRun())
+    fetchRunAnalysisMock.mockResolvedValue(verdictsOn(0, 1))
+    const view = await renderAt('/runs/run-1?member=1&attempt=0:1&attempt=1:1')
+
+    await click(view, '[data-navbar-verdict]')
+
+    expect(params(view).getAll('attempt')).toEqual(['0:1'])
+    expect(params(view).get('member')).toBe('1')
+    expect(checkedIn(view, 1)).toBe('2')
+    const block = view.querySelector('[data-member="1"] [data-verdict-block]')
+    expect(block).not.toBeNull()
+    expect(document.activeElement).toBe(block)
+    expect(block!.scrollIntoView).toHaveBeenCalledWith({ block: 'center', behavior: 'smooth' })
+  })
+
+  it("verdict door under a member filter reveals the drawn test's verdict on its last attempt and moves no unit", async () => {
+    fetchRunDetailMock.mockResolvedValue(twoRetriedTests())
+    fetchRunMock.mockResolvedValue(failedRun())
+    fetchRunAnalysisMock.mockResolvedValue(verdictsOn(0, 1))
+    const view = await renderAt('/runs/run-1?member=1&attempt=0:1')
+
+    await click(view, '[data-navbar-verdict]')
+
+    expect(params(view).getAll('attempt')).toEqual(['0:1'])
+    expect(params(view).get('member')).toBe('1')
+    expect(checkedIn(view, 1)).toBe('2')
+    const block = view.querySelector('[data-member="1"] [data-verdict-block]')
+    expect(block).not.toBeNull()
+    expect(document.activeElement).toBe(block)
+  })
 })
 
 describe('the flaky marker under a selected attempt', () => {
