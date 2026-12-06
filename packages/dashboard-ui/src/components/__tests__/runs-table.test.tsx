@@ -788,7 +788,9 @@ describe("the runs list says a run's outcome in one badge", () => {
   }
 
   function hintOf(cell: HTMLElement): string[] {
-    return Array.from(cell.querySelectorAll(".sr-only > .block")).map((block) => block.textContent ?? "")
+    return Array.from(cell.querySelectorAll(".sr-only > .block")).map(
+      (block) => block.textContent ?? "",
+    )
   }
 
   function loginMember(flaky: boolean): RunMemberSummary {
@@ -844,7 +846,9 @@ describe("the runs list says a run's outcome in one badge", () => {
   })
 
   it("reads a healed run holding a flaky test with the flaky icon, the flaky sentence then the healed", async () => {
-    const { view } = await renderTable({ tableRuns: [{ ...single, status: "healed", flakyTests: 1 }] })
+    const { view } = await renderTable({
+      tableRuns: [{ ...single, status: "healed", flakyTests: 1 }],
+    })
     const cell = statusCellOf(view, single.id)
 
     expect(badgeIn(cell).getAttribute("data-outcome-qualifier")).toBe("flaky")
@@ -852,7 +856,9 @@ describe("the runs list says a run's outcome in one badge", () => {
   })
 
   it("reads a failed run holding a flaky test as Failed with no icon", async () => {
-    const { view } = await renderTable({ tableRuns: [{ ...single, status: "failed", flakyTests: 1 }] })
+    const { view } = await renderTable({
+      tableRuns: [{ ...single, status: "failed", flakyTests: 1 }],
+    })
     const cell = statusCellOf(view, single.id)
     const badge = badgeIn(cell)
 
@@ -883,7 +889,9 @@ describe("the runs list says a run's outcome in one badge", () => {
     const { view } = await renderTable({ tableRuns: [suite] })
     const cell = statusCellOf(view, "suite_run_1")
     const badge = badgeIn(cell)
-    const count = Array.from(cell.querySelectorAll("span")).find((span) => span.textContent === "1/1")
+    const count = Array.from(cell.querySelectorAll("span")).find(
+      (span) => span.textContent === "1/1",
+    )
 
     expect(badge.getAttribute("data-outcome-qualifier")).toBe("flaky")
     expect(count, "the suite's count").toBeDefined()
