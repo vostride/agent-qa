@@ -1939,6 +1939,31 @@ describe('the live page keeps every attempt it has seen', () => {
     expect(q('[data-attempt-switcher]')?.getAttribute('aria-label')).toBe('Attempts of pay')
   })
 
+  it('keeps a retried test\'s block and the focus in it at the head of the test while other tests still to start begin', async () => {
+    await mount()
+    await open()
+    await emit(runStarted([0, 1, 2]), ...firstAttemptOfOneTest().slice(1), firstRetry())
+    const block = q('[data-attempts-block]')
+    const focused = item(2)
+    act(() => { focused.focus() })
+
+    await emit(testFinished(0, 'passed'), testStarted(1, 'refund', 1))
+
+    expect({
+      sameBlock: q('[data-attempts-block]') === block,
+      focusKept: document.activeElement === focused,
+      atHeadOfTest: q('[data-attempt-unit="0"]')?.firstElementChild === block,
+    }).toEqual({ sameBlock: true, focusKept: true, atHeadOfTest: true })
+  })
+
+  it('places the block from the tests seen when the stream announced no roster', async () => {
+    await mount()
+    await open()
+    await emit(runStarted(), ...firstAttemptOfOneTest().slice(1), firstRetry())
+
+    expect(stepsPane().firstElementChild).toBe(q('[data-attempts-block]'))
+  })
+
   it('shows the did-not-run note for an ended attempt with no steps', async () => {
     await mount()
     await open()

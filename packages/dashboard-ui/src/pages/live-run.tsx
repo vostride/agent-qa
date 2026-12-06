@@ -414,7 +414,10 @@ export default function LiveRunPage() {
     const picked = pickedAttempts[unit.handle]
     return picked === undefined ? undefined : unit.ended.find((entry) => entry.attempt === picked)
   }
+  // The roster fixes the layout, so the block does not move as later tests start.
+  const runTestCount = state.handles?.length ?? members.length
   const paneUnit = attemptUnits.length === 1
+    && runTestCount === attemptUnits[0]!.testIndexes.length
     && members.every((member) => attemptUnits[0]!.testIndexes.includes(member.testIndex))
     ? attemptUnits[0]
     : undefined
