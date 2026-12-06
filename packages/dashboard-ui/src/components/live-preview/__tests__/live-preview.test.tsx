@@ -443,6 +443,27 @@ describe('the host decides the handle', () => {
     await rerender(runSubject({ handle: 1 }))
     expect(fetchLiveUrlMock, 'the same handle again is not a new subject').toHaveBeenCalledTimes(calls)
   })
+
+  it('a new attempt of the same handle leaves an ended stream with a mint for it', async () => {
+    await mount(runSubject({ handle: 0, attempt: 0 }))
+    await post(frame())
+    await post({ event: 'ended', reason: 'handleFinished' })
+    const ended = previewState()
+    const calls = fetchLiveUrlMock.mock.calls.length
+
+    await rerender(runSubject({ handle: 0, attempt: 1 }))
+    const mints = fetchLiveUrlMock.mock.calls.slice(calls)
+    await post(frame())
+    const live = previewState()
+    await rerender(runSubject({ handle: 0, attempt: 1 }))
+
+    expect({ ended, mints, live, again: fetchLiveUrlMock.mock.calls.length - calls }).toEqual({
+      ended: 'member-ended',
+      mints: [[RUN_ID, 0]],
+      live: 'live',
+      again: 1,
+    })
+  })
 })
 
 describe('the editor subject', () => {

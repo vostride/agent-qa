@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '@/i18n'
 import { ApiError } from '@/lib/api'
 import LiveRunPage from '@/pages/live-run'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { STEPS_EMPTY_TEXT } from '@/components/live-run/step-list'
 import { LIVE_STEP_GLYPHS } from '@/components/live-step-row'
 import {
@@ -277,21 +278,24 @@ async function mount(runId = RUN_ID): Promise<void> {
   const root = createRoot(container)
   host = { container, root }
   act(() => {
+    // The app's sidebar holds the tooltip provider the preview's dot needs.
     root.render(
-      <MemoryRouter initialEntries={[`/runs/${runId}/live`]}>
-        <Routes>
-          <Route
-            path="/runs/:id/live"
-            element={
-              <>
-                <LiveRunPage />
-                <LocationProbe />
-              </>
-            }
-          />
-          <Route path="/runs/:id" element={<div data-run-detail-page />} />
-        </Routes>
-      </MemoryRouter>,
+      <TooltipProvider>
+        <MemoryRouter initialEntries={[`/runs/${runId}/live`]}>
+          <Routes>
+            <Route
+              path="/runs/:id/live"
+              element={
+                <>
+                  <LiveRunPage />
+                  <LocationProbe />
+                </>
+              }
+            />
+            <Route path="/runs/:id" element={<div data-run-detail-page />} />
+          </Routes>
+        </MemoryRouter>
+      </TooltipProvider>,
     )
   })
   await flush()
@@ -1450,6 +1454,94 @@ describe('the preview follows the running member, and nobody picks a handle', ()
       watchingLabels: qa('label').filter((label) => label.textContent?.trim() === 'watching').length,
       watchingWord: /\bwatching\b/iu.test(document.body.textContent ?? ''),
     }).toEqual({ pickers: 0, selects: 0, watchingLabels: 0, watchingWord: false })
+  })
+})
+
+describe('the preview follows the running attempt', () => {
+  // What the embed tells the page, posted from the window of the iframe on the page now.
+  const report = async (data: Record<string, unknown>) => {
+    const source = (q('[data-live-embed]') as HTMLIFrameElement | null)?.contentWindow ?? null
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent('message', { data, source }))
+      await Promise.resolve()
+    })
+  }
+  const frame = () =>
+    report({ event: 'frame', ts: Date.now(), kind: 'cdp-screencast', width: 800, height: 600 })
+  const embedded = () => q('[data-live-embed]')?.getAttribute('src')?.match(/\?h=(\d+)&/u)?.[1]
+
+  it('a retried test: the preview follows the running attempt from its first step', async () => {
+    await mount()
+    await open()
+    await emit(runStarted([0]), testStarted(0, 'pay', 1, ['pay']), stepStarted(0, 0, 'pay'))
+    await frame()
+    const firstAttempt = previewState()
+    await emit(
+      stepFinalized(0, 0, { status: 'failed' }),
+      retryScheduled(0, 1, { previous: { outcome: 'failed', durationMs: 10 } }),
+    )
+    // The fresh attempt registers a new capture, which ends the stream the embed was watching.
+    await report({ event: 'ended', reason: 'handleFinished' })
+    const mints = fetchLiveUrlMock.mock.calls.length
+
+    await emit(stepStarted(0, 0, 'pay'))
+    await flush()
+    await report({ event: 'ready', kind: 'cdp-screencast' })
+    await frame()
+
+    expect({
+      firstAttempt,
+      mintsAtNewAttempt: fetchLiveUrlMock.mock.calls.slice(mints),
+      embedded: embedded(),
+      state: previewState(),
+    }).toEqual({
+      firstAttempt: 'live',
+      mintsAtNewAttempt: [[RUN_ID, 0]],
+      embedded: '0',
+      state: 'live',
+    })
+  })
+
+  it('a rerun suite: the preview follows the running attempt from its first member', async () => {
+    const failedPay = { failedTestIndex: 1, failedTestName: 'pay' }
+    await mount()
+    await open()
+    await emit(
+      runStarted([0, 1]),
+      suiteMemberStarted(0, 'sign in', 1),
+      stepStarted(0, 0, 'sign in'),
+    )
+    await frame()
+    await emit(stepFinalized(0, 0, { status: 'passed' }), testFinished(0, 'passed'))
+    await report({ event: 'ended', reason: 'handleFinished' })
+    await emit(suiteMemberStarted(1, 'pay', 1), stepStarted(1, 0, 'pay'))
+    await flush()
+    await frame()
+    await emit(stepFinalized(1, 0, { status: 'failed' }), testFinished(1, 'failed'))
+    await report({ event: 'ended', reason: 'handleFinished' })
+    const memberFinished = { state: previewState(), lastMint: fetchLiveUrlMock.mock.calls.at(-1) }
+
+    await emit(
+      retryScheduled(0, 1, { ...failedPay, previous: { outcome: 'passed' } }),
+      retryScheduled(1, 1, { ...failedPay, previous: { outcome: 'failed' } }),
+      suiteMemberStarted(0, 'sign in', 1),
+      stepStarted(0, 0, 'sign in'),
+    )
+    await flush()
+    await report({ event: 'ready', kind: 'cdp-screencast' })
+    await frame()
+
+    expect({
+      memberFinished,
+      lastMint: fetchLiveUrlMock.mock.calls.at(-1),
+      embedded: embedded(),
+      state: previewState(),
+    }).toEqual({
+      memberFinished: { state: 'member-ended', lastMint: [RUN_ID, 1] },
+      lastMint: [RUN_ID, 0],
+      embedded: '0',
+      state: 'live',
+    })
   })
 })
 

@@ -30,6 +30,8 @@ export interface LivePreviewRunSubject {
   runId: string
   // The host decides the handle; a new handle starts the preview over with a mint for it.
   handle: number
+  // The attempt the watched member began; a new one starts over as a new handle does.
+  attempt?: number
   /** The reducer's member rows by handle: whether the watched member's browser can be up yet. */
   membersByHandle: Readonly<Record<number, MemberRow>>
   terminal: boolean
@@ -100,6 +102,7 @@ export function LivePreview({ subject, chrome }: LivePreviewProps) {
   const overReason = subject.kind === 'run' ? 'run-ended' : 'session-ended'
 
   const handle = subject.kind === 'run' ? subject.handle : 0
+  const attempt = subject.kind === 'run' ? (subject.attempt ?? 0) : 0
   const machineRef = useRef<LivePreviewMachine>(createInitialLivePreview())
   const [machine, setMachine] = useState<LivePreviewMachine>(machineRef.current)
   const [now, setNow] = useState(() => Date.now())
@@ -209,7 +212,7 @@ export function LivePreview({ subject, chrome }: LivePreviewProps) {
     [dispatch, kind, subjectId, handle],
   )
 
-  // One subject, one machine. A new subject, a new handle or an ending starts over.
+  // One subject, one machine. A new subject, handle or attempt, or an ending, starts over.
   useEffect(() => {
     if (over) dispatch({ type: 'subject-over', reason: overReason })
     else mintFor('open')
@@ -217,7 +220,7 @@ export function LivePreview({ subject, chrome }: LivePreviewProps) {
       forget()
       dispatch({ type: 'reset' })
     }
-  }, [over, overReason, mintFor, forget, dispatch])
+  }, [over, overReason, mintFor, forget, dispatch, attempt])
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {

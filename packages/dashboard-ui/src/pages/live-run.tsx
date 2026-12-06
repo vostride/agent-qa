@@ -160,6 +160,28 @@ function endedMemberRow(member: MemberRow): MemberRow {
   return { ...member, note: DID_NOT_RUN_NOTE }
 }
 
+// The newest attempt of the unit a member belongs to; a suite's members sit side by side.
+function newestAttemptOf(state: RunStreamState, testIndex: number): number | undefined {
+  const suiteId = state.members[testIndex]?.suiteId
+  let first = testIndex
+  while (suiteId !== undefined && state.members[first - 1]?.suiteId === suiteId) first -= 1
+  return state.retries[first]?.attempt
+}
+
+// The attempt a member last began: its unit's newest only once a step of that attempt started.
+function startedAttemptOf(state: RunStreamState, testIndex: number): number {
+  const newest = newestAttemptOf(state, testIndex)
+  if (newest === undefined) return 0
+  return state.members[testIndex]?.sawStepStarted === true ? newest : newest - 1
+}
+
+// A retried unit's member that has not begun its new attempt is not held as the running one.
+function awaitsNewAttempt(state: RunStreamState, testIndex: number): boolean {
+  const member = state.members[testIndex]
+  return member?.outcome === undefined && member?.sawStepStarted === false
+    && newestAttemptOf(state, testIndex) !== undefined
+}
+
 // The running members and rows, with each unit's earlier attempt put in where one is selected.
 function shownAttemptRows(
   members: readonly MemberRow[],
@@ -347,8 +369,13 @@ export default function LiveRunPage() {
 
   // The ref holds the last watched handle, so a finished member is held until the next one starts.
   const watchedRef = useRef<number | undefined>(undefined)
-  const watchedHandle = watchedHandleOf({ handles: state.handles, members: state.members }, watchedRef.current)
+  const held = watchedRef.current
+  const watchedHandle = watchedHandleOf(
+    { handles: state.handles, members: state.members },
+    held === undefined || awaitsNewAttempt(state, held) ? undefined : held,
+  )
   watchedRef.current = watchedHandle
+  const watchedAttempt = startedAttemptOf(state, watchedHandle)
   const verdictWord = state.verdict ?? fallbackRun?.status ?? 'unknown'
   const verdictDescriptor = getRunStatusDescriptor(verdictWord)
 
@@ -478,6 +505,7 @@ export default function LiveRunPage() {
             kind: 'run',
             runId: id,
             handle: watchedHandle,
+            attempt: watchedAttempt,
             membersByHandle: state.members,
             terminal: state.terminal,
             runOver,
