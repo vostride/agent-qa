@@ -45,6 +45,8 @@ interface UseRunFeedbackInput {
   onMark: OnMark
   markPending: boolean
   selectedStep: { testIndex: number; stepIndex: number } | null
+  // The selected step is an earlier attempt's row; a mark would land on the last attempt's.
+  viewingEarlierAttempt?: boolean
   memberFilter: number | undefined
   /** The page's denial, addressed; shown only on the composer address it names. */
   markDenial?: MarkDenial & FeedbackTarget
@@ -52,6 +54,7 @@ interface UseRunFeedbackInput {
   reloadDetail?: () => Promise<unknown>
   /** The page's selection setter; Show step selects a step without re-targeting. */
   setSelection?: (next: Selection | null) => void
+  onShowStep?: (testIndex: number, stepIndex: number) => void
   beforeOpen?: () => void
 }
 
@@ -83,10 +86,12 @@ export function useRunFeedback({
   onMark,
   markPending,
   selectedStep,
+  viewingEarlierAttempt = false,
   memberFilter,
   markDenial,
   reloadDetail,
   setSelection,
+  onShowStep,
   beforeOpen,
 }: UseRunFeedbackInput) {
   const baseId = useId()
@@ -355,7 +360,9 @@ export function useRunFeedback({
     suite ? (members.find((entry) => entry.testIndex === testIndex) ?? { testIndex }) : undefined
   const viewing = selectedStep
   const showPinned = target !== null && viewing !== null && (
-    target.stepIndex === undefined ? viewing.testIndex !== target.testIndex : feedbackAddress(viewing) !== address
+    target.stepIndex === undefined
+      ? viewing.testIndex !== target.testIndex
+      : !viewingEarlierAttempt && feedbackAddress(viewing) !== address
   )
   const pinned = !showPinned || target === null || viewing === null
     ? undefined
@@ -421,6 +428,10 @@ export function useRunFeedback({
         stepCount: view.stepCount,
         testId: members.find((entry) => entry.testIndex === target.testIndex)?.testId,
         onShowStep: (stepIndex: number) => {
+          if (onShowStep) {
+            onShowStep(target.testIndex, stepIndex)
+            return
+          }
           setSelection?.({ type: 'step', stepId: runDetailStepKey(target.testIndex, stepIndex) })
         },
         submitReason,

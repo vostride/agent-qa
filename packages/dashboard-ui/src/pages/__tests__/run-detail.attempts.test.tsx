@@ -21,22 +21,29 @@ import type {
   RunDetailSubAction,
   RunTokenTotals,
 } from '@vostride/agent-qa-schema'
-import { asRef } from '@vostride/agent-qa-schema'
+import { asRef, RunsMarkPreviewResultSchema } from '@vostride/agent-qa-schema'
 import { generateTestId } from '@vostride/agent-qa-ids'
 
 import RunDetailPage from '@/pages/run-detail'
+import { PREVIEW_DEBOUNCE_MS } from '@/lib/feedback-view'
 import { RUN_DETAIL_UNAVAILABLE_LABEL } from '@/lib/run-detail-view'
 import type { ExecutionLogEntry } from '@/lib/api'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const { fetchRunDetailMock, fetchRunMock, fetchRunAnalysisMock, fetchExecutionLogsMock } =
-  vi.hoisted(() => ({
-    fetchRunDetailMock: vi.fn(),
-    fetchRunMock: vi.fn(),
-    fetchRunAnalysisMock: vi.fn(),
-    fetchExecutionLogsMock: vi.fn(),
-  }))
+const {
+  fetchRunDetailMock,
+  fetchRunMock,
+  fetchRunAnalysisMock,
+  fetchExecutionLogsMock,
+  fetchMarkPreviewMock,
+} = vi.hoisted(() => ({
+  fetchRunDetailMock: vi.fn(),
+  fetchRunMock: vi.fn(),
+  fetchRunAnalysisMock: vi.fn(),
+  fetchExecutionLogsMock: vi.fn(),
+  fetchMarkPreviewMock: vi.fn(),
+}))
 
 vi.mock('@/lib/api', () => ({
   fetchRun: fetchRunMock,
@@ -46,6 +53,8 @@ vi.mock('@/lib/api', () => ({
   fetchRunArtifact: vi.fn(),
   fetchExecutionLogs: fetchExecutionLogsMock,
   fetchRunEvidence: () => Promise.resolve({ kind: 'failed', error: 'No records in this fixture' }),
+  fetchMarkPreview: fetchMarkPreviewMock,
+  fetchMarksHistory: () => Promise.resolve({ kind: 'failed', reason: 'network' }),
   triggerRun: vi.fn(),
   markRun: vi.fn(),
   watchPostProcessing: () => () => {},
@@ -58,8 +67,23 @@ vi.mock('@/components/page-skeleton', () => ({
   DetailSkeleton: () => <div data-testid="skeleton">Loading...</div>,
 }))
 vi.mock('@/components/run-detail/run-navbar', () => ({
-  RunNavbar: ({ flakyTests }: { flakyTests?: number }) => (
-    <div data-testid="run-navbar" data-flaky-tests={flakyTests} />
+  RunNavbar: ({ flakyTests, feedbackEntry, onOpenVerdict }: {
+    flakyTests?: number
+    feedbackEntry?: { onOpen: (opener: HTMLElement) => void }
+    onOpenVerdict?: () => void
+  }) => (
+    <div data-testid="run-navbar" data-flaky-tests={flakyTests}>
+      {feedbackEntry === undefined ? null : (
+        <button
+          type="button"
+          data-navbar-feedback
+          onClick={(event) => feedbackEntry.onOpen(event.currentTarget)}
+        />
+      )}
+      {onOpenVerdict === undefined ? null : (
+        <button type="button" data-navbar-verdict onClick={onOpenVerdict} />
+      )}
+    </div>
   ),
 }))
 
@@ -384,9 +408,11 @@ beforeEach(() => {
   fetchRunAnalysisMock.mockResolvedValue({ runId: '', verdicts: [], sentences: [], clusters: [] })
   fetchExecutionLogsMock.mockReset()
   fetchExecutionLogsMock.mockResolvedValue({ logs: [] })
+  fetchMarkPreviewMock.mockReset()
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   if (root) act(() => root!.unmount())
   root = null
   container?.remove()
@@ -671,6 +697,120 @@ describe('the run page under an earlier attempt', () => {
       expect(params(view).get('step')).toBe(stepId)
     },
   )
+})
+
+const TEST_ID = generateTestId()
+
+// One test that failed attempt 1 at its third step and passed attempt 2.
+function retriedTest(outcome: 'passed' | 'failed' = 'passed'): RunDetailProjection {
+  return {
+    runId: 'run-1',
+    members: [{
+      testIndex: 0,
+      testId: TEST_ID,
+      name: 'Checkout',
+      attempts: 2,
+      attempt: 1,
+      outcome,
+      marks: [],
+    }],
+    steps: [step(0, 0, 'Open cart'), step(0, 1, 'Fill address'), step(0, 2, 'Pay')],
+    subActions: [],
+    earlierAttempts: {
+      members: [earlier(0, { outcome: 'failed', failureSummary: 'no pay button' })],
+      steps: [
+        { ...step(0, 0, 'Open cart, first try'), attempt: 0 },
+        { ...step(0, 1, 'Fill address, first try'), attempt: 0 },
+        { ...step(0, 2, 'Pay, first try'), status: 'failed', attempt: 0 },
+      ],
+      subActions: [],
+    },
+    tokens: measured(4000, 400),
+    units: [{
+      handle: 0,
+      testIndexes: [0],
+      attempts: [
+        { attempt: 0, durationMs: 20000, tokens: measured(2000, 200) },
+        { attempt: 1, durationMs: 18000, tokens: measured(2000, 200) },
+      ],
+    }],
+    lastAttemptTokens: measured(2000, 200),
+  }
+}
+
+const PREVIEW_OF_STEP_3 = RunsMarkPreviewResultSchema.parse({
+  kind: 'consequences',
+  runId: 'run-1',
+  prospective: true,
+  markKind: 'false-fail',
+  member: { testIndex: 0, testId: TEST_ID },
+  resolvedStep: { stepIndex: 2, reason: 'failing-step' },
+  latest: { kind: 'first' },
+  basis: { ledgerOrdinal: 0 },
+  knowledge: {
+    servedRecordIds: [],
+    appendsEvidence: false,
+    records: [],
+    evidence: { confirmed: 0, overturned: 0 },
+  },
+  draft: {
+    kind: 'no-draftable-fix',
+    checked: { servedRecords: 0, procedureReads: 0, assertionDrift: false },
+  },
+})
+
+function composerTarget(view: HTMLElement): string | null | undefined {
+  return view.querySelector('[data-feedback-composer]')?.getAttribute('data-feedback-target')
+}
+
+describe('feedback under an earlier attempt', () => {
+  beforeEach(() => {
+    fetchRunDetailMock.mockResolvedValue(retriedTest())
+  })
+
+  it("offers no switch of an open composer to a step of an earlier attempt", async () => {
+    const view = await renderAt('/runs/run-1?step=0:0')
+    await click(view, '[data-step-id="0:0"] [data-feedback-entry="step"]')
+    expect(composerTarget(view)).toBe('0:0')
+
+    await pick(view, 1)
+    await click(view, '[data-step-id="0:2"] button')
+
+    expect(panels(view).getAttribute('data-step-id')).toBe('0:2')
+    expect(view.textContent).toContain('Pay, first try')
+    expect(composerTarget(view)).toBe('0:0')
+    expect(view.querySelector('[data-feedback-pinned]')).toBeNull()
+    expect(view.querySelector('[data-feedback-switch]')).toBeNull()
+
+    await pick(view, 2)
+    await click(view, '[data-step-id="0:1"] button')
+
+    expect(panels(view).getAttribute('data-step-id')).toBe('0:1')
+    expect(view.querySelector('[data-feedback-switch]')).not.toBeNull()
+  })
+
+  it('opens the step on the last attempt from Show step under an earlier attempt', async () => {
+    fetchMarkPreviewMock.mockResolvedValue({ kind: 'read', result: PREVIEW_OF_STEP_3 })
+    const view = await renderAt('/runs/run-1')
+    await click(view, '[data-navbar-feedback]')
+    expect(composerTarget(view)).toBe('0:run')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await click(view, '[data-feedback-choice] [role="radio"]')
+    await act(async () => { vi.advanceTimersByTime(PREVIEW_DEBOUNCE_MS) })
+    vi.useRealTimers()
+    await flushRender()
+    await pick(view, 1)
+    expect(view.querySelector('[data-feedback-show-step]')).not.toBeNull()
+
+    await click(view, '[data-feedback-show-step]')
+
+    expect(checkedAttempt(view)).toBe('2')
+    expect(panels(view).getAttribute('data-step-id')).toBe('0:2')
+    expect(view.textContent).not.toContain('first try')
+    expect(params(view).has('attempt')).toBe(false)
+    expect(params(view).get('step')).toBe('0:2')
+    expect(composerTarget(view)).toBe('0:run')
+  })
 })
 
 describe('the flaky marker under a selected attempt', () => {

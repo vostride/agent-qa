@@ -663,6 +663,68 @@ export default function RunDetailPage() {
     ? selectedFor(stepUnit)
     : undefined
 
+  // A pick is a history entry; the tree, the player and the timeline follow the regrouped detail.
+  const pickedWith = useCallback((unit: RunDetailUnitView, attempt: number): AttemptSelection => {
+    const picked = new Map(attemptSelection)
+    picked.set(unit.handle, attempt)
+    return picked
+  }, [attemptSelection])
+
+  const moveToAttempt = useCallback((
+    unit: RunDetailUnitView,
+    attempt: number,
+    after: Selection | null,
+    edit?: (next: URLSearchParams) => void,
+  ) => {
+    const next = writeAttemptSelection(searchParams, attemptUnits, pickedWith(unit, attempt))
+    next.delete('sub')
+    if (hasStepId(after)) next.set('step', after.stepId)
+    else next.delete('step')
+    edit?.(next)
+    setPendingPick({ unit, attempt })
+    setSearchParams(next, { replace: false })
+    setSelection(after)
+  }, [attemptUnits, pickedWith, searchParams, setSearchParams, setSelection])
+
+  // One handler for every switcher: the unit's handle says which unit's attempt changes.
+  const handleAttemptPick = useCallback((handle: number, attempt: number) => {
+    const unit = attemptUnits.find(candidate => candidate.handle === handle)
+    if (!detail || !unit) return
+    const after = selectionAfterPick(
+      filterGroups(groupRunDetail(detail, pickedWith(unit, attempt)), memberFilter),
+      selection,
+    )
+    moveToAttempt(unit, attempt, after)
+  }, [detail, attemptUnits, pickedWith, memberFilter, selection, moveToAttempt])
+
+  // A link names a step of the last attempt, so under an earlier one of the step's unit it
+  // selects that unit's last attempt first.
+  const openOnLastAttempt = useCallback((testIndex: number, stepIndex: number): boolean => {
+    const unit = unitOfMember.get(testIndex)
+    if (!unit || selectedFor(unit) >= unit.lastAttempt) return false
+    const exists = lastAttemptGroups.some(
+      (entry) =>
+        entry.member.testIndex === testIndex
+        && entry.steps.some(({ step }) => step.stepIndex === stepIndex),
+    )
+    if (!exists) return true
+    const hidden = !filterGroups(lastAttemptGroups, memberFilter)
+      .some((entry) => entry.member.testIndex === testIndex)
+    moveToAttempt(
+      unit,
+      unit.lastAttempt,
+      { type: 'step', stepId: runDetailStepKey(testIndex, stepIndex) },
+      (next) => { if (hidden) next.delete('member') },
+    )
+    return true
+  }, [unitOfMember, selectedFor, lastAttemptGroups, memberFilter, moveToAttempt])
+
+  // A mark names a step of the last attempt, so the composer follows the step links' rule.
+  const onShowFeedbackStep = useCallback((testIndex: number, stepIndex: number) => {
+    if (openOnLastAttempt(testIndex, stepIndex)) return
+    setSelection({ type: 'step', stepId: runDetailStepKey(testIndex, stepIndex) })
+  }, [openOnLastAttempt, setSelection])
+
   // Page state held by a hook, so `onMark` stays the one writer.
   const feedback = useRunFeedback({
     runId: id,
@@ -673,10 +735,12 @@ export default function RunDetailPage() {
     selectedStep: selectedStep?.testIndex !== undefined && selectedStep.stepIndex !== undefined
       ? { testIndex: selectedStep.testIndex, stepIndex: selectedStep.stepIndex }
       : null,
+    viewingEarlierAttempt: evidenceAttempt !== undefined,
     memberFilter: memberFilter === MEMBER_FILTER_ALL ? undefined : memberFilter,
     markDenial: shownMarkDenial,
     reloadDetail,
     setSelection,
+    onShowStep: onShowFeedbackStep,
   })
   // The open seed is in percent, as numeric panel sizes are pixels in react-resizable-panels 4.
   const feedbackOpen = feedback.composer !== undefined
@@ -1031,62 +1095,6 @@ export default function RunDetailPage() {
     // selection from the URL below, and an unrenderable key falls back to the first visible step.
     setSearchParams(next, { replace: false })
   }, [searchParams, setSearchParams])
-
-  // A pick is a history entry; the tree, the player and the timeline follow the regrouped detail.
-  const pickedWith = useCallback((unit: RunDetailUnitView, attempt: number): AttemptSelection => {
-    const picked = new Map(attemptSelection)
-    picked.set(unit.handle, attempt)
-    return picked
-  }, [attemptSelection])
-
-  const moveToAttempt = useCallback((
-    unit: RunDetailUnitView,
-    attempt: number,
-    after: Selection | null,
-    edit?: (next: URLSearchParams) => void,
-  ) => {
-    const next = writeAttemptSelection(searchParams, attemptUnits, pickedWith(unit, attempt))
-    next.delete('sub')
-    if (hasStepId(after)) next.set('step', after.stepId)
-    else next.delete('step')
-    edit?.(next)
-    setPendingPick({ unit, attempt })
-    setSearchParams(next, { replace: false })
-    setSelection(after)
-  }, [attemptUnits, pickedWith, searchParams, setSearchParams, setSelection])
-
-  // One handler for every switcher: the unit's handle says which unit's attempt changes.
-  const handleAttemptPick = useCallback((handle: number, attempt: number) => {
-    const unit = attemptUnits.find(candidate => candidate.handle === handle)
-    if (!detail || !unit) return
-    const after = selectionAfterPick(
-      filterGroups(groupRunDetail(detail, pickedWith(unit, attempt)), memberFilter),
-      selection,
-    )
-    moveToAttempt(unit, attempt, after)
-  }, [detail, attemptUnits, pickedWith, memberFilter, selection, moveToAttempt])
-
-  // A link names a step of the last attempt, so under an earlier one of the step's unit it
-  // selects that unit's last attempt first.
-  const openOnLastAttempt = useCallback((testIndex: number, stepIndex: number): boolean => {
-    const unit = unitOfMember.get(testIndex)
-    if (!unit || selectedFor(unit) >= unit.lastAttempt) return false
-    const exists = lastAttemptGroups.some(
-      (entry) =>
-        entry.member.testIndex === testIndex
-        && entry.steps.some(({ step }) => step.stepIndex === stepIndex),
-    )
-    if (!exists) return true
-    const hidden = !filterGroups(lastAttemptGroups, memberFilter)
-      .some((entry) => entry.member.testIndex === testIndex)
-    moveToAttempt(
-      unit,
-      unit.lastAttempt,
-      { type: 'step', stepId: runDetailStepKey(testIndex, stepIndex) },
-      (next) => { if (hidden) next.delete('member') },
-    )
-    return true
-  }, [unitOfMember, selectedFor, lastAttemptGroups, memberFilter, moveToAttempt])
 
   // A cited step with no row is a no-op; one the filter hides widens the filter first.
   const onCitedStep = useCallback((testIndex: number, stepIndex: number) => {
