@@ -325,8 +325,7 @@ for slots.
   `live.pane.test.stepNumber`, `live.run.testFallback` and `live.steps.memberFallback` keep
   `{{number}}`.
 - The `live.run.retry.*` sentences put `{{test}}` in the language's own quotation marks and keep
-  `{{attempt}}` and `{{total}}`, and `{{step}}` where the English has it;
-  `live.run.attempts.viewingEarlier` keeps `{{number}}` and `{{current}}`. The word for attempt is
+  `{{attempt}}` and `{{total}}`, and `{{step}}` where the English has it. The word for attempt is
   the language's "Attempt" row.
 
 ### time
@@ -753,7 +752,7 @@ Action sentences are a neuter short participle and a colon, which needs no subje
 | Evidence | доказательства | Plural: screenshots, video and logs a run kept. |
 | Recording | запись, записи | Video recording. Verb `записывать`. |
 | Retry | повтор, повторы | A failed test run again (`use.retries`). |
-| Attempt | попытка, попытки | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `Попытка {{number}}`; reads alone. The switcher's name `Попытки: {{name}}` and its announcement `Показана попытка {{number}}: {{name}}` name no kind, because the name in the slot can be a suite's or a test's. |
+| Attempt | попытка, попытки | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `Попытка {{number}}`; reads alone. The picker's name `Попытки: {{name}}` and its announcement `Показана попытка {{number}}: {{name}}` name no kind, because the name in the slot can be a suite's or a test's. |
 | Latest | Последняя | `runDetail.attempts.latest`: the mark on the newest attempt, in the attempt picker's trigger and on the first row of its list. Reads alone. Feminine, agreeing with `попытка`. |
 | Infrastructure | Инфраструктура | What ended a test when the browser, the device or the remote did. The word that opens the cause sentences (`runDetail.infrastructure.cause.*`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). |
 | Video | видео | The video of a test's session (`use.video`, `player.video`). |

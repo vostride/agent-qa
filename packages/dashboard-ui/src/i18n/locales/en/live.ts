@@ -132,6 +132,4 @@ export default {
   'live.run.retry.testAtStep':
     '"{{test}}" failed at step {{step}}. Running it again, attempt {{attempt}} of {{total}}.',
   'live.run.retry.test': '"{{test}}" failed. Running it again, attempt {{attempt}} of {{total}}.',
-  'live.run.attempts.viewingEarlier':
-    'Showing attempt {{number}}. Attempt {{current}} is running, and the preview shows it.',
 } as const

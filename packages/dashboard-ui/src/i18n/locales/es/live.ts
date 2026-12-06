@@ -144,6 +144,4 @@ export default {
     '“{{test}}” falló en el paso {{step}}. Se vuelve a ejecutar la prueba, intento {{attempt}} de {{total}}.',
   'live.run.retry.test':
     '“{{test}}” falló. Se vuelve a ejecutar la prueba, intento {{attempt}} de {{total}}.',
-  'live.run.attempts.viewingEarlier':
-    'Se muestra el intento {{number}}. El intento {{current}} está en curso y se ve en la vista previa.',
 } satisfies Translation<typeof en>

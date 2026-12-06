@@ -251,7 +251,6 @@ export default {
   'runDetail.attempts.labelFor': '{{name}} 的嘗試',
   'runDetail.attempts.item': '第 {{number}} 次嘗試',
   'runDetail.attempts.latest': '最新',
-  'runDetail.attempts.itemName': '第 {{number}} 次嘗試，{{outcome}}',
   'runDetail.attempts.showing': '正在顯示第 {{number}} 次嘗試',
   'runDetail.attempts.showingFor': '正在顯示 {{name}} 的第 {{number}} 次嘗試',
   'runDetail.attempts.notKept': '這次執行曾經重試。較早的嘗試未保留，因此只顯示最後一次嘗試。',

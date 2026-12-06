@@ -146,6 +146,4 @@ export default {
     'Тест «{{test}}» провален на шаге {{step}}. Повторный запуск теста, попытка {{attempt}} из {{total}}.',
   'live.run.retry.test':
     'Тест «{{test}}» провален. Повторный запуск теста, попытка {{attempt}} из {{total}}.',
-  'live.run.attempts.viewingEarlier':
-    'Показана попытка {{number}}. Попытка {{current}} выполняется и видна в предпросмотре.',
 } satisfies Translation<typeof en>

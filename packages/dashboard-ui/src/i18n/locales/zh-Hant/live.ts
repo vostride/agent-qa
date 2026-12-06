@@ -130,6 +130,4 @@ export default {
     '「{{test}}」在步驟 {{step}} 失敗。正在重新執行此測試，第 {{attempt}} 次嘗試，共 {{total}} 次。',
   'live.run.retry.test':
     '「{{test}}」失敗。正在重新執行此測試，第 {{attempt}} 次嘗試，共 {{total}} 次。',
-  'live.run.attempts.viewingEarlier':
-    '正在顯示第 {{number}} 次嘗試。第 {{current}} 次嘗試正在執行，預覽中顯示的是它。',
 } satisfies Translation<typeof en>

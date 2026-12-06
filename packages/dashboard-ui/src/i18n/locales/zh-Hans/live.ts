@@ -131,6 +131,4 @@ export default {
     '“{{test}}”在第 {{step}} 步失败。正在重新运行该测试，第 {{attempt}} 次尝试，共 {{total}} 次。',
   'live.run.retry.test':
     '“{{test}}”失败。正在重新运行该测试，第 {{attempt}} 次尝试，共 {{total}} 次。',
-  'live.run.attempts.viewingEarlier':
-    '正在显示第 {{number}} 次尝试。第 {{current}} 次尝试正在运行，预览中显示的是它。',
 } satisfies Translation<typeof en>

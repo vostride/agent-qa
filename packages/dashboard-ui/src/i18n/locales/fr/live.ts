@@ -145,6 +145,4 @@ export default {
     '« {{test}} » a échoué à l’étape {{step}}. Nouvelle exécution du test, tentative {{attempt}} sur {{total}}.',
   'live.run.retry.test':
     '« {{test}} » a échoué. Nouvelle exécution du test, tentative {{attempt}} sur {{total}}.',
-  'live.run.attempts.viewingEarlier':
-    'Tentative {{number}} affichée. La tentative {{current}} est en cours et s’affiche dans l’aperçu.',
 } satisfies Translation<typeof en>

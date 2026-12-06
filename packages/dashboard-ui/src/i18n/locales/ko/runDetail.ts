@@ -266,7 +266,6 @@ export default {
   'runDetail.attempts.labelFor': '{{name}}의 시도',
   'runDetail.attempts.item': '시도 {{number}}',
   'runDetail.attempts.latest': '최신',
-  'runDetail.attempts.itemName': '시도 {{number}}, {{outcome}}',
   'runDetail.attempts.showing': '시도 {{number}} 표시 중',
   'runDetail.attempts.showingFor': '{{name}}의 시도 {{number}} 표시 중',
   'runDetail.attempts.notKept':

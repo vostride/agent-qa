@@ -146,6 +146,4 @@ export default {
     '„{{test}}“ ist bei Schritt {{step}} fehlgeschlagen. Der Test wird erneut ausgeführt, Versuch {{attempt}} von {{total}}.',
   'live.run.retry.test':
     '„{{test}}“ ist fehlgeschlagen. Der Test wird erneut ausgeführt, Versuch {{attempt}} von {{total}}.',
-  'live.run.attempts.viewingEarlier':
-    'Versuch {{number}} wird angezeigt. Versuch {{current}} läuft, und die Vorschau zeigt ihn.',
 } satisfies Translation<typeof en>

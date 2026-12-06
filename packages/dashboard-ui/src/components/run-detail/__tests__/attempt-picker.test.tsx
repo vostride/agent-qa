@@ -115,6 +115,10 @@ function rowParts(option: HTMLElement): (string | string[])[] {
   )
 }
 
+function attemptAttributes(element: Element): string[] {
+  return element.getAttributeNames().filter((name) => name.startsWith('data-attempt'))
+}
+
 function press(target: HTMLElement, key: string, init: KeyboardEventInit = {}): KeyboardEvent {
   const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })
   act(() => {
@@ -122,6 +126,11 @@ function press(target: HTMLElement, key: string, init: KeyboardEventInit = {}): 
     target.dispatchEvent(event)
   })
   return event
+}
+
+// Radix moves focus into the open list and back to the trigger on a later task.
+async function nextTask() {
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
 }
 
 function openList(view: HTMLElement): HTMLElement[] {
@@ -194,6 +203,11 @@ describe('the attempt picker', () => {
     expect(valueParts(trigger)).toEqual(['glyph', 'Attempt 3', 'passed', 'Latest'])
   })
 
+  it.each([[[]], [[LATER]]])('draws nothing for fewer than two attempts', (kept) => {
+    const view = mount(picker({ attempts: kept, selected: 0 }))
+    expect(view.innerHTML).toBe('')
+  })
+
   it('lists one row per attempt, newest first, the first marked Latest', () => {
     const rows = openList(mount(picker()))
     expect(rows.map((row) => row.getAttribute('data-attempt'))).toEqual(['3', '2', '1'])
@@ -217,6 +231,31 @@ describe('the attempt picker', () => {
     expect(glyph.innerHTML).toBe(glyphPaths('failed'))
     expect(glyph.classList.contains('text-red-500')).toBe(true)
   })
+
+  it.each([
+    ['passed', 'passed', 'text-emerald-500', 'passed'],
+    ['failed', 'failed', 'text-red-500', 'failed'],
+    ['timeout', 'failed', 'text-red-500', 'timed out'],
+    ['healed', 'healed', 'text-amber-500', 'healed'],
+    ['cancelled', 'cancelled', 'text-muted-foreground', 'cancelled'],
+    ['skipped', 'skipped', 'text-muted-foreground', 'skipped'],
+    ['running', 'running', 'text-blue-500', 'running'],
+  ] as const)(
+    'draws an attempt ending %s with its glyph, tone and word',
+    (outcome, shape, tone, word) => {
+      const view = mount(picker({ attempts: [{ attempt: 0, outcome }, LATER], selected: 0 }))
+      const trigger = triggerOf(view)
+      expect(trigger.getAttribute('data-attempt-outcome')).toBe(outcome)
+      expect(valueParts(trigger)).toEqual(['glyph', 'Attempt 1', word])
+      const row = openList(view)[1]!
+      expect(row.getAttribute('data-attempt-outcome')).toBe(outcome)
+      expect(rowParts(row)).toEqual(['glyph', 'Attempt 1', [word, '']])
+      for (const glyph of [glyphOf(trigger), glyphOf(row)]) {
+        expect(glyph.innerHTML).toBe(glyphPaths(shape))
+        expect(glyph.classList.contains(tone), tone).toBe(true)
+      }
+    },
+  )
 
   it('opens its list in a popper on the trigger’s start, at least 224px wide', () => {
     openList(mount(picker()))
@@ -261,6 +300,12 @@ describe('the attempt picker', () => {
     const rows = openList(view)
     expect(rowParts(rows[1]!)).toEqual(['glyph', 'Attempt 1', [formatDuration(5_000)]])
     expect(glyphOf(rows[1]!).innerHTML).toBe(glyphPaths('pending'))
+    expect(attemptAttributes(trigger)).toEqual([
+      'data-attempt-switcher',
+      'data-attempt-selected',
+      'data-attempt-earlier',
+    ])
+    expect(attemptAttributes(rows[1]!)).toEqual(['data-attempt'])
   })
 
   it('ends each row with the outcome word alone when durations are switched off', () => {
@@ -329,6 +374,21 @@ describe('the attempt picker', () => {
     const view = mount(picker())
     press(triggerOf(view), key)
     expect(triggerOf(view).getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('is one tab stop that opens on the selected row and has focus back after a pick', async () => {
+    const view = mount(picker({ selected: 1 }))
+    const trigger = triggerOf(view)
+    const stops = [...view.querySelectorAll<HTMLElement>('button, [tabindex]')].filter(
+      (element) => element.tabIndex >= 0,
+    )
+    expect(stops).toEqual([trigger])
+    const rows = openList(view)
+    await nextTask()
+    expect(document.activeElement?.getAttribute('data-attempt')).toBe('2')
+    choose(rows[2]!)
+    await nextTask()
+    expect(document.activeElement).toBe(trigger)
   })
 
   it.each([

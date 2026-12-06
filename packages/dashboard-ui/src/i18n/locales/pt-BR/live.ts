@@ -144,6 +144,4 @@ export default {
     '“{{test}}” falhou na etapa {{step}}. Executando o teste novamente, tentativa {{attempt}} de {{total}}.',
   'live.run.retry.test':
     '“{{test}}” falhou. Executando o teste novamente, tentativa {{attempt}} de {{total}}.',
-  'live.run.attempts.viewingEarlier':
-    'Mostrando a tentativa {{number}}. A tentativa {{current}} está em execução e aparece na pré-visualização.',
 } satisfies Translation<typeof en>

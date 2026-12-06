@@ -137,6 +137,4 @@ export default {
     '“{{test}}”이(가) {{step}}단계에서 실패했습니다. 테스트를 다시 실행합니다(시도 {{attempt}}/{{total}}).',
   'live.run.retry.test':
     '“{{test}}”이(가) 실패했습니다. 테스트를 다시 실행합니다(시도 {{attempt}}/{{total}}).',
-  'live.run.attempts.viewingEarlier':
-    '시도 {{number}}을(를) 표시하고 있습니다. 시도 {{current}}이(가) 실행 중이며 미리 보기에 표시됩니다.',
 } satisfies Translation<typeof en>
