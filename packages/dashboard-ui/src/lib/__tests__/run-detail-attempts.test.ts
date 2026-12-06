@@ -15,12 +15,10 @@ import { asRef } from '@vostride/agent-qa-schema'
 
 import {
   attemptOutcome,
-  attemptSummaryLine,
   groupRunDetail,
   parseAttemptSelection,
   runDetailUnits,
   selectionAfterPick,
-  tokenPairLine,
   writeAttemptSelection,
 } from '@/lib/run-detail-view'
 import type { RunDetailUnitView } from '@/lib/run-detail-view'
@@ -417,30 +415,5 @@ describe('the selection after a pick', () => {
   it('selects nothing when the picked attempt shows no step', () => {
     const empty = groups.map((group) => ({ ...group, steps: [] }))
     expect(selectionAfterPick(empty, { type: 'step', stepId: '0:0' })).toBeNull()
-  })
-})
-
-describe('the summary line of an attempt', () => {
-  it("says the attempt's duration and its compact token pair", () => {
-    const measured: RunTokenTotals = {
-      measuredSteps: 3,
-      unmeasuredSteps: 0,
-      promptTokens: 6100,
-      completionTokens: 500,
-      totalTokens: 6600,
-    }
-    const line = attemptSummaryLine({ durationMs: 41000, tokens: measured })
-    expect(line).toBe(`This attempt: 41s · ${tokenPairLine(measured)}`)
-    expect(line).toContain(' in · ')
-  })
-
-  it('says the tokens were not measured for an attempt with no measurement', () => {
-    expect(
-      attemptSummaryLine({ durationMs: 41000, tokens: { measuredSteps: 0, unmeasuredSteps: 2 } }),
-    ).toBe('This attempt: 41s · tokens not measured')
-  })
-
-  it('gives no line for an attempt with no recorded duration', () => {
-    expect(attemptSummaryLine({ tokens: tokens(100) })).toBeUndefined()
   })
 })

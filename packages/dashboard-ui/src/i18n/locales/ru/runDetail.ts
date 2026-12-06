@@ -337,9 +337,6 @@ export default {
   'runDetail.attempts.itemName': 'Попытка {{number}}: {{outcome}}',
   'runDetail.attempts.showing': 'Показана попытка {{number}}',
   'runDetail.attempts.showingFor': 'Показана попытка {{number}}: {{name}}',
-  'runDetail.attempts.summary': 'Эта попытка: {{duration}} · {{tokens}}',
-  'runDetail.attempts.earlierNote':
-    'Предыдущая попытка, сохранённая как доказательство. Вердикт и отметки относятся к последней попытке.',
   'runDetail.attempts.notKept':
     'Этот запуск повторялся. Его предыдущие попытки не сохранены, поэтому показана только последняя попытка.',
   'runDetail.member.failedInAttempt_one':

@@ -269,9 +269,6 @@ export default {
   'runDetail.attempts.itemName': '試行{{number}}、{{outcome}}',
   'runDetail.attempts.showing': '試行{{number}}を表示中',
   'runDetail.attempts.showingFor': '{{name}}の試行{{number}}を表示中',
-  'runDetail.attempts.summary': 'この試行：{{duration}}・{{tokens}}',
-  'runDetail.attempts.earlierNote':
-    '以前の試行で、エビデンスとして保存されています。判定とマークは最後の試行にあります。',
   'runDetail.attempts.notKept':
     'この実行は再試行されました。以前の試行は保存されていないため、最後の試行のみを表示しています。',
   'runDetail.member.failedInAttempt_other': '不安定：試行{{attempts}}で失敗した後、成功',

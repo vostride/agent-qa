@@ -269,9 +269,6 @@ export default {
   'runDetail.attempts.itemName': '시도 {{number}}, {{outcome}}',
   'runDetail.attempts.showing': '시도 {{number}} 표시 중',
   'runDetail.attempts.showingFor': '{{name}}의 시도 {{number}} 표시 중',
-  'runDetail.attempts.summary': '이번 시도: {{duration}} · {{tokens}}',
-  'runDetail.attempts.earlierNote':
-    '이전 시도이며 증거로 보관되어 있습니다. 판정과 평가는 마지막 시도에 있습니다.',
   'runDetail.attempts.notKept':
     '이 실행은 재시도되었습니다. 이전 시도는 보관되지 않아 마지막 시도만 표시합니다.',
   'runDetail.member.failedInAttempt_other': '불안정: 시도 {{attempts}}에서 실패한 후 통과',

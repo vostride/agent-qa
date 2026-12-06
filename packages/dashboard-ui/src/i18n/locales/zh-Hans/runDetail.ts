@@ -253,8 +253,6 @@ export default {
   'runDetail.attempts.itemName': '第 {{number}} 次尝试，{{outcome}}',
   'runDetail.attempts.showing': '正在显示第 {{number}} 次尝试',
   'runDetail.attempts.showingFor': '正在显示 {{name}} 的第 {{number}} 次尝试',
-  'runDetail.attempts.summary': '本次尝试：{{duration}} · {{tokens}}',
-  'runDetail.attempts.earlierNote': '较早的尝试，已作为证据保留。判定和标记位于最后一次尝试。',
   'runDetail.attempts.notKept': '此运行进行过重试。较早的尝试未保留，因此只显示最后一次尝试。',
   'runDetail.member.failedInAttempt_other': '不稳定：在第 {{attempts}} 次尝试中失败，随后通过',
   'runDetail.member.passedAfterRetry': '不稳定：重试后通过',

@@ -294,9 +294,6 @@ export default {
   'runDetail.attempts.itemName': 'Tentativa {{number}}, {{outcome}}',
   'runDetail.attempts.showing': 'Mostrando a tentativa {{number}}',
   'runDetail.attempts.showingFor': 'Mostrando a tentativa {{number}} de {{name}}',
-  'runDetail.attempts.summary': 'Esta tentativa: {{duration}} · {{tokens}}',
-  'runDetail.attempts.earlierNote':
-    'Tentativa anterior, mantida como evidência. O veredito e as marcações estão na última tentativa.',
   'runDetail.attempts.notKept':
     'Esta execução teve novas tentativas. As tentativas anteriores não foram mantidas, então só a última tentativa é mostrada.',
   'runDetail.member.failedInAttempt_one':

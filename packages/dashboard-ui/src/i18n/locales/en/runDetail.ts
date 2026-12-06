@@ -290,9 +290,6 @@ export default {
   'runDetail.attempts.itemName': 'Attempt {{number}}, {{outcome}}',
   'runDetail.attempts.showing': 'Showing attempt {{number}}',
   'runDetail.attempts.showingFor': 'Showing attempt {{number}} of {{name}}',
-  'runDetail.attempts.summary': 'This attempt: {{duration}} · {{tokens}}',
-  'runDetail.attempts.earlierNote':
-    'Earlier attempt, kept as evidence. The verdict and marks are on the last attempt.',
   'runDetail.attempts.notKept':
     'This run was retried. Its earlier attempts were not kept, so only the last attempt is shown.',
   'runDetail.member.failedInAttempt_one': 'Flaky: failed in attempt {{attempts}}, then passed',

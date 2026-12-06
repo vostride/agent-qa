@@ -259,9 +259,6 @@ for slots.
   language has.
 - `runDetail.postProcessing.verdictClass.*` appears inside other sentences: write each as a noun
   phrase.
-- The `{{tokens}}` slot of `runDetail.attempts.summary` holds either a token count or a short
-  sentence ("tokens not measured", `runDetail.usage.tokensNotMeasured`): the text around it must
-  read with both.
 - The `{{attempts}}` slot of `runDetail.member.failedInAttempt_*` holds a list of attempt numbers
   the code formats; write no separator or conjunction around it. The text around the slot is a
   whole sentence that opens with the language's word for flaky, its "Flaky" row, as

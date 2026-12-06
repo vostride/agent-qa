@@ -18,7 +18,6 @@ import { textTable } from '@/i18n/text-table'
 
 import { formatConjunctionList, formatNumber, formatTokens } from './format'
 import { hasStepId, parseRunDetailStepKey, runDetailStepKey, type Selection } from './selection'
-import { formatDuration } from './utils'
 
 // ---------------------------------- copy ----------------------------------
 
@@ -567,17 +566,6 @@ export function tokenPairLine(tokens: RunTokenTotals): string {
   return t('runDetail.usage.tokenPair', {
     prompt: formatTokens(promptTokens),
     completion: formatTokens(completionTokens),
-  })
-}
-
-// One attempt's time and tokens beside its switcher; an attempt with no duration has no line.
-export function attemptSummaryLine(
-  attempt: Pick<RunDetailAttemptView, 'durationMs' | 'tokens'>,
-): string | undefined {
-  if (attempt.durationMs === undefined) return undefined
-  return t('runDetail.attempts.summary', {
-    duration: formatDuration(attempt.durationMs),
-    tokens: tokenPairLine(attempt.tokens),
   })
 }
 

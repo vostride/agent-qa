@@ -297,9 +297,6 @@ export default {
   'runDetail.attempts.itemName': 'Versuch {{number}}, {{outcome}}',
   'runDetail.attempts.showing': 'Versuch {{number}} wird angezeigt',
   'runDetail.attempts.showingFor': 'Versuch {{number}} von {{name}} wird angezeigt',
-  'runDetail.attempts.summary': 'Dieser Versuch: {{duration}} · {{tokens}}',
-  'runDetail.attempts.earlierNote':
-    'Früherer Versuch, als Beleg aufbewahrt. Urteil und Bewertungen gehören zum letzten Versuch.',
   'runDetail.attempts.notKept':
     'Dieser Lauf wurde wiederholt. Seine früheren Versuche wurden nicht aufbewahrt, daher wird nur der letzte Versuch angezeigt.',
   'runDetail.member.failedInAttempt_one':

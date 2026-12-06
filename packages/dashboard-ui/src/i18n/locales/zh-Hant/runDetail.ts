@@ -254,8 +254,6 @@ export default {
   'runDetail.attempts.itemName': '第 {{number}} 次嘗試，{{outcome}}',
   'runDetail.attempts.showing': '正在顯示第 {{number}} 次嘗試',
   'runDetail.attempts.showingFor': '正在顯示 {{name}} 的第 {{number}} 次嘗試',
-  'runDetail.attempts.summary': '本次嘗試：{{duration}} · {{tokens}}',
-  'runDetail.attempts.earlierNote': '較早的嘗試，已保留為證據。判定和標記位於最後一次嘗試。',
   'runDetail.attempts.notKept': '這次執行曾經重試。較早的嘗試未保留，因此只顯示最後一次嘗試。',
   'runDetail.member.failedInAttempt_other': '不穩定：在第 {{attempts}} 次嘗試中失敗，隨後通過',
   'runDetail.member.passedAfterRetry': '不穩定：重試後通過',
