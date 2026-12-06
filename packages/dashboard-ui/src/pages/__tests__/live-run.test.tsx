@@ -1964,3 +1964,188 @@ describe('the live page keeps every attempt it has seen', () => {
     expect(itemFacts().map(([number]) => number)).toEqual(['2', '3'])
   })
 })
+
+describe('the line that says a retry began', () => {
+  const LONG_REASON = `Step 3/3: ${'the total read 11.99 where 12.00 was expected; '.repeat(12)}`
+  const lines = () => qa('[data-retry-line]')
+  const lineTexts = () => lines().map((line) => line.textContent)
+  const strip = () => q('[data-run-meta-strip]')
+  const failedPay = { failedTestIndex: 2, failedTestName: 'pay', maxAttempts: 2 }
+
+  const suiteWithPayFailing = (failedStep: boolean) => [
+    runStarted([0, 1, 2]),
+    suiteMemberStarted(0, 'sign in', 1),
+    stepStarted(0, 0, 'sign in'),
+    stepFinalized(0, 0, { status: 'passed' }),
+    testFinished(0, 'passed'),
+    suiteMemberStarted(1, 'add to cart', 1),
+    stepStarted(1, 0, 'add to cart'),
+    stepFinalized(1, 0, { status: 'passed' }),
+    testFinished(1, 'passed'),
+    suiteMemberStarted(2, 'pay', 3),
+    stepStarted(2, 0, 'open the cart'),
+    stepFinalized(2, 0, { status: 'passed' }),
+    stepStarted(2, 1, 'enter the card'),
+    stepFinalized(2, 1, { status: 'passed' }),
+    stepStarted(2, 2, 'read the total'),
+    stepFinalized(2, 2, { status: failedStep ? 'failed' : 'passed' }),
+    testFinished(2, 'failed'),
+  ]
+  const suiteRetries = (attempt: number, extra: Record<string, unknown> = {}) =>
+    [0, 1, 2].map((testIndex) =>
+      retryScheduled(testIndex, attempt, {
+        ...failedPay,
+        reason: LONG_REASON,
+        previous: { outcome: testIndex === 2 ? 'failed' : 'passed' },
+        ...extra,
+      }),
+    )
+
+  it("says which suite member failed, at which step, and which attempt of how many runs, once for the suite's three events", async () => {
+    await mount()
+    await open()
+    await emit(...suiteWithPayFailing(true), ...suiteRetries(1))
+
+    expect(lineTexts()).toEqual([
+      '"pay" failed at step 3. Running the suite again, attempt 2 of 2.',
+    ])
+  })
+
+  it('leaves the step out when the ended attempt had no failed step', async () => {
+    await mount()
+    await open()
+    await emit(...suiteWithPayFailing(false), ...suiteRetries(1))
+
+    expect(lineTexts()).toEqual(['"pay" failed. Running the suite again, attempt 2 of 2.'])
+  })
+
+  it("replaces the unit's line at its next retry", async () => {
+    await mount()
+    await open()
+    await emit(...suiteWithPayFailing(true), ...suiteRetries(1))
+    await emit(testFinished(2, 'failed'), ...suiteRetries(2, { maxAttempts: 3 }))
+
+    expect(lineTexts()).toEqual(['"pay" failed. Running the suite again, attempt 3 of 3.'])
+  })
+
+  it('says "it" for a test run on its own, with the step when it had a failed one', async () => {
+    await mount()
+    await open()
+    await emit(
+      runStarted([0]),
+      testStarted(0, 'pay', 3),
+      stepStarted(0, 0, 'open the cart'),
+      stepFinalized(0, 0, { status: 'passed' }),
+      stepStarted(0, 1, 'enter the card'),
+      stepFinalized(0, 1, { status: 'passed' }),
+      stepStarted(0, 2, 'read the total'),
+      stepFinalized(0, 2, { status: 'failed' }),
+      testFinished(0, 'failed'),
+      retryScheduled(0, 1, { maxAttempts: 2, reason: LONG_REASON }),
+    )
+
+    expect(lineTexts()).toEqual(['"pay" failed at step 3. Running it again, attempt 2 of 2.'])
+  })
+
+  it('says "it" without a step for a test run on its own that failed outside a step', async () => {
+    await mount()
+    await open()
+    await emit(
+      runStarted([0]),
+      testStarted(0, 'pay', 1),
+      testFinished(0, 'failed'),
+      retryScheduled(0, 1, { maxAttempts: 2 }),
+    )
+
+    expect(lineTexts()).toEqual(['"pay" failed. Running it again, attempt 2 of 2.'])
+  })
+
+  it("is a polite status line in the strip's notice tone, after the rung line and before the remote progress", async () => {
+    await mount()
+    await open()
+    await emit(
+      runStarted([0]),
+      testStarted(0, 'pay', 1),
+      stepStarted(0, 0, 'read the total'),
+      stepFinalized(0, 0, {
+        status: 'failed',
+        retrievalRung: {
+          schemaVersion: 2,
+          rung: 'static-floor',
+          reason: 'native-runtime-unavailable',
+        },
+      }),
+      testFinished(0, 'failed'),
+      retryScheduled(0, 1, { maxAttempts: 2 }),
+      stepStarted(0, 0, 'read the total'),
+      envelope('remoteProgress', { remote: 'bs-chrome', message: 'queued, 3 ahead', testIndex: 0 }),
+    )
+
+    const line = lines()[0]
+    expect(lines()).toHaveLength(1)
+    expect(line?.tagName).toBe('P')
+    expect(line?.getAttribute('data-retry-line')).toBe('0')
+    expect(line?.getAttribute('role')).toBe('status')
+    expect(line?.getAttribute('aria-live')).toBe('polite')
+    expect(line?.className).toContain('text-amber-500')
+    expect(line?.querySelector('svg')).toBeNull()
+    const kinds = ['data-rung-banner', 'data-retry-line', 'data-remote-progress']
+    const nodes = strip()?.querySelectorAll(kinds.map((kind) => `[${kind}]`).join(', ')) ?? []
+    const order = [...nodes].map((node) => {
+      if (node.hasAttribute('data-rung-banner')) return 'rung'
+      return node.hasAttribute('data-retry-line') ? 'retry' : 'progress'
+    })
+    expect(order).toEqual(['rung', 'retry', 'progress'])
+  })
+
+  it('opens the strip for a retry line alone', async () => {
+    await mount()
+    await open()
+    await emit(runStarted([0]), testStarted(0, 'pay', 1), stepStarted(0, 0, 'read the total'))
+    expect(strip()).toBeNull()
+
+    await emit(testFinished(0, 'failed'), retryScheduled(0, 1, { maxAttempts: 2 }))
+    expect(strip()?.querySelectorAll('[data-retry-line]')).toHaveLength(1)
+  })
+
+  it("names the event's failed member, else the member, else the fallback, and never says the reason", async () => {
+    await mount()
+    await open()
+    await emit(
+      runStarted([0, 1]),
+      testStarted(0, '', 1),
+      testFinished(0, 'failed'),
+      retryScheduled(0, 1, { maxAttempts: 2, reason: LONG_REASON }),
+      testStarted(1, 'refund', 1),
+      testFinished(1, 'failed'),
+      retryScheduled(1, 1, { maxAttempts: 2, reason: LONG_REASON }),
+    )
+
+    expect(lineTexts()).toEqual([
+      '"test 1" failed. Running it again, attempt 2 of 2.',
+      '"refund" failed. Running it again, attempt 2 of 2.',
+    ])
+    for (const line of lines()) {
+      expect(line.textContent).not.toContain('Step 3/3')
+      expect(line.textContent).not.toContain('11.99')
+    }
+  })
+
+  it('lets a long test name wrap inside the strip', async () => {
+    const longName = `pay ${'with a card that has a very long description '.repeat(6)}`
+    await mount()
+    await open()
+    await emit(
+      runStarted([0]),
+      testStarted(0, longName, 1),
+      testFinished(0, 'failed'),
+      retryScheduled(0, 1, { maxAttempts: 2 }),
+    )
+
+    const line = lines()[0]
+    expect(line?.textContent).toContain(longName)
+    expect(line?.className).toContain('min-w-0')
+    expect(line?.className).toContain('break-words')
+    expect(strip()?.className).toContain('flex-wrap')
+  })
+})

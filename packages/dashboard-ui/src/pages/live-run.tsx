@@ -23,6 +23,7 @@ import type { RunRow } from '@/lib/api'
 import { formatNumber, formatPercent } from '@/lib/format'
 import { rungBannerText } from '@/lib/knowledge-view'
 import { liveRunLayoutOf, liveRunPanelIds } from '@/lib/live-run-layout'
+import { retryLineText } from '@/lib/live-step-row'
 import { watchedHandleOf } from '@/lib/live-run-watch'
 import { routes, type RunDetailNavigationState } from '@/lib/routes'
 import { attemptOutcome } from '@/lib/run-detail-view'
@@ -391,6 +392,12 @@ export default function LiveRunPage() {
   // Named once so the strip's condition and the element inside it cannot come apart.
   const rung = state.retrievalRung
   const progressRows = remoteProgressRows(state.progress)
+  // One line per unit: a suite's batch of retry events shares one fact.
+  const retryLines = Object.entries(state.retries).map(([key, fact]) => {
+    const unitHandle = Number(key)
+    const ended = state.endedAttempts[unitHandle]?.at(-1)
+    return { handle: unitHandle, text: retryLineText(unitHandle, fact, ended, state.members) }
+  })
 
   // Gated on `rungBannerText`, the banner's own predicate, so container and child cannot disagree.
   const rungSentence = rungBannerText(rung === undefined ? undefined : {
@@ -520,7 +527,8 @@ export default function LiveRunPage() {
 
       {/* The rung joins the second line, gated on its sentence so `memidex` adds no empty rule. */}
       {(bandsTerminal || runMetaFailed || runOver || state.gap !== undefined
-        || rungSentence !== undefined || state.notices.length > 0 || progressRows.length > 0) && (
+        || rungSentence !== undefined || state.notices.length > 0 || progressRows.length > 0
+        || retryLines.length > 0) && (
         <div data-run-meta-strip className="flex shrink-0 flex-wrap items-center gap-3 border-b px-3 py-2 text-xs">
           {bandsTerminal && (
             <div data-terminal-state={verdictDescriptor.normalized} className="flex items-center gap-2">
@@ -546,6 +554,17 @@ export default function LiveRunPage() {
             is scope order.
           */}
           <RetrievalRungBanner variant="live" rung={rung?.rung} reason={rung?.reason} />
+          {retryLines.map((line) => (
+            <p
+              key={`retry:${String(line.handle)}`}
+              data-retry-line={line.handle}
+              role="status"
+              aria-live="polite"
+              className="min-w-0 break-words text-amber-500"
+            >
+              {line.text}
+            </p>
+          ))}
           {progressRows.length > 0 && (
             <div role="status" aria-live="polite" className="contents">
               {progressRows.map((row) => (
