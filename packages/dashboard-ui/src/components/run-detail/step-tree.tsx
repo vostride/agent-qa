@@ -6,16 +6,11 @@ import { CheckCircle2, Circle, XCircle, Webhook } from "lucide-react"
 import { cn, formatDuration } from "@/lib/utils"
 import { MemberGroup } from "./member-group"
 import { StepTreeItem } from "./step-tree-item"
-import { AttemptsBlock } from "./attempt-switcher"
+import { AttemptsBlock } from "./attempt-picker"
 import { FailureBanner } from "./failure-banner"
 import type { ExecutionLogEntry } from "@/lib/api"
 import { displayStepsForGroups, type DisplayStep } from "@/lib/display-step"
-import {
-  attemptSummaryLine,
-  type MemberFlakiness,
-  type RunDetailGroup,
-  type RunDetailUnitView,
-} from "@/lib/run-detail-view"
+import type { MemberFlakiness, RunDetailGroup, RunDetailUnitView } from "@/lib/run-detail-view"
 import type { MemberVerdictView } from "@/lib/analysis-view"
 import { hasStepId, selectedRowAttribute, type Selection } from "@/lib/selection"
 import { feedbackAddress } from "@/lib/feedback-view"
@@ -29,8 +24,8 @@ export interface StepTreeFeedback {
   onOpenStep: (testIndex: number, stepIndex: number, opener: HTMLElement) => void
 }
 
-// A retried unit of a run of several, drawn with its own switcher at its head. `selected` is
-// zero-based, `name` is the switcher's accessible name and its announcement, and `failure`, the
+// A retried unit of a run of several, drawn with its own picker at its head. `selected` is
+// zero-based, `name` is the picker's accessible name and its announcement, and `failure`, the
 // selected attempt's failure sentence, is drawn only below the unit's last attempt.
 export interface StepTreeAttemptUnit {
   readonly unit: RunDetailUnitView
@@ -253,7 +248,6 @@ export function StepTree({
   const attemptUnit = (entry: StepTreeAttemptUnit, entries: DisplayGroup[]) => {
     const { unit, selected } = entry
     const earlier = isEarlier(entry)
-    const view = unit.attempts.find((candidate) => candidate.attempt === selected)
     return (
       <li key={`unit-${String(unit.handle)}`} role="none" data-attempt-unit={unit.handle}>
         <AttemptsBlock
@@ -264,8 +258,6 @@ export function StepTree({
           name={entry.name}
           unitName={entry.suiteName}
           onPick={(attempt) => onAttemptPick?.(unit.handle, attempt)}
-          summary={view ? attemptSummaryLine(view) : undefined}
-          earlierNote={earlier ? t('runDetail.attempts.earlierNote') : undefined}
         />
         {earlier && entry.failure ? <FailureBanner summary={entry.failure} /> : null}
         <ul role="group" className="ml-2 border-l border-border/70">

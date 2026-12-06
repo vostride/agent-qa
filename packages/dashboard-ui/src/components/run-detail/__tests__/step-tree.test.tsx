@@ -11,6 +11,16 @@ import type { RunDetailGroup, RunDetailUnitView } from "@/lib/run-detail-view"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+if (!Element.prototype.hasPointerCapture) {
+  Element.prototype.hasPointerCapture = () => false
+}
+if (!Element.prototype.releasePointerCapture) {
+  Element.prototype.releasePointerCapture = () => {}
+}
+if (!Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = () => {}
+}
+
 vi.mock("@/components/ui/tooltip", () => ({
   TooltipProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
   Tooltip: ({ children }: { children: ReactNode }) => <>{children}</>,
@@ -168,6 +178,36 @@ function memberHandles(element: Element): (string | null)[] {
   )
 }
 
+// What a unit's attempts block holds, in order.
+function blockParts(block: Element): string[] {
+  return [...block.children].map((child) =>
+    child.hasAttribute("title")
+      ? `name: ${child.textContent ?? ""}, title: ${child.getAttribute("title") ?? ""}`
+      : child.hasAttribute("data-attempt-switcher")
+        ? `picker: attempt ${child.getAttribute("data-attempt-selected") ?? ""}`
+        : child.getAttribute("role") === "status"
+          ? `announcement: ${child.textContent ?? ""}`
+          : child.outerHTML,
+  )
+}
+
+function press(target: HTMLElement, key: string) {
+  act(() => {
+    target.focus()
+    target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }))
+  })
+}
+
+// Rows exist only while the list is open, in a portal under the body.
+function pickFrom(trigger: HTMLElement, number: number) {
+  press(trigger, "Enter")
+  const row = document.body.querySelector<HTMLElement>(
+    `[role="option"][data-attempt="${String(number)}"]`,
+  )
+  expect(row, `the row of attempt ${String(number)}`).not.toBeNull()
+  press(row!, "Enter")
+}
+
 describe("a retried unit in the step tree", () => {
   it("draws the unit as one item holding its attempts block, then its members under a rule", () => {
     const view = mountTree({ groups: suiteRun(), attemptUnits: [suiteUnit()] })
@@ -182,9 +222,11 @@ describe("a retried unit in the step tree", () => {
 
     const [block, list] = [...unit.children]
     expect(block?.hasAttribute("data-attempts-block")).toBe(true)
-    expect(block?.className).toContain("mt-3 border-y border-border/60 bg-muted/15")
+    expect(block?.className).toContain("mt-3 flex-nowrap border-y border-border/60 bg-muted/15")
     expect(block?.querySelector("[data-attempt-switcher]")?.getAttribute("data-attempt-switcher"))
       .toBe("0")
+    expect(block?.querySelector("[data-attempt-switcher]")?.getAttribute("data-attempt-selected"))
+      .toBe("2")
     expect(list?.tagName).toBe("UL")
     expect(list?.getAttribute("role")).toBe("group")
     expect(list?.className).toContain("ml-2 border-l border-border/70")
@@ -216,16 +258,18 @@ describe("a retried unit in the step tree", () => {
     expect(plain.querySelector("[data-attempts-block]")).toBeNull()
   })
 
-  it("starts a suite's block with its name and names its switcher for the unit", () => {
+  it("starts a suite's block with its name, then its picker named for the unit", () => {
     const view = mountTree({ groups: suiteRun(), attemptUnits: [suiteUnit()] })
 
     const block = view.querySelector("[data-attempts-block]")!
-    expect(block.firstElementChild?.firstElementChild?.textContent).toBe("checkout")
+    expect(blockParts(block))
+      .toEqual(["name: checkout, title: checkout", "picker: attempt 2", "announcement: "])
+    expect(block.firstElementChild?.className).toContain("min-w-0 truncate")
     expect(block.querySelector("[data-attempt-switcher]")?.getAttribute("aria-label"))
       .toBe("Attempts of checkout")
   })
 
-  it("gives a plain test's block no name, with the test's header row directly under it", () => {
+  it("gives a plain test's block the picker alone, with the test's header row under it", () => {
     const groups = suiteRun()
     const view = mountTree({
       groups,
@@ -238,9 +282,7 @@ describe("a retried unit in the step tree", () => {
 
     const unit = view.querySelector('[data-attempt-unit="3"]')!
     const block = unit.querySelector("[data-attempts-block]")!
-    const firstRow = block.firstElementChild!
-    expect(firstRow.firstElementChild?.querySelector("[data-attempt-switcher]")).not.toBeNull()
-    expect(block.textContent).not.toContain("Search")
+    expect(blockParts(block)).toEqual(["picker: attempt 2", "announcement: "])
     const list = block.nextElementSibling!
     expect(list.getAttribute("role")).toBe("group")
     expect(list.firstElementChild?.getAttribute("data-member")).toBe("3")
@@ -253,21 +295,27 @@ describe("a retried unit in the step tree", () => {
     })
 
     const block = view.querySelector("[data-attempts-block]")!
+    expect(blockParts(block))
+      .toEqual(["name: checkout, title: checkout", "picker: attempt 1", "announcement: "])
+    expect(block.querySelector("[data-attempt-switcher]")?.getAttribute("data-attempt-earlier"))
+      .toBe("")
     const banner = block.nextElementSibling!
     expect(banner.hasAttribute("data-failure-banner")).toBe(true)
     expect(banner.getAttribute("data-failure-banner-tone")).toBe("fail")
     expect(banner.querySelector("[data-failure-banner-text]")?.textContent).toBe("no pay button")
-    expect(block.querySelector("[data-attempts-earlier-note]")).not.toBeNull()
+    expect(banner.nextElementSibling?.getAttribute("role")).toBe("group")
   })
 
-  it("draws no banner and no note under a unit on its last attempt", () => {
+  it("puts the members' group directly under the block of a unit on its last attempt", () => {
     const view = mountTree({
       groups: suiteRun(),
       attemptUnits: [suiteUnit({ failure: "no pay button" })],
     })
 
-    expect(view.querySelector("[data-failure-banner]")).toBeNull()
-    expect(view.querySelector("[data-attempts-earlier-note]")).toBeNull()
+    const unit = view.querySelector('[data-attempt-unit="0"]')!
+    expect([...unit.children].map((child) => child.getAttribute("role") ?? child.tagName))
+      .toEqual(["DIV", "group"])
+    expect(unit.firstElementChild?.hasAttribute("data-attempts-block")).toBe(true)
   })
 
   it("keeps the tree's rows in order, so Up and Down pass through a unit's members", () => {
@@ -283,10 +331,17 @@ describe("a retried unit in the step tree", () => {
     const onAttemptPick = vi.fn()
     const view = mountTree({ groups: suiteRun(), attemptUnits: [suiteUnit()], onAttemptPick })
 
-    act(() => {
-      view.querySelector<HTMLButtonElement>('[data-attempt="1"]')!.click()
-    })
+    pickFrom(view.querySelector<HTMLElement>('[data-attempt-switcher="0"]')!, 1)
 
     expect(onAttemptPick).toHaveBeenCalledExactlyOnceWith(0, 0)
+  })
+
+  it("announces a pick with the name of its unit", () => {
+    const view = mountTree({ groups: suiteRun(), attemptUnits: [suiteUnit()] })
+
+    pickFrom(view.querySelector<HTMLElement>('[data-attempt-switcher="0"]')!, 1)
+
+    expect(view.querySelector('[data-attempt-unit="0"] [role="status"]')?.textContent)
+      .toBe("Showing attempt 1 of checkout")
   })
 })

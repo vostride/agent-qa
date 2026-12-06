@@ -365,7 +365,9 @@ async function pick(view: HTMLElement, number: number) {
 // What the attempts block holds, in order.
 function blockParts(block: Element): string[] {
   return [...block.children].map((child) =>
-    child.hasAttribute('data-attempt-switcher')
+    child.hasAttribute('title')
+      ? `name: ${child.textContent ?? ''}, title: ${child.getAttribute('title') ?? ''}`
+      : child.hasAttribute('data-attempt-switcher')
       ? 'picker'
       : child.hasAttribute('data-member-filter')
         ? 'member filter'
@@ -1007,18 +1009,15 @@ describe("the header's verdict door under an earlier attempt", () => {
     expect(block!.scrollIntoView).toHaveBeenCalledWith({ block: 'center', behavior: 'smooth' })
 
     vi.mocked(Element.prototype.scrollIntoView).mockClear()
-    const item = view.querySelector<HTMLButtonElement>(
-      '[data-attempt-switcher="1"] [data-attempt="2"]',
-    )!
-    await act(async () => {
-      item.focus()
-      item.click()
-    })
-    await flushRender()
+    const trigger = triggerOf(view, 1)
+    await pickFrom(trigger, 2)
 
     expect(checkedIn(view, 1)).toBe('2')
-    expect(document.activeElement).toBe(item)
-    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(trigger)
+    const scrolled = vi.mocked(Element.prototype.scrollIntoView).mock.contexts as Element[]
+    expect(new Set(scrolled.map((element) => element.getAttribute('role')))).toEqual(
+      new Set(['option']),
+    )
   })
 
   it('verdict door reveals the verdict of a unit on its last attempt and moves no unit', async () => {
@@ -1401,15 +1400,20 @@ function switcherHandles(view: HTMLElement): (string | null)[] {
   )
 }
 
+function triggerOf(view: HTMLElement, handle: number): HTMLElement {
+  const trigger = view.querySelector<HTMLElement>(`[data-attempt-switcher="${String(handle)}"]`)
+  expect(trigger, `the picker trigger of unit ${String(handle)}`).not.toBeNull()
+  return trigger!
+}
+
 function checkedIn(view: HTMLElement, handle: number): string | null | undefined {
   return view
-    .querySelector(`[data-attempt-switcher="${String(handle)}"] [aria-checked="true"]`)
-    ?.getAttribute('data-attempt')
+    .querySelector(`[data-attempt-switcher="${String(handle)}"]`)
+    ?.getAttribute('data-attempt-selected')
 }
 
 async function pickIn(view: HTMLElement, handle: number, number: number) {
-  const switcher = `[data-attempt-switcher="${String(handle)}"]`
-  await click(view, `${switcher} [data-attempt="${String(number)}"]`)
+  await pickFrom(triggerOf(view, handle), number)
 }
 
 describe('a run of several units, each retried unit with its own switcher', () => {
@@ -1417,17 +1421,28 @@ describe('a run of several units, each retried unit with its own switcher', () =
     fetchRunDetailMock.mockResolvedValue(twoSuites())
   })
 
-  it('gives each retried suite its own switcher in the tree and none in the pane', async () => {
+  it("heads each retried suite with its picker; the pane's row holds the filter", async () => {
     const view = await renderAt('/runs/run-1')
 
+    const filter = view.querySelector('[data-member-filter]')!
+    const row = filter.parentElement!
+    expect(row.getAttributeNames()).toEqual(['class'])
+    expect([...row.children]).toEqual([filter])
     expect(switcherHandles(view)).toEqual(['0', '2'])
-    const blocks = [...view.querySelectorAll('[data-attempts-block]')]
-    expect(blocks).toHaveLength(2)
-    for (const block of blocks) expect(block.closest('[data-attempt-unit]')).not.toBeNull()
+    const units = [...view.querySelectorAll('[data-attempt-unit]')]
+    expect(units.map((unit) => unit.firstElementChild?.hasAttribute('data-attempts-block')))
+      .toEqual([true, true])
+    expect(units.map((unit) => blockParts(unit.firstElementChild!))).toEqual([
+      ['name: checkout, title: checkout', 'picker', 'announcement: '],
+      ['name: billing, title: billing', 'picker', 'announcement: '],
+    ])
+    for (const unit of units) {
+      expect(classesOf(unit.lastElementChild!))
+        .toEqual(expect.arrayContaining(['ml-2', 'border-l']))
+    }
     expect(checkedIn(view, 0)).toBe('2')
     expect(checkedIn(view, 2)).toBe('2')
-    expect(view.querySelector('[data-attempt-switcher="2"]')?.getAttribute('aria-label'))
-      .toBe('Attempts of billing')
+    expect(triggerOf(view, 2).getAttribute('aria-label')).toBe('Attempts of billing')
   })
 
   it("picks in its own switcher: that suite's members swap and the other suite stays", async () => {
@@ -1524,9 +1539,15 @@ describe('a run of several units, each retried unit with its own switcher', () =
     await pickIn(view, 2, 1)
 
     expect([hasVerdict(1), hasVerdict(2)]).toEqual([true, false])
-    expect(view.querySelector('[data-attempt-unit="2"] [data-attempts-earlier-note]'))
-      .not.toBeNull()
-    expect(view.querySelector('[data-attempt-unit="0"] [data-attempts-earlier-note]')).toBeNull()
+    const blockOf = (handle: number) =>
+      view.querySelector(`[data-attempt-unit="${String(handle)}"] [data-attempts-block]`)!
+    expect(blockParts(blockOf(2))).toEqual([
+      'name: billing, title: billing',
+      'picker',
+      'announcement: Showing attempt 1 of billing',
+    ])
+    expect(blockParts(blockOf(0)))
+      .toEqual(['name: checkout, title: checkout', 'picker', 'announcement: '])
   })
 
   it("reads a step's hook rows and evidence through its own switcher's attempt", async () => {
