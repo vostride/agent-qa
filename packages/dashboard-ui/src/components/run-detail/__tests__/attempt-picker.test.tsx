@@ -392,6 +392,36 @@ describe('the attempt picker', () => {
   })
 
   it.each([
+    ['the selected row', [], '2'],
+    ['an earlier row', ['ArrowDown'], '1'],
+  ] as const)(
+    'keeps focus on %s when a newer attempt starts and is followed while the list is open',
+    async (_row, keys, focused) => {
+      const running = (count: number): AttemptPickerAttempt[] =>
+        Array.from({ length: count }, (_, attempt) =>
+          attempt < count - 1 ? { attempt, outcome: 'failed' } : { attempt },
+        )
+      const view = mount(picker({ attempts: running(2), selected: 1, runningAttempt: 1 }))
+      openList(view)
+      await nextTask()
+      for (const key of keys) press(document.activeElement as HTMLElement, key)
+      await nextTask()
+      expect(document.activeElement?.getAttribute('data-attempt')).toBe(focused)
+
+      act(() => {
+        root?.render(picker({ attempts: running(3), selected: 2, runningAttempt: 2 }))
+      })
+      await nextTask()
+      await nextTask()
+
+      const rows = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')]
+      expect(rows.map((row) => row.getAttribute('data-attempt'))).toEqual(['3', '2', '1'])
+      expect(triggerOf(view).getAttribute('data-attempt-selected')).toBe('3')
+      expect(document.activeElement?.getAttribute('data-attempt')).toBe(focused)
+    },
+  )
+
+  it.each([
     ['ArrowLeft', {}],
     ['ArrowRight', {}],
     ['r', { metaKey: true }],

@@ -1,5 +1,12 @@
 import type { LucideIcon } from 'lucide-react'
-import { useState, type KeyboardEvent, type ReactNode } from 'react'
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 
 import { LIVE_STEP_GLYPHS } from '@/components/live-step-row'
 import {
@@ -68,7 +75,38 @@ export function AttemptPicker({
   showDuration = true,
 }: AttemptPickerProps) {
   const { t } = useTranslation()
+  const openRef = useRef(false)
+  const focusedRef = useRef<string | undefined>(undefined)
+  const restoreRef = useRef<string | undefined>(undefined)
+  const shownRef = useRef<number | undefined>(undefined)
   const last = attempts.at(-1)
+  const shown = attempts.find((entry) => entry.attempt === selected)?.attempt ?? last?.attempt
+
+  // Radix focuses the selected row whenever the value changes under an open list; a newer
+  // attempt the page follows would take the focus from the row the viewer was on.
+  useLayoutEffect(() => {
+    if (openRef.current && shownRef.current !== shown) restoreRef.current = focusedRef.current
+    shownRef.current = shown
+  }, [shown])
+
+  const keepFocus = (event: FocusEvent<HTMLDivElement>) => {
+    const at = event.target.closest('[role="option"]')?.getAttribute('data-attempt') ?? undefined
+    const back = restoreRef.current
+    restoreRef.current = undefined
+    if (back !== undefined && at !== back) {
+      const row = event.currentTarget.querySelector<HTMLElement>(
+        `[role="option"][data-attempt="${back}"]`,
+      )
+      // After Radix's own focus pass, which tries the list itself when the row it focused loses it.
+      queueMicrotask(() => row?.focus())
+      return
+    }
+    focusedRef.current = at
+  }
+  const dropRestore = () => {
+    restoreRef.current = undefined
+  }
+
   if (attempts.length < 2 || !last) return null
 
   const outcomeOf = (entry: AttemptPickerAttempt) =>
@@ -83,6 +121,10 @@ export function AttemptPicker({
   return (
     <Select
       value={String(current.attempt)}
+      onOpenChange={(open) => {
+        openRef.current = open
+        if (!open) restoreRef.current = undefined
+      }}
       onValueChange={(value) => {
         const picked = attempts.find((entry) => String(entry.attempt) === value)
         if (picked && picked.attempt !== current.attempt) onPick(picked.attempt)
@@ -107,7 +149,14 @@ export function AttemptPicker({
           {isLatest && <span className="text-muted-foreground">{latest}</span>}
         </SelectValue>
       </SelectTrigger>
-      <SelectContent position="popper" align="start" className="min-w-56">
+      <SelectContent
+        position="popper"
+        align="start"
+        className="min-w-56"
+        onFocus={keepFocus}
+        onPointerMove={dropRestore}
+        onKeyDownCapture={dropRestore}
+      >
         {[...attempts].reverse().map((entry) => {
           const outcome = outcomeOf(entry)
           const first = entry.attempt === last.attempt
