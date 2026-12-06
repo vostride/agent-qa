@@ -377,6 +377,30 @@ describe('a run record that cannot open refuses the run', () => {
     expect(sha256(path), 'the version 2 file changed').toBe(before)
   }, RUN_BUDGET_MS)
 
+  it('an evidence read whose runs database cannot be upgraded fails naming the file and leaves it untouched', async () => {
+    posixOnly()
+    expect(JSON.stringify(buildFreshness()), REBUILD_INSTRUCTION).toBe('{"missing":[],"stale":[]}')
+    const project = fixture()
+    const path = runsDbOf(project)
+    seedStoredVersion2(path)
+    addOrphanMember(path)
+    const before = sha256(path)
+
+    const input = { runId: STORED_RUN_ID, testIndex: 0, stepIndex: 0, kind: 'console' }
+    const read = await spawnFn(project, [
+      'runs.evidence', '--input', JSON.stringify(input), '--json',
+    ])
+    const said = `stdout: ${read.stdout.slice(0, 400)} | stderr: ${read.stderr.slice(0, 400)}`
+
+    expect(read.code, said).not.toBe(0)
+    expect(`${read.stdout}${read.stderr}`).toContain(
+      `The dashboard database ${path} could not be upgraded to version 3: `
+        + 'foreign_key_check found 1 row(s) with a missing parent.',
+    )
+    expect(`${read.stdout}${read.stderr}`).not.toContain('storage-read-failed')
+    expect(sha256(path), 'the version 2 file changed').toBe(before)
+  }, RUN_BUDGET_MS)
+
   it('fn --json keeps stdout one JSON document while the run is recorded', async () => {
     posixOnly()
     expect(JSON.stringify(buildFreshness()), REBUILD_INSTRUCTION).toBe('{"missing":[],"stale":[]}')

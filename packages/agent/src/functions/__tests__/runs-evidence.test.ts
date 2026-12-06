@@ -255,6 +255,27 @@ it('EVIDENCE-PORTS reports missing bindings, missing runs and storage errors dis
   f.deps.evidenceBlobs!.read = async () => { throw new Error('synthetic private storage path') }
   expect(await f.read()).toEqual({ address: f.address, outcome: 'read-error', code: 'storage-read-failed', capture: f.entry })
 })
+it('lets a refusal of the runs database through and answers any other failed read storage-read-failed', async () => {
+  const f = fixture('console')
+  const refusals = [
+    'RunsDatabaseUpgradeFailedError',
+    'RunsDatabaseUpgradeBusyError',
+    'RunsDatabaseVersionRefusedError',
+  ]
+  for (const name of refusals) {
+    const refusal = Object.assign(new Error(`The dashboard database /tmp/runs.db: ${name}`), {
+      name,
+    })
+    f.deps.runDetail!.read = async () => { throw refusal }
+    await expect(f.read()).rejects.toBe(refusal)
+  }
+  f.deps.runDetail!.read = async () => { throw new Error('synthetic private storage path') }
+  expect(await f.read()).toEqual({
+    address: f.address,
+    outcome: 'read-error',
+    code: 'storage-read-failed',
+  })
+})
 it('EVIDENCE-CONTRACT rejects crossed documents, extra fields and false ready states', async () => {
   const f = fixture('console')
   const valid = { address: f.address, outcome: 'ready', evidence: f.entry, document: documents.console }

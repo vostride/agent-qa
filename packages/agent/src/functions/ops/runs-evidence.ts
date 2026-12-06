@@ -12,6 +12,13 @@ import { IN_RUNS_DATABASE, RunNotFoundError } from './runs-get.js'
 
 export const RUNS_EVIDENCE_FUNCTION_ID = 'runs.evidence'
 
+// The runs database's own refusals, which name the file and the cause.
+const RUNS_DATABASE_REFUSALS: ReadonlySet<string> = new Set([
+  'RunsDatabaseVersionRefusedError',
+  'RunsDatabaseUpgradeFailedError',
+  'RunsDatabaseUpgradeBusyError',
+])
+
 // Only free-text maps mask keys. Schema keys, kind/source/impact enums and SHA identities
 // remain structural data. Refuse collisions rather than silently losing a recorded value.
 function maskMap<T, U>(value: Record<string, T>, mask: MaskFn, project: (item: T) => U): Record<string, U> {
@@ -83,7 +90,12 @@ export const runsEvidenceSpec: FunctionSpec<RunsEvidenceInput, RunsEvidenceResul
       },
     })
     let rows: RunDetailRows | undefined
-    try { rows = await detail.read(address.runId) } catch { return error('storage-read-failed') }
+    try {
+      rows = await detail.read(address.runId)
+    } catch (cause) {
+      if (cause instanceof Error && RUNS_DATABASE_REFUSALS.has(cause.name)) throw cause
+      return error('storage-read-failed')
+    }
     if (rows === undefined) throw new RunNotFoundError(String(address.runId), IN_RUNS_DATABASE)
     if (rows.runId !== address.runId) return error('ref-not-owned')
     const attemptRows = rowsOfAttempt(rows, address)
