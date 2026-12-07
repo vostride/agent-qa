@@ -206,6 +206,15 @@ second</textarea>
       'first\nsecond',
       'shoes',
     ])
+    const ownText = (node: ObservedNode) => [
+      node.text,
+      ...(node.children ?? []).filter(
+        (child) => typeof child === 'string' || child.role === 'text',
+      ),
+    ]
+    expect(fields.map((node) => [node.name, ...ownText(node)])).toEqual(
+      fields.map((node) => [node.name, undefined]),
+    )
     expect(find(read.nodes, 'textbox', 'Secret')).toEqual({
       role: 'textbox',
       name: 'Secret',
