@@ -37,7 +37,16 @@ function refsFor(input: ConformanceInput): Ref[] {
   return input.nodes.map((_, i) => asRef(`e${i + 1}`))
 }
 
-const OPTIONAL_STATE_KEYS = ['selected', 'checked', 'editable', 'clickable'] as const
+const OPTIONAL_STATE_KEYS = [
+  'selected',
+  'checked',
+  'editable',
+  'clickable',
+  'expanded',
+  'pressed',
+  'checkedMixed',
+  'pressedMixed',
+] as const
 
 export const screenConformanceCases: ScreenConformanceCase[] = [
   {

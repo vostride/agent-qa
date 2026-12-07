@@ -7,6 +7,7 @@ import {
   type BuildScreenStateInput,
   type InterimNode,
 } from '../screen-builder.js'
+import { screenConformanceCases, type ConformanceInput } from '../testing/conformance.js'
 
 function makeInput(nodes: InterimNode[], overrides: Partial<BuildScreenStateInput> = {}): BuildScreenStateInput {
   return {
@@ -136,6 +137,169 @@ describe('buildScreenState — state derivations', () => {
     )
     expect(state.elements[0].state.checked).toBe(true)
     expect(state.elements[0].state).toEqual({ enabled: true, focused: false, visible: true, checked: true })
+  })
+})
+
+describe('buildScreenState — flags and value facts', () => {
+  const DEFAULTS = { enabled: true, focused: false, visible: true }
+
+  it('carries expanded, pressed and a mixed marker a node gives, and none a node does not', () => {
+    const { state } = buildScreenState(
+      makeInput([
+        { role: 'button', name: 'Menu', state: { expanded: false, pressed: true } },
+        { role: 'checkbox', name: 'All', state: { checkedMixed: true } },
+        { role: 'button', name: 'Bold', state: { pressedMixed: true } },
+        { role: 'button', name: 'Plain' },
+      ]),
+    )
+
+    expect(state.elements).toEqual([
+      {
+        ref: asRef('e1'),
+        role: 'button',
+        name: 'Menu',
+        nameNormalized: 'menu',
+        state: { ...DEFAULTS, expanded: false, pressed: true },
+        labels: {},
+        attributes: {},
+      },
+      {
+        ref: asRef('e2'),
+        role: 'checkbox',
+        name: 'All',
+        nameNormalized: 'all',
+        state: { ...DEFAULTS, checkedMixed: true },
+        labels: {},
+        attributes: {},
+      },
+      {
+        ref: asRef('e3'),
+        role: 'button',
+        name: 'Bold',
+        nameNormalized: 'bold',
+        state: { ...DEFAULTS, pressedMixed: true },
+        labels: {},
+        attributes: {},
+      },
+      {
+        ref: asRef('e4'),
+        role: 'button',
+        name: 'Plain',
+        nameNormalized: 'plain',
+        state: DEFAULTS,
+        labels: {},
+        attributes: {},
+      },
+    ])
+  })
+
+  it('carries the value facts a node gives, and none a node does not', () => {
+    const { state } = buildScreenState(
+      makeInput([
+        { role: 'textbox', name: 'Password', valueStatus: 'withheld', holdsValue: true },
+        { role: 'textbox', name: 'Notes', valueStatus: 'not-read' },
+        {
+          role: 'combobox',
+          name: 'Shade',
+          value: 'Red',
+          selectedOptions: [{ label: 'Red', value: 'r' }],
+        },
+        { role: 'textbox', name: 'City' },
+      ]),
+    )
+
+    expect(state.elements).toEqual([
+      {
+        ref: asRef('e1'),
+        role: 'textbox',
+        name: 'Password',
+        nameNormalized: 'password',
+        state: DEFAULTS,
+        labels: {},
+        attributes: {},
+        valueStatus: 'withheld',
+        holdsValue: true,
+      },
+      {
+        ref: asRef('e2'),
+        role: 'textbox',
+        name: 'Notes',
+        nameNormalized: 'notes',
+        state: DEFAULTS,
+        labels: {},
+        attributes: {},
+        valueStatus: 'not-read',
+      },
+      {
+        ref: asRef('e3'),
+        role: 'combobox',
+        name: 'Shade',
+        nameNormalized: 'shade',
+        state: DEFAULTS,
+        labels: {},
+        attributes: {},
+        value: 'Red',
+        selectedOptions: [{ label: 'Red', value: 'r' }],
+      },
+      {
+        ref: asRef('e4'),
+        role: 'textbox',
+        name: 'City',
+        nameNormalized: 'city',
+        state: DEFAULTS,
+        labels: {},
+        attributes: {},
+      },
+    ])
+  })
+
+  it('renders an expanded, pressed or valued element on the line it has without them', () => {
+    const bounds = { x: 1, y: 2, width: 3, height: 4 }
+    const plain = buildScreenState(
+      makeInput([
+        { role: 'button', name: 'Menu', bounds },
+        { role: 'textbox', name: 'City', bounds },
+        { role: 'textbox', name: 'Password', bounds },
+        { role: 'combobox', name: 'Shade', bounds },
+      ]),
+    ).state
+    const carried = buildScreenState(
+      makeInput([
+        { role: 'button', name: 'Menu', bounds, state: { expanded: true, pressed: true } },
+        { role: 'textbox', name: 'City', bounds, value: 'Paris' },
+        { role: 'textbox', name: 'Password', bounds, valueStatus: 'withheld', holdsValue: true },
+        {
+          role: 'combobox',
+          name: 'Shade',
+          bounds,
+          value: 'Red',
+          selectedOptions: [{ label: 'Red', value: 'r' }],
+        },
+      ]),
+    ).state
+
+    expect(carried.tree).toBe(plain.tree)
+  })
+
+  it('passes the conformance case on fabricated state keys when no node gives expanded', () => {
+    const fabricatedKeys = screenConformanceCases.find(
+      c => c.name === 'state derivations: defaults applied; no optional state keys fabricated',
+    )
+    const make = (): ConformanceInput => {
+      const { platform, nodes: _, ...buildInput } = makeInput([])
+      return {
+        platform,
+        nodes: [
+          { role: 'button', name: 'Bold', state: { pressed: false } },
+          { role: 'checkbox', name: 'All', state: { checkedMixed: true } },
+          { role: 'button', name: 'Plain' },
+        ],
+        buildInput,
+      }
+    }
+
+    expect(fabricatedKeys).toBeDefined()
+    expect(() => fabricatedKeys!.run(make)).not.toThrow()
   })
 })
 

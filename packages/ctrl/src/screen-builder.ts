@@ -16,6 +16,8 @@ import {
   type ScreenStateMetadata,
   type ScreenStateMetadataBase,
   type ScrollContext,
+  type SelectedOption,
+  type ValueStatus,
 } from '@vostride/agent-qa-schema'
 import { ROW_CONTAINER_ROLES } from './grounding/row-text.js'
 
@@ -26,6 +28,9 @@ export interface InterimNode {
   /** Raw accessible name; the builder normalizes it (ElementInfo.name = name ?? ''). */
   name?: string
   value?: string
+  valueStatus?: ValueStatus
+  holdsValue?: boolean
+  selectedOptions?: SelectedOption[]
   /** Index of the nearest INCLUDED ancestor in the same nodes array. */
   parentIndex?: number
   bounds?: { x: number; y: number; width: number; height: number }
@@ -85,6 +90,10 @@ function deriveState(signals: Partial<ElementState> | undefined): ElementState {
   if (s.checked !== undefined) state.checked = s.checked
   if (s.editable !== undefined) state.editable = s.editable
   if (s.clickable !== undefined) state.clickable = s.clickable
+  if (s.expanded !== undefined) state.expanded = s.expanded
+  if (s.pressed !== undefined) state.pressed = s.pressed
+  if (s.checkedMixed !== undefined) state.checkedMixed = s.checkedMixed
+  if (s.pressedMixed !== undefined) state.pressedMixed = s.pressedMixed
   return state
 }
 
@@ -153,6 +162,9 @@ export function buildScreenState(input: BuildScreenStateInput): BuildScreenState
       labels: node.labels ?? {},
       attributes: node.attributes ?? {},
       ...(node.value !== undefined ? { value: node.value } : {}),
+      ...(node.valueStatus !== undefined ? { valueStatus: node.valueStatus } : {}),
+      ...(node.holdsValue !== undefined ? { holdsValue: node.holdsValue } : {}),
+      ...(node.selectedOptions !== undefined ? { selectedOptions: node.selectedOptions } : {}),
       ...(bounds !== undefined ? { bounds } : {}),
       ...(center !== undefined ? { center } : {}),
       ...(hierarchy !== undefined ? { hierarchy } : {}),
