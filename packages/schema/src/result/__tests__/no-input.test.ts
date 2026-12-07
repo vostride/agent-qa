@@ -18,6 +18,36 @@ describe('the no-input-sent block reader', () => {
     })
   })
 
+  it('reads a block that names the property it read, with the state it found', () => {
+    expect(
+      readIdempotentNoopMeta(
+        withNoop({ currentState: 'checked', property: 'checked', inputSent: false }),
+      ),
+    ).toEqual({ currentState: 'checked', property: 'checked', inputSent: false })
+    expect(readIdempotentNoopMeta(withNoop({ currentState: 'Red', property: 'value' }))).toEqual({
+      currentState: 'Red',
+      property: 'value',
+    })
+  })
+
+  it('reads a block with no property in both older shapes exactly as before', () => {
+    const current = { currentState: 'unchecked', inputSent: false }
+    const older = { currentState: 'unchecked' }
+    expect(readIdempotentNoopMeta(withNoop(current))).toStrictEqual(current)
+    expect(readIdempotentNoopMeta(withNoop(older))).toStrictEqual(older)
+  })
+
+  it('drops a property that is not a known word and still reads the block', () => {
+    const unknownWord = { currentState: 'checked', property: 'colour', inputSent: false }
+    expect(readIdempotentNoopMeta(withNoop(unknownWord))).toStrictEqual({
+      currentState: 'checked',
+      inputSent: false,
+    })
+    expect(readIdempotentNoopMeta(withNoop({ currentState: 'checked', property: 7 }))).toStrictEqual({
+      currentState: 'checked',
+    })
+  })
+
   it('returns undefined for a missing block', () => {
     expect(readIdempotentNoopMeta(undefined)).toBeUndefined()
     expect(readIdempotentNoopMeta({})).toBeUndefined()
