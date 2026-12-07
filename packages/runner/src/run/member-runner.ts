@@ -987,7 +987,10 @@ async function runMemberAttempt(
         const extractor = makeExtractor(modelScope?.verifierModel ?? config.verifierModel, method)
         try {
           const observed = await withAbort(config.adapter.observe(), stepAbortController.signal)
-          // A captured value is the test's own data for later steps; only a model reads it masked.
+          // A selector or regex capture reads the state as observed: a captured value is the
+          // test's own data for later steps. A model-read capture is handed the masked state, but
+          // its prompt is built from the tree, the address, the metadata and the bounds, and the
+          // tree prints no value, so the mask changes nothing that prompt reads today.
           const screenState = method === 'ai'
             ? maskObservedValues(observed, config.secretRedactor)
             : observed
