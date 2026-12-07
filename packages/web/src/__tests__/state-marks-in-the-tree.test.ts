@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { desiredStateSatisfied } from '@vostride/agent-qa-ctrl'
+import type { ScreenState } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
 
 let adapter: WebPlatformAdapter | undefined
@@ -9,6 +11,10 @@ afterEach(async () => {
 }, 60_000)
 
 async function treeOf(body: string): Promise<string> {
+  return (await observe(body)).tree
+}
+
+async function observe(body: string): Promise<ScreenState> {
   const created = new WebPlatformAdapter()
   try {
     await created.setup({ platform: 'web', browser: { name: 'chromium', headless: true } })
@@ -20,8 +26,7 @@ async function treeOf(body: string): Promise<string> {
   adapter = created
   const html = `<!doctype html><html><head><meta charset="utf-8"></head><body>${body}</body></html>`
   await created.getPage()!.setContent(html)
-  const state = await created.observe()
-  return state.tree
+  return created.observe()
 }
 
 function lineOf(tree: string, role: string, name: string): string {
@@ -70,6 +75,34 @@ describe('the state marks the web planner tree prints', () => {
     expect(lineOf(tree, 'option', 'Large')).toMatch(wholeLine('option', 'Large', 'selected'))
     expect(lineOf(tree, 'tab', 'Details')).toMatch(wholeLine('tab', 'Details'))
     expect(lineOf(tree, 'option', 'Small')).toMatch(wholeLine('option', 'Small'))
+  })
+
+  it('the options after a hidden placeholder print no selected, and no click on them is skipped', async () => {
+    const state = await observe(`
+      <select aria-label="Country">
+        <option value="" disabled selected hidden>Select a country</option>
+        <option value="in">India</option>
+        <option value="us">United States</option>
+      </select>`)
+    const refOf = (name: string): string => {
+      const element = state.elements.find((el) => el.role === 'option' && el.name === name)
+      if (!element) throw new Error(`no option "${name}" in the observation`)
+      return element.ref
+    }
+
+    expect(lineOf(state.tree, 'option', 'India')).toMatch(wholeLine('option', 'India'))
+    expect(lineOf(state.tree, 'option', 'United States'))
+      .toMatch(wholeLine('option', 'United States'))
+    expect([
+      desiredStateSatisfied(
+        { type: 'click', ref: refOf('India'), desiredState: 'selected' },
+        state,
+      ),
+      desiredStateSatisfied(
+        { type: 'click', ref: refOf('United States'), desiredState: 'unselected' },
+        state,
+      ),
+    ]).toEqual([undefined, undefined])
   })
 
   it('an expanded button, a pressed button and a text field holding a value each prints nothing new', async () => {
