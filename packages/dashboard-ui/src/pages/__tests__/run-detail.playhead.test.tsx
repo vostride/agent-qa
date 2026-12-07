@@ -769,7 +769,7 @@ describe('the page keys beside the attempt picker and the member filter', () => 
   }
 
   async function settle() {
-    await act(async () => { for (let index = 0; index < 6; index += 1) await Promise.resolve() })
+    await act(() => new Promise<void>((resolve) => { setTimeout(resolve, 0) }))
   }
   async function pressOn(target: Element, key: string) {
     await act(async () => {

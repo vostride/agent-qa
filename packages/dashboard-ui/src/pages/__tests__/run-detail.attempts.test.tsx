@@ -292,6 +292,11 @@ async function flushRender() {
   })
 }
 
+// Radix returns the focus to the trigger on a later task.
+async function nextTask() {
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+}
+
 async function renderAt(url: string) {
   container = document.createElement('div')
   document.body.appendChild(container)
@@ -508,6 +513,7 @@ describe('the run page of a run with one retried unit', () => {
     const trigger = pickerTrigger(view)
     expect(trigger.getAttribute('data-attempt-selected')).toBe('1')
     expect(trigger.getAttribute('data-attempt-earlier')).toBe('')
+    await nextTask()
     expect(document.activeElement).toBe(trigger)
   })
 
@@ -1011,6 +1017,7 @@ describe("the header's verdict door under an earlier attempt", () => {
     vi.mocked(Element.prototype.scrollIntoView).mockClear()
     const trigger = triggerOf(view, 1)
     await pickFrom(trigger, 2)
+    await nextTask()
 
     expect(checkedIn(view, 1)).toBe('2')
     expect(document.activeElement).toBe(trigger)
