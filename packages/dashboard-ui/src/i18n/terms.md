@@ -381,7 +381,7 @@ with the agent as the unstated subject: `Hizo clic en {{target}}`, `Intentó hac
 | Timed out | Tiempo agotado | |
 | Cancelled | Cancelado | |
 | Healed | Reparado | `status.healed`. The test repaired itself (self-healing). The word that opens `status.hint.healed`. |
-| Flaky | Inestable | `status.flaky`. The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
+| Flaky | Inestable | The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
 | Skipped | Omitido | |
 | Running | En curso | |
 | Pending | Pendiente | |
@@ -477,7 +477,7 @@ transferência`.
 | Timed out | Tempo esgotado | |
 | Cancelled | Cancelado | |
 | Healed | Reparado | `status.healed`. The test repaired itself (self-healing). The word that opens `status.hint.healed`. |
-| Flaky | Instável | `status.flaky`. The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
+| Flaky | Instável | The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
 | Skipped | Ignorado | |
 | Running | Em execução | |
 | Pending | Pendente | |
@@ -574,7 +574,7 @@ no article, so no case ending depends on the code. Two words are named by tests:
 | Timed out | Timeout | Short for a badge; `Zeitüberschreitung` in a sentence. |
 | Cancelled | Abgebrochen | |
 | Healed | Repariert | `status.healed`. The test repaired itself (self-healing). The word that opens `status.hint.healed`. |
-| Flaky | Instabil | `status.flaky`. The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
+| Flaky | Instabil | The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
 | Skipped | Übersprungen | |
 | Running | Läuft | |
 | Pending | Ausstehend | |
@@ -671,7 +671,7 @@ action sentences put `de` before the target, and `de un élément` is not French
 | Timed out | Expiré | Short for a badge; `délai dépassé` in a sentence. |
 | Cancelled | Annulé | |
 | Healed | Réparé | `status.healed`. The test repaired itself (self-healing). The word that opens `status.hint.healed`. |
-| Flaky | Instable | `status.flaky`. The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
+| Flaky | Instable | The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
 | Skipped | Ignoré | |
 | Running | En cours | |
 | Pending | En attente | |
@@ -769,7 +769,7 @@ Action sentences are a neuter short participle and a colon, which needs no subje
 | Timed out | Тайм-аут | |
 | Cancelled | Отменён | |
 | Healed | Исправлен | `status.healed`. The test repaired itself (self-healing). The word that opens `status.hint.healed`. |
-| Flaky | Нестабилен | `status.flaky`. The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
+| Flaky | Нестабилен | The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
 | Skipped | Пропущен | |
 | Running | Выполняется | |
 | Pending | Ожидает | |
@@ -866,7 +866,7 @@ Action sentences are polite past: `{{target}}をクリックしました`, `{{ta
 | Timed out | タイムアウト | |
 | Cancelled | キャンセル済み | |
 | Healed | 修復済み | `status.healed`. The test repaired itself (self-healing). The word that opens `status.hint.healed`. |
-| Flaky | 不安定 | `status.flaky`. The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
+| Flaky | 不安定 | The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
 | Skipped | スキップ | |
 | Running | 実行中 | |
 | Pending | 保留中 | |
@@ -961,7 +961,7 @@ polite past: `{{target}}을(를) 클릭했습니다`, `{{target}}을(를) 클릭
 | Timed out | 시간 초과 | |
 | Cancelled | 취소됨 | |
 | Healed | 복구됨 | `status.healed`. The test repaired itself (self-healing). The word that opens `status.hint.healed`. |
-| Flaky | 불안정 | `status.flaky`. The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
+| Flaky | 불안정 | The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
 | Skipped | 건너뜀 | |
 | Running | 실행 중 | |
 | Pending | 대기 중 | |
@@ -1056,7 +1056,7 @@ are short, with `已` for done: `已点击 {{target}}`, `尝试点击 {{target}}
 | Timed out | 超时 | |
 | Cancelled | 已取消 | |
 | Healed | 已修复 | `status.healed`. The test repaired itself (self-healing). The word that opens `status.hint.healed`. |
-| Flaky | 不稳定 | `status.flaky`. The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
+| Flaky | 不稳定 | The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
 | Skipped | 已跳过 | |
 | Running | 运行中 | |
 | Pending | 待处理 | |
@@ -1158,7 +1158,7 @@ A plural key writes `_other` only.
 | Timed out | 逾時 | |
 | Cancelled | 已取消 | |
 | Healed | 已修復 | `status.healed`. The test repaired itself (self-healing). The word that opens `status.hint.healed`. |
-| Flaky | 不穩定 | `status.flaky`. The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
+| Flaky | 不穩定 | The word that opens the flaky hints (`runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`, `runDetail.navbar.flakyHint_*`, `runs.table.flakyHint_*`). |
 | Skipped | 已略過 | |
 | Running | 執行中 | |
 | Pending | 擱置中 | |

@@ -7,7 +7,6 @@ export default {
   'status.timedOut': '逾時',
   'status.cancelled': '已取消',
   'status.healed': '已修復',
-  'status.flaky': '不穩定',
   'status.skipped': '已略過',
   'status.running': '執行中',
   'status.pending': '擱置中',

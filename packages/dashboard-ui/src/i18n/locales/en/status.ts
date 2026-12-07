@@ -4,7 +4,6 @@ export default {
   'status.timedOut': 'Timed out',
   'status.cancelled': 'Cancelled',
   'status.healed': 'Healed',
-  'status.flaky': 'Flaky',
   'status.skipped': 'Skipped',
   'status.running': 'Running',
   'status.pending': 'Pending',

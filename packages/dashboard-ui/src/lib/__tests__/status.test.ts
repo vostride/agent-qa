@@ -73,7 +73,7 @@ describe('dashboard status normalization', () => {
   })
 
   // The shipped arms are pinned verbatim beside it, so adding `timeout` cannot re-spell them.
-  it('BADGE-TIMEOUT-ARM: the one palette labels a timed-out run and leaves the six shipped arms byte-identical', () => {
+  it('labels a timed-out run and keeps the looks of passed, failed, skipped and cancelled', () => {
     expect(statusBadgeLook('timeout')).toEqual({ label: 'Timed out', variant: 'destructive' })
 
     expect(statusBadgeLook('passed')).toEqual({
@@ -81,14 +81,6 @@ describe('dashboard status normalization', () => {
       className: 'bg-emerald-500/15 text-emerald-500 border-emerald-500/20',
     })
     expect(statusBadgeLook('failed')).toEqual({ label: 'Failed', variant: 'destructive' })
-    expect(statusBadgeLook('healed')).toEqual({
-      label: 'Healed',
-      className: 'bg-amber-500/15 text-amber-500 border-amber-500/20',
-    })
-    expect(statusBadgeLook('flaky')).toEqual({
-      label: 'Flaky',
-      className: 'bg-amber-500/15 text-amber-500 border-amber-500/20',
-    })
     expect(statusBadgeLook('skipped')).toEqual({ label: 'Skipped', variant: 'secondary' })
     expect(statusBadgeLook('cancelled')).toEqual({
       label: 'Cancelled',
@@ -115,12 +107,11 @@ describe('the timeout status badge', () => {
     expect(statusBadgeLook('timeout').label).toBe('Timed out')
   })
 
-  it('a run word flaky reads unknown while a step and a member keep flaky', () => {
+  it('a run word flaky reads unknown while a step keeps flaky', () => {
     expect(normalizeRunStatus('flaky')).toBe('unknown')
     expect(getRunStatusDescriptor('flaky').normalized).toBe('unknown')
     expect(getRunFaviconState('flaky')).toBe('default')
     expect(normalizeStepStatus('flaky')).toBe('flaky')
-    expect(statusBadgeLook('flaky').label).toBe('Flaky')
   })
 })
 

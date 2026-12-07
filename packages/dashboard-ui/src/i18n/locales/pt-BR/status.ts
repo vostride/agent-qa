@@ -7,7 +7,6 @@ export default {
   'status.timedOut': 'Tempo esgotado',
   'status.cancelled': 'Cancelado',
   'status.healed': 'Reparado',
-  'status.flaky': 'Instável',
   'status.skipped': 'Ignorado',
   'status.running': 'Em execução',
   'status.pending': 'Pendente',

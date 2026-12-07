@@ -7,7 +7,6 @@ export default {
   'status.timedOut': '시간 초과',
   'status.cancelled': '취소됨',
   'status.healed': '복구됨',
-  'status.flaky': '불안정',
   'status.skipped': '건너뜀',
   'status.running': '실행 중',
   'status.pending': '대기 중',

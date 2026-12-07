@@ -7,7 +7,6 @@ export default {
   'status.timedOut': 'Тайм-аут',
   'status.cancelled': 'Отменён',
   'status.healed': 'Исправлен',
-  'status.flaky': 'Нестабилен',
   'status.skipped': 'Пропущен',
   'status.running': 'Выполняется',
   'status.pending': 'Ожидает',
