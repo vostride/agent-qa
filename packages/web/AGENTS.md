@@ -17,22 +17,29 @@ enforces it across every workspace member's non-test sources.
 
 The tree is read from `ariaSnapshotJSON()` by `src/tree-reader.ts`, which is
 pure. Values and the flags the snapshot leaves out are read in the page by
-`src/enrichment.ts`, one evaluate per frame. A field's own text child, which is
-its value as Playwright prints it, names nothing and folds nowhere. A control
-named from content that Playwright leaves unnamed is named by its own text,
-which folds nowhere either. A password field's value is withheld: the page read
-returns only whether it holds one.
+`src/enrichment.ts`: one page read per frame, and one more call for each kept
+node that has a native ref, no box and nothing located inside it. A field's own
+text child, which is its value as Playwright prints it, names nothing and folds
+nowhere. A control named from content that Playwright leaves unnamed is named by
+its own text, which folds nowhere either. A password field's value is withheld:
+the page read returns only whether it holds one.
 
-Page functions kept as modules live in `src/page`, a TypeScript project of its
-own checked against the DOM lib; the rest of the package has no DOM lib. Each
-holds everything it uses in its own body, since Playwright sends it to the page
-as source, and the Node side narrows what it reads from a result. A page
-function's exported signature names no DOM type: the package's `typecheck`
-checks the declarations the page project emits without the DOM lib
-(`tsconfig.page-types.json`) and fails on one, since the Node side would
-otherwise read it as `any`. A few short page calls are still written inline or
-as strings in `adapter.ts`, `auth-state.ts`, `operation-capture.ts` and
-`compound-web.ts`, and are not checked against the DOM lib.
+Code that runs in the page lives in `src/page`, a TypeScript project of its own
+checked against the DOM lib; the rest of the package has no DOM lib. A page call
+(`evaluate`, `evaluateHandle`, `evaluateAll`, `waitForFunction`,
+`addInitScript`, `$eval`, `$$eval`) is handed a function imported from there:
+none is written inline or as a string, and what varies is passed as an argument,
+never built into code as text. Each page function holds everything it uses in
+its own body, since Playwright sends it to the page as source, and the Node side
+narrows what it reads from a result. A page function's exported signature names
+no DOM type: the package's `typecheck` checks the declarations the page project
+emits without the DOM lib (`tsconfig.page-types.json`) and fails on one, since
+the Node side would otherwise read it as `any`. Two strings are not page
+functions: a run's own JavaScript (`action.expr`), which is the test author's,
+and the constant the live stream's keepalive sends through the CDP command
+`Runtime.evaluate`, which takes text only. The arch web-page-code-owner lint
+(`packages/arch/src/lint/web-page-code-owner.ts`) enforces it for Playwright's
+page calls.
 
 The package's sources hold no explicit `any` outside tests, neither a cast nor
 an annotation. The arch web-no-explicit-any lint
