@@ -24,6 +24,7 @@ import type {
 import { asRef, RunsMarkPreviewResultSchema } from '@vostride/agent-qa-schema'
 import { generateTestId } from '@vostride/agent-qa-ids'
 
+import i18n from '@/i18n'
 import RunDetailPage from '@/pages/run-detail'
 import { PREVIEW_DEBOUNCE_MS } from '@/lib/feedback-view'
 import { RUN_DETAIL_UNAVAILABLE_LABEL } from '@/lib/run-detail-view'
@@ -1114,6 +1115,32 @@ describe('the flaky marker under a selected attempt', () => {
     expect(headerOutcome(view)).toEqual(runIsFlaky)
     expect(rowBadge(view, 1)?.getAttribute('data-member-outcome')).toBe('passed')
     expect(rowBadge(view, 1)?.getAttribute('data-outcome-qualifier')).toBe('flaky')
+  })
+
+  it('reads the header hint in the new language after the language changes', async () => {
+    const view = await renderAt('/runs/run-1')
+    expect(headerOutcome(view).hint).toBe(runIsFlaky.hint)
+    i18n.addResourceBundle('fr', 'translation', {
+      'runDetail.navbar.flakyHint_one': 'Instable : {{count}} test a échoué puis réussi',
+      'runDetail.navbar.flakyHint_other': 'Instable : {{count}} tests ont échoué puis réussi',
+    })
+    try {
+      await act(async () => {
+        await i18n.changeLanguage('fr')
+      })
+      expect(headerOutcome(view).hint).toBe('Instable : 1 test a échoué puis réussi')
+      expect(fetchRunDetailMock).toHaveBeenCalledTimes(1)
+
+      await act(async () => {
+        await i18n.changeLanguage('en')
+      })
+      expect(headerOutcome(view).hint).toBe(runIsFlaky.hint)
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage('en')
+      })
+      i18n.removeResourceBundle('fr', 'translation')
+    }
   })
 })
 

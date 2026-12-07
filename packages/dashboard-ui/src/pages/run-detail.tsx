@@ -587,7 +587,7 @@ export default function RunDetailPage() {
   const runFlakyMembers = useMemo(() => (detail ? flakyMembers(detail) : undefined), [detail])
   const headerOutcome = useMemo(
     () => (detail && run ? runHeaderOutcome(run.status, detail) : undefined),
-    [detail, run],
+    [detail, run, t],
   )
   const earlierFailure = useMemo(
     () => onEarlierAttempt
