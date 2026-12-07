@@ -1,3 +1,5 @@
+import type { NoInputProperty } from '../result/no-input'
+
 // No downloaded byte, file path or text preview is ever part of these DTOs.
 
 export interface DownloadEvidence {
@@ -31,11 +33,12 @@ export type SubmitOutcome = 'sent' | 'not-sent' | 'unavailable' | 'failed'
 
 export type SubmitReason = 'mismatch' | 'multi-line-field' | 'input-failed' | 'focus-lost'
 
-// `currentState` is masked before it is recorded.
+// `currentState` is masked before it is recorded; `property` names what a skip read it from.
 export interface InputEvidence {
   verb: string
   inputSent: boolean
   currentState?: string
+  property?: NoInputProperty
   fillVerdict?: FillVerdict
   inputPath?: InputPath
   secure?: true
@@ -77,6 +80,7 @@ export const INPUT_EVIDENCE_KEYS = [
   'verb',
   'inputSent',
   'currentState',
+  'property',
   'fillVerdict',
   'inputPath',
   'secure',

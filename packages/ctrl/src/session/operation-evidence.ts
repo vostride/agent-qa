@@ -48,7 +48,9 @@ export function takeOperationEvidence(
   }
   const noop = readIdempotentNoopMeta(execResult)
   if (noop !== undefined) {
-    evidence.input = [{ verb, inputSent: false, currentState: mask(noop.currentState) }]
+    const entry: InputEvidence = { verb, inputSent: false, currentState: mask(noop.currentState) }
+    if (noop.property !== undefined) entry.property = noop.property
+    evidence.input = [entry]
   } else {
     const input = deriveInputEvidence(execResult, verb)
     if (input !== undefined) evidence.input = [input]
