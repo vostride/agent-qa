@@ -4,6 +4,7 @@ import type { JSHandle, Page } from 'playwright-core'
 import type { ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import { buildScreenState, rowTextOf, sameRow } from '@vostride/agent-qa-ctrl'
 import { parseAriaSnapshot } from './observer.js'
+import { hideAgentQaElements, restoreAgentQaElements } from './page/overlays.js'
 import type { RefMap } from './types.js'
 
 export type BindingOutcome =
@@ -39,24 +40,6 @@ const WHAT_CHANGED: Record<BindingOutcome, string> = {
   'frame-detached': 'the frame that held the observed element is gone',
   'binding-lost': 'the observed element is no longer on the page',
   'binding-changed': 'the observed element now has a different role, name or row',
-}
-
-// Hide framework-injected [data-agent-qa-internal] overlays from the snapshot (they would
-// otherwise get ai-mode refs and pollute the state), then restore them.
-export function hideAgentQaElements() {
-  const doc = (globalThis as any).document
-  doc.querySelectorAll('[data-agent-qa-internal]').forEach((el: any) => {
-    el.style.display = 'none'
-    el.setAttribute('aria-hidden', 'true')
-  })
-}
-
-export function restoreAgentQaElements() {
-  const doc = (globalThis as any).document
-  doc.querySelectorAll('[data-agent-qa-internal]').forEach((el: any) => {
-    el.style.display = ''
-    el.removeAttribute('aria-hidden')
-  })
 }
 
 /** The page's `:root` ai-mode snapshot with overlays hidden, always restoring them. */
