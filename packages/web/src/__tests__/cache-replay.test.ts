@@ -2,6 +2,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest'
 import type { PlannerConfig } from '@vostride/agent-qa-runner'
+import { screenIdentityHash } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
 import {
   act,
@@ -18,7 +19,7 @@ const LIMITS: PlannerConfig = { maxActions: 30, maxPlanningTurns: 30, previousSt
 
 const INSTRUCTION = 'Open invoice 947'
 
-function invoicesPage(numbers: readonly number[]): string {
+function invoicesPage(numbers: readonly number[], extra = ''): string {
   const links = numbers
     .map((n) => `<div>
       <a href="#" onclick="window.__clicks.push(this.textContent); return false">Invoice ${String(n)}</a>
@@ -26,6 +27,7 @@ function invoicesPage(numbers: readonly number[]): string {
     .join('\n    ')
   return `<!doctype html><html><head><script>window.__clicks = []</script></head><body>
     ${links}
+    ${extra}
 </body></html>`
 }
 
@@ -56,8 +58,8 @@ async function pageClicks(web: WebPlatformAdapter): Promise<string[]> {
 const passes = scriptedVerifier(() => ({ pass: true, reason: 'the invoice opened' }))
 
 // Run 1: a live planner clicks 'Invoice 947', stating the link it means, and the cache stores it.
-async function storeInvoice947(cache: MemoryCache, numbers: readonly number[]) {
-  const web = await open(invoicesPage(numbers))
+async function storeInvoice947(cache: MemoryCache, numbers: readonly number[], extra = '') {
+  const web = await open(invoicesPage(numbers, extra))
   const planner = scriptedPlanner([
     (screen) => act(
       {
@@ -77,12 +79,12 @@ async function storeInvoice947(cache: MemoryCache, numbers: readonly number[]) {
     cache,
     plannerConfig: LIMITS,
   })
-  return { run, planner, clicks: await pageClicks(web) }
+  return { run, planner, clicks: await pageClicks(web), web }
 }
 
 // Run 2: the same instruction on a page with the same cache key; the planner only gives up.
-async function replay(cache: MemoryCache, numbers: readonly number[]) {
-  const web = await open(invoicesPage(numbers))
+async function replay(cache: MemoryCache, numbers: readonly number[], extra = '') {
+  const web = await open(invoicesPage(numbers, extra))
   const planner = scriptedPlanner([() => giveUp('invoice 947 is not on the page')])
   const run = await runScriptedStep({
     adapter: web,
@@ -92,7 +94,7 @@ async function replay(cache: MemoryCache, numbers: readonly number[]) {
     cache,
     plannerConfig: LIMITS,
   })
-  return { run, planner, clicks: await pageClicks(web) }
+  return { run, planner, clicks: await pageClicks(web), web }
 }
 
 describe('a cached target replays only onto one element with its role and exact name', () => {
@@ -152,4 +154,41 @@ describe('a cached target replays only onto one element with its role and exact 
     expect(hit.run.result.evidence?.cacheStatus).toBe('hit')
     expect(hit.run.result.evidence).not.toHaveProperty('cacheMiss')
   }, 120_000)
+})
+
+describe('a page whose only change is what a control holds keeps its identity and its cached step', () => {
+  it("a page whose only change is a field's value keeps its identity hash and hits the cached step", async () => {
+    const cache = memoryCache()
+    const note = (value: string) => `<input aria-label="Note" value="${value}">`
+    const first = await storeInvoice947(cache, [947], note('first draft'))
+    const second = await replay(cache, [947], note('second draft'))
+
+    const stored = await first.web.observe()
+    const replayed = await second.web.observe()
+    const valueOf = (state: typeof stored) => state.elements.find((e) => e.name === 'Note')?.value
+    expect([valueOf(stored), valueOf(replayed)]).toEqual(['first draft', 'second draft'])
+    expect(screenIdentityHash(replayed)).toBe(screenIdentityHash(stored))
+    expect(cache.gets.at(-1)).toEqual({ key: cache.sets[0], hit: true })
+    expect(second.planner.calls).toBe(0)
+    expect(second.clicks).toEqual(['Invoice 947'])
+    expect(second.run.result.evidence?.cacheStatus).toBe('hit')
+  }, 90_000)
+
+  it('a page whose only change is a ticked box keeps its identity hash and hits the cached step', async () => {
+    const cache = memoryCache()
+    const paid = (ticked: string) => `<label><input type="checkbox" ${ticked}> Paid</label>`
+    const first = await storeInvoice947(cache, [947], paid(''))
+    const second = await replay(cache, [947], paid('checked'))
+
+    const stored = await first.web.observe()
+    const replayed = await second.web.observe()
+    const ticked = (state: typeof stored) =>
+      state.elements.find((e) => e.name === 'Paid')?.state.checked
+    expect([ticked(stored), ticked(replayed)]).toEqual([false, true])
+    expect(screenIdentityHash(replayed)).toBe(screenIdentityHash(stored))
+    expect(cache.gets.at(-1)).toEqual({ key: cache.sets[0], hit: true })
+    expect(second.planner.calls).toBe(0)
+    expect(second.clicks).toEqual(['Invoice 947'])
+    expect(second.run.result.evidence?.cacheStatus).toBe('hit')
+  }, 90_000)
 })
