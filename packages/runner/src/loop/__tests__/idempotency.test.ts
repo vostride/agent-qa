@@ -39,6 +39,8 @@ function checkable(
 }
 
 const ALL_DESIRED = ['checked', 'unchecked', 'selected', 'unselected'] as const
+const CHECKED_HIT = { currentState: 'checked', property: 'checked' }
+const UNCHECKED_HIT = { currentState: 'unchecked', property: 'checked' }
 
 const TOGGLE_FIXTURES: { label: string; role: string; attributes?: Record<string, string> }[] = [
   { label: 'role checkbox', role: 'checkbox' },
@@ -59,8 +61,10 @@ describe('desiredStateSatisfied: real toggles read checked for all four states',
     it(`${fx.label} with checked true satisfies checked and selected as 'checked', and neither of the others`, () => {
       const screen = checkable({ checked: true }, { role: fx.role, ...(fx.attributes ? { attributes: fx.attributes } : {}) })
       for (const type of ['tap', 'click']) {
-        expect(desiredStateSatisfied({ type, ref: 'e1', desiredState: 'checked' }, screen)).toEqual({ currentState: 'checked' })
-        expect(desiredStateSatisfied({ type, ref: 'e1', desiredState: 'selected' }, screen)).toEqual({ currentState: 'checked' })
+        expect(desiredStateSatisfied({ type, ref: 'e1', desiredState: 'checked' }, screen))
+          .toEqual(CHECKED_HIT)
+        expect(desiredStateSatisfied({ type, ref: 'e1', desiredState: 'selected' }, screen))
+          .toEqual(CHECKED_HIT)
         expect(desiredStateSatisfied({ type, ref: 'e1', desiredState: 'unchecked' }, screen)).toBeUndefined()
         expect(desiredStateSatisfied({ type, ref: 'e1', desiredState: 'unselected' }, screen)).toBeUndefined()
       }
@@ -69,8 +73,10 @@ describe('desiredStateSatisfied: real toggles read checked for all four states',
     it(`${fx.label} with checked false satisfies unchecked and unselected as 'unchecked', and neither of the others`, () => {
       const screen = checkable({ checked: false }, { role: fx.role, ...(fx.attributes ? { attributes: fx.attributes } : {}) })
       for (const type of ['tap', 'click']) {
-        expect(desiredStateSatisfied({ type, ref: 'e1', desiredState: 'unchecked' }, screen)).toEqual({ currentState: 'unchecked' })
-        expect(desiredStateSatisfied({ type, ref: 'e1', desiredState: 'unselected' }, screen)).toEqual({ currentState: 'unchecked' })
+        expect(desiredStateSatisfied({ type, ref: 'e1', desiredState: 'unchecked' }, screen))
+          .toEqual(UNCHECKED_HIT)
+        expect(desiredStateSatisfied({ type, ref: 'e1', desiredState: 'unselected' }, screen))
+          .toEqual(UNCHECKED_HIT)
         expect(desiredStateSatisfied({ type, ref: 'e1', desiredState: 'checked' }, screen)).toBeUndefined()
         expect(desiredStateSatisfied({ type, ref: 'e1', desiredState: 'selected' }, screen)).toBeUndefined()
       }
@@ -129,10 +135,12 @@ describe('desiredStateSatisfied: pickers act on the persisted value', () => {
     expect(desiredStateSatisfied({ type: 'tap', ref: 'e1' }, checkable({ checked: true }))).toBeUndefined()
   })
 
-  it('byte-pin: the hit object sorted keys are exactly ["currentState"] with a string value', () => {
-    const hit = desiredStateSatisfied({ type: 'tap', ref: 'e1', desiredState: 'checked' }, checkable({ checked: true }))
-    expect(Object.keys(hit!).sort()).toEqual(['currentState'])
-    expect(typeof hit!.currentState).toBe('string')
+  it('a hit holds the state it found and the property it read', () => {
+    const toggle = { type: 'tap', ref: 'e1', desiredState: 'checked' } as const
+    expect(desiredStateSatisfied(toggle, checkable({ checked: true }))).toEqual(CHECKED_HIT)
+    const picker = { type: 'select', ref: 'e1', value: 'Option A' }
+    expect(desiredStateSatisfied(picker, checkable({}, { role: 'combobox', value: 'Option A' })))
+      .toEqual({ currentState: 'Option A', property: 'value' })
   })
 })
 
@@ -185,7 +193,7 @@ describe('the seam suppresses a satisfied desiredState', () => {
     expect(calls.length).toBe(0)
     const sub = firstSub(result)
     const noop = sub?.result?.metadata?.['idempotentNoop'] as { currentState?: unknown } | undefined
-    expect(noop).toEqual({ currentState: 'checked', inputSent: false })
+    expect(noop).toEqual({ currentState: 'checked', property: 'checked', inputSent: false })
     expect(sub?.result?.success).toBe(false)
     expect(sub?.result?.error).toBeUndefined()
   })
