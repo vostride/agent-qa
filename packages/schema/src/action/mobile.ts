@@ -1,11 +1,11 @@
 import type { Ref } from '../primitives/ref'
 import type { Fill, SwipeByDirection, SwipeByPath } from './params'
-import type { DesiredState, NoPlatform, RefTargeted } from './shared'
+import type { NoPlatform, RefTargeted, ToggleDesiredState } from './shared'
 
 type MobileRefTargeted = RefTargeted & { ref: Ref }
 
 export type MobileAction = NoPlatform & (
-  | ({ type: 'tap'; desiredState?: DesiredState } & MobileRefTargeted)
+  | ({ type: 'tap'; desiredState?: ToggleDesiredState } & MobileRefTargeted)
   | ({ type: 'doubleTap' } & MobileRefTargeted)
   | { type: 'multiTap'; fingers: 2 | 3; ref: Ref }
   | { type: 'multiTap'; fingers: 2 | 3; x: number; y: number; coordSpace: 'viewport' | 'content' | 'screen' }
