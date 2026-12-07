@@ -387,6 +387,64 @@ describe("SuitesPage", () => {
     expect(legacyWidthClasses).toHaveLength(0)
   })
 
+  it(
+    "shows a suite whose last run healed as Passed with its hint in the link, and adds no tab stop",
+    async () => {
+      const suite = (path: string, suiteId: string, name: string) => ({
+        path,
+        suiteId,
+        name,
+        testCount: 1,
+        modified: "2026-04-19T00:00:00Z",
+        platform: "web",
+      })
+      const summary = (path: string, suiteId: string, runId: string, status: string) => ({
+        path,
+        suiteId,
+        passRate: 1,
+        passed: 1,
+        decided: 1,
+        lastRun: {
+          id: runId,
+          status,
+          startedAt: null,
+          createdAt: "2026-04-18T03:00:00.000Z",
+          duration: 0,
+        },
+        platform: "web",
+        targetName: null,
+      })
+      fetchSuiteFilesMock.mockResolvedValue({
+        files: [
+          suite("healed.suite.yaml", "s_healed", "Healed checkout"),
+          suite("passed.suite.yaml", "s_passed", "Passed checkout"),
+        ],
+      })
+      fetchSuiteSummariesMock.mockResolvedValue({
+        suites: [
+          summary("healed.suite.yaml", "s_healed", "run_healed", "healed"),
+          summary("passed.suite.yaml", "s_passed", "run_passed", "passed"),
+        ],
+      })
+      await renderPage()
+
+      const link = container?.querySelector<HTMLAnchorElement>('a[href="/runs/run_healed"]')
+      const badge = link?.querySelector<HTMLElement>('[data-slot="badge"]')
+      expect(badge?.textContent, "the last run's badge").toBe("Passed")
+      expect(badge?.getAttribute("data-outcome-qualifier")).toBe("healed")
+      expect(link?.textContent, "the last-run link's text").toContain(
+        "Healed: a cached or recorded path failed, and agent-qa repaired it",
+      )
+      const tabStops = (row: HTMLTableRowElement | undefined) =>
+        [...(row?.querySelectorAll<HTMLElement>("a, button, input, [tabindex]") ?? [])]
+          .filter((element) => element.tabIndex >= 0)
+          .map((element) => element.tagName.toLowerCase())
+      expect(tabStops(findRow("Healed checkout")), "the healed row's tab stops").toEqual(
+        tabStops(findRow("Passed checkout")),
+      )
+    },
+  )
+
   it("selects an unfocused suite row on the first select-cell click without navigating", async () => {
     await renderPage()
 

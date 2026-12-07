@@ -622,36 +622,44 @@ describe("TestsPage", () => {
     expect(container?.querySelector('a[href="/runs/run_login_latest"]')).toBeTruthy()
   })
 
-  it("shows a test whose last run healed as Passed with the healed icon, and opens its hint", async () => {
-    primitives.real = true
-    fetchTestSummariesMock.mockResolvedValue({
-      tests: [
-        testSummary("tests/android/signup.yaml", "test_signup", 1, 1, 1, {
-          id: "run_signup_latest",
-          status: "healed",
-          createdAt: "2026-04-18T03:00:00.000Z",
-          memberOutcome: "healed",
-        }),
-      ],
-    })
-    await renderAt()
+  it(
+    "shows a test whose last run healed as Passed with the healed icon and its hint in the link, and adds no tab stop",
+    async () => {
+      primitives.real = true
+      fetchTestSummariesMock.mockResolvedValue({
+        tests: [
+          testSummary("tests/web/login.yaml", "test_login", 1, 1, 1, {
+            id: "run_login_latest",
+            status: "healed",
+            createdAt: "2026-04-18T04:00:00.000Z",
+            memberOutcome: "healed",
+          }),
+          testSummary("tests/android/signup.yaml", "test_signup", 1, 1, 1, {
+            id: "run_signup_latest",
+            status: "passed",
+            createdAt: "2026-04-18T03:00:00.000Z",
+            memberOutcome: "passed",
+          }),
+        ],
+      })
+      await renderAt()
 
-    const link = container?.querySelector<HTMLAnchorElement>('a[href="/runs/run_signup_latest"]')
-    const badge = link?.querySelector<HTMLElement>('[data-slot="badge"]')
-    expect(badge?.textContent, "the last run's badge").toBe("Passed")
-    expect(badge?.getAttribute("data-outcome-qualifier")).toBe("healed")
-    // Focus reaches the badge from its row, as Tab does from the active row.
-    await act(async () => {
-      link!.closest("tr")!.focus()
-    })
-    await act(async () => {
-      badge!.focus()
-    })
-    const hint = [...document.querySelectorAll('[data-slot="tooltip-content"]')]
-      .map((element) => element.textContent ?? "")
-      .join("|")
-    expect(hint).toContain("Healed: a cached or recorded path failed, and agent-qa repaired it")
-  })
+      const link = container?.querySelector<HTMLAnchorElement>('a[href="/runs/run_login_latest"]')
+      const badge = link?.querySelector<HTMLElement>('[data-slot="badge"]')
+      expect(badge?.textContent, "the last run's badge").toBe("Passed")
+      expect(badge?.getAttribute("data-outcome-qualifier")).toBe("healed")
+      expect(link?.textContent, "the last-run link's text").toContain(
+        "Healed: a cached or recorded path failed, and agent-qa repaired it",
+      )
+      const tabStops = (row: HTMLTableRowElement | undefined) =>
+        [...(row?.querySelectorAll<HTMLElement>("a, button, input, [tabindex]") ?? [])]
+          .filter((element) => element.tabIndex >= 0)
+          .map((element) => element.tagName.toLowerCase())
+      expect(tabStops(findRow("Login flow")), "the healed row's tab stops").toEqual(
+        tabStops(findRow("Signup flow")),
+      )
+    },
+  )
 
   it("shows explicit no-runs copy and the active row focus contract", async () => {
     await renderAt()

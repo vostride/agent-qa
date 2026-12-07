@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, type ReactNode } from 'react'
+import { act, type ComponentProps, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import {
   MemoryRouter,
@@ -174,9 +174,15 @@ vi.mock('@/components/ui/tooltip', () => ({
   TooltipContent: ({ children }: { children: ReactNode }) => <>{children}</>,
 }))
 
-vi.mock('@/components/ui/badge', () => ({
-  Badge: ({ children }: { children: ReactNode }) => <span>{children}</span>,
-}))
+// A cell that reads a badge's own attributes turns the real badge on.
+const primitives = vi.hoisted(() => ({ real: false }))
+vi.mock('@/components/ui/badge', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/ui/badge')>()
+  return {
+    Badge: (props: ComponentProps<typeof actual.Badge>) =>
+      primitives.real ? <actual.Badge {...props} /> : <span>{props.children}</span>,
+  }
+})
 
 vi.mock('@/components/ui/card', () => ({
   Card: ({ children }: { children: ReactNode }) => <div data-slot="card">{children}</div>,
@@ -317,6 +323,7 @@ async function renderAt(url: string) {
 }
 
 afterEach(() => {
+  primitives.real = false
   if (root) {
     act(() => {
       root!.unmount()
@@ -482,5 +489,35 @@ describe('SuiteViewerPage parity contract', () => {
     const location = view.querySelector('[data-testid="location"]')
     expect(location?.getAttribute('data-pathname')).toBe('/suite/s_beta/edit')
     expect(location?.getAttribute('data-search')).toBe('?live=1')
+  })
+
+  it('raises a healed badge above the row link in the suite viewer history', async () => {
+    primitives.real = true
+    const { fetchSuiteAnalytics } = await import('@/lib/api')
+    vi.mocked(fetchSuiteAnalytics).mockResolvedValueOnce({
+      ...suiteAnalytics.s_beta,
+      runs: [
+        {
+          id: 'run_suite_healed',
+          status: 'healed',
+          duration: 1200,
+          createdAt: '2026-04-18T00:00:00.000Z',
+        },
+      ],
+    } as any)
+    const view = await renderAt('/suite/s_beta?tab=insights&view=yaml')
+
+    const link = view.querySelector<HTMLAnchorElement>('a[href="/runs/run_suite_healed"]')
+    expect([...(link?.classList ?? [])], "the row link's classes").toEqual(['absolute', 'inset-0'])
+    const badge = link!.closest('td')!.querySelector<HTMLElement>('[data-slot="badge"]')
+    expect(badge?.textContent, "the badge's own text").toBe('Passed')
+    expect(badge?.getAttribute('data-outcome-qualifier')).toBe('healed')
+    const raise = [...(badge?.classList ?? [])].filter((name) =>
+      name.startsWith('data-[outcome-qualifier]:'),
+    )
+    expect(raise, 'the classes that raise the badge').toEqual([
+      'data-[outcome-qualifier]:relative',
+      'data-[outcome-qualifier]:z-10',
+    ])
   })
 })

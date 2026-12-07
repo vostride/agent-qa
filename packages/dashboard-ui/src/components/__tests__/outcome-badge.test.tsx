@@ -73,6 +73,29 @@ describe('the shared status badge draws a healed run as a pass with the healed i
     expect(content.classList.contains('text-left'), 'the tooltip is set left').toBe(true)
   })
 
+  it('is no tab stop inside a link when told so, and keeps its hidden hint', () => {
+    const view = mount(
+      <a href="/runs/r_healed">
+        <RunStatusBadge status="healed" focusable={false} />
+      </a>,
+    )
+    const stops = [...view.querySelectorAll<HTMLElement>('a, button, input, [tabindex]')].filter(
+      (element) => element.tabIndex >= 0,
+    )
+    expect(stops, 'the tab stops in the link').toEqual([view.querySelector('a')])
+    const badge = badgeIn(view)
+    expect(badge.textContent, "the badge's own text").toBe('Passed')
+    expect(badge.getAttribute('data-outcome-qualifier')).toBe('healed')
+    expect(hiddenLines(badge).map((line) => line.textContent)).toEqual([HEALED_HINT])
+  })
+
+  it('hands its class on to the badge', () => {
+    const badge = badgeIn(mount(<RunStatusBadge status="healed" className="relative z-10" />))
+    for (const name of [...statusBadgeLook('passed').className!.split(' '), 'relative', 'z-10']) {
+      expect(badge.classList.contains(name), `the badge's class ${name}`).toBe(true)
+    }
+  })
+
   it.each(['passed', 'failed', 'running'])('draws %s as its plain word, alone', (status) => {
     const view = mount(<RunStatusBadge status={status} />)
     const badge = badgeIn(view)

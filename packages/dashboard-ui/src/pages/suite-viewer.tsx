@@ -169,7 +169,10 @@ function RunHistoryTable({
                 className="absolute inset-0"
                 tabIndex={-1}
               />
-              <RunStatusBadge status={run.status} />
+              <RunStatusBadge
+                status={run.status}
+                className="data-[outcome-qualifier]:relative data-[outcome-qualifier]:z-10"
+              />
             </TableCell>
             <TableCell>
               {run.status === "running" ? (

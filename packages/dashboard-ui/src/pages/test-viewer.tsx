@@ -109,7 +109,12 @@ type TestViewerView = typeof VALID_TEST_VIEWS[number]
 function MemberOutcomeBadge({ run }: { run: TestHistoryRun }) {
   const status = memberStatus(run.status, run.memberOutcome)
   if (status === null) return <span className="text-muted-foreground">{"\u2014"}</span>
-  return <RunStatusBadge status={status} />
+  return (
+    <RunStatusBadge
+      status={status}
+      className="data-[outcome-qualifier]:relative data-[outcome-qualifier]:z-10"
+    />
+  )
 }
 
 function RunHistoryTable({

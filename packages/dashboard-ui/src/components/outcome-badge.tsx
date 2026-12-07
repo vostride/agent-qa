@@ -20,6 +20,7 @@ export interface OutcomeBadgeProps extends Omit<React.ComponentProps<"span">, "c
   hint?: readonly string[]
   side?: React.ComponentProps<typeof TooltipContent>["side"]
   align?: React.ComponentProps<typeof TooltipContent>["align"]
+  focusable?: boolean
 }
 
 export function OutcomeBadge({
@@ -30,6 +31,7 @@ export function OutcomeBadge({
   className,
   side,
   align,
+  focusable = true,
   ...rest
 }: OutcomeBadgeProps) {
   const { t } = useTranslation()
@@ -56,7 +58,7 @@ export function OutcomeBadge({
         <TooltipTrigger asChild>
           <Badge
             data-slot="badge"
-            tabIndex={0}
+            tabIndex={focusable ? 0 : undefined}
             {...look}
             {...rest}
             data-outcome-qualifier={qualifier}

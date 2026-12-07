@@ -261,7 +261,7 @@ const buildColumns = (t: TFunction): ColumnDef<typeof testsTableFeatures, TestRo
         >
           {row.original.lastRunStatus === null
             ? <span className="text-muted-foreground">{"\u2014"}</span>
-            : <RunStatusBadge status={row.original.lastRunStatus} />}
+            : <RunStatusBadge status={row.original.lastRunStatus} focusable={false} />}
           <span className="whitespace-normal break-words text-xs leading-snug text-muted-foreground">
             {formatDate(getRunTimestamp(row.original.lastRun))}
           </span>

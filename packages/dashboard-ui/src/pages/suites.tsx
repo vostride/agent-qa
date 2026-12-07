@@ -367,7 +367,7 @@ export default function SuitesPage() {
             className="relative z-10 flex w-full flex-col items-end gap-1 rounded-sm text-right focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
             onClick={(event) => event.stopPropagation()}
           >
-            <RunStatusBadge status={row.original.lastRun.status} />
+            <RunStatusBadge status={row.original.lastRun.status} focusable={false} />
             <span className="whitespace-normal break-words text-xs leading-snug text-muted-foreground">
               {formatDate(getRunTimestamp(row.original.lastRun))}
             </span>
