@@ -26,6 +26,7 @@ export async function observeStaleBinding(
       screenshot: asked?.screenshot,
       deadline: context.deadline,
       signal: context.signal,
+      secretRedactor: context.secretRedactor,
     },
     nextId,
   )
