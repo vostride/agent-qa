@@ -2,8 +2,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { LanguageModel } from 'ai'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
+import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import type { PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
-import type { TestRetryScheduledPayload } from '@vostride/agent-qa-schema'
+import type { ScreenState, TestRetryScheduledPayload } from '@vostride/agent-qa-schema'
 import type { EarlierAttempt, StepResult, TestResult } from '../../result.js'
 import type { EvidenceArtifactStorePort, LoopPorts } from '../../loop/ports.js'
 import type { StepContext, VariableExtractor } from '../../loop/types.js'
@@ -131,6 +132,19 @@ function baseConfig(overrides: Partial<MemberRunConfig> = {}): MemberRunConfig {
     abortSignal: new AbortController().signal,
     ...overrides,
   })
+}
+
+const CAPTURE_SECRET = 'opal-harbour-71'
+const CAPTURE_MARKER = '[secret:VAULT_CODE]'
+
+function captureRedactor(): SecretRedactor {
+  return new SecretRedactor(new SecretStore({ VAULT_CODE: CAPTURE_SECRET }))
+}
+
+function screenWithSecretValue(): ScreenState {
+  const base = makeScreenState()
+  const [field, ...rest] = base.elements
+  return { ...base, elements: [{ ...field, value: CAPTURE_SECRET }, ...rest] }
 }
 
 function member(overrides: Partial<MemberTest> = {}): MemberTest {
@@ -885,6 +899,51 @@ describe('runMemberTest — per-test responsibilities', () => {
       }),
     )
     expect(result.steps[0].capturedVariables).toEqual({ CODE: 'ZZ99' })
+  })
+
+  it('a selector capture returns the value as observed, a declared secret too', async () => {
+    const rec = recordingExecuteStep([stepResult(), stepResult()])
+    const result = await runMemberTest(
+      member({
+        steps: [
+          {
+            step: 'Read the code',
+            capture: { variable: 'CODE', method: 'selector', selector: 'Email' },
+          },
+          'Type {{env:CODE}} into the form',
+        ],
+      }),
+      baseConfig({
+        executeStep: rec.fn,
+        adapter: makeAdapter({ async observe() { return screenWithSecretValue() } }),
+        secretRedactor: captureRedactor(),
+      }),
+    )
+    expect(rec.instructions[1]).toBe(`Type ${CAPTURE_SECRET} into the form`)
+    expect(result.steps[0].capturedVariables).toEqual({ CODE: CAPTURE_MARKER })
+  })
+
+  it('a capture read by a model is handed the screen with its values masked', async () => {
+    const rec = recordingExecuteStep([stepResult()])
+    const screens: ScreenState[] = []
+    const extractorFactory = vi.fn(() => ({
+      async extract(_input, screen) {
+        screens.push(screen)
+        return { success: true, variableName: 'CODE', value: 'read', reasoning: 'ok' }
+      },
+    }) as VariableExtractor)
+    await runMemberTest(
+      member({ steps: [{ step: 'Read the code', capture: { variable: 'CODE', method: 'ai' } }] }),
+      baseConfig({
+        executeStep: rec.fn,
+        extractorFactory,
+        adapter: makeAdapter({ async observe() { return screenWithSecretValue() } }),
+        secretRedactor: captureRedactor(),
+      }),
+    )
+    expect(screens).toHaveLength(1)
+    expect(screens[0].elements[0].value).toBe(CAPTURE_MARKER)
+    expect(JSON.stringify(screens[0])).not.toContain(CAPTURE_SECRET)
   })
 
   it('drains device logs and threads previousSteps into later step context', async () => {

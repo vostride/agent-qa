@@ -41,7 +41,7 @@ export class ExplicitExtractor implements VariableExtractor {
     )
 
     if (match) {
-      const value = match.value ?? match.name
+      const value = match.value !== undefined && match.value !== '' ? match.value : match.name
       return {
         success: true,
         variableName: input.variableName,
