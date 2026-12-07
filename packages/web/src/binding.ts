@@ -1,10 +1,11 @@
-// A default-mode or sub-locator snapshot replaces Playwright's ref map and unbinds every ref.
+// The binding check re-captures through the one snapshot owner: a default-mode or sub-locator
+// snapshot taken anywhere else would replace Playwright's ref map and unbind every ref.
 
 import type { JSHandle, Page } from 'playwright-core'
 import type { ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import { buildScreenState, rowTextOf, sameRow } from '@vostride/agent-qa-ctrl'
-import { parseAriaSnapshot } from './observer.js'
-import { hideAgentQaElements, restoreAgentQaElements } from './page/overlays.js'
+import { recaptureTree } from './observation.js'
+import type { SnapshotOptions } from './observation.js'
 import type { RefMap } from './types.js'
 
 export type BindingOutcome =
@@ -21,13 +22,6 @@ export interface ObservationEpoch {
   document: JSHandle
 }
 
-export interface SnapshotRootOptions {
-  /** The first attempt's bound; absent means Playwright's default and no retry. */
-  timeoutMs?: number
-  /** The bound of the one retry after a TimeoutError on the first attempt. */
-  retryTimeoutMs?: number
-}
-
 type BindingEntry = RefMap[string]
 
 // The action lanes that name an observed element; each is re-checked before dispatch.
@@ -40,25 +34,6 @@ const WHAT_CHANGED: Record<BindingOutcome, string> = {
   'frame-detached': 'the frame that held the observed element is gone',
   'binding-lost': 'the observed element is no longer on the page',
   'binding-changed': 'the observed element now has a different role, name or row',
-}
-
-/** The page's `:root` ai-mode snapshot with overlays hidden, always restoring them. */
-export async function snapshotRoot(page: Page, options: SnapshotRootOptions = {}): Promise<string> {
-  const { timeoutMs, retryTimeoutMs } = options
-  await page.evaluate(hideAgentQaElements)
-  try {
-    if (timeoutMs === undefined) return await page.locator(':root').ariaSnapshot({ mode: 'ai' })
-    return await page.locator(':root').ariaSnapshot({ mode: 'ai', timeout: timeoutMs })
-      .catch((error: unknown) => {
-        if (!(error instanceof Error && error.name === 'TimeoutError')) throw error
-        return page.locator(':root').ariaSnapshot({
-          mode: 'ai',
-          ...(retryTimeoutMs !== undefined ? { timeout: retryTimeoutMs } : {}),
-        })
-      })
-  } finally {
-    await page.evaluate(restoreAgentQaElements)
-  }
 }
 
 /** The page's current main-frame document; it is destroyed when the page loads a new one. */
@@ -112,12 +87,12 @@ export async function checkBinding(
   page: Page,
   epoch: ObservationEpoch | undefined,
   entry: BindingEntry,
-  snapshot?: SnapshotRootOptions,
+  snapshot?: SnapshotOptions,
 ): Promise<BindingCheck> {
   const document = await checkDocument(page, epoch)
   if (document.outcome !== 'ok') return document
 
-  const { nodes, nativeRefs } = parseAriaSnapshot(await snapshotRoot(page, snapshot))
+  const { nodes, nativeRefs } = await recaptureTree(page, snapshot)
   const index = nativeRefs.indexOf(entry.nativeRef)
   if (index < 0) {
     const detached = await frameDetached(page, entry)

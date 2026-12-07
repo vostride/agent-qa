@@ -49,3 +49,15 @@ export async function observeTree(
   const read = await readFrames(page, listFrameNodes(snapshot), { timeoutMs: options.timeoutMs })
   return { ...readSnapshotTree(snapshot, read.facts), frames: read.frames }
 }
+
+/**
+ * The re-capture before dispatch: the tree alone, with no boxes and no page read. Names, rows and
+ * order are the observation's, since the reader never takes them from the page's facts.
+ */
+export async function recaptureTree(
+  page: Page,
+  options: Pick<SnapshotOptions, 'timeoutMs' | 'retryTimeoutMs'> = {},
+): Promise<ReturnType<typeof readSnapshotTree>> {
+  const { timeoutMs, retryTimeoutMs } = options
+  return readSnapshotTree(await takeSnapshot(page, { timeoutMs, retryTimeoutMs }))
+}

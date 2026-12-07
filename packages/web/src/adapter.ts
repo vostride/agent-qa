@@ -43,9 +43,11 @@ import {
   RemoteRefusalError,
 } from '@vostride/agent-qa-ctrl/adapter'
 import { buildScreenState } from '@vostride/agent-qa-ctrl'
-import type { ScreenState } from '@vostride/agent-qa-schema'
+import type { ObservedNode, ScreenState } from '@vostride/agent-qa-schema'
 import { convertKeysForPlatform, isMacPlatform } from '@vostride/agent-qa-ctrl'
-import { parseAriaSnapshot, enrichWebNodes, captureWebScroll } from './observer.js'
+import { captureWebScroll } from './observer.js'
+import { observeTree } from './observation.js'
+import type { SnapshotOptions } from './observation.js'
 import { ElementResolver, buildRefMap } from './element-resolver.js'
 import {
   bindingRefusal,
@@ -54,9 +56,8 @@ import {
   checkDocument,
   disposeEpoch,
   laneRefs,
-  snapshotRoot,
 } from './binding.js'
-import type { ObservationEpoch, SnapshotRootOptions } from './binding.js'
+import type { ObservationEpoch } from './binding.js'
 import { validateAction } from './action-validator.js'
 import { waitForPageReady } from './smart-wait.js'
 import { runWebFillCompound, runWebScrollCompound, webOpenAppError } from './compound-web.js'
@@ -91,7 +92,7 @@ interface PageLogBuffers {
 export const OBSERVE_SNAPSHOT_TIMEOUT_MS = 5_000
 /** The bound a main-frame snapshot gets after it outlasts the short one: Playwright's default. */
 export const OBSERVE_SNAPSHOT_RETRY_TIMEOUT_MS = 30_000
-const OBSERVE_SNAPSHOT: SnapshotRootOptions = {
+const OBSERVE_SNAPSHOT: SnapshotOptions = {
   timeoutMs: OBSERVE_SNAPSHOT_TIMEOUT_MS,
   retryTimeoutMs: OBSERVE_SNAPSHOT_RETRY_TIMEOUT_MS,
 }
@@ -325,6 +326,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   // Adapter-private: observe returns only the `ScreenState`, never the native binding.
   private lastRefs: RefMap = {}
   private epoch: ObservationEpoch | undefined
+  private readonly fullTrees = new WeakMap<ScreenState, readonly ObservedNode[]>()
   private pageLogBuffers = new Map<Page, PageLogBuffers>()
   private logCaptureConfig: { console: boolean; network: boolean } = { console: true, network: true }
   private navigationTimeoutMs = DEFAULT_NAVIGATION_TIMEOUT_MS
@@ -1447,14 +1449,15 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     }
   }
 
-  private async observeDocument(page: Page): Promise<ScreenState> {
-    // The snapshot's native `[ref=eN]` handles are adapter-private; aria-ref locators use them.
-    const ariaTree = await snapshotRoot(page, OBSERVE_SNAPSHOT)
+  // The whole snapshot tree read for a state this adapter returned, keyed on that very object.
+  fullTreeOf(state: ScreenState): readonly ObservedNode[] | undefined {
+    return this.fullTrees.get(state)
+  }
 
-    const { nodes, nativeRefs, inChildFrame } = parseAriaSnapshot(ariaTree)
-    if (nodes.length > 0) {
-      await enrichWebNodes(page, nodes, nativeRefs)
-    }
+  private async observeDocument(page: Page): Promise<ScreenState> {
+    // One JSON snapshot and one page read per frame; the snapshot's native refs stay
+    // adapter-private, for the aria-ref locators.
+    const { nodes, nativeRefs, inChildFrame, fullTree } = await observeTree(page, OBSERVE_SNAPSHOT)
     const { viewport, scroll } = await captureWebScroll(page)
 
     // The shared runner builder mints refs, normalizes names, and assembles the schema
@@ -1470,6 +1473,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     })
 
     this.lastRefs = buildRefMap(binding, nodes, nativeRefs, state.elements, inChildFrame)
+    this.fullTrees.set(state, fullTree)
     return state
   }
 

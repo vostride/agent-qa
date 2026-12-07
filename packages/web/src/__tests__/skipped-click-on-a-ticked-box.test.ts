@@ -1,9 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { buildScreenState, createCtrlSession } from '@vostride/agent-qa-ctrl'
-import type { Action } from '@vostride/agent-qa-schema'
+import { createCtrlSession } from '@vostride/agent-qa-ctrl'
+import type { Action, ObservedNode } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
-import { takeSnapshot } from '../observation.js'
-import { readSnapshotTree } from '../tree-reader.js'
 
 const TICKED_BOX_PAGE = `<!doctype html><html><body><main>
   <label><input type="checkbox" id="terms" checked> Accept the terms</label>
@@ -34,25 +32,24 @@ async function withContent(html: string): Promise<WebPlatformAdapter> {
   return created
 }
 
+function nodesOf(tree: readonly (ObservedNode | string)[]): ObservedNode[] {
+  return tree.flatMap((node) =>
+    typeof node === 'string' ? [] : [node, ...nodesOf(node.children ?? [])],
+  )
+}
+
 describe('a click that asks for a state the page already shows', () => {
   it('a click on a box that is already ticked is skipped', async () => {
     const web = await withContent(TICKED_BOX_PAGE)
     const page = web.getPage()!
+    const session = createCtrlSession(web)
 
-    const { nodes } = readSnapshotTree(await takeSnapshot(page, { boxes: true }))
-    const { state: screen } = buildScreenState({
-      platform: 'web',
-      nodes,
-      viewport: { width: 1280, height: 720 },
-      scroll: { offsetX: 0, offsetY: 0, contentWidth: 1280, contentHeight: 720 },
-      coordSpace: 'viewport',
-      timestamp: 1_700_000_000_000,
-    })
+    const { state: screen } = await session.observe()
     const box = screen.elements.find(e => e.role === 'checkbox' && e.name === 'Accept the terms')
     expect(box?.state.checked).toBe(true)
 
     const action = { type: 'click', ref: box!.ref, desiredState: 'checked' } as Action
-    const result = await createCtrlSession(web).dispatch(action, { decidedBy: 'caller', screen })
+    const result = await session.dispatch(action, { decidedBy: 'caller', screen })
 
     expect(result.status).toBe('no-op')
     expect(result.result.metadata?.idempotentNoop).toMatchObject({
@@ -63,5 +60,17 @@ describe('a click that asks for a state the page already shows', () => {
       () => (globalThis as unknown as { __clicks: number }).__clicks,
     )
     expect(clicks).toBe(0)
+  })
+
+  it('the observation carries the whole tree, with a node for the box', async () => {
+    const web = await withContent(TICKED_BOX_PAGE)
+
+    const { fullTree } = await createCtrlSession(web).observe()
+
+    expect(fullTree).toBeDefined()
+    const box = nodesOf(fullTree ?? []).find(
+      (node) => node.role === 'checkbox' && node.name === 'Accept the terms',
+    )
+    expect(box?.checked).toBe(true)
   })
 })

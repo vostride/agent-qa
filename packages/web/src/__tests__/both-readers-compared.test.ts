@@ -5,7 +5,6 @@ import { buildScreenState } from '@vostride/agent-qa-ctrl'
 import type { InterimNode } from '@vostride/agent-qa-ctrl'
 import { screenIdentityHash } from '@vostride/agent-qa-schema'
 import type { ScreenState } from '@vostride/agent-qa-schema'
-import { snapshotRoot } from '../binding.js'
 import { takeSnapshot } from '../observation.js'
 import { captureWebScroll, enrichWebNodes, parseAriaSnapshot } from '../observer.js'
 import { readSnapshotTree } from '../tree-reader.js'
@@ -78,7 +77,7 @@ async function open(name: ReaderPageName): Promise<Page> {
 }
 
 async function readBoth(tab: Page): Promise<Omit<Compared, 'tab'>> {
-  const parsed = parseAriaSnapshot(await snapshotRoot(tab))
+  const parsed = parseAriaSnapshot(await tab.locator(':root').ariaSnapshot({ mode: 'ai' }))
   const old = structuredClone(parsed)
   await enrichWebNodes(tab, parsed.nodes, parsed.nativeRefs)
   const next = readSnapshotTree(await takeSnapshot(tab, { boxes: true }))

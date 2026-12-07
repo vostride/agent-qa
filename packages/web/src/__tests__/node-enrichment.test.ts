@@ -2,7 +2,6 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { chromium } from 'playwright-core'
 import type { Browser, BrowserContext, Page } from 'playwright-core'
 import type { InterimNode } from '@vostride/agent-qa-runner'
-import { snapshotRoot } from '../binding.js'
 import { enrichWebNodes, parseAriaSnapshot } from '../observer.js'
 
 const CHECKOUT = `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
@@ -47,7 +46,8 @@ async function observed(): Promise<{
   context = await browser.newContext({ viewport: { width: 800, height: 600 } })
   const tab = await context.newPage()
   await tab.setContent(CHECKOUT)
-  const { nodes, nativeRefs } = parseAriaSnapshot(await snapshotRoot(tab))
+  const yaml = await tab.locator(':root').ariaSnapshot({ mode: 'ai' })
+  const { nodes, nativeRefs } = parseAriaSnapshot(yaml)
   return { tab, nodes, nativeRefs }
 }
 
