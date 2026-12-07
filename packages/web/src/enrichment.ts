@@ -21,7 +21,7 @@ const FLAG_ATTRIBUTES = ['ariaChecked', 'ariaPressed', 'ariaExpanded', 'ariaSele
 const FLAGS = ['checked', 'indeterminate', 'selected', 'open'] as const
 
 // What the page read gave for one node. A field that is absent was not read or not given.
-export interface NodeFacts {
+interface NodeFacts {
   tag?: string
   inputType?: string
   autocomplete?: string[]
@@ -48,7 +48,7 @@ export interface NodeFacts {
   open?: boolean
 }
 
-export interface FrameReadCount {
+interface FrameReadCount {
   nodes: number
   matched: number
   // False when the frame has no native ref to carry the read into it, or no node.
