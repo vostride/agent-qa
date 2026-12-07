@@ -125,6 +125,7 @@ describe('a no-op', () => {
       labels: {},
       attributes: {},
       value: SECRET,
+      selectedOptions: [{ label: SECRET, value: 'token-option' }],
     }
 
     const dispatched = await session.dispatch(
@@ -154,6 +155,7 @@ describe('a no-op', () => {
       labels: {},
       attributes: {},
       value: 'red',
+      selectedOptions: [{ label: 'red', value: 'colour-red' }],
     }
 
     const dispatched = await session.dispatch(

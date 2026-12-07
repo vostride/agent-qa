@@ -62,6 +62,24 @@ function action(verb: string, description: string, schema: z.ZodType, meta: Acti
 const desiredStateSchema = z.enum(['checked', 'unchecked', 'selected', 'unselected']).optional()
   .describe('For toggles/checkboxes/pickers — the state this tap should ensure; the executor skips the gesture when the element already persists this state. Omit for plain taps.')
 
+const clickDesiredStateSchema = z
+  .enum([
+    'checked',
+    'unchecked',
+    'selected',
+    'unselected',
+    'expanded',
+    'collapsed',
+    'pressed',
+    'unpressed',
+  ])
+  .optional()
+  .describe(
+    'For checkboxes, radios, switches, tabs, options, expandable sections and toggle buttons — ' +
+      'the state this click should ensure. The click is skipped when the observation already ' +
+      'reads that state, and sent when the state was not read. Omit for plain clicks.',
+  )
+
 export const fillSchema = z.object({
   ref: optionalRef(`Input field ${CURRENT_SCREEN_REF_DESCRIPTION}`),
   target: targetSibling('input field to fill'),
@@ -429,7 +447,7 @@ export const ACTION_DEFINITIONS: ToolDefinition[] = [
     target: targetSibling('element to click'),
     elementDescription: ELEMENT_DESCRIPTION_SCHEMA,
     clickDelay: z.number().optional().describe('Omit when there is no requested delay. Only provide a positive value when the user explicitly asks for a delay.'),
-    desiredState: desiredStateSchema,
+    desiredState: clickDesiredStateSchema,
   }).strict()),
 
   action('fill', 'Fill text into an input field', fillSchema, { destructive: true }),
