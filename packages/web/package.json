@@ -46,12 +46,12 @@
     "NOTICE.md"
   ],
   "scripts": {
-    "build": "tsdown",
+    "build": "tsc -b src/page && tsdown",
     "dev": "tsdown --watch",
     "smoke:dashboard": "node ./scripts/dashboard-smoke.mjs",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
-    "clean": "rm -rf dist .turbo"
+    "typecheck": "tsc -b src/page && tsc --noEmit",
+    "clean": "rm -rf dist .turbo .page-types"
   },
   "dependencies": {
     "@axe-core/playwright": "4.14.0",
