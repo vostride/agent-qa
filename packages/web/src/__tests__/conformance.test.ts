@@ -1,19 +1,30 @@
 import { describe, it, expect } from 'vitest'
 import { buildScreenState, screenConformanceCases, type ConformanceInput } from '@vostride/agent-qa-runner'
-import { parseAriaSnapshot } from '../observer.js'
+import { readSnapshotTree } from '../tree-reader.js'
 
-// An ai-mode snapshot fixture (reuses the observer.test.ts shapes): nested nav + a
-// form region, each row annotated with a native [ref=eN] handle.
+// An ai-mode JSON snapshot: a navigation and a form region, each node with its native ref.
 const WEB_SNAPSHOT = [
-  '- navigation "Main" [ref=e1]',
-  '  - link "Home" [ref=e2]',
-  '  - link "About" [ref=e3]',
-  '  - button "Login" [ref=e4]',
-  '- region "Content" [ref=e5]',
-  '  - textbox "Email" [ref=e6]',
-  '  - textbox "Password" [ref=e7]',
-  '  - button "Sign In" [ref=e8]',
-].join('\n')
+  {
+    role: 'navigation',
+    name: 'Main',
+    ref: 'e1',
+    children: [
+      { role: 'link', name: 'Home', ref: 'e2' },
+      { role: 'link', name: 'About', ref: 'e3' },
+      { role: 'button', name: 'Login', ref: 'e4' },
+    ],
+  },
+  {
+    role: 'region',
+    name: 'Content',
+    ref: 'e5',
+    children: [
+      { role: 'textbox', name: 'Email', ref: 'e6' },
+      { role: 'textbox', name: 'Password', ref: 'e7' },
+      { role: 'button', name: 'Sign In', ref: 'e8' },
+    ],
+  },
+]
 
 // Only these nodes get bounds; best-effort web enrichment leaves the rest boundsless.
 const ENRICHED_INDICES = new Set([1, 3, 5, 7])
@@ -23,7 +34,7 @@ const ENRICHED_INDICES = new Set([1, 3, 5, 7])
 const FIXED_TIMESTAMP = 1_700_000_000_000
 
 function makeWebInput(): ConformanceInput {
-  const { nodes } = parseAriaSnapshot(WEB_SNAPSHOT)
+  const { nodes } = readSnapshotTree(WEB_SNAPSHOT)
   nodes.forEach((node, i) => {
     if (ENRICHED_INDICES.has(i)) {
       node.bounds = { x: i * 10, y: i * 20, width: 120, height: 32 }
