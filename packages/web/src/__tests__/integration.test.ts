@@ -72,9 +72,10 @@ const mockAriaSnapshotFn = vi.fn().mockResolvedValue(REALISTIC_ARIA_TREE)
 // page.locator('aria-ref=eN'): the observed element's locator.
 const mockAriaRefLocatorFn = vi.fn().mockReturnValue(createMockLocator())
 
-// The page answers the ai snapshot (observe and the pre-dispatch binding check); every locator
-// is an aria-ref locator.
+// The root's locator answers the ai snapshot (observe and the pre-dispatch binding check); every
+// other locator is an aria-ref locator.
 function pageLocator(selector: string) {
+  if (selector === ':root') return { ariaSnapshotJSON: mockAriaSnapshotFn }
   return mockAriaRefLocatorFn(selector)
 }
 
@@ -99,7 +100,6 @@ const mockPage = {
   waitForLoadState: mockWaitForLoadStateFn,
   close: mockPageCloseFn,
   locator: vi.fn(pageLocator),
-  ariaSnapshotJSON: mockAriaSnapshotFn,
   evaluateHandle: vi.fn(async () => documentHandle()),
   on: vi.fn(),
   url: vi.fn().mockReturnValue('https://example.com'),
