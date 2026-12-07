@@ -50,7 +50,7 @@
     "dev": "tsdown --watch",
     "smoke:dashboard": "node ./scripts/dashboard-smoke.mjs",
     "test": "vitest run",
-    "typecheck": "tsc -b src/page && tsc --noEmit",
+    "typecheck": "tsc -b src/page && tsc -p tsconfig.page-types.json && tsc --noEmit",
     "clean": "rm -rf dist .turbo .page-types"
   },
   "dependencies": {
