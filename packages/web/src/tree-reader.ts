@@ -21,6 +21,11 @@ const CONTENT_ROLES = new Set([
   'progressbar', 'tabpanel', 'row', 'dialog', 'alertdialog',
 ])
 
+// Whether a node of this role becomes one of the observation's elements.
+export function becomesElement(role: string): boolean {
+  return INTERACTIVE_ROLES.has(role) || CONTENT_ROLES.has(role)
+}
+
 // Playwright leaves these unnamed when every child that names them is a node of its own.
 const NAME_FROM_CONTENT_ROLES = new Set([
   'heading', 'button', 'link', 'cell', 'gridcell', 'row', 'columnheader', 'rowheader', 'tab',
@@ -273,6 +278,14 @@ export interface FrameNode {
   role: string
   name?: string
   box?: { x: number; y: number; width: number; height: number }
+  // Only for a node with a native ref and an all-zero box: that ref, and the index in its frame's
+  // nodes of the first node under it whose box is not all zero.
+  ref?: string
+  descendant?: number
+}
+
+function allZero(box: FrameNode['box']): boolean {
+  return box !== undefined && box.x === 0 && box.y === 0 && box.width === 0 && box.height === 0
 }
 
 export interface SnapshotFrame {
@@ -296,6 +309,7 @@ export function listFrameNodes(snapshot: unknown): SnapshotFrame[] {
     if (name !== undefined) node.name = name
     const box = boundsOf(value.box)
     if (box !== undefined) node.box = box
+    const at = frame.nodes.length
     frame.nodes.push(node)
     const ref = stringField(value.ref)
     if (frame.ref === undefined && ref !== undefined) frame.ref = ref
@@ -309,6 +323,17 @@ export function listFrameNodes(snapshot: unknown): SnapshotFrame[] {
       value.children.forEach((child: unknown, i) => {
         visit(child, `${key}.${String(i)}`, childFrame)
       })
+    }
+    if (ref !== undefined && allZero(box)) {
+      node.ref = ref
+      // The nodes after this one in its frame's list, up to the end, are the ones under it.
+      for (let d = at + 1; d < frame.nodes.length; d++) {
+        const under = frame.nodes[d].box
+        if (under !== undefined && !allZero(under)) {
+          node.descendant = d
+          break
+        }
+      }
     }
   }
 

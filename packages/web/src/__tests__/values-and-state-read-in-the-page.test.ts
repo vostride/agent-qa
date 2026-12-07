@@ -461,6 +461,91 @@ second</textarea>
   })
 })
 
+describe('a node with a native ref and no box of its own', () => {
+  it('a display:contents control whose content is text only reads its own labels, its enabled and the visible of an element with no box', async () => {
+    const tab = await open(`
+      <button type="button" style="display:contents" data-testid="contents-pay" title="Pay now">Pay</button>`)
+
+    const { nodes } = await observeTree(tab, BOUNDS)
+
+    expect(find(nodes, 'button', 'Pay')).toEqual({
+      role: 'button',
+      name: 'Pay',
+      state: { enabled: true, focused: false, visible: false },
+      labels: { testId: 'contents-pay', title: 'Pay now' },
+    })
+  })
+
+  it('a display:contents button after a hidden one reads its own pressed, never the hidden one\'s', async () => {
+    const tab = await open(`
+      <button type="button" hidden aria-pressed="true">First</button>
+      <button type="button" style="display:contents" aria-pressed="false">Second</button>`)
+
+    const { nodes } = await observeTree(tab, BOUNDS)
+
+    expect(find(nodes, 'button', 'Second').state).toEqual({
+      enabled: true,
+      focused: false,
+      visible: false,
+      pressed: false,
+    })
+  })
+
+  it('each display:contents row of a grid reads its own data-testid through its cells', async () => {
+    const tab = await open(`
+      <div role="grid" aria-label="Orders" style="display:grid;grid-template-columns:100px 100px">
+        <div role="row" style="display:contents" data-testid="row-one">
+          <div role="gridcell">A1</div><div role="gridcell">B1</div>
+        </div>
+        <div role="row" style="display:contents" data-testid="row-two">
+          <div role="gridcell">A2</div><div role="gridcell">B2</div>
+        </div>
+      </div>`)
+
+    const { nodes } = await observeTree(tab, BOUNDS)
+
+    const rows = nodes.filter((node) => node.role === 'row')
+    expect(rows.map(({ labels, state }) => ({ labels, state }))).toEqual([
+      { labels: { testId: 'row-one' }, state: { enabled: true, focused: false, visible: false } },
+      { labels: { testId: 'row-two' }, state: { enabled: true, focused: false, visible: false } },
+    ])
+  })
+
+  it('a display:contents tab in a shadow root, inside a display:contents host, reads its own data-testid and never its host\'s', async () => {
+    const tab = await open(`
+      <div id="host" style="display:contents" data-testid="tab-host"><span role="img" aria-label="star" style="display:inline-block;width:10px;height:10px"></span></div>
+      <script>
+        document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML =
+          '<div role="tab" style="display:contents" data-testid="shadow-tab">Starred <slot></slot></div>'
+      </script>`)
+
+    const { nodes } = await observeTree(tab, BOUNDS)
+
+    const tabs = nodes.filter((node) => node.role === 'tab')
+    expect(tabs.map((node) => node.labels)).toEqual([{ testId: 'shadow-tab' }])
+  })
+
+  it("a closed select's options carry no label and no state the page gave, beside a display:contents control that carries its own", async () => {
+    const tab = await open(`
+      <select aria-label="Size"><option>Small</option><option selected>Large</option></select>
+      <a href="#more" style="display:contents" data-testid="contents-more">More</a>`)
+
+    const { nodes } = await observeTree(tab, BOUNDS)
+
+    expect([find(nodes, 'option', 'Small'), find(nodes, 'option', 'Large')]).toEqual([
+      { role: 'option', name: 'Small', parentIndex: 0 },
+      {
+        role: 'option',
+        name: 'Large',
+        parentIndex: 0,
+        attributes: { selected: 'true' },
+        state: { selected: true },
+      },
+    ])
+    expect(find(nodes, 'link', 'More').labels).toEqual({ testId: 'contents-more' })
+  })
+})
+
 // The nodes of the whole tree with this role, in order.
 function observedOf(nodes: readonly (ObservedNode | string)[], role: string): ObservedNode[] {
   return nodes.flatMap((node) => {
