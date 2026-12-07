@@ -27,16 +27,20 @@ export function desiredStateSatisfied(
     switch (action.desiredState) {
       case 'checked':
       case 'selected':
-        return element.state.checked === true ? { currentState: 'checked' } : undefined
+        return element.state.checked === true
+          ? { currentState: 'checked', property: 'checked' }
+          : undefined
       case 'unchecked':
       case 'unselected':
-        return element.state.checked === false ? { currentState: 'unchecked' } : undefined
+        return element.state.checked === false
+          ? { currentState: 'unchecked', property: 'checked' }
+          : undefined
     }
   }
 
   if (PICKER_TYPES.has(action.type) && action.value !== undefined) {
     if (element.value !== undefined && element.value === action.value) {
-      return { currentState: element.value }
+      return { currentState: element.value, property: 'value' }
     }
   }
 

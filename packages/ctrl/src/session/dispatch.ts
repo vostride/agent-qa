@@ -270,6 +270,7 @@ async function route(
 }
 
 // Judged on the settled screen handed in, never a live probe; no screen means no judgement.
+// A value the skip read is written masked.
 async function dispatchAction(
   adapter: PlatformAdapter,
   action: Action,
@@ -279,9 +280,15 @@ async function dispatchAction(
     ? desiredStateSatisfied(action, context.screen)
     : undefined
   if (noop !== undefined) {
+    const currentState = noop.property === 'value'
+      ? redactSecretValue(noop.currentState, context.secretRedactor)
+      : noop.currentState
     return {
       status: 'no-op',
-      result: { success: false, metadata: { idempotentNoop: { ...noop, inputSent: false } } },
+      result: {
+        success: false,
+        metadata: { idempotentNoop: { ...noop, currentState, inputSent: false } },
+      },
     }
   }
   return (await send(adapter, action, context)).verdict
