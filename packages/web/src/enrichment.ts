@@ -1,5 +1,7 @@
 // The page read: one evaluate per frame, which finds each snapshot node's element by order, box
-// and role, and reads what the tree leaves out. What comes back is narrowed field by field.
+// and role, and reads what the tree leaves out, and one more call for each kept node that has a
+// native ref, no box and nothing located inside it, read through its own ref. What comes back is
+// narrowed field by field.
 
 import type { Page } from 'playwright-core'
 import type { ElementLabels, SelectedOption } from '@vostride/agent-qa-schema'
@@ -14,6 +16,7 @@ import {
 } from './coerce.js'
 import { readFrame } from './page/read-frame.js'
 import type { ReadFramePayload } from './page/read-frame.js'
+import { becomesElement } from './tree-reader.js'
 import type { SnapshotFrame } from './tree-reader.js'
 
 const LIMIT_KEYS = ['valuenow', 'valuemin', 'valuemax'] as const
@@ -54,6 +57,8 @@ interface FrameReadCount {
   // False when the frame has no native ref to carry the read into it, or no node.
   reached: boolean
   failed: boolean
+  // The lookups by a node's own ref, present when the frame made any.
+  lookups?: number
 }
 
 export interface FramesRead {
@@ -135,7 +140,9 @@ function factsOf(record: object): NodeFacts {
 }
 
 // Reads every frame at once, one evaluate each: the main frame at the page, a child frame
-// through a locator of one of its native refs, which Playwright sends to that frame.
+// through a locator of one of its native refs, which Playwright sends to that frame. Then each
+// kept node that has a native ref, no box and nothing located inside it, and so no record, is
+// read through a locator of its own ref, a frame's lookups together.
 export async function readFrames(
   page: Page,
   frames: readonly SnapshotFrame[],
@@ -153,18 +160,19 @@ export async function readFrames(
     const ref = frame.ref
     if (frame.nodes.length === 0 || (!isMain && ref === undefined)) return count
     const payload: ReadFramePayload = {
-      nodes: frame.nodes.map((node) => ({ role: node.role, box: node.box ?? null })),
+      nodes: frame.nodes.map((node) => ({
+        role: node.role,
+        box: node.box ?? null,
+        ...(node.descendant !== undefined ? { descendant: node.descendant } : {}),
+      })),
     }
+    const bound = options.timeoutMs === undefined ? undefined : { timeout: options.timeoutMs }
     count.reached = true
     let raw: unknown
     try {
       raw = isMain || ref === undefined
         ? await page.evaluate(readFrame, payload)
-        : await page.locator('aria-ref=' + ref).evaluate(
-          readFrame,
-          payload,
-          options.timeoutMs === undefined ? undefined : { timeout: options.timeoutMs },
-        )
+        : await page.locator('aria-ref=' + ref).evaluate(readFrame, payload, bound)
     } catch {
       // The read is best-effort: a frame that fails leaves its nodes unread, and no other frame.
       count.failed = true
@@ -178,6 +186,20 @@ export async function readFrames(
       facts.set(frame.nodes[i].key, factsOf(record))
       count.matched++
     }
+
+    const unplaced = frame.nodes.filter((node) =>
+      node.ref !== undefined && becomesElement(node.role) && !facts.has(node.key))
+    if (unplaced.length > 0) count.lookups = unplaced.length
+    await Promise.all(unplaced.map(async (node) => {
+      try {
+        const own: unknown = await page.locator('aria-ref=' + String(node.ref))
+          .evaluate(readFrame, { nodes: [], handed: true }, bound)
+        const record: unknown = Array.isArray(own) ? own[0] : undefined
+        if (typeof record === 'object' && record !== null) facts.set(node.key, factsOf(record))
+      } catch {
+        // A lookup that fails leaves its node unread, as any failed read does.
+      }
+    }))
     return count
   }
 

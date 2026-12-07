@@ -67,7 +67,7 @@ function frameHolding(frames: SnapshotFrame[], role: string, name: string): Snap
   return frame
 }
 
-describe('one page read per frame', () => {
+describe('one page read per frame, and one more call for each kept node that has a native ref, no box and nothing located inside it', () => {
   it('reads a page with no iframe with exactly one page-level evaluate and no handle lookup', async () => {
     const tab = await open('names-and-rows')
     const frames = await framesOf(tab)
@@ -209,4 +209,114 @@ describe('one page read per frame', () => {
     expect(read.facts.has(keyOf(frames, 'button', 'Item 0'))).toBe(false)
     expect(read.facts.get(keyOf(frames, 'button', 'Item 1'))?.tag).toBe('button')
   })
+
+  it('reads a long closed select and a grid of display:contents rows with exactly one page-level evaluate and no lookup', async () => {
+    const options = Array.from({ length: 60 }, (_, i) => `<option>Choice ${String(i)}</option>`)
+    const rows = Array.from({ length: 20 }, (_, i) =>
+      `<div role="row" style="display:contents" data-testid="row-${String(i)}">`
+      + `<div role="gridcell">A${String(i)}</div><div role="gridcell">B${String(i)}</div></div>`)
+    const tab = await openHtml(`
+      <select aria-label="Long">${options.join('')}</select>
+      <div role="grid" aria-label="Orders" style="display:grid;grid-template-columns:100px 100px">
+        ${rows.join('')}
+      </div>`)
+    const frames = await framesOf(tab)
+    const evaluate = vi.spyOn(tab, 'evaluate')
+    const lookUp = vi.spyOn(tab, '$')
+    const locate = vi.spyOn(tab, 'locator')
+    const handle = vi.spyOn(tab, 'evaluateHandle')
+
+    const read = await readFrames(tab, frames, BOUND)
+
+    expect(evaluate).toHaveBeenCalledTimes(1)
+    expect(lookUp).not.toHaveBeenCalled()
+    expect(locate).not.toHaveBeenCalled()
+    expect(handle).not.toHaveBeenCalled()
+    const rowNodes = frames[0].nodes.filter((node) => node.role === 'row')
+    expect(rowNodes.map((node) => read.facts.get(node.key)?.labels?.testId)).toEqual(
+      Array.from({ length: 20 }, (_, i) => `row-${String(i)}`),
+    )
+  })
+
+  it('reads a text-only display:contents control by its own ref, with one page-level evaluate and one lookup', async () => {
+    const tab = await openHtml(`
+      <button type="button" data-testid="plain">Plain</button>
+      <button type="button" style="display:contents" data-testid="contents">Contents</button>`)
+    const snapshot = await takeSnapshot(tab, { boxes: true })
+    const frames = listFrameNodes(snapshot)
+    const ref = nativeRefOf(snapshot, 'button', 'Contents')
+    const evaluate = vi.spyOn(tab, 'evaluate')
+    const lookUp = vi.spyOn(tab, '$')
+    const locate = vi.spyOn(tab, 'locator')
+    const handle = vi.spyOn(tab, 'evaluateHandle')
+
+    const read = await readFrames(tab, frames, BOUND)
+
+    expect(evaluate).toHaveBeenCalledTimes(1)
+    expect(locate.mock.calls.map(([selector]) => selector)).toEqual([`aria-ref=${ref}`])
+    expect(lookUp).not.toHaveBeenCalled()
+    expect(handle).not.toHaveBeenCalled()
+    expect(read.facts.get(keyOf(frames, 'button', 'Contents'))?.labels).toEqual({
+      testId: 'contents',
+    })
+    expect(read.facts.get(keyOf(frames, 'button', 'Plain'))?.labels).toEqual({ testId: 'plain' })
+    expect(read.frames[0]).toMatchObject({ lookups: 1 })
+  })
+
+  it('leaves a node whose lookup by its own ref throws unread, and every other node as it was', async () => {
+    const tab = await openHtml(`
+      <button type="button" data-testid="plain">Plain</button>
+      <button type="button" style="display:contents" data-testid="first">First</button>
+      <button type="button" style="display:contents" data-testid="second">Second</button>`)
+    const snapshot = await takeSnapshot(tab, { boxes: true })
+    const frames = listFrameNodes(snapshot)
+    const failing = `aria-ref=${nativeRefOf(snapshot, 'button', 'First')}`
+    const locate = tab.locator.bind(tab)
+    vi.spyOn(tab, 'locator').mockImplementation((selector, options) => {
+      const found = locate(selector, options)
+      if (selector === failing) {
+        vi.spyOn(found, 'evaluate').mockRejectedValue(new Error('Element is not attached'))
+      }
+      return found
+    })
+
+    const read = await readFrames(tab, frames, BOUND)
+
+    expect(read.facts.has(keyOf(frames, 'button', 'First'))).toBe(false)
+    expect(read.facts.get(keyOf(frames, 'button', 'Second'))?.labels).toEqual({
+      testId: 'second',
+    })
+    expect(read.facts.get(keyOf(frames, 'button', 'Plain'))?.labels).toEqual({ testId: 'plain' })
+    expect(read.frames[0]).toMatchObject({ failed: false, lookups: 2 })
+  })
 })
+
+async function openHtml(body: string): Promise<Page> {
+  context = await browser.newContext({ viewport: { width: 1000, height: 800 } })
+  const tab = await context.newPage()
+  await tab.setContent(
+    `<!doctype html><html><head><meta charset="utf-8"></head><body>${body}</body></html>`,
+  )
+  return tab
+}
+
+// The native ref Playwright's snapshot gives the one node of this role and name.
+function nativeRefOf(snapshot: unknown, role: string, name: string): string {
+  const found: string[] = []
+  const visit = (value: unknown): void => {
+    if (typeof value !== 'object' || value === null) return
+    const ref: unknown = Reflect.get(value, 'ref')
+    if (
+      Reflect.get(value, 'role') === role && Reflect.get(value, 'name') === name
+      && typeof ref === 'string'
+    ) {
+      found.push(ref)
+    }
+    const children: unknown = Reflect.get(value, 'children')
+    if (Array.isArray(children)) children.forEach(visit)
+  }
+  if (Array.isArray(snapshot)) snapshot.forEach(visit)
+  else visit(snapshot)
+  if (found.length !== 1) throw new Error(`expected one ${role} "${name}" with a native ref`)
+  return found[0]
+}

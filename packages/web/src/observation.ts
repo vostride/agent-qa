@@ -38,8 +38,9 @@ export async function takeSnapshot(page: Page, options: SnapshotOptions = {}): P
   }
 }
 
-// The observation's tree: the snapshot with boxes, one page read per frame and the reader, with
-// the read's count per frame beside it. A page read that fails leaves its nodes unread; only the
+// The observation's tree: the snapshot with boxes, one page read per frame, one more call for each
+// kept node that has a native ref, no box and nothing located inside it, and the reader, with the
+// read's count per frame beside it. A page read that fails leaves its nodes unread; only the
 // snapshot throws.
 export async function observeTree(
   page: Page,

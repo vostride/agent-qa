@@ -8,10 +8,14 @@ export interface ReadFrameBox {
 interface ReadFrameNode {
   role: string
   box: ReadFrameBox | null
+  // For a node whose box is all zero: the index of the first node under it whose box is not.
+  descendant?: number
 }
 
 export interface ReadFramePayload {
   nodes: ReadFrameNode[]
+  // The element the call is handed is the node's own: its record is the one returned.
+  handed?: boolean
 }
 
 interface ReadOption {
@@ -51,7 +55,8 @@ export interface FrameRecord {
   open?: boolean
 }
 
-// One record per payload node, in order, and null for a node the walk could not match.
+// One record per payload node, in order, and null for a node the walk could not match; with a
+// payload that says so, the one record of the element a locator's evaluate hands it.
 // Self-contained, because Playwright sends its source into the frame. A locator's evaluate
 // hands the element first, so the payload is always the last argument.
 export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePayload]) {
@@ -79,6 +84,99 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     if (role === 'textbox' && el instanceof HTMLElement && el.isContentEditable) return true
     return TAGS[role].includes(el.tagName.toUpperCase())
   }
+
+  const active = document.activeElement
+  const read = (el: Element): FrameRecord => {
+    const attr = (name: string): string | null => el.getAttribute(name)
+    const r = el.getBoundingClientRect()
+    const style = getComputedStyle(el)
+    const hidden = style.visibility === 'hidden' || style.display === 'none'
+    const disabled = ('disabled' in el && el.disabled === true)
+      || el.hasAttribute('disabled')
+      || attr('aria-disabled') === 'true'
+    const input = el instanceof HTMLInputElement ? el : null
+    const inputType = input ? input.type : null
+    const isRange = inputType === 'range'
+    const isNumber = inputType === 'number'
+    const autocomplete = (attr('autocomplete') ?? '').split(/\s+/).filter(Boolean)
+    const tokens = autocomplete.map((token) => token.toLowerCase())
+    const password = inputType === 'password'
+      || tokens.includes('current-password')
+      || tokens.includes('new-password')
+
+    let value: string | undefined
+    let selectedOptions: ReadOption[] | undefined
+    let multiple: boolean | undefined
+    if (input) {
+      if (input.type !== 'checkbox' && input.type !== 'radio' && input.type !== 'file') {
+        value = input.value
+      }
+    } else if (el instanceof HTMLTextAreaElement) {
+      value = el.value
+    } else if (el instanceof HTMLSelectElement) {
+      selectedOptions = Array.from(el.selectedOptions, (o) => ({ label: o.label, value: o.value }))
+      multiple = el.multiple
+    } else if (
+      el instanceof HTMLElement && el.isContentEditable && !el.parentElement?.isContentEditable
+    ) {
+      value = el.innerText
+    } else if (attr('aria-valuenow') !== null) {
+      value = attr('aria-valuenow') ?? undefined
+    }
+
+    const record: FrameRecord = {
+      tag: el.tagName.toLowerCase(),
+      inputType,
+      autocomplete,
+      rect: { x: r.x, y: r.y, width: r.width, height: r.height },
+      enabled: !disabled,
+      focused: el === active,
+      visible: r.width > 0 && r.height > 0 && !hidden,
+      testId: attr('data-testid'),
+      ariaLabel: attr('aria-label'),
+      placeholder: attr('placeholder'),
+      title: attr('title'),
+      valuenow: attr('aria-valuenow')
+        ?? (input && !password && (isRange || isNumber) ? String(input.value) : null),
+      valuemin: attr('aria-valuemin')
+        ?? (input && isRange ? input.min || '0' : input && isNumber ? input.min || null : null),
+      valuemax: attr('aria-valuemax')
+        ?? (input && isRange ? input.max || '100' : input && isNumber ? input.max || null : null),
+      password,
+      ariaChecked: attr('aria-checked'),
+      ariaPressed: attr('aria-pressed'),
+      ariaExpanded: attr('aria-expanded'),
+      ariaSelected: attr('aria-selected'),
+    }
+    if (password) {
+      record.holdsValue = (value !== undefined && value.length > 0)
+        || (selectedOptions !== undefined && selectedOptions.length > 0)
+    } else {
+      if (value !== undefined) record.value = value
+      if (selectedOptions !== undefined) record.selectedOptions = selectedOptions
+      if (multiple !== undefined) record.multiple = multiple
+      const valuetext = attr('aria-valuetext')
+      if (valuetext !== null) record.valuetext = valuetext
+    }
+    if (input && (input.type === 'checkbox' || input.type === 'radio')) {
+      record.checked = input.checked
+      record.indeterminate = input.indeterminate
+    }
+    if (el instanceof HTMLOptionElement) record.selected = el.selected
+    if (el instanceof HTMLDetailsElement) record.open = el.open
+    const parent = el.parentElement
+    if (
+      el.tagName === 'SUMMARY'
+      && parent instanceof HTMLDetailsElement
+      && Array.from(parent.children).find((child) => child.tagName === 'SUMMARY') === el
+    ) {
+      record.open = parent.open
+    }
+    return record
+  }
+
+  const handed = args.length === 2 ? args[0] : undefined
+  if (payload.handed === true) return handed instanceof Element ? [read(handed)] : [null]
 
   // The order Playwright builds its tree in: light children that are not slotted, then the
   // shadow root's, a slot's assigned nodes in the slot's place, aria-owns targets last.
@@ -181,95 +279,29 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     matched.push(found)
   })
 
-  const active = document.activeElement
-  const read = (el: Element): FrameRecord => {
-    const attr = (name: string): string | null => el.getAttribute(name)
-    const r = el.getBoundingClientRect()
-    const style = getComputedStyle(el)
-    const hidden = style.visibility === 'hidden' || style.display === 'none'
-    const disabled = ('disabled' in el && el.disabled === true)
-      || el.hasAttribute('disabled')
-      || attr('aria-disabled') === 'true'
-    const input = el instanceof HTMLInputElement ? el : null
-    const inputType = input ? input.type : null
-    const isRange = inputType === 'range'
-    const isNumber = inputType === 'number'
-    const autocomplete = (attr('autocomplete') ?? '').split(/\s+/).filter(Boolean)
-    const tokens = autocomplete.map((token) => token.toLowerCase())
-    const password = inputType === 'password'
-      || tokens.includes('current-password')
-      || tokens.includes('new-password')
-
-    let value: string | undefined
-    let selectedOptions: ReadOption[] | undefined
-    let multiple: boolean | undefined
-    if (input) {
-      if (input.type !== 'checkbox' && input.type !== 'radio' && input.type !== 'file') {
-        value = input.value
+  // A node with no box, a display:contents element, is the element around its first located
+  // descendant's that is display:contents and fits its role, ancestry read from the walk's own
+  // tree. Its own element is always among those, so more than one leaves it to its own ref.
+  const place = new Map<Element, number>()
+  order.forEach((el, q) => place.set(el, q))
+  payload.nodes.forEach((node, i) => {
+    if (located(node.box) || node.descendant === undefined) return
+    const inner = matched[node.descendant]
+    const p = inner ? place.get(inner) : undefined
+    if (p === undefined) return
+    const around: number[] = []
+    for (let q = 0; q < p; q++) {
+      if (
+        ends[q] > p
+        && getComputedStyle(order[q]).display === 'contents'
+        && fits(node.role, order[q])
+        && shown(q)
+      ) {
+        around.push(q)
       }
-    } else if (el instanceof HTMLTextAreaElement) {
-      value = el.value
-    } else if (el instanceof HTMLSelectElement) {
-      selectedOptions = Array.from(el.selectedOptions, (o) => ({ label: o.label, value: o.value }))
-      multiple = el.multiple
-    } else if (
-      el instanceof HTMLElement && el.isContentEditable && !el.parentElement?.isContentEditable
-    ) {
-      value = el.innerText
-    } else if (attr('aria-valuenow') !== null) {
-      value = attr('aria-valuenow') ?? undefined
     }
-
-    const record: FrameRecord = {
-      tag: el.tagName.toLowerCase(),
-      inputType,
-      autocomplete,
-      rect: { x: r.x, y: r.y, width: r.width, height: r.height },
-      enabled: !disabled,
-      focused: el === active,
-      visible: r.width > 0 && r.height > 0 && !hidden,
-      testId: attr('data-testid'),
-      ariaLabel: attr('aria-label'),
-      placeholder: attr('placeholder'),
-      title: attr('title'),
-      valuenow: attr('aria-valuenow')
-        ?? (input && !password && (isRange || isNumber) ? String(input.value) : null),
-      valuemin: attr('aria-valuemin')
-        ?? (input && isRange ? input.min || '0' : input && isNumber ? input.min || null : null),
-      valuemax: attr('aria-valuemax')
-        ?? (input && isRange ? input.max || '100' : input && isNumber ? input.max || null : null),
-      password,
-      ariaChecked: attr('aria-checked'),
-      ariaPressed: attr('aria-pressed'),
-      ariaExpanded: attr('aria-expanded'),
-      ariaSelected: attr('aria-selected'),
-    }
-    if (password) {
-      record.holdsValue = (value !== undefined && value.length > 0)
-        || (selectedOptions !== undefined && selectedOptions.length > 0)
-    } else {
-      if (value !== undefined) record.value = value
-      if (selectedOptions !== undefined) record.selectedOptions = selectedOptions
-      if (multiple !== undefined) record.multiple = multiple
-      const valuetext = attr('aria-valuetext')
-      if (valuetext !== null) record.valuetext = valuetext
-    }
-    if (input && (input.type === 'checkbox' || input.type === 'radio')) {
-      record.checked = input.checked
-      record.indeterminate = input.indeterminate
-    }
-    if (el instanceof HTMLOptionElement) record.selected = el.selected
-    if (el instanceof HTMLDetailsElement) record.open = el.open
-    const parent = el.parentElement
-    if (
-      el.tagName === 'SUMMARY'
-      && parent instanceof HTMLDetailsElement
-      && Array.from(parent.children).find((child) => child.tagName === 'SUMMARY') === el
-    ) {
-      record.open = parent.open
-    }
-    return record
-  }
+    if (around.length === 1) matched[i] = order[around[0]]
+  })
 
   return matched.map((el) => (el === null ? null : read(el)))
 }

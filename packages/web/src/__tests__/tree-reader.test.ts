@@ -831,4 +831,43 @@ describe("the first pass over Playwright's JSON aria snapshot", () => {
       { nodes: [{ key: '0.4.1.0', role: 'button', name: 'Deep', box: box(0) }] },
     ])
   })
+
+  it('gives a node with a native ref and an all-zero box its own ref and the place of its first located node under it, and a node with no ref neither', () => {
+    const zero = { x: 0, y: 0, width: 0, height: 0 }
+    const cell = (x: number) => ({ x, y: 0, width: 50, height: 20 })
+    const snapshot = {
+      role: 'grid',
+      ref: 'e1',
+      box: { x: 0, y: 0, width: 100, height: 20 },
+      children: [
+        {
+          role: 'row',
+          ref: 'e2',
+          box: zero,
+          children: [
+            { role: 'generic', box: zero },
+            { role: 'gridcell', name: 'A', ref: 'e3', box: cell(0) },
+            { role: 'gridcell', name: 'B', ref: 'e4', box: cell(50) },
+          ],
+        },
+        { role: 'button', name: 'Text only', ref: 'e5', box: zero },
+        { role: 'option', name: 'Closed', box: zero },
+      ],
+    }
+
+    expect(listFrameNodes(snapshot)).toEqual([
+      {
+        ref: 'e1',
+        nodes: [
+          { key: '0', role: 'grid', box: { x: 0, y: 0, width: 100, height: 20 } },
+          { key: '0.0', role: 'row', box: zero, ref: 'e2', descendant: 3 },
+          { key: '0.0.0', role: 'generic', box: zero },
+          { key: '0.0.1', role: 'gridcell', name: 'A', box: cell(0) },
+          { key: '0.0.2', role: 'gridcell', name: 'B', box: cell(50) },
+          { key: '0.1', role: 'button', name: 'Text only', box: zero, ref: 'e5' },
+          { key: '0.2', role: 'option', name: 'Closed', box: zero },
+        ],
+      },
+    ])
+  })
 })

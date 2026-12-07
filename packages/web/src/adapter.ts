@@ -1454,7 +1454,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   }
 
   private async observeDocument(page: Page): Promise<ScreenState> {
-    // One JSON snapshot and one page read per frame; the snapshot's native refs stay
+    // One JSON snapshot and one page read per frame, and one more call for each kept node that
+    // has a native ref, no box and nothing located inside it; the snapshot's native refs stay
     // adapter-private, for the aria-ref locators.
     const { nodes, nativeRefs, inChildFrame, fullTree } = await observeTree(page, OBSERVE_SNAPSHOT)
     const { viewport, scroll } = await captureWebScroll(page)
