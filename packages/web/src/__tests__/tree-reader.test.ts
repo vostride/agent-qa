@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import type { NodeFacts } from '../enrichment.js'
 import { listFrameNodes, readSnapshotTree } from '../tree-reader.js'
+
+// The elements of a reading, without the whole tree beside them.
+function elementsOf(snapshot: unknown) {
+  const { nodes, nativeRefs, inChildFrame } = readSnapshotTree(snapshot)
+  return { nodes, nativeRefs, inChildFrame }
+}
 
 describe("the reader of Playwright's JSON aria snapshot", () => {
   it("keeps today's roles and drops the rest, folding a dropped node's name and text into its nearest kept parent in document order", () => {
@@ -27,7 +34,7 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
       },
     ]
 
-    expect(readSnapshotTree(snapshot)).toEqual({
+    expect(elementsOf(snapshot)).toEqual({
       nodes: [
         { role: 'navigation', name: 'Main', text: 'Open daily Hours Mon to Fri' },
         { role: 'listitem', parentIndex: 0 },
@@ -65,7 +72,7 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
       { role: 'button', name: 'Back', ref: 'e7' },
     ]
 
-    expect(readSnapshotTree(snapshot)).toEqual({
+    expect(elementsOf(snapshot)).toEqual({
       nodes: [
         { role: 'row', name: 'Ada Lovelace Edit' },
         { role: 'cell', name: 'Ada', parentIndex: 0, text: 'Ada' },
@@ -86,7 +93,7 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
       { role: 'listitem', text: 'Hidden [ref=e2]' },
     ]
 
-    const read = readSnapshotTree(snapshot)
+    const read = elementsOf(snapshot)
 
     expect(read).toEqual({
       nodes: [
@@ -112,13 +119,18 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
       { role: 'listitem', ref: 'e4', text: 'Free  delivery' },
     ]
 
-    const read = readSnapshotTree(snapshot)
+    const read = elementsOf(snapshot)
 
     expect(read).toEqual({
       nodes: [
         { role: 'cell' },
-        { role: 'textbox', parentIndex: 0 },
-        { role: 'textbox', name: 'Search', attributes: { placeholder: 'Type to search' } },
+        { role: 'textbox', parentIndex: 0, valueStatus: 'not-read' },
+        {
+          role: 'textbox',
+          name: 'Search',
+          valueStatus: 'not-read',
+          attributes: { placeholder: 'Type to search' },
+        },
         { role: 'listitem', text: 'Free delivery' },
       ],
       nativeRefs: ['e1', 'e2', 'e3', 'e4'],
@@ -180,7 +192,7 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
       },
     ]
 
-    expect(readSnapshotTree(snapshot)).toEqual({
+    expect(elementsOf(snapshot)).toEqual({
       nodes: [
         { role: 'link', name: 'Sale: 50% off', attributes: { cursor: 'pointer', url: '/sale' } },
         { role: 'listitem', name: 'Total: 5', text: 'five' },
@@ -207,7 +219,12 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
       { role: 'button', name: 'Later' },
       { role: 'button', name: 'Close' },
       { role: 'link', name: 'Home', attributes: { url: '/' } },
-      { role: 'textbox', name: 'Email', attributes: { placeholder: 'you@example.com' } },
+      {
+        role: 'textbox',
+        name: 'Email',
+        valueStatus: 'not-read',
+        attributes: { placeholder: 'you@example.com' },
+      },
     ])
   })
 
@@ -218,7 +235,7 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
       { role: 'button', name: 'After', ref: 'e3', box: { x: 8, y: 99, width: 64, height: 30 } },
     ]
 
-    expect(readSnapshotTree(snapshot)).toEqual({
+    expect(elementsOf(snapshot)).toEqual({
       nodes: [
         { role: 'button', name: 'Visible', bounds: { x: 8, y: 21, width: 120, height: 30 } },
         { role: 'button', name: 'Covered' },
@@ -253,9 +270,14 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
         attributes: { checked: 'true' },
         state: { checked: true },
       },
-      { role: 'checkbox', name: 'All', attributes: { checked: 'mixed' } },
+      {
+        role: 'checkbox',
+        name: 'All',
+        attributes: { checked: 'mixed' },
+        state: { checkedMixed: true },
+      },
       { role: 'checkbox', name: 'News' },
-      { role: 'listbox' },
+      { role: 'listbox', valueStatus: 'not-read' },
       {
         role: 'option',
         name: 'Red',
@@ -265,7 +287,13 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
       },
       { role: 'option', name: 'Blue', parentIndex: 3 },
       { role: 'button', name: 'Send', attributes: { disabled: 'true' }, state: { enabled: false } },
-      { role: 'textbox', name: 'Query', attributes: { active: 'true' }, state: { focused: true } },
+      {
+        role: 'textbox',
+        name: 'Query',
+        valueStatus: 'not-read',
+        attributes: { active: 'true' },
+        state: { focused: true },
+      },
     ])
   })
 
@@ -278,11 +306,476 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
       { role: 7 },
     ]
 
-    expect(readSnapshotTree(snapshot)).toEqual({
+    expect(elementsOf(snapshot)).toEqual({
       nodes: [{ role: 'button', name: 'Kept' }],
       nativeRefs: ['e1'],
       inChildFrame: [false],
     })
+  })
+})
+
+// What the page gives for an element that carries none of the four ARIA flags.
+const NO_ARIA: NodeFacts = {
+  ariaChecked: null,
+  ariaPressed: null,
+  ariaExpanded: null,
+  ariaSelected: null,
+}
+
+// One node read alone, with the page's facts for it or none.
+function stateOf(node: Record<string, unknown>, facts?: NodeFacts) {
+  const read = readSnapshotTree([node], facts ? new Map([['0', facts]]) : undefined)
+  return read.nodes[0].state
+}
+
+describe("the reader with the page's facts", () => {
+  it('decides each flag true from the tree or the page, false only from the page, mixed by its marker, and absent when nothing read it', () => {
+    const checkbox = { role: 'checkbox', name: 'Box' }
+    expect([
+      stateOf({ ...checkbox, checked: true }),
+      stateOf(checkbox, { ...NO_ARIA, checked: true, indeterminate: false }),
+      stateOf(checkbox, { ...NO_ARIA, ariaChecked: 'true' }),
+      stateOf(checkbox, { ...NO_ARIA, checked: false, indeterminate: false }),
+      stateOf(checkbox, { ...NO_ARIA, ariaChecked: 'false' }),
+      stateOf(checkbox, { ...NO_ARIA, ariaChecked: 'false', checked: true, indeterminate: false }),
+      stateOf({ ...checkbox, checked: 'mixed' }),
+      stateOf(checkbox, { ...NO_ARIA, checked: false, indeterminate: true }),
+      stateOf(checkbox, { ...NO_ARIA, ariaChecked: 'mixed' }),
+      stateOf(checkbox),
+    ]).toEqual([
+      { checked: true },
+      { checked: true },
+      { checked: true },
+      { checked: false },
+      { checked: false },
+      { checked: false },
+      { checkedMixed: true },
+      { checkedMixed: true },
+      { checkedMixed: true },
+      undefined,
+    ])
+
+    expect([
+      stateOf({ role: 'tab', name: 'One', selected: true }),
+      stateOf({ role: 'option', name: 'Two' }, { ...NO_ARIA, selected: true }),
+      stateOf({ role: 'option', name: 'Three' }, { ...NO_ARIA, selected: false }),
+      stateOf({ role: 'tab', name: 'Four' }, { ...NO_ARIA, ariaSelected: 'false' }),
+      stateOf({ role: 'tab', name: 'Five' }, NO_ARIA),
+    ]).toEqual([
+      { selected: true },
+      { selected: true },
+      { selected: false },
+      { selected: false },
+      undefined,
+    ])
+
+    const disclosure = { role: 'button', name: 'More' }
+    expect([
+      stateOf({ ...disclosure, expanded: true }),
+      stateOf(disclosure, { ...NO_ARIA, ariaExpanded: 'true' }),
+      stateOf(disclosure, { ...NO_ARIA, open: true }),
+      stateOf(disclosure, { ...NO_ARIA, ariaExpanded: 'false' }),
+      stateOf(disclosure, { ...NO_ARIA, open: false }),
+      stateOf(disclosure, NO_ARIA),
+    ]).toEqual([
+      { expanded: true },
+      { expanded: true },
+      { expanded: true },
+      { expanded: false },
+      { expanded: false },
+      undefined,
+    ])
+
+    const toggle = { role: 'button', name: 'Bold' }
+    expect([
+      stateOf({ ...toggle, pressed: true }),
+      stateOf(toggle, { ...NO_ARIA, ariaPressed: 'true' }),
+      stateOf(toggle, { ...NO_ARIA, ariaPressed: 'false' }),
+      stateOf({ ...toggle, pressed: 'mixed' }),
+      stateOf(toggle, { ...NO_ARIA, ariaPressed: 'mixed' }),
+      stateOf(toggle),
+      stateOf(toggle, NO_ARIA),
+    ]).toEqual([
+      { pressed: true },
+      { pressed: true },
+      { pressed: false },
+      { pressedMixed: true },
+      { pressedMixed: true },
+      undefined,
+      undefined,
+    ])
+  })
+
+  it('a custom checkbox with no aria-checked stays unknown: its state has no checked key', () => {
+    const snapshot = [{ role: 'checkbox', name: 'Custom', ref: 'e1' }]
+    const facts = new Map([
+      [
+        '0',
+        { ...NO_ARIA, tag: 'div', password: false, enabled: true, focused: false, visible: true },
+      ],
+    ])
+
+    const [node] = readSnapshotTree(snapshot, facts).nodes
+
+    expect(node).toEqual({
+      role: 'checkbox',
+      name: 'Custom',
+      state: { enabled: true, focused: false, visible: true },
+    })
+    expect(node.state).not.toHaveProperty('checked')
+    expect(node.state).not.toHaveProperty('checkedMixed')
+  })
+
+  it("gives the page's value whole, the empty string included, marks a field nothing read as not read, and gives an element with nothing to read none of it", () => {
+    const long = 'x'.repeat(5000)
+    const snapshot = [
+      { role: 'textbox', name: 'Plain', text: 'two spaces' },
+      { role: 'textbox', name: 'Notes', text: 'first second' },
+      { role: 'textbox', name: 'Empty' },
+      { role: 'textbox', name: 'Long', text: long },
+      { role: 'textbox', name: 'Unmatched', text: 'from the tree' },
+      { role: 'slider', name: 'Volume', ref: 'e6' },
+      { role: 'spinbutton', name: 'Malformed record' },
+      { role: 'button', name: 'Go' },
+    ]
+    const facts = new Map<string, NodeFacts>([
+      ['0', { password: false, value: 'two  spaces' }],
+      ['1', { password: false, value: 'first\nsecond' }],
+      ['2', { password: false, value: '' }],
+      ['3', { password: false, value: long }],
+      [
+        '5',
+        {
+          password: false,
+          value: '3',
+          valuetext: 'Medium',
+          limits: { valuenow: '3', valuemin: '0', valuemax: '5' },
+        },
+      ],
+      ['6', {}],
+      ['7', { password: false }],
+    ])
+
+    const { nodes } = readSnapshotTree(snapshot, facts)
+
+    expect(nodes).toEqual([
+      { role: 'textbox', name: 'Plain', value: 'two  spaces' },
+      { role: 'textbox', name: 'Notes', value: 'first\nsecond' },
+      { role: 'textbox', name: 'Empty', value: '' },
+      { role: 'textbox', name: 'Long', value: long },
+      { role: 'textbox', name: 'Unmatched', valueStatus: 'not-read' },
+      {
+        role: 'slider',
+        name: 'Volume',
+        value: '3',
+        attributes: { valuetext: 'Medium', valuenow: '3', valuemin: '0', valuemax: '5' },
+      },
+      { role: 'spinbutton', name: 'Malformed record', valueStatus: 'not-read' },
+      { role: 'button', name: 'Go' },
+    ])
+    expect(nodes[3].value).toHaveLength(5000)
+  })
+
+  it("a select with one chosen option gives its label as the value, with two or none it gives only the list", () => {
+    const snapshot = [
+      { role: 'combobox', name: 'Country' },
+      { role: 'listbox', name: 'Letters' },
+      { role: 'combobox', name: 'Nothing' },
+    ]
+    const facts = new Map<string, NodeFacts>([
+      [
+        '0',
+        { password: false, multiple: false, selectedOptions: [{ label: 'India', value: 'in' }] },
+      ],
+      [
+        '1',
+        {
+          password: false,
+          multiple: true,
+          selectedOptions: [
+            { label: 'Alpha', value: 'a' },
+            { label: 'Gamma', value: 'g' },
+          ],
+        },
+      ],
+      ['2', { password: false, multiple: false, selectedOptions: [] }],
+    ])
+
+    expect(readSnapshotTree(snapshot, facts).nodes).toEqual([
+      {
+        role: 'combobox',
+        name: 'Country',
+        value: 'India',
+        selectedOptions: [{ label: 'India', value: 'in' }],
+      },
+      {
+        role: 'listbox',
+        name: 'Letters',
+        selectedOptions: [
+          { label: 'Alpha', value: 'a' },
+          { label: 'Gamma', value: 'g' },
+        ],
+      },
+      { role: 'combobox', name: 'Nothing', selectedOptions: [] },
+    ])
+  })
+
+  it("sets what the page read of enabled, focused, visible, labels and limits only on a node with a native ref, and bounds only from the snapshot's box", () => {
+    const box = { x: 8, y: 20, width: 60, height: 24 }
+    const facts: NodeFacts = {
+      ...NO_ARIA,
+      password: false,
+      value: '2',
+      rect: { x: 8.4, y: 19.6, width: 60.2, height: 24.1 },
+      enabled: true,
+      focused: true,
+      visible: true,
+      labels: { testId: 'qty', title: 'Quantity' },
+      limits: { valuenow: '2', valuemin: '1', valuemax: '9' },
+    }
+    const snapshot = [
+      { role: 'spinbutton', name: 'Qty', disabled: true, ref: 'e1', box },
+      { role: 'spinbutton', name: 'Covered', disabled: true, box },
+    ]
+
+    expect(readSnapshotTree(snapshot, new Map([['0', facts], ['1', facts]])).nodes).toEqual([
+      {
+        role: 'spinbutton',
+        name: 'Qty',
+        value: '2',
+        attributes: { disabled: 'true', valuenow: '2', valuemin: '1', valuemax: '9' },
+        state: { enabled: true, focused: true, visible: true },
+        labels: { testId: 'qty', title: 'Quantity' },
+        bounds: box,
+      },
+      {
+        role: 'spinbutton',
+        name: 'Covered',
+        value: '2',
+        attributes: { disabled: 'true' },
+        state: { enabled: false },
+      },
+    ])
+  })
+
+  it("gives every node the same role, name, parent and text with the page's facts and without them", () => {
+    const box = (y: number) => ({ x: 0, y, width: 100, height: 20 })
+    const snapshot = [
+      {
+        role: 'row',
+        ref: 'e1',
+        box: box(0),
+        children: [
+          {
+            role: 'cell',
+            ref: 'e2',
+            box: box(0),
+            children: [{ role: 'textbox', ref: 'e3', box: box(0), text: 'made-up-secret' }],
+          },
+          { role: 'cell', ref: 'e4', box: box(0), text: 'Ada' },
+          { role: 'button', ref: 'e5', box: box(0), text: 'Edit' },
+        ],
+      },
+      { role: 'checkbox', name: 'Terms', ref: 'e6', box: box(30) },
+      { role: 'combobox', name: 'Shade', ref: 'e7', box: box(60), text: 'Teal' },
+    ]
+    const facts = new Map<string, NodeFacts>(
+      listFrameNodes(snapshot)
+        .flatMap((frame) => frame.nodes)
+        .map((node) => [
+          node.key,
+          {
+            ...NO_ARIA,
+            password: node.key === '0.0.0',
+            holdsValue: true,
+            value: 'Teal',
+            checked: false,
+          },
+        ]),
+    )
+    const shape = (read: ReturnType<typeof readSnapshotTree>) =>
+      read.nodes.map(({ role, name, parentIndex, text }) => ({ role, name, parentIndex, text }))
+
+    const bare = readSnapshotTree(snapshot)
+    const read = readSnapshotTree(snapshot, facts)
+
+    expect(read.nodes[2].valueStatus).toBe('withheld')
+    expect(read.nodes[5].state).toEqual({ checked: false })
+    expect(shape(read)).toEqual(shape(bare))
+    expect(read.nativeRefs).toEqual(bare.nativeRefs)
+    expect(read.inChildFrame).toEqual(bare.inChildFrame)
+  })
+
+  it("holds every node of the snapshot in the whole tree, in order, with a kept node's index and a matched node's read, and no native ref", () => {
+    const box = (y: number) => ({ x: 0, y, width: 100, height: 20 })
+    const snapshot = [
+      {
+        role: 'generic',
+        ref: 'e1',
+        box: box(0),
+        children: [
+          'Intro',
+          { role: 'heading', name: 'Title', level: 1, ref: 'e2', box: box(10) },
+          { role: 'text', text: 'loose' },
+          { role: 'button', name: 'Go', ref: 'e3', cursor: 'pointer', box: box(40) },
+          { role: 'checkbox', name: 'Half', checked: 'mixed', box: box(60) },
+        ],
+      },
+    ]
+    const facts = new Map<string, NodeFacts>([
+      [
+        '0.3',
+        {
+          ...NO_ARIA,
+          tag: 'button',
+          autocomplete: [],
+          password: false,
+          enabled: true,
+          focused: false,
+          visible: true,
+          ariaPressed: 'false',
+          labels: { testId: 'go' },
+        },
+      ],
+      [
+        '0.4',
+        {
+          ...NO_ARIA,
+          tag: 'input',
+          inputType: 'checkbox',
+          autocomplete: ['off'],
+          password: false,
+          checked: false,
+          indeterminate: true,
+        },
+      ],
+    ])
+
+    const read = readSnapshotTree(snapshot, facts)
+
+    expect(read.fullTree).toEqual([
+      {
+        role: 'generic',
+        box: box(0),
+        children: [
+          'Intro',
+          { role: 'heading', name: 'Title', level: 1, box: box(10), elementIndex: 0 },
+          { role: 'text', text: 'loose' },
+          {
+            role: 'button',
+            name: 'Go',
+            cursor: 'pointer',
+            box: box(40),
+            elementIndex: 1,
+            read: {
+              state: { enabled: true, focused: false, visible: true, pressed: false },
+              labels: { testId: 'go' },
+              attributes: { tag: 'button' },
+            },
+          },
+          {
+            role: 'checkbox',
+            name: 'Half',
+            checked: 'mixed',
+            box: box(60),
+            elementIndex: 2,
+            read: {
+              state: { checkedMixed: true },
+              attributes: { tag: 'input', inputType: 'checkbox', autocomplete: 'off' },
+            },
+          },
+        ],
+      },
+    ])
+    expect(JSON.stringify(read.fullTree)).not.toContain('"ref"')
+  })
+
+  it("keeps a field's own text in the whole tree only when the page read showed the field is no password field", () => {
+    const snapshot = [
+      { role: 'textbox', name: 'Shown', text: 'visible words' },
+      { role: 'searchbox', name: 'Unread', text: 'unread words' },
+      { role: 'combobox', name: 'Pin', text: 'made-up-pin' },
+      { role: 'listitem', text: 'Free delivery' },
+      { role: 'button', name: 'Odd', text: 'made-up-other' },
+    ]
+    const facts = new Map<string, NodeFacts>([
+      ['0', { password: false, value: 'visible words' }],
+      ['2', { password: true, holdsValue: true }],
+      ['4', { password: true, holdsValue: true }],
+    ])
+
+    expect(readSnapshotTree(snapshot, facts).fullTree).toEqual([
+      {
+        role: 'textbox',
+        name: 'Shown',
+        text: 'visible words',
+        elementIndex: 0,
+        read: { value: 'visible words' },
+      },
+      { role: 'searchbox', name: 'Unread', elementIndex: 1 },
+      {
+        role: 'combobox',
+        name: 'Pin',
+        elementIndex: 2,
+        read: { valueStatus: 'withheld', holdsValue: true },
+      },
+      { role: 'listitem', text: 'Free delivery', elementIndex: 3 },
+      {
+        role: 'button',
+        name: 'Odd',
+        elementIndex: 4,
+        read: { valueStatus: 'withheld', holdsValue: true },
+      },
+    ])
+  })
+
+  it("a password field's value is withheld: its element says only whether it holds one, and the value is in no string of the result", () => {
+    const password = 'made-up-secret'
+    const snapshot = [
+      {
+        role: 'row',
+        ref: 'e1',
+        children: [
+          { role: 'cell', ref: 'e2', children: [{ role: 'textbox', ref: 'e3', text: password }] },
+        ],
+      },
+      { role: 'textbox', name: 'Pw', placeholder: 'Password', ref: 'e4', text: password },
+      { role: 'combobox', name: 'Pin', ref: 'e5', text: password },
+      { role: 'textbox', name: 'Empty', ref: 'e6' },
+    ]
+    const facts = new Map<string, NodeFacts>([
+      ['0.0.0', { tag: 'input', inputType: 'password', password: true, holdsValue: true }],
+      [
+        '1',
+        {
+          tag: 'input',
+          inputType: 'text',
+          autocomplete: ['current-password'],
+          password: true,
+          holdsValue: true,
+        },
+      ],
+      ['2', { tag: 'input', password: true, holdsValue: true }],
+      ['3', { tag: 'input', inputType: 'password', password: true, holdsValue: false }],
+    ])
+
+    const read = readSnapshotTree(snapshot, facts)
+
+    expect(read.nodes).toEqual([
+      { role: 'row' },
+      { role: 'cell', parentIndex: 0 },
+      { role: 'textbox', parentIndex: 1, valueStatus: 'withheld', holdsValue: true },
+      {
+        role: 'textbox',
+        name: 'Pw',
+        valueStatus: 'withheld',
+        holdsValue: true,
+        attributes: { placeholder: 'Password' },
+      },
+      { role: 'combobox', name: 'Pin', valueStatus: 'withheld', holdsValue: true },
+      { role: 'textbox', name: 'Empty', valueStatus: 'withheld', holdsValue: false },
+    ])
+    expect(JSON.stringify(read)).not.toContain(password)
   })
 })
 
