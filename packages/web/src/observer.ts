@@ -1,6 +1,7 @@
 import type { ElementHandle, Page } from 'playwright-core'
 import type { ElementState, ElementLabels } from '@vostride/agent-qa-schema'
 import type { InterimNode } from '@vostride/agent-qa-ctrl'
+import { coerceBounds, coerceString, numberOr } from './coerce.js'
 
 const INTERACTIVE_ROLES = new Set([
   'button', 'link', 'textbox', 'checkbox', 'radio', 'combobox', 'listbox',
@@ -345,30 +346,4 @@ async function lookUpRef(page: Page, ref: string): Promise<ElementHandle | null>
   } catch {
     return null
   }
-}
-
-function coerceBounds(
-  value: unknown,
-): { x: number; y: number; width: number; height: number } | undefined {
-  if (!value || typeof value !== 'object') return undefined
-  const v = value as Record<string, unknown>
-  const x = v.x, y = v.y, width = v.width, height = v.height
-  if (
-    typeof x === 'number' && Number.isFinite(x) &&
-    typeof y === 'number' && Number.isFinite(y) &&
-    typeof width === 'number' && Number.isFinite(width) &&
-    typeof height === 'number' && Number.isFinite(height)
-  ) {
-    return { x, y, width, height }
-  }
-  return undefined
-}
-
-function coerceString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.length > 0 ? value : undefined
-}
-
-/** Coerce an untrusted value to a finite number, falling back when malformed. */
-function numberOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
 }

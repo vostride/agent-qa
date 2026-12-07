@@ -1,4 +1,6 @@
-// Pages for reading a page's tree, served on loopback so an iframe's document is same-origin.
+// Pages for reading a page's tree, served on loopback: a page is opened at `localhost`, so an
+// iframe's document is same-origin, and the same server answers at `127.0.0.1` for a
+// cross-site one.
 // Every password-like value in them is made up.
 
 import { createServer } from 'node:http'
@@ -112,6 +114,12 @@ line   two</textarea></label>
 
 const LONG = 'L'.repeat(901)
 
+const rows = (count: number, prefix: string): string =>
+  Array.from({ length: count }, (_, i) => {
+    const n = String(i)
+    return `<div class="row"><button>${prefix} ${n}</button><input aria-label="${prefix} field ${n}" value="v${n}"></div>`
+  }).join('')
+
 export const READER_PAGES = {
   milestone: MILESTONE,
   // Names from children, repeated names in rows and list items, a landmark and a dialog.
@@ -177,6 +185,26 @@ export const READER_PAGES = {
     <table><tr><td><input value="cell value"></td><td><input type="password" value="s3cret"></td></tr></table>
     <label>Pw <input type="password" value="hunter2" placeholder="your password"></label>
     <label>Named <input value="typed" placeholder="hint"></label>`),
+  // Rows, a same-box wrapper, zero-size buttons, a slot, an aria-owns pair, a same-origin child
+  // frame and a cross-site one, served from the other loopback name.
+  frames: html(`
+    <style>.row{height:24px}.same{position:absolute;left:0;top:0;width:50px;height:20px;margin:0;border:0;padding:0}</style>
+    ${rows(20, 'Item')}
+    <div style="position:relative;height:30px"><a class="same" href="/w"><button class="same">Wrapped</button></a></div>
+    <button class="zero">Zero one</button><button class="zero">Zero two</button>
+    <div id="host"><button slot="s">Slotted</button><button>Unslotted</button></div>
+    <ul><li aria-owns="owned">Owner</li></ul>
+    <button>Between</button>
+    <button id="owned">Owned</button>
+    <iframe src="/frame" style="width:400px;height:120px;border:0"></iframe>
+    <iframe id="cross" style="width:400px;height:120px;border:0"></iframe>
+    <script>
+      document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML =
+        '<button>Shadow first</button><slot name="s"></slot><button>Shadow last</button>'
+      const cross = new URL('/cross-frame', location.href)
+      cross.hostname = location.hostname === 'localhost' ? '127.0.0.1' : 'localhost'
+      document.getElementById('cross').src = cross.href
+    </script>`),
   // Eighty rows at fractional offsets, a closed select and a zero-size button.
   tall: `<!doctype html><html><body style="margin:0;font:13.3px/1.37 serif">
 ${Array.from({ length: 80 }, (_, i) => `<p style="margin:3.3px 0"><button>Row ${String(i)}</button> <a href="/r${String(i)}">Open ${String(i)}</a></p>`).join('')}
@@ -191,6 +219,8 @@ const FRAME_DOCUMENT = html(
   `<button type="button">Approve</button><div role="region" aria-label="Frame history"><p>Frame list</p></div>`,
 )
 
+const CROSS_FRAME_DOCUMENT = html(`<style>.row{height:24px}</style>${rows(3, 'Cross')}`)
+
 export interface ReaderPages {
   url(name: ReaderPageName): string
   close(): Promise<void>
@@ -202,7 +232,9 @@ export async function startReaderPages(): Promise<ReaderPages> {
     const name = path.slice(1)
     const body = path === '/frame'
       ? FRAME_DOCUMENT
-      : Object.hasOwn(READER_PAGES, name) ? READER_PAGES[name as ReaderPageName] : undefined
+      : path === '/cross-frame'
+        ? CROSS_FRAME_DOCUMENT
+        : Object.hasOwn(READER_PAGES, name) ? READER_PAGES[name as ReaderPageName] : undefined
     res.writeHead(body === undefined ? 404 : 200, {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
