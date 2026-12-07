@@ -1,0 +1,265 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { chromium } from 'playwright-core'
+import type { Browser, BrowserContext, Page } from 'playwright-core'
+import { takeSnapshot } from '../observation.js'
+import { readFrame } from '../page/read-frame.js'
+import type { FrameRecord } from '../page/read-frame.js'
+import { listFrameNodes } from '../tree-reader.js'
+import type { FrameNode } from '../tree-reader.js'
+import { READER_PAGES } from './fixtures/reader-pages.js'
+
+const page = (head: string, body: string): string =>
+  `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0}${head}</style></head><body>${body}</body></html>`
+
+const SAME_BOX = '.same{position:absolute;left:0;top:0;width:50px;height:20px;margin:0;border:0;padding:0}'
+const ZERO = '.zero{width:0;height:0;overflow:hidden;padding:0;border:0;display:block}'
+
+const MATCH = page(SAME_BOX + ZERO, `
+  <div style="position:relative;height:30px"><a class="same" data-testid="Wrapper" href="/w"><button class="same" data-testid="Wrapped">Wrapped</button></a></div>
+  <button class="zero" data-testid="Zero one">Zero one</button><button class="zero" data-testid="Zero two">Zero two</button>
+  <div id="host"><button slot="s" data-testid="Slotted">Slotted</button><button data-testid="Unslotted">Unslotted</button></div>
+  <ul><li aria-owns="owned" data-testid="Owner">Owner</li></ul>
+  <button data-testid="Between">Between</button>
+  <button id="owned" data-testid="Owned">Owned</button>
+  <script>
+    const r = document.getElementById('host').attachShadow({ mode: 'open' })
+    r.innerHTML = '<button data-testid="Shadow first">Shadow first</button><slot name="s"></slot><button data-testid="Shadow last">Shadow last</button>'
+  </script>`)
+
+// The passwords are made up.
+const PASSWORDS = page('', `
+  <label>Plain <input type="password" value="made-up-one"></label>
+  <label>Shown <input type="text" autocomplete="current-password" value="made-up-two"></label>
+  <label>Signup <input type="text" autocomplete="section-signup new-password" value="made-up-three"></label>
+  <label>Empty <input type="password"></label>
+  <label>Login <input type="text" autocomplete="username" value="ada"></label>`)
+
+const FLAGS = page('', `
+  <label><input type="checkbox" checked> Native on</label>
+  <label><input type="checkbox" id="mixed"> Native mixed</label>
+  <div role="checkbox" tabindex="0" aria-checked="false">Custom off</div>
+  <div role="checkbox" tabindex="0">Custom bare</div>
+  <button aria-pressed="false">Bold</button>
+  <button aria-expanded="false">Menu</button>
+  <details open><summary role="button">Open section</summary><p>body</p></details>
+  <details><summary role="button">Closed section</summary><p>body</p></details>
+  <select aria-label="Pick" size="2"><option>One</option><option selected>Two</option></select>
+  <script>document.getElementById('mixed').indeterminate = true</script>`)
+
+const BUTTON = 'position:absolute;left:0;width:50px;height:20px;margin:0;padding:0;border:0'
+
+const OVERLAY_AND_MOVE = page('', `
+  <div data-agent-qa-internal="true" style="position:absolute;left:0;top:0"><button data-testid="Overlay" style="display:block;width:50px;height:20px;margin:0;padding:0;border:0">Overlay</button></div>
+  <button data-testid="Real" style="${BUTTON};top:0">Real</button>
+  <button id="mover" data-testid="Mover" style="${BUTTON};top:40px">Mover</button>
+  <button data-testid="Stays" style="${BUTTON};top:80px">Stays</button>`)
+
+interface Read {
+  nodes: FrameNode[]
+  records: (FrameRecord | null)[]
+}
+
+let browser: Browser
+let context: BrowserContext | undefined
+
+beforeAll(async () => {
+  try {
+    browser = await chromium.launch({ headless: true })
+  } catch (error) {
+    throw new Error('Real Chromium required: run `pnpm exec playwright install chromium`', {
+      cause: error,
+    })
+  }
+}, 60_000)
+
+afterAll(async () => {
+  await browser?.close()
+}, 60_000)
+
+afterEach(async () => {
+  await context?.close()
+  context = undefined
+}, 60_000)
+
+async function open(html: string): Promise<Page> {
+  context = await browser.newContext({ viewport: { width: 800, height: 600 } })
+  const tab = await context.newPage()
+  await tab.setContent(html)
+  return tab
+}
+
+async function nodesOf(tab: Page): Promise<FrameNode[]> {
+  const [main] = listFrameNodes(await takeSnapshot(tab, { boxes: true }))
+  return main.nodes
+}
+
+async function readMain(tab: Page, nodes: FrameNode[]): Promise<Read> {
+  const payload = { nodes: nodes.map((node) => ({ role: node.role, box: node.box ?? null })) }
+  return { nodes, records: await tab.evaluate(readFrame, payload) }
+}
+
+function recordOf(read: Read, role: string, name: string): FrameRecord | null {
+  const at = read.nodes.findIndex((node) => node.role === role && node.name === name)
+  expect(at, `${role} "${name}"`).toBeGreaterThanOrEqual(0)
+  return read.records[at]
+}
+
+const VALUE_KEYS = [
+  'value', 'selectedOptions', 'multiple', 'valuetext', 'password', 'holdsValue',
+] as const
+const FLAG_KEYS = [
+  'ariaChecked', 'ariaPressed', 'ariaExpanded', 'ariaSelected',
+  'checked', 'indeterminate', 'selected', 'open',
+] as const
+
+function pick(record: FrameRecord | null, keys: readonly (keyof FrameRecord)[]): object | null {
+  if (record === null) return null
+  return Object.fromEntries(keys.filter((key) => key in record).map((key) => [key, record[key]]))
+}
+
+describe('the page read of one frame', () => {
+  it('matches every node of a page with a same-box wrapper and child, zero-size nodes, a slot and an aria-owns pair to its own element', async () => {
+    const tab = await open(MATCH)
+
+    const read = await readMain(tab, await nodesOf(tab))
+
+    expect(read.records.map((record) => record && [record.tag, record.testId])).toEqual([
+      ['body', null],
+      ['a', 'Wrapper'],
+      ['button', 'Wrapped'],
+      ['button', 'Zero one'],
+      ['button', 'Zero two'],
+      ['div', null],
+      ['button', 'Shadow first'],
+      ['button', 'Slotted'],
+      ['button', 'Shadow last'],
+      ['ul', null],
+      ['li', 'Owner'],
+      ['button', 'Owned'],
+      ['button', 'Between'],
+    ])
+  })
+
+  it('gives the exact value of a field, a textarea, a single and a multiple select, a contenteditable and an ARIA slider', async () => {
+    const tab = await open(READER_PAGES.milestone)
+
+    const read = await readMain(tab, await nodesOf(tab))
+
+    expect(pick(recordOf(read, 'textbox', 'Text field'), VALUE_KEYS)).toEqual({
+      value: 'hello   world ',
+      password: false,
+    })
+    expect(pick(recordOf(read, 'textbox', 'Area field'), VALUE_KEYS)).toEqual({
+      value: 'line one\nline   two',
+      password: false,
+    })
+    expect(pick(recordOf(read, 'combobox', 'Colour'), VALUE_KEYS)).toEqual({
+      selectedOptions: [{ label: 'Blue', value: 'Blue' }],
+      multiple: false,
+      password: false,
+    })
+    expect(pick(recordOf(read, 'listbox', 'Sizes'), VALUE_KEYS)).toEqual({
+      selectedOptions: [{ label: 'S', value: 'S' }, { label: 'L', value: 'L' }],
+      multiple: true,
+      password: false,
+    })
+    expect(pick(recordOf(read, 'textbox', 'Editable textbox'), VALUE_KEYS)).toEqual({
+      value: 'typed text',
+      password: false,
+    })
+    expect(pick(recordOf(read, 'slider', 'Aria slider'), VALUE_KEYS)).toEqual({
+      value: '3',
+      valuetext: 'Medium',
+      password: false,
+    })
+  })
+
+  it("a password field's value never leaves the page: its record says only whether it holds one", async () => {
+    const tab = await open(PASSWORDS)
+
+    const read = await readMain(tab, await nodesOf(tab))
+
+    const withheld = { password: true, holdsValue: true }
+    expect(pick(recordOf(read, 'textbox', 'Plain'), VALUE_KEYS)).toEqual(withheld)
+    expect(pick(recordOf(read, 'textbox', 'Shown'), VALUE_KEYS)).toEqual(withheld)
+    expect(pick(recordOf(read, 'textbox', 'Signup'), VALUE_KEYS)).toEqual(withheld)
+    expect(pick(recordOf(read, 'textbox', 'Empty'), VALUE_KEYS)).toEqual({
+      password: true,
+      holdsValue: false,
+    })
+    expect(recordOf(read, 'textbox', 'Signup')?.autocomplete).toEqual([
+      'section-signup',
+      'new-password',
+    ])
+    expect(pick(recordOf(read, 'textbox', 'Login'), VALUE_KEYS)).toEqual({
+      value: 'ada',
+      password: false,
+    })
+    expect(JSON.stringify(read.records)).not.toContain('made-up')
+  })
+
+  it('gives the flags as the page has them: native checkbox, ARIA attributes as written or null, an option and a summary of a details', async () => {
+    const tab = await open(FLAGS)
+
+    const read = await readMain(tab, await nodesOf(tab))
+
+    const none = { ariaChecked: null, ariaPressed: null, ariaExpanded: null, ariaSelected: null }
+    expect(pick(recordOf(read, 'checkbox', 'Native on'), FLAG_KEYS)).toEqual({
+      ...none,
+      checked: true,
+      indeterminate: false,
+    })
+    expect(pick(recordOf(read, 'checkbox', 'Native mixed'), FLAG_KEYS)).toEqual({
+      ...none,
+      checked: false,
+      indeterminate: true,
+    })
+    expect(pick(recordOf(read, 'checkbox', 'Custom off'), FLAG_KEYS)).toEqual({
+      ...none,
+      ariaChecked: 'false',
+    })
+    expect(pick(recordOf(read, 'checkbox', 'Custom bare'), FLAG_KEYS)).toEqual(none)
+    expect(pick(recordOf(read, 'button', 'Bold'), FLAG_KEYS)).toEqual({
+      ...none,
+      ariaPressed: 'false',
+    })
+    expect(pick(recordOf(read, 'button', 'Menu'), FLAG_KEYS)).toEqual({
+      ...none,
+      ariaExpanded: 'false',
+    })
+    expect(pick(recordOf(read, 'button', 'Open section'), FLAG_KEYS)).toEqual({
+      ...none,
+      open: true,
+    })
+    expect(pick(recordOf(read, 'button', 'Closed section'), FLAG_KEYS)).toEqual({
+      ...none,
+      open: false,
+    })
+    expect(pick(recordOf(read, 'option', 'One'), FLAG_KEYS)).toEqual({ ...none, selected: false })
+    expect(pick(recordOf(read, 'option', 'Two'), FLAG_KEYS)).toEqual({ ...none, selected: true })
+  })
+
+  it("does not walk agent-qa's own overlay, and leaves an element that moved after the snapshot unmatched", async () => {
+    const tab = await open(OVERLAY_AND_MOVE)
+    const nodes = await nodesOf(tab)
+    await tab.evaluate("document.getElementById('mover').style.top = '200px'")
+
+    const read = await readMain(tab, nodes)
+
+    expect(recordOf(read, 'button', 'Real')?.testId).toBe('Real')
+    expect(recordOf(read, 'button', 'Mover')).toBeNull()
+    expect(recordOf(read, 'button', 'Stays')?.testId).toBe('Stays')
+  })
+
+  it('sets no attribute and changes no style on the page it reads', async () => {
+    const tab = await open(READER_PAGES.milestone)
+    const nodes = await nodesOf(tab)
+    const html = (): Promise<string> => tab.evaluate('document.documentElement.outerHTML')
+    const before = await html()
+
+    const read = await readMain(tab, nodes)
+
+    expect(recordOf(read, 'textbox', 'Text field')?.value).toBe('hello   world ')
+    expect(await html()).toBe(before)
+  })
+})

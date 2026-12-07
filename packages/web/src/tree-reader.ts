@@ -111,6 +111,58 @@ function boundsOf(box: unknown): InterimNode['bounds'] {
   return { x, y, width, height }
 }
 
+export interface FrameNode {
+  // The node's place in the whole snapshot: its index in each list of children on the way down.
+  key: string
+  role: string
+  name?: string
+  box?: { x: number; y: number; width: number; height: number }
+}
+
+export interface SnapshotFrame {
+  nodes: FrameNode[]
+  // One native ref of the frame, which carries a page read into it.
+  ref?: string
+}
+
+// Each frame's element nodes in snapshot order, kept role or not, main frame first. A node
+// under an iframe node belongs to that iframe's frame.
+export function listFrameNodes(snapshot: unknown): SnapshotFrame[] {
+  const main: SnapshotFrame = { nodes: [] }
+  const frames = [main]
+
+  const visit = (value: unknown, key: string, frame: SnapshotFrame): void => {
+    if (!isSnapshotNode(value)) return
+    const role = value.role.toLowerCase()
+    if (role === 'text') return
+    const node: FrameNode = { key, role }
+    const name = stringField(value.name)
+    if (name !== undefined) node.name = name
+    const box = boundsOf(value.box)
+    if (box !== undefined) node.box = box
+    frame.nodes.push(node)
+    const ref = stringField(value.ref)
+    if (frame.ref === undefined && ref !== undefined) frame.ref = ref
+
+    let childFrame = frame
+    if (role === 'iframe') {
+      childFrame = { nodes: [] }
+      frames.push(childFrame)
+    }
+    if (Array.isArray(value.children)) {
+      value.children.forEach((child: unknown, i) => {
+        visit(child, `${key}.${String(i)}`, childFrame)
+      })
+    }
+  }
+
+  const roots: unknown[] = Array.isArray(snapshot) ? snapshot : [snapshot]
+  roots.forEach((root, i) => {
+    visit(root, String(i), main)
+  })
+  return frames
+}
+
 /**
  * The kept nodes in document order, with each one's native ref and whether it sits in a child
  * frame, index-aligned. A dropped node's name and text fold into its nearest kept ancestor.
