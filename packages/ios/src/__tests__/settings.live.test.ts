@@ -230,7 +230,11 @@ describe.skipIf(!LIVE)('Settings switches and rows under desiredState on a live 
     const sub = knobTaps[0]
     expect(sub.result.success).toBe(false)
     expect(sub.result.error).toBeUndefined()
-    expect(sub.result.metadata?.['idempotentNoop']).toEqual({ currentState: current, inputSent: false })
+    expect(sub.result.metadata?.['idempotentNoop']).toEqual({
+      currentState: current,
+      property: 'checked',
+      inputSent: false,
+    })
     expect(sub.operationEvidence?.input?.[0]?.inputSent).toBe(false)
     expect(run.executed).toHaveLength(subs.length - 1)
     const after = cursorKnob(await adapter!.observe())

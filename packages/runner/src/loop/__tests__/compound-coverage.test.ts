@@ -216,7 +216,7 @@ describe('a satisfied desiredState no-ops at the dispatch seam without calling a
     expect(calls.length).toBe(0)
     const sub = (result.evidence as { subActions?: LooseSub[] } | undefined)?.subActions?.[0]
     const noop = sub?.result?.metadata?.['idempotentNoop'] as { currentState?: unknown } | undefined
-    expect(noop).toEqual({ currentState: 'checked', inputSent: false })
+    expect(noop).toEqual({ currentState: 'checked', property: 'checked', inputSent: false })
     expect(sub?.result?.success).toBe(false)
     expect(sub?.result?.error).toBeUndefined()
   })

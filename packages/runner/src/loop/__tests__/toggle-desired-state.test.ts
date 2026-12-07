@@ -168,7 +168,7 @@ function checkedSwitch(): ScreenState {
 }
 
 const SKIPPED_TAP = { type: 'tap', ref: 'e1', desiredState: 'checked' }
-const NO_INPUT = { currentState: 'checked', inputSent: false }
+const NO_INPUT = { currentState: 'checked', property: 'checked', inputSent: false }
 
 interface RecordedSub {
   result: { success: boolean; error?: string; metadata?: Record<string, unknown> }

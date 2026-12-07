@@ -441,6 +441,7 @@ describe('every action path is counted against the action limit', () => {
     expect(noop?.error).toBeUndefined()
     expect(noop?.metadata?.['idempotentNoop']).toEqual({
       currentState: 'checked',
+      property: 'checked',
       inputSent: false,
     })
   })
