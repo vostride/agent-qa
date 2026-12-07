@@ -165,7 +165,12 @@ describe('the desired state of an action', () => {
 
     const dispatched = await session.dispatch(select, {
       decidedBy: 'agent-qa-loop',
-      screen: screenWith(element('e3', 'combobox', { value: 'Teal' })),
+      screen: screenWith(
+        element('e3', 'combobox', {
+          value: 'Teal',
+          selectedOptions: [{ label: 'Teal', value: 'shade-teal' }],
+        }),
+      ),
       secretRedactor: new SecretRedactor(new SecretStore({ SHADE: 'Teal' })),
     })
 
@@ -173,6 +178,29 @@ describe('the desired state of an action', () => {
     expect(dispatched.result.metadata?.['idempotentNoop']).toStrictEqual({
       currentState: '[secret:SHADE]',
       property: 'value',
+      inputSent: false,
+    })
+    expect(fake.executed).toStrictEqual([])
+  })
+
+  it('is a no-op naming expanded when a click asks for a section read as expanded', async () => {
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+    const clickExpanded = { type: 'click', ref: 'e4', desiredState: 'expanded' } as Action
+
+    const dispatched = await session.dispatch(clickExpanded, {
+      decidedBy: 'agent-qa-loop',
+      screen: screenWith(
+        element('e4', 'button', {
+          state: { enabled: true, focused: false, visible: true, expanded: true },
+        }),
+      ),
+    })
+
+    expect(dispatched.status).toBe('no-op')
+    expect(dispatched.result.metadata?.['idempotentNoop']).toStrictEqual({
+      currentState: 'expanded',
+      property: 'expanded',
       inputSent: false,
     })
     expect(fake.executed).toStrictEqual([])
