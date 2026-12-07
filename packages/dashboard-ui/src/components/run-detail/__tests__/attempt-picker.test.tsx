@@ -477,6 +477,34 @@ function Block(props: Partial<AttemptsBlockProps>) {
   )
 }
 
+const RUNNING_SECOND: readonly AttemptPickerAttempt[] = [
+  { attempt: 0, outcome: 'failed' },
+  { attempt: 1 },
+]
+const RUNNING_THIRD: readonly AttemptPickerAttempt[] = [
+  { attempt: 0, outcome: 'failed' },
+  { attempt: 1, outcome: 'failed' },
+  { attempt: 2 },
+]
+
+// As the live page: the selection follows the newest attempt until an earlier one is picked.
+function Following({ attempts }: { readonly attempts: readonly AttemptPickerAttempt[] }) {
+  const [picked, setPicked] = useState<number>()
+  const last = attempts.at(-1)!.attempt
+  return (
+    <AttemptsBlock
+      variant="pane"
+      handle={0}
+      attempts={attempts}
+      runningAttempt={last}
+      selected={picked ?? last}
+      onPick={(attempt) => {
+        setPicked(attempt === last ? undefined : attempt)
+      }}
+    />
+  )
+}
+
 function blockOf(view: HTMLElement): HTMLElement {
   const block = view.querySelector<HTMLElement>('[data-attempts-block]')
   expect(block, 'the attempts block').not.toBeNull()
@@ -518,11 +546,67 @@ describe('the attempts block', () => {
     }
   })
 
-  it('has a polite live region from first render, empty until a pick', () => {
+  it('has a polite live region from first render, empty until the shown attempt changes', () => {
     const region = liveRegion(blockOf(mount(<Block />)))
     expect(region.getAttribute('aria-live')).toBe('polite')
     expect(region.classList.contains('sr-only')).toBe(true)
     expect(region.textContent).toBe('')
+    act(() => {
+      root?.unmount()
+    })
+    container?.remove()
+    expect(liveRegion(blockOf(mount(<Block selected={0} />))).textContent).toBe('')
+  })
+
+  it('announces an attempt selected without a pick', () => {
+    const shown = (selected: number) => (
+      <AttemptsBlock
+        variant="pane"
+        handle={0}
+        attempts={THREE}
+        selected={selected}
+        onPick={() => {}}
+      />
+    )
+    const view = mount(shown(2))
+    act(() => {
+      root?.render(shown(0))
+    })
+    expect(liveRegion(blockOf(view)).textContent).toBe('Showing attempt 1')
+    act(() => {
+      root?.render(shown(1))
+    })
+    expect(liveRegion(blockOf(view)).textContent).toBe('Showing attempt 2')
+  })
+
+  it('says nothing when the page follows a newer attempt, and announces a later pick of an attempt it announced before', () => {
+    const view = mount(<Following attempts={RUNNING_SECOND} />)
+    choose(openList(view)[1]!)
+    expect(liveRegion(blockOf(view)).textContent).toBe('Showing attempt 1')
+    choose(openList(view)[0]!)
+    expect(liveRegion(blockOf(view)).textContent).toBe('Showing attempt 2')
+
+    act(() => {
+      root?.render(<Following attempts={RUNNING_THIRD} />)
+    })
+    expect(triggerOf(view).getAttribute('data-attempt-selected')).toBe('3')
+    expect(liveRegion(blockOf(view)).textContent).toBe('')
+
+    choose(openList(view)[1]!)
+    expect(triggerOf(view).getAttribute('data-attempt-selected')).toBe('2')
+    expect(liveRegion(blockOf(view)).textContent).toBe('Showing attempt 2')
+  })
+
+  it('keeps its sentence while a newer attempt starts under a picked earlier attempt', () => {
+    const view = mount(<Following attempts={RUNNING_SECOND} />)
+    choose(openList(view)[1]!)
+    expect(liveRegion(blockOf(view)).textContent).toBe('Showing attempt 1')
+
+    act(() => {
+      root?.render(<Following attempts={RUNNING_THIRD} />)
+    })
+    expect(triggerOf(view).getAttribute('data-attempt-selected')).toBe('1')
+    expect(liveRegion(blockOf(view)).textContent).toBe('Showing attempt 1')
   })
 
   it('announces a pick of another attempt', () => {

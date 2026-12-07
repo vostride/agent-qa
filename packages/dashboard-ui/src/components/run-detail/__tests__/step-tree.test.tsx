@@ -336,12 +336,24 @@ describe("a retried unit in the step tree", () => {
     expect(onAttemptPick).toHaveBeenCalledExactlyOnceWith(0, 0)
   })
 
-  it("announces a pick with the name of its unit", () => {
+  it("announces the attempt its unit moves to with the name of the unit", () => {
     const view = mountTree({ groups: suiteRun(), attemptUnits: [suiteUnit()] })
+    const announcement = () =>
+      view.querySelector('[data-attempt-unit="0"] [role="status"]')?.textContent
 
-    pickFrom(view.querySelector<HTMLElement>('[data-attempt-switcher="0"]')!, 1)
+    expect(announcement()).toBe("")
+    act(() => {
+      root.render(
+        <StepTree
+          groups={suiteRun()}
+          showMemberChrome
+          attemptUnits={[suiteUnit({ selected: 0 })]}
+          selection={null}
+          onSelect={() => {}}
+        />,
+      )
+    })
 
-    expect(view.querySelector('[data-attempt-unit="0"] [role="status"]')?.textContent)
-      .toBe("Showing attempt 1 of checkout")
+    expect(announcement()).toBe("Showing attempt 1 of checkout")
   })
 })

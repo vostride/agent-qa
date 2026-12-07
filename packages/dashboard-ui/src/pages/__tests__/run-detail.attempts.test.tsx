@@ -577,6 +577,20 @@ describe('the run page of a run with one retried unit', () => {
     expect(params(view).has('attempt')).toBe(false)
   })
 
+  it('announces the attempt Back returns to', async () => {
+    const view = await renderAt('/runs/run-1')
+    const announcement = () =>
+      view.querySelector('[data-attempts-block] [role="status"]')?.textContent
+
+    await pick(view, 1)
+    expect(announcement()).toBe('Showing attempt 1')
+
+    await go(-1)
+
+    expect(checkedAttempt(view)).toBe('2')
+    expect(announcement()).toBe('Showing attempt 2')
+  })
+
   it('opens the attempt its address names', async () => {
     const view = await renderAt('/runs/run-1?attempt=1')
 
@@ -981,6 +995,21 @@ describe("the header's verdict door under an earlier attempt", () => {
     expect(block).not.toBeNull()
     expect(document.activeElement).toBe(block)
     expect(block!.scrollIntoView).toHaveBeenCalledWith({ block: 'center', behavior: 'smooth' })
+  })
+
+  it('announces the attempt the verdict door selects', async () => {
+    fetchRunDetailMock.mockResolvedValue(retriedTest('failed'))
+    fetchRunMock.mockResolvedValue(failedRun())
+    fetchRunAnalysisMock.mockResolvedValue(verdictOn(0))
+    const view = await renderAt('/runs/run-1?attempt=1')
+    const announcement = () =>
+      view.querySelector('[data-attempts-block] [role="status"]')?.textContent
+    expect(announcement()).toBe('')
+
+    await click(view, '[data-navbar-verdict]')
+
+    expect(checkedAttempt(view)).toBe('2')
+    expect(announcement()).toBe('Showing attempt 2')
   })
 
   it('verdict door selects the last attempt of the unit holding the verdict only', async () => {
@@ -1619,6 +1648,21 @@ describe('a run of several units, each retried unit with its own switcher', () =
     await click(view, '[data-step-id="0:0"] button')
 
     expect(panels(view).getAttribute('data-recording')).toBe(sha('a'))
+  })
+
+  it('announces the last attempt a step link selects', async () => {
+    const view = await renderAt('/runs/run-1?attempt=0:1&attempt=2:1')
+    const announcements = () =>
+      [0, 2].map((handle) =>
+        view.querySelector(`[data-attempt-unit="${String(handle)}"] [role="status"]`)
+          ?.textContent,
+      )
+    expect(announcements()).toEqual(['', ''])
+
+    await click(view, '[data-knowledge-step="0:1"]')
+
+    expect(checkedIn(view, 0)).toBe('2')
+    expect(announcements()).toEqual(['Showing attempt 2 of checkout', ''])
   })
 
   it("follows a link to the last attempt by picking it in that step's own switcher", async () => {

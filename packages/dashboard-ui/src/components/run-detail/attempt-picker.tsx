@@ -59,6 +59,11 @@ export interface AttemptPickerProps {
   readonly showDuration?: boolean
 }
 
+// The selected attempt when the unit kept it, else the last.
+function shownAttempt(attempts: readonly AttemptPickerAttempt[], selected: number) {
+  return attempts.find((entry) => entry.attempt === selected) ?? attempts.at(-1)
+}
+
 function AttemptGlyph({ outcome }: { readonly outcome?: AttemptOutcome }) {
   const Glyph = outcome ? ATTEMPT_GLYPHS[outcome] : LIVE_STEP_GLYPHS.pending
   const tone = getStatusTextClassName(getRunStatusDescriptor(outcome).tone)
@@ -80,7 +85,8 @@ export function AttemptPicker({
   const restoreRef = useRef<string | undefined>(undefined)
   const shownRef = useRef<number | undefined>(undefined)
   const last = attempts.at(-1)
-  const shown = attempts.find((entry) => entry.attempt === selected)?.attempt ?? last?.attempt
+  const current = shownAttempt(attempts, selected)
+  const shown = current?.attempt
 
   // Radix focuses the selected row whenever the value changes under an open list; a newer
   // attempt the page follows would take the focus from the row the viewer was on.
@@ -107,13 +113,12 @@ export function AttemptPicker({
     restoreRef.current = undefined
   }
 
-  if (attempts.length < 2 || !last) return null
+  if (attempts.length < 2 || !last || !current) return null
 
   const outcomeOf = (entry: AttemptPickerAttempt) =>
     entry.attempt === runningAttempt ? 'running' : entry.outcome
   const labelOf = (entry: AttemptPickerAttempt) =>
     t('runDetail.attempts.item', { number: formatNumber(entry.attempt + 1) })
-  const current = attempts.find((entry) => entry.attempt === selected) ?? last
   const currentOutcome = outcomeOf(current)
   const isLatest = current.attempt === last.attempt
   const latest = t('runDetail.attempts.latest')
@@ -209,9 +214,20 @@ export function AttemptsBlock({
   ...picker
 }: AttemptsBlockProps) {
   const { t } = useTranslation()
-  const [announced, setAnnounced] = useState<number>()
+  const shown = shownAttempt(picker.attempts, picker.selected)?.attempt
+  const last = picker.attempts.at(-1)?.attempt
+  const [heard, setHeard] = useState<{ shown?: number; last?: number; announced?: number }>({
+    shown,
+    last,
+  })
+  // A newer attempt the page follows is said by the retry line, so the region empties then.
+  if (heard.shown !== shown || heard.last !== last) {
+    const announced =
+      heard.shown === shown ? heard.announced : heard.last === last ? shown : undefined
+    setHeard({ shown, last, announced })
+  }
   if (picker.attempts.length < 2) return <>{trailing}</>
-  const number = announced === undefined ? undefined : formatNumber(announced + 1)
+  const number = heard.announced === undefined ? undefined : formatNumber(heard.announced + 1)
 
   return (
     <div
@@ -223,13 +239,7 @@ export function AttemptsBlock({
           {unitName}
         </span>
       )}
-      <AttemptPicker
-        {...picker}
-        onPick={(attempt) => {
-          setAnnounced(attempt)
-          onPick(attempt)
-        }}
-      />
+      <AttemptPicker {...picker} onPick={onPick} />
       {trailing}
       <span role="status" aria-live="polite" className="sr-only">
         {number === undefined

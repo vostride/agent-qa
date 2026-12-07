@@ -2070,6 +2070,40 @@ describe('the live page keeps every attempt it has seen', () => {
     expect(triggerFacts()).toMatchObject({ selected: '4', outcome: 'running', earlier: false })
   })
 
+  it('leaves a retry to the retry line and announces picks around it', async () => {
+    const heard = () => ({
+      line: q('[data-retry-line]')?.textContent,
+      block: blockParts(stepsPane().firstElementChild!),
+    })
+    await mount()
+    await open()
+    await emit(...firstAttemptOfOneTest(), firstRetry())
+    expect(heard()).toEqual({
+      line: '"pay" failed at step 2. Running it again, attempt 2 of 3.',
+      block: ['picker', 'announcement: '],
+    })
+
+    await pickFrom(1)
+    expect(heard().block).toEqual(['picker', 'announcement: Showing attempt 1'])
+    await pickFrom(2)
+    expect(heard().block).toEqual(['picker', 'announcement: Showing attempt 2'])
+
+    await emit(
+      stepStarted(0, 0, 'open the cart'),
+      stepFinalized(0, 0, { status: 'failed' }),
+      testFinished(0, 'failed'),
+      retryScheduled(0, 2, { previous: { outcome: 'failed' } }),
+    )
+    expect(triggerFacts()).toMatchObject({ selected: '3', earlier: false })
+    expect(heard()).toEqual({
+      line: '"pay" failed at step 1. Running it again, attempt 3 of 3.',
+      block: ['picker', 'announcement: '],
+    })
+
+    await pickFrom(2)
+    expect(heard().block).toEqual(['picker', 'announcement: Showing attempt 2'])
+  })
+
   it("shows a suite's earlier attempt with each member's outcome", async () => {
     const failedPay = { failedTestIndex: 1, failedTestName: 'pay' }
     const headers = () => qa('[data-member] h3').map((header) => header.textContent)
