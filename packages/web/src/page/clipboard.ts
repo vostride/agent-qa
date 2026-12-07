@@ -15,3 +15,9 @@ export function dispatchPaste(text: string) {
 export function writeClipboardText(text: string) {
   return navigator.clipboard.writeText(text)
 }
+
+export function canReadClipboard() {
+  if (!window.isSecureContext) return false
+  const clipboard: { readText?: unknown } | undefined = navigator.clipboard
+  return !!(clipboard && clipboard.readText)
+}

@@ -5,6 +5,9 @@ import { extname } from 'node:path'
 import type { BrowserContext, Download, Frame, Page, Request } from 'playwright-core'
 import type { ClipboardEvidence, DownloadEvidence } from '@vostride/agent-qa-schema'
 import type { ExecuteOptions } from '@vostride/agent-qa-ctrl/adapter'
+import { canReadClipboard } from './page/clipboard.js'
+import { installClipboardHook } from './page/clipboard-hook.js'
+import { compareWithProbe, installProbeReadback, snapshotProbe } from './page/clipboard-probe.js'
 
 export { CLIPBOARD_TEXT_LIMIT } from '@vostride/agent-qa-ctrl'
 
@@ -76,58 +79,6 @@ export const CLIPBOARD_READBACK_ORIGIN = 'https://agent-qa-readback.invalid'
 const PROBE_MATCHED = 1
 const PROBE_DIFFERENT = 0
 
-type ProbeStatus = 'none' | 'read' | 'unreadable'
-
-interface ProbeReadback {
-  readonly status: ProbeStatus
-  snapshot(): Promise<ProbeStatus>
-  compare(finalText: string): Promise<number>
-}
-
-type ProbeScope = typeof globalThis & { __agentQaReadback: ProbeReadback }
-
-// Runs once in the probe page. The pre-image lives only in this closure; readText is looked up at
-// call time.
-function installProbeReadback(): void {
-  const scope = globalThis as unknown as {
-    navigator: { clipboard: { readText: () => Promise<unknown> } }
-  }
-  let preImage: string | undefined
-  let status: ProbeStatus = 'none'
-  const read = async (): Promise<string | undefined> => {
-    try {
-      const text = await scope.navigator.clipboard.readText()
-      return typeof text === 'string' ? text : undefined
-    } catch {
-      return undefined
-    }
-  }
-  Object.defineProperty(globalThis, '__agentQaReadback', {
-    value: Object.freeze({
-      get status() { return status },
-      async snapshot() {
-        preImage = undefined
-        status = 'none'
-        const text = await read()
-        if (text === undefined) {
-          status = 'unreadable'
-        } else {
-          preImage = text
-          status = 'read'
-        }
-        return status
-      },
-      async compare(finalText: string) {
-        if (status !== 'read') return -2
-        const now = await read()
-        if (now === undefined) return -2
-        if (now === preImage) return -3
-        return now === finalText ? 1 : 0
-      },
-    }),
-  })
-}
-
 export type CapturedClipboardWrite = Pick<ClipboardEvidence, 'source' | 'text' | 'readBack'>
 
 /** What one armed action produced; the clipboard text is raw until the loop masks it. */
@@ -141,82 +92,6 @@ interface PendingClipboardWrite {
   text: string
   frame: Frame
 }
-
-const CLIPBOARD_HOOK = `(() => {
-  const binding = ${JSON.stringify(CLIPBOARD_BINDING)};
-  const report = (via, text) => {
-    const send = window[binding];
-    if (typeof send !== 'function' || typeof text !== 'string' || text.length === 0) return;
-    try { Promise.resolve(send({ via, text })).catch(() => {}); } catch {}
-  };
-  // A write is reported only once the browser accepted it; the app gets the original promise.
-  const proto = typeof Clipboard === 'function' ? Clipboard.prototype : undefined;
-  if (proto && typeof proto.writeText === 'function') {
-    const writeText = proto.writeText;
-    proto.writeText = function (data) {
-      let text;
-      try { text = String(data); } catch {}
-      const result = writeText.apply(this, arguments);
-      try { Promise.resolve(result).then(() => report('writeText', text), () => {}); } catch {}
-      return result;
-    };
-  }
-  if (proto && typeof proto.write === 'function') {
-    const write = proto.write;
-    proto.write = function (items) {
-      const texts = [];
-      try {
-        for (const item of Array.from(items || [])) {
-          if (!item || !Array.from(item.types || []).includes('text/plain')) continue;
-          texts.push(item.getType('text/plain').then((blob) => blob.text()).catch(() => undefined));
-        }
-      } catch {}
-      const result = write.apply(this, arguments);
-      try {
-        Promise.resolve(result).then(
-          () => Promise.all(texts).then((all) => { for (const text of all) report('write', text); }),
-          () => {},
-        );
-      } catch {}
-      return result;
-    };
-  }
-  // A copy event is tracked from window's capture phase, which runs before any app handler can
-  // stop propagation, and settled once dispatch is over: a prevented copy writes what the app
-  // set (seen through setData), an unprevented one writes the selection taken at dispatch.
-  let pending = null;
-  const selected = (event) => {
-    for (const el of [event.target, document.activeElement]) {
-      if (!el || (el.tagName !== 'TEXTAREA' && el.tagName !== 'INPUT')) continue;
-      try {
-        const start = el.selectionStart, end = el.selectionEnd;
-        if (typeof start === 'number' && typeof end === 'number' && end > start) return el.value.slice(start, end);
-      } catch {}
-    }
-    const selection = document.getSelection();
-    return selection ? selection.toString() : '';
-  };
-  const settle = () => {
-    const copy = pending;
-    pending = null;
-    if (!copy) return;
-    if (!copy.event.defaultPrevented) return report('copy-event', copy.selection);
-    if (copy.set !== undefined) return report('copy-event', copy.set);
-    try { report('copy-event', copy.event.clipboardData ? copy.event.clipboardData.getData('text/plain') : ''); } catch {}
-  };
-  if (typeof DataTransfer === 'function' && typeof DataTransfer.prototype.setData === 'function') {
-    const setData = DataTransfer.prototype.setData;
-    DataTransfer.prototype.setData = function (format, data) {
-      if (pending && this === pending.event.clipboardData && /^text(\\/plain)?$/i.test(String(format))) pending.set = String(data);
-      return setData.apply(this, arguments);
-    };
-  }
-  window.addEventListener('copy', (event) => {
-    settle();
-    pending = { event, selection: selected(event), set: undefined };
-    setTimeout(settle, 0);
-  }, true);
-})();`
 
 const PLAYWRIGHT_DEBUG_ENV = ['PWDEBUG', 'npm_config_pwdebug', 'npm_package_config_pwdebug'] as const
 const DEBUG_OFF: ReadonlySet<string> = new Set(['', '0', 'false'])
@@ -292,7 +167,7 @@ export class OperationCapture {
     await context.exposeBinding(CLIPBOARD_BINDING, (source, payload: unknown) => {
       this.onClipboardWrite(source.frame, payload)
     })
-    await context.addInitScript(CLIPBOARD_HOOK)
+    await context.addInitScript(installClipboardHook, CLIPBOARD_BINDING)
   }
 
   async arm(action: DownloadActivationInput, options: ExecuteOptions = {}, actingPage?: Page): Promise<void> {
@@ -459,10 +334,7 @@ export class OperationCapture {
       const bound = Math.min(READ_BACK_TIMEOUT_MS, this.timeLeft())
       if (generation === this.unreadableGeneration || bound <= 0) return
       try {
-        const status = await this.bounded(
-          probe.evaluate(() => (globalThis as ProbeScope).__agentQaReadback.snapshot()),
-          bound,
-        )
+        const status: unknown = await this.bounded(probe.evaluate(snapshotProbe), bound)
         if (status === undefined) this.markUnreadable(generation, bound)
         else if (status === 'read' && generation === this.probeGeneration) this.preImageGeneration = generation
         return
@@ -502,21 +374,17 @@ export class OperationCapture {
     }
     const frameBound = Math.min(READ_BACK_TIMEOUT_MS, this.timeLeft())
     if (frameBound <= 0) return undefined
-    const secure = await this.bounded(
-      frame.evaluate('window.isSecureContext && !!(navigator.clipboard && navigator.clipboard.readText)'),
-      frameBound,
-    ).catch(() => false)
+    const secure: unknown = await this.bounded(frame.evaluate(canReadClipboard), frameBound).catch(
+      () => false,
+    )
     if (secure !== true) return undefined
     const probe = await this.openProbe()
     const bound = Math.min(READ_BACK_TIMEOUT_MS, this.timeLeft())
     if (!probe || generation !== this.probeGeneration || bound <= 0) return undefined
-    let answer: number | undefined
+    let answer: unknown
     try {
       if (probe.isClosed()) throw new Error('probe closed')
-      answer = await this.bounded(
-        probe.evaluate((text: string) => (globalThis as ProbeScope).__agentQaReadback.compare(text), finalText),
-        bound,
-      )
+      answer = await this.bounded(probe.evaluate(compareWithProbe, finalText), bound)
     } catch {
       // The probe page closed or crashed, or its context went away; its pre-image went with it.
       await this.resetProbe()
