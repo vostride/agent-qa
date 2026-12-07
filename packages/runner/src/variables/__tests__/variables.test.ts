@@ -568,6 +568,34 @@ describe('ExplicitExtractor', () => {
     expect(result.value).toBe('alice@test.com')
   })
 
+  it('selector mode: an empty value captures the name', async () => {
+    const extractor = new ExplicitExtractor()
+    const screen = makeScreenState({
+      elements: [{ ref: 'inp-1', role: 'textbox', name: 'Email', value: '', attributes: {} }],
+    })
+    const input: ExtractorInput = { method: 'selector', variableName: 'email', selector: 'Email' }
+
+    const result = await extractor.extract(input, screen)
+
+    expect(result.success).toBe(true)
+    expect(result.value).toBe('Email')
+  })
+
+  it('selector mode: a withheld value captures the name', async () => {
+    const extractor = new ExplicitExtractor()
+    const screen = makeScreenState({
+      elements: [{ ref: 'inp-1', role: 'textbox', name: 'Password', attributes: {} }],
+    })
+    screen.elements[0].valueStatus = 'withheld'
+    screen.elements[0].holdsValue = true
+    const input: ExtractorInput = { method: 'selector', variableName: 'pw', selector: 'Password' }
+
+    const result = await extractor.extract(input, screen)
+
+    expect(result.success).toBe(true)
+    expect(result.value).toBe('Password')
+  })
+
   it('selector mode: no matching element returns success=false', async () => {
     const extractor = new ExplicitExtractor()
     const input: ExtractorInput = {

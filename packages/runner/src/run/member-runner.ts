@@ -58,7 +58,7 @@ import { createExtractor } from '../variables/extractor.js'
 import { CANCELLED_MESSAGE, executeStep as defaultExecuteStep } from '../loop/index.js'
 import { DEFAULT_LOOP_SETTLE_POLICY } from '../loop/settle-policy.js'
 import { withAbort, createTimeoutAbortReason, getTimeoutAbortReason } from '@vostride/agent-qa-ctrl'
-import { redactSecretValue } from '@vostride/agent-qa-ctrl'
+import { maskObservedValues, redactSecretValue } from '@vostride/agent-qa-ctrl'
 import { parseHookInline, stripHookInline, parseRunJSInline, parseAppiumInline } from './inline-steps.js'
 import { generateFailureSummary } from './failure-summary.js'
 import { deriveMemberOutcome } from './verdict.js'
@@ -986,7 +986,11 @@ async function runMemberAttempt(
         const method = stepDef.capture.method ?? 'ai'
         const extractor = makeExtractor(modelScope?.verifierModel ?? config.verifierModel, method)
         try {
-          const screenState = await withAbort(config.adapter.observe(), stepAbortController.signal)
+          const observed = await withAbort(config.adapter.observe(), stepAbortController.signal)
+          // A captured value is the test's own data for later steps; only a model reads it masked.
+          const screenState = method === 'ai'
+            ? maskObservedValues(observed, config.secretRedactor)
+            : observed
           const captureResult = await withAbort(
             extractor.extract(
               {
