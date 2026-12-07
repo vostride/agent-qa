@@ -319,12 +319,10 @@ export function listFrameNodes(snapshot: unknown): SnapshotFrame[] {
   return frames
 }
 
-/**
- * The kept nodes in document order, with each one's native ref and whether it sits in a child
- * frame, index-aligned, and the whole snapshot tree beside them. A dropped node's name and text
- * fold into its nearest kept ancestor. The page's facts, keyed as `listFrameNodes` keys a node,
- * give values and flags; names, parents, order and text never depend on them.
- */
+// The kept nodes in document order, with each one's native ref and whether it sits in a child
+// frame, index-aligned, and the whole snapshot tree beside them. A dropped node's name and text
+// fold into its nearest kept ancestor. The page's facts, keyed as `listFrameNodes` keys a node,
+// give values and flags; names, parents, order and text never depend on them.
 export function readSnapshotTree(
   snapshot: unknown,
   facts?: ReadonlyMap<string, NodeFacts>,
