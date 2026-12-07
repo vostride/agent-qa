@@ -5,7 +5,7 @@ export interface ReadFrameBox {
   height: number
 }
 
-export interface ReadFrameNode {
+interface ReadFrameNode {
   role: string
   box: ReadFrameBox | null
 }
@@ -14,7 +14,7 @@ export interface ReadFramePayload {
   nodes: ReadFrameNode[]
 }
 
-export interface ReadOption {
+interface ReadOption {
   label: string
   value: string
 }
