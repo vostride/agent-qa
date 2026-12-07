@@ -2,11 +2,41 @@
 
 ## Scope
 
-This package owns browser automation through Playwright, page observation (ARIA
-snapshot, element enrichment and scroll capture), action validation, smart
-waits, scrolling helpers, screenshots, and accessibility checks. It launches a
-browser here or connects to a remote one (a Playwright server or a CDP
-endpoint).
+This package owns browser automation through Playwright, page observation
+(Playwright's JSON aria snapshot, the page read and scroll capture), action
+validation, smart waits, scrolling helpers, screenshots, and accessibility
+checks. It launches a browser here or connects to a remote one (a Playwright
+server or a CDP endpoint).
+
+`src/observation.ts` is the only module that names Playwright's aria snapshot
+API. It takes the observation and the re-capture before dispatch, with
+agent-qa's overlays hidden and the two bounds (5 s, then one retry at 30 s).
+Nothing else in the package takes a snapshot, the scroll compound included. The
+arch aria-snapshot-owner lint (`packages/arch/src/lint/aria-snapshot-owner.ts`)
+enforces it across every workspace member's non-test sources.
+
+The tree is read from `ariaSnapshotJSON()` by `src/tree-reader.ts`, which is
+pure. Values and the flags the snapshot leaves out are read in the page by
+`src/enrichment.ts`, one evaluate per frame. A field's own text child, which is
+its value as Playwright prints it, names nothing and folds nowhere. A control
+named from content that Playwright leaves unnamed is named by its own text,
+which folds nowhere either. A password field's value is withheld: the page read
+returns only whether it holds one.
+
+Page functions kept as modules live in `src/page`, a TypeScript project of its
+own checked against the DOM lib; the rest of the package has no DOM lib. Each
+holds everything it uses in its own body, since Playwright sends it to the page
+as source, and the Node side narrows what it reads from a result. A page
+function's exported signature names no DOM type: the package's `typecheck`
+checks the declarations the page project emits without the DOM lib
+(`tsconfig.page-types.json`) and fails on one, since the Node side would
+otherwise read it as `any`. A few short page calls are still written inline or
+as strings in `adapter.ts`, `auth-state.ts`, `operation-capture.ts` and
+`compound-web.ts`, and are not checked against the DOM lib.
+
+The package's sources hold no explicit `any` outside tests, neither a cast nor
+an annotation. The arch web-no-explicit-any lint
+(`packages/arch/src/lint/web-no-explicit-any.ts`) enforces it.
 
 `undoMemberLeaks` undoes routes, offline mode, the throttle and the dialog arm
 and nothing else. Web is the only adapter that implements it.
@@ -26,6 +56,9 @@ reports names a remote by name, protocol and origin only.
 - `src/action-validator.ts`
 - `src/element-resolver.ts`
 - `src/observation.ts`
+- `src/tree-reader.ts`
+- `src/enrichment.ts`
+- `src/page/`
 - `src/accessibility.ts`
 - Relevant `src/__tests__/*.test.ts`
 
