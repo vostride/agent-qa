@@ -53,7 +53,7 @@ export function validateAction(action: ActionsFor<'web'>, elementRole: string | 
     }
     return {
       valid: false,
-      error: `Element ${(action as any).ref} is not fillable (role: ${role}). Use a textbox or input element instead.`,
+      error: `Element ${action.ref} is not fillable (role: ${role}). Use a textbox or input element instead.`,
       suggestion: 'click',
     }
   }
@@ -64,7 +64,7 @@ export function validateAction(action: ActionsFor<'web'>, elementRole: string | 
     }
     return {
       valid: false,
-      error: `Element ${(action as any).ref} is not fillable (role: ${role}). clearText only works on text inputs. Use a textbox or input element instead.`,
+      error: `Element ${action.ref} is not fillable (role: ${role}). clearText only works on text inputs. Use a textbox or input element instead.`,
       suggestion: 'click',
     }
   }
