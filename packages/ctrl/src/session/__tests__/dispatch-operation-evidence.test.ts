@@ -138,7 +138,7 @@ describe('a no-op', () => {
 
     expect(dispatched.status).toBe('no-op')
     expect(dispatched.operationEvidence).toStrictEqual({
-      input: [{ verb: 'select', inputSent: false, currentState: MASKED }],
+      input: [{ verb: 'select', inputSent: false, currentState: MASKED, property: 'value' }],
     })
     expect(fake.executed).toStrictEqual([])
   })
@@ -167,7 +167,20 @@ describe('a no-op', () => {
 
     expect(dispatched.status).toBe('no-op')
     expect(dispatched.operationEvidence).toStrictEqual({
-      input: [{ verb: '[secret:VERB]', inputSent: false, currentState: 'red' }],
+      input: [
+        { verb: '[secret:VERB]', inputSent: false, currentState: 'red', property: 'value' },
+      ],
+    })
+  })
+
+  it('yields an entry with no property from a block that names none', async () => {
+    const dispatched = await dispatchReturning({
+      success: false,
+      metadata: { idempotentNoop: { currentState: 'checked', inputSent: false } },
+    })
+
+    expect(dispatched.operationEvidence).toStrictEqual({
+      input: [{ verb: 'tap', inputSent: false, currentState: 'checked' }],
     })
   })
 })
