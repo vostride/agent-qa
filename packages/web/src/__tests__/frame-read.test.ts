@@ -46,6 +46,17 @@ const FLAGS = page('', `
   <select aria-label="Pick" size="2"><option>One</option><option selected>Two</option></select>
   <script>document.getElementById('mixed').indeterminate = true</script>`)
 
+// Playwright leaves out the body, a generic that holds one node; the app's root has its box.
+const UNWRAPPED_ROOT = page('', `
+  <div id="root" data-testid="Root"><div style="height:30px"><a href="/home" data-testid="Home">Home</a></div><main data-testid="Main"><button data-testid="Go">Go</button></main></div>`)
+
+// Each tab sits alone in a wrapper with its box, which Playwright leaves out.
+const WRAPPED_TABS = page('', `
+  <div style="display:flex;padding:4px">
+    <div data-testid="Wrapper one"><div role="tab" aria-selected="true" data-testid="Tab one">One</div></div>
+    <div data-testid="Wrapper two"><div role="tab" aria-selected="false" data-testid="Tab two">Two</div></div>
+  </div>`)
+
 const BUTTON = 'position:absolute;left:0;width:50px;height:20px;margin:0;padding:0;border:0'
 
 const OVERLAY_AND_MOVE = page('', `
@@ -138,6 +149,29 @@ describe('the page read of one frame', () => {
       ['button', 'Owned'],
       ['button', 'Between'],
     ])
+  })
+
+  it('leaves a node unread when an element left out of the tree before it has its box and fits its role, and reads the nodes after it', async () => {
+    const tab = await open(UNWRAPPED_ROOT)
+
+    const read = await readMain(tab, await nodesOf(tab))
+
+    expect(read.nodes.map((node) => node.role)).toEqual(['generic', 'link', 'main', 'button'])
+    expect(read.records.map((record) => record && [record.tag, record.testId])).toEqual([
+      null,
+      ['a', 'Home'],
+      ['main', 'Main'],
+      ['button', 'Go'],
+    ])
+  })
+
+  it('reads a role given by its attribute from that element, not from a wrapper with its box', async () => {
+    const tab = await open(WRAPPED_TABS)
+
+    const read = await readMain(tab, await nodesOf(tab))
+
+    expect(recordOf(read, 'tab', 'One')).toMatchObject({ testId: 'Tab one', ariaSelected: 'true' })
+    expect(recordOf(read, 'tab', 'Two')).toMatchObject({ testId: 'Tab two', ariaSelected: 'false' })
   })
 
   it('gives the exact value of a field, a textarea, a single and a multiple select, a contenteditable and an ARIA slider', async () => {
