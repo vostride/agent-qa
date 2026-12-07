@@ -141,8 +141,8 @@ describe('the units of a retried run', () => {
       testIndexes: [0, 1, 2],
       lastAttempt: 1,
       attempts: [
-        { attempt: 0, outcome: 'failed', durationMs: 1000, tokens: tokens(100) },
-        { attempt: 1, outcome: 'passed', durationMs: 2000, tokens: tokens(200) },
+        { attempt: 0, outcome: 'failed', durationMs: 1000 },
+        { attempt: 1, outcome: 'passed', durationMs: 2000 },
       ],
     })
   })
@@ -283,7 +283,7 @@ function unitView(handle: number, attempts: number): RunDetailUnitView {
   return {
     handle,
     testIndexes: [handle],
-    attempts: Array.from({ length: attempts }, (_, attempt) => ({ attempt, tokens: tokens(1) })),
+    attempts: Array.from({ length: attempts }, (_, attempt) => ({ attempt })),
     lastAttempt: attempts - 1,
   }
 }

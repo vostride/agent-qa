@@ -106,22 +106,14 @@ function memberGroup(member: RunDetailMember, ...stepTexts: string[]): RunDetail
   }
 }
 
-const tokens = {
-  measuredSteps: 1,
-  unmeasuredSteps: 0,
-  promptTokens: 100,
-  completionTokens: 10,
-  totalTokens: 110,
-}
-
 function unitView(handle: number, testIndexes: number[], name?: string): RunDetailUnitView {
   return {
     handle,
     ...(name === undefined ? {} : { name }),
     testIndexes,
     attempts: [
-      { attempt: 0, outcome: "failed", durationMs: 41000, tokens },
-      { attempt: 1, outcome: "passed", durationMs: 30000, tokens },
+      { attempt: 0, outcome: "failed", durationMs: 41000 },
+      { attempt: 1, outcome: "passed", durationMs: 30000 },
     ],
     lastAttempt: 1,
   }

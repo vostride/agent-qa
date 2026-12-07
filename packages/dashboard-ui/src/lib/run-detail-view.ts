@@ -220,7 +220,6 @@ export interface RunDetailAttemptView {
   readonly attempt: number
   readonly outcome?: AttemptOutcome
   readonly durationMs?: number
-  readonly tokens: RunTokenTotals
 }
 
 export interface RunDetailUnitView {
@@ -231,7 +230,7 @@ export interface RunDetailUnitView {
   readonly lastAttempt: number
 }
 
-// One view per retried unit the wire lists; durations and token subtotals are the wire's own.
+// One view per retried unit the wire lists; durations are the wire's own.
 export function runDetailUnits(projection: RunDetailProjection): RunDetailUnitView[] {
   const members = new Map(projection.members.map((member) => [member.testIndex, member]))
   const earlierOutcomes = new Map(
@@ -261,7 +260,6 @@ export function runDetailUnits(projection: RunDetailProjection): RunDetailUnitVi
           attempt: entry.attempt,
           ...(outcome === undefined ? {} : { outcome }),
           ...(entry.durationMs === undefined ? {} : { durationMs: entry.durationMs }),
-          tokens: entry.tokens,
         }
       })
     views.push({

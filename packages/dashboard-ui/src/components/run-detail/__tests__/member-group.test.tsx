@@ -354,8 +354,8 @@ describe("a test's row says its outcome in one badge, with an icon for a flaky p
       handle: 0,
       testIndexes: [0, 1],
       attempts: [
-        { attempt: 0, outcome: "failed", tokens: unmeasured },
-        { attempt: 1, outcome: "passed", tokens: unmeasured },
+        { attempt: 0, outcome: "failed" },
+        { attempt: 1, outcome: "passed" },
       ],
       lastAttempt: 1,
     }
