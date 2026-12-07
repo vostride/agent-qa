@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readSnapshotTree } from '../tree-reader.js'
+import { listFrameNodes, readSnapshotTree } from '../tree-reader.js'
 
 describe("the reader of Playwright's JSON aria snapshot", () => {
   it("keeps today's roles and drops the rest, folding a dropped node's name and text into its nearest kept parent in document order", () => {
@@ -283,5 +283,59 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
       nativeRefs: ['e1'],
       inChildFrame: [false],
     })
+  })
+})
+
+describe("the first pass over Playwright's JSON aria snapshot", () => {
+  it("lists each frame's element nodes in snapshot order with role, name and box, keyed by place, and one native ref of each frame", () => {
+    const box = (y: number) => ({ x: 0, y, width: 100, height: 20 })
+    const snapshot = [
+      {
+        role: 'generic',
+        ref: 'e1',
+        box: box(0),
+        children: [
+          'Intro',
+          { role: 'Heading', name: 'Title', level: 1, ref: 'e2', box: box(10) },
+          { role: 'text', text: 'loose' },
+          { role: 'paragraph', box: box(20) },
+          {
+            role: 'iframe',
+            ref: 'e3',
+            box: box(30),
+            children: [
+              { role: 'button', name: 'Inside', ref: 'f1e1', box: box(0) },
+              {
+                role: 'iframe',
+                box: box(20),
+                children: [{ role: 'button', name: 'Deep', box: box(0) }],
+              },
+            ],
+          },
+          { role: 'button', name: 'After', ref: 'e4', box: box(40) },
+        ],
+      },
+    ]
+
+    expect(listFrameNodes(snapshot)).toEqual([
+      {
+        ref: 'e1',
+        nodes: [
+          { key: '0', role: 'generic', box: box(0) },
+          { key: '0.1', role: 'heading', name: 'Title', box: box(10) },
+          { key: '0.3', role: 'paragraph', box: box(20) },
+          { key: '0.4', role: 'iframe', box: box(30) },
+          { key: '0.5', role: 'button', name: 'After', box: box(40) },
+        ],
+      },
+      {
+        ref: 'f1e1',
+        nodes: [
+          { key: '0.4.0', role: 'button', name: 'Inside', box: box(0) },
+          { key: '0.4.1', role: 'iframe', box: box(20) },
+        ],
+      },
+      { nodes: [{ key: '0.4.1.0', role: 'button', name: 'Deep', box: box(0) }] },
+    ])
   })
 })
