@@ -348,7 +348,7 @@ describe("the reader with the page's facts", () => {
       { checked: true },
       { checked: false },
       { checked: false },
-      { checked: false },
+      { checked: true },
       { checkedMixed: true },
       { checkedMixed: true },
       { checkedMixed: true },
@@ -403,6 +403,108 @@ describe("the reader with the page's facts", () => {
       { pressedMixed: true },
       undefined,
       undefined,
+    ])
+  })
+
+  it("a native control's own property decides over a stale ARIA attribute, a native open decides over the tree, and the whole tree's read agrees with its element", () => {
+    const both = (node: Record<string, unknown>, facts: NodeFacts) => {
+      const read = readSnapshotTree([node], new Map([['0', facts]]))
+      return { element: read.nodes[0].state, read: read.fullTree[0].read?.state }
+    }
+    const agreed = (state: Record<string, unknown>) => ({ element: state, read: state })
+
+    expect([
+      both({ role: 'checkbox', name: 'Ticked' }, {
+        ...NO_ARIA,
+        ariaChecked: 'false',
+        checked: true,
+        indeterminate: false,
+      }),
+      both({ role: 'checkbox', name: 'Unticked' }, {
+        ...NO_ARIA,
+        ariaChecked: 'true',
+        checked: false,
+        indeterminate: false,
+      }),
+      both({ role: 'radio', name: 'Unchosen' }, {
+        ...NO_ARIA,
+        ariaChecked: 'true',
+        checked: false,
+        indeterminate: false,
+      }),
+      both({ role: 'checkbox', name: 'Half' }, {
+        ...NO_ARIA,
+        ariaChecked: 'false',
+        checked: false,
+        indeterminate: true,
+      }),
+      both({ role: 'option', name: 'Unchosen' }, {
+        ...NO_ARIA,
+        ariaSelected: 'true',
+        selected: false,
+      }),
+      both({ role: 'option', name: 'Chosen' }, {
+        ...NO_ARIA,
+        ariaSelected: 'false',
+        selected: true,
+      }),
+      both({ role: 'button', name: 'Open' }, { ...NO_ARIA, ariaExpanded: 'false', open: true }),
+      both({ role: 'button', name: 'Closed', expanded: true }, {
+        ...NO_ARIA,
+        ariaExpanded: 'true',
+        open: false,
+      }),
+      both({ role: 'checkbox', name: 'Custom' }, { ...NO_ARIA, ariaChecked: 'true' }),
+      both({ role: 'tab', name: 'Custom' }, { ...NO_ARIA, ariaSelected: 'true' }),
+      both({ role: 'button', name: 'Custom', expanded: true }, {
+        ...NO_ARIA,
+        ariaExpanded: 'true',
+      }),
+      both({ role: 'button', name: 'Custom' }, { ...NO_ARIA, ariaExpanded: 'false' }),
+    ]).toEqual([
+      agreed({ checked: true }),
+      agreed({ checked: false }),
+      agreed({ checked: false }),
+      agreed({ checkedMixed: true }),
+      agreed({ selected: false }),
+      agreed({ selected: true }),
+      agreed({ expanded: true }),
+      agreed({ expanded: false }),
+      agreed({ checked: true }),
+      agreed({ selected: true }),
+      agreed({ expanded: true }),
+      agreed({ expanded: false }),
+    ])
+  })
+
+  it("a node the tree calls disabled reads enabled false in its element and in the whole tree's read, and the page's enabled decides only where the tree says nothing", () => {
+    const shown = { ...NO_ARIA, password: false, focused: false, visible: true }
+    const snapshot = [
+      { role: 'button', name: 'Pay', disabled: true, ref: 'e1' },
+      { role: 'button', name: 'Refund', ref: 'e2' },
+      { role: 'button', name: 'Go', ref: 'e3' },
+      { role: 'button', name: 'Covered', disabled: true },
+    ]
+    const facts = new Map<string, NodeFacts>([
+      ['0', { ...shown, enabled: true }],
+      ['1', { ...shown, enabled: false }],
+      ['2', { ...shown, enabled: true }],
+      ['3', { ...shown, enabled: true }],
+    ])
+
+    const read = readSnapshotTree(snapshot, facts)
+
+    expect(read.nodes.map((node) => node.state)).toEqual([
+      { enabled: false, focused: false, visible: true },
+      { enabled: false, focused: false, visible: true },
+      { enabled: true, focused: false, visible: true },
+      { enabled: false },
+    ])
+    expect(read.fullTree.map((node) => node.read?.state?.enabled)).toEqual([
+      false,
+      false,
+      true,
+      false,
     ])
   })
 
@@ -543,7 +645,7 @@ describe("the reader with the page's facts", () => {
         name: 'Qty',
         value: '2',
         attributes: { disabled: 'true', valuenow: '2', valuemin: '1', valuemax: '9' },
-        state: { enabled: true, focused: true, visible: true },
+        state: { enabled: false, focused: true, visible: true },
         labels: { testId: 'qty', title: 'Quantity' },
         bounds: box,
       },
