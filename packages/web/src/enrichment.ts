@@ -1,0 +1,186 @@
+// The page read: one evaluate per frame, which finds each snapshot node's element by order, box
+// and role, and reads what the tree leaves out. What comes back is narrowed field by field.
+
+import type { Page } from 'playwright-core'
+import type { ElementLabels, SelectedOption } from '@vostride/agent-qa-schema'
+import {
+  coerceAttribute,
+  coerceBoolean,
+  coerceBounds,
+  coerceSelectedOptions,
+  coerceString,
+  coerceStrings,
+  coerceText,
+} from './coerce.js'
+import { readFrame } from './page/read-frame.js'
+import type { ReadFramePayload } from './page/read-frame.js'
+import type { SnapshotFrame } from './tree-reader.js'
+
+const LIMIT_KEYS = ['valuenow', 'valuemin', 'valuemax'] as const
+const FLAG_ATTRIBUTES = ['ariaChecked', 'ariaPressed', 'ariaExpanded', 'ariaSelected'] as const
+const FLAGS = ['checked', 'indeterminate', 'selected', 'open'] as const
+
+// What the page read gave for one node. A field that is absent was not read or not given.
+export interface NodeFacts {
+  tag?: string
+  inputType?: string
+  autocomplete?: string[]
+  rect?: { x: number; y: number; width: number; height: number }
+  enabled?: boolean
+  focused?: boolean
+  visible?: boolean
+  labels?: ElementLabels
+  limits?: Partial<Record<(typeof LIMIT_KEYS)[number], string>>
+  password?: boolean
+  holdsValue?: boolean
+  value?: string
+  selectedOptions?: SelectedOption[]
+  multiple?: boolean
+  valuetext?: string
+  // The attribute as written, null when the element does not carry it.
+  ariaChecked?: string | null
+  ariaPressed?: string | null
+  ariaExpanded?: string | null
+  ariaSelected?: string | null
+  checked?: boolean
+  indeterminate?: boolean
+  selected?: boolean
+  open?: boolean
+}
+
+export interface FrameReadCount {
+  nodes: number
+  matched: number
+  // False when the frame has no native ref to carry the read into it, or no node.
+  reached: boolean
+  failed: boolean
+}
+
+export interface FramesRead {
+  // Keyed on the nodes' keys from `listFrameNodes`.
+  facts: Map<string, NodeFacts>
+  // One per frame, in the order of the frames given.
+  frames: FrameReadCount[]
+}
+
+export interface ReadFramesOptions {
+  // The bound of each child frame's read.
+  timeoutMs?: number
+}
+
+function factsOf(record: object): NodeFacts {
+  const field = (key: string): unknown => Reflect.get(record, key)
+  const facts: NodeFacts = {}
+
+  const tag = coerceString(field('tag'))
+  if (tag !== undefined) facts.tag = tag
+  const inputType = coerceString(field('inputType'))
+  if (inputType !== undefined) facts.inputType = inputType
+  const autocomplete = coerceStrings(field('autocomplete'))
+  if (autocomplete !== undefined) facts.autocomplete = autocomplete
+  const rect = coerceBounds(field('rect'))
+  if (rect !== undefined) facts.rect = rect
+
+  const enabled = coerceBoolean(field('enabled'))
+  if (enabled !== undefined) facts.enabled = enabled
+  const focused = coerceBoolean(field('focused'))
+  if (focused !== undefined) facts.focused = focused
+  const visible = coerceBoolean(field('visible'))
+  if (visible !== undefined) facts.visible = visible
+
+  const labels: ElementLabels = {}
+  const testId = coerceString(field('testId'))
+  if (testId !== undefined) labels.testId = testId
+  const ariaLabel = coerceString(field('ariaLabel'))
+  if (ariaLabel !== undefined) labels.ariaLabel = ariaLabel
+  const placeholder = coerceString(field('placeholder'))
+  if (placeholder !== undefined) labels.placeholder = placeholder
+  const title = coerceString(field('title'))
+  if (title !== undefined) labels.title = title
+  if (Object.keys(labels).length > 0) facts.labels = labels
+
+  const limits: NonNullable<NodeFacts['limits']> = {}
+  for (const key of LIMIT_KEYS) {
+    const limit = coerceString(field(key))
+    if (limit !== undefined) limits[key] = limit
+  }
+  if (Object.keys(limits).length > 0) facts.limits = limits
+
+  const password = coerceBoolean(field('password'))
+  if (password !== undefined) facts.password = password
+  if (password === true) {
+    const holdsValue = coerceBoolean(field('holdsValue'))
+    if (holdsValue !== undefined) facts.holdsValue = holdsValue
+  } else if (password === false) {
+    // A record that does not say the field is no password field gives no value.
+    const value = coerceText(field('value'))
+    if (value !== undefined) facts.value = value
+    const selectedOptions = coerceSelectedOptions(field('selectedOptions'))
+    if (selectedOptions !== undefined) facts.selectedOptions = selectedOptions
+    const valuetext = coerceText(field('valuetext'))
+    if (valuetext !== undefined) facts.valuetext = valuetext
+  }
+  const multiple = coerceBoolean(field('multiple'))
+  if (multiple !== undefined) facts.multiple = multiple
+
+  for (const key of FLAG_ATTRIBUTES) {
+    const attribute = coerceAttribute(field(key))
+    if (attribute !== undefined) facts[key] = attribute
+  }
+  for (const key of FLAGS) {
+    const flag = coerceBoolean(field(key))
+    if (flag !== undefined) facts[key] = flag
+  }
+  return facts
+}
+
+// Reads every frame at once, one evaluate each: the main frame at the page, a child frame
+// through a locator of one of its native refs, which Playwright sends to that frame.
+export async function readFrames(
+  page: Page,
+  frames: readonly SnapshotFrame[],
+  options: ReadFramesOptions = {},
+): Promise<FramesRead> {
+  const facts = new Map<string, NodeFacts>()
+
+  const readOne = async (frame: SnapshotFrame, isMain: boolean): Promise<FrameReadCount> => {
+    const count: FrameReadCount = {
+      nodes: frame.nodes.length,
+      matched: 0,
+      reached: false,
+      failed: false,
+    }
+    const ref = frame.ref
+    if (frame.nodes.length === 0 || (!isMain && ref === undefined)) return count
+    const payload: ReadFramePayload = {
+      nodes: frame.nodes.map((node) => ({ role: node.role, box: node.box ?? null })),
+    }
+    count.reached = true
+    let raw: unknown
+    try {
+      raw = isMain || ref === undefined
+        ? await page.evaluate(readFrame, payload)
+        : await page.locator('aria-ref=' + ref).evaluate(
+          readFrame,
+          payload,
+          options.timeoutMs === undefined ? undefined : { timeout: options.timeoutMs },
+        )
+    } catch {
+      // The read is best-effort: a frame that fails leaves its nodes unread, and no other frame.
+      count.failed = true
+      return count
+    }
+    if (!Array.isArray(raw)) return count
+    const length = Math.min(raw.length, frame.nodes.length)
+    for (let i = 0; i < length; i++) {
+      const record: unknown = raw[i]
+      if (typeof record !== 'object' || record === null) continue
+      facts.set(frame.nodes[i].key, factsOf(record))
+      count.matched++
+    }
+    return count
+  }
+
+  const counts = await Promise.all(frames.map((frame, i) => readOne(frame, i === 0)))
+  return { facts, frames: counts }
+}
