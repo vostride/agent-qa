@@ -69,7 +69,7 @@ it('ARIA-LIVE-MASK: the live run mask persists only before tree and leaves raw h
   expect(JSON.stringify(f.documents)).not.toContain('synthetic-run-secret')
   expect(JSON.stringify([f.before, f.after])).toBe(raw)
   expect(result.evidence?.subActions[0]?.stateBefore?.tree).toBe(f.before.tree)
-  expect(result.evidence?.subActions[0]?.stateAfter).toBe(f.after)
+  expect(result.evidence?.subActions[0]?.stateAfter).toEqual(f.after)
   // Loop-top reads plus the verify-path settle, which needs two equal reads.
   expect(f.observe).toHaveBeenCalledTimes(4)
 })

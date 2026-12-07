@@ -689,6 +689,7 @@ export async function executeStep(
         screenshot: gate.attachImage,
         deadline,
         signal: ports.abortSignal,
+        secretRedactor: ports.secretRedactor,
       })
       finalState = settled.state
       screenshot = settled.screenshot
@@ -811,6 +812,7 @@ export async function executeStep(
         screenshot: true,
         deadline,
         signal: ports.abortSignal,
+        secretRedactor: ports.secretRedactor,
       })
       screenState = settled.state
       settledHash = settled.hash
@@ -1941,6 +1943,7 @@ export async function executeStep(
           screenshot: true,
           deadline,
           signal: ports.abortSignal,
+          secretRedactor: ports.secretRedactor,
         })
         afterState = settledAfter.state
         verifyScreenshot = settledAfter.screenshot
