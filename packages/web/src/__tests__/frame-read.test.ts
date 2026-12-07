@@ -105,7 +105,10 @@ async function nodesOf(tab: Page): Promise<FrameNode[]> {
 }
 
 async function readMain(tab: Page, nodes: FrameNode[]): Promise<Read> {
-  const payload = { nodes: nodes.map((node) => ({ role: node.role, box: node.box ?? null })) }
+  const payload = {
+    nodes: nodes.map((node) => ({ role: node.role, box: node.box ?? null })),
+    documentRoot: true,
+  }
   return { nodes, records: await tab.evaluate(readFrame, payload) }
 }
 
@@ -135,6 +138,7 @@ describe('the page read of one frame', () => {
     const read = await readMain(tab, await nodesOf(tab))
 
     expect(read.records.map((record) => record && [record.tag, record.testId])).toEqual([
+      ['html', null],
       ['body', null],
       ['a', 'Wrapper'],
       ['button', 'Wrapped'],
@@ -156,8 +160,11 @@ describe('the page read of one frame', () => {
 
     const read = await readMain(tab, await nodesOf(tab))
 
-    expect(read.nodes.map((node) => node.role)).toEqual(['generic', 'link', 'main', 'button'])
+    expect(read.nodes.map((node) => node.role)).toEqual([
+      'document', 'generic', 'link', 'main', 'button',
+    ])
     expect(read.records.map((record) => record && [record.tag, record.testId])).toEqual([
+      ['html', null],
       null,
       ['a', 'Home'],
       ['main', 'Main'],

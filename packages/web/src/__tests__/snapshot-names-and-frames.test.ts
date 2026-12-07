@@ -50,7 +50,23 @@ const FRAME = html(`
     <div style="height:2000px">Frame list</div>
   </div>`)
 
-const PAGES: Record<string, string> = { '/names': NAMES, '/start': START, '/next': NEXT, '/frame': FRAME }
+const OUTSIDE = html(`
+  <button type="button">Inside</button>
+  <script>
+    const banner = document.createElement('button')
+    banner.type = 'button'
+    banner.textContent = 'Accept cookies'
+    banner.addEventListener('click', () => { window.accepted = true })
+    document.documentElement.appendChild(banner)
+  </script>`)
+
+const PAGES: Record<string, string> = {
+  '/names': NAMES,
+  '/start': START,
+  '/next': NEXT,
+  '/frame': FRAME,
+  '/outside': OUTSIDE,
+}
 
 let server: Server
 let baseUrl = ''
@@ -168,6 +184,20 @@ describe('names Playwright gives an element from its children, on a page served 
       inputSent: false,
     })
     expect(web.getPage()!.url()).toBe(baseUrl + '/names')
+  }, 60_000)
+})
+
+describe('an element mounted on the document element, outside the body', () => {
+  it('is observed with a ref beside the body, and a click on it reaches the page', async () => {
+    const web = await open('/outside')
+    const screen = await web.observe()
+
+    expect(namesOf(screen, 'button')).toEqual(['Inside', 'Accept cookies'])
+    const banner = refFor(screen, 'button', 'Accept cookies')
+    const clicked = await web.execute({ type: 'click', ref: asRef(banner) } as never)
+
+    expect(clicked.success).toBe(true)
+    expect(await web.getPage()!.evaluate(() => Reflect.get(globalThis, 'accepted'))).toBe(true)
   }, 60_000)
 })
 

@@ -11,9 +11,11 @@ let mockPageListeners: Record<string, Function[]> = {}
 let mockPage2Listeners: Record<string, Function[]> = {}
 let newPageCallCount = 0
 
-// The page answers the ai snapshot; one locator double answers `aria-ref=e1`, the element.
+// One locator double answers every selector: the root's ai snapshot, and `aria-ref=e1`, the
+// element.
 const DEFAULT_TREE = [{ role: 'button', name: 'Test', ref: 'e1' }]
 const mockLocator = {
+  ariaSnapshotJSON: vi.fn().mockResolvedValue(DEFAULT_TREE),
   click: vi.fn().mockResolvedValue(undefined),
   fill: vi.fn().mockResolvedValue(undefined),
   selectOption: vi.fn().mockResolvedValue(undefined),
@@ -49,7 +51,6 @@ const mockPage = {
   video: vi.fn().mockReturnValue(null),
   evaluateHandle: vi.fn().mockImplementation(async () => documentHandle()),
   locator: vi.fn().mockReturnValue(mockLocator),
-  ariaSnapshotJSON: vi.fn().mockResolvedValue(DEFAULT_TREE),
   on: vi.fn().mockImplementation((event: string, cb: Function) => {
     if (!mockPageListeners[event]) mockPageListeners[event] = []
     mockPageListeners[event].push(cb)
@@ -77,8 +78,8 @@ const mockPage2 = {
   addInitScript: vi.fn().mockResolvedValue(undefined),
   video: vi.fn().mockReturnValue(null),
   evaluateHandle: vi.fn().mockImplementation(async () => documentHandle()),
-  ariaSnapshotJSON: vi.fn().mockResolvedValue([{ role: 'button', name: 'Test2', ref: 'e2' }]),
   locator: vi.fn().mockReturnValue({
+    ariaSnapshotJSON: vi.fn().mockResolvedValue([{ role: 'button', name: 'Test2', ref: 'e2' }]),
     click: vi.fn().mockResolvedValue(undefined),
     fill: vi.fn().mockResolvedValue(undefined),
     selectOption: vi.fn().mockResolvedValue(undefined),
@@ -144,7 +145,7 @@ describe('WebPlatformAdapter', () => {
     mockPage2Listeners = {}
     newPageCallCount = 0
     vi.clearAllMocks()
-    mockPage.ariaSnapshotJSON.mockResolvedValue(DEFAULT_TREE)
+    mockLocator.ariaSnapshotJSON.mockResolvedValue(DEFAULT_TREE)
   })
 
   it('has platform set to web', () => {
@@ -346,7 +347,7 @@ describe('WebPlatformAdapter', () => {
 
   it('execute() handles select actions through Playwright selectOption', async () => {
     await adapter.setup({ platform: 'web' })
-    mockPage.ariaSnapshotJSON.mockResolvedValue([{ role: 'combobox', name: 'State', ref: 'e1' }])
+    mockLocator.ariaSnapshotJSON.mockResolvedValue([{ role: 'combobox', name: 'State', ref: 'e1' }])
     const state = await adapter.observe()
     expect(state.elements[0].role).toBe('combobox')
 

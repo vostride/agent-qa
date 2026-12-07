@@ -3,7 +3,7 @@ import type { Server, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { MockInstance } from 'vitest'
-import type { Page } from 'playwright-core'
+import type { Locator, Page } from 'playwright-core'
 import type { ScreenState } from '@vostride/agent-qa-schema'
 import {
   OBSERVE_SNAPSHOT_RETRY_TIMEOUT_MS,
@@ -75,7 +75,7 @@ afterEach(async () => {
   for (const res of parkedResponses) res.destroy()
 }, 60_000)
 
-type SnapshotSpy = MockInstance<Page['ariaSnapshotJSON']>
+type SnapshotSpy = MockInstance<Locator['ariaSnapshotJSON']>
 
 async function open(path: string): Promise<{ web: WebPlatformAdapter; tab: Page; snapshot: SnapshotSpy }> {
   const created = new WebPlatformAdapter()
@@ -88,7 +88,7 @@ async function open(path: string): Promise<{ web: WebPlatformAdapter; tab: Page;
   const tab = created.getPage()!
   // A page holding a hung iframe never fires `load`.
   await tab.goto(baseUrl + path, { waitUntil: 'domcontentloaded' })
-  const proto = Object.getPrototypeOf(tab) as Page
+  const proto = Object.getPrototypeOf(tab.locator(':root')) as Locator
   return { web: created, tab, snapshot: vi.spyOn(proto, 'ariaSnapshotJSON') }
 }
 
@@ -105,7 +105,7 @@ async function hookDisplay(tab: Page): Promise<string> {
 }
 
 function timeoutError(): Error {
-  return Object.assign(new Error('page.ariaSnapshotJSON: Timeout exceeded'), {
+  return Object.assign(new Error('locator.ariaSnapshotJSON: Timeout exceeded'), {
     name: 'TimeoutError',
   })
 }

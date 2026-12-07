@@ -16,6 +16,9 @@ export interface ReadFramePayload {
   nodes: ReadFrameNode[]
   // The element the call is handed is the node's own: its record is the one returned.
   handed?: boolean
+  // The frame's snapshot starts at the document element; otherwise at the body, as a child
+  // frame's does.
+  documentRoot?: boolean
 }
 
 interface ReadOption {
@@ -72,7 +75,7 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     iframe: ['IFRAME', 'FRAME'], dialog: ['DIALOG'], navigation: ['NAV'], article: ['ARTICLE'],
     region: ['SECTION'], progressbar: ['PROGRESS'], list: ['UL', 'OL', 'MENU'],
     table: ['TABLE'], img: ['IMG', 'SVG'], paragraph: ['P'],
-    group: ['DETAILS', 'FIELDSET', 'OPTGROUP'], separator: ['HR'],
+    group: ['DETAILS', 'FIELDSET', 'OPTGROUP'], separator: ['HR'], document: ['HTML'],
   }
   const hasRole = (role: string, el: Element): boolean =>
     (el.getAttribute('role') ?? '').split(/\s+/).includes(role)
@@ -215,7 +218,9 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     for (const target of owned) visit(target)
     ends[at] = order.length
   }
-  visit(document.body ?? document.documentElement)
+  visit(payload.documentRoot === true
+    ? document.documentElement
+    : document.body ?? document.documentElement)
 
   const boxes: (number[] | undefined)[] = []
   const boxAt = (q: number): number[] => {

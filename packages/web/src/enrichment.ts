@@ -165,6 +165,7 @@ export async function readFrames(
         box: node.box ?? null,
         ...(node.descendant !== undefined ? { descendant: node.descendant } : {}),
       })),
+      ...(isMain ? { documentRoot: true } : {}),
     }
     const bound = options.timeoutMs === undefined ? undefined : { timeout: options.timeoutMs }
     count.reached = true

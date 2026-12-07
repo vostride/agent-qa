@@ -17,11 +17,13 @@ export interface SnapshotOptions {
   retryTimeoutMs?: number
 }
 
-// The page's ai-mode JSON snapshot with agent-qa's overlays hidden, always restoring them.
+// The page's ai-mode JSON snapshot with agent-qa's overlays hidden, always restoring them. It is
+// rooted at the document element, so an element mounted outside the body is in it; Playwright
+// roots each child frame at its body.
 export async function takeSnapshot(page: Page, options: SnapshotOptions = {}): Promise<unknown> {
   const { boxes, timeoutMs, retryTimeoutMs } = options
   const snapshot = (timeout: number | undefined): Promise<unknown> =>
-    page.ariaSnapshotJSON({
+    page.locator(':root').ariaSnapshotJSON({
       mode: 'ai',
       ...(boxes !== undefined ? { boxes } : {}),
       ...(timeout !== undefined ? { timeout } : {}),
