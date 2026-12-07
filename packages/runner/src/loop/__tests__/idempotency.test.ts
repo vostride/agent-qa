@@ -23,7 +23,12 @@ import { desiredStateSatisfied } from '@vostride/agent-qa-ctrl'
 
 function checkable(
   state: Partial<ElementState>,
-  opts: { role?: string; value?: string; attributes?: Record<string, string> } = {},
+  opts: {
+    role?: string
+    value?: string
+    attributes?: Record<string, string>
+    selectedOptions?: { label: string; value: string }[]
+  } = {},
 ): ScreenState {
   const element: ElementInfo = {
     ref: asRef('e1'),
@@ -34,11 +39,12 @@ function checkable(
     labels: {},
     attributes: opts.attributes ?? {},
     ...(opts.value !== undefined ? { value: opts.value } : {}),
+    ...(opts.selectedOptions !== undefined ? { selectedOptions: opts.selectedOptions } : {}),
   }
   return makeScreenState({ elements: [element] })
 }
 
-const ALL_DESIRED = ['checked', 'unchecked', 'selected', 'unselected'] as const
+const TAP_WORDS = ['checked', 'unchecked', 'selected', 'unselected'] as const
 const CHECKED_HIT = { currentState: 'checked', property: 'checked' }
 const UNCHECKED_HIT = { currentState: 'unchecked', property: 'checked' }
 
@@ -56,7 +62,7 @@ function ordinary(selected: boolean): ScreenState {
   )
 }
 
-describe('desiredStateSatisfied: real toggles read checked for all four states', () => {
+describe('desiredStateSatisfied: real toggles read checked for the four toggle words, on a tap and a click', () => {
   for (const fx of TOGGLE_FIXTURES) {
     it(`${fx.label} with checked true satisfies checked and selected as 'checked', and neither of the others`, () => {
       const screen = checkable({ checked: true }, { role: fx.role, ...(fx.attributes ? { attributes: fx.attributes } : {}) })
@@ -86,7 +92,7 @@ describe('desiredStateSatisfied: real toggles read checked for all four states',
       for (const selected of [undefined, true, false]) {
         const state: Partial<ElementState> = selected === undefined ? {} : { selected }
         const screen = checkable(state, { role: fx.role, ...(fx.attributes ? { attributes: fx.attributes } : {}) })
-        for (const desiredState of ALL_DESIRED) {
+        for (const desiredState of TAP_WORDS) {
           expect(desiredStateSatisfied({ type: 'tap', ref: 'e1', desiredState }, screen)).toBeUndefined()
         }
       }
@@ -94,25 +100,32 @@ describe('desiredStateSatisfied: real toggles read checked for all four states',
   }
 })
 
-describe('desiredStateSatisfied: an ordinary node exposing selected always acts', () => {
-  it('an ordinary role-button with selected true satisfies none of the four', () => {
-    for (const desiredState of ALL_DESIRED) {
-      expect(desiredStateSatisfied({ type: 'tap', ref: 'e1', desiredState }, ordinary(true))).toBeUndefined()
-      expect(desiredStateSatisfied({ type: 'click', ref: 'e1', desiredState }, ordinary(true))).toBeUndefined()
+describe('desiredStateSatisfied: an ordinary node exposing selected', () => {
+  it('a tap keeps acting on an ordinary role-button whatever its selected state, for all four words', () => {
+    for (const selected of [true, false]) {
+      for (const desiredState of TAP_WORDS) {
+        expect(desiredStateSatisfied({ type: 'tap', ref: 'e1', desiredState }, ordinary(selected))).toBeUndefined()
+      }
     }
   })
 
-  it('an ordinary role-button with selected false satisfies none of the four', () => {
-    for (const desiredState of ALL_DESIRED) {
-      expect(desiredStateSatisfied({ type: 'tap', ref: 'e1', desiredState }, ordinary(false))).toBeUndefined()
-      expect(desiredStateSatisfied({ type: 'click', ref: 'e1', desiredState }, ordinary(false))).toBeUndefined()
+  it('a click on an ordinary role-button reads selected, and not checked', () => {
+    const click = (desiredState: (typeof TAP_WORDS)[number]) => ({ type: 'click', ref: 'e1', desiredState })
+    expect(desiredStateSatisfied(click('selected'), ordinary(true)))
+      .toEqual({ currentState: 'selected', property: 'selected' })
+    expect(desiredStateSatisfied(click('unselected'), ordinary(false)))
+      .toEqual({ currentState: 'unselected', property: 'selected' })
+    for (const selected of [true, false]) {
+      expect(desiredStateSatisfied(click(selected ? 'unselected' : 'selected'), ordinary(selected))).toBeUndefined()
+      expect(desiredStateSatisfied(click('checked'), ordinary(selected))).toBeUndefined()
+      expect(desiredStateSatisfied(click('unchecked'), ordinary(selected))).toBeUndefined()
     }
   })
 
   it('an ordinary role-button carrying a hand-built checked state still acts', () => {
     for (const checked of [true, false]) {
       const screen = checkable({ checked, selected: checked }, { role: 'button', attributes: { checkable: 'false' } })
-      for (const desiredState of ALL_DESIRED) {
+      for (const desiredState of TAP_WORDS) {
         expect(desiredStateSatisfied({ type: 'tap', ref: 'e1', desiredState }, screen)).toBeUndefined()
       }
     }
@@ -120,8 +133,8 @@ describe('desiredStateSatisfied: an ordinary node exposing selected always acts'
 })
 
 describe('desiredStateSatisfied: pickers act on the persisted value', () => {
-  it('select/nativeSelect/pickerSelect no-op when the persisted value already equals the requested value', () => {
-    for (const type of ['select', 'nativeSelect', 'pickerSelect']) {
+  it('nativeSelect and pickerSelect no-op when the persisted value already equals the requested value', () => {
+    for (const type of ['nativeSelect', 'pickerSelect']) {
       // Already on Option A ⇒ suppress.
       expect(desiredStateSatisfied({ type, ref: 'e1', value: 'Option A' }, checkable({}, { role: 'combobox', value: 'Option A' }))).toBeDefined()
       // Different requested value ⇒ act.
@@ -131,6 +144,17 @@ describe('desiredStateSatisfied: pickers act on the persisted value', () => {
     }
   })
 
+  it('a select no-ops on its one chosen option, and acts on a value with no chosen option', () => {
+    const select = { type: 'select', ref: 'e1', value: 'Option A' }
+    const chosen = checkable({}, {
+      role: 'combobox',
+      value: 'Option A',
+      selectedOptions: [{ label: 'Option A', value: 'a' }],
+    })
+    expect(desiredStateSatisfied(select, chosen)).toEqual({ currentState: 'Option A', property: 'value' })
+    expect(desiredStateSatisfied(select, checkable({}, { role: 'combobox', value: 'Option A' }))).toBeUndefined()
+  })
+
   it('an action with no desiredState and a non-picker type is always undefined (no idempotency claim)', () => {
     expect(desiredStateSatisfied({ type: 'tap', ref: 'e1' }, checkable({ checked: true }))).toBeUndefined()
   })
@@ -138,7 +162,7 @@ describe('desiredStateSatisfied: pickers act on the persisted value', () => {
   it('a hit holds the state it found and the property it read', () => {
     const toggle = { type: 'tap', ref: 'e1', desiredState: 'checked' } as const
     expect(desiredStateSatisfied(toggle, checkable({ checked: true }))).toEqual(CHECKED_HIT)
-    const picker = { type: 'select', ref: 'e1', value: 'Option A' }
+    const picker = { type: 'nativeSelect', ref: 'e1', value: 'Option A' }
     expect(desiredStateSatisfied(picker, checkable({}, { role: 'combobox', value: 'Option A' })))
       .toEqual({ currentState: 'Option A', property: 'value' })
   })
