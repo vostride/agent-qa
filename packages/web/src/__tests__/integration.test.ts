@@ -19,20 +19,29 @@ const mockLocatorEvaluateFn = vi.fn().mockResolvedValue(undefined)
 const mockNthFn = vi.fn().mockReturnThis()
 
 const REALISTIC_ARIA_TREE = [
-  '- navigation "Main Nav" [ref=e1]',
-  '  - link "Home" [ref=e2]',
-  '  - link "About" [ref=e3]',
-  '  - link "Contact" [ref=e4]',
-  '- heading "Welcome to Example" [level=1] [ref=e5]',
-  '- region "Content" [ref=e6]',
-  '  - textbox "Email" [ref=e7]',
-  '  - textbox "Password" [ref=e8]',
-  '  - button "Sign In" [ref=e9]',
-  '  - link "Forgot password?" [ref=e10]',
-  '- heading "Features" [level=2] [ref=e11]',
-  '  - listitem "Fast performance" [ref=e12]',
-  '  - listitem "Easy to use" [ref=e13]',
-].join('\n')
+  {
+    role: 'navigation', name: 'Main Nav', ref: 'e1', children: [
+      { role: 'link', name: 'Home', ref: 'e2' },
+      { role: 'link', name: 'About', ref: 'e3' },
+      { role: 'link', name: 'Contact', ref: 'e4' },
+    ],
+  },
+  { role: 'heading', name: 'Welcome to Example', level: 1, ref: 'e5' },
+  {
+    role: 'region', name: 'Content', ref: 'e6', children: [
+      { role: 'textbox', name: 'Email', ref: 'e7' },
+      { role: 'textbox', name: 'Password', ref: 'e8' },
+      { role: 'button', name: 'Sign In', ref: 'e9' },
+      { role: 'link', name: 'Forgot password?', ref: 'e10' },
+    ],
+  },
+  {
+    role: 'heading', name: 'Features', level: 2, ref: 'e11', children: [
+      { role: 'listitem', name: 'Fast performance', ref: 'e12' },
+      { role: 'listitem', name: 'Easy to use', ref: 'e13' },
+    ],
+  },
+]
 
 const mockLocatorBoundingBoxFn = vi.fn().mockResolvedValue(null)
 
@@ -63,10 +72,10 @@ const mockAriaSnapshotFn = vi.fn().mockResolvedValue(REALISTIC_ARIA_TREE)
 // page.locator('aria-ref=eN'): the observed element's locator.
 const mockAriaRefLocatorFn = vi.fn().mockReturnValue(createMockLocator())
 
-// ':root' answers the ai snapshot (observe and the pre-dispatch binding check); any other
-// selector is an aria-ref locator.
+// The page answers the ai snapshot (observe and the pre-dispatch binding check); every locator
+// is an aria-ref locator.
 function pageLocator(selector: string) {
-  return selector === ':root' ? { ariaSnapshot: mockAriaSnapshotFn } : mockAriaRefLocatorFn(selector)
+  return mockAriaRefLocatorFn(selector)
 }
 
 // The observation's document handle: still the page's document, disposable.
@@ -90,6 +99,7 @@ const mockPage = {
   waitForLoadState: mockWaitForLoadStateFn,
   close: mockPageCloseFn,
   locator: vi.fn(pageLocator),
+  ariaSnapshotJSON: mockAriaSnapshotFn,
   evaluateHandle: vi.fn(async () => documentHandle()),
   on: vi.fn(),
   url: vi.fn().mockReturnValue('https://example.com'),
@@ -235,7 +245,7 @@ describe('Integration: WebPlatformAdapter lifecycle', () => {
     expect(typeof state.timestamp).toBe('number')
 
     // schema v2 refMap lives at state.refMap (geometry only); it is present but empty
-    // here because the mocked aria-ref locators answer no element handle to enrich into bounds.
+    // here because the mocked snapshot gives no element a box to take bounds from.
     expect(state.refMap).toBeDefined()
 
     const lastRefs = adapter['lastRefs']
@@ -383,10 +393,10 @@ describe('Integration: WebPlatformAdapter lifecycle', () => {
 
     // Change ARIA tree for second observation (and the binding check that follows it)
     mockAriaSnapshotFn.mockResolvedValue([
-      '- heading "Updated Page" [level=1] [ref=e14]',
-      '- button "Submit" [ref=e15]',
-      '- textbox "Search" [ref=e16]',
-    ].join('\n'))
+      { role: 'heading', name: 'Updated Page', level: 1, ref: 'e14' },
+      { role: 'button', name: 'Submit', ref: 'e15' },
+      { role: 'textbox', name: 'Search', ref: 'e16' },
+    ])
 
     // Second observation — refs regenerated
     const state2 = await adapter.observe()

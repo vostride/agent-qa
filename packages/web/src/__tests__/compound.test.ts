@@ -38,8 +38,8 @@ function makeLocator() {
 
 let locator: ReturnType<typeof makeLocator>
 
-// `:root` serves the ai snapshot the binding check reads; any other selector is the element.
-const rootLocator = { ariaSnapshot: vi.fn().mockResolvedValue('- textbox "Email" [ref=e1]') }
+// The page serves the ai snapshot the binding check reads; every locator is the element.
+const aiSnapshot = vi.fn().mockResolvedValue([{ role: 'textbox', name: 'Email', ref: 'e1' }])
 
 const mockPage = {
   goto: vi.fn().mockResolvedValue(undefined),
@@ -61,7 +61,8 @@ const mockPage = {
     evaluate: vi.fn().mockResolvedValue(true),
     dispose: vi.fn().mockResolvedValue(undefined),
   })),
-  locator: vi.fn((selector: string) => (selector === ':root' ? rootLocator : locator)),
+  locator: vi.fn(() => locator),
+  ariaSnapshotJSON: aiSnapshot,
   on: vi.fn(),
   url: vi.fn().mockReturnValue('https://example.com'),
   title: vi.fn().mockResolvedValue('Example Page'),

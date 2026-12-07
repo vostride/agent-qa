@@ -83,10 +83,9 @@ function makePage() {
     waitForSelector: vi.fn().mockImplementation(() => { calls.push('page.waitForSelector'); return Promise.resolve(null) }),
     waitForFunction: vi.fn().mockImplementation(() => { calls.push('page.waitForFunction'); return Promise.resolve(null) }),
     getByText: vi.fn().mockReturnValue({ waitFor: vi.fn().mockResolvedValue(undefined), first: vi.fn().mockReturnThis() }),
-    // `:root` serves the ai snapshot the binding check reads; any other selector is the element.
-    locator: vi.fn().mockImplementation((selector: string) => (selector === ':root'
-      ? { ariaSnapshot: vi.fn().mockResolvedValue('- textbox "Email" [ref=e1]') }
-      : locator)),
+    // The page serves the ai snapshot the binding check reads; every locator is the element.
+    ariaSnapshotJSON: vi.fn().mockResolvedValue([{ role: 'textbox', name: 'Email', ref: 'e1' }]),
+    locator: vi.fn().mockImplementation(() => locator),
     evaluateHandle: vi.fn().mockImplementation(async () => documentHandle()),
     context: vi.fn().mockImplementation(() => mockContext),
     bringToFront: vi.fn().mockResolvedValue(undefined),

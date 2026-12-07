@@ -105,7 +105,9 @@ async function hookDisplay(tab: Page): Promise<string> {
 }
 
 function timeoutError(): Error {
-  return Object.assign(new Error('page.ariaSnapshotJSON: Timeout exceeded'), { name: 'TimeoutError' })
+  return Object.assign(new Error('page.ariaSnapshotJSON: Timeout exceeded'), {
+    name: 'TimeoutError',
+  })
 }
 
 describe('the ai-mode snapshot timeout', () => {
