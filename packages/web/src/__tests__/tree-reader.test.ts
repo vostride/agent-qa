@@ -99,7 +99,7 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
     expect(read.nativeRefs[1]).toBeUndefined()
   })
 
-  it("a control's own text names and folds nothing, while a content role keeps its own text", () => {
+  it("a field's own text names nothing, no control's own text folds, and a content role keeps its own text", () => {
     const snapshot = [
       { role: 'cell', ref: 'e1', children: [{ role: 'textbox', ref: 'e2', text: 'my s3cret' }] },
       {
@@ -126,6 +126,27 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
     })
     expect(read.nodes[0]).not.toHaveProperty('name')
     expect(read.nodes[0]).not.toHaveProperty('text')
+  })
+
+  it('names an unnamed control whose role is named from content by its own text, and folds that text nowhere', () => {
+    const snapshot = [
+      { role: 'button', ref: 'e1', ariaHidden: true, text: 'Close' },
+      {
+        role: 'generic',
+        ariaHidden: true,
+        children: [{ role: 'link', ref: 'e2', url: '/x', text: 'Behind  the dialog' }],
+      },
+      { role: 'row', ref: 'e3', children: [{ role: 'gridcell', ref: 'e4', text: 'Paid' }] },
+    ]
+
+    const read = readSnapshotTree(snapshot)
+
+    expect(read.nodes).toEqual([
+      { role: 'button', name: 'Close', attributes: { ariaHidden: 'true' } },
+      { role: 'link', name: 'Behind the dialog', attributes: { url: '/x' } },
+      { role: 'row', name: 'Paid' },
+      { role: 'gridcell', name: 'Paid', parentIndex: 2 },
+    ])
   })
 
   it('keeps a name with a quote, a backslash or an apostrophe as given, and a name longer than 900 characters whole', () => {

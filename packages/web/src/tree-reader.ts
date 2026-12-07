@@ -149,12 +149,15 @@ export function readSnapshotTree(snapshot: unknown): {
 
     const interactive = INTERACTIVE_ROLES.has(role)
     const content = CONTENT_ROLES.has(role)
-    // A control's own text is its value, a password's included: it names and folds nothing.
+    // A control's own text can be a field's value, a password's included: it is never text and
+    // folds into nothing. It still names an unnamed control whose role is named from content,
+    // such as an aria-hidden button; a field has such a role only when the page gives it one.
     const ownText = interactive ? undefined : text
+    const namingText = interactive && !NAME_FROM_CONTENT_ROLES.has(role) ? undefined : text
     const line: Line = { role, parts: [] }
     const tidiedName = tidy(name)
     if (tidiedName) line.name = tidiedName
-    const tidiedText = tidy(ownText)
+    const tidiedText = tidy(namingText)
     if (tidiedText) line.parts.push(tidiedText)
 
     let index: number | undefined
