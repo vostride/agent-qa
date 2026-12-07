@@ -121,22 +121,25 @@ function nativeChecked(facts: NodeFacts): Flag | undefined {
   return facts.checked
 }
 
-// True or mixed from Playwright's tree, else the page's explicit ARIA attribute, else the native
-// property. False is only ever read in the page; a flag nothing read stays absent.
+// True or mixed from Playwright's tree, else the native property where the element has one, else
+// its explicit ARIA attribute, so a stale attribute never overrides a native control's own state.
+// A `<details>`'s open decides expanded before the tree too: Playwright reads a summary's from its
+// attribute. False is only ever read in the page; a flag nothing read stays absent.
 function flagsOf(
   node: SnapshotNode | undefined,
   facts: NodeFacts | undefined,
 ): Partial<ElementState> {
   const flags: Partial<ElementState> = {}
   const checked = treeFlag(node?.checked)
-    ?? (facts && (attributeFlag(facts.ariaChecked) ?? nativeChecked(facts)))
+    ?? (facts && (nativeChecked(facts) ?? attributeFlag(facts.ariaChecked)))
   if (checked === 'mixed') flags.checkedMixed = true
   else if (checked !== undefined) flags.checked = checked
   const selected = (node?.selected === true ? true : undefined)
-    ?? (facts && (attributeBoolean(facts.ariaSelected) ?? facts.selected))
+    ?? (facts && (facts.selected ?? attributeBoolean(facts.ariaSelected)))
   if (selected !== undefined) flags.selected = selected
-  const expanded = (node?.expanded === true ? true : undefined)
-    ?? (facts && (attributeBoolean(facts.ariaExpanded) ?? facts.open))
+  const expanded = facts?.open
+    ?? (node?.expanded === true ? true : undefined)
+    ?? (facts && attributeBoolean(facts.ariaExpanded))
   if (expanded !== undefined) flags.expanded = expanded
   const pressed = treeFlag(node?.pressed) ?? (facts && attributeFlag(facts.ariaPressed))
   if (pressed === 'mixed') flags.pressedMixed = true
@@ -150,13 +153,15 @@ function stateOf(
   ref: string | undefined,
 ): Partial<ElementState> | undefined {
   const state: Partial<ElementState> = {}
-  if (node.disabled === true) state.enabled = false
   if (node.active === true) state.focused = true
   if (ref !== undefined && facts) {
     if (facts.enabled !== undefined) state.enabled = facts.enabled
     if (facts.focused !== undefined) state.focused = facts.focused
     if (facts.visible !== undefined) state.visible = facts.visible
   }
+  // Playwright follows a disabled fieldset, optgroup and an inherited aria-disabled; the page
+  // reads only the element's own.
+  if (node.disabled === true) state.enabled = false
   Object.assign(state, flagsOf(node, facts))
   return Object.keys(state).length > 0 ? state : undefined
 }
@@ -196,11 +201,16 @@ function limitsOf(facts: NodeFacts | undefined): Record<string, string> {
   return limits
 }
 
-// What the page read gave for a node of the whole tree, as it gave it.
-function readOf(role: string, facts: NodeFacts): NonNullable<ObservedNode['read']> {
+// What the page read gave for a node of the whole tree, as it gave it, but enabled is false where
+// the tree says the node is disabled.
+function readOf(
+  role: string,
+  facts: NodeFacts,
+  disabled: boolean,
+): NonNullable<ObservedNode['read']> {
   const read: NonNullable<ObservedNode['read']> = {}
   const state: Partial<ElementState> = {}
-  if (facts.enabled !== undefined) state.enabled = facts.enabled
+  if (facts.enabled !== undefined) state.enabled = disabled ? false : facts.enabled
   if (facts.focused !== undefined) state.focused = facts.focused
   if (facts.visible !== undefined) state.visible = facts.visible
   Object.assign(state, flagsOf(undefined, facts))
@@ -251,7 +261,9 @@ function observedOf(
   if (typeof node.placeholder === 'string') observed.placeholder = node.placeholder
   if (node.ariaHidden === true) observed.ariaHidden = true
   if (typeof node.cursor === 'string') observed.cursor = node.cursor
-  if (facts !== undefined) observed.read = readOf(node.role.toLowerCase(), facts)
+  if (facts !== undefined) {
+    observed.read = readOf(node.role.toLowerCase(), facts, node.disabled === true)
+  }
   return observed
 }
 

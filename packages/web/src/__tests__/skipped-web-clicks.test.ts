@@ -145,6 +145,50 @@ describe('a web click that asks for a state, on a real page', () => {
     expect(events).toContain('click:half')
   })
 
+  it('a native box not ticked that carries a stale aria-checked true prints no checked mark, and a click under checked is sent and ticks it', async () => {
+    const page = await open(
+      '<label><input type="checkbox" id="stale" aria-checked="true"> Stale</label>',
+    )
+    const { state } = await page.session.observe()
+    const box = state.elements.find((e) => e.role === 'checkbox' && e.name === 'Stale')
+
+    expect(box?.state.checked).toBe(false)
+    const line = state.tree.split('\n').find((text) => text.includes('"Stale"'))
+    expect(line).toBeDefined()
+    expect(line).not.toContain('[checked]')
+
+    const result = await page.dispatch('checkbox', 'Stale', {
+      type: 'click',
+      desiredState: 'checked',
+    })
+
+    expect(result.status).not.toBe('no-op')
+    expect(noopOf(result)).toBeUndefined()
+    expect(await page.events()).toContain('click:stale')
+    const ticked = await adapter!.getPage()!.locator('#stale').isChecked()
+    expect(ticked).toBe(true)
+  })
+
+  it('the summary of a closed details that says expanded reads collapsed, and a click under expanded is sent and opens it', async () => {
+    const page = await open(`
+      <details id="more"><summary role="button" id="toggle" aria-expanded="true">More</summary>
+        <p>Body</p></details>`)
+    const { state } = await page.session.observe()
+    const summary = state.elements.find((e) => e.role === 'button' && e.name === 'More')
+
+    expect(summary?.state.expanded).toBe(false)
+
+    const result = await page.dispatch('button', 'More', {
+      type: 'click',
+      desiredState: 'expanded',
+    })
+
+    expect(result.status).not.toBe('no-op')
+    expect(noopOf(result)).toBeUndefined()
+    expect(await page.events()).toContain('click:toggle')
+    expect(await adapter!.getPage()!.locator('#more').getAttribute('open')).not.toBeNull()
+  })
+
   it('a pressed button is skipped under pressed and names pressed', async () => {
     const page = await open('<button id="bold" aria-pressed="true">Bold</button>')
 

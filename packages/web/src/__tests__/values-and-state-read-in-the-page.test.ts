@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { chromium } from 'playwright-core'
 import type { Browser, BrowserContext, Page } from 'playwright-core'
+import { buildScreenState } from '@vostride/agent-qa-ctrl'
 import type { InterimNode } from '@vostride/agent-qa-ctrl'
 import type { ObservedNode } from '@vostride/agent-qa-schema'
 import { observeTree } from '../observation.js'
@@ -200,6 +201,31 @@ second</textarea>
       { role: 'button', name: 'Open section', state: { ...SHOWN, expanded: true } },
       { role: 'button', name: 'Closed section', state: { ...SHOWN, expanded: false } },
     ])
+  })
+
+  it('a button inside a disabled fieldset reads enabled false and prints disabled, in its element and in the whole tree', async () => {
+    const tab = await open(`
+      <fieldset disabled><legend>Payment</legend><button type="button">Pay</button></fieldset>
+      <button type="button">Back</button>`)
+
+    const read = await observeTree(tab, BOUNDS)
+
+    expect(find(read.nodes, 'button', 'Pay').state).toEqual({ ...SHOWN, enabled: false })
+    expect(find(read.nodes, 'button', 'Back').state).toEqual(SHOWN)
+    const pay = observedOf(read.fullTree, 'button').find((node) => node.name === 'Pay')
+    expect(pay?.disabled).toBe(true)
+    expect(pay?.read?.state?.enabled).toBe(false)
+    const { state } = buildScreenState({
+      platform: 'web',
+      nodes: read.nodes,
+      viewport: { width: 1000, height: 800 },
+      scroll: { offsetX: 0, offsetY: 0, contentWidth: 1000, contentHeight: 800 },
+      coordSpace: 'viewport',
+      timestamp: 0,
+    })
+    const lines = state.tree.split('\n')
+    expect(lines.find((line) => line.includes('"Pay"'))).toContain('[disabled]')
+    expect(lines.find((line) => line.includes('"Back"'))).not.toContain('[disabled]')
   })
 
   it('aria-pressed true, false and mixed read as written, and a button with none has no pressed', async () => {
