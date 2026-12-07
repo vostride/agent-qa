@@ -4,7 +4,7 @@ import type { Browser, BrowserContext, Page } from 'playwright-core'
 import { readFrames } from '../enrichment.js'
 import { takeSnapshot } from '../observation.js'
 import { listFrameNodes } from '../tree-reader.js'
-import type { SnapshotFrame } from '../tree-reader.js'
+import type { FrameNode, SnapshotFrame } from '../tree-reader.js'
 import { startReaderPages } from './fixtures/reader-pages.js'
 import type { ReaderPageName, ReaderPages } from './fixtures/reader-pages.js'
 
@@ -48,11 +48,34 @@ async function open(name: ReaderPageName): Promise<Page> {
   return tab
 }
 
-async function framesOf(tab: Page): Promise<SnapshotFrame[]> {
-  return listFrameNodes(await takeSnapshot(tab, { boxes: true }))
+interface NamedFrame extends SnapshotFrame {
+  nodes: (FrameNode & { name?: unknown })[]
 }
 
-function keyOf(frames: SnapshotFrame[], role: string, name: string): string {
+// The snapshot's node at a first-pass key: its index in each list of children on the way down.
+function nameAt(snapshot: unknown, key: string): unknown {
+  const [first, ...path] = key.split('.').map(Number)
+  let node: unknown = (Array.isArray(snapshot) ? snapshot : [snapshot])[first]
+  for (const i of path) {
+    const children: unknown = Reflect.get(Object(node), 'children')
+    node = Array.isArray(children) ? children[i] : undefined
+  }
+  return Reflect.get(Object(node), 'name')
+}
+
+// The first pass's frames, each node beside the name the snapshot gives it, to find it by.
+function listNamed(snapshot: unknown): NamedFrame[] {
+  return listFrameNodes(snapshot).map((frame) => ({
+    ...frame,
+    nodes: frame.nodes.map((node) => ({ ...node, name: nameAt(snapshot, node.key) })),
+  }))
+}
+
+async function framesOf(tab: Page): Promise<NamedFrame[]> {
+  return listNamed(await takeSnapshot(tab, { boxes: true }))
+}
+
+function keyOf(frames: NamedFrame[], role: string, name: string): string {
   for (const frame of frames) {
     const node = frame.nodes.find((candidate) => candidate.role === role && candidate.name === name)
     if (node) return node.key
@@ -60,7 +83,7 @@ function keyOf(frames: SnapshotFrame[], role: string, name: string): string {
   throw new Error(`no ${role} "${name}" in the snapshot`)
 }
 
-function frameHolding(frames: SnapshotFrame[], role: string, name: string): SnapshotFrame {
+function frameHolding(frames: NamedFrame[], role: string, name: string): SnapshotFrame {
   const key = keyOf(frames, role, name)
   const frame = frames.find((candidate) => candidate.nodes.some((node) => node.key === key))
   if (!frame) throw new Error(`no frame holds ${key}`)
@@ -176,7 +199,6 @@ describe('one page read per frame, and one more call for each kept node that has
         ariaChecked: null,
         ariaPressed: 1,
         checked: true,
-        rect: { x: '1', y: 0, width: 1, height: 1 },
         testId: '',
       },
       { tag: 'button', password: 'no', value: 'never given' },
@@ -243,7 +265,7 @@ describe('one page read per frame, and one more call for each kept node that has
       <button type="button" data-testid="plain">Plain</button>
       <button type="button" style="display:contents" data-testid="contents">Contents</button>`)
     const snapshot = await takeSnapshot(tab, { boxes: true })
-    const frames = listFrameNodes(snapshot)
+    const frames = listNamed(snapshot)
     const ref = nativeRefOf(snapshot, 'button', 'Contents')
     const evaluate = vi.spyOn(tab, 'evaluate')
     const lookUp = vi.spyOn(tab, '$')
@@ -269,7 +291,7 @@ describe('one page read per frame, and one more call for each kept node that has
       <button type="button" style="display:contents" data-testid="first">First</button>
       <button type="button" style="display:contents" data-testid="second">Second</button>`)
     const snapshot = await takeSnapshot(tab, { boxes: true })
-    const frames = listFrameNodes(snapshot)
+    const frames = listNamed(snapshot)
     const failing = `aria-ref=${nativeRefOf(snapshot, 'button', 'First')}`
     const locate = tab.locator.bind(tab)
     vi.spyOn(tab, 'locator').mockImplementation((selector, options) => {

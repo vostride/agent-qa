@@ -8,7 +8,6 @@ import type { ElementLabels, SelectedOption } from '@vostride/agent-qa-schema'
 import {
   coerceAttribute,
   coerceBoolean,
-  coerceBounds,
   coerceSelectedOptions,
   coerceString,
   coerceStrings,
@@ -28,7 +27,6 @@ export interface NodeFacts {
   tag?: string
   inputType?: string
   autocomplete?: string[]
-  rect?: { x: number; y: number; width: number; height: number }
   enabled?: boolean
   focused?: boolean
   visible?: boolean
@@ -83,8 +81,6 @@ function factsOf(record: object): NodeFacts {
   if (inputType !== undefined) facts.inputType = inputType
   const autocomplete = coerceStrings(field('autocomplete'))
   if (autocomplete !== undefined) facts.autocomplete = autocomplete
-  const rect = coerceBounds(field('rect'))
-  if (rect !== undefined) facts.rect = rect
 
   const enabled = coerceBoolean(field('enabled'))
   if (enabled !== undefined) facts.enabled = enabled
