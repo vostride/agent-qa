@@ -10,6 +10,19 @@ export interface ElementState {
   checked?: boolean
   editable?: boolean
   clickable?: boolean
+  expanded?: boolean
+  pressed?: boolean
+  // Set when the flag reads mixed; the flag itself is then absent.
+  checkedMixed?: true
+  pressedMixed?: true
+}
+
+// 'not-read': the page read did not reach a value the element can hold; 'withheld': a password.
+export type ValueStatus = 'not-read' | 'withheld'
+
+export interface SelectedOption {
+  label: string
+  value: string
 }
 
 export interface ElementLabels {
@@ -37,6 +50,10 @@ export interface ElementInfo {
   // App-observed data, normalized from `name`.
   nameNormalized: string
   value?: string
+  valueStatus?: ValueStatus
+  // Whether a withheld field holds a value; absent when the value is not withheld.
+  holdsValue?: boolean
+  selectedOptions?: SelectedOption[]
   bounds?: BoundingBox
   center?: Point
   state: ElementState
