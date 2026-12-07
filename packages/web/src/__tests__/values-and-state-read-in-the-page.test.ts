@@ -1,0 +1,307 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { chromium } from 'playwright-core'
+import type { Browser, BrowserContext, Page } from 'playwright-core'
+import type { InterimNode } from '@vostride/agent-qa-ctrl'
+import { observeTree } from '../observation.js'
+import { readFrame } from '../page/read-frame.js'
+
+const BOUNDS = { timeoutMs: 5_000, retryTimeoutMs: 30_000 }
+
+const SHOWN = { enabled: true, focused: false, visible: true }
+
+let browser: Browser
+let context: BrowserContext | undefined
+
+beforeAll(async () => {
+  try {
+    browser = await chromium.launch({ headless: true })
+  } catch (error) {
+    throw new Error('Real Chromium required: run `pnpm exec playwright install chromium`', {
+      cause: error,
+    })
+  }
+}, 60_000)
+
+afterAll(async () => {
+  await browser?.close()
+}, 60_000)
+
+afterEach(async () => {
+  vi.restoreAllMocks()
+  await context?.close()
+  context = undefined
+}, 60_000)
+
+async function open(body: string): Promise<Page> {
+  context = await browser.newContext({ viewport: { width: 1000, height: 800 } })
+  const tab = await context.newPage()
+  await tab.setContent(
+    `<!doctype html><html><head><meta charset="utf-8"></head><body>${body}</body></html>`,
+  )
+  return tab
+}
+
+// A node as the reader gave it, its bounds left out: they are the snapshot's box.
+function find(nodes: InterimNode[], role: string, name: string): Omit<InterimNode, 'bounds'> {
+  const found = nodes.find((node) => node.role === role && node.name === name)
+  if (!found) throw new Error(`no ${role} "${name}" in the observation`)
+  const { bounds: _bounds, ...node } = found
+  return node
+}
+
+describe('values and flags read in the page', () => {
+  it('a text input keeps its inner spaces, a textarea keeps its line break, and a value of five thousand characters comes back whole', async () => {
+    const tab = await open(`
+      <input aria-label="Spaced" value="two  spaces">
+      <textarea aria-label="Notes">first
+second</textarea>
+      <input aria-label="Long">
+      <script>document.querySelector('[aria-label=Long]').value = 'x'.repeat(5000)</script>`)
+
+    const { nodes } = await observeTree(tab, BOUNDS)
+
+    expect(find(nodes, 'textbox', 'Spaced')).toEqual({
+      role: 'textbox',
+      name: 'Spaced',
+      value: 'two  spaces',
+      state: SHOWN,
+      labels: { ariaLabel: 'Spaced' },
+    })
+    expect(find(nodes, 'textbox', 'Notes')).toEqual({
+      role: 'textbox',
+      name: 'Notes',
+      value: 'first\nsecond',
+      state: SHOWN,
+      labels: { ariaLabel: 'Notes' },
+    })
+    expect(find(nodes, 'textbox', 'Long')).toEqual({
+      role: 'textbox',
+      name: 'Long',
+      value: 'x'.repeat(5000),
+      state: SHOWN,
+      labels: { ariaLabel: 'Long' },
+    })
+    expect(find(nodes, 'textbox', 'Long').value).toHaveLength(5000)
+  })
+
+  it("a single select gives its chosen option's label as the value and one entry in its list, a multiple select two entries and no value", async () => {
+    const tab = await open(`
+      <select aria-label="Country">
+        <option value="in" selected>India</option><option value="us">United States</option>
+      </select>
+      <select multiple aria-label="Letters">
+        <option value="a" selected>Alpha</option><option value="b">Beta</option>
+        <option value="g" selected>Gamma</option>
+      </select>`)
+
+    const { nodes } = await observeTree(tab, BOUNDS)
+
+    expect(find(nodes, 'combobox', 'Country')).toEqual({
+      role: 'combobox',
+      name: 'Country',
+      value: 'India',
+      selectedOptions: [{ label: 'India', value: 'in' }],
+      state: SHOWN,
+      labels: { ariaLabel: 'Country' },
+    })
+    expect(find(nodes, 'listbox', 'Letters')).toEqual({
+      role: 'listbox',
+      name: 'Letters',
+      selectedOptions: [
+        { label: 'Alpha', value: 'a' },
+        { label: 'Gamma', value: 'g' },
+      ],
+      state: SHOWN,
+      labels: { ariaLabel: 'Letters' },
+    })
+  })
+
+  it('a contenteditable gives its text, and an ARIA slider its value, with the value text in the bag and the three limits where they were', async () => {
+    const tab = await open(`
+      <div contenteditable="true" role="textbox" aria-label="Editor">typed <b>bold</b></div>
+      <div role="slider" tabindex="0" aria-label="Volume" aria-valuenow="3" aria-valuemin="0"
+        aria-valuemax="5" aria-valuetext="Medium" style="width:100px;height:10px"></div>`)
+
+    const { nodes } = await observeTree(tab, BOUNDS)
+
+    expect(find(nodes, 'textbox', 'Editor')).toEqual({
+      role: 'textbox',
+      name: 'Editor',
+      value: 'typed bold',
+      state: SHOWN,
+      labels: { ariaLabel: 'Editor' },
+    })
+    expect(find(nodes, 'slider', 'Volume')).toEqual({
+      role: 'slider',
+      name: 'Volume',
+      value: '3',
+      attributes: { valuetext: 'Medium', valuenow: '3', valuemin: '0', valuemax: '5' },
+      state: SHOWN,
+      labels: { ariaLabel: 'Volume' },
+    })
+  })
+
+  it('a native box not ticked reads checked false, a role=checkbox with no aria-checked stays unknown, and an indeterminate box has the mixed marker', async () => {
+    const tab = await open(`
+      <label><input type="checkbox"> Off</label>
+      <div role="checkbox" tabindex="0">Custom bare</div>
+      <label><input type="checkbox" id="half"> Half</label>
+      <script>document.getElementById('half').indeterminate = true</script>`)
+
+    const { nodes } = await observeTree(tab, BOUNDS)
+
+    expect(find(nodes, 'checkbox', 'Off')).toEqual({
+      role: 'checkbox',
+      name: 'Off',
+      state: { ...SHOWN, checked: false },
+    })
+    expect(find(nodes, 'checkbox', 'Custom bare')).toEqual({
+      role: 'checkbox',
+      name: 'Custom bare',
+      state: SHOWN,
+    })
+    expect(find(nodes, 'checkbox', 'Half')).toEqual({
+      role: 'checkbox',
+      name: 'Half',
+      attributes: { checked: 'mixed' },
+      state: { ...SHOWN, checkedMixed: true },
+    })
+  })
+
+  it("aria-expanded false reads expanded false, a control with none has no expanded, and the summary of an open and of a closed details reads true and false", async () => {
+    const tab = await open(`
+      <button aria-expanded="false">Menu</button><button>Plain</button>
+      <details open><summary role="button">Open section</summary><p>body</p></details>
+      <details><summary role="button">Closed section</summary><p>body</p></details>`)
+
+    const { nodes } = await observeTree(tab, BOUNDS)
+
+    expect([
+      find(nodes, 'button', 'Menu'),
+      find(nodes, 'button', 'Plain'),
+      find(nodes, 'button', 'Open section'),
+      find(nodes, 'button', 'Closed section'),
+    ]).toEqual([
+      { role: 'button', name: 'Menu', state: { ...SHOWN, expanded: false } },
+      { role: 'button', name: 'Plain', state: SHOWN },
+      { role: 'button', name: 'Open section', state: { ...SHOWN, expanded: true } },
+      { role: 'button', name: 'Closed section', state: { ...SHOWN, expanded: false } },
+    ])
+  })
+
+  it('aria-pressed true, false and mixed read as written, and a button with none has no pressed', async () => {
+    const tab = await open(`
+      <button aria-pressed="true">Bold</button><button aria-pressed="false">Italic</button>
+      <button aria-pressed="mixed">Underline</button><button>Plain</button>`)
+
+    const { nodes } = await observeTree(tab, BOUNDS)
+
+    expect([
+      find(nodes, 'button', 'Bold'),
+      find(nodes, 'button', 'Italic'),
+      find(nodes, 'button', 'Underline'),
+      find(nodes, 'button', 'Plain'),
+    ]).toEqual([
+      {
+        role: 'button',
+        name: 'Bold',
+        attributes: { pressed: 'true' },
+        state: { ...SHOWN, pressed: true },
+      },
+      { role: 'button', name: 'Italic', state: { ...SHOWN, pressed: false } },
+      {
+        role: 'button',
+        name: 'Underline',
+        attributes: { pressed: 'mixed' },
+        state: { ...SHOWN, pressedMixed: true },
+      },
+      { role: 'button', name: 'Plain', state: SHOWN },
+    ])
+  })
+
+  it('returns the observation when the page read fails: every field is not read and every flag the page would have given is absent', async () => {
+    const tab = await open(`
+      <input aria-label="Name" value="Ada">
+      <select aria-label="Size"><option selected>Small</option></select>
+      <label><input type="checkbox"> Off</label>
+      <button aria-pressed="false">Bold</button>`)
+    const working = await observeTree(tab, BOUNDS)
+    const evaluate = tab.evaluate.bind(tab)
+    vi.spyOn(tab, 'evaluate').mockImplementation((fn, arg) =>
+      Object.is(fn, readFrame)
+        ? Promise.reject(new Error('Execution context was destroyed'))
+        : evaluate(fn, arg),
+    )
+
+    const failed = await observeTree(tab, BOUNDS)
+
+    const shape = ({ nodes }: { nodes: InterimNode[] }) =>
+      nodes.map(({ role, name, parentIndex }) => ({ role, name, parentIndex }))
+    expect(shape(failed)).toEqual(shape(working))
+    expect(failed.frames).toEqual([
+      { nodes: working.frames[0].nodes, matched: 0, reached: true, failed: true },
+    ])
+    expect([
+      find(failed.nodes, 'textbox', 'Name'),
+      find(failed.nodes, 'combobox', 'Size'),
+      find(failed.nodes, 'option', 'Small'),
+      find(failed.nodes, 'checkbox', 'Off'),
+      find(failed.nodes, 'button', 'Bold'),
+    ]).toEqual([
+      { role: 'textbox', name: 'Name', valueStatus: 'not-read' },
+      { role: 'combobox', name: 'Size', valueStatus: 'not-read' },
+      {
+        role: 'option',
+        name: 'Small',
+        parentIndex: 1,
+        attributes: { selected: 'true' },
+        state: { selected: true },
+      },
+      { role: 'checkbox', name: 'Off' },
+      { role: 'button', name: 'Bold' },
+    ])
+  })
+
+  it("a password field is withheld with whether it holds a value, and its value is in no string of the nodes or of the whole tree", async () => {
+    // The passwords are made up.
+    const tab = await open(`
+      <label>Plain <input type="password" value="made-up-one"></label>
+      <input aria-label="Shown" type="text" autocomplete="current-password" value="made-up-two">
+      <table><tr><td><input type="password" value="made-up-three"></td></tr></table>
+      <input aria-label="Empty" type="password">`)
+
+    const read = await observeTree(tab, BOUNDS)
+
+    expect([
+      find(read.nodes, 'textbox', 'Plain'),
+      find(read.nodes, 'textbox', 'Shown'),
+      find(read.nodes, 'textbox', 'Empty'),
+    ]).toEqual([
+      { role: 'textbox', name: 'Plain', valueStatus: 'withheld', holdsValue: true, state: SHOWN },
+      {
+        role: 'textbox',
+        name: 'Shown',
+        valueStatus: 'withheld',
+        holdsValue: true,
+        state: SHOWN,
+        labels: { ariaLabel: 'Shown' },
+      },
+      {
+        role: 'textbox',
+        name: 'Empty',
+        valueStatus: 'withheld',
+        holdsValue: false,
+        state: SHOWN,
+        labels: { ariaLabel: 'Empty' },
+      },
+    ])
+    const unnamed = read.nodes.filter((node) => node.role === 'textbox' && node.name === undefined)
+    expect(unnamed.map(({ valueStatus, holdsValue }) => ({ valueStatus, holdsValue }))).toEqual([
+      { valueStatus: 'withheld', holdsValue: true },
+    ])
+    const serialized = JSON.stringify({ nodes: read.nodes, fullTree: read.fullTree })
+    for (const password of ['made-up-one', 'made-up-two', 'made-up-three']) {
+      expect(serialized).not.toContain(password)
+    }
+  })
+})

@@ -2,7 +2,10 @@
 // Playwright's ref map and unbind the refs an observation handed out.
 
 import type { Page } from 'playwright-core'
+import { readFrames } from './enrichment.js'
+import type { FramesRead } from './enrichment.js'
 import { hideAgentQaElements, restoreAgentQaElements } from './page/overlays.js'
+import { listFrameNodes, readSnapshotTree } from './tree-reader.js'
 
 export interface SnapshotOptions {
   boxes?: boolean
@@ -31,4 +34,18 @@ export async function takeSnapshot(page: Page, options: SnapshotOptions = {}): P
   } finally {
     await page.evaluate(restoreAgentQaElements)
   }
+}
+
+/**
+ * The observation's tree: the snapshot with boxes, one page read per frame and the reader, with
+ * the read's count per frame beside it. A page read that fails leaves its nodes unread; only the
+ * snapshot throws.
+ */
+export async function observeTree(
+  page: Page,
+  options: Pick<SnapshotOptions, 'timeoutMs' | 'retryTimeoutMs'> = {},
+): Promise<ReturnType<typeof readSnapshotTree> & { frames: FramesRead['frames'] }> {
+  const snapshot = await takeSnapshot(page, { ...options, boxes: true })
+  const read = await readFrames(page, listFrameNodes(snapshot), { timeoutMs: options.timeoutMs })
+  return { ...readSnapshotTree(snapshot, read.facts), frames: read.frames }
 }
