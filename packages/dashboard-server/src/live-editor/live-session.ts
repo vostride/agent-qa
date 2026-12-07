@@ -26,7 +26,7 @@ import {
   selectWebPlace,
   writeAuthStateFiles,
 } from '@vostride/agent-qa-core'
-import { createCtrlSession, type CtrlSession } from '@vostride/agent-qa-ctrl'
+import { createCtrlSession, maskObservedValues, type CtrlSession } from '@vostride/agent-qa-ctrl'
 import {
   VariableStore,
   interpolateVariables,
@@ -2037,8 +2037,7 @@ export class LiveSession {
 
   async getAriaTree(): Promise<string | null> {
     if (!this.readyForInteraction || !this.adapter) return null
-    if (!this.adapter) return null
-    const screenState = await this.adapter.observe()
+    const screenState = maskObservedValues(await this.adapter.observe(), this.secretRedactor)
     return screenState.tree
   }
 
