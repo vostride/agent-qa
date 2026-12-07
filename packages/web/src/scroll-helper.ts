@@ -34,9 +34,9 @@ function offsetOf(value: unknown): number | undefined {
 function scrollResultOf(raw: unknown): ScrollResult {
   if (!raw || typeof raw !== 'object') return NOT_FOUND
   const scrolledContainer = containerOf(Reflect.get(raw, 'scrolledContainer'))
-  const bounds = coerceBounds(Reflect.get(raw, 'bounds'))
+  const bounds = coerceBounds(Reflect.get(raw, 'bounds')) ?? null
   const scrolled: unknown = Reflect.get(raw, 'scrolled')
-  if (!scrolledContainer || !bounds || typeof scrolled !== 'boolean') return NOT_FOUND
+  if (!scrolledContainer || typeof scrolled !== 'boolean') return NOT_FOUND
   const rawOffsets: unknown = Reflect.get(raw, 'offsets')
   if (rawOffsets === undefined) return { bounds, scrolledContainer, scrolled }
   if (!rawOffsets || typeof rawOffsets !== 'object') return NOT_FOUND
