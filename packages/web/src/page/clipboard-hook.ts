@@ -60,7 +60,12 @@ export function installClipboardHook(binding: string) {
   // A copy event is tracked from window's capture phase, which runs before any app handler can
   // stop propagation, and settled once dispatch is over: a prevented copy writes what the app
   // set (seen through setData), an unprevented one writes the selection taken at dispatch.
-  type TextField = { tagName: unknown; selectionStart: unknown; selectionEnd: unknown; value: string }
+  type TextField = {
+    tagName: unknown
+    selectionStart: unknown
+    selectionEnd: unknown
+    value: string
+  }
   let pending: { event: ClipboardEvent; selection: string; set: string | undefined } | null = null
   const selected = (event: ClipboardEvent) => {
     const candidates: unknown[] = [event.target, document.activeElement]
