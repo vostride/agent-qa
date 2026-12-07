@@ -1,9 +1,11 @@
 // Masks a declared secret inside the values an observation holds: an element's value, its chosen
-// options and its valuetext, and the same in the whole tree. Names are left alone, because they
-// feed the identity hash.
+// options, its valuetext and its valuenow, and the same in the whole tree. Names are left alone,
+// because they feed the identity hash, and so are the limits valuemin and valuemax.
 
 import type { ElementInfo, ObservedNode, ScreenState } from '@vostride/agent-qa-schema'
 import { redactSecretValue, type SecretRedactorPort } from './secrets.js'
+
+const VALUE_ATTRIBUTES = ['valuetext', 'valuenow'] as const
 
 export function maskObservedValues(
   state: ScreenState,
@@ -21,27 +23,39 @@ export function maskObservedTree(
   return nodes.map((node) => maskNode(node, redactor))
 }
 
-function maskElement(element: ElementInfo, redactor: SecretRedactorPort): ElementInfo {
-  const { value, selectedOptions } = element
-  const valuetext: string | undefined = element.attributes.valuetext
-  if (value === undefined && selectedOptions === undefined && valuetext === undefined) {
-    return element
+function holdsValueAttribute(attributes: Readonly<Record<string, string>> | undefined): boolean {
+  return VALUE_ATTRIBUTES.some((key) => attributes?.[key] !== undefined)
+}
+
+function maskAttributes(
+  attributes: Readonly<Record<string, string>>,
+  redactor: SecretRedactorPort,
+): Record<string, string> {
+  const masked = { ...attributes }
+  for (const key of VALUE_ATTRIBUTES) {
+    const value = attributes[key]
+    if (value !== undefined) masked[key] = redactSecretValue(value, redactor)
   }
+  return masked
+}
+
+function maskElement(element: ElementInfo, redactor: SecretRedactorPort): ElementInfo {
+  const { value, selectedOptions, attributes } = element
+  const valueAttribute = holdsValueAttribute(attributes)
+  if (value === undefined && selectedOptions === undefined && !valueAttribute) return element
   return {
     ...element,
     ...(value !== undefined ? { value: redactSecretValue(value, redactor) } : {}),
     ...(selectedOptions !== undefined
       ? { selectedOptions: redactSecretValue(selectedOptions, redactor) }
       : {}),
-    ...(valuetext !== undefined
-      ? { attributes: { ...element.attributes, valuetext: redactSecretValue(valuetext, redactor) } }
-      : {}),
+    ...(valueAttribute ? { attributes: maskAttributes(attributes, redactor) } : {}),
   }
 }
 
 function maskNode(node: ObservedNode, redactor: SecretRedactorPort): ObservedNode {
   const { read, text, children } = node
-  const valuetext: string | undefined = read?.attributes?.valuetext
+  const attributes = read?.attributes
   return {
     ...node,
     ...(read?.value !== undefined && text !== undefined
@@ -55,13 +69,8 @@ function maskNode(node: ObservedNode, redactor: SecretRedactorPort): ObservedNod
             ...(read.selectedOptions !== undefined
               ? { selectedOptions: redactSecretValue(read.selectedOptions, redactor) }
               : {}),
-            ...(valuetext !== undefined
-              ? {
-                  attributes: {
-                    ...read.attributes,
-                    valuetext: redactSecretValue(valuetext, redactor),
-                  },
-                }
+            ...(attributes !== undefined && holdsValueAttribute(attributes)
+              ? { attributes: maskAttributes(attributes, redactor) }
               : {}),
           },
         }
