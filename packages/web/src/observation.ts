@@ -6,6 +6,7 @@ import { numberOr } from './coerce.js'
 import { readFrames } from './enrichment.js'
 import type { FramesRead } from './enrichment.js'
 import { hideAgentQaElements, restoreAgentQaElements } from './page/overlays.js'
+import { readWindowScroll } from './page/scroll-capture.js'
 import { listFrameNodes, readSnapshotTree } from './tree-reader.js'
 
 export interface SnapshotOptions {
@@ -69,29 +70,18 @@ export async function captureWebScroll(page: Page): Promise<{
 }> {
   const fallbackViewport = page.viewportSize() ?? { width: 0, height: 0 }
   try {
-    const raw = await page.evaluate(() => {
-      const w = globalThis as any
-      const docEl = w.document.documentElement
-      return {
-        width: w.innerWidth,
-        height: w.innerHeight,
-        offsetX: w.scrollX,
-        offsetY: w.scrollY,
-        contentWidth: docEl.scrollWidth,
-        contentHeight: docEl.scrollHeight,
-      }
-    })
+    const raw: unknown = await page.evaluate(readWindowScroll)
     if (raw && typeof raw === 'object') {
       return {
         viewport: {
-          width: numberOr(raw.width, fallbackViewport.width),
-          height: numberOr(raw.height, fallbackViewport.height),
+          width: numberOr(Reflect.get(raw, 'width'), fallbackViewport.width),
+          height: numberOr(Reflect.get(raw, 'height'), fallbackViewport.height),
         },
         scroll: {
-          offsetX: numberOr(raw.offsetX, 0),
-          offsetY: numberOr(raw.offsetY, 0),
-          contentWidth: numberOr(raw.contentWidth, 0),
-          contentHeight: numberOr(raw.contentHeight, 0),
+          offsetX: numberOr(Reflect.get(raw, 'offsetX'), 0),
+          offsetY: numberOr(Reflect.get(raw, 'offsetY'), 0),
+          contentWidth: numberOr(Reflect.get(raw, 'contentWidth'), 0),
+          contentHeight: numberOr(Reflect.get(raw, 'contentHeight'), 0),
         },
       }
     }
