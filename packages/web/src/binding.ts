@@ -5,6 +5,7 @@ import type { JSHandle, Page } from 'playwright-core'
 import type { ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import { buildScreenState, rowTextOf, sameRow } from '@vostride/agent-qa-ctrl'
 import { recaptureTree } from './observation.js'
+import { currentDocument, isCurrentDocument } from './page/document.js'
 import type { SnapshotOptions } from './observation.js'
 import type { RefMap } from './types.js'
 
@@ -38,7 +39,7 @@ const WHAT_CHANGED: Record<BindingOutcome, string> = {
 
 /** The page's current main-frame document; it is destroyed when the page loads a new one. */
 export async function captureEpoch(page: Page): Promise<ObservationEpoch> {
-  const document = await page.evaluateHandle(() => (globalThis as any).document)
+  const document = await page.evaluateHandle(currentDocument)
   return { page, document }
 }
 
@@ -57,7 +58,7 @@ export async function checkDocument(
 ): Promise<BindingCheck> {
   if (epoch === undefined || epoch.page !== page) return { outcome: 'stale-observation' }
   try {
-    const same = await epoch.document.evaluate((d) => d === (globalThis as any).document)
+    const same: unknown = await epoch.document.evaluate(isCurrentDocument)
     return same === true ? { outcome: 'ok' } : { outcome: 'stale-observation' }
   } catch {
     return { outcome: 'stale-observation' }
