@@ -155,6 +155,112 @@ second</textarea>
     })
   })
 
+  it('a select-only combobox and a textbox and a searchbox built from a div give the text they show whole as their value, beside a password input that gives none and native fields that read as before', async () => {
+    // The password is made up.
+    const tab = await open(`
+      <div role="combobox" tabindex="0" aria-label="Fruit" aria-expanded="false">Apple  pie</div>
+      <div role="textbox" aria-label="Draft">first<br>second</div>
+      <div role="searchbox" aria-label="Find">shoes</div>
+      <input aria-label="Secret" type="password" value="made-up-five">
+      <input aria-label="City" value="Pune">
+      <select aria-label="Size"><option selected>Small</option></select>
+      <div contenteditable="true" role="textbox" aria-label="Editor">typed</div>`)
+
+    const read = await observeTree(tab, BOUNDS)
+
+    expect([
+      find(read.nodes, 'combobox', 'Fruit'),
+      find(read.nodes, 'textbox', 'Draft'),
+      find(read.nodes, 'searchbox', 'Find'),
+    ]).toEqual([
+      {
+        role: 'combobox',
+        name: 'Fruit',
+        value: 'Apple pie',
+        state: { ...SHOWN, expanded: false },
+        labels: { ariaLabel: 'Fruit' },
+      },
+      {
+        role: 'textbox',
+        name: 'Draft',
+        value: 'first\nsecond',
+        state: SHOWN,
+        labels: { ariaLabel: 'Draft' },
+      },
+      {
+        role: 'searchbox',
+        name: 'Find',
+        value: 'shoes',
+        state: SHOWN,
+        labels: { ariaLabel: 'Find' },
+      },
+    ])
+    const fields = [
+      ...observedOf(read.fullTree, 'combobox'),
+      ...observedOf(read.fullTree, 'textbox'),
+      ...observedOf(read.fullTree, 'searchbox'),
+    ]
+    const custom = (name: string) => fields.find((node) => node.name === name)
+    expect(['Fruit', 'Draft', 'Find'].map((name) => custom(name)?.read?.value)).toEqual([
+      'Apple pie',
+      'first\nsecond',
+      'shoes',
+    ])
+    expect(find(read.nodes, 'textbox', 'Secret')).toEqual({
+      role: 'textbox',
+      name: 'Secret',
+      valueStatus: 'withheld',
+      holdsValue: true,
+      state: SHOWN,
+      labels: { ariaLabel: 'Secret' },
+    })
+    expect(find(read.nodes, 'textbox', 'City').value).toBe('Pune')
+    expect(find(read.nodes, 'combobox', 'Size').value).toBe('Small')
+    expect(find(read.nodes, 'textbox', 'Editor').value).toBe('typed')
+    expect(JSON.stringify({ nodes: read.nodes, fullTree: read.fullTree })).not.toContain(
+      'made-up-five',
+    )
+  })
+
+  it('a custom slider with neither aria-valuenow nor aria-valuetext gives the text it shows as its value, and one with aria-valuenow gives that, with its value text beside it', async () => {
+    const tab = await open(`
+      <div role="slider" tabindex="0" aria-label="Rating">3 stars</div>
+      <div role="spinbutton" tabindex="0" aria-label="Guests">4</div>
+      <div role="slider" tabindex="0" aria-label="Volume" aria-valuenow="7" aria-valuetext="Loud"
+        style="width:100px;height:10px"></div>`)
+
+    const { nodes } = await observeTree(tab, BOUNDS)
+
+    expect([
+      find(nodes, 'slider', 'Rating'),
+      find(nodes, 'spinbutton', 'Guests'),
+      find(nodes, 'slider', 'Volume'),
+    ]).toEqual([
+      {
+        role: 'slider',
+        name: 'Rating',
+        value: '3 stars',
+        state: SHOWN,
+        labels: { ariaLabel: 'Rating' },
+      },
+      {
+        role: 'spinbutton',
+        name: 'Guests',
+        value: '4',
+        state: SHOWN,
+        labels: { ariaLabel: 'Guests' },
+      },
+      {
+        role: 'slider',
+        name: 'Volume',
+        value: '7',
+        attributes: { valuetext: 'Loud', valuenow: '7' },
+        state: SHOWN,
+        labels: { ariaLabel: 'Volume' },
+      },
+    ])
+  })
+
   it('a native box not ticked reads checked false, a role=checkbox with no aria-checked stays unknown, and an indeterminate box has the mixed marker', async () => {
     const tab = await open(`
       <label><input type="checkbox"> Off</label>
