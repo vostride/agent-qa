@@ -87,6 +87,19 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     return TAGS[role].includes(el.tagName.toUpperCase())
   }
 
+  // A field built from another element shows its value as its text, and rendered text never
+  // holds an input's value. A native field and editable content are read as such.
+  const customField = (el: Element): boolean => {
+    const role = (el.getAttribute('role') ?? '').trim().split(/\s+/)[0]
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return false
+    if (el instanceof HTMLSelectElement) return false
+    if (el instanceof HTMLElement && el.isContentEditable) return false
+    if (role === 'combobox' || role === 'textbox' || role === 'searchbox') return true
+    return (role === 'spinbutton' || role === 'slider')
+      && !el.hasAttribute('aria-valuenow')
+      && !el.hasAttribute('aria-valuetext')
+  }
+
   const active = document.activeElement
   const read = (el: Element): FrameRecord => {
     const attr = (name: string): string | null => el.getAttribute(name)
@@ -124,6 +137,8 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
       value = el.innerText
     } else if (attr('aria-valuenow') !== null) {
       value = attr('aria-valuenow') ?? undefined
+    } else if (customField(el)) {
+      value = el instanceof HTMLElement ? el.innerText : el.textContent ?? ''
     }
 
     const record: FrameRecord = {
