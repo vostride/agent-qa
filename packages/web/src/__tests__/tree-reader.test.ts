@@ -791,27 +791,28 @@ describe("the reader with the page's facts", () => {
     expect(JSON.stringify(read.fullTree)).not.toContain('"ref"')
   })
 
-  it("keeps a field's own text in the whole tree only when the page read showed the field is no password field", () => {
+  it("carries no field's own text and no string under a field in the whole tree, whatever the page read said, with a read field's value whole in its read", () => {
     const snapshot = [
       { role: 'textbox', name: 'Shown', text: 'visible words' },
       { role: 'searchbox', name: 'Unread', text: 'unread words' },
       { role: 'combobox', name: 'Pin', text: 'made-up-pin' },
       { role: 'listitem', text: 'Free delivery' },
       { role: 'button', name: 'Odd', text: 'made-up-other' },
+      { role: 'slider', name: 'Rating', children: ['3 stars', { role: 'text', text: 'of 5' }] },
     ]
     const facts = new Map<string, NodeFacts>([
-      ['0', { password: false, value: 'visible words' }],
+      ['0', { password: false, value: 'visible  words' }],
       ['2', { password: true, holdsValue: true }],
       ['4', { password: true, holdsValue: true }],
+      ['5', { password: false, value: '3 stars of 5' }],
     ])
 
     expect(readSnapshotTree(snapshot, facts).fullTree).toEqual([
       {
         role: 'textbox',
         name: 'Shown',
-        text: 'visible words',
         elementIndex: 0,
-        read: { value: 'visible words' },
+        read: { value: 'visible  words' },
       },
       { role: 'searchbox', name: 'Unread', elementIndex: 1 },
       {
@@ -827,6 +828,7 @@ describe("the reader with the page's facts", () => {
         elementIndex: 4,
         read: { valueStatus: 'withheld', holdsValue: true },
       },
+      { role: 'slider', name: 'Rating', elementIndex: 5, read: { value: '3 stars of 5' } },
     ])
   })
 

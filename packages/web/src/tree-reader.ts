@@ -231,8 +231,9 @@ function readOf(
   return read
 }
 
-// Playwright's fields of a node as given, but its native ref, and its own text only where it
-// cannot be a password's value.
+// Playwright's fields of a node as given, but its native ref, and its own text only where it is no
+// field's text: a field's value is in its read when the page read it, never in its text, since a
+// match by position cannot prove the field is no password field.
 function observedOf(
   node: SnapshotNode,
   facts: NodeFacts | undefined,
@@ -403,8 +404,7 @@ export function readSnapshotTree(
     }
 
     const nodeFacts = facts?.get(key)
-    const withholdText = nodeFacts?.password === true
-      || (FIELD_TEXT_ROLES.has(role) && nodeFacts?.password !== false)
+    const withholdText = nodeFacts?.password === true || FIELD_TEXT_ROLES.has(role)
     const observed = observedOf(value, nodeFacts, withholdText)
 
     const interactive = INTERACTIVE_ROLES.has(role)
