@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { screenIdentityHash } from '@vostride/agent-qa-schema'
-import type { Action, ElementInfo, ScreenState } from '@vostride/agent-qa-schema'
+import type { Action, ElementInfo, ObservedNode, ScreenState } from '@vostride/agent-qa-schema'
 
+import { SecretRedactor, SecretStore } from '../../secrets.js'
 import { makeScreenState } from '../../testing/screen-fixtures.js'
 import { createCtrlSession } from '../session.js'
 import { makeFakeAdapter } from './fake-adapter.js'
@@ -163,6 +164,111 @@ describe('a session observes as its caller settles', () => {
 
     expect(observation.state).toBe(replacement)
     expect(fake.calls).toStrictEqual([])
+  })
+})
+
+describe("a session masks the values it returns with its caller's redactor", () => {
+  const redactor = new SecretRedactor(new SecretStore({ TOKEN: 's3cret' }))
+
+  function screenWithValue(name: string, value: string): ScreenState {
+    const screen = screenNamed(name)
+    return { ...screen, elements: [{ ...screen.elements[0], value }] }
+  }
+
+  const tree: ObservedNode[] = [
+    { role: 'textbox', name: 'Key', text: 's3cret', read: { value: 's3cret' } },
+  ]
+
+  it('masks a declared secret inside a value of the state it returns', async () => {
+    const screen = screenWithValue('alpha', 'key s3cret')
+    const session = createCtrlSession(makeFakeAdapter({ observeResults: [screen] }).adapter)
+
+    const observation = await session.observe({ secretRedactor: redactor })
+
+    expect(observation.state.elements[0].value).toBe('key [secret:TOKEN]')
+    expect(observation.state.elements[0].name).toBe('alpha')
+    expect(screen.elements[0].value).toBe('key s3cret')
+  })
+
+  it("returns the adapter's state object when it is given no redactor", async () => {
+    const screen = screenWithValue('alpha', 'key s3cret')
+    const session = createCtrlSession(makeFakeAdapter({ observeResults: [screen] }).adapter)
+
+    const observation = await session.observe()
+
+    expect(observation.state).toBe(screen)
+  })
+
+  it('carries the whole tree the adapter holds for the settled state, masked', async () => {
+    const fake = makeFakeAdapter({ observeResults: neverSettles })
+    const asked: ScreenState[] = []
+    fake.adapter.fullTreeOf = (state) => {
+      asked.push(state)
+      return state === neverSettles[2] ? tree : undefined
+    }
+    const session = createCtrlSession(fake.adapter)
+
+    const observation = await session.observe({
+      settle: { maxPolls: 2, intervalMs: 0 },
+      secretRedactor: redactor,
+    })
+
+    expect(asked).toStrictEqual([neverSettles[2]])
+    expect(asked[0]).toBe(neverSettles[2])
+    expect(observation.fullTree).toStrictEqual([
+      {
+        role: 'textbox',
+        name: 'Key',
+        text: '[secret:TOKEN]',
+        read: { value: '[secret:TOKEN]' },
+      },
+    ])
+  })
+
+  it('carries no tree when the adapter has none', async () => {
+    const without = createCtrlSession(makeFakeAdapter().adapter)
+    const fake = makeFakeAdapter()
+    fake.adapter.fullTreeOf = () => undefined
+    const empty = createCtrlSession(fake.adapter)
+
+    expect('fullTree' in (await without.observe({ secretRedactor: redactor }))).toBe(false)
+    expect('fullTree' in (await empty.observe({ secretRedactor: redactor }))).toBe(false)
+  })
+
+  it('hashes the settled state by identity, with or without a redactor', async () => {
+    const screen = screenWithValue('alpha', 's3cret')
+    const masked = createCtrlSession(makeFakeAdapter({ observeResults: [screen] }).adapter)
+    const plain = createCtrlSession(makeFakeAdapter({ observeResults: [screen] }).adapter)
+
+    const withRedactor = await masked.observe({ secretRedactor: redactor })
+    const withoutRedactor = await plain.observe()
+
+    expect(withRedactor.hash).toBe(screenIdentityHash(screen))
+    expect(withoutRedactor.hash).toBe(screenIdentityHash(screen))
+    expect(screenIdentityHash(withRedactor.state)).toBe(screenIdentityHash(screen))
+  })
+
+  it("masks a stale binding's fresh observation with the dispatch context's redactor", async () => {
+    const lost = {
+      success: false,
+      error: 'The element under e1 is gone',
+      metadata: { binding: { outcome: 'binding-lost', ref: 'e1', inputSent: false } },
+    }
+    const fresh = screenWithValue('alpha', 's3cret')
+    const fake = makeFakeAdapter({ observeResults: [fresh], executeResult: lost })
+    fake.adapter.fullTreeOf = () => tree
+    const session = createCtrlSession(fake.adapter)
+
+    const dispatched = await session.dispatch({ type: 'click', ref: 'e1' } as Action, {
+      decidedBy: 'agent-qa-loop',
+      secretRedactor: redactor,
+      staleBindingObserve: {},
+    })
+
+    const observation =
+      'staleBinding' in dispatched ? dispatched.staleBinding.observation : undefined
+    expect(observation?.state.elements[0].value).toBe('[secret:TOKEN]')
+    expect(observation?.fullTree?.[0]).toMatchObject({ read: { value: '[secret:TOKEN]' } })
   })
 })
 

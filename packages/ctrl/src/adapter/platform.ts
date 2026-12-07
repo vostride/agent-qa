@@ -9,6 +9,7 @@ import type {
   InfrastructureOutcome,
   LiveFrame,
   LiveStreamKind,
+  ObservedNode,
   Platform,
   PlatformBase,
   RecordingContentType,
@@ -88,6 +89,8 @@ export interface PlatformAdapter<P extends Platform = Platform> {
   setup(config: PlatformConfig): Promise<void>
   cleanup(): Promise<void>
   observe(): Promise<ScreenState>
+  // The whole tree read for a state this adapter returned; absent means it keeps none.
+  fullTreeOf?(state: ScreenState): readonly ObservedNode[] | undefined
   execute(action: ActionsFor<P>, options?: ExecuteOptions): Promise<ActionResult>
   screenshot?(): Promise<Buffer | undefined>
   // Absent means no continuous stream; an adapter whose `screenshot()` mutates state has its own.

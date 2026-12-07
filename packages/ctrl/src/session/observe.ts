@@ -1,5 +1,6 @@
 import { withAbort } from '../abort.js'
 import type { PlatformAdapter } from '../adapter/platform.js'
+import { maskObservedTree, maskObservedValues } from '../mask-observation.js'
 import { settle } from '../settle.js'
 import type { CtrlObservation, CtrlObserveOptions } from './status.js'
 
@@ -28,14 +29,19 @@ export async function observe(
     deadline: options.deadline ?? 0,
     signal: options.signal,
   })
+  // Read before masking, with the very object settle returned: the adapter keys its trees on it.
+  const fullTree = adapter.fullTreeOf?.(settled.state)
   const screenshot = options.screenshot
     ? await takeScreenshot(adapter, options.signal)
     : undefined
   return {
     id: nextId(),
-    state: settled.state,
+    state: maskObservedValues(settled.state, options.secretRedactor),
     hash: settled.hash,
     settled: settled.settled,
     ...(screenshot !== undefined ? { screenshot } : {}),
+    ...(fullTree !== undefined
+      ? { fullTree: maskObservedTree(fullTree, options.secretRedactor) }
+      : {}),
   }
 }

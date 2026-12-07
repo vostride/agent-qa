@@ -1,5 +1,6 @@
 import type {
   BindingOutcome,
+  ObservedNode,
   OperationEvidence,
   ScreenState,
   WorkingMemoryEntry,
@@ -70,6 +71,8 @@ export interface CtrlObserveOptions {
   // performance.now() basis; absent or 0 means no deadline.
   deadline?: number
   signal?: AbortSignal
+  // Absent, values are returned as read.
+  secretRedactor?: SecretRedactorPort
 }
 
 export interface CtrlObservation {
@@ -78,6 +81,8 @@ export interface CtrlObservation {
   hash: string
   settled: boolean
   screenshot?: Buffer
+  // The whole snapshot tree of `state`, when the adapter keeps one.
+  fullTree?: readonly ObservedNode[]
 }
 
 export interface CtrlAssertRecorder {
