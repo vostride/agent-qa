@@ -4,7 +4,6 @@ import { asRef } from '@vostride/agent-qa-runner'
 import { readBindingOutcomeMeta } from '@vostride/agent-qa-schema'
 import type { BindingOutcome } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
-import { buildScrollPrimitives } from '../compound-web.js'
 import type { RefMap } from '../types.js'
 import {
   act,
@@ -311,7 +310,7 @@ describe('binding outcomes when the page changes between observe and dispatch', 
     expect(await pageClicks(web)).toEqual(['7 Elm Street, Springfield'])
   }, 60_000)
 
-  it("a scroll compound's interim snapshot keeps the binding", async () => {
+  it('a scroll compound keeps the binding', async () => {
     const web = await open(TALL_ADDRESSES_PAGE)
     const elm = refFor(await web.observe(), 'button', 'Edit label', 0)
     const page = web.getPage()!
@@ -326,9 +325,6 @@ describe('binding outcomes when the page changes between observe and dispatch', 
     expect(scrolled.success).toBe(true)
     expect(await page.evaluate(() => (globalThis as unknown as { scrollY: number }).scrollY))
       .toBeGreaterThan(0)
-    // The web compound decides visibility with its own probe, so the interim tree is read here.
-    const interim = await buildScrollPrimitives(page, refMapOf(web), 720).readInterimTree()
-    expect(interim.length).toBeGreaterThan(0)
     expect(await pageClicks(web)).toEqual([])
 
     const result = await web.execute({ type: 'click', ref: asRef(elm) } as never)

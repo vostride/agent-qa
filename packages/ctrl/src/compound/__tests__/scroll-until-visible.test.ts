@@ -230,6 +230,23 @@ describe('an adapter visibility probe replaces the tree match', () => {
     ])
   })
 
+  it('a set with a probe and no tree reader scrolls until its probe says the target is visible', async () => {
+    const swipes: Direction[] = []
+    const p: ScrollPrimitives = {
+      async swipeOnce(direction) {
+        swipes.push(direction)
+        return 'moved'
+      },
+      async probeTargetVisible() {
+        return swipes.length >= 3 ? 'visible' : 'hidden'
+      },
+    }
+    const r = await runUntilVisibleLoop(p, { target: TARGET, direction: 'down', maxSwipes: 5, retryOpposite: false })
+    expect(r.found).toBe(true)
+    expect(r.meta).toEqual({ swipes: 3, reversedOnce: false, outcome: 'found', endedBy: 'target-visible' })
+    expect(swipes).toEqual(['down', 'down', 'down'])
+  })
+
   it('the native rung is confirmed by the probe', async () => {
     const confirmed = makeFakePrimitives({ trees: [SAME], native: () => true })
     let probesConfirmed = 0

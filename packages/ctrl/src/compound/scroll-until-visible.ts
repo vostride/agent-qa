@@ -12,19 +12,31 @@ export type SwipeSignal = 'moved' | 'at-boundary' | 'unknown'
 /** The target is on screen, definitively not on screen, or cannot be judged. */
 export type TargetVisibility = 'visible' | 'hidden' | 'unknown'
 
-export interface ScrollPrimitives {
+interface ScrollGestures {
   /** One platform swipe in `direction`, optionally inside container `ref`. */
   swipeOnce(direction: Direction, ref?: Ref): Promise<SwipeSignal>
   /** Native search-scroll toward `target`; its `true` is confirmed by the visibility probe. */
   nativeSearchScroll?(target: string, ref?: Ref, direction?: Direction): Promise<boolean>
+}
+
+interface TreeVisibility {
   /** Light probe: interim nodes only, NO refMap mint, NO screenshot. Read for visibility only. */
   readInterimTree(): Promise<InterimNode[]>
-  /**
-   * Is `target` visible, definitively not on screen, or impossible to judge? When supplied it
-   * replaces the interim-tree name match; any other answer counts as unknown.
-   */
-  probeTargetVisible?(target: string, ref?: Ref): Promise<TargetVisibility>
+  probeTargetVisible?: undefined
 }
+
+interface ProbeVisibility {
+  /** Never read while the probe is supplied. */
+  readInterimTree?(): Promise<InterimNode[]>
+  /**
+   * Is `target` visible, definitively not on screen, or impossible to judge? It replaces the
+   * interim-tree name match; any other answer counts as unknown.
+   */
+  probeTargetVisible(target: string, ref?: Ref): Promise<TargetVisibility>
+}
+
+/** The gestures, and a tree reader or a visibility probe to judge whether the target is visible. */
+export type ScrollPrimitives = ScrollGestures & (TreeVisibility | ProbeVisibility)
 
 export interface UntilVisibleParams {
   target: string

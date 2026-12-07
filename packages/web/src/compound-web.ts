@@ -19,7 +19,6 @@ import {
   type TargetVisibility,
 } from '@vostride/agent-qa-ctrl'
 import type { Fill, Scroll, Ref } from '@vostride/agent-qa-schema'
-import { parseAriaSnapshot } from './observer.js'
 import { scrollWithRef } from './scroll-helper.js'
 import type { RefMap } from './types.js'
 
@@ -505,7 +504,8 @@ async function probeOnScreen(page: Page, target: string, pending: PendingFrames)
   return combine(states)
 }
 
-// `readInterimTree` mints no refs, so `lastRefs` stays bound to the pre-compound observation.
+// Visibility is the DOM probe's answer: no snapshot is taken and no ref is minted, so `lastRefs`
+// stays bound to the pre-compound observation.
 export function buildScrollPrimitives(page: Page, lastRefs: RefMap, magnitude: number): ScrollPrimitives {
   const pending: PendingFrames = new WeakMap()
   return {
@@ -527,10 +527,6 @@ export function buildScrollPrimitives(page: Page, lastRefs: RefMap, magnitude: n
       } catch {
         return false
       }
-    },
-    async readInterimTree() {
-      const tree = await page.locator(':root').ariaSnapshot({ mode: 'ai' })
-      return parseAriaSnapshot(tree).nodes
     },
     async probeTargetVisible(target: string): Promise<TargetVisibility> {
       return probeOnScreen(page, target, pending)
