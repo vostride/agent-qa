@@ -136,6 +136,12 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
   const boxesEqual = (a: ReadFrameBox | null, b: ReadFrameBox): boolean =>
     a !== null && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
 
+  // Every unrendered element has the all-zero box, so it locates nothing. Playwright leaves an
+  // element whose visibility is hidden out of its tree, so it is no node's element.
+  const located = (box: ReadFrameBox | null): box is ReadFrameBox =>
+    box !== null && (box.x !== 0 || box.y !== 0 || box.width !== 0 || box.height !== 0)
+  const shown = (q: number): boolean => getComputedStyle(order[q]).visibility !== 'hidden'
+
   // When the element fits only because no tag gives the role, an element inside it with its box
   // could be the node instead: Playwright leaves a wrapper out of its tree. One that carries the
   // role in its attribute is the node. Otherwise, while such elements outnumber the snapshot
@@ -144,7 +150,7 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     if (Object.hasOwn(TAGS, role) || hasRole(role, order[q])) return q
     const inside: number[] = []
     for (let r = q + 1; r < ends[q]; r++) {
-      if (sameBox(r, box) && fits(role, order[r])) inside.push(r)
+      if (sameBox(r, box) && fits(role, order[r]) && shown(r)) inside.push(r)
     }
     const explicit = inside.find((r) => hasRole(role, order[r]))
     if (explicit !== undefined) return explicit
@@ -153,15 +159,16 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     return inside.length > following ? -1 : q
   }
 
-  // A node takes the next element, at or after the last match, with its box and a fitting tag.
+  // A node takes the next element, at or after the last match, with its box, a fitting tag and
+  // a visibility that is not hidden; a node whose box is all zero takes none.
   let pointer = 0
   const matched: (Element | null)[] = []
   payload.nodes.forEach((node, i) => {
     let found: Element | null = null
     const box = node.box
-    if (box !== null) {
+    if (located(box)) {
       for (let q = pointer; q < order.length; q++) {
-        if (sameBox(q, box) && fits(node.role, order[q])) {
+        if (sameBox(q, box) && fits(node.role, order[q]) && shown(q)) {
           const at = settle(q, i, node.role, box)
           if (at >= 0) {
             found = order[at]

@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { chromium } from 'playwright-core'
 import type { Browser, BrowserContext, Page } from 'playwright-core'
 import type { InterimNode } from '@vostride/agent-qa-ctrl'
+import type { ObservedNode } from '@vostride/agent-qa-schema'
 import { observeTree } from '../observation.js'
 import { readFrame } from '../page/read-frame.js'
 
@@ -382,4 +383,89 @@ second</textarea>
       expect(serialized).not.toContain(password)
     }
   })
+
+  it("the options of a closed select after a hidden placeholder read nothing of the page: no selected, no label and no state", async () => {
+    const tab = await open(`
+      <select aria-label="Country">
+        <option value="" disabled selected hidden>Select a country</option>
+        <option value="in" data-testid="india">India</option>
+        <option value="us" data-testid="states">United States</option>
+      </select>`)
+
+    const read = await observeTree(tab, BOUNDS)
+
+    expect(find(read.nodes, 'combobox', 'Country')).toEqual({
+      role: 'combobox',
+      name: 'Country',
+      value: 'Select a country',
+      selectedOptions: [{ label: 'Select a country', value: '' }],
+      state: SHOWN,
+      labels: { ariaLabel: 'Country' },
+    })
+    expect([
+      find(read.nodes, 'option', 'India'),
+      find(read.nodes, 'option', 'United States'),
+    ]).toEqual([
+      { role: 'option', name: 'India', parentIndex: 0 },
+      { role: 'option', name: 'United States', parentIndex: 0 },
+    ])
+    const options = observedOf(read.fullTree, 'option')
+    expect(options.map(({ name, selected, read: facts }) => ({ name, selected, facts }))).toEqual([
+      { name: 'India', selected: undefined, facts: undefined },
+      { name: 'United States', selected: undefined, facts: undefined },
+    ])
+  })
+
+  it('a hidden placeholder before an open list leaves each option its own box and its own selected', async () => {
+    const tab = await open(`
+      <select aria-label="Pick" size="3">
+        <option value="" hidden>Choose</option>
+        <option>One</option><option selected>Two</option><option>Three</option>
+      </select>`)
+
+    const { nodes } = await observeTree(tab, BOUNDS)
+
+    expect([
+      find(nodes, 'option', 'One'),
+      find(nodes, 'option', 'Two'),
+      find(nodes, 'option', 'Three'),
+    ].map(({ name, state }) => ({ name, selected: state?.selected }))).toEqual([
+      { name: 'One', selected: false },
+      { name: 'Two', selected: true },
+      { name: 'Three', selected: false },
+    ])
+  })
+
+  it('a hidden twin stacked on a password field gives it neither its value, nor its label, nor its visibility', async () => {
+    // The passwords are made up.
+    const at = 'position:absolute;left:0;top:0;width:200px;height:30px;margin:0;border:0;padding:0'
+    const tab = await open(`
+      <div style="position:relative;height:40px">
+        <input aria-label="Shown" type="text" value="plain-twin" style="${at};visibility:hidden">
+        <input aria-label="Password" type="password" value="made-up-four" style="${at}">
+      </div>`)
+
+    const read = await observeTree(tab, BOUNDS)
+
+    expect(find(read.nodes, 'textbox', 'Password')).toEqual({
+      role: 'textbox',
+      name: 'Password',
+      valueStatus: 'withheld',
+      holdsValue: true,
+      state: SHOWN,
+      labels: { ariaLabel: 'Password' },
+    })
+    const serialized = JSON.stringify({ nodes: read.nodes, fullTree: read.fullTree })
+    expect(serialized).not.toContain('plain-twin')
+    expect(serialized).not.toContain('made-up-four')
+  })
 })
+
+// The nodes of the whole tree with this role, in order.
+function observedOf(nodes: readonly (ObservedNode | string)[], role: string): ObservedNode[] {
+  return nodes.flatMap((node) => {
+    if (typeof node === 'string') return []
+    const own = node.role === role ? [node] : []
+    return [...own, ...observedOf(node.children ?? [], role)]
+  })
+}
