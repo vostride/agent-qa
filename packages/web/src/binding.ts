@@ -43,7 +43,7 @@ const WHAT_CHANGED: Record<BindingOutcome, string> = {
 
 // Hide framework-injected [data-agent-qa-internal] overlays from the snapshot (they would
 // otherwise get ai-mode refs and pollute the state), then restore them.
-function hideAgentQaElements() {
+export function hideAgentQaElements() {
   const doc = (globalThis as any).document
   doc.querySelectorAll('[data-agent-qa-internal]').forEach((el: any) => {
     el.style.display = 'none'
@@ -51,7 +51,7 @@ function hideAgentQaElements() {
   })
 }
 
-function restoreAgentQaElements() {
+export function restoreAgentQaElements() {
   const doc = (globalThis as any).document
   doc.querySelectorAll('[data-agent-qa-internal]').forEach((el: any) => {
     el.style.display = ''
