@@ -277,7 +277,7 @@ async function dispatchAction(
   context: CtrlDispatchContext,
 ): Promise<RoutedVerdict> {
   const noop = context.screen !== undefined
-    ? desiredStateSatisfied(action, context.screen)
+    ? desiredStateSatisfied(action, context.screen, context.secretRedactor)
     : undefined
   if (noop !== undefined) {
     const currentState = noop.property === 'value'

@@ -230,6 +230,69 @@ describe('the desired state of an action', () => {
   })
 })
 
+describe('a value judged on the masked screen the session observed', () => {
+  const secretRedactor = new SecretRedactor(new SecretStore({ PLAN: 'Gold plan' }))
+
+  async function observeThenDispatch(observed: ElementInfo, action: Action) {
+    const fake = makeFakeAdapter({ observeResults: [screenWith(observed)] })
+    const session = createCtrlSession(fake.adapter)
+    const observation = await session.observe({ secretRedactor })
+    const dispatched = await session.dispatch(action, {
+      decidedBy: 'agent-qa-loop',
+      screen: observation.state,
+      secretRedactor,
+    })
+    return { dispatched, executed: fake.executed }
+  }
+
+  it('a picker whose masked value is still skipped when the action asks for it', async () => {
+    const { dispatched, executed } = await observeThenDispatch(
+      element('e1', 'combobox', { value: 'Gold plan' }),
+      { type: 'pickerSelect', ref: 'e1', value: 'Gold plan' } as Action,
+    )
+
+    expect(dispatched.status).toBe('no-op')
+    expect(dispatched.result.metadata?.['idempotentNoop']).toStrictEqual({
+      currentState: '[secret:PLAN]',
+      property: 'value',
+      inputSent: false,
+    })
+    expect(executed).toStrictEqual([])
+  })
+
+  it.each([
+    ['label', { label: 'Gold plan', value: 'plan-gold' }, '[secret:PLAN]'],
+    ['value attribute', { label: 'Gold', value: 'Gold plan' }, 'Gold'],
+  ])(
+    "a select whose chosen option's %s holds a masked value is still skipped",
+    async (_field, option, currentState) => {
+      const { dispatched, executed } = await observeThenDispatch(
+        element('e1', 'combobox', { value: option.label, selectedOptions: [option] }),
+        { type: 'select', ref: 'e1', value: 'Gold plan' } as Action,
+      )
+
+      expect(dispatched.status).toBe('no-op')
+      expect(dispatched.result.metadata?.['idempotentNoop']).toStrictEqual({
+        currentState,
+        property: 'value',
+        inputSent: false,
+      })
+      expect(executed).toStrictEqual([])
+    },
+  )
+
+  it('refuses an action whose value holds a secret marker, and makes it no no-op', async () => {
+    const { dispatched, executed } = await observeThenDispatch(
+      element('e1', 'combobox', { value: 'Gold plan' }),
+      { type: 'pickerSelect', ref: 'e1', value: '[secret:PLAN]' } as Action,
+    )
+
+    expect(dispatched.status).toBe('refused')
+    expect('reason' in dispatched ? dispatched.reason : undefined).toBe('literal-secret-marker')
+    expect(executed).toStrictEqual([])
+  })
+})
+
 describe('a value verb is never a no-op', () => {
   const held = { ref: 'e1', desiredState: 'checked', value: 'Blue' }
   const screen = screenWith(checkedBox, element('e3', 'combobox', { value: 'Blue' }))

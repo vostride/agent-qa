@@ -7,6 +7,8 @@ import {
   type ScreenState,
 } from '@vostride/agent-qa-schema'
 
+import { maskObservedValues } from '../../mask-observation.js'
+import { SecretRedactor, SecretStore } from '../../secrets.js'
 import { makeScreenState } from '../../testing/screen-fixtures.js'
 import { ACTION_DEFINITIONS } from '../../tools/actions/index.js'
 import { desiredStateSatisfied, type DesiredState } from '../idempotency.js'
@@ -163,6 +165,80 @@ describe('a mobile picker', () => {
       property: 'value',
     })
     expect(desiredStateSatisfied({ type, ref: 'e1', value: 'Option B' }, screen)).toBeUndefined()
+  })
+})
+
+describe('a value compared on a masked screen', () => {
+  const redactor = new SecretRedactor(new SecretStore({ TOKEN: 's3cret' }))
+  const masked = (screen: ScreenState) => maskObservedValues(screen, redactor)
+  const picker = (value: string) => ({ type: 'pickerSelect', ref: 'e1', value })
+  const select = (value: string) => ({ type: 'select', ref: 'e1', value })
+  const pickerAt = (value: string) => screenOf('combobox', {}, { value })
+  const selectAt = (label: string, value: string) =>
+    screenOf('combobox', {}, { value: label, selectedOptions: [{ label, value }] })
+
+  it('skips a picker whose value holds a declared secret when the action asks for it', () => {
+    expect(desiredStateSatisfied(picker('s3cret'), masked(pickerAt('s3cret')), redactor)).toEqual({
+      currentState: '[secret:TOKEN]',
+      property: 'value',
+    })
+  })
+
+  it("skips a select whose chosen option's label or value attribute holds a secret", () => {
+    const byLabel = masked(selectAt('s3cret', 'opt-1'))
+    const byValue = masked(selectAt('Token', 's3cret'))
+
+    expect(desiredStateSatisfied(select('s3cret'), byLabel, redactor)).toEqual({
+      currentState: '[secret:TOKEN]',
+      property: 'value',
+    })
+    expect(desiredStateSatisfied(select('opt-1'), byLabel, redactor)).toEqual({
+      currentState: '[secret:TOKEN]',
+      property: 'value',
+    })
+    expect(desiredStateSatisfied(select('s3cret'), byValue, redactor)).toEqual({
+      currentState: 'Token',
+      property: 'value',
+    })
+  })
+
+  it('sends an action that asks for another value', () => {
+    expect(desiredStateSatisfied(picker('other'), masked(pickerAt('s3cret')), redactor))
+      .toBeUndefined()
+    expect(desiredStateSatisfied(select('other'), masked(selectAt('s3cret', 'opt-1')), redactor))
+      .toBeUndefined()
+  })
+
+  it('sends an action whose value is a secret template', () => {
+    const template = '{{secret:TOKEN}}'
+
+    expect(desiredStateSatisfied(picker(template), masked(pickerAt('s3cret')), redactor))
+      .toBeUndefined()
+    expect(desiredStateSatisfied(select(template), masked(selectAt('s3cret', 'opt-1')), redactor))
+      .toBeUndefined()
+    expect(desiredStateSatisfied(picker(template), pickerAt('s3cret'), redactor)).toBeUndefined()
+  })
+
+  it('never skips an action whose value holds a secret marker', () => {
+    const marker = '[secret:TOKEN]'
+
+    expect(desiredStateSatisfied(picker(marker), masked(pickerAt('s3cret')), redactor))
+      .toBeUndefined()
+    expect(desiredStateSatisfied(select(marker), masked(selectAt('s3cret', 'opt-1')), redactor))
+      .toBeUndefined()
+  })
+
+  it('compares as before with no redactor, and with one over a screen never masked', () => {
+    const hit = { currentState: 's3cret', property: 'value' }
+
+    expect(desiredStateSatisfied(picker('s3cret'), pickerAt('s3cret'))).toEqual(hit)
+    expect(desiredStateSatisfied(picker('s3cret'), pickerAt('s3cret'), redactor)).toEqual(hit)
+    expect(desiredStateSatisfied(select('s3cret'), selectAt('s3cret', 'opt-1'), redactor))
+      .toEqual(hit)
+    expect(desiredStateSatisfied(select('opt-1'), selectAt('s3cret', 'opt-1'), redactor))
+      .toEqual(hit)
+    expect(desiredStateSatisfied(picker('other'), pickerAt('s3cret'), redactor)).toBeUndefined()
+    expect(desiredStateSatisfied(picker('s3cret'), masked(pickerAt('s3cret')))).toBeUndefined()
   })
 })
 
