@@ -1,6 +1,7 @@
 // A refusal needs a clear contradiction and never picks a substitute; names are opaque data.
 
 import type { ElementInfo } from '@vostride/agent-qa-schema'
+import { containsRedactedSecretMarker } from '../secrets.js'
 import { listWordTokens, rowContains, rowTextOf, wordTokens } from './row-text.js'
 
 /** The element the planner meant beside its ref; `row` names a repeated label's row. */
@@ -63,9 +64,9 @@ function numbersDiffer(stated: string, observed: string): boolean {
   })
 }
 
-function observedWords(element: ElementInfo, read: Reading): Set<string> {
+function observedWords(element: ElementInfo, read: Reading, readValue: boolean): Set<string> {
   const { testId: _testId, ...labels } = element.labels
-  const sources = [element.name, element.value, ...Object.values(labels)]
+  const sources = [element.name, readValue ? element.value : undefined, ...Object.values(labels)]
   const words = new Set<string>()
   for (const source of sources) {
     if (typeof source !== 'string') continue
@@ -74,20 +75,24 @@ function observedWords(element: ElementInfo, read: Reading): Set<string> {
   return words
 }
 
-function sharesWord(statedName: string, element: ElementInfo): boolean {
+function sharesWord(statedName: string, element: ElementInfo, readValue: boolean): boolean {
   return READINGS.some((read) => {
-    const observed = observedWords(element, read)
+    const observed = observedWords(element, read, readValue)
     return read(statedName).some((word) => observed.has(word))
   })
 }
 
-// `elements` is the observation the element belongs to; its row is read from there.
+// `elements` is the observation the element belongs to; its row is read from there. A masked
+// value's words are not known, so it proves no name mismatch.
 export function judgeStatedTarget(
   stated: StatedTarget,
   element: ElementInfo,
   elements: readonly ElementInfo[],
+  options: { readValue?: boolean } = {},
 ): StatedTargetJudgement {
   const reasons: TargetMismatchReason[] = []
+  const readValue = options.readValue ?? true
+  const valueMasked = readValue && containsRedactedSecretMarker(element.value)
 
   const statedKind = stated.role !== undefined ? ROLE_KIND[stated.role] : undefined
   const observedKind = ROLE_KIND[element.role]
@@ -95,8 +100,11 @@ export function judgeStatedTarget(
     reasons.push('role-kind')
   }
 
-  if (observedWords(element, wordTokens).size > 0 && wordTokens(stated.name).length > 0) {
-    if (!sharesWord(stated.name, element)) reasons.push('name-no-shared-word')
+  const hasObservedWords = observedWords(element, wordTokens, readValue).size > 0
+  if (hasObservedWords && wordTokens(stated.name).length > 0) {
+    if (!valueMasked && !sharesWord(stated.name, element, readValue)) {
+      reasons.push('name-no-shared-word')
+    }
     if (numbersDiffer(stated.name, element.name)) reasons.push('name-number')
   }
 
