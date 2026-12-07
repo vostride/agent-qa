@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { asRef } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
+import { writeClipboardText } from '../page/clipboard.js'
 
 // Track browser event listeners so tests can simulate disconnect
 let browserListeners: Record<string, Function[]> = {}
@@ -812,13 +813,13 @@ describe('WebPlatformAdapter', () => {
   })
 
   describe('execute — copy', () => {
-    it('reads textContent, calls page.evaluate with clipboard.writeText, returns copied data', async () => {
+    it('reads textContent, hands page.evaluate the clipboard write and the text, returns copied data', async () => {
       await adapter.setup({ platform: 'web' })
       await adapter.observe()
       const result = await adapter.execute({ type: 'copy', ref: asRef('e1') })
       expect(result.success).toBe(true)
       expect(result.data).toEqual({ copied: 'hello world' })
-      expect(mockPage.evaluate).toHaveBeenCalledWith(expect.stringContaining('navigator.clipboard.writeText'))
+      expect(mockPage.evaluate).toHaveBeenCalledWith(writeClipboardText, 'hello world')
     })
 
     it('coalesces null textContent to empty string', async () => {

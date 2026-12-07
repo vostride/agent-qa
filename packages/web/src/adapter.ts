@@ -77,6 +77,9 @@ import { createScreencastRecording, type ScreencastRecording } from './recording
 import { isHeadlessLaunch, OperationCapture } from './operation-capture.js'
 import type { PluginConnect, RemoteDisconnectKind } from './remote-connection.js'
 import type { CapturedOperations } from './operation-capture.js'
+import { dispatchPaste, writeClipboardText } from './page/clipboard.js'
+import { hideWebdriverFlag, readPlatform } from './page/navigator.js'
+import { readLocalStorage, readLocalStorageItem, writeLocalStorage } from './page/web-storage.js'
 
 interface PageLogBuffers {
   consoleLogs: ConsoleLogEntry[]
@@ -603,15 +606,13 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     this.logCaptureConfig = { console: config.logCapture?.console !== false, network: config.logCapture?.network !== false }
 
     // Hide automation signals so bot-protected sites don't redirect
-    this.webdriverScript = await this.context.addInitScript(() => {
-      Object.defineProperty(navigator, 'webdriver', { get: () => false })
-    })
+    this.webdriverScript = await this.context.addInitScript(hideWebdriverFlag)
 
     const page = await this.newRestoredPage(reused ? viewport : undefined)
     this.setActivePage(page)
     if (remote !== undefined) {
-      const platform = await page.evaluate(() => navigator.platform)
-      this.remoteIsMac = /^Mac/.test(platform)
+      const platform: unknown = await page.evaluate(readPlatform)
+      this.remoteIsMac = typeof platform === 'string' && /^Mac/.test(platform)
     }
     this.attachLogListeners(page)
 
@@ -1889,17 +1890,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
         const locator = resolver.resolve(action.ref)
         const box = await resolver.getBoundingBox(action.ref)
         await locator.focus()
-        await page.evaluate(`(() => {
-          const el = document.activeElement;
-          if (!el) return;
-          const dt = new DataTransfer();
-          dt.setData('text/plain', ${JSON.stringify(action.value)});
-          el.dispatchEvent(new ClipboardEvent('paste', {
-            clipboardData: dt,
-            bubbles: true,
-            cancelable: true,
-          }));
-        })()`)
+        await page.evaluate(dispatchPaste, action.value)
         return { success: true, boundingBox: box ?? undefined }
       }
 
@@ -1921,7 +1912,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
         const locator = resolver.resolve(action.ref)
         const box = await resolver.getBoundingBox(action.ref)
         const text = (await locator.textContent()) ?? ''
-        await page.evaluate(`navigator.clipboard.writeText(${JSON.stringify(text)})`)
+        await page.evaluate(writeClipboardText, text)
         return { success: true, boundingBox: box ?? undefined, data: { copied: text } }
       }
 
@@ -2020,16 +2011,10 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
               return { success: true, data: action.key ? null : {} }
             }
             if (action.key) {
-              const value = await page.evaluate(
-                (k: string) => localStorage.getItem(k), action.key
-              )
+              const value: unknown = await page.evaluate(readLocalStorageItem, action.key)
               return { success: true, data: value }
             }
-            const all = await page.evaluate(
-              () => Object.fromEntries(
-                Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])
-              )
-            )
+            const all: unknown = await page.evaluate(readLocalStorage)
             return { success: true, data: all }
           }
         }
@@ -2046,11 +2031,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       }
 
       case 'setLocalStorage': {
-        await page.evaluate((entries: Array<{ key: string; value: string }>) => {
-          for (const { key, value } of entries) {
-            localStorage.setItem(key, value)
-          }
-        }, action.entries)
+        await page.evaluate(writeLocalStorage, action.entries)
         return { success: true }
       }
 
@@ -2074,11 +2055,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
             case 'storage':
               value = page.url() === 'about:blank'
                 ? {}
-                : await page.evaluate(
-                    () => Object.fromEntries(
-                      Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])
-                    )
-                  )
+                : await page.evaluate(readLocalStorage)
               break
             case 'network':
               value = this.peekNetworkLogs()
