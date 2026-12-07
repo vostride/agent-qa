@@ -1415,7 +1415,13 @@ export async function executeStep(
     let operationEvidence: OperationEvidence | undefined
     let unresolvedEnding: string | undefined
     const targetRefusal = gateForcedError === undefined && statedTargets !== undefined
-      ? judgeStatedTargets(statedTargets, normalizedAction, screenState.elements, recordMask)
+      ? judgeStatedTargets(
+          statedTargets,
+          normalizedAction,
+          screenState.elements,
+          recordMask,
+          screenState.platform !== 'web',
+        )
       : undefined
     // Every pre-adapter dispatch decision happens here; helpers live in compound and verifier.
     const dispatchVerb = normalizedAction.type
@@ -2891,11 +2897,13 @@ function carriesStatedTarget(action: Action): boolean {
 type TargetRefusal = { message: string; block: TargetRefusalMeta }
 
 // The first lane whose stated target clearly contradicts its ref's element; identities scrubbed.
+// A web element's value is left out: the planner tree prints no value it could have named.
 function judgeStatedTargets(
   statedTargets: StatedTargets,
   action: Action,
   elements: readonly ElementInfo[],
   scrub: (value: string) => string,
+  readValue: boolean,
 ): TargetRefusal | undefined {
   for (const lane of STATED_TARGET_LANES) {
     const stated = statedTargets[lane]
@@ -2903,7 +2911,7 @@ function judgeStatedTargets(
     if (stated === undefined || typeof ref !== 'string') continue
     const element = elements.find((candidate) => candidate.ref === ref)
     if (element === undefined) continue
-    const refusal = judgeLane(lane, stated, element, elements, scrub)
+    const refusal = judgeLane(lane, stated, element, elements, scrub, readValue)
     if (refusal !== undefined) return refusal
   }
   return undefined
@@ -2915,8 +2923,9 @@ function judgeLane(
   element: ElementInfo,
   elements: readonly ElementInfo[],
   scrub: (value: string) => string,
+  readValue: boolean,
 ): TargetRefusal | undefined {
-  const judgement = judgeStatedTarget(stated, element, elements)
+  const judgement = judgeStatedTarget(stated, element, elements, { readValue })
   if (judgement.verdict === 'agrees') return undefined
   const statedIdentity: TargetIdentity = {
     ...(stated.role !== undefined ? { role: scrub(stated.role) } : {}),

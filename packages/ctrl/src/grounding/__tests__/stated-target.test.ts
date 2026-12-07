@@ -76,6 +76,62 @@ describe('judgeStatedTarget', () => {
     expect(login({ labels: { testId: 'email' } })).toEqual(['name-no-shared-word'])
   })
 
+  it('asked to leave the value out, a value starts no name check', () => {
+    const field = element('textbox', '', { value: 'alice@example.test' })
+    const stated = { role: 'textbox', name: 'Shipping notes' }
+    expect(judgeStatedTarget(stated, field, [field], { readValue: false })).toEqual({
+      verdict: 'agrees',
+      rowStated: false,
+      rowKnown: false,
+    })
+  })
+
+  it('asked to leave the value out, a word shared only with the value proves nothing', () => {
+    const field = element('textbox', 'Login', { value: 'email' })
+    const judgement = judgeStatedTarget({ role: 'textbox', name: 'Email' }, field, [field], {
+      readValue: false,
+    })
+    expect(judgement).toMatchObject({ verdict: 'contradicts', reasons: ['name-no-shared-word'] })
+  })
+
+  it('by default the value is read, as before', () => {
+    const field = element('textbox', '', { value: 'alice@example.test' })
+    const stated = { role: 'textbox', name: 'Shipping notes' }
+    expect(judgeStatedTarget(stated, field, [field])).toMatchObject({
+      verdict: 'contradicts',
+      reasons: ['name-no-shared-word'],
+    })
+    expect(judgeStatedTarget(stated, field, [field], { readValue: true })).toMatchObject({
+      verdict: 'contradicts',
+      reasons: ['name-no-shared-word'],
+    })
+  })
+
+  it('a masked value proves no mismatch, and role, number and row still contradict', () => {
+    const masked = { value: 'card [secret:CARD_NUMBER]' }
+    expect(reasons({ role: 'textbox', name: 'Shipping notes' }, element('textbox', '', masked)))
+      .toEqual([])
+    expect(reasons({ role: 'textbox', name: 'Shipping' }, element('textbox', 'Card', masked)))
+      .toEqual([])
+    expect(reasons({ role: 'button', name: 'Card' }, element('textbox', 'Card', masked))).toEqual([
+      'role-kind',
+    ])
+    expect(
+      reasons({ role: 'textbox', name: 'Card 2' }, element('textbox', 'Card 1', masked)),
+    ).toEqual(['name-number'])
+    const row: ElementInfo = { ...element('row', 'Order 946'), ref: asRef('r1') }
+    const field: ElementInfo = {
+      ...element('textbox', '', masked),
+      ref: asRef('f1'),
+      hierarchy: { parentRef: asRef('r1') },
+    }
+    const stated = { role: 'textbox', name: 'Shipping notes', row: 'Order 947' }
+    expect(judgeStatedTarget(stated, field, [row, field])).toMatchObject({
+      verdict: 'contradicts',
+      reasons: ['row'],
+    })
+  })
+
   it('"Invoice 947" vs "Invoice 946" is a name-number contradiction', () => {
     expect(reasons({ role: 'link', name: 'Invoice 947' }, element('link', 'Invoice 946'))).toEqual([
       'name-number',
