@@ -97,6 +97,33 @@ function serializeStringMap(values: Record<string, string>): string {
   )
 }
 
+function hasNewerFacts(element: ElementInfo): boolean {
+  const { state } = element
+  return state.expanded !== undefined || state.pressed !== undefined ||
+    state.checkedMixed !== undefined || state.pressedMixed !== undefined ||
+    element.valueStatus !== undefined || element.holdsValue !== undefined ||
+    element.selectedOptions !== undefined
+}
+
+function serializeNewerFacts(element: ElementInfo): string[] {
+  if (!hasNewerFacts(element)) return []
+  const options = element.selectedOptions
+  return [record('facts', [
+    optionalBoolean(element.state.expanded),
+    optionalBoolean(element.state.pressed),
+    optionalBoolean(element.state.checkedMixed),
+    optionalBoolean(element.state.pressedMixed),
+    optionalString(element.valueStatus),
+    optionalBoolean(element.holdsValue),
+    options === undefined
+      ? '0'
+      : `1${FIELD}${arrayValue(options.map(option => record('option', [
+        text(option.label),
+        text(option.value),
+      ])))}`,
+  ])]
+}
+
 function serializeElement(element: ElementInfo): string {
   return record('element', [
     text(element.ref),
@@ -128,6 +155,8 @@ function serializeElement(element: ElementInfo): string {
         optionalRefArray(element.hierarchy.childRefs),
       ])}`,
     serializeStringMap(element.attributes),
+    // Written only when a newer fact is present; keeps recorded screenStateHash values stable.
+    ...serializeNewerFacts(element),
   ])
 }
 
