@@ -45,8 +45,7 @@ import {
 import { buildScreenState } from '@vostride/agent-qa-ctrl'
 import type { ObservedNode, ScreenState } from '@vostride/agent-qa-schema'
 import { convertKeysForPlatform, isMacPlatform } from '@vostride/agent-qa-ctrl'
-import { captureWebScroll } from './observer.js'
-import { observeTree } from './observation.js'
+import { captureWebScroll, observeTree } from './observation.js'
 import type { SnapshotOptions } from './observation.js'
 import { ElementResolver, buildRefMap } from './element-resolver.js'
 import {

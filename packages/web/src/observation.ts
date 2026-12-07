@@ -2,6 +2,7 @@
 // Playwright's ref map and unbind the refs an observation handed out.
 
 import type { Page } from 'playwright-core'
+import { numberOr } from './coerce.js'
 import { readFrames } from './enrichment.js'
 import type { FramesRead } from './enrichment.js'
 import { hideAgentQaElements, restoreAgentQaElements } from './page/overlays.js'
@@ -60,4 +61,45 @@ export async function recaptureTree(
 ): Promise<ReturnType<typeof readSnapshotTree>> {
   const { timeoutMs, retryTimeoutMs } = options
   return readSnapshotTree(await takeSnapshot(page, { timeoutMs, retryTimeoutMs }))
+}
+
+export async function captureWebScroll(page: Page): Promise<{
+  viewport: { width: number; height: number }
+  scroll: { offsetX: number; offsetY: number; contentWidth: number; contentHeight: number }
+}> {
+  const fallbackViewport = page.viewportSize() ?? { width: 0, height: 0 }
+  try {
+    const raw = await page.evaluate(() => {
+      const w = globalThis as any
+      const docEl = w.document.documentElement
+      return {
+        width: w.innerWidth,
+        height: w.innerHeight,
+        offsetX: w.scrollX,
+        offsetY: w.scrollY,
+        contentWidth: docEl.scrollWidth,
+        contentHeight: docEl.scrollHeight,
+      }
+    })
+    if (raw && typeof raw === 'object') {
+      return {
+        viewport: {
+          width: numberOr(raw.width, fallbackViewport.width),
+          height: numberOr(raw.height, fallbackViewport.height),
+        },
+        scroll: {
+          offsetX: numberOr(raw.offsetX, 0),
+          offsetY: numberOr(raw.offsetY, 0),
+          contentWidth: numberOr(raw.contentWidth, 0),
+          contentHeight: numberOr(raw.contentHeight, 0),
+        },
+      }
+    }
+  } catch {
+    // Scroll capture is best-effort — never block observation.
+  }
+  return {
+    viewport: fallbackViewport,
+    scroll: { offsetX: 0, offsetY: 0, contentWidth: 0, contentHeight: 0 },
+  }
 }

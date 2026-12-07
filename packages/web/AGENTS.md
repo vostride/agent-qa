@@ -25,7 +25,7 @@ reports names a remote by name, protocol and origin only.
 - `src/remote-connection.ts`
 - `src/action-validator.ts`
 - `src/element-resolver.ts`
-- `src/observer.ts`
+- `src/observation.ts`
 - `src/accessibility.ts`
 - Relevant `src/__tests__/*.test.ts`
 
