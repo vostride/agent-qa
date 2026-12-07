@@ -4,7 +4,7 @@
 
 export type ScrollAxis = 'horizontal' | 'vertical'
 export type ProbeBox = { left: number; top: number; right: number; bottom: number }
-export type ScrollerOffsets = { x: number; y: number; maxX: number; maxY: number }
+type ScrollerOffsets = { x: number; y: number; maxX: number; maxY: number }
 export type ScrollerState = {
   offsets: Map<unknown, ScrollerOffsets>
   target: unknown
