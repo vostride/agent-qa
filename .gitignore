@@ -1,6 +1,7 @@
 node_modules/
 .pnpm-store/
 dist/
+.page-types/
 .release/
 .turbo/
 *.tsbuildinfo
