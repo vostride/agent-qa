@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { buildScreenState, judgeStatedTarget, rowTextOf } from '@vostride/agent-qa-runner'
 import type { ElementInfo, ScreenState } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
-import { parseAriaSnapshot } from '../observer.js'
+import { takeSnapshot } from '../observation.js'
+import { readSnapshotTree } from '../tree-reader.js'
 
 const ADDRESSES_PAGE = `<!doctype html><html><body>
   <ul>
@@ -33,18 +34,23 @@ const CART_PAGE = `<!doctype html><html><body>
 </body></html>`
 
 const SIBLING_CONTAINER_SNAPSHOT = [
-  '- list:',
-  '  - listitem:',
-  '    - text: 7 Elm Street',
-  '    - button "Edit label"',
-  '  - listitem:',
-  '    - text: 12 Oak Avenue',
-  '    - button "Edit label"',
-  '- generic:',
-  '  - generic:',
-  '    - text: Promo 4111 1111',
-  '    - button "Add address"',
-].join('\n')
+  {
+    role: 'list',
+    children: [
+      { role: 'listitem', children: ['7 Elm Street', { role: 'button', name: 'Edit label' }] },
+      { role: 'listitem', children: ['12 Oak Avenue', { role: 'button', name: 'Edit label' }] },
+    ],
+  },
+  {
+    role: 'generic',
+    children: [
+      {
+        role: 'generic',
+        children: ['Promo 4111 1111', { role: 'button', name: 'Add address' }],
+      },
+    ],
+  },
+]
 
 const SIBLING_CONTAINER_PAGE = `<!doctype html><html><body>
   <ul>
@@ -122,16 +128,16 @@ afterAll(async () => {
   adapter = undefined
 }, 60_000)
 
-async function snapshotOf(html: string): Promise<string> {
+async function snapshotOf(html: string): Promise<unknown> {
   const page = adapter!.getPage()!
   await page.setContent(html)
-  return page.locator(':root').ariaSnapshot({ mode: 'ai' })
+  return takeSnapshot(page)
 }
 
-function build(snapshot: string): ScreenState {
+function build(snapshot: unknown): ScreenState {
   return buildScreenState({
     platform: 'web',
-    nodes: parseAriaSnapshot(snapshot).nodes,
+    nodes: readSnapshotTree(snapshot).nodes,
     viewport: { width: 1280, height: 720 },
     scroll: { offsetX: 0, offsetY: 0, contentWidth: 1280, contentHeight: 720 },
     coordSpace: 'viewport',
@@ -139,12 +145,41 @@ function build(snapshot: string): ScreenState {
   }).state
 }
 
-function rowLineCount(snapshot: string): number {
-  return snapshot.split('\n').filter((line) => /^\s*-\s*row\b/.test(line)).length
+type SnapshotNode = Record<string, unknown> & { role: string }
+
+function isSnapshotNode(value: unknown): value is SnapshotNode {
+  if (typeof value !== 'object' || value === null) return false
+  return typeof Reflect.get(value, 'role') === 'string'
 }
 
-function withoutRowLines(snapshot: string): string {
-  return snapshot.replace(/^(\s*-\s*)row\b/gm, '$1rowgroup')
+function rolesIn(snapshot: unknown): string[] {
+  const roles: string[] = []
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      value.forEach(visit)
+      return
+    }
+    if (!isSnapshotNode(value)) return
+    roles.push(value.role)
+    if (Array.isArray(value.children)) value.children.forEach(visit)
+  }
+  visit(snapshot)
+  return roles
+}
+
+function rowNodeCount(snapshot: unknown): number {
+  return rolesIn(snapshot).filter((role) => role === 'row').length
+}
+
+function withoutRowNodes(snapshot: unknown): unknown[] {
+  const lift = (values: unknown[]): unknown[] =>
+    values.flatMap((value) => {
+      if (!isSnapshotNode(value)) return [value]
+      const children = Array.isArray(value.children) ? lift(value.children) : undefined
+      if (value.role === 'row') return children ?? []
+      return [children === undefined ? value : { ...value, children }]
+    })
+  return lift(Array.isArray(snapshot) ? snapshot : [snapshot])
 }
 
 describe('row text in the ai-mode snapshot', () => {
@@ -198,9 +233,9 @@ describe('row text in the ai-mode snapshot', () => {
   it('the element count is the count without the fold plus the row lines', async () => {
     for (const html of [ADDRESSES_PAGE, CART_PAGE]) {
       const snapshot = await snapshotOf(html)
-      const withFold = parseAriaSnapshot(snapshot).nodes.length
-      const withoutRows = parseAriaSnapshot(withoutRowLines(snapshot)).nodes.length
-      expect(withFold).toBe(withoutRows + rowLineCount(snapshot))
+      const withFold = readSnapshotTree(snapshot).nodes.length
+      const withoutRows = readSnapshotTree(withoutRowNodes(snapshot)).nodes.length
+      expect(withFold).toBe(withoutRows + rowNodeCount(snapshot))
     }
     expect(build(await snapshotOf(ADDRESSES_PAGE)).elements.map((element) => element.role)).toEqual(
       ['listitem', 'button', 'listitem', 'button', 'listitem', 'button'],
@@ -233,7 +268,7 @@ describe('row text in the ai-mode snapshot', () => {
 
   it('in real Chromium a control after the list has no row and the last row keeps only its own text', async () => {
     const snapshot = await snapshotOf(SIBLING_CONTAINER_PAGE)
-    expect(snapshot).toMatch(/^\s*-\s*group\b/m)
+    expect(rolesIn(snapshot)).toContain('group')
     const state = build(snapshot)
     const items = state.elements.filter((element) => element.role === 'listitem')
     const addAddress = only(state, 'button', 'Add address')
@@ -269,7 +304,7 @@ describe('row text in the ai-mode snapshot', () => {
     const page = adapter!.getPage()!
     await page.setContent(IFRAME_AFTER_LIST_PAGE)
     await page.frameLocator('iframe').getByRole('button', { name: 'Inner B' }).waitFor()
-    const state = build(await page.locator(':root').ariaSnapshot({ mode: 'ai' }))
+    const state = build(await takeSnapshot(page))
     const innerA = only(state, 'button', 'Inner A')
     const innerB = only(state, 'button', 'Inner B')
     const editLabels = named(state, 'button', 'Edit label')

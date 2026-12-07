@@ -9,6 +9,18 @@ const BOUNDS = { timeoutMs: 5_000, retryTimeoutMs: 30_000 }
 
 const SHOWN = { enabled: true, focused: false, visible: true }
 
+const CHECKOUT = `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
+  body{margin:0} .at{position:absolute;margin:0;box-sizing:border-box;font-size:14px}
+</style></head><body>
+  <h1 class="at" style="left:0;top:0;width:300px;height:40px">Checkout</h1>
+  <button type="button" class="at" data-testid="pay" style="left:10px;top:60px;width:120px;height:40px">Pay</button>
+  <button type="button" class="at" disabled style="left:140px;top:60px;width:120px;height:40px">Refund</button>
+  <input class="at" aria-label="Coupon" placeholder="Code" style="left:10px;top:110px;width:200px;height:30px">
+  <input class="at" type="range" aria-label="Tip" min="0" max="20" value="5" style="left:10px;top:150px;width:200px;height:20px">
+  <a class="at" href="#help" title="Help page" style="left:10px;top:180px;width:80px;height:20px">Help</a>
+  <div id="toast" class="at" role="dialog" aria-label="Added to bag" style="left:10px;top:210px;width:200px;height:50px">Added</div>
+</body></html>`
+
 let browser: Browser
 let context: BrowserContext | undefined
 
@@ -259,6 +271,72 @@ second</textarea>
       },
       { role: 'checkbox', name: 'Off' },
       { role: 'button', name: 'Bold' },
+    ])
+  })
+
+  it('every node of a checkout page has its box in whole pixels, its state, its labels, its value and the limits where they were', async () => {
+    context = await browser.newContext({ viewport: { width: 800, height: 600 } })
+    const tab = await context.newPage()
+    await tab.setContent(CHECKOUT)
+
+    const { nodes } = await observeTree(tab, BOUNDS)
+
+    expect(nodes).toEqual([
+      {
+        role: 'heading',
+        name: 'Checkout',
+        attributes: { level: '1' },
+        bounds: { x: 0, y: 0, width: 300, height: 40 },
+        state: SHOWN,
+      },
+      {
+        role: 'button',
+        name: 'Pay',
+        bounds: { x: 10, y: 60, width: 120, height: 40 },
+        state: SHOWN,
+        labels: { testId: 'pay' },
+      },
+      {
+        role: 'button',
+        name: 'Refund',
+        attributes: { disabled: 'true' },
+        bounds: { x: 140, y: 60, width: 120, height: 40 },
+        state: { enabled: false, focused: false, visible: true },
+      },
+      {
+        role: 'textbox',
+        name: 'Coupon',
+        value: '',
+        attributes: { placeholder: 'Code' },
+        bounds: { x: 10, y: 110, width: 200, height: 30 },
+        state: SHOWN,
+        labels: { ariaLabel: 'Coupon', placeholder: 'Code' },
+      },
+      {
+        role: 'slider',
+        name: 'Tip',
+        value: '5',
+        attributes: { valuenow: '5', valuemin: '0', valuemax: '20' },
+        bounds: { x: 10, y: 150, width: 200, height: 20 },
+        state: SHOWN,
+        labels: { ariaLabel: 'Tip' },
+      },
+      {
+        role: 'link',
+        name: 'Help',
+        attributes: { url: '#help', cursor: 'pointer' },
+        bounds: { x: 10, y: 180, width: 80, height: 20 },
+        state: SHOWN,
+        labels: { title: 'Help page' },
+      },
+      {
+        role: 'dialog',
+        name: 'Added to bag',
+        text: 'Added',
+        bounds: { x: 10, y: 210, width: 200, height: 50 },
+        state: SHOWN,
+        labels: { ariaLabel: 'Added to bag' },
+      },
     ])
   })
 
