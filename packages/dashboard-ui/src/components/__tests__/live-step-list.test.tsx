@@ -135,4 +135,45 @@ describe("a retried unit's block in the live step list", () => {
     expect(view.querySelector('[data-steps-empty]')).toBeNull()
     expect(view.querySelector('[data-unit-head]')).not.toBeNull()
   })
+
+  it("draws a member's header under its unit's head while it is the only member seen", () => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <StepList
+          members={[
+            {
+              testIndex: 0,
+              name: 'pay',
+              outcome: 'failed',
+              note: 'held by the farm',
+              sawStepStarted: true,
+            },
+          ]}
+          steps={[
+            {
+              testIndex: 0,
+              stepIndex: 0,
+              status: 'failed',
+              text: 'read the total',
+              ticks: 0,
+              createdSeq: 1,
+            },
+          ]}
+          terminal={false}
+          units={[{ handle: 0, testIndexes: [0], head: <div data-unit-head /> }]}
+        />,
+      )
+    })
+    const unit = container.querySelector('[data-attempt-unit="0"]')
+    const member = unit?.querySelector('[data-member="0"]')
+
+    expect({
+      head: unit?.firstElementChild?.hasAttribute('data-unit-head'),
+      member: [...(member?.children ?? [])].map((child) => child.tagName.toLowerCase()),
+      header: [...(member?.querySelector('h3')?.children ?? [])].map((part) => part.textContent),
+    }).toEqual({ head: true, member: ['h3', 'ul'], header: ['pay', 'held by the farm', 'failed'] })
+  })
 })

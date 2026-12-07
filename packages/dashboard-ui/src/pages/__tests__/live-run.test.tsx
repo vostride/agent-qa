@@ -547,7 +547,7 @@ describe('a pending row reads its real step text or is not drawn', () => {
   })
 })
 
-describe('a member header only where there is more than one member', () => {
+describe('a member header for more than one member, and under the picker of a retried unit', () => {
   it('NO-REPEATED-SINGLE-MEMBER-TITLE: a single-member run says its title once', async () => {
     fetchRunMock.mockResolvedValue({
       run: { id: RUN_ID, name: 'Checkout flow', status: 'running', filePath: 'tests/a.yaml' },
@@ -2162,6 +2162,33 @@ describe('the live page keeps every attempt it has seen', () => {
       ['2', ['passed']],
       ['1', ['failed']],
     ])
+  })
+
+  it('names a retried test under its picker before the next test starts', async () => {
+    // The unit's block, then each member under it by its header's name.
+    const unitParts = () =>
+      [...(q('[data-attempt-unit="0"]')?.children ?? [])].map((child) =>
+        child.hasAttribute('data-attempts-block')
+          ? 'attempts block'
+          : [...child.querySelectorAll(':scope > [data-member]')].map(
+              (member) => member.querySelector(':scope > h3')?.firstElementChild?.textContent ?? '',
+            ),
+      )
+    const header = () => q('[data-attempt-unit="0"] [data-member="0"] > h3')
+    await mount()
+    await open()
+    await emit(runStarted([0, 1]), ...firstAttemptOfOneTest().slice(1), firstRetry())
+    const before = { parts: unitParts(), header: header() }
+    const focused = trigger()
+    act(() => { focused.focus() })
+
+    await emit(testFinished(0, 'passed'), testStarted(1, 'refund', 1))
+
+    expect({
+      before: before.parts,
+      sameHeader: before.header !== null && header() === before.header,
+      focusKept: document.activeElement === focused,
+    }).toEqual({ before: ['attempts block', ['pay']], sameHeader: true, focusKept: true })
   })
 
   it('keeps the trigger and its focus as the test retries and the next test starts', async () => {

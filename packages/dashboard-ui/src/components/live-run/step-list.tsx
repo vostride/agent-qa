@@ -43,7 +43,9 @@ export function StepList({ members, steps, terminal, units = [] }: StepListProps
     steps.filter((row) => row.testIndex === testIndex && liveRowShown(row))
   const drawnCount = steps.filter(liveRowShown).length
   const showEmpty = drawnCount === 0 && !anyMemberSettled && !terminal && units.length === 0
-  const showMemberHeaders = memberIndices.length > 1
+  const unitOf = (testIndex: number) => units.find((unit) => unit.testIndexes.includes(testIndex))
+  const showMemberHeader = (testIndex: number) =>
+    memberIndices.length > 1 || unitOf(testIndex) !== undefined
 
   if (showEmpty) {
     return (
@@ -60,7 +62,7 @@ export function StepList({ members, steps, terminal, units = [] }: StepListProps
     const rows = drawnRows(testIndex)
     return (
       <div key={testIndex} data-member={String(testIndex)}>
-        {showMemberHeaders ? (
+        {showMemberHeader(testIndex) ? (
           <h3 className={MEMBER_HEADER_CLASS}>
             <span className="min-w-0 truncate">
               {member?.name || t('live.steps.memberFallback', { number: testIndex })}
@@ -97,7 +99,6 @@ export function StepList({ members, steps, terminal, units = [] }: StepListProps
     )
   }
 
-  const unitOf = (testIndex: number) => units.find((unit) => unit.testIndexes.includes(testIndex))
   const drawn = new Set<number>()
 
   return (
