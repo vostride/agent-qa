@@ -5,7 +5,14 @@ const refSchema = z.string().min(1)
 const pointSchema = z.looseObject({ x: z.number(), y: z.number() })
 const coordSpaceSchema = z.enum(['viewport', 'content', 'screen'])
 const directionSchema = z.enum(['up', 'down', 'left', 'right'])
-const desiredStateSchema = z.enum(['checked', 'unchecked', 'selected', 'unselected'])
+const toggleDesiredStateSchema = z.enum(['checked', 'unchecked', 'selected', 'unselected'])
+const desiredStateSchema = z.enum([
+  ...toggleDesiredStateSchema.options,
+  'expanded',
+  'collapsed',
+  'pressed',
+  'unpressed',
+])
 const assertValueOpSchema = z.enum([
   'isNull',
   'isDefined',
@@ -267,7 +274,7 @@ export const ACTION_WIRE_SCHEMAS_BY_TYPE = {
   tap: z.looseObject({
     type: z.literal('tap'),
     ref: refSchema,
-    desiredState: desiredStateSchema.optional(),
+    desiredState: toggleDesiredStateSchema.optional(),
   }),
   doubleTap: refTargeted('doubleTap'),
   multiTap: z.union([

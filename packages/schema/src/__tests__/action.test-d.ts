@@ -160,14 +160,19 @@ test('assertAI, extractAI and the app verbs are common actions, and clicks and t
   expectTypeOf<Extract<MobileAction, { type: 'launchApp' }>>().toEqualTypeOf<never>()
   expectTypeOf<Extract<MobileAction, { type: 'stopApp' }>>().not.toEqualTypeOf<never>()
 
-  expectTypeOf<Extract<WebAction, { type: 'click' }>>().toMatchTypeOf<{
-    type: 'click'
-    desiredState?: 'checked' | 'unchecked' | 'selected' | 'unselected'
-  }>()
-  expectTypeOf<Extract<MobileAction, { type: 'tap' }>>().toMatchTypeOf<{
-    type: 'tap'
-    desiredState?: 'checked' | 'unchecked' | 'selected' | 'unselected'
-  }>()
+  expectTypeOf<NonNullable<Extract<WebAction, { type: 'click' }>['desiredState']>>().toEqualTypeOf<
+    | 'checked'
+    | 'unchecked'
+    | 'selected'
+    | 'unselected'
+    | 'expanded'
+    | 'collapsed'
+    | 'pressed'
+    | 'unpressed'
+  >()
+  expectTypeOf<NonNullable<Extract<MobileAction, { type: 'tap' }>['desiredState']>>().toEqualTypeOf<
+    'checked' | 'unchecked' | 'selected' | 'unselected'
+  >()
   expectTypeOf<Extract<MobileAction, { type: 'tapCoordinate' }>>().toMatchTypeOf<{
     type: 'tapCoordinate'
     x: number
