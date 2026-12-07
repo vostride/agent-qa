@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { asRef, type Action, type ElementInfo, type ScreenState } from '@vostride/agent-qa-schema'
 
+import { SecretRedactor, SecretStore } from '../../secrets.js'
 import type { StorageStatePort } from '../../storage-state/port.js'
 import { makeScreenState } from '../../testing/screen-fixtures.js'
 import { createCtrlSession } from '../session.js'
@@ -149,9 +150,31 @@ describe('the desired state of an action', () => {
     expect(dispatched.status).toBe('no-op')
     expect(dispatched.result).toStrictEqual({
       success: false,
-      metadata: { idempotentNoop: { currentState: 'checked', inputSent: false } },
+      metadata: {
+        idempotentNoop: { currentState: 'checked', property: 'checked', inputSent: false },
+      },
     })
     expect(dispatched).not.toHaveProperty('error')
+    expect(fake.executed).toStrictEqual([])
+  })
+
+  it('names the property it read, and masks a declared secret in the value it read', async () => {
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+    const select = { type: 'select', ref: 'e3', value: 'Teal' } as Action
+
+    const dispatched = await session.dispatch(select, {
+      decidedBy: 'agent-qa-loop',
+      screen: screenWith(element('e3', 'combobox', { value: 'Teal' })),
+      secretRedactor: new SecretRedactor(new SecretStore({ SHADE: 'Teal' })),
+    })
+
+    expect(dispatched.status).toBe('no-op')
+    expect(dispatched.result.metadata?.['idempotentNoop']).toStrictEqual({
+      currentState: '[secret:SHADE]',
+      property: 'value',
+      inputSent: false,
+    })
     expect(fake.executed).toStrictEqual([])
   })
 
