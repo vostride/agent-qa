@@ -5,6 +5,7 @@ import { SecretRedactor, SecretStore } from '../secrets.js'
 import { makeScreenState } from '../testing/screen-fixtures.js'
 
 const redactor = new SecretRedactor(new SecretStore({ TOKEN: 's3cret' }))
+const pinRedactor = new SecretRedactor(new SecretStore({ PIN: '482193' }))
 
 function stateWith(element: Partial<ScreenState['elements'][number]>): ScreenState {
   const base = makeScreenState()
@@ -33,6 +34,60 @@ describe('maskObservedValues', () => {
       { label: 'plain', value: 'opt-[secret:TOKEN]' },
     ])
     expect(masked.elements[0].attributes).toEqual({ valuetext: 'at [secret:TOKEN]', valuenow: '5' })
+  })
+
+  it('masks a number field whose value holds a secret in its value and its valuenow, and keeps its limits', () => {
+    const masked = maskObservedValues(
+      stateWith({
+        role: 'spinbutton',
+        value: '482193',
+        attributes: { valuenow: '482193', valuemin: '0', valuemax: '999999', tag: 'input' },
+      }),
+      pinRedactor,
+    )
+    expect(masked.elements[0].value).toBe('[secret:PIN]')
+    expect(masked.elements[0].attributes).toEqual({
+      valuenow: '[secret:PIN]',
+      valuemin: '0',
+      valuemax: '999999',
+      tag: 'input',
+    })
+  })
+
+  it('masks an aria-valuenow that holds a secret beside its valuetext, and keeps its limits', () => {
+    const masked = maskObservedValues(
+      stateWith({
+        role: 'slider',
+        value: '482193',
+        attributes: {
+          valuenow: '482193',
+          valuetext: 'PIN 482193',
+          valuemin: '1',
+          valuemax: '999999',
+        },
+      }),
+      pinRedactor,
+    )
+    expect(masked.elements[0].value).toBe('[secret:PIN]')
+    expect(masked.elements[0].attributes).toEqual({
+      valuenow: '[secret:PIN]',
+      valuetext: 'PIN [secret:PIN]',
+      valuemin: '1',
+      valuemax: '999999',
+    })
+  })
+
+  it('masks a valuenow that is the only value an element holds, and leaves one with no secret as it was', () => {
+    const masked = maskObservedValues(
+      stateWith({ role: 'slider', attributes: { valuenow: '482193', valuemax: '999999' } }),
+      pinRedactor,
+    )
+    expect(masked.elements[0].attributes).toEqual({
+      valuenow: '[secret:PIN]',
+      valuemax: '999999',
+    })
+    const plain = stateWith({ role: 'slider', attributes: { valuenow: '42', valuemax: '100' } })
+    expect(maskObservedValues(plain, pinRedactor)).toEqual(plain)
   })
 
   it('leaves every name as it was, with the tree text, the folded text, the labels, the bounds and the state', () => {
@@ -102,6 +157,49 @@ describe('maskObservedTree', () => {
       },
     })
     expect(maskedUnread).toEqual(unread)
+  })
+
+  it('masks the value of a number field and a slider in their read value and valuenow at every depth, and keeps their limits', () => {
+    const number: ObservedNode = {
+      role: 'spinbutton',
+      name: 'PIN',
+      read: {
+        value: '482193',
+        attributes: { tag: 'input', inputType: 'number', valuenow: '482193', valuemin: '0' },
+      },
+    }
+    const slider: ObservedNode = {
+      role: 'slider',
+      name: 'Code',
+      read: {
+        value: '482193',
+        attributes: { valuenow: '482193', valuetext: 'code 482193', valuemax: '999999' },
+      },
+    }
+    const plain: ObservedNode = {
+      role: 'slider',
+      name: 'Volume',
+      read: { value: '42', attributes: { valuenow: '42', valuemin: '0', valuemax: '100' } },
+    }
+    const tree: ObservedNode[] = [
+      { role: 'form', children: [number, { role: 'group', children: [slider, plain] }] },
+    ]
+    const [form] = maskObservedTree(tree, pinRedactor)
+    const [maskedNumber, group] = form.children as ObservedNode[]
+    const [maskedSlider, maskedPlain] = group.children as ObservedNode[]
+    expect(maskedNumber.read).toEqual({
+      value: '[secret:PIN]',
+      attributes: { tag: 'input', inputType: 'number', valuenow: '[secret:PIN]', valuemin: '0' },
+    })
+    expect(maskedSlider.read).toEqual({
+      value: '[secret:PIN]',
+      attributes: {
+        valuenow: '[secret:PIN]',
+        valuetext: 'code [secret:PIN]',
+        valuemax: '999999',
+      },
+    })
+    expect(maskedPlain).toEqual(plain)
   })
 
   it('returns the very tree it was given when there is no redactor', () => {

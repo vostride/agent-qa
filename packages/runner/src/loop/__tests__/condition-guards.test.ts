@@ -8,6 +8,7 @@ import {
   applyPersistenceGuard,
   isStateChangingAction,
   openDialogsOn,
+  renderControlLimits,
 } from '../condition-guards.js'
 import type { CheckedCitation, GuardRecord } from '../condition-guards.js'
 import type { Action } from '@vostride/agent-qa-ctrl/adapter'
@@ -176,6 +177,23 @@ describe('condition guards for dialogs and control limits', () => {
       verdict: 'unverified',
       guard: 'limit',
     })
+  })
+
+  it('a control whose value is masked reports no value, so its limit is unverified and its line shows the marker', () => {
+    const masked = element('e1', 'slider', 'Code', {
+      valuenow: '[secret:PIN]',
+      valuemin: '0',
+      valuemax: '999999',
+    })
+    expect(applyLimitGuard(met(), judgment(), [masked], identity)).toMatchObject({
+      verdict: 'unverified',
+      judged: 'met',
+      guard: 'limit',
+      reason: 'the control reports no value',
+    })
+    expect(renderControlLimits([masked])).toBe(
+      'slider "Code" [ref=e1] value [secret:PIN] (min 0, max 999999)',
+    )
   })
 
   it('a guard never raises a not-met or unverified verdict', () => {
