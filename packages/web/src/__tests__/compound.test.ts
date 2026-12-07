@@ -297,7 +297,7 @@ describe('WebPlatformAdapter compound behaviors', () => {
   describe('scroll movement signals', () => {
     type Offsets = { x: number; y: number; maxX: number; maxY: number }
 
-    // A page whose evaluate answers the settle string, whose evaluateHandle answers the no-ref
+    // A page whose evaluate answers the settle, whose evaluateHandle answers the no-ref
     // wheel's scroller snapshot (the handle's evaluate returns the pointer chain, here the document
     // scroller alone: one `doc` entry before the wheel, the next after), and whose aria-ref
     // locator answers scrollWithRef: the container ref resolves through ElementResolver, then
@@ -323,10 +323,7 @@ describe('WebPlatformAdapter compound behaviors', () => {
         }),
       }
       const page = {
-        evaluate: vi.fn(async (fn: unknown) => {
-          if (typeof fn === 'string') return 'raf'
-          return undefined
-        }),
+        evaluate: vi.fn(async () => 'raf'),
         evaluateHandle: vi.fn(async (_fn: unknown, axis: unknown) => {
           log.push(`snapshot:${String(axis)}`)
           return handle(docReads.shift())

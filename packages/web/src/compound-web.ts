@@ -23,6 +23,8 @@ import { scrollWithRef } from './scroll-helper.js'
 import type { RefMap } from './types.js'
 import { numberOr } from './coerce.js'
 import { readValueOrText } from './page/field-value.js'
+import { frameAnswers } from './page/liveness.js'
+import { settleFrames } from './page/settle.js'
 import {
   judgeCandidates,
   projectThroughFrame,
@@ -106,13 +108,7 @@ function deltaFor(direction: Direction, magnitude: number): { dx: number; dy: nu
 
 // rAF settle between gestures — reuses the pre-flip scroll settle discipline.
 async function settle(page: Page): Promise<void> {
-  await page.evaluate(`new Promise(resolve => {
-    const t = setTimeout(() => resolve('timeout'), 500);
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      clearTimeout(t);
-      resolve('raf');
-    }));
-  })`)
+  await page.evaluate(settleFrames)
 }
 
 type PointerChain = { before: DocumentScrollOffsets[]; after: DocumentScrollOffsets[] }
@@ -261,7 +257,7 @@ type PendingFrames = WeakMap<Frame, Promise<unknown>>
 // Only the liveness check is bounded; a frame that answers is judged without a bound.
 async function probeChildFrameBounded(frame: Frame, target: string, pending: PendingFrames): Promise<TargetVisibility> {
   if (frame.url() === '' || pending.has(frame)) return 'unknown'
-  const liveness = frame.evaluate('1')
+  const liveness = frame.evaluate(frameAnswers)
   let timer: ReturnType<typeof setTimeout> | undefined
   const bound = new Promise<'timeout'>((resolve) => {
     timer = setTimeout(() => { resolve('timeout') }, FRAME_PROBE_TIMEOUT_MS)

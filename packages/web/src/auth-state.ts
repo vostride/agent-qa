@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import type { BrowserContext, Page, Route } from 'playwright-core'
+import { readSessionStorage, writeSessionStorage } from './page/web-storage.js'
 
 type PlaywrightCapture = Awaited<ReturnType<BrowserContext['storageState']>>
 type PlaywrightLoad = Exclude<Parameters<BrowserContext['setStorageState']>[0], string>
@@ -53,15 +54,8 @@ function storageItems(value: unknown): StorageItem[] {
 
 async function readTopDocument(page: Page): Promise<PageRead | undefined> {
   try {
-    return await page.evaluate(() => {
-      const items: unknown[] = []
-      for (let index = 0; index < sessionStorage.length; index++) {
-        const name = sessionStorage.key(index)
-        if (name !== null) items.push({ name, value: sessionStorage.getItem(name) })
-      }
-      const { location } = globalThis as unknown as { location: { origin: string } }
-      return { origin: location.origin, items }
-    })
+    const read: unknown = await page.evaluate(readSessionStorage)
+    return isRecord(read) ? { origin: read.origin, items: read.items } : undefined
   } catch {
     return undefined
   }
@@ -151,9 +145,7 @@ export async function restoreSessionStorage(
       origin = next
       await page.goto(next)
       visited += 1
-      await page.evaluate((pairs) => {
-        for (const { name, value } of pairs) sessionStorage.setItem(name, value)
-      }, items)
+      await page.evaluate(writeSessionStorage, items)
     }
     for (let step = 0; step < visited; step++) await page.goBack()
   } catch {
