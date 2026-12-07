@@ -17,7 +17,7 @@ export interface SnapshotOptions {
   retryTimeoutMs?: number
 }
 
-/** The page's ai-mode JSON snapshot with agent-qa's overlays hidden, always restoring them. */
+// The page's ai-mode JSON snapshot with agent-qa's overlays hidden, always restoring them.
 export async function takeSnapshot(page: Page, options: SnapshotOptions = {}): Promise<unknown> {
   const { boxes, timeoutMs, retryTimeoutMs } = options
   const snapshot = (timeout: number | undefined): Promise<unknown> =>
@@ -38,11 +38,9 @@ export async function takeSnapshot(page: Page, options: SnapshotOptions = {}): P
   }
 }
 
-/**
- * The observation's tree: the snapshot with boxes, one page read per frame and the reader, with
- * the read's count per frame beside it. A page read that fails leaves its nodes unread; only the
- * snapshot throws.
- */
+// The observation's tree: the snapshot with boxes, one page read per frame and the reader, with
+// the read's count per frame beside it. A page read that fails leaves its nodes unread; only the
+// snapshot throws.
 export async function observeTree(
   page: Page,
   options: Pick<SnapshotOptions, 'timeoutMs' | 'retryTimeoutMs'> = {},
@@ -52,10 +50,8 @@ export async function observeTree(
   return { ...readSnapshotTree(snapshot, read.facts), frames: read.frames }
 }
 
-/**
- * The re-capture before dispatch: the tree alone, with no boxes and no page read. Names, rows and
- * order are the observation's, since the reader never takes them from the page's facts.
- */
+// The re-capture before dispatch: the tree alone, with no boxes and no page read. Names, rows and
+// order are the observation's, since the reader never takes them from the page's facts.
 export async function recaptureTree(
   page: Page,
   options: Pick<SnapshotOptions, 'timeoutMs' | 'retryTimeoutMs'> = {},

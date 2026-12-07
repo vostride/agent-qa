@@ -26,7 +26,7 @@ interface TreeVisibility {
 }
 
 interface ProbeVisibility {
-  /** Never read while the probe is supplied. */
+  // Never read while the probe is supplied.
   readInterimTree?(): Promise<InterimNode[]>
   /**
    * Is `target` visible, definitively not on screen, or impossible to judge? It replaces the
@@ -35,7 +35,6 @@ interface ProbeVisibility {
   probeTargetVisible(target: string, ref?: Ref): Promise<TargetVisibility>
 }
 
-/** The gestures, and a tree reader or a visibility probe to judge whether the target is visible. */
 export type ScrollPrimitives = ScrollGestures & (TreeVisibility | ProbeVisibility)
 
 export interface UntilVisibleParams {
