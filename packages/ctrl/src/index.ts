@@ -165,6 +165,7 @@ export {
   containsRedactedSecretMarker,
   literalSecretMarkerRefusal,
 } from './secrets.js'
+export { maskObservedValues, maskObservedTree } from './mask-observation.js'
 export type {
   MaskExtra,
   SecretTemplate,
