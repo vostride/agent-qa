@@ -1,4 +1,10 @@
 import type { Page } from 'playwright-core'
+import {
+  checkAnimationsRunning,
+  checkAnimationsSettled,
+  checkLoadingGone,
+  checkLoadingIndicators,
+} from './page/readiness.js'
 
 export interface SmartWaitOptions {
   timeout?: number
@@ -19,28 +25,6 @@ export async function waitForPageReady(page: Page, options?: SmartWaitOptions): 
     runReadinessChecks(page),
     new Promise<void>(resolve => setTimeout(resolve, timeout)),
   ])
-}
-
-// Browser-context functions use (globalThis as any) to access document
-// because the Node tsconfig has no DOM lib — these functions serialize and run in browser
-function checkLoadingIndicators(selectors: string[]): boolean {
-  const doc = (globalThis as any).document
-  return selectors.some((sel: string) => doc.querySelector(sel) !== null)
-}
-
-function checkLoadingGone(selectors: string[]): boolean {
-  const doc = (globalThis as any).document
-  return !selectors.some((sel: string) => doc.querySelector(sel))
-}
-
-function checkAnimationsRunning(): boolean {
-  const doc = (globalThis as any).document
-  return doc.getAnimations().filter((a: any) => a.playState === 'running').length > 0
-}
-
-function checkAnimationsSettled(): boolean {
-  const doc = (globalThis as any).document
-  return doc.getAnimations().filter((a: any) => a.playState === 'running').length === 0
 }
 
 async function runReadinessChecks(page: Page): Promise<void> {
