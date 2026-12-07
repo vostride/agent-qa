@@ -14,7 +14,7 @@ import {
 import type { ActionPlan, Planner, StepContext, Verifier } from '../types.js'
 import type { ScriptedVerdict } from '../../testing/condition-verdicts.js'
 import { readIdempotentNoopMeta } from '@vostride/agent-qa-ctrl'
-import { buildVerificationPrompt, composeTurnMessages } from '../prompts.js'
+import { buildVerificationPrompt, composeTurnMessages, renderInputEvidence } from '../prompts.js'
 import type { VerifierStepRecord } from '../step-record.js'
 import { scriptedVerification } from '../../testing/condition-verdicts.js'
 import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
@@ -319,7 +319,12 @@ async function runCaptured(
   return { calls, captured, result }
 }
 
-const NO_INPUT_ENTRY = { verb: 'tap', inputSent: false, currentState: 'checked' }
+const NO_INPUT_ENTRY = {
+  verb: 'tap',
+  inputSent: false,
+  currentState: 'checked',
+  property: 'checked',
+}
 
 describe('a skipped tap reaches the verifier as input evidence', () => {
   it('the verifier receives the skipped tap as operation evidence', async () => {
@@ -340,9 +345,8 @@ describe('a skipped tap reaches the verifier as input evidence', () => {
       evidence,
       captured[0][10] as VerifierStepRecord,
     )
-    expect(prompt).toContain(
-      `${APP_OBSERVED_DATA_OPEN}\naction 1: tap: no input sent — already checked\n${APP_OBSERVED_DATA_CLOSE}`,
-    )
+    const line = 'action 1: tap: no input sent — already checked (read from checked)'
+    expect(prompt).toContain(`${APP_OBSERVED_DATA_OPEN}\n${line}\n${APP_OBSERVED_DATA_CLOSE}`)
     expect(prompt).toContain('1. tap on ref="e1" (switch "Dark theme") → no-input')
   })
 
@@ -351,6 +355,12 @@ describe('a skipped tap reaches the verifier as input evidence', () => {
     const sub = result.evidence?.subActions[0]
     expect(sub?.operationEvidence?.input?.[0]).toEqual(NO_INPUT_ENTRY)
     expect(sub?.result.metadata?.['idempotentNoop']).toEqual(NO_INPUT)
+  })
+
+  it('an entry that names no property renders the line it always did', () => {
+    expect(renderInputEvidence({ verb: 'tap', inputSent: false, currentState: 'checked' })).toBe(
+      'tap: no input sent — already checked',
+    )
   })
 
   it('a step with only an ordinary sent tap passes no evidence to the verifier', async () => {
@@ -428,7 +438,7 @@ describe('a skipped tap in the planner history', () => {
     expect(historyLines[0].startsWith('  – {"type":"tap"')).toBe(true)
     expect(historyLines[0]).not.toContain('✓')
     expect(historyLines[0]).not.toContain('✗')
-    expect(turn).toContain('tap: no input sent — already checked')
+    expect(turn).toContain('tap: no input sent — already checked (read from checked)')
   })
 
   it('a verifier-rejected skipped tap is history result no-input', async () => {

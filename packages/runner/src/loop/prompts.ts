@@ -358,7 +358,8 @@ const SUBMIT_REASON_WORDS: Record<string, string> = {
 // Only a notable input outcome renders.
 export function renderInputEvidence(entry: InputEvidence): string | undefined {
   if (entry.inputSent === false && entry.currentState !== undefined) {
-    return `${entry.verb}: no input sent — already ${entry.currentState}`
+    const read = entry.property !== undefined ? ` (read from ${entry.property})` : ''
+    return `${entry.verb}: no input sent — already ${entry.currentState}${read}`
   }
   const prefix = entry.inputPath ? `${entry.verb} (${entry.inputPath} path)` : entry.verb
   const lines: string[] = []
