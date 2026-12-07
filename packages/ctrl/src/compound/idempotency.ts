@@ -1,5 +1,6 @@
 // Suppresses only on a definite read from the settled observation, never a live probe: an absent
-// or mixed flag, and a word that does not fit the element, suppress nothing.
+// or mixed flag, and a word that does not fit the element, suppress nothing. A value is compared
+// like for like with a masked read: the action's value is masked the way the observed one was.
 
 import {
   isToggleElement,
@@ -7,6 +8,11 @@ import {
   type ScreenState,
   type WebAction,
 } from '@vostride/agent-qa-schema'
+import {
+  containsRedactedSecretMarker,
+  findSecretTemplates,
+  type SecretRedactorPort,
+} from '../secrets.js'
 import type { IdempotentNoopMeta } from './metadata.js'
 
 export type DesiredState = NonNullable<Extract<WebAction, { type: 'click' }>['desiredState']>
@@ -25,6 +31,7 @@ const PICKER_TYPES = new Set(['nativeSelect', 'pickerSelect'])
 export function desiredStateSatisfied(
   action: DesiredStateAction,
   screenState: ScreenState,
+  redactor?: SecretRedactorPort,
 ): IdempotentNoopMeta | undefined {
   if (action.ref === undefined) return undefined
   const element = screenState.elements.find((el) => el.ref === action.ref)
@@ -37,10 +44,10 @@ export function desiredStateSatisfied(
     return clickSatisfied(action.desiredState, element)
   }
   if (action.type === 'select' && action.value !== undefined) {
-    return selectSatisfied(action.value, element)
+    return selectSatisfied(action.value, element, redactor)
   }
   if (PICKER_TYPES.has(action.type) && action.value !== undefined) {
-    if (element.value !== undefined && element.value === action.value) {
+    if (element.value !== undefined && sameValue(element.value, action.value, redactor)) {
       return { currentState: element.value, property: 'value' }
     }
   }
@@ -95,10 +102,29 @@ function clickSatisfied(word: DesiredState, element: ElementInfo): IdempotentNoo
   }
 }
 
-function selectSatisfied(value: string, element: ElementInfo): IdempotentNoopMeta | undefined {
+function selectSatisfied(
+  value: string,
+  element: ElementInfo,
+  redactor: SecretRedactorPort | undefined,
+): IdempotentNoopMeta | undefined {
   const chosen = element.selectedOptions
   if (chosen?.length !== 1) return undefined
   const option = chosen[0]
-  if (option === undefined || (option.label !== value && option.value !== value)) return undefined
+  if (option === undefined) return undefined
+  if (!sameValue(option.label, value, redactor) && !sameValue(option.value, value, redactor)) {
+    return undefined
+  }
   return { currentState: option.label, property: 'value' }
+}
+
+// A marker in the action is refused at the send; a template is compared as planned, unresolved.
+function sameValue(
+  observed: string,
+  wanted: string,
+  redactor: SecretRedactorPort | undefined,
+): boolean {
+  if (containsRedactedSecretMarker(wanted)) return false
+  if (observed === wanted) return true
+  if (redactor === undefined || findSecretTemplates(wanted).length > 0) return false
+  return observed === redactor.redactString(wanted)
 }
