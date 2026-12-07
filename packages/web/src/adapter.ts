@@ -1551,9 +1551,10 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
         // ignore screenshot failure
       }
       try {
-        if ('ref' in action && typeof (action as any).ref === 'string') {
+        const ref: unknown = Reflect.get(action, 'ref')
+        if (typeof ref === 'string') {
           const resolver = new ElementResolver(this.page, this.lastRefs)
-          const box = await resolver.getBoundingBox((action as any).ref)
+          const box = await resolver.getBoundingBox(ref)
           if (box) boundingBox = box
         }
       } catch {
@@ -1751,8 +1752,9 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     }
 
     // Validate action-element compatibility for ref-targeting actions
-    if ('ref' in action && typeof (action as any).ref === 'string') {
-      const refData = this.lastRefs[(action as any).ref]
+    const ref: unknown = Reflect.get(action, 'ref')
+    if (typeof ref === 'string') {
+      const refData = this.lastRefs[ref]
       const role = refData?.role
       const validation = validateAction(action, role)
       if (!validation.valid) {
