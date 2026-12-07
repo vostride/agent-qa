@@ -62,8 +62,7 @@ function flagOrMixed(value: unknown): string | undefined {
   return undefined
 }
 
-// The bag keeps the keys and string values the bracket annotations gave, plus the fields the
-// text never reached the bag with.
+// The bag holds Playwright's flags and fields as strings.
 function attributesOf(node: SnapshotNode, ref: string | undefined): Record<string, string> {
   const bag: Record<string, string> = {}
   const checked = flagOrMixed(node.checked)

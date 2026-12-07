@@ -12,7 +12,7 @@ const html = (body: string): string =>
 const FRAME = `<button>Frame button</button><input aria-label='Frame field' value='in frame'><iframe srcdoc='<button>Nested frame button</button>'></iframe>`
 
 // Every kind of field, flag and state, hidden and covered controls, a shadow root and a nested
-// child frame. Its one garbled name is the quote button's, whose label holds bracket words.
+// child frame. The quote button's label holds a double quote and bracket words.
 const MILESTONE = `<!doctype html><html><head><style>
   .zero { width:0; height:0; overflow:hidden; padding:0; border:0; display:block }
   .pe-none { pointer-events:none }
@@ -112,8 +112,6 @@ line   two</textarea></label>
 </script>
 </body></html>`
 
-const LONG = 'L'.repeat(901)
-
 const rows = (count: number, prefix: string): string =>
   Array.from({ length: count }, (_, i) => {
     const n = String(i)
@@ -133,58 +131,10 @@ export const READER_PAGES = {
     <nav aria-label="Main"><a href="/a">Home</a> <a href="/b">Cart (2)</a></nav>
     <section aria-label="Totals"><p>Total due</p><p>$42.00</p></section>
     <div role="dialog" aria-label="Confirm"><p>Are you sure?</p><button>Yes</button></div>`),
-  // Shadow roots with slotted and unslotted children, and an element moved by aria-owns.
-  'shadow-and-slots': html(`
-    <div id="host"><span slot="s">Slotted text</span><button slot="s">Slotted button</button><button>Unslotted button</button></div>
-    <div id="plain-host"></div>
-    <ul><li aria-owns="owned">Owner item</li></ul><button id="owned">Owned button</button>
-    <script>
-      const r = document.getElementById('host').attachShadow({ mode: 'open' })
-      r.innerHTML = '<button>Shadow first</button><slot name="s"></slot><button>Shadow last</button>'
-      document.getElementById('plain-host').attachShadow({ mode: 'open' }).innerHTML = '<a href="/x">Shadow link</a>'
-    </script>`),
   // A child frame served from the same origin, between two buttons of the main frame.
   'iframe-served': html(
     `<button>Outside</button><iframe src="/frame" style="width:300px;height:200px"></iframe><button>After frame</button>`,
   ),
-  // A leaf named with a colon: Playwright wraps its line in single quotes.
-  'colon-leaf': html(`<button aria-label="Language: Any"></button><button>after</button>`),
-  // Leaves named with a hash, braces and backticks, each wrapped in single quotes.
-  'hash-brace-backtick': html(
-    `<button aria-label="Item #5"></button><button aria-label="Use {x}"></button><button aria-label="Run \`ls\`"></button>`,
-  ),
-  // A name with a newline, which Playwright collapses to a space.
-  'newline-name': html(`<button aria-label="Line one&#10;Line two"></button>`),
-  // A name holding a double quote.
-  quote: html(`<button aria-label='Say "hi"'>x</button><button>after</button>`),
-  // A name holding backslashes.
-  backslash: html(`<button aria-label="C:\\temp\\new">x</button><button>after</button>`),
-  // A button named with a colon that has its own text, so its quoted line ends in that text.
-  'colon-with-text': html(`<button aria-label="Language: Any">Pick</button><button>after</button>`),
-  // A link named with a colon: its quoted line has a /url property line under it.
-  'colon-link': html(`<button>before</button><a href="/sale">Sale: 50% off</a><button>after</button>`),
-  // A list item named with a colon that holds a button and text.
-  'colon-with-children': html(
-    `<button>before</button><ul><li aria-label="Total: 5"><button>Pay</button><span>five</span></li></ul><button>after</button>`,
-  ),
-  // Apostrophes on a quoted line and on a plain one.
-  'apostrophe-colon': html(
-    `<button aria-label="It's: fine"></button><button aria-label="It's fine"></button>`,
-  ),
-  // Page text that looks like bracket annotations, on kept and dropped roles and on a node with no ref.
-  'bracket-text': html(`
-    <p>Press [disabled] or [ref=e9] now</p>
-    <ul><li>Item [disabled] [ref=e9] [checked]</li><li class="zero">Hidden [ref=e2]</li></ul>
-    <ul><li>"[x]: y"</li></ul>`),
-  // Names longer than 900 characters, which the YAML does not print.
-  'long-name': html(
-    `<button aria-label="${LONG}">short</button><a href="/l" aria-label="${LONG}">link text</a>`,
-  ),
-  // Unnamed fields in unnamed cells, and labelled fields with placeholders. The passwords are made up.
-  'value-in-repaired-name': html(`
-    <table><tr><td><input value="cell value"></td><td><input type="password" value="s3cret"></td></tr></table>
-    <label>Pw <input type="password" value="hunter2" placeholder="your password"></label>
-    <label>Named <input value="typed" placeholder="hint"></label>`),
   // Rows, a same-box wrapper, zero-size buttons, a slot, an aria-owns pair, a same-origin child
   // frame and a cross-site one, served from the other loopback name.
   frames: html(`
@@ -205,12 +155,6 @@ export const READER_PAGES = {
       cross.hostname = location.hostname === 'localhost' ? '127.0.0.1' : 'localhost'
       document.getElementById('cross').src = cross.href
     </script>`),
-  // Eighty rows at fractional offsets, a closed select and a zero-size button.
-  tall: `<!doctype html><html><body style="margin:0;font:13.3px/1.37 serif">
-${Array.from({ length: 80 }, (_, i) => `<p style="margin:3.3px 0"><button>Row ${String(i)}</button> <a href="/r${String(i)}">Open ${String(i)}</a></p>`).join('')}
-<select><option>One</option><option>Two</option></select>
-<button style="width:0;height:0;padding:0;border:0;overflow:hidden;display:block">Zero</button>
-</body></html>`,
 }
 
 export type ReaderPageName = keyof typeof READER_PAGES
