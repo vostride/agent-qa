@@ -2,7 +2,7 @@
 // Playwright's ref map and unbind the refs an observation handed out.
 
 import type { Page } from 'playwright-core'
-import { hideAgentQaElements, restoreAgentQaElements } from './binding.js'
+import { hideAgentQaElements, restoreAgentQaElements } from './page/overlays.js'
 
 export interface SnapshotOptions {
   boxes?: boolean

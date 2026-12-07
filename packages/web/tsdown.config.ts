@@ -17,7 +17,7 @@ const withoutDeclarationMapUrls: Rolldown.Plugin = {
 // declaration build skips user plugins, so it is built with no source maps at all.
 const shared: UserConfig = {
   format: ['esm', 'cjs'],
-  dts: { sourcemap: false },
+  dts: { sourcemap: false, tsconfig: 'tsconfig.build.json' },
   clean: true,
   sourcemap: true,
   target: 'node24',
