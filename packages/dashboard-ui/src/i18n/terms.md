@@ -70,11 +70,11 @@ The languages, with their codes and their own names: `zh-Hans` 简体中文, `zh
     `feedback.history.change.*` sentences (`{{disposition}}`, `{{records}}`, `{{file}}`).
 - **Words that stand alone.** Some values are shown by themselves, as a badge, a column value or the
   accessible name a screen reader speaks. Each must read as a complete word or short phrase on its
-  own, and stay short, because a badge has little room: every `status.*` and `status.name.*` value,
-  `action.result.*`, `nav.palette.kind.*`, `knowledge.changes.bucket.*`,
-  `live.preview.waitingGaveUpLabel`, `config.videoMode.*`, `editor.settings.video.*`,
-  `runDetail.attempts.item`, `runDetail.attempts.latest`. Some short values are put inside other
-  sentences and must read as a noun phrase there:
+  own, and stay short, because a badge has little room: every `status.*` label and `status.name.*`
+  value (not `status.hint.*`, a sentence), `action.result.*`, `nav.palette.kind.*`,
+  `knowledge.changes.bucket.*`, `live.preview.waitingGaveUpLabel`, `config.videoMode.*`,
+  `editor.settings.video.*`, `runDetail.attempts.item`, `runDetail.attempts.latest`. Some short
+  values are put inside other sentences and must read as a noun phrase there:
   `runDetail.postProcessing.verdictClass.*` and `evidence.drawer.deviceType.*`.
 - **Plain text only.** English writes `...` for an ellipsis and ` — ` for a dash; use the
   language's own marks. Title Case in English buttons and titles (`Go Back`, `Command Palette`) is
@@ -204,15 +204,19 @@ for slots.
 
 ### status
 
-- `status.*` (capitalised) is the label of a run, test or step status; `status.name.*` (lowercase in
-  English) is the status word shown in a step list, a log and the command palette, as a badge and as
-  an accessible name. Both read alone. Each table below gives both.
+- `status.*` is capitalised and is the label of a run, test or step status, apart from
+  `status.hint.*`, which is a sentence (below); `status.name.*` (lowercase in English) is the status
+  word shown in a step list, a log and the command palette, as a badge and as an accessible name.
+  Both read alone. Each table below gives both.
 - An outcome badge's hint is a whole sentence that opens with the word for the kind of outcome
   (English `Flaky: 1 test failed, then passed on a retry`, `Infrastructure ended 2 tests`): the
   language's "Healed" row opens `status.hint.healed`; its "Flaky" row opens
   `runDetail.member.failedInAttempt_*`, `runDetail.member.passedAfterRetry`,
-  `runDetail.navbar.flakyHint_*` and `runs.table.flakyHint_*`; its "Infrastructure" row opens
-  `runDetail.infrastructure.cause.*` and `runDetail.navbar.infrastructureHint_*`. A hint has no
+  `runDetail.navbar.flakyHint_*` and `runs.table.flakyHint_*`; its "Infrastructure" row opens the
+  three coded cause sentences, `runDetail.infrastructure.cause.remoteRefused`, `.sessionUnavailable`
+  and `.sessionDisconnected`, and `runDetail.navbar.infrastructureHint_*`.
+  `runDetail.infrastructure.cause.other` is a whole sentence about the infrastructure, in which the
+  word may take an article or stand later, also where a badge shows it as its hint. A hint has no
   full stop of its own; the cause sentences keep theirs, because the cause line shows them too.
 
 ### nav and config
@@ -366,7 +370,7 @@ with the agent as the unstated subject: `Hizo clic en {{target}}`, `Intentó hac
 | Retry | reintento, reintentos | A failed test run again (`use.retries`). |
 | Attempt | intento, intentos | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `Intento {{number}}`; reads alone. |
 | Latest | Último | `runDetail.attempts.latest`: the mark on the newest attempt, in the attempt picker's trigger and on the first row of its list. Reads alone. Masculine, agreeing with `intento`. |
-| Infrastructure | Infraestructura | What ended a test when the browser, the device or the remote did. The word that opens the cause sentences (`runDetail.infrastructure.cause.*`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). |
+| Infrastructure | Infraestructura | What ended a test when the browser, the device or the remote did. The word that opens the three coded cause sentences (`runDetail.infrastructure.cause.remoteRefused`, `.sessionUnavailable`, `.sessionDisconnected`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). In `runDetail.infrastructure.cause.other`, a whole sentence, it may take an article or stand later. |
 | Video | video, videos | The video of a test's session (`use.video`, `player.video`). |
 | Every test | Todas las pruebas | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | Pruebas no aprobadas | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -462,7 +466,7 @@ transferência`.
 | Retry | nova tentativa, novas tentativas | A failed test run again (`use.retries`). |
 | Attempt | tentativa, tentativas | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `Tentativa {{number}}`; reads alone. |
 | Latest | Mais recente | `runDetail.attempts.latest`: the mark on the newest attempt, in the attempt picker's trigger and on the first row of its list. Reads alone. Agrees with `tentativa` without a gendered ending. |
-| Infrastructure | Infraestrutura | What ended a test when the browser, the device or the remote did. The word that opens the cause sentences (`runDetail.infrastructure.cause.*`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). |
+| Infrastructure | Infraestrutura | What ended a test when the browser, the device or the remote did. The word that opens the three coded cause sentences (`runDetail.infrastructure.cause.remoteRefused`, `.sessionUnavailable`, `.sessionDisconnected`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). In `runDetail.infrastructure.cause.other`, a whole sentence, it may take an article or stand later. |
 | Video | vídeo, vídeos | The video of a test's session (`use.video`, `player.video`). |
 | Every test | Todos os testes | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | Testes não aprovados | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -559,7 +563,7 @@ no article, so no case ending depends on the code. Two words are named by tests:
 | Retry | Wiederholung, Wiederholungen | A failed test run again (`use.retries`). |
 | Attempt | Versuch, Versuche | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `Versuch {{number}}`; reads alone. |
 | Latest | Neuester | `runDetail.attempts.latest`: the mark on the newest attempt, in the attempt picker's trigger and on the first row of its list. Reads alone. Masculine, agreeing with `Versuch`. |
-| Infrastructure | Infrastruktur | What ended a test when the browser, the device or the remote did. The word that opens the cause sentences (`runDetail.infrastructure.cause.*`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). |
+| Infrastructure | Infrastruktur | What ended a test when the browser, the device or the remote did. The word that opens the three coded cause sentences (`runDetail.infrastructure.cause.remoteRefused`, `.sessionUnavailable`, `.sessionDisconnected`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). In `runDetail.infrastructure.cause.other`, a whole sentence, it may take an article or stand later. |
 | Video | Video, Videos | The video of a test's session (`use.video`, `player.video`). |
 | Every test | Jeder Test | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | Nicht bestandene Tests | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -656,7 +660,7 @@ action sentences put `de` before the target, and `de un élément` is not French
 | Retry | nouvelle tentative, nouvelles tentatives | A failed test run again (`use.retries`). |
 | Attempt | tentative, tentatives | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `Tentative {{number}}`; reads alone. |
 | Latest | Dernière | `runDetail.attempts.latest`: the mark on the newest attempt, in the attempt picker's trigger and on the first row of its list. Reads alone. Feminine, agreeing with `tentative`. |
-| Infrastructure | Infrastructure | What ended a test when the browser, the device or the remote did. The word that opens the cause sentences (`runDetail.infrastructure.cause.*`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). |
+| Infrastructure | Infrastructure | What ended a test when the browser, the device or the remote did. The word that opens the three coded cause sentences (`runDetail.infrastructure.cause.remoteRefused`, `.sessionUnavailable`, `.sessionDisconnected`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). In `runDetail.infrastructure.cause.other`, a whole sentence, it may take an article or stand later. |
 | Video | vidéo, vidéos | The video of a test's session (`use.video`, `player.video`). |
 | Every test | Tous les tests | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | Tests non réussis | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -754,7 +758,7 @@ Action sentences are a neuter short participle and a colon, which needs no subje
 | Retry | повтор, повторы | A failed test run again (`use.retries`). |
 | Attempt | попытка, попытки | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `Попытка {{number}}`; reads alone. The picker's name `Попытки: {{name}}` and its announcement `Показана попытка {{number}}: {{name}}` name no kind, because the name in the slot can be a suite's or a test's. |
 | Latest | Последняя | `runDetail.attempts.latest`: the mark on the newest attempt, in the attempt picker's trigger and on the first row of its list. Reads alone. Feminine, agreeing with `попытка`. |
-| Infrastructure | Инфраструктура | What ended a test when the browser, the device or the remote did. The word that opens the cause sentences (`runDetail.infrastructure.cause.*`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). |
+| Infrastructure | Инфраструктура | What ended a test when the browser, the device or the remote did. The word that opens the three coded cause sentences (`runDetail.infrastructure.cause.remoteRefused`, `.sessionUnavailable`, `.sessionDisconnected`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). In `runDetail.infrastructure.cause.other`, a whole sentence, it may take an article or stand later. |
 | Video | видео | The video of a test's session (`use.video`, `player.video`). |
 | Every test | Все тесты | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | Непройденные тесты | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -851,7 +855,7 @@ Action sentences are polite past: `{{target}}をクリックしました`, `{{ta
 | Retry | 再試行 | A failed test run again (`use.retries`). `再試行回数` for the count. |
 | Attempt | 試行 | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `試行{{number}}`; reads alone. |
 | Latest | 最新 | `runDetail.attempts.latest`: the mark on the newest attempt, in the attempt picker's trigger and on the first row of its list. Reads alone. |
-| Infrastructure | インフラ | What ended a test when the browser, the device or the remote did. The word that opens the cause sentences (`runDetail.infrastructure.cause.*`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). |
+| Infrastructure | インフラ | What ended a test when the browser, the device or the remote did. The word that opens the three coded cause sentences (`runDetail.infrastructure.cause.remoteRefused`, `.sessionUnavailable`, `.sessionDisconnected`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). In `runDetail.infrastructure.cause.other`, a whole sentence, it may take an article or stand later. |
 | Video | 動画 | The video of a test's session (`use.video`, `player.video`). |
 | Every test | すべてのテスト | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | 成功しなかったテスト | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -946,7 +950,7 @@ polite past: `{{target}}을(를) 클릭했습니다`, `{{target}}을(를) 클릭
 | Retry | 재시도 | A failed test run again (`use.retries`). `재시도 횟수` for the count. |
 | Attempt | 시도 | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `시도 {{number}}`; reads alone. |
 | Latest | 최신 | `runDetail.attempts.latest`: the mark on the newest attempt, in the attempt picker's trigger and on the first row of its list. Reads alone. |
-| Infrastructure | 인프라 | What ended a test when the browser, the device or the remote did. The word that opens the cause sentences (`runDetail.infrastructure.cause.*`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). |
+| Infrastructure | 인프라 | What ended a test when the browser, the device or the remote did. The word that opens the three coded cause sentences (`runDetail.infrastructure.cause.remoteRefused`, `.sessionUnavailable`, `.sessionDisconnected`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). In `runDetail.infrastructure.cause.other`, a whole sentence, it may take an article or stand later. |
 | Video | 동영상 | The video of a test's session (`use.video`, `player.video`). |
 | Every test | 모든 테스트 | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | 통과하지 못한 테스트 | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -1041,7 +1045,7 @@ are short, with `已` for done: `已点击 {{target}}`, `尝试点击 {{target}}
 | Retry | 重试 | A failed test run again (`use.retries`). `重试次数` for the count. |
 | Attempt | 尝试 | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `第 {{number}} 次尝试`; reads alone. |
 | Latest | 最新 | `runDetail.attempts.latest`: the mark on the newest attempt, in the attempt picker's trigger and on the first row of its list. Reads alone. |
-| Infrastructure | 基础设施 | What ended a test when the browser, the device or the remote did. The word that opens the cause sentences (`runDetail.infrastructure.cause.*`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). |
+| Infrastructure | 基础设施 | What ended a test when the browser, the device or the remote did. The word that opens the three coded cause sentences (`runDetail.infrastructure.cause.remoteRefused`, `.sessionUnavailable`, `.sessionDisconnected`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). In `runDetail.infrastructure.cause.other`, a whole sentence, it may take an article or stand later. |
 | Video | 视频 | The video of a test's session (`use.video`, `player.video`). |
 | Every test | 所有测试 | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | 未通过的测试 | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
@@ -1143,7 +1147,7 @@ A plural key writes `_other` only.
 | Retry | 重試 | A failed test run again (`use.retries`). `重試次數` for the count. |
 | Attempt | 嘗試 | One run of a test, or of a whole suite, among a retried run's attempts. `runDetail.attempts.item` is `第 {{number}} 次嘗試`; reads alone. |
 | Latest | 最新 | `runDetail.attempts.latest`: the mark on the newest attempt, in the attempt picker's trigger and on the first row of its list. Reads alone. |
-| Infrastructure | 基礎設施 | What ended a test when the browser, the device or the remote did. The word that opens the cause sentences (`runDetail.infrastructure.cause.*`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). |
+| Infrastructure | 基礎設施 | What ended a test when the browser, the device or the remote did. The word that opens the three coded cause sentences (`runDetail.infrastructure.cause.remoteRefused`, `.sessionUnavailable`, `.sessionDisconnected`) and the run header's hint (`runDetail.navbar.infrastructureHint_*`). In `runDetail.infrastructure.cause.other`, a whole sentence, it may take an article or stand later. |
 | Video | 影片 | The video of a test's session (`use.video`, `player.video`). |
 | Every test | 所有測試 | `config.videoMode.always` and `editor.settings.video.always`: which tests keep their video. Reads alone. |
 | Tests that did not pass | 未通過的測試 | `config.videoMode.onFailure` and `editor.settings.video.onFailure`. Reads alone. |
