@@ -69,11 +69,12 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     table: ['TABLE'], img: ['IMG', 'SVG'], paragraph: ['P'],
     group: ['DETAILS', 'FIELDSET', 'OPTGROUP'], separator: ['HR'],
   }
+  const hasRole = (role: string, el: Element): boolean =>
+    (el.getAttribute('role') ?? '').split(/\s+/).includes(role)
   // An element can give a role through its tag or its role attribute; a role with no tag
   // listed fits every element.
   const fits = (role: string, el: Element): boolean => {
-    const explicit = (el.getAttribute('role') ?? '').split(/\s+/).filter(Boolean)
-    if (explicit.includes(role)) return true
+    if (hasRole(role, el)) return true
     if (!Object.hasOwn(TAGS, role)) return true
     if (role === 'textbox' && el instanceof HTMLElement && el.isContentEditable) return true
     return TAGS[role].includes(el.tagName.toUpperCase())
@@ -82,11 +83,14 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
   // The order Playwright builds its tree in: light children that are not slotted, then the
   // shadow root's, a slot's assigned nodes in the slot's place, aria-owns targets last.
   const order: Element[] = []
+  // The walk index just past each element's subtree.
+  const ends: number[] = []
   const visited = new Set<Element>()
   const visit = (el: Element): void => {
     if (visited.has(el)) return
     visited.add(el)
     if (el.hasAttribute('data-agent-qa-internal')) return
+    const at = order.length
     order.push(el)
     const owned: Element[] = []
     const owns = el.getAttribute('aria-owns')
@@ -111,6 +115,7 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
       }
     }
     for (const target of owned) visit(target)
+    ends[at] = order.length
   }
   visit(document.body ?? document.documentElement)
 
@@ -128,23 +133,46 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     return at[0] === box.x && at[1] === box.y && at[2] === box.width && at[3] === box.height
   }
 
+  const boxesEqual = (a: ReadFrameBox | null, b: ReadFrameBox): boolean =>
+    a !== null && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+
+  // When the element fits only because no tag gives the role, an element inside it with its box
+  // could be the node instead: Playwright leaves a wrapper out of its tree. One that carries the
+  // role in its attribute is the node. Otherwise, while such elements outnumber the snapshot
+  // nodes that follow with the same box, which one is the node cannot be told, and none is read.
+  const settle = (q: number, i: number, role: string, box: ReadFrameBox): number => {
+    if (Object.hasOwn(TAGS, role) || hasRole(role, order[q])) return q
+    const inside: number[] = []
+    for (let r = q + 1; r < ends[q]; r++) {
+      if (sameBox(r, box) && fits(role, order[r])) inside.push(r)
+    }
+    const explicit = inside.find((r) => hasRole(role, order[r]))
+    if (explicit !== undefined) return explicit
+    let following = 0
+    while (boxesEqual(payload.nodes[i + following + 1]?.box ?? null, box)) following++
+    return inside.length > following ? -1 : q
+  }
+
   // A node takes the next element, at or after the last match, with its box and a fitting tag.
   let pointer = 0
   const matched: (Element | null)[] = []
-  for (const node of payload.nodes) {
+  payload.nodes.forEach((node, i) => {
     let found: Element | null = null
     const box = node.box
     if (box !== null) {
       for (let q = pointer; q < order.length; q++) {
         if (sameBox(q, box) && fits(node.role, order[q])) {
-          found = order[q]
-          pointer = q + 1
+          const at = settle(q, i, node.role, box)
+          if (at >= 0) {
+            found = order[at]
+            pointer = at + 1
+          }
           break
         }
       }
     }
     matched.push(found)
-  }
+  })
 
   const active = document.activeElement
   const read = (el: Element): FrameRecord => {
