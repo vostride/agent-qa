@@ -21,7 +21,7 @@ const FLAG_ATTRIBUTES = ['ariaChecked', 'ariaPressed', 'ariaExpanded', 'ariaSele
 const FLAGS = ['checked', 'indeterminate', 'selected', 'open'] as const
 
 // What the page read gave for one node. A field that is absent was not read or not given.
-interface NodeFacts {
+export interface NodeFacts {
   tag?: string
   inputType?: string
   autocomplete?: string[]

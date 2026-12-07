@@ -2,7 +2,8 @@
 // state, the native ref and the bounds come from fields, never from text the page wrote.
 
 import type { InterimNode } from '@vostride/agent-qa-ctrl'
-import type { ElementState } from '@vostride/agent-qa-schema'
+import type { ElementState, ObservedNode } from '@vostride/agent-qa-schema'
+import type { NodeFacts } from './enrichment.js'
 
 const INTERACTIVE_ROLES = new Set([
   'button', 'link', 'textbox', 'checkbox', 'radio', 'combobox', 'listbox',
@@ -85,13 +86,169 @@ function attributesOf(node: SnapshotNode, ref: string | undefined): Record<strin
   return bag
 }
 
-function stateOf(node: SnapshotNode): Partial<ElementState> | undefined {
+// Roles a value can be read for: without the page's read such a node's value is not read.
+const VALUE_ROLES = new Set(['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider', 'listbox'])
+
+// Roles whose own text in the whole tree can be a field's value, a password's included.
+const FIELD_TEXT_ROLES = new Set(['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider'])
+
+const LIMIT_KEYS = ['valuenow', 'valuemin', 'valuemax'] as const
+
+type Flag = boolean | 'mixed'
+
+function attributeFlag(value: string | null | undefined): Flag | undefined {
+  if (value === 'true') return true
+  if (value === 'false') return false
+  if (value === 'mixed') return 'mixed'
+  return undefined
+}
+
+function attributeBoolean(value: string | null | undefined): boolean | undefined {
+  const flag = attributeFlag(value)
+  return typeof flag === 'boolean' ? flag : undefined
+}
+
+function treeFlag(value: unknown): true | 'mixed' | undefined {
+  return value === true || value === 'mixed' ? value : undefined
+}
+
+function nativeChecked(facts: NodeFacts): Flag | undefined {
+  if (facts.indeterminate === true) return 'mixed'
+  return facts.checked
+}
+
+// True or mixed from Playwright's tree, else the page's explicit ARIA attribute, else the native
+// property. False is only ever read in the page; a flag nothing read stays absent.
+function flagsOf(
+  node: SnapshotNode | undefined,
+  facts: NodeFacts | undefined,
+): Partial<ElementState> {
+  const flags: Partial<ElementState> = {}
+  const checked = treeFlag(node?.checked)
+    ?? (facts && (attributeFlag(facts.ariaChecked) ?? nativeChecked(facts)))
+  if (checked === 'mixed') flags.checkedMixed = true
+  else if (checked !== undefined) flags.checked = checked
+  const selected = (node?.selected === true ? true : undefined)
+    ?? (facts && (attributeBoolean(facts.ariaSelected) ?? facts.selected))
+  if (selected !== undefined) flags.selected = selected
+  const expanded = (node?.expanded === true ? true : undefined)
+    ?? (facts && (attributeBoolean(facts.ariaExpanded) ?? facts.open))
+  if (expanded !== undefined) flags.expanded = expanded
+  const pressed = treeFlag(node?.pressed) ?? (facts && attributeFlag(facts.ariaPressed))
+  if (pressed === 'mixed') flags.pressedMixed = true
+  else if (pressed !== undefined) flags.pressed = pressed
+  return flags
+}
+
+function stateOf(
+  node: SnapshotNode,
+  facts: NodeFacts | undefined,
+  ref: string | undefined,
+): Partial<ElementState> | undefined {
   const state: Partial<ElementState> = {}
   if (node.disabled === true) state.enabled = false
-  if (node.checked === true) state.checked = true
-  if (node.selected === true) state.selected = true
   if (node.active === true) state.focused = true
+  if (ref !== undefined && facts) {
+    if (facts.enabled !== undefined) state.enabled = facts.enabled
+    if (facts.focused !== undefined) state.focused = facts.focused
+    if (facts.visible !== undefined) state.visible = facts.visible
+  }
+  Object.assign(state, flagsOf(node, facts))
   return Object.keys(state).length > 0 ? state : undefined
+}
+
+type ValueFacts = Pick<InterimNode, 'value' | 'valueStatus' | 'holdsValue' | 'selectedOptions'> & {
+  valuetext?: string
+}
+
+// A record that does not say whether the field is a password field gave no value.
+function valueOf(role: string, facts: NodeFacts | undefined): ValueFacts {
+  if (facts?.password === undefined) {
+    return VALUE_ROLES.has(role) ? { valueStatus: 'not-read' } : {}
+  }
+  if (facts.password) {
+    return {
+      valueStatus: 'withheld',
+      ...(facts.holdsValue !== undefined ? { holdsValue: facts.holdsValue } : {}),
+    }
+  }
+  const read: ValueFacts = {}
+  if (facts.selectedOptions !== undefined) {
+    read.selectedOptions = facts.selectedOptions.map((option) => ({ ...option }))
+    if (facts.selectedOptions.length === 1) read.value = facts.selectedOptions[0].label
+  } else if (facts.value !== undefined) {
+    read.value = facts.value
+  }
+  if (facts.valuetext !== undefined) read.valuetext = facts.valuetext
+  return read
+}
+
+function limitsOf(facts: NodeFacts | undefined): Record<string, string> {
+  const limits: Record<string, string> = {}
+  for (const key of LIMIT_KEYS) {
+    const limit = facts?.limits?.[key]
+    if (limit !== undefined) limits[key] = limit
+  }
+  return limits
+}
+
+// What the page read gave for a node of the whole tree, as it gave it.
+function readOf(role: string, facts: NodeFacts): NonNullable<ObservedNode['read']> {
+  const read: NonNullable<ObservedNode['read']> = {}
+  const state: Partial<ElementState> = {}
+  if (facts.enabled !== undefined) state.enabled = facts.enabled
+  if (facts.focused !== undefined) state.focused = facts.focused
+  if (facts.visible !== undefined) state.visible = facts.visible
+  Object.assign(state, flagsOf(undefined, facts))
+  if (Object.keys(state).length > 0) read.state = state
+  const { valuetext, ...value } = valueOf(role, facts)
+  Object.assign(read, value)
+  if (facts.labels !== undefined) read.labels = { ...facts.labels }
+  const attributes: Record<string, string> = {}
+  if (facts.tag !== undefined) attributes.tag = facts.tag
+  if (facts.inputType !== undefined) attributes.inputType = facts.inputType
+  if (facts.autocomplete !== undefined && facts.autocomplete.length > 0) {
+    attributes.autocomplete = facts.autocomplete.join(' ')
+  }
+  if (facts.multiple !== undefined) attributes.multiple = String(facts.multiple)
+  if (valuetext !== undefined) attributes.valuetext = valuetext
+  Object.assign(attributes, limitsOf(facts))
+  if (Object.keys(attributes).length > 0) read.attributes = attributes
+  return read
+}
+
+// Playwright's fields of a node as given, but its native ref, and its own text only where it
+// cannot be a password's value.
+function observedOf(
+  node: SnapshotNode,
+  facts: NodeFacts | undefined,
+  withholdText: boolean,
+): ObservedNode {
+  const observed: ObservedNode = { role: node.role }
+  const name = stringField(node.name)
+  if (name !== undefined) observed.name = name
+  const text = stringField(node.text)
+  if (text !== undefined && !withholdText) observed.text = text
+  const box = boundsOf(node.box)
+  if (box !== undefined) observed.box = box
+  const checked = treeFlag(node.checked)
+  if (checked !== undefined) observed.checked = checked
+  if (node.disabled === true) observed.disabled = true
+  if (node.expanded === true) observed.expanded = true
+  if (node.selected === true) observed.selected = true
+  const pressed = treeFlag(node.pressed)
+  if (pressed !== undefined) observed.pressed = pressed
+  if (node.active === true) observed.active = true
+  if (node.invalid === true || node.invalid === 'grammar' || node.invalid === 'spelling') {
+    observed.invalid = node.invalid
+  }
+  if (typeof node.level === 'number' && Number.isFinite(node.level)) observed.level = node.level
+  if (typeof node.url === 'string') observed.url = node.url
+  if (typeof node.placeholder === 'string') observed.placeholder = node.placeholder
+  if (node.ariaHidden === true) observed.ariaHidden = true
+  if (typeof node.cursor === 'string') observed.cursor = node.cursor
+  if (facts !== undefined) observed.read = readOf(node.role.toLowerCase(), facts)
+  return observed
 }
 
 function boundsOf(box: unknown): InterimNode['bounds'] {
@@ -165,12 +322,18 @@ export function listFrameNodes(snapshot: unknown): SnapshotFrame[] {
 
 /**
  * The kept nodes in document order, with each one's native ref and whether it sits in a child
- * frame, index-aligned. A dropped node's name and text fold into its nearest kept ancestor.
+ * frame, index-aligned, and the whole snapshot tree beside them. A dropped node's name and text
+ * fold into its nearest kept ancestor. The page's facts, keyed as `listFrameNodes` keys a node,
+ * give values and flags; names, parents, order and text never depend on them.
  */
-export function readSnapshotTree(snapshot: unknown): {
+export function readSnapshotTree(
+  snapshot: unknown,
+  facts?: ReadonlyMap<string, NodeFacts>,
+): {
   nodes: InterimNode[]
   nativeRefs: (string | undefined)[]
   inChildFrame: boolean[]
+  fullTree: ObservedNode[]
 } {
   const nodes: InterimNode[] = []
   const nativeRefs: (string | undefined)[] = []
@@ -186,18 +349,32 @@ export function readSnapshotTree(snapshot: unknown): {
     if (kept !== undefined) appendText(nodes[kept], raw)
   }
 
+  // Returns the node as the whole tree holds it; `withheld` says the parent's text is withheld.
   const visit = (
     value: unknown,
+    key: string,
     parent: Line | undefined,
     kept: number | undefined,
     inFrame: boolean,
-  ): void => {
-    if (typeof value === 'string') return visitText(value, parent, kept)
-    if (!isSnapshotNode(value)) return
+    withheld: boolean,
+  ): ObservedNode | string | undefined => {
+    if (typeof value === 'string') {
+      visitText(value, parent, kept)
+      return withheld ? undefined : value
+    }
+    if (!isSnapshotNode(value)) return undefined
     const role = value.role.toLowerCase()
     const name = stringField(value.name)
     const text = stringField(value.text)
-    if (role === 'text') return visitText(text, parent, kept)
+    if (role === 'text') {
+      visitText(text, parent, kept)
+      return withheld ? undefined : observedOf(value, undefined, false)
+    }
+
+    const nodeFacts = facts?.get(key)
+    const withholdText = nodeFacts?.password === true
+      || (FIELD_TEXT_ROLES.has(role) && nodeFacts?.password !== false)
+    const observed = observedOf(value, nodeFacts, withholdText)
 
     const interactive = INTERACTIVE_ROLES.has(role)
     const content = CONTENT_ROLES.has(role)
@@ -223,10 +400,19 @@ export function readSnapshotTree(snapshot: unknown): {
       const node: InterimNode = { role }
       if (name !== undefined) node.name = name
       if (kept !== undefined) node.parentIndex = kept
-      const attributes = attributesOf(value, ref)
+      const { valuetext, ...read } = valueOf(role, nodeFacts)
+      Object.assign(node, read)
+      const attributes = {
+        ...attributesOf(value, ref),
+        ...(valuetext !== undefined ? { valuetext } : {}),
+        ...(ref !== undefined ? limitsOf(nodeFacts) : {}),
+      }
       if (Object.keys(attributes).length > 0) node.attributes = attributes
-      const state = stateOf(value)
+      const state = stateOf(value, nodeFacts, ref)
       if (state !== undefined) node.state = state
+      if (ref !== undefined && nodeFacts?.labels !== undefined) {
+        node.labels = { ...nodeFacts.labels }
+      }
       const bounds = ref === undefined ? undefined : boundsOf(value.box)
       if (bounds !== undefined) node.bounds = bounds
       if (content) appendText(node, ownText)
@@ -234,12 +420,18 @@ export function readSnapshotTree(snapshot: unknown): {
       nodes.push(node)
       nativeRefs.push(ref)
       inChildFrame.push(inFrame)
+      observed.elementIndex = index
     }
 
     const childKept = index ?? kept
     const childFrame = inFrame || role === 'iframe'
     if (Array.isArray(value.children)) {
-      for (const child of value.children) visit(child, line, childKept, childFrame)
+      const children: (ObservedNode | string)[] = []
+      value.children.forEach((child: unknown, i) => {
+        const kid = visit(child, `${key}.${String(i)}`, line, childKept, childFrame, withholdText)
+        if (kid !== undefined) children.push(kid)
+      })
+      if (children.length > 0) observed.children = children
     }
 
     const own = index === undefined ? undefined : nodes[index]
@@ -247,13 +439,19 @@ export function readSnapshotTree(snapshot: unknown): {
       line.name = line.parts.join(' ')
       own.name = line.name
     }
-    if (parent === undefined) return
-    // A child frame's content stays inside its iframe.
-    if (line.name) parent.parts.push(line.name)
-    else if (role !== 'iframe') parent.parts.push(...line.parts)
+    if (parent !== undefined) {
+      // A child frame's content stays inside its iframe.
+      if (line.name) parent.parts.push(line.name)
+      else if (role !== 'iframe') parent.parts.push(...line.parts)
+    }
+    return observed
   }
 
   const roots: unknown[] = Array.isArray(snapshot) ? snapshot : [snapshot]
-  for (const root of roots) visit(root, undefined, undefined, false)
-  return { nodes, nativeRefs, inChildFrame }
+  const fullTree: ObservedNode[] = []
+  roots.forEach((root, i) => {
+    const observed = visit(root, String(i), undefined, undefined, false, false)
+    if (typeof observed === 'object') fullTree.push(observed)
+  })
+  return { nodes, nativeRefs, inChildFrame, fullTree }
 }
