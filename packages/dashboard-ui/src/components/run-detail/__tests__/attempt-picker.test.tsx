@@ -421,6 +421,34 @@ describe('the attempt picker', () => {
     },
   )
 
+  it('opens on the selected row after a newer attempt starts as the list opens again', async () => {
+    const two: AttemptPickerAttempt[] = [{ attempt: 0, outcome: 'failed' }, { attempt: 1 }]
+    const three: AttemptPickerAttempt[] = [
+      { attempt: 0, outcome: 'failed' },
+      { attempt: 1, outcome: 'failed' },
+      { attempt: 2 },
+    ]
+    const view = mount(picker({ attempts: two, selected: 1, runningAttempt: 1 }))
+    openList(view)
+    await nextTask()
+    press(document.activeElement as HTMLElement, 'ArrowDown')
+    await nextTask()
+    expect(document.activeElement?.getAttribute('data-attempt')).toBe('1')
+    press(document.activeElement as HTMLElement, 'Escape')
+    await nextTask()
+    expect(document.activeElement).toBe(triggerOf(view))
+
+    openList(view)
+    act(() => {
+      root?.render(picker({ attempts: three, selected: 2, runningAttempt: 2 }))
+    })
+    await nextTask()
+    await nextTask()
+
+    expect(triggerOf(view).getAttribute('aria-expanded')).toBe('true')
+    expect(document.activeElement?.getAttribute('data-attempt')).toBe('3')
+  })
+
   it.each([
     ['ArrowLeft', {}],
     ['ArrowRight', {}],

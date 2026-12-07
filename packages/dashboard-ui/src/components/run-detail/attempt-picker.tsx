@@ -123,6 +123,7 @@ export function AttemptPicker({
       value={String(current.attempt)}
       onOpenChange={(open) => {
         openRef.current = open
+        focusedRef.current = undefined
         if (!open) restoreRef.current = undefined
       }}
       onValueChange={(value) => {
