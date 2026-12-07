@@ -65,8 +65,12 @@ const OVERLAY_AND_MOVE = page('', `
   <button id="mover" data-testid="Mover" style="${BUTTON};top:40px">Mover</button>
   <button data-testid="Stays" style="${BUTTON};top:80px">Stays</button>`)
 
-interface Read {
+interface Listed {
+  snapshot: unknown
   nodes: FrameNode[]
+}
+
+interface Read extends Listed {
   records: (FrameRecord | null)[]
 }
 
@@ -99,21 +103,35 @@ async function open(html: string): Promise<Page> {
   return tab
 }
 
-async function nodesOf(tab: Page): Promise<FrameNode[]> {
-  const [main] = listFrameNodes(await takeSnapshot(tab, { boxes: true }))
-  return main.nodes
+async function nodesOf(tab: Page): Promise<Listed> {
+  const snapshot = await takeSnapshot(tab, { boxes: true })
+  const [main] = listFrameNodes(snapshot)
+  return { snapshot, nodes: main.nodes }
 }
 
-async function readMain(tab: Page, nodes: FrameNode[]): Promise<Read> {
+async function readMain(tab: Page, { snapshot, nodes }: Listed): Promise<Read> {
   const payload = {
     nodes: nodes.map((node) => ({ role: node.role, box: node.box ?? null })),
     documentRoot: true,
   }
-  return { nodes, records: await tab.evaluate(readFrame, payload) }
+  return { snapshot, nodes, records: await tab.evaluate(readFrame, payload) }
+}
+
+// The snapshot's node at a first-pass key: its index in each list of children on the way down.
+function nameAt(snapshot: unknown, key: string): unknown {
+  const [first, ...path] = key.split('.').map(Number)
+  let node: unknown = (Array.isArray(snapshot) ? snapshot : [snapshot])[first]
+  for (const i of path) {
+    const children: unknown = Reflect.get(Object(node), 'children')
+    node = Array.isArray(children) ? children[i] : undefined
+  }
+  return Reflect.get(Object(node), 'name')
 }
 
 function recordOf(read: Read, role: string, name: string): FrameRecord | null {
-  const at = read.nodes.findIndex((node) => node.role === role && node.name === name)
+  const at = read.nodes.findIndex(
+    (node) => node.role === role && nameAt(read.snapshot, node.key) === name,
+  )
   expect(at, `${role} "${name}"`).toBeGreaterThanOrEqual(0)
   return read.records[at]
 }

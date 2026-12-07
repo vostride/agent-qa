@@ -276,7 +276,6 @@ export interface FrameNode {
   // The node's place in the whole snapshot: its index in each list of children on the way down.
   key: string
   role: string
-  name?: string
   box?: { x: number; y: number; width: number; height: number }
   // Only for a node with a native ref and an all-zero box: that ref, and the index in its frame's
   // nodes of the first node under it whose box is not all zero.
@@ -305,8 +304,6 @@ export function listFrameNodes(snapshot: unknown): SnapshotFrame[] {
     const role = value.role.toLowerCase()
     if (role === 'text') return
     const node: FrameNode = { key, role }
-    const name = stringField(value.name)
-    if (name !== undefined) node.name = name
     const box = boundsOf(value.box)
     if (box !== undefined) node.box = box
     const at = frame.nodes.length

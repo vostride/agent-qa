@@ -30,7 +30,6 @@ export interface FrameRecord {
   tag: string
   inputType: string | null
   autocomplete: string[]
-  rect: ReadFrameBox
   enabled: boolean
   focused: boolean
   visible: boolean
@@ -131,7 +130,6 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
       tag: el.tagName.toLowerCase(),
       inputType,
       autocomplete,
-      rect: { x: r.x, y: r.y, width: r.width, height: r.height },
       enabled: !disabled,
       focused: el === active,
       visible: r.width > 0 && r.height > 0 && !hidden,

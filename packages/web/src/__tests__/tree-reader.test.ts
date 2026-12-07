@@ -526,7 +526,6 @@ describe("the reader with the page's facts", () => {
       ...NO_ARIA,
       password: false,
       value: '2',
-      rect: { x: 8.4, y: 19.6, width: 60.2, height: 24.1 },
       enabled: true,
       focused: true,
       visible: true,
@@ -780,7 +779,7 @@ describe("the reader with the page's facts", () => {
 })
 
 describe("the first pass over Playwright's JSON aria snapshot", () => {
-  it("lists each frame's element nodes in snapshot order with role, name and box, keyed by place, and one native ref of each frame", () => {
+  it("lists each frame's element nodes in snapshot order with role and box, keyed by place, and one native ref of each frame", () => {
     const box = (y: number) => ({ x: 0, y, width: 100, height: 20 })
     const snapshot = [
       {
@@ -815,20 +814,20 @@ describe("the first pass over Playwright's JSON aria snapshot", () => {
         ref: 'e1',
         nodes: [
           { key: '0', role: 'generic', box: box(0) },
-          { key: '0.1', role: 'heading', name: 'Title', box: box(10) },
+          { key: '0.1', role: 'heading', box: box(10) },
           { key: '0.3', role: 'paragraph', box: box(20) },
           { key: '0.4', role: 'iframe', box: box(30) },
-          { key: '0.5', role: 'button', name: 'After', box: box(40) },
+          { key: '0.5', role: 'button', box: box(40) },
         ],
       },
       {
         ref: 'f1e1',
         nodes: [
-          { key: '0.4.0', role: 'button', name: 'Inside', box: box(0) },
+          { key: '0.4.0', role: 'button', box: box(0) },
           { key: '0.4.1', role: 'iframe', box: box(20) },
         ],
       },
-      { nodes: [{ key: '0.4.1.0', role: 'button', name: 'Deep', box: box(0) }] },
+      { nodes: [{ key: '0.4.1.0', role: 'button', box: box(0) }] },
     ])
   })
 
@@ -862,10 +861,10 @@ describe("the first pass over Playwright's JSON aria snapshot", () => {
           { key: '0', role: 'grid', box: { x: 0, y: 0, width: 100, height: 20 } },
           { key: '0.0', role: 'row', box: zero, ref: 'e2', descendant: 3 },
           { key: '0.0.0', role: 'generic', box: zero },
-          { key: '0.0.1', role: 'gridcell', name: 'A', box: cell(0) },
-          { key: '0.0.2', role: 'gridcell', name: 'B', box: cell(50) },
-          { key: '0.1', role: 'button', name: 'Text only', box: zero, ref: 'e5' },
-          { key: '0.2', role: 'option', name: 'Closed', box: zero },
+          { key: '0.0.1', role: 'gridcell', box: cell(0) },
+          { key: '0.0.2', role: 'gridcell', box: cell(50) },
+          { key: '0.1', role: 'button', box: zero, ref: 'e5' },
+          { key: '0.2', role: 'option', box: zero },
         ],
       },
     ])
