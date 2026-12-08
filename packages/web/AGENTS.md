@@ -17,12 +17,17 @@ enforces it across every workspace member's non-test sources.
 
 The tree is read from `ariaSnapshotJSON()` by `src/tree-reader.ts`, which is
 pure. Values and the flags the snapshot leaves out are read in the page by
-`src/enrichment.ts`: one page read per frame, and one more call for each kept
-node that has a native ref, no box and nothing located inside it. A field's own
-text child, which is its value as Playwright prints it, names nothing and folds
-nowhere. A control named from content that Playwright leaves unnamed is named by
-its own text, which folds nowhere either. A password field's value is withheld:
-the page read returns only whether it holds one.
+`src/enrichment.ts`: one page read per frame, and one more call, a lookup by the
+node's own ref, for each kept node with a native ref and no box that the frame's
+read left without an element: one that has nothing located inside it, and one
+the walk could not place through a located descendant. A lookup has a short
+bound of its own, 2 s or the caller's bound where that is shorter, so an element
+that left the page after the snapshot costs an observe that bound and leaves its
+node unread. A field's own text child, which is its value as Playwright prints
+it, names nothing and folds nowhere. A control named from content that
+Playwright leaves unnamed is named by its own text, which folds nowhere either.
+A password field's value is withheld: the page read returns only whether it
+holds one.
 
 Code that runs in the page lives in `src/page`, a TypeScript project of its own
 checked against the DOM lib; the rest of the package has no DOM lib. A page call
