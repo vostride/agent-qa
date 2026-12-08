@@ -140,6 +140,146 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
     expect(read.nodes[0]).not.toHaveProperty('text')
   })
 
+  it("a field's value is in no text and no name in whichever shape Playwright prints it: its text, a string among its children, or the text of a dropped node under it", () => {
+    const pw = 'made-up-owned-pw'
+    const card = 'made-up-card-4417'
+    const snapshot = [
+      {
+        role: 'textbox',
+        name: 'Password',
+        ref: 'e1',
+        children: [pw, { role: 'status', ref: 'e2', text: 'Strength: weak' }],
+      },
+      {
+        role: 'row',
+        ref: 'e3',
+        children: [
+          {
+            role: 'cell',
+            ref: 'e4',
+            children: [
+              { role: 'textbox', ref: 'e5', children: [pw, { role: 'img', name: 'eye', ref: 'e6' }] },
+            ],
+          },
+        ],
+      },
+      {
+        role: 'combobox',
+        name: 'Card',
+        expanded: true,
+        ref: 'e7',
+        children: [
+          card,
+          { role: 'listbox', ref: 'e8', children: [{ role: 'option', name: 'Visa', ref: 'e9' }] },
+        ],
+      },
+      {
+        role: 'row',
+        ref: 'e10',
+        children: [
+          {
+            role: 'cell',
+            ref: 'e11',
+            children: [
+              {
+                role: 'textbox',
+                ref: 'e12',
+                children: [
+                  { role: 'generic', ref: 'e13', text: 'made-up line one' },
+                  { role: 'generic', ref: 'e14', text: 'made-up line two' },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        role: 'textbox',
+        name: 'Notes',
+        ref: 'e15',
+        children: [
+          { role: 'paragraph', ref: 'e16', text: 'made-up para one' },
+          { role: 'paragraph', ref: 'e17', children: ['made-up', { role: 'text', text: 'para two' }] },
+        ],
+      },
+      {
+        role: 'combobox',
+        name: 'Pick',
+        ref: 'e18',
+        children: ['made-up-chosen', { role: 'button', name: 'open', ref: 'e19' }, 'made-up-rest'],
+      },
+      {
+        role: 'combobox',
+        name: 'Size',
+        ref: 'e20',
+        children: [
+          { role: 'option', name: 'Small', selected: true, ref: 'e21' },
+          { role: 'option', name: 'Large', ref: 'e22' },
+        ],
+      },
+      {
+        role: 'row',
+        ref: 'e23',
+        children: [
+          {
+            role: 'textbox',
+            ref: 'e24',
+            children: ['made-up-typed', { role: 'heading', level: 3, ref: 'e25', text: 'Draft' }],
+          },
+        ],
+      },
+    ]
+
+    const read = readSnapshotTree(snapshot)
+
+    expect(read.nodes).toEqual([
+      { role: 'textbox', name: 'Password', valueStatus: 'not-read' },
+      { role: 'row', name: 'eye' },
+      { role: 'cell', name: 'eye', parentIndex: 1 },
+      { role: 'textbox', parentIndex: 2, valueStatus: 'not-read', text: 'eye' },
+      {
+        role: 'combobox',
+        name: 'Card',
+        valueStatus: 'not-read',
+        attributes: { expanded: 'true' },
+        state: { expanded: true },
+      },
+      { role: 'listbox', parentIndex: 4, valueStatus: 'not-read' },
+      { role: 'option', name: 'Visa', parentIndex: 5 },
+      { role: 'row' },
+      { role: 'cell', parentIndex: 7 },
+      { role: 'textbox', parentIndex: 8, valueStatus: 'not-read' },
+      { role: 'textbox', name: 'Notes', valueStatus: 'not-read' },
+      { role: 'combobox', name: 'Pick', valueStatus: 'not-read' },
+      { role: 'button', name: 'open', parentIndex: 11 },
+      { role: 'combobox', name: 'Size', valueStatus: 'not-read' },
+      {
+        role: 'option',
+        name: 'Small',
+        parentIndex: 13,
+        attributes: { selected: 'true' },
+        state: { selected: true },
+      },
+      { role: 'option', name: 'Large', parentIndex: 13 },
+      { role: 'row', name: 'Draft' },
+      { role: 'textbox', parentIndex: 16, valueStatus: 'not-read' },
+      { role: 'heading', name: 'Draft', parentIndex: 17, text: 'Draft', attributes: { level: '3' } },
+    ])
+    const elements = JSON.stringify(read.nodes)
+    for (const typed of [pw, card, 'Strength', 'made-up']) {
+      expect(elements.includes(typed), `found ${typed}`).toBe(false)
+    }
+    expect(read.fullTree[0]).toEqual({
+      role: 'textbox',
+      name: 'Password',
+      elementIndex: 0,
+      children: [{ role: 'status', text: 'Strength: weak' }],
+    })
+    for (const typed of [pw, card, 'made-up-chosen', 'made-up-rest', 'made-up-typed']) {
+      expect(JSON.stringify(read.fullTree).includes(typed), `found ${typed}`).toBe(false)
+    }
+  })
+
   it('names an unnamed control whose role is named from content by its own text, and folds that text nowhere', () => {
     const snapshot = [
       { role: 'button', ref: 'e1', ariaHidden: true, text: 'Close' },
@@ -1017,7 +1157,7 @@ describe('a record checked against what the tree states for its node', () => {
     ])
   })
 
-  it("a field's record contradicts its node when its value is not what the node's own text begins with, and never for a password field", () => {
+  it("a field's record contradicts its node unless its value is the node's printed text or is followed in it by a space, or is its name where it prints no text, and never for a password field", () => {
     const field = (value: string): NodeFacts => ({
       ...READ,
       tag: 'input',
@@ -1048,6 +1188,16 @@ describe('a record checked against what the tree states for its node', () => {
       fieldOf({ role: 'textbox', name: 'Unit', text: 'twelve km' }, field('twelve')),
       fieldOf({ role: 'textbox', name: 'Empty', text: 'km' }, field('')),
       fieldOf({ role: 'button', name: 'Go' }, field('Go')),
+      fieldOf({ role: 'textbox', name: 'Count', text: '555' }, field('5')),
+      fieldOf({ role: 'spinbutton', name: 'Qty', text: '10' }, field('1')),
+      fieldOf({ role: 'textbox', name: 'Email address' }, field('Email')),
+      fieldOf({ role: 'textbox', name: 'Code', children: ['made upPOST'] }, field('made up')),
+      fieldOf({ role: 'textbox', name: 'Code', children: ['made up POST'] }, field('made up')),
+      fieldOf(
+        { role: 'textbox', name: 'Owned', children: ['made up', { role: 'status', text: 'Weak' }] },
+        field('made up'),
+      ),
+      fieldOf({ role: 'textbox', name: 'Soft', text: 'cobweb' }, field('cob​web­')),
     ]).toEqual([
       refused,
       refused,
@@ -1056,6 +1206,13 @@ describe('a record checked against what the tree states for its node', () => {
       taken('twelve'),
       taken(''),
       taken('Go'),
+      refused,
+      refused,
+      refused,
+      refused,
+      taken('made up'),
+      taken('made up'),
+      taken('cob​web­'),
     ])
 
     const password: NodeFacts = {

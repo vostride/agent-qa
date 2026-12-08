@@ -93,8 +93,10 @@ function attributesOf(node: SnapshotNode, ref: string | undefined): Record<strin
 // Roles a value can be read for: without the page's read such a node's value is not read.
 const VALUE_ROLES = new Set(['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider', 'listbox'])
 
-// Roles whose own text in the whole tree can be a field's value, a password's included.
-const FIELD_TEXT_ROLES = new Set(['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider'])
+// The field roles. Every string Playwright prints under a field, down to the next kept node, is
+// the field element's own: its value, a password's included, its pseudo-elements' content, and
+// the text of its child elements, the lines of an editor among them.
+const FIELD_ROLES = new Set(['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider'])
 
 const LIMIT_KEYS = ['valuenow', 'valuemin', 'valuemax'] as const
 
@@ -203,17 +205,25 @@ function flagDiffers(tree: unknown, record: Flag | undefined): boolean {
 }
 
 function normalizedText(text: string): string {
-  return text.replace(/[​­]/g, '').trim().replace(/\s+/g, ' ')
+  return text.replace(/[\u200b\u00ad]/g, '').trim().replace(/\s+/g, ' ')
 }
 
-// A field's text as the tree prints it: its own text, the first string under it, or its name
-// where the text equalled the name and was dropped.
-function printedText(node: SnapshotNode): string {
+// A field's text as the tree prints it: its own text or the first string under it. Playwright
+// prints a field's value first, and drops it where the whole text equalled the name.
+function printedText(node: SnapshotNode): string | undefined {
   const text = stringField(node.text)
   if (text !== undefined) return text
   const first: unknown = Array.isArray(node.children) ? node.children[0] : undefined
-  if (typeof first === 'string') return first
-  return stringField(node.name) ?? ''
+  return stringField(first)
+}
+
+// Whether a value that is not empty is what the node prints: its printed text, or the start of it
+// followed by a space, or its name where it prints no text.
+function printsValue(node: SnapshotNode, value: string): boolean {
+  const printed = printedText(node)
+  if (printed === undefined) return normalizedText(stringField(node.name) ?? '') === value
+  const text = normalizedText(printed)
+  return text === value || text.startsWith(`${value} `)
 }
 
 // A record that contradicts what the tree states for its node is another element's, matched in
@@ -238,7 +248,7 @@ function contradicts(node: SnapshotNode, role: string, facts: NodeFacts): boolea
     && facts.value !== undefined
   ) {
     const value = normalizedText(facts.value)
-    if (value !== '' && !normalizedText(printedText(node)).startsWith(value)) return true
+    if (value !== '' && !printsValue(node, value)) return true
   }
   return false
 }
@@ -452,8 +462,9 @@ export function listFrameNodes(snapshot: unknown): SnapshotFrame[] {
 
 // The kept nodes in document order, with each one's native ref and whether it sits in a child
 // frame, index-aligned, and the whole snapshot tree beside them. A dropped node's name and text
-// fold into its nearest kept ancestor. The page's facts, keyed as `listFrameNodes` keys a node,
-// give values and flags; names, parents, order and text never depend on them.
+// fold into its nearest kept ancestor, but text under a field folds nowhere and names nothing.
+// The page's facts, keyed as `listFrameNodes` keys a node, give values and flags; names, parents,
+// order and text never depend on them.
 export function readSnapshotTree(
   snapshot: unknown,
   facts?: ReadonlyMap<string, NodeFacts>,
@@ -477,7 +488,8 @@ export function readSnapshotTree(
     if (kept !== undefined) appendText(nodes[kept], raw)
   }
 
-  // Returns the node as the whole tree holds it; `withheld` says the parent's text is withheld.
+  // Returns the node as the whole tree holds it; `withheld` says the parent's text is withheld,
+  // and `underField` that the nearest kept node above is a field.
   const visit = (
     value: unknown,
     key: string,
@@ -485,9 +497,10 @@ export function readSnapshotTree(
     kept: number | undefined,
     inFrame: boolean,
     withheld: boolean,
+    underField: boolean,
   ): ObservedNode | string | undefined => {
     if (typeof value === 'string') {
-      visitText(value, parent, kept)
+      if (!underField) visitText(value, parent, kept)
       return withheld ? undefined : value
     }
     if (!isSnapshotNode(value)) return undefined
@@ -495,13 +508,13 @@ export function readSnapshotTree(
     const name = stringField(value.name)
     const text = stringField(value.text)
     if (role === 'text') {
-      visitText(text, parent, kept)
+      if (!underField) visitText(text, parent, kept)
       return withheld ? undefined : observedOf(value, undefined, false)
     }
 
     const record = facts?.get(key)
     const nodeFacts = record !== undefined && contradicts(value, role, record) ? undefined : record
-    const withholdText = nodeFacts?.password === true || FIELD_TEXT_ROLES.has(role)
+    const withholdText = nodeFacts?.password === true || FIELD_ROLES.has(role)
     const observed = observedOf(value, nodeFacts, withholdText)
 
     const interactive = INTERACTIVE_ROLES.has(role)
@@ -509,8 +522,11 @@ export function readSnapshotTree(
     // A control's own text can be a field's value, a password's included: it is never text and
     // folds into nothing. It still names an unnamed control whose role is named from content,
     // such as an aria-hidden button; a field has such a role only when the page gives it one.
-    const ownText = interactive ? undefined : text
-    const namingText = interactive && !NAME_FROM_CONTENT_ROLES.has(role) ? undefined : text
+    // The text of a dropped node under a field is the field's, as a string under it is.
+    const fieldText = underField && !interactive && !content
+    const ownText = interactive || fieldText ? undefined : text
+    const namingText =
+      (interactive && !NAME_FROM_CONTENT_ROLES.has(role)) || fieldText ? undefined : text
     const line: Line = { role, parts: [] }
     const tidiedName = tidy(name)
     if (tidiedName) line.name = tidiedName
@@ -553,10 +569,12 @@ export function readSnapshotTree(
 
     const childKept = index ?? kept
     const childFrame = inFrame || role === 'iframe'
+    const childUnderField = index === undefined ? underField : FIELD_ROLES.has(role)
     if (Array.isArray(value.children)) {
       const children: (ObservedNode | string)[] = []
       value.children.forEach((child: unknown, i) => {
-        const kid = visit(child, `${key}.${String(i)}`, line, childKept, childFrame, withholdText)
+        const at = `${key}.${String(i)}`
+        const kid = visit(child, at, line, childKept, childFrame, withholdText, childUnderField)
         if (kid !== undefined) children.push(kid)
       })
       if (children.length > 0) observed.children = children
@@ -578,7 +596,7 @@ export function readSnapshotTree(
   const roots: unknown[] = Array.isArray(snapshot) ? snapshot : [snapshot]
   const fullTree: ObservedNode[] = []
   roots.forEach((root, i) => {
-    const observed = visit(root, String(i), undefined, undefined, false, false)
+    const observed = visit(root, String(i), undefined, undefined, false, false, false)
     if (typeof observed === 'object') fullTree.push(observed)
   })
   return { nodes, nativeRefs, inChildFrame, fullTree }

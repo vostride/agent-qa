@@ -255,9 +255,12 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
   // An element with display:none, or inside one, has the all-zero box and locates nothing. Content
   // of a closed details, content under content-visibility:hidden, which hidden="until-found" uses,
   // and an element with visibility:hidden or collapse keep a real box, where the next shown element
-  // starts, though Playwright leaves them out of its tree. Chromium lays a closed details' content
-  // out only once its geometry is asked for, so the first rectangle read of it can be all zero and
-  // the next a real one. A candidate is therefore taken only when Playwright's own test keeps it.
+  // starts. Playwright leaves most of them out of its tree, but it keeps a text-only
+  // display:contents button inside a closed details, with a ref and no box, since its text still
+  // measures a rectangle; the walk mirrors that, and the lookup reads the button's own element.
+  // Chromium lays a closed details' content out only once its geometry is asked for, so the first
+  // rectangle read of it can be all zero and the next a real one. A candidate is therefore taken
+  // only when Playwright's own test keeps it.
   const located = (box: ReadFrameBox | null): box is ReadFrameBox =>
     box !== null && (box.x !== 0 || box.y !== 0 || box.width !== 0 || box.height !== 0)
 
