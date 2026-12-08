@@ -147,6 +147,102 @@ function flagsOf(
   return flags
 }
 
+// The roles Playwright's tree states each flag for, true or mixed whenever it is.
+const CHECKED_ROLES = new Set([
+  'checkbox', 'menuitemcheckbox', 'option', 'radio', 'switch', 'menuitemradio', 'treeitem',
+])
+const SELECTED_ROLES = new Set([
+  'gridcell', 'option', 'row', 'tab', 'rowheader', 'columnheader', 'treeitem',
+])
+const EXPANDED_ROLES = new Set([
+  'application', 'button', 'checkbox', 'combobox', 'gridcell', 'link', 'listbox', 'menuitem',
+  'row', 'rowheader', 'tab', 'treeitem', 'columnheader', 'menuitemcheckbox', 'menuitemradio',
+  'switch',
+])
+const DISABLED_ROLES = new Set([
+  'application', 'button', 'composite', 'gridcell', 'group', 'input', 'link', 'menuitem',
+  'scrollbar', 'separator', 'tab', 'checkbox', 'columnheader', 'combobox', 'grid', 'listbox',
+  'menu', 'menubar', 'menuitemcheckbox', 'menuitemradio', 'option', 'radio', 'radiogroup', 'row',
+  'rowheader', 'searchbox', 'select', 'slider', 'spinbutton', 'switch', 'tablist', 'textbox',
+  'toolbar', 'tree', 'treegrid', 'treeitem',
+])
+// The tags whose disabled attribute, or a disabled group around them, Playwright's tree states.
+const NATIVE_CONTROL_TAGS = new Set(['button', 'input', 'select', 'textarea', 'option', 'optgroup'])
+
+// What the tree would state for the flag from this record: undefined where the record does not
+// carry what Playwright reads.
+function recordChecked(facts: NodeFacts): Flag | undefined {
+  if (facts.indeterminate === true) return 'mixed'
+  if (facts.checked !== undefined) return facts.checked
+  if (facts.ariaChecked === undefined) return undefined
+  if (facts.ariaChecked === 'mixed') return 'mixed'
+  return facts.ariaChecked === 'true'
+}
+
+function recordSelected(facts: NodeFacts): boolean | undefined {
+  if (facts.selected !== undefined) return facts.selected
+  if (facts.ariaSelected === undefined) return undefined
+  return facts.ariaSelected?.toLowerCase() === 'true'
+}
+
+function recordPressed(facts: NodeFacts): Flag | undefined {
+  if (facts.ariaPressed === undefined) return undefined
+  if (facts.ariaPressed === 'mixed') return 'mixed'
+  return facts.ariaPressed === 'true'
+}
+
+function recordExpanded(facts: NodeFacts): boolean | undefined {
+  if (facts.tag === 'details' && facts.open !== undefined) return facts.open
+  if (facts.ariaExpanded === undefined) return undefined
+  return facts.ariaExpanded === 'true'
+}
+
+function flagDiffers(tree: unknown, record: Flag | undefined): boolean {
+  if (record === undefined) return false
+  return treeFlag(tree) !== (record === false ? undefined : record)
+}
+
+function normalizedText(text: string): string {
+  return text.replace(/[​­]/g, '').trim().replace(/\s+/g, ' ')
+}
+
+// A field's text as the tree prints it: its own text, the first string under it, or its name
+// where the text equalled the name and was dropped.
+function printedText(node: SnapshotNode): string {
+  const text = stringField(node.text)
+  if (text !== undefined) return text
+  const first: unknown = Array.isArray(node.children) ? node.children[0] : undefined
+  if (typeof first === 'string') return first
+  return stringField(node.name) ?? ''
+}
+
+// A record that contradicts what the tree states for its node is another element's, matched in
+// the node's place: the node is left unread.
+function contradicts(node: SnapshotNode, role: string, facts: NodeFacts): boolean {
+  if (CHECKED_ROLES.has(role) && flagDiffers(node.checked, recordChecked(facts))) return true
+  if (SELECTED_ROLES.has(role) && flagDiffers(node.selected, recordSelected(facts))) return true
+  if (role === 'button' && flagDiffers(node.pressed, recordPressed(facts))) return true
+  if (EXPANDED_ROLES.has(role) && flagDiffers(node.expanded, recordExpanded(facts))) return true
+  if (
+    facts.enabled === false
+    && facts.tag !== undefined
+    && NATIVE_CONTROL_TAGS.has(facts.tag)
+    && DISABLED_ROLES.has(role)
+    && node.disabled !== true
+  ) {
+    return true
+  }
+  if (
+    (facts.tag === 'input' || facts.tag === 'textarea')
+    && facts.password !== true
+    && facts.value !== undefined
+  ) {
+    const value = normalizedText(facts.value)
+    if (value !== '' && !normalizedText(printedText(node)).startsWith(value)) return true
+  }
+  return false
+}
+
 function stateOf(
   node: SnapshotNode,
   facts: NodeFacts | undefined,
@@ -403,7 +499,8 @@ export function readSnapshotTree(
       return withheld ? undefined : observedOf(value, undefined, false)
     }
 
-    const nodeFacts = facts?.get(key)
+    const record = facts?.get(key)
+    const nodeFacts = record !== undefined && contradicts(value, role, record) ? undefined : record
     const withholdText = nodeFacts?.password === true || FIELD_TEXT_ROLES.has(role)
     const observed = observedOf(value, nodeFacts, withholdText)
 

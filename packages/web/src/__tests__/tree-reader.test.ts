@@ -329,18 +329,27 @@ function stateOf(node: Record<string, unknown>, facts?: NodeFacts) {
 }
 
 describe("the reader with the page's facts", () => {
-  it('decides each flag true from the tree or the page, false only from the page, mixed by its marker, and absent when nothing read it', () => {
+  it('decides each flag true from the tree or a native open, false only from the page, mixed by its marker, and absent when nothing read it', () => {
     const checkbox = { role: 'checkbox', name: 'Box' }
     expect([
       stateOf({ ...checkbox, checked: true }),
-      stateOf(checkbox, { ...NO_ARIA, checked: true, indeterminate: false }),
-      stateOf(checkbox, { ...NO_ARIA, ariaChecked: 'true' }),
+      stateOf({ ...checkbox, checked: true }, { ...NO_ARIA, checked: true, indeterminate: false }),
+      stateOf({ ...checkbox, checked: true }, { ...NO_ARIA, ariaChecked: 'true' }),
       stateOf(checkbox, { ...NO_ARIA, checked: false, indeterminate: false }),
       stateOf(checkbox, { ...NO_ARIA, ariaChecked: 'false' }),
-      stateOf(checkbox, { ...NO_ARIA, ariaChecked: 'false', checked: true, indeterminate: false }),
+      stateOf({ ...checkbox, checked: true }, {
+        ...NO_ARIA,
+        ariaChecked: 'false',
+        checked: true,
+        indeterminate: false,
+      }),
       stateOf({ ...checkbox, checked: 'mixed' }),
-      stateOf(checkbox, { ...NO_ARIA, checked: false, indeterminate: true }),
-      stateOf(checkbox, { ...NO_ARIA, ariaChecked: 'mixed' }),
+      stateOf({ ...checkbox, checked: 'mixed' }, {
+        ...NO_ARIA,
+        checked: false,
+        indeterminate: true,
+      }),
+      stateOf({ ...checkbox, checked: 'mixed' }, { ...NO_ARIA, ariaChecked: 'mixed' }),
       stateOf(checkbox),
     ]).toEqual([
       { checked: true },
@@ -357,7 +366,7 @@ describe("the reader with the page's facts", () => {
 
     expect([
       stateOf({ role: 'tab', name: 'One', selected: true }),
-      stateOf({ role: 'option', name: 'Two' }, { ...NO_ARIA, selected: true }),
+      stateOf({ role: 'option', name: 'Two', selected: true }, { ...NO_ARIA, selected: true }),
       stateOf({ role: 'option', name: 'Three' }, { ...NO_ARIA, selected: false }),
       stateOf({ role: 'tab', name: 'Four' }, { ...NO_ARIA, ariaSelected: 'false' }),
       stateOf({ role: 'tab', name: 'Five' }, NO_ARIA),
@@ -372,7 +381,7 @@ describe("the reader with the page's facts", () => {
     const disclosure = { role: 'button', name: 'More' }
     expect([
       stateOf({ ...disclosure, expanded: true }),
-      stateOf(disclosure, { ...NO_ARIA, ariaExpanded: 'true' }),
+      stateOf({ ...disclosure, expanded: true }, { ...NO_ARIA, ariaExpanded: 'true' }),
       stateOf(disclosure, { ...NO_ARIA, open: true }),
       stateOf(disclosure, { ...NO_ARIA, ariaExpanded: 'false' }),
       stateOf(disclosure, { ...NO_ARIA, open: false }),
@@ -389,10 +398,10 @@ describe("the reader with the page's facts", () => {
     const toggle = { role: 'button', name: 'Bold' }
     expect([
       stateOf({ ...toggle, pressed: true }),
-      stateOf(toggle, { ...NO_ARIA, ariaPressed: 'true' }),
+      stateOf({ ...toggle, pressed: true }, { ...NO_ARIA, ariaPressed: 'true' }),
       stateOf(toggle, { ...NO_ARIA, ariaPressed: 'false' }),
       stateOf({ ...toggle, pressed: 'mixed' }),
-      stateOf(toggle, { ...NO_ARIA, ariaPressed: 'mixed' }),
+      stateOf({ ...toggle, pressed: 'mixed' }, { ...NO_ARIA, ariaPressed: 'mixed' }),
       stateOf(toggle),
       stateOf(toggle, NO_ARIA),
     ]).toEqual([
@@ -414,7 +423,7 @@ describe("the reader with the page's facts", () => {
     const agreed = (state: Record<string, unknown>) => ({ element: state, read: state })
 
     expect([
-      both({ role: 'checkbox', name: 'Ticked' }, {
+      both({ role: 'checkbox', name: 'Ticked', checked: true }, {
         ...NO_ARIA,
         ariaChecked: 'false',
         checked: true,
@@ -432,7 +441,7 @@ describe("the reader with the page's facts", () => {
         checked: false,
         indeterminate: false,
       }),
-      both({ role: 'checkbox', name: 'Half' }, {
+      both({ role: 'checkbox', name: 'Half', checked: 'mixed' }, {
         ...NO_ARIA,
         ariaChecked: 'false',
         checked: false,
@@ -443,7 +452,7 @@ describe("the reader with the page's facts", () => {
         ariaSelected: 'true',
         selected: false,
       }),
-      both({ role: 'option', name: 'Chosen' }, {
+      both({ role: 'option', name: 'Chosen', selected: true }, {
         ...NO_ARIA,
         ariaSelected: 'false',
         selected: true,
@@ -454,8 +463,11 @@ describe("the reader with the page's facts", () => {
         ariaExpanded: 'true',
         open: false,
       }),
-      both({ role: 'checkbox', name: 'Custom' }, { ...NO_ARIA, ariaChecked: 'true' }),
-      both({ role: 'tab', name: 'Custom' }, { ...NO_ARIA, ariaSelected: 'true' }),
+      both({ role: 'checkbox', name: 'Custom', checked: true }, {
+        ...NO_ARIA,
+        ariaChecked: 'true',
+      }),
+      both({ role: 'tab', name: 'Custom', selected: true }, { ...NO_ARIA, ariaSelected: 'true' }),
       both({ role: 'button', name: 'Custom', expanded: true }, {
         ...NO_ARIA,
         ariaExpanded: 'true',
@@ -879,6 +891,224 @@ describe("the reader with the page's facts", () => {
       { role: 'textbox', name: 'Empty', valueStatus: 'withheld', holdsValue: false },
     ])
     expect(JSON.stringify(read)).not.toContain(password)
+  })
+})
+
+// What the page gives for an element it read, shown and enabled, beside the four ARIA flags.
+const READ: NodeFacts = {
+  ...NO_ARIA,
+  password: false,
+  enabled: true,
+  focused: false,
+  visible: true,
+}
+
+// A node and its record read alone, in its element and in the whole tree.
+function bothOf(node: Record<string, unknown>, facts: NodeFacts) {
+  const read = readSnapshotTree([{ ref: 'e1', ...node }], new Map([['0', facts]]))
+  const { role: _role, name: _name, ...element } = read.nodes[0]
+  return { element, read: read.fullTree[0].read }
+}
+
+// The same node with no record: what the tree alone gives it.
+function unreadOf(node: Record<string, unknown>) {
+  const read = readSnapshotTree([{ ref: 'e1', ...node }])
+  const { role: _role, name: _name, ...element } = read.nodes[0]
+  return { element, read: read.fullTree[0].read }
+}
+
+describe('a record checked against what the tree states for its node', () => {
+  it("a record that contradicts what the tree states for its node is no node's read: the node is left unread, in its element and in the whole tree", () => {
+    const placeholder = [
+      {
+        role: 'combobox',
+        name: 'Country',
+        ref: 'e1',
+        children: [
+          { role: 'option', name: 'India', ref: 'e2' },
+          { role: 'option', name: 'United States', ref: 'e3' },
+        ],
+      },
+    ]
+    const hiddenOption: NodeFacts = {
+      ...READ,
+      tag: 'option',
+      enabled: false,
+      visible: false,
+      selected: true,
+      labels: { testId: 'placeholder' },
+    }
+    const select = readSnapshotTree(placeholder, new Map([['0.0', hiddenOption]]))
+    expect(select.nodes[1]).toEqual({ role: 'option', name: 'India', parentIndex: 0 })
+    const india = select.fullTree[0].children?.[0]
+    expect(typeof india === 'object' ? india.read : 'no node').toBeUndefined()
+
+    const tickedBox: NodeFacts = {
+      ...READ,
+      tag: 'input',
+      inputType: 'checkbox',
+      checked: true,
+      indeterminate: false,
+      labels: { testId: 'exp-a' },
+    }
+    const emailMe = { role: 'checkbox', name: 'Email me' }
+    expect(bothOf(emailMe, tickedBox)).toEqual(unreadOf(emailMe))
+
+    const button: NodeFacts = { ...READ, tag: 'button' }
+    const box: NodeFacts = { ...READ, tag: 'input', inputType: 'checkbox', indeterminate: false }
+    const checkbox = { role: 'checkbox', name: 'Box' }
+    const cases: [Record<string, unknown>, NodeFacts][] = [
+      [{ role: 'button', name: 'Bold' }, { ...button, ariaPressed: 'true' }],
+      [{ role: 'button', name: 'Bold' }, { ...button, ariaPressed: 'mixed' }],
+      [{ role: 'button', name: 'Bold', pressed: true }, { ...button, ariaPressed: 'false' }],
+      [{ role: 'button', name: 'Bold', pressed: 'mixed' }, { ...button, ariaPressed: 'true' }],
+      [{ role: 'button', name: 'Menu' }, { ...button, ariaExpanded: 'true' }],
+      [{ role: 'button', name: 'Menu', expanded: true }, { ...button, ariaExpanded: 'false' }],
+      [{ role: 'checkbox', name: 'Terms', checked: true }, { ...box, checked: false }],
+      [{ role: 'checkbox', name: 'Terms', checked: 'mixed' }, { ...box, checked: true }],
+      [{ role: 'checkbox', name: 'Terms' }, { ...box, checked: false, indeterminate: true }],
+      [{ role: 'switch', name: 'Wifi', checked: true }, { ...button, ariaChecked: 'false' }],
+      [{ role: 'tab', name: 'Overview', selected: true }, { ...button, ariaSelected: 'false' }],
+      [
+        { role: 'option', name: 'Large', selected: true },
+        { ...READ, tag: 'option', selected: false },
+      ],
+      // A record that gives a flag true or mixed where the tree, which states it, is silent.
+      [checkbox, { ...NO_ARIA, checked: true, indeterminate: false }],
+      [checkbox, { ...NO_ARIA, ariaChecked: 'true' }],
+      [checkbox, { ...NO_ARIA, ariaChecked: 'false', checked: true, indeterminate: false }],
+      [checkbox, { ...NO_ARIA, checked: false, indeterminate: true }],
+      [checkbox, { ...NO_ARIA, ariaChecked: 'mixed' }],
+      [{ role: 'option', name: 'Two' }, { ...NO_ARIA, selected: true }],
+      [{ role: 'button', name: 'More' }, { ...NO_ARIA, ariaExpanded: 'true' }],
+      [{ role: 'button', name: 'Bold' }, { ...NO_ARIA, ariaPressed: 'true' }],
+      [{ role: 'button', name: 'Bold' }, { ...NO_ARIA, ariaPressed: 'mixed' }],
+      [{ role: 'option', name: 'Chosen' }, { ...NO_ARIA, ariaSelected: 'false', selected: true }],
+      [{ role: 'checkbox', name: 'Custom' }, { ...NO_ARIA, ariaChecked: 'true' }],
+      [{ role: 'tab', name: 'Custom' }, { ...NO_ARIA, ariaSelected: 'true' }],
+    ]
+    expect(cases.map(([node, facts]) => bothOf(node, facts)))
+      .toEqual(cases.map(([node]) => unreadOf(node)))
+
+    const email = { role: 'textbox', name: 'Email' }
+    expect([
+      bothOf(email, { ...READ, tag: 'input', enabled: false }),
+      bothOf({ role: 'button', name: 'Pay', disabled: true }, { ...button, enabled: true }),
+      bothOf({ role: 'button', name: 'Custom' }, { ...READ, tag: 'div', enabled: false }),
+    ]).toEqual([
+      unreadOf(email),
+      {
+        element: {
+          attributes: { disabled: 'true' },
+          state: { enabled: false, focused: false, visible: true },
+        },
+        read: {
+          state: { enabled: false, focused: false, visible: true },
+          attributes: { tag: 'button' },
+        },
+      },
+      {
+        element: { state: { enabled: false, focused: false, visible: true } },
+        read: {
+          state: { enabled: false, focused: false, visible: true },
+          attributes: { tag: 'div' },
+        },
+      },
+    ])
+  })
+
+  it("a field's record contradicts its node when its value is not what the node's own text begins with, and never for a password field", () => {
+    const field = (value: string): NodeFacts => ({
+      ...READ,
+      tag: 'input',
+      inputType: 'text',
+      value,
+      labels: { testId: 'field' },
+    })
+    const fieldOf = (node: Record<string, unknown>, facts: NodeFacts) => {
+      const { element } = bothOf(node, facts)
+      return { value: element.value, valueStatus: element.valueStatus, labels: element.labels }
+    }
+    const taken = (value: string) => ({
+      value,
+      valueStatus: undefined,
+      labels: { testId: 'field' },
+    })
+    const refused = { value: undefined, valueStatus: 'not-read', labels: undefined }
+
+    expect([
+      fieldOf({ role: 'textbox', name: 'Phone', text: '555' }, field('Pune')),
+      fieldOf({ role: 'textbox', name: 'Email' }, field('12 Hidden Lane')),
+      fieldOf({ role: 'textbox', name: 'Notes', text: 'a value' }, {
+        ...READ,
+        tag: 'textarea',
+        value: 'another value',
+      }),
+      fieldOf({ role: 'textbox', name: 'Spaced', text: 'two words' }, field('  two   words ')),
+      fieldOf({ role: 'textbox', name: 'Unit', text: 'twelve km' }, field('twelve')),
+      fieldOf({ role: 'textbox', name: 'Empty', text: 'km' }, field('')),
+      fieldOf({ role: 'button', name: 'Go' }, field('Go')),
+    ]).toEqual([
+      refused,
+      refused,
+      refused,
+      taken('  two   words '),
+      taken('twelve'),
+      taken(''),
+      taken('Go'),
+    ])
+
+    const password: NodeFacts = {
+      ...READ,
+      tag: 'input',
+      inputType: 'password',
+      password: true,
+      holdsValue: true,
+      labels: { ariaLabel: 'Password' },
+    }
+    const { element } = bothOf({ role: 'textbox', name: 'Password', text: 'other' }, password)
+    expect(element).toEqual({
+      valueStatus: 'withheld',
+      holdsValue: true,
+      state: { enabled: true, focused: false, visible: true },
+      labels: { ariaLabel: 'Password' },
+    })
+  })
+
+  it('a record that agrees with its node is taken whole, a native open of false on a summary whose tree says expanded included', () => {
+    const summary: NodeFacts = {
+      ...READ,
+      tag: 'summary',
+      ariaExpanded: 'true',
+      open: false,
+      labels: { testId: 'more' },
+    }
+    expect(bothOf({ role: 'button', name: 'More', expanded: true }, summary)).toEqual({
+      element: {
+        attributes: { expanded: 'true' },
+        state: { enabled: true, focused: false, visible: true, expanded: false },
+        labels: { testId: 'more' },
+      },
+      read: {
+        state: { enabled: true, focused: false, visible: true, expanded: false },
+        labels: { testId: 'more' },
+        attributes: { tag: 'summary' },
+      },
+    })
+
+    const box: NodeFacts = {
+      ...READ,
+      tag: 'input',
+      inputType: 'checkbox',
+      checked: true,
+      indeterminate: false,
+      labels: { testId: 'terms' },
+    }
+    expect(bothOf({ role: 'checkbox', name: 'Terms', checked: true }, box).element).toEqual({
+      attributes: { checked: 'true' },
+      state: { enabled: true, focused: false, visible: true, checked: true },
+      labels: { testId: 'terms' },
+    })
   })
 })
 
