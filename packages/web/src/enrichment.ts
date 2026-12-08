@@ -1,7 +1,8 @@
-// The page read: one evaluate per frame, which finds each snapshot node's element by order, box
-// and role, and reads what the tree leaves out, and one more call for each kept node that has a
-// native ref, no box and nothing located inside it, read through its own ref. What comes back is
-// narrowed field by field.
+// The page read: one evaluate per frame, which finds each snapshot node's element by order, box and
+// role and reads what the tree leaves out. A kept node with a native ref and no box that the
+// frame's read left without an element, one that has nothing located inside it or one the walk
+// could not place through a located descendant, costs one more call: a lookup by its own ref. What
+// comes back is narrowed field by field.
 
 import type { Page } from 'playwright-core'
 import type { ElementLabels, SelectedOption } from '@vostride/agent-qa-schema'
@@ -21,6 +22,9 @@ import type { SnapshotFrame } from './tree-reader.js'
 const LIMIT_KEYS = ['valuenow', 'valuemin', 'valuemax'] as const
 const FLAG_ATTRIBUTES = ['ariaChecked', 'ariaPressed', 'ariaExpanded', 'ariaSelected'] as const
 const FLAGS = ['checked', 'indeterminate', 'selected', 'open'] as const
+// The snapshot has just listed a lookup's element, so it is found at once or it left the page,
+// and Playwright waits the whole bound for one that left.
+const LOOKUP_TIMEOUT_MS = 2_000
 
 // What the page read gave for one node. A field that is absent was not read or not given.
 export interface NodeFacts {
@@ -135,16 +139,25 @@ function factsOf(record: object): NodeFacts {
   return facts
 }
 
-// Reads every frame at once, one evaluate each: the main frame at the page, a child frame
-// through a locator of one of its native refs, which Playwright sends to that frame. Then each
-// kept node that has a native ref, no box and nothing located inside it, and so no record, is
-// read through a locator of its own ref, a frame's lookups together.
+// Reads every frame at once, one evaluate each: the main frame at the page, a child frame through a
+// locator of one of its native refs, which Playwright sends to that frame. Then each kept node with
+// a native ref and no box that the frame's read left without a record, one that has nothing located
+// inside it or one the walk could not place through a located descendant, is read through a locator
+// of its own ref, a frame's lookups together, each with the lookup's own bound or the caller's
+// where that is shorter.
 export async function readFrames(
   page: Page,
   frames: readonly SnapshotFrame[],
   options: ReadFramesOptions = {},
 ): Promise<FramesRead> {
   const facts = new Map<string, NodeFacts>()
+  const callerBound = options.timeoutMs
+  // A timeout of 0 is none to Playwright, so it is no shorter bound.
+  const lookupBound = {
+    timeout: callerBound !== undefined && callerBound > 0
+      ? Math.min(callerBound, LOOKUP_TIMEOUT_MS)
+      : LOOKUP_TIMEOUT_MS,
+  }
 
   const readOne = async (frame: SnapshotFrame, isMain: boolean): Promise<FrameReadCount> => {
     const count: FrameReadCount = {
@@ -190,7 +203,7 @@ export async function readFrames(
     await Promise.all(unplaced.map(async (node) => {
       try {
         const own: unknown = await page.locator('aria-ref=' + String(node.ref))
-          .evaluate(readFrame, { nodes: [], handed: true }, bound)
+          .evaluate(readFrame, { nodes: [], handed: true }, lookupBound)
         const record: unknown = Array.isArray(own) ? own[0] : undefined
         if (typeof record === 'object' && record !== null) facts.set(node.key, factsOf(record))
       } catch {

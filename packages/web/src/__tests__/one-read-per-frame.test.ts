@@ -90,7 +90,7 @@ function frameHolding(frames: NamedFrame[], role: string, name: string): Snapsho
   return frame
 }
 
-describe('one page read per frame, and one more call for each kept node that has a native ref, no box and nothing located inside it', () => {
+describe('one page read per frame, and one more call, a lookup by its own ref, for each kept node with a native ref and no box that the read left without an element: one that has nothing located inside it, and one the walk could not place through a located descendant', () => {
   it('reads a page with no iframe with exactly one page-level evaluate and no handle lookup', async () => {
     const tab = await open('names-and-rows')
     const frames = await framesOf(tab)
@@ -311,6 +311,28 @@ describe('one page read per frame, and one more call for each kept node that has
     expect(read.facts.get(keyOf(frames, 'button', 'Plain'))?.labels).toEqual({ testId: 'plain' })
     expect(read.frames[0]).toMatchObject({ failed: false, lookups: 2 })
   })
+
+  it("leaves a node whose element left the page after the snapshot unread within its own bound, shorter than the caller's, and every other node as it was", async () => {
+    const tab = await openHtml(`
+      <button type="button" data-testid="plain">Plain</button>
+      <input aria-label="Name" value="Ada">
+      <a href="#next" data-testid="next">Next</a>
+      <button type="button" style="display:contents" data-testid="gone">Gone</button>`)
+    const frames = await framesOf(tab)
+    const gone = keyOf(frames, 'button', 'Gone')
+    const unchanged = await readFrames(tab, frames, BOUND)
+    await tab.evaluate("document.querySelector('[data-testid=gone]').remove()")
+
+    const started = Date.now()
+    const read = await readFrames(tab, frames, { timeoutMs: 20_000 })
+    const took = Date.now() - started
+
+    expect(took).toBeLessThan(10_000)
+    expect(unchanged.facts.get(gone)?.labels).toEqual({ testId: 'gone' })
+    expect(read.facts.has(gone)).toBe(false)
+    expect([...read.facts]).toEqual([...unchanged.facts].filter(([key]) => key !== gone))
+    expect(read.frames[0]).toMatchObject({ failed: false, lookups: 1 })
+  }, 60_000)
 })
 
 async function openHtml(body: string): Promise<Page> {
