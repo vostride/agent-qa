@@ -105,6 +105,25 @@ describe('the state marks the web planner tree prints', () => {
     ]).toEqual([undefined, undefined])
   })
 
+  it('a box after ticked ones inside a closed details prints no checked on a second observation, and a click that asks for checked on it is not skipped', async () => {
+    await observe(`
+      <style>.row{display:flex;gap:8px;height:28px;align-items:center}</style>
+      <details><summary>Experimental</summary>
+        <div class="row"><input type="checkbox" id="a" checked><label for="a">Fast mode</label></div>
+        <div class="row"><input type="checkbox" id="b" checked><label for="b">Beta sync</label></div>
+      </details>
+      <div class="row"><input type="checkbox" id="c"><label for="c">Email me</label></div>
+      <div class="row"><input type="checkbox" id="d"><label for="d">Text me</label></div>`)
+    const state = await adapter!.observe()
+    const box = state.elements.find((el) => el.role === 'checkbox' && el.name === 'Email me')
+    if (!box) throw new Error('no checkbox "Email me" in the observation')
+
+    expect(lineOf(state.tree, 'checkbox', 'Email me')).toMatch(wholeLine('checkbox', 'Email me'))
+    expect(
+      desiredStateSatisfied({ type: 'click', ref: box.ref, desiredState: 'checked' }, state),
+    ).toBeUndefined()
+  })
+
   it('an expanded button, a pressed button and a text field holding a value each prints nothing new', async () => {
     const tree = await treeOf(`
       <button aria-expanded="true">Menu</button>
