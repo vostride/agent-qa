@@ -41,6 +41,14 @@ function offender(file: string, line: number, method: string, what: string): str
   )
 }
 
+function methodRead(file: string, line: number, method: string): string {
+  return (
+    `web-page-code-owner: ${file}:${line} reads ${method} without calling it, so what the page` +
+    ' is handed cannot be seen; code that runs in the page is a function imported from' +
+    ' packages/web/src/page'
+  )
+}
+
 function notImported(name: string): string {
   return `${name}, which the file does not import from the page folder`
 }
@@ -293,6 +301,98 @@ describe('a page call of the web package is handed a function from the page fold
       offender(NODE_FILE, 7, 'addInitScript', 'a string'),
       offender(NODE_FILE, 8, '$eval', 'a string'),
       offender(NODE_FILE, 9, '$$eval', 'a string'),
+    ])
+  })
+
+  it('reports a page call whose callee is wrapped in a non-null assertion, a type assertion or parentheses, handed an inline function', () => {
+    const root = webProject({
+      [NODE_FILE]: source([
+        'type Page = { evaluate(code: unknown): Promise<unknown> }',
+        'export async function read(page: Page) {',
+        '  await page.evaluate!(() => document.title)',
+        "  await (page.evaluate as Page['evaluate'])(() => document.title)",
+        '  await (page.evaluate)(() => document.title)',
+        '}',
+      ]),
+    })
+
+    expect(offendersOf(root)).toEqual([
+      offender(NODE_FILE, 3, 'evaluate', 'an inline function'),
+      offender(NODE_FILE, 4, 'evaluate', 'an inline function'),
+      offender(NODE_FILE, 5, 'evaluate', 'an inline function'),
+    ])
+  })
+
+  it('reads a page call through a wrapped callee and does not report a function a page module declares and exports', () => {
+    const root = webProject({
+      [NODE_FILE]: source([
+        "import { readTitle } from './page/title.js'",
+        'type Page = { evaluate(code: unknown): Promise<unknown> }',
+        'export async function read(page: Page) {',
+        '  await page.evaluate!(readTitle)',
+        "  await (page.evaluate as Page['evaluate'])(readTitle)",
+        '  await (page.evaluate)(readTitle)',
+        '}',
+      ]),
+    })
+    const scan = webPageCodeScan(root, parsePageCalls)
+    const read = scan.calls.map(({ line, method, code }) => ({ line, method, kind: code.kind }))
+
+    expect(read).toEqual([
+      { line: 4, method: 'evaluate', kind: 'name' },
+      { line: 5, method: 'evaluate', kind: 'name' },
+      { line: 6, method: 'evaluate', kind: 'name' },
+    ])
+    expect(findWebPageCodeOffenders(scan)).toEqual([])
+  })
+
+  it('reports a page-call method read without calling it, through call, apply or bind or kept in a variable, whatever it is later handed', () => {
+    const root = webProject({
+      [NODE_FILE]: source([
+        "import { readTitle } from './page/title.js'",
+        'export async function read(page) {',
+        '  await page.evaluate.call(page, () => document.title)',
+        '  await page.evaluate.apply(page, [() => document.title])',
+        '  await page.evaluate.bind(page)(() => document.title)',
+        '  const evaluate = page.evaluate',
+        '  await evaluate(() => document.title)',
+        '  await page.evaluate.call(page, readTitle)',
+        "  await (page.$eval as never).call(page, '#a', readTitle)",
+        '  const title = page.title',
+        '  await page.content.call(page)',
+        '  await page.evaluate(readTitle)',
+        '}',
+      ]),
+      [TEST_FILE]: source(['export const run = (page) => page.evaluate.call(page, () => 1)']),
+    })
+
+    expect(offendersOf(root)).toEqual([
+      methodRead(NODE_FILE, 3, 'evaluate'),
+      methodRead(NODE_FILE, 4, 'evaluate'),
+      methodRead(NODE_FILE, 5, 'evaluate'),
+      methodRead(NODE_FILE, 6, 'evaluate'),
+      methodRead(NODE_FILE, 8, 'evaluate'),
+      methodRead(NODE_FILE, 9, '$eval'),
+    ])
+  })
+
+  it("reads an optional call, a call on a call's result and a call with a type argument as before", () => {
+    const root = webProject({
+      [NODE_FILE]: source([
+        'export async function read(page, maybe) {',
+        '  await maybe?.evaluate(() => document.title)',
+        '  await page.evaluate?.(() => document.title)',
+        '  await page.mainFrame().evaluate(() => document.title)',
+        '  await page.evaluate<string>(() => document.title)',
+        '}',
+      ]),
+    })
+
+    expect(offendersOf(root)).toEqual([
+      offender(NODE_FILE, 2, 'evaluate', 'an inline function'),
+      offender(NODE_FILE, 3, 'evaluate', 'an inline function'),
+      offender(NODE_FILE, 4, 'evaluate', 'an inline function'),
+      offender(NODE_FILE, 5, 'evaluate', 'an inline function'),
     ])
   })
 

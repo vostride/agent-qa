@@ -8,13 +8,18 @@
 // shadows an import included) or imports from elsewhere, a page-module export of any other kind
 // (a constant, a let, a class, an enum, a default, a re-export, an export list), a namespace
 // import handed bare and any other expression are reported, and so is every page-folder import
-// when no page module was read. The rule knows the page-call methods by name and does not resolve a call's receiver,
+// when no page module was read.
+// A call is read whatever wraps its callee: parentheses, a type assertion or a non-null
+// assertion. A page-call method read without calling it (through call, apply or bind, kept in a
+// variable or handed on) is reported where it is read, since what the page is then handed cannot
+// be seen. The rule knows the page-call methods by name and does not resolve a call's receiver,
 // so a member of that name on any object counts. It does not see code that reaches the page by
 // another door (a CDP command's parameters, addScriptTag, a page's content, a route's body), what
-// a member read holds, a call made through an alias of the method, a computed member name or a
-// bare function, whether a page-folder function holds everything it uses in its own body, or any
-// source outside the web package's Node-side program, its scripts folder included. The parser
-// is handed in: this package declares no external dependency, so its sources import no compiler.
+// a member read handed to a page call holds, a method taken by destructuring or by a computed
+// member name, a bare function, whether a page-folder function holds everything it uses in its
+// own body, or any source outside the web package's Node-side program, its scripts folder
+// included. The parser is handed in: this package declares no external dependency, so its
+// sources import no compiler.
 
 import { join, posix, relative } from 'node:path'
 
@@ -43,6 +48,7 @@ export type PageCode =
   | { kind: 'template' }
   | { kind: 'name'; name: string; specifier?: string; imported?: string }
   | { kind: 'member-read' }
+  | { kind: 'method-read' }
   | { kind: 'other' }
 
 export interface PageCall {
@@ -135,6 +141,7 @@ function handedWhat(call: PageCall, pageModules: readonly PageModule[]): string 
   const { code } = call
   switch (code.kind) {
     case 'member-read':
+    case 'method-read':
       return undefined
     case 'name':
       return nameProblem(call, code, pageModules)
@@ -155,6 +162,14 @@ export function findWebPageCodeOffenders(scan: WebPageCodeScan): string[] {
   }
   const offenders: string[] = []
   for (const call of scan.calls) {
+    if (call.code.kind === 'method-read') {
+      offenders.push(
+        `${RULE}: ${call.file}:${call.line} reads ${call.method} without calling it, so what the` +
+          ' page is handed cannot be seen;' +
+          ' code that runs in the page is a function imported from packages/web/src/page',
+      )
+      continue
+    }
     const what = handedWhat(call, scan.pageModules)
     if (what === undefined) continue
     offenders.push(

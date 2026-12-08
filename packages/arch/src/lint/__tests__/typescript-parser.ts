@@ -172,19 +172,31 @@ export function parsePageCalls(
       if (!source) continue
       files.push(file)
       const imports = importsOf(source)
+      const callees = new Set<Node>()
+      const lineOf = (node: Node): number =>
+        source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1
       const visit = (node: Node): void => {
-        if (isCallExpression(node) && isPropertyAccessExpression(node.expression)) {
-          const method = node.expression.name.text
+        const callee = isCallExpression(node) ? unwrap(node.expression) : undefined
+        if (callee && isPropertyAccessExpression(callee)) {
+          callees.add(callee)
+          const method = callee.name.text
           const position = Object.hasOwn(methods, method) ? methods[method] : undefined
           const argument = position === undefined ? undefined : node.arguments[position]
           if (argument) {
-            const start = node.expression.name.getStart(source)
-            const { line } = source.getLineAndCharacterOfPosition(start)
             const code = unwrap(argument)
-            const call: PageCall = { file, line: line + 1, method, code: pageCodeOf(code) }
+            const line = lineOf(callee.name)
+            const call: PageCall = { file, line, method, code: pageCodeOf(code) }
             calls.push(call)
             if (isIdentifier(code)) pending.push({ call, identifier: code, imports })
           }
+        } else if (
+          isPropertyAccessExpression(node) &&
+          Object.hasOwn(methods, node.name.text) &&
+          !callees.has(node)
+        ) {
+          // A method read and not called here is called elsewhere, with what cannot be seen.
+          const method = node.name.text
+          calls.push({ file, line: lineOf(node.name), method, code: { kind: 'method-read' } })
         }
         node.forEachChild(visit)
       }
