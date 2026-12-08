@@ -159,6 +159,47 @@ describe('maskObservedTree', () => {
     expect(maskedUnread).toEqual(unread)
   })
 
+  it("masks a declared secret in every text under a field at every depth, the field's value as before, and leaves every name and what is outside the field as it was", () => {
+    const editor: ObservedNode = {
+      role: 'textbox',
+      name: 'Notes s3cret',
+      read: { value: 'one s3cret\ntwo s3cret' },
+      children: [
+        { role: 'generic', text: 'one s3cret' },
+        {
+          role: 'generic',
+          name: 'line s3cret',
+          children: ['two s3cret', { role: 'text', text: 's3cret' }],
+        },
+      ],
+    }
+    const sibling: ObservedNode = { role: 'paragraph', name: 'by s3cret', text: 'outside s3cret' }
+    const tree: ObservedNode[] = [{ role: 'main', children: [editor, sibling, 'loose s3cret'] }]
+
+    expect(maskObservedTree(tree, redactor)).toEqual([
+      {
+        role: 'main',
+        children: [
+          {
+            role: 'textbox',
+            name: 'Notes s3cret',
+            read: { value: 'one [secret:TOKEN]\ntwo [secret:TOKEN]' },
+            children: [
+              { role: 'generic', text: 'one [secret:TOKEN]' },
+              {
+                role: 'generic',
+                name: 'line s3cret',
+                children: ['two [secret:TOKEN]', { role: 'text', text: '[secret:TOKEN]' }],
+              },
+            ],
+          },
+          sibling,
+          'loose s3cret',
+        ],
+      },
+    ])
+  })
+
   it('masks the value of a number field and a slider in their read value and valuenow at every depth, and keeps their limits', () => {
     const number: ObservedNode = {
       role: 'spinbutton',

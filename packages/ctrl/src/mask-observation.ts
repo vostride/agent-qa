@@ -1,7 +1,9 @@
 // Masks a declared secret inside the values an observation holds: an element's value, its chosen
-// options, its valuetext and its valuenow, and the same in the whole tree. Names are left alone,
-// because they feed the identity hash, and so are the limits valuemin and valuemax.
+// options, its valuetext and its valuenow, and the same in the whole tree, where every text under
+// a field node, at any depth, is masked as the field's value is. Names are left alone, because
+// they feed the identity hash, and so are the limits valuemin and valuemax.
 
+import { FIELD_ROLES } from '@vostride/agent-qa-schema'
 import type { ElementInfo, ObservedNode, ScreenState } from '@vostride/agent-qa-schema'
 import { redactSecretValue, type SecretRedactorPort } from './secrets.js'
 
@@ -53,12 +55,17 @@ function maskElement(element: ElementInfo, redactor: SecretRedactorPort): Elemen
   }
 }
 
-function maskNode(node: ObservedNode, redactor: SecretRedactorPort): ObservedNode {
+function maskNode(
+  node: ObservedNode,
+  redactor: SecretRedactorPort,
+  underField = false,
+): ObservedNode {
   const { read, text, children } = node
   const attributes = read?.attributes
+  const field = underField || FIELD_ROLES.has(node.role.toLowerCase())
   return {
     ...node,
-    ...(read?.value !== undefined && text !== undefined
+    ...((field || read?.value !== undefined) && text !== undefined
       ? { text: redactSecretValue(text, redactor) }
       : {}),
     ...(read !== undefined
@@ -77,9 +84,10 @@ function maskNode(node: ObservedNode, redactor: SecretRedactorPort): ObservedNod
       : {}),
     ...(children !== undefined
       ? {
-          children: children.map((child) =>
-            typeof child === 'string' ? child : maskNode(child, redactor),
-          ),
+          children: children.map((child) => {
+            if (typeof child !== 'string') return maskNode(child, redactor, field)
+            return field ? redactSecretValue(child, redactor) : child
+          }),
         }
       : {}),
   }

@@ -1,6 +1,16 @@
 import type { BoundingBox } from '../primitives/bounding-box'
 import type { ElementLabels, ElementState, SelectedOption, ValueStatus } from './element-info'
 
+// The field roles. Every string Playwright prints under a field node, at any depth, is the field
+// element's own: its value, a password's included, or its content, such as an editor's lines.
+export const FIELD_ROLES: ReadonlySet<string> = new Set([
+  'textbox',
+  'searchbox',
+  'combobox',
+  'spinbutton',
+  'slider',
+])
+
 // One node of the whole snapshot tree, with Playwright's fields as given and no native ref.
 export interface ObservedNode {
   role: string
