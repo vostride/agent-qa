@@ -1157,7 +1157,7 @@ describe('a record checked against what the tree states for its node', () => {
     ])
   })
 
-  it("a field's record contradicts its node unless its value is the node's printed text or is followed in it by a space, or is its name where it prints no text, and never for a password field", () => {
+  it("a field's record contradicts its node unless its value is the node's printed text or begins it followed by a space, or is its name where it prints no text, and never for a password field", () => {
     const field = (value: string): NodeFacts => ({
       ...READ,
       tag: 'input',
