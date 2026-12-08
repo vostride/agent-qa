@@ -1,7 +1,9 @@
 // Masks a declared secret inside the values an observation holds: an element's value, its chosen
-// options, its valuetext and its valuenow, and the same in the whole tree, where every text under
-// a field node, at any depth, is masked as the field's value is. Names are left alone, because
-// they feed the identity hash, and so are the limits valuemin and valuemax.
+// options, its valuetext and its valuenow, and the same in the whole tree. There every text under
+// a field node or under a node the page read gave a value, whatever its role, is masked at any
+// depth as the value is: the node's own text, a string among its children and the text of every
+// node under it. Names are left alone, because they feed the identity hash, and so are the limits
+// valuemin and valuemax.
 
 import { FIELD_ROLES } from '@vostride/agent-qa-schema'
 import type { ElementInfo, ObservedNode, ScreenState } from '@vostride/agent-qa-schema'
@@ -62,10 +64,11 @@ function maskNode(
 ): ObservedNode {
   const { read, text, children } = node
   const attributes = read?.attributes
-  const field = underField || FIELD_ROLES.has(node.role.toLowerCase())
+  const field =
+    underField || FIELD_ROLES.has(node.role.toLowerCase()) || read?.value !== undefined
   return {
     ...node,
-    ...((field || read?.value !== undefined) && text !== undefined
+    ...(field && text !== undefined
       ? { text: redactSecretValue(text, redactor) }
       : {}),
     ...(read !== undefined

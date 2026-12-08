@@ -200,6 +200,54 @@ describe('maskObservedTree', () => {
     ])
   })
 
+  it('masks every text under a node the page read gave a value, whatever its role, and leaves its names and what is beside it as they were', () => {
+    const editor: ObservedNode = {
+      role: 'generic',
+      read: { value: 'hello\n\ns3cret' },
+      children: [
+        { role: 'paragraph', text: 'hello' },
+        { role: 'paragraph', text: 's3cret' },
+        'loose s3cret',
+        { role: 'list', children: [{ role: 'listitem', name: 'item s3cret', text: 'item s3cret' }] },
+      ],
+    }
+    const beside: ObservedNode = { role: 'paragraph', text: 'beside s3cret' }
+    const tree: ObservedNode[] = [
+      { role: 'dialog', name: 'Compose', children: [editor, beside] },
+    ]
+    const before = structuredClone(tree)
+    const freeze = (value: unknown): void => {
+      if (typeof value !== 'object' || value === null) return
+      Object.freeze(value)
+      Object.values(value).forEach(freeze)
+    }
+    freeze(tree)
+
+    expect(maskObservedTree(tree, redactor)).toEqual([
+      {
+        role: 'dialog',
+        name: 'Compose',
+        children: [
+          {
+            role: 'generic',
+            read: { value: 'hello\n\n[secret:TOKEN]' },
+            children: [
+              { role: 'paragraph', text: 'hello' },
+              { role: 'paragraph', text: '[secret:TOKEN]' },
+              'loose [secret:TOKEN]',
+              {
+                role: 'list',
+                children: [{ role: 'listitem', name: 'item s3cret', text: 'item [secret:TOKEN]' }],
+              },
+            ],
+          },
+          beside,
+        ],
+      },
+    ])
+    expect(tree).toEqual(before)
+  })
+
   it('masks the value of a number field and a slider in their read value and valuenow at every depth, and keeps their limits', () => {
     const number: ObservedNode = {
       role: 'spinbutton',
