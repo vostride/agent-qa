@@ -1232,6 +1232,34 @@ describe('a record checked against what the tree states for its node', () => {
     })
   })
 
+  it("a field whose display computes inline is taken when its value begins its printed text or its name, since Playwright prints no space after it, and the fact is in no element and no node's read", () => {
+    const inline = (tag: string, value: string, computesInline = true): NodeFacts => ({
+      ...READ,
+      tag,
+      value,
+      labels: { testId: 'field' },
+      ...(computesInline ? { inline: true } : {}),
+    })
+    const fieldOf = (node: Record<string, unknown>, facts: NodeFacts) => {
+      const { element } = bothOf(node, facts)
+      return { value: element.value, valueStatus: element.valueStatus, labels: element.labels }
+    }
+    const taken = (value: string) => ({ value, valueStatus: undefined, labels: { testId: 'field' } })
+    const refused = { value: undefined, valueStatus: 'not-read', labels: undefined }
+
+    expect([
+      fieldOf({ role: 'textbox', name: 'Weight', text: '5kg' }, inline('input', '5')),
+      fieldOf({ role: 'textbox', name: 'Weight', text: '5kg' }, inline('input', '5', false)),
+      fieldOf({ role: 'combobox', name: 'Search', text: 'shoesshoes' }, inline('textarea', 'shoes')),
+      fieldOf({ role: 'textbox', name: '5kg' }, inline('input', '5')),
+      fieldOf({ role: 'textbox', name: 'Weight', text: '5kg' }, inline('input', '7')),
+    ]).toEqual([taken('5'), refused, taken('shoes'), taken('5'), refused])
+
+    const both = bothOf({ role: 'textbox', name: 'Weight', text: '5kg' }, inline('input', '5'))
+    expect(both.read?.value).toBe('5')
+    expect(JSON.stringify(both)).not.toContain('inline')
+  })
+
   it('a record that agrees with its node is taken whole, a native open of false on a summary whose tree says expanded included', () => {
     const summary: NodeFacts = {
       ...READ,

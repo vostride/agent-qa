@@ -38,6 +38,11 @@ const EDITOR_WITH_SECRET = `<!doctype html><html><body><main>
     >made-up line two</div></div>
 </main></body></html>`
 
+const EDITOR_IN_DIALOG = `<!doctype html><html><body><main>
+  <div role="dialog" aria-label="Compose"><div contenteditable="true"><p>hello</p><p
+    >${CARD}</p></div></div>
+</main></body></html>`
+
 let adapter: WebPlatformAdapter | undefined
 
 afterEach(async () => {
@@ -160,6 +165,26 @@ describe("a field's value through the adapter and the session, when the field ha
       expect.arrayContaining(['card [secret:CARD_NUMBER]', 'made-up line two']),
     )
     expect(JSON.stringify(observation).includes(CARD)).toBe(false)
+    await expectRecaptureAgrees(page)
+  })
+
+  it('a declared secret in an editor with no field role is in no string of the whole tree, and its node reads the marker in its value', async () => {
+    const { observation, page } = await observePage(EDITOR_IN_DIALOG)
+
+    const withValue = (nodes: readonly (ObservedNode | string)[]): ObservedNode[] =>
+      nodes.flatMap((node) =>
+        typeof node === 'string'
+          ? []
+          : [...(node.read?.value !== undefined ? [node] : []), ...withValue(node.children ?? [])],
+      )
+    const [editor, ...others] = withValue(observation.fullTree ?? [])
+    expect(others).toEqual([])
+    expect(editor?.role).toBe('generic')
+    expect(editor?.read?.value).toBe('hello\n\n[secret:CARD_NUMBER]')
+    expect(textsOf(observation.fullTree ?? [])).toEqual(
+      expect.arrayContaining(['hello', '[secret:CARD_NUMBER]']),
+    )
+    expect(JSON.stringify(observation.fullTree).includes(CARD)).toBe(false)
     await expectRecaptureAgrees(page)
   })
 })

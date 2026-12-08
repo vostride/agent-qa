@@ -212,13 +212,19 @@ function printedText(node: SnapshotNode): string | undefined {
   return stringField(first)
 }
 
-// Whether a value that is not empty is what the node prints: its printed text, or the start of it
-// followed by a space, or its name where it prints no text.
-function printsValue(node: SnapshotNode, value: string): boolean {
+// Whether a value that is not empty is what the node prints. Playwright puts a space after a
+// field's value only when the element's display does not compute inline. So for an element that
+// is not inline: its printed text, or the start of it followed by a space, or its name where it
+// prints no text. For an inline one: the start of its printed text, or of its name where it prints
+// none.
+function printsValue(node: SnapshotNode, value: string, inline: boolean): boolean {
   const printed = printedText(node)
-  if (printed === undefined) return normalizedText(stringField(node.name) ?? '') === value
+  if (printed === undefined) {
+    const name = normalizedText(stringField(node.name) ?? '')
+    return inline ? name.startsWith(value) : name === value
+  }
   const text = normalizedText(printed)
-  return text === value || text.startsWith(`${value} `)
+  return text === value || text.startsWith(inline ? value : `${value} `)
 }
 
 // A record that contradicts what the tree states for its node is another element's, matched in
@@ -243,7 +249,7 @@ function contradicts(node: SnapshotNode, role: string, facts: NodeFacts): boolea
     && facts.value !== undefined
   ) {
     const value = normalizedText(facts.value)
-    if (value !== '' && !printsValue(node, value)) return true
+    if (value !== '' && !printsValue(node, value, facts.inline === true)) return true
   }
   return false
 }
