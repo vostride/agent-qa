@@ -3,11 +3,14 @@
 
 import { API } from 'typescript/unstable/sync'
 import {
+  ModifierFlags,
+  NodeFlags,
   SyntaxKind,
   isArrowFunction,
   isAsExpression,
   isCallExpression,
   isElementAccessExpression,
+  isFunctionDeclaration,
   isFunctionExpression,
   isIdentifier,
   isImportDeclaration,
@@ -21,11 +24,12 @@ import {
   isStringLiteral,
   isTemplateExpression,
   isTypeAssertion,
+  isVariableStatement,
 } from 'typescript/unstable/ast'
-import type { Expression, Node } from 'typescript/unstable/ast'
+import type { Expression, Identifier, Node, SourceFile } from 'typescript/unstable/ast'
 
 import type { ExplicitAnyPlace, ParsedProject } from '../web-no-explicit-any.js'
-import type { PageCall, PageCode, ParsedPageCalls } from '../web-page-code-owner.js'
+import type { PageCall, PageCode, PageModule, ParsedPageCalls } from '../web-page-code-owner.js'
 
 export function parseProject(tsconfigPath: string): ParsedProject {
   const api = new API({})
@@ -67,52 +71,107 @@ function unwrap(node: Expression): Expression {
   return inner
 }
 
-function pageCodeOf(node: Expression, imports: ReadonlyMap<string, string>): PageCode {
-  const code = unwrap(node)
+interface Import {
+  specifier: string
+  imported: string
+}
+
+const IMPORT_DECLARATIONS = new Set<SyntaxKind>([
+  SyntaxKind.ImportClause,
+  SyntaxKind.ImportSpecifier,
+  SyntaxKind.NamespaceImport,
+])
+
+function importsOf(source: SourceFile): Map<string, Import> {
+  const imports = new Map<string, Import>()
+  for (const statement of source.statements) {
+    if (!isImportDeclaration(statement) || !isStringLiteral(statement.moduleSpecifier)) continue
+    const specifier = statement.moduleSpecifier.text
+    const clause = statement.importClause
+    if (clause?.name) imports.set(clause.name.text, { specifier, imported: 'default' })
+    const bindings = clause?.namedBindings
+    if (bindings && isNamedImports(bindings)) {
+      for (const element of bindings.elements) {
+        const imported = (element.propertyName ?? element.name).text
+        imports.set(element.name.text, { specifier, imported })
+      }
+    } else if (bindings && isNamespaceImport(bindings)) {
+      imports.set(bindings.name.text, { specifier, imported: '*' })
+    }
+  }
+  return imports
+}
+
+function functionExports(source: SourceFile): string[] {
+  const functions: string[] = []
+  for (const statement of source.statements) {
+    if (isFunctionDeclaration(statement)) {
+      const flags = statement.modifierFlags
+      if (statement.name && flags & ModifierFlags.Export && !(flags & ModifierFlags.Default)) {
+        functions.push(statement.name.text)
+      }
+    } else if (
+      isVariableStatement(statement) &&
+      statement.modifierFlags & ModifierFlags.Export &&
+      statement.declarationList.flags & NodeFlags.Const
+    ) {
+      for (const declaration of statement.declarationList.declarations) {
+        const value = declaration.initializer && unwrap(declaration.initializer)
+        if (!isIdentifier(declaration.name) || !value) continue
+        if (isArrowFunction(value) || isFunctionExpression(value)) {
+          functions.push(declaration.name.text)
+        }
+      }
+    }
+  }
+  return functions
+}
+
+interface PendingName {
+  call: PageCall
+  identifier: Identifier
+  imports: ReadonlyMap<string, Import>
+}
+
+function pageCodeOf(code: Expression): PageCode {
   if (isArrowFunction(code) || isFunctionExpression(code)) return { kind: 'inline-function' }
   if (isStringLiteral(code)) return { kind: 'string' }
   if (isNoSubstitutionTemplateLiteral(code) || isTemplateExpression(code)) {
     return { kind: 'template' }
   }
-  if (isIdentifier(code)) {
-    const specifier = imports.get(code.text)
-    return specifier === undefined
-      ? { kind: 'name', name: code.text }
-      : { kind: 'name', name: code.text, specifier }
-  }
+  if (isIdentifier(code)) return { kind: 'name', name: code.text }
   if (isPropertyAccessExpression(code) || isElementAccessExpression(code)) {
     return { kind: 'member-read' }
   }
   return { kind: 'other' }
 }
 
+// A name is an import only when it resolves to the file's import at the call: a declaration
+// between the call and the top of the file that binds the same name shadows it.
 export function parsePageCalls(
-  tsconfigPath: string,
+  nodeProject: string,
+  pageProject: string,
   methods: Readonly<Record<string, number>>,
 ): ParsedPageCalls {
   const api = new API({})
   try {
-    const project = api.updateSnapshot({ openProject: tsconfigPath }).getProject(tsconfigPath)
-    if (!project) return { files: [], calls: [] }
+    const snapshot = api.updateSnapshot({ openProjects: [nodeProject, pageProject] })
+    const pageModules: PageModule[] = []
+    const page = snapshot.getProject(pageProject)
+    for (const file of page?.rootFiles ?? []) {
+      const source = page?.program.getSourceFile(file)
+      if (source) pageModules.push({ file, functions: functionExports(source) })
+    }
+    const project = snapshot.getProject(nodeProject)
+    if (!project) return { files: [], calls: [], pageModules }
     const files: string[] = []
     const calls: PageCall[] = []
+    const pending: PendingName[] = []
     for (const file of project.rootFiles) {
       const source = project.program.getSourceFile(file)
       if (!source) continue
       files.push(file)
-      const imports = new Map<string, string>()
-      source.forEachChild((node) => {
-        if (!isImportDeclaration(node) || !isStringLiteral(node.moduleSpecifier)) return
-        const specifier = node.moduleSpecifier.text
-        const clause = node.importClause
-        if (clause?.name) imports.set(clause.name.text, specifier)
-        const bindings = clause?.namedBindings
-        if (bindings && isNamedImports(bindings)) {
-          for (const element of bindings.elements) imports.set(element.name.text, specifier)
-        } else if (bindings && isNamespaceImport(bindings)) {
-          imports.set(bindings.name.text, specifier)
-        }
-      })
+      const imports = importsOf(source)
       const visit = (node: Node): void => {
         if (isCallExpression(node) && isPropertyAccessExpression(node.expression)) {
           const method = node.expression.name.text
@@ -121,14 +180,32 @@ export function parsePageCalls(
           if (argument) {
             const start = node.expression.name.getStart(source)
             const { line } = source.getLineAndCharacterOfPosition(start)
-            calls.push({ file, line: line + 1, method, code: pageCodeOf(argument, imports) })
+            const code = unwrap(argument)
+            const call: PageCall = { file, line: line + 1, method, code: pageCodeOf(code) }
+            calls.push(call)
+            if (isIdentifier(code)) pending.push({ call, identifier: code, imports })
           }
         }
         node.forEachChild(visit)
       }
       visit(source)
     }
-    return { files, calls }
+    const symbols =
+      pending.length === 0
+        ? []
+        : project.checker.getSymbolAtLocation(pending.map(({ identifier }) => identifier))
+    pending.forEach(({ call, identifier, imports }, index) => {
+      const declarations = symbols[index]?.declarations ?? []
+      const imported = imports.get(identifier.text)
+      if (
+        imported &&
+        declarations.length > 0 &&
+        declarations.every((declaration) => IMPORT_DECLARATIONS.has(declaration.kind))
+      ) {
+        call.code = { kind: 'name', name: identifier.text, ...imported }
+      }
+    })
+    return { files, calls, pageModules }
   } finally {
     api.close()
   }
