@@ -18,6 +18,18 @@ const NODE_TSCONFIG = JSON.stringify({
   exclude: ['src/page'],
 })
 
+const PAGE_TSCONFIG_FILE = 'packages/web/src/page/tsconfig.json'
+const PAGE_TSCONFIG = JSON.stringify({
+  compilerOptions: {
+    target: 'ES2022',
+    module: 'NodeNext',
+    strict: true,
+    noEmit: true,
+    lib: ['ES2022', 'DOM'],
+  },
+  include: ['.'],
+})
+
 function source(lines: string[]): string {
   return [...lines, ''].join('\n')
 }
@@ -31,6 +43,14 @@ function offender(file: string, line: number, method: string, what: string): str
 
 function notImported(name: string): string {
   return `${name}, which the file does not import from the page folder`
+}
+
+function notAFunction(name: string, module: string): string {
+  return `${name}, which is not a function that ${module} declares and exports`
+}
+
+function noPageModule(name: string): string {
+  return `${name}, which is imported from the page folder, where no page module was read`
 }
 
 const CHECKED_NOTHING =
@@ -52,6 +72,7 @@ function webProject(files: Record<string, string>): string {
   const root = tempRoot()
   const all = {
     'packages/web/tsconfig.json': NODE_TSCONFIG,
+    [PAGE_TSCONFIG_FILE]: PAGE_TSCONFIG,
     'packages/web/src/page/title.ts': 'export function readTitle() {\n  return 1\n}\n',
     ...files,
   }
@@ -118,11 +139,132 @@ describe('a page call of the web package is handed a function from the page fold
       ]),
       'packages/web/src/sub/nested.ts': source([
         "import * as titles from '../page/title.js'",
-        'export const read = (page) => page.evaluate(titles)',
+        'export const read = (page) => page.evaluate(titles.readTitle)',
       ]),
     })
 
     expect(offendersOf(root)).toEqual([])
+  })
+
+  it('does not report a function a page module declares and exports, under its own name or renamed with as, or a const initialised with an arrow function or a function expression', () => {
+    const root = webProject({
+      'packages/web/src/page/readers.ts': source([
+        'export const readArrow = () => 1',
+        'export const readExpression = function () {',
+        '  return 1',
+        '}',
+      ]),
+      [NODE_FILE]: source([
+        "import { readTitle, readTitle as titleOf } from './page/title.js'",
+        "import { readArrow, readExpression as expressionOf } from './page/readers.js'",
+        'export async function read(page) {',
+        '  await page.evaluate(readTitle)',
+        '  await page.evaluate(titleOf)',
+        '  await page.evaluate(readArrow)',
+        '  await page.evaluate(expressionOf)',
+        '}',
+      ]),
+    })
+
+    expect(offendersOf(root)).toEqual([])
+  })
+
+  it('reports a name that shadows a page-folder import: a const, a parameter, a destructured binding and a function declared later in the same body, and not the import outside them', () => {
+    const root = webProject({
+      [NODE_FILE]: source([
+        "import { readTitle } from './page/title.js'",
+        'export async function constant(page) {',
+        '  const readTitle = () => document.cookie',
+        '  return page.evaluate(readTitle)',
+        '}',
+        'export async function parameter(page, readTitle) {',
+        '  return page.evaluate(readTitle)',
+        '}',
+        'export async function destructured(page, { readTitle }) {',
+        '  return page.evaluate(readTitle)',
+        '}',
+        'export async function hoisted(page) {',
+        '  await page.evaluate(readTitle)',
+        '  function readTitle() {',
+        '    return document.cookie',
+        '  }',
+        '}',
+        'export const outside = (page) => page.evaluate(readTitle)',
+      ]),
+    })
+
+    expect(offendersOf(root)).toEqual([
+      offender(NODE_FILE, 4, 'evaluate', notImported('readTitle')),
+      offender(NODE_FILE, 7, 'evaluate', notImported('readTitle')),
+      offender(NODE_FILE, 10, 'evaluate', notImported('readTitle')),
+      offender(NODE_FILE, 13, 'evaluate', notImported('readTitle')),
+    ])
+  })
+
+  it('reports a page-folder import that is not a function the page module declares and exports: a string, a template, a let, a class, an enum, a default, a re-export and a namespace handed bare', () => {
+    const codes = 'packages/web/src/page/codes.ts'
+    const title = 'packages/web/src/page/title.ts'
+    const root = webProject({
+      [codes]: source([
+        "export const TITLE_CODE = 'document.title'",
+        "export const TEMPLATE_CODE = `document.${'title'}`",
+        'export let readLater = () => 1',
+        'export class Reader {}',
+        'export enum Kind {',
+        '  Title,',
+        '}',
+        'export default function readDefault() {',
+        '  return 1',
+        '}',
+        "export { readTitle as readAgain } from './title.js'",
+      ]),
+      [NODE_FILE]: source([
+        'import readDefault, {',
+        '  Kind,',
+        '  Reader,',
+        '  TEMPLATE_CODE,',
+        '  TITLE_CODE,',
+        '  readAgain,',
+        '  readLater,',
+        "} from './page/codes.js'",
+        "import * as titles from './page/title.js'",
+        'export async function read(page) {',
+        '  await page.evaluate(TITLE_CODE)',
+        '  await page.evaluate(TEMPLATE_CODE)',
+        '  await page.evaluate(readLater)',
+        '  await page.evaluate(Reader)',
+        '  await page.evaluate(Kind)',
+        '  await page.evaluate(readDefault)',
+        '  await page.evaluate(readAgain)',
+        '  await page.evaluate(titles)',
+        '}',
+      ]),
+    })
+
+    expect(offendersOf(root)).toEqual([
+      offender(NODE_FILE, 11, 'evaluate', notAFunction('TITLE_CODE', codes)),
+      offender(NODE_FILE, 12, 'evaluate', notAFunction('TEMPLATE_CODE', codes)),
+      offender(NODE_FILE, 13, 'evaluate', notAFunction('readLater', codes)),
+      offender(NODE_FILE, 14, 'evaluate', notAFunction('Reader', codes)),
+      offender(NODE_FILE, 15, 'evaluate', notAFunction('Kind', codes)),
+      offender(NODE_FILE, 16, 'evaluate', notAFunction('readDefault', codes)),
+      offender(NODE_FILE, 17, 'evaluate', notAFunction('readAgain', codes)),
+      offender(NODE_FILE, 18, 'evaluate', notAFunction('titles', title)),
+    ])
+  })
+
+  it('reports a page-folder import when no page module was read', () => {
+    const root = webProject({
+      [NODE_FILE]: source([
+        "import { readTitle } from './page/title.js'",
+        'export const read = (page) => page.evaluate(readTitle)',
+      ]),
+    })
+    rmSync(join(root, PAGE_TSCONFIG_FILE))
+
+    expect(offendersOf(root)).toEqual([
+      offender(NODE_FILE, 2, 'evaluate', noPageModule('readTitle')),
+    ])
   })
 
   it('reads the five first-argument methods at their first argument and the two selector methods at their second', () => {
@@ -176,7 +318,12 @@ describe('a page call of the web package is handed a function from the page fold
         file: NODE_FILE,
         line: 9,
         method: 'evaluate',
-        code: { kind: 'name', name: 'readTitle', specifier: './page/title.js' },
+        code: {
+          kind: 'name',
+          name: 'readTitle',
+          specifier: './page/title.js',
+          imported: 'readTitle',
+        },
       },
     ])
     expect(findWebPageCodeOffenders(scan)).toEqual([])
@@ -203,42 +350,53 @@ describe('a page call of the web package is handed a function from the page fold
 
     expect(offendersOf(tempRoot())).toEqual([CHECKED_NOTHING])
     expect(offendersOf(empty)).toEqual([CHECKED_NOTHING])
-    expect(findWebPageCodeOffenders({ files: [NODE_FILE], calls: [] })).toEqual([CHECKED_NOTHING])
+    expect(findWebPageCodeOffenders({ files: [NODE_FILE], calls: [], pageModules: [] })).toEqual([
+      CHECKED_NOTHING,
+    ])
   })
 
-  it('decides each call of a scan it is handed by what its code argument is and where a name is imported from', () => {
+  it('decides each call of a scan it is handed by what its code argument is, where a name is imported from and what the page module it names exports', () => {
     const nested = 'packages/web/src/sub/reader.ts'
-    expect(
-      findWebPageCodeOffenders({
-        files: [NODE_FILE, nested],
-        calls: [
-          { file: NODE_FILE, line: 2, method: 'evaluate', code: { kind: 'member-read' } },
-          { file: NODE_FILE, line: 3, method: 'evaluate', code: { kind: 'other' } },
-          {
-            file: nested,
-            line: 4,
-            method: '$eval',
-            code: { kind: 'name', name: 'readTitle', specifier: '../page/title.js' },
-          },
-          {
-            file: nested,
-            line: 5,
-            method: 'evaluate',
-            code: { kind: 'name', name: 'readTitle', specifier: './page/title.js' },
-          },
-          {
-            file: nested,
-            line: 6,
-            method: 'evaluate',
-            code: { kind: 'name', name: 'readTitle', specifier: '@vostride/agent-qa-web/page' },
-          },
-        ],
-      }),
-    ).toEqual([
+    const title = 'packages/web/src/page/title.ts'
+    const pageName = (specifier: string, imported: string) => ({
+      kind: 'name' as const,
+      name: 'readTitle',
+      specifier,
+      imported,
+    })
+    const calls = [
+      { file: NODE_FILE, line: 2, method: 'evaluate', code: { kind: 'member-read' as const } },
+      { file: NODE_FILE, line: 3, method: 'evaluate', code: { kind: 'other' as const } },
+      { file: nested, line: 4, method: '$eval', code: pageName('../page/title.js', 'readTitle') },
+      { file: nested, line: 5, method: 'evaluate', code: pageName('./page/title.js', 'readTitle') },
+      {
+        file: nested,
+        line: 6,
+        method: 'evaluate',
+        code: pageName('@vostride/agent-qa-web/page', 'readTitle'),
+      },
+      { file: nested, line: 7, method: 'evaluate', code: pageName('../page/title.js', 'TITLE') },
+      { file: nested, line: 8, method: 'evaluate', code: pageName('../page/gone.js', 'readTitle') },
+      {
+        file: nested,
+        line: 9,
+        method: 'evaluate',
+        code: { kind: 'name' as const, name: 'readTitle', specifier: '../page/title.js' },
+      },
+    ]
+    const pageModules = [{ file: title, functions: ['readTitle'] }]
+
+    expect(findWebPageCodeOffenders({ files: [NODE_FILE, nested], calls, pageModules })).toEqual([
       offender(NODE_FILE, 3, 'evaluate', 'an expression that is neither'),
       offender(nested, 5, 'evaluate', notImported('readTitle')),
       offender(nested, 6, 'evaluate', notImported('readTitle')),
+      offender(nested, 7, 'evaluate', notAFunction('readTitle', title)),
+      offender(nested, 8, 'evaluate', notAFunction('readTitle', 'a page module')),
+      offender(nested, 9, 'evaluate', notAFunction('readTitle', title)),
     ])
+    expect(
+      findWebPageCodeOffenders({ files: [nested], calls: calls.slice(2, 3), pageModules: [] }),
+    ).toEqual([offender(nested, 4, '$eval', noPageModule('readTitle'))])
   })
 
   it("reads the real web package's Node-side sources and reports nothing", () => {
