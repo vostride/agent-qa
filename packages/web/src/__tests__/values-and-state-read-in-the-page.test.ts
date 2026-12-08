@@ -600,6 +600,42 @@ second</textarea>
     expect(serialized).not.toContain('plain-twin')
     expect(serialized).not.toContain('made-up-four')
   })
+
+  it('a field whose display computes inline, with content printed right after its value, reads its value, its labels and its state, twice running', async () => {
+    const pages = [
+      {
+        body: `<style>.k{all:unset}.k::after{content:"kg"}</style>
+          <input class="k" aria-label="Weight" value="5" data-testid="w">`,
+        role: 'textbox',
+        name: 'Weight',
+        field: { value: '5', labels: { testId: 'w', ariaLabel: 'Weight' }, state: SHOWN },
+      },
+      {
+        body: `<textarea style="all:unset" role="combobox" aria-label="Search" data-testid="q">shoes</textarea>`,
+        role: 'combobox',
+        name: 'Search',
+        field: { value: 'shoes', labels: { testId: 'q', ariaLabel: 'Search' }, state: SHOWN },
+      },
+    ]
+
+    const tab = await open('')
+    const seen = []
+    const expected = []
+    for (const { body, role, name, field } of pages) {
+      await tab.setContent(
+        `<!doctype html><html><head><meta charset="utf-8"></head><body>${body}</body></html>`,
+      )
+      for (const observation of ['first', 'second']) {
+        const read = await observeTree(tab, BOUNDS)
+        const { value, labels, state } = find(read.nodes, role, name)
+        seen.push({ observation, name, field: { value, labels, state } })
+        expected.push({ observation, name, field })
+        expect(JSON.stringify({ nodes: read.nodes, fullTree: read.fullTree }))
+          .not.toContain('"inline"')
+      }
+    }
+    expect(seen).toEqual(expected)
+  })
 })
 
 describe('an element Playwright leaves out of its tree gives a node nothing, on every observation', () => {

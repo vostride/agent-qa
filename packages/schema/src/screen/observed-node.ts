@@ -1,8 +1,10 @@
 import type { BoundingBox } from '../primitives/bounding-box'
 import type { ElementLabels, ElementState, SelectedOption, ValueStatus } from './element-info'
 
-// The field roles. Every string Playwright prints under a field node, at any depth, is the field
-// element's own: its value, a password's included, or its content, such as an editor's lines.
+// The roles of a field. Playwright prints a field's value, a password's included, and its content
+// as strings under its node, and a string under it can also be an owned element's, a kept node's
+// or a child frame's. Each reader says how far under the node it reaches: the web reader stops at
+// the next kept node, the mask goes to every depth.
 export const FIELD_ROLES: ReadonlySet<string> = new Set([
   'textbox',
   'searchbox',

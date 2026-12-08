@@ -51,6 +51,9 @@ export interface NodeFacts {
   indeterminate?: boolean
   selected?: boolean
   open?: boolean
+  // An input or a textarea whose display computes inline. Only the check of a record against its
+  // node reads it.
+  inline?: boolean
 }
 
 interface FrameReadCount {
@@ -136,6 +139,8 @@ function factsOf(record: object): NodeFacts {
     const flag = coerceBoolean(field(key))
     if (flag !== undefined) facts[key] = flag
   }
+  const inline = coerceBoolean(field('inline'))
+  if (inline !== undefined) facts.inline = inline
   return facts
 }
 

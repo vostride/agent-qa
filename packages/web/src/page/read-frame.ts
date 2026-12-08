@@ -55,6 +55,9 @@ export interface FrameRecord {
   indeterminate?: boolean
   selected?: boolean
   open?: boolean
+  // An input or a textarea whose display computes inline: Playwright prints no space after its
+  // value.
+  inline?: boolean
 }
 
 // One record per payload node, in order, and null for a node the walk could not match; with a
@@ -177,6 +180,9 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     if (input && (input.type === 'checkbox' || input.type === 'radio')) {
       record.checked = input.checked
       record.indeterminate = input.indeterminate
+    }
+    if ((input || el instanceof HTMLTextAreaElement) && style.display === 'inline') {
+      record.inline = true
     }
     if (el instanceof HTMLOptionElement) record.selected = el.selected
     if (el instanceof HTMLDetailsElement) record.open = el.open
