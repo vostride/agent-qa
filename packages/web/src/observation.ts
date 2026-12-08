@@ -40,10 +40,11 @@ export async function takeSnapshot(page: Page, options: SnapshotOptions = {}): P
   }
 }
 
-// The observation's tree: the snapshot with boxes, one page read per frame, one more call for each
-// kept node that has a native ref, no box and nothing located inside it, and the reader, with the
-// read's count per frame beside it. A page read that fails leaves its nodes unread; only the
-// snapshot throws.
+// The observation's tree: the snapshot with boxes, one page read per frame and the reader, with the
+// read's count per frame beside it. The read makes one more call, a lookup by its own ref, for each
+// kept node with a native ref and no box that it left without an element: one that has nothing
+// located inside it, and one the walk could not place through a located descendant. A page read
+// that fails leaves its nodes unread; only the snapshot throws.
 export async function observeTree(
   page: Page,
   options: Pick<SnapshotOptions, 'timeoutMs' | 'retryTimeoutMs'> = {},
