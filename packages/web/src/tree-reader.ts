@@ -2,7 +2,7 @@
 // state, the native ref and the bounds come from fields, never from text the page wrote.
 
 import type { InterimNode } from '@vostride/agent-qa-ctrl'
-import type { ElementState, ObservedNode } from '@vostride/agent-qa-schema'
+import { FIELD_ROLES, type ElementState, type ObservedNode } from '@vostride/agent-qa-schema'
 import type { NodeFacts } from './enrichment.js'
 
 const INTERACTIVE_ROLES = new Set([
@@ -92,11 +92,6 @@ function attributesOf(node: SnapshotNode, ref: string | undefined): Record<strin
 
 // Roles a value can be read for: without the page's read such a node's value is not read.
 const VALUE_ROLES = new Set(['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider', 'listbox'])
-
-// The field roles. Every string Playwright prints under a field, down to the next kept node, is
-// the field element's own: its value, a password's included, its pseudo-elements' content, and
-// the text of its child elements, the lines of an editor among them.
-const FIELD_ROLES = new Set(['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider'])
 
 const LIMIT_KEYS = ['valuenow', 'valuemin', 'valuemax'] as const
 

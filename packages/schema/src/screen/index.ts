@@ -5,6 +5,7 @@ export { distilledScreenStateDigest, type DistilledScreenStateInput } from './di
 export type { ElementBounds, ScrollContext } from './element-bounds'
 export type { ElementInfo, ElementState, ElementLabels, ElementHierarchy } from './element-info'
 export type { SelectedOption, ValueStatus } from './element-info'
+export { FIELD_ROLES } from './observed-node'
 export type { ObservedNode } from './observed-node'
 export type { ScreenState } from './screen-state'
 export type { ScreenStateMetadata, ScreenStateMetadataBase } from './metadata'

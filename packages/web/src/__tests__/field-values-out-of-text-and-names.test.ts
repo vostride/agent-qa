@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { Page } from 'playwright-core'
 import { createCtrlSession, SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import type { CtrlObservation } from '@vostride/agent-qa-ctrl'
-import type { ElementInfo } from '@vostride/agent-qa-schema'
+import type { ElementInfo, ObservedNode } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
 import { observeTree, recaptureTree } from '../observation.js'
 
@@ -31,6 +31,11 @@ const EDITOR_LINES = `<!doctype html><html><body><main>
     >made-up line two</div></div></td></tr></table>
   <div role="textbox" aria-label="Notes" contenteditable="true"><p>made-up para one</p><p
     >made-up para two</p></div>
+</main></body></html>`
+
+const EDITOR_WITH_SECRET = `<!doctype html><html><body><main>
+  <div role="textbox" aria-label="Notes" contenteditable="true"><div>card ${CARD}</div><div
+    >made-up line two</div></div>
 </main></body></html>`
 
 let adapter: WebPlatformAdapter | undefined
@@ -73,6 +78,15 @@ function wrappers(elements: readonly ElementInfo[]) {
   return elements
     .filter((element) => element.role === 'row' || element.role === 'cell')
     .map(({ role, name }) => ({ role, name }))
+}
+
+// Every text of the whole tree: each node's own and each string under a node, at every depth.
+function textsOf(nodes: readonly (ObservedNode | string)[]): string[] {
+  return nodes.flatMap((node) =>
+    typeof node === 'string'
+      ? [node]
+      : [...(node.text !== undefined ? [node.text] : []), ...textsOf(node.children ?? [])],
+  )
 }
 
 // The re-capture before dispatch gives every node the role, name and text the observation gives.
@@ -134,6 +148,18 @@ describe("a field's value through the adapter and the session, when the field ha
       { role: 'row', name: '' },
       { role: 'cell', name: '' },
     ])
+    await expectRecaptureAgrees(page)
+  })
+
+  it('a declared secret in a contenteditable textbox written as lines is masked in its value and in every line of the whole tree', async () => {
+    const { observation, page } = await observePage(EDITOR_WITH_SECRET)
+
+    const notes = one(observation.state.elements, 'textbox', 'Notes')
+    expect(notes.value).toBe('card [secret:CARD_NUMBER]\nmade-up line two')
+    expect(textsOf(observation.fullTree ?? [])).toEqual(
+      expect.arrayContaining(['card [secret:CARD_NUMBER]', 'made-up line two']),
+    )
+    expect(JSON.stringify(observation).includes(CARD)).toBe(false)
     await expectRecaptureAgrees(page)
   })
 })

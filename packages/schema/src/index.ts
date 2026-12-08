@@ -40,6 +40,7 @@ export {
   distilledScreenStateDigest,
   isToggleElement,
   TOGGLE_ROLES,
+  FIELD_ROLES,
 } from './screen/index'
 export type { DistilledScreenStateInput } from './screen/index'
 export type { ElementBounds, ScrollContext } from './screen/index'
