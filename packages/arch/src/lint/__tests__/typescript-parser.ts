@@ -177,7 +177,7 @@ export function parsePageCalls(
         source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1
       const visit = (node: Node): void => {
         const callee = isCallExpression(node) ? unwrap(node.expression) : undefined
-        if (callee && isPropertyAccessExpression(callee)) {
+        if (isCallExpression(node) && callee && isPropertyAccessExpression(callee)) {
           callees.add(callee)
           const method = callee.name.text
           const position = Object.hasOwn(methods, method) ? methods[method] : undefined
