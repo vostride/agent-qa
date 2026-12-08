@@ -252,11 +252,73 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
   const boxesEqual = (a: ReadFrameBox | null, b: ReadFrameBox): boolean =>
     a !== null && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
 
-  // Every unrendered element has the all-zero box, so it locates nothing. Playwright leaves an
-  // element whose visibility is hidden out of its tree, so it is no node's element.
+  // An element with display:none, or inside one, has the all-zero box and locates nothing. Content
+  // of a closed details, content under content-visibility:hidden, which hidden="until-found" uses,
+  // and an element with visibility:hidden or collapse keep a real box, where the next shown element
+  // starts, though Playwright leaves them out of its tree. Chromium lays a closed details' content
+  // out only once its geometry is asked for, so the first rectangle read of it can be all zero and
+  // the next a real one. A candidate is therefore taken only when Playwright's own test keeps it.
   const located = (box: ReadFrameBox | null): box is ReadFrameBox =>
     box !== null && (box.x !== 0 || box.y !== 0 || box.width !== 0 || box.height !== 0)
-  const shown = (q: number): boolean => getComputedStyle(order[q]).visibility !== 'hidden'
+
+  const styles = new Map<Element, CSSStyleDeclaration>()
+  const styleOf = (el: Element): CSSStyleDeclaration => {
+    let style = styles.get(el)
+    if (!style) {
+      style = getComputedStyle(el)
+      styles.set(el, style)
+    }
+    return style
+  }
+  const styleVisible = (el: Element): boolean =>
+    el.checkVisibility() && styleOf(el).visibility === 'visible'
+  const range = document.createRange()
+  const textShown = (node: Node): boolean => {
+    range.selectNode(node)
+    const r = range.getBoundingClientRect()
+    return r.width > 0 && r.height > 0
+  }
+  // A display:contents element has no box: it is kept by what its direct children are.
+  const someChild = (el: Element, keeps: (child: Element) => boolean): boolean => {
+    for (let child = el.firstChild; child; child = child.nextSibling) {
+      if (child instanceof Element && keeps(child)) return true
+      if (child.nodeType === Node.TEXT_NODE && textShown(child)) return true
+    }
+    return false
+  }
+  const underHidden = new Map<Element, boolean>()
+  const inHiddenSubtree = (el: Element): boolean => {
+    const known = underHidden.get(el)
+    if (known !== undefined) return known
+    let hidden = (el.parentElement?.shadowRoot != null && !el.assignedSlot)
+      || styleOf(el).display === 'none'
+      || el.getAttribute('aria-hidden')?.toLowerCase() === 'true'
+    if (!hidden) {
+      const parent = el.parentElement
+        ?? (el.parentNode instanceof ShadowRoot ? el.parentNode.host : null)
+      if (parent) hidden = inHiddenSubtree(parent)
+    }
+    underHidden.set(el, hidden)
+    return hidden
+  }
+  const hiddenForAria = (el: Element): boolean => {
+    if (['STYLE', 'SCRIPT', 'NOSCRIPT', 'TEMPLATE'].includes(el.tagName.toUpperCase())) return true
+    const slot = el.nodeName === 'SLOT'
+    if (styleOf(el).display === 'contents' && !slot) {
+      return !someChild(el, (child) => !hiddenForAria(child))
+    }
+    const optionInSelect = el.nodeName === 'OPTION' && el.closest('select') !== null
+    if (!optionInSelect && !slot && !styleVisible(el)) return true
+    return inHiddenSubtree(el)
+  }
+  const boxVisible = (el: Element): boolean => {
+    if (styleOf(el).display === 'contents') return someChild(el, boxVisible)
+    if (!styleVisible(el)) return false
+    const r = el.getBoundingClientRect()
+    return r.width > 0 && r.height > 0
+  }
+  // Playwright's ai-mode tree keeps an element not hidden for aria or visible by its box.
+  const kept = (q: number): boolean => !hiddenForAria(order[q]) || boxVisible(order[q])
 
   // When the element fits only because no tag gives the role, an element inside it with its box
   // could be the node instead: Playwright leaves a wrapper out of its tree. One that carries the
@@ -266,7 +328,7 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     if (Object.hasOwn(TAGS, role) || hasRole(role, order[q])) return q
     const inside: number[] = []
     for (let r = q + 1; r < ends[q]; r++) {
-      if (sameBox(r, box) && fits(role, order[r]) && shown(r)) inside.push(r)
+      if (sameBox(r, box) && fits(role, order[r]) && kept(r)) inside.push(r)
     }
     const explicit = inside.find((r) => hasRole(role, order[r]))
     if (explicit !== undefined) return explicit
@@ -275,8 +337,8 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     return inside.length > following ? -1 : q
   }
 
-  // A node takes the next element, at or after the last match, with its box, a fitting tag and
-  // a visibility that is not hidden; a node whose box is all zero takes none.
+  // A node takes the next element, at or after the last match, with its box and a fitting tag that
+  // Playwright's tree keeps; a node whose box is all zero takes none.
   let pointer = 0
   const matched: (Element | null)[] = []
   payload.nodes.forEach((node, i) => {
@@ -284,7 +346,7 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     const box = node.box
     if (located(box)) {
       for (let q = pointer; q < order.length; q++) {
-        if (sameBox(q, box) && fits(node.role, order[q]) && shown(q)) {
+        if (sameBox(q, box) && fits(node.role, order[q]) && kept(q)) {
           const at = settle(q, i, node.role, box)
           if (at >= 0) {
             found = order[at]
@@ -298,8 +360,9 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
   })
 
   // A node with no box, a display:contents element, is the element around its first located
-  // descendant's that is display:contents and fits its role, ancestry read from the walk's own
-  // tree. Its own element is always among those, so more than one leaves it to its own ref.
+  // descendant's that is display:contents, fits its role and is kept by Playwright's tree, ancestry
+  // read from the walk's own tree. Its own element is always among those, so more than one leaves
+  // it to its own ref.
   const place = new Map<Element, number>()
   order.forEach((el, q) => place.set(el, q))
   payload.nodes.forEach((node, i) => {
@@ -313,7 +376,7 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
         ends[q] > p
         && getComputedStyle(order[q]).display === 'contents'
         && fits(node.role, order[q])
-        && shown(q)
+        && kept(q)
       ) {
         around.push(q)
       }

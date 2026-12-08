@@ -602,6 +602,121 @@ second</textarea>
   })
 })
 
+describe('an element Playwright leaves out of its tree gives a node nothing, on every observation', () => {
+  it('the boxes after ticked ones inside a closed details read their own checked and data-testid, twice running', async () => {
+    const tab = await open(`
+      <style>.row{display:flex;gap:8px;height:28px;align-items:center}</style>
+      <details><summary>Experimental</summary>
+        <div class="row"><input type="checkbox" id="a" data-testid="exp-a" checked><label for="a">Fast mode</label></div>
+        <div class="row"><input type="checkbox" id="b" data-testid="exp-b" checked><label for="b">Beta sync</label></div>
+      </details>
+      <div class="row"><input type="checkbox" id="c" data-testid="email-me"><label for="c">Email me</label></div>
+      <div class="row"><input type="checkbox" id="d" data-testid="sms-me"><label for="d">Text me</label></div>`)
+
+    for (const observation of ['first', 'second']) {
+      const { nodes } = await observeTree(tab, BOUNDS)
+      const boxes = [find(nodes, 'checkbox', 'Email me'), find(nodes, 'checkbox', 'Text me')]
+      expect({
+        observation,
+        boxes: boxes.map(({ state, labels }) => ({
+          checked: state?.checked,
+          testId: labels?.testId,
+        })),
+      }).toEqual({
+        observation,
+        boxes: [{ checked: false, testId: 'email-me' }, { checked: false, testId: 'sms-me' }],
+      })
+    }
+  })
+
+  it('the fields after filled ones inside a closed details read their own value and data-testid, twice running', async () => {
+    const tab = await open(`
+      <style>.field{margin:0 0 12px} .field label{display:block} .field input{width:240px}</style>
+      <form>
+        <details><summary>Billing address (optional)</summary>
+          <div class="field"><label for="street">Street</label><input type="text" id="street" data-testid="street" value="12 Hidden Lane"></div>
+          <div class="field"><label for="city">City</label><input type="text" id="city" data-testid="city" value="Pune"></div>
+        </details>
+        <div class="field"><label for="email">Email</label><input type="text" id="email" data-testid="email"></div>
+        <div class="field"><label for="phone">Phone</label><input type="text" id="phone" data-testid="phone" value="555"></div>
+      </form>`)
+
+    for (const observation of ['first', 'second']) {
+      const { nodes } = await observeTree(tab, BOUNDS)
+      const fields = [find(nodes, 'textbox', 'Email'), find(nodes, 'textbox', 'Phone')]
+      expect({
+        observation,
+        fields: fields.map(({ value, labels }) => ({ value, testId: labels?.testId })),
+      }).toEqual({
+        observation,
+        fields: [{ value: '', testId: 'email' }, { value: '555', testId: 'phone' }],
+      })
+    }
+  })
+
+  it('a button after an expanded one hidden until-found reads its own expanded, twice running', async () => {
+    const tab = await open(`
+      <div hidden="until-found"><button aria-expanded="true" data-testid="hidden-menu">Menu</button></div>
+      <button aria-expanded="false" data-testid="menu">Menu</button>`)
+
+    for (const observation of ['first', 'second']) {
+      const { nodes } = await observeTree(tab, BOUNDS)
+      const { state, labels } = find(nodes, 'button', 'Menu')
+      expect({ observation, expanded: state?.expanded, testId: labels?.testId }).toEqual({
+        observation,
+        expanded: false,
+        testId: 'menu',
+      })
+    }
+  })
+
+  it('a collapse twin stacked on a password field gives it neither its value nor its label, twice running', async () => {
+    // The password is made up.
+    const at = 'position:absolute;left:0;top:0;width:200px;height:30px;margin:0;border:0;padding:0'
+    const tab = await open(`
+      <div style="position:relative;height:40px">
+        <input aria-label="Shown" type="text" value="plain-twin" style="${at};visibility:collapse">
+        <input aria-label="Password" type="password" value="made-up-five" style="${at}">
+      </div>`)
+
+    for (const observation of ['first', 'second']) {
+      const read = await observeTree(tab, BOUNDS)
+      expect({ observation, field: find(read.nodes, 'textbox', 'Password') }).toEqual({
+        observation,
+        field: {
+          role: 'textbox',
+          name: 'Password',
+          valueStatus: 'withheld',
+          holdsValue: true,
+          state: SHOWN,
+          labels: { ariaLabel: 'Password' },
+        },
+      })
+      const serialized = JSON.stringify({ nodes: read.nodes, fullTree: read.fullTree })
+      expect(serialized).not.toContain('plain-twin')
+      expect(serialized).not.toContain('made-up-five')
+    }
+  })
+
+  it('a display:contents button after the same button inside a closed details reads its own data-testid and pressed, twice running', async () => {
+    const tab = await open(`
+      <details><summary>More</summary>
+        <button style="display:contents" data-testid="hidden-go" aria-pressed="true"><svg width="16" height="16" role="img" aria-label="Go"></svg></button>
+      </details>
+      <button style="display:contents" data-testid="go" aria-pressed="false"><svg width="16" height="16" role="img" aria-label="Go"></svg></button>`)
+
+    for (const observation of ['first', 'second']) {
+      const { nodes } = await observeTree(tab, BOUNDS)
+      const { state, labels } = find(nodes, 'button', 'Go')
+      expect({ observation, pressed: state?.pressed, testId: labels?.testId }).toEqual({
+        observation,
+        pressed: false,
+        testId: 'go',
+      })
+    }
+  })
+})
+
 describe('a node with a native ref and no box of its own', () => {
   it('a display:contents control whose content is text only reads its own labels, its enabled and the visible of an element with no box', async () => {
     const tab = await open(`
