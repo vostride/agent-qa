@@ -10,16 +10,17 @@
 // import handed bare and any other expression are reported, and so is every page-folder import
 // when no page module was read.
 // A call is read whatever wraps its callee: parentheses, a type assertion or a non-null
-// assertion. A page-call method read without calling it (through call, apply or bind, kept in a
-// variable or handed on) is reported where it is read, since what the page is then handed cannot
-// be seen. The rule knows the page-call methods by name and does not resolve a call's receiver,
-// so a member of that name on any object counts. It does not see code that reaches the page by
-// another door (a CDP command's parameters, addScriptTag, a page's content, a route's body), what
-// a member read handed to a page call holds, a method taken by destructuring or by a computed
-// member name, a bare function, whether a page-folder function holds everything it uses in its
-// own body, or any source outside the web package's Node-side program, its scripts folder
-// included. The parser is handed in: this package declares no external dependency, so its
-// sources import no compiler.
+// assertion. A spread at or before the code argument's position is reported, since it hides what
+// the page is handed; one after it changes nothing. A page-call method read without calling it
+// (through call, apply or bind, kept in a variable or handed on) is reported where it is read,
+// since what the page is then handed cannot be seen. The rule knows the page-call methods by name
+// and does not resolve a call's receiver, so a member of that name on any object counts. It does
+// not see code that reaches the page by another door (a CDP command's parameters, addScriptTag, a
+// page's content, a route's body), what a member read handed to a page call holds, a method taken
+// by destructuring or by a computed member name, a bare function, whether a page-folder function
+// holds everything it uses in its own body, or any source outside the web package's Node-side
+// program, its scripts folder included. The parser is handed in: this package declares no
+// external dependency, so its sources import no compiler.
 
 import { join, posix, relative } from 'node:path'
 
@@ -49,6 +50,7 @@ export type PageCode =
   | { kind: 'name'; name: string; specifier?: string; imported?: string }
   | { kind: 'member-read' }
   | { kind: 'method-read' }
+  | { kind: 'spread' }
   | { kind: 'other' }
 
 export interface PageCall {
@@ -137,22 +139,33 @@ function nameProblem(
   return `${code.name}, which is not a function that ${owner} declares and exports`
 }
 
-function handedWhat(call: PageCall, pageModules: readonly PageModule[]): string | undefined {
+// What is wrong with a page call, or undefined when nothing is.
+function offenceOf(call: PageCall, pageModules: readonly PageModule[]): string | undefined {
   const { code } = call
+  const at = `${call.file}:${call.line}`
+  const hands = (what: string): string => `${at} hands ${call.method}() ${what}`
   switch (code.kind) {
     case 'member-read':
-    case 'method-read':
       return undefined
-    case 'name':
-      return nameProblem(call, code, pageModules)
+    case 'method-read':
+      return (
+        `${at} reads ${call.method} without calling it,` +
+        ' so what the page is handed cannot be seen'
+      )
+    case 'name': {
+      const problem = nameProblem(call, code, pageModules)
+      return problem === undefined ? undefined : hands(problem)
+    }
     case 'inline-function':
-      return 'an inline function'
+      return hands('an inline function')
     case 'string':
-      return 'a string'
+      return hands('a string')
     case 'template':
-      return 'a template'
+      return hands('a template')
+    case 'spread':
+      return hands('a spread, which hides what the page is handed')
     case 'other':
-      return 'an expression that is neither'
+      return hands('an expression that is neither')
   }
 }
 
@@ -162,18 +175,10 @@ export function findWebPageCodeOffenders(scan: WebPageCodeScan): string[] {
   }
   const offenders: string[] = []
   for (const call of scan.calls) {
-    if (call.code.kind === 'method-read') {
-      offenders.push(
-        `${RULE}: ${call.file}:${call.line} reads ${call.method} without calling it, so what the` +
-          ' page is handed cannot be seen;' +
-          ' code that runs in the page is a function imported from packages/web/src/page',
-      )
-      continue
-    }
-    const what = handedWhat(call, scan.pageModules)
-    if (what === undefined) continue
+    const offence = offenceOf(call, scan.pageModules)
+    if (offence === undefined) continue
     offenders.push(
-      `${RULE}: ${call.file}:${call.line} hands ${call.method}() ${what};` +
+      `${RULE}: ${offence};` +
         ' code that runs in the page is a function imported from packages/web/src/page',
     )
   }

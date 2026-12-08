@@ -61,6 +61,8 @@ function noPageModule(name: string): string {
   return `${name}, which is imported from the page folder, where no page module was read`
 }
 
+const HIDDEN_BY_SPREAD = 'a spread, which hides what the page is handed'
+
 const CHECKED_NOTHING =
   'web-page-code-owner: no page call of packages/web/src was read, so the rule checked nothing'
 
@@ -373,6 +375,42 @@ describe('a page call of the web package is handed a function from the page fold
       methodRead(NODE_FILE, 6, 'evaluate'),
       methodRead(NODE_FILE, 8, 'evaluate'),
       methodRead(NODE_FILE, 9, '$eval'),
+    ])
+  })
+
+  it('reports a page call whose code argument is hidden by a spread at or before its position, and reads one whose spread comes after it', () => {
+    const root = webProject({
+      [NODE_FILE]: source([
+        "import { readTitle } from './page/title.js'",
+        'declare const args: [string, () => number]',
+        'declare const rest: unknown[]',
+        'export async function read(page) {',
+        '  await page.$eval(...args)',
+        "  await page.$$eval(...(['a', () => 1] as const))",
+        '  await page.evaluate(...([() => 1] as const))',
+        "  await page.$eval('a', ...rest)",
+        '  await page.evaluate(readTitle, ...rest)',
+        "  await page.$eval('a', readTitle, ...rest)",
+        '}',
+      ]),
+    })
+    const scan = webPageCodeScan(root, parsePageCalls)
+    const read = scan.calls.map(({ file, line, method, code }) => ({
+      file,
+      line,
+      method,
+      kind: code.kind,
+    }))
+
+    expect(read.filter(({ kind }) => kind === 'name')).toEqual([
+      { file: NODE_FILE, line: 9, method: 'evaluate', kind: 'name' },
+      { file: NODE_FILE, line: 10, method: '$eval', kind: 'name' },
+    ])
+    expect(findWebPageCodeOffenders(scan)).toEqual([
+      offender(NODE_FILE, 5, '$eval', HIDDEN_BY_SPREAD),
+      offender(NODE_FILE, 6, '$$eval', HIDDEN_BY_SPREAD),
+      offender(NODE_FILE, 7, 'evaluate', HIDDEN_BY_SPREAD),
+      offender(NODE_FILE, 8, '$eval', HIDDEN_BY_SPREAD),
     ])
   })
 
