@@ -21,6 +21,7 @@ import {
   isParenthesizedExpression,
   isPropertyAccessExpression,
   isSatisfiesExpression,
+  isSpreadElement,
   isStringLiteral,
   isTemplateExpression,
   isTypeAssertion,
@@ -134,6 +135,7 @@ interface PendingName {
 }
 
 function pageCodeOf(code: Expression): PageCode {
+  if (isSpreadElement(code)) return { kind: 'spread' }
   if (isArrowFunction(code) || isFunctionExpression(code)) return { kind: 'inline-function' }
   if (isStringLiteral(code)) return { kind: 'string' }
   if (isNoSubstitutionTemplateLiteral(code) || isTemplateExpression(code)) {
@@ -181,7 +183,10 @@ export function parsePageCalls(
           callees.add(callee)
           const method = callee.name.text
           const position = Object.hasOwn(methods, method) ? methods[method] : undefined
-          const argument = position === undefined ? undefined : node.arguments[position]
+          // A spread at or before the code position hides which argument the code is.
+          const upTo = position === undefined ? [] : node.arguments.slice(0, position + 1)
+          const spread = upTo.find((argument) => isSpreadElement(argument))
+          const argument = spread ?? (position === undefined ? undefined : node.arguments[position])
           if (argument) {
             const code = unwrap(argument)
             const line = lineOf(callee.name)
