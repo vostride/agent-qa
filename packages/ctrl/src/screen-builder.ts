@@ -265,7 +265,7 @@ export function renderScreenTree(
     const indent = '  '.repeat(structure.ancestorsOf(element).length)
     let line = `${indent}- ${element.role}`
     if (element.name) line += ` "${element.name.replace(LINE_BREAKS, ' ')}"`
-    line += ` [ref=${element.ref}]`
+    if (element.ref !== undefined) line += ` [ref=${element.ref}]`
     if (element.bounds) {
       const b = element.bounds
       line += ` @(${b.x},${b.y} ${b.width}x${b.height})`
