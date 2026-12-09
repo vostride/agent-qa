@@ -106,6 +106,206 @@ describe('buildScreenState — ref minting & binding', () => {
   })
 })
 
+describe('buildScreenState — a node handed no ref', () => {
+  const DEFAULTS = { enabled: true, focused: false, visible: true }
+
+  it('a node handed no ref gives an element with no ref and the node reason as its fact', () => {
+    const { state } = buildScreenState(
+      makeInput(
+        [
+          { role: 'button', name: 'Save', bounds: { x: 0, y: 0, width: 100, height: 20 } },
+          {
+            role: 'checkbox',
+            name: 'Agree',
+            noRef: 'no-pointer-input',
+            bounds: { x: 0, y: 20, width: 100, height: 20 },
+            state: { enabled: false },
+          },
+        ],
+        { refs: [asRef('e1'), undefined] },
+      ),
+    )
+
+    expect(state.elements).toStrictEqual([
+      {
+        ref: asRef('e1'),
+        role: 'button',
+        name: 'Save',
+        nameNormalized: 'save',
+        state: DEFAULTS,
+        labels: {},
+        attributes: {},
+        bounds: { x: 0, y: 0, width: 100, height: 20 },
+        center: { x: 50, y: 10 },
+      },
+      {
+        noRef: 'no-pointer-input',
+        role: 'checkbox',
+        name: 'Agree',
+        nameNormalized: 'agree',
+        state: { ...DEFAULTS, enabled: false },
+        labels: {},
+        attributes: {},
+        bounds: { x: 0, y: 20, width: 100, height: 20 },
+        center: { x: 50, y: 30 },
+      },
+    ])
+  })
+
+  it('an element handed no ref has no ref map entry even with bounds, and no binding', () => {
+    const { state, binding } = buildScreenState(
+      makeInput(
+        [
+          { role: 'button', name: 'Save', bounds: { x: 0, y: 0, width: 100, height: 20 } },
+          {
+            role: 'button',
+            name: 'Hidden',
+            noRef: 'zero-size',
+            bounds: { x: 0, y: 20, width: 0, height: 0 },
+          },
+          { role: 'link', name: 'Help', bounds: { x: 0, y: 40, width: 100, height: 20 } },
+        ],
+        { refs: [asRef('e1'), undefined, asRef('e3')] },
+      ),
+    )
+
+    expect(Object.keys(state.refMap)).toEqual(['e1', 'e3'])
+    expect(binding).toStrictEqual({
+      [asRef('e1')]: { index: 0 },
+      [asRef('e3')]: { index: 2 },
+    })
+  })
+
+  it('a node handed no ref and no reason gets the reason unknown', () => {
+    const { state } = buildScreenState(
+      makeInput([{ role: 'button', name: 'Save' }, { role: 'text', name: 'Note' }], {
+        refs: [asRef('e1'), undefined],
+      }),
+    )
+
+    expect(state.elements[1]).toStrictEqual({
+      noRef: 'unknown',
+      role: 'text',
+      name: 'Note',
+      nameNormalized: 'note',
+      state: DEFAULTS,
+      labels: {},
+      attributes: {},
+    })
+  })
+
+  it('a child under a parent handed no ref has its parent index and no parent ref', () => {
+    const { state } = buildScreenState(
+      makeInput(
+        [
+          { role: 'list', name: 'Cart', noRef: 'no-pointer-input' },
+          { role: 'button', name: 'Add', parentIndex: 0 },
+        ],
+        { refs: [undefined, asRef('e2')] },
+      ),
+    )
+
+    expect(state.elements[1].hierarchy).toStrictEqual({ parentIndex: 0 })
+    expect(state.elements[0].hierarchy).toStrictEqual({ childIndices: [1] })
+  })
+
+  it('a parent with a ref lists only its children with a ref as child refs, and every child by index', () => {
+    const { state } = buildScreenState(
+      makeInput(
+        [
+          { role: 'list', name: 'Cart' },
+          { role: 'button', name: 'Add', parentIndex: 0 },
+          { role: 'button', name: 'Gone', parentIndex: 0, noRef: 'zero-size' },
+          { role: 'button', name: 'Remove', parentIndex: 0 },
+        ],
+        { refs: [asRef('e1'), asRef('e2'), undefined, asRef('e4')] },
+      ),
+    )
+
+    expect(state.elements.map((element) => element.hierarchy)).toStrictEqual([
+      { childRefs: [asRef('e2'), asRef('e4')], childIndices: [1, 2, 3] },
+      { parentRef: asRef('e1'), parentIndex: 0 },
+      { parentIndex: 0 },
+      { parentRef: asRef('e1'), parentIndex: 0 },
+    ])
+  })
+
+  it('a node scroll context names its container only when the container has a ref', () => {
+    const { state } = buildScreenState(
+      makeInput(
+        [
+          { role: 'scrollview', name: 'Feed', bounds: { x: 0, y: 0, width: 100, height: 200 } },
+          { role: 'scrollview', name: 'Inner', bounds: { x: 0, y: 0, width: 100, height: 100 } },
+          {
+            role: 'button',
+            name: 'Outer row',
+            bounds: { x: 0, y: 120, width: 100, height: 20 },
+            scrollContext: { containerIndex: 0, offsetX: 0, offsetY: 120 },
+          },
+          {
+            role: 'button',
+            name: 'Inner row',
+            bounds: { x: 0, y: 40, width: 100, height: 20 },
+            scrollContext: { containerIndex: 1, offsetX: 0, offsetY: 40 },
+          },
+        ],
+        { refs: [asRef('e1'), undefined, asRef('e3'), asRef('e4')] },
+      ),
+    )
+
+    expect(state.refMap[asRef('e3')].scrollContext).toStrictEqual({
+      container: asRef('e1'),
+      offsetX: 0,
+      offsetY: 120,
+    })
+    expect(state.refMap[asRef('e4')].scrollContext).toStrictEqual({ offsetX: 0, offsetY: 40 })
+  })
+
+  it('builds nodes handed a ref beside one handed no ref as it builds them with every ref', () => {
+    const nodes: InterimNode[] = [
+      { role: 'list', name: 'Cart', bounds: { x: 0, y: 0, width: 100, height: 100 } },
+      { role: 'img', name: 'Spacer', noRef: 'zero-size' },
+      {
+        role: 'button',
+        name: 'Add',
+        parentIndex: 0,
+        bounds: { x: 0, y: 20, width: 100, height: 20 },
+        scrollContext: { containerIndex: 0, offsetX: 0, offsetY: 20 },
+      },
+    ]
+    const every = buildScreenState(
+      makeInput(nodes, { refs: [asRef('e1'), asRef('e2'), asRef('e3')] }),
+    )
+    const gapped = buildScreenState(
+      makeInput(nodes, { refs: [asRef('e1'), undefined, asRef('e3')] }),
+    )
+
+    expect(gapped.state.elements[0]).toStrictEqual(every.state.elements[0])
+    expect(gapped.state.elements[2]).toStrictEqual(every.state.elements[2])
+    expect(gapped.state.refMap[asRef('e1')]).toStrictEqual(every.state.refMap[asRef('e1')])
+    expect(gapped.state.refMap[asRef('e3')]).toStrictEqual(every.state.refMap[asRef('e3')])
+    expect(gapped.binding[asRef('e3')]).toStrictEqual(every.binding[asRef('e3')])
+  })
+
+  it('numbers every node e1..eN when it is handed no refs, whatever reason a node carries', () => {
+    const { state, binding } = buildScreenState(
+      makeInput([
+        { role: 'button', name: 'Save', noRef: 'zero-size' },
+        { role: 'button', name: 'Help', noRef: 'no-pointer-input' },
+        { role: 'text', name: 'Note', noRef: 'unknown' },
+      ]),
+    )
+
+    expect(state.elements.map((element) => element.ref)).toEqual([
+      asRef('e1'),
+      asRef('e2'),
+      asRef('e3'),
+    ])
+    for (const element of state.elements) expect(element).not.toHaveProperty('noRef')
+    expect(Object.keys(binding)).toEqual(['e1', 'e2', 'e3'])
+  })
+})
+
 describe('buildScreenState — geometry rule', () => {
   it('derives center from bounds and adds a refMap entry; boundsless nodes get none', () => {
     const { state } = buildScreenState(

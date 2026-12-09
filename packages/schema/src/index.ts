@@ -45,7 +45,7 @@ export {
 export type { DistilledScreenStateInput } from './screen/index'
 export type { ElementBounds, ScrollContext } from './screen/index'
 export type { ElementInfo, ElementState, ElementLabels, ElementHierarchy } from './screen/index'
-export type { ObservedNode, SelectedOption, ValueStatus } from './screen/index'
+export type { NoRefReason, ObservedNode, SelectedOption, ValueStatus } from './screen/index'
 export type { ScreenState } from './screen/index'
 export type { ScreenStateMetadata, ScreenStateMetadataBase } from './screen/index'
 export type { TargetDescriptor, GroundingAttempt, GroundingEvidence } from './screen/index'
