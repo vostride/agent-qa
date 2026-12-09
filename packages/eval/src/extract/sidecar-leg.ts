@@ -67,7 +67,9 @@ function anchorDescriptor(
     ) {
       continue
     }
-    if (candidate.ref === element.ref) break
+    if (candidate === element || (element.ref !== undefined && candidate.ref === element.ref)) {
+      break
+    }
     ordinal += 1
   }
 
@@ -75,7 +77,7 @@ function anchorDescriptor(
     role: element.role,
     nameNormalized: element.nameNormalized,
     ordinal,
-    ref: element.ref,
+    ...(element.ref === undefined ? {} : { ref: element.ref }),
   }
 }
 
@@ -90,7 +92,7 @@ function equivalenceSet(
       : [goldElement.hierarchy.parentRef]),
     ...(goldElement.hierarchy?.childRefs ?? []),
   ]
-  const seen = new Set<string>([goldElement.ref])
+  const seen = new Set<string>(goldElement.ref === undefined ? [] : [goldElement.ref])
 
   for (const linkedRef of linkedRefs) {
     if (seen.has(linkedRef)) continue

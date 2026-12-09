@@ -86,7 +86,11 @@ export const screenConformanceCases: ScreenConformanceCase[] = [
           throw new Error(`refMap entry ${ref} missing bounds or center`)
         }
       }
+      const refs = new Set<string>()
       for (const element of state.elements) {
+        // An element with no ref has no entry: every entry is checked against an element's ref.
+        if (element.ref === undefined) continue
+        refs.add(element.ref)
         const hasEntry = Object.prototype.hasOwnProperty.call(state.refMap, element.ref)
         if (element.bounds === undefined && hasEntry) {
           throw new Error(`boundsless element ${element.ref} must have no refMap entry`)
@@ -94,6 +98,9 @@ export const screenConformanceCases: ScreenConformanceCase[] = [
         if (element.bounds !== undefined && !hasEntry) {
           throw new Error(`bounded element ${element.ref} missing its refMap entry`)
         }
+      }
+      for (const ref of Object.keys(state.refMap)) {
+        if (!refs.has(ref)) throw new Error(`refMap entry ${ref} names no element`)
       }
     },
   },

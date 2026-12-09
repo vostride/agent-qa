@@ -130,9 +130,16 @@ function holdsIndexLinksOnly(hierarchy: ElementHierarchy): boolean {
     && hierarchy.childRefs === undefined
 }
 
+// `text` always starts with a length, so the record of an absent ref equals no present ref.
+function serializeRef(element: ElementInfo): string {
+  return element.ref === undefined
+    ? record('noRef', [text(element.noRef ?? '')])
+    : text(element.ref)
+}
+
 function serializeElement(element: ElementInfo): string {
   return record('element', [
-    text(element.ref),
+    serializeRef(element),
     text(element.role),
     text(element.name),
     text(element.nameNormalized),

@@ -13,7 +13,7 @@ export function structureOf(elements: readonly ElementInfo[]): ElementStructure 
   const byRef = new Map<Ref, ElementInfo>()
   elements.forEach((element, index) => {
     if (!places.has(element)) places.set(element, index)
-    if (!byRef.has(element.ref)) byRef.set(element.ref, element)
+    if (element.ref !== undefined && !byRef.has(element.ref)) byRef.set(element.ref, element)
   })
 
   function parentOf(element: ElementInfo): ElementInfo | undefined {

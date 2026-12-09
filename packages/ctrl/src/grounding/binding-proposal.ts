@@ -40,7 +40,7 @@ export function proposeBinding(
   if (lanes.length === 0 || planned === undefined) return { kind: 'unknown' }
 
   const refs: Partial<Record<BindingLane, Ref>> = {}
-  const resolved: { prior: Ref; fresh: Ref }[] = []
+  const resolved: { prior: ElementInfo; fresh: Ref }[] = []
   let rowsCompared = true
   for (const { lane, prior } of lanes) {
     const priorRow = rowTextOf(prior, planned)
@@ -51,13 +51,13 @@ export function proposeBinding(
         && tidyName(element.name) === tidyName(prior.name)
         && sameRow(rowTextOf(element, fresh), priorRow),
     )
-    if (survivors.length === 0) return { kind: 'none', why: 'absent' }
     if (survivors.length > 1) return { kind: 'none', why: 'not-unique' }
-    const match = survivors[0].ref
-    if (resolved.some((earlier) => earlier.fresh === match && earlier.prior !== prior.ref)) {
+    const match = survivors[0]?.ref
+    if (match === undefined) return { kind: 'none', why: 'absent' }
+    if (resolved.some((earlier) => earlier.fresh === match && earlier.prior !== prior)) {
       return { kind: 'none', why: 'not-unique' }
     }
-    resolved.push({ prior: prior.ref, fresh: match })
+    resolved.push({ prior, fresh: match })
     refs[lane] = match
   }
   return { kind: 'proposed', refs, rowsCompared }

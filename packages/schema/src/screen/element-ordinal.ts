@@ -16,7 +16,9 @@ export function elementOrdinal(
     ) {
       continue
     }
-    if (candidate.ref === element.ref) return ordinal
+    if (candidate === element || (element.ref !== undefined && candidate.ref === element.ref)) {
+      return ordinal
+    }
     ordinal += 1
   }
   return ordinal

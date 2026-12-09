@@ -43,7 +43,7 @@ test('model capabilities, screen state and element info have fixed shapes', () =
   expectTypeOf<ScreenState['platform']>().toEqualTypeOf<'web' | 'android' | 'ios'>()
 
   expectTypeOf<ElementInfo>().toMatchTypeOf<{
-    ref: Ref
+    ref?: Ref
     role: string
     name: string
     nameNormalized: string
@@ -51,7 +51,7 @@ test('model capabilities, screen state and element info have fixed shapes', () =
     labels: { testId?: string }
   }>()
 
-  expectTypeOf<ElementInfo['ref']>().toEqualTypeOf<Ref>()
+  expectTypeOf<ElementInfo['ref']>().toEqualTypeOf<Ref | undefined>()
   expectTypeOf<ElementInfo['nameNormalized']>().toEqualTypeOf<string>()
   expectTypeOf<ElementInfo['role']>().toEqualTypeOf<string>()
 

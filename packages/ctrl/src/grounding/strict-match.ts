@@ -33,7 +33,10 @@ export function strictMatch(
     const row = rowTextOf(element, elements)
     return row !== undefined && rowContains(row, statedRow)
   })
-  if (survivors.length === 1) return { kind: 'resolved', ref: survivors[0].ref }
+  if (survivors.length === 1) {
+    const ref = survivors[0].ref
+    return ref === undefined ? { kind: 'absent' } : { kind: 'resolved', ref }
+  }
   if (survivors.length === 0) return { kind: 'absent' }
   return { kind: 'not-unique', count: survivors.length }
 }
