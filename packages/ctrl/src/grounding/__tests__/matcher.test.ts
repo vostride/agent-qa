@@ -45,7 +45,7 @@ describe('matchDescriptor — precedence ladder', () => {
 
     const result = match({ descriptor: { role: 'button', nameNormalized: 'save changes' }, elements })
 
-    expect(result).toEqual<MatchResult>({ kind: 'resolved', ref: elements[2].ref })
+    expect(result).toEqual<MatchResult>({ kind: 'resolved', ref: elements[2].ref! })
   })
 
   it('rung 2: nameNormalized exact (role differs) rescues a role-drifted element when rung 1 is empty', () => {
@@ -56,7 +56,7 @@ describe('matchDescriptor — precedence ladder', () => {
 
     const result = match({ descriptor: { role: 'button', nameNormalized: 'checkout' }, elements })
 
-    expect(result).toEqual<MatchResult>({ kind: 'resolved', ref: elements[0].ref })
+    expect(result).toEqual<MatchResult>({ kind: 'resolved', ref: elements[0].ref! })
   })
 
   it('rung 3: normalized-substring rescues benign name drift when rungs 1-2 are empty', () => {
@@ -67,7 +67,7 @@ describe('matchDescriptor — precedence ladder', () => {
 
     const result = match({ descriptor: { role: 'button', nameNormalized: 'save' }, elements })
 
-    expect(result).toEqual<MatchResult>({ kind: 'resolved', ref: elements[0].ref })
+    expect(result).toEqual<MatchResult>({ kind: 'resolved', ref: elements[0].ref! })
   })
 })
 
@@ -80,7 +80,7 @@ describe('matchDescriptor — an ordinal is never read', () => {
       element('e3', 'button', 'add'),
     ]
     const add = { role: 'button', nameNormalized: 'add' }
-    const all = elements.map((el) => el.ref)
+    const all = elements.map((el) => el.ref!)
 
     expect(match({ descriptor: withPosition(add, 0), elements }))
       .toEqual<MatchResult>({ kind: 'ambiguous', candidates: all })
@@ -100,7 +100,7 @@ describe('matchDescriptor — an ordinal is never read', () => {
 
     expect(result).toEqual<MatchResult>({
       kind: 'ambiguous',
-      candidates: [elements[0].ref, elements[1].ref],
+      candidates: [elements[0].ref!, elements[1].ref!],
     })
   })
 })
@@ -116,7 +116,7 @@ describe('matchDescriptor — ambiguity never picks (a security property)', () =
 
     expect(result.kind).toBe('ambiguous')
     if (result.kind !== 'ambiguous') throw new Error('expected ambiguous')
-    expect(result.candidates).toEqual<Ref[]>([elements[0].ref, elements[1].ref])
+    expect(result.candidates).toEqual<Ref[]>([elements[0].ref!, elements[1].ref!])
   })
 })
 
@@ -146,7 +146,7 @@ describe('matchDescriptor — normalize exactly once', () => {
     // Raw name normalizes (whitespace-collapse + casefold) to 'save'.
     const savers = [element('e1', 'button', 'save')]
     expect(match({ descriptor: { role: 'button', name: '  Save  ' }, elements: savers }))
-      .toEqual<MatchResult>({ kind: 'resolved', ref: savers[0].ref })
+      .toEqual<MatchResult>({ kind: 'resolved', ref: savers[0].ref! })
 
     // A pre-normalized nameNormalized that legitimately retains a trailing digit must NOT
     // be re-normalized (which would strip ' 2' → 'page' and fail to match the element).
@@ -155,7 +155,7 @@ describe('matchDescriptor — normalize exactly once', () => {
       element('e3', 'link', 'page'),
     ]
     expect(match({ descriptor: { role: 'link', nameNormalized: 'page 2' }, elements: pages }))
-      .toEqual<MatchResult>({ kind: 'resolved', ref: pages[0].ref })
+      .toEqual<MatchResult>({ kind: 'resolved', ref: pages[0].ref! })
   })
 })
 

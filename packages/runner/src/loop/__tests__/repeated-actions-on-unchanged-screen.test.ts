@@ -33,7 +33,7 @@ function el(ref: string, role: string, name: string, y: number): ElementInfo {
 function screen(elements: ElementInfo[]): ScreenState {
   const refMap: ScreenState['refMap'] = {}
   for (const element of elements) {
-    refMap[element.ref] = { bounds: element.bounds!, center: element.center! }
+    refMap[element.ref!] = { bounds: element.bounds!, center: element.center! }
   }
   return makeScreenState({
     url: 'https://counter.test/',

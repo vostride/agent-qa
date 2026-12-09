@@ -45,7 +45,7 @@ function el(ref: string, role: string, name: string, y: number): ElementInfo {
 
 function screen(url: string, elements: ElementInfo[]): ScreenState {
   const refMap: ScreenState['refMap'] = {}
-  for (const element of elements) refMap[element.ref] = { bounds: element.bounds!, center: element.center! }
+  for (const element of elements) refMap[element.ref!] = { bounds: element.bounds!, center: element.center! }
   return makeScreenState({
     url,
     tree: elements.map((element) => `- ${element.role} "${element.name}" [ref=${element.ref}]`).join('\n'),
