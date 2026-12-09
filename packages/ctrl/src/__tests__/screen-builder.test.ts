@@ -39,6 +39,54 @@ describe('buildScreenState — ref minting & binding', () => {
     expect(binding[asRef('e3')]).toEqual({ index: 2 })
   })
 
+  const listWithTwoItems: InterimNode[] = [
+    { role: 'list', name: 'Inbox' },
+    {
+      role: 'listitem',
+      name: 'First',
+      parentIndex: 0,
+      bounds: { x: 0, y: 0, width: 100, height: 20 },
+    },
+    {
+      role: 'listitem',
+      name: 'Second',
+      parentIndex: 0,
+      bounds: { x: 0, y: 20, width: 100, height: 20 },
+    },
+  ]
+
+  it('uses the refs it is given for the elements, their links, the ref map and the tree tags', () => {
+    const given = [asRef('e7'), asRef('e3'), asRef('e12')]
+
+    const { state, binding } = buildScreenState(makeInput(listWithTwoItems, { refs: given }))
+
+    expect(state.elements.map(e => e.ref)).toEqual(given)
+    expect(state.elements[0].hierarchy?.childRefs).toEqual([asRef('e3'), asRef('e12')])
+    expect(state.elements[1].hierarchy?.parentRef).toBe(asRef('e7'))
+    expect(state.elements[2].hierarchy?.parentRef).toBe(asRef('e7'))
+    expect(Object.keys(state.refMap)).toEqual(['e3', 'e12'])
+    expect(binding[asRef('e12')]).toEqual({ index: 2 })
+    expect(state.tree.split('\n').slice(1)).toEqual([
+      '- list "Inbox" [ref=e7]',
+      '  - listitem "First" [ref=e3] @(0,0 100x20)',
+      '  - listitem "Second" [ref=e12] @(0,20 100x20)',
+    ])
+  })
+
+  it('numbers e1..eN in document order when it is given no refs', () => {
+    const { state } = buildScreenState(makeInput(listWithTwoItems))
+
+    expect(state.elements.map(e => e.ref)).toEqual([asRef('e1'), asRef('e2'), asRef('e3')])
+    expect(state.elements[0].hierarchy?.childRefs).toEqual([asRef('e2'), asRef('e3')])
+    expect(state.elements[2].hierarchy?.parentRef).toBe(asRef('e1'))
+    expect(Object.keys(state.refMap)).toEqual(['e2', 'e3'])
+    expect(state.tree.split('\n').slice(1)).toEqual([
+      '- list "Inbox" [ref=e1]',
+      '  - listitem "First" [ref=e2] @(0,0 100x20)',
+      '  - listitem "Second" [ref=e3] @(0,20 100x20)',
+    ])
+  })
+
   it('assigns same-screen ordinals on role+nameNormalized (binding only; not on ElementInfo)', () => {
     const { state, binding } = buildScreenState(
       makeInput([
