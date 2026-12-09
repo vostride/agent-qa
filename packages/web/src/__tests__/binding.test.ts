@@ -112,7 +112,7 @@ function changingBeforeDispatch(web: WebPlatformAdapter, script: string): WebPla
 
 const passes = scriptedVerifier(() => ({ pass: true, reason: 'the click landed' }))
 
-describe('dispatch binds to the observed element through aria-ref', () => {
+describe('dispatch binds to the observed element', () => {
   it('a moved row is followed, never the row now at its old position', async () => {
     const web = await open(ADDRESSES_PAGE)
     const planner = scriptedPlanner([
@@ -168,7 +168,7 @@ describe('dispatch binds to the observed element through aria-ref', () => {
     expect(run.result.status).toBe('passed')
   }, 90_000)
 
-  it('an unchanged page dispatches through aria-ref', async () => {
+  it('an unchanged page dispatches to the observed element', async () => {
     const web = await open(ADDRESSES_PAGE)
     const state = await web.observe()
     const ref = refFor(state, 'button', 'Edit label', 0)
@@ -340,7 +340,7 @@ describe('binding outcomes when the page changes between observe and dispatch', 
 
     const result = await clickAfter(web, elm, async (page) => {
       await page.locator(':root').ariaSnapshot()
-      expect(await page.locator('aria-ref=' + nativeRef).count()).toBe(0)
+      expect(await page.getByRef(nativeRef).count()).toBe(0)
     })
 
     expect(result.success).toBe(true)

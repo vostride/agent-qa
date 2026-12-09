@@ -96,13 +96,13 @@ describe('one page read per frame, and one more call, a lookup by its own ref, f
     const frames = await framesOf(tab)
     const evaluate = vi.spyOn(tab, 'evaluate')
     const lookUp = vi.spyOn(tab, '$')
-    const locate = vi.spyOn(tab, 'locator')
+    const lookUpByRef = vi.spyOn(tab, 'getByRef')
 
     const read = await readFrames(tab, frames, BOUND)
 
     expect(evaluate).toHaveBeenCalledTimes(1)
     expect(lookUp).not.toHaveBeenCalled()
-    expect(locate).not.toHaveBeenCalled()
+    expect(lookUpByRef).not.toHaveBeenCalled()
     expect(frames).toHaveLength(1)
     expect(read.facts.get(keyOf(frames, 'link', 'Order 42'))?.tag).toBe('a')
   })
@@ -113,7 +113,7 @@ describe('one page read per frame, and one more call, a lookup by its own ref, f
     const sameOrigin = frameHolding(frames, 'button', 'Approve')
     const crossSite = frameHolding(frames, 'button', 'Cross 0')
     const evaluate = vi.spyOn(tab, 'evaluate')
-    const locate = vi.spyOn(tab, 'locator')
+    const lookUpByRef = vi.spyOn(tab, 'getByRef')
 
     const read = await readFrames(tab, frames, BOUND)
 
@@ -123,8 +123,8 @@ describe('one page read per frame, and one more call, a lookup by its own ref, f
     expect(crossUrl?.hostname).not.toBe(new URL(tab.url()).hostname)
     expect(frames).toHaveLength(3)
     expect(evaluate).toHaveBeenCalledTimes(1)
-    expect(locate.mock.calls.map(([selector]) => selector).sort()).toEqual(
-      [`aria-ref=${String(sameOrigin.ref)}`, `aria-ref=${String(crossSite.ref)}`].sort(),
+    expect(lookUpByRef.mock.calls.map(([ref]) => ref).sort()).toEqual(
+      [String(sameOrigin.ref), String(crossSite.ref)].sort(),
     )
     expect(read.facts.get(keyOf(frames, 'button', 'Approve'))?.tag).toBe('button')
     const crossField = read.facts.get(keyOf(frames, 'textbox', 'Cross field 1'))
@@ -135,11 +135,11 @@ describe('one page read per frame, and one more call, a lookup by its own ref, f
   it('does not read a frame with no native ref, and gives its nodes no facts', async () => {
     const tab = await open('iframe-served')
     const [main, child] = await framesOf(tab)
-    const locate = vi.spyOn(tab, 'locator')
+    const lookUpByRef = vi.spyOn(tab, 'getByRef')
 
     const read = await readFrames(tab, [main, { nodes: child.nodes }], BOUND)
 
-    expect(locate).not.toHaveBeenCalled()
+    expect(lookUpByRef).not.toHaveBeenCalled()
     expect(child.nodes.filter((node) => read.facts.has(node.key))).toEqual([])
     expect(read.frames[1]).toEqual({
       nodes: child.nodes.length,
@@ -154,10 +154,10 @@ describe('one page read per frame, and one more call, a lookup by its own ref, f
     const tab = await open('frames')
     const frames = await framesOf(tab)
     const crossSite = frameHolding(frames, 'button', 'Cross 0')
-    const locate = tab.locator.bind(tab)
-    vi.spyOn(tab, 'locator').mockImplementation((selector, options) => {
-      const found = locate(selector, options)
-      if (selector === `aria-ref=${String(crossSite.ref)}`) {
+    const byRef = tab.getByRef.bind(tab)
+    vi.spyOn(tab, 'getByRef').mockImplementation((ref) => {
+      const found = byRef(ref)
+      if (ref === String(crossSite.ref)) {
         vi.spyOn(found, 'evaluate').mockRejectedValue(new Error('Frame was detached'))
       }
       return found
@@ -245,14 +245,14 @@ describe('one page read per frame, and one more call, a lookup by its own ref, f
     const frames = await framesOf(tab)
     const evaluate = vi.spyOn(tab, 'evaluate')
     const lookUp = vi.spyOn(tab, '$')
-    const locate = vi.spyOn(tab, 'locator')
+    const lookUpByRef = vi.spyOn(tab, 'getByRef')
     const handle = vi.spyOn(tab, 'evaluateHandle')
 
     const read = await readFrames(tab, frames, BOUND)
 
     expect(evaluate).toHaveBeenCalledTimes(1)
     expect(lookUp).not.toHaveBeenCalled()
-    expect(locate).not.toHaveBeenCalled()
+    expect(lookUpByRef).not.toHaveBeenCalled()
     expect(handle).not.toHaveBeenCalled()
     const rowNodes = frames[0].nodes.filter((node) => node.role === 'row')
     expect(rowNodes.map((node) => read.facts.get(node.key)?.labels?.testId)).toEqual(
@@ -269,13 +269,13 @@ describe('one page read per frame, and one more call, a lookup by its own ref, f
     const ref = nativeRefOf(snapshot, 'button', 'Contents')
     const evaluate = vi.spyOn(tab, 'evaluate')
     const lookUp = vi.spyOn(tab, '$')
-    const locate = vi.spyOn(tab, 'locator')
+    const lookUpByRef = vi.spyOn(tab, 'getByRef')
     const handle = vi.spyOn(tab, 'evaluateHandle')
 
     const read = await readFrames(tab, frames, BOUND)
 
     expect(evaluate).toHaveBeenCalledTimes(1)
-    expect(locate.mock.calls.map(([selector]) => selector)).toEqual([`aria-ref=${ref}`])
+    expect(lookUpByRef.mock.calls.map(([called]) => called)).toEqual([ref])
     expect(lookUp).not.toHaveBeenCalled()
     expect(handle).not.toHaveBeenCalled()
     expect(read.facts.get(keyOf(frames, 'button', 'Contents'))?.labels).toEqual({
@@ -292,11 +292,11 @@ describe('one page read per frame, and one more call, a lookup by its own ref, f
       <button type="button" style="display:contents" data-testid="second">Second</button>`)
     const snapshot = await takeSnapshot(tab, { boxes: true })
     const frames = listNamed(snapshot)
-    const failing = `aria-ref=${nativeRefOf(snapshot, 'button', 'First')}`
-    const locate = tab.locator.bind(tab)
-    vi.spyOn(tab, 'locator').mockImplementation((selector, options) => {
-      const found = locate(selector, options)
-      if (selector === failing) {
+    const failing = nativeRefOf(snapshot, 'button', 'First')
+    const byRef = tab.getByRef.bind(tab)
+    vi.spyOn(tab, 'getByRef').mockImplementation((ref) => {
+      const found = byRef(ref)
+      if (ref === failing) {
         vi.spyOn(found, 'evaluate').mockRejectedValue(new Error('Element is not attached'))
       }
       return found

@@ -68,7 +68,7 @@ export async function checkDocument(
 async function frameDetached(page: Page, entry: BindingEntry): Promise<boolean> {
   if (entry.inChildFrame !== true) return false
   try {
-    await page.locator('aria-ref=' + entry.nativeRef).count()
+    await page.getByRef(entry.nativeRef).count()
     return false
   } catch (error) {
     return error instanceof Error && INVALID_FRAME.test(error.message)

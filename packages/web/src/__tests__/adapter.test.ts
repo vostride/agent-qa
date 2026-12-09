@@ -12,8 +12,8 @@ let mockPageListeners: Record<string, Function[]> = {}
 let mockPage2Listeners: Record<string, Function[]> = {}
 let newPageCallCount = 0
 
-// One locator double answers every selector: the root's ai snapshot, and `aria-ref=e1`, the
-// element.
+// One locator double is both the root's, which answers the ai snapshot, and the element that
+// `page.getByRef('e1')` resolves to.
 const DEFAULT_TREE = [{ role: 'button', name: 'Test', ref: 'e1' }]
 const mockLocator = {
   ariaSnapshotJSON: vi.fn().mockResolvedValue(DEFAULT_TREE),
@@ -52,6 +52,7 @@ const mockPage = {
   video: vi.fn().mockReturnValue(null),
   evaluateHandle: vi.fn().mockImplementation(async () => documentHandle()),
   locator: vi.fn().mockReturnValue(mockLocator),
+  getByRef: vi.fn().mockReturnValue(mockLocator),
   on: vi.fn().mockImplementation((event: string, cb: Function) => {
     if (!mockPageListeners[event]) mockPageListeners[event] = []
     mockPageListeners[event].push(cb)
@@ -63,6 +64,17 @@ const mockPage = {
   unroute: vi.fn().mockResolvedValue(undefined),
   goBack: vi.fn().mockResolvedValue(null),
   close: vi.fn().mockResolvedValue(undefined),
+}
+
+const mockLocator2 = {
+  ariaSnapshotJSON: vi.fn().mockResolvedValue([{ role: 'button', name: 'Test2', ref: 'e2' }]),
+  click: vi.fn().mockResolvedValue(undefined),
+  fill: vi.fn().mockResolvedValue(undefined),
+  selectOption: vi.fn().mockResolvedValue(undefined),
+  hover: vi.fn().mockResolvedValue(undefined),
+  dblclick: vi.fn().mockResolvedValue(undefined),
+  evaluate: vi.fn().mockResolvedValue(undefined),
+  boundingBox: vi.fn().mockResolvedValue({ x: 50, y: 100, width: 200, height: 40 }),
 }
 
 const mockPage2 = {
@@ -79,16 +91,8 @@ const mockPage2 = {
   addInitScript: vi.fn().mockResolvedValue(undefined),
   video: vi.fn().mockReturnValue(null),
   evaluateHandle: vi.fn().mockImplementation(async () => documentHandle()),
-  locator: vi.fn().mockReturnValue({
-    ariaSnapshotJSON: vi.fn().mockResolvedValue([{ role: 'button', name: 'Test2', ref: 'e2' }]),
-    click: vi.fn().mockResolvedValue(undefined),
-    fill: vi.fn().mockResolvedValue(undefined),
-    selectOption: vi.fn().mockResolvedValue(undefined),
-    hover: vi.fn().mockResolvedValue(undefined),
-    dblclick: vi.fn().mockResolvedValue(undefined),
-    evaluate: vi.fn().mockResolvedValue(undefined),
-    boundingBox: vi.fn().mockResolvedValue({ x: 50, y: 100, width: 200, height: 40 }),
-  }),
+  locator: vi.fn().mockReturnValue(mockLocator2),
+  getByRef: vi.fn().mockReturnValue(mockLocator2),
   on: vi.fn().mockImplementation((event: string, cb: Function) => {
     if (!mockPage2Listeners[event]) mockPage2Listeners[event] = []
     mockPage2Listeners[event].push(cb)
@@ -341,7 +345,8 @@ describe('WebPlatformAdapter', () => {
     await adapter.observe()
 
     const result = await adapter.execute({ type: 'click', ref: asRef('e1') })
-    // The adapter delegates to ElementResolver, which acts through the observed aria-ref
+    // The adapter delegates to ElementResolver, which acts through `page.getByRef` on the
+    // observed native ref
     // Since refs are populated from observe, this should succeed
     expect(result.success).toBe(true)
   })
@@ -353,13 +358,13 @@ describe('WebPlatformAdapter', () => {
     expect(state.elements[0].role).toBe('combobox')
 
     const locator = mockLocator
-    mockPage.locator.mockClear()
+    mockPage.getByRef.mockClear()
     locator.selectOption.mockClear()
 
     const result = await adapter.execute({ type: 'select', ref: asRef('e1'), value: 'CA' })
 
     expect(result.success).toBe(true)
-    expect(mockPage.locator).toHaveBeenCalledWith('aria-ref=e1')
+    expect(mockPage.getByRef).toHaveBeenCalledWith('e1')
     expect(locator.selectOption).toHaveBeenCalledWith('CA')
   })
 

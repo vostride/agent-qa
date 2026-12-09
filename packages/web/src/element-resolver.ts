@@ -31,7 +31,7 @@ export function buildRefMap(
   return refs
 }
 
-/** Resolves a ref to the aria-ref locator of the element observed under it; never by position. */
+/** Resolves a ref through `page.getByRef` on the native ref observed under it, never by place. */
 export class ElementResolver {
   constructor(
     private page: Page,
@@ -43,7 +43,7 @@ export class ElementResolver {
     if (!data) {
       throw new Error(`Unknown ref "${ref}". Available refs: ${Object.keys(this.refs).join(', ') || 'none'}`)
     }
-    return this.page.locator('aria-ref=' + data.nativeRef)
+    return this.page.getByRef(data.nativeRef)
   }
 
   resolveAction(action: Action): Locator | null {

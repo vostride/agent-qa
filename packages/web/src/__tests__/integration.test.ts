@@ -69,14 +69,12 @@ const mockScreenshotFn = vi.fn().mockResolvedValue(Buffer.from('fake-screenshot'
 const mockWaitForLoadStateFn = vi.fn().mockResolvedValue(undefined)
 const mockPageCloseFn = vi.fn().mockResolvedValue(undefined)
 const mockAriaSnapshotFn = vi.fn().mockResolvedValue(REALISTIC_ARIA_TREE)
-// page.locator('aria-ref=eN'): the observed element's locator.
-const mockAriaRefLocatorFn = vi.fn().mockReturnValue(createMockLocator())
+// page.getByRef('eN'): the observed element's locator.
+const mockRefLocatorFn = vi.fn().mockReturnValue(createMockLocator())
 
-// The root's locator answers the ai snapshot (observe and the pre-dispatch binding check); every
-// other locator is an aria-ref locator.
-function pageLocator(selector: string) {
-  if (selector === ':root') return { ariaSnapshotJSON: mockAriaSnapshotFn }
-  return mockAriaRefLocatorFn(selector)
+// The root's locator answers the ai snapshot (observe and the pre-dispatch binding check).
+function pageLocator(_selector: string) {
+  return { ariaSnapshotJSON: mockAriaSnapshotFn }
 }
 
 // The observation's document handle: still the page's document, disposable.
@@ -100,6 +98,7 @@ const mockPage = {
   waitForLoadState: mockWaitForLoadStateFn,
   close: mockPageCloseFn,
   locator: vi.fn(pageLocator),
+  getByRef: mockRefLocatorFn,
   evaluateHandle: vi.fn(async () => documentHandle()),
   on: vi.fn(),
   url: vi.fn().mockReturnValue('https://example.com'),
@@ -147,7 +146,7 @@ describe('Integration: WebPlatformAdapter lifecycle', () => {
     mockAriaSnapshotFn.mockResolvedValue(REALISTIC_ARIA_TREE)
     mockPage.locator.mockImplementation(pageLocator)
     mockPage.url.mockReturnValue('https://example.com')
-    mockAriaRefLocatorFn.mockReturnValue(createMockLocator())
+    mockRefLocatorFn.mockReturnValue(createMockLocator())
     mockNthFn.mockReturnThis()
     mockChromiumLaunch.mockResolvedValue(mockBrowser)
     mockFirefoxLaunch.mockResolvedValue(mockBrowser)
@@ -289,24 +288,24 @@ describe('Integration: WebPlatformAdapter lifecycle', () => {
     expect(result.metadata?.scrollUntilVisible).toBeDefined()
   })
 
-  it('direction scroll with a container ref scrolls inside the aria-ref locator\'s element, not mouse.wheel', async () => {
+  it('direction scroll with a container ref scrolls inside the element getByRef resolves to, not mouse.wheel', async () => {
     await adapter.setup({ platform: 'web' })
     await adapter.observe()
 
     mockMouseMoveFn.mockClear()
     mockMouseWheelFn.mockClear()
-    mockAriaRefLocatorFn.mockClear()
+    mockRefLocatorFn.mockClear()
     mockLocatorEvaluateFn.mockClear()
     const located = { ...createMockLocator(), count: vi.fn().mockResolvedValue(1) }
     located.nth = vi.fn().mockReturnValue(located)
-    mockAriaRefLocatorFn.mockReturnValue(located)
+    mockRefLocatorFn.mockReturnValue(located)
     mockLocatorEvaluateFn.mockResolvedValue({ bounds: null, scrolledContainer: 'element', scrolled: true, offsets: { before: 0, after: 720, max: 2000 } })
     adapter['lastRefs']['e1'] = { nativeRef: 'e12', role: 'listitem', name: 'Item 1' }
 
     const result = await adapter.execute({ type: 'scroll', mode: 'direction', direction: 'down', amount: 'page', retryOpposite: false, ref: asRef('e1') })
 
     expect(result.success).toBe(true)
-    expect(mockAriaRefLocatorFn).toHaveBeenCalledWith('aria-ref=e12')
+    expect(mockPage.getByRef).toHaveBeenCalledWith('e12')
     expect(located.nth).not.toHaveBeenCalled()
     const scrollCall = mockLocatorEvaluateFn.mock.calls.find((call: unknown[]) => typeof call[0] === 'function')
     expect(scrollCall).toBeDefined()
