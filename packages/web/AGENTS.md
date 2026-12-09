@@ -39,12 +39,21 @@ counter and retires every earlier ref. A node without a Playwright native ref
 A frame's key is its place in the snapshot's iframe nesting, never a ref's
 prefix. The generation is `performance.timeOrigin`, read through
 `Performance.prototype`'s getter inside reads an observe already makes: the
-overlay pair for the main frame, the page read for a child frame.
+overlay pair for the main frame, the page read for a child frame. Where that
+read throws or gives no finite number, as on a page that replaces `performance`
+or declares its own `Performance`, the generation is a token agent-qa keeps on
+the document object under `Symbol.for('agent-qa.document-generation')`: a
+random negative integer minted in Node (`src/generation-candidate.ts`), handed
+to the page function as an argument and stored once, as a property that is not
+enumerable, and only on such a document. Each of the four page functions that
+read a generation holds the whole read in its own body and never throws for it.
 
 Before any input `src/binding.ts` checks every ref an action names: the
 session's entry, its page and attempt, one re-capture, the frame's generation
 read after it, then role, name and row; a scroll's container gets all but the
 last. What it cannot confirm is refused with a typed block and nothing sent.
+A re-capture that rejects on an open page is refused as a new document; on a
+closed page the check fails as any call on that page does.
 Refs resolve through `page.getByRef()` on a native ref the session stored, and
 through nothing else. Aria tracing is never turned on.
 

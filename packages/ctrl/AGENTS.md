@@ -34,10 +34,14 @@ adapters share.
   match whose only element has no ref is no match.
 - The main entry also holds the control session. `createCtrlSession` builds a
   `CtrlSession` over one adapter, and `bindAdapter` builds an adapter with its
-  one session, a `CtrlBoundAdapter`; a run's composition holds that value,
-  never the two apart. The session observes with the settle a caller asks
-  for, dispatches one action for a caller that hands in its state, and offers
-  the bare screenshot, download-bytes and capture-support reads.
+  one session, a `CtrlBoundAdapter`. A member config, the input of
+  `buildMemberRunConfig`, the CLI's prepared suite and direct test, and the
+  live editor hold that value and read the adapter off it; a field that needs
+  the adapter alone, as a suite member binding's does for the live stream, is
+  set from the value where it is built. The session observes with the settle
+  a caller asks for, dispatches one action for a caller that hands in its
+  state, and offers the bare screenshot, download-bytes and capture-support
+  reads.
   Every result `dispatch` returns carries a status, who decided it and its
   verification; every observation carries an id from the session's counter.
   The session's `reportRefMiss` answers a ref miss its caller reports, naming
