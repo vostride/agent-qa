@@ -5,6 +5,7 @@ import type {
   ToolExchangeEvidence,
 } from '@vostride/agent-qa-schema'
 import type { Action, ActionResult, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
+import type { CtrlStaleRefCause } from '@vostride/agent-qa-ctrl'
 import type { LoopPorts, ProcedureFlowCarry } from '../ports.js'
 import type { ActionPlan, Planner, PlanResult, StepContext, Verifier } from '../types.js'
 import { executeStep } from '../index.js'
@@ -48,6 +49,21 @@ const BINDING_LOST: FirstResult = {
   }),
 }
 
+function refusedAs(outcome: CtrlStaleRefCause, name: string): FirstResult {
+  return {
+    name,
+    result: (ref) => ({
+      success: false,
+      error: `${outcome}: ref ${ref}; nothing was sent`,
+      metadata: { binding: { outcome, ref, inputSent: false } },
+    }),
+  }
+}
+
+const BINDING_CHANGED = refusedAs('binding-changed', 'a binding-changed refusal')
+const NEW_DOCUMENT = refusedAs('stale-observation', 'a refusal as a new document')
+const FRAME_DETACHED = refusedAs('frame-detached', 'a refusal as a detached frame')
+
 const UNKNOWN_REF: FirstResult = {
   name: 'an unknown-ref failure text',
   result: (ref, fresh) => ({
@@ -55,6 +71,8 @@ const UNKNOWN_REF: FirstResult = {
     error: `Unknown ref "${ref}". Available refs: ${fresh.elements.map((e) => e.ref).join(', ')}`,
   }),
 }
+
+const REPLACED_TARGET = [BINDING_LOST, BINDING_CHANGED, NEW_DOCUMENT, FRAME_DETACHED, UNKNOWN_REF]
 
 const DRAFT = 'https://notes.test/draft'
 
@@ -164,7 +182,7 @@ async function savedDraftPath() {
 }
 
 describe('a saved path whose target is replaced between observation and dispatch', () => {
-  describe.each([BINDING_LOST, UNKNOWN_REF])('after $name', (first) => {
+  describe.each(REPLACED_TARGET)('after $name', (first) => {
     it('a cached step passes, keeps its entry and sends the action to the new ref', async () => {
       const { cache, key } = await savedDraftPath()
       const fresh = draft('e5')
@@ -247,6 +265,61 @@ describe('a saved path whose target is replaced between observation and dispatch
       expect(planner.calls).toBe(1)
       expect(step.evidence!.subActions).toHaveLength(2)
     })
+  })
+})
+
+describe('a cached replay refused because the page loaded a new document', () => {
+  const newDocumentOn = (ref: string, fresh: ScreenState): ActionResult =>
+    NEW_DOCUMENT.result(ref, fresh)
+
+  it('fails the saved path once the planner answers the proposal with another action', async () => {
+    const { cache, key } = await savedDraftPath()
+    const fresh = draft('e5')
+    const invalidatedWhenPlanned: string[][] = []
+    const clickTitle = clickOn('Title')
+    const planner = plannerOf((screenState, turn) => {
+      invalidatedWhenPlanned.push([...cache.invalidated])
+      return clickTitle(screenState, turn)
+    })
+
+    const step = await runStep({
+      cache,
+      adapter: adapterBySends([draft('e2'), fresh, SAVED], [newDocumentOn('e2', fresh)]),
+      planner,
+    })
+
+    expect(step.status).toBe('passed')
+    expect(planner.calls).toBe(1)
+    expect(invalidatedWhenPlanned).toEqual([[]])
+    expect(cache.invalidated).toEqual([key])
+    expect(step.evidence!.selfHeal).toBeDefined()
+    expect(outcomeOf(step)).toBe('healed')
+  })
+
+  it('with nothing proposed, invalidates the key at once and the repaired step reads healed', async () => {
+    const { cache, key } = await savedDraftPath()
+    const fresh = screen(DRAFT, [
+      el('e1', 'textbox', 'Title', 120, 'Plan'),
+      el('e5', 'button', 'Save draft', 240),
+    ])
+    const invalidatedWhenPlanned: string[][] = []
+    const clickSaveDraft = clickOn('Save draft')
+    const planner = plannerOf((screenState, turn) => {
+      invalidatedWhenPlanned.push([...cache.invalidated])
+      return clickSaveDraft(screenState, turn)
+    })
+
+    const step = await runStep({
+      cache,
+      adapter: adapterBySends([draft('e2'), fresh, SAVED], [newDocumentOn('e2', fresh)]),
+      planner,
+    })
+
+    expect(step.status).toBe('passed')
+    expect(invalidatedWhenPlanned).toEqual([[key]])
+    expect(cache.invalidated).toEqual([key])
+    expect(step.evidence!.selfHeal).toBeDefined()
+    expect(outcomeOf(step)).toBe('healed')
   })
 })
 

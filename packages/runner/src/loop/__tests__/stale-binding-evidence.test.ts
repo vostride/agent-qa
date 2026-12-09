@@ -246,6 +246,31 @@ describe('what a run records of a stale-binding result', () => {
     expect(contexts[1]!.failureContext).toBeUndefined()
   })
 
+  it('records a refusal as a new document with its proposal, and marks the re-issue on it', async () => {
+    const newDocument: ActionResult = {
+      success: false,
+      error: `stale-observation: ref ${PRIOR_NEXT}; nothing was sent`,
+      metadata: { binding: { outcome: 'stale-observation', ref: PRIOR_NEXT, inputSent: false } },
+    }
+    const result = await run(
+      adapter(PRIOR, FRESH, [newDocument, OK]),
+      readingPlanner(clickOn('Next')),
+    )
+
+    expect(blockOf(result)).toEqual({
+      outcome: 'stale-observation',
+      ref: PRIOR_NEXT,
+      inputSent: false,
+      proposal: { ref: FRESH_NEXT },
+    })
+    expect(result.evidence?.subActions[1]?.plannedAction).toMatchObject({
+      type: 'click',
+      ref: FRESH_NEXT,
+    })
+    expect(result.evidence?.subActions[1]?.grounding?.usedProposedRef).toBe(true)
+    expect(result.status).toBe('passed')
+  })
+
   it("records a block of the same shape for the gate's ref miss on a live plan", async () => {
     // The drop target is listed but no longer in the ref map, so the gate does not find its ref.
     const unmapped: ScreenState = {
