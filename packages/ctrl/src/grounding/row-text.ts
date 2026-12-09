@@ -1,6 +1,7 @@
 // Row text is opaque comparison data; an unknown row never contradicts.
 
-import type { ElementInfo, Ref } from '@vostride/agent-qa-schema'
+import type { ElementInfo } from '@vostride/agent-qa-schema'
+import { structureOf, type ElementStructure } from './structure.js'
 
 export const ROW_CONTAINER_ROLES: readonly string[] = ['row', 'listitem', 'article', 'treeitem']
 
@@ -44,25 +45,11 @@ function isNumber(word: string): boolean {
   return NUMBER_TOKEN.test(word)
 }
 
-function ancestorsOf(element: ElementInfo, byRef: Map<Ref, ElementInfo>): ElementInfo[] {
-  const chain: ElementInfo[] = []
-  const seen = new Set<Ref>([element.ref])
-  let parentRef = element.hierarchy?.parentRef
-  while (parentRef !== undefined && !seen.has(parentRef)) {
-    seen.add(parentRef)
-    const parent = byRef.get(parentRef)
-    if (parent === undefined) break
-    chain.push(parent)
-    parentRef = parent.hierarchy?.parentRef
-  }
-  return chain
-}
-
 function rowContainerOf(
   element: ElementInfo,
-  byRef: Map<Ref, ElementInfo>,
+  structure: ElementStructure,
 ): ElementInfo | undefined {
-  const chain = [element, ...ancestorsOf(element, byRef)]
+  const chain = [element, ...structure.ancestorsOf(element)]
   return (
     chain.find((candidate) => ROW_CONTAINER_ROLES.includes(candidate.role))
     ?? chain.find((candidate) => candidate.role === FALLBACK_CONTAINER_ROLE)
@@ -72,12 +59,11 @@ function rowContainerOf(
 function descendantsInOrder(
   container: ElementInfo,
   elements: readonly ElementInfo[],
-  byRef: Map<Ref, ElementInfo>,
+  structure: ElementStructure,
 ): ElementInfo[] {
   return elements.filter(
     (candidate) =>
-      candidate.ref !== container.ref
-      && ancestorsOf(candidate, byRef).some((ancestor) => ancestor.ref === container.ref),
+      candidate !== container && structure.ancestorsOf(candidate).includes(container),
   )
 }
 
@@ -86,17 +72,16 @@ export function rowTextOf(
   element: ElementInfo,
   elements: readonly ElementInfo[],
 ): string | undefined {
-  const byRef = new Map<Ref, ElementInfo>()
-  for (const candidate of elements) byRef.set(candidate.ref, candidate)
-  const container = rowContainerOf(element, byRef)
+  const structure = structureOf(elements)
+  const container = rowContainerOf(element, structure)
   if (container === undefined) return undefined
 
   const parts: string[] = [container.name, container.text ?? '']
-  for (const descendant of descendantsInOrder(container, elements, byRef)) {
+  for (const descendant of descendantsInOrder(container, elements, structure)) {
     parts.push(descendant.name, descendant.text ?? '')
   }
-  if (container.ref === element.ref && ROW_CONTAINER_ROLES.includes(element.role)) {
-    for (const enclosing of ancestorsOf(element, byRef)) {
+  if (container === element && ROW_CONTAINER_ROLES.includes(element.role)) {
+    for (const enclosing of structure.ancestorsOf(element)) {
       if (enclosing.role === element.role) parts.push(enclosing.name, enclosing.text ?? '')
     }
   }

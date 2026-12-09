@@ -36,7 +36,25 @@ const ADDRESSES: InterimNode[] = [
   { role: 'button', name: 'Edit label', parentIndex: 2 },
 ]
 
+function withoutIndexLinks(elements: ElementInfo[]): ElementInfo[] {
+  return elements.map((element) => {
+    if (element.hierarchy === undefined) return { ...element }
+    const { parentIndex: _parent, childIndices: _children, ...refLinks } = element.hierarchy
+    return { ...element, hierarchy: refLinks }
+  })
+}
+
 describe('row text and row containment', () => {
+  it('a button in a row has the same row text with index links and with ref links only', () => {
+    const elements = elementsOf(ADDRESSES)
+    const refLinksOnly = withoutIndexLinks(elements)
+
+    expect(elements[1].hierarchy?.parentIndex).toBe(0)
+    expect(refLinksOnly[1].hierarchy).toEqual({ parentRef: elements[0].ref })
+    expect(rowTextOf(refLinksOnly[1], refLinksOnly)).toBe(rowTextOf(elements[1], elements))
+    expect(rowTextOf(refLinksOnly[3], refLinksOnly)).toBe('Home 1 Home Street, Springfield Edit label')
+  })
+
   it('the nearest row container wins over an outer cell', () => {
     const elements = elementsOf([
       { role: 'cell', name: 'Outer cell' },

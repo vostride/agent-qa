@@ -7,6 +7,7 @@ import {
   normalizeAccessibleName,
   type BoundingBox,
   type ElementBounds,
+  type ElementHierarchy,
   type ElementInfo,
   type ElementLabels,
   type ElementState,
@@ -21,6 +22,7 @@ import {
   type ValueStatus,
 } from '@vostride/agent-qa-schema'
 import { ROW_CONTAINER_ROLES } from './grounding/row-text.js'
+import { structureOf } from './grounding/structure.js'
 
 // Structural links are indices, because the refs are known only once the builder has them all.
 export interface InterimNode {
@@ -115,12 +117,12 @@ export function buildScreenState(input: BuildScreenStateInput): BuildScreenState
   // Pass 0: the refs the caller gave, else e1..eN in document order.
   const refs: readonly Ref[] = input.refs ?? nodes.map((_, i) => asRef(`e${i + 1}`))
 
-  // Pass 1: invert parentIndex links into child ref lists.
-  const childRefs: Array<Ref[]> = nodes.map(() => [])
+  // Pass 1: invert parentIndex links into child lists.
+  const childIndices: Array<number[]> = nodes.map(() => [])
   for (let i = 0; i < nodes.length; i++) {
     const parentIndex = nodes[i].parentIndex
     if (parentIndex !== undefined && parentIndex >= 0 && parentIndex < nodes.length) {
-      childRefs[parentIndex].push(refs[i])
+      childIndices[parentIndex].push(i)
     }
   }
 
@@ -141,18 +143,20 @@ export function buildScreenState(input: BuildScreenStateInput): BuildScreenState
     const center: Point | undefined =
       node.center ?? (bounds !== undefined ? centerOf(bounds) : undefined)
 
-    const parentRef =
+    const parentIndex =
       node.parentIndex !== undefined &&
       node.parentIndex >= 0 &&
       node.parentIndex < nodes.length
-        ? refs[node.parentIndex]
+        ? node.parentIndex
         : undefined
-    const children = childRefs[i]
-    const hierarchy =
-      parentRef !== undefined || children.length > 0
+    const children = childIndices[i]
+    const hierarchy: ElementHierarchy | undefined =
+      parentIndex !== undefined || children.length > 0
         ? {
-            ...(parentRef !== undefined ? { parentRef } : {}),
-            ...(children.length > 0 ? { childRefs: children } : {}),
+            ...(parentIndex !== undefined ? { parentRef: refs[parentIndex], parentIndex } : {}),
+            ...(children.length > 0
+              ? { childRefs: children.map((child) => refs[child]), childIndices: children }
+              : {}),
           }
         : undefined
 
@@ -234,32 +238,16 @@ function renderedRowText(element: ElementInfo): string | undefined {
   return chars.length > ROW_TEXT_CAP ? `${chars.slice(0, ROW_TEXT_CAP).join('')}…` : oneLine
 }
 
-function depthOf(element: ElementInfo, byRef: Map<Ref, ElementInfo>): number {
-  let depth = 0
-  const seen = new Set<Ref>()
-  let parentRef = element.hierarchy?.parentRef
-  while (parentRef !== undefined && !seen.has(parentRef)) {
-    seen.add(parentRef)
-    depth++
-    parentRef = byRef.get(parentRef)?.hierarchy?.parentRef
-  }
-  return depth
-}
-
 // Row text is a JSON string, so app text with a quote or backslash cannot forge a ref or line.
 export function renderScreenTree(
   elements: ElementInfo[],
   metadata: ScreenStateMetadata,
 ): string {
-  const byRef = new Map<Ref, ElementInfo>()
-  for (const element of elements) {
-    byRef.set(element.ref, element)
-  }
-
+  const structure = structureOf(elements)
   const header = `[Viewport: ${metadata.viewportWidth}x${metadata.viewportHeight}] [${elements.length} elements]`
 
   const lines = elements.map(element => {
-    const indent = '  '.repeat(depthOf(element, byRef))
+    const indent = '  '.repeat(structure.ancestorsOf(element).length)
     let line = `${indent}- ${element.role}`
     if (element.name) line += ` "${element.name.replace(LINE_BREAKS, ' ')}"`
     line += ` [ref=${element.ref}]`
