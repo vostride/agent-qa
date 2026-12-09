@@ -1,4 +1,4 @@
-export interface ReadFrameBox {
+interface ReadFrameBox {
   x: number
   y: number
   width: number

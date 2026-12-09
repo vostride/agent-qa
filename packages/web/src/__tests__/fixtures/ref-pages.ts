@@ -64,7 +64,7 @@ export interface OpenerPage {
 // An opener whose "Pay" writes into its own title, beside three ways to open another page: a
 // popup straight to `/b`, a popup on about:blank into which the opener writes a document with its
 // own "Pay", and a link to `/b` with `target=_blank`.
-export const OPENER_PAGE = html(
+const OPENER_PAGE = html(
   `<title>opener</title><script>
     window.openBlank = () => {
       window.blank = window.open('about:blank')

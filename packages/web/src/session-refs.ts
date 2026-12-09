@@ -6,7 +6,7 @@ import { createRefTable, rowTextOf, type InterimNode } from '@vostride/agent-qa-
 import type { ElementInfo, Ref } from '@vostride/agent-qa-schema'
 import type { RefEntry } from './types.js'
 
-export interface ObservedRefs {
+interface ObservedRefs {
   page: Page
   nativeRefs: readonly (string | undefined)[]
   frameKeys: readonly string[]
