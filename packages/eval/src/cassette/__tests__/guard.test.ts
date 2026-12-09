@@ -237,6 +237,33 @@ describe('guardCassette', () => {
     ).toThrow(TypeError)
   })
 
+  it('accepts a stored element that has no ref, with the reason it has none', () => {
+    const document = validLeafDocument()
+    const unreffed = {
+      noRef: 'zero-size',
+      role: 'img',
+      name: 'Spacer',
+      nameNormalized: 'spacer',
+      state: { enabled: true, focused: false, visible: true },
+      labels: {},
+      attributes: {},
+    }
+    const changed = {
+      ...document,
+      input: {
+        ...document.input,
+        stateBefore: {
+          ...document.input.stateBefore,
+          elements: [unreffed, ...document.input.stateBefore.elements],
+        },
+      },
+    }
+
+    const cassette = guardCassette(wireRoundTrip(changed)) as LeafCassette
+
+    expect(cassette.input.stateBefore.elements[0]).toEqual(unreffed)
+  })
+
   it('rejects a truncated document and names the missing leg', () => {
     const { sidecar: _removed, ...truncated } = validLeafDocument()
     void _removed
