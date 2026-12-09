@@ -13,7 +13,7 @@ export function buildRefMap(
   nodes: InterimNode[],
   nativeRefs: (string | undefined)[],
   elements: readonly ElementInfo[],
-  inChildFrame: readonly boolean[] = [],
+  frameKeys: readonly string[],
 ): RefMap {
   const refs: RefMap = {}
   for (const [ref, bind] of Object.entries(binding)) {
@@ -21,11 +21,15 @@ export function buildRefMap(
     const nativeRef = nativeRefs[bind.index]
     const element = elements[bind.index]
     if (!node || nativeRef === undefined || !element) continue
-    const entry: RefMap[string] = { nativeRef, role: node.role, name: node.name ?? '' }
+    const entry: RefMap[string] = {
+      nativeRef,
+      role: node.role,
+      name: node.name ?? '',
+      frame: frameKeys[bind.index] ?? '',
+    }
     const rowText = rowTextOf(element, elements)
     if (rowText !== undefined) entry.rowText = rowText
     if (node.bounds !== undefined) entry.bounds = node.bounds
-    if (inChildFrame[bind.index] === true) entry.inChildFrame = true
     refs[ref] = entry
   }
   return refs

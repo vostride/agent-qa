@@ -55,7 +55,8 @@ export async function scrollWithRef(
   deltaY: number,
   scrollAxis: 'horizontal' | 'vertical',
 ): Promise<ScrollResult> {
-  if (lastRefs[ref]?.inChildFrame === true) return NOT_FOUND
+  const entry = lastRefs[ref]
+  if (entry !== undefined && entry.frame !== '') return NOT_FOUND
   try {
     const locator = new ElementResolver(page, lastRefs).resolve(ref)
     if ((await locator.count()) === 0) return NOT_FOUND

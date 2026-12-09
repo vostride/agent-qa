@@ -4,8 +4,8 @@ import { listFrameNodes, readSnapshotTree } from '../tree-reader.js'
 
 // The elements of a reading, without the whole tree beside them.
 function elementsOf(snapshot: unknown) {
-  const { nodes, nativeRefs, frameKeys, inChildFrame } = readSnapshotTree(snapshot)
-  return { nodes, nativeRefs, frameKeys, inChildFrame }
+  const { nodes, nativeRefs, frameKeys } = readSnapshotTree(snapshot)
+  return { nodes, nativeRefs, frameKeys }
 }
 
 describe("the reader of Playwright's JSON aria snapshot", () => {
@@ -43,7 +43,6 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
       ],
       nativeRefs: ['e1', 'e3', 'e4', 'e6'],
       frameKeys: ['', '', '', ''],
-      inChildFrame: [false, false, false, false],
     })
   })
 
@@ -85,7 +84,6 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
       ],
       nativeRefs: ['e1', 'e2', 'e3', 'e4', 'e5', 'f1e1', 'e7'],
       frameKeys: ['', '', '', '', '', 'e6', ''],
-      inChildFrame: [false, false, false, false, false, true, false],
     })
   })
 
@@ -104,7 +102,6 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
       ],
       nativeRefs: ['e3', undefined],
       frameKeys: ['', ''],
-      inChildFrame: [false, false],
     })
     expect(read.nativeRefs[1]).toBeUndefined()
   })
@@ -138,7 +135,6 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
       ],
       nativeRefs: ['e1', 'e2', 'e3', 'e4'],
       frameKeys: ['', '', '', ''],
-      inChildFrame: [false, false, false, false],
     })
     expect(read.nodes[0]).not.toHaveProperty('name')
     expect(read.nodes[0]).not.toHaveProperty('text')
@@ -344,7 +340,6 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
       ],
       nativeRefs: ['e1', 'e2', 'e3'],
       frameKeys: ['', '', ''],
-      inChildFrame: [false, false, false],
     })
   })
 
@@ -389,7 +384,6 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
       ],
       nativeRefs: ['e1', undefined, 'e3'],
       frameKeys: ['', '', ''],
-      inChildFrame: [false, false, false],
     })
   })
 
@@ -457,7 +451,6 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
       nodes: [{ role: 'button', name: 'Kept' }],
       nativeRefs: ['e1'],
       frameKeys: [''],
-      inChildFrame: [false],
     })
   })
 })
@@ -867,7 +860,7 @@ describe("the reader with the page's facts", () => {
     expect(read.nodes[5].state).toEqual({ checked: false })
     expect(shape(read)).toEqual(shape(bare))
     expect(read.nativeRefs).toEqual(bare.nativeRefs)
-    expect(read.inChildFrame).toEqual(bare.inChildFrame)
+    expect(read.frameKeys).toEqual(bare.frameKeys)
   })
 
   it("holds every node of the snapshot in the whole tree, in order, with a kept node's index and a matched node's read, and no native ref", () => {

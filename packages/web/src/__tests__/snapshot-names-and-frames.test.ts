@@ -245,11 +245,12 @@ describe.each(NAVIGATIONS)('refs $how from a real URL', ({ role, name }) => {
     expect(readBindingOutcomeMeta(result)?.outcome).toBe('stale-observation')
   }, 60_000)
 
-  it('a ref inside an iframe is still a child-frame ref', async () => {
+  it("a container scroll by a ref inside an iframe reports not found while one by a main-frame ref scrolls, and a removed iframe's ref is frame-detached", async () => {
     const { web } = await arriveAtNext()
     const page = web.getPage()!
     const screen = await web.observe()
     const frameHistory = refFor(screen, 'region', 'Frame history')
+    const history = refFor(screen, 'region', 'Order history')
     const approve = refFor(screen, 'button', 'Approve')
 
     const scrolled = await web.execute(scrollDown(frameHistory))
@@ -257,6 +258,10 @@ describe.each(NAVIGATIONS)('refs $how from a real URL', ({ role, name }) => {
     expect(await frameScrollTop(page)).toBe(0)
     const report = await scrollWithRef(page, refMapOf(web), frameHistory, 0, 100, 'vertical')
     expect(report.scrolledContainer).toBe('notFound')
+    const before = await mainScrollTop(page)
+    const main = await scrollWithRef(page, refMapOf(web), history, 0, 100, 'vertical')
+    expect(main.scrolledContainer).toBe('element')
+    expect(await mainScrollTop(page)).toBeGreaterThan(before)
 
     await page.locator('#panel').evaluate((frame) => { frame.remove() })
     const result = await web.execute({ type: 'click', ref: asRef(approve) } as never)

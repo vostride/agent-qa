@@ -4,6 +4,7 @@ export type RefMap = Record<string, {
   role: string
   name: string
   rowText?: string
-  inChildFrame?: boolean
+  // The frame key of its node, from the snapshot's nesting; the main frame's is empty.
+  frame: string
   bounds?: { x: number; y: number; width: number; height: number }
 }>
