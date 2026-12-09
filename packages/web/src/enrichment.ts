@@ -27,6 +27,14 @@ const FLAGS = ['checked', 'indeterminate', 'selected', 'open'] as const
 // and Playwright waits the whole bound for one that left.
 const LOOKUP_TIMEOUT_MS = 2_000
 
+// A read through a ref the snapshot just listed: its own bound, or the caller's where that is
+// shorter. A timeout of 0 is none to Playwright, so it is no shorter bound.
+export function lookupTimeoutMs(callerBound: number | undefined): number {
+  return callerBound !== undefined && callerBound > 0
+    ? Math.min(callerBound, LOOKUP_TIMEOUT_MS)
+    : LOOKUP_TIMEOUT_MS
+}
+
 // What the page read gave for one node. A field that is absent was not read or not given.
 export interface NodeFacts {
   tag?: string
@@ -160,13 +168,7 @@ export async function readFrames(
   options: ReadFramesOptions = {},
 ): Promise<FramesRead> {
   const facts = new Map<string, NodeFacts>()
-  const callerBound = options.timeoutMs
-  // A timeout of 0 is none to Playwright, so it is no shorter bound.
-  const lookupBound = {
-    timeout: callerBound !== undefined && callerBound > 0
-      ? Math.min(callerBound, LOOKUP_TIMEOUT_MS)
-      : LOOKUP_TIMEOUT_MS,
-  }
+  const lookupBound = { timeout: lookupTimeoutMs(options.timeoutMs) }
 
   const readOne = async (frame: SnapshotFrame, isMain: boolean): Promise<FrameReadCount> => {
     const count: FrameReadCount = {

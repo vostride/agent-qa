@@ -1,4 +1,4 @@
-import type { Browser, BrowserContext, CDPSession, Dialog, Disposable, Page } from 'playwright-core'
+import type { Browser, BrowserContext, CDPSession, Dialog, Disposable, Locator, Page } from 'playwright-core'
 import type {
   ActionsFor,
   ActionResult,
@@ -47,12 +47,12 @@ import type { ObservedNode, ScreenState } from '@vostride/agent-qa-schema'
 import { convertKeysForPlatform, isMacPlatform } from '@vostride/agent-qa-ctrl'
 import { captureWebScroll, observeTree } from './observation.js'
 import type { SnapshotOptions } from './observation.js'
-import { ElementResolver, buildRefMap } from './element-resolver.js'
+import { boundingBoxOf, buildRefMap, locatorOf } from './element-resolver.js'
 import {
   bindingRefusal,
   captureEpoch,
-  checkBinding,
   checkDocument,
+  checkRef,
   disposeEpoch,
   laneRefs,
 } from './binding.js'
@@ -60,7 +60,7 @@ import type { ObservationEpoch } from './binding.js'
 import { validateAction } from './action-validator.js'
 import { waitForPageReady } from './smart-wait.js'
 import { runWebFillCompound, runWebScrollCompound, webOpenAppError } from './compound-web.js'
-import type { RefMap } from './types.js'
+import type { RefEntry, RefMap } from './types.js'
 import { createSessionRefs } from './session-refs.js'
 import { captureAuthState, readAuthStateFile, restoreSessionStorage } from './auth-state.js'
 import type { CapturedAuthState, SessionStorageByOrigin } from './auth-state.js'
@@ -326,7 +326,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   private unwatchLease: (() => void) | undefined
   // Set when the plugin that leased this session stopped under the test.
   private leaseEnded: RemoteLeaseEnded | undefined
-  // Adapter-private: observe returns only the `ScreenState`, never the native binding.
+  // Adapter-private: observe returns only the `ScreenState`, never the native binding. A scroll's
+  // container is looked up here; every other ref through the session's entries.
   private lastRefs: RefMap = {}
   // From setup to cleanup: every ref this session hands out.
   private sessionRefs = createSessionRefs()
@@ -1442,7 +1443,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
 
     await waitForPageReady(page)
 
-    // The epoch is taken before the snapshot, so any later document replacement reads as stale.
+    // The epoch a scroll's container is checked with is taken before the snapshot, so any later
+    // document replacement reads as stale.
     const epoch = await captureEpoch(page)
     try {
       const state = await this.observeDocument(page)
@@ -1565,9 +1567,9 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       }
       try {
         const ref: unknown = Reflect.get(action, 'ref')
-        if (typeof ref === 'string') {
-          const resolver = new ElementResolver(this.page, this.lastRefs)
-          const box = await resolver.getBoundingBox(ref)
+        const entry = typeof ref === 'string' ? this.sessionRefs.entryOf(ref) : undefined
+        if (entry !== undefined) {
+          const box = await boundingBoxOf(locatorOf(this.page, entry))
           if (box) boundingBox = box
         }
       } catch {
@@ -1751,25 +1753,35 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
 
   private async executeAction(action: ActionsFor<'web'>): Promise<ActionResult> {
     const page = this.page!
-    const resolver = new ElementResolver(page, this.lastRefs)
 
-    // An element that differs from the observed one is a typed refusal with no page interaction.
+    // Every ref the action names is checked against the session's entry before anything is sent;
+    // a ref that is not confirmed is a typed refusal. A scroll's ref names its container, which
+    // the latest observation's map knows, so only its document is checked.
+    const checked = new Map<string, RefEntry>()
     for (const ref of laneRefs(action)) {
-      const entry = this.lastRefs[ref]
-      if (entry === undefined) continue
-      // A scroll's ref names its container, so only its document is checked.
-      const check = action.type === 'scroll'
-        ? await checkDocument(page, this.epoch)
-        : await checkBinding(page, this.epoch, entry, OBSERVE_SNAPSHOT)
+      if (action.type === 'scroll') {
+        if (this.lastRefs[ref] === undefined) continue
+        const same = await checkDocument(page, this.epoch)
+        if (same.outcome !== 'ok') return bindingRefusal(same.outcome, ref)
+        continue
+      }
+      const check = await checkRef(page, this.sessionRefs, ref, {
+        compare: true,
+        snapshot: OBSERVE_SNAPSHOT,
+      })
       if (check.outcome !== 'ok') return bindingRefusal(check.outcome, ref)
+      checked.set(ref, check.entry)
+    }
+    const locatorFor = (ref: string): Locator => {
+      const entry = checked.get(ref)
+      if (entry === undefined) throw new Error(`ref ${ref} was not checked before dispatch`)
+      return locatorOf(page, entry)
     }
 
     // Validate action-element compatibility for ref-targeting actions
     const ref: unknown = Reflect.get(action, 'ref')
     if (typeof ref === 'string') {
-      const refData = this.lastRefs[ref]
-      const role = refData?.role
-      const validation = validateAction(action, role)
+      const validation = validateAction(action, checked.get(ref)?.role)
       if (!validation.valid) {
         return { success: false, error: validation.error }
       }
@@ -1777,8 +1789,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
 
     switch (action.type) {
       case 'click': {
-        const locator = resolver.resolve(action.ref)
-        const box = await resolver.getBoundingBox(action.ref)
+        const locator = locatorFor(action.ref)
+        const box = await boundingBoxOf(locator)
         const coordinates = box ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : undefined
         await locator.click({
           ...clickDelayOption(action.clickDelay),
@@ -1788,8 +1800,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       }
 
       case 'fill': {
-        const locator = resolver.resolve(action.ref)
-        const box = await resolver.getBoundingBox(action.ref)
+        const locator = locatorFor(action.ref)
+        const box = await boundingBoxOf(locator)
         return runWebFillCompound(locator, box ?? undefined, action)
       }
 
@@ -1798,8 +1810,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       }
 
       case 'select': {
-        const locator = resolver.resolve(action.ref)
-        const box = await resolver.getBoundingBox(action.ref)
+        const locator = locatorFor(action.ref)
+        const box = await boundingBoxOf(locator)
         await locator.selectOption(action.value)
         return { success: true, boundingBox: box ?? undefined }
       }
@@ -1891,15 +1903,15 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       }
 
       case 'hover': {
-        const locator = resolver.resolve(action.ref)
-        const box = await resolver.getBoundingBox(action.ref)
+        const locator = locatorFor(action.ref)
+        const box = await boundingBoxOf(locator)
         await locator.hover()
         return { success: true, boundingBox: box ?? undefined }
       }
 
       case 'paste': {
-        const locator = resolver.resolve(action.ref)
-        const box = await resolver.getBoundingBox(action.ref)
+        const locator = locatorFor(action.ref)
+        const box = await boundingBoxOf(locator)
         await locator.focus()
         await page.evaluate(dispatchPaste, action.value)
         return { success: true, boundingBox: box ?? undefined }
@@ -1913,15 +1925,15 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
             return { success: false, error: `File not found: ${filePath}` }
           }
         }
-        const locator = resolver.resolve(action.ref)
-        const box = await resolver.getBoundingBox(action.ref)
+        const locator = locatorFor(action.ref)
+        const box = await boundingBoxOf(locator)
         await locator.setInputFiles(action.files)
         return { success: true, boundingBox: box ?? undefined }
       }
 
       case 'copy': {
-        const locator = resolver.resolve(action.ref)
-        const box = await resolver.getBoundingBox(action.ref)
+        const locator = locatorFor(action.ref)
+        const box = await boundingBoxOf(locator)
         const text = (await locator.textContent()) ?? ''
         await page.evaluate(writeClipboardText, text)
         return { success: true, boundingBox: box ?? undefined, data: { copied: text } }
@@ -2047,8 +2059,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       }
 
       case 'focus': {
-        const locator = resolver.resolve(action.ref)
-        const box = await resolver.getBoundingBox(action.ref)
+        const locator = locatorFor(action.ref)
+        const box = await boundingBoxOf(locator)
         await locator.focus()
         return { success: true, boundingBox: box ?? undefined }
       }
@@ -2077,15 +2089,15 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       }
 
       case 'clearText': {
-        const loc = resolver.resolve(action.ref)
-        const clearBox = await resolver.getBoundingBox(action.ref)
+        const loc = locatorFor(action.ref)
+        const clearBox = await boundingBoxOf(loc)
         await loc.clear()
         return { success: true, boundingBox: clearBox ?? undefined }
       }
 
       case 'doubleClick': {
-        const locator = resolver.resolve(action.ref)
-        const box = await resolver.getBoundingBox(action.ref)
+        const locator = locatorFor(action.ref)
+        const box = await boundingBoxOf(locator)
         const coordinates = box
           ? action.relativePosition
             ? { x: box.x + action.relativePosition.x, y: box.y + action.relativePosition.y }
@@ -2099,8 +2111,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       }
 
       case 'rightClick': {
-        const locator = resolver.resolve(action.ref)
-        const box = await resolver.getBoundingBox(action.ref)
+        const locator = locatorFor(action.ref)
+        const box = await boundingBoxOf(locator)
         const coordinates = box
           ? action.relativePosition
             ? { x: box.x + action.relativePosition.x, y: box.y + action.relativePosition.y }

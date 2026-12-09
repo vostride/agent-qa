@@ -360,13 +360,12 @@ describe('Integration: WebPlatformAdapter lifecycle', () => {
 
   it('execute error handling wraps errors in ActionResult', async () => {
     await adapter.setup({ platform: 'web' })
-    await adapter.observe()
+    const state = await adapter.observe()
 
     // Make click throw
     mockClickFn.mockRejectedValueOnce(new Error('Element detached'))
 
-    const signIn = adapter['lastRefs']
-    const firstRef = Object.keys(signIn)[0]
+    const firstRef = state.elements[0].ref!
     const result = await adapter.execute({ type: 'click', ref: asRef(firstRef) })
     expect(result.success).toBe(false)
     expect(result.error).toContain('Element detached')
