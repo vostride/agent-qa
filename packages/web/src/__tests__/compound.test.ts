@@ -2,6 +2,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { WebPlatformAdapter } from '../adapter.js'
 import { buildScrollPrimitives, runWebScrollCompound } from '../compound-web.js'
 import type { RefMap } from '../types.js'
+import { hideAgentQaElements, restoreAgentQaElements } from '../page/overlays.js'
+
+// The overlay pair answers one fixed generation, so every observation is of one known document.
+const GENERATION = 1000
+function overlayGeneration(fn: unknown): number | undefined {
+  return fn === hideAgentQaElements || fn === restoreAgentQaElements ? GENERATION : undefined
+}
 
 // Ordered call log shared across the mock so ordering pins survive implementation
 // detail (which method, in what order, how many times).
@@ -55,7 +62,7 @@ const mockPage = {
   waitForTimeout: vi.fn().mockResolvedValue(undefined),
   waitForURL: vi.fn().mockResolvedValue(undefined),
   bringToFront: vi.fn().mockResolvedValue(undefined),
-  evaluate: vi.fn().mockResolvedValue(undefined),
+  evaluate: vi.fn(async (fn: unknown, _arg?: unknown) => overlayGeneration(fn)),
   screenshot: vi.fn().mockResolvedValue(Buffer.from('fake-screenshot')),
   addInitScript: vi.fn().mockResolvedValue(undefined),
   video: vi.fn().mockReturnValue(null),

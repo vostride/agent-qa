@@ -5,6 +5,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { asRef } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
 import { writeClipboardText } from '../page/clipboard.js'
+import { hideAgentQaElements, restoreAgentQaElements } from '../page/overlays.js'
+
+// The overlay pair answers one fixed generation, so every observation is of one known document.
+const GENERATION = 1000
+function overlayGeneration(fn: unknown): number | undefined {
+  return fn === hideAgentQaElements || fn === restoreAgentQaElements ? GENERATION : undefined
+}
 
 // Track browser event listeners so tests can simulate disconnect
 let browserListeners: Record<string, Function[]> = {}
@@ -46,7 +53,7 @@ const mockPage = {
   waitForTimeout: vi.fn().mockResolvedValue(undefined),
   waitForURL: vi.fn().mockResolvedValue(undefined),
   bringToFront: vi.fn().mockResolvedValue(undefined),
-  evaluate: vi.fn().mockResolvedValue(undefined),
+  evaluate: vi.fn(async (fn: unknown, _arg?: unknown) => overlayGeneration(fn)),
   screenshot: vi.fn().mockResolvedValue(Buffer.from('fake-screenshot')),
   addInitScript: vi.fn().mockResolvedValue(undefined),
   video: vi.fn().mockReturnValue(null),
@@ -86,7 +93,7 @@ const mockPage2 = {
     click: vi.fn().mockResolvedValue(undefined),
   },
   waitForSelector: vi.fn().mockResolvedValue(undefined),
-  evaluate: vi.fn().mockResolvedValue(undefined),
+  evaluate: vi.fn(async (fn: unknown, _arg?: unknown) => overlayGeneration(fn)),
   screenshot: vi.fn().mockResolvedValue(Buffer.from('fake-screenshot-2')),
   addInitScript: vi.fn().mockResolvedValue(undefined),
   video: vi.fn().mockReturnValue(null),
