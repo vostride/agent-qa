@@ -3,7 +3,23 @@ import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 import type { InterimNode, RefBinding } from '@vostride/agent-qa-ctrl'
 import { rowTextOf } from '@vostride/agent-qa-ctrl'
 import type { ElementInfo, Ref } from '@vostride/agent-qa-schema'
-import type { RefMap } from './types.js'
+import type { RefEntry, RefMap } from './types.js'
+
+// The element a checked entry was issued for, through the native ref the session stored.
+export function locatorOf(page: Page, entry: RefEntry): Locator {
+  return page.getByRef(entry.nativeRef)
+}
+
+// Best-effort: a box that cannot be read is none.
+export async function boundingBoxOf(
+  locator: Locator,
+): Promise<{ x: number; y: number; width: number; height: number } | null> {
+  try {
+    return await locator.boundingBox()
+  } catch {
+    return null
+  }
+}
 
 const ACTIONS_WITHOUT_REF = new Set(['navigate', 'waitFor', 'delay', 'waitForUrl', 'assertValue'])
 

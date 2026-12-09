@@ -94,8 +94,9 @@ function makePage() {
     waitForSelector: vi.fn().mockImplementation(() => { calls.push('page.waitForSelector'); return Promise.resolve(null) }),
     waitForFunction: vi.fn().mockImplementation(() => { calls.push('page.waitForFunction'); return Promise.resolve(null) }),
     getByText: vi.fn().mockReturnValue({ waitFor: vi.fn().mockResolvedValue(undefined), first: vi.fn().mockReturnThis() }),
-    // One double is both the root's locator, which serves the ai snapshot the binding check
-    // reads, and the element `getByRef` resolves to.
+    viewportSize: vi.fn().mockReturnValue({ width: 1280, height: 720 }),
+    // One double is both the root's locator, which serves the ai snapshot the observation and the
+    // check before dispatch read, and the element `getByRef` resolves to.
     locator: vi.fn().mockImplementation(() => locator),
     getByRef: vi.fn().mockImplementation(() => locator),
     evaluateHandle: vi.fn().mockImplementation(async () => documentHandle()),
@@ -111,13 +112,11 @@ function documentHandle() {
   return { evaluate: vi.fn().mockResolvedValue(true), dispose: vi.fn().mockResolvedValue(undefined) }
 }
 
-// Direct injection: page/context/lastRefs and the observation's document epoch onto the private
-// fields so the pins drive the execute switch without a live browser.
+// Direct injection: page and context onto the private fields so the pins drive the execute switch
+// without a live browser. A cell that acts on a ref observes through the fake page first.
 function inject(adapter: WebAdapter): WebAdapter {
   ;(adapter as any).page = mockPage
   ;(adapter as any).context = mockContext
-  ;(adapter as any).lastRefs = { e1: { nativeRef: 'e1', role: 'textbox', name: 'Email' } }
-  ;(adapter as any).epoch = { page: mockPage, document: documentHandle() }
   return adapter
 }
 
@@ -228,7 +227,9 @@ describe.each(ADAPTERS)('web catalog RED — %s', (_label, factory) => {
 
   describe('focus (new case)', () => {
     it('resolves the ref and calls locator.focus()', async () => {
-      const r = await adapter.execute({ type: 'focus', ref: 'e1' } as unknown as ExecAction)
+      const ref = (await adapter.observe()).elements[0]?.ref
+      expect(ref).toBe('e1')
+      const r = await adapter.execute({ type: 'focus', ref } as unknown as ExecAction)
       expect(r.success).toBe(true)
       expect(mockPage.getByRef).toHaveBeenCalledWith('e1')
       expect(locator.focus).toHaveBeenCalled()

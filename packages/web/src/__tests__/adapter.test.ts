@@ -352,8 +352,8 @@ describe('WebPlatformAdapter', () => {
     await adapter.observe()
 
     const result = await adapter.execute({ type: 'click', ref: asRef('e1') })
-    // The adapter delegates to ElementResolver, which acts through `page.getByRef` on the
-    // observed native ref
+    // The adapter checks the session's entry for the ref and acts through `page.getByRef` on the
+    // native ref it stored
     // Since refs are populated from observe, this should succeed
     expect(result.success).toBe(true)
   })
@@ -375,13 +375,18 @@ describe('WebPlatformAdapter', () => {
     expect(locator.selectOption).toHaveBeenCalledWith('CA')
   })
 
-  it('execute() wraps errors in ActionResult', async () => {
+  it('execute() refuses a ref the session never issued with a typed block', async () => {
     await adapter.setup({ platform: 'web' })
 
-    // Try to click a ref that doesn't exist (no observe() called, lastRefs is empty)
+    // Try to click a ref that doesn't exist (no observe() called, the session issued no ref)
     const result = await adapter.execute({ type: 'click', ref: asRef('nonexistent') })
     expect(result.success).toBe(false)
-    expect(result.error).toContain('Unknown ref')
+    expect(result.error).toMatch(/^ref-unresolved:/)
+    expect(result.metadata?.['binding']).toEqual({
+      outcome: 'ref-unresolved',
+      ref: 'nonexistent',
+      inputSent: false,
+    })
   })
 
   it('cleanup() sets internal state to null', async () => {

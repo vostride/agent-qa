@@ -1,29 +1,28 @@
-// The binding check re-captures through the one snapshot owner: a default-mode or sub-locator
-// snapshot taken anywhere else would replace Playwright's ref map and unbind every ref.
+// The check before dispatch reads the session's entry for a ref and confirms, after one re-capture
+// through the one snapshot owner, that the ref still names the element it was issued for: its
+// page, its attempt, its frame and its frame's document. A default-mode or sub-locator snapshot
+// taken anywhere else would replace Playwright's ref map and unbind every ref.
 
 import type { JSHandle, Page } from 'playwright-core'
 import type { ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import { buildScreenState, rowTextOf, sameRow } from '@vostride/agent-qa-ctrl'
+import type { BindingOutcome } from '@vostride/agent-qa-schema'
+import { finiteNumber } from './coerce.js'
+import { lookupTimeoutMs } from './enrichment.js'
 import { recaptureTree } from './observation.js'
 import { currentDocument, isCurrentDocument } from './page/document.js'
+import { readGeneration } from './page/generation.js'
 import type { SnapshotOptions } from './observation.js'
-import type { RefMap } from './types.js'
+import type { SessionRefs } from './session-refs.js'
+import type { RefEntry } from './types.js'
 
-export type BindingOutcome =
-  | 'stale-observation'
-  | 'frame-detached'
-  | 'binding-lost'
-  | 'binding-changed'
-
-export type BindingCheck = { outcome: 'ok' } | { outcome: BindingOutcome }
+export type BindingCheck = { outcome: 'ok'; entry: RefEntry } | { outcome: BindingOutcome }
 
 /** The document an observation was taken from, on the page it was taken from. */
 export interface ObservationEpoch {
   page: Page
   document: JSHandle
 }
-
-type BindingEntry = RefMap[string]
 
 // The action lanes that name an observed element; each is re-checked before dispatch.
 const BINDING_LANES = ['ref', 'fromRef', 'toRef'] as const
@@ -35,6 +34,7 @@ const WHAT_CHANGED: Record<BindingOutcome, string> = {
   'frame-detached': 'the frame that held the observed element is gone',
   'binding-lost': 'the observed element is no longer on the page',
   'binding-changed': 'the observed element now has a different role, name or row',
+  'ref-unresolved': 'this session issued no such ref',
 }
 
 /** The page's current main-frame document; it is destroyed when the page loads a new one. */
@@ -55,7 +55,7 @@ export async function disposeEpoch(epoch: ObservationEpoch | undefined): Promise
 export async function checkDocument(
   page: Page,
   epoch: ObservationEpoch | undefined,
-): Promise<BindingCheck> {
+): Promise<{ outcome: 'ok' } | { outcome: 'stale-observation' }> {
   if (epoch === undefined || epoch.page !== page) return { outcome: 'stale-observation' }
   try {
     const same: unknown = await epoch.document.evaluate(isCurrentDocument)
@@ -65,13 +65,31 @@ export async function checkDocument(
   }
 }
 
-async function frameDetached(page: Page, entry: BindingEntry): Promise<boolean> {
+function invalidFrame(error: unknown): boolean {
+  return error instanceof Error && INVALID_FRAME.test(error.message)
+}
+
+// The generation of the frame a native ref is in, read through that ref: a number, `undefined`
+// for a value that is no finite number, or the outcome a throw means.
+async function generationThrough(
+  page: Page,
+  nativeRef: string,
+  timeout: number,
+): Promise<number | undefined | 'frame-detached' | 'binding-lost'> {
+  try {
+    return finiteNumber(await page.getByRef(nativeRef).evaluate(readGeneration, undefined, { timeout }))
+  } catch (error) {
+    return invalidFrame(error) ? 'frame-detached' : 'binding-lost'
+  }
+}
+
+async function frameDetached(page: Page, entry: RefEntry): Promise<boolean> {
   if (entry.frame === '') return false
   try {
     await page.getByRef(entry.nativeRef).count()
     return false
   } catch (error) {
-    return error instanceof Error && INVALID_FRAME.test(error.message)
+    return invalidFrame(error)
   }
 }
 
@@ -80,44 +98,77 @@ function tidy(text: string | undefined): string | undefined {
 }
 
 /**
- * Whether the element bound at observation is still the one the planner saw: the same document,
- * the native ref still present, and the same role, tidied exact name and row text (both rows
- * unknown counts as the same row).
+ * Whether `ref` still names the element the session issued it for. The page, the attempt and a
+ * frame key local to its snapshot are answered from the entry, with no page call. The frame's
+ * generation is read after the re-capture, never before it, so a document that arrives before the
+ * snapshot is caught and one that arrives after it has no snapshot to bind the ref in. A document
+ * not known, now or at observation, is a new one. With `compare`, the role, tidied exact name and
+ * row text must be the observed ones (two unknown rows are the same row).
  */
-export async function checkBinding(
+export async function checkRef(
   page: Page,
-  epoch: ObservationEpoch | undefined,
-  entry: BindingEntry,
-  snapshot?: SnapshotOptions,
+  refs: SessionRefs,
+  ref: string,
+  options: { compare: boolean; snapshot?: SnapshotOptions },
 ): Promise<BindingCheck> {
-  const document = await checkDocument(page, epoch)
-  if (document.outcome !== 'ok') return document
-
-  const { nodes, nativeRefs } = await recaptureTree(page, snapshot)
-  const index = nativeRefs.indexOf(entry.nativeRef)
-  if (index < 0) {
-    const detached = await frameDetached(page, entry)
-    return { outcome: detached ? 'frame-detached' : 'binding-lost' }
-  }
-
-  const { state } = buildScreenState({
-    platform: 'web',
-    nodes,
-    viewport: { width: 0, height: 0 },
-    scroll: { offsetX: 0, offsetY: 0, contentWidth: 0, contentHeight: 0 },
-    coordSpace: 'viewport',
-    timestamp: 0,
-  })
-  const current = state.elements[index]
+  const entry = refs.entryOf(ref)
+  if (entry === undefined) return { outcome: 'ref-unresolved' }
   if (
-    current === undefined
-    || current.role !== entry.role
-    || tidy(current.name) !== tidy(entry.name)
-    || !sameRow(rowTextOf(current, state.elements), entry.rowText)
+    entry.page !== refs.pageNumberOf(page)
+    || entry.attempt !== refs.attempt
+    || (entry.frame.startsWith('~') && entry.observation !== refs.latestObservationOf(page))
   ) {
-    return { outcome: 'binding-changed' }
+    return { outcome: 'stale-observation' }
   }
-  return { outcome: 'ok' }
+
+  const { nodes, nativeRefs, frameKeys, generation } = await recaptureTree(page, options.snapshot)
+  const timeout = lookupTimeoutMs(options.snapshot?.timeoutMs)
+  const index = nativeRefs.findIndex(
+    (nativeRef, i) => nativeRef === entry.nativeRef && frameKeys[i] === entry.frame,
+  )
+
+  if (index < 0) {
+    if (await frameDetached(page, entry)) return { outcome: 'frame-detached' }
+    if (entry.generation === undefined) return { outcome: 'stale-observation' }
+    let now: number | undefined | 'frame-detached' | 'binding-lost' = generation
+    if (entry.frame !== '') {
+      const sibling = nativeRefs.find((nativeRef, i) =>
+        nativeRef !== undefined && frameKeys[i] === entry.frame)
+      now = sibling === undefined ? undefined : await generationThrough(page, sibling, timeout)
+    }
+    if (now === 'frame-detached') return { outcome: 'frame-detached' }
+    if (typeof now === 'number' && now !== entry.generation) return { outcome: 'stale-observation' }
+    return { outcome: 'binding-lost' }
+  }
+
+  const now = entry.frame === ''
+    ? generation
+    : await generationThrough(page, entry.nativeRef, timeout)
+  if (now === 'frame-detached' || now === 'binding-lost') return { outcome: now }
+  if (entry.generation === undefined || now === undefined || now !== entry.generation) {
+    return { outcome: 'stale-observation' }
+  }
+
+  if (options.compare) {
+    const { state } = buildScreenState({
+      platform: 'web',
+      nodes,
+      viewport: { width: 0, height: 0 },
+      scroll: { offsetX: 0, offsetY: 0, contentWidth: 0, contentHeight: 0 },
+      coordSpace: 'viewport',
+      timestamp: 0,
+    })
+    const current = state.elements[index]
+    if (
+      current === undefined
+      || current.role !== entry.role
+      || tidy(current.name) !== tidy(entry.name)
+      || !sameRow(rowTextOf(current, state.elements), entry.rowText)
+    ) {
+      return { outcome: 'binding-changed' }
+    }
+  }
+  return { outcome: 'ok', entry }
 }
 
 /** The refs an action names in its ref, fromRef and toRef lanes, in that order. */
