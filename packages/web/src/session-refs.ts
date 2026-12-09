@@ -6,7 +6,8 @@ import { createRefTable } from '@vostride/agent-qa-ctrl'
 import type { Ref } from '@vostride/agent-qa-schema'
 
 export interface SessionRefs {
-  issue(page: Page, nativeRefs: readonly (string | undefined)[]): Ref[]
+  // A node with no native ref gets no ref and takes no number.
+  issue(page: Page, nativeRefs: readonly (string | undefined)[]): readonly (Ref | undefined)[]
 }
 
 // A native ref is an aria ref such as `e12` or `f3e12` and never holds a space.
@@ -18,7 +19,6 @@ export function createSessionRefs(): SessionRefs {
   const table = createRefTable()
   const pages = new WeakMap<Page, number>()
   let pageCount = 0
-  let observations = 0
 
   const numberOf = (page: Page): number => {
     let number = pages.get(page)
@@ -32,14 +32,8 @@ export function createSessionRefs(): SessionRefs {
   return {
     issue(page, nativeRefs) {
       const pageNumber = numberOf(page)
-      const observation = ++observations
-      // A node with no native ref is keyed on this observation, so no later one reaches it.
-      return nativeRefs.map((nativeRef, index) =>
-        table.issue(
-          nativeRef === undefined
-            ? keyOf(pageNumber, 'observation', observation, index)
-            : keyOf(pageNumber, 'native', nativeRef),
-        ),
+      return nativeRefs.map((nativeRef) =>
+        nativeRef === undefined ? undefined : table.issue(keyOf(pageNumber, 'native', nativeRef)),
       )
     },
   }
