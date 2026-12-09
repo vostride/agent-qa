@@ -25,3 +25,19 @@ export const NODES_WITHOUT_A_NATIVE_REF_PAGE = html(
     </ul>
   </div>`,
 )
+
+export interface FileInputsPage {
+  filesOf: (id: string) => string[]
+}
+
+// Three hidden file inputs: one shown as one transparent pixel, one of zero size inside the label
+// that wraps it, and one with `display: none` behind a button that opens its picker.
+export const HIDDEN_FILE_INPUTS_PAGE = html(
+  `<script>
+    window.filesOf = (id) => Array.from(document.getElementById(id).files).map((file) => file.name)
+  </script>`,
+  `<input id="one-pixel" type="file" aria-label="Attachment" style="opacity:0;position:absolute;width:1px;height:1px">
+  <label>Wrapped <input id="zero-size" type="file" style="width:0;height:0;opacity:0"></label>
+  <input id="hidden" type="file" aria-label="Hidden file" style="display:none">
+  <button type="button" onclick="document.getElementById('hidden').click()">Upload</button>`,
+)

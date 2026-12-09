@@ -1,10 +1,16 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { rowTextOf } from '@vostride/agent-qa-ctrl'
 import { asRef } from '@vostride/agent-qa-schema'
 import type { ElementInfo, ScreenState } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
-import { NODES_WITHOUT_A_NATIVE_REF_PAGE } from './fixtures/ref-pages.js'
-import type { ClicksPage } from './fixtures/ref-pages.js'
+import {
+  HIDDEN_FILE_INPUTS_PAGE,
+  NODES_WITHOUT_A_NATIVE_REF_PAGE,
+} from './fixtures/ref-pages.js'
+import type { ClicksPage, FileInputsPage } from './fixtures/ref-pages.js'
 
 let adapter: WebPlatformAdapter | undefined
 
@@ -169,5 +175,50 @@ describe('an element Playwright gives no native ref', () => {
       .getPage()!
       .evaluate(() => (globalThis as unknown as ClicksPage).__clicks)
     expect(clicks).toEqual(['Plain'])
+  })
+})
+
+describe('a hidden file input', () => {
+  it('a file input shown as one transparent pixel has a ref and takes a file sent through it', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'agent-qa-upload-'))
+    try {
+      const file = join(folder, 'note.txt')
+      await writeFile(file, 'hello')
+      const web = await open(HIDDEN_FILE_INPUTS_PAGE)
+      const state = await web.observe()
+
+      const input = elementOf(state, 'button', 'Attachment')
+      expect(input.ref).toBeDefined()
+      const result = await web.execute({
+        type: 'fileUpload',
+        ref: asRef(input.ref!),
+        files: [file],
+      })
+
+      expect(result.success).toBe(true)
+      const names = await web
+        .getPage()!
+        .evaluate(() => (globalThis as unknown as FileInputsPage).filesOf('one-pixel'))
+      expect(names).toEqual(['note.txt'])
+    } finally {
+      await rm(folder, { recursive: true, force: true })
+    }
+  })
+
+  it('a file input of zero size inside its label is in the tree with no ref tag', async () => {
+    const state = await observePage(HIDDEN_FILE_INPUTS_PAGE)
+
+    const input = elementOf(state, 'button', 'Wrapped')
+    expect(input).not.toHaveProperty('ref')
+    expect(input.noRef).toBe('zero-size')
+    expect(lineOf(state.tree, 'button', 'Wrapped').trimStart()).toBe('- button "Wrapped"')
+  })
+
+  it('a file input hidden with display none is not in the tree at all', async () => {
+    const state = await observePage(HIDDEN_FILE_INPUTS_PAGE)
+
+    expect(state.elements.map((element) => element.name)).not.toContain('Hidden file')
+    expect(state.tree).not.toContain('Hidden file')
+    expect(elementOf(state, 'button', 'Upload').ref).toBeDefined()
   })
 })
