@@ -3,26 +3,19 @@
 // page, its attempt, its frame and its frame's document. A default-mode or sub-locator snapshot
 // taken anywhere else would replace Playwright's ref map and unbind every ref.
 
-import type { JSHandle, Page } from 'playwright-core'
+import type { Page } from 'playwright-core'
 import type { ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import { buildScreenState, rowTextOf, sameRow } from '@vostride/agent-qa-ctrl'
 import type { BindingOutcome } from '@vostride/agent-qa-schema'
 import { finiteNumber } from './coerce.js'
 import { lookupTimeoutMs } from './enrichment.js'
 import { recaptureTree } from './observation.js'
-import { currentDocument, isCurrentDocument } from './page/document.js'
 import { readGeneration } from './page/generation.js'
 import type { SnapshotOptions } from './observation.js'
 import type { SessionRefs } from './session-refs.js'
 import type { RefEntry } from './types.js'
 
 export type BindingCheck = { outcome: 'ok'; entry: RefEntry } | { outcome: BindingOutcome }
-
-/** The document an observation was taken from, on the page it was taken from. */
-export interface ObservationEpoch {
-  page: Page
-  document: JSHandle
-}
 
 // The action lanes that name an observed element; each is re-checked before dispatch.
 const BINDING_LANES = ['ref', 'fromRef', 'toRef'] as const
@@ -35,34 +28,6 @@ const WHAT_CHANGED: Record<BindingOutcome, string> = {
   'binding-lost': 'the observed element is no longer on the page',
   'binding-changed': 'the observed element now has a different role, name or row',
   'ref-unresolved': 'this session issued no such ref',
-}
-
-/** The page's current main-frame document; it is destroyed when the page loads a new one. */
-export async function captureEpoch(page: Page): Promise<ObservationEpoch> {
-  const document = await page.evaluateHandle(currentDocument)
-  return { page, document }
-}
-
-export async function disposeEpoch(epoch: ObservationEpoch | undefined): Promise<void> {
-  try {
-    await epoch?.document.dispose()
-  } catch {
-    // The document is already gone with its context.
-  }
-}
-
-/** Whether the page still holds the observed document. */
-export async function checkDocument(
-  page: Page,
-  epoch: ObservationEpoch | undefined,
-): Promise<{ outcome: 'ok' } | { outcome: 'stale-observation' }> {
-  if (epoch === undefined || epoch.page !== page) return { outcome: 'stale-observation' }
-  try {
-    const same: unknown = await epoch.document.evaluate(isCurrentDocument)
-    return same === true ? { outcome: 'ok' } : { outcome: 'stale-observation' }
-  } catch {
-    return { outcome: 'stale-observation' }
-  }
 }
 
 function invalidFrame(error: unknown): boolean {

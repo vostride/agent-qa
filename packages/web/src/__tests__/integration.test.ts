@@ -84,11 +84,6 @@ function pageLocator(_selector: string) {
   return { ariaSnapshotJSON: mockAriaSnapshotFn }
 }
 
-// The observation's document handle: still the page's document, disposable.
-function documentHandle() {
-  return { evaluate: vi.fn().mockResolvedValue(true), dispose: vi.fn().mockResolvedValue(undefined) }
-}
-
 const mockMouseMoveFn = vi.fn().mockResolvedValue(undefined)
 const mockMouseWheelFn = vi.fn().mockResolvedValue(undefined)
 const mockMouseClickFn = vi.fn().mockResolvedValue(undefined)
@@ -106,7 +101,8 @@ const mockPage = {
   close: mockPageCloseFn,
   locator: vi.fn(pageLocator),
   getByRef: mockRefLocatorFn,
-  evaluateHandle: vi.fn(async () => documentHandle()),
+  // The no-ref wheel's scroller snapshot: no handle, so its movement signal is unknown.
+  evaluateHandle: vi.fn(async () => undefined),
   on: vi.fn(),
   url: vi.fn().mockReturnValue('https://example.com'),
   viewportSize: vi.fn().mockReturnValue({ width: 1280, height: 720 }),

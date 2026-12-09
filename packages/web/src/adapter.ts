@@ -48,14 +48,7 @@ import { convertKeysForPlatform, isMacPlatform } from '@vostride/agent-qa-ctrl'
 import { captureWebScroll, observeTree } from './observation.js'
 import type { SnapshotOptions } from './observation.js'
 import { boundingBoxOf, buildRefMap, locatorOf } from './element-resolver.js'
-import {
-  bindingRefusal,
-  captureEpoch,
-  checkRef,
-  disposeEpoch,
-  laneRefs,
-} from './binding.js'
-import type { ObservationEpoch } from './binding.js'
+import { bindingRefusal, checkRef, laneRefs } from './binding.js'
 import { validateAction } from './action-validator.js'
 import { waitForPageReady } from './smart-wait.js'
 import { runWebFillCompound, runWebScrollCompound, webOpenAppError } from './compound-web.js'
@@ -331,7 +324,6 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   private lastRefs: RefMap = {}
   // From setup to cleanup: every ref this session hands out.
   private sessionRefs = createSessionRefs()
-  private epoch: ObservationEpoch | undefined
   private readonly fullTrees = new WeakMap<ScreenState, readonly ObservedNode[]>()
   private pageLogBuffers = new Map<Page, PageLogBuffers>()
   private logCaptureConfig: { console: boolean; network: boolean } = { console: true, network: true }
@@ -1141,8 +1133,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   }
 
   // Ends recording, screencast, capture, the context's routes, offline mode, throttle and dialog
-  // arm, the observation epoch, the last refs and the page logs, and starts the session refs' next
-  // attempt, so every ref issued before is of an earlier one. Each step is best-effort.
+  // arm, the last refs and the page logs, and starts the session refs' next attempt, so every ref
+  // issued before is of an earlier one. Each step is best-effort.
   private async releaseContextState(context: BrowserContext | null): Promise<void> {
     try { await this.recordingCapability?.stop() } catch { /* best-effort */ }
     this.recordingCapability = undefined
@@ -1155,8 +1147,6 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     try { await this.operationCapture?.dispose() } catch { /* best-effort */ }
     // Undo routes, offline mode, the throttle and the dialog arm before closing.
     await this.undoContextLeaks(context, undefined)
-    await disposeEpoch(this.epoch)
-    this.epoch = undefined
     this.lastRefs = {}
     this.sessionRefs.retire()
     this.pageLogBuffers.clear()
@@ -1442,19 +1432,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     const page = this.page
 
     await waitForPageReady(page)
-
-    // The observation's document handle is taken before the snapshot and held until the next
-    // observe; no ref is checked with it.
-    const epoch = await captureEpoch(page)
-    try {
-      const state = await this.observeDocument(page)
-      await disposeEpoch(this.epoch)
-      this.epoch = epoch
-      return state
-    } catch (error) {
-      await disposeEpoch(epoch)
-      throw error
-    }
+    return this.observeDocument(page)
   }
 
   // The whole snapshot tree read for a state this adapter returned, keyed on that very object.
