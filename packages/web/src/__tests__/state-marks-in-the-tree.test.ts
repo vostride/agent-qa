@@ -30,8 +30,10 @@ async function observe(body: string): Promise<ScreenState> {
 }
 
 function lineOf(tree: string, role: string, name: string): string {
-  const head = `- ${role} ${JSON.stringify(name)} [ref=`
-  const found = tree.split('\n').filter((line) => line.trimStart().startsWith(head))
+  const head = `- ${role} ${JSON.stringify(name)}`
+  const found = tree
+    .split('\n')
+    .filter((line) => line.trimStart() === head || line.trimStart().startsWith(`${head} `))
   if (found.length !== 1) {
     throw new Error(`expected one ${role} "${name}" line, found ${String(found.length)}:\n${tree}`)
   }
@@ -72,37 +74,21 @@ describe('the state marks the web planner tree prints', () => {
       <select aria-label="Size"><option>Small</option><option selected>Large</option></select>`)
 
     expect(lineOf(tree, 'tab', 'Overview')).toMatch(wholeLine('tab', 'Overview', 'selected'))
-    expect(lineOf(tree, 'option', 'Large')).toMatch(wholeLine('option', 'Large', 'selected'))
+    expect(lineOf(tree, 'option', 'Large')).toBe('- option "Large" [selected]')
     expect(lineOf(tree, 'tab', 'Details')).toMatch(wholeLine('tab', 'Details'))
-    expect(lineOf(tree, 'option', 'Small')).toMatch(wholeLine('option', 'Small'))
+    expect(lineOf(tree, 'option', 'Small')).toBe('- option "Small"')
   })
 
-  it('the options after a hidden placeholder print no selected, and no click on them is skipped', async () => {
-    const state = await observe(`
+  it('the options of a closed select after a hidden placeholder print no selected and no ref tag', async () => {
+    const tree = await treeOf(`
       <select aria-label="Country">
         <option value="" disabled selected hidden>Select a country</option>
         <option value="in">India</option>
         <option value="us">United States</option>
       </select>`)
-    const refOf = (name: string): string => {
-      const element = state.elements.find((el) => el.role === 'option' && el.name === name)
-      if (element?.ref === undefined) throw new Error(`no option "${name}" in the observation`)
-      return element.ref
-    }
 
-    expect(lineOf(state.tree, 'option', 'India')).toMatch(wholeLine('option', 'India'))
-    expect(lineOf(state.tree, 'option', 'United States'))
-      .toMatch(wholeLine('option', 'United States'))
-    expect([
-      desiredStateSatisfied(
-        { type: 'click', ref: refOf('India'), desiredState: 'selected' },
-        state,
-      ),
-      desiredStateSatisfied(
-        { type: 'click', ref: refOf('United States'), desiredState: 'unselected' },
-        state,
-      ),
-    ]).toEqual([undefined, undefined])
+    expect(lineOf(tree, 'option', 'India')).toBe('- option "India"')
+    expect(lineOf(tree, 'option', 'United States')).toBe('- option "United States"')
   })
 
   it('a box after ticked ones inside a closed details prints no checked on a second observation, and a click that asks for checked on it is not skipped', async () => {
