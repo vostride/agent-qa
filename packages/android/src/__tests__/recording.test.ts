@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { PlatformAdapter, RecordingCapability } from '@vostride/agent-qa-runner'
-import { createCtrlSession } from '@vostride/agent-qa-ctrl'
+import { bindAdapter } from '@vostride/agent-qa-ctrl'
 import { createRunEventBus, createMemberEventSink, runMemberTest } from '@vostride/agent-qa-runner'
 import { remote } from 'webdriverio'
 import { AndroidPlatformAdapter } from '../adapter.js'
@@ -167,8 +167,7 @@ it.each(['start', 'stop'] as const)("when the first attempt fails to %s its reco
   let attempt = 0
   const result = await runMemberTest({ testId: 'synthetic-retry', name: 'Retry', filePath: 'synthetic.yaml',
     steps: ['Run'] }, {
-    adapter, planner: {} as never, plannerModel: {} as never, verifierModel: {} as never,
-    session: createCtrlSession(adapter),
+    bound: bindAdapter(adapter), planner: {} as never, plannerModel: {} as never, verifierModel: {} as never,
     sink: createMemberEventSink({ bus: createRunEventBus({ runId: 'synthetic-retry-run' }),
       mask: text => text, testIndex: 0 }),
     testIndex: 0, abortSignal: new AbortController().signal, retries: 1, video: 'always',

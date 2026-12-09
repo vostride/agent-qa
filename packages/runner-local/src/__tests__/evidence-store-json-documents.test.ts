@@ -8,7 +8,7 @@ import {
   NetworkEvidenceDocumentSchema,
   RUN_EVIDENCE_DOCUMENT_SCHEMA_VERSION,
 } from '@vostride/agent-qa-schema'
-import { createCtrlSession } from '@vostride/agent-qa-ctrl'
+import { bindAdapter } from '@vostride/agent-qa-ctrl'
 import { createMemberEventSink, createRunEventBus, runMemberTest, SecretRedactor, SecretStore } from '@vostride/agent-qa-runner'
 import type { MemberRunConfig, PlatformAdapter } from '@vostride/agent-qa-runner'
 import { FsEvidenceArtifactStore } from '../evidence-artifact-store.js'
@@ -88,8 +88,7 @@ test('NETWORK-READBACK: real member terminal refers to one reopened masked SHA b
   })
   const unusedModel = {} as MemberRunConfig['plannerModel']
   await runMemberTest({ testId: 'synthetic-network', name: 'Network readback', filePath: 'synthetic.yaml', steps: ['{{appium: mobile: hideKeyboard}}'] }, {
-    adapter, planner: { plan: async () => { throw new Error('No provider call expected') } },
-    session: createCtrlSession(adapter),
+    bound: bindAdapter(adapter), planner: { plan: async () => { throw new Error('No provider call expected') } },
     plannerModel: unusedModel, verifierModel: unusedModel, appiumScript: async () => ({ success: true }),
     sink: createMemberEventSink({ bus, mask: text => text.replaceAll(secret, '[secret]').replaceAll('§', '[secret]'), testIndex: 0 }), testIndex: 0,
     abortSignal: new AbortController().signal, evidenceArtifacts: store,

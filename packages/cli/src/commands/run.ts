@@ -4298,8 +4298,7 @@ export async function produceSuiteRunMembers(
           }
 
           const memberRunConfig = Object.assign(buildMemberRunConfig({
-            adapter: prepared.bound.adapter,
-            session: prepared.bound.session,
+            bound: prepared.bound,
             planner: suiteConfig.planner,
             verifier: suiteConfig.verifier,
             cache: suiteConfig.cache,
@@ -5275,8 +5274,7 @@ export async function produceDirectRunMembers(
       registerAdapterLiveStream(ctx, adapter ?? undefined)
 
       const memberRunConfig = Object.assign(buildMemberRunConfig({
-        adapter: bound!.adapter,
-        session: bound!.session,
+        bound: bound!,
         planner,
         verifier,
         cache: effectiveCacheEnabled ? actionCache : undefined,

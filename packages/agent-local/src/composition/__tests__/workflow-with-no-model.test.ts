@@ -4,7 +4,7 @@ import type { SessionWorkflowCase } from '@vostride/agent-qa-ctrl/testing'
 import type { MemberRunConfig, PlatformAdapter } from '@vostride/agent-qa-runner'
 import { asRunId, type Action } from '@vostride/agent-qa-schema'
 
-import { createCtrlSession } from '../ctrl-session.js'
+import { bindAdapter } from '../ctrl-session.js'
 import { buildMemberRunConfig } from '../run-composition.js'
 
 const signedInUrl = 'https://app.example.test/#signed-in'
@@ -61,8 +61,7 @@ function composedRun() {
   const created: unknown[] = []
   const { adapter, calls } = recordingAdapter()
   const config = buildMemberRunConfig({
-    adapter,
-    session: createCtrlSession(adapter),
+    bound: bindAdapter(adapter),
     planner: throwingModelObject<NonNullable<MemberRunConfig['planner']>>('planner', touched),
     verifier: throwingModelObject<NonNullable<MemberRunConfig['verifier']>>('verifier', touched),
     plannerModel: throwingModelObject<MemberRunConfig['plannerModel']>('plannerModel', touched),
@@ -93,7 +92,7 @@ const signIn: SessionWorkflowCase = {
 }
 
 async function runOnComposedSession(run: ReturnType<typeof composedRun>): Promise<void> {
-  await runSessionWorkflow(run.config.session, signIn)
+  await runSessionWorkflow(run.config.bound.session, signIn)
 }
 
 describe('a session composed for a run needs no model', () => {

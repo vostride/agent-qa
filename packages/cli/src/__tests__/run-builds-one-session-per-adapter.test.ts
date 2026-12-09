@@ -311,9 +311,9 @@ function sessionsBuilt(): unknown[] {
   )
 }
 
-function memberInputs(): { adapter: unknown; session?: unknown }[] {
+function memberInputs(): { adapter: unknown; session: unknown }[] {
   return composition.buildMemberRunConfig.mock.calls.map(
-    (call) => call[0] as { adapter: unknown; session?: unknown },
+    (call) => (call[0] as { bound: { adapter: unknown; session: unknown } }).bound,
   )
 }
 

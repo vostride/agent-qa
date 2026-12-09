@@ -4,7 +4,7 @@ import { executeStep } from '../../loop/index.js'
 import { createRunEventBus } from '../bus.js'
 import { createMemberEventSink } from '../event-sink.js'
 import { runMemberTest, type AttemptStart, type MemberRunConfig, type MemberTest } from '../member-runner.js'
-import { createCtrlSession } from '@vostride/agent-qa-ctrl'
+import { bindAdapter } from '@vostride/agent-qa-ctrl'
 import {
   fakeModel,
   makeAdapter,
@@ -72,8 +72,7 @@ test('starts no recording when no video mode is given or the mode is never', asy
 
 test('an adapter that cannot record gives an unsupported video entry', async () => {
   const f = fixture()
-  f.config.adapter = makeAdapter()
-  f.config.session = createCtrlSession(f.config.adapter)
+  f.config.bound = bindAdapter(makeAdapter())
   expect((await runMemberTest(f.member, f.config)).recording).toEqual(absent('unsupported'))
 })
 
@@ -278,11 +277,10 @@ test('each attempt measures offsets from its own start, and no recording clock g
   for (const arm of ['android-no-zero', 'never', 'unsupported', 'failed-start'] as const) {
     const missing = fixture()
     missing.config.executeStep = executeStep
-    if (arm === 'android-no-zero') missing.config.adapter = { ...missing.adapter, platform: 'android' }
+    if (arm === 'android-no-zero') missing.config.bound = bindAdapter({ ...missing.adapter, platform: 'android' })
     if (arm === 'never') missing.config.video = 'never'
-    if (arm === 'unsupported') missing.config.adapter = makeAdapter()
+    if (arm === 'unsupported') missing.config.bound = bindAdapter(makeAdapter())
     if (arm === 'failed-start') missing.start.mockRejectedValue(new Error('start failed'))
-    missing.config.session = createCtrlSession(missing.config.adapter)
     const result = await runMemberTest(missing.member, missing.config)
     expect(result.status).toBe('passed')
     expect(result.recording).toEqual(arm === 'android-no-zero' ? present

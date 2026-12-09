@@ -20,7 +20,7 @@ import { projectNetworkEvidence } from '../network-evidence-policy.js'
 import { executeStep } from '../../loop/index.js'
 import type { LoopPorts } from '../../loop/ports.js'
 import {
-  createCtrlSession,
+  bindAdapter,
   redactSecretValue,
   SecretRedactor,
   SecretStore,
@@ -246,8 +246,7 @@ test.each(['axe', 'persist', 'missing-mask', 'missing-store', 'bad-ref', 'mask']
 
 test.each(['android', 'ios'] as const)('EVID-MOBILE-SCOPE: %s accessibility remains unsupported', async platform => {
   const f = fixture()
-  f.config.adapter = { ...f.adapter, platform }
-  f.config.session = createCtrlSession(f.config.adapter)
+  f.config.bound = bindAdapter({ ...f.adapter, platform })
   f.member.steps = ['{{appium: mobile: hideKeyboard}}']
   f.config.appiumScript = async () => ({ success: true })
   f.config.accessibility = { enabled: true }
@@ -473,8 +472,7 @@ test.each(['empty', 'disabled', 'android', 'ios', 'capture-error', 'persist-erro
     })
     if (kind === 'disabled') f.config.logCapture = { network: false }
     if (kind === 'android' || kind === 'ios') {
-      f.config.adapter = { ...f.adapter, platform: kind }
-      f.config.session = createCtrlSession(f.config.adapter)
+      f.config.bound = bindAdapter({ ...f.adapter, platform: kind })
       f.member.steps = ['{{appium: mobile: hideKeyboard}}']
       f.config.appiumScript = async () => ({ success: true })
     }
@@ -628,8 +626,7 @@ test.each(['drain', 'persist'] as const)('EVID-FAILED: %s failure marks evidence
 
 test('EVID-MOBILE-SCOPE: device logs remain captured while browser evidence is unsupported', async () => {
   const f = fixture()
-  f.config.adapter = { ...f.adapter, platform: 'android' }
-  f.config.session = createCtrlSession(f.config.adapter)
+  f.config.bound = bindAdapter({ ...f.adapter, platform: 'android' })
   f.member.steps = ['{{appium: mobile: hideKeyboard}}']
   f.config.appiumScript = async () => ({ success: true })
   const result = await runMemberTest(f.member, f.config)

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { detectExecutionContext } from '@vostride/agent-qa-safety-local'
 import { guardToolOutput } from '@vostride/agent-qa-model'
-import type { CtrlSession } from '@vostride/agent-qa-ctrl'
+import type { CtrlBoundAdapter } from '@vostride/agent-qa-ctrl'
 import type { TokenAccounting } from '@vostride/agent-qa-model'
 import type {
   ModelCapabilities,
@@ -600,12 +600,12 @@ export function toMemberTest(test: any, filePath: string): MemberTest {
   }
 }
 
-// Handlers are built here from `adapter` and `secretStore`, so the two executor sites cannot drift.
+// Handlers are built here from the bound adapter and `secretStore`, so the two executor sites
+// cannot drift.
 export interface BuildMemberRunConfigInput {
   // loop host impls
-  adapter: PlatformAdapter
   // Built once per adapter by the caller and handed to every member, so ids never repeat.
-  session: CtrlSession
+  bound: CtrlBoundAdapter
   planner: Planner
   verifier: Verifier
   cache?: ActionPlanCache
@@ -661,9 +661,9 @@ export interface BuildMemberRunConfigInput {
 // Wires the adapter-backed handlers and the secret and upload-path resolvers for `runMemberTest`.
 export function buildMemberRunConfig(input: BuildMemberRunConfigInput): MemberRunConfig {
   const sandbox = input.sandboxOptions
+  const adapter = input.bound.adapter
   return {
-    adapter: input.adapter,
-    session: input.session,
+    bound: input.bound,
     planner: input.planner,
     verifier: input.verifier,
     cache: input.cache,
@@ -699,12 +699,12 @@ export function buildMemberRunConfig(input: BuildMemberRunConfigInput): MemberRu
     hookSecretEnv: resolveSecretEnv(input.secretStore),
     hookAuthState: sandbox?.authState,
 
-    runJs: buildRunJsHandler(input.adapter),
-    appiumScript: buildAppiumScriptHandler(input.adapter, input.secretStore),
-    accessibilityCheck: 'getPage' in input.adapter && typeof input.adapter.getPage === 'function'
-      ? buildAccessibilityCheckHandler(input.adapter)
+    runJs: buildRunJsHandler(adapter),
+    appiumScript: buildAppiumScriptHandler(adapter, input.secretStore),
+    accessibilityCheck: 'getPage' in adapter && typeof adapter.getPage === 'function'
+      ? buildAccessibilityCheckHandler(adapter)
       : undefined,
-    persistFailureScreenshot: buildFailureScreenshotWriter(input.adapter),
+    persistFailureScreenshot: buildFailureScreenshotWriter(adapter),
 
     resolveSecrets: (text: string) => resolveSecretTemplatesInValue(text, input.secretStore),
     secretStore: input.secretStore,

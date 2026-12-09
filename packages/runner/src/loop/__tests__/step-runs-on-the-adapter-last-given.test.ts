@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { asRef } from '@vostride/agent-qa-schema'
-import { createCtrlSession } from '@vostride/agent-qa-ctrl'
+import { bindAdapter } from '@vostride/agent-qa-ctrl'
 import type { Action, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import { executeStep } from '../index.js'
 import {
@@ -91,7 +91,7 @@ describe('a step runs on the adapter its ports were last given', () => {
   it('a session the test supplies is the one used, not the adapter named beside it', async () => {
     const underSession = recordingAdapter()
     const beside = recordingAdapter()
-    const session = createCtrlSession(underSession.adapter)
+    const { session } = bindAdapter(underSession.adapter)
 
     await executeStep(
       'Click the Log in button',
