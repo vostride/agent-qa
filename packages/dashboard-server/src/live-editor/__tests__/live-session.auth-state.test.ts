@@ -6,6 +6,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { bindAdapter } from '@vostride/agent-qa-ctrl'
 
 const {
   mockCleanup,
@@ -327,11 +328,11 @@ describe('LiveSession.captureWebAuthState', () => {
       platform: 'android',
       readyForInteraction: true,
       targetName: 'android-app',
-      adapter: {
+      bound: bindAdapter({
         platform: 'android',
         getPage: mockGetPage,
         cleanup: mockCleanup,
-      },
+      } as unknown as Parameters<typeof bindAdapter>[0]),
     })
     const capture = getCaptureWebAuthState(session)
 

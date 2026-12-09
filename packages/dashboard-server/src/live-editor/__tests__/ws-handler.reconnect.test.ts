@@ -1,6 +1,7 @@
 // A command's outcome reaches the socket attached when it finishes; a superseded socket stops.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { bindAdapter } from '@vostride/agent-qa-ctrl'
 
 import { IDLE_TIMEOUT_MS, LIVE_HUB_CLOSE_LIMIT_MS, LiveSession } from '../live-session.js'
 import { SessionManager } from '../session-manager.js'
@@ -249,9 +250,11 @@ describe('the editor control socket across reconnects', () => {
     vi.useFakeTimers()
     const session = new LiveSession('wr03-hub')
     const adapterCleanup = vi.fn(async () => undefined)
-    const internals = session as unknown as { liveHub: unknown; adapter: unknown }
+    const internals = session as unknown as { liveHub: unknown; bound: unknown }
     internals.liveHub = { close: () => new Promise<void>(() => undefined) }
-    internals.adapter = { cleanup: adapterCleanup }
+    internals.bound = bindAdapter({ cleanup: adapterCleanup } as unknown as Parameters<
+      typeof bindAdapter
+    >[0])
     let ended = false
     void session.liveAttachment().ended.then(() => {
       ended = true
