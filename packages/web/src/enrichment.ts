@@ -144,12 +144,12 @@ function factsOf(record: object): NodeFacts {
   return facts
 }
 
-// Reads every frame at once, one evaluate each: the main frame at the page, a child frame through a
-// locator of one of its native refs, which Playwright sends to that frame. Then each kept node with
-// a native ref and no box that the frame's read left without a record, one that has nothing located
-// inside it or one the walk could not place through a located descendant, is read through a locator
-// of its own ref, a frame's lookups together, each with the lookup's own bound or the caller's
-// where that is shorter.
+// Reads every frame at once, one evaluate each: the main frame at the page, a child frame through
+// `page.getByRef` on one of its native refs, which Playwright sends to that frame. Then each kept
+// node with a native ref and no box that the frame's read left without a record, one that has
+// nothing located inside it or one the walk could not place through a located descendant, is read
+// through `page.getByRef` on its own ref, a frame's lookups together, each with the lookup's own
+// bound or the caller's where that is shorter.
 export async function readFrames(
   page: Page,
   frames: readonly SnapshotFrame[],
@@ -187,7 +187,7 @@ export async function readFrames(
     try {
       raw = isMain || ref === undefined
         ? await page.evaluate(readFrame, payload)
-        : await page.locator('aria-ref=' + ref).evaluate(readFrame, payload, bound)
+        : await page.getByRef(ref).evaluate(readFrame, payload, bound)
     } catch {
       // The read is best-effort: a frame that fails leaves its nodes unread, and no other frame.
       count.failed = true
@@ -207,7 +207,7 @@ export async function readFrames(
     if (unplaced.length > 0) count.lookups = unplaced.length
     await Promise.all(unplaced.map(async (node) => {
       try {
-        const own: unknown = await page.locator('aria-ref=' + String(node.ref))
+        const own: unknown = await page.getByRef(String(node.ref))
           .evaluate(readFrame, { nodes: [], handed: true }, lookupBound)
         const record: unknown = Array.isArray(own) ? own[0] : undefined
         if (typeof record === 'object' && record !== null) facts.set(node.key, factsOf(record))

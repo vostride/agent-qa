@@ -84,8 +84,10 @@ function makePage() {
     waitForSelector: vi.fn().mockImplementation(() => { calls.push('page.waitForSelector'); return Promise.resolve(null) }),
     waitForFunction: vi.fn().mockImplementation(() => { calls.push('page.waitForFunction'); return Promise.resolve(null) }),
     getByText: vi.fn().mockReturnValue({ waitFor: vi.fn().mockResolvedValue(undefined), first: vi.fn().mockReturnThis() }),
-    // Every locator is the element, and the root's serves the ai snapshot the binding check reads.
+    // One double is both the root's locator, which serves the ai snapshot the binding check
+    // reads, and the element `getByRef` resolves to.
     locator: vi.fn().mockImplementation(() => locator),
+    getByRef: vi.fn().mockImplementation(() => locator),
     evaluateHandle: vi.fn().mockImplementation(async () => documentHandle()),
     context: vi.fn().mockImplementation(() => mockContext),
     bringToFront: vi.fn().mockResolvedValue(undefined),
@@ -218,7 +220,7 @@ describe.each(ADAPTERS)('web catalog RED — %s', (_label, factory) => {
     it('resolves the ref and calls locator.focus()', async () => {
       const r = await adapter.execute({ type: 'focus', ref: 'e1' } as unknown as ExecAction)
       expect(r.success).toBe(true)
-      expect(mockPage.locator).toHaveBeenCalledWith('aria-ref=e1')
+      expect(mockPage.getByRef).toHaveBeenCalledWith('e1')
       expect(locator.focus).toHaveBeenCalled()
     })
   })
