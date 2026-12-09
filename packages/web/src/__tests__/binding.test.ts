@@ -4,7 +4,8 @@ import { asRef } from '@vostride/agent-qa-runner'
 import { readBindingOutcomeMeta } from '@vostride/agent-qa-schema'
 import type { BindingOutcome } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
-import type { RefMap } from '../types.js'
+import type { SessionRefs } from '../session-refs.js'
+import type { RefEntry } from '../types.js'
 import {
   act,
   giveUp,
@@ -72,8 +73,8 @@ async function pageClicks(web: WebPlatformAdapter): Promise<string[]> {
   return web.getPage()!.evaluate(() => (globalThis as unknown as { __clicks: string[] }).__clicks)
 }
 
-function refMapOf(web: WebPlatformAdapter): RefMap {
-  return (web as unknown as { lastRefs: RefMap }).lastRefs
+function entryOf(web: WebPlatformAdapter, ref: string): RefEntry | undefined {
+  return (web as unknown as { sessionRefs: SessionRefs }).sessionRefs.entryOf(ref)
 }
 
 const ARTICLE_INVOICES_PAGE = `<!doctype html><html><head><script>window.__clicks = []</script></head><body>
@@ -172,7 +173,7 @@ describe('dispatch binds to the observed element', () => {
     const web = await open(ADDRESSES_PAGE)
     const state = await web.observe()
     const ref = refFor(state, 'button', 'Edit label', 0)
-    const entry = refMapOf(web)[ref] as Record<string, unknown> | undefined
+    const entry = entryOf(web, ref) as Record<string, unknown> | undefined
 
     expect(entry).toBeDefined()
     expect(entry!['nativeRef']).toMatch(/^e\d+$/)
@@ -194,7 +195,7 @@ describe('dispatch binds to the observed element', () => {
     )
     expect(rows).toHaveLength(1)
     const ref = rows[0].ref!
-    expect(refMapOf(web)[ref]?.rowText).toContain('Invoice 947')
+    expect(entryOf(web, ref)?.rowText).toContain('Invoice 947')
 
     await web.getPage()!.evaluate(CHANGE_ARTICLE_STATUS)
     const result = await web.execute({ type: 'click', ref: asRef(ref) } as never)
@@ -335,7 +336,7 @@ describe('binding outcomes when the page changes between observe and dispatch', 
   it('a default-mode snapshot taken by someone else is repaired by the re-check', async () => {
     const web = await open(ADDRESSES_PAGE)
     const elm = refFor(await web.observe(), 'button', 'Edit label', 0)
-    const nativeRef = refMapOf(web)[elm]!.nativeRef
+    const nativeRef = entryOf(web, elm)!.nativeRef
 
     const result = await clickAfter(web, elm, async (page) => {
       await page.locator(':root').ariaSnapshot()
