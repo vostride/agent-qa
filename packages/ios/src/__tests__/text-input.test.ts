@@ -184,7 +184,7 @@ describe('IOSPlatformAdapter text input', () => {
   async function refFor(name: string): Promise<string> {
     const state = await adapter.observe()
     const el = state.elements.find(e => e.name === name)
-    if (!el) throw new Error(`test fixture: element "${name}" not observed`)
+    if (el?.ref === undefined) throw new Error(`test fixture: element "${name}" not observed`)
     calls.length = 0
     return el.ref
   }
@@ -307,13 +307,13 @@ describe('IOSPlatformAdapter text input', () => {
       const locked = state.elements.find(e => e.name === 'Locked')!
       expect(month.role).toBe('combobox')
 
-      const picker = await fill(month.ref, 'March')
+      const picker = await fill(month.ref!, 'March')
       expect(picker.success).toBe(false)
       expect(picker.error).toContain('not editable')
       expect(picker.error).toContain('nativeSelect')
       expect(picker.metadata?.fillRefusal).toEqual({ verb: 'fill', cause: 'not-editable', evidence: 'no-editable-signal' })
 
-      const disabled = await fill(locked.ref, 'text')
+      const disabled = await fill(locked.ref!, 'text')
       expect(disabled.success).toBe(false)
       expect(disabled.error).toContain('not editable')
       expect(disabled.metadata?.fillRefusal).toEqual({ verb: 'fill', cause: 'not-editable', evidence: 'no-editable-signal' })

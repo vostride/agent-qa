@@ -106,7 +106,7 @@ describe('IOSPlatformAdapter catalog', () => {
   async function refFor(name: string): Promise<string> {
     const state = await adapter.observe()
     const el = state.elements.find(e => e.name === name)
-    if (!el) throw new Error(`test fixture: element "${name}" not observed`)
+    if (el?.ref === undefined) throw new Error(`test fixture: element "${name}" not observed`)
     return el.ref
   }
 
