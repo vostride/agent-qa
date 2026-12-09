@@ -410,6 +410,68 @@ describe('rows that change between observation and dispatch', () => {
     expect(run.result.status).toBe('passed')
   }, 90_000)
 
+  it('cached: a saved path is kept when the page loads a new document before the cached click', async () => {
+    const cache = memoryCache()
+    const instruction = "Edit the label of the address '7 Elm Street'"
+
+    const live = await open(ROWS_PAGE)
+    const livePlanner = scriptedPlanner([
+      (screen) => act(
+        { type: 'click', ref: refFor(screen, 'button', 'Edit label', 0), target: ELM_TARGET },
+        true,
+        'Edit the Elm Street label',
+      ),
+    ])
+    const first = await runScriptedStep({
+      adapter: live,
+      instruction,
+      planner: livePlanner,
+      verifier: passes,
+      cache,
+      plannerConfig: LIMITS,
+    })
+    expect(first.result.status).toBe('passed')
+    expect(cache.sets).toHaveLength(1)
+    const key = cache.sets[0]
+    const saved = cache.store.get(key)
+
+    const readsBefore = cache.gets.length
+    const web = await open(ROWS_PAGE)
+    const navigating = navigatingBeforeDispatch(web, ROWS_PAGE)
+    const planner = scriptedPlanner([
+      (screen) => {
+        const [only, ...more] = elmButtons(screen)
+        return only !== undefined && more.length === 0
+          ? act({ type: 'click', ref: only, target: ELM_TARGET }, true, 'Edit the Elm Street label')
+          : giveUp('the Elm Street label could not be edited')
+      },
+    ])
+    const run = await runScriptedStep({
+      adapter: navigating.adapter,
+      instruction,
+      planner,
+      verifier: passes,
+      cache,
+      plannerConfig: LIMITS,
+    })
+
+    expect(cache.gets[readsBefore]).toEqual({ key, hit: true })
+    const [refused, reissued] = run.result.evidence!.subActions
+    expect(readBindingOutcomeMeta(refused.result)).toEqual({
+      outcome: 'stale-observation',
+      ref: (refused.plannedAction as { ref?: string }).ref,
+      inputSent: false,
+      proposal: { ref: (reissued.plannedAction as { ref?: string }).ref },
+    })
+    expect(navigating.clicksAfterFirst()).toEqual([])
+    expect(planner.calls).toBe(1)
+    expect(run.executed).toHaveLength(2)
+    expect(await pageClicks(web)).toEqual(['7 Elm Street, Springfield'])
+    expect(run.result.status).toBe('passed')
+    expect(run.result.evidence?.selfHeal).toBeUndefined()
+    expect(cache.store.get(key)).toEqual(saved)
+  }, 90_000)
+
   it('cached without row words: the repeated label is a miss', async () => {
     const cache = memoryCache()
     const instruction = "Edit the label of the address '7 Elm Street'"
