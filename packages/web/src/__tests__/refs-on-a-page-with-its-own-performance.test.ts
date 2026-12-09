@@ -1,9 +1,10 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Page } from 'playwright-core'
 import type { ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import type { ScreenState } from '@vostride/agent-qa-schema'
 import { asRef } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
+import { hideAgentQaElements } from '../page/overlays.js'
 import { startRefPages, type HostPage, type RefPages } from './fixtures/ref-pages.js'
 
 let pages: RefPages
@@ -18,6 +19,7 @@ afterAll(async () => {
 }, 60_000)
 
 afterEach(async () => {
+  vi.restoreAllMocks()
   await adapter?.cleanup()
   adapter = undefined
 }, 60_000)
@@ -162,6 +164,69 @@ describe('refs on a page whose performance is not the browser\'s', () => {
 
     expectRefusedAsNewDocument(result, pay)
     expect(await page.title()).not.toBe('b')
+  }, 60_000)
+
+  it('an observation whose document is replaced between its hide and its restore, on a page that replaces window.performance, holds no generation for it, and its ref is refused as a new document with nothing clicked', async () => {
+    const web = await open('/clock-a')
+    const page = web.getPage()!
+    const evaluate = page.evaluate.bind(page)
+    let replaced = false
+    vi.spyOn(page, 'evaluate').mockImplementation(async (fn, arg) => {
+      const value: unknown = await evaluate(fn, arg)
+      if (!replaced && Object.is(fn, hideAgentQaElements)) {
+        replaced = true
+        await page.goto(pages.url('/clock-b'), { waitUntil: 'load' })
+      }
+      return value as never
+    })
+
+    const state = await web.observe()
+    vi.restoreAllMocks()
+
+    expect(replaced).toBe(true)
+    expect(await page.title()).toBe('b')
+    const pay = buttonRef(state, 'Pay')
+    const result = await click(web, pay)
+
+    expectRefusedAsNewDocument(result, pay)
+    expect(await page.title()).toBe('b')
+  }, 60_000)
+
+  it('a page that replaces window.performance and runs Object.preventExtensions(document) is observed with its overlay shown again and no token, and a held ref is refused as a new document at every dispatch, the next observation\'s ref too, with nothing clicked', async () => {
+    const web = await open('/sealed-clock')
+    const page = web.getPage()!
+
+    const first = buttonRef(await web.observe(), 'Pay')
+
+    expect(await overlayOf(page)).toEqual({ display: '', ariaHidden: false })
+    expect(await tokenOf(page)).toBeNull()
+    const refusedFirst = await click(web, first)
+    expectRefusedAsNewDocument(refusedFirst, first)
+
+    const second = buttonRef(await web.observe(), 'Pay')
+    const refusedSecond = await click(web, second)
+
+    expect(second).not.toBe(first)
+    expectRefusedAsNewDocument(refusedSecond, second)
+    expect(await page.title()).toBe('a')
+  }, 60_000)
+
+  it('a ref held on a page that starts replacing window.performance after the observation is refused as a new document with nothing clicked, and the next observation\'s ref clicks', async () => {
+    const web = await open('/a')
+    const page = web.getPage()!
+    const held = buttonRef(await web.observe(), 'Pay')
+
+    await page.evaluate(() => {
+      (globalThis as unknown as { performance: unknown }).performance = { now: () => 0 }
+    })
+    const refused = await click(web, held)
+
+    expectRefusedAsNewDocument(refused, held)
+    expect(await page.title()).toBe('a')
+    const fresh = buttonRef(await web.observe(), 'Pay')
+    const result = await click(web, fresh)
+    expect(result.success).toBe(true)
+    await expect.poll(() => page.title()).toBe('a-pay')
   }, 60_000)
 
   it('a page with the browser\'s own performance has no token on its document after an observation and a click', async () => {
