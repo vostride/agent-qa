@@ -4,6 +4,13 @@ import { join } from 'node:path'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { asRef } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
+import { hideAgentQaElements, restoreAgentQaElements } from '../page/overlays.js'
+
+// The overlay pair answers one fixed generation, so every observation is of one known document.
+const GENERATION = 1000
+function overlayGeneration(fn: unknown): number | undefined {
+  return fn === hideAgentQaElements || fn === restoreAgentQaElements ? GENERATION : undefined
+}
 
 // The fill compound re-reads `inputValue()`, so the mock echoes the last filled value.
 let lastFilledValue = ''
@@ -64,7 +71,7 @@ function createMockLocator() {
 const mockGotoFn = vi.fn().mockResolvedValue(undefined)
 const mockKeyPressFn = vi.fn().mockResolvedValue(undefined)
 const mockWaitForSelectorFn = vi.fn().mockResolvedValue(undefined)
-const mockPageEvaluateFn = vi.fn().mockResolvedValue(undefined)
+const mockPageEvaluateFn = vi.fn(async (fn: unknown, _arg?: unknown) => overlayGeneration(fn))
 const mockScreenshotFn = vi.fn().mockResolvedValue(Buffer.from('fake-screenshot'))
 const mockWaitForLoadStateFn = vi.fn().mockResolvedValue(undefined)
 const mockPageCloseFn = vi.fn().mockResolvedValue(undefined)
@@ -153,7 +160,7 @@ describe('Integration: WebPlatformAdapter lifecycle', () => {
     mockWebkitLaunch.mockResolvedValue(mockBrowser)
     mockBrowser.newContext.mockResolvedValue(mockContext)
     mockContext.newPage.mockResolvedValue(mockPage)
-    mockPageEvaluateFn.mockResolvedValue(undefined)
+    mockPageEvaluateFn.mockImplementation(async (fn: unknown) => overlayGeneration(fn))
     mockGotoFn.mockResolvedValue(undefined)
     mockKeyPressFn.mockResolvedValue(undefined)
     mockClickFn.mockResolvedValue(undefined)

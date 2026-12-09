@@ -1140,7 +1140,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   }
 
   // Ends recording, screencast, capture, the context's routes, offline mode, throttle and dialog
-  // arm, the observation epoch, the last refs and the page logs. Each step is best-effort.
+  // arm, the observation epoch, the last refs and the page logs, and starts the session refs' next
+  // attempt, so every ref issued before is of an earlier one. Each step is best-effort.
   private async releaseContextState(context: BrowserContext | null): Promise<void> {
     try { await this.recordingCapability?.stop() } catch { /* best-effort */ }
     this.recordingCapability = undefined
@@ -1156,6 +1157,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     await disposeEpoch(this.epoch)
     this.epoch = undefined
     this.lastRefs = {}
+    this.sessionRefs.retire()
     this.pageLogBuffers.clear()
   }
 
@@ -1463,16 +1465,17 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     // page read per frame, which makes one more call, a lookup by its own ref, for each kept node
     // with a native ref and no box that it left without an element: one that has nothing located
     // inside it, and one the walk could not place through a located descendant.
-    const { nodes, nativeRefs, frameKeys, fullTree } = await observeTree(page, OBSERVE_SNAPSHOT)
+    const { nodes, nativeRefs, frameKeys, fullTree, generations } =
+      await observeTree(page, OBSERVE_SNAPSHOT)
     const { viewport, scroll } = await captureWebScroll(page)
 
-    // The session issues the refs; the shared builder takes them, normalizes names and
-    // assembles the schema v2 ScreenState. The binding stays adapter-private; only the state
-    // crosses the port.
+    // The session issues the refs, each for its page, attempt, frame, document generation and
+    // native ref; the shared builder takes them, normalizes names and assembles the schema v2
+    // ScreenState. The binding stays adapter-private; only the state crosses the port.
     const { state, binding } = buildScreenState({
       platform: 'web',
       nodes,
-      refs: this.sessionRefs.issue(page, nativeRefs),
+      refs: this.sessionRefs.issue({ page, nativeRefs, frameKeys, generations }),
       viewport,
       scroll,
       coordSpace: 'viewport',
@@ -1480,6 +1483,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       url: page.url(),
     })
 
+    this.sessionRefs.remember(nodes, state.elements)
     this.lastRefs = buildRefMap(binding, nodes, nativeRefs, state.elements, frameKeys)
     this.fullTrees.set(state, fullTree)
     return state

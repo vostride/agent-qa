@@ -1,5 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { WebPlatformAdapter } from '../adapter.js'
+import { hideAgentQaElements, restoreAgentQaElements } from '../page/overlays.js'
+
+// The overlay pair answers one fixed generation, so every observation is of one known document.
+const GENERATION = 1000
+function overlayGeneration(fn: unknown): number | undefined {
+  return fn === hideAgentQaElements || fn === restoreAgentQaElements ? GENERATION : undefined
+}
 
 type ExecAction = Parameters<WebPlatformAdapter['execute']>[0]
 type WebAdapter = WebPlatformAdapter
@@ -72,7 +79,10 @@ function makePage() {
     on: vi.fn(),
     off: vi.fn(),
     removeAllListeners: vi.fn().mockImplementation((evt: string) => { calls.push(`page.removeAllListeners:${evt}`) }),
-    evaluate: vi.fn().mockImplementation(() => { calls.push('page.evaluate'); return Promise.resolve({ token: 'abc' }) }),
+    evaluate: vi.fn().mockImplementation((fn: unknown) => {
+      calls.push('page.evaluate')
+      return Promise.resolve(overlayGeneration(fn) ?? { token: 'abc' })
+    }),
     screenshot: vi.fn().mockResolvedValue(Buffer.from('shot')),
     url: vi.fn().mockReturnValue('https://example.test/'),
     title: vi.fn().mockResolvedValue('Example'),
