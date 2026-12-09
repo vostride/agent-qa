@@ -1466,8 +1466,9 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     const { nodes, nativeRefs, inChildFrame, fullTree } = await observeTree(page, OBSERVE_SNAPSHOT)
     const { viewport, scroll } = await captureWebScroll(page)
 
-    // The session issues the refs; the shared builder takes them, normalizes names and assembles
-    // the schema v2 ScreenState. The binding stays adapter-private; only the state crosses the port.
+    // The session issues the refs; the shared builder takes them, normalizes names and
+    // assembles the schema v2 ScreenState. The binding stays adapter-private; only the state
+    // crosses the port.
     const { state, binding } = buildScreenState({
       platform: 'web',
       nodes,
