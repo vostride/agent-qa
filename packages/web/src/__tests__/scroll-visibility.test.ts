@@ -275,8 +275,8 @@ async function scrollY(tab: Page): Promise<number> {
 
 async function refFor(web: WebPlatformAdapter, role: string, name: string): Promise<Ref> {
   const element = (await web.observe()).elements.find((e) => e.role === role && e.name === name)
-  expect(element, `${role} "${name}" is observed`).toBeDefined()
-  return element!.ref
+  expect(element?.ref, `${role} "${name}" is observed`).toBeDefined()
+  return element!.ref!
 }
 
 function untilVisible(text: string, maxSwipes: number, ref?: Ref) {

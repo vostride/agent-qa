@@ -196,7 +196,7 @@ describe('Integration: WebPlatformAdapter lifecycle', () => {
     expect(signInElement).toBeDefined()
 
     // Execute click
-    const result = await adapter.execute({ type: 'click', ref: signInElement!.ref })
+    const result = await adapter.execute({ type: 'click', ref: signInElement!.ref! })
     expect(result.success).toBe(true)
     expect(mockClickFn).toHaveBeenCalled()
 
@@ -250,10 +250,10 @@ describe('Integration: WebPlatformAdapter lifecycle', () => {
     const lastRefs = adapter['lastRefs']
     expect(Object.keys(lastRefs).length).toBe(state.elements.length)
     for (const el of state.elements) {
-      expect(lastRefs[el.ref]).toBeDefined()
-      expect(lastRefs[el.ref].role).toBe(el.role)
-      expect(lastRefs[el.ref].name).toBe(el.name)
-      expect(lastRefs[el.ref].nativeRef).toMatch(/^e\d+$/)
+      expect(lastRefs[el.ref!]).toBeDefined()
+      expect(lastRefs[el.ref!].role).toBe(el.role)
+      expect(lastRefs[el.ref!].name).toBe(el.name)
+      expect(lastRefs[el.ref!].nativeRef).toMatch(/^e\d+$/)
     }
   })
 
@@ -265,7 +265,7 @@ describe('Integration: WebPlatformAdapter lifecycle', () => {
     const textbox = state.elements.find(e => e.role === 'textbox')
     expect(textbox).toBeDefined()
 
-    const result = await adapter.execute({ type: 'fill', ref: textbox!.ref, text: 'test@example.com', clearMode: 'replace', submit: false })
+    const result = await adapter.execute({ type: 'fill', ref: textbox!.ref!, text: 'test@example.com', clearMode: 'replace', submit: false })
     expect(result.success).toBe(true)
     expect(mockFillFn).toHaveBeenCalledWith('test@example.com')
   })
@@ -373,7 +373,7 @@ describe('Integration: WebPlatformAdapter lifecycle', () => {
     const button = (await adapter.observe()).elements.find(e => e.role === 'button')
     expect(button).toBeDefined()
 
-    const result = await adapter.execute({ type: 'fill', ref: button!.ref, text: 'text', clearMode: 'replace', submit: false })
+    const result = await adapter.execute({ type: 'fill', ref: button!.ref!, text: 'text', clearMode: 'replace', submit: false })
     expect(result.success).toBe(false)
     expect(result.error).toContain('not fillable')
   })
@@ -387,7 +387,7 @@ describe('Integration: WebPlatformAdapter lifecycle', () => {
     expect(textbox1).toBeDefined()
 
     // Execute fill on first observation's ref
-    const fillResult = await adapter.execute({ type: 'fill', ref: textbox1!.ref, text: 'hello', clearMode: 'replace', submit: false })
+    const fillResult = await adapter.execute({ type: 'fill', ref: textbox1!.ref!, text: 'hello', clearMode: 'replace', submit: false })
     expect(fillResult.success).toBe(true)
 
     // Change ARIA tree for second observation (and the binding check that follows it)
@@ -404,7 +404,7 @@ describe('Integration: WebPlatformAdapter lifecycle', () => {
     // Execute click on second observation's ref
     const btn = state2.elements.find(e => e.role === 'button')
     expect(btn).toBeDefined()
-    const clickResult = await adapter.execute({ type: 'click', ref: btn!.ref })
+    const clickResult = await adapter.execute({ type: 'click', ref: btn!.ref! })
     expect(clickResult.success).toBe(true)
   })
 

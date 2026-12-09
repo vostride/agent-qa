@@ -82,7 +82,7 @@ function step(input: {
   interpolatedVariables?: { name: string; value: string }[]
 }): StepEvidence {
   const state = screen([input.target], input.url)
-  const ref = input.target.ref
+  const ref = input.target.ref!
   return {
     stepIndex: input.stepIndex,
     stepText: input.stepText,

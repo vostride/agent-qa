@@ -112,7 +112,7 @@ function changingBeforeDispatch(
 function okayRefs(screen: ScreenState): Ref[] {
   return screen.elements
     .filter((element) => element.role === OKAY.role && element.name === OKAY.name)
-    .map((element) => element.ref)
+    .map((element) => element.ref!)
 }
 
 const passes = scriptedVerifier(() => ({ pass: true, reason: 'the click landed' }))

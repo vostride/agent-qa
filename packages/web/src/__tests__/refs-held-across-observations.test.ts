@@ -61,7 +61,7 @@ describe('refs a caller holds across observations', () => {
     const session = createCtrlSession(web)
 
     const first = await session.observe()
-    const firstRefs = first.state.elements.map(e => e.ref)
+    const firstRefs = first.state.elements.map(e => e.ref!)
     expect(firstRefs).toEqual(firstRefs.map((_, i) => `e${i + 1}`))
     const archive = button(first.state, 'Archive').ref
 
@@ -69,7 +69,7 @@ describe('refs a caller holds across observations', () => {
     const second = await session.observe()
 
     expect(button(second.state, 'Archive').ref).toBe(archive)
-    const added = button(second.state, 'New').ref
+    const added = button(second.state, 'New').ref!
     expect(firstRefs).not.toContain(added)
     expect(numberOf(added)).toBeGreaterThan(Math.max(...firstRefs.map(numberOf)))
 

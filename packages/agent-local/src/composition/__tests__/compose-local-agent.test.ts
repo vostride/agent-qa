@@ -1084,7 +1084,7 @@ describe('composeLocalAgent', () => {
         },
         subActions: [{
           plan: `click ${anchorName}`,
-          plannedAction: { type: 'click', ref: element.ref },
+          plannedAction: { type: 'click', ref: element.ref! },
           stateBefore,
           result: { success: false, error: `Error: element "${anchorName}" not found` },
         }],

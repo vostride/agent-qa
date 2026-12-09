@@ -101,7 +101,7 @@ async function setupWithEmailField(adapter: WebPlatformAdapter): Promise<string>
   await adapter.setup({ platform: 'web' })
   const state = await adapter.observe()
   const el = state.elements.find(e => e.name === 'Email')
-  if (!el) throw new Error('test fixture: Email textbox not observed')
+  if (el?.ref === undefined) throw new Error('test fixture: Email textbox not observed')
   return el.ref
 }
 

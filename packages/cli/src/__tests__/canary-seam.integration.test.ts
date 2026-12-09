@@ -79,7 +79,7 @@ function screen(): ScreenState {
     tree: 'button Checkout',
     elements: [checkout],
     refMap: {
-      [checkout.ref]: {
+      [checkout.ref!]: {
         bounds: checkout.bounds!,
         center: checkout.center!,
       },

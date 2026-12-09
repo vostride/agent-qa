@@ -533,8 +533,8 @@ async function open(stepTimeoutMs?: number, videoDir?: string, path = ''): Promi
 
 async function refFor(target: WebPlatformAdapter, role: string, name: string): Promise<Ref> {
   const element = (await target.observe()).elements.find((e) => e.role === role && e.name === name)
-  expect(element, `${role} "${name}" is on the fixture page`).toBeDefined()
-  return element!.ref
+  expect(element?.ref, `${role} "${name}" is on the fixture page`).toBeDefined()
+  return element!.ref!
 }
 
 function downloadsOf(result: ActionResult): DownloadEvidence[] | undefined {
