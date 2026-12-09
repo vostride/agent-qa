@@ -1,7 +1,10 @@
 // Pages for the tests on the refs a caller holds: which elements get one, and what a held ref
 // reaches.
 
-const html = (head: string, body: string): string =>
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+
+const html =(head: string, body: string): string =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>body{margin:8px}</style>${head}</head><body>${body}</body></html>`
 
 export interface ClicksPage {
@@ -41,3 +44,75 @@ export const HIDDEN_FILE_INPUTS_PAGE = html(
   <input id="hidden" type="file" aria-label="Hidden file" style="display:none">
   <button type="button" onclick="document.getElementById('hidden').click()">Upload</button>`,
 )
+
+// A page of its own document: "First <letter>" and "Pay", whose clicks write the letter and what
+// was clicked into the title.
+export function letterPage(letter: 'a' | 'b'): string {
+  const name = letter.toUpperCase()
+  return html(
+    `<title>${letter}</title>`,
+    `<button type="button" onclick="document.title = '${letter}-first'">First ${name}</button>
+  <button type="button" onclick="document.title = '${letter}-pay'">Pay</button>`,
+  )
+}
+
+export interface HostPage {
+  loadInner: (path: string) => void
+}
+
+// A host with one iframe on `/inner-a`; `loadInner` points the iframe at another document. A
+// message from the iframe is written into the host's title.
+const HOST_PAGE = html(
+  `<title>host</title><script>
+    addEventListener('message', (event) => { document.title = String(event.data) })
+    window.loadInner = (path) => { document.getElementById('inner').src = path }
+  </script>`,
+  `<button type="button" onclick="document.title = 'top'">Top</button>
+  <iframe id="inner" title="Inner" src="/inner-a"></iframe>`,
+)
+
+// Both inner documents have the same two buttons; "Pay" posts its document's letter to the host.
+const innerPage = (letter: 'a' | 'b'): string =>
+  html(
+    `<title>inner-${letter}</title>`,
+    `<button type="button" onclick="parent.postMessage('${letter}-first', '*')">First</button>
+  <button type="button" onclick="parent.postMessage('${letter}', '*')">Pay</button>`,
+  )
+
+const REF_PAGES: Record<string, string> = {
+  '/a': letterPage('a'),
+  '/b': letterPage('b'),
+  '/host': HOST_PAGE,
+  '/inner-a': innerPage('a'),
+  '/inner-b': innerPage('b'),
+}
+
+export interface RefPages {
+  // The page on `localhost`.
+  url(path: string): string
+  // The page on `127.0.0.1`, a cross-site origin to `url`'s.
+  otherOrigin(path: string): string
+  close(): Promise<void>
+}
+
+export async function startRefPages(): Promise<RefPages> {
+  const server = createServer((req, res) => {
+    const body = REF_PAGES[(req.url ?? '/').split('?')[0]]
+    res.writeHead(body === undefined ? 404 : 200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+    })
+    res.end(body ?? 'not found')
+  })
+  await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
+  const port = (server.address() as AddressInfo).port
+
+  return {
+    url: (path: string) => `http://localhost:${String(port)}${path}`,
+    otherOrigin: (path: string) => `http://127.0.0.1:${String(port)}${path}`,
+    close: () => new Promise<void>((resolve) => {
+      server.closeAllConnections()
+      server.close(() => { resolve() })
+    }),
+  }
+}
