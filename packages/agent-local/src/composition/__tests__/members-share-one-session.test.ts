@@ -2,14 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { makeScreenState } from '@vostride/agent-qa-runner'
 import type { MemberRunConfig, PlatformAdapter } from '@vostride/agent-qa-runner'
 
-import { createCtrlSession } from '../ctrl-session.js'
-import type { CtrlSession } from '../ctrl-session.js'
+import { bindAdapter } from '../ctrl-session.js'
+import type { CtrlBoundAdapter } from '../ctrl-session.js'
 import { buildMemberRunConfig } from '../run-composition.js'
 
-function memberConfig(adapter: PlatformAdapter, session: CtrlSession, testIndex: number) {
+function memberConfig(bound: CtrlBoundAdapter, testIndex: number) {
   return buildMemberRunConfig({
-    adapter,
-    session,
+    bound,
     planner: { plan: async () => { throw new Error('No model call permitted') } },
     verifier: { verify: async () => { throw new Error('No model call permitted') } },
     plannerModel: {} as MemberRunConfig['plannerModel'],
@@ -27,25 +26,25 @@ function suite() {
     observe: async () => makeScreenState(),
     execute: async () => ({ success: true }),
   }
-  const session = createCtrlSession(adapter)
+  const bound = bindAdapter(adapter)
   return {
-    session,
-    first: memberConfig(adapter, session, 0),
-    second: memberConfig(adapter, session, 1),
+    session: bound.session,
+    first: memberConfig(bound, 0),
+    second: memberConfig(bound, 1),
   }
 }
 
 describe("a suite's members share one session", () => {
   it('two member configs built from one session hold the identical session object', () => {
     const { session, first, second } = suite()
-    expect(first.session).toBe(session)
-    expect(second.session).toBe(session)
+    expect(first.bound.session).toBe(session)
+    expect(second.bound.session).toBe(session)
   })
 
   it("an observation through the second member's session continues the first's ids", async () => {
     const { first, second } = suite()
-    const one = await first.session.observe()
-    const two = await second.session.observe()
+    const one = await first.bound.session.observe()
+    const two = await second.bound.session.observe()
     expect(one.id).toBe('o1')
     expect(two.id).toBe('o2')
   })

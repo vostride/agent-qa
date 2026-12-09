@@ -2,7 +2,7 @@
 import type { LanguageModel, LanguageModelUsage, ModelMessage } from 'ai'
 import type { ScreenState } from '@vostride/agent-qa-schema'
 import type { PlatformAdapter, Action, ActionResult } from '@vostride/agent-qa-ctrl/adapter'
-import { createCtrlSession, type CtrlSession } from '@vostride/agent-qa-ctrl'
+import { bindAdapter, createCtrlSession, type CtrlSession } from '@vostride/agent-qa-ctrl'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import type {
   LoopPorts,
@@ -108,11 +108,12 @@ export function makeLoopPorts(input: LoopTestPorts | LoopPorts): LoopPorts {
   }
 }
 
-// A member config's session is over the adapter the config holds when this is called.
-export function withCtrlSession(
-  config: Omit<MemberRunConfig, 'session'> & { session?: CtrlSession },
-): MemberRunConfig {
-  return { ...config, session: createCtrlSession(config.adapter) }
+// A member config as a test writes it: the adapter, which this binds with its session.
+export type MemberConfigInput = Omit<MemberRunConfig, 'bound'> & { adapter: PlatformAdapter }
+
+export function withCtrlSession(config: MemberConfigInput): MemberRunConfig {
+  const { adapter, ...rest } = config
+  return { ...rest, bound: bindAdapter(adapter) }
 }
 
 export function makePlanner(plans?: ActionPlan[]): Planner {

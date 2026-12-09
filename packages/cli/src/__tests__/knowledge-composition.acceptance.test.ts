@@ -43,9 +43,9 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  bindAdapter,
   buildMemberRunConfig,
   constructKnowledgeReader,
-  createCtrlSession,
 } from '@vostride/agent-qa-agent-local'
 import { CURATION_TAIL_RECEIPT_FILE, runCurationTail } from '../curation/curation-tail.js'
 import type { KnowledgeSummary } from '../curation/knowledge-summary.js'
@@ -235,8 +235,7 @@ describe('knowledge composition acceptance', () => {
     const captured: LoopPorts[] = []
     const adapter = { platform: 'web' } as unknown as PlatformAdapter
     const config = Object.assign(buildMemberRunConfig({
-      adapter,
-      session: createCtrlSession(adapter),
+      bound: bindAdapter(adapter),
       planner: {} as never,
       verifier: {} as never,
       knowledgeReader,

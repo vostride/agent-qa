@@ -18,7 +18,7 @@ import {
   LLMPlanner, LLMVerifier, makeScreenState, runMemberTest, SecretRedactor, SecretStore,
 } from '@vostride/agent-qa-runner'
 import type { PlatformAdapter, StepModelScope } from '@vostride/agent-qa-runner'
-import { createCtrlSession } from '@vostride/agent-qa-ctrl'
+import { bindAdapter } from '@vostride/agent-qa-ctrl'
 import { FsEvidenceArtifactStore } from '@vostride/agent-qa-runner-local'
 
 // An early runs schema, older than the released version 2: no owner, evidence or recording
@@ -144,8 +144,7 @@ async function usageRun(options: { retry?: boolean; omitCache?: boolean; unscope
     const result = await runMemberTest({ testId, name: 'Usage roundtrip', filePath: 'usage.yaml',
       steps: [{ step: 'Click and verify Log in', capture: { variable: '__proto__', method: 'ai' } }],
     }, {
-      adapter,
-      session: createCtrlSession(adapter),
+      bound: bindAdapter(adapter),
       ...consumers({ plannerModel: model, verifierModel: model }), plannerModel: model, verifierModel: model,
       testIndex: 0, abortSignal: new AbortController().signal, evidenceArtifacts: store,
       secretRedactor: redactor,

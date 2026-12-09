@@ -18,7 +18,7 @@ interface Handed {
   readonly rerun: MemberRunConfig['rerun']
   readonly values: Record<string, { value: string; source: string }>
   readonly memoryKeys: string[]
-  readonly adapter: MemberRunConfig['adapter']
+  readonly adapter: MemberRunConfig['bound']['adapter']
 }
 
 const boundary = vi.hoisted(() => ({
@@ -56,7 +56,7 @@ vi.mock('@vostride/agent-qa-runner', async importOriginal => {
         rerun: config.rerun,
         values: config.variableStore?.snapshot() ?? {},
         memoryKeys: config.workingMemory?.entries().map(entry => entry.key) ?? [],
-        adapter: config.adapter,
+        adapter: config.bound.adapter,
       })
       boundary.onMember?.(member.name, config)
       return original.runMemberTest(...args)

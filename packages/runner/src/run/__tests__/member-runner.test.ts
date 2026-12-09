@@ -14,7 +14,7 @@ import { createRunEventBus } from '../bus.js'
 import { createMemberEventSink } from '../event-sink.js'
 import { runMemberTest } from '../member-runner.js'
 import type { AttemptStart, MemberRunConfig, MemberTest } from '../member-runner.js'
-import { withCtrlSession } from '../../loop/__tests__/loop-harness.js'
+import { withCtrlSession, type MemberConfigInput } from '../../loop/__tests__/loop-harness.js'
 import { VariableStore } from '../../variables/store.js'
 
 const fakeModel = {} as unknown as LanguageModel
@@ -120,7 +120,7 @@ function recordingExecuteStep(results: StepResult[] | ((call: number) => StepRes
   return rec
 }
 
-function baseConfig(overrides: Partial<MemberRunConfig> = {}): MemberRunConfig {
+function baseConfig(overrides: Partial<MemberConfigInput> = {}): MemberRunConfig {
   const sink = makeSink()
   return withCtrlSession({
     adapter: makeAdapter(),

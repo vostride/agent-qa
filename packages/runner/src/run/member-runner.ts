@@ -12,7 +12,6 @@ import type {
 import type {
   Action,
   ActionResult,
-  PlatformAdapter,
   RecordingCapability,
   RecordingStop,
   RuntimeAuthStateConfig,
@@ -34,7 +33,7 @@ import type { ActionPlanCache } from '../cache/port.js'
 import type { StorageStatePort } from '@vostride/agent-qa-ctrl'
 import type { KnowledgeHintReader } from '../knowledge-hint-reader.js'
 import type { UniqueValueGenerator } from '@vostride/agent-qa-ctrl'
-import type { CtrlSession } from '@vostride/agent-qa-ctrl'
+import type { CtrlBoundAdapter } from '@vostride/agent-qa-ctrl'
 import type {
   ExtractionMethod,
   Planner,
@@ -142,10 +141,9 @@ export type FailureScreenshotWriter = (
  */
 export interface MemberRunConfig {
   // --- loop host impls (assembled into LoopPorts) ---
-  // The member runner's own calls use it; the loop reaches it only through the session.
-  adapter: PlatformAdapter
-  // Built by the caller once per adapter, never here: a member runs once per test.
-  session: CtrlSession
+  // The member runner's own calls use its adapter, and the loop reaches that adapter only through
+  // its session. Built by the caller once per adapter, never here: a member runs once per test.
+  bound: CtrlBoundAdapter
   planner: Planner
   verifier?: Verifier
   cache?: ActionPlanCache
@@ -273,7 +271,7 @@ type StartedRecording =
 
 async function startAttemptRecording(config: MemberRunConfig): Promise<StartedRecording> {
   if (!config.video || config.video === 'never') return { state: 'absent', reason: 'not-captured' }
-  const capability = config.adapter.recording
+  const capability = config.bound.adapter.recording
   if (!capability) return { state: 'absent', reason: 'unsupported' }
   try {
     const { zeroMs } = await capability.start()
@@ -482,7 +480,7 @@ async function runMemberAttempt(
       url: resolveSecrets(interpolatedUrl),
     } as unknown as Action
     try {
-      await withAbort(config.adapter.execute(navigateAction), testAbortController.signal)
+      await withAbort(config.bound.adapter.execute(navigateAction), testAbortController.signal)
     } catch (err) {
       const aborted = createAbortedStepResult(
         'Navigate to test URL',
@@ -804,7 +802,7 @@ async function runMemberAttempt(
     }
 
     const ports: LoopPorts = {
-      session: config.session,
+      session: config.bound.session,
       ...(startedRecording.state === 'started' && startedRecording.zeroMs !== undefined
         ? { recordingZeroMs: startedRecording.zeroMs } : {}),
       planner: modelScope?.planner ?? config.planner,
@@ -942,7 +940,7 @@ async function runMemberAttempt(
       if (
         !stepAbortController.signal.aborted
         && config.accessibility?.enabled
-        && config.adapter.platform === 'web'
+        && config.bound.adapter.platform === 'web'
       ) {
         const runAfter = config.accessibility.runAfter ?? 'every-step'
         const shouldRun =
@@ -986,7 +984,10 @@ async function runMemberAttempt(
         const method = stepDef.capture.method ?? 'ai'
         const extractor = makeExtractor(modelScope?.verifierModel ?? config.verifierModel, method)
         try {
-          const observed = await withAbort(config.adapter.observe(), stepAbortController.signal)
+          const observed = await withAbort(
+            config.bound.adapter.observe(),
+            stepAbortController.signal,
+          )
           // A selector or regex capture reads the state as observed: a captured value is the
           // test's own data for later steps. A model-read capture is handed the masked state, but
           // its prompt is built from the tree, the address, the metadata and the bounds, and the
@@ -1027,7 +1028,7 @@ async function runMemberAttempt(
       }
 
       // Per-step device-log drain BEFORE persistence.
-      const adapterWithPoll = config.adapter as { pollDeviceLogs?: () => Promise<void> }
+      const adapterWithPoll = config.bound.adapter as { pollDeviceLogs?: () => Promise<void> }
       if (!stepAbortController.signal.aborted && typeof adapterWithPoll.pollDeviceLogs === 'function') {
         try {
           await withAbort(adapterWithPoll.pollDeviceLogs(), stepAbortController.signal)
@@ -1085,7 +1086,7 @@ async function runMemberAttempt(
     if (testDeadlineTimer) clearTimeout(testDeadlineTimer)
   }
 
-  const adapterFlags = config.adapter as {
+  const adapterFlags = config.bound.adapter as {
     isBrowserDisconnected?: boolean
     disconnectSummary?: string
     settleDisconnect?: () => Promise<void>
@@ -1128,7 +1129,7 @@ export async function runMemberTest(
 ): Promise<TestResult> {
   const startTime = performance.now()
   const toolSchemaDigest = computeToolSchemaDigest(describeBoundSurface(defaultRegistry, {
-    platform: config.adapter.platform,
+    platform: config.bound.adapter.platform,
   }))
   const verifierProfile = config.modelProfiles?.verifier
   config.onEvidenceContext?.({

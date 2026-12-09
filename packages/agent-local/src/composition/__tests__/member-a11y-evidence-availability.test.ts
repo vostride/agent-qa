@@ -2,7 +2,7 @@ import { expect, test, vi } from 'vitest'
 import { createMemberEventSink, createRunEventBus, runMemberTest, SecretRedactor, SecretStore } from '@vostride/agent-qa-runner'
 import type { MemberRunConfig, PlatformAdapter } from '@vostride/agent-qa-runner'
 import type { EvidenceDocument, StepFinalizedPayload } from '@vostride/agent-qa-schema'
-import { createCtrlSession } from '../ctrl-session.js'
+import { bindAdapter } from '../ctrl-session.js'
 import { buildMemberRunConfig } from '../run-composition.js'
 
 vi.mock('@vostride/agent-qa-web', () => ({ runAccessibilityCheck: vi.fn(async () => []) }))
@@ -21,8 +21,7 @@ function fixture() {
     execute: async () => ({ success: true }),
   }
   const input = {
-    adapter, secretRedactor,
-    session: createCtrlSession(adapter),
+    bound: bindAdapter(adapter), secretRedactor,
     planner: { plan: async () => { throw new Error('No model call permitted') } },
     verifier: { verify: async () => { throw new Error('No model call permitted') } },
     plannerModel: {} as MemberRunConfig['plannerModel'], verifierModel: {} as MemberRunConfig['verifierModel'],

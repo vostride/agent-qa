@@ -2,7 +2,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { LanguageModel } from 'ai'
 
-import { makeAdapter, makePlanner, withCtrlSession } from '../../loop/__tests__/loop-harness.js'
+import {
+  makeAdapter,
+  makePlanner,
+  withCtrlSession,
+  type MemberConfigInput,
+} from '../../loop/__tests__/loop-harness.js'
 import type { PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import type { StepResult } from '../../result.js'
 import { runMemberTest } from '../member-runner.js'
@@ -46,7 +51,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function memberConfig(overrides: Partial<MemberRunConfig>): MemberRunConfig {
+function memberConfig(overrides: Partial<MemberConfigInput>): MemberRunConfig {
   return withCtrlSession({
     adapter: makeAdapter(),
     planner: makePlanner(),
@@ -64,7 +69,7 @@ function memberConfig(overrides: Partial<MemberRunConfig>): MemberRunConfig {
     testIndex: 0,
     abortSignal: new AbortController().signal,
     ...overrides,
-  } as MemberRunConfig)
+  } as MemberConfigInput)
 }
 
 const member = { testId: 't_member', name: 'Member test', filePath: '/tests/member.yaml', steps: ['Click OK'] }

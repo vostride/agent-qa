@@ -29,15 +29,15 @@ export function createStepReadFinalizer(
   let consoleCaptureFailed = false
   let consoleEvidence: StepEvidenceEntries['console'] = {
     kind: 'console', state: 'absent',
-    reason: config.adapter.platform === 'web' ? 'not-captured' : 'unsupported',
+    reason: config.bound.adapter.platform === 'web' ? 'not-captured' : 'unsupported',
   }
   let networkEvidence: StepEvidenceEntries['network'] = {
     kind: 'network', state: 'absent',
-    reason: config.adapter.platform === 'web' ? 'not-captured' : 'unsupported',
+    reason: config.bound.adapter.platform === 'web' ? 'not-captured' : 'unsupported',
   }
   let a11yEvidence: StepEvidenceEntries['a11y'] = {
     kind: 'a11y', state: 'absent',
-    reason: config.adapter.platform === 'web' ? 'not-captured' : 'unsupported',
+    reason: config.bound.adapter.platform === 'web' ? 'not-captured' : 'unsupported',
   }
   let a11yRecords: AccessibilityViolation[] | undefined
   const events: LoopEventEmitPort = {
@@ -51,15 +51,15 @@ export function createStepReadFinalizer(
 
   function captureConsole(result: StepResult, signal: AbortSignal): void {
     if (consoleCaptureFailed || signal.aborted || config.logCapture?.console === false) return
-    if (config.adapter.drainConsoleLogs === undefined) {
+    if (config.bound.adapter.drainConsoleLogs === undefined) {
       consoleEvidence = { kind: 'console', state: 'absent', reason: 'unsupported' }
       return
     }
     try {
-      const records = config.adapter.drainConsoleLogs()
+      const records = config.bound.adapter.drainConsoleLogs()
       // Preserve device-log capture; the new browser evidence policy does not expand it.
       result.consoleLogs = records
-      if (config.adapter.platform !== 'web') return
+      if (config.bound.adapter.platform !== 'web') return
       if (records.length === 0) {
         consoleEvidence = { kind: 'console', state: 'absent', reason: 'empty' }
         return
@@ -94,7 +94,7 @@ export function createStepReadFinalizer(
   }
 
   function consoleFailed(): void {
-    if (config.adapter.platform === 'web' && config.logCapture?.console !== false) {
+    if (config.bound.adapter.platform === 'web' && config.logCapture?.console !== false) {
       consoleCaptureFailed = true
       consoleEvidence = { kind: 'console', state: 'absent', reason: 'failed' }
     }
@@ -102,15 +102,15 @@ export function createStepReadFinalizer(
 
   async function captureNetwork(result: StepResult, signal: AbortSignal): Promise<void> {
     if (signal.aborted || config.logCapture?.network === false) return
-    if (config.adapter.drainNetworkLogs === undefined) {
+    if (config.bound.adapter.drainNetworkLogs === undefined) {
       networkEvidence = { kind: 'network', state: 'absent', reason: 'unsupported' }
       return
     }
     try {
-      const records = config.adapter.drainNetworkLogs()
+      const records = config.bound.adapter.drainNetworkLogs()
       result.networkLogs = records
       // Device logging remains intact; this persisted document describes browser evidence only.
-      if (config.adapter.platform !== 'web') return
+      if (config.bound.adapter.platform !== 'web') return
       if (records.length === 0) {
         networkEvidence = { kind: 'network', state: 'absent', reason: 'empty' }
         return
@@ -138,7 +138,7 @@ export function createStepReadFinalizer(
         errored: document.records.filter(record => record.status === 0).length,
       } }
     } catch {
-      if (config.adapter.platform === 'web') {
+      if (config.bound.adapter.platform === 'web') {
         networkEvidence = { kind: 'network', state: 'absent', reason: 'failed' }
       }
     }
