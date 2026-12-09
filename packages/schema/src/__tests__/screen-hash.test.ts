@@ -2,7 +2,12 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { asRef } from '../primitives/ref'
 import type { CompletedRunHandoff } from '../handoff/completed-run-handoff'
-import type { ElementHierarchy, ElementInfo, ElementState } from '../screen/element-info'
+import type {
+  ElementHierarchy,
+  ElementInfo,
+  ElementState,
+  NoRefReason,
+} from '../screen/element-info'
 import type { ScreenState } from '../screen/screen-state'
 import { screenIdentityHash, screenStateHash } from '../determinism/screen-hash'
 import { sha256hex } from '../determinism/sha256'
@@ -231,6 +236,57 @@ describe('the index links of an element', () => {
     expect(screenIdentityHash(makeState({ hierarchies: bothLinks })))
       .toBe(screenIdentityHash(makeState({ hierarchies: refLinks })))
     expect(screenIdentityHash(makeState({ hierarchies: indexLinksOnly })))
+      .toBe(screenIdentityHash(makeState()))
+  })
+})
+
+describe('an element with no ref', () => {
+  type Identity = { ref: ElementInfo['ref'] } | { noRef: NoRefReason }
+
+  function withButton(identity: Identity): ScreenState {
+    const state = makeState()
+    const [button, link] = state.elements
+    const { ref: _ref, ...rest } = button
+    void _ref
+    return {
+      ...state,
+      elements: [{ ...rest, ...identity }, link],
+      refMap: { [linkRef]: state.refMap[linkRef] },
+    }
+  }
+
+  it('a state whose element has no ref hashes, and differs from the same state with any ref on it', () => {
+    const noRef = screenStateHash(withButton({ noRef: 'zero-size' }))
+    const refs = [buttonRef, asRef(''), asRef('zero-size'), asRef(`noRef${FIELD}9:zero-size`)]
+
+    expect(noRef).toMatch(/^[0-9a-f]{64}$/)
+    for (const ref of refs) expect(screenStateHash(withButton({ ref }))).not.toBe(noRef)
+  })
+
+  it('two states that differ only in why an element has no ref hash differently', () => {
+    const reasons: NoRefReason[] = ['zero-size', 'no-pointer-input', 'unknown']
+    const hashes = reasons.map(noRef => screenStateHash(withButton({ noRef })))
+
+    expect(new Set(hashes).size).toBe(reasons.length)
+  })
+
+  it('a state whose every element has a ref writes each ref as length-prefixed text, as before', () => {
+    const plain = canonicalOf(makeState())
+    const written = (ref: string) => `${FIELD}element${FIELD}${ref.length}:${ref}${FIELD}`
+
+    expect(plain).toContain(written(buttonRef))
+    expect(plain).toContain(written(linkRef))
+    expect(plain).not.toContain('noRef')
+
+    const absent = canonicalOf(withButton({ noRef: 'unknown' }))
+    const present = canonicalOf(withButton({ ref: buttonRef }))
+    const swapped = absent.replace(`noRef${FIELD}7:unknown`, `${buttonRef.length}:${buttonRef}`)
+
+    expect(swapped).toBe(present)
+  })
+
+  it('keeps the identity hash of a state whose element has no ref', () => {
+    expect(screenIdentityHash(withButton({ noRef: 'zero-size' })))
       .toBe(screenIdentityHash(makeState()))
   })
 })

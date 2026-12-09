@@ -198,4 +198,30 @@ describe('the live screen region of an anchor', () => {
       { relation: 'child', name: 'disk' },
     ])
   })
+
+  it('holds two elements with no ref beside the anchor, each in its own place', () => {
+    const icon = (name: string): ElementInfo => ({
+      noRef: 'zero-size',
+      role: 'img',
+      name,
+      nameNormalized: name.toLowerCase(),
+      state: { enabled: true, focused: false, visible: true },
+      labels: {},
+      attributes: {},
+      hierarchy: { parentIndex: 1 },
+    })
+    const elements = [
+      regionElement('e1', 'form', 'Profile', { childIndices: [1] }),
+      regionElement('e2', 'button', 'Save', { parentIndex: 0, childIndices: [2, 3] }),
+      icon('Disk'),
+      icon('Check'),
+    ]
+
+    expect(regionOf(elements, SAVE)).toEqual([
+      { relation: 'anchor', name: 'save' },
+      { relation: 'parent', name: 'profile' },
+      { relation: 'child', name: 'disk' },
+      { relation: 'child', name: 'check' },
+    ])
+  })
 })

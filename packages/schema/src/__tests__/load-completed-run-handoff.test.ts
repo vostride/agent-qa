@@ -10,6 +10,11 @@ import {
   type CompletedRunHandoff,
 } from '../handoff/completed-run-handoff'
 import { asRunId } from '../run/run-id'
+import { asRef } from '../primitives/ref'
+import { canonicalJson } from '../determinism/canonical-json'
+import { screenStateHash } from '../determinism/screen-hash'
+import { sha256hex } from '../determinism/sha256'
+import type { ScreenState } from '../screen/screen-state'
 import { PlannerLimitsRecordSchema, RunKnowledgePlanSourceSchema } from '../functions/runs'
 import type { ScopeKey } from '../identity/scope-key'
 
@@ -753,5 +758,90 @@ describe('a persisted rootCause memoryOnPath at the load boundary', () => {
     expect(() =>
       guardCompletedRunHandoff(withRootCause({ memoryOnPath: { recordId: 'rec_mem_candidate' } })),
     ).toThrow()
+  })
+})
+
+describe('a stored state with an element that has no ref at the load boundary', () => {
+  const stateBefore: ScreenState = {
+    platform: 'web',
+    url: 'https://shop.example/editor',
+    tree: '- img "Spacer"\n- button "Save" [ref=e1]',
+    elements: [
+      {
+        noRef: 'zero-size',
+        role: 'img',
+        name: 'Spacer',
+        nameNormalized: 'spacer',
+        state: { enabled: true, focused: false, visible: true },
+        labels: {},
+        attributes: {},
+      },
+      {
+        ref: asRef('e1'),
+        role: 'button',
+        name: 'Save',
+        nameNormalized: 'save',
+        state: { enabled: true, focused: false, visible: true },
+        labels: {},
+        attributes: {},
+      },
+    ],
+    refMap: {},
+    timestamp: 0,
+    metadata: {
+      captureMode: 'textOnly',
+      coordSpace: 'viewport',
+      viewportWidth: 1280,
+      viewportHeight: 720,
+      scroll: { offsetX: 0, offsetY: 0, contentWidth: 1280, contentHeight: 720 },
+    },
+  }
+
+  function retriedHandoff(): Record<string, unknown> {
+    const handoff = makeHandoffWithStep()
+    const [test] = handoff.tests as Record<string, unknown>[]
+    const step = {
+      ...(makeStepWithRung() as Record<string, unknown>),
+      subActions: [{
+        plan: 'Save the record',
+        plannedAction: { type: 'click', ref: 'e1' },
+        stateBefore,
+        result: { success: false, error: 'not saved' },
+      }],
+    }
+    const facts = {
+      runId: handoff.runId,
+      testId: test.testId,
+      testIndex: test.testIndex,
+      stepIndex: 0,
+      decisionOrdinal: 0,
+      evidence: step,
+    }
+    const decision = {
+      ...facts,
+      screenStateHash: screenStateHash(stateBefore),
+      evidenceDigest: sha256hex(canonicalJson(facts)),
+    }
+    const origin = { attempt: 0, outcome: 'failed', decisions: [decision] }
+    return {
+      ...handoff,
+      tests: [{
+        ...test,
+        steps: [step],
+        isRerun: true,
+        rerunAttempt: 1,
+        rerunOrigin: { ...origin, evidenceDigest: sha256hex(canonicalJson(origin)) },
+      }],
+    }
+  }
+
+  it('loads, with the hash screenStateHash gives the state', () => {
+    const loaded = guardCompletedRunHandoff(JSON.parse(JSON.stringify(retriedHandoff())))
+    const [decision] = loaded.tests[0]?.rerunOrigin?.decisions ?? []
+    const [unreffed] = decision?.evidence.subActions[0]?.stateBefore.elements ?? []
+
+    expect(decision?.screenStateHash).toBe(screenStateHash(stateBefore))
+    expect(unreffed).toEqual(stateBefore.elements[0])
+    expect(unreffed).not.toHaveProperty('ref')
   })
 })
