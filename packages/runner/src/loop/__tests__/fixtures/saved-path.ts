@@ -43,7 +43,7 @@ export function el(
 export function screen(url: string, elements: ElementInfo[]): ScreenState {
   const refMap: ScreenState['refMap'] = {}
   for (const element of elements) {
-    refMap[element.ref] = { bounds: element.bounds!, center: element.center! }
+    refMap[element.ref!] = { bounds: element.bounds!, center: element.center! }
   }
   return makeScreenState({
     url,

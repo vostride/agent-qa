@@ -35,7 +35,7 @@ export function link(ref: string, name: string): ElementInfo {
 export function invoiceScreen(elements: ElementInfo[]): ScreenState {
   const refMap: ScreenState['refMap'] = {}
   for (const element of elements) {
-    refMap[element.ref] = { bounds: element.bounds!, center: element.center! }
+    refMap[element.ref!] = { bounds: element.bounds!, center: element.center! }
   }
   return makeScreenState({ url: INVOICES, elements, refMap })
 }

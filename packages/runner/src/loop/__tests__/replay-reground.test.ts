@@ -39,7 +39,7 @@ function el(ref: string, role: string, name: string): ElementInfo {
 function screenWith(elements: ElementInfo[]): ScreenState {
   const refMap: ScreenState['refMap'] = {}
   for (const e of elements) {
-    refMap[e.ref] = { bounds: e.bounds!, center: e.center! }
+    refMap[e.ref!] = { bounds: e.bounds!, center: e.center! }
   }
   return makeScreenState({ elements, refMap })
 }

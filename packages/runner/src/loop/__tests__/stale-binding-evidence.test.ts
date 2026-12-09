@@ -34,7 +34,7 @@ function screenOf(nodes: InterimNode[]): ScreenState {
 
 function refOf(screen: ScreenState, name: string): string {
   const element = screen.elements.find((candidate) => candidate.name === name)
-  if (element === undefined) throw new Error(`no element named ${name}`)
+  if (element?.ref === undefined) throw new Error(`no element named ${name}`)
   return element.ref
 }
 

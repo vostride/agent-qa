@@ -112,7 +112,7 @@ function withoutLoginElement(state: ScreenState): ScreenState {
     ...state,
     tree: '- textbox "Email" [ref=e1]',
     elements: [email],
-    refMap: { [email.ref]: state.refMap[email.ref]! },
+    refMap: { [email.ref!]: state.refMap[email.ref!]! },
   }
 }
 
@@ -283,7 +283,7 @@ describe('executeStep Channel 3 failure cautions', () => {
       elements: [...initial.elements, repeated],
       refMap: {
         ...initial.refMap,
-        [repeated.ref]: { bounds: repeated.bounds, center: repeated.center },
+        [repeated.ref!]: { bounds: repeated.bounds, center: repeated.center },
       },
     }
     const knowledgeReader = reader()
@@ -554,7 +554,7 @@ const RACE_CAUTION = 'The Next button re-renders after the page loads.'
 
 function refOf(screen: ScreenState, name: string): string {
   const element = screen.elements.find((candidate) => candidate.name === name)
-  if (element === undefined) throw new Error(`no element named ${name}`)
+  if (element?.ref === undefined) throw new Error(`no element named ${name}`)
   return element.ref
 }
 

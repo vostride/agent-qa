@@ -576,7 +576,7 @@ function bulkScreen(marked: ReadonlySet<string>): ScreenState {
     state: { ...base.elements[1].state, checked: marked.has(`r${i + 1}`) },
   }))
   const refMap: ScreenState['refMap'] = {}
-  for (const el of elements) refMap[el.ref] = { bounds: el.bounds!, center: el.center! }
+  for (const el of elements) refMap[el.ref!] = { bounds: el.bounds!, center: el.center! }
   return {
     ...base,
     tree: [
