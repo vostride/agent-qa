@@ -51,7 +51,6 @@ import { boundingBoxOf, buildRefMap, locatorOf } from './element-resolver.js'
 import {
   bindingRefusal,
   captureEpoch,
-  checkDocument,
   checkRef,
   disposeEpoch,
   laneRefs,
@@ -326,8 +325,9 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   private unwatchLease: (() => void) | undefined
   // Set when the plugin that leased this session stopped under the test.
   private leaseEnded: RemoteLeaseEnded | undefined
-  // Adapter-private: observe returns only the `ScreenState`, never the native binding. A scroll's
-  // container is looked up here; every other ref through the session's entries.
+  // Adapter-private: observe returns only the `ScreenState`, never the native binding. No ref is
+  // resolved through this map: every ref, a scroll's container included, goes through the
+  // session's entries.
   private lastRefs: RefMap = {}
   // From setup to cleanup: every ref this session hands out.
   private sessionRefs = createSessionRefs()
@@ -1443,8 +1443,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
 
     await waitForPageReady(page)
 
-    // The epoch a scroll's container is checked with is taken before the snapshot, so any later
-    // document replacement reads as stale.
+    // The observation's document handle is taken before the snapshot and held until the next
+    // observe; no ref is checked with it.
     const epoch = await captureEpoch(page)
     try {
       const state = await this.observeDocument(page)
@@ -1755,18 +1755,12 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     const page = this.page!
 
     // Every ref the action names is checked against the session's entry before anything is sent;
-    // a ref that is not confirmed is a typed refusal. A scroll's ref names its container, which
-    // the latest observation's map knows, so only its document is checked.
+    // a ref that is not confirmed is a typed refusal. A scroll's ref names its container, whose
+    // rows may change under it, so its role, name and row are not compared.
     const checked = new Map<string, RefEntry>()
     for (const ref of laneRefs(action)) {
-      if (action.type === 'scroll') {
-        if (this.lastRefs[ref] === undefined) continue
-        const same = await checkDocument(page, this.epoch)
-        if (same.outcome !== 'ok') return bindingRefusal(same.outcome, ref)
-        continue
-      }
       const check = await checkRef(page, this.sessionRefs, ref, {
-        compare: true,
+        compare: action.type !== 'scroll',
         snapshot: OBSERVE_SNAPSHOT,
       })
       if (check.outcome !== 'ok') return bindingRefusal(check.outcome, ref)
@@ -1841,7 +1835,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       }
 
       case 'scroll': {
-        return runWebScrollCompound(page, this.lastRefs, action)
+        return runWebScrollCompound(page, (ref) => this.sessionRefs.entryOf(ref), action)
       }
 
       case 'waitFor': {

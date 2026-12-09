@@ -79,12 +79,45 @@ const innerPage = (letter: 'a' | 'b'): string =>
   <button type="button" onclick="parent.postMessage('${letter}', '*')">Pay</button>`,
   )
 
+export interface ListPage {
+  renameRows: () => void
+  removeList: () => void
+  // The container's scroll offset, or -1 when it is gone.
+  listOffset: () => number
+  pageOffset: () => number
+}
+
+const rowsOf = (label: string): string =>
+  Array.from({ length: 40 }, (_, i) => `<li>${label} ${String(i + 1)}</li>`).join('')
+
+// A scroll container of forty rows inside a table row, so the row text of the container holds
+// its rows, above a spacer that makes the document scroll too. `renameRows` re-renders the rows
+// with other text and `removeList` takes the container out of the page.
+const LIST_PAGE = html(
+  `<title>list</title><script>
+    window.renameRows = () => {
+      document.getElementById('rows').innerHTML =
+        Array.from({ length: 40 }, (_, i) => '<li>Renamed ' + (i + 1) + '</li>').join('')
+    }
+    window.removeList = () => { document.getElementById('results').remove() }
+    window.listOffset = () => document.getElementById('results')?.scrollTop ?? -1
+    window.pageOffset = () => document.scrollingElement.scrollTop
+  </script>`,
+  `<table><tr><td>
+    <div id="results" role="region" aria-label="Results" style="height:150px;overflow:auto">
+      <ul id="rows">${rowsOf('Row')}</ul>
+    </div>
+  </td></tr></table>
+  <div style="height:3000px">Below</div>`,
+)
+
 const REF_PAGES: Record<string, string> = {
   '/a': letterPage('a'),
   '/b': letterPage('b'),
   '/host': HOST_PAGE,
   '/inner-a': innerPage('a'),
   '/inner-b': innerPage('b'),
+  '/list': LIST_PAGE,
 }
 
 export interface RefPages {

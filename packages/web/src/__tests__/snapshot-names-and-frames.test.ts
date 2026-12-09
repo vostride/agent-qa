@@ -8,8 +8,8 @@ import { asRef } from '@vostride/agent-qa-runner'
 import { readBindingOutcomeMeta } from '@vostride/agent-qa-schema'
 import type { Ref, ScreenState } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
-import { scrollWithRef } from '../scroll-helper.js'
-import type { RefMap } from '../types.js'
+import { scrollWithRef, type EntryOf } from '../scroll-helper.js'
+import type { SessionRefs } from '../session-refs.js'
 import {
   act,
   giveUp,
@@ -108,8 +108,9 @@ async function open(path: string): Promise<WebPlatformAdapter> {
   return created
 }
 
-function refMapOf(web: WebPlatformAdapter): RefMap {
-  return (web as unknown as { lastRefs: RefMap }).lastRefs
+function entryOfIn(web: WebPlatformAdapter): EntryOf {
+  const { sessionRefs } = web as unknown as { sessionRefs: SessionRefs }
+  return (ref) => sessionRefs.entryOf(ref)
 }
 
 function namesOf(screen: ScreenState, role: string): string[] {
@@ -229,7 +230,7 @@ describe.each(NAVIGATIONS)('refs $how from a real URL', ({ role, name }) => {
     expect(scrolled.success).toBe(true)
     const afterAdapter = await mainScrollTop(page)
     expect(afterAdapter).toBeGreaterThan(0)
-    const report = await scrollWithRef(page, refMapOf(web), history, 0, 100, 'vertical')
+    const report = await scrollWithRef(page, entryOfIn(web), history, 0, 100, 'vertical')
     expect(report.scrolledContainer).toBe('element')
     expect(report.scrolled).toBe(true)
     expect(await mainScrollTop(page)).toBeGreaterThan(afterAdapter)
@@ -256,10 +257,10 @@ describe.each(NAVIGATIONS)('refs $how from a real URL', ({ role, name }) => {
     const scrolled = await web.execute(scrollDown(frameHistory))
     expect(scrolled.success).toBe(true)
     expect(await frameScrollTop(page)).toBe(0)
-    const report = await scrollWithRef(page, refMapOf(web), frameHistory, 0, 100, 'vertical')
+    const report = await scrollWithRef(page, entryOfIn(web), frameHistory, 0, 100, 'vertical')
     expect(report.scrolledContainer).toBe('notFound')
     const before = await mainScrollTop(page)
-    const main = await scrollWithRef(page, refMapOf(web), history, 0, 100, 'vertical')
+    const main = await scrollWithRef(page, entryOfIn(web), history, 0, 100, 'vertical')
     expect(main.scrolledContainer).toBe('element')
     expect(await mainScrollTop(page)).toBeGreaterThan(before)
 

@@ -1,9 +1,17 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import type { Page } from 'playwright-core'
 import { createCtrlSession } from '@vostride/agent-qa-ctrl'
+import type { ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import type { Action, ScreenState } from '@vostride/agent-qa-schema'
 import { asRef } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
-import { letterPage, startRefPages, type HostPage, type RefPages } from './fixtures/ref-pages.js'
+import {
+  letterPage,
+  startRefPages,
+  type HostPage,
+  type ListPage,
+  type RefPages,
+} from './fixtures/ref-pages.js'
 
 let pages: RefPages
 let adapter: WebPlatformAdapter | undefined
@@ -192,5 +200,104 @@ describe('a ref held across a new document', () => {
     expect(result.staleBinding.proposal).toMatchObject({ kind: 'proposed', refs: { ref: freshPay } })
     expect(fresh.id).toBe(`o${String(Number(first.id.slice(1)) + 1)}`)
     expect(await page.title()).toBe('b')
+  }, 60_000)
+})
+
+type WebAction = Parameters<WebPlatformAdapter['execute']>[0]
+
+function scrollDown(ref: string): WebAction {
+  return {
+    type: 'scroll',
+    mode: 'direction',
+    direction: 'down',
+    amount: 'page',
+    retryOpposite: false,
+    ref: asRef(ref),
+  }
+}
+
+function resultsRef(state: ScreenState): string {
+  const ref = state.elements.find(e => e.role === 'region' && e.name === 'Results')?.ref
+  if (ref === undefined) throw new Error('the observation holds no Results container with a ref')
+  return ref
+}
+
+function listOffset(page: Page): Promise<number> {
+  return page.evaluate(() => (globalThis as unknown as ListPage).listOffset())
+}
+
+function pageOffset(page: Page): Promise<number> {
+  return page.evaluate(() => (globalThis as unknown as ListPage).pageOffset())
+}
+
+function expectRefused(result: ActionResult, outcome: string, ref: string): void {
+  expect(result.success).toBe(false)
+  expect(result.error).toMatch(new RegExp(`^${outcome}:`))
+  expect(result.metadata?.['binding']).toEqual({ outcome, ref, inputSent: false })
+}
+
+describe("a scroll through a container's ref", () => {
+  it('scrolls the container', async () => {
+    const web = await open('/list')
+    const page = web.getPage()!
+    const results = resultsRef(await web.observe())
+
+    const result = await web.execute(scrollDown(results))
+
+    expect(result.success).toBe(true)
+    expect(result.metadata?.['binding']).toBeUndefined()
+    expect(await listOffset(page)).toBeGreaterThan(0)
+  }, 60_000)
+
+  it('held from an earlier document is refused as a new document, and nothing scrolls', async () => {
+    const web = await open('/list')
+    const page = web.getPage()!
+    const results = resultsRef(await web.observe())
+
+    await page.goto(pages.url('/list'), { waitUntil: 'load' })
+    const result = await web.execute(scrollDown(results))
+
+    expectRefused(result, 'stale-observation', results)
+    expect(await listOffset(page)).toBe(0)
+    expect(await pageOffset(page)).toBe(0)
+  }, 60_000)
+
+  it('is not refused when only its rows changed, and scrolls', async () => {
+    const web = await open('/list')
+    const page = web.getPage()!
+    const results = resultsRef(await web.observe())
+
+    await page.evaluate(() => { (globalThis as unknown as ListPage).renameRows() })
+    const result = await web.execute(scrollDown(results))
+
+    expect(result.success).toBe(true)
+    expect(result.metadata?.['binding']).toBeUndefined()
+    expect(await listOffset(page)).toBeGreaterThan(0)
+  }, 60_000)
+
+  it('the session never issued is refused with the typed ref-unresolved block', async () => {
+    const web = await open('/list')
+    const page = web.getPage()!
+    const state = await web.observe()
+    const never = 'e9999'
+    expect(state.elements.map(e => e.ref)).not.toContain(never)
+
+    const result = await web.execute(scrollDown(never))
+
+    expectRefused(result, 'ref-unresolved', never)
+    expect(await listOffset(page)).toBe(0)
+    expect(await pageOffset(page)).toBe(0)
+  }, 60_000)
+
+  it('whose container left the page is refused as an element that is gone', async () => {
+    const web = await open('/list')
+    const page = web.getPage()!
+    const results = resultsRef(await web.observe())
+
+    await page.evaluate(() => { (globalThis as unknown as ListPage).removeList() })
+    const result = await web.execute(scrollDown(results))
+
+    expectRefused(result, 'binding-lost', results)
+    expect(await pageOffset(page)).toBe(0)
   }, 60_000)
 })
