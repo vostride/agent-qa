@@ -56,3 +56,18 @@ export function createCtrlSession(adapter: PlatformAdapter): CtrlSession {
     },
   }
 }
+
+declare const boundBrand: unique symbol
+
+// An adapter with the one session built over it, so whatever acts through the session and
+// whatever reads the adapter's logs and recording name the same browser. Only `bindAdapter`
+// makes one.
+export interface CtrlBoundAdapter<A extends PlatformAdapter = PlatformAdapter> {
+  readonly adapter: A
+  readonly session: CtrlSession
+  readonly [boundBrand]: true
+}
+
+export function bindAdapter<A extends PlatformAdapter>(adapter: A): CtrlBoundAdapter<A> {
+  return Object.freeze({ adapter, session: createCtrlSession(adapter) }) as CtrlBoundAdapter<A>
+}
