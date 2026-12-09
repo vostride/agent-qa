@@ -240,3 +240,24 @@ describe('a proposal needs exactly one element with the same role, exact name an
     })
   })
 })
+
+describe('a proposal when a fresh element has no ref', () => {
+  it('proposes nothing and says absent when the only element that matches has no ref', () => {
+    const planned = [element('e2', 'button', 'Save')]
+    const fresh: ElementInfo[] = [
+      BANNER,
+      {
+        noRef: 'no-pointer-input',
+        role: 'button',
+        name: 'Save',
+        nameNormalized: 'save',
+        state: { enabled: true, focused: false, visible: true },
+        labels: {},
+        attributes: {},
+      },
+    ]
+
+    expect(proposeBinding(click('e2'), planned, fresh))
+      .toEqual<BindingProposal>({ kind: 'none', why: 'absent' })
+  })
+})

@@ -22,6 +22,19 @@ function element(ref: string, role: string, name: string, hierarchy?: ElementHie
   }
 }
 
+function elementWithNoRef(role: string, name: string, hierarchy?: ElementHierarchy): ElementInfo {
+  return {
+    noRef: 'zero-size',
+    role,
+    name,
+    nameNormalized: name.toLowerCase(),
+    state: { enabled: true, focused: false, visible: true },
+    labels: {},
+    attributes: {},
+    ...(hierarchy === undefined ? {} : { hierarchy }),
+  }
+}
+
 const metadata: ScreenStateMetadata = {
   captureMode: 'textOnly',
   coordSpace: 'viewport',
@@ -131,5 +144,29 @@ describe('the structure of a list of elements', () => {
       expect(rowTextOf(each, byIndex)).toBe(rowTextOf(byRef[index], byRef))
     }
     expect(renderScreenTree(byIndex, metadata)).toBe(renderScreenTree(byRef, metadata))
+  })
+
+  it('finds a parent with no ref by its index, and walks on through it', () => {
+    const elements = [
+      element('e1', 'list', 'Cart'),
+      elementWithNoRef('group', 'Row', { parentIndex: 0 }),
+      element('e3', 'button', 'Remove', { parentIndex: 1 }),
+    ]
+    const structure = structureOf(elements)
+
+    expect(structure.parentOf(elements[2])).toBe(elements[1])
+    expect(structure.ancestorsOf(elements[2])).toEqual([elements[1], elements[0]])
+    expect(structure.indexOf(elements[1])).toBe(1)
+  })
+
+  it('a walk by ref links passes over an element with no ref', () => {
+    const elements = [
+      elementWithNoRef('group', 'Spacer'),
+      element('e2', 'group', 'Second'),
+      element('e3', 'button', 'Go', { parentRef: asRef('e2') }),
+    ]
+
+    expect(structureOf(elements).parentOf(elements[2])).toBe(elements[1])
+    expect(structureOf(elements).ancestorsOf(elements[2])).toEqual([elements[1]])
   })
 })
