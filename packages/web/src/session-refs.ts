@@ -14,7 +14,7 @@ interface ObservedRefs {
 }
 
 export interface SessionRefs {
-  // A node with no native ref gets no ref and takes no number.
+  // A node with no native ref or no frame key gets no ref and takes no number.
   issue(observed: ObservedRefs): readonly (Ref | undefined)[]
   // Stores or refreshes the entry of each ref the last `issue` gave, once the state is built;
   // `nodes` and `elements` are index-aligned with what that `issue` was handed.
@@ -79,8 +79,8 @@ export function createSessionRefs(): SessionRefs {
       const pageNumber = pageNumberOf(page)
       latest.set(page, observation)
       const keys = nativeRefs.map((nativeRef, i) => {
-        if (nativeRef === undefined) return undefined
-        const frame = frameKeys[i] ?? ''
+        const frame: string | undefined = frameKeys[i]
+        if (nativeRef === undefined || frame === undefined) return undefined
         return keyOf(pageNumber, attempt, frame, generations.get(frame), observation, nativeRef)
       })
       last = { page: pageNumber, attempt, observation, keys, nativeRefs, frameKeys, generations }
@@ -92,10 +92,11 @@ export function createSessionRefs(): SessionRefs {
       if (issued === undefined) return
       issued.keys.forEach((key, i) => {
         const nativeRef = issued.nativeRefs[i]
+        const frame: string | undefined = issued.frameKeys[i]
         const node = nodes[i]
         const element = elements[i]
-        if (key === undefined || nativeRef === undefined || !node || !element) return
-        const frame = issued.frameKeys[i] ?? ''
+        if (key === undefined || nativeRef === undefined || frame === undefined) return
+        if (!node || !element) return
         const generation = issued.generations.get(frame)
         const entry: RefEntry = {
           page: issued.page,
@@ -109,7 +110,6 @@ export function createSessionRefs(): SessionRefs {
         }
         const rowText = rowTextOf(element, elements)
         if (rowText !== undefined) entry.rowText = rowText
-        if (node.bounds !== undefined) entry.bounds = node.bounds
         entries.set(key, entry)
       })
     },

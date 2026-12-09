@@ -12,5 +12,4 @@ export interface RefEntry {
   role: string
   name: string
   rowText?: string
-  bounds?: { x: number; y: number; width: number; height: number }
 }

@@ -109,6 +109,18 @@ describe('the session refs: a ref for a page, an attempt, a frame, a generation 
     expect(issued.filter((ref) => ref !== undefined)).toHaveLength(2)
   })
 
+  it('gives a node with no frame key no ref and no entry, and the next new node takes the number after the last one issued', () => {
+    const refs = createSessionRefs()
+    const page = fakePage()
+    const [first, keyless] = observe(refs, page, ['e1', 'e2'], { frameKeys: [''] })
+    expect(keyless).toBeUndefined()
+
+    const [, next] = observe(refs, page, ['e1', 'e3'])
+
+    expect(next).toBe(`e${Number(first!.slice(1)) + 1}`)
+    expect(refs.entryOf(next!)).toMatchObject({ frame: '', nativeRef: 'e3' })
+  })
+
   it('remembers for an issued ref its page, attempt, frame, generation, observation, native ref, role, name and row', () => {
     const refs = createSessionRefs()
     const page = fakePage()
@@ -124,7 +136,6 @@ describe('the session refs: a ref for a page, an attempt, a frame, a generation 
       role: 'button',
       name: 'Pay',
       rowText: 'Alice Pay',
-      bounds: { x: 10, y: 20, width: 30, height: 40 },
     })
   })
 

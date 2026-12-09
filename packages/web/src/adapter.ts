@@ -1527,8 +1527,10 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     if (!this.page) {
       throw new Error('WebPlatformAdapter not initialized — call setup() first')
     }
+    // The entries this call's check returned: a failure takes a box only through one of them.
+    const checked = new Map<string, RefEntry>()
     try {
-      return await this.executeAction(action)
+      return await this.executeAction(action, checked)
     } catch (err) {
       let screenshot: Buffer | undefined
       let boundingBox: { x: number; y: number; width: number; height: number } | undefined
@@ -1539,7 +1541,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       }
       try {
         const ref: unknown = Reflect.get(action, 'ref')
-        const entry = typeof ref === 'string' ? this.sessionRefs.entryOf(ref) : undefined
+        const entry = typeof ref === 'string' ? checked.get(ref) : undefined
         if (entry !== undefined) {
           const box = await boundingBoxOf(locatorOf(this.page, entry))
           if (box) boundingBox = box
@@ -1723,13 +1725,15 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     return undefined
   }
 
-  private async executeAction(action: ActionsFor<'web'>): Promise<ActionResult> {
+  private async executeAction(
+    action: ActionsFor<'web'>,
+    checked: Map<string, RefEntry>,
+  ): Promise<ActionResult> {
     const page = this.page!
 
     // Every ref the action names is checked against the session's entry before anything is sent;
     // a ref that is not confirmed is a typed refusal. A scroll's ref names its container, whose
     // rows may change under it, so its role, name and row are not compared.
-    const checked = new Map<string, RefEntry>()
     for (const ref of laneRefs(action)) {
       const check = await checkRef(page, this.sessionRefs, ref, {
         compare: action.type !== 'scroll',
@@ -1738,9 +1742,11 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       if (check.outcome !== 'ok') return bindingRefusal(check.outcome, ref)
       checked.set(ref, check.entry)
     }
+    // Every string ref was checked or refused above, so only an action whose `ref` is not a
+    // string, as one read back from a store can be, finds no entry here.
     const locatorFor = (ref: string): Locator => {
       const entry = checked.get(ref)
-      if (entry === undefined) throw new Error(`ref ${ref} was not checked before dispatch`)
+      if (entry === undefined) throw new Error(`Unknown ref "${String(ref)}"`)
       return locatorOf(page, entry)
     }
 
