@@ -55,8 +55,11 @@ function actionRef(action: Action): string | undefined {
   return 'ref' in action && typeof action.ref === 'string' ? action.ref : undefined
 }
 
+// Every element described here was found by its ref; one with no ref is never an equivalent target.
+type ElementWithRef = ElementInfo & { ref: Ref }
+
 function anchorDescriptor(
-  element: ElementInfo,
+  element: ElementWithRef,
   elements: readonly ElementInfo[],
 ): GoldAnchorDescriptor {
   let ordinal = 0
@@ -67,9 +70,7 @@ function anchorDescriptor(
     ) {
       continue
     }
-    if (candidate === element || (element.ref !== undefined && candidate.ref === element.ref)) {
-      break
-    }
+    if (candidate.ref === element.ref) break
     ordinal += 1
   }
 
@@ -77,12 +78,12 @@ function anchorDescriptor(
     role: element.role,
     nameNormalized: element.nameNormalized,
     ordinal,
-    ...(element.ref === undefined ? {} : { ref: element.ref }),
+    ref: element.ref,
   }
 }
 
 function equivalenceSet(
-  goldElement: ElementInfo,
+  goldElement: ElementWithRef,
   elements: readonly ElementInfo[],
 ): readonly GoldAnchorDescriptor[] {
   const descriptors: GoldAnchorDescriptor[] = [anchorDescriptor(goldElement, elements)]
@@ -92,11 +93,13 @@ function equivalenceSet(
       : [goldElement.hierarchy.parentRef]),
     ...(goldElement.hierarchy?.childRefs ?? []),
   ]
-  const seen = new Set<string>(goldElement.ref === undefined ? [] : [goldElement.ref])
+  const seen = new Set<string>([goldElement.ref])
 
   for (const linkedRef of linkedRefs) {
     if (seen.has(linkedRef)) continue
-    const linkedElement = elements.find((element) => element.ref === linkedRef)
+    const linkedElement = elements.find(
+      (element): element is ElementWithRef => element.ref === linkedRef,
+    )
     if (linkedElement === undefined) continue
     seen.add(linkedRef)
     descriptors.push(anchorDescriptor(linkedElement, elements))
@@ -117,7 +120,7 @@ export function projectActionSidecar(action: Action, stateBefore: ScreenState, a
   const ref = actionRef(action)
   const goldElement = ref === undefined
     ? undefined
-    : stateBefore.elements.find((element) => element.ref === ref)
+    : stateBefore.elements.find((element): element is ElementWithRef => element.ref === ref)
   const goldAnchor = goldElement === undefined
     ? undefined
     : anchorDescriptor(goldElement, stateBefore.elements)
