@@ -10,11 +10,13 @@ storage-neutral.
 The loop holds a `CtrlSession` and a settle policy on its ports and has no
 adapter port: it observes, screenshots and dispatches through the session it
 is handed. The settle policy and its default are in `src/loop/settle-policy.ts`.
-The member runner keeps the adapter for its own direct calls (navigate, the
-`capture:` observe, the device-log poll, the log drains, the recording's start
-and stop, and the disconnect flags). After a stale-binding result the loop
-plans once on the observation the session returned, observes nothing itself
-before that turn, and never sends an action a second time.
+The member runner reads the adapter of its config's `bound` value, the adapter
+bound with its one session, for its own direct calls (navigate, the `capture:`
+observe, the device-log poll, the log drains, the recording's start and stop,
+and the disconnect flags), and hands the loop that value's session. After a
+stale-binding result the loop plans once on the observation the session
+returned, observes nothing itself before that turn, and never sends an action a
+second time.
 
 A suite's attempt loop is in the run shell, over consecutive members that
 share a fail-fast group and a lane, which run again from the first while the
