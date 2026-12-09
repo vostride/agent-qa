@@ -4,6 +4,7 @@ import type { LoopPorts } from '../ports.js'
 import type { Planner } from '../types.js'
 import { executeStep } from '../index.js'
 import { createTimeoutAbortReason } from '@vostride/agent-qa-ctrl'
+import { readBindingOutcomeMeta } from '@vostride/agent-qa-schema'
 import {
   makeActionPlan,
   makeAdapter,
@@ -39,6 +40,34 @@ describe('loop bounds', () => {
     // Each failed dispatch is one action, so the loop replanned exactly maxActions times —
     // bounded by the limit, not a consecutive-failure counter (which would have bailed at 3).
     expect(planCalls).toBe(5)
+  })
+
+  it('an adapter that refuses every send as a new document terminates at the action limit', async () => {
+    let planCalls = 0
+    const planner: Planner = {
+      async plan() { planCalls++; return { plan: makeActionPlan({ stepComplete: false }) } },
+    }
+    const newDocument = {
+      success: false,
+      error: 'stale-observation: ref e2; nothing was sent',
+      metadata: { binding: { outcome: 'stale-observation', ref: 'e2', inputSent: false } },
+    }
+    const result = await executeStep(
+      'Click the button on a page that keeps reloading',
+      ports({
+        adapter: makeAdapter({ executeResult: newDocument }),
+        planner,
+        plannerConfig: { maxActions: 5, maxPlanningTurns: 10, previousStepCount: 0 },
+      }),
+      makeStepContext(),
+    )
+    expect(result.status).toBe('failed')
+    expect(result.error).toBe('Stopped: action limit reached — 5 of 5 actions used')
+    expect(result.evidence?.limitStop?.limit).toBe('actions')
+    expect(planCalls).toBe(5)
+    expect(
+      result.evidence?.subActions.map((sub) => readBindingOutcomeMeta(sub.result)?.outcome),
+    ).toEqual(Array(5).fill('stale-observation'))
   })
 
   it('a never-completing successful adapter also terminates at the action limit', async () => {
