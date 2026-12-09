@@ -18,6 +18,8 @@ export type {
   RefBinding,
   CaptureStamp,
 } from './screen-builder.js'
+export { createRefTable } from './ref-table.js'
+export type { RefTable } from './ref-table.js'
 export {
   groundActionPlan,
   judgeStatedTarget,

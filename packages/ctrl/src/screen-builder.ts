@@ -1,4 +1,5 @@
-// The one producer of refs, names and tree rendering, so identity matches across platforms.
+// The one producer of screen states, their names and tree rendering, so identity matches across
+// platforms. Refs are the caller's when it gives them, else numbered here.
 
 import {
   asRef,
@@ -21,7 +22,7 @@ import {
 } from '@vostride/agent-qa-schema'
 import { ROW_CONTAINER_ROLES } from './grounding/row-text.js'
 
-// Structural links are indices, because the builder mints refs afterwards in document order.
+// Structural links are indices, because the refs are known only once the builder has them all.
 export interface InterimNode {
   /** Schema role vocabulary — adapters map native roles BEFORE the builder. */
   role: string
@@ -45,14 +46,16 @@ export interface InterimNode {
   text?: string
   /** Adapter-private hint (e.g. android class / XCUI type); the builder ignores it. */
   nativeType?: string
-  // The builder maps `containerIndex` to the minted container Ref.
+  // The builder maps `containerIndex` to the container's Ref.
   scrollContext?: { containerIndex?: number; offsetX: number; offsetY: number }
 }
 
 export interface BuildScreenStateInput {
   platform: Platform
-  /** Document order — this is the ref-minting order. */
+  /** Document order — the default ref numbering follows it. */
   nodes: InterimNode[]
+  // Index-aligned with `nodes`; the web adapter passes the refs its session issued.
+  refs?: readonly Ref[]
   viewport: { width: number; height: number }
   // Exact on web, best-effort on mobile from scrollable-node bounds.
   scroll: { offsetX: number; offsetY: number; contentWidth: number; contentHeight: number }
@@ -109,8 +112,8 @@ function centerOf(bounds: BoundingBox): Point {
 export function buildScreenState(input: BuildScreenStateInput): BuildScreenStateResult {
   const { nodes } = input
 
-  // Pass 0: mint sequential refs in document order; the single brand point.
-  const refs: Ref[] = nodes.map((_, i) => asRef(`e${i + 1}`))
+  // Pass 0: the refs the caller gave, else e1..eN in document order.
+  const refs: readonly Ref[] = input.refs ?? nodes.map((_, i) => asRef(`e${i + 1}`))
 
   // Pass 1: invert parentIndex links into child ref lists.
   const childRefs: Array<Ref[]> = nodes.map(() => [])

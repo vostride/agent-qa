@@ -61,6 +61,7 @@ import { validateAction } from './action-validator.js'
 import { waitForPageReady } from './smart-wait.js'
 import { runWebFillCompound, runWebScrollCompound, webOpenAppError } from './compound-web.js'
 import type { RefMap } from './types.js'
+import { createSessionRefs } from './session-refs.js'
 import { captureAuthState, readAuthStateFile, restoreSessionStorage } from './auth-state.js'
 import type { CapturedAuthState, SessionStorageByOrigin } from './auth-state.js'
 import { formatMissingBrowserError, isPlaywrightMissingBrowserError } from './browser-install-error.js'
@@ -327,6 +328,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   private leaseEnded: RemoteLeaseEnded | undefined
   // Adapter-private: observe returns only the `ScreenState`, never the native binding.
   private lastRefs: RefMap = {}
+  // From setup to cleanup: every ref this session hands out.
+  private sessionRefs = createSessionRefs()
   private epoch: ObservationEpoch | undefined
   private readonly fullTrees = new WeakMap<ScreenState, readonly ObservedNode[]>()
   private pageLogBuffers = new Map<Page, PageLogBuffers>()
@@ -1096,6 +1099,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     this.operationCapture = null
     this.operationCaptureSupport = undefined
     this.lastRefs = {}
+    this.sessionRefs = createSessionRefs()
     this.sessionStorageEntries = new Map()
     this.pageLogBuffers.clear()
     this.disconnected = false
@@ -1462,11 +1466,12 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     const { nodes, nativeRefs, inChildFrame, fullTree } = await observeTree(page, OBSERVE_SNAPSHOT)
     const { viewport, scroll } = await captureWebScroll(page)
 
-    // The shared runner builder mints refs, normalizes names, and assembles the schema
-    // v2 ScreenState. The binding stays adapter-private; only the state crosses the port.
+    // The session issues the refs; the shared builder takes them, normalizes names and assembles
+    // the schema v2 ScreenState. The binding stays adapter-private; only the state crosses the port.
     const { state, binding } = buildScreenState({
       platform: 'web',
       nodes,
+      refs: this.sessionRefs.issue(page, nativeRefs),
       viewport,
       scroll,
       coordSpace: 'viewport',
