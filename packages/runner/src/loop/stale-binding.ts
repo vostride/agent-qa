@@ -1,4 +1,9 @@
-import { BINDING_LANES, type BindingLane, type BindingProposal } from '@vostride/agent-qa-ctrl'
+import {
+  BINDING_LANES,
+  type BindingLane,
+  type BindingProposal,
+  type CtrlStaleRefCause,
+} from '@vostride/agent-qa-ctrl'
 import { wrapAppObservedData } from '@vostride/agent-qa-safety'
 import { canonicalJson, type Action, type Ref } from '@vostride/agent-qa-schema'
 
@@ -47,7 +52,32 @@ export interface StaleBindingBlockInput {
   action: Action
   lanes: readonly StaleBindingLane[]
   proposal: BindingProposal
+  // Absent when the refusal names none: a ref miss, or a ref that was never issued.
+  cause?: CtrlStaleRefCause
   mask: (value: string) => string
+}
+
+function whyRefused(cause: CtrlStaleRefCause | undefined, several: boolean): string {
+  switch (cause) {
+    case 'stale-observation':
+      return 'The page loaded a new document after the screen was observed.'
+    case 'frame-detached':
+      return several
+        ? 'The frame that held at least one of those elements is gone.'
+        : 'The frame that held that element is gone.'
+    case 'binding-lost':
+      return several
+        ? 'At least one of those elements is no longer on the page.'
+        : 'That element is no longer on the page.'
+    case 'binding-changed':
+      return several
+        ? 'At least one of those elements now has a different role, name or row.'
+        : 'That element now has a different role, name or row.'
+    case undefined:
+      return several
+        ? 'At least one of those elements was replaced or changed after the screen was observed.'
+        : 'That element was replaced or changed after the screen was observed.'
+  }
 }
 
 function noProposal(proposal: Exclude<BindingProposal, { kind: 'proposed' }>): string {
@@ -73,14 +103,11 @@ function observedLine(lane: StaleBindingLane): string | undefined {
 
 // Never under the failure heading: the same action on a proposed ref is a valid choice.
 export function renderStaleBindingBlock(input: StaleBindingBlockInput): string {
-  const { subActionNumber, action, lanes, proposal, mask } = input
+  const { subActionNumber, action, lanes, proposal, cause, mask } = input
   const several = lanes.length > 1
   const lines = [
     'THE TARGET CHANGED BEFORE THE ACTION WAS SENT. Nothing was sent.',
-    `Sub-action ${subActionNumber} named ${named(lanes)}. `
-      + (several
-        ? 'At least one of those elements was replaced or changed after the screen was observed.'
-        : 'That element was replaced or changed after the screen was observed.'),
+    `Sub-action ${subActionNumber} named ${named(lanes)}. ${whyRefused(cause, several)}`,
   ]
   const observed = lanes.map(observedLine).filter((line): line is string => line !== undefined)
   if (observed.length > 0) {

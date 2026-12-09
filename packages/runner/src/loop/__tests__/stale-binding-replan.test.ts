@@ -570,7 +570,14 @@ const refusedAs = (outcome: AdapterBindingOutcome): ActionResult => ({
   metadata: { binding: { outcome, ref: PRIOR_NEXT, inputSent: false } },
 })
 
-describe('a ref the adapter finds stale goes to one planning turn', () => {
+const SAYS_WHY: Record<AdapterBindingOutcome, string> = {
+  'binding-lost': 'That element is no longer on the page.',
+  'binding-changed': 'That element now has a different role, name or row.',
+  'stale-observation': 'The page loaded a new document after the screen was observed.',
+  'frame-detached': 'The frame that held that element is gone.',
+}
+
+describe('a binding the adapter refuses goes to one planning turn', () => {
   it.each(['binding-lost', 'binding-changed', 'stale-observation', 'frame-detached'] as const)(
     'after %s sends nothing more and plans once on the observation the dispatch returned',
     async (outcome) => {
@@ -593,7 +600,7 @@ describe('a ref the adapter finds stale goes to one planning turn', () => {
       expect(planner.turns[1]!.context.screenshot).toEqual(Buffer.from('fresh screen'))
       expect(planner.turns[1]!.context.failureContext).toBeUndefined()
       expect(planner.turns[1]!.context.staleBinding).toContain(
-        `Sub-action 1 named ref ${PRIOR_NEXT}.`,
+        `\nSub-action 1 named ref ${PRIOR_NEXT}. ${SAYS_WHY[outcome]}\n`,
       )
       expect(result.evidence?.subActions[0]?.result.metadata?.['binding']).toEqual({
         outcome,
