@@ -6,6 +6,8 @@ import type { Planner, PlannerConfig } from '@vostride/agent-qa-runner'
 import type { Action, ScreenState } from '@vostride/agent-qa-schema'
 import { asRef, readBindingOutcomeMeta } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
+import { checkRef } from '../binding.js'
+import { hideAgentQaElements } from '../page/overlays.js'
 import { readFrame } from '../page/read-frame.js'
 import type { SessionRefs } from '../session-refs.js'
 import {
@@ -355,6 +357,61 @@ describe("a scroll through a container's ref", () => {
 interface WritableDocument {
   document: { open(): void; write(markup: string): void; close(): void }
 }
+
+// From the call on, the page's evaluate rejects the hide function of the overlay pair, which the
+// check's re-capture runs first.
+function failRecapture(page: Page): void {
+  const evaluate = page.evaluate.bind(page)
+  vi.spyOn(page, 'evaluate').mockImplementation((fn, arg) => {
+    if (Object.is(fn, hideAgentQaElements)) {
+      return Promise.reject(new Error('Execution context was destroyed'))
+    }
+    return evaluate(fn as never, arg)
+  })
+}
+
+function sessionRefsOf(web: WebPlatformAdapter): SessionRefs {
+  return (web as unknown as { sessionRefs: SessionRefs }).sessionRefs
+}
+
+describe('a held ref whose page cannot be re-captured at the check', () => {
+  it('is refused as a new document on an open page, and nothing is clicked', async () => {
+    const web = await open('/a')
+    const page = web.getPage()!
+    const pay = buttonRef(await web.observe(), 'Pay')
+
+    failRecapture(page)
+    const result = await click(web, pay)
+    vi.restoreAllMocks()
+
+    expectRefused(result, 'stale-observation', pay)
+    expect(await page.title()).toBe('a')
+  }, 60_000)
+
+  it("through a scroll's container is refused as a new document on an open page, and nothing scrolls", async () => {
+    const web = await open('/list')
+    const page = web.getPage()!
+    const results = resultsRef(await web.observe())
+
+    failRecapture(page)
+    const result = await web.execute(scrollDown(results))
+    vi.restoreAllMocks()
+
+    expectRefused(result, 'stale-observation', results)
+    expect(await listOffset(page)).toBe(0)
+    expect(await pageOffset(page)).toBe(0)
+  }, 60_000)
+
+  it('rejects on a page that was closed, and answers no outcome', async () => {
+    const web = await open('/a')
+    const page = web.getPage()!
+    const pay = buttonRef(await web.observe(), 'Pay')
+
+    await page.close()
+
+    await expect(checkRef(page, sessionRefsOf(web), pay, { compare: true })).rejects.toThrow()
+  }, 60_000)
+})
 
 describe('a held ref after the page changes its URL or its document', () => {
   it('still acts after pushState, which keeps the document', async () => {

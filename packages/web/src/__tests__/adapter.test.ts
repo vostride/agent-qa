@@ -65,6 +65,7 @@ const mockPage = {
   unroute: vi.fn().mockResolvedValue(undefined),
   goBack: vi.fn().mockResolvedValue(null),
   close: vi.fn().mockResolvedValue(undefined),
+  isClosed: vi.fn().mockReturnValue(false),
 }
 
 const mockLocator2 = {
@@ -380,6 +381,51 @@ describe('WebPlatformAdapter', () => {
       ref: 'nonexistent',
       inputSent: false,
     })
+  })
+
+  it("a click whose check cannot re-capture a closed page fails with the re-capture's message, no binding block and no box", async () => {
+    await adapter.setup({ platform: 'web' })
+    await adapter.observe()
+    mockPage.evaluate.mockImplementation(async (fn: unknown) => {
+      if (fn === hideAgentQaElements) throw new Error('Target page, context or browser has been closed')
+      return overlayGeneration(fn)
+    })
+    mockPage.isClosed.mockReturnValue(true)
+    try {
+      const result = await adapter.execute({ type: 'click', ref: asRef('e1') })
+
+      expect(result.success).toBe(false)
+      expect(result.error).toBe('Target page, context or browser has been closed')
+      expect(result.metadata?.['binding']).toBeUndefined()
+      expect(result.boundingBox).toBeUndefined()
+      expect(mockLocator.click).not.toHaveBeenCalled()
+    } finally {
+      mockPage.evaluate.mockImplementation(async (fn: unknown) => overlayGeneration(fn))
+      mockPage.isClosed.mockReturnValue(false)
+    }
+  })
+
+  it("a click that fails after its check carries the checked element's box", async () => {
+    await adapter.setup({ platform: 'web' })
+    await adapter.observe()
+    mockLocator.click.mockRejectedValueOnce(new Error('Element is not attached to the DOM'))
+
+    const result = await adapter.execute({ type: 'click', ref: asRef('e1') })
+
+    expect(result.success).toBe(false)
+    expect(result.error).toBe('Element is not attached to the DOM')
+    expect(result.boundingBox).toEqual({ x: 50, y: 100, width: 200, height: 40 })
+  })
+
+  it('a click whose ref is missing gets the Unknown ref text and no binding block', async () => {
+    await adapter.setup({ platform: 'web' })
+    await adapter.observe()
+
+    const result = await adapter.execute({ type: 'click' } as any)
+
+    expect(result.success).toBe(false)
+    expect(result.error).toBe('Unknown ref "undefined"')
+    expect(result.metadata?.['binding']).toBeUndefined()
   })
 
   it('cleanup() sets internal state to null', async () => {

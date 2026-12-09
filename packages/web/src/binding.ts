@@ -70,8 +70,10 @@ function tidy(text: string | undefined): string | undefined {
  * frame key local to its snapshot are answered from the entry, with no page call. The frame's
  * generation is read after the re-capture, never before it, so a document that arrives before the
  * snapshot is caught and one that arrives after it has no snapshot to bind the ref in. A document
- * not known, now or at observation, is a new one. With `compare`, the role, tidied exact name and
- * row text must be the observed ones (two unknown rows are the same row).
+ * not known, now or at observation, is a new one. A re-capture that rejects confirms nothing and is
+ * refused while the page is open, and rethrown once the page itself says it is closed; no error's
+ * text decides. With `compare`, the role, tidied exact name and row text must be the observed ones
+ * (two unknown rows are the same row).
  */
 export async function checkRef(
   page: Page,
@@ -89,7 +91,14 @@ export async function checkRef(
     return { outcome: 'stale-observation' }
   }
 
-  const { nodes, nativeRefs, frameKeys, generation } = await recaptureTree(page, options.snapshot)
+  let recaptured: Awaited<ReturnType<typeof recaptureTree>>
+  try {
+    recaptured = await recaptureTree(page, options.snapshot)
+  } catch (error) {
+    if (page.isClosed()) throw error
+    return { outcome: 'stale-observation' }
+  }
+  const { nodes, nativeRefs, frameKeys, generation } = recaptured
   const timeout = lookupTimeoutMs(options.snapshot?.timeoutMs)
   const index = nativeRefs.findIndex(
     (nativeRef, i) => nativeRef === entry.nativeRef && frameKeys[i] === entry.frame,
