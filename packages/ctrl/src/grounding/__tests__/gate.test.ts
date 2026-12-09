@@ -254,6 +254,47 @@ describe('groundActionPlan — an ambiguous target never picks', () => {
     expect(error.message).toContain('2 elements match button "Add"')
   })
 
+  function twoSaveScreen(refs: readonly (string | undefined)[]): ScreenState {
+    const elements: ElementInfo[] = refs.map((ref) => ({
+      ...(ref !== undefined ? { ref: asRef(ref) } : { noRef: 'no-pointer-input' as const }),
+      role: 'button',
+      name: 'Save',
+      nameNormalized: 'save',
+      state: { enabled: true, focused: false, visible: true },
+      labels: {},
+      attributes: {},
+    }))
+    const box = { bounds: { x: 0, y: 0, width: 10, height: 10 }, center: { x: 5, y: 5 } }
+    return makeScreenState({
+      elements,
+      refMap: Object.fromEntries(
+        elements.flatMap((element) => (element.ref === undefined ? [] : [[element.ref, box]])),
+      ),
+    })
+  }
+
+  function clickSave(screenState: ScreenState): GateResult {
+    return groundActionPlan({
+      toolName: 'web_click',
+      action: { type: 'click', target: { role: 'button', name: 'Save' } } as never,
+      screenState,
+    })
+  }
+
+  it('a target-only Save on two Save buttons, one of which has no ref, says 2 elements match', () => {
+    const error = expectError(clickSave(twoSaveScreen([undefined, 'e2'])), 'descriptor_ambiguous')
+    expect(error.message).toBe(
+      '2 elements match button "Save" for tool "web_click"; the descriptor is ambiguous.',
+    )
+  })
+
+  it('a target-only Save on two Save buttons, each of which has no ref, says 2 elements match', () => {
+    const error = expectError(clickSave(twoSaveScreen([undefined, undefined])), 'descriptor_ambiguous')
+    expect(error.message).toBe(
+      '2 elements match button "Save" for tool "web_click"; the descriptor is ambiguous.',
+    )
+  })
+
   it('the prior hierarchy still resolves one Add through the gate', () => {
     const priorTarget = el('e5', 'button', 'Add', 'e2')
     const result = groundActionPlan({

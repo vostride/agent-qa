@@ -261,7 +261,7 @@ export function groundActionPlan(input: GroundActionPlanInput): GateResult {
 
     if (outcome.ambiguous !== undefined) {
       return fail(
-        groundingError.descriptorAmbiguous(toolName, renderDescriptor(descriptor), outcome.ambiguous.length),
+        groundingError.descriptorAmbiguous(toolName, renderDescriptor(descriptor), outcome.ambiguous.count),
         attempts,
       )
     }
