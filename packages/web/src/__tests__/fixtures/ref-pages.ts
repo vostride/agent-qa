@@ -60,16 +60,28 @@ export interface HostPage {
   loadInner: (path: string) => void
 }
 
-// A host with one iframe on `/inner-a`; `loadInner` points the iframe at another document. A
+// A page whose script fixes its own `performance.timeOrigin`, as a careless shim could, with one
+// "Pay" button whose click writes the letter into the title.
+export function shadowingPage(letter: 'a' | 'b'): string {
+  return html(
+    `<title>shadow-${letter}</title><script>
+    Object.defineProperty(performance, 'timeOrigin', { value: 1000, configurable: true })
+  </script>`,
+    `<button type="button" onclick="document.title = 'shadow-${letter}-pay'">Pay</button>`,
+  )
+}
+
+// A host with one iframe on `innerSrc`; `loadInner` points the iframe at another document. A
 // message from the iframe is written into the host's title.
-const HOST_PAGE = html(
-  `<title>host</title><script>
+const hostPage = (innerSrc: string): string =>
+  html(
+    `<title>host</title><script>
     addEventListener('message', (event) => { document.title = String(event.data) })
     window.loadInner = (path) => { document.getElementById('inner').src = path }
   </script>`,
-  `<button type="button" onclick="document.title = 'top'">Top</button>
-  <iframe id="inner" title="Inner" src="/inner-a"></iframe>`,
-)
+    `<button type="button" onclick="document.title = 'top'">Top</button>
+  <iframe id="inner" title="Inner" src="${innerSrc}"></iframe>`,
+  )
 
 // Both inner documents have the same two buttons; "Pay" posts its document's letter to the host.
 const innerPage = (letter: 'a' | 'b'): string =>
@@ -114,10 +126,12 @@ const LIST_PAGE = html(
 const REF_PAGES: Record<string, string> = {
   '/a': letterPage('a'),
   '/b': letterPage('b'),
-  '/host': HOST_PAGE,
+  '/host': hostPage('/inner-a'),
   '/inner-a': innerPage('a'),
   '/inner-b': innerPage('b'),
   '/list': LIST_PAGE,
+  '/shadow-a': shadowingPage('a'),
+  '/shadow-b': shadowingPage('b'),
 }
 
 export interface RefPages {
@@ -129,8 +143,13 @@ export interface RefPages {
 }
 
 export async function startRefPages(): Promise<RefPages> {
+  let port = 0
   const server = createServer((req, res) => {
-    const body = REF_PAGES[(req.url ?? '/').split('?')[0]]
+    const path = (req.url ?? '/').split('?')[0]
+    // `/host-cross-origin` is the host with its iframe's first document on the other origin.
+    const body = path === '/host-cross-origin'
+      ? hostPage(`http://127.0.0.1:${String(port)}/inner-a`)
+      : REF_PAGES[path]
     res.writeHead(body === undefined ? 404 : 200, {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
@@ -138,7 +157,7 @@ export async function startRefPages(): Promise<RefPages> {
     res.end(body ?? 'not found')
   })
   await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
-  const port = (server.address() as AddressInfo).port
+  port = (server.address() as AddressInfo).port
 
   return {
     url: (path: string) => `http://localhost:${String(port)}${path}`,
