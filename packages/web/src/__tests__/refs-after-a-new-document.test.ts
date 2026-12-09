@@ -1,8 +1,9 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import type { ScreenState } from '@vostride/agent-qa-schema'
+import { createCtrlSession } from '@vostride/agent-qa-ctrl'
+import type { Action, ScreenState } from '@vostride/agent-qa-schema'
 import { asRef } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
-import { startRefPages, type HostPage, type RefPages } from './fixtures/ref-pages.js'
+import { letterPage, startRefPages, type HostPage, type RefPages } from './fixtures/ref-pages.js'
 
 let pages: RefPages
 let adapter: WebPlatformAdapter | undefined
@@ -20,7 +21,7 @@ afterEach(async () => {
   adapter = undefined
 }, 60_000)
 
-async function open(path: string): Promise<WebPlatformAdapter> {
+async function launch(): Promise<WebPlatformAdapter> {
   const created = new WebPlatformAdapter()
   try {
     await created.setup({ platform: 'web', browser: { name: 'chromium', headless: true } })
@@ -30,6 +31,11 @@ async function open(path: string): Promise<WebPlatformAdapter> {
     })
   }
   adapter = created
+  return created
+}
+
+async function open(path: string): Promise<WebPlatformAdapter> {
+  const created = await launch()
   await created.getPage()!.goto(pages.url(path), { waitUntil: 'load' })
   return created
 }
@@ -103,5 +109,88 @@ describe('a ref held across a new document', () => {
     await page.waitForFunction(() =>
       (globalThis as unknown as { document: { title: string } }).document.title === 'a')
     expect(await page.title()).toBe('a')
+  }, 60_000)
+
+  it('is refused after a page whose first document was about:blank loads a served page with the same button', async () => {
+    const web = await launch()
+    const page = web.getPage()!
+    await page.setContent(letterPage('a'))
+    const pay = buttonRef(await web.observe(), 'Pay')
+
+    await page.goto(pages.url('/b'), { waitUntil: 'load' })
+    const result = await click(web, pay)
+
+    expect(result.success).toBe(false)
+    expect(result.error).toMatch(/^stale-observation:/)
+    expect(result.metadata?.['binding']).toEqual({
+      outcome: 'stale-observation',
+      ref: pay,
+      inputSent: false,
+    })
+    expect(await page.title()).toBe('b')
+  }, 60_000)
+
+  it('is refused after a main-frame navigation from one served page to another', async () => {
+    const web = await open('/a')
+    const page = web.getPage()!
+    const pay = buttonRef(await web.observe(), 'Pay')
+
+    await page.goto(pages.url('/b'), { waitUntil: 'load' })
+    const result = await click(web, pay)
+
+    expect(result.success).toBe(false)
+    expect(result.error).toMatch(/^stale-observation:/)
+    expect(result.metadata?.['binding']).toEqual({
+      outcome: 'stale-observation',
+      ref: pay,
+      inputSent: false,
+    })
+    expect(await page.title()).toBe('b')
+  }, 60_000)
+
+  it('a ref inside an iframe hidden with display none, whose frame is alive, is refused as binding-lost', async () => {
+    const web = await openHost()
+    const page = web.getPage()!
+    const pay = buttonRef(await web.observe(), 'Pay')
+
+    await page.locator('#inner').evaluate((iframe) => {
+      (iframe as unknown as { style: { display: string } }).style.display = 'none'
+    })
+    const result = await click(web, pay)
+
+    expect(result.success).toBe(false)
+    expect(result.error).toMatch(/^binding-lost:/)
+    expect(result.metadata?.['binding']).toEqual({
+      outcome: 'binding-lost',
+      ref: pay,
+      inputSent: false,
+    })
+    expect(page.frame({ url: /\/inner-a$/ })?.isDetached()).toBe(false)
+    expect(await page.title()).toBe('host')
+  }, 60_000)
+
+  it("through the session, the refusal reads stale-ref with its cause, a fresh observation and the new page's button as the proposal", async () => {
+    const web = await open('/a')
+    const page = web.getPage()!
+    const session = createCtrlSession(web)
+    const first = await session.observe()
+    const pay = buttonRef(first.state, 'Pay')
+
+    await page.goto(pages.url('/b'), { waitUntil: 'load' })
+    const result = await session.dispatch({ type: 'click', ref: pay } as Action, {
+      decidedBy: 'caller',
+      screen: first.state,
+    })
+
+    expect(result.status).toBe('refused')
+    if (!('staleBinding' in result)) throw new Error('the result carries no stale binding')
+    expect(result.reason).toBe('stale-ref')
+    expect('cause' in result ? result.cause : undefined).toBe('stale-observation')
+    const fresh = result.staleBinding.observation
+    const freshPay = buttonRef(fresh.state, 'Pay')
+    expect(freshPay).not.toBe(pay)
+    expect(result.staleBinding.proposal).toMatchObject({ kind: 'proposed', refs: { ref: freshPay } })
+    expect(fresh.id).toBe(`o${String(Number(first.id.slice(1)) + 1)}`)
+    expect(await page.title()).toBe('b')
   }, 60_000)
 })
