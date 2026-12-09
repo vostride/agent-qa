@@ -2,11 +2,22 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import type { Page } from 'playwright-core'
 import { createCtrlSession } from '@vostride/agent-qa-ctrl'
 import type { ActionResult } from '@vostride/agent-qa-ctrl/adapter'
+import type { Planner, PlannerConfig } from '@vostride/agent-qa-runner'
 import type { Action, ScreenState } from '@vostride/agent-qa-schema'
-import { asRef } from '@vostride/agent-qa-schema'
+import { asRef, readBindingOutcomeMeta } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
 import { readFrame } from '../page/read-frame.js'
 import type { SessionRefs } from '../session-refs.js'
+import {
+  act,
+  changingBeforeDispatch,
+  giveUp,
+  refFor,
+  runScriptedStep,
+  scriptedPlanner,
+  scriptedVerifier,
+  type PageChange,
+} from './fixtures/scripted-loop.js'
 import {
   letterPage,
   shadowingPage,
@@ -643,4 +654,140 @@ describe('a held ref inside a frame', () => {
     expect(again.success).toBe(true)
     await expect.poll(() => page.title()).toBe('a')
   }, 60_000)
+})
+
+const LOOP_LIMITS: PlannerConfig = { maxActions: 30, maxPlanningTurns: 30, previousStepCount: 0 }
+
+const passes = scriptedVerifier(() => ({ pass: true, reason: 'the click landed' }))
+
+interface Replan {
+  screen: ScreenState
+  staleBinding: string | undefined
+  failureContext: string | undefined
+}
+
+function hostTitle(web: WebPlatformAdapter): Promise<string> {
+  return web.getPage()!.title()
+}
+
+const loadSecondInner: PageChange = async (page) => {
+  const frame = page.frame({ url: /\/inner-a$/ })!
+  await page.evaluate(path => (globalThis as unknown as HostPage).loadInner(path), '/inner-b')
+  await frame.waitForURL(/\/inner-b$/)
+  await frame.getByRole('button', { name: 'Pay' }).waitFor()
+}
+
+const removeInner: PageChange = (page) =>
+  page.evaluate(() => { (globalThis as unknown as HostPage).removeInner() })
+
+function payOn(screen: ScreenState) {
+  return act({ type: 'click', ref: refFor(screen, 'button', 'Pay') }, true, 'Pay in the inner frame')
+}
+
+// The host page is changed right before the first click reaches the adapter. Each turn takes its
+// ref from the screen it is handed, and the second gives up when that screen holds no "Pay".
+async function payThroughTheLoop(change: PageChange) {
+  const web = await openHost()
+  const changing = changingBeforeDispatch(web, change, hostTitle)
+  const replans: Replan[] = []
+  const planner = scriptedPlanner([
+    payOn,
+    (screen) => screen.elements.some(e => e.role === 'button' && e.name === 'Pay')
+      ? payOn(screen)
+      : giveUp('the inner frame holds no Pay button'),
+  ])
+  const reading: Planner = {
+    async plan(step, screen, context) {
+      if (planner.calls > 0) {
+        replans.push({
+          screen,
+          staleBinding: context.staleBinding,
+          failureContext: context.failureContext,
+        })
+      }
+      return planner.plan(step, screen, context)
+    },
+  }
+  const run = await runScriptedStep({
+    adapter: changing.adapter,
+    instruction: 'Click Pay in the inner frame',
+    planner: reading,
+    verifier: passes,
+    plannerConfig: LOOP_LIMITS,
+  })
+  const [refused] = run.result.evidence!.subActions
+  const planned = (refused.plannedAction as { ref?: string }).ref
+  return { web, run, planner, replans, changing, planned }
+}
+
+describe('a held ref refused through the loop', () => {
+  it("after an iframe loads its second document right before the click is sent, nothing is clicked through the old ref, and one planning turn on the fresh observation sends the same click on the proposed ref, which lands in the second document", async () => {
+    const { web, run, planner, replans, changing, planned } = await payThroughTheLoop(loadSecondInner)
+
+    expect(changing.firstResult()?.metadata?.['binding']).toEqual({
+      outcome: 'stale-observation',
+      ref: planned,
+      inputSent: false,
+    })
+    expect(changing.logAfterFirst()).toBe('host')
+
+    expect(replans).toHaveLength(1)
+    const [turn] = replans
+    const proposed = refFor(turn.screen, 'button', 'Pay')
+    expect(proposed).not.toBe(planned)
+    expect(turn.staleBinding).toContain(
+      'The page loaded a new document after the screen was observed.',
+    )
+    expect(turn.staleBinding).toContain(`- send the same action on ref ${proposed},`)
+    expect(turn.failureContext).toBeUndefined()
+
+    await expect.poll(() => web.getPage()!.title()).toBe('b')
+    expect(planner.calls).toBe(2)
+    expect(run.executed).toHaveLength(2)
+    expect((run.executed[1] as { ref?: string }).ref).toBe(proposed)
+    expect(run.result.status).toBe('passed')
+  }, 90_000)
+
+  it("stores the refused sub-action's block with its outcome, the old ref, no input sent and the proposed ref", async () => {
+    const { run, replans, planned } = await payThroughTheLoop(loadSecondInner)
+
+    const [refused, reissued] = run.result.evidence!.subActions
+    expect(refused.result.success).toBe(false)
+    expect(readBindingOutcomeMeta(refused.result)).toEqual({
+      outcome: 'stale-observation',
+      ref: planned,
+      inputSent: false,
+      proposal: { ref: refFor(replans[0]!.screen, 'button', 'Pay') },
+    })
+    expect(reissued.result.success).toBe(true)
+  }, 90_000)
+
+  it('after the iframe is removed right before the click is sent, the turn says the frame is gone, nothing is proposed, and the step ends with no click in any frame', async () => {
+    const { web, run, planner, replans, changing, planned } = await payThroughTheLoop(removeInner)
+
+    expect(changing.firstResult()?.metadata?.['binding']).toEqual({
+      outcome: 'frame-detached',
+      ref: planned,
+      inputSent: false,
+    })
+    expect(replans).toHaveLength(1)
+    expect(replans[0]!.staleBinding).toContain('The frame that held that element is gone.')
+    expect(replans[0]!.staleBinding).toContain(
+      'On the current screen no element has the same role, exact name and row.',
+    )
+    expect(replans[0]!.failureContext).toBeUndefined()
+
+    const [refused] = run.result.evidence!.subActions
+    expect(readBindingOutcomeMeta(refused.result)).toEqual({
+      outcome: 'frame-detached',
+      ref: planned,
+      inputSent: false,
+      heal: 'absent',
+    })
+    expect(planner.calls).toBe(2)
+    expect(planner.planned[1]!.stepFailed).toBe(true)
+    expect(run.executed).toHaveLength(1)
+    expect(await web.getPage()!.title()).toBe('host')
+    expect(run.result.status).toBe('failed')
+  }, 90_000)
 })
