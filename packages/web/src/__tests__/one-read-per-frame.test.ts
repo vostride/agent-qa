@@ -137,7 +137,7 @@ describe('one page read per frame, and one more call, a lookup by its own ref, f
     const [main, child] = await framesOf(tab)
     const lookUpByRef = vi.spyOn(tab, 'getByRef')
 
-    const read = await readFrames(tab, [main, { nodes: child.nodes }], BOUND)
+    const read = await readFrames(tab, [main, { key: child.key, nodes: child.nodes }], BOUND)
 
     expect(lookUpByRef).not.toHaveBeenCalled()
     expect(child.nodes.filter((node) => read.facts.has(node.key))).toEqual([])
@@ -181,6 +181,7 @@ describe('one page read per frame, and one more call, a lookup by its own ref, f
     const tab = await context.newPage()
     const box = { x: 0, y: 0, width: 10, height: 10 }
     const frames: SnapshotFrame[] = [{
+      key: '',
       nodes: [
         { key: 'a', role: 'button', box },
         { key: 'b', role: 'textbox', box },

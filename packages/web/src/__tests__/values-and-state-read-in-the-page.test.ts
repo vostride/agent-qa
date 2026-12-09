@@ -410,6 +410,7 @@ second</textarea>
         parentIndex: 1,
         attributes: { selected: 'true' },
         state: { selected: true },
+        noRef: 'zero-size',
       },
       { role: 'checkbox', name: 'Off' },
       { role: 'button', name: 'Bold' },
@@ -547,8 +548,8 @@ second</textarea>
       find(read.nodes, 'option', 'India'),
       find(read.nodes, 'option', 'United States'),
     ]).toEqual([
-      { role: 'option', name: 'India', parentIndex: 0 },
-      { role: 'option', name: 'United States', parentIndex: 0 },
+      { role: 'option', name: 'India', parentIndex: 0, noRef: 'zero-size' },
+      { role: 'option', name: 'United States', parentIndex: 0, noRef: 'zero-size' },
     ])
     const options = observedOf(read.fullTree, 'option')
     expect(options.map(({ name, selected, read: facts }) => ({ name, selected, facts }))).toEqual([
@@ -825,13 +826,14 @@ describe('a node with a native ref and no box of its own', () => {
     const { nodes } = await observeTree(tab, BOUNDS)
 
     expect([find(nodes, 'option', 'Small'), find(nodes, 'option', 'Large')]).toEqual([
-      { role: 'option', name: 'Small', parentIndex: 0 },
+      { role: 'option', name: 'Small', parentIndex: 0, noRef: 'zero-size' },
       {
         role: 'option',
         name: 'Large',
         parentIndex: 0,
         attributes: { selected: 'true' },
         state: { selected: true },
+        noRef: 'zero-size',
       },
     ])
     expect(find(nodes, 'link', 'More').labels).toEqual({ testId: 'contents-more' })

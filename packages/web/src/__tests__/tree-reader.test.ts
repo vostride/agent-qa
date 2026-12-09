@@ -4,8 +4,8 @@ import { listFrameNodes, readSnapshotTree } from '../tree-reader.js'
 
 // The elements of a reading, without the whole tree beside them.
 function elementsOf(snapshot: unknown) {
-  const { nodes, nativeRefs, inChildFrame } = readSnapshotTree(snapshot)
-  return { nodes, nativeRefs, inChildFrame }
+  const { nodes, nativeRefs, frameKeys, inChildFrame } = readSnapshotTree(snapshot)
+  return { nodes, nativeRefs, frameKeys, inChildFrame }
 }
 
 describe("the reader of Playwright's JSON aria snapshot", () => {
@@ -42,6 +42,7 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
         { role: 'link', name: 'About', parentIndex: 0 },
       ],
       nativeRefs: ['e1', 'e3', 'e4', 'e6'],
+      frameKeys: ['', '', '', ''],
       inChildFrame: [false, false, false, false],
     })
   })
@@ -83,6 +84,7 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
         { role: 'button', name: 'Back' },
       ],
       nativeRefs: ['e1', 'e2', 'e3', 'e4', 'e5', 'f1e1', 'e7'],
+      frameKeys: ['', '', '', '', '', 'e6', ''],
       inChildFrame: [false, false, false, false, false, true, false],
     })
   })
@@ -98,9 +100,10 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
     expect(read).toEqual({
       nodes: [
         { role: 'listitem', text: 'Item [disabled] [ref=e9] [checked]' },
-        { role: 'listitem', text: 'Hidden [ref=e2]' },
+        { role: 'listitem', text: 'Hidden [ref=e2]', noRef: 'unknown' },
       ],
       nativeRefs: ['e3', undefined],
+      frameKeys: ['', ''],
       inChildFrame: [false, false],
     })
     expect(read.nativeRefs[1]).toBeUndefined()
@@ -134,6 +137,7 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
         { role: 'listitem', text: 'Free delivery' },
       ],
       nativeRefs: ['e1', 'e2', 'e3', 'e4'],
+      frameKeys: ['', '', '', ''],
       inChildFrame: [false, false, false, false],
     })
     expect(read.nodes[0]).not.toHaveProperty('name')
@@ -339,6 +343,7 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
         { role: 'button', name: 'Pay now', parentIndex: 1 },
       ],
       nativeRefs: ['e1', 'e2', 'e3'],
+      frameKeys: ['', '', ''],
       inChildFrame: [false, false, false],
     })
   })
@@ -356,14 +361,15 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
     expect(readSnapshotTree(snapshot).nodes).toEqual([
       { role: 'region', name: 'Promo', attributes: { ariaHidden: 'true' } },
       { role: 'button', name: 'Buy', attributes: { cursor: 'pointer' } },
-      { role: 'button', name: 'Later' },
-      { role: 'button', name: 'Close' },
-      { role: 'link', name: 'Home', attributes: { url: '/' } },
+      { role: 'button', name: 'Later', noRef: 'unknown' },
+      { role: 'button', name: 'Close', noRef: 'unknown' },
+      { role: 'link', name: 'Home', attributes: { url: '/' }, noRef: 'unknown' },
       {
         role: 'textbox',
         name: 'Email',
         valueStatus: 'not-read',
         attributes: { placeholder: 'you@example.com' },
+        noRef: 'unknown',
       },
     ])
   })
@@ -378,10 +384,11 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
     expect(elementsOf(snapshot)).toEqual({
       nodes: [
         { role: 'button', name: 'Visible', bounds: { x: 8, y: 21, width: 120, height: 30 } },
-        { role: 'button', name: 'Covered' },
+        { role: 'button', name: 'Covered', noRef: 'no-pointer-input' },
         { role: 'button', name: 'After', bounds: { x: 8, y: 99, width: 64, height: 30 } },
       ],
       nativeRefs: ['e1', undefined, 'e3'],
+      frameKeys: ['', '', ''],
       inChildFrame: [false, false, false],
     })
   })
@@ -449,6 +456,7 @@ describe("the reader of Playwright's JSON aria snapshot", () => {
     expect(elementsOf(snapshot)).toEqual({
       nodes: [{ role: 'button', name: 'Kept' }],
       nativeRefs: ['e1'],
+      frameKeys: [''],
       inChildFrame: [false],
     })
   })
@@ -713,19 +721,19 @@ describe("the reader with the page's facts", () => {
     const { nodes } = readSnapshotTree(snapshot, facts)
 
     expect(nodes).toEqual([
-      { role: 'textbox', name: 'Plain', value: 'two  spaces' },
-      { role: 'textbox', name: 'Notes', value: 'first\nsecond' },
-      { role: 'textbox', name: 'Empty', value: '' },
-      { role: 'textbox', name: 'Long', value: long },
-      { role: 'textbox', name: 'Unmatched', valueStatus: 'not-read' },
+      { role: 'textbox', name: 'Plain', value: 'two  spaces', noRef: 'unknown' },
+      { role: 'textbox', name: 'Notes', value: 'first\nsecond', noRef: 'unknown' },
+      { role: 'textbox', name: 'Empty', value: '', noRef: 'unknown' },
+      { role: 'textbox', name: 'Long', value: long, noRef: 'unknown' },
+      { role: 'textbox', name: 'Unmatched', valueStatus: 'not-read', noRef: 'unknown' },
       {
         role: 'slider',
         name: 'Volume',
         value: '3',
         attributes: { valuetext: 'Medium', valuenow: '3', valuemin: '0', valuemax: '5' },
       },
-      { role: 'spinbutton', name: 'Malformed record', valueStatus: 'not-read' },
-      { role: 'button', name: 'Go' },
+      { role: 'spinbutton', name: 'Malformed record', valueStatus: 'not-read', noRef: 'unknown' },
+      { role: 'button', name: 'Go', noRef: 'unknown' },
     ])
     expect(nodes[3].value).toHaveLength(5000)
   })
@@ -761,6 +769,7 @@ describe("the reader with the page's facts", () => {
         name: 'Country',
         value: 'India',
         selectedOptions: [{ label: 'India', value: 'in' }],
+        noRef: 'unknown',
       },
       {
         role: 'listbox',
@@ -769,8 +778,9 @@ describe("the reader with the page's facts", () => {
           { label: 'Alpha', value: 'a' },
           { label: 'Gamma', value: 'g' },
         ],
+        noRef: 'unknown',
       },
-      { role: 'combobox', name: 'Nothing', selectedOptions: [] },
+      { role: 'combobox', name: 'Nothing', selectedOptions: [], noRef: 'unknown' },
     ])
   })
 
@@ -807,6 +817,7 @@ describe("the reader with the page's facts", () => {
         value: '2',
         attributes: { disabled: 'true' },
         state: { enabled: false },
+        noRef: 'no-pointer-input',
       },
     ])
   })
@@ -1330,6 +1341,7 @@ describe("the first pass over Playwright's JSON aria snapshot", () => {
 
     expect(listFrameNodes(snapshot)).toEqual([
       {
+        key: '',
         ref: 'e1',
         nodes: [
           { key: '0', role: 'generic', box: box(0) },
@@ -1340,13 +1352,14 @@ describe("the first pass over Playwright's JSON aria snapshot", () => {
         ],
       },
       {
+        key: 'e3',
         ref: 'f1e1',
         nodes: [
           { key: '0.4.0', role: 'button', box: box(0) },
           { key: '0.4.1', role: 'iframe', box: box(20) },
         ],
       },
-      { nodes: [{ key: '0.4.1.0', role: 'button', box: box(0) }] },
+      { key: '~0.4.1', nodes: [{ key: '0.4.1.0', role: 'button', box: box(0) }] },
     ])
   })
 
@@ -1375,6 +1388,7 @@ describe("the first pass over Playwright's JSON aria snapshot", () => {
 
     expect(listFrameNodes(snapshot)).toEqual([
       {
+        key: '',
         ref: 'e1',
         nodes: [
           { key: '0', role: 'grid', box: { x: 0, y: 0, width: 100, height: 20 } },
@@ -1387,5 +1401,156 @@ describe("the first pass over Playwright's JSON aria snapshot", () => {
         ],
       },
     ])
+  })
+})
+
+// Each kept node's name beside its frame's key.
+function framesByName(snapshot: unknown) {
+  const { nodes, frameKeys } = readSnapshotTree(snapshot)
+  return Object.fromEntries(nodes.map((node, i) => [node.name, frameKeys[i]]))
+}
+
+describe('the frame each node belongs to, by nesting', () => {
+  it('a node under no iframe node belongs to the main frame, whose key is the empty string', () => {
+    const snapshot = [
+      { role: 'button', name: 'Save', ref: 'e1' },
+      { role: 'region', name: 'Side', ref: 'e2', children: [{ role: 'link', name: 'Help' }] },
+    ]
+
+    expect(readSnapshotTree(snapshot).frameKeys).toEqual(['', '', ''])
+  })
+
+  it('a node whose ref carries a frame prefix belongs to the main frame when no iframe node is above it, and a node under that iframe node to the frame keyed by its ref', () => {
+    const snapshot = [
+      { role: 'button', name: 'Top', ref: 'f5e3' },
+      {
+        role: 'iframe',
+        ref: 'f5e4',
+        children: [{ role: 'button', name: 'Pay', ref: 'f6e3' }],
+      },
+    ]
+
+    expect(framesByName(snapshot)).toEqual({ Top: '', Pay: 'f5e4' })
+    expect(listFrameNodes(snapshot).map((frame) => frame.key)).toEqual(['', 'f5e4'])
+  })
+
+  it("a node under an iframe node belongs to the frame keyed by that iframe node's ref", () => {
+    const snapshot = [
+      { role: 'button', name: 'Before', ref: 'e1' },
+      { role: 'iframe', ref: 'e2', children: [{ role: 'button', name: 'Inside', ref: 'f1e1' }] },
+      { role: 'button', name: 'After', ref: 'e3' },
+    ]
+
+    expect(framesByName(snapshot)).toEqual({ Before: '', Inside: 'e2', After: '' })
+  })
+
+  it('a frame nested in a frame is keyed by both iframe refs, outer first', () => {
+    const snapshot = [
+      { role: 'button', name: 'Top', ref: 'e1' },
+      {
+        role: 'iframe',
+        ref: 'e4',
+        children: [
+          { role: 'button', name: 'Middle', ref: 'f1e1' },
+          {
+            role: 'iframe',
+            ref: 'f1e3',
+            children: [{ role: 'button', name: 'Deep', ref: 'f2e1' }],
+          },
+        ],
+      },
+    ]
+
+    expect(framesByName(snapshot)).toEqual({ Top: '', Middle: 'e4', Deep: 'e4/f1e3' })
+  })
+
+  it('a node under an iframe node with no ref has a frame key marked as local to the snapshot, and so has a node in a frame nested inside it', () => {
+    const snapshot = [
+      { role: 'button', name: 'Top', ref: 'e1' },
+      {
+        role: 'iframe',
+        children: [
+          { role: 'button', name: 'Inside', ref: 'f1e1' },
+          {
+            role: 'iframe',
+            ref: 'f1e2',
+            children: [{ role: 'button', name: 'Deep', ref: 'f2e1' }],
+          },
+        ],
+      },
+    ]
+
+    const keys = framesByName(snapshot)
+
+    expect(keys.Top).toBe('')
+    expect(keys.Inside.startsWith('~')).toBe(true)
+    expect(keys.Deep.startsWith('~')).toBe(true)
+    expect(keys.Deep).not.toBe(keys.Inside)
+  })
+
+  it('lists the frames for the page read with the same keys, main frame first', () => {
+    const snapshot = [
+      { role: 'button', name: 'Top', ref: 'e1' },
+      {
+        role: 'iframe',
+        ref: 'e2',
+        children: [
+          { role: 'button', name: 'Middle', ref: 'f1e1' },
+          { role: 'iframe', children: [{ role: 'button', name: 'Deep', ref: 'f2e1' }] },
+        ],
+      },
+    ]
+
+    const listed = listFrameNodes(snapshot).map((frame) => frame.key)
+    const read = readSnapshotTree(snapshot).frameKeys
+
+    expect(listed[0]).toBe('')
+    expect(listed).toEqual([...new Set(read)])
+  })
+})
+
+describe('the reason a node has no ref, read from its box', () => {
+  const reasonOf = (node: Record<string, unknown>) => readSnapshotTree([node]).nodes[0]
+
+  it('a node with no ref and a box with zero width or zero height has the reason zero-size', () => {
+    const gone = { x: 476, y: 47, width: 0, height: 0 }
+    const thin = { x: 480, y: 20, width: 0, height: 30 }
+
+    expect(reasonOf({ role: 'button', name: 'Gone', box: gone })).toEqual({
+      role: 'button',
+      name: 'Gone',
+      noRef: 'zero-size',
+    })
+    expect(reasonOf({ role: 'button', name: 'Thin', box: thin })).toEqual({
+      role: 'button',
+      name: 'Thin',
+      noRef: 'zero-size',
+    })
+  })
+
+  it('a node with no ref and any other box has the reason no-pointer-input', () => {
+    const box = { x: 70, y: 32, width: 120, height: 21 }
+
+    expect(reasonOf({ role: 'button', name: 'Inert', box })).toEqual({
+      role: 'button',
+      name: 'Inert',
+      noRef: 'no-pointer-input',
+    })
+  })
+
+  it('a node with no ref and no box has the reason unknown', () => {
+    expect(reasonOf({ role: 'button', name: 'Unboxed' })).toEqual({
+      role: 'button',
+      name: 'Unboxed',
+      noRef: 'unknown',
+    })
+  })
+
+  it('a node with a ref has no reason, an all-zero box included', () => {
+    const zero = { x: 0, y: 0, width: 0, height: 0 }
+    const node = reasonOf({ role: 'button', name: 'Contents', ref: 'e1', box: zero })
+
+    expect(node).toEqual({ role: 'button', name: 'Contents', bounds: zero })
+    expect(node).not.toHaveProperty('noRef')
   })
 })

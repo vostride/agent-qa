@@ -2,7 +2,12 @@
 // state, the native ref and the bounds come from fields, never from text the page wrote.
 
 import type { InterimNode } from '@vostride/agent-qa-ctrl'
-import { FIELD_ROLES, type ElementState, type ObservedNode } from '@vostride/agent-qa-schema'
+import {
+  FIELD_ROLES,
+  type ElementState,
+  type NoRefReason,
+  type ObservedNode,
+} from '@vostride/agent-qa-schema'
 import type { NodeFacts } from './enrichment.js'
 
 const INTERACTIVE_ROLES = new Set([
@@ -392,6 +397,22 @@ function boundsOf(box: unknown): InterimNode['bounds'] {
   return { x, y, width, height }
 }
 
+// Playwright gives no native ref to a node whose box is not visible or that takes no pointer
+// input, and its box is the only place the two can be told apart.
+function noRefReasonOf(box: unknown): NoRefReason {
+  const bounds = boundsOf(box)
+  if (bounds === undefined) return 'unknown'
+  return bounds.width === 0 || bounds.height === 0 ? 'zero-size' : 'no-pointer-input'
+}
+
+// A frame's key is the chain of iframe-node native refs down to it, the main frame's being empty.
+// An iframe node with no native ref is keyed on its place in this snapshot, marked with `~`, and
+// every frame under it keeps the mark: such a key means something inside one snapshot only.
+function childFrameKey(parent: string, iframeRef: string | undefined, place: string): string {
+  if (iframeRef === undefined) return `~${place}`
+  return parent === '' ? iframeRef : `${parent}/${iframeRef}`
+}
+
 export interface FrameNode {
   // The node's place in the whole snapshot: its index in each list of children on the way down.
   key: string
@@ -408,6 +429,7 @@ function allZero(box: FrameNode['box']): boolean {
 }
 
 export interface SnapshotFrame {
+  key: string
   nodes: FrameNode[]
   // One native ref of the frame, which carries a page read into it.
   ref?: string
@@ -416,7 +438,7 @@ export interface SnapshotFrame {
 // Each frame's element nodes in snapshot order, kept role or not, main frame first. A node
 // under an iframe node belongs to that iframe's frame.
 export function listFrameNodes(snapshot: unknown): SnapshotFrame[] {
-  const main: SnapshotFrame = { nodes: [] }
+  const main: SnapshotFrame = { key: '', nodes: [] }
   const frames = [main]
 
   const visit = (value: unknown, key: string, frame: SnapshotFrame): void => {
@@ -433,7 +455,7 @@ export function listFrameNodes(snapshot: unknown): SnapshotFrame[] {
 
     let childFrame = frame
     if (role === 'iframe') {
-      childFrame = { nodes: [] }
+      childFrame = { key: childFrameKey(frame.key, ref, key), nodes: [] }
       frames.push(childFrame)
     }
     if (Array.isArray(value.children)) {
@@ -461,9 +483,9 @@ export function listFrameNodes(snapshot: unknown): SnapshotFrame[] {
   return frames
 }
 
-// The kept nodes in document order, with each one's native ref and whether it sits in a child
-// frame, index-aligned, and the whole snapshot tree beside them. A dropped node's name and text
-// fold into its nearest kept ancestor, but text under a field folds nowhere and names nothing.
+// The kept nodes in document order, with each one's native ref and its frame's key, index-aligned,
+// and the whole snapshot tree beside them. A dropped node's name and text fold into its nearest
+// kept ancestor, but text under a field folds nowhere and names nothing.
 // The page's facts, keyed as `listFrameNodes` keys a node, give values and flags; names, parents,
 // order and text never depend on them.
 export function readSnapshotTree(
@@ -472,12 +494,13 @@ export function readSnapshotTree(
 ): {
   nodes: InterimNode[]
   nativeRefs: (string | undefined)[]
+  frameKeys: string[]
   inChildFrame: boolean[]
   fullTree: ObservedNode[]
 } {
   const nodes: InterimNode[] = []
   const nativeRefs: (string | undefined)[] = []
-  const inChildFrame: boolean[] = []
+  const frameKeys: string[] = []
 
   const visitText = (
     raw: string | undefined,
@@ -496,7 +519,7 @@ export function readSnapshotTree(
     key: string,
     parent: Line | undefined,
     kept: number | undefined,
-    inFrame: boolean,
+    frame: string,
     withheld: boolean,
     underField: boolean,
   ): ObservedNode | string | undefined => {
@@ -560,16 +583,18 @@ export function readSnapshotTree(
       }
       const bounds = ref === undefined ? undefined : boundsOf(value.box)
       if (bounds !== undefined) node.bounds = bounds
+      if (ref === undefined) node.noRef = noRefReasonOf(value.box)
       if (content) appendText(node, ownText)
       index = nodes.length
       nodes.push(node)
       nativeRefs.push(ref)
-      inChildFrame.push(inFrame)
+      frameKeys.push(frame)
       observed.elementIndex = index
     }
 
     const childKept = index ?? kept
-    const childFrame = inFrame || role === 'iframe'
+    const childFrame =
+      role === 'iframe' ? childFrameKey(frame, stringField(value.ref), key) : frame
     const childUnderField = index === undefined ? underField : FIELD_ROLES.has(role)
     if (Array.isArray(value.children)) {
       const children: (ObservedNode | string)[] = []
@@ -597,8 +622,9 @@ export function readSnapshotTree(
   const roots: unknown[] = Array.isArray(snapshot) ? snapshot : [snapshot]
   const fullTree: ObservedNode[] = []
   roots.forEach((root, i) => {
-    const observed = visit(root, String(i), undefined, undefined, false, false, false)
+    const observed = visit(root, String(i), undefined, undefined, '', false, false)
     if (typeof observed === 'object') fullTree.push(observed)
   })
-  return { nodes, nativeRefs, inChildFrame, fullTree }
+  const inChildFrame = frameKeys.map((frame) => frame !== '')
+  return { nodes, nativeRefs, frameKeys, inChildFrame, fullTree }
 }
