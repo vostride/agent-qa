@@ -440,4 +440,25 @@ describe("the frame's document generation, read by the page read and the overlay
     expect(hidden).toBe(read)
     expect(restored).toBe(read)
   })
+
+  it('hands the hide and the restore of one snapshot two different candidates, each a negative safe integer', async () => {
+    const handed: { fn: unknown; arg: unknown }[] = []
+    const double = {
+      evaluate: async (fn: unknown, arg: unknown) => {
+        handed.push({ fn, arg })
+        return null
+      },
+      locator: () => ({ ariaSnapshotJSON: async () => ({ role: 'document' }) }),
+    } as unknown as Page
+
+    await takeSnapshot(double)
+
+    expect(handed.map(({ fn }) => fn)).toEqual([hideAgentQaElements, restoreAgentQaElements])
+    const [hide, restore] = handed.map(({ arg }) => arg)
+    for (const candidate of [hide, restore]) {
+      expect(Number.isSafeInteger(candidate)).toBe(true)
+      expect(candidate).toBeLessThan(0)
+    }
+    expect(restore).not.toBe(hide)
+  })
 })

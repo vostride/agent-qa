@@ -147,6 +147,17 @@ const clockPage = (letter: 'a' | 'b'): string =>
   <button type="button" onclick="document.title = '${letter}-pay'">Pay</button>`,
   )
 
+// The clock page whose script then makes its document take no new property, so agent-qa cannot
+// keep a token on it.
+const SEALED_CLOCK_PAGE = html(
+  `<title>a</title><script>
+    window.performance = { now: () => 0 }
+    Object.preventExtensions(document)
+  </script>`,
+  `<div id="overlay" data-agent-qa-internal>Overlay</div>
+  <button type="button" onclick="document.title = 'a-pay'">Pay</button>`,
+)
+
 // The same page, whose script declares a top-level `Performance` of its own, as a metrics module
 // can.
 const metricsPage = (letter: 'a' | 'b'): string =>
@@ -278,6 +289,7 @@ const REF_PAGES: Record<string, string> = {
   '/note': NOTE_PAGE,
   '/clock-a': clockPage('a'),
   '/clock-b': clockPage('b'),
+  '/sealed-clock': SEALED_CLOCK_PAGE,
   '/metrics-a': metricsPage('a'),
   '/metrics-b': metricsPage('b'),
   '/clock-host': hostPage('/clock-inner-a'),
