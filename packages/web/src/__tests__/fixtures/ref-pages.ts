@@ -58,6 +58,9 @@ export function letterPage(letter: 'a' | 'b'): string {
 
 export interface HostPage {
   loadInner: (path: string) => void
+  removeInner: () => void
+  // Puts a new iframe element in the old one's place, on the same inner document.
+  replaceInner: () => void
 }
 
 // A page whose script fixes its own `performance.timeOrigin`, as a careless shim could, with one
@@ -78,10 +81,52 @@ const hostPage = (innerSrc: string): string =>
     `<title>host</title><script>
     addEventListener('message', (event) => { document.title = String(event.data) })
     window.loadInner = (path) => { document.getElementById('inner').src = path }
+    window.removeInner = () => { document.getElementById('inner').remove() }
+    window.replaceInner = () => {
+      const old = document.getElementById('inner')
+      const next = document.createElement('iframe')
+      next.id = 'inner'
+      next.title = 'Inner'
+      next.src = old.src
+      old.replaceWith(next)
+    }
   </script>`,
     `<button type="button" onclick="document.title = 'top'">Top</button>
   <iframe id="inner" title="Inner" src="${innerSrc}"></iframe>`,
   )
+
+export interface NestedFramePage {
+  loadChild: (path: string) => void
+}
+
+// The top of three nested frames, `/nest-1` holding `/nest-2` holding `/nest-3`. Each level has
+// one button that posts its level to the top page, which writes it into its title, and each level
+// with a child exposes `loadChild`, which points its iframe at another document.
+const NESTED_TOP_PAGE = html(
+  `<title>nest</title><script>
+    addEventListener('message', (event) => { document.title = String(event.data) })
+  </script>`,
+  `<iframe title="Level 1 frame" src="/nest-1"></iframe>`,
+)
+
+const nestedLevel = (level: 1 | 2 | 3): string =>
+  html(
+    `<script>
+    window.loadChild = (path) => { document.querySelector('iframe').src = path }
+  </script>`,
+    `<button type="button" onclick="top.postMessage('level-${String(level)}', '*')">Level ${String(level)}</button>
+  ${level < 3 ? `<iframe title="Level ${String(level + 1)} frame" src="/nest-${String(level + 1)}"></iframe>` : ''}`,
+  )
+
+// A host with one iframe whose document holds one text field. Chromium gave an iframe node a native
+// ref in every case tried where the snapshot listed anything inside it, one that takes no pointer
+// input included.
+const NOTE_HOST_PAGE = html(
+  `<title>note-host</title>`,
+  `<iframe id="note-frame" title="Note frame" src="/note"></iframe>`,
+)
+
+const NOTE_PAGE = html('<title>note</title>', '<input type="text" aria-label="Note">')
 
 // Both inner documents have the same two buttons; "Pay" posts its document's letter to the host.
 const innerPage = (letter: 'a' | 'b'): string =>
@@ -132,6 +177,12 @@ const REF_PAGES: Record<string, string> = {
   '/list': LIST_PAGE,
   '/shadow-a': shadowingPage('a'),
   '/shadow-b': shadowingPage('b'),
+  '/nest': NESTED_TOP_PAGE,
+  '/nest-1': nestedLevel(1),
+  '/nest-2': nestedLevel(2),
+  '/nest-3': nestedLevel(3),
+  '/note-host': NOTE_HOST_PAGE,
+  '/note': NOTE_PAGE,
 }
 
 export interface RefPages {

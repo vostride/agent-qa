@@ -88,6 +88,20 @@ describe('the session refs: a ref for a page, an attempt, a frame, a generation 
     expect(second[1]).not.toBe(first[1])
   })
 
+  it('remembers a frame key local to its snapshot with the observation that issued it, and a later observation of the page becomes its latest', () => {
+    const refs = createSessionRefs()
+    const page = fakePage()
+    const options = { frameKeys: ['~0.1'], generations: new Map([['', 100], ['~0.1', 300]]) }
+    const [ref] = observe(refs, page, ['e1'], options)
+    const issuedIn = refs.latestObservationOf(page)
+    expect(refs.entryOf(ref!)).toMatchObject({ frame: '~0.1', generation: 300, observation: issuedIn })
+
+    observe(refs, page, ['e1'], options)
+
+    expect(refs.entryOf(ref!)?.observation).toBe(issuedIn)
+    expect(refs.latestObservationOf(page)).toBeGreaterThan(issuedIn!)
+  })
+
   it('gives a node with no native ref no ref', () => {
     const refs = createSessionRefs()
     const issued = observe(refs, fakePage(), ['e1', undefined, 'e3'])
