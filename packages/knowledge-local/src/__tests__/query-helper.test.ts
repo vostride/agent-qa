@@ -1,4 +1,10 @@
-import { asRef, type Anchor, type ScreenState } from '@vostride/agent-qa-schema'
+import {
+  asRef,
+  type Anchor,
+  type ElementHierarchy,
+  type ElementInfo,
+  type ScreenState,
+} from '@vostride/agent-qa-schema'
 import { describe, expect, it } from 'vitest'
 
 import { buildRetrievalQuery } from '../query-helper.js'
@@ -117,5 +123,79 @@ describe('retrieval query construction', () => {
     expect(result.fallbackRenderings[0]?.text).toContain('cart')
     expect(result.fallbackRenderings[0]?.text).toContain('3 items')
     expect(result.lexicalQuery).toContain(result.fallbackRenderings[0]?.reconfirmToken)
+  })
+})
+
+function regionElement(ref: string, role: string, name: string, hierarchy?: ElementHierarchy): ElementInfo {
+  return {
+    ref: asRef(ref),
+    role,
+    name,
+    nameNormalized: name.toLowerCase(),
+    state: { enabled: true, focused: false, visible: true },
+    labels: {},
+    attributes: {},
+    ...(hierarchy === undefined ? {} : { hierarchy }),
+  }
+}
+
+function regionOf(elements: ElementInfo[], anchor: Anchor): { relation: string, name: string }[] {
+  const rendering = query([anchor], makeScreenStateFixture(0, { elements })).fallbackRenderings[0]
+  const parsed = JSON.parse(rendering?.text ?? '{}') as { region: { relation: string, name: string }[] }
+  return parsed.region.map(({ relation, name }) => ({ relation, name }))
+}
+
+// A form that holds a heading, the Save button with its icon, and a Cancel button.
+function formWithIndexLinks(): ElementInfo[] {
+  return [
+    regionElement('e1', 'toolbar', 'Tools'),
+    regionElement('e2', 'form', 'Profile', { childIndices: [2, 3, 5] }),
+    regionElement('e3', 'heading', 'Your profile', { parentIndex: 1 }),
+    regionElement('e4', 'button', 'Save', { parentIndex: 1, childIndices: [4] }),
+    regionElement('e5', 'img', 'Disk', { parentIndex: 3 }),
+    regionElement('e6', 'button', 'Cancel', { parentIndex: 1 }),
+  ]
+}
+
+function formWithRefLinks(): ElementInfo[] {
+  return [
+    regionElement('e1', 'toolbar', 'Tools'),
+    regionElement('e2', 'form', 'Profile', { childRefs: [asRef('e3'), asRef('e4'), asRef('e6')] }),
+    regionElement('e3', 'heading', 'Your profile', { parentRef: asRef('e2') }),
+    regionElement('e4', 'button', 'Save', { parentRef: asRef('e2'), childRefs: [asRef('e5')] }),
+    regionElement('e5', 'img', 'Disk', { parentRef: asRef('e4') }),
+    regionElement('e6', 'button', 'Cancel', { parentRef: asRef('e2') }),
+  ]
+}
+
+const SAVE: Anchor = { t: 'el', role: 'button', name: 'Save' }
+
+describe('the live screen region of an anchor', () => {
+  it('holds the anchor\'s parent and children found by index links', () => {
+    expect(regionOf(formWithIndexLinks(), SAVE)).toEqual([
+      { relation: 'anchor', name: 'save' },
+      { relation: 'parent', name: 'profile' },
+      { relation: 'child', name: 'disk' },
+      { relation: 'child', name: 'cancel' },
+      { relation: 'previous', name: 'your profile' },
+    ])
+  })
+
+  it('gives the same region for a state with ref links only', () => {
+    expect(regionOf(formWithRefLinks(), SAVE)).toEqual(regionOf(formWithIndexLinks(), SAVE))
+  })
+
+  it('holds each element once, keyed by its place in the screen', () => {
+    const elements = [
+      regionElement('e1', 'form', 'Profile', { childIndices: [1] }),
+      regionElement('e2', 'button', 'Save', { parentIndex: 0, childIndices: [2] }),
+      regionElement('e2', 'img', 'Disk', { parentIndex: 1 }),
+    ]
+
+    expect(regionOf(elements, SAVE)).toEqual([
+      { relation: 'anchor', name: 'save' },
+      { relation: 'parent', name: 'profile' },
+      { relation: 'child', name: 'disk' },
+    ])
   })
 })

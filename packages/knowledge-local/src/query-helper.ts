@@ -182,36 +182,51 @@ function matchingElementIndex(screenState: ScreenState, anchor: Anchor): number 
 }
 
 function renderScreenRegion(screenState: ScreenState, anchor: Anchor): string {
+  const { elements } = screenState
   const anchorIndex = matchingElementIndex(screenState, anchor)
-  const elementsByRef = new Map(
-    screenState.elements.map((element, index) => [element.ref, { element, index }] as const),
-  )
-  const region = new Map<string, ScreenRegionElement & { screenIndex: number }>()
+  const indexByRef = new Map<string, number>()
+  elements.forEach((element, index) => {
+    if (!indexByRef.has(element.ref)) indexByRef.set(element.ref, index)
+  })
+  const region = new Map<number, ScreenRegionElement & { screenIndex: number }>()
 
-  function add(element: ElementInfo | undefined, relation: ScreenRegionElement['relation']): void {
-    if (element === undefined || region.has(element.ref)) return
-    const screenIndex = elementsByRef.get(element.ref)?.index ?? Number.MAX_SAFE_INTEGER
-    region.set(element.ref, { ...regionElement(element, relation), screenIndex })
+  // Index links first; a state recorded with ref links only reads through them.
+  function parentIndexOf(element: ElementInfo): number | undefined {
+    const hierarchy = element.hierarchy
+    if (hierarchy?.parentIndex !== undefined) return hierarchy.parentIndex
+    return hierarchy?.parentRef === undefined ? undefined : indexByRef.get(hierarchy.parentRef)
   }
 
-  const matched = anchorIndex === -1 ? undefined : screenState.elements[anchorIndex]
-  if (matched === undefined) {
-    for (const element of screenState.elements.slice(0, 5)) add(element, 'screen')
-  } else {
-    add(matched, 'anchor')
-    const parent = matched.hierarchy?.parentRef
-    add(parent === undefined ? undefined : elementsByRef.get(parent)?.element, 'parent')
-    for (const child of matched.hierarchy?.childRefs ?? []) {
-      add(elementsByRef.get(child)?.element, 'child')
-    }
-    add(screenState.elements[anchorIndex - 1], 'previous')
-    add(screenState.elements[anchorIndex + 1], 'next')
+  function childIndicesOf(element: ElementInfo): number[] {
+    const hierarchy = element.hierarchy
+    if (hierarchy?.childIndices !== undefined) return hierarchy.childIndices
+    return (hierarchy?.childRefs ?? []).flatMap((ref) => {
+      const index = indexByRef.get(ref)
+      return index === undefined ? [] : [index]
+    })
+  }
 
+  function add(index: number | undefined, relation: ScreenRegionElement['relation']): void {
+    if (index === undefined || region.has(index)) return
+    const element = elements[index]
+    if (element === undefined) return
+    region.set(index, { ...regionElement(element, relation), screenIndex: index })
+  }
+
+  const matched = anchorIndex === -1 ? undefined : elements[anchorIndex]
+  if (matched === undefined) {
+    for (let index = 0; index < Math.min(5, elements.length); index++) add(index, 'screen')
+  } else {
+    add(anchorIndex, 'anchor')
+    const parentIndex = parentIndexOf(matched)
+    add(parentIndex, 'parent')
+    for (const child of childIndicesOf(matched)) add(child, 'child')
+    add(anchorIndex - 1, 'previous')
+    add(anchorIndex + 1, 'next')
+
+    const parent = parentIndex === undefined ? undefined : elements[parentIndex]
     if (parent !== undefined) {
-      const parentElement = elementsByRef.get(parent)?.element
-      for (const sibling of parentElement?.hierarchy?.childRefs ?? []) {
-        add(elementsByRef.get(sibling)?.element, 'child')
-      }
+      for (const sibling of childIndicesOf(parent)) add(sibling, 'child')
     }
   }
 
