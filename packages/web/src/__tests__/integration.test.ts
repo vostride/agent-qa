@@ -249,15 +249,6 @@ describe('Integration: WebPlatformAdapter lifecycle', () => {
     // schema v2 refMap lives at state.refMap (geometry only); it is present but empty
     // here because the mocked snapshot gives no element a box to take bounds from.
     expect(state.refMap).toBeDefined()
-
-    const lastRefs = adapter['lastRefs']
-    expect(Object.keys(lastRefs).length).toBe(state.elements.length)
-    for (const el of state.elements) {
-      expect(lastRefs[el.ref!]).toBeDefined()
-      expect(lastRefs[el.ref!].role).toBe(el.role)
-      expect(lastRefs[el.ref!].name).toBe(el.name)
-      expect(lastRefs[el.ref!].nativeRef).toMatch(/^e\d+$/)
-    }
   })
 
   it('execute fill action calls locator.fill()', async () => {
@@ -327,10 +318,9 @@ describe('Integration: WebPlatformAdapter lifecycle', () => {
     expect(mockMouseWheelFn).toHaveBeenCalledWith(0, -360)
   })
 
-  it('untilVisible scroll rides scrollUntilVisible metadata with its key set and leaves lastRefs untouched', async () => {
+  it('untilVisible scroll rides scrollUntilVisible metadata with its key set and leaves the observed refs as they were', async () => {
     await adapter.setup({ platform: 'web' })
-    await adapter.observe()
-    const refsBefore = { ...adapter['lastRefs'] }
+    const refsBefore = (await adapter.observe()).elements.map(e => e.ref)
 
     const result = await adapter.execute({
       type: 'scroll', mode: 'untilVisible', text: 'Nonexistent Target', direction: 'down', maxSwipes: 2, retryOpposite: true,
@@ -344,7 +334,7 @@ describe('Integration: WebPlatformAdapter lifecycle', () => {
     // The mock page reports no offsets, so nothing proves movement or a boundary: both directions
     // use their budget and the search stays unresolved.
     expect(meta).toEqual({ swipes: 4, reversedOnce: true, outcome: 'unresolved', endedBy: 'max-swipes' })
-    expect(adapter['lastRefs']).toEqual(refsBefore)
+    expect((await adapter.observe()).elements.map(e => e.ref)).toEqual(refsBefore)
   })
 
   it('direction scroll without ref does not surface a legacy data block', async () => {

@@ -47,12 +47,12 @@ import type { ObservedNode, ScreenState } from '@vostride/agent-qa-schema'
 import { convertKeysForPlatform, isMacPlatform } from '@vostride/agent-qa-ctrl'
 import { captureWebScroll, observeTree } from './observation.js'
 import type { SnapshotOptions } from './observation.js'
-import { boundingBoxOf, buildRefMap, locatorOf } from './element-resolver.js'
+import { boundingBoxOf, locatorOf } from './element-resolver.js'
 import { bindingRefusal, checkRef, laneRefs } from './binding.js'
 import { validateAction } from './action-validator.js'
 import { waitForPageReady } from './smart-wait.js'
 import { runWebFillCompound, runWebScrollCompound, webOpenAppError } from './compound-web.js'
-import type { RefEntry, RefMap } from './types.js'
+import type { RefEntry } from './types.js'
 import { createSessionRefs } from './session-refs.js'
 import { captureAuthState, readAuthStateFile, restoreSessionStorage } from './auth-state.js'
 import type { CapturedAuthState, SessionStorageByOrigin } from './auth-state.js'
@@ -318,11 +318,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   private unwatchLease: (() => void) | undefined
   // Set when the plugin that leased this session stopped under the test.
   private leaseEnded: RemoteLeaseEnded | undefined
-  // Adapter-private: observe returns only the `ScreenState`, never the native binding. No ref is
-  // resolved through this map: every ref, a scroll's container included, goes through the
-  // session's entries.
-  private lastRefs: RefMap = {}
-  // From setup to cleanup: every ref this session hands out.
+  // From setup to cleanup: every ref this session hands out, and what each was issued for. Every
+  // ref an action names resolves through its entry; observe returns only the `ScreenState`.
   private sessionRefs = createSessionRefs()
   private readonly fullTrees = new WeakMap<ScreenState, readonly ObservedNode[]>()
   private pageLogBuffers = new Map<Page, PageLogBuffers>()
@@ -1091,7 +1088,6 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     this.page = null
     this.operationCapture = null
     this.operationCaptureSupport = undefined
-    this.lastRefs = {}
     this.sessionRefs = createSessionRefs()
     this.sessionStorageEntries = new Map()
     this.pageLogBuffers.clear()
@@ -1133,8 +1129,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   }
 
   // Ends recording, screencast, capture, the context's routes, offline mode, throttle and dialog
-  // arm, the last refs and the page logs, and starts the session refs' next attempt, so every ref
-  // issued before is of an earlier one. Each step is best-effort.
+  // arm and the page logs, and starts the session refs' next attempt, so every ref issued before is
+  // of an earlier one. Each step is best-effort.
   private async releaseContextState(context: BrowserContext | null): Promise<void> {
     try { await this.recordingCapability?.stop() } catch { /* best-effort */ }
     this.recordingCapability = undefined
@@ -1147,7 +1143,6 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     try { await this.operationCapture?.dispose() } catch { /* best-effort */ }
     // Undo routes, offline mode, the throttle and the dialog arm before closing.
     await this.undoContextLeaks(context, undefined)
-    this.lastRefs = {}
     this.sessionRefs.retire()
     this.pageLogBuffers.clear()
   }
@@ -1451,8 +1446,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
 
     // The session issues the refs, each for its page, attempt, frame, document generation and
     // native ref; the shared builder takes them, normalizes names and assembles the schema v2
-    // ScreenState. The binding stays adapter-private; only the state crosses the port.
-    const { state, binding } = buildScreenState({
+    // ScreenState. The native refs stay in the session's entries; only the state crosses the port.
+    const { state } = buildScreenState({
       platform: 'web',
       nodes,
       refs: this.sessionRefs.issue({ page, nativeRefs, frameKeys, generations }),
@@ -1464,7 +1459,6 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     })
 
     this.sessionRefs.remember(nodes, state.elements)
-    this.lastRefs = buildRefMap(binding, nodes, nativeRefs, state.elements, frameKeys)
     this.fullTrees.set(state, fullTree)
     return state
   }
