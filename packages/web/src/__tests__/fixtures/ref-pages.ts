@@ -56,6 +56,30 @@ export function letterPage(letter: 'a' | 'b'): string {
   )
 }
 
+export interface OpenerPage {
+  // Sends the popup "Open blank" opened to `/b`.
+  sendBlankToB: () => void
+}
+
+// An opener whose "Pay" writes into its own title, beside three ways to open another page: a
+// popup straight to `/b`, a popup on about:blank into which the opener writes a document with its
+// own "Pay", and a link to `/b` with `target=_blank`.
+export const OPENER_PAGE = html(
+  `<title>opener</title><script>
+    window.openBlank = () => {
+      window.blank = window.open('about:blank')
+      window.blank.document.write(
+        '<title>blank</title><button type="button" onclick="document.title = \\'blank-pay\\'">Pay</button>')
+      window.blank.document.close()
+    }
+    window.sendBlankToB = () => { window.blank.location = '/b' }
+  </script>`,
+  `<button type="button" onclick="document.title = 'opener-pay'">Pay</button>
+  <button type="button" onclick="window.open('/b')">Open b</button>
+  <button type="button" onclick="window.openBlank()">Open blank</button>
+  <a href="/b" target="_blank">New tab</a>`,
+)
+
 export interface RowsPage extends ClicksPage {
   // The first row moves to the end, so the second row comes first and the third takes its place.
   reorderRows: () => void
@@ -210,6 +234,7 @@ const LIST_PAGE = html(
 const REF_PAGES: Record<string, string> = {
   '/a': letterPage('a'),
   '/b': letterPage('b'),
+  '/opener': OPENER_PAGE,
   '/host': hostPage('/inner-a'),
   '/inner-a': innerPage('a'),
   '/inner-b': innerPage('b'),
