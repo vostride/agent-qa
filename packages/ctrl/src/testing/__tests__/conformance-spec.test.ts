@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { asRef } from '@vostride/agent-qa-schema'
 import { screenConformanceCases, type ConformanceInput } from '../conformance.js'
 import { makeInterimNodes, type InterimFixtureKind } from '../screen-fixtures.js'
 
@@ -18,6 +19,34 @@ describe('screen conformance spec — reference builder', () => {
         it(conformanceCase.name, () => {
           expect(() => conformanceCase.run(make)).not.toThrow()
         })
+      }
+    })
+  }
+})
+
+describe('screen conformance spec — an input with a node left without a ref', () => {
+  const caseNamed = (prefix: string) => {
+    const found = screenConformanceCases.find((c) => c.name.startsWith(prefix))
+    if (found === undefined) throw new Error(`no conformance case starts with ${prefix}`)
+    return found
+  }
+  const cases = [
+    caseNamed('refMap geometry rule'),
+    caseNamed('hierarchy: parentIndex surfaces as parentRef'),
+    caseNamed('hierarchy: index links agree with ref links'),
+  ]
+
+  for (const kind of KINDS) {
+    it(`the ref map case and both hierarchy cases hold for ${kind} when a node that has a parent is left without a ref`, () => {
+      const make = (): ConformanceInput => {
+        const { nodes, buildInput } = makeInterimNodes(kind)
+        const gap = nodes.findIndex((node) => node.parentIndex !== undefined)
+        const refs = nodes.map((_, i) => (i === gap ? undefined : asRef(`e${i + 1}`)))
+        return { platform: 'web', nodes, buildInput: { ...buildInput, refs } }
+      }
+
+      for (const conformanceCase of cases) {
+        expect(() => conformanceCase.run(make)).not.toThrow()
       }
     })
   }

@@ -4,6 +4,7 @@ import {
   asRef,
   normalizeAccessibleName,
   screenStateHash,
+  type ElementInfo,
   type Platform,
   type Ref,
 } from '@vostride/agent-qa-schema'
@@ -35,6 +36,31 @@ function toBuildInput(input: ConformanceInput): BuildScreenStateInput {
 
 function refsFor(input: ConformanceInput): Ref[] {
   return input.nodes.map((_, i) => asRef(`e${i + 1}`))
+}
+
+// The refs the input hands the builder, else the builder's own e1..eN.
+function givenRefs(input: ConformanceInput): (Ref | undefined)[] {
+  return input.buildInput.refs ? [...input.buildInput.refs] : refsFor(input)
+}
+
+// An element by its ref, or by its place when it has none.
+function nameOf(element: ElementInfo | undefined, index: number): string {
+  return element?.ref ?? `the element at ${index}`
+}
+
+// Runs a check on the input as made, then once for each node in turn left without a ref, the
+// others keeping the refs the input gives.
+function withEachRefLeftOut(
+  make: () => ConformanceInput,
+  check: (input: ConformanceInput) => void,
+): void {
+  check(make())
+  const count = make().nodes.length
+  for (let gap = 0; gap < count; gap++) {
+    const input = make()
+    const refs = givenRefs(input).map((ref, i) => (i === gap ? undefined : ref))
+    check({ ...input, buildInput: { ...input.buildInput, refs } })
+  }
 }
 
 const OPTIONAL_STATE_KEYS = [
@@ -79,91 +105,105 @@ export const screenConformanceCases: ScreenConformanceCase[] = [
   {
     name: 'refMap geometry rule: entries carry bounds+center; boundsless nodes have no entry',
     run(make) {
-      const input = make()
-      const { state } = buildScreenState(toBuildInput(input))
-      for (const [ref, entry] of Object.entries(state.refMap)) {
-        if (entry.bounds === undefined || entry.center === undefined) {
-          throw new Error(`refMap entry ${ref} missing bounds or center`)
-        }
-      }
-      const refs = new Set<string>()
-      for (const element of state.elements) {
-        // An element with no ref has no entry: every entry is checked against an element's ref.
-        if (element.ref === undefined) continue
-        refs.add(element.ref)
-        const hasEntry = Object.prototype.hasOwnProperty.call(state.refMap, element.ref)
-        if (element.bounds === undefined && hasEntry) {
-          throw new Error(`boundsless element ${element.ref} must have no refMap entry`)
-        }
-        if (element.bounds !== undefined && !hasEntry) {
-          throw new Error(`bounded element ${element.ref} missing its refMap entry`)
-        }
-      }
-      for (const ref of Object.keys(state.refMap)) {
-        if (!refs.has(ref)) throw new Error(`refMap entry ${ref} names no element`)
-      }
-    },
-  },
-  {
-    name: 'hierarchy: parentIndex surfaces as parentRef; childRefs invert consistently',
-    run(make) {
-      const input = make()
-      const { state } = buildScreenState(toBuildInput(input))
-      const refs = refsFor(input)
-      input.nodes.forEach((node, i) => {
-        const element = state.elements[i]
-        const pi = node.parentIndex
-        const expectedParent =
-          pi !== undefined && pi >= 0 && pi < input.nodes.length ? refs[pi] : undefined
-        if (element.hierarchy?.parentRef !== expectedParent) {
-          throw new Error(
-            `parentRef mismatch for ${element.ref}: got ${String(element.hierarchy?.parentRef)}, expected ${String(expectedParent)}`,
-          )
-        }
-        const expectedChildren = input.nodes
-          .map((n, j) => (n.parentIndex === i ? refs[j] : undefined))
-          .filter((r): r is Ref => r !== undefined)
-        const actualChildren = element.hierarchy?.childRefs ?? []
-        if (actualChildren.length !== expectedChildren.length) {
-          throw new Error(`childRefs count mismatch for ${element.ref}`)
-        }
-        for (const child of expectedChildren) {
-          if (!actualChildren.includes(child)) {
-            throw new Error(`childRefs for ${element.ref} missing ${child}`)
+      withEachRefLeftOut(make, (input) => {
+        const { state } = buildScreenState(toBuildInput(input))
+        for (const [ref, entry] of Object.entries(state.refMap)) {
+          if (entry.bounds === undefined || entry.center === undefined) {
+            throw new Error(`refMap entry ${ref} missing bounds or center`)
           }
+        }
+        const refs = new Set<string>()
+        for (const element of state.elements) {
+          // An element with no ref has no entry: every entry is checked against an element's ref.
+          if (element.ref === undefined) continue
+          refs.add(element.ref)
+          const hasEntry = Object.prototype.hasOwnProperty.call(state.refMap, element.ref)
+          if (element.bounds === undefined && hasEntry) {
+            throw new Error(`boundsless element ${element.ref} must have no refMap entry`)
+          }
+          if (element.bounds !== undefined && !hasEntry) {
+            throw new Error(`bounded element ${element.ref} missing its refMap entry`)
+          }
+        }
+        for (const ref of Object.keys(state.refMap)) {
+          if (!refs.has(ref)) throw new Error(`refMap entry ${ref} names no element`)
         }
       })
     },
   },
   {
+    // A ref link is written only where both ends have a ref.
+    name: 'hierarchy: parentIndex surfaces as parentRef; childRefs invert consistently',
+    run(make) {
+      withEachRefLeftOut(make, (input) => {
+        const { state } = buildScreenState(toBuildInput(input))
+        const refs = givenRefs(input)
+        input.nodes.forEach((node, i) => {
+          const element = state.elements[i]
+          const name = nameOf(element, i)
+          const pi = node.parentIndex
+          const expectedParent =
+            refs[i] !== undefined && pi !== undefined && pi >= 0 && pi < input.nodes.length
+              ? refs[pi]
+              : undefined
+          if (element.hierarchy?.parentRef !== expectedParent) {
+            throw new Error(
+              `parentRef mismatch for ${name}: got ${String(element.hierarchy?.parentRef)}, expected ${String(expectedParent)}`,
+            )
+          }
+          const expectedChildren = refs[i] === undefined
+            ? []
+            : input.nodes
+              .map((n, j) => (n.parentIndex === i ? refs[j] : undefined))
+              .filter((r): r is Ref => r !== undefined)
+          const actualChildren = element.hierarchy?.childRefs ?? []
+          if (actualChildren.length !== expectedChildren.length) {
+            throw new Error(`childRefs count mismatch for ${name}`)
+          }
+          for (const child of expectedChildren) {
+            if (!actualChildren.includes(child)) {
+              throw new Error(`childRefs for ${name} missing ${child}`)
+            }
+          }
+        })
+      })
+    },
+  },
+  {
+    // Compared wherever the builder writes a ref link: where both ends have a ref.
     name: 'hierarchy: index links agree with ref links',
     run(make) {
-      const { state } = buildScreenState(toBuildInput(make()))
-      const { elements } = state
-      for (const element of elements) {
-        const parentIndex = element.hierarchy?.parentIndex
-        const parent = parentIndex === undefined ? undefined : elements[parentIndex]
-        if (parentIndex !== undefined && parent === undefined) {
-          throw new Error(`parentIndex ${parentIndex} of ${element.ref} is outside elements[]`)
-        }
-        if (parent?.ref !== element.hierarchy?.parentRef) {
-          throw new Error(
-            `parent of ${element.ref}: index link reaches ${String(parent?.ref)}, ref link is ${String(element.hierarchy?.parentRef)}`,
-          )
-        }
-        const childIndices = element.hierarchy?.childIndices ?? []
-        const children = childIndices.map((index) => elements[index])
-        if (children.some((child) => child === undefined)) {
-          throw new Error(`a child index of ${element.ref} is outside elements[]`)
-        }
-        const byIndex = children.map((child) => child.ref).join(',')
-        const byRef = (element.hierarchy?.childRefs ?? []).join(',')
-        if (byIndex !== byRef) {
-          throw new Error(
-            `children of ${element.ref}: index links reach [${byIndex}], ref links are [${byRef}]`,
-          )
-        }
-      }
+      withEachRefLeftOut(make, (input) => {
+        const { elements } = buildScreenState(toBuildInput(input)).state
+        elements.forEach((element, i) => {
+          const name = nameOf(element, i)
+          const parentIndex = element.hierarchy?.parentIndex
+          const parent = parentIndex === undefined ? undefined : elements[parentIndex]
+          if (parentIndex !== undefined && parent === undefined) {
+            throw new Error(`parentIndex ${parentIndex} of ${name} is outside elements[]`)
+          }
+          const parentByIndex = element.ref === undefined ? undefined : parent?.ref
+          if (parentByIndex !== element.hierarchy?.parentRef) {
+            throw new Error(
+              `parent of ${name}: index link reaches ${String(parentByIndex)}, ref link is ${String(element.hierarchy?.parentRef)}`,
+            )
+          }
+          const childIndices = element.hierarchy?.childIndices ?? []
+          const children = childIndices.map((index) => elements[index])
+          if (children.some((child) => child === undefined)) {
+            throw new Error(`a child index of ${name} is outside elements[]`)
+          }
+          const byIndex = element.ref === undefined
+            ? ''
+            : children.map((child) => child.ref).filter((ref) => ref !== undefined).join(',')
+          const byRef = (element.hierarchy?.childRefs ?? []).join(',')
+          if (byIndex !== byRef) {
+            throw new Error(
+              `children of ${name}: index links reach [${byIndex}], ref links are [${byRef}]`,
+            )
+          }
+        })
+      })
     },
   },
   {
