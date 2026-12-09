@@ -1,5 +1,6 @@
 // The one producer of screen states, their names and tree rendering, so identity matches across
-// platforms. Refs are the caller's when it gives them, else numbered here.
+// platforms. Refs are the caller's when it gives them, and a node it gives none for has none;
+// with no refs given every node is numbered here.
 
 import {
   asRef,
@@ -11,6 +12,7 @@ import {
   type ElementInfo,
   type ElementLabels,
   type ElementState,
+  type NoRefReason,
   type Platform,
   type Point,
   type Ref,
@@ -50,14 +52,17 @@ export interface InterimNode {
   nativeType?: string
   // The builder maps `containerIndex` to the container's Ref.
   scrollContext?: { containerIndex?: number; offsetX: number; offsetY: number }
+  // The adapter's reason for a node it hands no ref; read only when the caller hands in refs.
+  noRef?: NoRefReason
 }
 
 export interface BuildScreenStateInput {
   platform: Platform
   /** Document order — the default ref numbering follows it. */
   nodes: InterimNode[]
-  // Index-aligned with `nodes`; the web adapter passes the refs its session issued.
-  refs?: readonly Ref[]
+  // Index-aligned with `nodes`; the web adapter passes the refs its session issued, and a node
+  // with no entry gets no ref.
+  refs?: readonly (Ref | undefined)[]
   viewport: { width: number; height: number }
   // Exact on web, best-effort on mobile from scrollable-node bounds.
   scroll: { offsetX: number; offsetY: number; contentWidth: number; contentHeight: number }
@@ -114,8 +119,9 @@ function centerOf(bounds: BoundingBox): Point {
 export function buildScreenState(input: BuildScreenStateInput): BuildScreenStateResult {
   const { nodes } = input
 
-  // Pass 0: the refs the caller gave, else e1..eN in document order.
-  const refs: readonly Ref[] = input.refs ?? nodes.map((_, i) => asRef(`e${i + 1}`))
+  // Pass 0: the refs the caller gave, gaps included, else e1..eN in document order.
+  const refs: readonly (Ref | undefined)[] =
+    input.refs ?? nodes.map((_, i) => asRef(`e${i + 1}`))
 
   // Pass 1: invert parentIndex links into child lists.
   const childIndices: Array<number[]> = nodes.map(() => [])
@@ -137,7 +143,7 @@ export function buildScreenState(input: BuildScreenStateInput): BuildScreenState
     const name = node.name ?? ''
     const nameNormalized = normalizeAccessibleName(name)
 
-    binding[ref] = { index: i }
+    if (ref !== undefined) binding[ref] = { index: i }
 
     const bounds: BoundingBox | undefined = node.bounds
     const center: Point | undefined =
@@ -150,18 +156,27 @@ export function buildScreenState(input: BuildScreenStateInput): BuildScreenState
         ? node.parentIndex
         : undefined
     const children = childIndices[i]
+    // A ref link is written only where both ends have a ref; the index links always.
+    const parentRef =
+      ref !== undefined && parentIndex !== undefined ? refs[parentIndex] : undefined
+    const childRefs =
+      ref !== undefined
+        ? children.map((child) => refs[child]).filter((child) => child !== undefined)
+        : []
     const hierarchy: ElementHierarchy | undefined =
       parentIndex !== undefined || children.length > 0
         ? {
-            ...(parentIndex !== undefined ? { parentRef: refs[parentIndex], parentIndex } : {}),
+            ...(parentIndex !== undefined
+              ? { ...(parentRef !== undefined ? { parentRef } : {}), parentIndex }
+              : {}),
             ...(children.length > 0
-              ? { childRefs: children.map((child) => refs[child]), childIndices: children }
+              ? { ...(childRefs.length > 0 ? { childRefs } : {}), childIndices: children }
               : {}),
           }
         : undefined
 
     const element: ElementInfo = {
-      ref,
+      ...(ref !== undefined ? { ref } : { noRef: node.noRef ?? 'unknown' }),
       role: node.role,
       name,
       nameNormalized,
@@ -179,19 +194,19 @@ export function buildScreenState(input: BuildScreenStateInput): BuildScreenState
     }
     elements.push(element)
 
-    // A node with bounds gets a refMap entry; one without gets none, never zero geometry.
-    if (bounds !== undefined && center !== undefined) {
+    // A node with a ref and bounds gets a refMap entry; any other gets none, never zero geometry.
+    if (ref !== undefined && bounds !== undefined && center !== undefined) {
       const entry: ElementBounds = { bounds, center }
       if (node.scrollContext !== undefined) {
         const containerIndex = node.scrollContext.containerIndex
+        const container =
+          containerIndex !== undefined && containerIndex >= 0 && containerIndex < nodes.length
+            ? refs[containerIndex]
+            : undefined
         const scrollContext: ScrollContext = {
           offsetX: node.scrollContext.offsetX,
           offsetY: node.scrollContext.offsetY,
-          ...(containerIndex !== undefined &&
-          containerIndex >= 0 &&
-          containerIndex < nodes.length
-            ? { container: refs[containerIndex] }
-            : {}),
+          ...(container !== undefined ? { container } : {}),
         }
         entry.scrollContext = scrollContext
       }
