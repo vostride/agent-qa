@@ -39,13 +39,16 @@ const START = html(`
   </form>`)
 
 const NEXT = html(`
+  <button type="button" onclick="document.title = 'confirmed'">Confirm</button>
   <div role="region" aria-label="Order history" style="height:150px;overflow:auto">
     <div style="height:2000px">History</div>
   </div>
   <iframe id="panel" src="/frame" style="display:block;border:0;width:380px;height:300px"></iframe>`)
 
-const FRAME = html(`
-  <button type="button">Approve</button>
+// The iframe's documents: the same Approve button, whose click writes into the document's title.
+const frameDocument = (title: string): string => html(`
+  <title>${title}</title>
+  <button type="button" onclick="document.title = 'approved'">Approve</button>
   <div role="region" aria-label="Frame history" style="height:120px;overflow:auto">
     <div style="height:2000px">Frame list</div>
   </div>`)
@@ -64,7 +67,8 @@ const PAGES: Record<string, string> = {
   '/names': NAMES,
   '/start': START,
   '/next': NEXT,
-  '/frame': FRAME,
+  '/frame': frameDocument('frame'),
+  '/frame-2': frameDocument('frame-2'),
   '/outside': OUTSIDE,
 }
 
@@ -244,6 +248,34 @@ describe.each(NAVIGATIONS)('refs $how from a real URL', ({ role, name }) => {
     expect(result.success).toBe(false)
     expect(result.error).toMatch(/^stale-observation:/)
     expect(readBindingOutcomeMeta(result)?.outcome).toBe('stale-observation')
+  }, 60_000)
+
+  it("navigating the iframe alone refuses the iframe's ref and leaves a main-frame ref reaching its element", async () => {
+    const { web } = await arriveAtNext()
+    const page = web.getPage()!
+    const screen = await web.observe()
+    const confirm = refFor(screen, 'button', 'Confirm')
+    const approve = refFor(screen, 'button', 'Approve')
+
+    const panel = page.frame({ url: /\/frame$/ })!
+    await page.locator('#panel').evaluate((iframe, src) => { Reflect.set(iframe, 'src', src) }, '/frame-2')
+    await panel.waitForURL(/\/frame-2$/)
+    await panel.getByRole('button', { name: 'Approve' }).waitFor()
+    const refused = await web.execute({ type: 'click', ref: asRef(approve) } as never)
+
+    expect(refused.success).toBe(false)
+    expect(readBindingOutcomeMeta(refused)).toEqual({
+      outcome: 'stale-observation',
+      ref: approve,
+      inputSent: false,
+    })
+    expect(await panel.title()).toBe('frame-2')
+
+    const confirmed = await web.execute({ type: 'click', ref: asRef(confirm) } as never)
+
+    expect(confirmed.success).toBe(true)
+    expect(readBindingOutcomeMeta(confirmed)).toBeUndefined()
+    await expect.poll(() => page.title()).toBe('confirmed')
   }, 60_000)
 
   it("a container scroll by a ref inside an iframe reports not found while one by a main-frame ref scrolls, and a removed iframe's ref is frame-detached", async () => {
