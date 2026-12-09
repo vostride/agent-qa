@@ -20,8 +20,13 @@ export type CtrlDecider = 'caller' | 'agent-qa-loop'
 
 export type CtrlVerification = 'none' | 'verifier'
 
+// The stored binding outcomes that mean a ref went stale between observation and dispatch.
+export type CtrlStaleRefCause = Exclude<BindingOutcome, 'ref-unresolved'>
+
+export type CtrlStaleBindingReason = 'stale-ref' | 'ref-unresolved'
+
 export type CtrlRefusalReason =
-  | BindingOutcome
+  | CtrlStaleBindingReason
   | 'literal-secret-marker'
   | 'unresolved-secret'
   | 'upload-path-unresolved'
@@ -42,8 +47,6 @@ interface CtrlDispatchFacts {
   operationEvidence?: OperationEvidence
 }
 
-export type CtrlStaleBindingReason = 'binding-lost' | 'binding-changed' | 'ref-unresolved'
-
 export interface CtrlStaleBinding {
   observation: CtrlObservation
   proposal: BindingProposal
@@ -57,7 +60,13 @@ export type CtrlDispatchResult =
     })
   | (CtrlDispatchFacts & {
       status: 'refused'
-      reason: CtrlStaleBindingReason
+      reason: 'stale-ref'
+      cause: CtrlStaleRefCause
+      staleBinding: CtrlStaleBinding
+    })
+  | (CtrlDispatchFacts & {
+      status: 'refused'
+      reason: 'ref-unresolved'
       staleBinding: CtrlStaleBinding
     })
 
@@ -116,7 +125,7 @@ export interface CtrlDispatchContext {
   screen?: ScreenState
   // Absent, nothing is debited.
   meter?: CtrlActionMeter
-  // How to observe after a lost or changed binding; absent, the screen is observed once with no
+  // How to observe after a binding block or a ref miss; absent, the screen is observed once with no
   // screenshot.
   staleBindingObserve?: { settle?: { maxPolls: number; intervalMs: number }; screenshot?: boolean }
 }

@@ -2,6 +2,7 @@ import { readBindingOutcomeMeta } from '@vostride/agent-qa-schema'
 import type {
   Action,
   AssertValueOp,
+  BindingOutcome,
   OperationEvidence,
   RecordingAnnotationWitness,
 } from '@vostride/agent-qa-schema'
@@ -29,6 +30,7 @@ import type {
   CtrlRefusalReason,
   CtrlStaleBinding,
   CtrlStaleBindingReason,
+  CtrlStaleRefCause,
   CtrlStatus,
 } from './status.js'
 import { VERB_ROUTES, type CtrlVerbRoute } from './verb-routes.js'
@@ -46,7 +48,13 @@ export type CtrlDispatchVerdict =
   | (CtrlVerdictFacts & { status: 'refused'; reason: PlainRefusalReason })
   | (CtrlVerdictFacts & {
       status: 'refused'
-      reason: CtrlStaleBindingReason
+      reason: 'stale-ref'
+      cause: CtrlStaleRefCause
+      staleBinding: CtrlStaleBinding
+    })
+  | (CtrlVerdictFacts & {
+      status: 'refused'
+      reason: 'ref-unresolved'
       staleBinding: CtrlStaleBinding
     })
 
@@ -56,9 +64,10 @@ export type CtrlStaleBindingVerdict = Extract<
 >
 
 // Never returned: `dispatch` turns the adapter's own binding refusal into the stale-binding arm.
+// `bindingRef` is already masked.
 type AdapterBindingRefusal = CtrlVerdictFacts & {
   status: 'refused'
-  reason: Exclude<CtrlStaleBindingReason, 'ref-unresolved'>
+  outcome: BindingOutcome
   bindingRef: string
 }
 
@@ -153,19 +162,12 @@ async function send(
   const read = executed?.data
   if (result.success) return { verdict: { status: 'dispatched', result }, read }
   const error = result.error ?? 'Action failed'
-  // The adapter's own blocks say whether it stopped before any input. No adapter writes a
-  // `ref-unresolved` block: it is the outcome of a ref miss reported to the session, whether the
-  // loop's gate found it or an adapter's error text named it.
+  // An adapter's binding block says it stopped before any input, whatever its outcome.
   const binding = readBindingOutcomeMeta(executed)
   if (binding !== undefined) {
+    const bindingRef = redactSecretValue(binding.ref, context.secretRedactor)
     const { outcome } = binding
-    if (outcome === 'binding-lost' || outcome === 'binding-changed') {
-      const bindingRef = redactSecretValue(binding.ref, context.secretRedactor)
-      return { verdict: { status: 'refused', reason: outcome, result, error, bindingRef }, read }
-    }
-    if (outcome !== 'ref-unresolved') {
-      return { verdict: { status: 'refused', reason: outcome, result, error }, read }
-    }
+    return { verdict: { status: 'refused', outcome, result, error, bindingRef }, read }
   }
   if (readFillRefusalMeta(executed) !== undefined) {
     return { verdict: { status: 'refused', reason: 'fill-refused', result, error }, read }
@@ -204,14 +206,14 @@ async function withStaleBinding(
   nextId: () => string,
 ): Promise<CtrlDispatchVerdict> {
   if (!('bindingRef' in routed)) return routed
-  const { bindingRef, ...refused } = routed
+  const { bindingRef, outcome, ...refused } = routed
   const staleBinding = await observeStaleBinding(adapter, action, context, nextId)
-  const binding = staleBindingBlock(refused.reason, bindingRef, staleBinding.proposal)
-  return {
-    ...refused,
-    result: { ...refused.result, metadata: { ...refused.result.metadata, binding } },
-    staleBinding,
+  const binding = staleBindingBlock(outcome, bindingRef, staleBinding.proposal)
+  const result = { ...refused.result, metadata: { ...refused.result.metadata, binding } }
+  if (outcome === 'ref-unresolved') {
+    return { ...refused, reason: 'ref-unresolved', result, staleBinding }
   }
+  return { ...refused, reason: 'stale-ref', cause: outcome, result, staleBinding }
 }
 
 const OPEN_APP_ON_WEB =

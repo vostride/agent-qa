@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Action, ActionResult, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import type { LoopPorts } from '../ports.js'
+import type { StepContext } from '../types.js'
 import { executeStep } from '../index.js'
 import {
   makeActionPlan,
@@ -52,14 +53,35 @@ describe("which actions are debited from the step's action budget", () => {
       metadata: { binding: { outcome: 'stale-observation', ref: 'e2', inputSent: false } },
     }
     const { adapter, calls, executed } = loggingAdapter([refused, { success: true }])
+    const inner = makePlanner([makeActionPlan(), giveUp])
+    const contexts: StepContext[] = []
     const result = await executeStep(
       'Click the Log in button',
-      ports({ adapter, planner: makePlanner([makeActionPlan(), giveUp]) }),
+      ports({
+        adapter,
+        planner: {
+          plan(step, screen, context) {
+            calls.push('plan')
+            contexts.push({ ...context })
+            return inner.plan(step, screen, context)
+          },
+        },
+      }),
       makeStepContext(),
     )
 
     expect(executed).toHaveLength(1)
-    expect(calls[calls.indexOf('execute') + 1]).toBe('screenshot')
+    // The core's settled fresh observe with its screenshot, then the loop's own screenshot of the
+    // sub-action, and no observe of the loop's before the next planning turn.
+    const sent = calls.indexOf('execute')
+    expect(calls.slice(sent + 1, calls.indexOf('plan', sent))).toEqual([
+      'observe',
+      'observe',
+      'screenshot',
+      'screenshot',
+    ])
+    expect(contexts[1]?.staleBinding).toContain('Sub-action 1 named ref e2.')
+    expect(contexts[1]?.failureContext).toBeUndefined()
     expect(result.status).toBe('failed')
     expect(result.evidence?.subActions[0]?.result.success).toBe(false)
     expect(result.evidence?.limitUsage).toMatchObject({ actionsUsed: 1 })

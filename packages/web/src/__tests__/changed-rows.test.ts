@@ -216,18 +216,23 @@ async function runLeg(leg: Leg) {
 }
 
 describe('rows that change between observation and dispatch', () => {
-  it('navigated: stale-observation, nothing sent, never healed', async () => {
+  it('navigated: refused as a new document, and one planning turn clicks the proposed Elm row', async () => {
     const web = await open(ROWS_PAGE)
     const navigating = navigatingBeforeDispatch(web, ROWS_PAGE)
-    const editElm = (screen: Parameters<typeof refFor>[0]) => act(
-      { type: 'click', ref: refFor(screen, 'button', 'Edit label', 0), target: ELM_TARGET },
-      true,
-      'Edit the Elm Street label',
-    )
+    let handedElm: string[] = []
     const planner = scriptedPlanner([
-      editElm,
-      editElm,
-      () => giveUp('the Elm Street label could not be edited'),
+      (screen) => act(
+        { type: 'click', ref: refFor(screen, 'button', 'Edit label', 0), target: ELM_TARGET },
+        true,
+        'Edit the Elm Street label',
+      ),
+      (screen) => {
+        handedElm = elmButtons(screen)
+        const [only, ...more] = handedElm
+        return only !== undefined && more.length === 0
+          ? act({ type: 'click', ref: only, target: ELM_TARGET }, true, 'Edit the Elm Street label')
+          : giveUp('the Elm Street label could not be edited')
+      },
     ])
     const run = await runScriptedStep({
       adapter: navigating.adapter,
@@ -240,16 +245,17 @@ describe('rows that change between observation and dispatch', () => {
     const [first, second] = run.result.evidence!.subActions
     expect(first.result.success).toBe(false)
     expect(first.result.error).toMatch(/^stale-observation:/)
+    expect(handedElm).toHaveLength(1)
     expect(readBindingOutcomeMeta(first.result)).toEqual({
       outcome: 'stale-observation',
       ref: (first.plannedAction as { ref?: string }).ref,
       inputSent: false,
+      proposal: { ref: handedElm[0] },
     })
-    const stages = (first.grounding?.attempts ?? []).map((attempt) => attempt.stage)
-    expect(stages).not.toContain('tree-search')
     expect(navigating.clicksAfterFirst()).toEqual([])
 
     expect(second.result.success).toBe(true)
+    expect((second.plannedAction as { ref?: string }).ref).toBe(handedElm[0])
     expect(await pageClicks(web)).toEqual(['7 Elm Street, Springfield'])
     expect(planner.calls).toBe(2)
     expect(run.executed).toHaveLength(2)

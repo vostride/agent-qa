@@ -32,14 +32,17 @@ interface RunOptions {
 async function run(plans: ActionPlan[], options: RunOptions = {}) {
   const screen = makeScreenState()
   const executed: Action[] = []
+  const calls: string[] = []
   const adapter: PlatformAdapter = {
     platform: options.platform ?? 'web',
     async setup() {},
     async cleanup() {},
     async observe() {
+      calls.push('observe')
       return screen
     },
     async execute(action: Action) {
+      calls.push('execute')
       executed.push(action)
       return options.execute?.(action) ?? { success: true }
     },
@@ -48,6 +51,7 @@ async function run(plans: ActionPlan[], options: RunOptions = {}) {
   let call = 0
   const planner: Planner = {
     async plan(_step, _screen, context) {
+      calls.push('plan')
       contexts.push({ ...context, subActionHistory: [...(context.subActionHistory ?? [])] })
       const plan = plans[Math.min(call, plans.length - 1)]
       call++
@@ -86,7 +90,7 @@ async function run(plans: ActionPlan[], options: RunOptions = {}) {
     entry === undefined
       ? undefined
       : prompt.split('\n').find((line) => line.startsWith('  ') && line.includes(entry.action))
-  return { executed, lines, history, historyLine, verifiedAction: last?.[3] }
+  return { executed, calls, contexts, lines, history, historyLine, verifiedAction: last?.[3] }
 }
 
 type Run = Awaited<ReturnType<typeof run>>
@@ -237,7 +241,7 @@ describe('an action the core refused', () => {
     )
   })
 
-  it('a stale observation the adapter reports reads refused', async () => {
+  it('a stale observation the adapter reports reads refused and gives the next turn its block', async () => {
     const error = 'The element under ref e2 changed since it was observed. Nothing was sent.'
     const outcome = await run([turn({ type: 'click', ref: 'e2' }), GIVE_UP], {
       execute: () => ({
@@ -248,6 +252,15 @@ describe('an action the core refused', () => {
     })
 
     expectRefused(outcome, error)
+    expect(outcome.executed).toHaveLength(1)
+    // The core's settled fresh observe is the only one before the next planning turn.
+    const sent = outcome.calls.indexOf('execute')
+    expect(outcome.calls.slice(sent + 1, outcome.calls.indexOf('plan', sent))).toEqual([
+      'observe',
+      'observe',
+    ])
+    expect(outcome.contexts[1]?.staleBinding).toContain('Sub-action 1 named ref e2.')
+    expect(outcome.contexts[1]?.failureContext).toBeUndefined()
   })
 
   it('a refused action is not the action handed to the verifier at an ending', async () => {
