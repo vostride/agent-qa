@@ -60,12 +60,23 @@ export interface FrameRecord {
   inline?: boolean
 }
 
+export interface FrameRead {
+  records: (FrameRecord | null)[]
+  // The frame's document: its `performance.timeOrigin`, compared for equality only.
+  generation: number | null
+}
+
 // One record per payload node, in order, and null for a node the walk could not match; with a
-// payload that says so, the one record of the element a locator's evaluate hands it.
-// Self-contained, because Playwright sends its source into the frame. A locator's evaluate
-// hands the element first, so the payload is always the last argument.
-export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePayload]) {
+// payload that says so, the one record of the element a locator's evaluate hands it. Beside the
+// records, the generation of the document the call ran in. Self-contained, because Playwright
+// sends its source into the frame. A locator's evaluate hands the element first, so the payload is
+// always the last argument.
+export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePayload]): FrameRead {
   const payload = args.length === 2 ? args[1] : args[0]
+  // Through the prototype's getter, so a page that shadows the property cannot make two of its
+  // documents read alike.
+  const getter = Object.getOwnPropertyDescriptor(Performance.prototype, 'timeOrigin')?.get
+  const generation: number | null = getter ? getter.call(performance) : null
 
   const TAGS: Record<string, string[]> = {
     button: ['BUTTON', 'INPUT', 'SUMMARY'], link: ['A', 'AREA'], textbox: ['INPUT', 'TEXTAREA'],
@@ -198,7 +209,9 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
   }
 
   const handed = args.length === 2 ? args[0] : undefined
-  if (payload.handed === true) return handed instanceof Element ? [read(handed)] : [null]
+  if (payload.handed === true) {
+    return { records: [handed instanceof Element ? read(handed) : null], generation }
+  }
 
   // The order Playwright builds its tree in: light children that are not slotted, then the
   // shadow root's, a slot's assigned nodes in the slot's place, aria-owns targets last.
@@ -393,5 +406,5 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     if (around.length === 1) matched[i] = order[around[0]]
   })
 
-  return matched.map((el) => (el === null ? null : read(el)))
+  return { records: matched.map((el) => (el === null ? null : read(el))), generation }
 }
