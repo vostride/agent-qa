@@ -193,7 +193,7 @@ describe('dispatch binds to the observed element', () => {
       (element) => element.role === 'row' && element.name.includes('Invoice 947'),
     )
     expect(rows).toHaveLength(1)
-    const ref = rows[0].ref
+    const ref = rows[0].ref!
     expect(refMapOf(web)[ref]?.rowText).toContain('Invoice 947')
 
     await web.getPage()!.evaluate(CHANGE_ARTICLE_STATUS)

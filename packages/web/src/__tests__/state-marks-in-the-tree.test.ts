@@ -86,7 +86,7 @@ describe('the state marks the web planner tree prints', () => {
       </select>`)
     const refOf = (name: string): string => {
       const element = state.elements.find((el) => el.role === 'option' && el.name === name)
-      if (!element) throw new Error(`no option "${name}" in the observation`)
+      if (element?.ref === undefined) throw new Error(`no option "${name}" in the observation`)
       return element.ref
     }
 

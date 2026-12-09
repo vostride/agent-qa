@@ -32,7 +32,7 @@ function oneButtonScreen(url: string) {
   return makeScreenState({
     tree: `[Viewport: 390x844] [1 elements]\n- button "Log in" [ref=${button.ref}]`,
     elements: [button],
-    refMap: { [button.ref]: base.refMap[button.ref] },
+    refMap: { [button.ref!]: base.refMap[button.ref!] },
     url,
   })
 }

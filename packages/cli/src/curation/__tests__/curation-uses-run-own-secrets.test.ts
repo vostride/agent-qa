@@ -149,7 +149,7 @@ function screen(target: ElementInfo, url: string): ScreenState {
     platform: 'web',
     tree: `${target.role} ${target.name}`,
     elements: [target],
-    refMap: { [target.ref]: { bounds: target.bounds!, center: target.center! } },
+    refMap: { [target.ref!]: { bounds: target.bounds!, center: target.center! } },
     url,
     timestamp: 1_750_000_000_000,
     metadata: {
@@ -182,7 +182,7 @@ function step(stepIndex: number, scopeKey: string, value: string): StepEvidence 
     subActions: [
       {
         plan: `Use ${target.ref}`,
-        plannedAction: { type: 'click', ref: target.ref },
+        plannedAction: { type: 'click', ref: target.ref! },
         stateBefore: state,
         stateAfter: state,
         result: { success: true },

@@ -100,7 +100,7 @@ function failingStep(options: {
 }): StepEvidence {
   const base = {
     plan: `click ${options.element.name}`,
-    plannedAction: { type: 'click', ref: options.element.ref } as const,
+    plannedAction: { type: 'click', ref: options.element.ref! } as const,
     stateBefore: screenState(options.element, options.route),
   }
   const refs = options.decisionScreenshotRefs ?? []
@@ -140,7 +140,7 @@ function passingStep(options: {
     subActions: [
       {
         plan: `observe step ${options.stepIndex}`,
-        plannedAction: { type: 'click', ref: options.element.ref },
+        plannedAction: { type: 'click', ref: options.element.ref! },
         stateBefore: screenState(options.element, options.route),
         result: { success: true },
       },

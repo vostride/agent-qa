@@ -71,7 +71,7 @@ describe('a paste on a real page', () => {
     const note = state.elements.find((e) => e.role === 'textbox' && e.name === 'Note')
     if (note === undefined) throw new Error('no textbox "Note" in the observation')
 
-    await act(page, { type: 'paste', ref: note.ref, value: PASTED })
+    await act(page, { type: 'paste', ref: note.ref!, value: PASTED })
 
     const pastes = await page
       .getPage()!

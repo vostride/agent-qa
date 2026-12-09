@@ -37,7 +37,7 @@ import type { WebPlatformAdapter } from '../../adapter.js'
 export function refFor(screen: ScreenState, role: string, name: string, nth = 0): Ref {
   const matches = screen.elements.filter((element) => element.role === role && element.name === name)
   const element = matches[nth]
-  if (element === undefined) {
+  if (element?.ref === undefined) {
     throw new Error(`No ${role} "${name}" #${String(nth)} on the screen (found ${String(matches.length)})`)
   }
   return element.ref

@@ -165,7 +165,7 @@ function elmButtons(screen: ScreenState): string[] {
   return screen.elements
     .filter((element) => element.role === 'button' && element.name === 'Edit label')
     .filter((element) => rowTextOf(element, screen.elements)?.includes('7 Elm Street') === true)
-    .map((element) => element.ref)
+    .map((element) => element.ref!)
 }
 
 async function runLeg(leg: Leg) {
