@@ -56,6 +56,45 @@ export function letterPage(letter: 'a' | 'b'): string {
   )
 }
 
+export interface RowsPage extends ClicksPage {
+  // The first row moves to the end, so the second row comes first and the third takes its place.
+  reorderRows: () => void
+  // The rows are written again with the same markup: new nodes with the same content.
+  rerenderRows: () => void
+  // Adds one to the counter that "Refresh (n)" shows as its name and "Sync now" shows as its text.
+  advance: () => void
+}
+
+// Three rows, each with its own text and a "Delete" button that records its row; a button whose
+// name holds a counter, and one with a fixed label over text that holds the same counter. Nothing
+// changes until the test calls one of the page's functions.
+export const ROWS_PAGE = html(
+  `<script>
+    window.__clicks = []
+    let count = 0
+    window.reorderRows = () => {
+      const rows = document.getElementById('rows')
+      rows.append(rows.firstElementChild)
+    }
+    window.rerenderRows = () => {
+      const rows = document.getElementById('rows')
+      rows.innerHTML = rows.innerHTML
+    }
+    window.advance = () => {
+      count += 1
+      document.getElementById('refresh').textContent = 'Refresh (' + count + ')'
+      document.getElementById('sync').textContent = 'updated ' + count + ' s ago'
+    }
+  </script>`,
+  `<ul id="rows">
+    <li>Invoice 1 <button type="button" onclick="window.__clicks.push('Invoice 1')">Delete</button></li>
+    <li>Invoice 2 <button type="button" onclick="window.__clicks.push('Invoice 2')">Delete</button></li>
+    <li>Invoice 3 <button type="button" onclick="window.__clicks.push('Invoice 3')">Delete</button></li>
+  </ul>
+  <button type="button" id="refresh" onclick="window.__clicks.push('Refresh')">Refresh (0)</button>
+  <button type="button" id="sync" aria-label="Sync now" onclick="window.__clicks.push('Sync')">updated 0 s ago</button>`,
+)
+
 export interface HostPage {
   loadInner: (path: string) => void
   removeInner: () => void
