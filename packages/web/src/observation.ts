@@ -5,6 +5,7 @@ import type { Page } from 'playwright-core'
 import { finiteNumber, numberOr } from './coerce.js'
 import { readFrames } from './enrichment.js'
 import type { FramesRead } from './enrichment.js'
+import { generationCandidate } from './generation-candidate.js'
 import { hideAgentQaElements, restoreAgentQaElements } from './page/overlays.js'
 import { readWindowScroll } from './page/scroll-capture.js'
 import { listFrameNodes, readSnapshotTree } from './tree-reader.js'
@@ -37,7 +38,7 @@ export async function takeSnapshot(page: Page, options: SnapshotOptions = {}): P
       ...(boxes !== undefined ? { boxes } : {}),
       ...(timeout !== undefined ? { timeout } : {}),
     })
-  const before = finiteNumber(await page.evaluate(hideAgentQaElements))
+  const before = finiteNumber(await page.evaluate(hideAgentQaElements, generationCandidate()))
   let snapshot: unknown
   let after: unknown
   try {
@@ -48,7 +49,7 @@ export async function takeSnapshot(page: Page, options: SnapshotOptions = {}): P
         return take(retryTimeoutMs)
       })
   } finally {
-    after = await page.evaluate(restoreAgentQaElements)
+    after = await page.evaluate(restoreAgentQaElements, generationCandidate())
   }
   return { snapshot, before, after: finiteNumber(after) }
 }

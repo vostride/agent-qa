@@ -137,6 +137,35 @@ export function shadowingPage(letter: 'a' | 'b'): string {
   )
 }
 
+// A page whose script puts a plain object in place of the browser's `performance`, as a fake clock
+// does, with one element marked as agent-qa's own and a "Pay" button whose click writes the letter
+// into the title.
+const clockPage = (letter: 'a' | 'b'): string =>
+  html(
+    `<title>${letter}</title><script>window.performance = { now: () => 0 }</script>`,
+    `<div id="overlay" data-agent-qa-internal>Overlay</div>
+  <button type="button" onclick="document.title = '${letter}-pay'">Pay</button>`,
+  )
+
+// The same page, whose script declares a top-level `Performance` of its own, as a metrics module
+// can.
+const metricsPage = (letter: 'a' | 'b'): string =>
+  html(
+    `<title>${letter}</title><script>var Performance = { mark: () => undefined }</script>`,
+    `<div id="overlay" data-agent-qa-internal>Overlay</div>
+  <button type="button" onclick="document.title = '${letter}-pay'">Pay</button>`,
+  )
+
+// An inner document that replaces its `performance`, with a field that holds a value, a natively
+// disabled button and a "Pay" that posts its letter to the host.
+const clockInnerPage = (letter: 'a' | 'b'): string =>
+  html(
+    `<title>clock-inner-${letter}</title><script>window.performance = { now: () => 0 }</script>`,
+    `<input type="text" aria-label="Note" value="kept">
+  <button type="button" disabled>Archive</button>
+  <button type="button" onclick="parent.postMessage('${letter}', '*')">Pay</button>`,
+  )
+
 // A host with one iframe on `innerSrc`; `loadInner` points the iframe at another document. A
 // message from the iframe is written into the host's title.
 const hostPage = (innerSrc: string): string =>
@@ -247,6 +276,13 @@ const REF_PAGES: Record<string, string> = {
   '/nest-3': nestedLevel(3),
   '/note-host': NOTE_HOST_PAGE,
   '/note': NOTE_PAGE,
+  '/clock-a': clockPage('a'),
+  '/clock-b': clockPage('b'),
+  '/metrics-a': metricsPage('a'),
+  '/metrics-b': metricsPage('b'),
+  '/clock-host': hostPage('/clock-inner-a'),
+  '/clock-inner-a': clockInnerPage('a'),
+  '/clock-inner-b': clockInnerPage('b'),
 }
 
 export interface RefPages {

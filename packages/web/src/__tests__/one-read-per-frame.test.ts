@@ -458,6 +458,27 @@ describe("each frame's document generation, read where a read already runs", () 
     ))
   })
 
+  it("holds a negative number both functions of the overlay pair answer as the main frame's generation, and gives the main frame none for a value that is no finite number, with the same tree", async () => {
+    const tab = await open('frames')
+    const working = await observeTree(tab, BOUND)
+    const evaluate = tab.evaluate.bind(tab)
+    let answer: unknown = -42
+    vi.spyOn(tab, 'evaluate').mockImplementation(async (fn, arg) => {
+      const value: unknown = await evaluate(fn, arg)
+      const pair = Object.is(fn, hideAgentQaElements) || Object.is(fn, restoreAgentQaElements)
+      return (pair ? answer : value) as never
+    })
+
+    const token = await observeTree(tab, BOUND)
+    answer = Number.POSITIVE_INFINITY
+    const none = await observeTree(tab, BOUND)
+
+    expect(token.generations.get('')).toBe(-42)
+    expect(none.generations.has('')).toBe(false)
+    expect(shapeOf(token)).toEqual(shapeOf(working))
+    expect(shapeOf(none)).toEqual(shapeOf(working))
+  })
+
   it("returns with the re-capture the main frame's generation read after its snapshot", async () => {
     const tab = await open('frames')
     const own = await ownGeneration(tab)
