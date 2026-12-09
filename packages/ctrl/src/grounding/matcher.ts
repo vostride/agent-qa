@@ -30,13 +30,14 @@ export interface DescriptorMatchInput {
 }
 
 /**
- * The matcher's discriminated result. `ambiguous` carries the surviving candidate refs
- * (never a pick); `rejected` carries the structured pre-rung rejection reason.
+ * The matcher's discriminated result. `ambiguous` carries the refs of the survivors that have one
+ * (never a pick) and `count`, the number of elements that matched, refs or not; `rejected`
+ * carries the structured pre-rung rejection reason.
  */
 export type MatchResult =
   | { kind: 'resolved'; ref: Ref }
   | { kind: 'no-match' }
-  | { kind: 'ambiguous'; candidates: Ref[] }
+  | { kind: 'ambiguous'; candidates: Ref[]; count: number }
   | { kind: 'rejected'; reason: 'name-missing' | 'near-unsupported' }
 
 /** A structural ancestor-chain link: role + nameNormalized, ref-free. */
@@ -86,7 +87,7 @@ export function matchDescriptor(input: DescriptorMatchInput): MatchResult {
   for (const element of survivors) {
     if (element.ref !== undefined) candidates.push(element.ref)
   }
-  return { kind: 'ambiguous', candidates }
+  return { kind: 'ambiguous', candidates, count: survivors.length }
 }
 
 function resolvedOrNoMatch(element: ElementInfo): MatchResult {

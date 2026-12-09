@@ -68,10 +68,13 @@ export function assembleLadder(options: LadderOptions = {}): GroundingRung[] {
   return ladder
 }
 
-/** The ladder run result: a resolution, an ambiguity, a rejection, plus the attempt trail. */
+/**
+ * The ladder run result: a resolution, an ambiguity (the refs that can be chosen and the number
+ * of elements that matched), a rejection, plus the attempt trail.
+ */
 export interface RunLadderResult {
   resolvedRef?: Ref
-  ambiguous?: Ref[]
+  ambiguous?: { candidates: Ref[]; count: number }
   rejected?: 'name-missing' | 'near-unsupported'
   attempts: GroundingAttempt[]
 }
@@ -80,7 +83,7 @@ export interface RunLadderResult {
 export function runLadder(rungs: readonly GroundingRung[], req: RungRequest): RunLadderResult {
   const attempts: GroundingAttempt[] = []
   let sawVisual = false
-  let ambiguous: Ref[] | undefined
+  let ambiguous: { candidates: Ref[]; count: number } | undefined
 
   for (const rung of rungs) {
     if (rung.stage === 'visual') sawVisual = true
@@ -95,7 +98,9 @@ export function runLadder(rungs: readonly GroundingRung[], req: RungRequest): Ru
     }
 
     attempts.push({ stage: rung.stage, outcome: 'no-match' })
-    if (outcome.kind === 'ambiguous') ambiguous = outcome.candidates
+    if (outcome.kind === 'ambiguous') {
+      ambiguous = { candidates: outcome.candidates, count: outcome.count }
+    }
   }
 
   if (!sawVisual) attempts.push({ stage: 'visual', outcome: 'skipped' })
