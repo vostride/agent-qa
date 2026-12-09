@@ -1,9 +1,25 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createCtrlSession } from '@vostride/agent-qa-ctrl'
+import type { PlannerConfig } from '@vostride/agent-qa-runner'
+import { readBindingOutcomeMeta } from '@vostride/agent-qa-schema'
 import type { Action, ElementInfo, ScreenState } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
 import type { SessionRefs } from '../session-refs.js'
-import { letterPage, startRefPages, type HostPage, type RefPages } from './fixtures/ref-pages.js'
+import {
+  letterPage,
+  ROWS_PAGE,
+  startRefPages,
+  type HostPage,
+  type RefPages,
+  type RowsPage,
+} from './fixtures/ref-pages.js'
+import {
+  act,
+  refFor,
+  runScriptedStep,
+  scriptedPlanner,
+  scriptedVerifier,
+} from './fixtures/scripted-loop.js'
 
 const ARCHIVE_PAGE = `<!doctype html><html><head><script>
   window.__clicks = []
@@ -172,5 +188,180 @@ describe('refs across documents whose native refs repeat', () => {
 
     expect(refsOf(first.state).length).toBeGreaterThan(0)
     expect(refsOf(second.state)).toEqual(refsOf(first.state))
+  })
+})
+
+const LIMITS: PlannerConfig = { maxActions: 30, maxPlanningTurns: 30, previousStepCount: 0 }
+
+function onRows(web: WebPlatformAdapter, change: 'reorderRows' | 'rerenderRows' | 'advance') {
+  return web.getPage()!.evaluate((name) => {
+    ;(globalThis as unknown as RowsPage)[name]()
+  }, change)
+}
+
+function rowClicks(web: WebPlatformAdapter): Promise<string[]> {
+  return web.getPage()!.evaluate(() => (globalThis as unknown as RowsPage).__clicks)
+}
+
+function deleteRefs(state: ScreenState): string[] {
+  return state.elements.flatMap(e =>
+    e.role === 'button' && e.name === 'Delete' && e.ref !== undefined ? [e.ref] : [])
+}
+
+function click(web: WebPlatformAdapter, ref: string) {
+  return web.execute({ type: 'click', ref } as never)
+}
+
+describe('a held ref while its element lives in its document', () => {
+  it('a page observed five times with nothing changed gives every element the same ref each time', async () => {
+    const web = await open(ROWS_PAGE)
+
+    const observed: string[][] = []
+    for (let i = 0; i < 5; i++) observed.push(refsOf(await web.observe()))
+
+    expect(observed[0]!.length).toBeGreaterThan(0)
+    for (const refs of observed) expect(refs).toEqual(observed[0])
+  })
+
+  it('an observation that settles over several polls gives every element the ref a single observe gave it', async () => {
+    const web = await open(ROWS_PAGE)
+    const plain = refsOf(await web.observe())
+    const polls = vi.spyOn(web, 'observe')
+
+    const settled = await createCtrlSession(web).observe({ settle: { maxPolls: 5, intervalMs: 0 } })
+
+    expect(polls.mock.calls.length).toBeGreaterThanOrEqual(2)
+    expect(settled.settled).toBe(true)
+    expect(refsOf(settled.state)).toEqual(plain)
+  })
+
+  it("the ref a planner takes from the screen the loop's settle polls settled on is the ref held before the step, and its click lands", async () => {
+    const web = await open(ROWS_PAGE)
+    const held = refFor(await web.observe(), 'button', 'Delete', 1)
+    const planner = scriptedPlanner([
+      (screen) => act(
+        {
+          type: 'click',
+          ref: refFor(screen, 'button', 'Delete', 1),
+          target: { role: 'button', name: 'Delete', row: 'Invoice 2' },
+        },
+        true,
+        'Delete the second invoice',
+      ),
+    ])
+
+    const run = await runScriptedStep({
+      adapter: web,
+      instruction: 'Delete the second invoice',
+      planner,
+      verifier: scriptedVerifier(() => ({ pass: true, reason: 'the click landed' })),
+      plannerConfig: LIMITS,
+    })
+
+    expect((planner.planned[0]!.action as { ref?: string }).ref).toBe(held)
+    expect(run.executed).toHaveLength(1)
+    expect(run.result.status).toBe('passed')
+    expect(await rowClicks(web)).toEqual(['Invoice 2'])
+  }, 90_000)
+
+  it('after same-label rows are reordered each Delete keeps its ref, and a click through a held ref is recorded by the row it was issued for', async () => {
+    const web = await open(ROWS_PAGE)
+    const before = deleteRefs(await web.observe())
+    expect(before).toHaveLength(3)
+    const second = before[1]!
+
+    await onRows(web, 'reorderRows')
+    const after = deleteRefs(await web.observe())
+    const result = await click(web, second)
+
+    expect(after).toEqual([before[1], before[2], before[0]])
+    expect(result.success).toBe(true)
+    expect(readBindingOutcomeMeta(result)).toBeUndefined()
+    expect(await rowClicks(web)).toEqual(['Invoice 2'])
+  })
+
+  it('after the rows are re-rendered with the same content a held ref is refused as an element that is gone, and each new Delete has a number never issued before', async () => {
+    const web = await open(ROWS_PAGE)
+    const first = await web.observe()
+    const second = deleteRefs(first)[1]!
+
+    await onRows(web, 'rerenderRows')
+    const fresh = deleteRefs(await web.observe())
+    const result = await click(web, second)
+
+    expect(fresh).toHaveLength(3)
+    for (const ref of fresh) {
+      expect(numberOf(ref)).toBeGreaterThan(Math.max(...refsOf(first).map(numberOf)))
+    }
+    expect(result.success).toBe(false)
+    expect(result.error).toMatch(/^binding-lost:/)
+    expect(readBindingOutcomeMeta(result)).toEqual({
+      outcome: 'binding-lost',
+      ref: second,
+      inputSent: false,
+    })
+    expect(await rowClicks(web)).toEqual([])
+  })
+
+  it('a button whose name was advanced between observation and dispatch is refused with nothing clicked', async () => {
+    const web = await open(ROWS_PAGE)
+    const refresh = refFor(await web.observe(), 'button', 'Refresh (0)')
+
+    await onRows(web, 'advance')
+    const result = await click(web, refresh)
+
+    expect(result.success).toBe(false)
+    expect(readBindingOutcomeMeta(result)).toEqual({
+      outcome: 'binding-lost',
+      ref: refresh,
+      inputSent: false,
+    })
+    expect(await rowClicks(web)).toEqual([])
+  })
+
+  it('a button whose name did not move between observation and dispatch is clicked', async () => {
+    const web = await open(ROWS_PAGE)
+    const refresh = refFor(await web.observe(), 'button', 'Refresh (0)')
+
+    const result = await click(web, refresh)
+
+    expect(result.success).toBe(true)
+    expect(readBindingOutcomeMeta(result)).toBeUndefined()
+    expect(await rowClicks(web)).toEqual(['Refresh'])
+  })
+
+  it('a button with a fixed label over text that was advanced is clicked', async () => {
+    const web = await open(ROWS_PAGE)
+    const sync = refFor(await web.observe(), 'button', 'Sync now')
+
+    await onRows(web, 'advance')
+    const result = await click(web, sync)
+
+    expect(result.success).toBe(true)
+    expect(readBindingOutcomeMeta(result)).toBeUndefined()
+    expect(await rowClicks(web)).toEqual(['Sync'])
+  })
+
+  it("after a member's leaks are undone a ref issued before still reaches its element, and a new element takes a higher number", async () => {
+    const web = await open(ARCHIVE_PAGE)
+    const page = web.getPage()!
+    const first = await web.observe()
+    const archive = button(first, 'Archive').ref!
+    const armed = await web.execute({ type: 'handleDialog', accept: true } as never)
+    expect(armed.success).toBe(true)
+
+    expect(await web.undoMemberLeaks()).toEqual({ notUndone: [] })
+    await page.evaluate(() => (globalThis as unknown as ArchivePage).addNewAbove())
+    const second = await web.observe()
+    const result = await click(web, archive)
+
+    expect(button(second, 'Archive').ref).toBe(archive)
+    expect(numberOf(button(second, 'New').ref!)).toBeGreaterThan(
+      Math.max(...refsOf(first).map(numberOf)),
+    )
+    expect(result.success).toBe(true)
+    expect(await page.evaluate(() => (globalThis as unknown as ArchivePage).__clicks)).toEqual([
+      'Archive',
+    ])
   })
 })
