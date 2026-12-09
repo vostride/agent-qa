@@ -131,7 +131,7 @@ afterAll(async () => {
 async function snapshotOf(html: string): Promise<unknown> {
   const page = adapter!.getPage()!
   await page.setContent(html)
-  return takeSnapshot(page)
+  return (await takeSnapshot(page)).snapshot
 }
 
 function build(snapshot: unknown): ScreenState {
@@ -304,7 +304,7 @@ describe('row text in the ai-mode snapshot', () => {
     const page = adapter!.getPage()!
     await page.setContent(IFRAME_AFTER_LIST_PAGE)
     await page.frameLocator('iframe').getByRole('button', { name: 'Inner B' }).waitFor()
-    const state = build(await takeSnapshot(page))
+    const state = build((await takeSnapshot(page)).snapshot)
     const innerA = only(state, 'button', 'Inner A')
     const innerB = only(state, 'button', 'Inner B')
     const editLabels = named(state, 'button', 'Edit label')

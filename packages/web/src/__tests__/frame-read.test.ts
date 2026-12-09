@@ -105,7 +105,7 @@ async function open(html: string): Promise<Page> {
 }
 
 async function nodesOf(tab: Page): Promise<Listed> {
-  const snapshot = await takeSnapshot(tab, { boxes: true })
+  const { snapshot } = await takeSnapshot(tab, { boxes: true })
   const [main] = listFrameNodes(snapshot)
   return { snapshot, nodes: main.nodes }
 }

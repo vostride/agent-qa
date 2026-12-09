@@ -1,8 +1,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { chromium } from 'playwright-core'
-import type { Browser, BrowserContext, Page } from 'playwright-core'
+import type { Browser, BrowserContext, Frame, Page } from 'playwright-core'
 import { readFrames } from '../enrichment.js'
-import { takeSnapshot } from '../observation.js'
+import { observeTree, recaptureTree, takeSnapshot } from '../observation.js'
+import { hideAgentQaElements, restoreAgentQaElements } from '../page/overlays.js'
+import { readFrame } from '../page/read-frame.js'
 import { listFrameNodes } from '../tree-reader.js'
 import type { FrameNode, SnapshotFrame } from '../tree-reader.js'
 import { startReaderPages } from './fixtures/reader-pages.js'
@@ -72,7 +74,7 @@ function listNamed(snapshot: unknown): NamedFrame[] {
 }
 
 async function framesOf(tab: Page): Promise<NamedFrame[]> {
-  return listNamed(await takeSnapshot(tab, { boxes: true }))
+  return listNamed((await takeSnapshot(tab, { boxes: true })).snapshot)
 }
 
 function keyOf(frames: NamedFrame[], role: string, name: string): string {
@@ -271,7 +273,7 @@ describe('one page read per frame, and one more call, a lookup by its own ref, f
     const tab = await openHtml(`
       <button type="button" data-testid="plain">Plain</button>
       <button type="button" style="display:contents" data-testid="contents">Contents</button>`)
-    const snapshot = await takeSnapshot(tab, { boxes: true })
+    const { snapshot } = await takeSnapshot(tab, { boxes: true })
     const frames = listNamed(snapshot)
     const ref = nativeRefOf(snapshot, 'button', 'Contents')
     const evaluate = vi.spyOn(tab, 'evaluate')
@@ -297,7 +299,7 @@ describe('one page read per frame, and one more call, a lookup by its own ref, f
       <button type="button" data-testid="plain">Plain</button>
       <button type="button" style="display:contents" data-testid="first">First</button>
       <button type="button" style="display:contents" data-testid="second">Second</button>`)
-    const snapshot = await takeSnapshot(tab, { boxes: true })
+    const { snapshot } = await takeSnapshot(tab, { boxes: true })
     const frames = listNamed(snapshot)
     const failing = nativeRefOf(snapshot, 'button', 'First')
     const byRef = tab.getByRef.bind(tab)
@@ -340,6 +342,137 @@ describe('one page read per frame, and one more call, a lookup by its own ref, f
     expect([...read.facts]).toEqual([...unchanged.facts].filter(([key]) => key !== gone))
     expect(read.frames[0]).toMatchObject({ failed: false, lookups: 1 })
   }, 60_000)
+})
+
+type Observed = Awaited<ReturnType<typeof observeTree>>
+
+// The frame key the observation gave the frame that holds this node.
+function frameKeyOf(observed: Observed, role: string, name: string): string {
+  const at = observed.nodes.findIndex((node) => node.role === role && node.name === name)
+  if (at < 0) throw new Error(`no ${role} "${name}" in the observation`)
+  return observed.frameKeys[at]
+}
+
+// The generation of a frame's document as the frame itself reads it.
+async function ownGeneration(frame: Frame | Page): Promise<number | null> {
+  return (await frame.evaluate(readFrame, { nodes: [] })).generation
+}
+
+function frameAt(tab: Page, pathname: string): Frame {
+  const frame = tab.frames().find((candidate) => new URL(candidate.url()).pathname === pathname)
+  if (!frame) throw new Error(`no frame at ${pathname}`)
+  return frame
+}
+
+const shapeOf = ({ nodes }: Observed) => nodes.map(({ role, name }) => ({ role, name }))
+
+describe("each frame's document generation, read where a read already runs", () => {
+  it("returns the snapshot with the main frame's generation read before it and the one read after it", async () => {
+    const tab = await open('names-and-rows')
+
+    const { snapshot, before, after } = await takeSnapshot(tab, { boxes: true })
+
+    expect(listFrameNodes(snapshot)[0].nodes.length).toBeGreaterThan(0)
+    expect(Number.isFinite(before)).toBe(true)
+    expect(before).toBe(await ownGeneration(tab))
+    expect(after).toBe(before)
+  })
+
+  it("holds the main frame's generation under the empty key and each child frame's, from its own page read, under that frame's key", async () => {
+    const tab = await open('frames')
+
+    const observed = await observeTree(tab, BOUND)
+
+    const sameOrigin = frameKeyOf(observed, 'button', 'Approve')
+    const crossSite = frameKeyOf(observed, 'button', 'Cross 0')
+    expect(new Set([sameOrigin, crossSite, ''])).toHaveProperty('size', 3)
+    expect(observed.generations).toEqual(new Map([
+      ['', await ownGeneration(tab)],
+      [sameOrigin, await ownGeneration(frameAt(tab, '/frame'))],
+      [crossSite, await ownGeneration(frameAt(tab, '/cross-frame'))],
+    ]))
+    for (const generation of observed.generations.values()) {
+      expect(Number.isFinite(generation)).toBe(true)
+    }
+  })
+
+  it('makes one page read per frame and the two overlay evaluates, and no call for the generation', async () => {
+    const tab = await open('frames')
+    const evaluate = vi.spyOn(tab, 'evaluate')
+    const lookUp = vi.spyOn(tab, '$')
+    const lookUpByRef = vi.spyOn(tab, 'getByRef')
+    const handle = vi.spyOn(tab, 'evaluateHandle')
+
+    const observed = await observeTree(tab, BOUND)
+
+    expect(evaluate.mock.calls.map(([fn]) => fn)).toEqual([
+      hideAgentQaElements,
+      restoreAgentQaElements,
+      readFrame,
+    ])
+    expect(lookUpByRef).toHaveBeenCalledTimes(2)
+    expect(lookUp).not.toHaveBeenCalled()
+    expect(handle).not.toHaveBeenCalled()
+    expect(observed.generations.size).toBe(3)
+  })
+
+  it('gives a child frame whose page read fails no generation, keeps its nodes in the tree, and leaves every other frame its own', async () => {
+    const tab = await open('frames')
+    const crossRef = String(frameHolding(await framesOf(tab), 'button', 'Cross 0').ref)
+    const working = await observeTree(tab, BOUND)
+    const byRef = tab.getByRef.bind(tab)
+    vi.spyOn(tab, 'getByRef').mockImplementation((ref) => {
+      const found = byRef(ref)
+      if (ref === crossRef) {
+        vi.spyOn(found, 'evaluate').mockRejectedValue(new Error('Frame was detached'))
+      }
+      return found
+    })
+
+    const failed = await observeTree(tab, BOUND)
+
+    const crossSite = frameKeyOf(failed, 'button', 'Cross 0')
+    expect(shapeOf(failed)).toEqual(shapeOf(working))
+    expect(failed.generations.has(crossSite)).toBe(false)
+    expect(failed.generations).toEqual(new Map(
+      [...working.generations].filter(([key]) => key !== crossSite),
+    ))
+    expect(failed.generations.size).toBe(2)
+  })
+
+  it("gives the main frame no generation when its read after the snapshot differs from the one before, and still returns the tree", async () => {
+    const tab = await open('frames')
+    const working = await observeTree(tab, BOUND)
+    const evaluate = tab.evaluate.bind(tab)
+    vi.spyOn(tab, 'evaluate').mockImplementation(async (fn, arg) => {
+      const value: unknown = await evaluate(fn, arg)
+      return (Object.is(fn, restoreAgentQaElements) ? Number(value) + 1 : value) as never
+    })
+
+    const changed = await observeTree(tab, BOUND)
+
+    expect(shapeOf(changed)).toEqual(shapeOf(working))
+    expect(changed.generations.has('')).toBe(false)
+    expect(changed.generations).toEqual(new Map(
+      [...working.generations].filter(([key]) => key !== ''),
+    ))
+  })
+
+  it("returns with the re-capture the main frame's generation read after its snapshot", async () => {
+    const tab = await open('frames')
+    const own = await ownGeneration(tab)
+    const evaluate = tab.evaluate.bind(tab)
+    vi.spyOn(tab, 'evaluate').mockImplementation(async (fn, arg) => {
+      const value: unknown = await evaluate(fn, arg)
+      return (Object.is(fn, hideAgentQaElements) ? Number(value) + 1 : value) as never
+    })
+
+    const recaptured = await recaptureTree(tab, BOUND)
+
+    expect(Number.isFinite(recaptured.generation)).toBe(true)
+    expect(recaptured.generation).toBe(own)
+    expect(recaptured.nodes.some((node) => node.name === 'Approve')).toBe(true)
+  })
 })
 
 async function openHtml(body: string): Promise<Page> {

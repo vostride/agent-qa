@@ -60,7 +60,7 @@ export interface FrameRecord {
   inline?: boolean
 }
 
-export interface FrameRead {
+interface FrameRead {
   records: (FrameRecord | null)[]
   // The frame's document: its `performance.timeOrigin`, compared for equality only.
   generation: number | null
