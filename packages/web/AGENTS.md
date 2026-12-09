@@ -29,6 +29,25 @@ Playwright leaves unnamed is named by its own text, which folds nowhere either.
 A password field's value is withheld: the page read returns only whether it
 holds one.
 
+One ref table serves a browser session, from `setup` to `cleanup`.
+`src/session-refs.ts` owns its instance and composes its key from the
+adapter's number for the page, the attempt, the frame's key, the frame's
+document generation and Playwright's native ref. A fresh attempt keeps the
+counter and retires every earlier ref. A node without a Playwright native ref
+(zero size, or no pointer input) gets no ref.
+
+A frame's key is its place in the snapshot's iframe nesting, never a ref's
+prefix. The generation is `performance.timeOrigin`, read through
+`Performance.prototype`'s getter inside reads an observe already makes: the
+overlay pair for the main frame, the page read for a child frame.
+
+Before any input `src/binding.ts` checks every ref an action names: the
+session's entry, its page and attempt, one re-capture, the frame's generation
+read after it, then role, name and row; a scroll's container gets all but the
+last. What it cannot confirm is refused with a typed block and nothing sent.
+Refs resolve through `page.getByRef()` on a native ref the session stored, and
+through nothing else. Aria tracing is never turned on.
+
 Code that runs in the page lives in `src/page`, a TypeScript project of its own
 checked against the DOM lib; the rest of the package has no DOM lib. A page call
 (`evaluate`, `evaluateHandle`, `evaluateAll`, `waitForFunction`,
@@ -66,6 +85,8 @@ reports names a remote by name, protocol and origin only.
 - `src/adapter.ts`
 - `src/remote-connection.ts`
 - `src/action-validator.ts`
+- `src/session-refs.ts`
+- `src/binding.ts`
 - `src/element-resolver.ts`
 - `src/observation.ts`
 - `src/tree-reader.ts`

@@ -20,22 +20,42 @@ adapters share.
   saved-file comparison), `settle`, the abort and timeout helpers
   (`withAbort`), and secret templates and redaction (`SecretStore`,
   `SecretRedactor`, `RunSecretRedactor`, `basicAuthorizationValue`).
+- The main entry also holds the session ref table (`src/ref-table.ts`,
+  `createRefTable`). It issues a ref for a key its adapter composes, gives a
+  key the same ref every time and never issues a number twice; it knows no
+  page, frame or platform. `buildScreenState` takes the refs it is handed and
+  numbers `e1..eN` itself when it is handed none, which the Android and iOS
+  adapters rely on.
+- An element may have no ref. It then carries the reason (`noRef`), has no ref
+  map entry and prints no ref tag. The builder links structure by index
+  (`hierarchy.parentIndex` and `childIndices`) on every platform, with ref
+  links where both ends have a ref. A walk goes through
+  `src/grounding/structure.ts`, and an element is identified by its place. A
+  match whose only element has no ref is no match.
 - The main entry also holds the control session. `createCtrlSession` builds a
-  `CtrlSession` over one adapter. The session observes with the settle a
-  caller asks for, dispatches one action for a caller that hands in its state,
-  and offers the bare screenshot, download-bytes and capture-support reads.
+  `CtrlSession` over one adapter, and `bindAdapter` builds an adapter with its
+  one session, a `CtrlBoundAdapter`; a run's composition holds that value,
+  never the two apart. The session observes with the settle a caller asks
+  for, dispatches one action for a caller that hands in its state, and offers
+  the bare screenshot, download-bytes and capture-support reads.
   Every result `dispatch` returns carries a status, who decided it and its
   verification; every observation carries an id from the session's counter.
   The session's `reportRefMiss` answers a ref miss its caller reports, naming
   the ref that missed. The loop reports one its gate found before dispatch,
-  and one an adapter reported in its error text (`Unknown ref "…"`,
-  `resolved to N elements`). Every adapter raises the first before any input;
-  the second is taken to be raised before input too, which no test proves. A
-  lost or changed binding, and a reported ref miss, come back `refused` with a
-  fresh observation and a proposal, or the reason there is none; nothing is
-  sent a second time. Every verb has a route, and a verb only the loop
-  answers, or `openApp` on web, is refused before any adapter call; so is an
-  action whose verb the catalog lacks, as `unknown-verb`.
+  and one an Android or iOS adapter reported in its error text
+  (`Unknown ref "…"`, `resolved to N elements`). Those adapters raise the first
+  before any input; the second is taken to be raised before input too, which
+  no test proves. The web adapter raises neither for an action that names a
+  ref: it refuses with a typed block. Every binding block an adapter writes,
+  and a reported ref miss, come back `refused` with a fresh observation and a
+  proposal, or the reason there is none; nothing is sent a second time. The
+  refusal reads `stale-ref` with its cause (a new document, a detached frame,
+  an element that is gone or one that changed), or `ref-unresolved` for a ref
+  the adapter's session never issued and for a reported ref miss. The stored
+  block keeps the adapter's outcome, one of five values. Every verb has a
+  route, and a verb only the loop answers, or `openApp` on web, is refused
+  before any adapter call; so is an action whose verb the catalog lacks, as
+  `unknown-verb`.
   The session never decides what to do next and never judges a step. Its files
   are in `src/session/`: `session.ts`, `dispatch.ts`, `observe.ts`, `status.ts`,
   `stale-binding.ts`, `verb-routes.ts` and `operation-evidence.ts`.
@@ -67,6 +87,7 @@ adapters share.
 - `package.json`
 - `src/index.ts`
 - `src/session/session.ts`
+- `src/ref-table.ts`
 - `src/adapter/index.ts`
 - `src/adapter/platform.ts`
 - `src/testing/index.ts`
