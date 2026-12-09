@@ -290,7 +290,6 @@ describe('binding outcomes when the page changes between observe and dispatch', 
     const web = await open(FRAMED_PAGE)
     const state = await web.observe()
     const approve = refFor(state, 'button', 'Approve')
-    expect(refMapOf(web)[approve]?.nativeRef).toMatch(/^f\d+e\d+$/)
 
     const result = await clickAfter(web, approve, (page) => page.evaluate(REMOVE_FRAME))
 

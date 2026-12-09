@@ -66,7 +66,7 @@ export async function checkDocument(
 }
 
 async function frameDetached(page: Page, entry: BindingEntry): Promise<boolean> {
-  if (entry.inChildFrame !== true) return false
+  if (entry.frame === '') return false
   try {
     await page.getByRef(entry.nativeRef).count()
     return false

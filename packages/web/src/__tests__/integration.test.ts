@@ -300,7 +300,7 @@ describe('Integration: WebPlatformAdapter lifecycle', () => {
     located.nth = vi.fn().mockReturnValue(located)
     mockRefLocatorFn.mockReturnValue(located)
     mockLocatorEvaluateFn.mockResolvedValue({ bounds: null, scrolledContainer: 'element', scrolled: true, offsets: { before: 0, after: 720, max: 2000 } })
-    adapter['lastRefs']['e1'] = { nativeRef: 'e12', role: 'listitem', name: 'Item 1' }
+    adapter['lastRefs']['e1'] = { nativeRef: 'e12', role: 'listitem', name: 'Item 1', frame: '' }
 
     const result = await adapter.execute({ type: 'scroll', mode: 'direction', direction: 'down', amount: 'page', retryOpposite: false, ref: asRef('e1') })
 

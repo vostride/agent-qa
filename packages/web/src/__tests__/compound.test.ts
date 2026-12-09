@@ -341,7 +341,7 @@ describe('WebPlatformAdapter compound behaviors', () => {
       return { page, log, container }
     }
 
-    const refs: RefMap = { e7: { nativeRef: 'e12', role: 'list', name: 'Results' } }
+    const refs: RefMap = { e7: { nativeRef: 'e12', role: 'list', name: 'Results', frame: '' } }
     const container = (before: number, after: number, max: number) => ({
       bounds: null,
       scrolledContainer: 'element',

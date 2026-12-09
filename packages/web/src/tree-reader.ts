@@ -495,7 +495,6 @@ export function readSnapshotTree(
   nodes: InterimNode[]
   nativeRefs: (string | undefined)[]
   frameKeys: string[]
-  inChildFrame: boolean[]
   fullTree: ObservedNode[]
 } {
   const nodes: InterimNode[] = []
@@ -625,6 +624,5 @@ export function readSnapshotTree(
     const observed = visit(root, String(i), undefined, undefined, '', false, false)
     if (typeof observed === 'object') fullTree.push(observed)
   })
-  const inChildFrame = frameKeys.map((frame) => frame !== '')
-  return { nodes, nativeRefs, frameKeys, inChildFrame, fullTree }
+  return { nodes, nativeRefs, frameKeys, fullTree }
 }
