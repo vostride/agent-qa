@@ -7,6 +7,7 @@ import {
   type BuildScreenStateInput,
   type InterimNode,
 } from '../screen-builder.js'
+import { rowTextOf } from '../grounding/row-text.js'
 import { screenConformanceCases, type ConformanceInput } from '../testing/conformance.js'
 
 function makeInput(nodes: InterimNode[], overrides: Partial<BuildScreenStateInput> = {}): BuildScreenStateInput {
@@ -737,6 +738,75 @@ describe('renderScreenTree — toggle state markers', () => {
         { role: 'text', name: 'Caption', state: { checked: true } },
       ]),
     ).toEqual(['- button "Save" [ref=e1] [selected]', '- text "Caption" [ref=e2]'])
+  })
+})
+
+describe('renderScreenTree — an element with no ref', () => {
+  function linesOf(nodes: InterimNode[], refs: BuildScreenStateInput['refs']): string[] {
+    const { state } = buildScreenState(makeInput(nodes, { refs }))
+    return state.tree.split('\n').slice(1)
+  }
+
+  it('prints the line of an element with no ref with its role, name and state and no ref tag', () => {
+    expect(
+      linesOf(
+        [
+          { role: 'group', name: 'Shipping', state: { enabled: false }, noRef: 'no-pointer-input' },
+          { role: 'radio', name: 'Express', parentIndex: 0 },
+        ],
+        [undefined, asRef('e4')],
+      ),
+    ).toEqual(['- group "Shipping" [disabled]', '  - radio "Express" [ref=e4]'])
+  })
+
+  it('prints a child with a ref one level deeper than its parent with no ref, with its own tag', () => {
+    expect(
+      linesOf(
+        [
+          { role: 'main', name: 'Shop' },
+          { role: 'list', name: 'Cart', parentIndex: 0 },
+          { role: 'button', name: 'Add', parentIndex: 1 },
+        ],
+        [asRef('e1'), undefined, asRef('e3')],
+      ),
+    ).toEqual(['- main "Shop" [ref=e1]', '  - list "Cart"', '    - button "Add" [ref=e3]'])
+  })
+
+  it('gives a button with a ref inside a row with no ref that row text as its row text', () => {
+    const { state } = buildScreenState(
+      makeInput(
+        [
+          { role: 'row', text: 'Green mug 2 x 9.00' },
+          { role: 'button', name: 'Remove', parentIndex: 0 },
+        ],
+        { refs: [undefined, asRef('e2')] },
+      ),
+    )
+    const button = state.elements[1]
+
+    expect(button.ref).toBe(asRef('e2'))
+    expect(rowTextOf(button, state.elements)).toBe('Green mug 2 x 9.00 Remove')
+    expect(state.tree.split('\n').slice(1)).toEqual([
+      '- row text: "Green mug 2 x 9.00"',
+      '  - button "Remove" [ref=e2]',
+    ])
+  })
+
+  it('prints a tree whose every element has a ref line for line as before', () => {
+    expect(
+      linesOf(
+        [
+          { role: 'main', name: 'Shop' },
+          { role: 'list', name: 'Cart', parentIndex: 0, state: { enabled: false } },
+          { role: 'button', name: 'Add', parentIndex: 1 },
+        ],
+        [asRef('e1'), asRef('e2'), asRef('e3')],
+      ),
+    ).toEqual([
+      '- main "Shop" [ref=e1]',
+      '  - list "Cart" [ref=e2] [disabled]',
+      '    - button "Add" [ref=e3]',
+    ])
   })
 })
 
