@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { chromium } from 'playwright-core'
 import type { Browser, BrowserContext, Page } from 'playwright-core'
 import { takeSnapshot } from '../observation.js'
+import { hideAgentQaElements, restoreAgentQaElements } from '../page/overlays.js'
 import { readFrame } from '../page/read-frame.js'
 import type { FrameRecord } from '../page/read-frame.js'
 import { listFrameNodes } from '../tree-reader.js'
@@ -114,7 +115,8 @@ async function readMain(tab: Page, { snapshot, nodes }: Listed): Promise<Read> {
     nodes: nodes.map((node) => ({ role: node.role, box: node.box ?? null })),
     documentRoot: true,
   }
-  return { snapshot, nodes, records: await tab.evaluate(readFrame, payload) }
+  const { records } = await tab.evaluate(readFrame, payload)
+  return { snapshot, nodes, records }
 }
 
 // The snapshot's node at a first-pass key: its index in each list of children on the way down.
@@ -320,5 +322,121 @@ describe('the page read of one frame', () => {
 
     expect(recordOf(read, 'textbox', 'Text field')?.value).toBe('hello   world ')
     expect(await html()).toBe(before)
+  })
+})
+
+const SERVED = 'http://frame-read.test/'
+
+// Serves one page at every path under SERVED, so a reload and a second visit load a new document.
+async function openServed(html: string): Promise<Page> {
+  context = await browser.newContext({ viewport: { width: 800, height: 600 } })
+  await context.route(`${SERVED}**`, (route) =>
+    route.fulfill({ contentType: 'text/html; charset=utf-8', body: html }))
+  const tab = await context.newPage()
+  await tab.goto(SERVED)
+  return tab
+}
+
+async function generationOf(tab: Page): Promise<number | null> {
+  return (await tab.evaluate(readFrame, { nodes: [], documentRoot: true })).generation
+}
+
+const SHADOWING = page('', `
+  <script>Object.defineProperty(performance, 'timeOrigin', { value: 1000, configurable: true })</script>
+  <button>Pay</button>`)
+
+const WITH_FRAME = page('', `
+  <button data-testid="Outside">Outside</button>
+  <iframe title="Inner" srcdoc="<button>Inside</button>"></iframe>`)
+
+describe("the frame's document generation, read by the page read and the overlay pair", () => {
+  it("returns the frame's records and its generation, a finite number", async () => {
+    const tab = await open(MATCH)
+    const { nodes } = await nodesOf(tab)
+
+    const read = await tab.evaluate(readFrame, {
+      nodes: nodes.map((node) => ({ role: node.role, box: node.box ?? null })),
+      documentRoot: true,
+    })
+
+    expect(read.records).toHaveLength(nodes.length)
+    expect(Number.isFinite(read.generation)).toBe(true)
+  })
+
+  it('gives the same generation for two reads of one document', async () => {
+    const tab = await openServed(MATCH)
+
+    const first = await generationOf(tab)
+    const second = await generationOf(tab)
+
+    expect(Number.isFinite(first)).toBe(true)
+    expect(second).toBe(first)
+  })
+
+  it('gives a different generation after the page reloaded', async () => {
+    const tab = await openServed(MATCH)
+    const before = await generationOf(tab)
+
+    await tab.reload()
+
+    const after = await generationOf(tab)
+    expect(Number.isFinite(after)).toBe(true)
+    expect(after).not.toBe(before)
+  })
+
+  it('gives the same generation after pushState, which keeps the document', async () => {
+    const tab = await openServed(MATCH)
+    const before = await generationOf(tab)
+    expect(Number.isFinite(before)).toBe(true)
+
+    await tab.evaluate("history.pushState({}, '', '/next')")
+
+    expect(tab.url()).toBe(`${SERVED}next`)
+    expect(await generationOf(tab)).toBe(before)
+  })
+
+  it('tells two documents apart on a page that shadows performance.timeOrigin with a fixed value', async () => {
+    const tab = await openServed(SHADOWING)
+    const first = await generationOf(tab)
+    const shadowedFirst: unknown = await tab.evaluate('performance.timeOrigin')
+
+    await tab.goto(`${SERVED}second`)
+
+    const second = await generationOf(tab)
+    const shadowedSecond: unknown = await tab.evaluate('performance.timeOrigin')
+    expect([shadowedFirst, shadowedSecond]).toEqual([1000, 1000])
+    expect(Number.isFinite(first)).toBe(true)
+    expect(Number.isFinite(second)).toBe(true)
+    expect(second).not.toBe(first)
+  })
+
+  it("reads the element a locator hands it, with the generation of that element's own frame", async () => {
+    const tab = await open(WITH_FRAME)
+    const inner = tab.frameLocator('iframe')
+    await inner.getByRole('button', { name: 'Inside' }).waitFor()
+
+    const outside = await tab.getByTestId('Outside')
+      .evaluate(readFrame, { nodes: [], handed: true })
+    const inside = await inner.getByRole('button', { name: 'Inside' })
+      .evaluate(readFrame, { nodes: [], handed: true })
+    const innerFrame = await inner.locator('body').evaluate(readFrame, { nodes: [] })
+
+    expect(outside.records.map((record) => record?.testId)).toEqual(['Outside'])
+    expect(outside.generation).toBe(await generationOf(tab))
+    expect(inside.records.map((record) => record?.tag)).toEqual(['button'])
+    expect(Number.isFinite(inside.generation)).toBe(true)
+    expect(inside.generation).toBe(innerFrame.generation)
+  })
+
+  it("returns the main frame's generation from both functions of the overlay pair", async () => {
+    const tab = await openServed(OVERLAY_AND_MOVE)
+    const read = await generationOf(tab)
+
+    const hidden = await tab.evaluate(hideAgentQaElements)
+    const restored = await tab.evaluate(restoreAgentQaElements)
+
+    expect(Number.isFinite(hidden)).toBe(true)
+    expect(hidden).toBe(read)
+    expect(restored).toBe(read)
   })
 })

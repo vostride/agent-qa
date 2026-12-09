@@ -188,23 +188,26 @@ describe('one page read per frame, and one more call, a lookup by its own ref, f
         { key: 'c', role: 'button', box },
       ],
     }]
-    vi.spyOn(tab, 'evaluate').mockResolvedValue([
-      'not a record',
-      {
-        tag: 7,
-        enabled: 'yes',
-        password: false,
-        value: '',
-        autocomplete: ['on', 3],
-        selectedOptions: [{ label: 'only a label' }],
-        ariaChecked: null,
-        ariaPressed: 1,
-        checked: true,
-        testId: '',
-      },
-      { tag: 'button', password: 'no', value: 'never given' },
-      { tag: 'past the payload' },
-    ])
+    vi.spyOn(tab, 'evaluate').mockResolvedValue({
+      records: [
+        'not a record',
+        {
+          tag: 7,
+          enabled: 'yes',
+          password: false,
+          value: '',
+          autocomplete: ['on', 3],
+          selectedOptions: [{ label: 'only a label' }],
+          ariaChecked: null,
+          ariaPressed: 1,
+          checked: true,
+          testId: '',
+        },
+        { tag: 'button', password: 'no', value: 'never given' },
+        { tag: 'past the payload' },
+      ],
+      generation: 1234.5,
+    })
 
     const read = await readFrames(tab, frames, BOUND)
 
@@ -212,7 +215,9 @@ describe('one page read per frame, and one more call, a lookup by its own ref, f
       ['b', { password: false, value: '', ariaChecked: null, checked: true }],
       ['c', { tag: 'button' }],
     ])
-    expect(read.frames).toEqual([{ nodes: 3, matched: 2, reached: true, failed: false }])
+    expect(read.frames).toEqual([
+      { nodes: 3, matched: 2, reached: true, failed: false, generation: 1234.5 },
+    ])
   })
 
   it('says for each frame how many nodes it had and how many were matched', async () => {
@@ -228,6 +233,7 @@ describe('one page read per frame, and one more call, a lookup by its own ref, f
       matched: i === 0 ? frame.nodes.length - 1 : frame.nodes.length,
       reached: true,
       failed: false,
+      generation: expect.any(Number),
     })))
     expect(read.facts.has(keyOf(frames, 'button', 'Item 0'))).toBe(false)
     expect(read.facts.get(keyOf(frames, 'button', 'Item 1'))?.tag).toBe('button')

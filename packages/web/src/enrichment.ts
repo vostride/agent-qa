@@ -13,6 +13,7 @@ import {
   coerceString,
   coerceStrings,
   coerceText,
+  finiteNumber,
 } from './coerce.js'
 import { readFrame } from './page/read-frame.js'
 import type { ReadFramePayload } from './page/read-frame.js'
@@ -64,6 +65,9 @@ interface FrameReadCount {
   failed: boolean
   // The lookups by a node's own ref, present when the frame made any.
   lookups?: number
+  // The frame's document as its read gave it; absent when the frame was not reached, its read
+  // failed or the value was no finite number.
+  generation?: number
 }
 
 export interface FramesRead {
@@ -193,10 +197,14 @@ export async function readFrames(
       count.failed = true
       return count
     }
-    if (!Array.isArray(raw)) return count
-    const length = Math.min(raw.length, frame.nodes.length)
+    if (typeof raw !== 'object' || raw === null) return count
+    const generation = finiteNumber(Reflect.get(raw, 'generation'))
+    if (generation !== undefined) count.generation = generation
+    const records: unknown = Reflect.get(raw, 'records')
+    if (!Array.isArray(records)) return count
+    const length = Math.min(records.length, frame.nodes.length)
     for (let i = 0; i < length; i++) {
-      const record: unknown = raw[i]
+      const record: unknown = records[i]
       if (typeof record !== 'object' || record === null) continue
       facts.set(frame.nodes[i].key, factsOf(record))
       count.matched++
@@ -209,7 +217,10 @@ export async function readFrames(
       try {
         const own: unknown = await page.getByRef(String(node.ref))
           .evaluate(readFrame, { nodes: [], handed: true }, lookupBound)
-        const record: unknown = Array.isArray(own) ? own[0] : undefined
+        const records: unknown = typeof own === 'object' && own !== null
+          ? Reflect.get(own, 'records')
+          : undefined
+        const record: unknown = Array.isArray(records) ? records[0] : undefined
         if (typeof record === 'object' && record !== null) facts.set(node.key, factsOf(record))
       } catch {
         // A lookup that fails leaves its node unread, as any failed read does.

@@ -26,6 +26,10 @@ export function numberOr(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback
 }
 
+export function finiteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
 // A value read from a field, where the empty string is a value.
 export function coerceText(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined
