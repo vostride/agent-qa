@@ -28,7 +28,7 @@ type Turn = (screen: ScreenState) => ActionPlan
 
 function refFor(screen: ScreenState, name: string): Ref {
   const element = screen.elements.find((e) => e.name === name)
-  if (element === undefined) throw new Error(`"${name}" is not on the screen`)
+  if (element?.ref === undefined) throw new Error(`"${name}" is not on the screen`)
   return element.ref
 }
 

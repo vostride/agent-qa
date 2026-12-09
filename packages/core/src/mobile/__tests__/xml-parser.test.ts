@@ -477,7 +477,7 @@ describe('parseMobileSource → InterimNode[]', () => {
         timestamp: 0,
       })
       const entries = buildRefEntries(nodes, binding)
-      const muteRef = state.elements.find(e => e.name === 'Mute account')!.ref
+      const muteRef = state.elements.find(e => e.name === 'Mute account')!.ref!
       expect(entries[muteRef].role).toBe('button')
       expect(entries[muteRef].nativeType).toBe('XCUIElementTypeOther')
       expect(entries[muteRef].bounds).toEqual({ x: 31, y: 715, width: 340, height: 43 })
@@ -601,7 +601,7 @@ describe('buildRefEntries (execute-time lastRefs reconstruction)', () => {
 
     // Resolve the Email textbox through its minted ref and check the `lastRefs` entry shape.
     const emailEl = state.elements.find(e => e.name === 'Email')!
-    const emailEntry = entries[emailEl.ref]
+    const emailEntry = entries[emailEl.ref!]
     expect(emailEntry.role).toBe('textbox')
     expect(emailEntry.name).toBe('Email')
     expect(emailEntry).not.toHaveProperty('nth')
@@ -622,7 +622,7 @@ describe('buildRefEntries (execute-time lastRefs reconstruction)', () => {
     })
 
     const entries = buildRefEntries(nodes, binding)
-    const submitRefs = state.elements.filter(e => e.name === 'Submit').map(e => e.ref)
+    const submitRefs = state.elements.filter(e => e.name === 'Submit').map(e => e.ref!)
     expect(submitRefs).toHaveLength(2)
     // Duplicates differ by their node, never by a position.
     for (const ref of submitRefs) {
@@ -632,7 +632,7 @@ describe('buildRefEntries (execute-time lastRefs reconstruction)', () => {
     expect(entries[submitRefs[0]].bounds).toEqual({ x: 0, y: 0, width: 500, height: 100 })
     expect(entries[submitRefs[1]].bounds).toEqual({ x: 0, y: 100, width: 500, height: 100 })
 
-    const cancelRef = state.elements.find(e => e.name === 'Cancel')!.ref
+    const cancelRef = state.elements.find(e => e.name === 'Cancel')!.ref!
     expect(entries[cancelRef]).not.toHaveProperty('nth')
   })
 
@@ -653,8 +653,8 @@ describe('buildRefEntries (execute-time lastRefs reconstruction)', () => {
     })
 
     const entries = buildRefEntries(nodes, binding)
-    const bodyRef = state.elements.find(e => e.name === 'Body')!.ref
-    const headingRef = state.elements.find(e => e.name === 'Heading')!.ref
+    const bodyRef = state.elements.find(e => e.name === 'Body')!.ref!
+    const headingRef = state.elements.find(e => e.name === 'Heading')!.ref!
     expect(entries[bodyRef].editable).toBe(true)
     expect('editable' in entries[headingRef]).toBe(false)
     expect(state.elements.find(e => e.name === 'Body')!.state.editable).toBe(true)
@@ -949,7 +949,7 @@ describe('the Android input type', () => {
       coordSpace: 'viewport',
       timestamp: 0,
     })
-    return buildRefEntries(nodes, binding)[state.elements.find((e) => e.name === 'Field')!.ref]
+    return buildRefEntries(nodes, binding)[state.elements.find((e) => e.name === 'Field')!.ref!]
   }
 
   it('an EditText with input-type="1048577" carries inputType 1048577', () => {

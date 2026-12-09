@@ -709,7 +709,7 @@ describe('AndroidPlatformAdapter', () => {
       expect(state.tree).toContain('button "Create issue"')
       // Builder-minted ref carries the bounds from the interim node into refMap.
       const issueEl = state.elements.find(e => e.name === 'Create issue')!
-      expect(state.refMap[issueEl.ref].bounds).toEqual({ x: 1, y: 2, width: 3, height: 4 })
+      expect(state.refMap[issueEl.ref!].bounds).toEqual({ x: 1, y: 2, width: 3, height: 4 })
       expect(state.metadata.captureMode).toBe('textOnly')
     })
 
@@ -780,7 +780,7 @@ describe('AndroidPlatformAdapter', () => {
       const signInEl = state.elements.find(e => e.name === 'Sign In')
       expect(signInEl).toBeDefined()
 
-      const result = await adapter.execute({ type: 'tap', ref: signInEl!.ref })
+      const result = await adapter.execute({ type: 'tap', ref: signInEl!.ref! })
       expect(result.success).toBe(true)
 
       expect(mockDriver.action).toHaveBeenCalledWith('pointer', { parameters: { pointerType: 'touch' } })
@@ -812,7 +812,7 @@ describe('AndroidPlatformAdapter', () => {
       mockDriver.$ = vi.fn(async (selector: string) =>
         selector === '//*[@focused="true"]' ? mockElement : noMatch) as any
 
-      const result = await adapter.execute({ type: 'fill', ref: usernameEl!.ref, text: 'test', clearMode: 'replace', submit: false })
+      const result = await adapter.execute({ type: 'fill', ref: usernameEl!.ref!, text: 'test', clearMode: 'replace', submit: false })
       expect(result.success).toBe(true)
       expect(result.metadata).toEqual({
         fillReread: { expected: 'test', actual: 'test' },
@@ -845,7 +845,7 @@ describe('AndroidPlatformAdapter', () => {
         return missingOption
       }) as any
 
-      const result = await adapter.execute({ type: 'nativeSelect', ref: spinnerEl!.ref, value: 'High' })
+      const result = await adapter.execute({ type: 'nativeSelect', ref: spinnerEl!.ref!, value: 'High' })
 
       expect(result.success).toBe(true)
       expect(mockDriver.$).toHaveBeenCalledWith('android=new UiSelector().text("High")')
@@ -870,7 +870,7 @@ describe('AndroidPlatformAdapter', () => {
         return textMiss
       }) as any
 
-      const result = await adapter.execute({ type: 'nativeSelect', ref: spinnerEl!.ref, value: 'High' })
+      const result = await adapter.execute({ type: 'nativeSelect', ref: spinnerEl!.ref!, value: 'High' })
 
       expect(result.success).toBe(true)
       expect(mockDriver.$).toHaveBeenCalledWith('android=new UiSelector().description("High")')
@@ -883,7 +883,7 @@ describe('AndroidPlatformAdapter', () => {
       const state = await adapter.observe()
       const buttonEl = state.elements.find(e => e.name === 'Sign In')
 
-      const result = await adapter.execute({ type: 'nativeSelect', ref: buttonEl!.ref, value: 'High' })
+      const result = await adapter.execute({ type: 'nativeSelect', ref: buttonEl!.ref!, value: 'High' })
 
       expect(result.success).toBe(false)
       expect(result.error).toContain('nativeSelect only supports native Android picker/dropdown/list controls')
@@ -917,7 +917,7 @@ describe('AndroidPlatformAdapter', () => {
       const checkboxEl = state.elements.find(e => e.name === 'Remember me')
       expect(checkboxEl).toBeDefined()
 
-      const result = await adapter.execute({ type: 'longpress', ref: checkboxEl!.ref, duration: 2000 })
+      const result = await adapter.execute({ type: 'longpress', ref: checkboxEl!.ref!, duration: 2000 })
       expect(result.success).toBe(true)
 
       expect(mockDriver._pointerAction.pause).toHaveBeenCalledWith(2000)
@@ -930,7 +930,7 @@ describe('AndroidPlatformAdapter', () => {
       const state = await adapter.observe()
       const checkboxEl = state.elements.find(e => e.name === 'Remember me')
 
-      await adapter.execute({ type: 'longpress', ref: checkboxEl!.ref })
+      await adapter.execute({ type: 'longpress', ref: checkboxEl!.ref! })
       expect(mockDriver._pointerAction.pause).toHaveBeenCalledWith(1000)
     })
   })
@@ -1147,8 +1147,8 @@ describe('AndroidPlatformAdapter', () => {
       const state = await adapter.observe()
       expect(state.url).toBe('https://web.example.test')
       const submit = state.elements.find(e => e.name === 'Submit')
-      expect(submit).toBeDefined()
-      return submit!.ref
+      expect(submit?.ref).toBeDefined()
+      return submit!.ref!
     }
 
     async function expectWhite(buf: Buffer | Uint8Array | undefined): Promise<void> {
@@ -1198,7 +1198,7 @@ describe('AndroidPlatformAdapter', () => {
       mockDriver.takeScreenshot.mockResolvedValue(png.toString('base64'))
       mockDriver._pointerAction.perform.mockRejectedValueOnce(new Error('touch failed'))
 
-      const result = await adapter.execute({ type: 'tap', ref: signIn!.ref })
+      const result = await adapter.execute({ type: 'tap', ref: signIn!.ref! })
 
       expect(result.success).toBe(false)
       expect(result.screenshot).toBeInstanceOf(Buffer)
@@ -1216,7 +1216,7 @@ describe('AndroidPlatformAdapter', () => {
 
       const state = await adapter.observe()
       const el = state.elements.find(e => e.name === 'Sign In')
-      const result = await adapter.execute({ type: 'tap', ref: el!.ref })
+      const result = await adapter.execute({ type: 'tap', ref: el!.ref! })
 
       expect(result.success).toBe(false)
       expect(result.error).toBe('touch failed')

@@ -653,7 +653,7 @@ describe('IOSPlatformAdapter', () => {
       expect(state.tree).toContain('button "Report account" [ref=')
 
       const mute = state.elements.find(e => e.name === 'Mute account')!
-      const result = await adapter.execute({ type: 'tap', ref: mute.ref })
+      const result = await adapter.execute({ type: 'tap', ref: mute.ref! })
       expect(result.success).toBe(true)
       // 31 + 340/2 = 201, 715 + 43/2 = 736.5 → 737
       expect(mockDriver._pointerAction.move).toHaveBeenCalledWith({ x: 201, y: 737 })
@@ -682,7 +682,7 @@ describe('IOSPlatformAdapter', () => {
       const logInEl = state.elements.find(e => e.name === 'Log In')
       expect(logInEl).toBeDefined()
 
-      const result = await adapter.execute({ type: 'tap', ref: logInEl!.ref })
+      const result = await adapter.execute({ type: 'tap', ref: logInEl!.ref! })
       expect(result.success).toBe(true)
 
       expect(mockDriver.action).toHaveBeenCalledWith('pointer', { parameters: { pointerType: 'touch' } })
@@ -712,7 +712,7 @@ describe('IOSPlatformAdapter', () => {
       await adapter.setup({ platform: 'ios' })
       const state = await adapter.observe()
       const logIn = state.elements.find(e => e.name === 'Log In')
-      const result = await adapter.execute({ type: 'tap', ref: logIn!.ref })
+      const result = await adapter.execute({ type: 'tap', ref: logIn!.ref! })
       expect(result.success).toBe(true)
       expect(chainSteps()).toEqual(['move', 'down', 'pause:100', 'up'])
       expect(mockDriver._pointerAction.move).toHaveBeenCalledWith({ x: 195, y: 345 })
@@ -730,7 +730,7 @@ describe('IOSPlatformAdapter', () => {
       await adapter.setup({ platform: 'ios' })
       const state = await adapter.observe()
       const logIn = state.elements.find(e => e.name === 'Log In')
-      const result = await adapter.execute({ type: 'doubleTap', ref: logIn!.ref })
+      const result = await adapter.execute({ type: 'doubleTap', ref: logIn!.ref! })
       expect(result.success).toBe(true)
       expect(chainSteps()).toEqual(['move', 'down', 'up', 'pause:50', 'down', 'up'])
     })
@@ -755,7 +755,7 @@ describe('IOSPlatformAdapter', () => {
         getActiveElement: vi.fn().mockResolvedValue({ 'element-6066-11e4-a52e-4f735a1b0f2d': 'email' }),
       })
 
-      const result = await adapter.execute({ type: 'fill', ref: emailEl!.ref, text: 'user@test.com', clearMode: 'replace', submit: false })
+      const result = await adapter.execute({ type: 'fill', ref: emailEl!.ref!, text: 'user@test.com', clearMode: 'replace', submit: false })
       expect(result.success).toBe(true)
       expect(mockElement.setValue).toHaveBeenCalledWith('user@test.com')
       expect(result.metadata).toEqual({ fillVerdict: { verb: 'fill', verdict: 'unverified' } })
@@ -780,7 +780,7 @@ describe('IOSPlatformAdapter', () => {
       }
       mockDriver.$ = vi.fn().mockResolvedValue(pickerWheel)
 
-      const result = await adapter.execute({ type: 'nativeSelect', ref: pickerWheelEl!.ref, value: 'March' })
+      const result = await adapter.execute({ type: 'nativeSelect', ref: pickerWheelEl!.ref!, value: 'March' })
 
       expect(result.success).toBe(true)
       expect(pickerWheel.setValue).toHaveBeenCalledWith('March')
@@ -804,7 +804,7 @@ describe('IOSPlatformAdapter', () => {
       }
       mockDriver.$$ = vi.fn().mockResolvedValue([firstWheel, secondWheel])
 
-      const result = await adapter.execute({ type: 'nativeSelect', ref: wheelRefs[1].ref, value: '2027' })
+      const result = await adapter.execute({ type: 'nativeSelect', ref: wheelRefs[1].ref!, value: '2027' })
 
       expect(result.success).toBe(true)
       expect(firstWheel.setValue).not.toHaveBeenCalled()
@@ -824,7 +824,7 @@ describe('IOSPlatformAdapter', () => {
       }
       mockDriver.$$ = vi.fn().mockResolvedValue([pickerWheel])
 
-      const result = await adapter.execute({ type: 'nativeSelect', ref: pickerEl!.ref, value: 'March' })
+      const result = await adapter.execute({ type: 'nativeSelect', ref: pickerEl!.ref!, value: 'March' })
 
       expect(result.success).toBe(true)
       expect(mockDriver.$$).toHaveBeenCalledWith('-ios class chain:**/XCUIElementTypePickerWheel')
@@ -842,7 +842,7 @@ describe('IOSPlatformAdapter', () => {
         { setValue: vi.fn() },
       ])
 
-      const result = await adapter.execute({ type: 'nativeSelect', ref: pickerEl!.ref, value: 'March' })
+      const result = await adapter.execute({ type: 'nativeSelect', ref: pickerEl!.ref!, value: 'March' })
 
       expect(result.success).toBe(false)
       expect(result.error).toContain('multiple iOS picker wheels')
@@ -854,7 +854,7 @@ describe('IOSPlatformAdapter', () => {
       const state = await adapter.observe()
       const buttonEl = state.elements.find(e => e.name === 'Log In')
 
-      const result = await adapter.execute({ type: 'nativeSelect', ref: buttonEl!.ref, value: 'March' })
+      const result = await adapter.execute({ type: 'nativeSelect', ref: buttonEl!.ref!, value: 'March' })
 
       expect(result.success).toBe(false)
       expect(result.error).toContain('nativeSelect only supports native iOS picker wheels')
@@ -889,7 +889,7 @@ describe('IOSPlatformAdapter', () => {
       const switchEl = state.elements.find(e => e.name === 'Stay signed in')
       expect(switchEl).toBeDefined()
 
-      const result = await adapter.execute({ type: 'longpress', ref: switchEl!.ref, duration: 2000 })
+      const result = await adapter.execute({ type: 'longpress', ref: switchEl!.ref!, duration: 2000 })
       expect(result.success).toBe(true)
 
       expect(mockDriver._pointerAction.pause).toHaveBeenCalledWith(2000)
@@ -902,7 +902,7 @@ describe('IOSPlatformAdapter', () => {
       const state = await adapter.observe()
       const switchEl = state.elements.find(e => e.name === 'Stay signed in')
 
-      await adapter.execute({ type: 'longpress', ref: switchEl!.ref })
+      await adapter.execute({ type: 'longpress', ref: switchEl!.ref! })
       expect(mockDriver._pointerAction.pause).toHaveBeenCalledWith(1000)
     })
   })
@@ -1357,7 +1357,7 @@ describe('IOSPlatformAdapter', () => {
 
       const state = await adapter.observe()
       const el = state.elements.find(e => e.name === 'Log In')
-      const result = await adapter.execute({ type: 'tap', ref: el!.ref })
+      const result = await adapter.execute({ type: 'tap', ref: el!.ref! })
 
       expect(result.success).toBe(false)
       expect(result.error).toBe('touch failed')

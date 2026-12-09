@@ -256,7 +256,7 @@ describe('the WebView observer names fields by label and never observes typed or
     const name = state.elements.find((e) => e.name === 'Name')!
     const comments = state.elements.find((e) => e.name === 'Comments')!
     expect(name.ref).not.toBe(comments.ref)
-    expect(state.refMap[name.ref].bounds).not.toEqual(state.refMap[comments.ref].bounds)
+    expect(state.refMap[name.ref!].bounds).not.toEqual(state.refMap[comments.ref!].bounds)
   })
 
   it('two empty unlabelled fields are both kept', async () => {

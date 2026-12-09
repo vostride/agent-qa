@@ -39,7 +39,9 @@ function elementFor(screen: ScreenState, name: string): Element {
 }
 
 function refFor(screen: ScreenState, name: string): Ref {
-  return elementFor(screen, name).ref
+  const ref = elementFor(screen, name).ref
+  if (ref === undefined) throw new Error(`"${name}" is not on the screen`)
+  return ref
 }
 
 function act(action: ActionPlan['action'], stepComplete: boolean, reasoning: string): ActionPlan {
@@ -174,7 +176,7 @@ describe.skipIf(!LIVE)('Settings rows and switches under desiredState on a live 
         const control = darkThemeSwitch(screen)
         if (control === undefined) throw new Error('The Dark theme switch is not on screen; its original state could not be restored')
         if (control.state.checked !== restore.original) {
-          const tapped = await adapter.execute({ type: 'tap', ref: control.ref })
+          const tapped = await adapter.execute({ type: 'tap', ref: control.ref! })
           if (!tapped.success) throw new Error(`Restoring the Dark theme switch failed: ${tapped.error ?? 'no error text'}`)
           const after = darkThemeChecked(await adapter.observe())
           if (after !== restore.original) throw new Error(`The Dark theme switch reads ${String(after)} after restoring, not ${String(restore.original)}`)
