@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { asRef } from '../primitives/ref'
 import type { CompletedRunHandoff } from '../handoff/completed-run-handoff'
-import type { ElementInfo, ElementState } from '../screen/element-info'
+import type { ElementHierarchy, ElementInfo, ElementState } from '../screen/element-info'
 import type { ScreenState } from '../screen/screen-state'
 import { screenIdentityHash, screenStateHash } from '../determinism/screen-hash'
 import { sha256hex } from '../determinism/sha256'
@@ -25,10 +25,12 @@ function makeState(options: {
   attributes?: Record<string, string>
   refMapOrder?: 'button-first' | 'link-first'
   button?: ButtonFacts
+  hierarchies?: [ElementHierarchy | undefined, ElementHierarchy | undefined]
 } = {}): ScreenState {
   const scrollOffsetY = options.scrollOffsetY ?? 0
   const attributes = options.attributes ?? { id: 'checkout', class: 'primary' }
   const { state: buttonState, ...buttonFacts } = options.button ?? {}
+  const [buttonHierarchy, linkHierarchy] = options.hierarchies ?? [undefined, undefined]
   const buttonBounds = { x: 10, y: 10, width: 80, height: 20 }
   const linkBounds = { x: 10, y: 140, width: 80, height: 20 }
   const buttonElementBounds = { bounds: buttonBounds, center: { x: 50, y: 20 } }
@@ -52,6 +54,7 @@ function makeState(options: {
         labels: { ariaLabel: 'Checkout' },
         attributes,
         ...buttonFacts,
+        ...(buttonHierarchy === undefined ? {} : { hierarchy: buttonHierarchy }),
       },
       {
         ref: linkRef,
@@ -63,6 +66,7 @@ function makeState(options: {
         state: { enabled: true, focused: false, visible: true },
         labels: { title: 'Terms' },
         attributes: { href: '/terms' },
+        ...(linkHierarchy === undefined ? {} : { hierarchy: linkHierarchy }),
       },
     ],
     refMap,
@@ -186,4 +190,47 @@ describe('the newer facts of an element', () => {
       expect(screenIdentityHash(makeState({ button: facts }))).toBe(screenIdentityHash(makeState()))
     },
   )
+})
+
+describe('the index links of an element', () => {
+  const refLinks: [ElementHierarchy, ElementHierarchy] = [
+    { childRefs: [linkRef] },
+    { parentRef: buttonRef },
+  ]
+  const bothLinks: [ElementHierarchy, ElementHierarchy] = [
+    { childRefs: [linkRef], childIndices: [1] },
+    { parentRef: buttonRef, parentIndex: 0 },
+  ]
+  const indexLinksOnly: [ElementHierarchy, ElementHierarchy] = [
+    { childIndices: [1] },
+    { parentIndex: 0 },
+  ]
+
+  it('a state whose elements carry index links hashes as the same state without them', () => {
+    expect(screenStateHash(makeState({ hierarchies: bothLinks })))
+      .toBe(screenStateHash(makeState({ hierarchies: refLinks })))
+  })
+
+  it('a hierarchy that holds index links and no ref link hashes as an absent hierarchy', () => {
+    expect(screenStateHash(makeState({ hierarchies: indexLinksOnly })))
+      .toBe(screenStateHash(makeState()))
+  })
+
+  it('a hierarchy with ref links serializes as before, whether or not it also holds index links', () => {
+    const plain = canonicalOf(makeState())
+    const withRefLinks = canonicalOf(makeState({ hierarchies: refLinks }))
+    const withEmpty = canonicalOf(makeState({ hierarchies: [{}, undefined] }))
+
+    expect(withRefLinks).not.toBe(plain)
+    expect(withRefLinks).toContain(`${FIELD}1${FIELD}hierarchy${FIELD}`)
+    expect(canonicalOf(makeState({ hierarchies: bothLinks }))).toBe(withRefLinks)
+    expect(withEmpty).not.toBe(plain)
+  })
+
+  it('keeps the identity hash of a state when index links are added', () => {
+    expect(screenIdentityHash(makeState({ hierarchies: bothLinks })))
+      .toBe(screenIdentityHash(makeState({ hierarchies: refLinks })))
+    expect(screenIdentityHash(makeState({ hierarchies: indexLinksOnly })))
+      .toBe(screenIdentityHash(makeState()))
+  })
 })

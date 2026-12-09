@@ -2,7 +2,7 @@ import type { BoundingBox } from '../primitives/bounding-box'
 import { asRef } from '../primitives/ref'
 import type { Ref } from '../primitives/ref'
 import type { ElementBounds } from '../screen/element-bounds'
-import type { ElementInfo } from '../screen/element-info'
+import type { ElementHierarchy, ElementInfo } from '../screen/element-info'
 import type { ScreenState } from '../screen/screen-state'
 import { sha256hex } from './sha256'
 
@@ -124,6 +124,12 @@ function serializeNewerFacts(element: ElementInfo): string[] {
   ])]
 }
 
+function holdsIndexLinksOnly(hierarchy: ElementHierarchy): boolean {
+  return (hierarchy.parentIndex !== undefined || hierarchy.childIndices !== undefined)
+    && hierarchy.parentRef === undefined
+    && hierarchy.childRefs === undefined
+}
+
 function serializeElement(element: ElementInfo): string {
   return record('element', [
     text(element.ref),
@@ -148,7 +154,8 @@ function serializeElement(element: ElementInfo): string {
       optionalString(element.labels.placeholder),
       optionalString(element.labels.title),
     ]),
-    element.hierarchy === undefined
+    // The index links stay outside the hash, so a state hashes the same with or without them.
+    element.hierarchy === undefined || holdsIndexLinksOnly(element.hierarchy)
       ? '0'
       : `1${FIELD}${record('hierarchy', [
         optionalRef(element.hierarchy.parentRef),

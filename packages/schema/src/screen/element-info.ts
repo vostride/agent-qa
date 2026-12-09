@@ -35,6 +35,10 @@ export interface ElementLabels {
 export interface ElementHierarchy {
   parentRef?: Ref
   childRefs?: Ref[]
+  // Places in the same state's elements[], on states built from this version on; the ref links
+  // beside them are present where both ends have a ref.
+  parentIndex?: number
+  childIndices?: number[]
 }
 
 export interface ElementInfo {
