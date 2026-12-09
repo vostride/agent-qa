@@ -1,4 +1,4 @@
-import type { Action, BindingOutcomeMeta } from '@vostride/agent-qa-schema'
+import type { Action, BindingOutcome, BindingOutcomeMeta } from '@vostride/agent-qa-schema'
 
 import type { PlatformAdapter } from '../adapter/platform.js'
 import {
@@ -9,7 +9,7 @@ import {
 import { redactSecretValue } from '../secrets.js'
 import type { CtrlStaleBindingVerdict } from './dispatch.js'
 import { observe } from './observe.js'
-import type { CtrlDispatchContext, CtrlStaleBinding, CtrlStaleBindingReason } from './status.js'
+import type { CtrlDispatchContext, CtrlStaleBinding } from './status.js'
 
 // The proposal is matched on the observation it is returned with, never on another.
 export async function observeStaleBinding(
@@ -35,7 +35,7 @@ export async function observeStaleBinding(
 }
 
 export function staleBindingBlock(
-  outcome: CtrlStaleBindingReason,
+  outcome: BindingOutcome,
   ref: string,
   proposal: BindingProposal,
 ): BindingOutcomeMeta {

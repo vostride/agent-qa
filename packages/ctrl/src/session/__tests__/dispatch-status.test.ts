@@ -125,7 +125,8 @@ describe("the adapter's own blocks decide a refusal", () => {
 
     expect(dispatched).toStrictEqual({
       status: 'refused',
-      reason: 'binding-changed',
+      reason: 'stale-ref',
+      cause: 'binding-changed',
       ...loop,
       result: adapterResult,
       error: 'The element under e1 changed',
@@ -135,27 +136,6 @@ describe("the adapter's own blocks decide a refusal", () => {
       },
     })
     expect(fake.calls).toStrictEqual(['execute', 'observe'])
-  })
-
-  it('refuses a stale observation as the adapter reported it, with no observe', async () => {
-    const adapterResult = {
-      success: false,
-      error: 'The screen changed after it was observed',
-      metadata: { binding: { outcome: 'stale-observation', ref: 'e1', inputSent: false } },
-    }
-    const fake = makeFakeAdapter({ executeResult: adapterResult })
-    const session = createCtrlSession(fake.adapter)
-
-    const dispatched = await session.dispatch(click, { decidedBy: 'agent-qa-loop' })
-
-    expect(dispatched).toStrictEqual({
-      status: 'refused',
-      reason: 'stale-observation',
-      ...loop,
-      result: adapterResult,
-      error: 'The screen changed after it was observed',
-    })
-    expect(fake.calls).toStrictEqual(['execute'])
   })
 
   it('refuses a fill the adapter refused before typing', async () => {
@@ -678,7 +658,9 @@ describe('the raw read of an assertValue stays inside', () => {
       error: 'The page went away',
       metadata: { binding: { outcome: 'frame-detached', ref: 'e1', inputSent: false } },
     }
-    const session = createCtrlSession(makeFakeAdapter({ executeResult: adapterResult }).adapter)
+    const fresh = makeScreenState()
+    const fake = makeFakeAdapter({ executeResult: adapterResult, observeResults: [fresh] })
+    const session = createCtrlSession(fake.adapter)
     const { outcomes, recorder } = recording()
     const assertValue = { type: 'assertValue', source: 'url', op: 'isDefined' } as Action
 
@@ -686,12 +668,18 @@ describe('the raw read of an assertValue stays inside', () => {
 
     expect(dispatched).toStrictEqual({
       status: 'refused',
-      reason: 'frame-detached',
+      reason: 'stale-ref',
+      cause: 'frame-detached',
       ...loop,
       result: adapterResult,
       error: 'The page went away',
+      staleBinding: {
+        observation: { id: 'o1', state: fresh, hash: screenIdentityHash(fresh), settled: false },
+        proposal: { kind: 'unknown' },
+      },
     })
     expect(outcomes).toStrictEqual([])
+    expect(fake.calls).toStrictEqual(['execute', 'observe'])
   })
 })
 

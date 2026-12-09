@@ -150,6 +150,7 @@ export type {
   CtrlStaleBinding,
   CtrlStaleBindingReason,
   CtrlStaleBindingResult,
+  CtrlStaleRefCause,
 } from './session/status.js'
 export {
   SecretStore,

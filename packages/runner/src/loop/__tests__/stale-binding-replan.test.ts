@@ -570,8 +570,8 @@ const refusedAs = (outcome: AdapterBindingOutcome): ActionResult => ({
   metadata: { binding: { outcome, ref: PRIOR_NEXT, inputSent: false } },
 })
 
-describe('a binding the adapter finds lost or changed goes to one planning turn', () => {
-  it.each(['binding-lost', 'binding-changed'] as const)(
+describe('a ref the adapter finds stale goes to one planning turn', () => {
+  it.each(['binding-lost', 'binding-changed', 'stale-observation', 'frame-detached'] as const)(
     'after %s sends nothing more and plans once on the observation the dispatch returned',
     async (outcome) => {
       const log: string[] = []
@@ -603,32 +603,6 @@ describe('a binding the adapter finds lost or changed goes to one planning turn'
       })
       expect(result.evidence?.subActions[1]?.grounding?.usedProposedRef).toBe(true)
       expect(result.status).toBe('passed')
-    },
-  )
-
-  it.each(['stale-observation', 'frame-detached'] as const)(
-    'leaves %s to the ordinary failure context, with no fresh observation and no block',
-    async (outcome) => {
-      const log: string[] = []
-      const a = adapter(PRIOR, FRESH, [refusedAs(outcome), OK])
-      const planner = recordingPlanner([clickNext, clickFreshNext], log)
-      const result = await run(a, planner, { session: loggedSession(createCtrlSession(a), log) })
-
-      const firstPlan = log.indexOf('plan')
-      const sentAt = log.indexOf('dispatch', firstPlan)
-      const replan = log.indexOf('plan', firstPlan + 1)
-      expect(log.slice(sentAt + 1, replan)).toEqual(['screenshot', 'observe'])
-      expect(planner.turns[1]!.context.staleBinding).toBeUndefined()
-      expect(planner.turns[1]!.context.failureContext).toBe(
-        `Sub-action 1 failed: ${outcome}: ref ${PRIOR_NEXT}; nothing was sent\n`
-          + `Failed action: {"type":"click","ref":"${PRIOR_NEXT}"}\n`
-          + 'Adapt your approach — try a different element or strategy.',
-      )
-      expect(result.evidence?.subActions[0]?.result.metadata?.['binding']).toEqual({
-        outcome,
-        ref: PRIOR_NEXT,
-        inputSent: false,
-      })
     },
   )
 })
