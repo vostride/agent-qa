@@ -117,3 +117,34 @@ describe('strictMatch', () => {
       .toEqual({ kind: 'resolved', ref: asRef('e1') })
   })
 })
+
+function elementWithNoRef(role: string, name: string): ElementInfo {
+  return {
+    noRef: 'zero-size',
+    role,
+    name,
+    nameNormalized: tidyName(name).toLowerCase(),
+    state: { enabled: true, focused: false, visible: true },
+    labels: {},
+    attributes: {},
+  }
+}
+
+describe('strictMatch with an element that has no ref', () => {
+  it('is absent when the only element that matches has no ref', () => {
+    const elements = [element('e1', 'textbox', 'Email'), elementWithNoRef('button', 'Save')]
+
+    expect(strictMatch({ role: 'button', name: 'Save' }, elements))
+      .toEqual<StrictMatchResult>({ kind: 'absent' })
+  })
+
+  it('is not-unique with a count of two when a second element matches', () => {
+    const withRef = [elementWithNoRef('button', 'Save'), element('e2', 'button', 'Save')]
+    const withNone = [elementWithNoRef('button', 'Save'), elementWithNoRef('button', 'Save')]
+
+    expect(strictMatch({ role: 'button', name: 'Save' }, withRef))
+      .toEqual<StrictMatchResult>({ kind: 'not-unique', count: 2 })
+    expect(strictMatch({ role: 'button', name: 'Save' }, withNone))
+      .toEqual<StrictMatchResult>({ kind: 'not-unique', count: 2 })
+  })
+})

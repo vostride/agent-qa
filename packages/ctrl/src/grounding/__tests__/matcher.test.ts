@@ -251,3 +251,31 @@ describe('matchDescriptor — repeated labels and stray positions', () => {
       .toEqual<MatchResult>(resolved)
   })
 })
+
+function elementWithNoRef(role: string, nameNormalized: string): ElementInfo {
+  return {
+    noRef: 'no-pointer-input',
+    role,
+    name: nameNormalized,
+    nameNormalized,
+    state: { enabled: true, focused: false, visible: true },
+    labels: {},
+    attributes: {},
+  }
+}
+
+describe('matchDescriptor — an element with no ref', () => {
+  it('answers no-match when the only element that matches has no ref', () => {
+    const elements = [element('e1', 'link', 'help'), elementWithNoRef('button', 'save')]
+
+    expect(match({ descriptor: { role: 'button', nameNormalized: 'save' }, elements }))
+      .toEqual<MatchResult>({ kind: 'no-match' })
+  })
+
+  it('answers ambiguous when a second element that matches has a ref, with only that ref', () => {
+    const elements = [elementWithNoRef('button', 'save'), element('e2', 'button', 'save')]
+
+    expect(match({ descriptor: { role: 'button', nameNormalized: 'save' }, elements }))
+      .toEqual<MatchResult>({ kind: 'ambiguous', candidates: [asRef('e2')] })
+  })
+})
