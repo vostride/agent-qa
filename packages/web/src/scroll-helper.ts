@@ -1,11 +1,15 @@
-// A ref that does not resolve or is in a child frame scrolls nothing; the swipe reads `unknown`.
+// A scroll's container is found through the session's entry for its ref, by the native ref the
+// session stored. A ref with no entry, a container in a child frame, and one no longer on the page
+// scroll nothing; the swipe reads `unknown`.
 
 import type { Page } from 'playwright-core'
 import type { Ref } from '@vostride/agent-qa-schema'
 import { coerceBounds } from './coerce.js'
-import { ElementResolver } from './element-resolver.js'
+import { locatorOf } from './element-resolver.js'
 import { scrollContainer } from './page/scroll-container.js'
-import type { RefMap } from './types.js'
+import type { RefEntry } from './types.js'
+
+export type EntryOf = (ref: string) => RefEntry | undefined
 
 export interface ScrollResult {
   bounds: { x: number; y: number; width: number; height: number } | null
@@ -49,16 +53,16 @@ function scrollResultOf(raw: unknown): ScrollResult {
 
 export async function scrollWithRef(
   page: Page,
-  lastRefs: RefMap,
+  entryOf: EntryOf,
   ref: Ref,
   deltaX: number,
   deltaY: number,
   scrollAxis: 'horizontal' | 'vertical',
 ): Promise<ScrollResult> {
-  const entry = lastRefs[ref]
-  if (entry !== undefined && entry.frame !== '') return NOT_FOUND
+  const entry = entryOf(ref)
+  if (entry === undefined || entry.frame !== '') return NOT_FOUND
   try {
-    const locator = new ElementResolver(page, lastRefs).resolve(ref)
+    const locator = locatorOf(page, entry)
     if ((await locator.count()) === 0) return NOT_FOUND
     const raw: unknown = await locator.evaluate(
       scrollContainer,

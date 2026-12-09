@@ -19,8 +19,7 @@ import {
   type TargetVisibility,
 } from '@vostride/agent-qa-ctrl'
 import type { Fill, Scroll, Ref } from '@vostride/agent-qa-schema'
-import { scrollWithRef } from './scroll-helper.js'
-import type { RefMap } from './types.js'
+import { scrollWithRef, type EntryOf } from './scroll-helper.js'
 import { numberOr } from './coerce.js'
 import { readValueOrText } from './page/field-value.js'
 import { frameAnswers } from './page/liveness.js'
@@ -298,16 +297,16 @@ async function probeOnScreen(page: Page, target: string, pending: PendingFrames)
   return combine(states)
 }
 
-// Visibility is the DOM probe's answer: no snapshot is taken and no ref is minted, so `lastRefs`
-// stays bound to the pre-compound observation.
-export function buildScrollPrimitives(page: Page, lastRefs: RefMap, magnitude: number): ScrollPrimitives {
+// Visibility is the DOM probe's answer: no snapshot is taken and no ref is issued, so the session's
+// entries stay as the pre-compound observation left them.
+export function buildScrollPrimitives(page: Page, entryOf: EntryOf, magnitude: number): ScrollPrimitives {
   const pending: PendingFrames = new WeakMap()
   return {
     async swipeOnce(direction: Direction, ref?: Ref): Promise<SwipeSignal> {
       const { dx, dy, axis } = deltaFor(direction, magnitude)
       if (ref) {
         // A ref that does not resolve moves nothing and carries no offsets: the signal is unknown.
-        const scrolled = await scrollWithRef(page, lastRefs, ref, dx, dy, axis)
+        const scrolled = await scrollWithRef(page, entryOf, ref, dx, dy, axis)
         if (scrolled.scrolledContainer !== 'notFound') await settle(page)
         return swipeSignalFromOffsets(direction, scrolled.offsets)
       }
@@ -329,13 +328,13 @@ export function buildScrollPrimitives(page: Page, lastRefs: RefMap, magnitude: n
 }
 
 // The gesture itself succeeds; the outcome rides `metadata.scrollUntilVisible`.
-export async function runWebScrollCompound(page: Page, lastRefs: RefMap, action: Scroll): Promise<ActionResult> {
+export async function runWebScrollCompound(page: Page, entryOf: EntryOf, action: Scroll): Promise<ActionResult> {
   const viewport = page.viewportSize() ?? { width: 1280, height: 720 }
   const horizontal = action.direction === 'left' || action.direction === 'right'
 
   if (action.mode === 'untilVisible') {
     const magnitude = horizontal ? viewport.width : viewport.height
-    const primitives = buildScrollPrimitives(page, lastRefs, magnitude)
+    const primitives = buildScrollPrimitives(page, entryOf, magnitude)
     const { meta } = await runUntilVisibleLoop(primitives, {
       target: action.text,
       direction: action.direction,
@@ -348,7 +347,7 @@ export async function runWebScrollCompound(page: Page, lastRefs: RefMap, action:
 
   const factor = action.amount === 'halfPage' ? 0.5 : 1
   const magnitude = Math.round((horizontal ? viewport.width : viewport.height) * factor)
-  const primitives = buildScrollPrimitives(page, lastRefs, magnitude)
+  const primitives = buildScrollPrimitives(page, entryOf, magnitude)
 
   if (action.amount === 'toEnd') {
     const { meta } = await runToEndScroll(primitives, action.direction, action.ref)

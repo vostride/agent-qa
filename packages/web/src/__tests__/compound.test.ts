@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { WebPlatformAdapter } from '../adapter.js'
 import { buildScrollPrimitives, runWebScrollCompound } from '../compound-web.js'
-import type { RefMap } from '../types.js'
+import type { RefEntry } from '../types.js'
 import { hideAgentQaElements, restoreAgentQaElements } from '../page/overlays.js'
 
 // The overlay pair answers one fixed generation, so every observation is of one known document.
@@ -309,8 +309,8 @@ describe('WebPlatformAdapter compound behaviors', () => {
     // A page whose evaluate answers the settle, whose evaluateHandle answers the no-ref
     // wheel's scroller snapshot (the handle's evaluate returns the pointer chain, here the document
     // scroller alone: one `doc` entry before the wheel, the next after), and whose `getByRef`
-    // locator answers scrollWithRef: the container ref resolves through ElementResolver, then
-    // count() and evaluate(fn, [dx, dy, axis]).
+    // locator answers scrollWithRef: the container ref's entry resolves through `getByRef` on its
+    // native ref, then count() and evaluate(fn, [dx, dy, axis]).
     function signalPage(opts: { doc?: Offsets[]; container?: unknown[]; count?: number }) {
       const docReads = [...(opts.doc ?? [])]
       const containerResults = [...(opts.container ?? [])]
@@ -348,7 +348,11 @@ describe('WebPlatformAdapter compound behaviors', () => {
       return { page, log, container }
     }
 
-    const refs: RefMap = { e7: { nativeRef: 'e12', role: 'list', name: 'Results', frame: '' } }
+    const results: RefEntry = {
+      page: 1, attempt: 0, frame: '', observation: 1, nativeRef: 'e12', role: 'list', name: 'Results',
+    }
+    const refs = (ref: string): RefEntry | undefined => (ref === 'e7' ? results : undefined)
+    const noEntry = (): RefEntry | undefined => undefined
     const container = (before: number, after: number, max: number) => ({
       bounds: null,
       scrolledContainer: 'element',
@@ -402,7 +406,7 @@ describe('WebPlatformAdapter compound behaviors', () => {
           { x: 0, y: 0, maxX: 0, maxY: 0 }, { x: 0, y: 0, maxX: 0, maxY: 0 },
         ],
       })
-      const p = buildScrollPrimitives(page as never, {} as RefMap, 720)
+      const p = buildScrollPrimitives(page as never, noEntry, 720)
       expect(await p.swipeOnce('down')).toBe('moved')
       expect(await p.swipeOnce('down')).toBe('at-boundary')
       expect(await p.swipeOnce('down')).toBe('unknown')
@@ -413,7 +417,7 @@ describe('WebPlatformAdapter compound behaviors', () => {
       // No snapshot, or no observed wheel event, proves nothing.
       const blind = signalPage({ doc: [] })
       blind.page.evaluateHandle.mockRejectedValueOnce(new Error('navigated'))
-      const q = buildScrollPrimitives(blind.page as never, {} as RefMap, 720)
+      const q = buildScrollPrimitives(blind.page as never, noEntry, 720)
       expect(await q.swipeOnce('down')).toBe('unknown')
       expect(await q.swipeOnce('down')).toBe('unknown')
       expect(blind.page.mouse.wheel).toHaveBeenCalledTimes(2)
@@ -427,7 +431,7 @@ describe('WebPlatformAdapter compound behaviors', () => {
           { x: 0, y: 1440, maxX: 0, maxY: 1440 }, { x: 0, y: 1440, maxX: 0, maxY: 1440 },
         ],
       })
-      const result = await runWebScrollCompound(page as never, {} as RefMap, {
+      const result = await runWebScrollCompound(page as never, noEntry, {
         type: 'scroll', mode: 'direction', direction: 'down', amount: 'toEnd', retryOpposite: true,
       } as never)
       expect(result.metadata?.scrollUntilVisible).toEqual({ swipes: 3, reversedOnce: false, outcome: 'found', endedBy: 'boundary' })
@@ -436,7 +440,7 @@ describe('WebPlatformAdapter compound behaviors', () => {
 
     it('direction mode is one wheel gesture even with retryOpposite and an unknown signal', async () => {
       const { page } = signalPage({ doc: [] })
-      const result = await runWebScrollCompound(page as never, {} as RefMap, {
+      const result = await runWebScrollCompound(page as never, noEntry, {
         type: 'scroll', mode: 'direction', direction: 'down', amount: 'page', retryOpposite: true,
       } as never)
       expect(page.mouse.wheel).toHaveBeenCalledTimes(1)
@@ -447,7 +451,7 @@ describe('WebPlatformAdapter compound behaviors', () => {
       const doc: Offsets[] = []
       for (let i = 0; i < 3; i += 1) doc.push({ x: 0, y: i * 100, maxX: 0, maxY: 5000 }, { x: 0, y: (i + 1) * 100, maxX: 0, maxY: 5000 })
       const { page } = signalPage({ doc })
-      const result = await runWebScrollCompound(page as never, {} as RefMap, {
+      const result = await runWebScrollCompound(page as never, noEntry, {
         type: 'scroll', mode: 'untilVisible', text: 'Footer link', direction: 'down', maxSwipes: 3, retryOpposite: false,
       } as never)
       expect(page.mouse.wheel.mock.calls).toEqual([[0, 720], [0, 720], [0, 720]])

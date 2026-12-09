@@ -297,7 +297,8 @@ describe('Integration: WebPlatformAdapter lifecycle', () => {
 
   it('direction scroll with a container ref scrolls inside the element getByRef resolves to, not mouse.wheel', async () => {
     await adapter.setup({ platform: 'web' })
-    await adapter.observe()
+    const state = await adapter.observe()
+    const item = state.elements.find(e => e.role === 'listitem' && e.name === 'Fast performance')
 
     mockMouseMoveFn.mockClear()
     mockMouseWheelFn.mockClear()
@@ -307,9 +308,8 @@ describe('Integration: WebPlatformAdapter lifecycle', () => {
     located.nth = vi.fn().mockReturnValue(located)
     mockRefLocatorFn.mockReturnValue(located)
     mockLocatorEvaluateFn.mockResolvedValue({ bounds: null, scrolledContainer: 'element', scrolled: true, offsets: { before: 0, after: 720, max: 2000 } })
-    adapter['lastRefs']['e1'] = { nativeRef: 'e12', role: 'listitem', name: 'Item 1', frame: '' }
 
-    const result = await adapter.execute({ type: 'scroll', mode: 'direction', direction: 'down', amount: 'page', retryOpposite: false, ref: asRef('e1') })
+    const result = await adapter.execute({ type: 'scroll', mode: 'direction', direction: 'down', amount: 'page', retryOpposite: false, ref: asRef(item!.ref!) })
 
     expect(result.success).toBe(true)
     expect(mockPage.getByRef).toHaveBeenCalledWith('e12')
