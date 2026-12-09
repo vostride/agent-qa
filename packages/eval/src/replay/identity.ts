@@ -21,7 +21,7 @@ function resolveTarget(
   // resolveActionAnchorKey precedent (runner planner.ts). Identity keys on this, never the ref.
   const ordinal = elements
     .filter(candidate => candidate.role === element.role && candidate.nameNormalized === element.nameNormalized)
-    .findIndex(candidate => candidate.ref === element.ref)
+    .findIndex(candidate => candidate === element || candidate.ref === ref)
   if (ordinal < 0) return undefined
   return { role: element.role, nameNormalized: element.nameNormalized, ordinal }
 }

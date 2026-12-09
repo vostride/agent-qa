@@ -20,6 +20,10 @@ export interface ElementState {
 // 'not-read': the page read did not reach a value the element can hold; 'withheld': a password.
 export type ValueStatus = 'not-read' | 'withheld'
 
+// Why an element has no ref: its box has no width or height, it takes no pointer input, or the
+// snapshot gave no box to tell.
+export type NoRefReason = 'zero-size' | 'no-pointer-input' | 'unknown'
+
 export interface SelectedOption {
   label: string
   value: string
@@ -47,7 +51,9 @@ export interface ElementInfo {
    * identity is role + nameNormalized plus a same-screen ordinal derived from
    * elements[] order at match time, never stored or reused across runs.
    */
-  ref: Ref
+  ref?: Ref
+  // Present exactly when `ref` is absent.
+  noRef?: NoRefReason
   role: string
   // App-observed data.
   name: string

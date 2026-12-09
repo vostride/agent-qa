@@ -186,7 +186,9 @@ function renderScreenRegion(screenState: ScreenState, anchor: Anchor): string {
   const anchorIndex = matchingElementIndex(screenState, anchor)
   const indexByRef = new Map<string, number>()
   elements.forEach((element, index) => {
-    if (!indexByRef.has(element.ref)) indexByRef.set(element.ref, index)
+    if (element.ref !== undefined && !indexByRef.has(element.ref)) {
+      indexByRef.set(element.ref, index)
+    }
   })
   const region = new Map<number, ScreenRegionElement & { screenIndex: number }>()
 

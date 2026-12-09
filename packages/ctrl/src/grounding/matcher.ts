@@ -68,8 +68,8 @@ export function matchDescriptor(input: DescriptorMatchInput): MatchResult {
   const survivors = firstNonEmptyRung(descriptor.role, nameNormalized, elements)
   if (survivors.length === 0) return { kind: 'no-match' }
 
-  // No position selects.
-  if (survivors.length === 1) return { kind: 'resolved', ref: survivors[0].ref }
+  // No position selects; a sole survivor with no ref is no match.
+  if (survivors.length === 1) return resolvedOrNoMatch(survivors[0])
 
   // Two or more survivors: try hierarchy disambiguation, else stay ambiguous.
   if (prior !== undefined) {
@@ -78,10 +78,19 @@ export function matchDescriptor(input: DescriptorMatchInput): MatchResult {
     const disambiguated = survivors.filter((candidate) =>
       chainsEqual(ancestorChain(candidate, structure), priorChain),
     )
-    if (disambiguated.length === 1) return { kind: 'resolved', ref: disambiguated[0].ref }
+    if (disambiguated.length === 1) return resolvedOrNoMatch(disambiguated[0])
   }
 
-  return { kind: 'ambiguous', candidates: survivors.map((element) => element.ref) }
+  // A survivor with no ref still counts toward the ambiguity; only present refs are candidates.
+  const candidates: Ref[] = []
+  for (const element of survivors) {
+    if (element.ref !== undefined) candidates.push(element.ref)
+  }
+  return { kind: 'ambiguous', candidates }
+}
+
+function resolvedOrNoMatch(element: ElementInfo): MatchResult {
+  return element.ref === undefined ? { kind: 'no-match' } : { kind: 'resolved', ref: element.ref }
 }
 
 // A pre-normalized `nameNormalized` passes untouched; a raw `name` is normalized once.

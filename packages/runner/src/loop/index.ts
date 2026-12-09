@@ -2932,7 +2932,7 @@ function judgeStatedTargets(
     if (stated === undefined || typeof ref !== 'string') continue
     const element = elements.find((candidate) => candidate.ref === ref)
     if (element === undefined) continue
-    const refusal = judgeLane(lane, stated, element, elements, scrub, readValue)
+    const refusal = judgeLane(lane, ref, stated, element, elements, scrub, readValue)
     if (refusal !== undefined) return refusal
   }
   return undefined
@@ -2940,6 +2940,7 @@ function judgeStatedTargets(
 
 function judgeLane(
   lane: StatedTargetLane,
+  ref: string,
   stated: StatedTarget,
   element: ElementInfo,
   elements: readonly ElementInfo[],
@@ -2973,7 +2974,7 @@ function judgeLane(
   }
   return {
     message: renderTargetMismatch({
-      lane, ref: element.ref, stated: statedIdentity, observed: observedIdentity, reasons,
+      lane, ref, stated: statedIdentity, observed: observedIdentity, reasons,
     }),
     block,
   }

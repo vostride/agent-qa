@@ -63,7 +63,7 @@ const elementHierarchySchema = z.looseObject({
 })
 
 const elementInfoSchema = z.looseObject({
-  ref: z.string(),
+  ref: z.string().optional(),
   role: z.string(),
   name: z.string(),
   nameNormalized: z.string(),
