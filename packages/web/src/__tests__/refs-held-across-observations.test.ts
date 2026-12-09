@@ -342,6 +342,22 @@ describe('a held ref while its element lives in its document', () => {
     expect(await rowClicks(web)).toEqual(['Sync'])
   })
 
+  it('after cleanup, a setup on the same adapter object observes its first screen from e1', async () => {
+    const web = await open(ROWS_PAGE)
+    const first = refsOf(await web.observe())
+    await onRows(web, 'rerenderRows')
+    const second = refsOf(await web.observe())
+    expect(Math.max(...second.map(numberOf))).toBeGreaterThan(first.length)
+
+    await web.cleanup()
+    await web.setup({ platform: 'web', browser: { name: 'chromium', headless: true } })
+    await web.getPage()!.setContent(ROWS_PAGE)
+    const again = refsOf(await web.observe())
+
+    expect(again).toEqual(first)
+    expect(again).toEqual(again.map((_, i) => `e${String(i + 1)}`))
+  })
+
   it("after a member's leaks are undone a ref issued before still reaches its element, and a new element takes a higher number", async () => {
     const web = await open(ARCHIVE_PAGE)
     const page = web.getPage()!

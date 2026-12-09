@@ -5,7 +5,12 @@ import { join } from 'node:path'
 import { SecretStore } from '@vostride/agent-qa-ctrl'
 import { createRemoteRefusalMemory } from '@vostride/agent-qa-ctrl/adapter'
 import type { ActionsFor, PlatformConfig, RemoteBrowserConfig } from '@vostride/agent-qa-ctrl/adapter'
-import { InfrastructureOutcomeSchema, remoteLabel } from '@vostride/agent-qa-schema'
+import {
+  InfrastructureOutcomeSchema,
+  readBindingOutcomeMeta,
+  remoteLabel,
+} from '@vostride/agent-qa-schema'
+import type { ScreenState } from '@vostride/agent-qa-schema'
 import { chromium } from 'playwright-core'
 import type { Browser, Page } from 'playwright-core'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -49,6 +54,16 @@ interface Scene {
 // What a page script reads; the package's tsconfig has no DOM lib.
 interface PageGlobals {
   localStorage: { setItem(name: string, value: string): void }
+  document: { addEventListener(type: string, listener: () => void, capture: boolean): void }
+  __clicks: string[]
+}
+
+function refsOf(state: ScreenState): string[] {
+  return state.elements.flatMap((element) => (element.ref === undefined ? [] : [element.ref]))
+}
+
+function numberOf(ref: string): number {
+  return Number(ref.slice(1))
 }
 
 describe('a fresh attempt on a live remote session', () => {
@@ -175,6 +190,71 @@ describe('a fresh attempt on a live remote session', () => {
   function cookieNames(cookies: ReadonlyArray<{ name: string }>): string[] {
     return cookies.map((cookie) => cookie.name)
   }
+
+  // Records every click the page receives from here on.
+  async function recordClicks(page: Page): Promise<void> {
+    await page.evaluate(() => {
+      const globals = globalThis as unknown as PageGlobals
+      globals.__clicks = []
+      globals.document.addEventListener('click', () => globals.__clicks.push('click'), true)
+    })
+  }
+
+  function askRef(state: ScreenState): string {
+    const ask = state.elements.find((element) => element.name === 'Ask a name')
+    if (ask?.ref === undefined) throw new Error('the observation holds no Ask a name button')
+    return ask.ref
+  }
+
+  // The reused default context is reset in place, and the service's own page stays open in it.
+  const contextKinds: RemoteKind[] = [
+    'a CDP browser in a new context',
+    'a CDP browser in its reused default context',
+  ]
+
+  it.each(contextKinds)(
+    'on %s refuses a ref from before the attempt as a new document, and the new page receives no click',
+    async (kind) => {
+      const { remote } = await sceneOn(kind)
+      const adapter = await connected(remote)
+      const held = askRef(await adapter.observe())
+
+      expect(await adapter.startFreshAttempt()).toEqual({ ok: true, sessionReplaced: false })
+      await act(adapter, { type: 'navigate', to: 'url', url: pages.url('/') })
+      const fresh = pageOf(adapter)
+      await recordClicks(fresh)
+      const result = await adapter.execute({ type: 'click', ref: held } as never)
+
+      expect(result.success).toBe(false)
+      expect(readBindingOutcomeMeta(result)).toEqual({
+        outcome: 'stale-observation',
+        ref: held,
+        inputSent: false,
+      })
+      expect(await fresh.evaluate(() => (globalThis as unknown as PageGlobals).__clicks)).toEqual(
+        [],
+      )
+    },
+    CELL_TIMEOUT_MS,
+  )
+
+  it.each(contextKinds)(
+    'on %s numbers every element of the first observation after the attempt above every ref issued before it',
+    async (kind) => {
+      const { remote } = await sceneOn(kind)
+      const adapter = await connected(remote)
+      const before = refsOf(await adapter.observe())
+
+      expect(await adapter.startFreshAttempt()).toEqual({ ok: true, sessionReplaced: false })
+      await act(adapter, { type: 'navigate', to: 'url', url: pages.url('/') })
+      const after = refsOf(await adapter.observe())
+
+      expect(before.length).toBeGreaterThan(0)
+      expect(after).toHaveLength(before.length)
+      expect(Math.min(...after.map(numberOf))).toBeGreaterThan(Math.max(...before.map(numberOf)))
+    },
+    CELL_TIMEOUT_MS,
+  )
 
   const kinds: RemoteKind[] = ['a Playwright server', 'a CDP browser in a new context']
 
