@@ -2,6 +2,7 @@
 
 import { normalizeAccessibleName } from '@vostride/agent-qa-schema'
 import type { ElementInfo, Ref } from '@vostride/agent-qa-schema'
+import { structureOf, type ElementStructure } from './structure.js'
 
 // A pre-normalized `nameNormalized` passes untouched, so a legitimate trailing digit survives.
 export interface DescriptorInput {
@@ -41,18 +42,10 @@ export type MatchResult =
 /** A structural ancestor-chain link: role + nameNormalized, ref-free. */
 type ChainLink = string
 
-function ancestorChain(start: ElementInfo, elements: readonly ElementInfo[]): ChainLink[] {
-  const chain: ChainLink[] = []
-  const seen = new Set<string>()
-  let parentRef = start.hierarchy?.parentRef
-  while (parentRef !== undefined && !seen.has(parentRef)) {
-    seen.add(parentRef)
-    const parent = elements.find((element) => element.ref === parentRef)
-    if (parent === undefined) break
-    chain.push(`${parent.role}\0${parent.nameNormalized}`)
-    parentRef = parent.hierarchy?.parentRef
-  }
-  return chain
+function ancestorChain(start: ElementInfo, structure: ElementStructure): ChainLink[] {
+  return structure
+    .ancestorsOf(start)
+    .map((ancestor) => `${ancestor.role}\0${ancestor.nameNormalized}`)
 }
 
 function chainsEqual(a: ChainLink[], b: ChainLink[]): boolean {
@@ -80,9 +73,10 @@ export function matchDescriptor(input: DescriptorMatchInput): MatchResult {
 
   // Two or more survivors: try hierarchy disambiguation, else stay ambiguous.
   if (prior !== undefined) {
-    const priorChain = ancestorChain(prior.target, prior.elements)
+    const priorChain = ancestorChain(prior.target, structureOf(prior.elements))
+    const structure = structureOf(elements)
     const disambiguated = survivors.filter((candidate) =>
-      chainsEqual(ancestorChain(candidate, elements), priorChain),
+      chainsEqual(ancestorChain(candidate, structure), priorChain),
     )
     if (disambiguated.length === 1) return { kind: 'resolved', ref: disambiguated[0].ref }
   }

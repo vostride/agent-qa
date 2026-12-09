@@ -129,6 +129,37 @@ export const screenConformanceCases: ScreenConformanceCase[] = [
     },
   },
   {
+    name: 'hierarchy: index links agree with ref links',
+    run(make) {
+      const { state } = buildScreenState(toBuildInput(make()))
+      const { elements } = state
+      for (const element of elements) {
+        const parentIndex = element.hierarchy?.parentIndex
+        const parent = parentIndex === undefined ? undefined : elements[parentIndex]
+        if (parentIndex !== undefined && parent === undefined) {
+          throw new Error(`parentIndex ${parentIndex} of ${element.ref} is outside elements[]`)
+        }
+        if (parent?.ref !== element.hierarchy?.parentRef) {
+          throw new Error(
+            `parent of ${element.ref}: index link reaches ${String(parent?.ref)}, ref link is ${String(element.hierarchy?.parentRef)}`,
+          )
+        }
+        const childIndices = element.hierarchy?.childIndices ?? []
+        const children = childIndices.map((index) => elements[index])
+        if (children.some((child) => child === undefined)) {
+          throw new Error(`a child index of ${element.ref} is outside elements[]`)
+        }
+        const byIndex = children.map((child) => child.ref).join(',')
+        const byRef = (element.hierarchy?.childRefs ?? []).join(',')
+        if (byIndex !== byRef) {
+          throw new Error(
+            `children of ${element.ref}: index links reach [${byIndex}], ref links are [${byRef}]`,
+          )
+        }
+      }
+    },
+  },
+  {
     name: 'state derivations: defaults applied; no optional state keys fabricated',
     run(make) {
       const input = make()

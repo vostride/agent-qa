@@ -166,6 +166,24 @@ describe('buildScreenState — hierarchy', () => {
     expect(state.elements[0].hierarchy?.parentRef).toBeUndefined()
   })
 
+  it('links a parent and its two children by index beside their refs', () => {
+    const { state } = buildScreenState(
+      makeInput([
+        { role: 'link', name: 'Help' },
+        { role: 'list', name: 'Cart' },
+        { role: 'button', name: 'Add', parentIndex: 1 },
+        { role: 'button', name: 'Remove', parentIndex: 1 },
+      ]),
+    )
+
+    expect(state.elements.map((element) => element.hierarchy)).toEqual([
+      undefined,
+      { childRefs: [asRef('e3'), asRef('e4')], childIndices: [2, 3] },
+      { parentRef: asRef('e2'), parentIndex: 1 },
+      { parentRef: asRef('e2'), parentIndex: 1 },
+    ])
+  })
+
   it('omits hierarchy entirely for elements with no links', () => {
     const { state } = buildScreenState(makeInput([{ role: 'button', name: 'Solo' }]))
     expect(state.elements[0].hierarchy).toBeUndefined()
