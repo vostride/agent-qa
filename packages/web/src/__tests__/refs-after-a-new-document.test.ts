@@ -1,10 +1,11 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Page } from 'playwright-core'
 import { createCtrlSession } from '@vostride/agent-qa-ctrl'
 import type { ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import type { Action, ScreenState } from '@vostride/agent-qa-schema'
 import { asRef } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
+import { readFrame } from '../page/read-frame.js'
 import type { SessionRefs } from '../session-refs.js'
 import {
   letterPage,
@@ -12,8 +13,27 @@ import {
   startRefPages,
   type HostPage,
   type ListPage,
+  type NestedFramePage,
   type RefPages,
 } from './fixtures/ref-pages.js'
+
+// While `on`, the reader keys every child frame as it keys a frame behind an iframe node with no
+// native ref: local to its snapshot. Chromium listed no such frame in any page tried.
+const unnamedFrames = vi.hoisted(() => ({ on: false }))
+
+vi.mock('../tree-reader.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../tree-reader.js')>()
+  const local = (key: string): string => (unnamedFrames.on && key !== '' ? `~${key}` : key)
+  return {
+    ...actual,
+    listFrameNodes: (snapshot: unknown) =>
+      actual.listFrameNodes(snapshot).map(frame => ({ ...frame, key: local(frame.key) })),
+    readSnapshotTree: (...args: Parameters<typeof actual.readSnapshotTree>) => {
+      const read = actual.readSnapshotTree(...args)
+      return { ...read, frameKeys: read.frameKeys.map(local) }
+    },
+  }
+})
 
 let pages: RefPages
 let adapter: WebPlatformAdapter | undefined
@@ -27,6 +47,8 @@ afterAll(async () => {
 }, 60_000)
 
 afterEach(async () => {
+  vi.restoreAllMocks()
+  unnamedFrames.on = false
   await adapter?.cleanup()
   adapter = undefined
 }, 60_000)
@@ -56,17 +78,25 @@ async function openHost(): Promise<WebPlatformAdapter> {
   return web
 }
 
-function buttonRef(state: ScreenState, name: string): string {
-  const ref = state.elements.find(e => e.role === 'button' && e.name === name)?.ref
-  if (ref === undefined) throw new Error(`the observation holds no ${name} button with a ref`)
+function refOf(state: ScreenState, role: string, name: string): string {
+  const ref = state.elements.find(e => e.role === role && e.name === name)?.ref
+  if (ref === undefined) throw new Error(`the observation holds no ${role} ${name} with a ref`)
   return ref
 }
 
-function nativeRefOf(web: WebPlatformAdapter, ref: string): string {
+function buttonRef(state: ScreenState, name: string): string {
+  return refOf(state, 'button', name)
+}
+
+function entryOf(web: WebPlatformAdapter, ref: string) {
   const { sessionRefs } = web as unknown as { sessionRefs: SessionRefs }
-  const nativeRef = sessionRefs.entryOf(ref)?.nativeRef
-  if (nativeRef === undefined) throw new Error(`the session holds no entry for ${ref}`)
-  return nativeRef
+  const entry = sessionRefs.entryOf(ref)
+  if (entry === undefined) throw new Error(`the session holds no entry for ${ref}`)
+  return entry
+}
+
+function nativeRefOf(web: WebPlatformAdapter, ref: string): string {
+  return entryOf(web, ref).nativeRef
 }
 
 function click(web: WebPlatformAdapter, ref: string) {
@@ -441,5 +471,176 @@ describe('a held ref after the page changes its URL or its document', () => {
 
     expectRefused(result, 'stale-observation', pay)
     expect(await page.title()).toBe('host')
+  }, 60_000)
+})
+
+function fill(web: WebPlatformAdapter, ref: string, text: string) {
+  return web.execute({ type: 'fill', ref: asRef(ref), text, clearMode: 'replace', submit: false })
+}
+
+async function openNested(): Promise<WebPlatformAdapter> {
+  const web = await open('/nest')
+  await web.getPage()!
+    .frameLocator('iframe').frameLocator('iframe').frameLocator('iframe')
+    .getByRole('button', { name: 'Level 3' })
+    .waitFor()
+  return web
+}
+
+async function openNoteHost(): Promise<WebPlatformAdapter> {
+  const web = await open('/note-host')
+  await web.getPage()!.frameLocator('#note-frame').getByRole('textbox', { name: 'Note' }).waitFor()
+  return web
+}
+
+function noteValue(page: Page): Promise<string> {
+  return page.frame({ url: /\/note$/ })!.getByRole('textbox', { name: 'Note' }).inputValue()
+}
+
+describe('a held ref inside a frame', () => {
+  it('is refused as a detached frame after its iframe was removed', async () => {
+    const web = await openHost()
+    const page = web.getPage()!
+    const pay = buttonRef(await web.observe(), 'Pay')
+
+    await page.evaluate(() => { (globalThis as unknown as HostPage).removeInner() })
+    const result = await click(web, pay)
+
+    expectRefused(result, 'frame-detached', pay)
+    expect(await page.title()).toBe('host')
+  }, 60_000)
+
+  it("is refused as a detached frame after its iframe was replaced by a new iframe element, and the new iframe's button acts through its own ref", async () => {
+    const web = await openHost()
+    const page = web.getPage()!
+    const pay = buttonRef(await web.observe(), 'Pay')
+
+    await page.evaluate(() => { (globalThis as unknown as HostPage).replaceInner() })
+    await page.frameLocator('#inner').getByRole('button', { name: 'Pay' }).waitFor()
+    const result = await click(web, pay)
+
+    expectRefused(result, 'frame-detached', pay)
+    expect(await page.title()).toBe('host')
+
+    const fresh = buttonRef(await web.observe(), 'Pay')
+    const again = await click(web, fresh)
+
+    expect(again.success).toBe(true)
+    await expect.poll(() => page.title()).toBe('a')
+  }, 60_000)
+
+  it('is refused as a new document after its iframe reloaded itself', async () => {
+    const web = await openHost()
+    const page = web.getPage()!
+    const pay = buttonRef(await web.observe(), 'Pay')
+
+    const frame = page.frame({ url: /\/inner-a$/ })!
+    await Promise.all([
+      page.waitForEvent('framenavigated', { predicate: navigated => navigated === frame }),
+      frame.evaluate(() => {
+        (globalThis as unknown as { location: { reload(): void } }).location.reload()
+      }),
+    ])
+    await frame.getByRole('button', { name: 'Pay' }).waitFor()
+    const result = await click(web, pay)
+
+    expectRefused(result, 'stale-observation', pay)
+    expect(await page.title()).toBe('host')
+  }, 60_000)
+
+  it("in three nested frames, is refused after the innermost loaded a new document, while the middle frame's ref still acts", async () => {
+    const web = await openNested()
+    const page = web.getPage()!
+    const state = await web.observe()
+    const middle = buttonRef(state, 'Level 2')
+    const innermost = buttonRef(state, 'Level 3')
+
+    const middleFrame = page.frame({ url: /\/nest-2$/ })!
+    const innermostFrame = page.frame({ url: /\/nest-3$/ })!
+    await middleFrame.evaluate(
+      path => (globalThis as unknown as NestedFramePage).loadChild(path),
+      '/nest-3?second',
+    )
+    await innermostFrame.waitForURL(/\/nest-3\?second$/)
+    await innermostFrame.getByRole('button', { name: 'Level 3' }).waitFor()
+    const refused = await click(web, innermost)
+
+    expectRefused(refused, 'stale-observation', innermost)
+    expect(await page.title()).toBe('nest')
+
+    const result = await click(web, middle)
+
+    expect(result.success).toBe(true)
+    expect(result.metadata?.['binding']).toBeUndefined()
+    await expect.poll(() => page.title()).toBe('level-2')
+  }, 60_000)
+
+  it('in a frame keyed as one whose iframe node has no native ref, takes a fill right after its observation', async () => {
+    const web = await openNoteHost()
+    const page = web.getPage()!
+    unnamedFrames.on = true
+    const note = refOf(await web.observe(), 'textbox', 'Note')
+    expect(entryOf(web, note).frame.startsWith('~')).toBe(true)
+
+    const result = await fill(web, note, 'first')
+
+    expect(result.success).toBe(true)
+    expect(result.metadata?.['binding']).toBeUndefined()
+    expect(await noteValue(page)).toBe('first')
+  }, 60_000)
+
+  it("in a frame keyed as one whose iframe node has no native ref, is refused as a new document once the page was observed again, and the later observation's ref takes the fill", async () => {
+    const web = await openNoteHost()
+    const page = web.getPage()!
+    unnamedFrames.on = true
+    const note = refOf(await web.observe(), 'textbox', 'Note')
+    const later = refOf(await web.observe(), 'textbox', 'Note')
+    expect(later).not.toBe(note)
+
+    const refused = await fill(web, note, 'first')
+
+    expectRefused(refused, 'stale-observation', note)
+    expect(await noteValue(page)).toBe('')
+
+    const result = await fill(web, later, 'second')
+
+    expect(result.success).toBe(true)
+    expect(await noteValue(page)).toBe('second')
+  }, 60_000)
+
+  it("whose frame's page read failed at observe is refused once as a new document, and after another observation the frame's button acts through its new ref", async () => {
+    const web = await openHost()
+    const page = web.getPage()!
+    let readsRefused = 0
+    const byRef = page.getByRef.bind(page)
+    // The host has one child frame, and its page read is the one call through a ref that runs
+    // `readFrame` on a payload not handed to a single node.
+    vi.spyOn(page, 'getByRef').mockImplementation((ref) => {
+      const found = byRef(ref)
+      const evaluate = found.evaluate.bind(found)
+      vi.spyOn(found, 'evaluate').mockImplementation((fn, arg, options) => {
+        if (fn === readFrame && !Reflect.get(Object(arg), 'handed')) {
+          readsRefused++
+          return Promise.reject(new Error('Frame was detached'))
+        }
+        return evaluate(fn as never, arg, options)
+      })
+      return found
+    })
+
+    const unread = await web.observe()
+    vi.restoreAllMocks()
+    expect(readsRefused).toBe(1)
+    const pay = buttonRef(unread, 'Pay')
+    const result = await click(web, pay)
+
+    expectRefused(result, 'stale-observation', pay)
+    expect(await page.title()).toBe('host')
+
+    const fresh = buttonRef(await web.observe(), 'Pay')
+    const again = await click(web, fresh)
+
+    expect(again.success).toBe(true)
+    await expect.poll(() => page.title()).toBe('a')
   }, 60_000)
 })
