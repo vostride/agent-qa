@@ -26,7 +26,12 @@ import {
   selectWebPlace,
   writeAuthStateFiles,
 } from '@vostride/agent-qa-core'
-import { createCtrlSession, maskObservedValues, type CtrlSession } from '@vostride/agent-qa-ctrl'
+import {
+  bindAdapter,
+  maskObservedValues,
+  type CtrlBoundAdapter,
+  type CtrlSession,
+} from '@vostride/agent-qa-ctrl'
 import {
   VariableStore,
   interpolateVariables,
@@ -694,9 +699,8 @@ export class LiveSession {
   stepsExecuted = 0
   createdAt = 0
 
-  private adapter: PlatformAdapter | null = null
-  // Built beside the adapter, once per live session, so its observation ids never repeat.
-  private ctrlSession: CtrlSession | null = null
+  // The adapter with its session, built once per live session, so its observation ids never repeat.
+  private bound: CtrlBoundAdapter | null = null
   private planner: LLMPlanner | null = null
   private verifier: LLMVerifier | null = null
   private modelProfiles: { planner: DeclaredModelProfile; verifier: DeclaredModelProfile } | null = null
@@ -752,6 +756,14 @@ export class LiveSession {
     this.ended = new Promise<void>((resolve) => {
       this.resolveEnded = resolve
     })
+  }
+
+  private get adapter(): PlatformAdapter | null {
+    return this.bound?.adapter ?? null
+  }
+
+  private get ctrlSession(): CtrlSession | null {
+    return this.bound?.session ?? null
   }
 
   get modelName(): string {
@@ -1105,8 +1117,7 @@ export class LiveSession {
       } catch (err) {
         throw wrapAdapterSetupError(err, platform, platformConfig)
       }
-      this.adapter = adapter
-      this.ctrlSession = createCtrlSession(adapter)
+      this.bound = bindAdapter(adapter)
     } catch (err) {
       try {
         await adapter?.cleanup()
@@ -1232,8 +1243,7 @@ export class LiveSession {
           : { timeouts: { navigation: config.navigationTimeoutMs } }),
         ...(this.authState?.resolved === undefined ? {} : { authState: this.authState.resolved }),
       })
-      this.adapter = adapter
-      this.ctrlSession = createCtrlSession(adapter)
+      this.bound = bindAdapter(adapter)
 
       if (config.url) {
         const resolvedUrl = this.resolveSecrets(config.url)

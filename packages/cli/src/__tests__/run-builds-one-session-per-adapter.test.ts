@@ -13,18 +13,18 @@ import { assembleCliRun } from '../composition/run-assembly.js'
 import { closeTestRunRecords } from '../composition/__tests__/in-process-run-fixture.js'
 
 const composition = vi.hoisted(() => ({
-  createCtrlSession: undefined as unknown as ReturnType<typeof vi.fn>,
+  bindAdapter: undefined as unknown as ReturnType<typeof vi.fn>,
   buildMemberRunConfig: undefined as unknown as ReturnType<typeof vi.fn>,
   adapters: [] as unknown[],
 }))
 
 vi.mock('@vostride/agent-qa-agent-local', async (importOriginal) => {
   const real = await importOriginal<typeof import('@vostride/agent-qa-agent-local')>()
-  composition.createCtrlSession = vi.fn(real.createCtrlSession)
+  composition.bindAdapter = vi.fn(real.bindAdapter)
   composition.buildMemberRunConfig = vi.fn(real.buildMemberRunConfig)
   return {
     ...real,
-    createCtrlSession: composition.createCtrlSession,
+    bindAdapter: composition.bindAdapter,
     buildMemberRunConfig: composition.buildMemberRunConfig,
   }
 })
@@ -115,7 +115,7 @@ function modelAnswer(planning: boolean) {
 let root: string
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'agent-qa-one-session-'))
-  composition.createCtrlSession.mockClear()
+  composition.bindAdapter.mockClear()
   composition.buildMemberRunConfig.mockClear()
   composition.adapters.length = 0
   vi.stubEnv('AGENT_QA_LLM_MODEL', '')
@@ -306,7 +306,9 @@ async function run(door: 'direct' | 'suite', memberCount: number) {
 }
 
 function sessionsBuilt(): unknown[] {
-  return composition.createCtrlSession.mock.results.map((result) => result.value)
+  return composition.bindAdapter.mock.results.map(
+    (result) => (result.value as { session: unknown }).session,
+  )
 }
 
 function memberInputs(): { adapter: unknown; session?: unknown }[] {
@@ -341,13 +343,13 @@ describe('agent-qa run builds one session per adapter', () => {
 
   it('the session a run builds wraps the adapter that run created', async () => {
     for (const door of ['suite', 'direct'] as const) {
-      composition.createCtrlSession.mockClear()
+      composition.bindAdapter.mockClear()
       composition.buildMemberRunConfig.mockClear()
       composition.adapters.length = 0
       await run(door, 1)
       expect(composition.adapters).toHaveLength(1)
-      expect(composition.createCtrlSession).toHaveBeenCalledTimes(1)
-      expect(composition.createCtrlSession.mock.calls[0]![0]).toBe(composition.adapters[0])
+      expect(composition.bindAdapter).toHaveBeenCalledTimes(1)
+      expect(composition.bindAdapter.mock.calls[0]![0]).toBe(composition.adapters[0])
       expect(memberInputs()[0]!.adapter).toBe(composition.adapters[0])
     }
   })

@@ -96,7 +96,7 @@ import {
   buildSuiteMemberExecutor,
   registerAdapterLiveStream,
   computeRunConfigDigests,
-  createCtrlSession,
+  bindAdapter,
   createSuiteLifecycle,
   SUITE_LIFECYCLE_LANE,
   memoryToolGate,
@@ -106,7 +106,7 @@ import {
   resolveRunBuildOrdinal,
   resolveRunExecutionContext,
   toMemberTest,
-  type CtrlSession,
+  type CtrlBoundAdapter,
   type RunKnowledgeComposition,
   type RunSubscriberHandle,
   type SuiteMemberBinding,
@@ -3369,8 +3369,9 @@ export async function produceSuiteRunMembers(
     suite: SuiteDefinition
     suiteKey: string
     suiteConfig: RunSuiteConfig
-    // Built once beside the suite's adapter; every member's config carries it.
-    session: CtrlSession
+    // The suite's adapter with its session, built once when the adapter is created; every member's
+    // config carries both.
+    bound: CtrlBoundAdapter
     stepModelScope: StepModelScopeFactory
     modelProfiles: { planner: DeclaredModelProfile; verifier: DeclaredModelProfile }
     curationModelDeps: CurationTailModelDeps
@@ -3631,8 +3632,8 @@ export async function produceSuiteRunMembers(
             listDevicesHere: suiteDevicesHere,
           })
 
-    const adapter = await createPlatformAdapter(suitePlatform, suiteAdapterOptions)
-    const session = createCtrlSession(adapter)
+    const bound = bindAdapter(await createPlatformAdapter(suitePlatform, suiteAdapterOptions))
+    const adapter = bound.adapter
 
     const resolvedTarget = suite.target
       ? resolveTarget(config, suite.target)
@@ -3857,7 +3858,7 @@ export async function produceSuiteRunMembers(
       suite,
       suiteKey: suiteFile,
       suiteConfig,
-      session,
+      bound,
       stepModelScope,
       modelProfiles: { planner: plannerDeclared, verifier: verifierDeclared },
       curationModelDeps: { profile: plannerProfile, auth: plannerAuth },
@@ -4297,8 +4298,8 @@ export async function produceSuiteRunMembers(
           }
 
           const memberRunConfig = Object.assign(buildMemberRunConfig({
-            adapter: suiteConfig.adapter,
-            session: prepared.session,
+            adapter: prepared.bound.adapter,
+            session: prepared.bound.session,
             planner: suiteConfig.planner,
             verifier: suiteConfig.verifier,
             cache: suiteConfig.cache,
@@ -4797,7 +4798,7 @@ export async function produceDirectRunMembers(
     let currentPlatform: 'web' | 'android' | 'ios' | null = null
     let currentAdapterKey: string | null = null
     let adapter: import('@vostride/agent-qa-runner').PlatformAdapter | null = null
-    let session: CtrlSession | undefined
+    let bound: CtrlBoundAdapter | undefined
     let analyticsRunId: string | undefined
     let analyticsFilePath = filePath
     let analyticsPlatform: 'web' | 'android' | 'ios' | undefined
@@ -4992,15 +4993,15 @@ export async function produceDirectRunMembers(
                 listDevicesHere: directDevicesHere,
               })
 
-        adapter = await createPlatformAdapter(testPlatform, {
+        bound = bindAdapter(await createPlatformAdapter(testPlatform, {
           ...(input.hostOwnsSignals === true ? { hostOwnsSignals: true as const } : {}),
           connectionSecrets: runtimeSecrets.connectionSecretStore,
           ...(directSecretsFile === undefined ? {} : { secretsFile: directSecretsFile }),
           refusalMemory: directRefusalMemory,
           mask: singleRunMask,
           ...withPluginSessions(directPluginHost.sessionsFor(ctx.testIndex)),
-        })
-        session = createCtrlSession(adapter)
+        }))
+        adapter = bound.adapter
 
         const mergedBrowser = (mergedUse as Record<string, unknown>).browser as Record<string, unknown> | undefined
         const platformConfig = buildPlatformConfig(testPlatform, testResolvedDevice, testTimeoutsForSetup, mergedBrowser ?? config.use?.browser, (testMergedConfig as any).use?.logCapture ?? config.use?.logCapture, testMobileResolved, directRemotes.get(binding), testPrepared)
@@ -5274,8 +5275,8 @@ export async function produceDirectRunMembers(
       registerAdapterLiveStream(ctx, adapter ?? undefined)
 
       const memberRunConfig = Object.assign(buildMemberRunConfig({
-        adapter: adapter!,
-        session: session!,
+        adapter: bound!.adapter,
+        session: bound!.session,
         planner,
         verifier,
         cache: effectiveCacheEnabled ? actionCache : undefined,
