@@ -99,18 +99,12 @@ function makePage() {
     // check before dispatch read, and the element `getByRef` resolves to.
     locator: vi.fn().mockImplementation(() => locator),
     getByRef: vi.fn().mockImplementation(() => locator),
-    evaluateHandle: vi.fn().mockImplementation(async () => documentHandle()),
     context: vi.fn().mockImplementation(() => mockContext),
     bringToFront: vi.fn().mockResolvedValue(undefined),
   }
   return page
 }
 let mockPage: ReturnType<typeof makePage>
-
-// The observation's document handle: still the page's document, disposable.
-function documentHandle() {
-  return { evaluate: vi.fn().mockResolvedValue(true), dispose: vi.fn().mockResolvedValue(undefined) }
-}
 
 // Direct injection: page and context onto the private fields so the pins drive the execute switch
 // without a live browser. A cell that acts on a ref observes through the fake page first.

@@ -36,11 +36,6 @@ const mockLocator = {
   focus: vi.fn().mockResolvedValue(undefined),
 }
 
-// The observation's document handle: still the page's document, disposable.
-function documentHandle() {
-  return { evaluate: vi.fn().mockResolvedValue(true), dispose: vi.fn().mockResolvedValue(undefined) }
-}
-
 const mockPage = {
   goto: vi.fn().mockResolvedValue(undefined),
   keyboard: { press: vi.fn().mockResolvedValue(undefined) },
@@ -57,7 +52,6 @@ const mockPage = {
   screenshot: vi.fn().mockResolvedValue(Buffer.from('fake-screenshot')),
   addInitScript: vi.fn().mockResolvedValue(undefined),
   video: vi.fn().mockReturnValue(null),
-  evaluateHandle: vi.fn().mockImplementation(async () => documentHandle()),
   locator: vi.fn().mockReturnValue(mockLocator),
   getByRef: vi.fn().mockReturnValue(mockLocator),
   on: vi.fn().mockImplementation((event: string, cb: Function) => {
@@ -97,7 +91,6 @@ const mockPage2 = {
   screenshot: vi.fn().mockResolvedValue(Buffer.from('fake-screenshot-2')),
   addInitScript: vi.fn().mockResolvedValue(undefined),
   video: vi.fn().mockReturnValue(null),
-  evaluateHandle: vi.fn().mockImplementation(async () => documentHandle()),
   locator: vi.fn().mockReturnValue(mockLocator2),
   getByRef: vi.fn().mockReturnValue(mockLocator2),
   on: vi.fn().mockImplementation((event: string, cb: Function) => {
