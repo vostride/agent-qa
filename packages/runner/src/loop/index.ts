@@ -97,6 +97,7 @@ import type {
   CtrlSession,
   CtrlStaleBinding,
   CtrlStaleBindingResult,
+  CtrlStaleRefCause,
   CtrlStatus,
 } from '@vostride/agent-qa-ctrl'
 import { BINDING_LANES, type BindingProposal } from '@vostride/agent-qa-ctrl'
@@ -1444,8 +1445,10 @@ export async function executeStep(
         screenshot: true,
       },
     }
-    // A lost or changed binding comes back with the core's fresh observation; nothing is resent.
+    // A binding the adapter refuses, or a ref miss, comes back with the core's fresh
+    // observation; nothing is resent.
     let staleBinding: CtrlStaleBinding | undefined
+    let staleCause: CtrlStaleRefCause | undefined
     // Value-bearing evidence is masked before record through recordMask.
     if (gateForcedError !== undefined) {
       execResult = { success: false, error: gateForcedError }
@@ -1486,7 +1489,10 @@ export async function executeStep(
         if (abortResult) return abortResult
         throw err
       }
-      if ('staleBinding' in minted) staleBinding = minted.staleBinding
+      if ('staleBinding' in minted) {
+        staleBinding = minted.staleBinding
+        staleCause = staleRefCause(minted)
+      }
       execResult = minted.result
       execError = undefined
       coreStatus = minted.status
@@ -1593,7 +1599,10 @@ export async function executeStep(
         if (abortResult) return abortResult
         throw err
       }
-      if ('staleBinding' in read) staleBinding = read.staleBinding
+      if ('staleBinding' in read) {
+        staleBinding = read.staleBinding
+        staleCause = staleRefCause(read)
+      }
       execResult = read.result
       execError = read.error
       coreStatus = read.status
@@ -1627,7 +1636,10 @@ export async function executeStep(
         if (abortResult) return abortResult
         throw err
       }
-      if ('staleBinding' in stored) staleBinding = stored.staleBinding
+      if ('staleBinding' in stored) {
+        staleBinding = stored.staleBinding
+        staleCause = staleRefCause(stored)
+      }
       execResult = stored.result
       execError = stored.error
       coreStatus = stored.status
@@ -1642,7 +1654,10 @@ export async function executeStep(
         if (abortResult) return abortResult
         throw err
       }
-      if ('staleBinding' in outcome) staleBinding = outcome.staleBinding
+      if ('staleBinding' in outcome) {
+        staleBinding = outcome.staleBinding
+        staleCause = staleRefCause(outcome)
+      }
       execResult = outcome.result
       execError = outcome.error
       coreStatus = outcome.status
@@ -1684,6 +1699,7 @@ export async function executeStep(
         throw err
       }
       staleBinding = reported.staleBinding
+      staleCause = undefined
       coreStatus = reported.status
       if (gateRefMiss !== undefined) {
         // Nothing was dispatched, so the core's result is the record.
@@ -1872,6 +1888,7 @@ export async function executeStep(
           action,
           lanes: staleBindingLanes(action, screenState.elements),
           proposal: staleBinding.proposal,
+          ...(staleCause !== undefined ? { cause: staleCause } : {}),
           mask: recordMask,
         })
         pendingStaleBinding = {
@@ -2825,6 +2842,10 @@ function firstRefFieldEntry(action: Action): { field: string; ref: string } | un
     if (typeof value === 'string') return { field, ref: value }
   }
   return undefined
+}
+
+function staleRefCause(result: CtrlDispatchResult): CtrlStaleRefCause | undefined {
+  return result.status === 'refused' && result.reason === 'stale-ref' ? result.cause : undefined
 }
 
 function staleBindingLanes(action: Action, planned: readonly ElementInfo[]): StaleBindingLane[] {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ModelMessage } from 'ai'
 
-import type { BindingProposal } from '@vostride/agent-qa-ctrl'
+import type { BindingProposal, CtrlStaleRefCause } from '@vostride/agent-qa-ctrl'
 import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
 import { asRef, type Action, type ScreenState } from '@vostride/agent-qa-schema'
 
@@ -53,6 +53,29 @@ const otherWays = [
   '- choose another action for the current screen;',
   '- end the step as infeasible.',
 ]
+
+const CAUSES = [
+  {
+    cause: 'stale-observation',
+    one: 'The page loaded a new document after the screen was observed.',
+    several: 'The page loaded a new document after the screen was observed.',
+  },
+  {
+    cause: 'frame-detached',
+    one: 'The frame that held that element is gone.',
+    several: 'The frame that held at least one of those elements is gone.',
+  },
+  {
+    cause: 'binding-lost',
+    one: 'That element is no longer on the page.',
+    several: 'At least one of those elements is no longer on the page.',
+  },
+  {
+    cause: 'binding-changed',
+    one: 'That element now has a different role, name or row.',
+    several: 'At least one of those elements now has a different role, name or row.',
+  },
+] satisfies { cause: CtrlStaleRefCause; one: string; several: string }[]
 
 function makeContext(overrides: Partial<StepContext> = {}): StepContext {
   return {
@@ -209,6 +232,60 @@ describe('what the planner is told after a stale-binding result', () => {
     'gives the reason and the last two ways on with no proposal ($proposal.kind)',
     ({ proposal, reason }) => {
       expect(clickBlock(proposal)).toBe([...head, reason, ...otherWays].join('\n'))
+    },
+  )
+
+  it.each(CAUSES)(
+    'says why the target was refused ($cause) and keeps every other line, for one ref',
+    ({ cause, one }) => {
+      const block = renderStaleBindingBlock({
+        subActionNumber: 2,
+        action: click,
+        lanes: [nextButton],
+        proposal: proposedOne,
+        cause,
+        mask: unmasked,
+      })
+
+      expect(block.split('\n')).toStrictEqual([
+        'THE TARGET CHANGED BEFORE THE ACTION WAS SENT. Nothing was sent.',
+        `Sub-action 2 named ref e12. ${one}`,
+        'The element as it was observed:',
+        APP_OBSERVED_DATA_OPEN,
+        'ref e12: button "Next", in row "Step 1 of 3"',
+        APP_OBSERVED_DATA_CLOSE,
+        'Planned action: {"type":"click","ref":"e12"}',
+        'On the current screen exactly one element has the same role, exact name and row: ref e31.',
+        'The current screen is below and may differ from the one the action was planned on.',
+        'You may:',
+        '- send the same action on ref e31, if it is still the element you mean '
+          + '(nothing was sent, so this repeats no attempt);',
+        '- choose another action for the current screen;',
+        '- end the step as infeasible.',
+      ])
+    },
+  )
+
+  it.each(CAUSES)(
+    'says why the target was refused ($cause), for several refs',
+    ({ cause, several }) => {
+      const block = renderStaleBindingBlock({
+        subActionNumber: 4,
+        action: drag,
+        lanes: [
+          { lane: 'fromRef', ref: 'e3', element: { role: 'listitem', name: 'Milk' } },
+          { lane: 'toRef', ref: 'e9', element: { role: 'list', name: 'Basket' } },
+        ],
+        proposal: { kind: 'none', why: 'absent' },
+        cause,
+        mask: unmasked,
+      })
+
+      expect(block.split('\n').slice(0, 3)).toStrictEqual([
+        'THE TARGET CHANGED BEFORE THE ACTION WAS SENT. Nothing was sent.',
+        `Sub-action 4 named fromRef e3 and toRef e9. ${several}`,
+        'The elements as they were observed:',
+      ])
     },
   )
 
