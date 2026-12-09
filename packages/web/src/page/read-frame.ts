@@ -19,6 +19,8 @@ export interface ReadFramePayload {
   // The frame's snapshot starts at the document element; otherwise at the body, as a child
   // frame's does.
   documentRoot?: boolean
+  // What the read stores as the document's token where the native generation read gives none.
+  candidate?: number
 }
 
 interface ReadOption {
@@ -62,7 +64,8 @@ export interface FrameRecord {
 
 interface FrameRead {
   records: (FrameRecord | null)[]
-  // The frame's document: its `performance.timeOrigin`, compared for equality only.
+  // The frame's document: its `performance.timeOrigin`, or where that gives no finite number the
+  // token agent-qa keeps on the document; compared for equality only.
   generation: number | null
 }
 
@@ -74,9 +77,32 @@ interface FrameRead {
 export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePayload]): FrameRead {
   const payload = args.length === 2 ? args[1] : args[0]
   // Through the prototype's getter, so a page that shadows the property cannot make two of its
-  // documents read alike.
-  const getter = Object.getOwnPropertyDescriptor(Performance.prototype, 'timeOrigin')?.get
-  const generation: number | null = getter ? getter.call(performance) : null
+  // documents read alike; where that gives no finite number, the token kept on the document,
+  // stored from the payload's candidate when it has none. The read never ends the page read.
+  let generation: number | null = null
+  try {
+    const getter = Object.getOwnPropertyDescriptor(Performance.prototype, 'timeOrigin')?.get
+    const native: unknown = getter ? getter.call(performance) : null
+    if (typeof native === 'number' && Number.isFinite(native)) generation = native
+  } catch {
+    // The page replaced its `performance` or its `Performance`.
+  }
+  if (generation === null) {
+    try {
+      const candidate: unknown = payload.candidate
+      const key = Symbol.for('agent-qa.document-generation')
+      const held = Object.getOwnPropertyDescriptor(document, key)
+      const value: unknown = held?.value
+      if (held === undefined && typeof candidate === 'number' && Number.isFinite(candidate)) {
+        Object.defineProperty(document, key, { value: candidate })
+        generation = candidate
+      } else if (typeof value === 'number' && Number.isFinite(value)) {
+        generation = value
+      }
+    } catch {
+      // A document that takes no new property has no generation.
+    }
+  }
 
   const TAGS: Record<string, string[]> = {
     button: ['BUTTON', 'INPUT', 'SUMMARY'], link: ['A', 'AREA'], textbox: ['INPUT', 'TEXTAREA'],

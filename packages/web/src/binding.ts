@@ -9,6 +9,7 @@ import { buildScreenState, rowTextOf, sameRow } from '@vostride/agent-qa-ctrl'
 import type { BindingOutcome } from '@vostride/agent-qa-schema'
 import { finiteNumber } from './coerce.js'
 import { lookupTimeoutMs } from './enrichment.js'
+import { generationCandidate } from './generation-candidate.js'
 import { recaptureTree } from './observation.js'
 import { readGeneration } from './page/generation.js'
 import type { SnapshotOptions } from './observation.js'
@@ -42,7 +43,9 @@ async function generationThrough(
   timeout: number,
 ): Promise<number | undefined | 'frame-detached' | 'binding-lost'> {
   try {
-    return finiteNumber(await page.getByRef(nativeRef).evaluate(readGeneration, undefined, { timeout }))
+    return finiteNumber(
+      await page.getByRef(nativeRef).evaluate(readGeneration, generationCandidate(), { timeout }),
+    )
   } catch (error) {
     return invalidFrame(error) ? 'frame-detached' : 'binding-lost'
   }

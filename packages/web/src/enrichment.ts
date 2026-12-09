@@ -15,6 +15,7 @@ import {
   coerceText,
   finiteNumber,
 } from './coerce.js'
+import { generationCandidate } from './generation-candidate.js'
 import { readFrame } from './page/read-frame.js'
 import type { ReadFramePayload } from './page/read-frame.js'
 import { becomesElement } from './tree-reader.js'
@@ -186,6 +187,7 @@ export async function readFrames(
         ...(node.descendant !== undefined ? { descendant: node.descendant } : {}),
       })),
       ...(isMain ? { documentRoot: true } : {}),
+      candidate: generationCandidate(),
     }
     const bound = options.timeoutMs === undefined ? undefined : { timeout: options.timeoutMs }
     count.reached = true

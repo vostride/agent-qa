@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { chromium } from 'playwright-core'
 import type { Browser, BrowserContext, Page } from 'playwright-core'
+import { generationCandidate } from '../generation-candidate.js'
 import { takeSnapshot } from '../observation.js'
 import { hideAgentQaElements, restoreAgentQaElements } from '../page/overlays.js'
 import { readFrame } from '../page/read-frame.js'
@@ -432,8 +433,8 @@ describe("the frame's document generation, read by the page read and the overlay
     const tab = await openServed(OVERLAY_AND_MOVE)
     const read = await generationOf(tab)
 
-    const hidden = await tab.evaluate(hideAgentQaElements)
-    const restored = await tab.evaluate(restoreAgentQaElements)
+    const hidden = await tab.evaluate(hideAgentQaElements, generationCandidate())
+    const restored = await tab.evaluate(restoreAgentQaElements, generationCandidate())
 
     expect(Number.isFinite(hidden)).toBe(true)
     expect(hidden).toBe(read)
