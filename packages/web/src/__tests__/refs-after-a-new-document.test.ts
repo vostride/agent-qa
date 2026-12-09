@@ -5,8 +5,10 @@ import type { ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import type { Action, ScreenState } from '@vostride/agent-qa-schema'
 import { asRef } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
+import type { SessionRefs } from '../session-refs.js'
 import {
   letterPage,
+  shadowingPage,
   startRefPages,
   type HostPage,
   type ListPage,
@@ -58,6 +60,13 @@ function buttonRef(state: ScreenState, name: string): string {
   const ref = state.elements.find(e => e.role === 'button' && e.name === name)?.ref
   if (ref === undefined) throw new Error(`the observation holds no ${name} button with a ref`)
   return ref
+}
+
+function nativeRefOf(web: WebPlatformAdapter, ref: string): string {
+  const { sessionRefs } = web as unknown as { sessionRefs: SessionRefs }
+  const nativeRef = sessionRefs.entryOf(ref)?.nativeRef
+  if (nativeRef === undefined) throw new Error(`the session holds no entry for ${ref}`)
+  return nativeRef
 }
 
 function click(web: WebPlatformAdapter, ref: string) {
@@ -299,5 +308,138 @@ describe("a scroll through a container's ref", () => {
 
     expectRefused(result, 'binding-lost', results)
     expect(await pageOffset(page)).toBe(0)
+  }, 60_000)
+})
+
+interface WritableDocument {
+  document: { open(): void; write(markup: string): void; close(): void }
+}
+
+describe('a held ref after the page changes its URL or its document', () => {
+  it('still acts after pushState, which keeps the document', async () => {
+    const web = await open('/a')
+    const page = web.getPage()!
+    const pay = buttonRef(await web.observe(), 'Pay')
+
+    await page.evaluate("history.pushState({}, '', '/a/moved')")
+    expect(page.url()).toBe(pages.url('/a/moved'))
+    const result = await click(web, pay)
+
+    expect(result.success).toBe(true)
+    expect(result.metadata?.['binding']).toBeUndefined()
+    await expect.poll(() => page.title()).toBe('a-pay')
+  }, 60_000)
+
+  it('still acts after a hash change, which keeps the document', async () => {
+    const web = await open('/a')
+    const page = web.getPage()!
+    const pay = buttonRef(await web.observe(), 'Pay')
+
+    await page.evaluate("location.hash = 'moved'")
+    expect(page.url()).toBe(pages.url('/a#moved'))
+    const result = await click(web, pay)
+
+    expect(result.success).toBe(true)
+    expect(result.metadata?.['binding']).toBeUndefined()
+    await expect.poll(() => page.title()).toBe('a-pay')
+  }, 60_000)
+
+  it('is refused as an element that is gone after document.open rewrote the page with the same buttons', async () => {
+    const web = await open('/a')
+    const page = web.getPage()!
+    const pay = buttonRef(await web.observe(), 'Pay')
+
+    await page.evaluate((markup) => {
+      const { document } = globalThis as unknown as WritableDocument
+      document.open()
+      document.write(markup)
+      document.close()
+    }, letterPage('a'))
+    await page.getByRole('button', { name: 'Pay' }).waitFor()
+    const result = await click(web, pay)
+
+    expectRefused(result, 'binding-lost', pay)
+    expect(await page.title()).toBe('a')
+  }, 60_000)
+
+  it('is refused as a new document after a reload', async () => {
+    const web = await open('/a')
+    const page = web.getPage()!
+    const pay = buttonRef(await web.observe(), 'Pay')
+
+    await page.reload({ waitUntil: 'load' })
+    const result = await click(web, pay)
+
+    expectRefused(result, 'stale-observation', pay)
+    expect(await page.title()).toBe('a')
+  }, 60_000)
+
+  it('is refused as a new document after going to another page and back', async () => {
+    const web = await open('/a')
+    const page = web.getPage()!
+    const pay = buttonRef(await web.observe(), 'Pay')
+
+    await page.goto(pages.url('/b'), { waitUntil: 'load' })
+    await page.goBack({ waitUntil: 'load' })
+    expect(page.url()).toBe(pages.url('/a'))
+    const result = await click(web, pay)
+
+    expectRefused(result, 'stale-observation', pay)
+    expect(await page.title()).toBe('a')
+  }, 60_000)
+
+  it('is refused as a new document after the page replaced its location', async () => {
+    const web = await open('/a')
+    const page = web.getPage()!
+    const pay = buttonRef(await web.observe(), 'Pay')
+
+    await Promise.all([
+      page.waitForURL(pages.url('/b'), { waitUntil: 'load' }),
+      page.evaluate((url) => {
+        (globalThis as unknown as { location: { replace(url: string): void } }).location.replace(url)
+      }, pages.url('/b')),
+    ])
+    const result = await click(web, pay)
+
+    expectRefused(result, 'stale-observation', pay)
+    expect(await page.title()).toBe('b')
+  }, 60_000)
+
+  it('is refused as a new document on a page that shadows performance.timeOrigin, though its native refs repeat', async () => {
+    const web = await launch()
+    const page = web.getPage()!
+    await page.setContent(shadowingPage('a'))
+    expect(await page.evaluate(() => performance.timeOrigin)).toBe(1000)
+    const pay = buttonRef(await web.observe(), 'Pay')
+    const held = nativeRefOf(web, pay)
+
+    await page.goto(pages.url('/shadow-b'), { waitUntil: 'load' })
+    expect(await page.evaluate(() => performance.timeOrigin)).toBe(1000)
+    const fresh = buttonRef(await web.observe(), 'Pay')
+    expect(nativeRefOf(web, fresh)).toBe(held)
+    expect(fresh).not.toBe(pay)
+    const result = await click(web, pay)
+
+    expectRefused(result, 'stale-observation', pay)
+    expect(await page.title()).toBe('shadow-b')
+  }, 60_000)
+
+  it('is refused after an iframe served from another origin loads its second document', async () => {
+    const web = await open('/host-cross-origin')
+    const page = web.getPage()!
+    await page.frameLocator('#inner').getByRole('button', { name: 'Pay' }).waitFor()
+    const frame = page.frame({ url: pages.otherOrigin('/inner-a') })!
+    const pay = buttonRef(await web.observe(), 'Pay')
+
+    await page.evaluate(
+      url => (globalThis as unknown as HostPage).loadInner(url),
+      pages.otherOrigin('/inner-b'),
+    )
+    await frame.waitForURL(pages.otherOrigin('/inner-b'))
+    await frame.getByRole('button', { name: 'Pay' }).waitFor()
+    const result = await click(web, pay)
+
+    expectRefused(result, 'stale-observation', pay)
+    expect(await page.title()).toBe('host')
   }, 60_000)
 })
