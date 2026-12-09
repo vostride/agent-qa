@@ -11,6 +11,7 @@ export const AGENT_QA_CTRL_ALLOWED_RESPONSIBILITIES = [
   'the storage-state port that a save and a restore of storage state go through',
   'deterministic grounding: the matcher, the gate, row text, strict match and the stated-target check',
   'pure screen-state construction: the shared builder that assembles adapter observe output into schema screen contracts',
+  'the session ref table: it issues a ref for a key its adapter composes and never issues a number twice',
   'the screen conformance cases and screen fixtures offered to tests',
   'pure compound helpers: action metadata readers, fill re-read, desired state, scroll loops, app-name resolution, value mints, value assertions and saved-file comparison',
   'settling the screen and the abort and timeout helpers of a step or a test',
