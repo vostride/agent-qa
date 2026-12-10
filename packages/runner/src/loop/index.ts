@@ -1408,8 +1408,8 @@ export async function executeStep(
       || (dispatchVerb === 'assertAI' && !!ports.verifier?.judgeClaim)
       || (dispatchVerb === 'extractAI' && !!ports.verifier?.extractData)
     ) meter.tryDebitAction()
-    // The desired state is judged on the settled screen, so only the first dispatch is handed it.
-    const firstDispatch: CtrlDispatchContext = {
+    // The core grounds the action on this screen and judges the desired state on it.
+    const turnDispatch: CtrlDispatchContext = {
       ...dispatchContext,
       screen: screenState,
       meter,
@@ -1446,7 +1446,7 @@ export async function executeStep(
       let minted: CtrlDispatchResult
       try {
         minted = await session.dispatch(normalizedAction, {
-          ...firstDispatch,
+          ...turnDispatch,
           uniqueValueGenerator: ports.uniqueValueGenerator,
           ...(workingMemory ? { workingMemory: { sink: workingMemory, actionIndex } } : {}),
         })
@@ -1559,7 +1559,7 @@ export async function executeStep(
       // The core reads once and compares on the raw read; only the masked outcome comes back.
       let read: CtrlDispatchResult
       try {
-        read = await session.dispatch(normalizedAction, firstDispatch)
+        read = await session.dispatch(normalizedAction, turnDispatch)
       } catch (err) {
         const abortResult = checkAbort()
         if (abortResult) return abortResult
@@ -1594,7 +1594,7 @@ export async function executeStep(
       let stored: CtrlDispatchResult
       try {
         stored = await session.dispatch(normalizedAction, {
-          ...firstDispatch,
+          ...turnDispatch,
           storageState: ports.storageState,
         })
       } catch (err) {
@@ -1614,7 +1614,7 @@ export async function executeStep(
       // A satisfied desired state comes back with no input, success false and no error.
       let outcome: CtrlDispatchResult
       try {
-        outcome = await session.dispatch(normalizedAction, firstDispatch)
+        outcome = await session.dispatch(normalizedAction, turnDispatch)
       } catch (err) {
         const abortResult = checkAbort()
         if (abortResult) return abortResult

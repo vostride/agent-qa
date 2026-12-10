@@ -149,7 +149,9 @@ export interface CtrlDispatchContext {
   workingMemory?: { sink: CtrlWorkingMemorySink; actionIndex: number }
   // Absent, a storage-state action is refused.
   storageState?: StorageStatePort
-  // The settled screen the desired state is judged on; absent, it is not judged.
+  // The settled screen the gate, the stated-target check and the row decision run on and the desired
+  // state is judged on; absent, the first three run on the session's latest observation and the
+  // desired state is not judged.
   screen?: ScreenState
   // Absent, only a target the action still carries is judged.
   statedTargets?: StatedTargets
