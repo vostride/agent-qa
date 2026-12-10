@@ -27,6 +27,39 @@ export const PAY_PAGE = html(
   `<button id="pay" type="button">Pay</button>`,
 )
 
+export interface MovingPage {
+  __events: string[]
+  startMoving: () => void
+  stopMoving: () => void
+}
+
+// A "Go" button the page moves by a few pixels on every animation frame from `startMoving` until
+// `stopMoving`, so the middle of its box is always on it, with the document's capture-phase
+// pointerdown, mousedown, mouseup and click events logged by type.
+export const MOVING_PAGE = html(
+  `<style>#go{position:absolute;left:8px;top:8px}</style><script>
+    window.__events = []
+    for (const type of ['pointerdown', 'mousedown', 'mouseup', 'click']) {
+      document.addEventListener(type, () => { window.__events.push(type) }, { capture: true })
+    }
+    let moving = false
+    let frame = 0
+    const step = () => {
+      if (!moving) return
+      frame += 1
+      document.getElementById('go').style.left = (frame % 2 === 0 ? 8 : 12) + 'px'
+      requestAnimationFrame(step)
+    }
+    window.startMoving = () => {
+      if (moving) return
+      moving = true
+      requestAnimationFrame(step)
+    }
+    window.stopMoving = () => { moving = false }
+  </script>`,
+  `<button id="go" type="button">Go</button>`,
+)
+
 export interface SendPage {
   __events: string[]
   hideByDisplay: () => void
