@@ -17,11 +17,14 @@ export async function takeScreenshot(
   }
 }
 
+// Gives an observation the session's next id and keeps it as the session's latest.
+export type IssueObservation = (observation: Omit<CtrlObservation, 'id'>) => CtrlObservation
+
 // Settle's inner polls take no id: the id is drawn only once an observation is returned.
 export async function observe(
   adapter: PlatformAdapter,
   options: CtrlObserveOptions,
-  nextId: () => string,
+  issue: IssueObservation,
 ): Promise<CtrlObservation> {
   const settled = await settle(() => withAbort(adapter.observe(), options.signal), {
     maxPolls: options.settle?.maxPolls ?? 0,
@@ -34,8 +37,7 @@ export async function observe(
   const screenshot = options.screenshot
     ? await takeScreenshot(adapter, options.signal)
     : undefined
-  return {
-    id: nextId(),
+  return issue({
     state: maskObservedValues(settled.state, options.secretRedactor),
     hash: settled.hash,
     settled: settled.settled,
@@ -43,5 +45,5 @@ export async function observe(
     ...(fullTree !== undefined
       ? { fullTree: maskObservedTree(fullTree, options.secretRedactor) }
       : {}),
-  }
+  })
 }

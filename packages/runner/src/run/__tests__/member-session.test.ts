@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { LanguageModel } from 'ai'
-import { asRef } from '@vostride/agent-qa-schema'
+import { asRef, type ScreenState } from '@vostride/agent-qa-schema'
 import { bindAdapter, type CtrlBoundAdapter, type CtrlSession } from '@vostride/agent-qa-ctrl'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import type { Action, ActionResult, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
@@ -26,6 +26,15 @@ function clickOn(ref: string): Action {
   return { type: 'click', ref: asRef(ref) }
 }
 
+// The screen holds both steps' targets, so the core finds each ref it is handed.
+function draftScreen(): ScreenState {
+  const base = makeScreenState()
+  const logIn = base.elements.find((element) => element.name === 'Log in')!
+  const save = { ...logIn, ref: asRef('e3'), name: 'Save', nameNormalized: 'save', labels: {} }
+  const refs = Object.fromEntries([[save.ref, base.refMap[asRef('e2')]]])
+  return { ...base, elements: [...base.elements, save], refMap: { ...base.refMap, ...refs } }
+}
+
 interface Traced {
   bound: CtrlBoundAdapter
   session: CtrlSession
@@ -47,7 +56,7 @@ function tracedSession(): Traced {
     async setup() {},
     async cleanup() {},
     async observe() {
-      return makeScreenState()
+      return draftScreen()
     },
     async execute(action): Promise<ActionResult> {
       executed.push({ action, insideDispatch: dispatching })

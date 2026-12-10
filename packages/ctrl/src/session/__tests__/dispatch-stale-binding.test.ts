@@ -32,7 +32,14 @@ function button(ref: string, name: string): ElementInfo {
   }
 }
 
-const screenWith = (...elements: ElementInfo[]): ScreenState => makeScreenState({ elements })
+const box = { bounds: { x: 0, y: 0, width: 10, height: 10 }, center: { x: 5, y: 5 } }
+
+// The ref map holds every element's ref beside the fixture's own, so the gate finds the refs.
+const screenWith = (...elements: ElementInfo[]): ScreenState => {
+  const fixture = makeScreenState({ elements })
+  const refs = Object.fromEntries(elements.map((element) => [element.ref, box]))
+  return { ...fixture, refMap: { ...fixture.refMap, ...refs } }
+}
 
 const planned = screenWith(button('e12', 'Next'), button('e13', 'Back'))
 const replaced = screenWith(button('e31', 'Next'), button('e32', 'Back'))

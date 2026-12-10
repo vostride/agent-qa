@@ -6,6 +6,7 @@ import type {
   BlockedTargetReason,
   OperationEvidence,
   RecordingAnnotationWitness,
+  ScreenState,
 } from '@vostride/agent-qa-schema'
 
 import { withAbort } from '../abort.js'
@@ -24,6 +25,8 @@ import {
   redactSecretValue,
   resolveSecretTemplatesInValue,
 } from '../secrets.js'
+import { groundBeforeDispatch } from './grounding.js'
+import type { IssueObservation } from './observe.js'
 import { takeOperationEvidence } from './operation-evidence.js'
 import { observeStaleBinding, staleBindingBlock } from './stale-binding.js'
 import type {
@@ -65,15 +68,17 @@ export type CtrlStaleBindingVerdict = Extract<
   { staleBinding: CtrlStaleBinding }
 >
 
-// Never returned: `dispatch` turns the adapter's own binding refusal into the stale-binding arm.
-// `bindingRef` is already masked.
+// Never returned: `dispatch` turns an adapter's binding refusal, and a ref the gate cannot find,
+// into the stale-binding arm. `bindingRef` is already masked.
 type AdapterBindingRefusal = CtrlVerdictFacts & {
   status: 'refused'
   outcome: BindingOutcome
   bindingRef: string
 }
 
-type RoutedVerdict = Exclude<CtrlDispatchVerdict, CtrlStaleBindingVerdict> | AdapterBindingRefusal
+export type RoutedVerdict =
+  | Exclude<CtrlDispatchVerdict, CtrlStaleBindingVerdict>
+  | AdapterBindingRefusal
 
 // The catch flattens every cause into one failed result, so the stage reached decides the status.
 type SendStage = 'resolving' | 'variable-sink' | 'upload-paths' | 'send'
@@ -186,16 +191,28 @@ async function send(
   return { verdict: { status: 'failed', result, error }, read }
 }
 
-// One debit per dispatch, whatever follows; its return value is not read.
+// Before its one debit a dispatch runs the gate and the stated-target check, on the screen handed
+// in or else the session's latest observation, so their refusals are not debited; with neither,
+// nothing is grounded and the adapter's own check still runs. The debit's return value is not read.
 export async function dispatch(
   adapter: PlatformAdapter,
   action: Action,
   context: CtrlDispatchContext,
-  nextId: () => string,
+  issue: IssueObservation,
+  latestScreen: () => ScreenState | undefined,
 ): Promise<CtrlDispatchVerdict> {
-  context.meter?.tryDebitAction()
-  const routed = await route(adapter, action, context)
-  const verdict = await withStaleBinding(adapter, action, context, routed, nextId)
+  const screen = context.screen ?? latestScreen()
+  const grounding = screen !== undefined ? groundBeforeDispatch(action, context, screen) : undefined
+  let routed: RoutedVerdict
+  let grounded = action
+  if (grounding?.kind === 'refused') {
+    routed = grounding.verdict
+  } else {
+    if (grounding !== undefined) grounded = grounding.action
+    context.meter?.tryDebitAction()
+    routed = await route(adapter, grounded, context)
+  }
+  const verdict = await withStaleBinding(adapter, grounded, context, routed, issue)
   const mask = (value: string) => redactSecretValue(value, context.secretRedactor)
   const taken = takeOperationEvidence(verdict.result, mask, mask(action.type))
   return {
@@ -211,11 +228,11 @@ async function withStaleBinding(
   action: Action,
   context: CtrlDispatchContext,
   routed: RoutedVerdict,
-  nextId: () => string,
+  issue: IssueObservation,
 ): Promise<CtrlDispatchVerdict> {
   if (!('bindingRef' in routed)) return routed
   const { bindingRef, outcome, ...refused } = routed
-  const staleBinding = await observeStaleBinding(adapter, action, context, nextId)
+  const staleBinding = await observeStaleBinding(adapter, action, context, issue)
   const binding = staleBindingBlock(outcome, bindingRef, staleBinding.proposal)
   const result = { ...refused.result, metadata: { ...refused.result.metadata, binding } }
   if (outcome === 'ref-unresolved') {

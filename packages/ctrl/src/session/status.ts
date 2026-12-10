@@ -11,6 +11,7 @@ import type { ActionResult } from '../action-result.js'
 import type { AssertValueResult } from '../compound/assert-value.js'
 import type { UniqueValueGenerator } from '../compound/dispatch-mint.js'
 import type { BindingProposal } from '../grounding/binding-proposal.js'
+import type { StatedTargets } from '../grounding/stated-target.js'
 import type { SecretRedactorPort, SecretResolver } from '../secrets.js'
 import type { StorageStatePort } from '../storage-state/port.js'
 
@@ -39,6 +40,11 @@ export type CtrlRefusalReason =
   | 'verb-not-on-platform'
   | 'unknown-verb'
   | 'loop-only-verb'
+  | 'target-mismatch'
+  | 'descriptor-invalid'
+  | 'descriptor-ambiguous'
+  | 'descriptor-unresolved'
+  | 'coordinates-out-of-bounds'
 
 interface CtrlDispatchFacts {
   decidedBy: CtrlDecider
@@ -130,6 +136,8 @@ export interface CtrlDispatchContext {
   storageState?: StorageStatePort
   // The settled screen the desired state is judged on; absent, it is not judged.
   screen?: ScreenState
+  // Absent, only a target the action still carries is judged.
+  statedTargets?: StatedTargets
   // Absent, nothing is debited.
   meter?: CtrlActionMeter
   // How to observe after a binding block or a ref miss; absent, the screen is observed once with no

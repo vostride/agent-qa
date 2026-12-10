@@ -83,6 +83,21 @@ test('a target-blocked result names the blocked reason as its cause, with no sta
   expectTypeOf<Blocked>().not.toHaveProperty('staleBinding')
 })
 
+test('a refusal of the gate or of the stated-target check is a plain refusal', () => {
+  type Grounding =
+    | 'target-mismatch'
+    | 'descriptor-invalid'
+    | 'descriptor-ambiguous'
+    | 'descriptor-unresolved'
+    | 'coordinates-out-of-bounds'
+  type Plain = Exclude<
+    Extract<CtrlDispatchResult, { status: 'refused' }>,
+    { staleBinding: CtrlStaleBinding } | { reason: 'target-blocked' }
+  >
+  expectTypeOf<Grounding>().toExtend<CtrlRefusalReason>()
+  expectTypeOf<Grounding>().toExtend<Plain['reason']>()
+})
+
 test('a result with any other status has no reason', () => {
   const readReason = (result: CtrlDispatchResult) => {
     if (result.status !== 'refused') {
