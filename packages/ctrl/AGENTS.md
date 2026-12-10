@@ -18,8 +18,9 @@ adapters share.
   in `src/compound/` (the action metadata readers, fill re-read, desired state,
   the scroll loops, app-name resolution, the value mints, value assertions and
   saved-file comparison), `settle`, the abort and timeout helpers
-  (`withAbort`), and secret templates and redaction (`SecretStore`,
-  `SecretRedactor`, `RunSecretRedactor`, `basicAuthorizationValue`).
+  (`withAbort`, which observe and screenshot are raced through), and secret
+  templates and redaction (`SecretStore`, `SecretRedactor`,
+  `RunSecretRedactor`, `basicAuthorizationValue`).
 - The main entry also holds the session ref table (`src/ref-table.ts`,
   `createRefTable`). It issues a ref for a key its adapter composes, gives a
   key the same ref every time and never issues a number twice; it knows no
@@ -43,26 +44,65 @@ adapters share.
   state, and offers the bare screenshot, download-bytes and capture-support
   reads.
   Every result `dispatch` returns carries a status, who decided it and its
-  verification; every observation carries an id from the session's counter.
-  The session's `reportRefMiss` answers a ref miss its caller reports, naming
-  the ref that missed. The loop reports one its gate found before dispatch,
-  and one an Android or iOS adapter reported in its error text
-  (`Unknown ref "…"`, `resolved to N elements`). Those adapters raise the first
-  before any input; the second is taken to be raised before input too, which
-  no test proves. The web adapter raises neither for an action that names a
-  ref: it refuses with a typed block. Every binding block an adapter writes,
-  and a reported ref miss, come back `refused` with a fresh observation and a
-  proposal, or the reason there is none; nothing is sent a second time. The
-  refusal reads `stale-ref` with its cause (a new document, a detached frame,
-  an element that is gone or one that changed), or `ref-unresolved` for a ref
-  the adapter's session never issued and for a reported ref miss. The stored
-  block keeps the adapter's outcome, one of five values. Every verb has a
-  route, and a verb only the loop answers, or `openApp` on web, is refused
-  before any adapter call; so is an action whose verb the catalog lacks, as
-  `unknown-verb`.
+  verification; every observation carries an id from the session's counter,
+  and the session keeps the latest of every observation it returns.
+  Before its one debit, `dispatch` runs the gate (`groundActionPlan`), the
+  stated-target check and the row decision (`src/session/grounding.ts`) on the
+  screen its caller hands in, or else on the session's latest observation,
+  then the coordinate rule (`src/session/coordinates.ts`). A dispatch with
+  neither screen grounds nothing and goes to the adapter, whose own half of
+  the check still runs; no production caller dispatches without a screen. A
+  ref not on that screen comes back as the stale-binding result,
+  `ref-unresolved`. The gate's other refusals (`descriptor-invalid`,
+  `descriptor-ambiguous`, `descriptor-unresolved`,
+  `coordinates-out-of-bounds`), the stated-target check's `target-mismatch`
+  and the coordinate rule's come back `refused` with no fresh observation,
+  and none of them is debited.
+  The session's `reportRefMiss` answers a ref miss a caller found by itself,
+  naming the ref that missed. In agent-qa that is an Android or iOS adapter's
+  error text (`Unknown ref "…"`, `resolved to N elements`), which the loop
+  reports. Those adapters raise the first before any input; the second is
+  taken to be raised before input too, which no test proves. The web adapter
+  raises neither for an action that names a ref: it refuses with a typed
+  block. Every binding block an adapter writes, and a reported ref miss, come
+  back `refused` with a fresh observation and a proposal, or the reason there
+  is none; nothing is sent a second time. The proposal's row is compared by
+  the lane's stated row words where they name exactly one row element of the
+  planned observation, counted by element, and that row is the target's own,
+  and by the whole row otherwise, which is always the case for identical
+  rows. The same words go to the adapter in `ExecuteOptions.statedRowWords`,
+  exported through `./adapter` only, for those lanes alone. The refusal reads
+  `stale-ref` with its cause (a new document, a detached frame, an element
+  that is gone or one that changed), or `ref-unresolved` for a ref the
+  adapter's session never issued, a ref the gate cannot find and a reported
+  ref miss. The stored block keeps the adapter's outcome, one of five values.
+  An adapter's blocked target comes back `refused` as `target-blocked`, with
+  the block's reason as `cause` and no fresh observation or proposal, and is
+  debited as an action, as a stale ref is. Every verb has a route, and a verb
+  only the loop answers, or `openApp` on web, is refused before any adapter
+  call; so is an action whose verb the catalog lacks, as `unknown-verb`.
+  The coordinate rule: a coordinate action (`tapCoordinate`, a `multiTap` or
+  `pinch` that carries `x` and `y`, a `swipe` in `mode: 'path'`) is refused
+  when its context carries no observation id
+  (`coordinate-observation-missing`), an id that is not the session's latest
+  observation (`coordinate-observation-stale`) or no transform
+  (`coordinate-transform-missing`). The core reads the transform's presence
+  and converts nothing.
+  `dispatch` does not race the adapter. On an abort it waits up to
+  `ABORT_SETTLE_BOUND_MS` (2 000 ms, in `src/session/dispatch.ts`) for the
+  adapter's own result, through `settleOnAbort` (`src/abort.ts`), and uses a
+  result within it. A signal already aborted when the send is reached makes
+  no adapter call and reads `refused`, `cancelled-before-input`, as does an
+  adapter's `cutShort` block that says no input was sent, unless the action's
+  own bound cut it, which is `failed`. `outcome-unknown` is produced when an
+  action was cut short after input may have reached the app, or when the
+  adapter did not settle within the bound after an abort, or rejected after
+  it. Android and iOS ignore the signal, so an aborted mobile action holds the
+  step up to the bound.
   The session never decides what to do next and never judges a step. Its files
-  are in `src/session/`: `session.ts`, `dispatch.ts`, `observe.ts`, `status.ts`,
-  `stale-binding.ts`, `verb-routes.ts` and `operation-evidence.ts`.
+  are in `src/session/`: `session.ts`, `dispatch.ts`, `grounding.ts`,
+  `coordinates.ts`, `observe.ts`, `status.ts`, `stale-binding.ts`,
+  `verb-routes.ts` and `operation-evidence.ts`.
 - The `./adapter` entry holds what a platform adapter needs: the
   `PlatformAdapter` port with its action, result, config and capability types,
   the console, network and accessibility entry types, remote leases, the remote

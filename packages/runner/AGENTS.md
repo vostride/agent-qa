@@ -18,6 +18,21 @@ stale-binding result the loop plans once on the observation the session
 returned, observes nothing itself before that turn, and never sends an action a
 second time.
 
+The loop builds no gate or stated-target refusal of its own. It reads the pure
+gate for its own record on a cached replay and on an out-of-turn plan that
+carries a target, hands its first dispatch the screen it planned on, its stated
+targets, the id of the observation it planned on and a transform
+(`src/loop/input-transform.ts`), and records what `dispatch` returns. It calls
+`reportRefMiss` only for a failed result whose error holds one of the two
+mobile error texts. After a blocked target or an unknown outcome the planner
+reads a block of its own (`src/loop/blocked-target.ts`), the reason and nothing
+else, never under the failure heading. An action the adapter received before a
+step was cut short is written to the step record and the sub-action record
+before the step ends, and the step's message stays the abort's own. On web,
+planner rules 9 to 11 name no coordinate tool: an element with no ref is
+reached through a parent or sibling that has one, or the step ends as
+infeasible (`elementTargetingRules(platform)` in `src/loop/prompts.ts`).
+
 A suite's attempt loop is in the run shell, over consecutive members that
 share a fail-fast group and a lane, which run again from the first while the
 host's `RunConfig.groupAttempts` gives retries. A single test's attempt loop is

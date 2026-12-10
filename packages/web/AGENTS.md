@@ -45,17 +45,93 @@ or declares its own `Performance`, the generation is a token agent-qa keeps on
 the document object under `Symbol.for('agent-qa.document-generation')`: a
 random negative integer minted in Node (`src/generation-candidate.ts`), handed
 to the page function as an argument and stored once, as a property that is not
-enumerable, and only on such a document. Each of the four page functions that
-read a generation holds the whole read in its own body and never throws for it.
+enumerable, and only on such a document. Each of the five page functions that
+read a generation (the overlay pair, `readGeneration`, `readFrame` and
+`readTargetState`) holds the whole read in its own body and never throws for it.
 
 Before any input `src/binding.ts` checks every ref an action names: the
 session's entry, its page and attempt, one re-capture, the frame's generation
-read after it, then role, name and row; a scroll's container gets all but the
-last. What it cannot confirm is refused with a typed block and nothing sent.
-A re-capture that rejects on an open page is refused as a new document; on a
-closed page the check fails as any call on that page does.
+read after it, then role, tidied name and row; a scroll's container gets all
+but the last. The row is compared by the stated row words the core hands in for
+that lane (`ExecuteOptions.statedRowWords`), which the current row must hold,
+an unknown row being a change, and whole otherwise; a changed row's block
+carries the row text as observed and as it is now. For a verb the check reads,
+the target's live state is then read once through the ref by
+`src/page/target-state.ts`, in the target's own frame. For a target inside an
+iframe that is the same read that gives the frame's generation, and it returns
+before it reads or scrolls anything when the generation differs or the
+comparison already failed. What it cannot confirm is refused with a typed block
+and nothing sent. A re-capture that rejects on an open page is refused as a new
+document; on a closed page the check fails as any call on that page does.
 Refs resolve through `page.getByRef()` on a native ref the session stored, and
 through nothing else. Aria tracing is never turned on.
+
+`src/target-check.ts` decides the live read's answer for the verb's kind. A
+click, a double click and a right click are refused when the target is hidden,
+inert, disabled or covered; a hover when it is hidden, inert or covered, since a
+disabled control still takes a hover; a fill and a clear when it is hidden,
+inert, disabled, read-only or outside an open modal dialog; a select, a focus
+and a paste when it is hidden, inert, disabled or outside an open modal dialog.
+The reason is the first that holds of hidden, inert, disabled, read-only,
+outside-modal and covered. A file upload, a copy and a scroll's container get
+the binding check only.
+
+Hidden is Playwright's meaning: `checkVisibility()`, a computed `visibility` of
+`visible` and a box with width and height. Opacity is never read. A target
+hidden after the observation never reaches the live read: the re-capture issues
+no native ref for it, so the binding steps refuse it as `binding-lost`, a ref
+whose element is gone, with the fresh observation and proposal a stale ref
+carries. The read's own hidden answer is for an element hidden between the
+re-capture and the read.
+
+A pointer or hover target is tested at the point the action would press,
+rounded to whole pixels, after it is brought into view and in each of the
+alignments Playwright's own click tries (as it stands, then `end`, `center` and
+`start`); the first where nothing covers it is kept. The target or anything
+inside it passes; anything else covers it, the target's own label included, and
+agent-qa's `[data-agent-qa-internal]` elements are left out. A pointer target
+inside an iframe is then tested in each parent frame, on its iframe element
+(`readFrameHit`). Text entry, select and focus are refused under `inert` and
+outside an open modal dialog, native or `aria-modal`, and have no other cover
+test: a toast, a sticky header or a floating label never refuses a fill.
+
+The check waits for nothing and retries nothing; Playwright's own wait inside
+the action, within its bound, is the backstop. A blocked target is a typed block
+(`blockedTarget`: the reason, the ref, `inputSent: false`, and what covers it or
+the dialog it is outside), never a binding outcome, and its sentence holds no
+app text. The check brings the target of every verb it checks into view, a
+fill, a clear, a select, a focus and a paste as a pointer verb, and reports the
+scroll under `targetScrolled` on a success, a refusal and a cut-short action
+alike; a file upload and a copy are not scrolled by it. A result's box is where
+the element was when the input was sent.
+
+Every Playwright call an action makes takes its options from
+`src/action-budget.ts`: the smaller of `ACTION_TIMEOUT_MS` (30 s) and what is
+left of the step, never zero, with the step's abort signal. A spent budget makes
+no call. The navigations, `waitForUrl`, `waitFor` and the scroll helper's read
+keep their own timeouts. A cut-short call is told by its type and the signal,
+never by its text, and comes back with the block `cutShort`. A timeout is a
+cut-short call only for a verb the check arms the witness for: a navigation, an
+explicit wait, a tab action, a copy or a file upload that runs out fails as it
+did, with its own message, and one aborted in flight reads unknown. A budget
+spent before an action's first call that can send input is cut short before
+input, and unknown is kept for a compound cut between two of its calls. After an
+aborted call the failure path takes no screenshot and reads no box.
+
+The live read arms the input witness on the target's frame's window:
+capture-phase passive listeners for pointer, mouse, key, `beforeinput`, `input`,
+`change` and `focusin` events that only count, and never prevent, stop or change
+an event. The count is kept in a small object under
+`Symbol.for('agent-qa.input-witness')`, as a property that is not enumerable; an
+arm resets it and adds no second set of listeners, and nothing removes them. It
+is read only after an abort or a timeout, by `src/page/input-witness.ts` through
+the ref within `WITNESS_READ_TIMEOUT_MS` (1 s). An abort with nothing counted is
+cancelled before input, and a timeout with nothing counted fails with
+Playwright's message; anything counted, or a witness that cannot be read, is an
+unknown outcome. It and the document's generation token are the two values
+agent-qa keeps on a page under a symbol.
+
+A fill in append mode focuses its field and does not click it.
 
 Code that runs in the page lives in `src/page`, a TypeScript project of its own
 checked against the DOM lib; the rest of the package has no DOM lib. A page call
@@ -96,6 +172,8 @@ reports names a remote by name, protocol and origin only.
 - `src/action-validator.ts`
 - `src/session-refs.ts`
 - `src/binding.ts`
+- `src/target-check.ts`
+- `src/action-budget.ts`
 - `src/element-resolver.ts`
 - `src/observation.ts`
 - `src/tree-reader.ts`
