@@ -20,6 +20,7 @@ import {
 } from '@vostride/agent-qa-ctrl'
 import type { Fill, Scroll, Ref } from '@vostride/agent-qa-schema'
 import { scrollWithRef, type EntryOf } from './scroll-helper.js'
+import { ActionBudgetSpentError, spent, type ActionBudget } from './action-budget.js'
 import { numberOr } from './coerce.js'
 import { readValueOrText } from './page/field-value.js'
 import { frameAnswers } from './page/liveness.js'
@@ -35,41 +36,49 @@ import type { ProbeBox, ScrollAxis, ScrollerState } from './page/visibility-prob
 type BoundingBox = { x: number; y: number; width: number; height: number }
 
 // `inputValue()` throws outside input, textarea and select; unreadable is `undefined`, never `''`.
-export async function safeInputValue(locator: Locator): Promise<string | undefined> {
+// A spent budget is not swallowed: it ends the action.
+export async function safeInputValue(
+  locator: Locator,
+  budget: ActionBudget,
+): Promise<string | undefined> {
   try {
-    return await locator.inputValue()
+    return await locator.inputValue(budget.read() ?? spent(budget))
+  } catch (error) {
+    if (error instanceof ActionBudgetSpentError) throw error
+  }
+  const options = budget.read() ?? spent(budget)
+  try {
+    const value: unknown = await locator.evaluate(readValueOrText, undefined, options)
+    return typeof value === 'string' ? value : undefined
   } catch {
-    try {
-      const value: unknown = await locator.evaluate(readValueOrText)
-      return typeof value === 'string' ? value : undefined
-    } catch {
-      return undefined
-    }
+    return undefined
   }
 }
 
+// The budget is asked before each call, and a call it has no time for is not made.
 export async function runWebFillCompound(
   locator: Locator,
   boundingBox: BoundingBox | undefined,
   action: Pick<Fill, 'text' | 'clearMode' | 'submit'>,
+  budget: ActionBudget,
 ): Promise<ActionResult> {
   const isAppend = action.clearMode === 'append'
   // The prior value is read before any typing, because append expects prior plus typed.
-  const prior = isAppend ? (await safeInputValue(locator)) ?? '' : ''
+  const prior = isAppend ? (await safeInputValue(locator, budget)) ?? '' : ''
   // Secure detection is web-live: the ARIA snapshot carries no input type.
-  const secure = (await locator.getAttribute('type')) === 'password'
+  const secure = (await locator.getAttribute('type', budget.read() ?? spent(budget))) === 'password'
 
   // Append focuses rather than clicks: a click would wait on a field its own label covers.
   if (isAppend) {
-    await locator.focus()
-    await locator.press('End')
-    await locator.pressSequentially(action.text)
+    await locator.focus(budget.next() ?? spent(budget))
+    await locator.press('End', budget.next() ?? spent(budget))
+    await locator.pressSequentially(action.text, budget.next() ?? spent(budget))
   } else {
-    await locator.fill(action.text)
+    await locator.fill(action.text, budget.next() ?? spent(budget))
   }
 
   const expected = isAppend ? prior + action.text : action.text
-  const actual = await safeInputValue(locator)
+  const actual = await safeInputValue(locator, budget)
   const box = boundingBox ? { boundingBox } : {}
 
   if (actual === undefined) {
@@ -78,7 +87,7 @@ export async function runWebFillCompound(
 
   const verdict = compareFillReread({ expected, actual, secure })
   if (verdict.ok && action.submit) {
-    await locator.press('Enter')
+    await locator.press('Enter', budget.next() ?? spent(budget))
   }
   const metadata = {
     ...(verdict.meta ? { fillReread: verdict.meta } : {}),
@@ -300,7 +309,12 @@ async function probeOnScreen(page: Page, target: string, pending: PendingFrames)
 
 // Visibility is the DOM probe's answer: no snapshot is taken and no ref is issued, so the session's
 // entries stay as the pre-compound observation left them.
-export function buildScrollPrimitives(page: Page, entryOf: EntryOf, magnitude: number): ScrollPrimitives {
+export function buildScrollPrimitives(
+  page: Page,
+  entryOf: EntryOf,
+  magnitude: number,
+  budget?: ActionBudget,
+): ScrollPrimitives {
   const pending: PendingFrames = new WeakMap()
   return {
     async swipeOnce(direction: Direction, ref?: Ref): Promise<SwipeSignal> {
@@ -315,8 +329,9 @@ export function buildScrollPrimitives(page: Page, entryOf: EntryOf, magnitude: n
       return scrollerSetSwipeSignal(direction, chain?.before, chain?.after)
     },
     async nativeSearchScroll(target: string): Promise<boolean> {
+      const options = budget === undefined ? undefined : budget.read() ?? spent(budget)
       try {
-        await page.getByText(target).first().scrollIntoViewIfNeeded()
+        await page.getByText(target).first().scrollIntoViewIfNeeded(options)
         return true
       } catch {
         return false
@@ -329,13 +344,18 @@ export function buildScrollPrimitives(page: Page, entryOf: EntryOf, magnitude: n
 }
 
 // The gesture itself succeeds; the outcome rides `metadata.scrollUntilVisible`.
-export async function runWebScrollCompound(page: Page, entryOf: EntryOf, action: Scroll): Promise<ActionResult> {
+export async function runWebScrollCompound(
+  page: Page,
+  entryOf: EntryOf,
+  action: Scroll,
+  budget?: ActionBudget,
+): Promise<ActionResult> {
   const viewport = page.viewportSize() ?? { width: 1280, height: 720 }
   const horizontal = action.direction === 'left' || action.direction === 'right'
 
   if (action.mode === 'untilVisible') {
     const magnitude = horizontal ? viewport.width : viewport.height
-    const primitives = buildScrollPrimitives(page, entryOf, magnitude)
+    const primitives = buildScrollPrimitives(page, entryOf, magnitude, budget)
     const { meta } = await runUntilVisibleLoop(primitives, {
       target: action.text,
       direction: action.direction,
@@ -348,7 +368,7 @@ export async function runWebScrollCompound(page: Page, entryOf: EntryOf, action:
 
   const factor = action.amount === 'halfPage' ? 0.5 : 1
   const magnitude = Math.round((horizontal ? viewport.width : viewport.height) * factor)
-  const primitives = buildScrollPrimitives(page, entryOf, magnitude)
+  const primitives = buildScrollPrimitives(page, entryOf, magnitude, budget)
 
   if (action.amount === 'toEnd') {
     const { meta } = await runToEndScroll(primitives, action.direction, action.ref)

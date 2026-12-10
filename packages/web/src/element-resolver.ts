@@ -11,9 +11,10 @@ export function locatorOf(page: Page, entry: RefEntry): Locator {
 // Best-effort: a box that cannot be read is none.
 export async function boundingBoxOf(
   locator: Locator,
+  options?: { timeout: number },
 ): Promise<{ x: number; y: number; width: number; height: number } | null> {
   try {
-    return await locator.boundingBox()
+    return await locator.boundingBox(options)
   } catch {
     return null
   }

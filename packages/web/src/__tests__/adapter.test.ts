@@ -2,9 +2,10 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import type { MockInstance } from 'vitest'
 import type { ActionsFor } from '@vostride/agent-qa-ctrl/adapter'
-import { asRef } from '@vostride/agent-qa-schema'
-import { WebPlatformAdapter } from '../adapter.js'
+import { asRef, readCutShortMeta } from '@vostride/agent-qa-schema'
+import { ACTION_TIMEOUT_MS, WebPlatformAdapter } from '../adapter.js'
 import { writeClipboardText } from '../page/clipboard.js'
 import { hideAgentQaElements, restoreAgentQaElements } from '../page/overlays.js'
 import { readTargetState } from '../page/target-state.js'
@@ -36,6 +37,7 @@ const mockLocator = {
   setInputFiles: vi.fn().mockResolvedValue(undefined),
   textContent: vi.fn().mockResolvedValue('hello world'),
   focus: vi.fn().mockResolvedValue(undefined),
+  clear: vi.fn().mockResolvedValue(undefined),
 }
 
 const mockPage = {
@@ -352,23 +354,6 @@ describe('WebPlatformAdapter', () => {
     // native ref it stored
     // Since refs are populated from observe, this should succeed
     expect(result.success).toBe(true)
-  })
-
-  it('execute() handles select actions through Playwright selectOption', async () => {
-    await adapter.setup({ platform: 'web' })
-    mockLocator.ariaSnapshotJSON.mockResolvedValue([{ role: 'combobox', name: 'State', ref: 'e1' }])
-    const state = await adapter.observe()
-    expect(state.elements[0].role).toBe('combobox')
-
-    const locator = mockLocator
-    mockPage.getByRef.mockClear()
-    locator.selectOption.mockClear()
-
-    const result = await adapter.execute({ type: 'select', ref: asRef('e1'), value: 'CA' })
-
-    expect(result.success).toBe(true)
-    expect(mockPage.getByRef).toHaveBeenCalledWith('e1')
-    expect(locator.selectOption).toHaveBeenCalledWith('CA')
   })
 
   it('execute() refuses a ref the session never issued with a typed block', async () => {
@@ -895,6 +880,161 @@ describe('WebPlatformAdapter', () => {
     })
   })
 
+  describe('the action bound in every Playwright call', () => {
+    let now: MockInstance<() => number>
+    let folder: string | undefined
+
+    beforeEach(() => {
+      now = vi.spyOn(performance, 'now').mockReturnValue(1_000)
+    })
+
+    afterEach(async () => {
+      now.mockRestore()
+      mockLocator.evaluate.mockResolvedValue(undefined)
+      if (folder !== undefined) await rm(folder, { recursive: true, force: true })
+      folder = undefined
+    })
+
+    async function observeOne(role: string): Promise<void> {
+      await adapter.setup({ platform: 'web' })
+      mockLocator.ariaSnapshotJSON.mockResolvedValue([{ role, name: 'Field', ref: 'e1' }])
+      await adapter.observe()
+      vi.clearAllMocks()
+    }
+
+    it('the bound is 30 seconds', () => {
+      expect(ACTION_TIMEOUT_MS).toBe(30_000)
+    })
+
+    it('with no step timeout a select is given the 30 s bound', async () => {
+      await observeOne('combobox')
+
+      const result = await adapter.execute({ type: 'select', ref: asRef('e1'), value: 'CA' })
+
+      expect(result.success).toBe(true)
+      expect(mockPage.getByRef).toHaveBeenCalledWith('e1')
+      expect(mockLocator.selectOption).toHaveBeenCalledWith(
+        'CA',
+        expect.objectContaining({ timeout: ACTION_TIMEOUT_MS }),
+      )
+    })
+
+    it('with 2 500 ms left of the step a select is given 2 500', async () => {
+      await observeOne('combobox')
+
+      await adapter.execute({ type: 'select', ref: asRef('e1'), value: 'CA' }, { remainingStepMs: 2_500 })
+
+      expect(mockLocator.selectOption).toHaveBeenCalledWith(
+        'CA',
+        expect.objectContaining({ timeout: 2_500 }),
+      )
+    })
+
+    it('with more than 30 s left of the step a select is given the 30 s bound', async () => {
+      await observeOne('combobox')
+
+      await adapter.execute({ type: 'select', ref: asRef('e1'), value: 'CA' }, { remainingStepMs: 120_000 })
+
+      expect(mockLocator.selectOption).toHaveBeenCalledWith(
+        'CA',
+        expect.objectContaining({ timeout: ACTION_TIMEOUT_MS }),
+      )
+    })
+
+    it('with nothing left of the step no Playwright call is made and the select is cut short before input', async () => {
+      await observeOne('combobox')
+
+      const result = await adapter.execute(
+        { type: 'select', ref: asRef('e1'), value: 'CA' },
+        { remainingStepMs: 0 },
+      )
+
+      expect(result.success).toBe(false)
+      expect(result.error).toBe(
+        'cancelled-before-input: the select was cut short before any input reached the page',
+      )
+      expect(readCutShortMeta(result)).toEqual({ by: 'step-budget', input: 'none' })
+      for (const method of Object.values(mockLocator)) expect(method).not.toHaveBeenCalled()
+      expect(mockPage.getByRef).not.toHaveBeenCalled()
+      expect(mockPage.evaluate).not.toHaveBeenCalled()
+      expect(mockPage.screenshot).not.toHaveBeenCalled()
+    })
+
+    it("a click whose budget runs out after the check's reads makes no click and is cut short before input", async () => {
+      await observeOne('button')
+      mockLocator.evaluate.mockImplementation(async (fn: unknown) => {
+        if (fn === readTargetState) now.mockReturnValue(1_000 + 2_500)
+        return undefined
+      })
+
+      const result = await adapter.execute(
+        { type: 'click', ref: asRef('e1') },
+        { remainingStepMs: 2_500 },
+      )
+
+      expect(mockLocator.evaluate).toHaveBeenCalledWith(readTargetState, expect.anything(), expect.anything())
+      expect(mockLocator.click).not.toHaveBeenCalled()
+      expect(result.success).toBe(false)
+      expect(result.error).toBe(
+        'cancelled-before-input: the click was cut short before any input reached the page',
+      )
+      expect(readCutShortMeta(result)).toEqual({ by: 'step-budget', input: 'none' })
+      expect(mockPage.screenshot).not.toHaveBeenCalled()
+    })
+
+    const INPUT_CALLS: Array<{
+      role: string
+      action: ActionsFor<'web'>
+      method: keyof typeof mockLocator
+    }> = [
+      { role: 'button', action: { type: 'click', ref: asRef('e1') }, method: 'click' },
+      { role: 'button', action: { type: 'doubleClick', ref: asRef('e1') }, method: 'dblclick' },
+      { role: 'button', action: { type: 'rightClick', ref: asRef('e1') }, method: 'click' },
+      { role: 'button', action: { type: 'hover', ref: asRef('e1') }, method: 'hover' },
+      { role: 'textbox', action: { type: 'focus', ref: asRef('e1') }, method: 'focus' },
+      { role: 'textbox', action: { type: 'paste', ref: asRef('e1'), value: 'pasted' }, method: 'focus' },
+      { role: 'textbox', action: { type: 'clearText', ref: asRef('e1') }, method: 'clear' },
+      { role: 'button', action: { type: 'copy', ref: asRef('e1') }, method: 'textContent' },
+    ]
+
+    for (const { role, action, method } of INPUT_CALLS) {
+      it(`a ${action.type} is given what is left of the step in its ${method} call`, async () => {
+        await observeOne(role)
+
+        const result = await adapter.execute(action, { remainingStepMs: 2_500 })
+
+        expect(result.success).toBe(true)
+        expect(mockLocator[method]).toHaveBeenCalledWith(expect.objectContaining({ timeout: 2_500 }))
+      })
+    }
+
+    it('a file upload is given what is left of the step in its setInputFiles call', async () => {
+      folder = await mkdtemp(join(tmpdir(), 'agent-qa-action-bound-'))
+      const file = join(folder, 'upload.txt')
+      await writeFile(file, 'made-up upload')
+      await observeOne('button')
+
+      const result = await adapter.execute(
+        { type: 'fileUpload', ref: asRef('e1'), files: [file] },
+        { remainingStepMs: 2_500 },
+      )
+
+      expect(result.success).toBe(true)
+      expect(mockLocator.setInputFiles).toHaveBeenCalledWith(
+        [file],
+        expect.objectContaining({ timeout: 2_500 }),
+      )
+    })
+
+    it("a click's box read is given what is left of the step", async () => {
+      await observeOne('button')
+
+      await adapter.execute({ type: 'click', ref: asRef('e1') }, { remainingStepMs: 2_500 })
+
+      expect(mockLocator.boundingBox).toHaveBeenCalledWith(expect.objectContaining({ timeout: 2_500 }))
+    })
+  })
+
   describe('execute — delay', () => {
     it('calls page.waitForTimeout with action.ms', async () => {
       await adapter.setup({ platform: 'web' })
@@ -931,7 +1071,10 @@ describe('WebPlatformAdapter', () => {
       const result = await adapter.execute({ type: 'fileUpload', ref: asRef('e1'), files: ['/tmp/test.pdf'] })
       expect(result.success).toBe(true)
       const locator = mockLocator
-      expect(locator.setInputFiles).toHaveBeenCalledWith(['/tmp/test.pdf'])
+      expect(locator.setInputFiles).toHaveBeenCalledWith(
+        ['/tmp/test.pdf'],
+        expect.objectContaining({ timeout: ACTION_TIMEOUT_MS }),
+      )
     })
 
     it('returns error if file does not exist', async () => {
