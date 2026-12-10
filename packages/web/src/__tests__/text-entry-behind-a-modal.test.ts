@@ -6,7 +6,11 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { ActionsFor } from '@vostride/agent-qa-ctrl/adapter'
 import type { PlannerConfig, StepContext } from '@vostride/agent-qa-runner'
-import { readBlockedTargetMeta, readTargetScrolled } from '@vostride/agent-qa-schema'
+import {
+  readBindingOutcomeMeta,
+  readBlockedTargetMeta,
+  readTargetScrolled,
+} from '@vostride/agent-qa-schema'
 import type { Ref } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
 import {
@@ -61,8 +65,10 @@ async function open(html: string): Promise<WebPlatformAdapter> {
   return created
 }
 
+type ControlCall = 'disable' | 'hide' | 'focusOn'
+
 type PageCall =
-  | Exclude<keyof FormPage, '__events' | 'values' | 'offsets'>
+  | Exclude<keyof FormPage, '__events' | 'values' | 'offsets' | ControlCall>
   | Exclude<keyof StackedModalsPage, '__events' | 'values' | 'offsets'>
   | Exclude<keyof ModalBelowTheFoldPage, '__events' | 'values' | 'offsets'>
 
@@ -70,6 +76,12 @@ async function call(web: WebPlatformAdapter, name: PageCall): Promise<void> {
   await web.getPage()!.evaluate((called) => {
     (globalThis as unknown as Record<string, () => void>)[called]()
   }, name)
+}
+
+async function callOn(web: WebPlatformAdapter, name: ControlCall, id: string): Promise<void> {
+  await web.getPage()!.evaluate(([called, on]) => {
+    (globalThis as unknown as Record<string, (id: string) => void>)[called](on)
+  }, [name, id] as const)
 }
 
 async function pageEvents(web: WebPlatformAdapter): Promise<string[]> {
@@ -85,16 +97,18 @@ async function offsets(web: WebPlatformAdapter): Promise<[number, number]> {
 }
 
 // Observes the form, then makes the change and empties the page's log: the action that follows is
-// planned on the observation from before the change.
-async function formAfter(change?: PageCall) {
+// planned on the observation from before the change. A change to one control names its id.
+async function formAfter(change?: PageCall | readonly [ControlCall, string]) {
   const web = await open(FORM_PAGE)
   const screen = await web.observe()
   const bg = refFor(screen, 'textbox', 'Background name')
   const bgsel = refFor(screen, 'combobox', 'Background colour')
   const ro = refFor(screen, 'textbox', 'Order id')
-  if (change !== undefined) await call(web, change)
+  const ship = refFor(screen, 'combobox', 'Shipping')
+  if (typeof change === 'string') await call(web, change)
+  else if (change !== undefined) await callOn(web, change[0], change[1])
   await call(web, 'clearLog')
-  return { web, bg, bgsel, ro, before: await values(web) }
+  return { web, bg, bgsel, ro, ship, before: await values(web) }
 }
 
 type Verb = 'fill' | 'clear' | 'paste' | 'focus' | 'select'
@@ -632,5 +646,183 @@ describe('the planner after a fill behind a modal', () => {
     ].join('\n'))
     expect(contexts[1]!.failureContext).toBeUndefined()
     expect(scripted.calls).toBe(2)
+  }, 90_000)
+})
+
+describe('text entry and select on a control disabled or hidden after the observation', () => {
+  for (const verb of VERBS) {
+    it(`a ${verb} on a control disabled after the observation is refused as disabled, and the page receives nothing`, async () => {
+      const { web, bg, bgsel, before } = await formAfter([
+        'disable',
+        verb === 'select' ? 'bgsel' : 'bg',
+      ])
+      const ref = verb === 'select' ? bgsel : bg
+
+      const result = await web.execute(actionOf(verb, bg, bgsel))
+
+      expect(result.success).toBe(false)
+      expect(result.error).toBe(
+        `target-disabled: ref ${ref} — the element is disabled; nothing was sent`,
+      )
+      expect(readBlockedTargetMeta(result)).toStrictEqual({
+        reason: 'disabled',
+        ref,
+        inputSent: false,
+      })
+      expect(await pageEvents(web)).toEqual([])
+      expect(await values(web)).toEqual(before)
+    }, 90_000)
+  }
+
+  it('a fill on a field hidden after the observation takes no input: it is refused as a stale ref whose element is gone, and the page receives nothing', async () => {
+    const { web, bg, before } = await formAfter(['hide', 'bg'])
+
+    const result = await web.execute({
+      type: 'fill',
+      ref: bg,
+      text: 'typed',
+      clearMode: 'replace',
+      submit: false,
+    })
+
+    expect(result.success).toBe(false)
+    expect(readBindingOutcomeMeta(result)).toStrictEqual({
+      outcome: 'binding-lost',
+      ref: bg,
+      inputSent: false,
+    })
+    expect(await pageEvents(web)).toEqual([])
+    expect(await values(web)).toEqual(before)
+  }, 90_000)
+})
+
+describe('a read-only field and a select that carries readonly', () => {
+  it('a paste into a read-only field is sent, and the page receives the focus and the paste on that field', async () => {
+    const { web, ro, before } = await formAfter()
+
+    const result = await web.execute({ type: 'paste', ref: ro, value: 'pasted' })
+
+    expect(result.error).toBeUndefined()
+    expect(result.success).toBe(true)
+    expect(await pageEvents(web)).toEqual(['focusin ro', 'paste ro'])
+    expect(await values(web)).toEqual(before)
+  }, 90_000)
+
+  it('a select on a select that carries readonly is sent, and the select holds the new value', async () => {
+    const { web, ship, before } = await formAfter()
+
+    const result = await web.execute({ type: 'select', ref: ship, value: 'Express' })
+
+    expect(result.error).toBeUndefined()
+    expect(result.success).toBe(true)
+    expect(await values(web)).toEqual({ ...before, ship: 'Express' })
+  }, 90_000)
+})
+
+describe('two aria-modal dialogs', () => {
+  it('with two aria-modal dialogs open, a fill on a field inside the earlier one is refused as outside the later one, and the page receives nothing', async () => {
+    const web = await open(FORM_PAGE)
+    await call(web, 'openTheAriaDialog')
+    const field = refFor(await web.observe(), 'textbox', 'Dialog name')
+    await call(web, 'openTheSecondAriaDialog')
+    await call(web, 'clearLog')
+    const before = await values(web)
+
+    const result = await web.execute({
+      type: 'fill',
+      ref: field,
+      text: 'typed',
+      clearMode: 'replace',
+      submit: false,
+    })
+
+    expect(result.success).toBe(false)
+    expect(result.error).toBe(`target-outside-modal: ref ${field} — ${OUTSIDE}; nothing was sent`)
+    expect(readBlockedTargetMeta(result)).toStrictEqual({
+      reason: 'outside-modal',
+      ref: field,
+      inputSent: false,
+      blocker: { role: 'dialog', name: 'Confirm discard' },
+    })
+    expect(await pageEvents(web)).toEqual([])
+    expect(await values(web)).toEqual(before)
+  }, 90_000)
+})
+
+describe('the typed keys of a fill', () => {
+  const CASES: Array<{
+    title: string
+    change: PageCall
+    clearMode: 'replace' | 'append'
+    submit: boolean
+    reason: 'outside-modal' | 'inert'
+  }> = [
+    {
+      title: 'a fill in append mode on a field behind an aria-modal dialog opened after the observation is refused, and no typed keys reach the page',
+      change: 'openTheAriaDialog',
+      clearMode: 'append',
+      submit: false,
+      reason: 'outside-modal',
+    },
+    {
+      title: 'a fill in append mode on a field whose container was given inert after the observation is refused, and no typed keys reach the page',
+      change: 'makeTheAppInert',
+      clearMode: 'append',
+      submit: false,
+      reason: 'inert',
+    },
+    {
+      title: 'a fill with submit on a field behind an aria-modal dialog opened after the observation is refused, and no Enter reaches the page',
+      change: 'openTheAriaDialog',
+      clearMode: 'replace',
+      submit: true,
+      reason: 'outside-modal',
+    },
+  ]
+  for (const entry of CASES) {
+    it(entry.title, async () => {
+      const { web, bg, before } = await formAfter(entry.change)
+
+      const result = await web.execute({
+        type: 'fill',
+        ref: bg,
+        text: 'XY',
+        clearMode: entry.clearMode,
+        submit: entry.submit,
+      })
+
+      expect(result.success).toBe(false)
+      expect(readBlockedTargetMeta(result)).toStrictEqual({
+        reason: entry.reason,
+        ref: bg,
+        inputSent: false,
+        ...(entry.reason === 'outside-modal'
+          ? { blocker: { role: 'dialog', name: 'Edit profile' } }
+          : {}),
+      })
+      expect(await pageEvents(web)).toEqual([])
+      expect(await values(web)).toEqual(before)
+    }, 90_000)
+  }
+})
+
+describe('a bare keypress', () => {
+  it('a bare keypress goes to the field that has focus: the key reaches that field and its value takes the character', async () => {
+    const { web, before } = await formAfter()
+    await callOn(web, 'focusOn', 'bg')
+
+    const result = await web.execute({ type: 'keypress', keys: ['x'], mode: 'press' })
+
+    expect(result.error).toBeUndefined()
+    expect(result.success).toBe(true)
+    expect(await pageEvents(web)).toEqual([
+      'focusin bg',
+      'keydown bg',
+      'beforeinput bg',
+      'input bg',
+      'keyup bg',
+    ])
+    // A field focused by script has its caret at the start.
+    expect(await values(web)).toEqual({ ...before, bg: 'xAda' })
   }, 90_000)
 })

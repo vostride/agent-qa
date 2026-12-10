@@ -342,20 +342,28 @@ export interface EntryPage {
 export interface FormPage extends EntryPage {
   openTheNativeDialog: () => void
   openTheAriaDialog: () => void
+  openTheSecondAriaDialog: () => void
   makeTheAppInert: () => void
+  disable: (id: string) => void
+  hide: (id: string) => void
+  focusOn: (id: string) => void
 }
 
-// A form with a "Background name" field holding "Ada", a "Background colour" select on "Red" and a
-// read-only "Order id" field, with a native dialog "Edit profile" that holds an "Inside name"
-// field, and an `aria-modal` dialog that is never shown. `openTheNativeDialog` shows the native one
-// as a modal; `openTheAriaDialog` puts a backdrop over the whole view and an `aria-modal` dialog
-// "Edit profile" beside the form; `makeTheAppInert` makes the form's container inert.
+// A form with a "Background name" field holding "Ada", a "Background colour" select on "Red", a
+// read-only "Order id" field and a "Shipping" select on "Standard" that carries `readonly`, with a
+// native dialog "Edit profile" that holds an "Inside name" field, and an `aria-modal` dialog that
+// is never shown. `openTheNativeDialog` shows the native one as a modal; `openTheAriaDialog` puts
+// a backdrop over the whole view and an `aria-modal` dialog "Edit profile" beside the form;
+// `openTheSecondAriaDialog` then appends a second backdrop and an `aria-modal` dialog "Confirm
+// discard" over both; `makeTheAppInert` makes the form's container inert. `disable`, `hide` and
+// `focusOn` disable a control by its id, give it `display: none` or give it focus.
 export const FORM_PAGE = entryPage(
   '',
   `<div id="app">
     <p><label>Background name <input id="bg" value="Ada"></label></p>
     <p><label>Background colour <select id="bgsel"><option>Red</option><option>Blue</option></select></label></p>
     <p><label>Order id <input id="ro" value="A-1" readonly></label></p>
+    <p><label>Shipping <select id="ship" readonly><option>Standard</option><option>Express</option></select></label></p>
   </div>
   <dialog id="dlg" aria-label="Edit profile"><label>Inside name <input id="inside" value=""></label></dialog>
   <div role="dialog" aria-modal="true" aria-label="Hidden settings" style="display:none">
@@ -370,7 +378,18 @@ export const FORM_PAGE = entryPage(
       + '<label>Dialog name <input id="dialog-name" value=""></label></div>'
     document.body.append(layer)
   }
-  window.makeTheAppInert = () => { document.getElementById('app').inert = true }`,
+  window.openTheSecondAriaDialog = () => {
+    const layer = document.createElement('div')
+    layer.innerHTML = '<div id="second-backdrop" style="position:fixed;inset:0;background:rgba(0,0,0,.4)"></div>'
+      + '<div role="dialog" aria-modal="true" aria-label="Confirm discard" '
+      + 'style="position:fixed;left:40px;top:420px;width:300px;height:120px;background:#fff">'
+      + '<button type="button">Discard</button></div>'
+    document.body.append(layer)
+  }
+  window.makeTheAppInert = () => { document.getElementById('app').inert = true }
+  window.disable = (id) => { document.getElementById(id).disabled = true }
+  window.hide = (id) => { document.getElementById(id).style.display = 'none' }
+  window.focusOn = (id) => { document.getElementById(id).focus() }`,
 )
 
 export interface StackedModalsPage extends EntryPage {
