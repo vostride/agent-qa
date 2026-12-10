@@ -26,12 +26,15 @@ import {
   PAY_PAGE,
   SCROLLER_PAGE,
   SEND_PAGE,
+  SHADOW_OFFSET_PAGE,
   SHADOW_ROOT_PAGE,
   SLOTTED_PAGE,
   TALL_BUTTON_PAGE,
   TALL_FOOTER_PAGE,
   TALL_HEADER_PAGE,
+  TALL_PANE_PAGE,
   WIDE_BUTTON_PAGE,
+  WIDE_PANE_PAGE,
   startFramePages,
 } from './fixtures/check-pages.js'
 import type {
@@ -40,6 +43,7 @@ import type {
   FixedHeaderPage,
   FrameHostPage,
   FrameNestPage,
+  FramePaneHostPage,
   FramePages,
   LabelPage,
   LargeButtonPage,
@@ -682,6 +686,98 @@ describe('a pointer target larger than the view, at an offset no alignment bring
   }, 90_000)
 })
 
+describe('a pointer target inside a scroll pane, at an offset the pane clips', () => {
+  it('a double click on a button taller than its scroll pane, at an offset the pane clips under the footer, is sent and lands at that offset', async () => {
+    const { web, go } = await goOn(TALL_PANE_PAGE)
+
+    const result = await web.execute({
+      type: 'doubleClick',
+      ref: go,
+      relativePosition: { x: 10, y: 550 },
+    })
+
+    expect(result.success).toBe(true)
+    expect(readBlockedTargetMeta(result)).toBeUndefined()
+    expect(await buttonHits(web)).toEqual(['dblclick 10,550'])
+  }, 90_000)
+
+  it('a right click on a button taller than its scroll pane, at an offset the pane clips under the header once centred, is sent and lands at that offset', async () => {
+    const { web, go } = await goOn(TALL_PANE_PAGE)
+
+    const result = await web.execute({
+      type: 'rightClick',
+      ref: go,
+      relativePosition: { x: 10, y: 1200 },
+    })
+
+    expect(result.success).toBe(true)
+    expect(readBlockedTargetMeta(result)).toBeUndefined()
+    expect(await buttonHits(web)).toEqual(['contextmenu 10,1200'])
+  }, 90_000)
+
+  it('a right click on a button taller than its scroll pane, at an offset the pane clips under the header once aligned to its end, is sent and lands at that offset', async () => {
+    const { web, go } = await goOn(TALL_PANE_PAGE)
+
+    const result = await web.execute({
+      type: 'rightClick',
+      ref: go,
+      relativePosition: { x: 10, y: 2450 },
+    })
+
+    expect(result.success).toBe(true)
+    expect(readBlockedTargetMeta(result)).toBeUndefined()
+    expect(await buttonHits(web)).toEqual(['contextmenu 10,2450'])
+  }, 90_000)
+
+  it('a double click on a button wider than its scroll pane, at an offset the pane clips under the side bar once centred, is sent and lands at that offset', async () => {
+    const { web, go } = await goOn(WIDE_PANE_PAGE)
+
+    const result = await web.execute({
+      type: 'doubleClick',
+      ref: go,
+      relativePosition: { x: 1360, y: 20 },
+    })
+
+    expect(result.success).toBe(true)
+    expect(readBlockedTargetMeta(result)).toBeUndefined()
+    expect(await buttonHits(web)).toEqual(['dblclick 1360,20'])
+  }, 90_000)
+
+  it('a right click on a button wider than its scroll pane, at an offset the pane clips under the side bar once aligned to its end, is sent and lands at that offset', async () => {
+    const { web, go } = await goOn(WIDE_PANE_PAGE)
+
+    const result = await web.execute({
+      type: 'rightClick',
+      ref: go,
+      relativePosition: { x: 2820, y: 20 },
+    })
+
+    expect(result.success).toBe(true)
+    expect(readBlockedTargetMeta(result)).toBeUndefined()
+    expect(await buttonHits(web)).toEqual(['contextmenu 2820,20'])
+  }, 90_000)
+
+  it('a double click at an offset whose point the panel covers, on a button inside a shadow root, is refused as covered, naming the panel', async () => {
+    const { web, go } = await goOn(SHADOW_OFFSET_PAGE)
+    await web.getPage()!.evaluate(() => { (globalThis as unknown as OffsetPage).coverTheMiddle() })
+
+    const result = await web.execute({
+      type: 'doubleClick',
+      ref: go,
+      relativePosition: { x: 200, y: 150 },
+    })
+
+    expect(result.success).toBe(false)
+    expect(readBlockedTargetMeta(result)).toStrictEqual({
+      reason: 'covered',
+      ref: go,
+      inputSent: false,
+      blocker: { role: 'complementary', name: 'Side panel' },
+    })
+    expect(await pageEvents(web)).toEqual([])
+  }, 90_000)
+})
+
 describe('what covers a pointer target, named', () => {
   it('a click on a button under a cover with no label and no dialog is refused, naming the cover by its own text', async () => {
     const { web, go } = await goOn(BARE_COVER_PAGE)
@@ -837,8 +933,8 @@ describe('the planner after a covered refusal', () => {
   }, 90_000)
 })
 
-// Opens a frame page from the loopback server and waits until its innermost "Pay" is there.
-async function openFrames(path: string): Promise<WebPlatformAdapter> {
+// Opens a frame page from the loopback server and waits until its innermost button is there.
+async function openFrames(path: string, button = 'Pay'): Promise<WebPlatformAdapter> {
   framePages ??= await startFramePages()
   const web = await launch()
   const page = web.getPage()!
@@ -846,7 +942,7 @@ async function openFrames(path: string): Promise<WebPlatformAdapter> {
   const inner = path === '/frame-nest'
     ? page.frameLocator('#outer').frameLocator('#inner')
     : page.frameLocator('#inner')
-  await inner.getByRole('button', { name: 'Pay' }).waitFor()
+  await inner.getByRole('button', { name: button }).waitFor()
   return web
 }
 
@@ -1072,6 +1168,23 @@ describe('a pointer target inside an iframe, tested in each parent frame', () =>
     })
     expect(await innerEvents(web)).toEqual([])
     expect(await hostEvents(web)).toEqual([])
+  }, 90_000)
+
+  it("a double click on a button inside an iframe, at an offset that the host's scroll pane clips under the footer, is sent and lands at that offset", async () => {
+    const web = await openFrames('/frame-pane-host', 'Go')
+    const go = refFor(await web.observe(), 'button', 'Go')
+
+    const result = await web.execute({
+      type: 'doubleClick',
+      ref: go,
+      relativePosition: { x: 10, y: 550 },
+    })
+
+    expect(result.success).toBe(true)
+    expect(readBlockedTargetMeta(result)).toBeUndefined()
+    expect(
+      await web.getPage()!.evaluate(() => (globalThis as unknown as FramePaneHostPage).innerHits()),
+    ).toEqual(['dblclick 10,550'])
   }, 90_000)
 
   it('a fill on a field inside an iframe is not tested in the parent frame, and is sent with a dialog over the iframe in the host', async () => {
