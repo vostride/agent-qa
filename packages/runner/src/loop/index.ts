@@ -101,7 +101,7 @@ import {
   usesProposedRefs,
   type StaleBindingLane,
 } from './stale-binding.js'
-import { renderBlockedTargetBlock } from './blocked-target.js'
+import { renderBlockedTargetBlock, renderOutcomeUnknownBlock } from './blocked-target.js'
 import { inputTransformOf } from './input-transform.js'
 import {
   buildVerifierCitationSources,
@@ -1898,6 +1898,10 @@ export async function executeStep(
           scrolled: readTargetScrolled(execResult),
           mask: recordMask,
         })
+      } else if (outcomeUnknown) {
+        // Never the failure context: the input may have landed, so no advice to try again.
+        context.failureContext = undefined
+        context.actionNotice = renderOutcomeUnknownBlock({ subActionNumber: actionIndex + 1 })
       } else {
         // Failure context injected for the next planning turn (the surviving mitigation).
         context.failureContext = `Sub-action ${actionIndex + 1} failed: ${execError}\n` +
