@@ -3,7 +3,7 @@ import type { Action } from '@vostride/agent-qa-schema'
 import { redactSecretValue } from '../secrets.js'
 import type { CtrlDispatchContext, CtrlRefusalReason } from './status.js'
 
-export type CoordinateRefusalReason = Extract<
+type CoordinateRefusalReason = Extract<
   CtrlRefusalReason,
   'coordinate-observation-missing' | 'coordinate-observation-stale' | 'coordinate-transform-missing'
 >
@@ -14,7 +14,7 @@ export interface CoordinateRefusal {
 }
 
 // A multiTap or a pinch that names a ref, and a swipe by direction, press where an element is.
-export function isCoordinateAction(action: Action): boolean {
+function isCoordinateAction(action: Action): boolean {
   const fields = action as unknown as Record<string, unknown>
   switch (action.type) {
     case 'tapCoordinate':

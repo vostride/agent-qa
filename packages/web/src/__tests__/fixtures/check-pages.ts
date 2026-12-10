@@ -632,7 +632,7 @@ export const TOAST_PAGE = entryPage(
 
 // The pages of the row checks log each click in `__clicks` and hold one function per change a
 // test makes. No page changes by a timer of its own.
-export interface RowsPage {
+interface RowsPage {
   __clicks: string[]
 }
 

@@ -4,7 +4,7 @@ import type { Action, ExecuteOptions, PlatformAdapter } from '@vostride/agent-qa
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { makeAdapter } from '../loop-harness.js'
 
-export const TIMER_ROWS = ['Build web', 'Build api', 'Deploy docs'] as const
+const TIMER_ROWS = ['Build web', 'Build api', 'Deploy docs'] as const
 
 const box = { bounds: { x: 0, y: 0, width: 10, height: 10 }, center: { x: 5, y: 5 } }
 
