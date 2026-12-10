@@ -38,10 +38,9 @@ export function createCtrlSession(adapter: PlatformAdapter): CtrlSession {
     latest = { id: `o${++observations}`, ...observation }
     return latest
   }
-  const latestScreen = () => latest?.state
   return {
     async dispatch(action, context) {
-      const verdict = await dispatch(adapter, action, context, issue, latestScreen)
+      const verdict = await dispatch(adapter, action, context, issue, () => latest)
       return { ...verdict, decidedBy: context.decidedBy, verification: 'none' }
     },
     async reportRefMiss(action, miss, context) {

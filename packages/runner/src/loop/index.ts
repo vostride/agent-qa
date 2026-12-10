@@ -102,6 +102,7 @@ import {
   type StaleBindingLane,
 } from './stale-binding.js'
 import { renderBlockedTargetBlock } from './blocked-target.js'
+import { inputTransformOf } from './input-transform.js'
 import {
   buildVerifierCitationSources,
   captureServedPromptTurn,
@@ -801,6 +802,8 @@ export async function executeStep(
 
     // 1. Settle and observe: the settled observation is the next sub-action's stateBefore.
     let screenState: ScreenState
+    // The id of the observation this turn plans on, which a coordinate action is read from.
+    let observationId: string
     let settledHash: string
     let screenshot: Buffer | undefined
     try {
@@ -812,6 +815,7 @@ export async function executeStep(
         secretRedactor: ports.secretRedactor,
       })
       screenState = settled.state
+      observationId = settled.id
       settledHash = settled.hash
       screenshot = settled.screenshot
       stepRecord.start(screenState)
@@ -1410,6 +1414,8 @@ export async function executeStep(
       screen: screenState,
       meter,
       ...(dispatchStatedTargets !== undefined ? { statedTargets: dispatchStatedTargets } : {}),
+      observationId,
+      transform: inputTransformOf(screenState),
       staleBindingObserve: {
         settle: { maxPolls: settlePolicy.maxPolls, intervalMs: settlePolicy.planIntervalMs },
         screenshot: true,

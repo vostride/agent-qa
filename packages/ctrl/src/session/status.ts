@@ -4,6 +4,7 @@ import type {
   ObservedNode,
   OperationEvidence,
   ScreenState,
+  ScreenStateMetadataBase,
   WorkingMemoryEntry,
 } from '@vostride/agent-qa-schema'
 
@@ -45,6 +46,9 @@ export type CtrlRefusalReason =
   | 'descriptor-ambiguous'
   | 'descriptor-unresolved'
   | 'coordinates-out-of-bounds'
+  | 'coordinate-observation-missing'
+  | 'coordinate-observation-stale'
+  | 'coordinate-transform-missing'
 
 interface CtrlDispatchFacts {
   decidedBy: CtrlDecider
@@ -107,6 +111,15 @@ export interface CtrlObservation {
   fullTree?: readonly ObservedNode[]
 }
 
+// How a point read off an observation maps to the device's input units.
+export interface CtrlInputTransform {
+  coordSpace: ScreenStateMetadataBase['coordSpace']
+  scaleX: number
+  scaleY: number
+  offsetX: number
+  offsetY: number
+}
+
 export interface CtrlAssertRecorder {
   recordAssertOutcome(outcome: AssertValueResult): void
 }
@@ -140,6 +153,10 @@ export interface CtrlDispatchContext {
   statedTargets?: StatedTargets
   // Absent, nothing is debited.
   meter?: CtrlActionMeter
+  // The observation the action was planned on; absent, a coordinate action is refused.
+  observationId?: string
+  // Absent, a coordinate action is refused.
+  transform?: CtrlInputTransform
   // How to observe after a binding block or a ref miss; absent, the screen is observed once with no
   // screenshot.
   staleBindingObserve?: { settle?: { maxPolls: number; intervalMs: number }; screenshot?: boolean }

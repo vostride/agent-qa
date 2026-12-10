@@ -7,7 +7,6 @@ import type {
   BlockedTargetReason,
   OperationEvidence,
   RecordingAnnotationWitness,
-  ScreenState,
 } from '@vostride/agent-qa-schema'
 
 import { withAbort } from '../abort.js'
@@ -27,12 +26,14 @@ import {
   resolveSecretTemplatesInValue,
 } from '../secrets.js'
 import type { StatedTargets } from '../grounding/stated-target.js'
+import { coordinateRefusal } from './coordinates.js'
 import { groundBeforeDispatch, type StatedRowWords } from './grounding.js'
 import type { IssueObservation } from './observe.js'
 import { takeOperationEvidence } from './operation-evidence.js'
 import { observeStaleBinding, staleBindingBlock } from './stale-binding.js'
 import type {
   CtrlDispatchContext,
+  CtrlObservation,
   CtrlRefusalReason,
   CtrlStaleBinding,
   CtrlStaleBindingReason,
@@ -220,16 +221,17 @@ async function send(
 
 // Before its one debit a dispatch runs the gate, the stated-target check and the row decision, on
 // the screen handed in or else the session's latest observation, so their refusals are not debited;
-// with neither, nothing is grounded and the adapter's own check still runs. The stated targets it
+// with neither, nothing is grounded and the adapter's own check still runs. The coordinate rule
+// runs on the grounded action, screen or none, before the debit too. The stated targets it
 // judged are the ones its stale-binding arm proposes by. The debit's return value is not read.
 export async function dispatch(
   adapter: PlatformAdapter,
   action: Action,
   context: CtrlDispatchContext,
   issue: IssueObservation,
-  latestScreen: () => ScreenState | undefined,
+  latest: () => CtrlObservation | undefined,
 ): Promise<CtrlDispatchVerdict> {
-  const screen = context.screen ?? latestScreen()
+  const screen = context.screen ?? latest()?.state
   const grounding = screen !== undefined ? groundBeforeDispatch(action, context, screen) : undefined
   let routed: RoutedVerdict
   let grounded = action
@@ -241,8 +243,13 @@ export async function dispatch(
       grounded = grounding.action
       statedTargets = grounding.statedTargets
     }
-    context.meter?.tryDebitAction()
-    routed = await route(adapter, grounded, context, grounding?.statedRowWords)
+    const coordinates = coordinateRefusal(grounded, context, latest()?.id)
+    if (coordinates !== undefined) {
+      routed = refuse(coordinates.reason, coordinates.sentence)
+    } else {
+      context.meter?.tryDebitAction()
+      routed = await route(adapter, grounded, context, grounding?.statedRowWords)
+    }
   }
   const verdict = await withStaleBinding(adapter, grounded, context, routed, issue, statedTargets)
   const mask = (value: string) => redactSecretValue(value, context.secretRedactor)
