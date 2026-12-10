@@ -304,7 +304,9 @@ function appendSubActionHistory(parts: string[], context: StepContext): void {
 
   for (const sub of history) {
     let suffix = ''
-    if (sub.result === 'failure') suffix = ` — FAILED: ${sub.error?.slice(0, 120)}`
+    if (sub.outcomeUnknown) {
+      suffix = ` — OUTCOME UNKNOWN (input may have reached the page): ${sub.error?.slice(0, 120)}`
+    } else if (sub.result === 'failure') suffix = ` — FAILED: ${sub.error?.slice(0, 120)}`
     else if (sub.result === 'refused') suffix = ` — REFUSED (nothing was sent): ${sub.error?.slice(0, 120)}`
     else if (sub.verifierRejection) suffix = ` — step NOT complete: ${sub.verifierRejection?.slice(0, 120)}`
     const reason = sub.reasoning ? ` (${sub.reasoning})` : ''

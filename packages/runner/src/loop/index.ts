@@ -1630,8 +1630,60 @@ export async function executeStep(
       operationEvidence = outcome.operationEvidence
     }
 
-    const abortAfterExecute = checkAbort()
-    if (abortAfterExecute) return abortAfterExecute
+    const recordedPair: RecordedPair = {
+      plannedAction: action as unknown as SchemaAction,
+      stateBefore: screenState,
+    }
+    // Only the typed, masked operation evidence persists; the core removed the adapter's raw keys.
+    const decisionEvidence: DecisionEvidence | undefined = operationEvidence !== undefined
+      ? { ...(liveDecisionEvidence ?? {}), operationEvidence }
+      : liveDecisionEvidence
+    // The action's place in the step record; the abort path writes it too, so an action the
+    // adapter received is never missing from the record.
+    const recordStepAction = () => {
+      const noInput = readIdempotentNoopMeta(execResult)?.inputSent === false
+      const coreRefused = coreStatus === 'refused'
+      const outcomeUnknown = coreStatus === 'outcome-unknown'
+      const outcome: RecordedActionOutcome = coreRefused
+        ? 'refused'
+        : noInput
+          ? 'no-input'
+          : execError !== undefined || outcomeUnknown ? 'failure' : 'success'
+      const actedRef = 'ref' in action && typeof action.ref === 'string' ? action.ref : undefined
+      const actedElement = actedRef !== undefined
+        ? screenState.elements.find((element) => element.ref === actedRef)
+        : undefined
+      if (outcome !== 'refused') lastExecutedAction = action
+      stepRecord.addAction({
+        action,
+        ...(actedElement !== undefined
+          ? { element: { role: actedElement.role, name: recordMask(actedElement.name) } }
+          : {}),
+        outcome,
+        ...(coreRefused ? { coreRefused: true } : {}),
+        ...(outcomeUnknown ? { outcomeUnknown: true } : {}),
+        ...(execError !== undefined ? { error: recordMask(execError) } : {}),
+        ...(operationEvidence !== undefined ? { operationEvidence } : {}),
+      })
+      return { noInput, coreRefused, outcomeUnknown }
+    }
+
+    // An action cut short after the adapter received it is recorded with the result it has; the
+    // step then ends with the abort's own message and nothing else of the turn runs.
+    if (ports.abortSignal?.aborted) {
+      recordStepAction()
+      recordTakenAction(
+        recorder,
+        reasoning,
+        recordedPair,
+        execResult,
+        undefined,
+        cached,
+        grounding,
+        decisionEvidence,
+      )
+      return checkAbort()!
+    }
 
     // 3a. A ref the gate cannot find comes back from dispatch already answered. A ref a mobile
     // adapter names in its failure text is reported to the core, which observes afresh, and the
@@ -1669,11 +1721,6 @@ export async function executeStep(
       execResult = { ...execResult, metadata: { ...(execResult.metadata ?? {}), binding } }
     }
 
-    const recordedPair: RecordedPair = {
-      plannedAction: action as unknown as SchemaAction,
-      stateBefore: screenState,
-    }
-
     const scrollMeta = readScrollUntilVisibleMeta(execResult)
     if (scrollMeta !== undefined) {
       compoundInputs.push({ subActionIndex: recorder.subActionCount, kind: 'scroll', count: scrollMeta.swipes })
@@ -1683,10 +1730,6 @@ export async function executeStep(
       compoundInputs.push({ subActionIndex: recorder.subActionCount, kind: 'fill', count: 1 })
     }
 
-    // Only the typed, masked operation evidence persists; the core removed the adapter's raw keys.
-    const decisionEvidence: DecisionEvidence | undefined = operationEvidence !== undefined
-      ? { ...(liveDecisionEvidence ?? {}), operationEvidence }
-      : liveDecisionEvidence
     const renderedEvidence = operationEvidence !== undefined
       ? renderOperationEvidence(operationEvidence)
       : ''
@@ -1699,31 +1742,8 @@ export async function executeStep(
     if (operationEvidence?.clipboard) {
       stepOperationEvidence.clipboard = [...(stepOperationEvidence.clipboard ?? []), ...operationEvidence.clipboard]
     }
-    const historyResult = readIdempotentNoopMeta(execResult)?.inputSent === false
-      ? 'no-input'
-      : 'success'
-    const coreRefused = coreStatus === 'refused'
-    const recordedOutcome: RecordedActionOutcome =
-      coreRefused
-        ? 'refused'
-        : historyResult === 'no-input'
-          ? 'no-input'
-          : execError !== undefined ? 'failure' : 'success'
-    const actedRef = 'ref' in action && typeof action.ref === 'string' ? action.ref : undefined
-    const actedElement = actedRef !== undefined
-      ? screenState.elements.find((element) => element.ref === actedRef)
-      : undefined
-    if (recordedOutcome !== 'refused') lastExecutedAction = action
-    stepRecord.addAction({
-      action,
-      ...(actedElement !== undefined
-        ? { element: { role: actedElement.role, name: recordMask(actedElement.name) } }
-        : {}),
-      outcome: recordedOutcome,
-      ...(coreRefused ? { coreRefused: true } : {}),
-      ...(execError !== undefined ? { error: recordMask(execError) } : {}),
-      ...(operationEvidence !== undefined ? { operationEvidence } : {}),
-    })
+    const { noInput, coreRefused, outcomeUnknown } = recordStepAction()
+    const historyResult = noInput ? 'no-input' : 'success'
     const notableInput = operationEvidence?.input?.filter(
       (entry) => renderInputEvidence(entry) !== undefined,
     )
@@ -1748,14 +1768,16 @@ export async function executeStep(
 
     // setVariable with stepComplete skips verification: the runner sets the variable itself.
     if (action.type === 'setVariable' && rawPlan.stepComplete && execError === undefined) {
-      recorder.recordSubAction({
-        plan: reasoning,
-        ...recordedPair,
-        result: toSchemaResult(execResult),
+      recordTakenAction(
+        recorder,
+        reasoning,
+        recordedPair,
+        execResult,
+        undefined,
         cached,
         grounding,
-        ...(decisionEvidence ?? {}),
-      })
+        decisionEvidence,
+      )
       context.failureContext = undefined
       pendingBoundary = undefined
       pendingSelfHeal = undefined
@@ -1804,14 +1826,16 @@ export async function executeStep(
           execError,
         )
       }
-      const failedIdx = recorder.recordSubAction({
-        plan: reasoning,
-        ...recordedPair,
-        result: toSchemaResult(execResult, annotation),
+      const failedIdx = recordTakenAction(
+        recorder,
+        reasoning,
+        recordedPair,
+        execResult,
+        annotation,
         cached,
         grounding,
-        ...(decisionEvidence ?? {}),
-      })
+        decisionEvidence,
+      )
       if (unresolvedEnding !== undefined) {
         recordUnverifiedEnding('unresolved', unresolvedEnding)
         return failure(unresolvedEnding)
@@ -1821,6 +1845,7 @@ export async function executeStep(
         action: JSON.stringify(action),
         reasoning,
         result: coreRefused ? 'refused' : 'failure',
+        ...(outcomeUnknown ? { outcomeUnknown: true as const } : {}),
         error: execError,
         data: guardActionData(execResult.data, ports.guardBlob),
         ...historyEvidence,
@@ -2004,7 +2029,7 @@ export async function executeStep(
 
       if (judged.pass) {
         recorder.recordVerdictSource('verifier-model')
-        const idx = recordSuccess(
+        const idx = recordTakenAction(
           recorder,
           reasoning,
           recordedPair,
@@ -2035,14 +2060,16 @@ export async function executeStep(
 
       if (verifyResult.verification.isAppError) {
         recorder.recordVerdictSource('verifier-model')
-        recorder.recordSubAction({
-          plan: reasoning,
-          ...recordedPair,
-          result: toSchemaResult(execResult, annotation),
+        recordTakenAction(
+          recorder,
+          reasoning,
+          recordedPair,
+          execResult,
+          annotation,
           cached,
           grounding,
-          ...(decisionEvidence ?? {}),
-        })
+          decisionEvidence,
+        )
         return failure(`Application error: ${verifyResult.verification.reasoning}`)
       }
 
@@ -2075,7 +2102,7 @@ export async function executeStep(
         for (const key of replayedKeys) await invalidateKey(key)
       }
       replayedKeys = []
-      const failedIdx = recordSuccess(
+      const failedIdx = recordTakenAction(
         recorder,
         reasoning,
         recordedPair,
@@ -2110,7 +2137,7 @@ export async function executeStep(
 
     // No verifier: trust the planner's completion; only test seams run without one.
     if (rawPlan.stepComplete && !ports.verifier) {
-      const idx = recordSuccess(
+      const idx = recordTakenAction(
         recorder,
         reasoning,
         recordedPair,
@@ -2140,7 +2167,7 @@ export async function executeStep(
     }
 
     // The sub-action succeeded but the goal is not met yet: record and continue.
-    recordSuccess(
+    recordTakenAction(
       recorder,
       reasoning,
       recordedPair,
@@ -3086,7 +3113,7 @@ function buildAnnotation(action: Action, execResult: ActionResult, viewport: Vie
   return annotation
 }
 
-function recordSuccess(
+function recordTakenAction(
   recorder: EvidenceRecorder,
   reasoning: string,
   pair: RecordedPair,

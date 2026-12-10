@@ -15,6 +15,8 @@ export interface RecordedAction {
   // Set when the control core returned `refused`, a ref miss the loop reported to it included;
   // the loop builds no refusal of its own.
   coreRefused?: true
+  // Set when the control core could not tell whether input reached the app; the outcome is failure.
+  outcomeUnknown?: true
   error?: string
   operationEvidence?: OperationEvidence
 }
@@ -131,10 +133,14 @@ const CITATION_VIEW: RecordView = {
 }
 
 function actionLine(entry: RecordedAction, view: RecordView): string {
-  const shown = entry.error !== undefined && entry.error.length > 0 && view.showsError(entry.action)
-  const error = shown ? `: ${entry.error}` : ''
   const element = entry.element ? ` (${entry.element.role} "${entry.element.name}")` : ''
   const description = `${view.describe(entry.action)}${element}`
+  if (entry.outcomeUnknown) {
+    const outcome = 'outcome unknown (input may have reached the page)'
+    return capLine(`${entry.index}. ${description} → ${outcome}`)
+  }
+  const shown = entry.error !== undefined && entry.error.length > 0 && view.showsError(entry.action)
+  const error = shown ? `: ${entry.error}` : ''
   const outcome = entry.coreRefused ? 'refused (nothing was sent)' : entry.outcome
   return capLine(`${entry.index}. ${description} → ${outcome}${error}`)
 }
