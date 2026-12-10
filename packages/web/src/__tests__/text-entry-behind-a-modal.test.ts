@@ -7,6 +7,7 @@ import { readBlockedTargetMeta, readTargetScrolled } from '@vostride/agent-qa-sc
 import type { Ref } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
 import {
+  APPEND_PAGE,
   FIELD_BELOW_THE_FOLD_PAGE,
   FORM_PAGE,
   STACKED_MODALS_PAGE,
@@ -266,6 +267,37 @@ describe('text entry on a read-only field', () => {
     expect(await pageEvents(web)).toEqual(['focusin ro'])
     expect(await values(web)).toEqual(before)
   }, 90_000)
+})
+
+describe('a fill in append mode', () => {
+  const FIELDS = [
+    { name: 'Email', id: 'email', what: 'a field its own label covers' },
+    { name: 'Plain', id: 'plain', what: 'a plain input' },
+    { name: 'Notes', id: 'notes', what: 'a textarea' },
+    { name: 'Middle', id: 'middle', what: 'an input whose caret was left in the middle' },
+  ]
+  for (const field of FIELDS) {
+    it(`a fill in append mode on ${field.what} appends the text, and no pointer or mouse event reaches the page`, async () => {
+      const web = await open(APPEND_PAGE)
+      const screen = await web.observe()
+      const ref = refFor(screen, 'textbox', field.name)
+      await call(web, 'clearLog')
+
+      const result = await web.execute({
+        type: 'fill',
+        ref,
+        text: 'XY',
+        clearMode: 'append',
+        submit: false,
+      })
+
+      expect(result.error).toBeUndefined()
+      expect(result.success).toBe(true)
+      expect((await values(web))[field.id]).toBe('abcXY')
+      const pointer = (await pageEvents(web)).filter((event) => /^(pointer|mouse|click)/.test(event))
+      expect(pointer).toEqual([])
+    }, 90_000)
+  }
 })
 
 describe('a field the check brings into view', () => {

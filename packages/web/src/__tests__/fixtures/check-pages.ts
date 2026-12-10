@@ -395,6 +395,25 @@ export const FIELD_BELOW_THE_FOLD_PAGE = entryPage(
   '',
 )
 
+// Four fields each holding "abc": a plain "Plain" input, a "Notes" textarea, a "Middle" input whose
+// caret was left after its first character, and an "Email" input whose own label lies over the
+// whole of it.
+export const APPEND_PAGE = entryPage(
+  '',
+  `<p><label>Plain <input id="plain" value="abc"></label></p>
+  <p><label>Notes <textarea id="notes">abc</textarea></label></p>
+  <p><label>Middle <input id="middle" value="abc"></label></p>
+  <div style="position:relative;width:260px"><input id="email" value="abc" style="width:260px;height:48px;box-sizing:border-box">
+    <label for="email" style="position:absolute;left:0;top:0;width:260px;height:48px">Email</label></div>
+  <script>
+    const middle = document.getElementById('middle')
+    middle.focus()
+    middle.setSelectionRange(1, 1)
+    middle.blur()
+  </script>`,
+  '',
+)
+
 // Every document of the frame pages logs its own capture-phase pointer, mouse and click events as
 // `<type> <target id or tag>`.
 const LOG_EVENTS = `window.__events = []

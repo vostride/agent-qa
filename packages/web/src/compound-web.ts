@@ -59,8 +59,9 @@ export async function runWebFillCompound(
   // Secure detection is web-live: the ARIA snapshot carries no input type.
   const secure = (await locator.getAttribute('type')) === 'password'
 
+  // Append focuses rather than clicks: a click would wait on a field its own label covers.
   if (isAppend) {
-    await locator.click()
+    await locator.focus()
     await locator.press('End')
     await locator.pressSequentially(action.text)
   } else {
