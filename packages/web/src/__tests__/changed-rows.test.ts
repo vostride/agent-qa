@@ -697,6 +697,115 @@ describe('rows under stated row words', () => {
     expect(await pageClicks(web)).toEqual([])
   }, 60_000)
 
+  it('a saved step in a list with timers is replayed on its row words after the timers ticked', async () => {
+    const cache = memoryCache()
+    const instruction = "Stop the timer of 'Build web'"
+
+    const live = await open(TIMER_ROWS_PAGE)
+    const livePlanner = scriptedPlanner([
+      (screen) => act(
+        { type: 'click', ref: refInRow(screen, 'Stop', 'Build web'), target: BUILD_WEB_STOP },
+        true,
+        'Stop the Build web timer',
+      ),
+    ])
+    const first = await runScriptedStep({
+      adapter: live,
+      instruction,
+      planner: livePlanner,
+      verifier: passes,
+      cache,
+      plannerConfig: LIMITS,
+    })
+    expect(first.result.status).toBe('passed')
+    expect(cache.sets).toHaveLength(1)
+    const key = cache.sets[0]
+    expect(cache.store.get(key)?.groundedLocator).toEqual([BUILD_WEB_STOP])
+
+    const web = await open(TIMER_ROWS_PAGE)
+    const changing = changingBeforeDispatch(web, tickTimers, pageClicks)
+    const silent = scriptedPlanner([() => giveUp('the saved Build web step did not replay')])
+    const run = await runScriptedStep({
+      adapter: changing.adapter,
+      instruction,
+      planner: silent,
+      verifier: passes,
+      cache,
+      plannerConfig: LIMITS,
+    })
+
+    expect(cache.gets.at(-1)).toEqual({ key, hit: true })
+    expect(changing.logAfterFirst()).toEqual(['Build web 00:00:02'])
+    expect(await pageClicks(web)).toEqual(['Build web 00:00:02'])
+    const [replayed, ...more] = run.result.evidence!.subActions
+    expect(more).toEqual([])
+    expect(replayed.plan).toBe('Replayed from cache')
+    expect(replayed.result.success).toBe(true)
+    expect(run.result.evidence?.cacheStatus).toBe('hit')
+    expect(silent.calls).toBe(0)
+    expect(run.executed).toHaveLength(1)
+    expect(run.result.status).toBe('passed')
+  }, 90_000)
+
+  it('a saved step whose row was recycled to other words before the replay is refused and planned live', async () => {
+    const cache = memoryCache()
+    const instruction = "Pay invoice 'Invoice 947'"
+    const invoice947 = { role: 'button', name: 'Pay', row: 'Invoice 947' }
+
+    const live = await open(INVOICE_ROWS_PAGE)
+    const livePlanner = scriptedPlanner([
+      (screen) => act(
+        { type: 'click', ref: refInRow(screen, 'Pay', 'Invoice 947'), target: invoice947 },
+        true,
+        'Pay invoice 947',
+      ),
+    ])
+    const first = await runScriptedStep({
+      adapter: live,
+      instruction,
+      planner: livePlanner,
+      verifier: passes,
+      cache,
+      plannerConfig: LIMITS,
+    })
+    expect(first.result.status).toBe('passed')
+    expect(cache.sets).toHaveLength(1)
+    const key = cache.sets[0]
+    expect(cache.store.get(key)?.groundedLocator).toEqual([invoice947])
+
+    const web = await open(INVOICE_ROWS_PAGE)
+    const recycle: PageChange = (page) =>
+      page.evaluate(() => { (globalThis as unknown as InvoiceRowsPage).recycle() })
+    const changing = changingBeforeDispatch(web, recycle, pageClicks)
+    const staleBindings: (string | undefined)[] = []
+    const planner = scriptedPlanner([(_screen, context) => {
+      staleBindings.push(context.staleBinding)
+      return giveUp('invoice 947 is no longer listed')
+    }])
+    const run = await runScriptedStep({
+      adapter: changing.adapter,
+      instruction,
+      planner,
+      verifier: passes,
+      cache,
+      plannerConfig: LIMITS,
+    })
+
+    expect(cache.gets.at(-1)).toEqual({ key, hit: true })
+    expect(readBindingOutcomeMeta(changing.firstResult())).toEqual({
+      outcome: 'binding-changed',
+      ref: (run.executed[0] as { ref?: string }).ref,
+      inputSent: false,
+      rowText: { observed: 'Invoice 947 due Pay', current: 'Invoice 946 due Pay' },
+    })
+    expect(changing.logAfterFirst()).toEqual([])
+    expect(run.result.evidence!.subActions[0].plan).toBe('Replayed from cache')
+    expect(planner.calls).toBe(1)
+    expect(staleBindings).toEqual([expect.any(String)])
+    expect(run.executed).toHaveLength(1)
+    expect(await pageClicks(web)).toEqual([])
+  }, 90_000)
+
   it('identical rows whose node only moved: the click follows the ref to that node', async () => {
     const web = await open(DRAFT_ROWS_PAGE)
     const session = createCtrlSession(web)
