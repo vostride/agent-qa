@@ -112,3 +112,24 @@ describe('a target blocked after the observation', () => {
     expect(await pageEvents(web)).toEqual(['pointerdown', 'mousedown', 'mouseup', 'click'])
   }, 90_000)
 })
+
+describe('a caller that goes around the session', () => {
+  it('a direct execute of a click on a button disabled after the observation is refused, and the page receives nothing', async () => {
+    const web = await open(PAY_PAGE)
+    const pay = refFor(await web.observe(), 'button', 'Pay')
+    await web.getPage()!.evaluate(() => { (globalThis as unknown as PayPage).disablePay() })
+
+    const result = await web.execute({ type: 'click', ref: pay })
+
+    expect(result.success).toBe(false)
+    expect(result.error).toBe(
+      `target-disabled: ref ${pay} — the element is disabled; nothing was sent`,
+    )
+    expect(readBlockedTargetMeta(result)).toStrictEqual({
+      reason: 'disabled',
+      ref: pay,
+      inputSent: false,
+    })
+    expect(await pageEvents(web)).toEqual([])
+  }, 90_000)
+})
