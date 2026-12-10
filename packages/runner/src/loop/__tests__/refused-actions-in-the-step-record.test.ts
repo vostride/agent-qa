@@ -293,6 +293,49 @@ describe('an action the core refused', () => {
     )
   })
 
+  it('an action the step budget cut short before its first input reads refused and nothing was sent', async () => {
+    const error = 'cancelled-before-input: the click was cut short before any input reached the '
+      + 'page'
+    const outcome = await run([turn({ type: 'click', ref: 'e2' }), GIVE_UP], {
+      execute: () => ({
+        success: false,
+        error,
+        metadata: { cutShort: { by: 'step-budget', input: 'none' } },
+      }),
+    })
+
+    expectRefused(outcome, error)
+    expect(outcome.history[0]).toEqual({
+      action: outcome.history[0]?.action,
+      reasoning: 'scripted',
+      result: 'refused',
+      error,
+    })
+  })
+
+  it('an action whose outcome is not known reads outcome unknown in its line and in the history', async () => {
+    const error = 'outcome-unknown: the click was cut short after input may have reached the page; '
+      + 'whether it took effect is not known'
+    const outcome = await run([turn({ type: 'click', ref: 'e2' }), GIVE_UP], {
+      execute: () => ({
+        success: false,
+        error,
+        metadata: { cutShort: { by: 'timeout', input: 'sent' } },
+      }),
+    })
+
+    expect(outcome.lines[0]).toBe(
+      '1. click on ref="e2" (button "Log in") → outcome unknown (input may have reached the '
+        + 'page)',
+    )
+    const entry = outcome.history[0]
+    expect(entry).toMatchObject({ result: 'failure', outcomeUnknown: true, error })
+    expect(outcome.historyLine(entry)).toBe(
+      `  ✗ ${entry?.action} (scripted) — OUTCOME UNKNOWN (input may have reached the page): `
+        + error.slice(0, 120),
+    )
+  })
+
   it('a gate refusal reads refused, nothing was sent, and the next turn reads the failure', async () => {
     const outcome = await run([
       turn({ type: 'click', target: { role: 'button', name: 'Archive' } }),

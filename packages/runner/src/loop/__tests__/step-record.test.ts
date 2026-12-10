@@ -264,6 +264,27 @@ describe('the step record the verifier reads', () => {
     expect(all.every((line) => line.length <= RECORD_LINE_CHAR_CAP)).toBe(true)
   })
 
+  it('an action whose outcome is not known ends its line with that, not with its error', () => {
+    const record: VerifierStepRecord = {
+      startScreen: FORM,
+      actions: [{
+        index: 1,
+        action: { type: 'click', ref: 'e2' } as Action,
+        element: { role: 'button', name: 'Send' },
+        outcome: 'failure',
+        outcomeUnknown: true,
+        error: 'outcome-unknown: the click was cut short after input may have reached the page; '
+          + 'whether it took effect is not known',
+      }],
+      reads: [],
+      carried: [],
+    }
+
+    expect(renderStepRecord(record).actions).toBe(
+      '1. click on ref="e2" (button "Send") → outcome unknown (input may have reached the page)',
+    )
+  })
+
   it("the start screen is the step's first settled observation", async () => {
     const first = screen('https://shop.test/a', [el('e1', 'button', 'Next', 120)])
     const second = screen('https://shop.test/b', [el('e1', 'button', 'Finish', 120)])
