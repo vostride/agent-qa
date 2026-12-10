@@ -293,7 +293,7 @@ describe('an action the core refused', () => {
     )
   })
 
-  it("the loop's stated-target refusal reads refused in its line, failed in history", async () => {
+  it('a stated-target refusal reads refused, nothing was sent, in its line and in the history', async () => {
     const outcome = await run([
       turn({ type: 'click', ref: 'e1', target: { role: 'button', name: 'Log in' } }),
       GIVE_UP,
@@ -301,15 +301,15 @@ describe('an action the core refused', () => {
 
     expect(outcome.executed).toEqual([])
     const entry = outcome.history[0]
-    expect(entry?.result).toBe('failure')
+    expect(entry?.result).toBe('refused')
     expect(outcome.lines[0]).toBe(
-      '1. click on ref="e1" (textbox "Email") → refused: target-mismatch: ref e1 is textbox '
-        + '"Email", but the stated target is button "Log in" (role-kind, name-no-shared-word). '
-        + 'No input was sent. Re-observe the screen and use the ref of the element you mean, or '
-        + 'state the element this ref really is.',
+      '1. click on ref="e1" (textbox "Email") → refused (nothing was sent): target-mismatch: ref '
+        + 'e1 is textbox "Email", but the stated target is button "Log in" (role-kind, '
+        + 'name-no-shared-word). No input was sent. Re-observe the screen and use the ref of the '
+        + 'element you mean, or state the element this ref…',
     )
     expect(outcome.historyLine(entry)).toBe(
-      `  ✗ ${entry?.action} (scripted) — FAILED: ${entry?.error?.slice(0, 120)}`,
+      `  ⊘ ${entry?.action} (scripted) — REFUSED (nothing was sent): ${entry?.error?.slice(0, 120)}`,
     )
   })
 })
