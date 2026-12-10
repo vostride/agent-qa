@@ -99,26 +99,13 @@ async function readThrough(
   }
 }
 
-/**
- * Whether `ref` still names the element the session issued it for. The page, the attempt and a
- * frame key local to its snapshot are answered from the entry, with no page call. The frame's
- * generation is read after the re-capture, never before it, so a document that arrives before the
- * snapshot is caught and one that arrives after it has no snapshot to bind the ref in. A document
- * not known, now or at observation, is a new one. A re-capture that rejects confirms nothing and is
- * refused while the page is open, and rethrown once the page itself says it is closed; no error's
- * text decides. With `compare`, the role and tidied exact name must be the observed ones. Handed
- * `rowWords` with a word in them, the row must still hold them, and an unknown row is a change;
- * otherwise its text must be the observed one (two unknown rows are the same row). A changed row
- * answers with its text as observed and as it is now.
- *
- * Given `kind`, the `ok` answer carries the target's live state, read once through the ref after
- * every comparison. For a target in the main frame the generation comes from the re-capture and the
- * read follows the comparison. For a target inside an iframe the one read gives the generation too:
- * the comparison of role, name and row is made from the re-capture first and its answer handed in,
- * so the read returns before it scrolls anything when the generation is not the entry's or the
- * comparison failed, and the outcomes keep their order: a detached frame, an element gone, a new
- * document, a changed binding.
- */
+// The frame's generation is read after the re-capture, never before it, so a document that arrives
+// before the snapshot is caught and one that arrives after it has no snapshot to bind the ref in.
+// A re-capture that rejects confirms nothing: it is refused while the page is open and rethrown
+// once the page itself says it is closed, and no error's text decides.
+// Inside an iframe the one live read also gives the generation, so the comparison is made from the
+// re-capture first and handed in: the read then returns before it scrolls anything when the
+// generation is not the entry's or the comparison failed, and the outcomes keep their order.
 export async function checkRef(
   page: Page,
   refs: SessionRefs,
@@ -243,7 +230,6 @@ export async function checkRef(
   return { outcome: 'ok', entry, target: targetStateOf(read.raw) }
 }
 
-/** The refs an action names in its ref, fromRef and toRef lanes, in that order, with their lane. */
 export function laneRefs(action: object): Array<{ lane: BindingLane; ref: string }> {
   const refs: Array<{ lane: BindingLane; ref: string }> = []
   for (const lane of BINDING_LANES) {

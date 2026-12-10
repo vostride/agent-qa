@@ -1,36 +1,12 @@
-// The live state of the element a checked ref names, read once in its own frame through that ref.
-// Self-contained: Playwright serializes this function into the page, so every helper lives in its
-// body. The element arrives untyped and is checked, since the signature names no DOM type.
-// It reads the generation of its frame's document first, as `readGeneration` does: the prototype's
-// `timeOrigin` getter, else the token under the document's symbol, stored from the candidate it is
-// handed. Given `generation`, it returns that alone, before it reads or scrolls anything, when the
-// generation is not the expected one or the caller already knows the check refuses.
-// Visible is Playwright's meaning: `checkVisibility()`, a computed `visibility` of `visible` and a
-// box with width and height; opacity is not read. Inert is the attribute on the element or on
-// anything it is inside in the flat tree, through assigned slots and shadow hosts.
-// Disabled is read as Playwright's enabled check reads it: on the control the element stands for,
-// a native `disabled` (a disabled optgroup or fieldset included), or `aria-disabled="true"` up to
-// the first explicit `false`, counted only for a role that supports it. For text entry, select and
-// focus it also reads read-only, as Playwright's editable check does, and whether the target is
-// outside the top native modal dialog.
-// A cover's role and name are each cut at `textBound`, which the caller hands in. A cover with no
-// label and no dialog is named by its rendered text (`innerText`), never by text the page hides or
-// by a field's value, and one that is no HTML element by its tag alone.
-// When none of those refuses the target for its kind, the target is brought into view. For a
-// pointer kind the point the action would press is then tested in each of Playwright's alignments
-// in turn; an offset point only in an alignment that brings it into view, and one that none brings
-// there is left unjudged, since Playwright's own action scrolls to the point itself. For text
-// entry, select and focus the page is asked at the target's own point only when
-// a visible `aria-modal` dialog is open and the target is outside it, and no other cover is tested.
-// It focuses nothing, clicks nothing and writes no value; `scrolled` says whether any scroll
-// offset of the window or of an ancestor changed, in its own frame and in each parent frame of the
-// same origin. `origin` is where its frame's viewport starts in the top frame's, or null when a
-// parent frame of another origin hides it.
-// A read that gets this far arms the input witness on its frame's window and says so in `witness`:
-// capture-phase passive listeners that only count. The count and its one counting function are kept
-// under a symbol as a property that is not enumerable. Each arm registers that function again, which
-// the browser keeps as one listener and restores after `document.open()` removed it, and sets the
-// count to zero.
+// Playwright serializes this function into the page, so every helper lives in its body, and the
+// element arrives untyped and is checked, since the exported signature names no DOM type.
+// The generation of its frame's document is read first so that, given `generation`, the read
+// returns it alone, before it reads or scrolls anything, when it is not the expected one or the
+// caller already knows the check refuses.
+// An offset point that no alignment brings into view is left unjudged, since Playwright's own
+// action scrolls to the point itself.
+// Each arm registers the witness's one counting function again: the browser keeps it as one
+// listener, and that restores it after `document.open()` removed it.
 export function readTargetState(
   target: unknown,
   args: {

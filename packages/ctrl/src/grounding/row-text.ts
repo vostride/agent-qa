@@ -127,7 +127,7 @@ export function rowsHolding(elements: readonly ElementInfo[], words: string): El
   })
 }
 
-/** The words, when they name exactly one row of `elements` and it is the element's own row. */
+// The words, only when they name exactly one row and it is the element's own.
 export function statedRowWordsFor(
   element: ElementInfo,
   elements: readonly ElementInfo[],
