@@ -37,6 +37,7 @@ import type {
   CoverPage,
   FixedHeaderPage,
   FrameHostPage,
+  FrameNestPage,
   FramePages,
   LabelPage,
   ModalPage,
@@ -846,4 +847,92 @@ describe('a target inside an iframe', () => {
       expect(calls).toEqual(['evaluate', 'click'])
     }, 90_000)
   }
+})
+
+function coverTheFrame(web: WebPlatformAdapter): Promise<void> {
+  return web.getPage()!.evaluate(() => { (globalThis as unknown as FrameNestPage).coverTheFrame() })
+}
+
+describe('a pointer target inside an iframe, tested in each parent frame', () => {
+  it('a click on a button inside an iframe with a dialog put over the iframe in the host after the observation is refused as covered, naming the dialog, and neither document records a click', async () => {
+    const web = await openFrames('/frame-host')
+    const pay = refFor(await web.observe(), 'button', 'Pay')
+    await coverTheFrame(web)
+
+    const result = await web.execute({ type: 'click', ref: pay })
+
+    expect(result.success).toBe(false)
+    expect(result.error).toBe(
+      `target-covered: ref ${pay} — another element covers the point the action would press; `
+        + 'nothing was sent',
+    )
+    expect(readBlockedTargetMeta(result)).toStrictEqual({
+      reason: 'covered',
+      ref: pay,
+      inputSent: false,
+      blocker: { role: 'dialog', name: 'Cookie consent' },
+    })
+    expect(await innerEvents(web)).toEqual([])
+    expect(await hostEvents(web)).toEqual([])
+  }, 90_000)
+
+  it('a hover on a button inside an iframe with a dialog over the iframe in the host is refused as covered, and neither document records it', async () => {
+    const web = await openFrames('/frame-host')
+    const pay = refFor(await web.observe(), 'button', 'Pay')
+    await coverTheFrame(web)
+
+    const result = await web.execute({ type: 'hover', ref: pay })
+
+    expect(result.success).toBe(false)
+    expect(readBlockedTargetMeta(result)).toMatchObject({ reason: 'covered', ref: pay })
+    expect(await innerEvents(web)).toEqual([])
+    expect(await hostEvents(web)).toEqual([])
+  }, 90_000)
+
+  it('a click on a button inside an iframe with nothing over the iframe is sent, and lands on the button', async () => {
+    const web = await openFrames('/frame-host')
+    const pay = refFor(await web.observe(), 'button', 'Pay')
+
+    const result = await web.execute({ type: 'click', ref: pay })
+
+    expect(result.success).toBe(true)
+    expect(readBlockedTargetMeta(result)).toBeUndefined()
+    expect(await innerEvents(web)).toContain('click pay')
+  }, 90_000)
+
+  it('a click on a button inside an iframe nested in another iframe, with a dialog over the outer iframe in the top document, is refused as covered', async () => {
+    const web = await openFrames('/frame-nest')
+    const pay = refFor(await web.observe(), 'button', 'Pay')
+    await coverTheFrame(web)
+
+    const result = await web.execute({ type: 'click', ref: pay })
+
+    expect(result.success).toBe(false)
+    expect(readBlockedTargetMeta(result)).toStrictEqual({
+      reason: 'covered',
+      ref: pay,
+      inputSent: false,
+      blocker: { role: 'dialog', name: 'Cookie consent' },
+    })
+    expect(await innerEvents(web)).toEqual([])
+    expect(await hostEvents(web)).toEqual([])
+  }, 90_000)
+
+  it('a fill on a field inside an iframe is not tested in the parent frame, and is sent with a dialog over the iframe in the host', async () => {
+    const web = await openFrames('/frame-host')
+    const note = refFor(await web.observe(), 'textbox', 'Note')
+    await coverTheFrame(web)
+
+    const result = await web.execute({
+      type: 'fill',
+      ref: note,
+      text: 'kept',
+      clearMode: 'replace',
+      submit: false,
+    })
+
+    expect(result.success).toBe(true)
+    expect(readBlockedTargetMeta(result)).toBeUndefined()
+    expect(await web.getPage()!.frameLocator('#inner').locator('#note').inputValue()).toBe('kept')
+  }, 90_000)
 })
