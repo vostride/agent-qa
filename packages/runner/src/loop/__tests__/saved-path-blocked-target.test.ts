@@ -3,8 +3,10 @@
 import { describe, expect, it } from 'vitest'
 import type { CacheKey, ScreenState } from '@vostride/agent-qa-schema'
 import type { Action, ActionResult, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
+import type { ProcedureFlowCarry } from '../ports.js'
 import type { ActionPlan, Planner, PlanResult } from '../types.js'
-import { makeActionPlan } from './loop-harness.js'
+import { executeStep } from '../index.js'
+import { makeActionPlan, makeLoopPorts, makeStepContext, makeVerifier } from './loop-harness.js'
 import {
   el,
   forgetCalls,
@@ -14,6 +16,14 @@ import {
   screen,
   scriptedPlanner,
 } from './fixtures/saved-path.js'
+import {
+  INVOICES,
+  PROCEDURE_ID,
+  invoiceScreen,
+  link,
+  openInvoiceBody,
+  procedureReader,
+} from './fixtures/saved-procedure.js'
 
 interface BlockedEntry {
   reason: string
@@ -158,6 +168,64 @@ describe('a cached replay onto a blocked target', () => {
     expect(cache.gets).toEqual([{ key, hit: true }, { key, hit: false }])
     expect(cache.invalidated).toEqual([key])
     expect(cache.sets).toEqual([key])
+    expect(step.evidence!.selfHeal).toBeDefined()
+    expect(outcomeOf(step)).toBe('healed')
+  })
+})
+
+const INVOICE_LIST = invoiceScreen([link('e1', 'Invoice 947')])
+const INVOICE_OPEN = screen(`${INVOICES}/947`, [el('e1', 'heading', 'Invoice 947', 80)])
+
+const BODY = openInvoiceBody(INVOICES, [
+  {
+    instruction: 'Download the invoice',
+    action: {
+      type: 'click',
+      targets: { ref: { role: 'button', nameNormalized: 'download', name: 'Download' } },
+      values: {},
+    },
+    guard: {
+      target: { role: 'button', nameNormalized: 'download', name: 'Download' },
+      pageAnchor: { t: 'page', route: `${INVOICES}/947` },
+    },
+  },
+])
+
+const abortedAtFirstBodyStep = {
+  kind: 'procedure-replay',
+  procedureId: PROCEDURE_ID,
+  guard: { checksPassed: 0, total: 1, executionFailure: { procedureStepIndex: 0 } },
+  flow: { cursor: 0, length: 2 },
+}
+
+describe('a procedure replay onto a blocked target', () => {
+  it.each(BLOCKED)('aborts the replay and plans live when the target is $reason', async (entry) => {
+    const adapter = adapterBySends([INVOICE_LIST, INVOICE_LIST, INVOICE_OPEN], [entry.result('e1')])
+    const planner = clickOn('Invoice 947', 'Open the invoice')
+    const flowCell: { carry?: ProcedureFlowCarry } = {}
+
+    const step = await executeStep(
+      'Open invoice 947',
+      makeLoopPorts({
+        adapter,
+        planner,
+        verifier: makeVerifier(),
+        knowledgeReader: procedureReader(BODY),
+        procedureFlow: flowCell,
+      }),
+      makeStepContext({ stepInstruction: 'Open invoice 947', testName: 'open an invoice' }),
+    )
+
+    expect(step.status).toBe('passed')
+    const [refused, live] = step.evidence!.subActions
+    expect(step.evidence!.subActions).toHaveLength(2)
+    expect(refused.plan).toBe('Replayed from procedure: Open invoice 947')
+    expect(refused.result.success).toBe(false)
+    expect(live.plan).toBe('Open the invoice')
+    expect(live.plannedAction).toMatchObject({ type: 'click', ref: 'e1' })
+    expect(step.evidence!.planSource).toEqual(abortedAtFirstBodyStep)
+    expect(flowCell.carry).toBeUndefined()
+    expect(planner.calls).toBe(1)
     expect(step.evidence!.selfHeal).toBeDefined()
     expect(outcomeOf(step)).toBe('healed')
   })
