@@ -72,21 +72,36 @@ export const MOVING_PAGE = html(
 
 export interface HeldPage {
   __events: string[]
+  writeAgain: () => void
+}
+
+export interface HeldFrameHostPage {
+  writeFrameAgain: () => void
 }
 
 // A "Go" button whose click listener, and a "Note" field whose focus listener, hold the page in a
 // synchronous request to `/hold` on the page's own server until the test answers it, with the
 // document's capture-phase pointerdown, mousedown, mouseup and click events logged by type.
+// `writeAgain` opens the document again and writes the page's own markup back, so its scripts run
+// again in the same window; its declarations can be made twice.
 const HELD_HANDLER_PAGE = html(
   `<script>
     window.__events = []
     for (const type of ['pointerdown', 'mousedown', 'mouseup', 'click']) {
       document.addEventListener(type, () => { window.__events.push(type) }, { capture: true })
     }
-    const hold = () => {
+    function hold() {
       const request = new XMLHttpRequest()
       request.open('GET', '/hold', false)
       request.send()
+    }
+    window.writeAgain = () => {
+      const request = new XMLHttpRequest()
+      request.open('GET', '/', false)
+      request.send()
+      document.open()
+      document.write(request.responseText)
+      document.close()
     }
   </script>`,
   `<button id="go" type="button">Go</button> <label>Note <input id="note"></label><script>
@@ -95,8 +110,27 @@ const HELD_HANDLER_PAGE = html(
   </script>`,
 )
 
+// The held-handler page in an iframe; `writeFrameAgain` opens the iframe's document again from
+// this document and writes the held page's markup into it, as an editor or a preview pane does.
+const HELD_FRAME_HOST_PAGE = html(
+  `<script>
+    window.writeFrameAgain = () => {
+      const request = new XMLHttpRequest()
+      request.open('GET', '/', false)
+      request.send()
+      const framed = document.getElementById('held').contentDocument
+      framed.open()
+      framed.write(request.responseText)
+      framed.close()
+    }
+  </script>`,
+  `<iframe id="held" title="Held" src="/" style="width:600px;height:200px"></iframe>`,
+)
+
 export interface HeldHandlerPage {
   url: string
+  // The held page inside an iframe of a host page on the same server.
+  frameHostUrl: string
   // Resolves once a handler has started: its request reached the server. A page inside a handler
   // answers no page call, so the test learns of it here.
   handlerEntered(): Promise<void>
@@ -118,16 +152,22 @@ export async function startHeldHandlerPage(): Promise<HeldHandlerPage> {
       entered()
       return
     }
-    res.writeHead(path === '/' ? 200 : 404, {
+    const pages: Record<string, string> = {
+      '/': HELD_HANDLER_PAGE,
+      '/frame-host': HELD_FRAME_HOST_PAGE,
+    }
+    const body = Object.hasOwn(pages, path) ? pages[path] : undefined
+    res.writeHead(body === undefined ? 404 : 200, {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
     })
-    res.end(path === '/' ? HELD_HANDLER_PAGE : 'not found')
+    res.end(body ?? 'not found')
   })
   await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
   const { port } = server.address() as AddressInfo
   return {
     url: `http://127.0.0.1:${String(port)}/`,
+    frameHostUrl: `http://127.0.0.1:${String(port)}/frame-host`,
     handlerEntered: () => enteredOnce,
     releaseHandler: () => {
       for (const res of held.splice(0)) {
