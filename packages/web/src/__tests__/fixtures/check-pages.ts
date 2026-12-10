@@ -414,6 +414,61 @@ export const APPEND_PAGE = entryPage(
   '',
 )
 
+// A "Background name" field behind an `aria-modal` dialog "Edit profile" over a backdrop, and a
+// popup the dialog opened, rendered at the end of the body outside the dialog's own subtree and
+// above the backdrop, that holds a "Search options" field.
+export const POPUP_PAGE = entryPage(
+  '',
+  `<div id="app"><p><label>Background name <input id="bg" value="Ada"></label></p></div>
+  <div id="backdrop" style="position:fixed;inset:0;background:rgba(0,0,0,.4)"></div>
+  <div role="dialog" aria-modal="true" aria-label="Edit profile" style="position:fixed;left:200px;top:120px;width:420px;height:260px;background:#fff;padding:16px">
+    <label>Inside name <input id="inside" value=""></label>
+    <button type="button" aria-haspopup="dialog" aria-expanded="true">Pick</button></div>
+  <div role="dialog" aria-label="Options" style="position:fixed;left:240px;top:200px;width:260px;height:120px;background:#ffe;border:1px solid #999;z-index:50">
+    <label>Search options <input id="popup" value=""></label></div>`,
+  '',
+)
+
+// An "Email address" field whose floating label lies over the whole of it and takes pointer events.
+export const FLOATING_LABEL_PAGE = entryPage(
+  '',
+  `<div style="position:relative;width:260px;margin:20px"><input id="email" placeholder=" " style="width:260px;height:48px;box-sizing:border-box;padding-top:18px">
+    <label for="email" style="position:absolute;left:0;top:0;width:260px;height:48px;line-height:48px;padding-left:12px;box-sizing:border-box">Email address</label></div>`,
+  '',
+)
+
+// A transparent "One-time code" input laid over the styled boxes that draw its digits.
+export const ONE_TIME_CODE_PAGE = entryPage(
+  '',
+  `<div style="position:relative;width:200px;height:48px;margin:20px"><div style="display:flex;gap:8px"><span style="width:40px;height:48px;border:1px solid">1</span><span style="width:40px;height:48px;border:1px solid"></span></div>
+    <input id="code" aria-label="One-time code" style="position:absolute;inset:0;width:100%;height:100%;opacity:0;border:0;padding:0"></div>`,
+  '',
+)
+
+// A native "Hidden value" input clipped to one pixel behind the custom control that stands for it.
+export const CLIPPED_INPUT_PAGE = entryPage(
+  '',
+  `<div style="position:relative;margin:20px"><div style="width:200px;height:40px;border:1px solid;background:#eee">Custom control</div>
+    <input id="hidden-value" aria-label="Hidden value" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);border:0"></div>`,
+  '',
+)
+
+// A native "Colour" select on "Red", clipped to one pixel behind the button that stands for it.
+export const CLIPPED_SELECT_PAGE = entryPage(
+  '',
+  `<div style="position:relative;margin:20px"><button type="button" aria-haspopup="listbox">Red</button>
+    <select id="colour" aria-label="Colour" tabindex="-1" style="position:absolute;border:0;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap"><option>Red</option><option>Blue</option></select></div>`,
+  '',
+)
+
+// A "Background name" field holding "Ada" under a fixed toast "Saved".
+export const TOAST_PAGE = entryPage(
+  '',
+  `<div id="app" style="position:fixed;left:10px;top:10px"><label>Background name <input id="bg" value="Ada"></label></div>
+  <div role="status" style="position:fixed;left:0;top:0;width:500px;height:120px;background:#333;color:#fff">Saved</div>`,
+  '',
+)
+
 // Every document of the frame pages logs its own capture-phase pointer, mouse and click events as
 // `<type> <target id or tag>`.
 const LOG_EVENTS = `window.__events = []
