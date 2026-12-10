@@ -559,6 +559,46 @@ export const TIMER_ROWS_PAGE = timerRowsPage((name) =>
 export const LAP_ROWS_PAGE = timerRowsPage((name) =>
   `<li><span class="name">${name}</span> <button type="button" onclick="logRow(this)">Lap <span class="timer">00:00:01</span></button></li>`)
 
+export interface InvoiceRowsPage extends RowsPage {
+  recycle: () => void
+}
+
+// Two rows "Invoice 947" and "Invoice 948", each due, with a "Pay" button that logs the invoice its
+// row shows when it is clicked. `recycle` shows invoice 946 in the first row, under the same nodes.
+export const INVOICE_ROWS_PAGE = html(
+  `<script>
+    window.__clicks = []
+    window.recycle = () => { document.querySelector('.invoice').textContent = 'Invoice 946' }
+  </script>`,
+  `<ul>${['Invoice 947', 'Invoice 948'].map((invoice) =>
+    `<li><span class="invoice">${invoice}</span> <span>due</span> <button type="button" onclick="window.__clicks.push(this.closest('li').querySelector('.invoice').textContent)">Pay</button></li>`).join('')}</ul>`,
+)
+
+export interface DraftRowsPage extends RowsPage {
+  reorder: () => void
+  rerender: () => void
+}
+
+const draftRow = (node: number): string =>
+  `<li><span>Draft</span> <span>new</span> <button type="button" onclick="window.__clicks.push('draft-${String(node)}')">Edit</button></li>`
+
+// Three identical rows "Draft new", each with an "Edit" button that logs the node it was created
+// as, draft-1 to draft-3. `reorder` moves the first row's node to the end and keeps it; `rerender`
+// replaces every row with a new node, draft-6 to draft-4 in that order.
+export const DRAFT_ROWS_PAGE = html(
+  `<script>
+    window.__clicks = []
+    window.reorder = () => {
+      const list = document.getElementById('drafts')
+      list.append(list.firstElementChild)
+    }
+    window.rerender = () => {
+      document.getElementById('drafts').innerHTML = ${JSON.stringify([6, 5, 4].map(draftRow).join(''))}
+    }
+  </script>`,
+  `<ul id="drafts">${[1, 2, 3].map(draftRow).join('')}</ul>`,
+)
+
 // Every document of the frame pages logs its own capture-phase pointer, mouse and click events as
 // `<type> <target id or tag>`.
 const LOG_EVENTS = `window.__events = []
