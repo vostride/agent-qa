@@ -12,17 +12,27 @@ import type { Action, Ref } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
 import {
   BELOW_THE_FOLD_PAGE,
+  CHECKBOX_LABEL_PAGE,
   COVER_PAGE,
+  FIELD_LABEL_PAGE,
   FIXED_HEADER_PAGE,
+  INSIDE_TARGET_PAGE,
   MODAL_PAGE,
+  OFFSET_PAGE,
+  OVERLAY_PAGE,
   PAY_PAGE,
   SCROLLER_PAGE,
   SEND_PAGE,
+  SHADOW_ROOT_PAGE,
+  SLOTTED_PAGE,
 } from './fixtures/check-pages.js'
 import type {
   CoverPage,
   FixedHeaderPage,
+  LabelPage,
   ModalPage,
+  OffsetPage,
+  OverlayPage,
   PayPage,
   ScrollPage,
   SendPage,
@@ -414,6 +424,122 @@ describe('a pointer target the check tests at the point the action would press',
       blocker: { role: 'dialog', name: 'Confirm delete' },
     })
     expect(readTargetScrolled(result)).toBe(true)
+    expect(await pageEvents(web)).toEqual([])
+  }, 90_000)
+})
+
+describe('a pointer target under its own label', () => {
+  it('a click on a checkbox under the styled box of its own label is refused as covered by its label, and the page receives nothing', async () => {
+    const web = await open(CHECKBOX_LABEL_PAGE)
+    const agree = refFor(await web.observe(), 'checkbox', 'Agree')
+    await web.getPage()!.evaluate(() => {
+      (globalThis as unknown as LabelPage).coverWithTheLabel()
+    })
+
+    const result = await web.execute({ type: 'click', ref: agree })
+
+    expect(result.success).toBe(false)
+    expect(result.error).toBe(
+      `target-covered: ref ${agree} — another element covers the point the action would press; `
+        + 'nothing was sent',
+    )
+    expect(readBlockedTargetMeta(result)).toStrictEqual({
+      reason: 'covered',
+      ref: agree,
+      inputSent: false,
+      blocker: { role: 'label', name: 'Agree', ownLabel: true },
+    })
+    expect(await pageEvents(web)).toEqual([])
+    expect(await web.getPage()!.locator('#agree').isChecked()).toBe(false)
+  }, 90_000)
+
+  it('a click on a field under the label that names it with for is refused as covered by its label, and the page receives nothing', async () => {
+    const web = await open(FIELD_LABEL_PAGE)
+    const email = refFor(await web.observe(), 'textbox', 'Email')
+    await web.getPage()!.evaluate(() => {
+      (globalThis as unknown as LabelPage).coverWithTheLabel()
+    })
+
+    const result = await web.execute({ type: 'click', ref: email })
+
+    expect(result.success).toBe(false)
+    expect(result.error).toMatch(/^target-covered:/)
+    expect(readBlockedTargetMeta(result)).toStrictEqual({
+      reason: 'covered',
+      ref: email,
+      inputSent: false,
+      blocker: { role: 'label', name: 'Email', ownLabel: true },
+    })
+    expect(await pageEvents(web)).toEqual([])
+  }, 90_000)
+})
+
+describe('a pointer target the page answers for at the point', () => {
+  it('a click whose point is on an element inside the button is sent, and lands on that element', async () => {
+    const { web, go } = await goOn(INSIDE_TARGET_PAGE)
+
+    const result = await web.execute({ type: 'click', ref: go })
+
+    expect(result.success).toBe(true)
+    expect(await pageEvents(web)).toContain('click go-text')
+  }, 90_000)
+
+  it('a click on a button in an open shadow root is sent, and lands on the button', async () => {
+    const { web, go } = await goOn(SHADOW_ROOT_PAGE)
+
+    const result = await web.execute({ type: 'click', ref: go })
+
+    expect(result.success).toBe(true)
+    expect(await pageEvents(web)).toContain('click go')
+  }, 90_000)
+
+  it('a click on a button slotted into a shadow root is sent, and lands on the button', async () => {
+    const { web, go } = await goOn(SLOTTED_PAGE)
+
+    const result = await web.execute({ type: 'click', ref: go })
+
+    expect(result.success).toBe(true)
+    expect(await pageEvents(web)).toContain('click go')
+  }, 90_000)
+
+  it('a click on a button under an overlay agent-qa marks as its own is sent, and lands on the button', async () => {
+    const { web, go } = await goOn(OVERLAY_PAGE)
+    await web.getPage()!.evaluate(() => { (globalThis as unknown as OverlayPage).showTheOverlay() })
+
+    const result = await web.execute({ type: 'click', ref: go })
+
+    expect(result.success).toBe(true)
+    expect(readBlockedTargetMeta(result)).toBeUndefined()
+    expect(await pageEvents(web)).toContain('click go')
+  }, 90_000)
+
+  it('a double click at an offset whose point is free is sent though the middle of the button is covered', async () => {
+    const { web, go } = await goOn(OFFSET_PAGE)
+    await web.getPage()!.evaluate(() => { (globalThis as unknown as OffsetPage).coverTheMiddle() })
+
+    const result = await web.execute({
+      type: 'doubleClick',
+      ref: go,
+      relativePosition: { x: 5, y: 5 },
+    })
+
+    expect(result.success).toBe(true)
+    expect(await pageEvents(web)).toContain('dblclick go')
+  }, 90_000)
+
+  it('a double click with no offset on the same button is refused as covered by the panel over its middle', async () => {
+    const { web, go } = await goOn(OFFSET_PAGE)
+    await web.getPage()!.evaluate(() => { (globalThis as unknown as OffsetPage).coverTheMiddle() })
+
+    const result = await web.execute({ type: 'doubleClick', ref: go })
+
+    expect(result.success).toBe(false)
+    expect(readBlockedTargetMeta(result)).toStrictEqual({
+      reason: 'covered',
+      ref: go,
+      inputSent: false,
+      blocker: { role: 'complementary', name: 'Side panel' },
+    })
     expect(await pageEvents(web)).toEqual([])
   }, 90_000)
 })

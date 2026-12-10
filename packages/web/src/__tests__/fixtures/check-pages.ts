@@ -63,19 +63,21 @@ export const SEND_PAGE = html(
 )
 
 // The pages of the cover test and the scroll that reaches a target: each logs the document's
-// capture-phase pointer, mouse and click events as `<type> <target id or tag>`, and reads back the
-// scroll offsets of the window and of its one scroller, if it has one.
+// capture-phase pointer, mouse and click events as `<type> <target id or tag>`, naming the
+// innermost target through open shadow roots, and reads back the scroll offsets of the window and
+// of its one scroller, if it has one.
 const scrollPage = (style: string, body: string, changes: string): string =>
   html(
     `<style>${style}</style><script>
       window.__events = []
       const types = [
         'pointerover', 'pointermove', 'pointerdown', 'pointerup', 'mouseover', 'mousemove',
-        'mousedown', 'mouseup', 'click',
+        'mousedown', 'mouseup', 'click', 'dblclick',
       ]
       for (const type of types) {
         document.addEventListener(type, (event) => {
-          window.__events.push(type + ' ' + (event.target.id || event.target.localName))
+          const target = event.composedPath()[0]
+          window.__events.push(type + ' ' + (target.id || target.localName))
         }, { capture: true })
       }
       window.offsets = () => {
@@ -162,5 +164,96 @@ export const MODAL_PAGE = scrollPage(
     backdrop.innerHTML = '<div role="dialog" aria-modal="true" aria-label="Confirm delete" '
       + 'style="margin:200px auto;width:300px;background:#fff">Sure? <button>Yes</button></div>'
     document.body.append(backdrop)
+  }`,
+)
+
+export interface LabelPage extends ScrollPage {
+  coverWithTheLabel: () => void
+}
+
+// A checkbox inside its own label "Agree"; `coverWithTheLabel` shows the label's styled box over
+// the checkbox, as a custom checkbox does.
+export const CHECKBOX_LABEL_PAGE = scrollPage(
+  'label{position:relative;display:inline-block;padding-left:30px}'
+    + '#agree{position:absolute;left:0;top:0;width:20px;height:20px;margin:0}'
+    + '#box{position:absolute;left:0;top:0;width:20px;height:20px;background:#ccc;display:none}',
+  `<label id="agree-label">Agree <input id="agree" type="checkbox"><span id="box"></span></label>`,
+  `window.coverWithTheLabel = () => { document.getElementById('box').style.display = 'block' }`,
+)
+
+// A field named "Email" by a label above it that names it with `for`; `coverWithTheLabel` lays the
+// label over the field, as a floating label does.
+export const FIELD_LABEL_PAGE = scrollPage(
+  '#wrap{position:relative;width:240px}#email{width:240px;height:40px;box-sizing:border-box}',
+  `<div id="wrap"><label id="email-label" for="email">Email</label><input id="email"></div>`,
+  `window.coverWithTheLabel = () => {
+    Object.assign(document.getElementById('email-label').style, {
+      position: 'absolute', left: '0', bottom: '0', width: '240px', height: '40px',
+    })
+  }`,
+)
+
+// A "Go" button whose middle is its own inner text box.
+export const INSIDE_TARGET_PAGE = scrollPage(
+  '#go{padding:20px}#go-text{display:block;width:80px;height:30px;background:#9cf}',
+  `<button id="go" type="button"><span id="go-text">Go</span></button>`,
+  '',
+)
+
+// A "Go" button inside an open shadow root.
+export const SHADOW_ROOT_PAGE = scrollPage(
+  '',
+  `<div id="host"></div><script>
+    document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML =
+      '<button id="go" type="button">Go</button>'
+  </script>`,
+  '',
+)
+
+// A "Go" button slotted into an open shadow root that draws a padded box around it.
+export const SLOTTED_PAGE = scrollPage(
+  '',
+  `<div id="host"><button id="go" type="button">Go</button></div><script>
+    document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML =
+      '<div style="padding:10px;border:1px solid"><slot></slot></div>'
+  </script>`,
+  '',
+)
+
+export interface OverlayPage extends ScrollPage {
+  showTheOverlay: () => void
+}
+
+// A "Go" button; `showTheOverlay` puts an element of agent-qa's own over the whole view, marked
+// `data-agent-qa-internal` and taking no pointer input, as agent-qa's overlays must.
+export const OVERLAY_PAGE = scrollPage(
+  '',
+  `<button id="go" type="button">Go</button>`,
+  `window.showTheOverlay = () => {
+    const overlay = document.createElement('div')
+    overlay.id = 'overlay'
+    overlay.setAttribute('data-agent-qa-internal', '')
+    overlay.style.cssText = 'position:fixed;inset:0;pointer-events:none;background:rgba(0,0,0,.2)'
+    document.body.append(overlay)
+  }`,
+)
+
+export interface OffsetPage extends ScrollPage {
+  coverTheMiddle: () => void
+}
+
+// A large "Go" button; `coverTheMiddle` lays a side panel over its middle and leaves the corner of
+// its padding box free.
+export const OFFSET_PAGE = scrollPage(
+  '#go{width:300px;height:200px;border:10px solid #999}',
+  `<button id="go" type="button">Go</button>`,
+  `window.coverTheMiddle = () => {
+    const panel = document.createElement('div')
+    panel.id = 'panel'
+    panel.setAttribute('role', 'complementary')
+    panel.setAttribute('aria-label', 'Side panel')
+    panel.style.cssText =
+      'position:absolute;left:150px;top:100px;width:400px;height:300px;background:#333'
+    document.body.append(panel)
   }`,
 )
