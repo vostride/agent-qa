@@ -111,6 +111,15 @@ test('a refusal of the coordinate rule is a plain refusal', () => {
   expectTypeOf<Coordinates>().toExtend<Plain['reason']>()
 })
 
+test('a send cut short before any input is a plain refusal', () => {
+  type Plain = Exclude<
+    Extract<CtrlDispatchResult, { status: 'refused' }>,
+    { staleBinding: CtrlStaleBinding } | { reason: 'target-blocked' }
+  >
+  expectTypeOf<'cancelled-before-input'>().toExtend<CtrlRefusalReason>()
+  expectTypeOf<'cancelled-before-input'>().toExtend<Plain['reason']>()
+})
+
 test('a result with any other status has no reason', () => {
   const readReason = (result: CtrlDispatchResult) => {
     if (result.status !== 'refused') {

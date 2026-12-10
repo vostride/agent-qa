@@ -9,7 +9,7 @@ import type {
   RecordingAnnotationWitness,
 } from '@vostride/agent-qa-schema'
 
-import { withAbort } from '../abort.js'
+import { settleOnAbort } from '../abort.js'
 import type { ActionResult } from '../action-result.js'
 import type { ExecuteOptions, PlatformAdapter } from '../adapter/platform.js'
 import { compareAssertValue, type AssertValueResult } from '../compound/assert-value.js'
@@ -82,6 +82,16 @@ type AdapterBindingRefusal = CtrlVerdictFacts & {
 
 const ROW_TEXT_CAP = 200
 
+// How long a send waits for the adapter's own answer once the run is cut short.
+const ABORT_SETTLE_BOUND_MS = 2_000
+
+const notSentSentence = (verb: string): string =>
+  `cancelled-before-input: the ${verb} was not sent, because the run was cut short first`
+
+const stillInFlightSentence = (verb: string): string =>
+  `outcome-unknown: the ${verb} was still in flight when the run was cut short; `
+  + 'whether it took effect is not known'
+
 export type RoutedVerdict =
   | Exclude<CtrlDispatchVerdict, CtrlStaleBindingVerdict>
   | AdapterBindingRefusal
@@ -133,6 +143,17 @@ async function send(
         }
       }
       stage = 'send'
+      if (context.signal?.aborted) {
+        const error = notSentSentence(action.type)
+        return {
+          verdict: {
+            status: 'refused',
+            reason: 'cancelled-before-input',
+            result: { success: false, error },
+            error,
+          },
+        }
+      }
       let finishAnnotation: (() => RecordingAnnotationWitness | undefined) | undefined
       try {
         finishAnnotation = adapter.recording?.beginAnnotation?.()
@@ -148,7 +169,16 @@ async function send(
         ...(context.signal ? { abortSignal: context.signal } : {}),
         ...(statedRowWords ? { statedRowWords } : {}),
       }
-      executed = await withAbort(adapter.execute(actionToExecute, executeOptions), context.signal)
+      const settled = await settleOnAbort(
+        adapter.execute(actionToExecute, executeOptions),
+        context.signal,
+        ABORT_SETTLE_BOUND_MS,
+      )
+      if (!settled.settled) {
+        const error = stillInFlightSentence(action.type)
+        return { verdict: { status: 'outcome-unknown', result: { success: false, error }, error } }
+      }
+      executed = settled.value
       let recordingAnnotation: RecordingAnnotationWitness | undefined
       try {
         recordingAnnotation = finishAnnotation?.()
@@ -161,6 +191,7 @@ async function send(
       )
     }
   } catch (err) {
+    // An abort never lands here: an adapter that rejects after one is read as outcome-unknown above.
     const message = err instanceof Error ? err.message : String(err)
     const error = redactSecretValue(message, context.secretRedactor)
     const failed: ActionResult = { success: false, error }

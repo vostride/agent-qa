@@ -20,6 +20,7 @@ export const AGENT_QA_CTRL_ALLOWED_RESPONSIBILITIES = [
   'the gate and the stated-target check before every dispatch that has a screen to ground on',
   "the coordinate rule: a coordinate action needs the session's latest observation id and a transform",
   'stated row words handed to the adapter for a lane they name one row for',
+  'settling an in-flight action on an abort within a named bound',
 ] as const
 export const AGENT_QA_CTRL_FORBIDDEN_RESPONSIBILITIES = [
   'naming a model package (ai, @ai-sdk/*, @vostride/agent-qa-model) or calling a model provider',
