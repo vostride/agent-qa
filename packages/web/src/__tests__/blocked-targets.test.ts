@@ -11,6 +11,7 @@ import {
 } from '@vostride/agent-qa-schema'
 import type { Action, Ref } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
+import { readFrameHit, readTargetState } from '../page/target-state.js'
 import type { SessionRefs } from '../session-refs.js'
 import {
   BARE_COVER_PAGE,
@@ -852,6 +853,21 @@ describe('what covers a pointer target, named', () => {
     })
     expect(await pageEvents(web)).toEqual([])
   }, 90_000)
+
+  it("the page's own read cuts a cover's tag name to the bound it is handed, where the cover has no role", async () => {
+    const web = await open(COVER_PAGE)
+    const page = web.getPage()!
+    await page.evaluate(() => {
+      (globalThis as unknown as CoverPage).coverWithTag('consent-overlay-banner')
+    })
+
+    const answer = await page
+      .locator('#go')
+      .evaluate(readTargetState, { role: 'button', kind: 'pointer' as const, textBound: 10 })
+
+    expect(answer).toMatchObject({ hit: 'other' })
+    expect((answer as { blocker?: unknown }).blocker).toStrictEqual({ role: 'consent-ov' })
+  }, 90_000)
 })
 
 describe('a pointer target between a fixed header and a fixed footer', () => {
@@ -1168,6 +1184,24 @@ describe('a pointer target inside an iframe, tested in each parent frame', () =>
     })
     expect(await innerEvents(web)).toEqual([])
     expect(await hostEvents(web)).toEqual([])
+  }, 90_000)
+
+  it("the parent frame's own read cuts a cover's tag name to the bound it is handed, where the cover over the iframe has no role", async () => {
+    const web = await openFrames('/frame-host')
+    const page = web.getPage()!
+    await page.evaluate(() => {
+      (globalThis as unknown as FrameHostPage).coverTheFrameWithTag('consent-overlay-banner')
+    })
+
+    const answer = await page
+      .locator('#inner')
+      .evaluate(readFrameHit, { point: { x: 10, y: 10 }, textBound: 10 })
+
+    expect(answer).toStrictEqual({
+      hit: false,
+      point: expect.any(Object),
+      blocker: { role: 'consent-ov' },
+    })
   }, 90_000)
 
   it("a double click on a button inside an iframe, at an offset that the host's scroll pane clips under the footer, is sent and lands at that offset", async () => {
