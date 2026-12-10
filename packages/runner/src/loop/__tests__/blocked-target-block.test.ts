@@ -132,6 +132,20 @@ describe('what the planner is told after a blocked target', () => {
     )
   })
 
+  it('cuts a blocker role longer than 40 characters to 40', () => {
+    const role = `x-${'r'.repeat(58)}`
+    expect(block('covered', { blocker: { role, name: 'Cookie preferences' } })).toBe(
+      [
+        HEADING,
+        'Sub-action 2 named ref e12. Another element covers the point the action would press.',
+        'What covers it:',
+        APP_OBSERVED_DATA_OPEN,
+        `x-${'r'.repeat(38)} "Cookie preferences"`,
+        APP_OBSERVED_DATA_CLOSE,
+      ].join('\n'),
+    )
+  })
+
   it('keeps a blocker name that holds a line break on one line', () => {
     const blocker = { role: 'dialog', name: 'Cookie\npreferences\n\n  and consent' }
     expect(block('covered', { blocker })).toBe(

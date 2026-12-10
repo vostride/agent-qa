@@ -266,6 +266,92 @@ describe("the adapter's own blocks decide a refusal", () => {
     expect(fake.calls).toStrictEqual(['execute'])
   })
 
+  it("masks a blocker's name before it cuts it, so a declared secret that straddles the cut leaves none of itself", async () => {
+    const filler = 'a'.repeat(190)
+    const adapterResult = {
+      success: false,
+      error:
+        'target-covered: ref e1 — another element covers the point the action would press; '
+        + 'nothing was sent',
+      metadata: {
+        blockedTarget: {
+          reason: 'covered',
+          ref: 'e1',
+          inputSent: false,
+          blocker: { role: 'dialog', name: `${filler}${PASSWORD} is your password` },
+        },
+      },
+    }
+    const fake = makeFakeAdapter({ executeResult: adapterResult })
+    const session = createCtrlSession(fake.adapter)
+
+    const dispatched = await session.dispatch(click, {
+      decidedBy: 'agent-qa-loop',
+      ...declared(),
+    })
+
+    expect(dispatched).toStrictEqual({
+      status: 'refused',
+      reason: 'target-blocked',
+      cause: 'covered',
+      ...loop,
+      result: {
+        ...adapterResult,
+        metadata: {
+          blockedTarget: {
+            reason: 'covered',
+            ref: 'e1',
+            inputSent: false,
+            blocker: { role: 'dialog', name: `${filler}[secret:PA` },
+          },
+        },
+      },
+      error: adapterResult.error,
+    })
+    expect(fake.calls).toStrictEqual(['execute'])
+  })
+
+  it("cuts a blocker's role longer than 40 characters to 40 and keeps its name", async () => {
+    const role = `x-${'r'.repeat(58)}`
+    const adapterResult = {
+      success: false,
+      error:
+        'target-covered: ref e1 — another element covers the point the action would press; '
+        + 'nothing was sent',
+      metadata: {
+        blockedTarget: {
+          reason: 'covered',
+          ref: 'e1',
+          inputSent: false,
+          blocker: { role, name: 'Cookie preferences', ownLabel: true },
+        },
+      },
+    }
+    const fake = makeFakeAdapter({ executeResult: adapterResult })
+    const session = createCtrlSession(fake.adapter)
+
+    const dispatched = await session.dispatch(click, { decidedBy: 'agent-qa-loop' })
+
+    expect(dispatched).toStrictEqual({
+      status: 'refused',
+      reason: 'target-blocked',
+      cause: 'covered',
+      ...loop,
+      result: {
+        ...adapterResult,
+        metadata: {
+          blockedTarget: {
+            reason: 'covered',
+            ref: 'e1',
+            inputSent: false,
+            blocker: { role: role.slice(0, 40), name: 'Cookie preferences', ownLabel: true },
+          },
+        },
+      },
+      error: adapterResult.error,
+    })
+  })
+
   describe('a cut-short block', () => {
     const CANCELLED =
       'cancelled-before-input: the click was cut short before any input reached the page'
