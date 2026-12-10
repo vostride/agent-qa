@@ -1,6 +1,7 @@
-// An action is given no more than what is left of its step, and an aborted one stops, on real
-// Chromium. Each cell holds only what the test controls: the step time it hands in, the order in
-// which it aborts and changes the page, and what the page received.
+// On real Chromium: an action is given no more than what is left of its step, an aborted one
+// stops, and one cut short while a handler the test holds runs says its outcome is not known. Each
+// cell holds only what the test controls: the step time it hands in, the order in which it aborts,
+// changes the page and releases a handler, and what the page received.
 import { afterEach, describe, expect, it } from 'vitest'
 import { createCtrlSession, createTimeoutAbortReason } from '@vostride/agent-qa-ctrl'
 import type { CtrlDispatchResult } from '@vostride/agent-qa-ctrl'
@@ -8,8 +9,8 @@ import type { ExecuteOptions, PlannerConfig } from '@vostride/agent-qa-runner'
 import { readCutShortMeta } from '@vostride/agent-qa-schema'
 import type { Action, ActionResult, Ref } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
-import { MOVING_PAGE } from './fixtures/check-pages.js'
-import type { MovingPage } from './fixtures/check-pages.js'
+import { MOVING_PAGE, startHeldHandlerPage } from './fixtures/check-pages.js'
+import type { HeldHandlerPage, HeldPage, MovingPage } from './fixtures/check-pages.js'
 import {
   act,
   refFor,
@@ -30,13 +31,18 @@ interface FramedPage {
 }
 
 let adapter: WebPlatformAdapter | undefined
+let held: HeldHandlerPage | undefined
 
+// A handler a failed cell left holding is released, and its server closed, before the browser is.
 afterEach(async () => {
+  held?.releaseHandler()
+  await held?.close()
+  held = undefined
   await adapter?.cleanup()
   adapter = undefined
 }, 60_000)
 
-async function open(html: string): Promise<WebPlatformAdapter> {
+async function launch(): Promise<WebPlatformAdapter> {
   const created = new WebPlatformAdapter()
   try {
     await created.setup({ platform: 'web', browser: { name: 'chromium', headless: true } })
@@ -46,6 +52,11 @@ async function open(html: string): Promise<WebPlatformAdapter> {
     })
   }
   adapter = created
+  return created
+}
+
+async function open(html: string): Promise<WebPlatformAdapter> {
+  const created = await launch()
   await created.getPage()!.setContent(html)
   return created
 }
@@ -108,6 +119,32 @@ function abortingOnceExecuted(web: WebPlatformAdapter, controller: AbortControll
     },
   })
 }
+
+async function openHeld(): Promise<{ web: WebPlatformAdapter; page: HeldHandlerPage }> {
+  const web = await launch()
+  held = await startHeldHandlerPage()
+  await web.getPage()!.goto(held.url)
+  return { web, page: held }
+}
+
+// The page's log once it holds a click and two animation frames have passed after it.
+async function logOnceClicked(web: WebPlatformAdapter): Promise<string[]> {
+  return web.getPage()!.evaluate(() => new Promise<string[]>((resolve) => {
+    const page = globalThis as unknown as HeldPage & FramedPage
+    const wait = (): void => {
+      if (!page.__events.includes('click')) {
+        page.requestAnimationFrame(wait)
+        return
+      }
+      page.requestAnimationFrame(() => {
+        page.requestAnimationFrame(() => { resolve([...page.__events]) })
+      })
+    }
+    wait()
+  }))
+}
+
+const ONE_CLICK = ['pointerdown', 'mousedown', 'mouseup', 'click']
 
 function answerOf(result: CtrlDispatchResult): string {
   return result.status === 'refused' ? `refused ${result.reason}` : result.status
@@ -264,5 +301,111 @@ describe('the input witness on a real page', () => {
       'click false',
     ])
     expect(await enumerableWindowKeys(web)).toEqual(keysBefore)
+  })
+})
+
+describe('a handler the test holds', () => {
+  it('keeps a click from ending until the test releases it, and the page then records exactly one click', async () => {
+    const { web, page } = await openHeld()
+    const go = refFor(await web.observe(), 'button', 'Go')
+    let settled = false
+
+    const pending = web.execute({ type: 'click', ref: go })
+    void pending.then(() => { settled = true }, () => { settled = true })
+    await page.handlerEntered()
+
+    expect(settled).toBe(false)
+    page.releaseHandler()
+    const result = await pending
+    expect(result.success).toBe(true)
+    expect(await logOnceClicked(web)).toEqual(ONE_CLICK)
+  })
+})
+
+// Once the page has said a handler started, the action's first events have reached the page: its
+// input is never "none", and it can no longer end on a spent budget.
+describe('an action cut short while its handler holds', () => {
+  it('a click aborted while its handler holds reads by abort with input that is not none, and the page then records exactly one click', async () => {
+    const { web, page } = await openHeld()
+    const go = refFor(await web.observe(), 'button', 'Go')
+    const controller = new AbortController()
+
+    const pending = web.execute({ type: 'click', ref: go }, { abortSignal: controller.signal })
+    await page.handlerEntered()
+    controller.abort()
+    page.releaseHandler()
+    const result = await pending
+
+    expect(result.success).toBe(false)
+    expect([{ by: 'abort', input: 'sent' }, { by: 'abort', input: 'unknown' }])
+      .toContainEqual(readCutShortMeta(result))
+    expect(result.error).toBe(unknown('click'))
+    expect(await logOnceClicked(web)).toEqual(ONE_CLICK)
+  })
+
+  it('a click aborted while its handler holds is an unknown outcome through the session', async () => {
+    const { web, page } = await openHeld()
+    const controller = new AbortController()
+    const session = createCtrlSession(web)
+    const first = await session.observe()
+    const go = refFor(first.state, 'button', 'Go')
+
+    const pending = session.dispatch({ type: 'click', ref: go } as Action, {
+      decidedBy: 'caller',
+      screen: first.state,
+      signal: controller.signal,
+    })
+    await page.handlerEntered()
+    controller.abort()
+    page.releaseHandler()
+    const result = await pending
+
+    expect(result.status).toBe('outcome-unknown')
+    expect(await logOnceClicked(web)).toEqual(ONE_CLICK)
+  })
+
+  it("a fill aborted while its handler holds, on its field's focus, reads by abort with input that is not none", async () => {
+    const { web, page } = await openHeld()
+    const note = refFor(await web.observe(), 'textbox', 'Note')
+    const controller = new AbortController()
+
+    const pending = web.execute(
+      { type: 'fill', ref: note, text: 'typed', clearMode: 'replace', submit: false },
+      { abortSignal: controller.signal },
+    )
+    await page.handlerEntered()
+    controller.abort()
+    page.releaseHandler()
+    const result = await pending
+
+    expect(result.success).toBe(false)
+    expect([{ by: 'abort', input: 'sent' }, { by: 'abort', input: 'unknown' }])
+      .toContainEqual(readCutShortMeta(result))
+    expect(result.error).toBe(unknown('fill'))
+  })
+
+  it('a click whose call runs out while its handler holds reads by timeout with input that is not none, and the page then records exactly one click', async () => {
+    const { web, page } = await openHeld()
+    const go = refFor(await web.observe(), 'button', 'Go')
+
+    const pending = web.execute({ type: 'click', ref: go }, { remainingStepMs: 3_000 })
+    const first = await Promise.race([
+      page.handlerEntered().then(() => 'handler' as const),
+      pending.then(() => 'action' as const),
+    ])
+    if (first === 'action') {
+      throw new Error(
+        "the action ended before its click handler started: the check's own reads used up the "
+          + 'step time before the click was made, so this cell needs a larger step time',
+      )
+    }
+    const result = await pending
+    page.releaseHandler()
+
+    expect(result.success).toBe(false)
+    expect([{ by: 'timeout', input: 'sent' }, { by: 'timeout', input: 'unknown' }])
+      .toContainEqual(readCutShortMeta(result))
+    expect(result.error).toBe(unknown('click'))
+    expect(await logOnceClicked(web)).toEqual(ONE_CLICK)
   })
 })

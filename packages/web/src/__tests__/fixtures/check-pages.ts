@@ -2,6 +2,7 @@
 // test calls it, and logs every pointer and mouse event its document receives.
 
 import { createServer } from 'node:http'
+import type { ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
 const html = (head: string, body: string): string =>
@@ -68,6 +69,78 @@ export const MOVING_PAGE = html(
     }
   </script>`,
 )
+
+export interface HeldPage {
+  __events: string[]
+}
+
+// A "Go" button whose click listener, and a "Note" field whose focus listener, hold the page in a
+// synchronous request to `/hold` on the page's own server until the test answers it, with the
+// document's capture-phase pointerdown, mousedown, mouseup and click events logged by type.
+const HELD_HANDLER_PAGE = html(
+  `<script>
+    window.__events = []
+    for (const type of ['pointerdown', 'mousedown', 'mouseup', 'click']) {
+      document.addEventListener(type, () => { window.__events.push(type) }, { capture: true })
+    }
+    const hold = () => {
+      const request = new XMLHttpRequest()
+      request.open('GET', '/hold', false)
+      request.send()
+    }
+  </script>`,
+  `<button id="go" type="button">Go</button> <label>Note <input id="note"></label><script>
+    document.getElementById('go').addEventListener('click', hold)
+    document.getElementById('note').addEventListener('focus', hold)
+  </script>`,
+)
+
+export interface HeldHandlerPage {
+  url: string
+  // Resolves once a handler has started: its request reached the server. A page inside a handler
+  // answers no page call, so the test learns of it here.
+  handlerEntered(): Promise<void>
+  // Answers every request a handler holds, so the handler returns.
+  releaseHandler(): void
+  close(): Promise<void>
+}
+
+// The held-handler page on a loopback server of its own, which keeps each `/hold` request open
+// until the test releases it.
+export async function startHeldHandlerPage(): Promise<HeldHandlerPage> {
+  const held: ServerResponse[] = []
+  let entered = (): void => undefined
+  const enteredOnce = new Promise<void>((resolve) => { entered = resolve })
+  const server = createServer((req, res) => {
+    const path = (req.url ?? '/').split('?')[0]
+    if (path === '/hold') {
+      held.push(res)
+      entered()
+      return
+    }
+    res.writeHead(path === '/' ? 200 : 404, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+    })
+    res.end(path === '/' ? HELD_HANDLER_PAGE : 'not found')
+  })
+  await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
+  const { port } = server.address() as AddressInfo
+  return {
+    url: `http://127.0.0.1:${String(port)}/`,
+    handlerEntered: () => enteredOnce,
+    releaseHandler: () => {
+      for (const res of held.splice(0)) {
+        res.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' })
+        res.end('released')
+      }
+    },
+    close: () => new Promise<void>((resolve) => {
+      server.closeAllConnections()
+      server.close(() => { resolve() })
+    }),
+  }
+}
 
 export interface SendPage {
   __events: string[]
