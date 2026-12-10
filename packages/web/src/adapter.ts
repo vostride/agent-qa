@@ -118,9 +118,8 @@ const OBSERVE_SNAPSHOT: SnapshotOptions = {
 }
 /** The longest screenshot() waits before it gives up and returns undefined. */
 export const SCREENSHOT_TIMEOUT_MS = 5_000
-/** The most one Playwright call of an action is given: Playwright's default. */
+// The most one Playwright call of an action is given: Playwright's default.
 export const ACTION_TIMEOUT_MS = 30_000
-/** The longest the input witness is read for after a call was cut short. */
 export const WITNESS_READ_TIMEOUT_MS = 1_000
 /** The longest a remote cleanup waits on the remote before it disconnects anyway. */
 export const REMOTE_CLEANUP_BOUND_MS = 2_000
@@ -1843,20 +1842,10 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     const inputCall = () => budget.next() ?? spent(budget)
     const readCall = () => budget.read() ?? spent(budget)
 
-    // Before anything is sent, every ref the action names is checked against the session's entry,
-    // and a ref that is not confirmed is a typed refusal. A scroll's ref names its container,
-    // whose rows may change under it, so its role, name and row are not compared. For a click, a
-    // double click, a right click, a hover, a fill, a clear, a select, a focus and a paste the
-    // check also reads the confirmed target's live state once and brings it into view. A pointer
-    // target is then tested at the point the action would press, in its own frame and then in each
-    // parent frame on the iframe that holds it; a field is tested against an open modal dialog.
-    // A target that cannot take the action is refused before any input, a fill's typed keys and
-    // its Enter included. A result's box is the read's, taken after its scroll; a target behind a
-    // parent frame of another origin, which the read cannot place in the top frame, has its box
-    // read on its own. A file upload and a copy get the binding check only, and so does an action
-    // its target's role refuses, which the session's entry answers with no page call: nothing is
-    // read live, scrolled or armed for it, and a ref that is not confirmed is still refused first.
-    // A lane the caller handed stated row words for is compared by whether its row still holds them.
+    // A scroll's ref names its container, whose rows may change under it, so its role, name and
+    // row are not compared. An action its target's role refuses gets the binding check only:
+    // nothing is read live, scrolled or armed for it, and a ref that is not confirmed is still
+    // refused first.
     const actionRef: unknown = Reflect.get(action, 'ref')
     const validation = typeof actionRef === 'string'
       ? validateAction(action, this.sessionRefs.entryOf(actionRef)?.role)
