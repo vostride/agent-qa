@@ -49,8 +49,8 @@ import { captureWebScroll, observeTree } from './observation.js'
 import type { SnapshotOptions } from './observation.js'
 import { boundingBoxOf, locatorOf } from './element-resolver.js'
 import { bindingRefusal, checkRef, laneRefs } from './binding.js'
-import { lookupTimeoutMs } from './enrichment.js'
 import { blockedRefusal, checkTarget, scrolledMetadata, targetKindOf } from './target-check.js'
+import type { TargetCheck } from './target-check.js'
 import { validateAction } from './action-validator.js'
 import { waitForPageReady } from './smart-wait.js'
 import { runWebFillCompound, runWebScrollCompound, webOpenAppError } from './compound-web.js'
@@ -1735,17 +1735,32 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
 
     // Before anything is sent, every ref the action names is checked against the session's entry,
     // and a ref that is not confirmed is a typed refusal. A scroll's ref names its container,
-    // whose rows may change under it, so its role, name and row are not compared. A click, a double
-    // click, a right click and a hover then read their confirmed target's live state once, which
-    // brings the target into view and tests the point the action would press, and a target that
-    // cannot take the action is refused. A result's box is the read's, taken after its scroll.
+    // whose rows may change under it, so its role, name and row are not compared. For a click, a
+    // double click, a right click and a hover the check also reads the confirmed target's live
+    // state once, which brings the target into view and tests the point the action would press,
+    // and a target that cannot take the action is refused. A result's box is the read's, taken
+    // after its scroll; a target behind a parent frame of another origin, which the read cannot
+    // place in the top frame, has its box read on its own.
+    const kind = targetKindOf(action)
+    const liveKind = kind === 'pointer' || kind === 'hover' ? kind : undefined
+    const actionRef: unknown = Reflect.get(action, 'ref')
+    const offset = action.type === 'doubleClick' || action.type === 'rightClick'
+      ? action.relativePosition
+      : undefined
+    let target: TargetCheck | undefined
     for (const ref of laneRefs(action)) {
+      const live = ref === actionRef ? liveKind : undefined
       const check = await checkRef(page, this.sessionRefs, ref, {
         compare: action.type !== 'scroll',
         snapshot: OBSERVE_SNAPSHOT,
+        ...(live !== undefined ? { kind: live, ...(offset ? { offset } : {}) } : {}),
       })
       if (check.outcome !== 'ok') return bindingRefusal(check.outcome, ref)
       checked.set(ref, check.entry)
+      if (live !== undefined && check.target !== undefined) target = checkTarget(check.target, live)
+    }
+    if (target?.outcome === 'blocked' && typeof actionRef === 'string') {
+      return blockedRefusal(target.reason, actionRef, target)
     }
     // Every string ref was checked or refused above, so only an action whose `ref` is not a
     // string, as one read back from a store can be, finds no entry here.
@@ -1766,18 +1781,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
 
     switch (action.type) {
       case 'click': {
-        const entry = checked.get(action.ref)
-        const kind = targetKindOf(action)
-        const target = entry === undefined || kind === undefined
-          ? undefined
-          : await checkTarget(page, entry, kind, lookupTimeoutMs(OBSERVE_SNAPSHOT.timeoutMs))
-        if (target !== undefined && target.outcome !== 'clear') {
-          return target.outcome === 'blocked'
-            ? blockedRefusal(target.reason, action.ref, target)
-            : bindingRefusal(target.outcome, action.ref)
-        }
         const locator = locatorFor(action.ref)
-        const box = entry?.frame === '' && target?.box !== undefined
+        const box = target?.outcome === 'clear' && target.box !== undefined
           ? target.box
           : await boundingBoxOf(locator)
         const coordinates = box ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : undefined
@@ -1897,18 +1902,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       }
 
       case 'hover': {
-        const entry = checked.get(action.ref)
-        const kind = targetKindOf(action)
-        const target = entry === undefined || kind === undefined
-          ? undefined
-          : await checkTarget(page, entry, kind, lookupTimeoutMs(OBSERVE_SNAPSHOT.timeoutMs))
-        if (target !== undefined && target.outcome !== 'clear') {
-          return target.outcome === 'blocked'
-            ? blockedRefusal(target.reason, action.ref, target)
-            : bindingRefusal(target.outcome, action.ref)
-        }
         const locator = locatorFor(action.ref)
-        const box = entry?.frame === '' && target?.box !== undefined
+        const box = target?.outcome === 'clear' && target.box !== undefined
           ? target.box
           : await boundingBoxOf(locator)
         await locator.hover()
@@ -2102,24 +2097,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       }
 
       case 'doubleClick': {
-        const entry = checked.get(action.ref)
-        const kind = targetKindOf(action)
-        const target = entry === undefined || kind === undefined
-          ? undefined
-          : await checkTarget(
-            page,
-            entry,
-            kind,
-            lookupTimeoutMs(OBSERVE_SNAPSHOT.timeoutMs),
-            action.relativePosition,
-          )
-        if (target !== undefined && target.outcome !== 'clear') {
-          return target.outcome === 'blocked'
-            ? blockedRefusal(target.reason, action.ref, target)
-            : bindingRefusal(target.outcome, action.ref)
-        }
         const locator = locatorFor(action.ref)
-        const box = entry?.frame === '' && target?.box !== undefined
+        const box = target?.outcome === 'clear' && target.box !== undefined
           ? target.box
           : await boundingBoxOf(locator)
         const coordinates = box
@@ -2140,24 +2119,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       }
 
       case 'rightClick': {
-        const entry = checked.get(action.ref)
-        const kind = targetKindOf(action)
-        const target = entry === undefined || kind === undefined
-          ? undefined
-          : await checkTarget(
-            page,
-            entry,
-            kind,
-            lookupTimeoutMs(OBSERVE_SNAPSHOT.timeoutMs),
-            action.relativePosition,
-          )
-        if (target !== undefined && target.outcome !== 'clear') {
-          return target.outcome === 'blocked'
-            ? blockedRefusal(target.reason, action.ref, target)
-            : bindingRefusal(target.outcome, action.ref)
-        }
         const locator = locatorFor(action.ref)
-        const box = entry?.frame === '' && target?.box !== undefined
+        const box = target?.outcome === 'clear' && target.box !== undefined
           ? target.box
           : await boundingBoxOf(locator)
         const coordinates = box

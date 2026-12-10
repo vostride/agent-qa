@@ -1,7 +1,9 @@
 // The check before dispatch reads the session's entry for a ref and confirms, after one re-capture
 // through the one snapshot owner, that the ref still names the element it was issued for: its
-// page, its attempt, its frame and its frame's document. A default-mode or sub-locator snapshot
-// taken anywhere else would replace Playwright's ref map and unbind every ref.
+// page, its attempt, its frame and its frame's document, then its role, name and row. A
+// default-mode or sub-locator snapshot taken anywhere else would replace Playwright's ref map and
+// unbind every ref. Given the verb's kind, it then reads the target's live state once through the
+// ref; for a target inside an iframe that one read also gives the frame's generation.
 
 import type { Page } from 'playwright-core'
 import type { ActionResult } from '@vostride/agent-qa-ctrl/adapter'
@@ -12,11 +14,16 @@ import { lookupTimeoutMs } from './enrichment.js'
 import { generationCandidate } from './generation-candidate.js'
 import { recaptureTree } from './observation.js'
 import { readGeneration } from './page/generation.js'
+import { readTargetState } from './page/target-state.js'
 import type { SnapshotOptions } from './observation.js'
 import type { SessionRefs } from './session-refs.js'
+import { targetStateOf } from './target-check.js'
+import type { TargetKind, TargetState } from './target-check.js'
 import type { RefEntry } from './types.js'
 
-export type BindingCheck = { outcome: 'ok'; entry: RefEntry } | { outcome: BindingOutcome }
+export type BindingCheck =
+  | { outcome: 'ok'; entry: RefEntry; target?: TargetState }
+  | { outcome: BindingOutcome }
 
 // The action lanes that name an observed element; each is re-checked before dispatch.
 const BINDING_LANES = ['ref', 'fromRef', 'toRef'] as const
@@ -65,6 +72,23 @@ function tidy(text: string | undefined): string | undefined {
   return text?.replace(/\s+/g, ' ').trim()
 }
 
+// The target's live state read through its ref, with what a throw means: in a child frame an invalid
+// frame is a detached one, and any other throw, or any throw in the main frame, is an element gone.
+async function readThrough(
+  page: Page,
+  entry: RefEntry,
+  args: Parameters<typeof readTargetState>[1],
+  timeout: number,
+): Promise<{ raw: unknown } | { outcome: 'frame-detached' | 'binding-lost' }> {
+  try {
+    return { raw: await page.getByRef(entry.nativeRef).evaluate(readTargetState, args, { timeout }) }
+  } catch (error) {
+    return entry.frame !== '' && invalidFrame(error)
+      ? { outcome: 'frame-detached' }
+      : { outcome: 'binding-lost' }
+  }
+}
+
 /**
  * Whether `ref` still names the element the session issued it for. The page, the attempt and a
  * frame key local to its snapshot are answered from the entry, with no page call. The frame's
@@ -74,12 +98,25 @@ function tidy(text: string | undefined): string | undefined {
  * refused while the page is open, and rethrown once the page itself says it is closed; no error's
  * text decides. With `compare`, the role, tidied exact name and row text must be the observed ones
  * (two unknown rows are the same row).
+ *
+ * Given `kind`, the `ok` answer carries the target's live state, read once through the ref after
+ * every comparison. For a target in the main frame the generation comes from the re-capture and the
+ * read follows the comparison. For a target inside an iframe the one read gives the generation too:
+ * the comparison of role, name and row is made from the re-capture first and its answer handed in,
+ * so the read returns before it scrolls anything when the generation is not the entry's or the
+ * comparison failed, and the outcomes keep their order: a detached frame, an element gone, a new
+ * document, a changed binding.
  */
 export async function checkRef(
   page: Page,
   refs: SessionRefs,
   ref: string,
-  options: { compare: boolean; snapshot?: SnapshotOptions },
+  options: {
+    compare: boolean
+    snapshot?: SnapshotOptions
+    kind?: TargetKind
+    offset?: { x: number; y: number }
+  },
 ): Promise<BindingCheck> {
   const entry = refs.entryOf(ref)
   if (entry === undefined) return { outcome: 'ref-unresolved' }
@@ -118,14 +155,7 @@ export async function checkRef(
     return { outcome: 'binding-lost' }
   }
 
-  const now = entry.frame === ''
-    ? generation
-    : await generationThrough(page, entry.nativeRef, timeout)
-  if (now === 'frame-detached' || now === 'binding-lost') return { outcome: now }
-  if (entry.generation === undefined || now === undefined || now !== entry.generation) {
-    return { outcome: 'stale-observation' }
-  }
-
+  let changed = false
   if (options.compare) {
     const { state } = buildScreenState({
       platform: 'web',
@@ -136,16 +166,50 @@ export async function checkRef(
       timestamp: 0,
     })
     const current = state.elements[index]
-    if (
-      current === undefined
+    changed = current === undefined
       || current.role !== entry.role
       || tidy(current.name) !== tidy(entry.name)
       || !sameRow(rowTextOf(current, state.elements), entry.rowText)
-    ) {
-      return { outcome: 'binding-changed' }
-    }
   }
-  return { outcome: 'ok', entry }
+  const { kind, offset } = options
+  const args = {
+    role: entry.role,
+    ...(kind !== undefined ? { kind } : {}),
+    ...(offset !== undefined ? { offset } : {}),
+  }
+
+  let now: number | undefined | 'frame-detached' | 'binding-lost' = generation
+  let read: { raw: unknown } | undefined
+  if (entry.frame !== '' && kind !== undefined) {
+    const known = entry.generation
+    const answer = await readThrough(page, entry, {
+      ...args,
+      generation: {
+        ...(known !== undefined ? { expected: known } : {}),
+        candidate: generationCandidate(),
+        refused: known === undefined || changed,
+      },
+    }, timeout)
+    if ('outcome' in answer) return answer
+    read = answer
+    const { raw } = answer
+    now = finiteNumber(raw && typeof raw === 'object' ? Reflect.get(raw, 'generation') : undefined)
+  } else if (entry.frame !== '') {
+    now = await generationThrough(page, entry.nativeRef, timeout)
+  }
+  if (now === 'frame-detached' || now === 'binding-lost') return { outcome: now }
+  if (entry.generation === undefined || now === undefined || now !== entry.generation) {
+    return { outcome: 'stale-observation' }
+  }
+  if (changed) return { outcome: 'binding-changed' }
+  if (kind === undefined) return { outcome: 'ok', entry }
+
+  if (read === undefined) {
+    const answer = await readThrough(page, entry, args, timeout)
+    if ('outcome' in answer) return answer
+    read = answer
+  }
+  return { outcome: 'ok', entry, target: targetStateOf(read.raw) }
 }
 
 /** The refs an action names in its ref, fromRef and toRef lanes, in that order. */

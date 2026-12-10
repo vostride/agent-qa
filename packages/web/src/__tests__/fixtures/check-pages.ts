@@ -1,6 +1,9 @@
 // Pages for the tests of the check before each action: the page changes a target's state when the
 // test calls it, and logs every pointer and mouse event its document receives.
 
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+
 const html = (head: string, body: string): string =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>body{margin:8px}</style>${head}</head><body>${body}</body></html>`
 
@@ -300,3 +303,131 @@ export const TALL_HEADER_PAGE = barsPage(400, 60)
 // In a view 720 px tall: a header of 60 px and a footer of 400 px, where only the start alignment
 // leaves the button's middle clear.
 export const TALL_FOOTER_PAGE = barsPage(60, 400)
+
+// Every document of the frame pages logs its own capture-phase pointer, mouse and click events as
+// `<type> <target id or tag>`.
+const LOG_EVENTS = `window.__events = []
+    const logged = [
+      'pointerover', 'pointermove', 'pointerdown', 'pointerup', 'mouseover', 'mousemove',
+      'mousedown', 'mouseup', 'click', 'dblclick',
+    ]
+    for (const type of logged) {
+      document.addEventListener(type, (event) => {
+        const target = event.composedPath()[0]
+        window.__events.push(type + ' ' + (target.id || target.localName))
+      }, { capture: true })
+    }`
+
+// A dialog over the whole view of the document that runs it, which no scroll moves anything out
+// from under.
+const COVER_THE_FRAME = `window.coverTheFrame = () => {
+      const cover = document.createElement('div')
+      cover.id = 'consent'
+      cover.setAttribute('role', 'dialog')
+      cover.setAttribute('aria-label', 'Cookie consent')
+      cover.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.4)'
+      document.body.append(cover)
+    }`
+
+// The document inside an iframe: a "Pay" button in the row "Invoice 7" and a "Note" field, below
+// 600 px of space when `tall`, so that an iframe 300 px tall must scroll to show them.
+const framePayPage = (title: string, tall: boolean): string =>
+  html(
+    `<title>${title}</title><script>${LOG_EVENTS}
+    window.disablePay = () => { document.getElementById('pay').disabled = true }
+    window.renamePay = () => { document.getElementById('pay').textContent = 'Pay now' }
+    window.renameRow = () => { document.getElementById('invoice').textContent = 'Invoice 8' }
+  </script>`,
+    `${tall ? '<div style="height:600px"></div>' : ''}<ul><li><span id="invoice">Invoice 7</span>
+    <button id="pay" type="button">Pay</button></li></ul>
+  <input id="note" type="text" aria-label="Note">`,
+  )
+
+export interface FrameHostPage {
+  __events: string[]
+  loadInner: (path: string) => void
+  // Calls one of the inner document's functions.
+  innerCall: (name: 'disablePay' | 'renamePay' | 'renameRow') => void
+  innerEvents: () => string[]
+  offsets: () => { host: [number, number]; frame: [number, number] }
+  coverTheFrame: () => void
+}
+
+// A host with a "Top" button and one iframe 300 px tall on `src`, below `above` px of space and
+// above 1500 more when `above` is not zero, so the iframe is below the host's fold.
+const frameHostPage = (src: string, above: number): string =>
+  html(
+    `<title>frame-host</title><script>${LOG_EVENTS}
+    const inner = () => document.getElementById('inner')
+    window.loadInner = (path) => { inner().src = path }
+    window.innerCall = (name) => { inner().contentWindow[name]() }
+    window.innerEvents = () => [...inner().contentWindow.__events]
+    window.offsets = () => {
+      const frame = inner().contentWindow
+      return { host: [scrollX, scrollY], frame: [frame.scrollX, frame.scrollY] }
+    }
+    ${COVER_THE_FRAME}
+  </script>`,
+    `<button id="top" type="button">Top</button>${above ? `<div style="height:${String(above)}px"></div>` : ''}
+  <iframe id="inner" title="Inner" src="${src}" style="width:400px;height:300px"></iframe>${above ? '<div style="height:1500px"></div>' : ''}`,
+  )
+
+export interface FrameNestPage {
+  __events: string[]
+  innerEvents: () => string[]
+  coverTheFrame: () => void
+}
+
+// The top of an iframe inside an iframe: `/frame-middle` holds the short Pay document.
+const FRAME_NEST_PAGE = html(
+  `<title>frame-nest</title><script>${LOG_EVENTS}
+    window.innerEvents = () => {
+      const middle = document.getElementById('outer').contentDocument
+      return [...middle.getElementById('inner').contentWindow.__events]
+    }
+    ${COVER_THE_FRAME}
+  </script>`,
+  `<iframe id="outer" title="Outer" src="/frame-middle" style="width:500px;height:400px"></iframe>`,
+)
+
+const FRAME_MIDDLE_PAGE = html(
+  `<title>frame-middle</title><script>${LOG_EVENTS}</script>`,
+  `<p>Middle</p><iframe id="inner" title="Inner" src="/frame-inner-short" style="width:400px;height:300px"></iframe>`,
+)
+
+const FRAME_PAGES: Record<string, string> = {
+  '/frame-host': frameHostPage('/frame-inner-short', 0),
+  '/frame-host-low': frameHostPage('/frame-inner-a', 1500),
+  '/frame-host-low-short': frameHostPage('/frame-inner-short', 1500),
+  '/frame-inner-a': framePayPage('frame-inner-a', true),
+  '/frame-inner-b': framePayPage('frame-inner-b', true),
+  '/frame-inner-short': framePayPage('frame-inner-short', false),
+  '/frame-nest': FRAME_NEST_PAGE,
+  '/frame-middle': FRAME_MIDDLE_PAGE,
+}
+
+export interface FramePages {
+  url(path: string): string
+  close(): Promise<void>
+}
+
+// The frame pages on a loopback server, one origin for every document.
+export async function startFramePages(): Promise<FramePages> {
+  const server = createServer((req, res) => {
+    const body = FRAME_PAGES[(req.url ?? '/').split('?')[0]]
+    res.writeHead(body === undefined ? 404 : 200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+    })
+    res.end(body ?? 'not found')
+  })
+  await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
+  const { port } = server.address() as AddressInfo
+  return {
+    url: (path: string) => `http://127.0.0.1:${String(port)}${path}`,
+    close: () => new Promise<void>((resolve) => {
+      server.closeAllConnections()
+      server.close(() => { resolve() })
+    }),
+  }
+}

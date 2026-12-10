@@ -1,6 +1,7 @@
 // A target that cannot take the action when the action arrives is refused before any input, on
 // real Chromium: what the adapter returns, what the page received and what the planner reads next.
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
+import type { Page } from 'playwright-core'
 import { createCtrlSession } from '@vostride/agent-qa-ctrl'
 import type { Planner, PlannerConfig, StepContext } from '@vostride/agent-qa-runner'
 import {
@@ -10,6 +11,7 @@ import {
 } from '@vostride/agent-qa-schema'
 import type { Action, Ref } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
+import type { SessionRefs } from '../session-refs.js'
 import {
   BARE_COVER_PAGE,
   BELOW_THE_FOLD_PAGE,
@@ -28,11 +30,14 @@ import {
   SLOTTED_PAGE,
   TALL_FOOTER_PAGE,
   TALL_HEADER_PAGE,
+  startFramePages,
 } from './fixtures/check-pages.js'
 import type {
   BareCoverPage,
   CoverPage,
   FixedHeaderPage,
+  FrameHostPage,
+  FramePages,
   LabelPage,
   ModalPage,
   OffsetPage,
@@ -55,12 +60,19 @@ const LIMITS: PlannerConfig = { maxActions: 30, maxPlanningTurns: 30, previousSt
 
 let adapter: WebPlatformAdapter | undefined
 
+let framePages: FramePages | undefined
+
 afterEach(async () => {
+  vi.restoreAllMocks()
   await adapter?.cleanup()
   adapter = undefined
 }, 60_000)
 
-async function open(html: string): Promise<WebPlatformAdapter> {
+afterAll(async () => {
+  await framePages?.close()
+}, 60_000)
+
+async function launch(): Promise<WebPlatformAdapter> {
   const created = new WebPlatformAdapter()
   try {
     await created.setup({ platform: 'web', browser: { name: 'chromium', headless: true } })
@@ -70,6 +82,11 @@ async function open(html: string): Promise<WebPlatformAdapter> {
     })
   }
   adapter = created
+  return created
+}
+
+async function open(html: string): Promise<WebPlatformAdapter> {
+  const created = await launch()
   await created.getPage()!.setContent(html)
   return created
 }
@@ -662,4 +679,171 @@ describe('the planner after a covered refusal', () => {
     expect(contexts[1]!.failureContext).toBeUndefined()
     expect(scripted.calls).toBe(2)
   }, 90_000)
+})
+
+// Opens a frame page from the loopback server and waits until its innermost "Pay" is there.
+async function openFrames(path: string): Promise<WebPlatformAdapter> {
+  framePages ??= await startFramePages()
+  const web = await launch()
+  const page = web.getPage()!
+  await page.goto(framePages.url(path), { waitUntil: 'load' })
+  const inner = path === '/frame-nest'
+    ? page.frameLocator('#outer').frameLocator('#inner')
+    : page.frameLocator('#inner')
+  await inner.getByRole('button', { name: 'Pay' }).waitFor()
+  return web
+}
+
+function hostEvents(web: WebPlatformAdapter): Promise<string[]> {
+  return web.getPage()!.evaluate(() => [...(globalThis as unknown as FrameHostPage).__events])
+}
+
+function innerEvents(web: WebPlatformAdapter): Promise<string[]> {
+  return web.getPage()!.evaluate(() => (globalThis as unknown as FrameHostPage).innerEvents())
+}
+
+function frameOffsets(web: WebPlatformAdapter) {
+  return web.getPage()!.evaluate(() => (globalThis as unknown as FrameHostPage).offsets())
+}
+
+function innerCall(
+  web: WebPlatformAdapter,
+  name: 'disablePay' | 'renamePay' | 'renameRow',
+): Promise<void> {
+  return web.getPage()!.evaluate((called) => {
+    (globalThis as unknown as FrameHostPage).innerCall(called)
+  }, name)
+}
+
+function nativeRefOf(web: WebPlatformAdapter, ref: Ref): string {
+  const { sessionRefs } = web as unknown as { sessionRefs: SessionRefs }
+  const entry = sessionRefs.entryOf(ref)
+  if (entry === undefined) throw new Error(`the session holds no entry for ${ref}`)
+  return entry.nativeRef
+}
+
+// The names of the calls made on any locator the page hands out for `nativeRef`, in order.
+function callsThrough(page: Page, nativeRef: string): string[] {
+  const calls: string[] = []
+  const getByRef = page.getByRef.bind(page)
+  vi.spyOn(page, 'getByRef').mockImplementation((ref) => {
+    const locator = getByRef(ref)
+    if (ref !== nativeRef) return locator
+    return new Proxy(locator, {
+      get(target, key) {
+        const value: unknown = Reflect.get(target, key, target)
+        if (typeof value !== 'function') return value
+        return (...args: unknown[]) => {
+          calls.push(String(key))
+          return Reflect.apply(value, target, args) as unknown
+        }
+      },
+    })
+  })
+  return calls
+}
+
+describe('a target inside an iframe', () => {
+  it('a click on a button inside an iframe disabled after the observation is refused as disabled, and neither document records a click', async () => {
+    const web = await openFrames('/frame-host')
+    const pay = refFor(await web.observe(), 'button', 'Pay')
+    await innerCall(web, 'disablePay')
+
+    const result = await web.execute({ type: 'click', ref: pay })
+
+    expect(result.success).toBe(false)
+    expect(result.error).toMatch(/^target-disabled:/)
+    expect(readBlockedTargetMeta(result)).toStrictEqual({
+      reason: 'disabled',
+      ref: pay,
+      inputSent: false,
+    })
+    expect(await innerEvents(web)).toEqual([])
+    expect(await hostEvents(web)).toEqual([])
+  }, 90_000)
+
+  it("a click through a ref held from an iframe's first document is refused as a new document once the iframe loaded its second document, and neither the host nor the iframe scrolled", async () => {
+    const web = await openFrames('/frame-host-low')
+    const page = web.getPage()!
+    const pay = refFor(await web.observe(), 'button', 'Pay')
+    const frame = page.frame({ url: /\/frame-inner-a$/ })!
+    await page.evaluate((path) => {
+      (globalThis as unknown as FrameHostPage).loadInner(path)
+    }, '/frame-inner-b')
+    await frame.waitForURL(/\/frame-inner-b$/)
+    await frame.getByRole('button', { name: 'Pay' }).waitFor()
+    const before = await frameOffsets(web)
+
+    const result = await web.execute({ type: 'click', ref: pay })
+
+    expect(result.success).toBe(false)
+    expect(readBindingOutcomeMeta(result)).toStrictEqual({
+      outcome: 'stale-observation',
+      ref: pay,
+      inputSent: false,
+    })
+    expect(await frameOffsets(web)).toEqual(before)
+    expect(await innerEvents(web)).toEqual([])
+  }, 90_000)
+
+  it('a click on a button inside an iframe whose row changed after the observation is refused as a changed binding, and nothing scrolled', async () => {
+    const web = await openFrames('/frame-host-low')
+    const pay = refFor(await web.observe(), 'button', 'Pay')
+    await innerCall(web, 'renameRow')
+    const before = await frameOffsets(web)
+
+    const result = await web.execute({ type: 'click', ref: pay })
+
+    expect(result.success).toBe(false)
+    expect(readBindingOutcomeMeta(result)).toStrictEqual({
+      outcome: 'binding-changed',
+      ref: pay,
+      inputSent: false,
+    })
+    expect(await frameOffsets(web)).toEqual(before)
+    expect(await innerEvents(web)).toEqual([])
+  }, 90_000)
+
+  it('a click on a button inside an iframe whose own name changed after the observation is refused as a stale ref whose element is gone, and nothing scrolled', async () => {
+    const web = await openFrames('/frame-host-low')
+    const pay = refFor(await web.observe(), 'button', 'Pay')
+    await innerCall(web, 'renamePay')
+    const before = await frameOffsets(web)
+
+    const result = await web.execute({ type: 'click', ref: pay })
+
+    expect(result.success).toBe(false)
+    expect(readBindingOutcomeMeta(result)).toStrictEqual({
+      outcome: 'binding-lost',
+      ref: pay,
+      inputSent: false,
+    })
+    expect(await frameOffsets(web)).toEqual(before)
+    expect(await innerEvents(web)).toEqual([])
+  }, 90_000)
+
+  it("a click on a button inside an iframe below the host's fold is sent, lands on the button, and the result reports the scroll", async () => {
+    const web = await openFrames('/frame-host-low-short')
+    const pay = refFor(await web.observe(), 'button', 'Pay')
+
+    const result = await web.execute({ type: 'click', ref: pay })
+
+    expect(result.success).toBe(true)
+    expect(readTargetScrolled(result)).toBe(true)
+    expect(await innerEvents(web)).toContain('click pay')
+    expect((await frameOffsets(web)).host[1]).toBeGreaterThan(0)
+  }, 90_000)
+
+  for (const [where, name] of [['in the main frame', 'Top'], ['inside an iframe', 'Pay']] as const) {
+    it(`a click on a button ${where} makes one page call through its ref before the input`, async () => {
+      const web = await openFrames('/frame-host')
+      const target = refFor(await web.observe(), 'button', name)
+      const calls = callsThrough(web.getPage()!, nativeRefOf(web, target))
+
+      const result = await web.execute({ type: 'click', ref: target })
+
+      expect(result.success).toBe(true)
+      expect(calls).toEqual(['evaluate', 'click'])
+    }, 90_000)
+  }
 })
