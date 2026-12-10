@@ -15,7 +15,9 @@
 // outside the top native modal dialog.
 // When none of those refuses the target for its kind, the target is brought into view. For a
 // pointer kind the point the action would press is then tested in each of Playwright's alignments
-// in turn; for text entry, select and focus the page is asked at the target's own point only when
+// in turn; an offset point only in an alignment that brings it into view, and one that none brings
+// there is left unjudged, since Playwright's own action scrolls to the point itself. For text
+// entry, select and focus the page is asked at the target's own point only when
 // a visible `aria-modal` dialog is open and the target is outside it, and no other cover is tested.
 // It focuses nothing, clicks nothing and writes no value; `scrolled` says whether any scroll
 // offset of the window or of an ancestor changed, in its own frame and in each parent frame of the
@@ -383,16 +385,20 @@ export function readTargetState(
   let outsideModal = false
   if (args.kind === 'pointer' || args.kind === 'hover') {
     const ALIGNMENTS = [null, 'end', 'center', 'start'] as const
-    let judged = judge(null)
+    const inView = (at: { x: number; y: number }) =>
+      at.x >= 0 && at.y >= 0 && at.x < window.innerWidth && at.y < window.innerHeight
+    let judged: ReturnType<typeof judge> | undefined
     for (const alignment of ALIGNMENTS) {
       if (alignment !== null) {
         target.scrollIntoView({ block: alignment, inline: alignment, behavior: 'instant' })
       }
-      point = pointOf()
-      judged = judge(point)
+      const at = pointOf()
+      if (args.offset && at && !inView(at)) continue
+      point = at
+      judged = judge(at)
       if (judged.hit === 'target' || judged.hit === 'inside') break
     }
-    hit = judged.hit
+    hit = judged?.hit
 
     const DIALOG = 'dialog, [role=dialog], [role=alertdialog]'
     // The dialog the hit is in, else a dialog it holds, else the nearest name the page states
@@ -413,7 +419,7 @@ export function readTargetState(
       }
       return named(cover, tidy(cover.textContent))
     }
-    if ((hit === 'label' || hit === 'other') && judged.cover) blocker = nameCover(judged.cover)
+    if ((hit === 'label' || hit === 'other') && judged?.cover) blocker = nameCover(judged.cover)
   } else if (textKind) {
     // The top `aria-modal` dialog is the last visible one in tree order. A target outside it is
     // still reachable where the page answers at its own point with it, something inside it or its
