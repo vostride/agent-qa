@@ -1,6 +1,9 @@
 // The live state of the element a checked ref names, read once in its own frame through that ref.
 // Self-contained: Playwright serializes this function into the page, so every helper lives in its
 // body. The element arrives untyped and is checked, since the signature names no DOM type.
+// Visible is Playwright's meaning: `checkVisibility()`, a computed `visibility` of `visible` and a
+// box with width and height; opacity is not read. Inert is the attribute on the element or on
+// anything it is inside in the flat tree, through assigned slots and shadow hosts.
 // Disabled is read as Playwright's enabled check reads it: on the control the element stands for,
 // a native `disabled` (a disabled optgroup or fieldset included), or `aria-disabled="true"` up to
 // the first explicit `false`, counted only for a role that supports it.
@@ -65,8 +68,23 @@ export function readTargetState(target: unknown, args: { role: string }) {
   const disabled = nativelyDisabled(control)
     || (supportsAriaDisabled(control) && ariaDisabledInChain(control))
   const rect = target.getBoundingClientRect()
+  const visible = target.checkVisibility()
+    && window.getComputedStyle(target).visibility === 'visible'
+    && rect.width > 0
+    && rect.height > 0
+
+  const flatParentOf = (node: Element): Element | null =>
+    node.assignedSlot ?? node.parentElement
+      ?? (node.parentNode instanceof ShadowRoot ? node.parentNode.host : null)
+  let inert = false
+  for (let node: Element | null = target; node && !inert; node = flatParentOf(node)) {
+    inert = node.hasAttribute('inert')
+  }
+
   return {
     box: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
     disabled,
+    visible,
+    inert,
   }
 }

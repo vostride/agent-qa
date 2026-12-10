@@ -53,7 +53,8 @@ export function targetKindOf(action: { type: string }): TargetKind | undefined {
   return Object.hasOwn(KINDS, action.type) ? KINDS[action.type] : undefined
 }
 
-// A fact that does not narrow blocks nothing and gives no box. A read that throws is
+// Hidden, then inert, then disabled: the first that holds is the reason. A fact that does not
+// narrow blocks nothing, and a box that does not narrow is not given. A read that throws is
 // `binding-lost`, or `frame-detached` for an invalid frame behind a child-frame ref.
 export async function checkTarget(
   page: Page,
@@ -74,6 +75,12 @@ export async function checkTarget(
       : { outcome: 'binding-lost' }
   }
   if (!raw || typeof raw !== 'object') return { outcome: 'clear' }
+  if (coerceBoolean(Reflect.get(raw, 'visible')) === false) {
+    return { outcome: 'blocked', reason: 'hidden' }
+  }
+  if (coerceBoolean(Reflect.get(raw, 'inert')) === true) {
+    return { outcome: 'blocked', reason: 'inert' }
+  }
   const disabled = coerceBoolean(Reflect.get(raw, 'disabled'))
   if (disabled === true && REFUSED_WHEN_DISABLED.has(kind)) {
     return { outcome: 'blocked', reason: 'disabled' }

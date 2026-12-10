@@ -23,3 +23,41 @@ export const PAY_PAGE = html(
   </script>`,
   `<button id="pay" type="button">Pay</button>`,
 )
+
+export interface SendPage {
+  __events: string[]
+  hideByDisplay: () => void
+  hidePanel: () => void
+  shrinkToZero: () => void
+  makePanelInert: () => void
+  disableSend: () => void
+  fadeSend: () => void
+}
+
+// A "Send" button inside a panel, with the document's capture-phase pointer, mouse and click
+// events logged by type, and one function for each change a test makes to the button or its panel.
+export const SEND_PAGE = html(
+  `<script>
+    window.__events = []
+    const types = [
+      'pointerover', 'pointermove', 'pointerdown', 'pointerup', 'mouseover', 'mousemove',
+      'mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu',
+    ]
+    for (const type of types) {
+      document.addEventListener(type, () => { window.__events.push(type) }, { capture: true })
+    }
+    const send = () => document.getElementById('send')
+    const panel = () => document.getElementById('panel')
+    window.hideByDisplay = () => { send().style.display = 'none' }
+    window.hidePanel = () => { panel().style.visibility = 'hidden' }
+    window.shrinkToZero = () => {
+      Object.assign(send().style, {
+        width: '0', height: '0', padding: '0', border: '0', overflow: 'hidden',
+      })
+    }
+    window.makePanelInert = () => { panel().inert = true }
+    window.disableSend = () => { send().disabled = true }
+    window.fadeSend = () => { send().style.opacity = '0' }
+  </script>`,
+  `<div id="panel"><button id="send" type="button">Send</button></div>`,
+)
