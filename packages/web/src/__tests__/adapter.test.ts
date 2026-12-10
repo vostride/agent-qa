@@ -988,11 +988,12 @@ describe('WebPlatformAdapter', () => {
       folder = undefined
     })
 
-    async function observeOne(role: string): Promise<void> {
+    async function observeOne(role: string) {
       await adapter.setup({ platform: 'web' })
       mockLocator.ariaSnapshotJSON.mockResolvedValue([{ role, name: 'Field', ref: 'e1' }])
-      await adapter.observe()
+      const state = await adapter.observe()
       vi.clearAllMocks()
+      return state
     }
 
     it('the bound is 30 seconds', () => {
@@ -1000,7 +1001,8 @@ describe('WebPlatformAdapter', () => {
     })
 
     it('with no step timeout a select is given the 30 s bound', async () => {
-      await observeOne('combobox')
+      const state = await observeOne('combobox')
+      expect(state.elements[0].role).toBe('combobox')
 
       const result = await adapter.execute({ type: 'select', ref: asRef('e1'), value: 'CA' })
 
@@ -1163,6 +1165,7 @@ describe('WebPlatformAdapter', () => {
       mockPage.waitForURL.mockResolvedValue(undefined)
       mockTextLocator.waitFor.mockResolvedValue(undefined)
       mockPage.screenshot.mockResolvedValue(Buffer.from('fake-screenshot'))
+      mockPage.waitForSelector.mockResolvedValue(undefined)
       mockLocator.boundingBox.mockResolvedValue(BOX)
       if (folder !== undefined) await rm(folder, { recursive: true, force: true })
       folder = undefined
@@ -1688,6 +1691,102 @@ describe('WebPlatformAdapter', () => {
         state: 'visible',
         timeout: 3_000,
         signal: controller.signal,
+      })
+    })
+
+    const NO_USABLE_TIMEOUT =
+      'waitFor: timeoutMs must be a finite number above 0. Nothing was waited for.'
+
+    for (const timeoutMs of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      it(`an explicit wait given a timeout of ${String(timeoutMs)} on text is refused before any page call`, async () => {
+        await adapter.setup({ platform: 'web' })
+        vi.clearAllMocks()
+
+        const result = await adapter.execute({ type: 'waitFor', on: 'text', text: 'Saved', timeoutMs })
+
+        expect(result).toEqual({ success: false, error: NO_USABLE_TIMEOUT })
+        expect(mockPage.getByText).not.toHaveBeenCalled()
+        expect(mockTextLocator.waitFor).not.toHaveBeenCalled()
+        expect(mockPage.waitForSelector).not.toHaveBeenCalled()
+      })
+    }
+
+    it('an explicit wait given a timeout of 0 on text gone is refused before any page call', async () => {
+      await adapter.setup({ platform: 'web' })
+      vi.clearAllMocks()
+
+      const result = await adapter.execute({ type: 'waitFor', on: 'gone', text: 'Saving', timeoutMs: 0 })
+
+      expect(result).toEqual({ success: false, error: NO_USABLE_TIMEOUT })
+      expect(mockPage.getByText).not.toHaveBeenCalled()
+      expect(mockTextLocator.waitFor).not.toHaveBeenCalled()
+      expect(mockPage.waitForSelector).not.toHaveBeenCalled()
+    })
+
+    it('an explicit wait given a timeout of 0 on a selector is refused before any page call', async () => {
+      await adapter.setup({ platform: 'web' })
+      vi.clearAllMocks()
+
+      const result = await adapter.execute({
+        type: 'waitFor',
+        on: 'selector',
+        selector: '#saved',
+        timeoutMs: 0,
+      })
+
+      expect(result).toEqual({ success: false, error: NO_USABLE_TIMEOUT })
+      expect(mockPage.getByText).not.toHaveBeenCalled()
+      expect(mockTextLocator.waitFor).not.toHaveBeenCalled()
+      expect(mockPage.waitForSelector).not.toHaveBeenCalled()
+    })
+
+    it('an explicit wait given 5 000 ms on text is handed 5 000 ms', async () => {
+      await adapter.setup({ platform: 'web' })
+
+      const result = await adapter.execute({ type: 'waitFor', on: 'text', text: 'Saved', timeoutMs: 5_000 })
+
+      expect(result).toEqual({ success: true })
+      expect(mockTextLocator.waitFor).toHaveBeenCalledWith({ state: 'visible', timeout: 5_000 })
+    })
+
+    it("a selector wait hands the step's abort signal to its waitForSelector call", async () => {
+      await adapter.setup({ platform: 'web' })
+      const controller = new AbortController()
+
+      const result = await adapter.execute(
+        { type: 'waitFor', on: 'selector', selector: '#saved', timeoutMs: 5_000 },
+        { abortSignal: controller.signal },
+      )
+
+      expect(result).toEqual({ success: true })
+      expect(mockPage.waitForSelector).toHaveBeenCalledWith('#saved', {
+        timeout: 5_000,
+        signal: controller.signal,
+      })
+    })
+
+    it('a selector wait with no signal hands its waitForSelector call the timeout alone', async () => {
+      await adapter.setup({ platform: 'web' })
+
+      await adapter.execute({ type: 'waitFor', on: 'selector', selector: '#saved', timeoutMs: 5_000 })
+
+      expect(mockPage.waitForSelector).toHaveBeenCalledWith('#saved', { timeout: 5_000 })
+    })
+
+    it('a selector wait aborted in flight reads outcome unknown', async () => {
+      await adapter.setup({ platform: 'web' })
+      const controller = new AbortController()
+      abortedInFlight(mockPage.waitForSelector, controller, 'page.waitForSelector: [object Object]')
+
+      const result = await adapter.execute(
+        { type: 'waitFor', on: 'selector', selector: '#saved', timeoutMs: 5_000 },
+        { abortSignal: controller.signal },
+      )
+
+      expect(result).toEqual({
+        success: false,
+        error: unknownFor('waitFor'),
+        metadata: { cutShort: { by: 'abort', input: 'unknown' } },
       })
     })
 
