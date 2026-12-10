@@ -4,7 +4,15 @@ import { rowTextOf } from '@vostride/agent-qa-runner'
 import type { Action, ExecuteOptions, Planner, PlannerConfig } from '@vostride/agent-qa-runner'
 import { readBindingOutcomeMeta, type Ref, type ScreenState } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
-import { LAP_ROWS_PAGE, TIMER_ROWS_PAGE, type TimerRowsPage } from './fixtures/check-pages.js'
+import {
+  DRAFT_ROWS_PAGE,
+  INVOICE_ROWS_PAGE,
+  LAP_ROWS_PAGE,
+  TIMER_ROWS_PAGE,
+  type DraftRowsPage,
+  type InvoiceRowsPage,
+  type TimerRowsPage,
+} from './fixtures/check-pages.js'
 import {
   act,
   changingBeforeDispatch,
@@ -628,6 +636,104 @@ describe('rows under stated row words', () => {
       outcome: 'binding-lost',
       ref: lap,
       inputSent: false,
+    })
+    expect(await pageClicks(web)).toEqual([])
+  }, 60_000)
+
+  it('a recycled row whose stated words changed is refused with the old and the new row text, and nothing is clicked', async () => {
+    const web = await open(INVOICE_ROWS_PAGE)
+    const pay = refInRow(await web.observe(), 'Pay', 'Invoice 947')
+    await web.getPage()!.evaluate(() => { (globalThis as unknown as InvoiceRowsPage).recycle() })
+
+    const result = await web.execute(
+      { type: 'click', ref: pay },
+      { statedRowWords: { ref: 'Invoice 947' } },
+    )
+
+    expect(result.success).toBe(false)
+    expect(readBindingOutcomeMeta(result)).toEqual({
+      outcome: 'binding-changed',
+      ref: pay,
+      inputSent: false,
+      rowText: { observed: 'Invoice 947 due Pay', current: 'Invoice 946 due Pay' },
+    })
+    expect(await pageClicks(web)).toEqual([])
+  }, 60_000)
+
+  it('through the session, a recycled row is a stale ref with its fresh observation and the stored row texts', async () => {
+    const web = await open(INVOICE_ROWS_PAGE)
+    const session = createCtrlSession(web)
+    const observation = await session.observe()
+    const pay = refInRow(observation.state, 'Pay', 'Invoice 947')
+    await web.getPage()!.evaluate(() => { (globalThis as unknown as InvoiceRowsPage).recycle() })
+
+    const dispatched = await session.dispatch({ type: 'click', ref: pay } as Action, {
+      decidedBy: 'caller',
+      screen: observation.state,
+      statedTargets: { ref: { role: 'button', name: 'Pay', row: 'Invoice 947' } },
+    })
+
+    expect(dispatched).toMatchObject({
+      status: 'refused',
+      reason: 'stale-ref',
+      cause: 'binding-changed',
+    })
+    expect(readBindingOutcomeMeta(dispatched.result)).toEqual({
+      outcome: 'binding-changed',
+      ref: pay,
+      inputSent: false,
+      heal: 'absent',
+      rowText: { observed: 'Invoice 947 due Pay', current: 'Invoice 946 due Pay' },
+    })
+    const stale = 'staleBinding' in dispatched ? dispatched.staleBinding : undefined
+    expect(stale?.observation.id).not.toBe(observation.id)
+    const fresh = stale!.observation.state
+    expect(
+      fresh.elements
+        .filter((element) => element.role === 'button' && element.name === 'Pay')
+        .map((element) => rowTextOf(element, fresh.elements)),
+    ).toEqual(['Invoice 946 due Pay', 'Invoice 948 due Pay'])
+    expect(stale?.proposal).toEqual({ kind: 'none', why: 'absent' })
+    expect(await pageClicks(web)).toEqual([])
+  }, 60_000)
+
+  it('identical rows whose node only moved: the click follows the ref to that node', async () => {
+    const web = await open(DRAFT_ROWS_PAGE)
+    const session = createCtrlSession(web)
+    const observation = await session.observe()
+    const edit = refFor(observation.state, 'button', 'Edit', 0)
+    await web.getPage()!.evaluate(() => { (globalThis as unknown as DraftRowsPage).reorder() })
+
+    const dispatched = await session.dispatch({ type: 'click', ref: edit } as Action, {
+      decidedBy: 'caller',
+      screen: observation.state,
+      statedTargets: { ref: { role: 'button', name: 'Edit', row: 'Draft' } },
+    })
+
+    expect(dispatched.status).toBe('dispatched')
+    expect(dispatched.result.success).toBe(true)
+    expect(await pageClicks(web)).toEqual(['draft-1'])
+  }, 60_000)
+
+  it('identical rows rendered again in another order, so the ref\'s element is gone: refused, and nothing is clicked', async () => {
+    const web = await open(DRAFT_ROWS_PAGE)
+    const session = createCtrlSession(web)
+    const observation = await session.observe()
+    const edit = refFor(observation.state, 'button', 'Edit', 0)
+    await web.getPage()!.evaluate(() => { (globalThis as unknown as DraftRowsPage).rerender() })
+
+    const dispatched = await session.dispatch({ type: 'click', ref: edit } as Action, {
+      decidedBy: 'caller',
+      screen: observation.state,
+      statedTargets: { ref: { role: 'button', name: 'Edit', row: 'Draft' } },
+    })
+
+    expect(dispatched).toMatchObject({ status: 'refused', reason: 'stale-ref', cause: 'binding-lost' })
+    expect(readBindingOutcomeMeta(dispatched.result)).toEqual({
+      outcome: 'binding-lost',
+      ref: edit,
+      inputSent: false,
+      heal: 'not-unique',
     })
     expect(await pageClicks(web)).toEqual([])
   }, 60_000)
