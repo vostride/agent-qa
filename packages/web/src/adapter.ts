@@ -50,7 +50,7 @@ import type { SnapshotOptions } from './observation.js'
 import { boundingBoxOf, locatorOf } from './element-resolver.js'
 import { bindingRefusal, checkRef, laneRefs } from './binding.js'
 import { lookupTimeoutMs } from './enrichment.js'
-import { blockedRefusal, checkTarget, targetKindOf } from './target-check.js'
+import { blockedRefusal, checkTarget, scrolledMetadata, targetKindOf } from './target-check.js'
 import { validateAction } from './action-validator.js'
 import { waitForPageReady } from './smart-wait.js'
 import { runWebFillCompound, runWebScrollCompound, webOpenAppError } from './compound-web.js'
@@ -1736,8 +1736,9 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     // Before anything is sent, every ref the action names is checked against the session's entry,
     // and a ref that is not confirmed is a typed refusal. A scroll's ref names its container,
     // whose rows may change under it, so its role, name and row are not compared. A click, a double
-    // click, a right click and a hover then read their confirmed target's live state once, and a
-    // target that cannot take the action is refused.
+    // click, a right click and a hover then read their confirmed target's live state once, which
+    // brings the target into view and tests the point the action would press, and a target that
+    // cannot take the action is refused. A result's box is the read's, taken after its scroll.
     for (const ref of laneRefs(action)) {
       const check = await checkRef(page, this.sessionRefs, ref, {
         compare: action.type !== 'scroll',
@@ -1772,7 +1773,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
           : await checkTarget(page, entry, kind, lookupTimeoutMs(OBSERVE_SNAPSHOT.timeoutMs))
         if (target !== undefined && target.outcome !== 'clear') {
           return target.outcome === 'blocked'
-            ? blockedRefusal(target.reason, action.ref)
+            ? blockedRefusal(target.reason, action.ref, target)
             : bindingRefusal(target.outcome, action.ref)
         }
         const locator = locatorFor(action.ref)
@@ -1784,7 +1785,12 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
           ...clickDelayOption(action.clickDelay),
           ...(this.operationCapture ? { noWaitAfter: true } : {}),
         })
-        return { success: true, coordinates, boundingBox: box ?? undefined }
+        return {
+          success: true,
+          coordinates,
+          boundingBox: box ?? undefined,
+          ...scrolledMetadata(target),
+        }
       }
 
       case 'fill': {
@@ -1898,7 +1904,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
           : await checkTarget(page, entry, kind, lookupTimeoutMs(OBSERVE_SNAPSHOT.timeoutMs))
         if (target !== undefined && target.outcome !== 'clear') {
           return target.outcome === 'blocked'
-            ? blockedRefusal(target.reason, action.ref)
+            ? blockedRefusal(target.reason, action.ref, target)
             : bindingRefusal(target.outcome, action.ref)
         }
         const locator = locatorFor(action.ref)
@@ -1906,7 +1912,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
           ? target.box
           : await boundingBoxOf(locator)
         await locator.hover()
-        return { success: true, boundingBox: box ?? undefined }
+        return { success: true, boundingBox: box ?? undefined, ...scrolledMetadata(target) }
       }
 
       case 'paste': {
@@ -2100,10 +2106,16 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
         const kind = targetKindOf(action)
         const target = entry === undefined || kind === undefined
           ? undefined
-          : await checkTarget(page, entry, kind, lookupTimeoutMs(OBSERVE_SNAPSHOT.timeoutMs))
+          : await checkTarget(
+            page,
+            entry,
+            kind,
+            lookupTimeoutMs(OBSERVE_SNAPSHOT.timeoutMs),
+            action.relativePosition,
+          )
         if (target !== undefined && target.outcome !== 'clear') {
           return target.outcome === 'blocked'
-            ? blockedRefusal(target.reason, action.ref)
+            ? blockedRefusal(target.reason, action.ref, target)
             : bindingRefusal(target.outcome, action.ref)
         }
         const locator = locatorFor(action.ref)
@@ -2119,7 +2131,12 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
           ...(action.relativePosition && { position: action.relativePosition }),
           ...clickDelayOption(action.clickDelay),
         })
-        return { success: true, coordinates, boundingBox: box ?? undefined }
+        return {
+          success: true,
+          coordinates,
+          boundingBox: box ?? undefined,
+          ...scrolledMetadata(target),
+        }
       }
 
       case 'rightClick': {
@@ -2127,10 +2144,16 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
         const kind = targetKindOf(action)
         const target = entry === undefined || kind === undefined
           ? undefined
-          : await checkTarget(page, entry, kind, lookupTimeoutMs(OBSERVE_SNAPSHOT.timeoutMs))
+          : await checkTarget(
+            page,
+            entry,
+            kind,
+            lookupTimeoutMs(OBSERVE_SNAPSHOT.timeoutMs),
+            action.relativePosition,
+          )
         if (target !== undefined && target.outcome !== 'clear') {
           return target.outcome === 'blocked'
-            ? blockedRefusal(target.reason, action.ref)
+            ? blockedRefusal(target.reason, action.ref, target)
             : bindingRefusal(target.outcome, action.ref)
         }
         const locator = locatorFor(action.ref)
@@ -2147,7 +2170,12 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
           ...(action.relativePosition && { position: action.relativePosition }),
           ...clickDelayOption(action.clickDelay),
         })
-        return { success: true, coordinates, boundingBox: box ?? undefined }
+        return {
+          success: true,
+          coordinates,
+          boundingBox: box ?? undefined,
+          ...scrolledMetadata(target),
+        }
       }
 
       case 'route': {

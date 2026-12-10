@@ -9,4 +9,4 @@ export { readTargetRefusalMeta, TARGET_IDENTITY_KEYS, TARGET_REFUSAL_KEYS } from
 export type { BindingOutcome, BindingOutcomeMeta } from './binding-outcome'
 export { BINDING_OUTCOME_KEYS, readBindingOutcomeMeta } from './binding-outcome'
 export type { BlockedTargetMeta, BlockedTargetReason } from './blocked-target'
-export { BLOCKED_TARGET_KEYS, readBlockedTargetMeta } from './blocked-target'
+export { BLOCKED_TARGET_KEYS, readBlockedTargetMeta, readTargetScrolled } from './blocked-target'

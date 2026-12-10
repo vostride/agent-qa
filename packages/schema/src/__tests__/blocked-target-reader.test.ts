@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 
-import { BLOCKED_TARGET_KEYS, readBlockedTargetMeta } from '../index'
+import { BLOCKED_TARGET_KEYS, readBlockedTargetMeta, readTargetScrolled } from '../index'
 import type { BlockedTargetMeta } from '../index'
 
 const withBlock = (block: unknown) => ({ success: false, metadata: { blockedTarget: block } })
@@ -110,5 +110,29 @@ describe('the blocked target block reader', () => {
     const block = { reason: 'covered', ref: 'e7', inputSent: false }
     const notTrue = { ...block, blocker: { role: 'label', ownLabel: false } }
     expect(readBlockedTargetMeta(withBlock(notTrue))).toBeUndefined()
+  })
+})
+
+describe('the reader of whether the check scrolled', () => {
+  it('reads true when the result says the check scrolled', () => {
+    expect(readTargetScrolled({ metadata: { targetScrolled: true } })).toBe(true)
+  })
+
+  it('reads true on a refusal that carries a block beside it', () => {
+    const block = { reason: 'covered', ref: 'e7', inputSent: false }
+    expect(readTargetScrolled({ metadata: { blockedTarget: block, targetScrolled: true } }))
+      .toBe(true)
+  })
+
+  it('reads false when the result says nothing of a scroll', () => {
+    expect(readTargetScrolled({ metadata: {} })).toBe(false)
+    expect(readTargetScrolled({})).toBe(false)
+    expect(readTargetScrolled(undefined)).toBe(false)
+  })
+
+  it('reads false for a value that is not exactly true', () => {
+    for (const value of [false, 'true', 1, {}, null]) {
+      expect(readTargetScrolled({ metadata: { targetScrolled: value } })).toBe(false)
+    }
   })
 })
