@@ -145,6 +145,7 @@ export type {
   CtrlAssertRecorder,
   CtrlWorkingMemorySink,
   CtrlActionMeter,
+  CtrlInputTransform,
   CtrlObserveOptions,
   CtrlObservation,
   CtrlStaleBinding,

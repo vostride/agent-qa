@@ -98,6 +98,19 @@ test('a refusal of the gate or of the stated-target check is a plain refusal', (
   expectTypeOf<Grounding>().toExtend<Plain['reason']>()
 })
 
+test('a refusal of the coordinate rule is a plain refusal', () => {
+  type Coordinates =
+    | 'coordinate-observation-missing'
+    | 'coordinate-observation-stale'
+    | 'coordinate-transform-missing'
+  type Plain = Exclude<
+    Extract<CtrlDispatchResult, { status: 'refused' }>,
+    { staleBinding: CtrlStaleBinding } | { reason: 'target-blocked' }
+  >
+  expectTypeOf<Coordinates>().toExtend<CtrlRefusalReason>()
+  expectTypeOf<Coordinates>().toExtend<Plain['reason']>()
+})
+
 test('a result with any other status has no reason', () => {
   const readReason = (result: CtrlDispatchResult) => {
     if (result.status !== 'refused') {
