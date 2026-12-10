@@ -106,7 +106,7 @@ function refusal(result: StepResult, index = 0): Record<string, unknown> | undef
     | undefined
 }
 
-describe('the stated-target check in the loop', () => {
+describe('the stated-target check through the loop', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })

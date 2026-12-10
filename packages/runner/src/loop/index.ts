@@ -48,8 +48,6 @@ import type {
   ServedRetrievalTraceV1,
   StepPlanSource,
   TargetDescriptor,
-  TargetMismatchReason,
-  TargetRefusalMeta,
   VerifierVerdict,
   Viewport,
   WorkingMemoryEntry,
@@ -66,15 +64,9 @@ import { buildCacheableStepInput } from '../cache/key.js'
 import { buildCachedPlanValue } from '../cache/value.js'
 import { deterministicDescriptorMatcher } from '../cache/reground.js'
 import { groundActionPlan, requiresElementRef } from '@vostride/agent-qa-ctrl'
-import { judgeStatedTarget, renderTargetMismatch } from '@vostride/agent-qa-ctrl'
 import { rowTextOf } from '@vostride/agent-qa-ctrl'
 import { strictMatch } from '@vostride/agent-qa-ctrl'
-import type {
-  StatedTarget,
-  StatedTargetLane,
-  StatedTargets,
-  TargetIdentity,
-} from '@vostride/agent-qa-ctrl'
+import type { StatedTarget, StatedTargetLane, StatedTargets } from '@vostride/agent-qa-ctrl'
 import type { CachedPlanValue } from '../cache/port.js'
 import type { CarriedArtifacts, LoopPorts } from './ports.js'
 import { guardActionData } from './blob-guard.js'
@@ -1300,46 +1292,26 @@ export async function executeStep(
     lastPlannedAction = action
     if (!cached && !procedureReplayed && reasoning.trim() !== '') lastPlannerReasoning = reasoning
 
-    // Live plans arrive gate-resolved, so only cache replays and out-of-turn plans are gated here.
+    // Live plans arrive gate-resolved. A cached replay and an out-of-turn plan are read through the
+    // gate for the record only; a refusal comes from dispatch.
     let gateAttempts: GroundingAttempt[] | undefined = rawPlan.groundingAttempts
-    let gateForcedError: string | undefined
-    let gateForcedRefMiss = false
-    let gateMissedRef: string | undefined
     let residualStatedTargets: StatedTargets | undefined
     if (cached) {
-      const gateResult = groundActionPlan({
-        toolName: normalizedAction.type,
-        action: normalizedAction as unknown as Record<string, unknown>,
-        screenState,
-      })
-      if (gateResult.ok) {
-        gateAttempts = gateResult.attempts
-      } else {
-        gateForcedError = gateResult.error.message
-        gateForcedRefMiss = gateResult.error.code === 'ref_not_in_snapshot'
-        gateMissedRef = gateResult.error.ref
-      }
+      const read = groundForRecord(normalizedAction, screenState)
+      if (read !== undefined) gateAttempts = read.attempts
     } else if (
       !procedureReplayed
       && rawPlan.groundingAttempts === undefined
       && carriesStatedTarget(normalizedAction)
     ) {
-      // An out-of-turn plan with a target is grounded here, so its target reaches the check.
-      const gateResult = groundActionPlan({
-        toolName: normalizedAction.type,
-        action: normalizedAction as unknown as Record<string, unknown>,
-        screenState,
-      })
-      if (gateResult.ok) {
-        normalizedAction = gateResult.action as unknown as Action
+      // An out-of-turn plan with a target is recorded as the action it grounds to.
+      const read = groundForRecord(normalizedAction, screenState)
+      if (read !== undefined) {
+        normalizedAction = read.action as unknown as Action
         action = redactSecretValue(normalizedAction, ports.secretRedactor)
         lastPlannedAction = action
-        gateAttempts = gateResult.attempts
-        residualStatedTargets = gateResult.statedTargets
-      } else {
-        gateForcedError = gateResult.error.message
-        gateForcedRefMiss = gateResult.error.code === 'ref_not_in_snapshot'
-        gateMissedRef = gateResult.error.ref
+        gateAttempts = read.attempts
+        residualStatedTargets = read.statedTargets
       }
     }
     const statedTargets = rawPlan.statedTargets ?? residualStatedTargets
@@ -1412,7 +1384,8 @@ export async function executeStep(
       return failure(withUnproven(`Step failed: ${reasoning}`, unproven))
     }
 
-    // 3. Execute: templates resolve only here; a replay-gate rejection never reaches the adapter.
+    // 3. Execute: templates resolve only here; the core's gate and stated-target check refuse
+    // before the adapter.
     let execResult: ActionResult
     let execError: string | undefined
     // The core's status for the result kept; undefined when the loop answered the action itself.
@@ -1420,31 +1393,20 @@ export async function executeStep(
     // The evidence of the dispatch whose result is kept; a result the loop built has none.
     let operationEvidence: OperationEvidence | undefined
     let unresolvedEnding: string | undefined
-    const targetRefusal = gateForcedError === undefined && statedTargets !== undefined
-      ? judgeStatedTargets(
-          statedTargets,
-          normalizedAction,
-          screenState.elements,
-          recordMask,
-          screenState.platform !== 'web',
-        )
-      : undefined
-    // Every pre-adapter dispatch decision happens here; helpers live in compound and verifier.
     const dispatchVerb = normalizedAction.type
-    // Each dispatch debits its own action; the loop debits only the verbs it answers itself. A
-    // refused action is never debited.
+    // The core debits what it dispatches and refuses before its debit; the loop debits only the
+    // verbs it answers itself.
     if (
-      gateForcedError === undefined
-      && targetRefusal === undefined
-      && (dispatchVerb === 'reportValue'
-        || (dispatchVerb === 'assertAI' && !!ports.verifier?.judgeClaim)
-        || (dispatchVerb === 'extractAI' && !!ports.verifier?.extractData))
+      dispatchVerb === 'reportValue'
+      || (dispatchVerb === 'assertAI' && !!ports.verifier?.judgeClaim)
+      || (dispatchVerb === 'extractAI' && !!ports.verifier?.extractData)
     ) meter.tryDebitAction()
     // The desired state is judged on the settled screen, so only the first dispatch is handed it.
     const firstDispatch: CtrlDispatchContext = {
       ...dispatchContext,
       screen: screenState,
       meter,
+      ...(statedTargets !== undefined ? { statedTargets } : {}),
       staleBindingObserve: {
         settle: { maxPolls: settlePolicy.maxPolls, intervalMs: settlePolicy.planIntervalMs },
         screenshot: true,
@@ -1455,17 +1417,7 @@ export async function executeStep(
     let staleBinding: CtrlStaleBinding | undefined
     let staleCause: CtrlStaleRefCause | undefined
     // Value-bearing evidence is masked before record through recordMask.
-    if (gateForcedError !== undefined) {
-      execResult = { success: false, error: gateForcedError }
-      execError = gateForcedError
-    } else if (targetRefusal !== undefined) {
-      execResult = {
-        success: false,
-        error: targetRefusal.message,
-        metadata: { targetRefusal: targetRefusal.block },
-      }
-      execError = targetRefusal.message
-    } else if (dispatchVerb === 'reportValue') {
+    if (dispatchVerb === 'reportValue') {
       // A platform-less answer verb mints its result here; reportValue never terminates the step.
       const rawReportedValue = String((action as { value?: unknown }).value ?? '')
       stepRunValues.add(rawReportedValue)
@@ -1672,21 +1624,18 @@ export async function executeStep(
     const abortAfterExecute = checkAbort()
     if (abortAfterExecute) return abortAfterExecute
 
-    // 3a. A ref the gate or the adapter could not find sends nothing more: the core observes
-    // afresh and the next turn plans on that observation.
-    const refTurn = unresolvedEnding === undefined
+    // 3a. A ref the gate cannot find comes back from dispatch already answered. A ref a mobile
+    // adapter names in its failure text is reported to the core, which observes afresh, and the
+    // next turn plans on that observation; nothing more is sent.
+    const refMiss = unresolvedEnding === undefined
       && firstRefField(normalizedAction) !== undefined
-    const gateRefMiss = refTurn && gateForcedRefMiss ? gateForcedError : undefined
-    const refMiss = gateRefMiss ?? (
-      refTurn
-        && coreStatus === 'failed'
-        && execError !== undefined
-        && isRefResolutionFailure(execError)
-        ? execError
-        : undefined
-    )
+      && coreStatus === 'failed'
+      && execError !== undefined
+      && isRefResolutionFailure(execError)
+      ? execError
+      : undefined
     if (refMiss !== undefined) {
-      const missedRef = gateRefMiss !== undefined ? gateMissedRef : refNamedInFailure(refMiss)
+      const missedRef = refNamedInFailure(refMiss)
       const miss = { error: refMiss, ...(missedRef !== undefined ? { ref: missedRef } : {}) }
       let reported: CtrlStaleBindingResult
       try {
@@ -1706,15 +1655,9 @@ export async function executeStep(
       staleBinding = reported.staleBinding
       staleCause = undefined
       coreStatus = reported.status
-      if (gateRefMiss !== undefined) {
-        // Nothing was dispatched, so the core's result is the record.
-        execResult = reported.result
-        execError = reported.error
-      } else {
-        // The failed send keeps its own result; the core adds what it found.
-        const binding: unknown = reported.result.metadata?.['binding']
-        execResult = { ...execResult, metadata: { ...(execResult.metadata ?? {}), binding } }
-      }
+      // The failed send keeps its own result; the core adds what it found.
+      const binding: unknown = reported.result.metadata?.['binding']
+      execResult = { ...execResult, metadata: { ...(execResult.metadata ?? {}), binding } }
     }
 
     const recordedPair: RecordedPair = {
@@ -1752,9 +1695,7 @@ export async function executeStep(
       : 'success'
     const coreRefused = coreStatus === 'refused'
     const recordedOutcome: RecordedActionOutcome =
-      gateForcedError !== undefined
-        || execResult.metadata?.['targetRefusal'] !== undefined
-        || coreRefused
+      coreRefused
         ? 'refused'
         : historyResult === 'no-input'
           ? 'no-input'
@@ -2926,75 +2867,19 @@ function synthesizeRefAttempts(action: Action): GroundingAttempt[] {
 }
 
 const STATED_TARGET_LANES: readonly StatedTargetLane[] = ['ref', 'fromRef', 'toRef']
-const OBSERVED_ROW_CAP = 200
 
 function carriesStatedTarget(action: Action): boolean {
   return 'target' in action || 'fromTarget' in action || 'toTarget' in action
 }
 
-type TargetRefusal = { message: string; block: TargetRefusalMeta }
-
-// The first lane whose stated target clearly contradicts its ref's element; identities scrubbed.
-// A web element's value is left out: the planner tree prints no value it could have named.
-function judgeStatedTargets(
-  statedTargets: StatedTargets,
-  action: Action,
-  elements: readonly ElementInfo[],
-  scrub: (value: string) => string,
-  readValue: boolean,
-): TargetRefusal | undefined {
-  for (const lane of STATED_TARGET_LANES) {
-    const stated = statedTargets[lane]
-    const ref = (action as unknown as Record<string, unknown>)[lane]
-    if (stated === undefined || typeof ref !== 'string') continue
-    const element = elements.find((candidate) => candidate.ref === ref)
-    if (element === undefined) continue
-    const refusal = judgeLane(lane, ref, stated, element, elements, scrub, readValue)
-    if (refusal !== undefined) return refusal
-  }
-  return undefined
-}
-
-function judgeLane(
-  lane: StatedTargetLane,
-  ref: string,
-  stated: StatedTarget,
-  element: ElementInfo,
-  elements: readonly ElementInfo[],
-  scrub: (value: string) => string,
-  readValue: boolean,
-): TargetRefusal | undefined {
-  const judgement = judgeStatedTarget(stated, element, elements, { readValue })
-  if (judgement.verdict === 'agrees') return undefined
-  const statedIdentity: TargetIdentity = {
-    ...(stated.role !== undefined ? { role: scrub(stated.role) } : {}),
-    name: scrub(stated.name),
-    ...(stated.row !== undefined ? { row: scrub(stated.row) } : {}),
-  }
-  const observedIdentity: TargetIdentity = {
-    role: scrub(element.role),
-    name: scrub(element.name),
-    ...(judgement.observedRow !== undefined
-      ? { row: scrub(judgement.observedRow).slice(0, OBSERVED_ROW_CAP) }
-      : {}),
-  }
-  const reasons: TargetMismatchReason[] = [...judgement.reasons]
-  const block: TargetRefusalMeta = {
-    kind: 'target-mismatch',
-    lane,
-    path: 'live',
-    stated: statedIdentity,
-    observed: observedIdentity,
-    reasons,
-    rowStated: judgement.rowStated,
-    inputSent: false,
-  }
-  return {
-    message: renderTargetMismatch({
-      lane, ref, stated: statedIdentity, observed: observedIdentity, reasons,
-    }),
-    block,
-  }
+// Builds the loop's record and decides nothing: dispatch runs the gate that refuses.
+function groundForRecord(action: Action, screenState: ScreenState) {
+  const gate = groundActionPlan({
+    toolName: action.type,
+    action: action as unknown as Record<string, unknown>,
+    screenState,
+  })
+  return gate.ok ? gate : undefined
 }
 
 // Names the element by exact name, never position; every identity is scrubbed before evidence.

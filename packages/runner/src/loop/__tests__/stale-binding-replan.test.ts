@@ -543,12 +543,18 @@ function gateRun(
       return planned
     },
   }
-  const misses: string[] = []
+  const answered: string[] = []
+  const reported: string[] = []
   const inner = createCtrlSession(a)
   const session: CtrlSession = {
     ...loggedSession(inner, []),
+    async dispatch(action, context) {
+      const outcome = await inner.dispatch(action, context)
+      if ('staleBinding' in outcome && outcome.error !== undefined) answered.push(outcome.error)
+      return outcome
+    },
     async reportRefMiss(action, miss, context) {
-      misses.push(miss.error)
+      reported.push(miss.error)
       return inner.reportRefMiss(action, miss, context)
     },
   }
@@ -557,7 +563,8 @@ function gateRun(
     planner,
     sentAtPlan,
     debitedAtPlan,
-    misses,
+    answered,
+    reported,
     result: run(a, rerendering, { session, ...extra }),
   }
 }
@@ -615,11 +622,12 @@ describe('a binding the adapter refuses goes to one planning turn', () => {
 })
 
 describe('a ref the gate does not find goes to one planning turn', () => {
-  it('sends nothing, debits nothing and plans once on the screen the core returned', async () => {
+  it('is answered by the dispatch, sends nothing, debits nothing and plans once on the screen the core returned', async () => {
     const run = gateRun(UNMAPPED)
     const result = await run.result
 
-    expect(run.misses).toEqual([GATE_MISS])
+    expect(run.answered).toEqual([GATE_MISS])
+    expect(run.reported).toEqual([])
     expect(run.sentAtPlan).toEqual([0, 0])
     expect(run.debitedAtPlan).toEqual([0, 0])
     expect(run.planner.turns).toHaveLength(2)
