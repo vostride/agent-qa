@@ -18,6 +18,7 @@ export const AGENT_QA_CTRL_ALLOWED_RESPONSIBILITIES = [
   'secret templates, their resolution and the redaction of declared secrets',
   'the control session over one platform adapter, which observes with settle and dispatches one action for a caller that hands in its state, and returns a status, a decider and a verification with every result and an id with every observation',
   'the gate and the stated-target check before every dispatch that has a screen to ground on',
+  'stated row words handed to the adapter for a lane they name one row for',
 ] as const
 export const AGENT_QA_CTRL_FORBIDDEN_RESPONSIBILITIES = [
   'naming a model package (ai, @ai-sdk/*, @vostride/agent-qa-model) or calling a model provider',

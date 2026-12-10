@@ -3,11 +3,13 @@ import { describe, expect, it } from 'vitest'
 import { asRef, screenIdentityHash } from '@vostride/agent-qa-schema'
 import type { Action, ElementInfo, ScreenState } from '@vostride/agent-qa-schema'
 
+import type { StatedTargets } from '../../grounding/stated-target.js'
 import { SecretRedactor, SecretStore } from '../../secrets.js'
 import { makeScreenState } from '../../testing/screen-fixtures.js'
 import { createCtrlSession } from '../session.js'
 import type { CtrlActionMeter } from '../status.js'
 import { makeFakeAdapter } from './fake-adapter.js'
+import { rowsScreen } from './row-screens.js'
 
 function countingMeter(): CtrlActionMeter & { calls: number } {
   const meter = {
@@ -326,6 +328,73 @@ describe('a ref miss reported to the session', () => {
       }),
     ).rejects.toThrow('cancelled')
     expect((await session.observe()).id).toBe('o1')
+  })
+})
+
+describe('a proposal by the stated row words', () => {
+  const clickStop = { type: 'click', ref: 'e2' } as Action
+  const stop = (row: string): StatedTargets => ({ ref: { role: 'button', name: 'Stop', row } })
+  const changed = {
+    success: false,
+    error: 'The element under e2 changed',
+    metadata: { binding: { outcome: 'binding-changed', ref: 'e2', inputSent: false } },
+  }
+
+  it("after an adapter's changed-binding block, matches the proposal by the stated words that name one row of the planned screen", async () => {
+    const proposals = []
+    for (const statedTargets of [stop('Build web'), stop('Build'), undefined]) {
+      const fake = makeFakeAdapter({
+        executeResult: changed,
+        observeResults: [rowsScreen('0:02', 11)],
+      })
+      const dispatched = await createCtrlSession(fake.adapter).dispatch(clickStop, {
+        decidedBy: 'agent-qa-loop',
+        screen: rowsScreen('0:01'),
+        ...(statedTargets !== undefined ? { statedTargets } : {}),
+      })
+      proposals.push({
+        binding: dispatched.result.metadata?.binding,
+        proposal: 'staleBinding' in dispatched ? dispatched.staleBinding.proposal : undefined,
+      })
+    }
+
+    const absent = {
+      binding: { outcome: 'binding-changed', ref: 'e2', inputSent: false, heal: 'absent' },
+      proposal: { kind: 'none', why: 'absent' },
+    }
+    expect(proposals).toStrictEqual([
+      {
+        binding: {
+          outcome: 'binding-changed',
+          ref: 'e2',
+          inputSent: false,
+          proposal: { ref: 'e12' },
+        },
+        proposal: { kind: 'proposed', refs: { ref: 'e12' }, rowsCompared: true },
+      },
+      absent,
+      absent,
+    ])
+  })
+
+  it('a reported ref miss proposes by the stated words handed in its context', async () => {
+    const proposals = []
+    for (const statedTargets of [stop('Build web'), undefined]) {
+      const session = createCtrlSession(
+        makeFakeAdapter({ observeResults: [rowsScreen('0:02', 11)] }).adapter,
+      )
+      const reported = await session.reportRefMiss(clickStop, { error: 'Unknown ref "e2"' }, {
+        decidedBy: 'agent-qa-loop',
+        screen: rowsScreen('0:01'),
+        ...(statedTargets !== undefined ? { statedTargets } : {}),
+      })
+      proposals.push(reported.staleBinding.proposal)
+    }
+
+    expect(proposals).toStrictEqual([
+      { kind: 'proposed', refs: { ref: 'e12' }, rowsCompared: true },
+      { kind: 'none', why: 'absent' },
+    ])
   })
 })
 

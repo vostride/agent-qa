@@ -5,11 +5,13 @@ import type { Action, RecordingAnnotationWitness } from '@vostride/agent-qa-sche
 
 import type { ActionResult } from '../../action-result.js'
 import type { AssertValueResult } from '../../compound/assert-value.js'
+import type { StatedTargets } from '../../grounding/stated-target.js'
 import { SecretRedactor, SecretStore } from '../../secrets.js'
 import { makeScreenState } from '../../testing/screen-fixtures.js'
 import { createCtrlSession } from '../session.js'
 import type { CtrlActionMeter, CtrlDecider, CtrlDispatchContext } from '../status.js'
 import { makeFakeAdapter } from './fake-adapter.js'
+import { rowsScreen } from './row-screens.js'
 
 const PASSWORD = 'tulip-orbit-7731'
 const EMAIL = 'qa@example.com'
@@ -499,6 +501,140 @@ describe('the execute options carry the budget and the abort', () => {
     await session.dispatch(click, { decidedBy: 'agent-qa-loop', deadline: 0 })
 
     expect(fake.executed.map((call) => call.options)).toStrictEqual([{}])
+  })
+
+  const stop = (row?: string): StatedTargets => ({
+    ref: { role: 'button', name: 'Stop', ...(row !== undefined ? { row } : {}) },
+  })
+  const clickStop = { type: 'click', ref: 'e2' } as Action
+
+  it('hands the adapter the stated row words under the lane they name one row of the planned screen for', async () => {
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+    const screen = rowsScreen('0:01')
+
+    await session.dispatch(clickStop, {
+      decidedBy: 'agent-qa-loop',
+      screen,
+      statedTargets: stop('Build web'),
+    })
+    const stated = { type: 'click', ref: 'e2', target: { name: 'Stop', row: 'Build web' } }
+    await session.dispatch(stated as Action, { decidedBy: 'agent-qa-loop', screen })
+
+    expect(fake.executed.map((call) => call.options)).toStrictEqual([
+      { statedRowWords: { ref: 'Build web' } },
+      { statedRowWords: { ref: 'Build web' } },
+    ])
+  })
+
+  it('hands no row words for words that fit two rows or three identical rows', async () => {
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+
+    await session.dispatch(clickStop, {
+      decidedBy: 'agent-qa-loop',
+      screen: rowsScreen('0:01'),
+      statedTargets: stop('Build'),
+    })
+    await session.dispatch(clickStop, {
+      decidedBy: 'agent-qa-loop',
+      screen: rowsScreen('', 1, ['Draft', 'Draft', 'Draft']),
+      statedTargets: stop('Draft'),
+    })
+
+    expect(fake.executed.map((call) => call.options)).toStrictEqual([{}, {}])
+  })
+
+  it('hands the options it handed before with no stated targets, no stated row or no screen', async () => {
+    vi.spyOn(performance, 'now').mockReturnValue(1_000)
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+    const signal = new AbortController().signal
+    const budget = { decidedBy: 'agent-qa-loop', deadline: 3_500, signal } as const
+
+    await session.dispatch(clickStop, { ...budget, statedTargets: stop('Build web') })
+    await session.dispatch(clickStop, { ...budget, screen: rowsScreen('0:01') })
+    await session.dispatch(clickStop, {
+      ...budget,
+      screen: rowsScreen('0:01'),
+      statedTargets: stop(),
+    })
+
+    expect(fake.executed.map((call) => call.options)).toStrictEqual([
+      { remainingStepMs: 2_500, abortSignal: signal },
+      { remainingStepMs: 2_500, abortSignal: signal },
+      { remainingStepMs: 2_500, abortSignal: signal },
+    ])
+  })
+
+  it('a drag hands the words of each lane that has them and no entry for a lane that has none', async () => {
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+    const drag = { type: 'drag', fromRef: 'e2', toRef: 'e6' } as Action
+    const screen = rowsScreen('0:01')
+
+    await session.dispatch(drag, {
+      decidedBy: 'agent-qa-loop',
+      screen,
+      statedTargets: {
+        fromRef: { role: 'button', name: 'Stop', row: 'Build web' },
+        toRef: { role: 'button', name: 'Stop' },
+      },
+    })
+    await session.dispatch(drag, {
+      decidedBy: 'agent-qa-loop',
+      screen,
+      statedTargets: {
+        fromRef: { role: 'button', name: 'Stop', row: 'Build' },
+        toRef: { role: 'button', name: 'Stop', row: 'Deploy docs' },
+      },
+    })
+
+    expect(fake.executed.map((call) => call.options)).toStrictEqual([
+      { statedRowWords: { fromRef: 'Build web' } },
+      { statedRowWords: { toRef: 'Deploy docs' } },
+    ])
+  })
+})
+
+describe('the row decision at dispatch and the proposal agree', () => {
+  it('for one lane and one planned screen, the options carry the words exactly when the proposal is matched by them', async () => {
+    const planned = rowsScreen('0:01')
+    const ticked = rowsScreen('0:02', 11)
+    const changed: ActionResult = {
+      success: false,
+      error: 'The element under e2 changed',
+      metadata: { binding: { outcome: 'binding-changed', ref: 'e2', inputSent: false } },
+    }
+    const clickStop = { type: 'click', ref: 'e2' } as Action
+    const answers = []
+    for (const row of ['Build web', 'web', 'Build', 'Stop', '  ']) {
+      const context = {
+        decidedBy: 'agent-qa-loop',
+        screen: planned,
+        statedTargets: { ref: { role: 'button', name: 'Stop', row } },
+      } as const
+      const sent = makeFakeAdapter()
+      await createCtrlSession(sent.adapter).dispatch(clickStop, context)
+      const refused = await createCtrlSession(
+        makeFakeAdapter({ executeResult: changed, observeResults: [ticked] }).adapter,
+      ).dispatch(clickStop, context)
+      const options = sent.executed[0]?.options ?? {}
+      answers.push({
+        row,
+        sent: sent.executed.length,
+        handed: 'statedRowWords' in options,
+        proposed: 'staleBinding' in refused && refused.staleBinding.proposal.kind === 'proposed',
+      })
+    }
+
+    expect(answers).toStrictEqual([
+      { row: 'Build web', sent: 1, handed: true, proposed: true },
+      { row: 'web', sent: 1, handed: true, proposed: true },
+      { row: 'Build', sent: 1, handed: false, proposed: false },
+      { row: 'Stop', sent: 1, handed: false, proposed: false },
+      { row: '  ', sent: 1, handed: false, proposed: false },
+    ])
   })
 })
 
