@@ -258,11 +258,21 @@ export interface ScrollPage {
 export interface CoverPage extends ScrollPage {
   coverTheView: () => void
   coverWith: (role: string, label: string) => void
+  coverWithTag: (tag: string) => void
 }
 
+// An element of the tag given, with no role, no label and no text, over the whole view of the
+// document that runs it.
+const COVER_WITH_TAG = `const coverWithTag = (tag) => {
+      const cover = document.createElement(tag)
+      cover.style.cssText = 'display:block;position:fixed;inset:0;background:rgba(0,0,0,.4)'
+      document.body.append(cover)
+    }`
+
 // A "Go" button in the view with nothing on top; `coverTheView` puts a fixed alert named "Session
-// expired" over the whole view, which no scroll can move the button out from under, and
-// `coverWith` puts the same cover there with the role and the label it is handed.
+// expired" over the whole view, which no scroll can move the button out from under, `coverWith`
+// puts the same cover there with the role and the label it is handed, and `coverWithTag` puts
+// there an element of the tag it is handed.
 export const COVER_PAGE = scrollPage(
   '',
   `<button id="go" type="button">Go</button>`,
@@ -274,7 +284,9 @@ export const COVER_PAGE = scrollPage(
     cover.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.4)'
     document.body.append(cover)
   }
-  window.coverTheView = () => { window.coverWith('alert', 'Session expired') }`,
+  window.coverTheView = () => { window.coverWith('alert', 'Session expired') }
+  ${COVER_WITH_TAG}
+  window.coverWithTag = coverWithTag`,
 )
 
 // A "Go" button below the fold, with a page taller than the view above and below it.
@@ -894,6 +906,7 @@ export interface FrameHostPage {
   innerEvents: () => string[]
   offsets: () => { host: [number, number]; frame: [number, number] }
   coverTheFrame: () => void
+  coverTheFrameWithTag: (tag: string) => void
 }
 
 // A host with a "Top" button and one iframe 300 px tall on `src`, below `above` px of space and
@@ -910,6 +923,8 @@ const frameHostPage = (src: string, above: number): string =>
       return { host: [scrollX, scrollY], frame: [frame.scrollX, frame.scrollY] }
     }
     ${COVER_THE_FRAME}
+    ${COVER_WITH_TAG}
+    window.coverTheFrameWithTag = coverWithTag
   </script>`,
     `<button id="top" type="button">Top</button>${above ? `<div style="height:${String(above)}px"></div>` : ''}
   <iframe id="inner" title="Inner" src="${src}" style="width:400px;height:300px"></iframe>${above ? '<div style="height:1500px"></div>' : ''}`,

@@ -203,7 +203,7 @@ export function readTargetState(
   const roleOf = (el: Element): string => {
     const explicit = el.getAttribute('role')?.trim().split(/\s+/)[0]
     if (explicit) return explicit.slice(0, args.textBound)
-    return el.localName === 'dialog' ? 'dialog' : el.localName
+    return el.localName === 'dialog' ? 'dialog' : el.localName.slice(0, args.textBound)
   }
   const shownText = (el: Element): string => (el instanceof HTMLElement ? tidy(el.innerText) : '')
   const labelOf = (el: Element): string => {
@@ -525,7 +525,7 @@ export function readFrameHit(
   const roleOf = (node: Element): string => {
     const explicit = node.getAttribute('role')?.trim().split(/\s+/)[0]
     if (explicit) return explicit.slice(0, args.textBound)
-    return node.localName === 'dialog' ? 'dialog' : node.localName
+    return node.localName === 'dialog' ? 'dialog' : node.localName.slice(0, args.textBound)
   }
   const labelOf = (node: Element): string => {
     const own = tidy(node.getAttribute('aria-label'))
