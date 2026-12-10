@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { screenIdentityHash } from '@vostride/agent-qa-schema'
 import type { Action, RecordingAnnotationWitness } from '@vostride/agent-qa-schema'
 
+import { createTimeoutAbortReason } from '../../abort.js'
 import type { ActionResult } from '../../action-result.js'
 import type { AssertValueResult } from '../../compound/assert-value.js'
 import type { StatedTargets } from '../../grounding/stated-target.js'
@@ -331,21 +332,212 @@ describe('an attempted send that went wrong is failed', () => {
     })
   })
 
-  it('fails a send the abort rejects while it is in flight', async () => {
+})
+
+describe('a send that is cut short', () => {
+  const STILL_IN_FLIGHT =
+    'outcome-unknown: the click was still in flight when the run was cut short; '
+    + 'whether it took effect is not known'
+  const NOT_SENT = 'cancelled-before-input: the click was not sent, because the run was cut short first'
+
+  // The step's own timeout reason: an object whose text must reach no result.
+  const stepTimeout = () => createTimeoutAbortReason('step', 5_000)
+
+  function inFlight(fake: ReturnType<typeof makeFakeAdapter>, answer: () => Promise<ActionResult>) {
+    let started!: () => void
+    const sending = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    fake.adapter.execute = () => {
+      fake.calls.push('execute')
+      started()
+      return answer()
+    }
+    return sending
+  }
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('is outcome-unknown once 2 000 ms have passed after the abort when the adapter never settles', async () => {
+    vi.useFakeTimers()
     const fake = makeFakeAdapter()
     const session = createCtrlSession(fake.adapter)
-    fake.adapter.execute = () => new Promise(() => {})
+    const sending = inFlight(fake, () => new Promise(() => {}))
+    const controller = new AbortController()
+    let answer: unknown
+
+    const sent = session.dispatch(click, { decidedBy: 'agent-qa-loop', signal: controller.signal })
+    void sent.then((dispatched) => {
+      answer = dispatched
+    })
+    await sending
+    controller.abort(stepTimeout())
+    await vi.advanceTimersByTimeAsync(1_999)
+    expect(answer).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+
+    expect(await sent).toStrictEqual({
+      status: 'outcome-unknown',
+      ...loop,
+      result: { success: false, error: STILL_IN_FLIGHT },
+      error: STILL_IN_FLIGHT,
+    })
+    expect(fake.calls).toStrictEqual(['execute'])
+  })
+
+  it("comes back with the adapter's own result when it settles within the bound after the abort", async () => {
+    vi.useFakeTimers()
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+    const sending = inFlight(fake, () => new Promise((resolve) => {
+      setTimeout(() => resolve({ success: false, error: 'Element is not attached' }), 1_999)
+    }))
     const controller = new AbortController()
 
     const sent = session.dispatch(click, { decidedBy: 'agent-qa-loop', signal: controller.signal })
-    controller.abort(new Error('step aborted'))
+    await sending
+    controller.abort(stepTimeout())
+    await vi.advanceTimersByTimeAsync(1_999)
 
     expect(await sent).toStrictEqual({
       status: 'failed',
       ...loop,
-      result: { success: false, error: 'step aborted' },
-      error: 'step aborted',
+      result: { success: false, error: 'Element is not attached' },
+      error: 'Element is not attached',
     })
+  })
+
+  it('is outcome-unknown when the adapter rejects after the abort, and nothing is thrown', async () => {
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+    const controller = new AbortController()
+    const sending = inFlight(fake, () => new Promise((_, reject) => {
+      controller.signal.addEventListener('abort', () => {
+        reject(new Error('locator.click: [object Object]'))
+      })
+    }))
+
+    const sent = session.dispatch(click, { decidedBy: 'agent-qa-loop', signal: controller.signal })
+    await sending
+    controller.abort(stepTimeout())
+
+    expect(await sent).toStrictEqual({
+      status: 'outcome-unknown',
+      ...loop,
+      result: { success: false, error: STILL_IN_FLIGHT },
+      error: STILL_IN_FLIGHT,
+    })
+  })
+
+  it("fails a send the adapter rejects with no abort, with the adapter's message", async () => {
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+    const controller = new AbortController()
+    fake.adapter.execute = async () => {
+      throw new Error('driver crashed')
+    }
+
+    const dispatched = await session.dispatch(click, {
+      decidedBy: 'agent-qa-loop',
+      signal: controller.signal,
+    })
+
+    expect(dispatched).toStrictEqual({
+      status: 'failed',
+      ...loop,
+      result: { success: false, error: 'driver crashed' },
+      error: 'driver crashed',
+    })
+  })
+
+  it('refuses a send whose signal is already aborted, with no adapter call and no annotation', async () => {
+    const fake = makeFakeAdapter()
+    const events: string[] = []
+    fake.adapter.recording = {
+      async start() {
+        return {}
+      },
+      async stop() {
+        return undefined
+      },
+      beginAnnotation: () => {
+        events.push('begin')
+        return () => witness
+      },
+    }
+    const session = createCtrlSession(fake.adapter)
+    const controller = new AbortController()
+    controller.abort(stepTimeout())
+
+    const dispatched = await session.dispatch(click, {
+      decidedBy: 'agent-qa-loop',
+      signal: controller.signal,
+    })
+
+    expect(dispatched).toStrictEqual({
+      status: 'refused',
+      reason: 'cancelled-before-input',
+      ...loop,
+      result: { success: false, error: NOT_SENT },
+      error: NOT_SENT,
+    })
+    expect(fake.calls).toStrictEqual([])
+    expect(events).toStrictEqual([])
+  })
+
+  it('waits for the adapter with no bound when it is given no signal', async () => {
+    vi.useFakeTimers()
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+    const sending = inFlight(fake, () => new Promise((resolve) => {
+      setTimeout(() => resolve({ success: true }), 60_000)
+    }))
+    let answer: unknown
+
+    const sent = session.dispatch(click, { decidedBy: 'agent-qa-loop' })
+    void sent.then((dispatched) => {
+      answer = dispatched
+    })
+    await sending
+    await vi.advanceTimersByTimeAsync(59_999)
+    expect(answer).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+
+    expect(await sent).toStrictEqual({ status: 'dispatched', ...loop, result: { success: true } })
+  })
+
+  it('drops a result that arrives after the bound, and a late rejection raises nothing', async () => {
+    vi.useFakeTimers()
+    const answers = []
+    for (const late of ['resolves', 'rejects'] as const) {
+      const fake = makeFakeAdapter()
+      const session = createCtrlSession(fake.adapter)
+      let settle!: { resolve: (result: ActionResult) => void; reject: (error: Error) => void }
+      const sending = inFlight(fake, () => new Promise((resolve, reject) => {
+        settle = { resolve, reject }
+      }))
+      const controller = new AbortController()
+
+      const sent = session.dispatch(click, { decidedBy: 'agent-qa-loop', signal: controller.signal })
+      await sending
+      controller.abort(stepTimeout())
+      await vi.advanceTimersByTimeAsync(2_000)
+      const dispatched = await sent
+      if (late === 'resolves') settle.resolve({ success: true })
+      else settle.reject(new Error('landed late'))
+      await vi.advanceTimersByTimeAsync(0)
+      answers.push(dispatched)
+    }
+
+    const unknown = {
+      status: 'outcome-unknown',
+      ...loop,
+      result: { success: false, error: STILL_IN_FLIGHT },
+      error: STILL_IN_FLIGHT,
+    }
+    expect(answers).toStrictEqual([unknown, unknown])
   })
 })
 

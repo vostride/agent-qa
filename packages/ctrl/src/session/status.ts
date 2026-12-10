@@ -16,7 +16,8 @@ import type { StatedTargets } from '../grounding/stated-target.js'
 import type { SecretRedactorPort, SecretResolver } from '../secrets.js'
 import type { StorageStatePort } from '../storage-state/port.js'
 
-// `refused`: nothing was sent. `failed`: input was attempted and went wrong. Never `passed`.
+// `refused`: nothing was sent. `failed`: input was attempted and went wrong. `outcome-unknown`:
+// input may have reached the app and the result is not known. Never `passed`.
 export type CtrlStatus = 'dispatched' | 'no-op' | 'refused' | 'failed' | 'outcome-unknown'
 
 export type CtrlDecider = 'caller' | 'agent-qa-loop'
@@ -49,6 +50,7 @@ export type CtrlRefusalReason =
   | 'coordinate-observation-missing'
   | 'coordinate-observation-stale'
   | 'coordinate-transform-missing'
+  | 'cancelled-before-input'
 
 interface CtrlDispatchFacts {
   decidedBy: CtrlDecider

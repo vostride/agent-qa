@@ -65,3 +65,45 @@ export async function withAbort<T>(
     if (onAbort) signal.removeEventListener('abort', onAbort)
   }
 }
+
+export type SettledOnAbort<T> =
+  | { settled: true; value: T }
+  | { settled: false; cause: 'bound-ran-out' | 'rejected-after-abort' }
+
+// Never races the promise against the abort: once the signal aborts it waits up to boundMs more
+// for the promise's own answer. A rejection before any abort is rethrown; one after it is swallowed.
+export async function settleOnAbort<T>(
+  promise: Promise<T>,
+  signal: AbortSignal | undefined,
+  boundMs: number,
+): Promise<SettledOnAbort<T>> {
+  if (!signal) return { settled: true, value: await promise }
+
+  let onAbort: (() => void) | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const ranOut = new Promise<SettledOnAbort<T>>((resolve) => {
+    const startBound = () => {
+      timer = setTimeout(() => resolve({ settled: false, cause: 'bound-ran-out' }), boundMs)
+    }
+    if (signal.aborted) {
+      startBound()
+      return
+    }
+    onAbort = startBound
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+  const answered = promise.then(
+    (value): SettledOnAbort<T> => ({ settled: true, value }),
+    (error: unknown): SettledOnAbort<T> => {
+      if (signal.aborted) return { settled: false, cause: 'rejected-after-abort' }
+      throw error
+    },
+  )
+
+  try {
+    return await Promise.race([answered, ranOut])
+  } finally {
+    if (onAbort) signal.removeEventListener('abort', onAbort)
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}

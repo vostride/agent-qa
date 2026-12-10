@@ -378,3 +378,49 @@ describe("a session's bare reads", () => {
     expect(session.operationCaptureSupport).toBe(support)
   })
 })
+
+describe('an abort ends an observe and a screenshot at once', () => {
+  it('rejects an observe whose adapter never answers with the abort reason, at the abort', async () => {
+    const fake = makeFakeAdapter()
+    let started!: () => void
+    const observing = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    fake.adapter.observe = () => {
+      started()
+      return new Promise(() => {})
+    }
+    const session = createCtrlSession(fake.adapter)
+    const controller = new AbortController()
+    const reason = new Error('cancelled')
+
+    const observed = session.observe({ signal: controller.signal })
+    await observing
+    controller.abort(reason)
+
+    await expect(observed).rejects.toBe(reason)
+  })
+
+  it('returns the observation with no screenshot when the abort ends a screenshot that never answers', async () => {
+    let started!: () => void
+    const shooting = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    const fake = makeFakeAdapter({
+      screenshot: () => {
+        started()
+        return new Promise(() => {})
+      },
+    })
+    const session = createCtrlSession(fake.adapter)
+    const controller = new AbortController()
+
+    const observed = session.observe({ screenshot: true, signal: controller.signal })
+    await shooting
+    controller.abort(new Error('cancelled'))
+    const observation = await observed
+
+    expect(observation.screenshot).toBeUndefined()
+    expect(fake.calls).toStrictEqual(['observe', 'screenshot'])
+  })
+})
