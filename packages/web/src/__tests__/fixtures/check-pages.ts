@@ -403,12 +403,9 @@ export interface OffsetPage extends ScrollPage {
   coverTheMiddle: () => void
 }
 
-// A large "Go" button; `coverTheMiddle` lays a side panel over its middle and leaves the corner of
-// its padding box free.
-export const OFFSET_PAGE = scrollPage(
-  '#go{width:300px;height:200px;border:10px solid #999}',
-  `<button id="go" type="button">Go</button>`,
-  `window.coverTheMiddle = () => {
+const OFFSET_BUTTON_STYLE = '#go{width:300px;height:200px;border:10px solid #999}'
+
+const COVER_THE_MIDDLE = `window.coverTheMiddle = () => {
     const panel = document.createElement('div')
     panel.id = 'panel'
     panel.setAttribute('role', 'complementary')
@@ -416,7 +413,24 @@ export const OFFSET_PAGE = scrollPage(
     panel.style.cssText =
       'position:absolute;left:150px;top:100px;width:400px;height:300px;background:#333'
     document.body.append(panel)
-  }`,
+  }`
+
+// A large "Go" button; `coverTheMiddle` lays a side panel over its middle and leaves the corner of
+// its padding box free.
+export const OFFSET_PAGE = scrollPage(
+  OFFSET_BUTTON_STYLE,
+  `<button id="go" type="button">Go</button>`,
+  COVER_THE_MIDDLE,
+)
+
+// The same large "Go" button inside an open shadow root, and the same panel over its middle.
+export const SHADOW_OFFSET_PAGE = scrollPage(
+  '',
+  `<div id="host"></div><script>
+    document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML =
+      '<style>${OFFSET_BUTTON_STYLE}</style><button id="go" type="button">Go</button>'
+  </script>`,
+  COVER_THE_MIDDLE,
 )
 
 export interface LargeButtonPage extends ScrollPage {
@@ -424,19 +438,26 @@ export interface LargeButtonPage extends ScrollPage {
 }
 
 // A "Go" button with no border and no padding, of the size given, whose own listeners log every
-// double click and context menu it receives as `<type> <offsetX>,<offsetY>`.
-const largeButtonPage = (width: number, height: number): string =>
-  scrollPage(
-    `#go{width:${String(width)}px;height:${String(height)}px;border:0;padding:0}`,
-    `<button id="go" type="button">Go</button><script>
-      window.__hits = []
+// double click and context menu it receives as `<type> <offsetX>,<offsetY>`, inside the layout
+// given, if any: `open` and `close` wrap the button.
+const LOG_BUTTON_HITS = `window.__hits = []
       for (const type of ['dblclick', 'contextmenu']) {
         document.getElementById('go').addEventListener(type, (event) => {
           window.__hits.push(
             type + ' ' + Math.round(event.offsetX) + ',' + Math.round(event.offsetY),
           )
         })
-      }
+      }`
+
+const largeButtonPage = (
+  width: number,
+  height: number,
+  layout = { style: '', open: '', close: '' },
+): string =>
+  scrollPage(
+    `#go{width:${String(width)}px;height:${String(height)}px;border:0;padding:0}${layout.style}`,
+    `${layout.open}<button id="go" type="button">Go</button>${layout.close}<script>
+      ${LOG_BUTTON_HITS}
     </script>`,
     '',
   )
@@ -448,6 +469,33 @@ export const TALL_BUTTON_PAGE = largeButtonPage(600, 3000)
 // In a view 1280 by 720: shown from x 0 to 1280 aligned to the start, 1360 to 2640 centred and
 // 2720 to 4000 aligned to the end.
 export const WIDE_BUTTON_PAGE = largeButtonPage(4000, 200)
+
+const PANE_BARS_STYLE = 'body{margin:0}#header{height:100px;background:#246}'
+  + '#scroller{height:500px;overflow:auto}#footer{height:120px;background:#642}'
+
+const PANE_HEADER = '<div id="header" role="banner" aria-label="Site header">Header</div>'
+
+const PANE_FOOTER = '<div id="footer" role="contentinfo" aria-label="Site footer">Footer</div>'
+
+// A 600 by 3 000 button in a pane 500 px tall with its own scroll, between a header 100 px tall
+// and a footer 120 px tall, which fill a view 720 px tall. The pane shows the button from y 0 to
+// 500 as it stands and aligned to the start, 1 250 to 1 750 centred and 2 500 to 3 000 aligned to
+// the end.
+export const TALL_PANE_PAGE = largeButtonPage(600, 3000, {
+  style: `${PANE_BARS_STYLE}#go{display:block}`,
+  open: `${PANE_HEADER}<div id="scroller">`,
+  close: `</div>${PANE_FOOTER}`,
+})
+
+// A 4 000 by 200 button in a pane 1 080 px wide with its own scroll, beside a side bar 200 px wide,
+// which fill a view 1 280 px wide. The pane shows the button from x 0 to 1 080 as it stands and
+// aligned to the start, 1 460 to 2 540 centred and 2 920 to 4 000 aligned to the end.
+export const WIDE_PANE_PAGE = largeButtonPage(4000, 200, {
+  style: 'body{margin:0;display:flex}#side{width:200px;flex:none;background:#246}'
+    + '#scroller{width:1080px;flex:none;overflow:auto}#go{display:block}',
+  open: '<div id="side" role="navigation" aria-label="Side bar">Side bar</div><div id="scroller">',
+  close: '</div>',
+})
 
 export interface BareCoverPage extends ScrollPage {
   coverWithText: () => void
@@ -890,8 +938,32 @@ const FRAME_MIDDLE_PAGE = html(
   `<p>Middle</p><iframe id="inner" title="Inner" src="/frame-inner-short" style="width:400px;height:300px"></iframe>`,
 )
 
+export interface FramePaneHostPage {
+  innerHits: () => string[]
+}
+
+// The tall pane page's header, pane and footer around an iframe 700 by 1 000 px with no border,
+// whose document holds a 600 by 900 px "Go" button at its top that logs its double clicks and
+// context menus with their offsets. The pane shows the iframe from y 0 to 500 as it stands.
+const FRAME_PANE_HOST_PAGE = html(
+  `<title>frame-pane-host</title><style>${PANE_BARS_STYLE}`
+    + `#inner{display:block;width:700px;height:1000px;border:0}</style><script>
+    window.innerHits = () => [...document.getElementById('inner').contentWindow.__hits]
+  </script>`,
+  `${PANE_HEADER}<div id="scroller"><iframe id="inner" title="Inner" src="/frame-pane-inner">`
+    + `</iframe></div>${PANE_FOOTER}`,
+)
+
+const FRAME_PANE_INNER_PAGE = html(
+  '<title>frame-pane-inner</title>'
+    + '<style>body{margin:0}#go{display:block;width:600px;height:900px;border:0;padding:0}</style>',
+  `<button id="go" type="button">Go</button><script>${LOG_BUTTON_HITS}</script>`,
+)
+
 const FRAME_PAGES: Record<string, string> = {
   '/frame-host': frameHostPage('/frame-inner-short', 0),
+  '/frame-pane-host': FRAME_PANE_HOST_PAGE,
+  '/frame-pane-inner': FRAME_PANE_INNER_PAGE,
   '/frame-host-low': frameHostPage('/frame-inner-a', 1500),
   '/frame-host-low-short': frameHostPage('/frame-inner-short', 1500),
   '/frame-inner-a': framePayPage('frame-inner-a', true),

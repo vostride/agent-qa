@@ -3,8 +3,9 @@
 // The generation of its frame's document is read first so that, given `generation`, the read
 // returns it alone, before it reads or scrolls anything, when it is not the expected one or the
 // caller already knows the check refuses.
-// An offset point that no alignment brings into view is left unjudged, since Playwright's own
-// action scrolls to the point itself.
+// An offset point is judged only in an alignment where it is in the view and the target is in the
+// page's stack there: one a scroll pane clips is not on the target, and Playwright's own action
+// scrolls to the point itself.
 // Each arm registers the witness's one counting function again: the browser keeps it as one
 // listener, and that restores it after `document.open()` removed it.
 export function readTargetState(
@@ -371,13 +372,16 @@ export function readTargetState(
     const ALIGNMENTS = [null, 'end', 'center', 'start'] as const
     const inView = (at: { x: number; y: number }) =>
       at.x >= 0 && at.y >= 0 && at.x < window.innerWidth && at.y < window.innerHeight
+    const onTarget = (at: { x: number; y: number }) =>
+      roots[0]?.elementsFromPoint(at.x, at.y).some((el) => el === target || within(target, el))
+        === true
     let judged: ReturnType<typeof judge> | undefined
     for (const alignment of ALIGNMENTS) {
       if (alignment !== null) {
         target.scrollIntoView({ block: alignment, inline: alignment, behavior: 'instant' })
       }
       const at = pointOf()
-      if (args.offset && at && !inView(at)) continue
+      if (args.offset && at && (!inView(at) || !onTarget(at))) continue
       point = at
       judged = judge(at)
       if (judged.hit === 'target' || judged.hit === 'inside') break
@@ -471,7 +475,8 @@ export function readTargetState(
 // viewport and is converted by the iframe's box plus its border and padding, then rounded. The
 // page is asked through the root chain from the iframe's side, with agent-qa's own elements left
 // out, as the target's own read asks it. Anything else there is named as that read names a cover.
-// A point outside this frame's view cannot be judged and answers null. It scrolls nothing.
+// A point outside this frame's view, or where the iframe is not in the page's stack, as where a
+// scroll pane clips it, cannot be judged and answers null. It scrolls nothing.
 export function readFrameHit(
   frameElement: unknown,
   args: { point: { x: number; y: number }; textBound: number },
@@ -500,6 +505,7 @@ export function readFrameHit(
     roots.push(root)
     node = root.host
   }
+  if (!roots[0]?.elementsFromPoint(at.x, at.y).includes(el)) return null
   const ours = (found: Element) => found.closest('[data-agent-qa-internal]') !== null
   let found: Element | null = null
   for (let index = roots.length - 1; index >= 0; index--) {
