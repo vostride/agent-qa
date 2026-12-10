@@ -551,6 +551,27 @@ describe('WebPlatformAdapter', () => {
     }
   })
 
+  it('a fill on a stale ref whose role the verb does not fit is refused as the stale ref it is', async () => {
+    await adapter.setup({ platform: 'web' })
+    await adapter.observe()
+    mockLocator.ariaSnapshotJSON.mockResolvedValue([])
+
+    const result = await adapter.execute({
+      type: 'fill',
+      ref: asRef('e1'),
+      text: 'typed',
+      clearMode: 'replace',
+      submit: false,
+    })
+
+    expect(result).toEqual({
+      success: false,
+      error: ELEMENT_GONE,
+      metadata: { binding: { outcome: 'binding-lost', ref: 'e1', inputSent: false } },
+    })
+    expect(mockLocator.fill).not.toHaveBeenCalled()
+  })
+
   it('a click whose ref is missing gets the Unknown ref text and no binding block', async () => {
     await adapter.setup({ platform: 'web' })
     await adapter.observe()
@@ -1141,6 +1162,8 @@ describe('WebPlatformAdapter', () => {
       mockPage.waitForTimeout.mockResolvedValue(undefined)
       mockPage.waitForURL.mockResolvedValue(undefined)
       mockTextLocator.waitFor.mockResolvedValue(undefined)
+      mockPage.screenshot.mockResolvedValue(Buffer.from('fake-screenshot'))
+      mockLocator.boundingBox.mockResolvedValue(BOX)
       if (folder !== undefined) await rm(folder, { recursive: true, force: true })
       folder = undefined
     })
@@ -1443,7 +1466,103 @@ describe('WebPlatformAdapter', () => {
         screenshot: Buffer.from('fake-screenshot'),
         boundingBox: BOX,
       })
-      expect(mockPage.screenshot).toHaveBeenCalledWith({ scale: 'css' })
+      expect(mockPage.screenshot).toHaveBeenCalledWith({
+        scale: 'css',
+        timeout: ACTION_TIMEOUT_MS,
+        signal: controller.signal,
+      })
+    })
+
+    it("a file upload that fails with 3 000 ms left of the step hands its screenshot and its box read that time and the step's signal", async () => {
+      folder = await mkdtemp(join(tmpdir(), 'agent-qa-cut-short-'))
+      const file = join(folder, 'upload.txt')
+      await writeFile(file, 'made-up upload')
+      await observeOne('button')
+      const controller = new AbortController()
+      mockLocator.setInputFiles.mockRejectedValue(
+        new Error('locator.setInputFiles: Error: Element is not an <input> element'),
+      )
+
+      const result = await adapter.execute(
+        { type: 'fileUpload', ref: asRef('e1'), files: [file] },
+        { remainingStepMs: 3_000, abortSignal: controller.signal },
+      )
+
+      expect(result).toEqual({
+        success: false,
+        error: 'locator.setInputFiles: Error: Element is not an <input> element',
+        screenshot: Buffer.from('fake-screenshot'),
+        boundingBox: BOX,
+      })
+      expect(mockPage.screenshot).toHaveBeenCalledWith({
+        scale: 'css',
+        timeout: 3_000,
+        signal: controller.signal,
+      })
+      expect(mockLocator.boundingBox).toHaveBeenCalledWith({
+        timeout: 3_000,
+        signal: controller.signal,
+      })
+    })
+
+    it('a click that fails once the step has nothing left takes no screenshot and reads no box', async () => {
+      await observeOne('button')
+      witnessAnswers(0)
+      mockLocator.click.mockImplementation(async () => {
+        now.mockReturnValue(1_000 + 3_000)
+        throw new Error('Element is not attached to the DOM')
+      })
+
+      const result = await adapter.execute(
+        { type: 'click', ref: asRef('e1') },
+        { remainingStepMs: 3_000 },
+      )
+
+      expect(result).toEqual({ success: false, error: 'Element is not attached to the DOM' })
+      expect(mockPage.screenshot).not.toHaveBeenCalled()
+      expect(mockLocator.boundingBox).not.toHaveBeenCalled()
+    })
+
+    it('a click whose screenshot the abort cuts stays a failed action with its own message', async () => {
+      await observeOne('button')
+      witnessAnswers(0)
+      const controller = new AbortController()
+      mockLocator.click.mockRejectedValue(new Error('Element is not attached to the DOM'))
+      abortedInFlight(mockPage.screenshot, controller, 'page.screenshot: The operation was aborted')
+      mockLocator.boundingBox.mockImplementation(async (options?: { signal?: AbortSignal }) => {
+        if (options?.signal?.aborted) {
+          throw named('AbortError', 'locator.boundingBox: The operation was aborted')
+        }
+        return BOX
+      })
+
+      const result = await adapter.execute(
+        { type: 'click', ref: asRef('e1') },
+        { abortSignal: controller.signal },
+      )
+
+      expect(result).toEqual({ success: false, error: 'Element is not attached to the DOM' })
+      expect(mockPage.screenshot).toHaveBeenCalledWith({
+        scale: 'css',
+        timeout: ACTION_TIMEOUT_MS,
+        signal: controller.signal,
+      })
+    })
+
+    it('a click that fails after the check scrolled says the page was scrolled', async () => {
+      await observeOne('button')
+      witnessAnswers(0, { ...ARMED, scrolled: true })
+      mockLocator.click.mockRejectedValue(new Error('Element is not attached to the DOM'))
+
+      const result = await adapter.execute({ type: 'click', ref: asRef('e1') })
+
+      expect(result).toEqual({
+        success: false,
+        error: 'Element is not attached to the DOM',
+        screenshot: Buffer.from('fake-screenshot'),
+        boundingBox: BOX,
+        metadata: { targetScrolled: true },
+      })
     })
 
     it('a click whose failure only says Timeout in its text fails as any failure does', async () => {

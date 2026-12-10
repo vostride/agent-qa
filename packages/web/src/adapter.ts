@@ -1593,14 +1593,15 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       const message = err instanceof Error ? err.message : String(err)
       const ref: unknown = Reflect.get(action, 'ref')
       const entry = typeof ref === 'string' ? checked.get(ref) : undefined
-      const evidence = async (callOptions?: { timeout: number }) => {
+      // The screenshot and the box read take what is left of the step and its signal, and are not
+      // made when nothing is left.
+      const evidence = async () => {
+        const callOptions = budget.read()
+        if (callOptions === undefined) return {}
         let screenshot: Buffer | undefined
         let boundingBox: { x: number; y: number; width: number; height: number } | undefined
         try {
-          screenshot = await page.screenshot({
-            scale: 'css',
-            ...(callOptions ? { timeout: callOptions.timeout } : {}),
-          })
+          screenshot = await page.screenshot({ scale: 'css', ...callOptions })
         } catch {
           // ignore screenshot failure
         }
@@ -1613,14 +1614,22 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
 
       // A call cut short is told by its type and the signal, never by its text. The action's own
       // bound cuts short only a verb the check armed the witness for; any other verb's timeout is
-      // a failure, worded as it was. An aborted call takes no screenshot and reads no box.
+      // a failure, worded as it was. An aborted call takes no screenshot and reads no box. A failure
+      // keeps its own message even when the abort cuts its evidence short.
       const kind = targetKindOf(action)
       const by = abortedBy(err, options?.abortSignal)
         ? 'abort'
         : kind !== undefined && err instanceof Error && err.name === 'TimeoutError'
           ? 'timeout'
           : undefined
-      if (by === undefined) return { success: false, error: message, ...(await evidence()) }
+      if (by === undefined) {
+        return {
+          success: false,
+          error: message,
+          ...(await evidence()),
+          ...(scrolled ? { metadata: scrolled } : {}),
+        }
+      }
 
       const input = kind === undefined ? 'unknown' : await this.inputWitnessed(live.witness)
       const cutShort: CutShortMeta = { by, input }
@@ -1631,8 +1640,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       )
       const result = { ...cut, metadata: { ...cut.metadata, ...scrolled } }
       if (by === 'abort') return result
-      const callOptions = budget.read()
-      return callOptions ? { ...result, ...(await evidence(callOptions)) } : result
+      return { ...result, ...(await evidence()) }
     }
   }
 
@@ -1845,10 +1853,15 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     // A target that cannot take the action is refused before any input, a fill's typed keys and
     // its Enter included. A result's box is the read's, taken after its scroll; a target behind a
     // parent frame of another origin, which the read cannot place in the top frame, has its box
-    // read on its own. A file upload and a copy get the binding check only. A lane the caller
-    // handed stated row words for is compared by whether its row still holds them.
-    const liveKind = targetKindOf(action)
+    // read on its own. A file upload and a copy get the binding check only, and so does an action
+    // its target's role refuses, which the session's entry answers with no page call: nothing is
+    // read live, scrolled or armed for it, and a ref that is not confirmed is still refused first.
+    // A lane the caller handed stated row words for is compared by whether its row still holds them.
     const actionRef: unknown = Reflect.get(action, 'ref')
+    const validation = typeof actionRef === 'string'
+      ? validateAction(action, this.sessionRefs.entryOf(actionRef)?.role)
+      : { valid: true as const }
+    const liveKind = validation.valid ? targetKindOf(action) : undefined
     const offset = action.type === 'doubleClick' || action.type === 'rightClick'
       ? action.relativePosition
       : undefined
@@ -1887,14 +1900,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       return locatorOf(page, entry)
     }
 
-    // Validate action-element compatibility for ref-targeting actions
-    const ref: unknown = Reflect.get(action, 'ref')
-    if (typeof ref === 'string') {
-      const validation = validateAction(action, checked.get(ref)?.role)
-      if (!validation.valid) {
-        return { success: false, error: validation.error }
-      }
-    }
+    if (!validation.valid) return { success: false, error: validation.error }
 
     switch (action.type) {
       case 'click': {
