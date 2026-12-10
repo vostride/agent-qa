@@ -1592,20 +1592,21 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       const message = err instanceof Error ? err.message : String(err)
       const ref: unknown = Reflect.get(action, 'ref')
       const entry = typeof ref === 'string' ? checked.get(ref) : undefined
-      // The screenshot and the box read take what is left of the step and its signal, and are not
-      // made when nothing is left.
+      // The screenshot, then the box read, each take what is left of the step when it is made and
+      // its signal, and neither is made when nothing is left.
       const evidence = async () => {
-        const callOptions = budget.read()
-        if (callOptions === undefined) return {}
+        const shotOptions = budget.read()
+        if (shotOptions === undefined) return {}
         let screenshot: Buffer | undefined
         let boundingBox: { x: number; y: number; width: number; height: number } | undefined
         try {
-          screenshot = await page.screenshot({ scale: 'css', ...callOptions })
+          screenshot = await page.screenshot({ scale: 'css', ...shotOptions })
         } catch {
           // ignore screenshot failure
         }
-        if (entry !== undefined) {
-          const box = await boundingBoxOf(locatorOf(page, entry), callOptions)
+        const boxOptions = entry !== undefined ? budget.read() : undefined
+        if (entry !== undefined && boxOptions !== undefined) {
+          const box = await boundingBoxOf(locatorOf(page, entry), boxOptions)
           if (box) boundingBox = box
         }
         return { screenshot, boundingBox }

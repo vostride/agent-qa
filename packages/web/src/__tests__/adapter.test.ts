@@ -1508,6 +1508,66 @@ describe('WebPlatformAdapter', () => {
       })
     })
 
+    it('a file upload that fails with 3 000 ms left of the step, whose screenshot used all that was left, carries the screenshot and reads no box', async () => {
+      folder = await mkdtemp(join(tmpdir(), 'agent-qa-cut-short-'))
+      const file = join(folder, 'upload.txt')
+      await writeFile(file, 'made-up upload')
+      await observeOne('button')
+      mockLocator.setInputFiles.mockRejectedValue(
+        new Error('locator.setInputFiles: Error: Element is not an <input> element'),
+      )
+      mockPage.screenshot.mockImplementation(async () => {
+        now.mockReturnValue(1_000 + 3_000)
+        return Buffer.from('fake-screenshot')
+      })
+
+      const result = await adapter.execute(
+        { type: 'fileUpload', ref: asRef('e1'), files: [file] },
+        { remainingStepMs: 3_000 },
+      )
+
+      expect(result).toEqual({
+        success: false,
+        error: 'locator.setInputFiles: Error: Element is not an <input> element',
+        screenshot: Buffer.from('fake-screenshot'),
+      })
+      const shotAt = mockPage.screenshot.mock.invocationCallOrder[0]
+      expect(
+        mockLocator.boundingBox.mock.invocationCallOrder.filter((order) => order > shotAt),
+      ).toEqual([])
+    })
+
+    it("a file upload that fails with 3 000 ms left of the step hands its box read what is left after the screenshot and the step's signal", async () => {
+      folder = await mkdtemp(join(tmpdir(), 'agent-qa-cut-short-'))
+      const file = join(folder, 'upload.txt')
+      await writeFile(file, 'made-up upload')
+      await observeOne('button')
+      const controller = new AbortController()
+      mockLocator.setInputFiles.mockRejectedValue(
+        new Error('locator.setInputFiles: Error: Element is not an <input> element'),
+      )
+      mockPage.screenshot.mockImplementation(async () => {
+        now.mockReturnValue(1_000 + 1_000)
+        return Buffer.from('fake-screenshot')
+      })
+
+      const result = await adapter.execute(
+        { type: 'fileUpload', ref: asRef('e1'), files: [file] },
+        { remainingStepMs: 3_000, abortSignal: controller.signal },
+      )
+
+      expect(result).toEqual({
+        success: false,
+        error: 'locator.setInputFiles: Error: Element is not an <input> element',
+        screenshot: Buffer.from('fake-screenshot'),
+        boundingBox: BOX,
+      })
+      expect(mockLocator.boundingBox).toHaveBeenCalledWith({
+        timeout: 2_000,
+        signal: controller.signal,
+      })
+    })
+
     it('a click that fails once the step has nothing left takes no screenshot and reads no box', async () => {
       await observeOne('button')
       witnessAnswers(0)
