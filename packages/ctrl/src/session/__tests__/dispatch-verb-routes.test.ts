@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { Action } from '@vostride/agent-qa-schema'
 
 import { SecretRedactor, SecretStore } from '../../secrets.js'
+import { makeScreenState } from '../../testing/screen-fixtures.js'
 import { defaultRegistry } from '../../tools/registry.js'
 import { createCtrlSession } from '../session.js'
 import type { CtrlActionMeter } from '../status.js'
@@ -161,6 +162,29 @@ describe('a verb is sent, answered inside the core, or refused by type', () => {
       result: { success: false, error: sentence },
       error: sentence,
     })
+    expect(fake.calls).toStrictEqual([])
+  })
+
+  it('refuses a verb the catalog lacks before anything is grounded, debited once, asking the adapter nothing', async () => {
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+    const meter = countingMeter()
+    const sentence = 'wait is not a verb of the action catalog. Nothing was sent.'
+
+    const dispatched = await session.dispatch({ type: 'wait', ref: 'e9' } as unknown as Action, {
+      decidedBy: 'agent-qa-loop',
+      screen: makeScreenState(),
+      meter,
+    })
+
+    expect(dispatched).toStrictEqual({
+      status: 'refused',
+      reason: 'unknown-verb',
+      ...loop,
+      result: { success: false, error: sentence },
+      error: sentence,
+    })
+    expect(meter.calls).toBe(1)
     expect(fake.calls).toStrictEqual([])
   })
 
