@@ -43,7 +43,7 @@ import {
   RemoteRefusalError,
 } from '@vostride/agent-qa-ctrl/adapter'
 import { buildScreenState } from '@vostride/agent-qa-ctrl'
-import type { ObservedNode, ScreenState } from '@vostride/agent-qa-schema'
+import type { CutShortMeta, ObservedNode, ScreenState } from '@vostride/agent-qa-schema'
 import { convertKeysForPlatform, isMacPlatform } from '@vostride/agent-qa-ctrl'
 import { captureWebScroll, observeTree } from './observation.js'
 import type { SnapshotOptions } from './observation.js'
@@ -52,11 +52,14 @@ import { bindingRefusal, checkRef, laneRefs } from './binding.js'
 import type { BindingLane } from './binding.js'
 import { lookupTimeoutMs } from './enrichment.js'
 import {
+  abortedBy,
   ActionBudgetSpentError,
   budgetSpentResult,
   createActionBudget,
+  cutShortResult,
   spent,
 } from './action-budget.js'
+import { finiteNumber } from './coerce.js'
 import type { ActionBudget } from './action-budget.js'
 import {
   blockedRefusal,
@@ -88,6 +91,7 @@ import { isHeadlessLaunch, OperationCapture } from './operation-capture.js'
 import type { PluginConnect, RemoteDisconnectKind } from './remote-connection.js'
 import type { CapturedOperations } from './operation-capture.js'
 import { dispatchPaste, writeClipboardText } from './page/clipboard.js'
+import { readInputWitness } from './page/input-witness.js'
 import { hideWebdriverFlag, readPlatform } from './page/navigator.js'
 import { readLocalStorage, readLocalStorageItem, writeLocalStorage } from './page/web-storage.js'
 
@@ -98,6 +102,10 @@ interface PageLogBuffers {
   networkDrainIndex: number
   pendingRequests: Map<string, { url: string; method: string; headers: Record<string, string>; startTime: number; postData?: string }>
 }
+
+// What the check before input leaves for the failure path: its decision on the action's target, and
+// the entry of a target whose live read armed the input witness.
+type LiveCheck = { target?: TargetCheck; witness?: RefEntry }
 
 // A hung iframe keeps the snapshot and `document.fonts.ready` pending, so both are bounded.
 /** The longest observe's first ai-mode snapshot waits; a child frame that has not answered by then is left empty. */
@@ -112,6 +120,8 @@ const OBSERVE_SNAPSHOT: SnapshotOptions = {
 export const SCREENSHOT_TIMEOUT_MS = 5_000
 /** The most one Playwright call of an action is given: Playwright's default. */
 export const ACTION_TIMEOUT_MS = 30_000
+/** The longest the input witness is read for after a call was cut short. */
+export const WITNESS_READ_TIMEOUT_MS = 1_000
 /** The longest a remote cleanup waits on the remote before it disconnects anyway. */
 export const REMOTE_CLEANUP_BOUND_MS = 2_000
 // The disconnect's grace: a silent remote never answers its close, and what waited on it rejects.
@@ -1567,40 +1577,79 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     if (!this.page) {
       throw new Error('WebPlatformAdapter not initialized — call setup() first')
     }
+    const page = this.page
     // The entries this call's check returned: a failure takes a box only through one of them.
     const checked = new Map<string, RefEntry>()
-    const live: { target?: TargetCheck } = {}
+    const live: LiveCheck = {}
     try {
       return await this.executeAction(action, checked, live, budget, options)
     } catch (err) {
+      const scrolled = scrolledMetadata(live.target).metadata
       // A call the budget had no time for was not made, so there is nothing to screenshot.
       if (err instanceof ActionBudgetSpentError) {
         const cut = budgetSpentResult(action.type, err.inputStarted)
-        return { ...cut, metadata: { ...cut.metadata, ...scrolledMetadata(live.target).metadata } }
+        return { ...cut, metadata: { ...cut.metadata, ...scrolled } }
       }
-      let screenshot: Buffer | undefined
-      let boundingBox: { x: number; y: number; width: number; height: number } | undefined
-      try {
-        screenshot = await this.page.screenshot({ scale: 'css' })
-      } catch {
-        // ignore screenshot failure
-      }
-      try {
-        const ref: unknown = Reflect.get(action, 'ref')
-        const entry = typeof ref === 'string' ? checked.get(ref) : undefined
+      const message = err instanceof Error ? err.message : String(err)
+      const ref: unknown = Reflect.get(action, 'ref')
+      const entry = typeof ref === 'string' ? checked.get(ref) : undefined
+      const evidence = async (callOptions?: { timeout: number }) => {
+        let screenshot: Buffer | undefined
+        let boundingBox: { x: number; y: number; width: number; height: number } | undefined
+        try {
+          screenshot = await page.screenshot({
+            scale: 'css',
+            ...(callOptions ? { timeout: callOptions.timeout } : {}),
+          })
+        } catch {
+          // ignore screenshot failure
+        }
         if (entry !== undefined) {
-          const box = await boundingBoxOf(locatorOf(this.page, entry))
+          const box = await boundingBoxOf(locatorOf(page, entry), callOptions)
           if (box) boundingBox = box
         }
-      } catch {
-        // ignore bounding box failure
+        return { screenshot, boundingBox }
       }
-      return {
-        success: false,
-        error: err instanceof Error ? err.message : String(err),
-        screenshot,
-        boundingBox,
-      }
+
+      // A call cut short is told by its type and the signal, never by its text. The action's own
+      // bound cuts short only a verb the check armed the witness for; any other verb's timeout is
+      // a failure, worded as it was. An aborted call takes no screenshot and reads no box.
+      const kind = targetKindOf(action)
+      const by = abortedBy(err, options?.abortSignal)
+        ? 'abort'
+        : kind !== undefined && err instanceof Error && err.name === 'TimeoutError'
+          ? 'timeout'
+          : undefined
+      if (by === undefined) return { success: false, error: message, ...(await evidence()) }
+
+      const input = kind === undefined ? 'unknown' : await this.inputWitnessed(live.witness)
+      const cutShort: CutShortMeta = { by, input }
+      const cut = cutShortResult(
+        action.type,
+        cutShort,
+        by === 'timeout' && input === 'none' ? message : undefined,
+      )
+      const result = { ...cut, metadata: { ...cut.metadata, ...scrolled } }
+      if (by === 'abort') return result
+      const callOptions = budget.read()
+      return callOptions ? { ...result, ...(await evidence(callOptions)) } : result
+    }
+  }
+
+  // What the witness the check armed counted since: none, sent, or unknown when there is none or it
+  // cannot be read within its bound.
+  private async inputWitnessed(entry: RefEntry | undefined): Promise<CutShortMeta['input']> {
+    if (entry === undefined || !this.page) return 'unknown'
+    try {
+      const count = finiteNumber(
+        await this.page.getByRef(entry.nativeRef).evaluate(readInputWitness, undefined, {
+          timeout: WITNESS_READ_TIMEOUT_MS,
+        }),
+      )
+      if (count === 0) return 'none'
+      return count !== undefined && count > 0 ? 'sent' : 'unknown'
+    } catch {
+      return 'unknown'
     }
   }
 
@@ -1774,11 +1823,13 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   private async executeAction(
     action: ActionsFor<'web'>,
     checked: Map<string, RefEntry>,
-    live: { target?: TargetCheck },
+    live: LiveCheck,
     budget: ActionBudget,
     options?: ExecuteOptions,
   ): Promise<ActionResult> {
     const page = this.page!
+    const signal = options?.abortSignal
+    const signalled = signal ? { signal } : {}
     // Every Playwright call below with no timeout of its own spreads the budget's options: `next`
     // for a call that can send input, `read` for one that only reads.
     const inputCall = () => budget.next() ?? spent(budget)
@@ -1822,6 +1873,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
           lookupTimeoutMs(OBSERVE_SNAPSHOT.timeoutMs),
         )
         live.target = target
+        if (check.target.witness) live.witness = check.entry
       }
     }
     if (target?.outcome === 'blocked' && typeof actionRef === 'string') {
@@ -1891,16 +1943,16 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
         try {
           switch (action.to) {
             case 'url':
-              await page.goto(action.url, { waitUntil: 'domcontentloaded' })
+              await page.goto(action.url, { waitUntil: 'domcontentloaded', ...signalled })
               break
             case 'back':
-              await page.goBack({ waitUntil: 'domcontentloaded' })
+              await page.goBack({ waitUntil: 'domcontentloaded', ...signalled })
               break
             case 'forward':
-              await page.goForward({ waitUntil: 'domcontentloaded' })
+              await page.goForward({ waitUntil: 'domcontentloaded', ...signalled })
               break
             case 'reload':
-              await page.reload({ waitUntil: 'domcontentloaded' })
+              await page.reload({ waitUntil: 'domcontentloaded', ...signalled })
               break
           }
         } catch (err) {
@@ -1920,16 +1972,25 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
         try {
           switch (action.on) {
             case 'text':
-              await page.getByText(action.text).first().waitFor({ state: 'visible', timeout })
+              await page.getByText(action.text).first().waitFor({
+                state: 'visible',
+                timeout,
+                ...signalled,
+              })
               break
             case 'gone':
-              await page.getByText(action.text).first().waitFor({ state: 'hidden', timeout })
+              await page.getByText(action.text).first().waitFor({
+                state: 'hidden',
+                timeout,
+                ...signalled,
+              })
               break
             case 'selector':
               await page.waitForSelector(action.selector, { timeout })
               break
           }
-        } catch {
+        } catch (err) {
+          if (abortedBy(err, signal)) throw err
           const what = action.on === 'selector' ? `selector "${action.selector}"` : `text "${action.text}"`
           const how = action.on === 'gone' ? 'was still present after' : 'did not appear within'
           return { success: false, error: `waitFor: ${what} ${how} ${timeout}ms.` }
@@ -1938,15 +1999,35 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       }
 
       case 'delay': {
-        await page.waitForTimeout(action.ms)
-        return { success: true }
+        // A delay sends nothing, so one the step's abort ends was cut short before any input.
+        if (signal === undefined) {
+          await page.waitForTimeout(action.ms)
+          return { success: true }
+        }
+        const cancelled = cutShortResult(action.type, { by: 'abort', input: 'none' })
+        if (signal.aborted) return cancelled
+        let onAbort = () => {}
+        const aborted = new Promise<'aborted'>((resolve) => {
+          onAbort = () => resolve('aborted')
+          signal.addEventListener('abort', onAbort, { once: true })
+        })
+        const waited = page.waitForTimeout(action.ms).then(() => 'waited' as const)
+        waited.catch(() => undefined)
+        try {
+          return (await Promise.race([waited, aborted])) === 'aborted'
+            ? cancelled
+            : { success: true }
+        } finally {
+          signal.removeEventListener('abort', onAbort)
+        }
       }
 
       case 'waitForUrl': {
         try {
-          await page.waitForURL(action.pattern, { timeout: this.navigationTimeoutMs })
+          await page.waitForURL(action.pattern, { timeout: this.navigationTimeoutMs, ...signalled })
           return { success: true }
         } catch (err) {
+          if (abortedBy(err, signal)) throw err
           return {
             success: false,
             error: `URL pattern "${action.pattern}" did not match within ${this.navigationTimeoutMs}ms. Hint: use "**" wildcards for substring matching (e.g., "**/dashboard**"). ${err instanceof Error ? err.message : String(err)}`,
@@ -2020,7 +2101,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
           const newPage = await this.newRestoredPage()
           this.attachLogListeners(newPage)
           try {
-            await newPage.goto(action.url, { waitUntil: 'domcontentloaded' })
+            await newPage.goto(action.url, { waitUntil: 'domcontentloaded', ...signalled })
           } catch (err) {
             await this.stopLoading(newPage)
             throw err

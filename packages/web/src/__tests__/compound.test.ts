@@ -4,7 +4,9 @@ import { readCutShortMeta } from '@vostride/agent-qa-schema'
 import { ACTION_TIMEOUT_MS, WebPlatformAdapter } from '../adapter.js'
 import { buildScrollPrimitives, runWebScrollCompound } from '../compound-web.js'
 import type { RefEntry } from '../types.js'
+import { readInputWitness } from '../page/input-witness.js'
 import { hideAgentQaElements, restoreAgentQaElements } from '../page/overlays.js'
+import { readTargetState } from '../page/target-state.js'
 
 // The overlay pair answers one fixed generation, so every observation is of one known document.
 const GENERATION = 1000
@@ -383,6 +385,127 @@ describe('WebPlatformAdapter compound behaviors', () => {
       )
 
       expect(locator.scrollIntoViewIfNeeded).toHaveBeenCalledWith(expect.objectContaining({ timeout: 2_500 }))
+    })
+  })
+
+  describe('a fill and a scroll cut short by the abort', () => {
+    // The live read's answer for a field nothing blocks, after it armed the witness.
+    const ARMED = { visible: true, inert: false, disabled: false, readOnly: false, scrolled: false, witness: true }
+
+    function witnessCounts(count: number): void {
+      locator.evaluate.mockImplementation(async (fn: unknown) => {
+        calls.push(fn === readInputWitness ? 'witness' : 'evaluate')
+        if (fn === readTargetState) return ARMED
+        if (fn === readInputWitness) return count
+        return evaluateReturn
+      })
+    }
+
+    // The step is aborted while the call is in flight, and the call rejects as Playwright does once
+    // the signal in its own options aborts. A call handed no signal fails at once.
+    function abortedInFlight(
+      method: 'fill' | 'pressSequentially' | 'scrollIntoViewIfNeeded',
+      controller: AbortController,
+    ): void {
+      locator[method].mockImplementation((...args: unknown[]) => new Promise((_resolve, reject) => {
+        calls.push(method)
+        const options = args[args.length - 1]
+        const signal: unknown = options && typeof options === 'object'
+          ? Reflect.get(options, 'signal')
+          : undefined
+        if (!(signal instanceof AbortSignal)) {
+          reject(new Error('the call was handed no signal'))
+          return
+        }
+        signal.addEventListener('abort', () => {
+          const error = new Error(`locator.${method}: [object Object]`)
+          error.name = 'AbortError'
+          reject(error)
+        }, { once: true })
+        controller.abort()
+      }))
+    }
+
+    it("every call of an append is given the step's abort signal", async () => {
+      const ref = await setupWithEmailField(adapter)
+      inputValueReturn = 'abc'
+      const controller = new AbortController()
+
+      await adapter.execute(
+        { type: 'fill', ref, text: '', clearMode: 'append', submit: true } as unknown as ExecAction,
+        { abortSignal: controller.signal },
+      )
+
+      const signalled = expect.objectContaining({ signal: controller.signal })
+      expect(locator.inputValue).toHaveBeenCalledWith(signalled)
+      expect(locator.getAttribute).toHaveBeenCalledWith('type', signalled)
+      expect(locator.focus).toHaveBeenCalledWith(signalled)
+      expect(locator.press).toHaveBeenCalledWith('End', signalled)
+      expect(locator.pressSequentially).toHaveBeenCalledWith('', signalled)
+      expect(locator.press).toHaveBeenCalledWith('Enter', signalled)
+    })
+
+    it('a replace aborted while it fills, whose witness counted nothing, is cancelled before input', async () => {
+      const ref = await setupWithEmailField(adapter)
+      witnessCounts(0)
+      const controller = new AbortController()
+      abortedInFlight('fill', controller)
+
+      const result = await adapter.execute(
+        { type: 'fill', ref, text: 'hello', clearMode: 'replace', submit: true } as unknown as ExecAction,
+        { abortSignal: controller.signal },
+      )
+
+      expect(calls).toEqual(['evaluate', 'getAttr:type', 'fill', 'witness'])
+      expect(result).toEqual({
+        success: false,
+        error: 'cancelled-before-input: the fill was cut short before any input reached the page',
+        metadata: { cutShort: { by: 'abort', input: 'none' } },
+      })
+      expect(mockPage.screenshot).not.toHaveBeenCalled()
+    })
+
+    it('an append aborted while it types, whose witness counted its focus and keys, reads outcome unknown', async () => {
+      const ref = await setupWithEmailField(adapter)
+      witnessCounts(4)
+      const controller = new AbortController()
+      abortedInFlight('pressSequentially', controller)
+
+      const result = await adapter.execute(
+        { type: 'fill', ref, text: 'XYZ', clearMode: 'append', submit: false } as unknown as ExecAction,
+        { abortSignal: controller.signal },
+      )
+
+      expect(calls).toEqual([
+        'evaluate', 'inputValue', 'getAttr:type', 'focus', 'press:End', 'pressSequentially', 'witness',
+      ])
+      expect(result).toEqual({
+        success: false,
+        error: 'outcome-unknown: the fill was cut short after input may have reached the page; whether it took effect is not known',
+        metadata: { cutShort: { by: 'abort', input: 'sent' } },
+      })
+    })
+
+    it('an untilVisible scroll whose native search is aborted ends there and reads outcome unknown', async () => {
+      await adapter.setup({ platform: 'web' })
+      await adapter.observe()
+      calls = []
+      const controller = new AbortController()
+      abortedInFlight('scrollIntoViewIfNeeded', controller)
+
+      const result = await adapter.execute(
+        {
+          type: 'scroll', mode: 'untilVisible', text: 'Load more', direction: 'down', maxSwipes: 3, retryOpposite: true,
+        } as unknown as ExecAction,
+        { abortSignal: controller.signal },
+      )
+
+      expect(calls).toEqual(['getByText:Load more', 'getByText:Load more', 'scrollIntoViewIfNeeded'])
+      expect(result).toEqual({
+        success: false,
+        error: 'outcome-unknown: the scroll was cut short after input may have reached the page; whether it took effect is not known',
+        metadata: { cutShort: { by: 'abort', input: 'unknown' } },
+      })
     })
   })
 
