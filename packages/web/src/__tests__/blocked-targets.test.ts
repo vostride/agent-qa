@@ -800,6 +800,7 @@ describe('a target inside an iframe', () => {
       outcome: 'binding-changed',
       ref: pay,
       inputSent: false,
+      rowText: { observed: 'Invoice 7 Pay', current: 'Invoice 8 Pay' },
     })
     expect(await frameOffsets(web)).toEqual(before)
     expect(await innerEvents(web)).toEqual([])

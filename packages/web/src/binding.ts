@@ -7,8 +7,8 @@
 
 import type { Page } from 'playwright-core'
 import type { ActionResult } from '@vostride/agent-qa-ctrl/adapter'
-import { buildScreenState, rowTextOf, sameRow } from '@vostride/agent-qa-ctrl'
-import type { BindingOutcome } from '@vostride/agent-qa-schema'
+import { buildScreenState, rowContains, rowTextOf, sameRow } from '@vostride/agent-qa-ctrl'
+import type { BindingOutcome, BindingOutcomeMeta } from '@vostride/agent-qa-schema'
 import { finiteNumber } from './coerce.js'
 import { lookupTimeoutMs } from './enrichment.js'
 import { generationCandidate } from './generation-candidate.js'
@@ -21,12 +21,16 @@ import { targetStateOf } from './target-check.js'
 import type { TargetKind, TargetState } from './target-check.js'
 import type { RefEntry } from './types.js'
 
+type RowText = BindingOutcomeMeta['rowText']
+
 export type BindingCheck =
   | { outcome: 'ok'; entry: RefEntry; target?: TargetState }
-  | { outcome: BindingOutcome }
+  | { outcome: BindingOutcome; rowText?: RowText }
 
 // The action lanes that name an observed element; each is re-checked before dispatch.
 const BINDING_LANES = ['ref', 'fromRef', 'toRef'] as const
+
+export type BindingLane = (typeof BINDING_LANES)[number]
 
 const INVALID_FRAME = /invalid frame/i
 
@@ -96,8 +100,10 @@ async function readThrough(
  * snapshot is caught and one that arrives after it has no snapshot to bind the ref in. A document
  * not known, now or at observation, is a new one. A re-capture that rejects confirms nothing and is
  * refused while the page is open, and rethrown once the page itself says it is closed; no error's
- * text decides. With `compare`, the role, tidied exact name and row text must be the observed ones
- * (two unknown rows are the same row).
+ * text decides. With `compare`, the role and tidied exact name must be the observed ones. Handed
+ * `rowWords`, the row must still hold them, and an unknown row is a change; otherwise its text must
+ * be the observed one (two unknown rows are the same row). A changed row answers with its text as
+ * observed and as it is now.
  *
  * Given `kind`, the `ok` answer carries the target's live state, read once through the ref after
  * every comparison. For a target in the main frame the generation comes from the re-capture and the
@@ -116,6 +122,7 @@ export async function checkRef(
     snapshot?: SnapshotOptions
     kind?: TargetKind
     offset?: { x: number; y: number }
+    rowWords?: string
   },
 ): Promise<BindingCheck> {
   const entry = refs.entryOf(ref)
@@ -156,6 +163,7 @@ export async function checkRef(
   }
 
   let changed = false
+  let rowText: RowText
   if (options.compare) {
     const { state } = buildScreenState({
       platform: 'web',
@@ -169,7 +177,22 @@ export async function checkRef(
     changed = current === undefined
       || current.role !== entry.role
       || tidy(current.name) !== tidy(entry.name)
-      || !sameRow(rowTextOf(current, state.elements), entry.rowText)
+    if (!changed && current !== undefined) {
+      const row = rowTextOf(current, state.elements)
+      const { rowWords } = options
+      const held = rowWords !== undefined
+        ? row !== undefined && rowContains(row, rowWords)
+        : sameRow(row, entry.rowText)
+      if (!held) {
+        changed = true
+        if (entry.rowText !== undefined || row !== undefined) {
+          rowText = {
+            ...(entry.rowText !== undefined ? { observed: entry.rowText } : {}),
+            ...(row !== undefined ? { current: row } : {}),
+          }
+        }
+      }
+    }
   }
   const { kind, offset } = options
   const args = {
@@ -201,7 +224,7 @@ export async function checkRef(
   if (entry.generation === undefined || now === undefined || now !== entry.generation) {
     return { outcome: 'stale-observation' }
   }
-  if (changed) return { outcome: 'binding-changed' }
+  if (changed) return { outcome: 'binding-changed', ...(rowText !== undefined ? { rowText } : {}) }
   if (kind === undefined) return { outcome: 'ok', entry }
 
   if (read === undefined) {
@@ -212,21 +235,27 @@ export async function checkRef(
   return { outcome: 'ok', entry, target: targetStateOf(read.raw) }
 }
 
-/** The refs an action names in its ref, fromRef and toRef lanes, in that order. */
-export function laneRefs(action: object): string[] {
-  const refs: string[] = []
+/** The refs an action names in its ref, fromRef and toRef lanes, in that order, with their lane. */
+export function laneRefs(action: object): Array<{ lane: BindingLane; ref: string }> {
+  const refs: Array<{ lane: BindingLane; ref: string }> = []
   for (const lane of BINDING_LANES) {
     const ref: unknown = Reflect.get(action, lane)
-    if (typeof ref === 'string') refs.push(ref)
+    if (typeof ref === 'string') refs.push({ lane, ref })
   }
   return refs
 }
 
 /** The typed result of a refused dispatch: nothing reached the page. */
-export function bindingRefusal(outcome: BindingOutcome, ref: string): ActionResult {
+export function bindingRefusal(
+  outcome: BindingOutcome,
+  ref: string,
+  rowText?: RowText,
+): ActionResult {
   return {
     success: false,
     error: `${outcome}: ref ${ref} — ${WHAT_CHANGED[outcome]}; nothing was sent`,
-    metadata: { binding: { outcome, ref, inputSent: false } },
+    metadata: {
+      binding: { outcome, ref, inputSent: false, ...(rowText !== undefined ? { rowText } : {}) },
+    },
   }
 }

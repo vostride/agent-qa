@@ -351,6 +351,10 @@ describe('rows that change between observation and dispatch', () => {
       ref: (refused.plannedAction as { ref?: string }).ref,
       inputSent: false,
       proposal: { ref: (reissued.plannedAction as { ref?: string }).ref },
+      rowText: {
+        observed: 'Work 7 Elm Street, Springfield Edit label',
+        current: 'Old 9 Oak Road, Springfield Edit label',
+      },
     })
     expect(reissued.grounding?.usedProposedRef).toBe(true)
   }, 90_000)

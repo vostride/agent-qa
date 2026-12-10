@@ -483,6 +483,46 @@ describe('every binding block an adapter writes comes back with a fresh observat
     })
   })
 
+  it("stores the adapter's observed and current row text, each masked and cut to 200 characters", async () => {
+    const secretStore = new SecretStore({ PASSWORD: 'tulip-orbit-7731' })
+    const observed = `Card tulip-orbit-7731 ${'old '.repeat(80)}`
+    const current = `Card tulip-orbit-7731 ${'new '.repeat(80)}`
+    const fake = makeFakeAdapter({
+      executeResult: {
+        success: false,
+        error: 'The element under e12: binding-changed',
+        metadata: {
+          binding: {
+            outcome: 'binding-changed',
+            ref: 'e12',
+            inputSent: false,
+            rowText: { observed, current },
+          },
+        },
+      },
+      observeResults: [replaced],
+    })
+    const session = createCtrlSession(fake.adapter)
+
+    const dispatched = await session.dispatch(click, {
+      decidedBy: 'agent-qa-loop',
+      secretRedactor: new SecretRedactor(secretStore),
+    })
+
+    expect(dispatched.result.metadata).toStrictEqual({
+      binding: {
+        outcome: 'binding-changed',
+        ref: 'e12',
+        inputSent: false,
+        rowText: {
+          observed: `Card [secret:PASSWORD] ${'old '.repeat(80)}`.slice(0, 200),
+          current: `Card [secret:PASSWORD] ${'new '.repeat(80)}`.slice(0, 200),
+        },
+      },
+    })
+    expect(fake.calls).toStrictEqual(['execute', 'observe'])
+  })
+
   it('returns a lost binding with the observation and the proposal, sending once', async () => {
     const image = Buffer.from('png')
     const fake = makeFakeAdapter({

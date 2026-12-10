@@ -49,6 +49,7 @@ import { captureWebScroll, observeTree } from './observation.js'
 import type { SnapshotOptions } from './observation.js'
 import { boundingBoxOf, locatorOf } from './element-resolver.js'
 import { bindingRefusal, checkRef, laneRefs } from './binding.js'
+import type { BindingLane } from './binding.js'
 import { lookupTimeoutMs } from './enrichment.js'
 import {
   blockedRefusal,
@@ -166,6 +167,17 @@ function withOperationMetadata(result: ActionResult, captured: CapturedOperation
     ...result,
     metadata: { ...result.metadata, ...(download ? { download } : {}), ...(clipboard ? { clipboard } : {}) },
   }
+}
+
+// A direct caller's options are read field by field: a value that is no string is no words.
+function statedRowWordsOf(
+  options: ExecuteOptions | undefined,
+  lane: BindingLane,
+): string | undefined {
+  const all: unknown = options?.statedRowWords
+  if (typeof all !== 'object' || all === null) return undefined
+  const words: unknown = Reflect.get(all, lane)
+  return typeof words === 'string' ? words : undefined
 }
 
 function clickDelayOption(clickDelay?: number): { delay?: number } {
@@ -1509,7 +1521,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
 
     const capture = this.operationCapture
     await capture?.arm(action, options, this.page)
-    const result = await this.executeWithErrorResult(action)
+    const result = await this.executeWithErrorResult(action, options)
     // The download-start grace and clipboard read-back follow the action, outside its interval.
     this.recordingCapability?.endAction()
     let captured: CapturedOperations | undefined
@@ -1532,14 +1544,17 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     }
   }
 
-  private async executeWithErrorResult(action: ActionsFor<'web'>): Promise<ActionResult> {
+  private async executeWithErrorResult(
+    action: ActionsFor<'web'>,
+    options?: ExecuteOptions,
+  ): Promise<ActionResult> {
     if (!this.page) {
       throw new Error('WebPlatformAdapter not initialized — call setup() first')
     }
     // The entries this call's check returned: a failure takes a box only through one of them.
     const checked = new Map<string, RefEntry>()
     try {
-      return await this.executeAction(action, checked)
+      return await this.executeAction(action, checked, options)
     } catch (err) {
       let screenshot: Buffer | undefined
       let boundingBox: { x: number; y: number; width: number; height: number } | undefined
@@ -1737,6 +1752,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   private async executeAction(
     action: ActionsFor<'web'>,
     checked: Map<string, RefEntry>,
+    options?: ExecuteOptions,
   ): Promise<ActionResult> {
     const page = this.page!
 
@@ -1750,21 +1766,24 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     // A target that cannot take the action is refused before any input, a fill's typed keys and
     // its Enter included. A result's box is the read's, taken after its scroll; a target behind a
     // parent frame of another origin, which the read cannot place in the top frame, has its box
-    // read on its own. A file upload and a copy get the binding check only.
+    // read on its own. A file upload and a copy get the binding check only. A lane the caller
+    // handed stated row words for is compared by whether its row still holds them.
     const liveKind = targetKindOf(action)
     const actionRef: unknown = Reflect.get(action, 'ref')
     const offset = action.type === 'doubleClick' || action.type === 'rightClick'
       ? action.relativePosition
       : undefined
     let target: TargetCheck | undefined
-    for (const ref of laneRefs(action)) {
+    for (const { lane, ref } of laneRefs(action)) {
       const live = ref === actionRef ? liveKind : undefined
+      const rowWords = statedRowWordsOf(options, lane)
       const check = await checkRef(page, this.sessionRefs, ref, {
         compare: action.type !== 'scroll',
         snapshot: OBSERVE_SNAPSHOT,
         ...(live !== undefined ? { kind: live, ...(offset ? { offset } : {}) } : {}),
+        ...(rowWords !== undefined ? { rowWords } : {}),
       })
-      if (check.outcome !== 'ok') return bindingRefusal(check.outcome, ref)
+      if (check.outcome !== 'ok') return bindingRefusal(check.outcome, ref, check.rowText)
       checked.set(ref, check.entry)
       if (live !== undefined && check.target !== undefined) {
         target = await checkParentFrames(
