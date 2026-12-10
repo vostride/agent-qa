@@ -7,7 +7,13 @@
 
 import type { Page } from 'playwright-core'
 import type { ActionResult } from '@vostride/agent-qa-ctrl/adapter'
-import { buildScreenState, rowContains, rowTextOf, sameRow } from '@vostride/agent-qa-ctrl'
+import {
+  buildScreenState,
+  rowContains,
+  rowTextOf,
+  sameRow,
+  wordTokens,
+} from '@vostride/agent-qa-ctrl'
 import type { BindingOutcome, BindingOutcomeMeta } from '@vostride/agent-qa-schema'
 import { finiteNumber } from './coerce.js'
 import { lookupTimeoutMs } from './enrichment.js'
@@ -101,9 +107,9 @@ async function readThrough(
  * not known, now or at observation, is a new one. A re-capture that rejects confirms nothing and is
  * refused while the page is open, and rethrown once the page itself says it is closed; no error's
  * text decides. With `compare`, the role and tidied exact name must be the observed ones. Handed
- * `rowWords`, the row must still hold them, and an unknown row is a change; otherwise its text must
- * be the observed one (two unknown rows are the same row). A changed row answers with its text as
- * observed and as it is now.
+ * `rowWords` with a word in them, the row must still hold them, and an unknown row is a change;
+ * otherwise its text must be the observed one (two unknown rows are the same row). A changed row
+ * answers with its text as observed and as it is now.
  *
  * Given `kind`, the `ok` answer carries the target's live state, read once through the ref after
  * every comparison. For a target in the main frame the generation comes from the re-capture and the
@@ -179,7 +185,8 @@ export async function checkRef(
       || tidy(current.name) !== tidy(entry.name)
     if (!changed && current !== undefined) {
       const row = rowTextOf(current, state.elements)
-      const { rowWords } = options
+      // Stated words with no word in them are no words, as the core reads them.
+      const rowWords = wordTokens(options.rowWords).length > 0 ? options.rowWords : undefined
       const held = rowWords !== undefined
         ? row !== undefined && rowContains(row, rowWords)
         : sameRow(row, entry.rowText)
