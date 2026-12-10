@@ -20,8 +20,8 @@ second time.
 
 The loop builds no gate or stated-target refusal of its own. It reads the pure
 gate for its own record on a cached replay and on an out-of-turn plan that
-carries a target, hands its first dispatch the screen it planned on, its stated
-targets, the id of the observation it planned on and a transform
+carries a target. It hands its first dispatch the screen it planned on, its
+stated targets, the id of the observation it planned on and a transform
 (`src/loop/input-transform.ts`), and records what `dispatch` returns. It calls
 `reportRefMiss` only for a failed result whose error holds one of the two
 mobile error texts. After a blocked target or an unknown outcome the planner
