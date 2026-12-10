@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import type { ActionsFor } from '@vostride/agent-qa-ctrl/adapter'
 import { asRef } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
 import { writeClipboardText } from '../page/clipboard.js'
@@ -448,6 +449,45 @@ describe('WebPlatformAdapter', () => {
         })
         expect(mockLocator.click).not.toHaveBeenCalled()
         expect(mockLocator.hover).not.toHaveBeenCalled()
+      } finally {
+        mockLocator.evaluate.mockResolvedValue(undefined)
+      }
+    })
+  }
+
+  // For text entry, select and focus the read also answers read-only.
+  const TEXT_VERBS: Array<{ role: string; action: ActionsFor<'web'> }> = [
+    {
+      role: 'textbox',
+      action: { type: 'fill', ref: asRef('e1'), text: 'typed', clearMode: 'replace', submit: false },
+    },
+    { role: 'combobox', action: { type: 'select', ref: asRef('e1'), value: 'CA' } },
+    { role: 'textbox', action: { type: 'focus', ref: asRef('e1') } },
+  ]
+
+  for (const { role, action } of TEXT_VERBS) {
+    it(`a ${action.type} whose target the live read finds hidden is refused as hidden with nothing sent`, async () => {
+      await adapter.setup({ platform: 'web' })
+      mockLocator.ariaSnapshotJSON.mockResolvedValue([{ role, name: 'Field', ref: 'e1' }])
+      await adapter.observe()
+      mockLocator.evaluate.mockImplementation(async (fn: unknown) =>
+        fn === readTargetState ? { ...NOT_VISIBLE, readOnly: false } : undefined,
+      )
+      try {
+        const result = await adapter.execute(action)
+
+        expect(result.success).toBe(false)
+        expect(result.error).toBe(
+          'target-hidden: ref e1 — the element is not visible; nothing was sent',
+        )
+        expect(result.metadata?.['blockedTarget']).toStrictEqual({
+          reason: 'hidden',
+          ref: 'e1',
+          inputSent: false,
+        })
+        expect(mockLocator.fill).not.toHaveBeenCalled()
+        expect(mockLocator.selectOption).not.toHaveBeenCalled()
+        expect(mockLocator.focus).not.toHaveBeenCalled()
       } finally {
         mockLocator.evaluate.mockResolvedValue(undefined)
       }
