@@ -46,10 +46,10 @@ adapters share.
   Every result `dispatch` returns carries a status, who decided it and its
   verification; every observation carries an id from the session's counter,
   and the session keeps the latest of every observation it returns.
-  Before its one debit, `dispatch` runs the gate (`groundActionPlan`), the
-  stated-target check and the row decision (`src/session/grounding.ts`) on the
-  screen its caller hands in, or else on the session's latest observation,
-  then the coordinate rule (`src/session/coordinates.ts`). A dispatch with
+  For a verb the catalog has, before its one debit, `dispatch` runs the gate
+  (`groundActionPlan`), the stated-target check and the row decision
+  (`src/session/grounding.ts`) on the screen its caller hands in, or else on
+  the session's latest observation, then the coordinate rule (`src/session/coordinates.ts`). A dispatch with
   neither screen grounds nothing and goes to the adapter, whose own half of
   the check still runs; no production caller dispatches without a screen. A
   ref not on that screen comes back as the stale-binding result,
@@ -78,9 +78,16 @@ adapters share.
   ref miss. The stored block keeps the adapter's outcome, one of five values.
   An adapter's blocked target comes back `refused` as `target-blocked`, with
   the block's reason as `cause` and no fresh observation or proposal, and is
-  debited as an action, as a stale ref is. Every verb has a route, and a verb
-  only the loop answers, or `openApp` on web, is refused before any adapter
-  call; so is an action whose verb the catalog lacks, as `unknown-verb`.
+  debited as an action, as a stale ref is. The core cuts that block's blocker
+  once the adapter's whole result is masked: its name to `APP_TEXT_CAP` (200)
+  and its role to `BLOCKER_ROLE_CAP` (40), both declared in
+  `src/session/app-text.ts` and read by the loop's blocker line too; every
+  other field stays as the adapter wrote it. The row texts of a binding block
+  and the observed row of a `target-mismatch` are cut to `APP_TEXT_CAP` as
+  well. Every verb has a route, and a verb only the loop answers, or `openApp`
+  on web, is refused before any adapter call. An action whose verb the catalog
+  lacks is debited once and refused as `unknown-verb` before anything is
+  grounded, observed or sent.
   The coordinate rule: a coordinate action (`tapCoordinate`, a `multiTap` or
   `pinch` that carries `x` and `y`, a `swipe` in `mode: 'path'`) is refused
   when its context carries no observation id
@@ -102,7 +109,7 @@ adapters share.
   The session never decides what to do next and never judges a step. Its files
   are in `src/session/`: `session.ts`, `dispatch.ts`, `grounding.ts`,
   `coordinates.ts`, `observe.ts`, `status.ts`, `stale-binding.ts`,
-  `verb-routes.ts` and `operation-evidence.ts`.
+  `verb-routes.ts`, `operation-evidence.ts` and `app-text.ts`.
 - The `./adapter` entry holds what a platform adapter needs: the
   `PlatformAdapter` port with its action, result, config and capability types,
   the console, network and accessibility entry types, remote leases, the remote

@@ -20,15 +20,20 @@ second time.
 
 The loop builds no gate or stated-target refusal of its own. It reads the pure
 gate for its own record on a cached replay and on an out-of-turn plan that
-carries a target. It hands its first dispatch the screen it planned on, its
+carries a target. It hands the turn's dispatch the screen it planned on, its
 stated targets, the id of the observation it planned on and a transform
 (`src/loop/input-transform.ts`), and records what `dispatch` returns. It calls
 `reportRefMiss` only for a failed result whose error holds one of the two
 mobile error texts. After a blocked target or an unknown outcome the planner
 reads a block of its own (`src/loop/blocked-target.ts`), the reason and nothing
-else, never under the failure heading. An action the adapter received before a
-step was cut short is written to the step record and the sub-action record
-before the step ends, and the step's message stays the abort's own. On web,
+else, never under the failure heading. An action the adapter received is
+written to the step record and the sub-action record before the step ends,
+wherever in the turn the step is cut short after the dispatch returned: as it
+returns, during the after screenshot, the verify observe or the verifier's
+call, or once the verifier has answered. The later windows record it with the
+annotation the turn built, and the step's message stays the abort's own. A
+stale ref whose fresh observation is cut short, and a mobile ref miss whose
+report's observe is cut short, leave no result to record. On web,
 planner rules 9 to 11 name no coordinate tool: an element with no ref is
 reached through a parent or sibling that has one, or the step ends as
 infeasible (`elementTargetingRules(platform)` in `src/loop/prompts.ts`).
