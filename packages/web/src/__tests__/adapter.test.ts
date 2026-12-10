@@ -6,7 +6,13 @@ import type { Mock, MockInstance } from 'vitest'
 import { createTimeoutAbortReason } from '@vostride/agent-qa-ctrl'
 import type { ActionsFor } from '@vostride/agent-qa-ctrl/adapter'
 import { asRef, readCutShortMeta } from '@vostride/agent-qa-schema'
-import { ACTION_TIMEOUT_MS, WITNESS_READ_TIMEOUT_MS, WebPlatformAdapter } from '../adapter.js'
+import {
+  ACTION_TIMEOUT_MS,
+  OBSERVE_SNAPSHOT_TIMEOUT_MS,
+  WITNESS_READ_TIMEOUT_MS,
+  WebPlatformAdapter,
+} from '../adapter.js'
+import { lookupTimeoutMs } from '../enrichment.js'
 import { writeClipboardText } from '../page/clipboard.js'
 import { readInputWitness } from '../page/input-witness.js'
 import { hideAgentQaElements, restoreAgentQaElements } from '../page/overlays.js'
@@ -488,6 +494,62 @@ describe('WebPlatformAdapter', () => {
       }
     })
   }
+
+  const ELEMENT_GONE = 'binding-lost: ref e1 — the observed element is no longer on the page; '
+    + 'nothing was sent'
+
+  it('a click whose live read throws is refused as an element gone, and nothing is clicked', async () => {
+    await adapter.setup({ platform: 'web' })
+    await adapter.observe()
+    mockLocator.evaluate.mockImplementation(async (fn: unknown) => {
+      if (fn === readTargetState) throw new Error('Execution context was destroyed')
+      return undefined
+    })
+    try {
+      const result = await adapter.execute({ type: 'click', ref: asRef('e1') })
+
+      expect(result.success).toBe(false)
+      expect(result.error).toBe(ELEMENT_GONE)
+      expect(result.metadata?.['binding']).toStrictEqual({
+        outcome: 'binding-lost',
+        ref: 'e1',
+        inputSent: false,
+      })
+      expect(mockLocator.click).not.toHaveBeenCalled()
+    } finally {
+      mockLocator.evaluate.mockResolvedValue(undefined)
+    }
+  })
+
+  it("a click whose live read runs out is refused as an element gone, nothing is clicked, and the read was handed the lookup's bound", async () => {
+    await adapter.setup({ platform: 'web' })
+    await adapter.observe()
+    mockLocator.evaluate.mockImplementation(async (fn: unknown) => {
+      if (fn === readTargetState) {
+        const error = new Error('locator.evaluate: Timeout 2000ms exceeded.')
+        error.name = 'TimeoutError'
+        throw error
+      }
+      return undefined
+    })
+    try {
+      const result = await adapter.execute({ type: 'click', ref: asRef('e1') })
+
+      expect(result.success).toBe(false)
+      expect(result.error).toBe(ELEMENT_GONE)
+      expect(result.metadata?.['binding']).toStrictEqual({
+        outcome: 'binding-lost',
+        ref: 'e1',
+        inputSent: false,
+      })
+      expect(mockLocator.evaluate).toHaveBeenCalledWith(readTargetState, expect.anything(), {
+        timeout: lookupTimeoutMs(OBSERVE_SNAPSHOT_TIMEOUT_MS),
+      })
+      expect(mockLocator.click).not.toHaveBeenCalled()
+    } finally {
+      mockLocator.evaluate.mockResolvedValue(undefined)
+    }
+  })
 
   it('a click whose ref is missing gets the Unknown ref text and no binding block', async () => {
     await adapter.setup({ platform: 'web' })
