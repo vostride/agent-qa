@@ -485,6 +485,24 @@ describe('a field the check brings into view', () => {
     }, 90_000)
   }
 
+  it('a select aimed at a textbox below the fold is refused by its role and the page is not scrolled', async () => {
+    const web = await open(FIELD_BELOW_THE_FOLD_PAGE)
+    const note = refFor(await web.observe(), 'textbox', 'Note')
+    await call(web, 'clearLog')
+    const before = await values(web)
+    const at = await offsets(web)
+
+    const result = await web.execute({ type: 'select', ref: note, value: 'Large' })
+
+    expect(result).toEqual({
+      success: false,
+      error: "Cannot select() on a 'textbox' element — select is for lists. Try 'fill' to type a value instead.",
+    })
+    expect(await offsets(web)).toEqual(at)
+    expect(await pageEvents(web)).toEqual([])
+    expect(await values(web)).toEqual(before)
+  }, 90_000)
+
   it('a fill on a field already in view is sent, reports no scroll, and the page is not scrolled', async () => {
     const { web, bg } = await formAfter()
     const at = await offsets(web)
