@@ -8,9 +8,15 @@ import type { Ref } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
 import {
   APPEND_PAGE,
+  CLIPPED_INPUT_PAGE,
+  CLIPPED_SELECT_PAGE,
   FIELD_BELOW_THE_FOLD_PAGE,
+  FLOATING_LABEL_PAGE,
   FORM_PAGE,
+  ONE_TIME_CODE_PAGE,
+  POPUP_PAGE,
   STACKED_MODALS_PAGE,
+  TOAST_PAGE,
 } from './fixtures/check-pages.js'
 import type { EntryPage, FormPage, StackedModalsPage } from './fixtures/check-pages.js'
 import { refFor } from './fixtures/scripted-loop.js'
@@ -195,6 +201,67 @@ describe('text entry and select behind an open modal dialog', () => {
     expect(result.error).toBeUndefined()
     expect(result.success).toBe(true)
     expect((await values(web)).bg).toBe('typed')
+  }, 90_000)
+})
+
+describe('fields a fill must still reach', () => {
+  const FIELDS = [
+    {
+      what: 'a field in a popup the aria-modal dialog opened, rendered outside the dialog',
+      page: POPUP_PAGE,
+      name: 'Search options',
+      id: 'popup',
+    },
+    {
+      what: 'a field under a floating label that takes pointer events',
+      page: FLOATING_LABEL_PAGE,
+      name: 'Email address',
+      id: 'email',
+    },
+    {
+      what: 'a transparent input over styled boxes',
+      page: ONE_TIME_CODE_PAGE,
+      name: 'One-time code',
+      id: 'code',
+    },
+    {
+      what: 'a native input clipped to one pixel behind a custom control',
+      page: CLIPPED_INPUT_PAGE,
+      name: 'Hidden value',
+      id: 'hidden-value',
+    },
+    { what: 'a field under a toast', page: TOAST_PAGE, name: 'Background name', id: 'bg' },
+  ]
+  for (const field of FIELDS) {
+    it(`a fill on ${field.what} is sent, and the text goes to that field only`, async () => {
+      const web = await open(field.page)
+      const ref = refFor(await web.observe(), 'textbox', field.name)
+      const before = await values(web)
+
+      const result = await web.execute({
+        type: 'fill',
+        ref,
+        text: 'typed',
+        clearMode: 'replace',
+        submit: false,
+      })
+
+      expect(result.error).toBeUndefined()
+      expect(result.success).toBe(true)
+      expect(await values(web)).toEqual({ ...before, [field.id]: 'typed' })
+    }, 90_000)
+  }
+
+  it('a select on a native select clipped to one pixel behind a custom control is sent, and the select holds the new value', async () => {
+    const web = await open(CLIPPED_SELECT_PAGE)
+    const ref = refFor(await web.observe(), 'combobox', 'Colour')
+    const before = await values(web)
+
+    const result = await web.execute({ type: 'select', ref, value: 'Blue' })
+
+    expect(result.error).toBeUndefined()
+    expect(result.success).toBe(true)
+    expect(await values(web)).toEqual({ ...before, colour: 'Blue' })
   }, 90_000)
 })
 
