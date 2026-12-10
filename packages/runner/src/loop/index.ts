@@ -1319,8 +1319,8 @@ export async function executeStep(
       }
     }
     const dispatchStatedTargets = rawPlan.statedTargets ?? residualStatedTargets
-    // A replay's stated targets go to dispatch only: its evidence and its cache writes are built
-    // with none, as they were before a replay carried them.
+    // A replay's stated targets go to dispatch and to the saved path, so a replayed turn written
+    // again keeps the row words it was re-found by; its grounding evidence is built with none.
     const statedTargets = cached || procedureReplayed ? undefined : dispatchStatedTargets
 
     // Redacted before record.
@@ -1952,7 +1952,7 @@ export async function executeStep(
           key: cacheKey,
           action: normalizedAction,
           elements: screenState.elements,
-          statedTargets,
+          statedTargets: dispatchStatedTargets,
           turn: actionIndex,
           storedCompletesStep: cached || standsForCached ? storedCompletesStep : undefined,
         })

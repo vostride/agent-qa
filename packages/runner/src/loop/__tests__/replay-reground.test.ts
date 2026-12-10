@@ -248,7 +248,7 @@ describe('replay re-ground mapping', () => {
     })
   })
 
-  it('a replayed turn the verifier rejected is written again as it was written before', async () => {
+  it('a replayed turn the verifier rejected is written again with the row words it was saved with', async () => {
     const cached: CachedPlanValue = {
       plannedActions: [{ type: 'click' } as unknown as CacheablePlannedAction],
       groundedLocator: [{ role: 'button', name: 'Stop', row: 'Build web' }],
@@ -287,12 +287,58 @@ describe('replay re-ground mapping', () => {
     expect(written).toEqual([
       {
         plannedActions: [{ type: 'click' }],
-        groundedLocator: [{ role: 'button', name: 'Stop' }],
+        groundedLocator: [{ role: 'button', name: 'Stop', row: 'Build web' }],
         completesStep: false,
       },
       {
         plannedActions: [{ type: 'click' }],
         groundedLocator: [{ role: 'button', name: 'Stop', row: 'Build api' }],
+        completesStep: true,
+      },
+    ])
+  })
+
+  it('a replayed turn the verifier rejected, saved with no row words, is written again with none', async () => {
+    const cached: CachedPlanValue = {
+      plannedActions: [{ type: 'click' } as unknown as CacheablePlannedAction],
+      groundedLocator: [{ role: 'button', name: 'Stop' }],
+      completesStep: true,
+    }
+    let gets = 0
+    const written: CachedPlanValue[] = []
+    const cache: ActionPlanCache = {
+      async get() { return gets++ === 0 ? cached : null },
+      async set(_key, value) { written.push(value) },
+      async invalidate() {},
+    }
+    const { adapter } = optionsRecordingAdapter([timerRowsScreen('0:02', ['Build web'])])
+    const planner = vi.fn().mockResolvedValue({
+      plan: makeActionPlan({ action: { type: 'click', ref: 'e2' } }),
+    })
+    const result = await executeStep(
+      'Stop the Build web job twice',
+      ports({
+        adapter,
+        planner: { plan: planner },
+        cache,
+        verifier: makeVerifier([
+          { success: false, reasoning: 'Build web still runs', isAppError: false },
+          { success: true, reasoning: 'Stopped', isAppError: false },
+        ]),
+      }),
+      makeStepContext(),
+    )
+    expect(result.status).toBe('passed')
+    expect(planner).toHaveBeenCalledTimes(1)
+    expect(written).toEqual([
+      {
+        plannedActions: [{ type: 'click' }],
+        groundedLocator: [{ role: 'button', name: 'Stop' }],
+        completesStep: false,
+      },
+      {
+        plannedActions: [{ type: 'click' }],
+        groundedLocator: [{ role: 'button', name: 'Stop' }],
         completesStep: true,
       },
     ])
