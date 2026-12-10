@@ -1,7 +1,9 @@
-// Equal role, equal tidied exact name and equal tidied whole-row text; it never picks.
+// Equal role and equal tidied exact name; the row is the one the stated row words name when they
+// name exactly one row of the planned screen, else the equal tidied whole-row text. It never picks.
 
 import type { Action, ElementInfo, Ref } from '@vostride/agent-qa-schema'
-import { rowTextOf } from './row-text.js'
+import { rowContains, rowTextOf, statedRowWordsFor } from './row-text.js'
+import type { StatedTargets } from './stated-target.js'
 import { tidyName } from './strict-match.js'
 
 export const BINDING_LANES = ['ref', 'fromRef', 'toRef'] as const
@@ -28,6 +30,7 @@ export function proposeBinding(
   action: Action,
   planned: readonly ElementInfo[] | undefined,
   fresh: readonly ElementInfo[],
+  statedTargets?: StatedTargets,
 ): BindingProposal {
   const lanes: { lane: BindingLane; prior: ElementInfo }[] = []
   for (const lane of BINDING_LANES) {
@@ -45,12 +48,15 @@ export function proposeBinding(
   for (const { lane, prior } of lanes) {
     const priorRow = rowTextOf(prior, planned)
     if (priorRow === undefined) rowsCompared = false
-    const survivors = fresh.filter(
-      (element) =>
-        element.role === prior.role
-        && tidyName(element.name) === tidyName(prior.name)
-        && sameRow(rowTextOf(element, fresh), priorRow),
-    )
+    const words = statedRowWordsFor(prior, planned, statedTargets?.[lane]?.row)
+    const survivors = fresh.filter((element) => {
+      if (element.role !== prior.role || tidyName(element.name) !== tidyName(prior.name)) {
+        return false
+      }
+      const row = rowTextOf(element, fresh)
+      if (words === undefined) return sameRow(row, priorRow)
+      return row !== undefined && rowContains(row, words)
+    })
     if (survivors.length > 1) return { kind: 'none', why: 'not-unique' }
     const match = survivors[0]?.ref
     if (match === undefined) return { kind: 'none', why: 'absent' }

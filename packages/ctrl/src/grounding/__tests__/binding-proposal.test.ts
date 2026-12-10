@@ -4,7 +4,7 @@ import { asRef } from '@vostride/agent-qa-schema'
 import type { Action, ElementInfo } from '@vostride/agent-qa-schema'
 
 import { proposeBinding, sameRow, tidyName } from '../index.js'
-import type { BindingProposal } from '../index.js'
+import type { BindingProposal, StatedTargets } from '../index.js'
 
 interface ElementOverrides {
   parentRef?: string
@@ -238,6 +238,75 @@ describe('a proposal needs exactly one element with the same role, exact name an
       refs: { ref: asRef('e5') },
       rowsCompared: true,
     })
+  })
+})
+
+describe('a proposal by the stated row words', () => {
+  const stop = (row: string): StatedTargets => ({ ref: { role: 'button', name: 'Stop', row } })
+  const E12: BindingProposal = { kind: 'proposed', refs: { ref: asRef('e12') }, rowsCompared: true }
+
+  function timers(first: number, tick: string, name = 'Stop'): ElementInfo[] {
+    return [
+      ...rowWithButton(first, `Build web ${tick}`, name),
+      ...rowWithButton(first + 2, `Build api ${tick}`, name),
+      ...rowWithButton(first + 4, `Deploy docs ${tick}`, name),
+    ]
+  }
+
+  it("keeps the one element whose row still holds the stated words, though the row's other text changed", () => {
+    const fresh = [BANNER, ...timers(11, '0:02')]
+    expect(proposeBinding(click('e2'), timers(1, '0:01'), fresh, stop('Build web'))).toEqual(E12)
+  })
+
+  it('finds nothing when no row holds the stated words any more', () => {
+    const planned = [
+      ...rowWithButton(1, 'Invoice 947', 'Pay'),
+      ...rowWithButton(3, 'Invoice 945', 'Pay'),
+    ]
+    const fresh = [
+      BANNER,
+      ...rowWithButton(11, 'Invoice 946', 'Pay'),
+      ...rowWithButton(13, 'Invoice 945', 'Pay'),
+    ]
+    const stated: StatedTargets = { ref: { role: 'button', name: 'Pay', row: 'Invoice 947' } }
+    expect(proposeBinding(click('e2'), planned, fresh, stated))
+      .toEqual<BindingProposal>({ kind: 'none', why: 'absent' })
+  })
+
+  it('compares the whole row when the stated words fit two rows, or none are stated', () => {
+    const planned = timers(1, '0:01')
+    const fresh = [BANNER, ...timers(11, '0:02')]
+    const none: BindingProposal = { kind: 'none', why: 'absent' }
+    expect(proposeBinding(click('e2'), planned, fresh, stop('Build'))).toEqual(none)
+    expect(proposeBinding(click('e2'), planned, fresh, stop('  '))).toEqual(none)
+    expect(proposeBinding(click('e2'), planned, fresh, {})).toEqual(none)
+    expect(proposeBinding(click('e2'), planned, fresh)).toEqual(none)
+    const unchanged = [BANNER, ...timers(11, '0:01')]
+    expect(proposeBinding(click('e2'), planned, unchanged, stop('Build'))).toEqual(E12)
+  })
+
+  it('uses the stated words only for the lane they name one row for', () => {
+    const planned = [...timers(1, '0:01'), ...rowWithButton(7, 'Bin 0:01', 'Drop')]
+    const fresh = [BANNER, ...timers(11, '0:02'), ...rowWithButton(17, 'Bin 0:02', 'Drop')]
+    const stated: StatedTargets = {
+      fromRef: { role: 'button', name: 'Stop', row: 'Build web' },
+      toRef: { role: 'button', name: 'Drop', row: 'Build' },
+    }
+    expect(proposeBinding(drag('e2', 'e8'), planned, fresh, stated))
+      .toEqual<BindingProposal>({ kind: 'none', why: 'absent' })
+    const sameBin = [BANNER, ...timers(11, '0:02'), ...rowWithButton(17, 'Bin 0:01', 'Drop')]
+    expect(proposeBinding(drag('e2', 'e8'), planned, sameBin, stated)).toEqual<BindingProposal>({
+      kind: 'proposed',
+      refs: { fromRef: asRef('e12'), toRef: asRef('e18') },
+      rowsCompared: true,
+    })
+  })
+
+  it('a control whose own name changed is not proposed, with stated words or without', () => {
+    const fresh = [BANNER, ...timers(11, '0:01', 'Stopped')]
+    const none: BindingProposal = { kind: 'none', why: 'absent' }
+    expect(proposeBinding(click('e2'), timers(1, '0:01'), fresh, stop('Build web'))).toEqual(none)
+    expect(proposeBinding(click('e2'), timers(1, '0:01'), fresh)).toEqual(none)
   })
 })
 
