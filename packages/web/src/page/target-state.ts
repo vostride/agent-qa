@@ -1,6 +1,10 @@
 // The live state of the element a checked ref names, read once in its own frame through that ref.
 // Self-contained: Playwright serializes this function into the page, so every helper lives in its
 // body. The element arrives untyped and is checked, since the signature names no DOM type.
+// It reads the generation of its frame's document first, as `readGeneration` does: the prototype's
+// `timeOrigin` getter, else the token under the document's symbol, stored from the candidate it is
+// handed. Given `generation`, it returns that alone, before it reads or scrolls anything, when the
+// generation is not the expected one or the caller already knows the check refuses.
 // Visible is Playwright's meaning: `checkVisibility()`, a computed `visibility` of `visible` and a
 // box with width and height; opacity is not read. Inert is the attribute on the element or on
 // anything it is inside in the flat tree, through assigned slots and shadow hosts.
@@ -10,16 +14,50 @@
 // When none of those refuses the target for its kind, the target is brought into view, and for a
 // pointer kind the point the action would press is tested in each of Playwright's alignments in
 // turn. It focuses nothing, clicks nothing and writes no value; `scrolled` says whether any scroll
-// offset of the window or of an ancestor changed.
+// offset of the window or of an ancestor changed, in its own frame and in each parent frame of the
+// same origin. `origin` is where its frame's viewport starts in the top frame's, or null when a
+// parent frame of another origin hides it.
 export function readTargetState(
   target: unknown,
   args: {
     role: string
     kind?: 'pointer' | 'hover' | 'entry' | 'select' | 'focus'
     offset?: { x: number; y: number }
+    generation?: { expected?: number; candidate: number; refused: boolean }
   },
 ) {
-  if (!(target instanceof Element)) return null
+  let generation: number | null = null
+  try {
+    const getter = Object.getOwnPropertyDescriptor(Performance.prototype, 'timeOrigin')?.get
+    const native: unknown = getter ? getter.call(performance) : null
+    if (typeof native === 'number' && Number.isFinite(native)) generation = native
+  } catch {
+    // The page replaced its `performance` or its `Performance`.
+  }
+  if (generation === null) {
+    try {
+      const key = Symbol.for('agent-qa.document-generation')
+      const held = Object.getOwnPropertyDescriptor(document, key)
+      const value: unknown = held?.value
+      const candidate = args.generation?.candidate
+      if (held === undefined && typeof candidate === 'number' && Number.isFinite(candidate)) {
+        Object.defineProperty(document, key, { value: candidate })
+        generation = candidate
+      } else if (typeof value === 'number' && Number.isFinite(value)) {
+        generation = value
+      }
+    } catch {
+      // A document that takes no new property has no generation.
+    }
+  }
+  const expected = args.generation
+  if (
+    expected !== undefined
+    && (expected.refused || generation === null || generation !== expected.expected)
+  ) {
+    return { generation }
+  }
+  if (!(target instanceof Element)) return { generation }
   const ARIA_DISABLED_ROLES = [
     'application', 'button', 'composite', 'gridcell', 'group', 'input', 'link', 'menuitem',
     'scrollbar', 'separator', 'tab', 'checkbox', 'columnheader', 'combobox', 'grid', 'listbox',
@@ -92,16 +130,64 @@ export function readTargetState(
     inert = node.hasAttribute('inert')
   }
 
+  // The frame elements up to the top frame, innermost first, while each parent is of this origin:
+  // a parent of another origin gives no frame element.
+  const frames: Element[] = []
+  let top = true
+  try {
+    for (let view: Window = window; view !== view.top;) {
+      const frame = view.frameElement
+      const parent = frame?.ownerDocument.defaultView
+      if (!frame || !parent) {
+        top = false
+        break
+      }
+      frames.push(frame)
+      view = parent
+    }
+  } catch {
+    top = false
+  }
+  // Up the flat tree in any frame: an element of a parent frame is no instance of this frame's
+  // classes, so a shadow root is found as the root that is not the document.
+  const upAcross = (node: Element): Element | null => {
+    if (node.assignedSlot) return node.assignedSlot
+    if (node.parentElement) return node.parentElement
+    const root = node.getRootNode()
+    return root !== node.ownerDocument && 'host' in root ? (root as ShadowRoot).host : null
+  }
+  const origin = (): { x: number; y: number } | null => {
+    if (!top) return null
+    let x = 0
+    let y = 0
+    for (const frame of frames) {
+      const view = frame.ownerDocument.defaultView
+      if (!view) return null
+      const style = view.getComputedStyle(frame)
+      const r = frame.getBoundingClientRect()
+      x += r.left + frame.clientLeft + (Number.parseFloat(style.paddingLeft) || 0)
+      y += r.top + frame.clientTop + (Number.parseFloat(style.paddingTop) || 0)
+    }
+    return { x, y }
+  }
+
   const boxOf = (r: DOMRect) => ({ x: r.x, y: r.y, width: r.width, height: r.height })
-  const facts = { disabled, visible, inert }
+  const facts = { generation, disabled, visible, inert }
   if (!visible || inert || (disabled && args.kind !== 'hover')) {
-    return { box: boxOf(rect), ...facts, scrolled: false }
+    return { box: boxOf(rect), origin: origin(), ...facts, scrolled: false }
   }
 
   const offsets = (): number[] => {
     const noted = [window.scrollX, window.scrollY]
     for (let node = flatParentOf(target); node; node = flatParentOf(node)) {
       noted.push(node.scrollLeft, node.scrollTop)
+    }
+    for (const frame of frames) {
+      const view = frame.ownerDocument.defaultView
+      if (view) noted.push(view.scrollX, view.scrollY)
+      for (let node = upAcross(frame); node; node = upAcross(node)) {
+        noted.push(node.scrollLeft, node.scrollTop)
+      }
     }
     return noted
   }
@@ -240,6 +326,7 @@ export function readTargetState(
   const scrolled = after.length !== before.length || after.some((value, i) => value !== before[i])
   return {
     box: boxOf(target.getBoundingClientRect()),
+    origin: origin(),
     ...facts,
     scrolled,
     ...(hit !== undefined ? { hit, point } : {}),

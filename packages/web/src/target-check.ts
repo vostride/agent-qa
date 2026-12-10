@@ -1,14 +1,10 @@
-// The check of a confirmed ref's live state, after the binding check and before any input: one
-// read through the ref, in the target's own frame, with no snapshot, no wait and no retry. What
-// it reads is narrowed here and decided for the verb's kind.
+// The decision over a confirmed ref's live state, which the binding check read once through the
+// ref, in the target's own frame, with no snapshot, no wait and no retry. What the read answered is
+// narrowed here and decided for the verb's kind.
 
-import type { Page } from 'playwright-core'
 import type { ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import type { BlockedTargetMeta, BlockedTargetReason } from '@vostride/agent-qa-schema'
-import { invalidFrame } from './binding.js'
 import { coerceBoolean, coerceBounds, coerceString, finiteNumber } from './coerce.js'
-import { readTargetState } from './page/target-state.js'
-import type { RefEntry } from './types.js'
 
 export type TargetKind = 'pointer' | 'hover' | 'entry' | 'select' | 'focus'
 
@@ -16,12 +12,24 @@ type Box = { x: number; y: number; width: number; height: number }
 
 type Blocker = NonNullable<BlockedTargetMeta['blocker']>
 
-// `scrolled` says whether the check scrolled to reach the target; `point` is where a pointer
+// What the read answered, field by field; a field that does not narrow is left out. `box` is in the
+// top frame's viewport, given only where the read placed its frame there; `point` is where a pointer
 // action would press, in the target's own frame.
+export type TargetState = {
+  visible?: boolean
+  inert?: boolean
+  disabled?: boolean
+  scrolled: boolean
+  hit?: (typeof HITS)[number]
+  blocker?: Blocker
+  box?: Box
+  point?: { x: number; y: number }
+}
+
+// `scrolled` says whether the check scrolled to reach the target.
 export type TargetCheck =
   | { outcome: 'clear'; box?: Box; point?: { x: number; y: number }; scrolled: boolean }
   | { outcome: 'blocked'; reason: BlockedTargetReason; blocker?: Blocker; scrolled: boolean }
-  | { outcome: 'frame-detached' | 'binding-lost' }
 
 const HITS = ['target', 'inside', 'label', 'other', 'none'] as const
 
@@ -91,57 +99,52 @@ export function targetKindOf(action: { type: string }): TargetKind | undefined {
   return Object.hasOwn(KINDS, action.type) ? KINDS[action.type] : undefined
 }
 
-// Hidden, then inert, then disabled, then covered for a pointer kind: the first that holds is
-// the reason. A fact that does not narrow blocks nothing, and a box that does not narrow is not
-// given. A read that throws is `binding-lost`, or `frame-detached` for an invalid frame behind a
-// child-frame ref.
-export async function checkTarget(
-  page: Page,
-  entry: RefEntry,
-  kind: TargetKind,
-  timeout: number,
-  offset?: { x: number; y: number },
-): Promise<TargetCheck> {
-  let raw: unknown
-  try {
-    raw = await page.getByRef(entry.nativeRef).evaluate(
-      readTargetState,
-      { role: entry.role, kind, ...(offset !== undefined ? { offset } : {}) },
-      { timeout },
-    )
-  } catch (error) {
-    return entry.frame !== '' && invalidFrame(error)
-      ? { outcome: 'frame-detached' }
-      : { outcome: 'binding-lost' }
-  }
-  if (!raw || typeof raw !== 'object') return { outcome: 'clear', scrolled: false }
-  const scrolled = coerceBoolean(Reflect.get(raw, 'scrolled')) === true
-  if (coerceBoolean(Reflect.get(raw, 'visible')) === false) {
-    return { outcome: 'blocked', reason: 'hidden', scrolled }
-  }
-  if (coerceBoolean(Reflect.get(raw, 'inert')) === true) {
-    return { outcome: 'blocked', reason: 'inert', scrolled }
-  }
+// The read's answer narrowed. An answer that is no object narrows to nothing, which blocks nothing.
+export function targetStateOf(raw: unknown): TargetState {
+  if (!raw || typeof raw !== 'object') return { scrolled: false }
+  const visible = coerceBoolean(Reflect.get(raw, 'visible'))
+  const inert = coerceBoolean(Reflect.get(raw, 'inert'))
   const disabled = coerceBoolean(Reflect.get(raw, 'disabled'))
-  if (disabled === true && REFUSED_WHEN_DISABLED.has(kind)) {
+  const hit = hitOf(Reflect.get(raw, 'hit'))
+  const blocker = blockerOf(Reflect.get(raw, 'blocker'))
+  const own = coerceBounds(Reflect.get(raw, 'box'))
+  const origin = pointOf(Reflect.get(raw, 'origin'))
+  const point = pointOf(Reflect.get(raw, 'point'))
+  return {
+    ...(visible !== undefined ? { visible } : {}),
+    ...(inert !== undefined ? { inert } : {}),
+    ...(disabled !== undefined ? { disabled } : {}),
+    scrolled: coerceBoolean(Reflect.get(raw, 'scrolled')) === true,
+    ...(hit !== undefined ? { hit } : {}),
+    ...(blocker !== undefined ? { blocker } : {}),
+    ...(own !== undefined && origin !== undefined
+      ? { box: { ...own, x: own.x + origin.x, y: own.y + origin.y } }
+      : {}),
+    ...(point !== undefined ? { point } : {}),
+  }
+}
+
+// Hidden, then inert, then disabled, then covered for a pointer kind: the first that holds is
+// the reason. A fact the read did not give blocks nothing.
+export function checkTarget(state: TargetState, kind: TargetKind): TargetCheck {
+  const { scrolled } = state
+  if (state.visible === false) return { outcome: 'blocked', reason: 'hidden', scrolled }
+  if (state.inert === true) return { outcome: 'blocked', reason: 'inert', scrolled }
+  if (state.disabled === true && REFUSED_WHEN_DISABLED.has(kind)) {
     return { outcome: 'blocked', reason: 'disabled', scrolled }
   }
-  const hit = hitOf(Reflect.get(raw, 'hit'))
-  if (COVER_TESTED.has(kind) && hit !== undefined && COVERING.has(hit)) {
-    const blocker = blockerOf(Reflect.get(raw, 'blocker'))
+  if (COVER_TESTED.has(kind) && state.hit !== undefined && COVERING.has(state.hit)) {
     return {
       outcome: 'blocked',
       reason: 'covered',
-      ...(blocker !== undefined ? { blocker } : {}),
+      ...(state.blocker !== undefined ? { blocker: state.blocker } : {}),
       scrolled,
     }
   }
-  const box = coerceBounds(Reflect.get(raw, 'box'))
-  const point = pointOf(Reflect.get(raw, 'point'))
   return {
     outcome: 'clear',
-    ...(box !== undefined ? { box } : {}),
-    ...(point !== undefined ? { point } : {}),
+    ...(state.box !== undefined ? { box: state.box } : {}),
+    ...(state.point !== undefined ? { point: state.point } : {}),
     scrolled,
   }
 }
