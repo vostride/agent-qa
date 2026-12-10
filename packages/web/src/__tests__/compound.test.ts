@@ -151,7 +151,7 @@ describe('WebPlatformAdapter compound behaviors', () => {
       expect(calls).not.toContain('press:Enter')
     })
 
-    it('append mode captures prior value FIRST, then click + End + pressSequentially; expected = prior + typed', async () => {
+    it('append mode captures prior value FIRST, then focus + End + pressSequentially; expected = prior + typed', async () => {
       const ref = await setupWithEmailField(adapter)
       // prior read returns 'abc'; after typing the field reads 'abcXYZ'
       inputValueReturn = 'abc'
@@ -166,7 +166,15 @@ describe('WebPlatformAdapter compound behaviors', () => {
       const result = await adapter.execute({ type: 'fill', ref, text: 'XYZ', clearMode: 'append', submit: false } as unknown as ExecAction)
 
       expect(result.success).toBe(true)
-      expect(calls.slice(0, 2)).toEqual(['evaluate', 'inputValue'])
+      expect(calls).toEqual([
+        'evaluate',
+        'inputValue',
+        'getAttr:type',
+        'focus',
+        'press:End',
+        'pressSeq:XYZ',
+        'inputValue',
+      ])
       expect(locator.pressSequentially).toHaveBeenCalledWith('XYZ')
       expect(locator.press).toHaveBeenCalledWith('End')
       expect(result.metadata?.fillReread).toMatchObject({ expected: 'abcXYZ', actual: 'abcXYZ' })
