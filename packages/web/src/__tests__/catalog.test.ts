@@ -18,6 +18,8 @@ function makeLocator() {
     ariaSnapshotJSON: vi.fn().mockResolvedValue([{ role: 'textbox', name: 'Email', ref: 'e1' }]),
     focus: vi.fn().mockImplementation(() => { calls.push('locator.focus'); return Promise.resolve() }),
     boundingBox: vi.fn().mockResolvedValue({ x: 10, y: 10, width: 100, height: 30 }),
+    // The check's live read through the ref; an answer that does not narrow blocks nothing.
+    evaluate: vi.fn().mockResolvedValue(undefined),
     nth: vi.fn().mockReturnThis(),
     first: vi.fn().mockReturnThis(),
   }
