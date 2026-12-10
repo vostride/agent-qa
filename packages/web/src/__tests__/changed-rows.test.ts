@@ -660,6 +660,26 @@ describe('rows under stated row words', () => {
     expect(await pageClicks(web)).toEqual([])
   }, 60_000)
 
+  it('a recycled row is refused for a direct caller whose stated row words have no word in them, with the old and the new row text, and nothing is clicked', async () => {
+    const web = await open(INVOICE_ROWS_PAGE)
+    const pay = refInRow(await web.observe(), 'Pay', 'Invoice 947')
+    await web.getPage()!.evaluate(() => { (globalThis as unknown as InvoiceRowsPage).recycle() })
+
+    const result = await web.execute(
+      { type: 'click', ref: pay },
+      { statedRowWords: { ref: ' -- , . ' } },
+    )
+
+    expect(result.success).toBe(false)
+    expect(readBindingOutcomeMeta(result)).toEqual({
+      outcome: 'binding-changed',
+      ref: pay,
+      inputSent: false,
+      rowText: { observed: 'Invoice 947 due Pay', current: 'Invoice 946 due Pay' },
+    })
+    expect(await pageClicks(web)).toEqual([])
+  }, 60_000)
+
   it('through the session, a recycled row is a stale ref with its fresh observation and the stored row texts', async () => {
     const web = await open(INVOICE_ROWS_PAGE)
     const session = createCtrlSession(web)
