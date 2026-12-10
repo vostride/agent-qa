@@ -133,6 +133,7 @@ export {
   withAbort,
 } from './abort.js'
 export type { AgentAbortScope, AgentTimeoutAbortReason } from './abort.js'
+export { APP_TEXT_CAP, BLOCKER_ROLE_CAP } from './session/app-text.js'
 export { bindAdapter, createCtrlSession } from './session/session.js'
 export type { CtrlBoundAdapter, CtrlSession } from './session/session.js'
 export type {

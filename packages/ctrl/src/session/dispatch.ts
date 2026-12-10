@@ -30,6 +30,7 @@ import {
   resolveSecretTemplatesInValue,
 } from '../secrets.js'
 import type { StatedTargets } from '../grounding/stated-target.js'
+import { APP_TEXT_CAP, BLOCKER_ROLE_CAP } from './app-text.js'
 import { coordinateRefusal } from './coordinates.js'
 import { groundBeforeDispatch, type StatedRowWords } from './grounding.js'
 import type { IssueObservation } from './observe.js'
@@ -243,7 +244,11 @@ async function send(
   const blocked = readBlockedTargetMeta(executed)
   if (blocked !== undefined) {
     const cause = blocked.reason
-    return { verdict: { status: 'refused', reason: 'target-blocked', cause, result, error }, read }
+    const cut = withBlockerCut(result)
+    return {
+      verdict: { status: 'refused', reason: 'target-blocked', cause, result: cut, error },
+      read,
+    }
   }
   // Unknown only where the adapter says input may have been sent; its own bound with no input is a
   // failed action, and an abort or a spent budget with none sent nothing.
@@ -262,6 +267,22 @@ async function send(
     return { verdict: { status: 'refused', reason: 'shell-unavailable', result, error }, read }
   }
   return { verdict: { status: 'failed', result, error }, read }
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+// The result was masked whole before this cut, so a declared secret across it leaves nothing.
+function withBlockerCut(result: ActionResult): ActionResult {
+  const block = result.metadata?.['blockedTarget']
+  if (!isRecord(block) || !isRecord(block['blocker'])) return result
+  const { name, role } = block['blocker']
+  const blocker = {
+    ...block['blocker'],
+    ...(typeof name === 'string' ? { name: name.slice(0, APP_TEXT_CAP) } : {}),
+    ...(typeof role === 'string' ? { role: role.slice(0, BLOCKER_ROLE_CAP) } : {}),
+  }
+  return { ...result, metadata: { ...result.metadata, blockedTarget: { ...block, blocker } } }
 }
 
 // Before its one debit a dispatch runs the gate, the stated-target check and the row decision, on
