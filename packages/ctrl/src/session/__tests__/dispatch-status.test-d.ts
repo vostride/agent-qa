@@ -1,6 +1,10 @@
 import { expectTypeOf, test } from 'vitest'
 
-import type { BindingOutcome, OperationEvidence } from '@vostride/agent-qa-schema'
+import type {
+  BindingOutcome,
+  BlockedTargetReason,
+  OperationEvidence,
+} from '@vostride/agent-qa-schema'
 
 import type {
   CtrlDecider,
@@ -62,13 +66,21 @@ test('a refused result that carries no stale binding has none of the stale-bindi
   void readReason
 })
 
-test('a plain refusal has neither a cause nor a stale binding', () => {
+test('a plain refusal other than a blocked target has neither a cause nor a stale binding', () => {
   type Plain = Exclude<
     Extract<CtrlDispatchResult, { status: 'refused' }>,
-    { staleBinding: CtrlStaleBinding }
+    { staleBinding: CtrlStaleBinding } | { reason: 'target-blocked' }
   >
   expectTypeOf<Plain>().not.toHaveProperty('cause')
   expectTypeOf<Plain>().not.toHaveProperty('staleBinding')
+  expectTypeOf<Extract<Plain['reason'], 'target-blocked'>>().toBeNever()
+})
+
+test('a target-blocked result names the blocked reason as its cause, with no stale binding', () => {
+  type Blocked = Extract<CtrlDispatchResult, { reason: 'target-blocked' }>
+  expectTypeOf<Blocked['status']>().toEqualTypeOf<'refused'>()
+  expectTypeOf<Blocked['cause']>().toEqualTypeOf<BlockedTargetReason>()
+  expectTypeOf<Blocked>().not.toHaveProperty('staleBinding')
 })
 
 test('a result with any other status has no reason', () => {

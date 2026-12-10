@@ -10,6 +10,7 @@ import {
   normalizeAnchor,
   parseProcedureBody,
   procedureSourceBinding,
+  readBlockedTargetMeta,
   servingRecordMetadata,
   toRecordedActionResult,
   validRecordingAnnotation,
@@ -107,6 +108,7 @@ import {
   usesProposedRefs,
   type StaleBindingLane,
 } from './stale-binding.js'
+import { renderBlockedTargetBlock } from './blocked-target.js'
 import {
   buildVerifierCitationSources,
   captureServedPromptTurn,
@@ -241,6 +243,7 @@ export async function executeStep(
   })
   context.subActionHistory = []
   context.staleBinding = undefined
+  context.actionNotice = undefined
   // The loop reaches the adapter only through the session, so redaction stays in one place.
   const session = ports.session
   // What this platform can capture, recorded once per step; unsupported never invents.
@@ -1378,6 +1381,7 @@ export async function executeStep(
     }
     pendingStaleBinding = undefined
     context.staleBinding = undefined
+    context.actionNotice = undefined
 
     const abortAfterPlan = checkAbort()
     if (abortAfterPlan) return abortAfterPlan
@@ -1819,6 +1823,7 @@ export async function executeStep(
     // is the next observation, and a failed replay of a saved path arms the heal.
     if (execError) {
       const proposed = staleBinding?.proposal.kind === 'proposed'
+      const blocked = coreStatus === 'refused' ? readBlockedTargetMeta(execResult) : undefined
       const selfHeal: Decision = {
         plan: reasoning,
         plannedAction: recordedPair.plannedAction,
@@ -1906,6 +1911,16 @@ export async function executeStep(
               }
             : {}),
         }
+      } else if (blocked !== undefined) {
+        // Never the failure context: the planner reads the reason and that nothing was sent.
+        context.failureContext = undefined
+        context.actionNotice = renderBlockedTargetBlock({
+          subActionNumber: actionIndex + 1,
+          ref: blocked.ref,
+          reason: blocked.reason,
+          ...(blocked.blocker !== undefined ? { blocker: blocked.blocker } : {}),
+          mask: recordMask,
+        })
       } else {
         // Failure context injected for the next planning turn (the surviving mitigation).
         context.failureContext = `Sub-action ${actionIndex + 1} failed: ${execError}\n` +
