@@ -285,7 +285,9 @@ function withBlockerCut(result: ActionResult): ActionResult {
   return { ...result, metadata: { ...result.metadata, blockedTarget: { ...block, blocker } } }
 }
 
-// Before its one debit a dispatch runs the gate, the stated-target check and the row decision, on
+// A verb the catalog lacks, as an action read back from a store can name, is debited once and
+// refused as `unknown-verb` before anything is grounded, observed or sent. For every other verb,
+// before its one debit a dispatch runs the gate, the stated-target check and the row decision, on
 // the screen handed in or else the session's latest observation, so their refusals are not debited;
 // with neither, nothing is grounded and the adapter's own check still runs. The coordinate rule
 // runs on the grounded action, screen or none, before the debit too. The stated targets it
@@ -297,24 +299,32 @@ export async function dispatch(
   issue: IssueObservation,
   latest: () => CtrlObservation | undefined,
 ): Promise<CtrlDispatchVerdict> {
-  const screen = context.screen ?? latest()?.state
-  const grounding = screen !== undefined ? groundBeforeDispatch(action, context, screen) : undefined
   let routed: RoutedVerdict
   let grounded = action
   let statedTargets = context.statedTargets
-  if (grounding?.kind === 'refused') {
-    routed = grounding.verdict
+  if (!Object.hasOwn(VERB_ROUTES, action.type)) {
+    context.meter?.tryDebitAction()
+    const verb = redactSecretValue(String(action.type), context.secretRedactor)
+    routed = refuse('unknown-verb', notAVerb(verb))
   } else {
-    if (grounding !== undefined) {
-      grounded = grounding.action
-      statedTargets = grounding.statedTargets
-    }
-    const coordinates = coordinateRefusal(grounded, context, latest()?.id)
-    if (coordinates !== undefined) {
-      routed = refuse(coordinates.reason, coordinates.sentence)
+    const screen = context.screen ?? latest()?.state
+    const grounding = screen !== undefined
+      ? groundBeforeDispatch(action, context, screen)
+      : undefined
+    if (grounding?.kind === 'refused') {
+      routed = grounding.verdict
     } else {
-      context.meter?.tryDebitAction()
-      routed = await route(adapter, grounded, context, grounding?.statedRowWords)
+      if (grounding !== undefined) {
+        grounded = grounding.action
+        statedTargets = grounding.statedTargets
+      }
+      const coordinates = coordinateRefusal(grounded, context, latest()?.id)
+      if (coordinates !== undefined) {
+        routed = refuse(coordinates.reason, coordinates.sentence)
+      } else {
+        context.meter?.tryDebitAction()
+        routed = await route(adapter, grounded, context, grounding?.statedRowWords)
+      }
     }
   }
   const verdict = await withStaleBinding(adapter, grounded, context, routed, issue, statedTargets)
@@ -385,11 +395,6 @@ async function route(
   context: CtrlDispatchContext,
   statedRowWords: StatedRowWords | undefined,
 ): Promise<RoutedVerdict> {
-  // An action read back from a store can name a verb the catalog does not have.
-  if (!Object.hasOwn(VERB_ROUTES, action.type)) {
-    const verb = redactSecretValue(String(action.type), context.secretRedactor)
-    return refuse('unknown-verb', notAVerb(verb))
-  }
   const verbRoute: CtrlVerbRoute = VERB_ROUTES[action.type]
   switch (verbRoute) {
     case 'loop-only':
