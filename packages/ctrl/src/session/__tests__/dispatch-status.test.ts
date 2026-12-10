@@ -8,7 +8,7 @@ import type { AssertValueResult } from '../../compound/assert-value.js'
 import { SecretRedactor, SecretStore } from '../../secrets.js'
 import { makeScreenState } from '../../testing/screen-fixtures.js'
 import { createCtrlSession } from '../session.js'
-import type { CtrlDecider, CtrlDispatchContext } from '../status.js'
+import type { CtrlActionMeter, CtrlDecider, CtrlDispatchContext } from '../status.js'
 import { makeFakeAdapter } from './fake-adapter.js'
 
 const PASSWORD = 'tulip-orbit-7731'
@@ -184,6 +184,83 @@ describe("the adapter's own blocks decide a refusal", () => {
         input: [{ verb: 'keyevent', inputSent: false, unavailableReason: 'adb-shell-disabled' }],
       },
     })
+  })
+
+  it('refuses a blocked target with its cause, one execute, no observe and one debit', async () => {
+    const adapterResult = {
+      success: false,
+      error: 'target-disabled: ref e1 — the element is disabled; nothing was sent',
+      metadata: { blockedTarget: { reason: 'disabled', ref: 'e1', inputSent: false } },
+    }
+    const fake = makeFakeAdapter({
+      executeResult: adapterResult,
+      screenshot: async () => Buffer.from('png'),
+    })
+    const session = createCtrlSession(fake.adapter)
+    let debits = 0
+    const meter: CtrlActionMeter = {
+      tryDebitAction() {
+        debits++
+        return true
+      },
+    }
+
+    const dispatched = await session.dispatch(click, { decidedBy: 'agent-qa-loop', meter })
+
+    expect(dispatched).toStrictEqual({
+      status: 'refused',
+      reason: 'target-blocked',
+      cause: 'disabled',
+      ...loop,
+      result: adapterResult,
+      error: 'target-disabled: ref e1 — the element is disabled; nothing was sent',
+    })
+    expect(fake.calls).toStrictEqual(['execute'])
+    expect(debits).toBe(1)
+  })
+
+  it("masks a declared secret in a blocked target's blocker name", async () => {
+    const adapterResult = {
+      success: false,
+      error:
+        'target-covered: ref e1 — another element covers the point the action would press; '
+        + 'nothing was sent',
+      metadata: {
+        blockedTarget: {
+          reason: 'covered',
+          ref: 'e1',
+          inputSent: false,
+          blocker: { role: 'dialog', name: `Signed in with ${PASSWORD}` },
+        },
+      },
+    }
+    const fake = makeFakeAdapter({ executeResult: adapterResult })
+    const session = createCtrlSession(fake.adapter)
+
+    const dispatched = await session.dispatch(click, {
+      decidedBy: 'agent-qa-loop',
+      ...declared(),
+    })
+
+    expect(dispatched).toStrictEqual({
+      status: 'refused',
+      reason: 'target-blocked',
+      cause: 'covered',
+      ...loop,
+      result: {
+        ...adapterResult,
+        metadata: {
+          blockedTarget: {
+            reason: 'covered',
+            ref: 'e1',
+            inputSent: false,
+            blocker: { role: 'dialog', name: 'Signed in with [secret:PASSWORD]' },
+          },
+        },
+      },
+      error: adapterResult.error,
+    })
+    expect(fake.calls).toStrictEqual(['execute'])
   })
 })
 
