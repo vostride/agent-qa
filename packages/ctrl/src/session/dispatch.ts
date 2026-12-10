@@ -85,8 +85,6 @@ type AdapterBindingRefusal = CtrlVerdictFacts & {
   rowText?: BindingOutcomeMeta['rowText']
 }
 
-const ROW_TEXT_CAP = 200
-
 // How long a send waits for the adapter's own answer once the run is cut short.
 const ABORT_SETTLE_BOUND_MS = 2_000
 
@@ -217,7 +215,7 @@ async function send(
   const binding = readBindingOutcomeMeta(executed)
   if (binding !== undefined) {
     const rowOf = (text: string) =>
-      redactSecretValue(text, context.secretRedactor).slice(0, ROW_TEXT_CAP)
+      redactSecretValue(text, context.secretRedactor).slice(0, APP_TEXT_CAP)
     const bindingRef = redactSecretValue(binding.ref, context.secretRedactor)
     const { outcome } = binding
     const observed = binding.rowText?.observed

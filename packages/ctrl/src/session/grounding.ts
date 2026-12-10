@@ -15,6 +15,7 @@ import {
 } from '../grounding/stated-target.js'
 import { redactSecretValue } from '../secrets.js'
 import type { GroundingErrorCode } from '../tools/errors.js'
+import { APP_TEXT_CAP } from './app-text.js'
 import type { RoutedVerdict } from './dispatch.js'
 import { firstRef } from './stale-binding.js'
 import type { CtrlDispatchContext, CtrlRefusalReason } from './status.js'
@@ -132,9 +133,6 @@ function statedRowWordsOf(
   return Object.keys(words).length > 0 ? words : undefined
 }
 
-const STATED_TARGET_LANES: readonly StatedTargetLane[] = ['ref', 'fromRef', 'toRef']
-const OBSERVED_ROW_CAP = 200
-
 type TargetRefusal = { message: string; block: TargetRefusalMeta }
 
 // The first lane whose stated target clearly contradicts its ref's element; identities scrubbed.
@@ -146,7 +144,7 @@ function judgeStatedTargets(
   scrub: (value: string) => string,
   readValue: boolean,
 ): TargetRefusal | undefined {
-  for (const lane of STATED_TARGET_LANES) {
+  for (const lane of BINDING_LANES) {
     const stated = statedTargets[lane]
     const ref = (action as unknown as Record<string, unknown>)[lane]
     if (stated === undefined || typeof ref !== 'string') continue
@@ -178,7 +176,7 @@ function judgeLane(
     role: scrub(element.role),
     name: scrub(element.name),
     ...(judgement.observedRow !== undefined
-      ? { row: scrub(judgement.observedRow).slice(0, OBSERVED_ROW_CAP) }
+      ? { row: scrub(judgement.observedRow).slice(0, APP_TEXT_CAP) }
       : {}),
   }
   const reasons: TargetMismatchReason[] = [...judgement.reasons]
