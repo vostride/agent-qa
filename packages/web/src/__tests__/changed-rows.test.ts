@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { createCtrlSession } from '@vostride/agent-qa-ctrl'
 import { rowTextOf } from '@vostride/agent-qa-runner'
 import type { Action, ExecuteOptions, Planner, PlannerConfig } from '@vostride/agent-qa-runner'
-import { readBindingOutcomeMeta, type ScreenState } from '@vostride/agent-qa-schema'
+import { readBindingOutcomeMeta, type Ref, type ScreenState } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
+import { LAP_ROWS_PAGE, TIMER_ROWS_PAGE, type TimerRowsPage } from './fixtures/check-pages.js'
 import {
   act,
   changingBeforeDispatch,
@@ -525,4 +527,108 @@ describe('rows that change between observation and dispatch', () => {
     expect(await pageClicks(web)).toEqual([])
     expect(cache.store.size).toBe(0)
   }, 90_000)
+})
+
+// The one button with this name whose row holds `row`, or a thrown error.
+function refInRow(screen: ScreenState, name: string, row: string): Ref {
+  const [only, ...more] = screen.elements.filter((element) =>
+    element.role === 'button'
+    && element.name === name
+    && rowTextOf(element, screen.elements)?.includes(row) === true)
+  if (only?.ref === undefined || more.length > 0) {
+    throw new Error(`No one button "${name}" in the row "${row}"`)
+  }
+  return only.ref
+}
+
+const tickTimers: PageChange = (page) =>
+  page.evaluate(() => { (globalThis as unknown as TimerRowsPage).tick() })
+
+const BUILD_WEB_STOP = { role: 'button', name: 'Stop', row: 'Build web' }
+
+describe('rows under stated row words', () => {
+  it('a row whose timer ticked after the observation is clicked on its stated words', async () => {
+    const web = await open(TIMER_ROWS_PAGE)
+    const stop = refInRow(await web.observe(), 'Stop', 'Build web')
+    await tickTimers(web.getPage()!)
+
+    const result = await web.execute(
+      { type: 'click', ref: stop },
+      { statedRowWords: { ref: 'Build web' } },
+    )
+
+    expect(result.success).toBe(true)
+    expect(await pageClicks(web)).toEqual(['Build web 00:00:02'])
+  }, 60_000)
+
+  it('through the loop, a timer row named by its stated words is clicked on the first try', async () => {
+    const web = await open(TIMER_ROWS_PAGE)
+    const changing = changingBeforeDispatch(web, tickTimers, pageClicks)
+    const planner = scriptedPlanner([
+      (screen) => act(
+        { type: 'click', ref: refInRow(screen, 'Stop', 'Build web'), target: BUILD_WEB_STOP },
+        true,
+        'Stop the Build web timer',
+      ),
+    ])
+    const run = await runScriptedStep({
+      adapter: changing.adapter,
+      instruction: "Stop the timer of 'Build web'",
+      planner,
+      verifier: passes,
+      plannerConfig: LIMITS,
+    })
+
+    expect(changing.firstResult()?.success).toBe(true)
+    expect(changing.logAfterFirst()).toEqual(['Build web 00:00:02'])
+    expect(await pageClicks(web)).toEqual(['Build web 00:00:02'])
+    expect(planner.calls).toBe(1)
+    expect(run.executed).toHaveLength(1)
+    expect(run.result.status).toBe('passed')
+  }, 90_000)
+
+  it('stated words that fit two timer rows leave the whole row compared, so the ticked row is refused', async () => {
+    const web = await open(TIMER_ROWS_PAGE)
+    const session = createCtrlSession(web)
+    const observation = await session.observe()
+    const stop = refInRow(observation.state, 'Stop', 'Build web')
+    await tickTimers(web.getPage()!)
+
+    const dispatched = await session.dispatch({ type: 'click', ref: stop } as Action, {
+      decidedBy: 'caller',
+      screen: observation.state,
+      statedTargets: { ref: { role: 'button', name: 'Stop', row: 'Build' } },
+    })
+
+    expect(dispatched.status).toBe('refused')
+    expect(readBindingOutcomeMeta(dispatched.result)).toEqual({
+      outcome: 'binding-changed',
+      ref: stop,
+      inputSent: false,
+      heal: 'absent',
+      rowText: { observed: 'Build web 00:00:01 Stop', current: 'Build web 00:00:02 Stop' },
+    })
+    expect(await pageClicks(web)).toEqual([])
+  }, 60_000)
+
+  // Playwright issues a new native ref for an element whose name changed, so the observed one is
+  // gone.
+  it('a button whose own name ticked is refused as a stale ref though its row still holds the stated words', async () => {
+    const web = await open(LAP_ROWS_PAGE)
+    const lap = refInRow(await web.observe(), 'Lap 00:00:01', 'Build web')
+    await tickTimers(web.getPage()!)
+
+    const result = await web.execute(
+      { type: 'click', ref: lap },
+      { statedRowWords: { ref: 'Build web' } },
+    )
+
+    expect(result.success).toBe(false)
+    expect(readBindingOutcomeMeta(result)).toEqual({
+      outcome: 'binding-lost',
+      ref: lap,
+      inputSent: false,
+    })
+    expect(await pageClicks(web)).toEqual([])
+  }, 60_000)
 })

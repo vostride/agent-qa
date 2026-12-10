@@ -515,6 +515,50 @@ export const TOAST_PAGE = entryPage(
   '',
 )
 
+// The pages of the row checks log each click in `__clicks` and hold one function per change a
+// test makes. No page changes by a timer of its own.
+export interface RowsPage {
+  __clicks: string[]
+}
+
+export interface TimerRowsPage extends RowsPage {
+  tick: () => void
+}
+
+const TIMER_ROWS = ['Build api', 'Build web', 'Deploy docs']
+
+// Three rows "Build api", "Build web" and "Deploy docs", each with a timer at 00:00:01 and a
+// button that logs its row's name and timer as they are when it is clicked. `tick` moves every
+// timer on by one second.
+const timerRowsPage = (row: (name: string) => string): string =>
+  html(
+    `<script>
+      window.__clicks = []
+      let seconds = 1
+      window.tick = () => {
+        seconds++
+        for (const timer of document.querySelectorAll('.timer')) {
+          timer.textContent = '00:00:' + String(seconds).padStart(2, '0')
+        }
+      }
+      window.logRow = (button) => {
+        const row = button.closest('li')
+        window.__clicks.push(
+          row.querySelector('.name').textContent + ' ' + row.querySelector('.timer').textContent,
+        )
+      }
+    </script>`,
+    `<ul>${TIMER_ROWS.map(row).join('')}</ul>`,
+  )
+
+// The timer rows with a "Stop" button beside each timer.
+export const TIMER_ROWS_PAGE = timerRowsPage((name) =>
+  `<li><span class="name">${name}</span> <span class="timer">00:00:01</span> <button type="button" onclick="logRow(this)">Stop</button></li>`)
+
+// The timer rows with the timer inside a "Lap" button, so the button's own name ticks with it.
+export const LAP_ROWS_PAGE = timerRowsPage((name) =>
+  `<li><span class="name">${name}</span> <button type="button" onclick="logRow(this)">Lap <span class="timer">00:00:01</span></button></li>`)
+
 // Every document of the frame pages logs its own capture-phase pointer, mouse and click events as
 // `<type> <target id or tag>`.
 const LOG_EVENTS = `window.__events = []
