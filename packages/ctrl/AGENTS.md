@@ -49,10 +49,11 @@ adapters share.
   For a verb the catalog has, before its one debit, `dispatch` runs the gate
   (`groundActionPlan`), the stated-target check and the row decision
   (`src/session/grounding.ts`) on the screen its caller hands in, or else on
-  the session's latest observation, then the coordinate rule (`src/session/coordinates.ts`). A dispatch with
-  neither screen grounds nothing and goes to the adapter, whose own half of
-  the check still runs; no production caller dispatches without a screen. A
-  ref not on that screen comes back as the stale-binding result,
+  the session's latest observation, then the coordinate rule
+  (`src/session/coordinates.ts`). A dispatch with neither screen grounds
+  nothing and goes to the adapter, whose own half of the check still runs; no
+  production caller dispatches without a screen. A ref not on that screen
+  comes back as the stale-binding result,
   `ref-unresolved`. The gate's other refusals (`descriptor-invalid`,
   `descriptor-ambiguous`, `descriptor-unresolved`,
   `coordinates-out-of-bounds`), the stated-target check's `target-mismatch`
