@@ -257,3 +257,46 @@ export const OFFSET_PAGE = scrollPage(
     document.body.append(panel)
   }`,
 )
+
+export interface BareCoverPage extends ScrollPage {
+  coverWithText: () => void
+  coverWithNothing: () => void
+}
+
+// A "Go" button; `coverWithText` puts a fixed cover over the whole view that holds only the text
+// "Loading your account", and `coverWithNothing` one that holds nothing. Neither cover has a
+// role, a name or a dialog.
+export const BARE_COVER_PAGE = scrollPage(
+  '.cover{position:fixed;inset:0;background:rgba(0,0,0,.4)}',
+  `<button id="go" type="button">Go</button>`,
+  `const cover = (text) => {
+    const el = document.createElement('div')
+    el.className = 'cover'
+    el.textContent = text
+    document.body.append(el)
+  }
+  window.coverWithText = () => { cover('Loading your account') }
+  window.coverWithNothing = () => { cover('') }`,
+)
+
+// A "Go" button 200 px tall below the fold, between a fixed header and a fixed footer whose gap
+// is less than twice the button's height, so that centred in the view its middle is under the
+// taller bar.
+const barsPage = (header: number, footer: number): string =>
+  scrollPage(
+    `#header{position:fixed;top:0;left:0;right:0;height:${String(header)}px;background:#246}`
+      + `#footer{position:fixed;bottom:0;left:0;right:0;height:${String(footer)}px;background:#642}`
+      + '#go{display:block;height:200px}.tall{height:1500px}',
+    '<div id="header" role="banner" aria-label="Site header">Header</div><div class="tall"></div>'
+      + '<button id="go" type="button">Go</button><div class="tall"></div>'
+      + '<div id="footer" role="region" aria-label="Cookie banner">Cookies</div>',
+    '',
+  )
+
+// In a view 720 px tall: a header of 400 px and a footer of 60 px, where only the end alignment
+// leaves the button's middle clear.
+export const TALL_HEADER_PAGE = barsPage(400, 60)
+
+// In a view 720 px tall: a header of 60 px and a footer of 400 px, where only the start alignment
+// leaves the button's middle clear.
+export const TALL_FOOTER_PAGE = barsPage(60, 400)
