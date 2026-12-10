@@ -18,7 +18,7 @@ type Blocker = NonNullable<BlockedTargetMeta['blocker']>
 
 // What the read answered, field by field; a field that does not narrow is left out. `box` is in the
 // top frame's viewport, given only where the read placed its frame there; `point` is where a pointer
-// action would press, in the target's own frame.
+// action would press, in the target's own frame. `witness` says the read armed the input witness.
 export type TargetState = {
   visible?: boolean
   inert?: boolean
@@ -30,6 +30,7 @@ export type TargetState = {
   blocker?: Blocker
   box?: Box
   point?: { x: number; y: number }
+  witness?: true
 }
 
 // `scrolled` says whether the check scrolled to reach the target.
@@ -133,6 +134,7 @@ export function targetStateOf(raw: unknown): TargetState {
       ? { box: { ...own, x: own.x + origin.x, y: own.y + origin.y } }
       : {}),
     ...(point !== undefined ? { point } : {}),
+    ...(Reflect.get(raw, 'witness') === true ? { witness: true as const } : {}),
   }
 }
 

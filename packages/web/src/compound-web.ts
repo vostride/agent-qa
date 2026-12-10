@@ -20,7 +20,7 @@ import {
 } from '@vostride/agent-qa-ctrl'
 import type { Fill, Scroll, Ref } from '@vostride/agent-qa-schema'
 import { scrollWithRef, type EntryOf } from './scroll-helper.js'
-import { ActionBudgetSpentError, spent, type ActionBudget } from './action-budget.js'
+import { abortedBy, ActionBudgetSpentError, spent, type ActionBudget } from './action-budget.js'
 import { numberOr } from './coerce.js'
 import { readValueOrText } from './page/field-value.js'
 import { frameAnswers } from './page/liveness.js'
@@ -333,7 +333,9 @@ export function buildScrollPrimitives(
       try {
         await page.getByText(target).first().scrollIntoViewIfNeeded(options)
         return true
-      } catch {
+      } catch (error) {
+        // The step's abort ends the scroll here, before any wheel.
+        if (abortedBy(error, options?.signal)) throw error
         return false
       }
     },
