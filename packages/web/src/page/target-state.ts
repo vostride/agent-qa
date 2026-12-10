@@ -333,3 +333,83 @@ export function readTargetState(
     ...(blocker !== undefined ? { blocker } : {}),
   }
 }
+
+// In a parent frame, on the iframe element that holds a pointer target's frame: is the page's
+// answer at the point the action would press that iframe? The point arrives in the child frame's
+// viewport and is converted by the iframe's box plus its border and padding, then rounded. The
+// page is asked through the root chain from the iframe's side, with agent-qa's own elements left
+// out, as the target's own read asks it. Anything else there is named as that read names a cover.
+// A point outside this frame's view cannot be judged and answers null. It scrolls nothing.
+export function readFrameHit(frameElement: unknown, point: { x: number; y: number }) {
+  if (!(frameElement instanceof Element)) return null
+  const el = frameElement
+  const style = window.getComputedStyle(el)
+  const r = el.getBoundingClientRect()
+  const at = {
+    x: Math.round(point.x + r.left + el.clientLeft + (Number.parseFloat(style.paddingLeft) || 0)),
+    y: Math.round(point.y + r.top + el.clientTop + (Number.parseFloat(style.paddingTop) || 0)),
+  }
+  if (at.x < 0 || at.y < 0 || at.x >= window.innerWidth || at.y >= window.innerHeight) return null
+
+  const parentOf = (node: Element): Element | null =>
+    node.parentElement ?? (node.parentNode instanceof ShadowRoot ? node.parentNode.host : null)
+  const roots: Array<Document | ShadowRoot> = []
+  for (let node: Element | null = el; node;) {
+    const root = node.getRootNode()
+    if (root instanceof Document) {
+      roots.push(root)
+      break
+    }
+    if (!(root instanceof ShadowRoot)) break
+    roots.push(root)
+    node = root.host
+  }
+  const ours = (found: Element) => found.closest('[data-agent-qa-internal]') !== null
+  let found: Element | null = null
+  for (let index = roots.length - 1; index >= 0; index--) {
+    const inner = roots[index].elementsFromPoint(at.x, at.y).find((candidate) => !ours(candidate))
+    if (!inner) break
+    found = inner
+    if (index > 0) {
+      const next = roots[index - 1]
+      if (!(next instanceof ShadowRoot) || inner !== next.host) break
+    }
+  }
+  if (found === el) return { hit: true, point: at }
+  if (!found) return { hit: false, point: at }
+
+  const tidy = (text: string | null) => (text ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
+  const roleOf = (node: Element): string => {
+    const explicit = node.getAttribute('role')?.trim().split(/\s+/)[0]
+    if (explicit) return explicit
+    return node.localName === 'dialog' ? 'dialog' : node.localName
+  }
+  const labelOf = (node: Element): string => {
+    const own = tidy(node.getAttribute('aria-label'))
+    if (own) return own
+    const ids = (node.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean)
+    const root = node.getRootNode()
+    const scope = root instanceof Document || root instanceof ShadowRoot ? root : document
+    return tidy(ids.map((id) => scope.getElementById(id)?.textContent ?? '').join(' '))
+  }
+  const named = (node: Element, name: string) =>
+    name ? { role: roleOf(node), name } : { role: roleOf(node) }
+  const DIALOG = 'dialog, [role=dialog], [role=alertdialog]'
+  // The dialog the hit is in, else a dialog it holds, else the nearest name the page states
+  // outright, else the hit's own text.
+  const nameCover = (cover: Element) => {
+    for (let node: Element | null = cover; node; node = parentOf(node)) {
+      if (node.matches(DIALOG)) return named(node, labelOf(node))
+    }
+    const held = cover.querySelector(DIALOG)
+    if (held) return named(held, labelOf(held))
+    for (let node: Element | null = cover; node; node = parentOf(node)) {
+      if (node.hasAttribute('aria-label') || node.hasAttribute('aria-labelledby')) {
+        const name = labelOf(node)
+        if (name) return named(node, name)
+      }
+    }
+    return named(cover, tidy(cover.textContent))
+  }
+  return { hit: false, point: at, blocker: nameCover(found) }
+}

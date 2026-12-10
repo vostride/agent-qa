@@ -49,7 +49,14 @@ import { captureWebScroll, observeTree } from './observation.js'
 import type { SnapshotOptions } from './observation.js'
 import { boundingBoxOf, locatorOf } from './element-resolver.js'
 import { bindingRefusal, checkRef, laneRefs } from './binding.js'
-import { blockedRefusal, checkTarget, scrolledMetadata, targetKindOf } from './target-check.js'
+import { lookupTimeoutMs } from './enrichment.js'
+import {
+  blockedRefusal,
+  checkParentFrames,
+  checkTarget,
+  scrolledMetadata,
+  targetKindOf,
+} from './target-check.js'
 import type { TargetCheck } from './target-check.js'
 import { validateAction } from './action-validator.js'
 import { waitForPageReady } from './smart-wait.js'
@@ -1738,7 +1745,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     // whose rows may change under it, so its role, name and row are not compared. For a click, a
     // double click, a right click and a hover the check also reads the confirmed target's live
     // state once, which brings the target into view and tests the point the action would press,
-    // and a target that cannot take the action is refused. A result's box is the read's, taken
+    // in its own frame and then in each parent frame on the iframe that holds it, and a target
+    // that cannot take the action is refused. A result's box is the read's, taken
     // after its scroll; a target behind a parent frame of another origin, which the read cannot
     // place in the top frame, has its box read on its own.
     const kind = targetKindOf(action)
@@ -1757,7 +1765,15 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       })
       if (check.outcome !== 'ok') return bindingRefusal(check.outcome, ref)
       checked.set(ref, check.entry)
-      if (live !== undefined && check.target !== undefined) target = checkTarget(check.target, live)
+      if (live !== undefined && check.target !== undefined) {
+        target = await checkParentFrames(
+          page,
+          check.entry,
+          live,
+          checkTarget(check.target, live),
+          lookupTimeoutMs(OBSERVE_SNAPSHOT.timeoutMs),
+        )
+      }
     }
     if (target?.outcome === 'blocked' && typeof actionRef === 'string') {
       return blockedRefusal(target.reason, actionRef, target)

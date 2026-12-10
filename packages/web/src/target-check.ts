@@ -1,10 +1,14 @@
 // The decision over a confirmed ref's live state, which the binding check read once through the
 // ref, in the target's own frame, with no snapshot, no wait and no retry. What the read answered is
-// narrowed here and decided for the verb's kind.
+// narrowed here and decided for the verb's kind. A pointer target inside an iframe is then tested
+// in each parent frame, which the read in its own frame cannot see.
 
+import type { Page } from 'playwright-core'
 import type { ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import type { BlockedTargetMeta, BlockedTargetReason } from '@vostride/agent-qa-schema'
 import { coerceBoolean, coerceBounds, coerceString, finiteNumber } from './coerce.js'
+import { readFrameHit } from './page/target-state.js'
+import type { RefEntry } from './types.js'
 
 export type TargetKind = 'pointer' | 'hover' | 'entry' | 'select' | 'focus'
 
@@ -147,6 +151,50 @@ export function checkTarget(state: TargetState, kind: TargetKind): TargetCheck {
     ...(state.point !== undefined ? { point: state.point } : {}),
     scrolled,
   }
+}
+
+// For a pointer kind whose target passed in its own frame: each parent frame is asked whether the
+// iframe that holds the frame below is what is at the point, from the innermost iframe out, each
+// read handed the point the one before converted. A parent that answers with anything else covers
+// the target. A read that throws or does not narrow refuses nothing and ends the walk, as does a
+// frame key marked `~`, whose iframe has no native ref: Playwright's own check inside the action
+// covers those.
+export async function checkParentFrames(
+  page: Page,
+  entry: RefEntry,
+  kind: TargetKind,
+  check: TargetCheck,
+  timeout: number,
+): Promise<TargetCheck> {
+  if (!COVER_TESTED.has(kind) || check.outcome !== 'clear' || check.point === undefined) {
+    return check
+  }
+  if (entry.frame === '' || entry.frame.startsWith('~')) return check
+  const frames = entry.frame.split('/')
+  let point = check.point
+  for (let index = frames.length - 1; index >= 0; index--) {
+    let raw: unknown
+    try {
+      raw = await page.getByRef(frames[index]).evaluate(readFrameHit, point, { timeout })
+    } catch {
+      return check
+    }
+    if (!raw || typeof raw !== 'object') return check
+    const hit = coerceBoolean(Reflect.get(raw, 'hit'))
+    const converted = pointOf(Reflect.get(raw, 'point'))
+    if (hit === undefined || converted === undefined) return check
+    if (!hit) {
+      const blocker = blockerOf(Reflect.get(raw, 'blocker'))
+      return {
+        outcome: 'blocked',
+        reason: 'covered',
+        ...(blocker !== undefined ? { blocker } : {}),
+        scrolled: check.scrolled,
+      }
+    }
+    point = converted
+  }
+  return check
 }
 
 export function blockedRefusal(
