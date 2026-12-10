@@ -104,3 +104,37 @@ export function rowContains(rowText: string, statedRow: string): boolean {
     )
   })
 }
+
+function isRowRole(element: ElementInfo): boolean {
+  return ROW_CONTAINER_ROLES.includes(element.role)
+}
+
+// The containers `rowContainerOf` resolves to: a row role, or a cell with no row above it.
+function isRowElement(element: ElementInfo, structure: ElementStructure): boolean {
+  if (isRowRole(element)) return true
+  return (
+    element.role === FALLBACK_CONTAINER_ROLE && !structure.ancestorsOf(element).some(isRowRole)
+  )
+}
+
+// Rows are elements: identical rows are as many rows as there are elements.
+export function rowsHolding(elements: readonly ElementInfo[], words: string): ElementInfo[] {
+  const structure = structureOf(elements)
+  return elements.filter((element) => {
+    if (!isRowElement(element, structure)) return false
+    const text = rowTextOf(element, elements)
+    return text !== undefined && rowContains(text, words)
+  })
+}
+
+/** The words, when they name exactly one row of `elements` and it is the element's own row. */
+export function statedRowWordsFor(
+  element: ElementInfo,
+  elements: readonly ElementInfo[],
+  words: string | undefined,
+): string | undefined {
+  if (typeof words !== 'string' || wordTokens(words).length === 0) return undefined
+  const rows = rowsHolding(elements, words)
+  if (rows.length !== 1) return undefined
+  return rows[0] === rowContainerOf(element, structureOf(elements)) ? words : undefined
+}
