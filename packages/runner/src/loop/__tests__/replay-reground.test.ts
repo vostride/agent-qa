@@ -17,6 +17,7 @@ import {
   makeLoopPorts,
   type LoopTestPorts,
 } from './loop-harness.js'
+import { optionsRecordingAdapter, timerRowsScreen } from './fixtures/timer-rows.js'
 
 function ports(overrides: LoopTestPorts): LoopPorts {
   return makeLoopPorts(overrides)
@@ -158,6 +159,143 @@ describe('replay re-ground mapping', () => {
     expect(result.status).toBe('passed')
     expect(invalidateSpy.invalidate).toHaveBeenCalledTimes(1)
     expect(plannerSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('a cached click saved with row words hands execute those words under its lane', async () => {
+    const cached: CachedPlanValue = {
+      plannedActions: [{ type: 'click' } as unknown as CacheablePlannedAction],
+      groundedLocator: [{ role: 'button', name: 'Stop', row: 'Build web' }],
+      completesStep: true,
+    }
+    const ticked = timerRowsScreen('0:02')
+    const { adapter, calls } = optionsRecordingAdapter([ticked])
+    const plannerSpy = vi.fn()
+    const result = await executeStep(
+      'Stop the Build web job',
+      ports({
+        adapter,
+        planner: { plan: plannerSpy } as unknown as Planner,
+        cache: cacheOf(cached),
+      }),
+      makeStepContext(),
+    )
+    expect(result.status).toBe('passed')
+    expect(plannerSpy).not.toHaveBeenCalled()
+    expect(calls).toEqual([
+      { action: { type: 'click', ref: 'e2' }, options: { statedRowWords: { ref: 'Build web' } } },
+    ])
+  })
+
+  it('a cached click saved with no row words hands execute the options it handed before', async () => {
+    const cached: CachedPlanValue = {
+      plannedActions: [{ type: 'click' } as unknown as CacheablePlannedAction],
+      groundedLocator: [{ role: 'button', name: 'Log in' }],
+      completesStep: true,
+    }
+    const { adapter, calls } = optionsRecordingAdapter([makeScreenState()])
+    const result = await executeStep(
+      'Click Log in',
+      ports({ adapter, planner: { plan: vi.fn() } as unknown as Planner, cache: cacheOf(cached) }),
+      makeStepContext(),
+    )
+    expect(result.status).toBe('passed')
+    expect(calls).toHaveLength(1)
+    expect(JSON.stringify(calls[0].options ?? {})).toBe('{}')
+  })
+
+  it('a cached drag hands execute each lane\'s stored row words under that lane', async () => {
+    const cachedDrag: CachedPlanValue = {
+      plannedActions: [{ type: 'drag' } as unknown as CacheablePlannedAction],
+      groundedLocator: [
+        { role: 'button', name: 'Stop', row: 'Build web' },
+        { role: 'button', name: 'Stop', row: 'Deploy docs' },
+      ],
+      completesStep: true,
+    }
+    const { adapter, calls } = optionsRecordingAdapter([timerRowsScreen('0:02')])
+    const result = await executeStep(
+      'Move the Build web job onto Deploy docs',
+      ports({
+        adapter,
+        planner: { plan: vi.fn() } as unknown as Planner,
+        cache: cacheOf(cachedDrag),
+      }),
+      makeStepContext(),
+    )
+    expect(result.status).toBe('passed')
+    expect(calls).toEqual([{
+      action: { type: 'drag', fromRef: 'e2', toRef: 'e6' },
+      options: { statedRowWords: { fromRef: 'Build web', toRef: 'Deploy docs' } },
+    }])
+  })
+
+  it('a replayed sub-action\'s grounding evidence names the element it was re-found as', async () => {
+    const cached: CachedPlanValue = {
+      plannedActions: [{ type: 'click' } as unknown as CacheablePlannedAction],
+      groundedLocator: [{ role: 'button', name: 'Stop', row: 'Build web' }],
+      completesStep: true,
+    }
+    const { adapter } = optionsRecordingAdapter([timerRowsScreen('0:02')])
+    const result = await executeStep(
+      'Stop the Build web job',
+      ports({ adapter, planner: { plan: vi.fn() } as unknown as Planner, cache: cacheOf(cached) }),
+      makeStepContext(),
+    )
+    expect(result.status).toBe('passed')
+    expect(result.evidence?.subActions?.[0]?.grounding).toEqual({
+      descriptor: { role: 'button', name: 'Stop' },
+      attempts: [{ stage: 'ref', outcome: 'resolved', resolvedRef: 'e2' }],
+    })
+  })
+
+  it('a replayed turn the verifier rejected is written again as it was written before', async () => {
+    const cached: CachedPlanValue = {
+      plannedActions: [{ type: 'click' } as unknown as CacheablePlannedAction],
+      groundedLocator: [{ role: 'button', name: 'Stop', row: 'Build web' }],
+      completesStep: true,
+    }
+    let gets = 0
+    const written: CachedPlanValue[] = []
+    const cache: ActionPlanCache = {
+      async get() { return gets++ === 0 ? cached : null },
+      async set(_key, value) { written.push(value) },
+      async invalidate() {},
+    }
+    const ticked = timerRowsScreen('0:02')
+    const { adapter } = optionsRecordingAdapter([ticked])
+    const planner = vi.fn().mockResolvedValue({
+      plan: makeActionPlan({
+        action: { type: 'click', ref: 'e4' },
+        statedTargets: { ref: { role: 'button', name: 'Stop', row: 'Build api' } },
+      }),
+    })
+    const result = await executeStep(
+      'Stop the Build web and Build api jobs',
+      ports({
+        adapter,
+        planner: { plan: planner },
+        cache,
+        verifier: makeVerifier([
+          { success: false, reasoning: 'Build api still runs', isAppError: false },
+          { success: true, reasoning: 'Both stopped', isAppError: false },
+        ]),
+      }),
+      makeStepContext(),
+    )
+    expect(result.status).toBe('passed')
+    expect(planner).toHaveBeenCalledTimes(1)
+    expect(written).toEqual([
+      {
+        plannedActions: [{ type: 'click' }],
+        groundedLocator: [{ role: 'button', name: 'Stop' }],
+        completesStep: false,
+      },
+      {
+        plannedActions: [{ type: 'click' }],
+        groundedLocator: [{ role: 'button', name: 'Stop', row: 'Build api' }],
+        completesStep: true,
+      },
+    ])
   })
 
   it('every grounded sub-action recorded during a live plan carries the §A8 grounding block', async () => {

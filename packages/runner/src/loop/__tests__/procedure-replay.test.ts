@@ -42,6 +42,7 @@ import {
   type LoopTestPorts,
 } from './loop-harness.js'
 import { noCautions, servedBrief, servedCautions } from './fixtures/served-trace.js'
+import { optionsRecordingAdapter, timerRowsScreen } from './fixtures/timer-rows.js'
 
 const emptyBrief: BriefBlock = {
   tiers: { L0: '', L1: '', L2: '' },
@@ -869,6 +870,29 @@ describe('procedure guarded replay', () => {
     expect(executed[0]).toMatchObject({ type: 'doubleClick', clickDelay: 4 })
     expect(typeof (executed[0] as Extract<Action, { type: 'doubleClick' }>).clickDelay)
       .toBe('number')
+  })
+
+  it('hands execute the row words its stored target states', async () => {
+    const payload = singleActionPayload({
+      type: 'click',
+      target: { role: 'button', nameNormalized: 'stop', name: 'Stop', row: 'Build web' },
+      values: {},
+    })
+    const spy = makeReader({ match: makeMatch({ parameterSchema: [] }), payload })
+    const { adapter, calls } = optionsRecordingAdapter([timerRowsScreen('0:02')])
+    const planner = capturingPlanner([makeActionPlan()])
+
+    const result = await executeStep(
+      'Stop the Build web job',
+      ports({ adapter, planner: planner.planner, knowledgeReader: spy.reader }),
+      context(),
+    )
+
+    expect(result.status).toBe('passed')
+    expect(planner.calls).toHaveLength(0)
+    expect(calls).toEqual([
+      { action: { type: 'click', ref: 'e2' }, options: { statedRowWords: { ref: 'Build web' } } },
+    ])
   })
 
   it('unwraps a tagged file list before canonical file-upload validation and execution', async () => {
