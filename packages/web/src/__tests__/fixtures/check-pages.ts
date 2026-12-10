@@ -376,6 +376,36 @@ export const OFFSET_PAGE = scrollPage(
   }`,
 )
 
+export interface LargeButtonPage extends ScrollPage {
+  __hits: string[]
+}
+
+// A "Go" button with no border and no padding, of the size given, whose own listeners log every
+// double click and context menu it receives as `<type> <offsetX>,<offsetY>`.
+const largeButtonPage = (width: number, height: number): string =>
+  scrollPage(
+    `#go{width:${String(width)}px;height:${String(height)}px;border:0;padding:0}`,
+    `<button id="go" type="button">Go</button><script>
+      window.__hits = []
+      for (const type of ['dblclick', 'contextmenu']) {
+        document.getElementById('go').addEventListener(type, (event) => {
+          window.__hits.push(
+            type + ' ' + Math.round(event.offsetX) + ',' + Math.round(event.offsetY),
+          )
+        })
+      }
+    </script>`,
+    '',
+  )
+
+// In a view 1280 by 720: shown from y 0 to 720 aligned to the start, 1140 to 1860 centred and
+// 2280 to 3000 aligned to the end.
+export const TALL_BUTTON_PAGE = largeButtonPage(600, 3000)
+
+// In a view 1280 by 720: shown from x 0 to 1280 aligned to the start, 1360 to 2640 centred and
+// 2720 to 4000 aligned to the end.
+export const WIDE_BUTTON_PAGE = largeButtonPage(4000, 200)
+
 export interface BareCoverPage extends ScrollPage {
   coverWithText: () => void
   coverWithNothing: () => void

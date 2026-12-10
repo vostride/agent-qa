@@ -28,8 +28,10 @@ import {
   SEND_PAGE,
   SHADOW_ROOT_PAGE,
   SLOTTED_PAGE,
+  TALL_BUTTON_PAGE,
   TALL_FOOTER_PAGE,
   TALL_HEADER_PAGE,
+  WIDE_BUTTON_PAGE,
   startFramePages,
 } from './fixtures/check-pages.js'
 import type {
@@ -40,6 +42,7 @@ import type {
   FrameNestPage,
   FramePages,
   LabelPage,
+  LargeButtonPage,
   ModalPage,
   OffsetPage,
   OverlayPage,
@@ -564,6 +567,88 @@ describe('a pointer target the page answers for at the point', () => {
       blocker: { role: 'complementary', name: 'Side panel' },
     })
     expect(await pageEvents(web)).toEqual([])
+  }, 90_000)
+
+  it('a double click at an offset whose point the panel covers inside the view is refused as covered, naming the panel', async () => {
+    const { web, go } = await goOn(OFFSET_PAGE)
+    await web.getPage()!.evaluate(() => { (globalThis as unknown as OffsetPage).coverTheMiddle() })
+
+    const result = await web.execute({
+      type: 'doubleClick',
+      ref: go,
+      relativePosition: { x: 200, y: 150 },
+    })
+
+    expect(result.success).toBe(false)
+    expect(readBlockedTargetMeta(result)).toStrictEqual({
+      reason: 'covered',
+      ref: go,
+      inputSent: false,
+      blocker: { role: 'complementary', name: 'Side panel' },
+    })
+    expect(await pageEvents(web)).toEqual([])
+  }, 90_000)
+})
+
+function buttonHits(web: WebPlatformAdapter): Promise<string[]> {
+  return web.getPage()!.evaluate(() => [...(globalThis as unknown as LargeButtonPage).__hits])
+}
+
+describe('a pointer target larger than the view, at an offset no alignment brings into view', () => {
+  it('a double click on a button taller than the view, at an offset below the view, is sent and lands at that offset', async () => {
+    const { web, go } = await goOn(TALL_BUTTON_PAGE)
+
+    const result = await web.execute({
+      type: 'doubleClick',
+      ref: go,
+      relativePosition: { x: 10, y: 800 },
+    })
+
+    expect(result.success).toBe(true)
+    expect(readBlockedTargetMeta(result)).toBeUndefined()
+    expect(await buttonHits(web)).toEqual(['dblclick 10,800'])
+  }, 90_000)
+
+  it('a right click on a button taller than the view, at an offset below the view, is sent and lands at that offset', async () => {
+    const { web, go } = await goOn(TALL_BUTTON_PAGE)
+
+    const result = await web.execute({
+      type: 'rightClick',
+      ref: go,
+      relativePosition: { x: 10, y: 800 },
+    })
+
+    expect(result.success).toBe(true)
+    expect(readBlockedTargetMeta(result)).toBeUndefined()
+    expect(await buttonHits(web)).toEqual(['contextmenu 10,800'])
+  }, 90_000)
+
+  it('a double click on a button wider than the view, at an offset beyond its right edge, is sent and lands at that offset', async () => {
+    const { web, go } = await goOn(WIDE_BUTTON_PAGE)
+
+    const result = await web.execute({
+      type: 'doubleClick',
+      ref: go,
+      relativePosition: { x: 1300, y: 20 },
+    })
+
+    expect(result.success).toBe(true)
+    expect(readBlockedTargetMeta(result)).toBeUndefined()
+    expect(await buttonHits(web)).toEqual(['dblclick 1300,20'])
+  }, 90_000)
+
+  it('a right click on a button wider than the view, at an offset beyond its right edge, is sent and lands at that offset', async () => {
+    const { web, go } = await goOn(WIDE_BUTTON_PAGE)
+
+    const result = await web.execute({
+      type: 'rightClick',
+      ref: go,
+      relativePosition: { x: 1300, y: 20 },
+    })
+
+    expect(result.success).toBe(true)
+    expect(readBlockedTargetMeta(result)).toBeUndefined()
+    expect(await buttonHits(web)).toEqual(['contextmenu 1300,20'])
   }, 90_000)
 })
 
