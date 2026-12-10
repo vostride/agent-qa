@@ -52,7 +52,9 @@ const COVER_TESTED: ReadonlySet<TargetKind> = new Set(['pointer', 'hover'])
 
 const MODAL_TESTED: ReadonlySet<TargetKind> = new Set(['entry', 'select', 'focus'])
 
-const NAME_LIMIT = 200
+// The page returns no more of a cover's name or role than this; the core cuts what it stores after
+// masking.
+export const PAGE_TEXT_BOUND = 2_000
 
 function pointOf(value: unknown): { x: number; y: number } | undefined {
   if (!value || typeof value !== 'object') return undefined
@@ -63,8 +65,8 @@ function pointOf(value: unknown): { x: number; y: number } | undefined {
 
 function blockerOf(value: unknown): Blocker | undefined {
   if (!value || typeof value !== 'object') return undefined
-  const role = coerceString(Reflect.get(value, 'role'))
-  const name = coerceString(Reflect.get(value, 'name'))?.slice(0, NAME_LIMIT)
+  const role = coerceString(Reflect.get(value, 'role'))?.slice(0, PAGE_TEXT_BOUND)
+  const name = coerceString(Reflect.get(value, 'name'))?.slice(0, PAGE_TEXT_BOUND)
   const ownLabel = Reflect.get(value, 'ownLabel') === true
   if (role === undefined && name === undefined && !ownLabel) return undefined
   return {
@@ -197,7 +199,9 @@ export async function checkParentFrames(
   for (let index = frames.length - 1; index >= 0; index--) {
     let raw: unknown
     try {
-      raw = await page.getByRef(frames[index]).evaluate(readFrameHit, point, { timeout })
+      raw = await page
+        .getByRef(frames[index])
+        .evaluate(readFrameHit, { point, textBound: PAGE_TEXT_BOUND }, { timeout })
     } catch {
       return check
     }

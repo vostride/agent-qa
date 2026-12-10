@@ -17,7 +17,7 @@ import { readGeneration } from './page/generation.js'
 import { readTargetState } from './page/target-state.js'
 import type { SnapshotOptions } from './observation.js'
 import type { SessionRefs } from './session-refs.js'
-import { targetStateOf } from './target-check.js'
+import { PAGE_TEXT_BOUND, targetStateOf } from './target-check.js'
 import type { TargetKind, TargetState } from './target-check.js'
 import type { RefEntry } from './types.js'
 
@@ -197,6 +197,7 @@ export async function checkRef(
   const { kind, offset } = options
   const args = {
     role: entry.role,
+    textBound: PAGE_TEXT_BOUND,
     ...(kind !== undefined ? { kind } : {}),
     ...(offset !== undefined ? { offset } : {}),
   }

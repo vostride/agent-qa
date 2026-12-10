@@ -257,21 +257,24 @@ export interface ScrollPage {
 
 export interface CoverPage extends ScrollPage {
   coverTheView: () => void
+  coverWith: (role: string, label: string) => void
 }
 
-// A "Go" button in the view with nothing on top; `coverTheView` puts a fixed alert over the whole
-// view, which no scroll can move the button out from under.
+// A "Go" button in the view with nothing on top; `coverTheView` puts a fixed alert named "Session
+// expired" over the whole view, which no scroll can move the button out from under, and
+// `coverWith` puts the same cover there with the role and the label it is handed.
 export const COVER_PAGE = scrollPage(
   '',
   `<button id="go" type="button">Go</button>`,
-  `window.coverTheView = () => {
+  `window.coverWith = (role, label) => {
     const cover = document.createElement('div')
     cover.id = 'cover'
-    cover.setAttribute('role', 'alert')
-    cover.setAttribute('aria-label', 'Session expired')
+    cover.setAttribute('role', role)
+    cover.setAttribute('aria-label', label)
     cover.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.4)'
     document.body.append(cover)
-  }`,
+  }
+  window.coverTheView = () => { window.coverWith('alert', 'Session expired') }`,
 )
 
 // A "Go" button below the fold, with a page taller than the view above and below it.
@@ -449,11 +452,14 @@ export const WIDE_BUTTON_PAGE = largeButtonPage(4000, 200)
 export interface BareCoverPage extends ScrollPage {
   coverWithText: () => void
   coverWithNothing: () => void
+  coverWithHiddenParts: () => void
 }
 
 // A "Go" button; `coverWithText` puts a fixed cover over the whole view that holds only the text
-// "Loading your account", and `coverWithNothing` one that holds nothing. Neither cover has a
-// role, a name or a dialog.
+// "Loading your account", and `coverWithNothing` one that holds nothing. `coverWithHiddenParts`
+// puts one there that shows the same text and also holds a child with `display: none`, a script
+// and a style with text, and, in its far corner away from the button, a textarea with default
+// text and a typed value and an input with a value. No cover has a role, a name or a dialog.
 export const BARE_COVER_PAGE = scrollPage(
   '.cover{position:fixed;inset:0;background:rgba(0,0,0,.4)}',
   `<button id="go" type="button">Go</button>`,
@@ -462,9 +468,18 @@ export const BARE_COVER_PAGE = scrollPage(
     el.className = 'cover'
     el.textContent = text
     document.body.append(el)
+    return el
   }
   window.coverWithText = () => { cover('Loading your account') }
-  window.coverWithNothing = () => { cover('') }`,
+  window.coverWithNothing = () => { cover('') }
+  window.coverWithHiddenParts = () => {
+    const el = cover('Loading your account')
+    el.insertAdjacentHTML('beforeend', '<span style="display:none">Account number 4417</span>'
+      + '<script>var draftKey = "script text"<' + '/script><style>.unused{color:red}</style>'
+      + '<div style="position:absolute;right:0;bottom:0">'
+      + '<textarea id="draft">Default draft</textarea><input id="code" value="Field value"></div>')
+    document.getElementById('draft').value = 'Typed draft'
+  }`,
 )
 
 // A "Go" button 200 px tall below the fold, between a fixed header and a fixed footer whose gap
