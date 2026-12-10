@@ -13,6 +13,9 @@
 // the first explicit `false`, counted only for a role that supports it. For text entry, select and
 // focus it also reads read-only, as Playwright's editable check does, and whether the target is
 // outside the top native modal dialog.
+// A cover's role and name are each cut at `textBound`, which the caller hands in. A cover with no
+// label and no dialog is named by its rendered text (`innerText`), never by text the page hides or
+// by a field's value, and one that is no HTML element by its tag alone.
 // When none of those refuses the target for its kind, the target is brought into view. For a
 // pointer kind the point the action would press is then tested in each of Playwright's alignments
 // in turn; an offset point only in an alignment that brings it into view, and one that none brings
@@ -35,6 +38,7 @@ export function readTargetState(
     kind?: 'pointer' | 'hover' | 'entry' | 'select' | 'focus'
     offset?: { x: number; y: number }
     generation?: { expected?: number; candidate: number; refused: boolean }
+    textBound: number
   },
 ) {
   let generation: number | null = null
@@ -217,12 +221,14 @@ export function readTargetState(
     return false
   }
   const ours = (el: Element) => el.closest('[data-agent-qa-internal]') !== null
-  const tidy = (text: string | null) => (text ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
+  const tidy = (text: string | null) =>
+    (text ?? '').replace(/\s+/g, ' ').trim().slice(0, args.textBound)
   const roleOf = (el: Element): string => {
     const explicit = el.getAttribute('role')?.trim().split(/\s+/)[0]
-    if (explicit) return explicit
+    if (explicit) return explicit.slice(0, args.textBound)
     return el.localName === 'dialog' ? 'dialog' : el.localName
   }
+  const shownText = (el: Element): string => (el instanceof HTMLElement ? tidy(el.innerText) : '')
   const labelOf = (el: Element): string => {
     const own = tidy(el.getAttribute('aria-label'))
     if (own) return own
@@ -404,7 +410,7 @@ export function readTargetState(
 
     const DIALOG = 'dialog, [role=dialog], [role=alertdialog]'
     // The dialog the hit is in, else a dialog it holds, else the nearest name the page states
-    // outright, else the hit's own text; the target's own label is named as itself.
+    // outright, else the text the hit shows; the target's own label is named as itself.
     const nameCover = (cover: Element) => {
       const label = ownLabelOf(cover)
       if (label) return { ...named(label, tidy(label.textContent)), ownLabel: true as const }
@@ -419,7 +425,7 @@ export function readTargetState(
           if (name) return named(node, name)
         }
       }
-      return named(cover, tidy(cover.textContent))
+      return named(cover, shownText(cover))
     }
     if ((hit === 'label' || hit === 'other') && judged?.cover) blocker = nameCover(judged.cover)
   } else if (textKind) {
@@ -490,9 +496,13 @@ export function readTargetState(
 // page is asked through the root chain from the iframe's side, with agent-qa's own elements left
 // out, as the target's own read asks it. Anything else there is named as that read names a cover.
 // A point outside this frame's view cannot be judged and answers null. It scrolls nothing.
-export function readFrameHit(frameElement: unknown, point: { x: number; y: number }) {
+export function readFrameHit(
+  frameElement: unknown,
+  args: { point: { x: number; y: number }; textBound: number },
+) {
   if (!(frameElement instanceof Element)) return null
   const el = frameElement
+  const { point } = args
   const style = window.getComputedStyle(el)
   const r = el.getBoundingClientRect()
   const at = {
@@ -528,10 +538,11 @@ export function readFrameHit(frameElement: unknown, point: { x: number; y: numbe
   if (found === el) return { hit: true, point: at }
   if (!found) return { hit: false, point: at }
 
-  const tidy = (text: string | null) => (text ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
+  const tidy = (text: string | null) =>
+    (text ?? '').replace(/\s+/g, ' ').trim().slice(0, args.textBound)
   const roleOf = (node: Element): string => {
     const explicit = node.getAttribute('role')?.trim().split(/\s+/)[0]
-    if (explicit) return explicit
+    if (explicit) return explicit.slice(0, args.textBound)
     return node.localName === 'dialog' ? 'dialog' : node.localName
   }
   const labelOf = (node: Element): string => {
@@ -546,7 +557,7 @@ export function readFrameHit(frameElement: unknown, point: { x: number; y: numbe
     name ? { role: roleOf(node), name } : { role: roleOf(node) }
   const DIALOG = 'dialog, [role=dialog], [role=alertdialog]'
   // The dialog the hit is in, else a dialog it holds, else the nearest name the page states
-  // outright, else the hit's own text.
+  // outright, else the text the hit shows.
   const nameCover = (cover: Element) => {
     for (let node: Element | null = cover; node; node = parentOf(node)) {
       if (node.matches(DIALOG)) return named(node, labelOf(node))
@@ -559,7 +570,7 @@ export function readFrameHit(frameElement: unknown, point: { x: number; y: numbe
         if (name) return named(node, name)
       }
     }
-    return named(cover, tidy(cover.textContent))
+    return named(cover, cover instanceof HTMLElement ? tidy(cover.innerText) : '')
   }
   return { hit: false, point: at, blocker: nameCover(found) }
 }

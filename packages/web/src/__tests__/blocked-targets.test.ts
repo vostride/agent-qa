@@ -2,7 +2,7 @@
 // real Chromium: what the adapter returns, what the page received and what the planner reads next.
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import type { Page } from 'playwright-core'
-import { createCtrlSession } from '@vostride/agent-qa-ctrl'
+import { SecretRedactor, SecretStore, createCtrlSession } from '@vostride/agent-qa-ctrl'
 import type { Planner, PlannerConfig, StepContext } from '@vostride/agent-qa-runner'
 import {
   readBindingOutcomeMeta,
@@ -328,6 +328,36 @@ describe('a pointer target changed after the observation, through the session', 
     expect(result.reason).toBe('stale-ref')
     expect('cause' in result ? result.cause : undefined).toBe('binding-lost')
     expect(result.staleBinding.observation.id).not.toBe(first.id)
+    expect(await pageEvents(web)).toEqual([])
+  }, 90_000)
+
+  it('a click on a button under a cover whose label holds a declared secret that straddles its 200th character is stored with the name masked and then cut, holding none of the secret', async () => {
+    const password = 'tulip-orbit-7731'
+    const filler = 'a'.repeat(190)
+    const web = await open(COVER_PAGE)
+    const session = createCtrlSession(web)
+    const first = await session.observe()
+    const go = refFor(first.state, 'button', 'Go')
+    await web.getPage()!.evaluate((label) => {
+      (globalThis as unknown as CoverPage).coverWith('alert', label)
+    }, `${filler}${password} is your password`)
+    const secretStore = new SecretStore({ PASSWORD: password })
+
+    const result = await session.dispatch({ type: 'click', ref: go } as Action, {
+      decidedBy: 'caller',
+      screen: first.state,
+      secretStore,
+      secretRedactor: new SecretRedactor(secretStore),
+    })
+
+    expect(result.status).toBe('refused')
+    expect('reason' in result ? result.reason : undefined).toBe('target-blocked')
+    expect(readBlockedTargetMeta(result.result)).toStrictEqual({
+      reason: 'covered',
+      ref: go,
+      inputSent: false,
+      blocker: { role: 'alert', name: `${filler}[secret:PA` },
+    })
     expect(await pageEvents(web)).toEqual([])
   }, 90_000)
 })
@@ -683,6 +713,46 @@ describe('what covers a pointer target, named', () => {
       ref: go,
       inputSent: false,
       blocker: { role: 'div' },
+    })
+    expect(await pageEvents(web)).toEqual([])
+  }, 90_000)
+
+  it('a click on a button under a cover with no label and no dialog is refused, naming the cover by the text the page shows and by none of its hidden child, script, style or field values', async () => {
+    const { web, go } = await goOn(BARE_COVER_PAGE)
+    await web.getPage()!.evaluate(() => {
+      (globalThis as unknown as BareCoverPage).coverWithHiddenParts()
+    })
+
+    const result = await web.execute({ type: 'click', ref: go })
+
+    expect(result.success).toBe(false)
+    expect(readBlockedTargetMeta(result)).toStrictEqual({
+      reason: 'covered',
+      ref: go,
+      inputSent: false,
+      blocker: { role: 'div', name: 'Loading your account' },
+    })
+    expect(await pageEvents(web)).toEqual([])
+  }, 90_000)
+
+  it("a click on a button under a cover whose label and role are longer than the page's bound comes back with each cut to its first 2 000 characters", async () => {
+    const letters = (count: number) =>
+      Array.from({ length: count }, (_, i) => String.fromCharCode(97 + (i % 26))).join('')
+    const role = letters(2_100)
+    const label = letters(2_100).toUpperCase()
+    const { web, go } = await goOn(COVER_PAGE)
+    await web.getPage()!.evaluate(([r, l]) => {
+      (globalThis as unknown as CoverPage).coverWith(r, l)
+    }, [role, label])
+
+    const result = await web.execute({ type: 'click', ref: go })
+
+    expect(result.success).toBe(false)
+    expect(readBlockedTargetMeta(result)).toStrictEqual({
+      reason: 'covered',
+      ref: go,
+      inputSent: false,
+      blocker: { role: role.slice(0, 2_000), name: label.slice(0, 2_000) },
     })
     expect(await pageEvents(web)).toEqual([])
   }, 90_000)
