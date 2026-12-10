@@ -1975,6 +1975,13 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
 
       case 'waitFor': {
         const timeout = action.timeoutMs
+        // Playwright reads a timeout of zero, or one that is no number, as no timeout at all.
+        if (!Number.isFinite(timeout) || timeout <= 0) {
+          return {
+            success: false,
+            error: 'waitFor: timeoutMs must be a finite number above 0. Nothing was waited for.',
+          }
+        }
         try {
           switch (action.on) {
             case 'text':
@@ -1992,7 +1999,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
               })
               break
             case 'selector':
-              await page.waitForSelector(action.selector, { timeout })
+              await page.waitForSelector(action.selector, { timeout, ...signalled })
               break
           }
         } catch (err) {
