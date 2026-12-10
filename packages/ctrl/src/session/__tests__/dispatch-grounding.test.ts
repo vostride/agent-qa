@@ -128,6 +128,33 @@ describe('the gate inside a dispatch', () => {
     expect(meter.calls).toBe(0)
   })
 
+  it("masks a declared secret in the gate's own message", async () => {
+    const secret = 'tulip-orbit-7731'
+    const secretRedactor = new SecretRedactor(new SecretStore({ PASSWORD: secret }))
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+    const ambiguous =
+      '2 elements match button "[secret:PASSWORD]" for tool "click"; the descriptor is ambiguous.'
+
+    const refused = await session.dispatch(
+      act({ type: 'click', target: { role: 'button', name: secret } }),
+      {
+        decidedBy: 'agent-qa-loop',
+        screen: screenWith(button('e1', secret), button('e2', secret)),
+        secretRedactor,
+      },
+    )
+
+    expect(refused).toStrictEqual({
+      status: 'refused',
+      reason: 'descriptor-ambiguous',
+      ...loop,
+      result: { success: false, error: ambiguous },
+      error: ambiguous,
+    })
+    expect(fake.calls).toStrictEqual([])
+  })
+
   it('refuses a target that names no element as unresolved', async () => {
     const fake = makeFakeAdapter()
     const session = createCtrlSession(fake.adapter)
