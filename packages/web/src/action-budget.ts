@@ -6,7 +6,7 @@
 import type { ActionResult, ExecuteOptions } from '@vostride/agent-qa-ctrl/adapter'
 import type { CutShortMeta } from '@vostride/agent-qa-schema'
 
-export interface CallOptions {
+interface CallOptions {
   timeout: number
   signal?: AbortSignal
 }

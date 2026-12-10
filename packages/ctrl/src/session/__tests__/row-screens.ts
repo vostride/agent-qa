@@ -19,7 +19,7 @@ function element(ref: string, role: string, name: string, extra: Partial<Element
   return built
 }
 
-export const TIMER_ROWS = ['Build web', 'Build api', 'Deploy docs'] as const
+const TIMER_ROWS = ['Build web', 'Build api', 'Deploy docs'] as const
 
 // One listitem per row, its text the row's words and the tick, holding one button; refs count
 // up from `first`, so the first row's button is `e${first + 1}`.
