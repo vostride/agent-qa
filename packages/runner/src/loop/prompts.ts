@@ -104,10 +104,22 @@ function stepLifecycleRules(): string {
    When stepFailed is true, do not provide an action. The step ends immediately with your reasoning as the failure message.`
 }
 
-function elementTargetingRules(): string {
+export const STATED_TARGET_PARAGRAPH = `   STATED TARGET: Every element action (click, tap, fill, select, hover, …) carries both \`ref\` and \`target\`. \`ref\` is the element's handle from the latest observation. \`target\` states the element you mean: its \`role\` and \`name\` as the observation shows them, plus \`row\`, words from its row's \` text: "…"\`, whenever the same label appears more than once on the screen. Example: three "Edit label" buttons, one per address; to edit the Elm Street address, state \`{ role: "button", name: "Edit label", row: "7 Elm Street" }\`. Before anything is sent, the system compares the two: a ref that is clearly a different element (another kind of control, an unrelated name, a different number, another row) is refused as target-mismatch and nothing happens, so re-observe and use the ref of the element you mean. With no confident ref, send \`target\` alone and the system grounds it against the current screen. NEVER send neither: an element action with no \`ref\` and no \`target\` cannot be grounded and is rejected. \`target\` never holds a position or index; to act on "the second" of identical controls, use that control's ref. Unlike elementDescription (pure logging), \`target\` is checked. After a grounding error or a target-mismatch, do NOT retry the identical call.`
+
+function elementTargetingRules(platform?: PromptPlatform): string {
+  if (platform === 'web') {
+    return `9. An element printed without a [ref=eN] tag cannot be acted on directly: the page gives it no size or takes no pointer input on it. Never invent a ref for it. Act on a parent or sibling that has a ref, such as the visible label or box that stands for a hidden native control. If no element with a ref can do what the step asks, set stepFailed with failureKind "infeasible".
+10. NEVER hallucinate a ref. A ref is a typed current-screen element handle from the observation, never a CSS selector, XPath, label, or guessed description. If an element appears in the observation without [ref=eN] (e.g. \`- menuitemradio "Chinese"\` with no ref), do NOT guess a ref number. Interact with a nearby ref'd element instead. If a tool offers elementDescription, use it only as optional disambiguation; it never replaces the ref. Common no-ref cases: dropdown options, shadow DOM content, canvas elements, dynamically inserted items.
+${STATED_TARGET_PARAGRAPH}
+11. RECOVERY RECIPE — when you need to interact with an element that has NO [ref=eN]:
+   Step 1: If the target has a ref but is off-screen, use scroll to bring it into view. Off-screen elements still have refs
+   Step 2: If no target ref exists, find a parent or sibling element that DOES have a [ref=eN] → interact with that ref instead
+   Step 3: If no element with a ref can do it (canvas, closed shadow roots, custom-drawn widgets), set stepFailed with failureKind "infeasible" and name the element that has no ref
+   Step 4: NEVER fabricate a ref like e481 — fabricated refs always fail with "element not found"`
+  }
   return `9. When an element is visible on screen but has no [ref=eN] tag, use tapCoordinate instead of inventing a ref. tapCoordinate requires x, y, and coordSpace. Read coordinates from the @(x,y WxH) bounding box annotations in the screen state, and read coordSpace from the coordinate header, typically [Viewport: WxH] => coordSpace "viewport". These coordinates are in the same space as the [Viewport: WxH] header — output your tapCoordinate/swipe/pinch coords in THIS space. Do NOT estimate coordinates visually from screenshots. To tap the center of an element at @(100,200 80x40), use tapCoordinate with x=140, y=220 and coordSpace "viewport".
 10. NEVER hallucinate a ref. A ref is a typed current-screen element handle from the observation, never a CSS selector, XPath, label, or guessed description. If an element appears in the observation without [ref=eN] (e.g. \`- menuitemradio "Chinese"\` with no ref), do NOT guess a ref number. Either use tapCoordinate with coordinates and coordSpace from the observation, or interact with a nearby ref'd element. If a tool offers elementDescription, use it only as optional disambiguation; it never replaces the ref or coordinates. Common no-ref cases: dropdown options, shadow DOM content, canvas elements, dynamically inserted items.
-   STATED TARGET: Every element action (click, tap, fill, select, hover, …) carries both \`ref\` and \`target\`. \`ref\` is the element's handle from the latest observation. \`target\` states the element you mean: its \`role\` and \`name\` as the observation shows them, plus \`row\`, words from its row's \` text: "…"\`, whenever the same label appears more than once on the screen. Example: three "Edit label" buttons, one per address; to edit the Elm Street address, state \`{ role: "button", name: "Edit label", row: "7 Elm Street" }\`. Before anything is sent, the system compares the two: a ref that is clearly a different element (another kind of control, an unrelated name, a different number, another row) is refused as target-mismatch and nothing happens, so re-observe and use the ref of the element you mean. With no confident ref, send \`target\` alone and the system grounds it against the current screen. NEVER send neither: an element action with no \`ref\` and no \`target\` cannot be grounded and is rejected. \`target\` never holds a position or index; to act on "the second" of identical controls, use that control's ref. Unlike elementDescription (pure logging), \`target\` is checked. After a grounding error or a target-mismatch, do NOT retry the identical call.
+${STATED_TARGET_PARAGRAPH}
 11. RECOVERY RECIPE — when you need to interact with an element that has NO [ref=eN]:
    Step 1: Check if the element has @(x,y WxH) bounds annotation → use tapCoordinate at the center (x + width/2, y + height/2) with coordSpace from the [Viewport: WxH] header
    Step 2: If the target has a ref but is off-screen, use scroll to bring it into view. Off-screen elements still have refs; do not switch to coordinates just because the target is outside the current viewport
@@ -190,7 +202,7 @@ function buildRules(platform?: PromptPlatform): string {
     scrollRules(),
     generalRules(),
     stepLifecycleRules(),
-    elementTargetingRules(),
+    elementTargetingRules(platform),
     assertionRules(),
     qaMindsetRules(platform),
     recoveryRules(),
