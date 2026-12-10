@@ -17,6 +17,7 @@ import type {
   ScreenState,
 } from '@vostride/agent-qa-schema'
 import type { ActionResult } from '../action-result.js'
+import type { BindingLane } from '../grounding/binding-proposal.js'
 import type { ConsoleLogEntry, NetworkLogEntry } from '../log-entries.js'
 import type {
   RemoteBrowserConfig,
@@ -81,6 +82,8 @@ export type FreshAttemptResult =
 export interface ExecuteOptions {
   remainingStepMs?: number
   abortSignal?: AbortSignal
+  // Set only for a lane whose stated row words name exactly one row of the planned screen.
+  statedRowWords?: Partial<Record<BindingLane, string>>
 }
 
 export interface PlatformAdapter<P extends Platform = Platform> {

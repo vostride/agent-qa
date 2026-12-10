@@ -1,6 +1,9 @@
 import type { Action, ElementInfo, ScreenState, TargetRefusalMeta } from '@vostride/agent-qa-schema'
 
+import type { ExecuteOptions } from '../adapter/platform.js'
+import { BINDING_LANES } from '../grounding/binding-proposal.js'
 import { groundActionPlan } from '../grounding/gate.js'
+import { statedRowWordsFor } from '../grounding/row-text.js'
 import {
   judgeStatedTarget,
   renderTargetMismatch,
@@ -16,8 +19,15 @@ import type { RoutedVerdict } from './dispatch.js'
 import { firstRef } from './stale-binding.js'
 import type { CtrlDispatchContext, CtrlRefusalReason } from './status.js'
 
+export type StatedRowWords = NonNullable<ExecuteOptions['statedRowWords']>
+
 export type Grounding =
-  | { kind: 'grounded'; action: Action; statedTargets?: StatedTargets }
+  | {
+      kind: 'grounded'
+      action: Action
+      statedTargets?: StatedTargets
+      statedRowWords?: StatedRowWords
+    }
   | { kind: 'refused'; verdict: RoutedVerdict }
 
 type GateRefusalReason = Extract<
@@ -93,7 +103,33 @@ export function groundBeforeDispatch(
       }
     }
   }
-  return { kind: 'grounded', action: grounded, ...(statedTargets ? { statedTargets } : {}) }
+  const statedRowWords = statedTargets
+    ? statedRowWordsOf(statedTargets, grounded, screen.elements)
+    : undefined
+  return {
+    kind: 'grounded',
+    action: grounded,
+    ...(statedTargets ? { statedTargets } : {}),
+    ...(statedRowWords ? { statedRowWords } : {}),
+  }
+}
+
+// Only the lanes whose words name exactly one row of the screen, and that row their element's own.
+function statedRowWordsOf(
+  statedTargets: StatedTargets,
+  action: Action,
+  elements: readonly ElementInfo[],
+): StatedRowWords | undefined {
+  const words: StatedRowWords = {}
+  for (const lane of BINDING_LANES) {
+    const ref: unknown = Reflect.get(action, lane)
+    if (typeof ref !== 'string') continue
+    const element = elements.find((candidate) => candidate.ref === ref)
+    if (element === undefined) continue
+    const used = statedRowWordsFor(element, elements, statedTargets[lane]?.row)
+    if (used !== undefined) words[lane] = used
+  }
+  return Object.keys(words).length > 0 ? words : undefined
 }
 
 const STATED_TARGET_LANES: readonly StatedTargetLane[] = ['ref', 'fromRef', 'toRef']

@@ -25,7 +25,8 @@ import {
   redactSecretValue,
   resolveSecretTemplatesInValue,
 } from '../secrets.js'
-import { groundBeforeDispatch } from './grounding.js'
+import type { StatedTargets } from '../grounding/stated-target.js'
+import { groundBeforeDispatch, type StatedRowWords } from './grounding.js'
 import type { IssueObservation } from './observe.js'
 import { takeOperationEvidence } from './operation-evidence.js'
 import { observeStaleBinding, staleBindingBlock } from './stale-binding.js'
@@ -92,6 +93,7 @@ async function send(
   adapter: PlatformAdapter,
   action: Action,
   context: CtrlDispatchContext,
+  statedRowWords?: StatedRowWords,
 ): Promise<Sent> {
   // A literal `[secret:NAME]` would type the placeholder text itself.
   const refusal = literalSecretMarkerRefusal(action)
@@ -139,6 +141,7 @@ async function send(
           ? { remainingStepMs: Math.max(0, Math.floor(deadline - performance.now())) }
           : {}),
         ...(context.signal ? { abortSignal: context.signal } : {}),
+        ...(statedRowWords ? { statedRowWords } : {}),
       }
       executed = await withAbort(adapter.execute(actionToExecute, executeOptions), context.signal)
       let recordingAnnotation: RecordingAnnotationWitness | undefined
@@ -191,9 +194,10 @@ async function send(
   return { verdict: { status: 'failed', result, error }, read }
 }
 
-// Before its one debit a dispatch runs the gate and the stated-target check, on the screen handed
-// in or else the session's latest observation, so their refusals are not debited; with neither,
-// nothing is grounded and the adapter's own check still runs. The debit's return value is not read.
+// Before its one debit a dispatch runs the gate, the stated-target check and the row decision, on
+// the screen handed in or else the session's latest observation, so their refusals are not debited;
+// with neither, nothing is grounded and the adapter's own check still runs. The stated targets it
+// judged are the ones its stale-binding arm proposes by. The debit's return value is not read.
 export async function dispatch(
   adapter: PlatformAdapter,
   action: Action,
@@ -205,14 +209,18 @@ export async function dispatch(
   const grounding = screen !== undefined ? groundBeforeDispatch(action, context, screen) : undefined
   let routed: RoutedVerdict
   let grounded = action
+  let statedTargets = context.statedTargets
   if (grounding?.kind === 'refused') {
     routed = grounding.verdict
   } else {
-    if (grounding !== undefined) grounded = grounding.action
+    if (grounding !== undefined) {
+      grounded = grounding.action
+      statedTargets = grounding.statedTargets
+    }
     context.meter?.tryDebitAction()
-    routed = await route(adapter, grounded, context)
+    routed = await route(adapter, grounded, context, grounding?.statedRowWords)
   }
-  const verdict = await withStaleBinding(adapter, grounded, context, routed, issue)
+  const verdict = await withStaleBinding(adapter, grounded, context, routed, issue, statedTargets)
   const mask = (value: string) => redactSecretValue(value, context.secretRedactor)
   const taken = takeOperationEvidence(verdict.result, mask, mask(action.type))
   return {
@@ -229,10 +237,11 @@ async function withStaleBinding(
   context: CtrlDispatchContext,
   routed: RoutedVerdict,
   issue: IssueObservation,
+  statedTargets: StatedTargets | undefined,
 ): Promise<CtrlDispatchVerdict> {
   if (!('bindingRef' in routed)) return routed
   const { bindingRef, outcome, ...refused } = routed
-  const staleBinding = await observeStaleBinding(adapter, action, context, issue)
+  const staleBinding = await observeStaleBinding(adapter, action, context, issue, statedTargets)
   const binding = staleBindingBlock(outcome, bindingRef, staleBinding.proposal)
   const result = { ...refused.result, metadata: { ...refused.result.metadata, binding } }
   if (outcome === 'ref-unresolved') {
@@ -258,6 +267,7 @@ type CoreHandler = (
   adapter: PlatformAdapter,
   action: Action,
   context: CtrlDispatchContext,
+  statedRowWords?: StatedRowWords,
 ) => Promise<RoutedVerdict>
 
 const CORE_HANDLERS: Record<CoreVerb, CoreHandler> = {
@@ -276,6 +286,7 @@ async function route(
   adapter: PlatformAdapter,
   action: Action,
   context: CtrlDispatchContext,
+  statedRowWords: StatedRowWords | undefined,
 ): Promise<RoutedVerdict> {
   // An action read back from a store can name a verb the catalog does not have.
   if (!Object.hasOwn(VERB_ROUTES, action.type)) {
@@ -287,12 +298,17 @@ async function route(
     case 'loop-only':
       return refuse('loop-only-verb', loopOnlyVerb(action.type))
     case 'core':
-      return await CORE_HANDLERS[action.type as CoreVerb](adapter, action, context)
+      return await CORE_HANDLERS[action.type as CoreVerb](
+        adapter,
+        action,
+        context,
+        statedRowWords,
+      )
     case 'adapter':
       if (action.type === 'openApp' && adapter.platform === 'web') {
         return refuse('verb-not-on-platform', OPEN_APP_ON_WEB)
       }
-      return await dispatchAction(adapter, action, context)
+      return await dispatchAction(adapter, action, context, statedRowWords)
   }
 }
 
@@ -302,6 +318,7 @@ async function dispatchAction(
   adapter: PlatformAdapter,
   action: Action,
   context: CtrlDispatchContext,
+  statedRowWords: StatedRowWords | undefined,
 ): Promise<RoutedVerdict> {
   const noop = context.screen !== undefined
     ? desiredStateSatisfied(action, context.screen, context.secretRedactor)
@@ -318,7 +335,7 @@ async function dispatchAction(
       },
     }
   }
-  return (await send(adapter, action, context)).verdict
+  return (await send(adapter, action, context, statedRowWords)).verdict
 }
 
 // The adapter reads once and the core compares; judged on the raw read, recorded masked.
@@ -326,8 +343,9 @@ async function dispatchAssertValue(
   adapter: PlatformAdapter,
   action: Action,
   context: CtrlDispatchContext,
+  statedRowWords?: StatedRowWords,
 ): Promise<RoutedVerdict> {
-  const sent = await send(adapter, action, context)
+  const sent = await send(adapter, action, context, statedRowWords)
   if (!sent.verdict.result.success) return sent.verdict
   const mask = (value: string) => redactSecretValue(value, context.secretRedactor)
   const av = action as { source?: unknown; expr?: unknown; op?: unknown }

@@ -6,6 +6,7 @@ import {
   proposeBinding,
   type BindingProposal,
 } from '../grounding/binding-proposal.js'
+import type { StatedTargets } from '../grounding/stated-target.js'
 import { redactSecretValue } from '../secrets.js'
 import type { CtrlStaleBindingVerdict } from './dispatch.js'
 import { observe, type IssueObservation } from './observe.js'
@@ -17,6 +18,7 @@ export async function observeStaleBinding(
   action: Action,
   context: CtrlDispatchContext,
   issue: IssueObservation,
+  statedTargets: StatedTargets | undefined,
 ): Promise<CtrlStaleBinding> {
   const asked = context.staleBindingObserve
   const observation = await observe(
@@ -30,7 +32,12 @@ export async function observeStaleBinding(
     },
     issue,
   )
-  const proposal = proposeBinding(action, context.screen?.elements, observation.state.elements)
+  const proposal = proposeBinding(
+    action,
+    context.screen?.elements,
+    observation.state.elements,
+    statedTargets,
+  )
   return { observation, proposal }
 }
 
@@ -66,7 +73,13 @@ export async function reportRefMiss(
   issue: IssueObservation,
 ): Promise<CtrlStaleBindingVerdict> {
   const error = redactSecretValue(miss.error, context.secretRedactor)
-  const staleBinding = await observeStaleBinding(adapter, action, context, issue)
+  const staleBinding = await observeStaleBinding(
+    adapter,
+    action,
+    context,
+    issue,
+    context.statedTargets,
+  )
   const missed = miss.ref !== undefined && miss.ref !== '' ? miss.ref : firstRef(action)
   const metadata = missed !== undefined
     ? {
