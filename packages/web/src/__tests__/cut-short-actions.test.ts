@@ -10,7 +10,12 @@ import { readCutShortMeta } from '@vostride/agent-qa-schema'
 import type { Action, ActionResult, Ref } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
 import { MOVING_PAGE, startHeldHandlerPage } from './fixtures/check-pages.js'
-import type { HeldHandlerPage, HeldPage, MovingPage } from './fixtures/check-pages.js'
+import type {
+  HeldFrameHostPage,
+  HeldHandlerPage,
+  HeldPage,
+  MovingPage,
+} from './fixtures/check-pages.js'
 import {
   act,
   refFor,
@@ -120,28 +125,47 @@ function abortingOnceExecuted(web: WebPlatformAdapter, controller: AbortControll
   })
 }
 
-async function openHeld(): Promise<{ web: WebPlatformAdapter; page: HeldHandlerPage }> {
+async function openHeld(
+  framed = false,
+): Promise<{ web: WebPlatformAdapter; page: HeldHandlerPage }> {
   const web = await launch()
   held = await startHeldHandlerPage()
-  await web.getPage()!.goto(held.url)
+  await web.getPage()!.goto(framed ? held.frameHostUrl : held.url)
   return { web, page: held }
 }
 
-// The page's log once it holds a click and two animation frames have passed after it.
-async function logOnceClicked(web: WebPlatformAdapter): Promise<string[]> {
-  return web.getPage()!.evaluate(() => new Promise<string[]>((resolve) => {
-    const page = globalThis as unknown as HeldPage & FramedPage
-    const wait = (): void => {
-      if (!page.__events.includes('click')) {
-        page.requestAnimationFrame(wait)
-        return
-      }
-      page.requestAnimationFrame(() => {
-        page.requestAnimationFrame(() => { resolve([...page.__events]) })
-      })
+const clickLogged = () => new Promise<string[]>((resolve) => {
+  const page = globalThis as unknown as HeldPage & FramedPage
+  const wait = (): void => {
+    if (!page.__events.includes('click')) {
+      page.requestAnimationFrame(wait)
+      return
     }
-    wait()
-  }))
+    page.requestAnimationFrame(() => {
+      page.requestAnimationFrame(() => { resolve([...page.__events]) })
+    })
+  }
+  wait()
+})
+
+// The page's log, or its iframe's, once it holds a click and two animation frames have passed
+// after it.
+async function logOnceClicked(web: WebPlatformAdapter, framed = false): Promise<string[]> {
+  const page = web.getPage()!
+  if (framed) return page.mainFrame().childFrames()[0].evaluate(clickLogged)
+  return page.evaluate(clickLogged)
+}
+
+// Observes, hovers "Go", a checked action whose read arms the input witness, then has the page
+// open the held document again, and observes once more.
+async function goAfterWrittenAgain(web: WebPlatformAdapter, framed: boolean): Promise<Ref> {
+  const first = refFor(await web.observe(), 'button', 'Go')
+  expect((await web.execute({ type: 'hover', ref: first })).success).toBe(true)
+  await web.getPage()!.evaluate((inFrame) => {
+    if (inFrame) (globalThis as unknown as HeldFrameHostPage).writeFrameAgain()
+    else (globalThis as unknown as HeldPage).writeAgain()
+  }, framed)
+  return refFor(await web.observe(), 'button', 'Go')
 }
 
 const ONE_CLICK = ['pointerdown', 'mousedown', 'mouseup', 'click']
@@ -341,6 +365,42 @@ describe('an action cut short while its handler holds', () => {
       .toContainEqual(readCutShortMeta(result))
     expect(result.error).toBe(unknown('click'))
     expect(await logOnceClicked(web)).toEqual(ONE_CLICK)
+  })
+
+  it('a click aborted while its handler holds, after an earlier checked action and a page that opened its document again, reads by abort with input that is not none, and the page then records exactly one click', async () => {
+    const { web, page } = await openHeld()
+    const go = await goAfterWrittenAgain(web, false)
+    const controller = new AbortController()
+
+    const pending = web.execute({ type: 'click', ref: go }, { abortSignal: controller.signal })
+    await page.handlerEntered()
+    controller.abort()
+    page.releaseHandler()
+    const result = await pending
+
+    expect(result.success).toBe(false)
+    expect([{ by: 'abort', input: 'sent' }, { by: 'abort', input: 'unknown' }])
+      .toContainEqual(readCutShortMeta(result))
+    expect(result.error).toBe(unknown('click'))
+    expect(await logOnceClicked(web)).toEqual(ONE_CLICK)
+  })
+
+  it('a click aborted while its handler holds, inside an iframe whose parent wrote its document again after an earlier checked action, reads by abort with input that is not none, and the iframe then records exactly one click', async () => {
+    const { web, page } = await openHeld(true)
+    const go = await goAfterWrittenAgain(web, true)
+    const controller = new AbortController()
+
+    const pending = web.execute({ type: 'click', ref: go }, { abortSignal: controller.signal })
+    await page.handlerEntered()
+    controller.abort()
+    page.releaseHandler()
+    const result = await pending
+
+    expect(result.success).toBe(false)
+    expect([{ by: 'abort', input: 'sent' }, { by: 'abort', input: 'unknown' }])
+      .toContainEqual(readCutShortMeta(result))
+    expect(result.error).toBe(unknown('click'))
+    expect(await logOnceClicked(web, true)).toEqual(ONE_CLICK)
   })
 
   it('a click aborted while its handler holds is an unknown outcome through the session', async () => {

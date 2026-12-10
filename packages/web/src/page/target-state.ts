@@ -24,8 +24,10 @@
 // same origin. `origin` is where its frame's viewport starts in the top frame's, or null when a
 // parent frame of another origin hides it.
 // A read that gets this far arms the input witness on its frame's window and says so in `witness`:
-// capture-phase passive listeners that only count, added once per document, with the count kept
-// under a symbol as a property that is not enumerable and set to zero on each arm.
+// capture-phase passive listeners that only count. The count and its one counting function are kept
+// under a symbol as a property that is not enumerable. Each arm registers that function again, which
+// the browser keeps as one listener and restores after `document.open()` removed it, and sets the
+// count to zero.
 export function readTargetState(
   target: unknown,
   args: {
@@ -443,26 +445,28 @@ export function readTargetState(
   let witness = false
   try {
     const key = Symbol.for('agent-qa.input-witness')
-    const held = Object.getOwnPropertyDescriptor(window, key)
-    if (held === undefined) {
-      const counter = { count: 0 }
-      Object.defineProperty(window, key, { value: counter, configurable: true })
-      const count = () => {
-        counter.count += 1
+    if (Object.getOwnPropertyDescriptor(window, key) === undefined) {
+      const made = {
+        count: 0,
+        tally: () => {
+          made.count += 1
+        },
       }
-      const INPUT_EVENTS = [
-        'pointermove', 'mousemove', 'pointerdown', 'mousedown', 'mouseup', 'click', 'dblclick',
-        'contextmenu', 'keydown', 'keyup', 'beforeinput', 'input', 'change', 'focusin',
-      ]
-      for (const type of INPUT_EVENTS) {
-        window.addEventListener(type, count, { capture: true, passive: true })
+      Object.defineProperty(window, key, { value: made, configurable: true })
+    }
+    const counter: unknown = Object.getOwnPropertyDescriptor(window, key)?.value
+    if (counter && typeof counter === 'object') {
+      const tally: unknown = Reflect.get(counter, 'tally')
+      if (typeof tally === 'function' && typeof Reflect.get(counter, 'count') === 'number') {
+        const INPUT_EVENTS = [
+          'pointermove', 'mousemove', 'pointerdown', 'mousedown', 'mouseup', 'click', 'dblclick',
+          'contextmenu', 'keydown', 'keyup', 'beforeinput', 'input', 'change', 'focusin',
+        ]
+        for (const type of INPUT_EVENTS) {
+          window.addEventListener(type, tally as EventListener, { capture: true, passive: true })
+        }
+        witness = Reflect.set(counter, 'count', 0)
       }
-      witness = true
-    } else {
-      const counter: unknown = held.value
-      witness = !!counter && typeof counter === 'object'
-        && typeof Reflect.get(counter, 'count') === 'number'
-        && Reflect.set(counter, 'count', 0)
     }
   } catch {
     // A window that takes no new property has no witness.
