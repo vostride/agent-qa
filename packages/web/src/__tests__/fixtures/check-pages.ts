@@ -388,11 +388,38 @@ export const STACKED_MODALS_PAGE = entryPage(
   window.openTheSecond = () => { document.getElementById('second').showModal() }`,
 )
 
-// A "Note" field below the fold, with a page taller than the view above and below it.
+// A "Note" field, a "Memo" field holding "abc", a "Size" select on "Small" and a "Total due"
+// heading below the fold, with a page taller than the view above and below them.
 export const FIELD_BELOW_THE_FOLD_PAGE = entryPage(
   '.tall{height:1500px}',
-  `<div class="tall"></div><label>Note <input id="note" value=""></label><div class="tall"></div>`,
+  `<div class="tall"></div><label>Note <input id="note" value=""></label>
+  <label>Memo <input id="memo" value="abc"></label>
+  <label>Size <select id="size"><option>Small</option><option>Large</option></select></label>
+  <h2>Total due</h2><div class="tall"></div>`,
   '',
+)
+
+export interface ModalBelowTheFoldPage extends EntryPage {
+  openTheNativeDialog: () => void
+  openTheAriaDialog: () => void
+}
+
+// A "Note" field below the fold, with a native dialog "Edit profile" that holds an "Inside name"
+// field. `openTheNativeDialog` shows that dialog as a modal; `openTheAriaDialog` puts a backdrop
+// over the whole view and an `aria-modal` dialog "Edit profile" in it.
+export const FIELD_BELOW_THE_FOLD_AND_A_MODAL_PAGE = entryPage(
+  '.tall{height:1500px}',
+  `<div class="tall"></div><label>Note <input id="note" value=""></label><div class="tall"></div>
+  <dialog id="dlg" aria-label="Edit profile"><label>Inside name <input id="inside" value=""></label></dialog>`,
+  `window.openTheNativeDialog = () => { document.getElementById('dlg').showModal() }
+  window.openTheAriaDialog = () => {
+    const layer = document.createElement('div')
+    layer.innerHTML = '<div style="position:fixed;inset:0;background:rgba(0,0,0,.4)"></div>'
+      + '<div role="dialog" aria-modal="true" aria-label="Edit profile" '
+      + 'style="position:fixed;left:400px;top:120px;width:420px;height:260px;background:#fff">'
+      + '<label>Dialog name <input id="dialog-name" value=""></label></div>'
+    document.body.append(layer)
+  }`,
 )
 
 // Four fields each holding "abc": a plain "Plain" input, a "Notes" textarea, a "Middle" input whose
