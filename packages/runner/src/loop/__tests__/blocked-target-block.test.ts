@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
 import type { BlockedTargetMeta, BlockedTargetReason, ScreenState } from '@vostride/agent-qa-schema'
 
-import { renderBlockedTargetBlock } from '../blocked-target.js'
+import { renderBlockedTargetBlock, renderOutcomeUnknownBlock } from '../blocked-target.js'
 import { composeTurnMessages } from '../prompts.js'
 import type { StepContext } from '../types.js'
 import { buildAgentScreenState } from './screen-fixtures.js'
@@ -194,6 +194,28 @@ describe('what the planner is told after a blocked target', () => {
 
   it('composes the block as its own message after a blank line', () => {
     const notice = block('covered', { blocker: { role: 'dialog', name: 'Cookie preferences' } })
+    const screen = makeScreen()
+
+    const withNotice = composeTurnMessages(makeContext({ actionNotice: notice }), screen)
+    const without = composeTurnMessages(makeContext(), screen)
+
+    expect(withNotice).toStrictEqual([{ role: 'user', content: `\n${notice}` }, ...without])
+  })
+})
+
+describe('what the planner is told after an action whose outcome is not known', () => {
+  it('says the outcome is not known, in two lines with the sub-action number', () => {
+    expect(renderOutcomeUnknownBlock({ subActionNumber: 3 })).toBe(
+      [
+        'THE OUTCOME OF THE LAST ACTION IS NOT KNOWN.',
+        'Sub-action 3 ran out of time after input may have reached the page. Whether it took '
+          + 'effect is not known.',
+      ].join('\n'),
+    )
+  })
+
+  it('composes the block as its own message after a blank line', () => {
+    const notice = renderOutcomeUnknownBlock({ subActionNumber: 1 })
     const screen = makeScreen()
 
     const withNotice = composeTurnMessages(makeContext({ actionNotice: notice }), screen)

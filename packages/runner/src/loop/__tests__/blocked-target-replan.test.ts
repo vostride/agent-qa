@@ -468,3 +468,126 @@ describe('a step whose target keeps being refused as blocked', () => {
     expect(step.evidence?.limitUsage).toMatchObject({ actionsUsed: 2, planningCallsUsed: 2 })
   })
 })
+
+const UNKNOWN_LINES = (subAction: number) => [
+  'THE OUTCOME OF THE LAST ACTION IS NOT KNOWN.',
+  `Sub-action ${subAction} ran out of time after input may have reached the page. Whether it took `
+    + 'effect is not known.',
+].join('\n')
+
+const outcomeUnknown = (): ActionResult => ({
+  success: false,
+  error: 'outcome-unknown: the click was cut short after input may have reached the page; whether '
+    + 'it took effect is not known',
+  metadata: { cutShort: { by: 'timeout', input: 'sent' } },
+})
+
+describe('a live action whose outcome is not known', () => {
+  it('hands the next turn the block alone, and the step goes on from the next observation', async () => {
+    const adapter = adapterBySends([DRAFT, DRAFT, SAVED], [outcomeUnknown()])
+    const planner = recordingPlanner([CLICK_SAVE, CLICK_SAVE])
+    const screens: (string | undefined)[] = []
+    const watched: Planner = {
+      async plan(step, screenState, context) {
+        screens.push(screenState.url)
+        return planner.plan(step, screenState, context)
+      },
+    }
+
+    const step = await executeStep(
+      'Save the draft',
+      makeLoopPorts({ adapter, planner: watched, verifier: makeVerifier() }),
+      makeStepContext({ stepInstruction: 'Save the draft' }),
+    )
+
+    const replan = planner.contexts[1]!
+    expect(replan.actionNotice).toBe(UNKNOWN_LINES(1))
+    expect(replan.failureContext).toBeUndefined()
+    expect(replan.staleBinding).toBeUndefined()
+    expect(screens).toEqual(['https://notes.test/draft', 'https://notes.test/draft'])
+    const [unknown, saved] = step.evidence!.subActions
+    expect(unknown.result).toMatchObject({ success: false, error: outcomeUnknown().error })
+    expect(saved.result.success).toBe(true)
+    expect(step.status).toBe('passed')
+    expect(adapter.executed).toHaveLength(2)
+  })
+
+  it('hands the next turn the failure context, and no notice, for a timeout with no block', async () => {
+    const error = 'page.goto: Timeout 30000ms exceeded.'
+    const navigate = makeActionPlan({
+      reasoning: 'Open the draft',
+      action: { type: 'navigate', url: 'https://notes.test/draft' },
+      stepComplete: true,
+    })
+    const adapter = adapterBySends([DRAFT, DRAFT, SAVED], [{ success: false, error }])
+    const planner = recordingPlanner([navigate, CLICK_SAVE])
+
+    const step = await executeStep(
+      'Save the draft',
+      makeLoopPorts({ adapter, planner, verifier: makeVerifier() }),
+      makeStepContext({ stepInstruction: 'Save the draft' }),
+    )
+
+    const replan = planner.contexts[1]!
+    expect(replan.failureContext).toBe(
+      `Sub-action 1 failed: ${error}\n`
+        + `Failed action: ${JSON.stringify(navigate.action)}\n`
+        + 'Adapt your approach — try a different element or strategy.',
+    )
+    expect(replan.actionNotice).toBeUndefined()
+    expect(step.status).toBe('passed')
+  })
+})
+
+describe('a saved path whose replayed action has an unknown outcome', () => {
+  it('invalidates the cached key, and the step that then passes reads healed', async () => {
+    const { cache, key } = await savedDraftPath()
+    const planner = recordingPlanner([CLICK_SAVE])
+    const adapter = adapterBySends([DRAFT, DRAFT, SAVED], [outcomeUnknown()])
+
+    const step = await runStep({ cache, adapter, planner })
+
+    expect(step.status).toBe('passed')
+    expect(cache.invalidated).toEqual([key])
+    expect(planner.contexts[0]!.actionNotice).toBe(UNKNOWN_LINES(1))
+    expect(planner.contexts[0]!.failureContext).toBeUndefined()
+    expect(step.evidence!.selfHeal).toBeDefined()
+    expect(outcomeOf(step)).toBe('healed')
+  })
+
+  it('aborts a procedure replay, and the next turn is planned live', async () => {
+    const adapter = adapterBySends([INVOICE_LIST, INVOICE_LIST, INVOICE_OPEN], [outcomeUnknown()])
+    const planner = recordingPlanner([
+      makeActionPlan({
+        reasoning: 'Open the invoice',
+        action: { type: 'click', ref: 'e1' },
+        stepComplete: true,
+      }),
+    ])
+    const flowCell: { carry?: ProcedureFlowCarry } = {}
+
+    const step = await executeStep(
+      'Open invoice 947',
+      makeLoopPorts({
+        adapter,
+        planner,
+        verifier: makeVerifier(),
+        knowledgeReader: procedureReader(BODY),
+        procedureFlow: flowCell,
+      }),
+      makeStepContext({ stepInstruction: 'Open invoice 947', testName: 'open an invoice' }),
+    )
+
+    expect(step.status).toBe('passed')
+    const [unknown, live] = step.evidence!.subActions
+    expect(unknown.plan).toBe('Replayed from procedure: Open invoice 947')
+    expect(live.plan).toBe('Open the invoice')
+    expect(step.evidence!.planSource).toMatchObject({
+      kind: 'procedure-replay',
+      guard: { executionFailure: { procedureStepIndex: 0 } },
+    })
+    expect(flowCell.carry).toBeUndefined()
+    expect(planner.contexts[0]!.actionNotice).toBe(UNKNOWN_LINES(1))
+    expect(outcomeOf(step)).toBe('healed')
+  })
+})

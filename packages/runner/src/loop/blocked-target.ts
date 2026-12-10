@@ -72,3 +72,16 @@ export function renderBlockedTargetBlock(input: BlockedTargetBlockInput): string
   if (scrolled === true) lines.push('The page was scrolled to bring the element into view.')
   return lines.join('\n')
 }
+
+export interface OutcomeUnknownBlockInput {
+  subActionNumber: number
+}
+
+// Never under the failure heading: the input may have landed, so it gives the reason and no advice.
+export function renderOutcomeUnknownBlock(input: OutcomeUnknownBlockInput): string {
+  return [
+    'THE OUTCOME OF THE LAST ACTION IS NOT KNOWN.',
+    `Sub-action ${input.subActionNumber} ran out of time after input may have reached the page. `
+      + 'Whether it took effect is not known.',
+  ].join('\n')
+}
