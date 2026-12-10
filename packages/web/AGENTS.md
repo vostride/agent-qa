@@ -54,8 +54,9 @@ session's entry, its page and attempt, one re-capture, the frame's generation
 read after it, then role, tidied name and row; a scroll's container gets all
 but the last. The row is compared by the stated row words the core hands in for
 that lane (`ExecuteOptions.statedRowWords`), which the current row must hold,
-an unknown row being a change, and whole otherwise; a changed row's block
-carries the row text as observed and as it is now. For a verb the check reads,
+an unknown row being a change, and whole otherwise; words with no word in them
+are no words, and the whole row is compared. A changed row's block carries the
+row text as observed and as it is now. For a verb the check reads,
 the target's live state is then read once through the ref by
 `src/page/target-state.ts`, in the target's own frame. For a target inside an
 iframe that is the same read that gives the frame's generation, and it returns
@@ -76,6 +77,12 @@ The reason is the first that holds of hidden, inert, disabled, read-only,
 outside-modal and covered. A file upload, a copy and a scroll's container get
 the binding check only.
 
+The role check is made before the binding check and the live read, on the role
+of the session's entry: an action its target's role refuses, such as a fill on
+a button, gets the binding check only, so nothing is read live, scrolled or
+armed for it. A ref that is not confirmed still comes back as its binding
+refusal, and the role's sentence is returned after every lane's binding check.
+
 Hidden is Playwright's meaning: `checkVisibility()`, a computed `visibility` of
 `visible` and a box with width and height. Opacity is never read. A target
 hidden after the observation never reaches the live read: the re-capture issues
@@ -87,13 +94,27 @@ re-capture and the read.
 A pointer or hover target is tested at the point the action would press,
 rounded to whole pixels, after it is brought into view and in each of the
 alignments Playwright's own click tries (as it stands, then `end`, `center` and
-`start`); the first where nothing covers it is kept. The target or anything
-inside it passes; anything else covers it, the target's own label included, and
-agent-qa's `[data-agent-qa-internal]` elements are left out. A pointer target
-inside an iframe is then tested in each parent frame, on its iframe element
-(`readFrameHit`). Text entry, select and focus are refused under `inert` and
-outside an open modal dialog, native or `aria-modal`, and have no other cover
-test: a toast, a sticky header or a floating label never refuses a fill.
+`start`); the first where nothing covers it is kept. A point given by the
+action's offset is judged only in an alignment that brings it inside the view;
+when none does it is left unjudged: nothing is refused, no parent frame is
+asked, and Playwright scrolls to the point and runs its own hit test. The target
+or anything inside it passes; anything else covers it, the target's own label
+included, and agent-qa's `[data-agent-qa-internal]` elements are left out. A
+pointer target inside an iframe is then tested in each parent frame, on its
+iframe element (`readFrameHit`). Text entry, select and focus are refused under
+`inert` and outside an open modal dialog, native or `aria-modal`, and have no
+other cover test: a toast, a sticky header or a floating label never refuses a
+fill.
+
+What covers a target is named by the dialog the hit is in, else a dialog the
+hit holds, else the nearest name the page states (`aria-label` or
+`aria-labelledby`), else the text the page shows (`innerText`), so hidden text,
+script and style text and field values stay out of it; the target's own label
+is named as itself, and a cover that is no HTML element has a role and no name.
+The page returns no more than 2 000 characters of a cover's name or role
+(`PAGE_TEXT_BOUND` in `src/target-check.ts`, handed to the page as an argument
+and applied again in Node), and nothing cuts either to what is stored before
+the core has masked it.
 
 The check waits for nothing and retries nothing; Playwright's own wait inside
 the action, within its bound, is the backstop. A blocked target is a typed block
@@ -101,30 +122,36 @@ the action, within its bound, is the backstop. A blocked target is a typed block
 the dialog it is outside), never a binding outcome, and its sentence holds no
 app text. The check brings the target of every verb it checks into view, a
 fill, a clear, a select, a focus and a paste as a pointer verb, and reports the
-scroll under `targetScrolled` on a success, a refusal and a cut-short action
-alike; a file upload and a copy are not scrolled by it. A result's box is where
-the element was when the input was sent.
+scroll under `targetScrolled` on a success, a refusal, a failed action and a
+cut-short action alike; a file upload and a copy are not scrolled by it. A
+result's box is where the element was when the input was sent.
 
 Every Playwright call an action makes takes its options from
 `src/action-budget.ts`: the smaller of `ACTION_TIMEOUT_MS` (30 s) and what is
 left of the step, never zero, with the step's abort signal. A spent budget makes
 no call. The navigations, `waitForUrl`, `waitFor` and the scroll helper's read
-keep their own timeouts. A cut-short call is told by its type and the signal,
-never by its text, and comes back with the block `cutShort`. A timeout is a
-cut-short call only for a verb the check arms the witness for: a navigation, an
-explicit wait, a tab action, a copy or a file upload that runs out fails as it
-did, with its own message, and one aborted in flight reads unknown. A budget
-spent before an action's first call that can send input is cut short before
-input, and unknown is kept for a compound cut between two of its calls. After an
-aborted call the failure path takes no screenshot and reads no box.
+keep their own timeouts. An explicit wait whose `timeoutMs` is not a finite
+number above zero is refused before any page call, and a selector wait takes
+the step's signal as the text waits do. A cut-short call is told by its type
+and the signal, never by its text, and comes back with the block `cutShort`. A
+timeout is a cut-short call only for a verb the check arms the witness for: a
+navigation, an explicit wait, a tab action, a copy or a file upload that runs
+out fails as it did, with its own message, and one aborted in flight reads
+unknown. A budget spent before an action's first call that can send input is
+cut short before input, and unknown is kept for a compound cut between two of
+its calls. After an aborted call the failure path takes no screenshot and reads
+no box. After any other failure the screenshot and the box read take the
+budget's options, the signal included, and are not made when nothing is left.
 
 The live read arms the input witness on the target's frame's window:
 capture-phase passive listeners for pointer, mouse, key, `beforeinput`, `input`,
 `change` and `focusin` events that only count, and never prevent, stop or change
 an event. The count is kept in a small object under
-`Symbol.for('agent-qa.input-witness')`, as a property that is not enumerable; an
-arm resets it and adds no second set of listeners, and nothing removes them. It
-is read only after an abort or a timeout, by `src/page/input-witness.ts` through
+`Symbol.for('agent-qa.input-witness')`, as a property that is not enumerable,
+with its one counting function. Each arm sets the count to zero and registers
+that same function again, so the listeners are there after a `document.open()`
+removed them; the browser keeps one set, and agent-qa removes none. It is read
+only after an abort or a timeout, by `src/page/input-witness.ts` through
 the ref within `WITNESS_READ_TIMEOUT_MS` (1 s). An abort with nothing counted is
 cancelled before input, and a timeout with nothing counted fails with
 Playwright's message; anything counted, or a witness that cannot be read, is an
