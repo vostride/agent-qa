@@ -44,6 +44,11 @@ function readBlocker(raw: unknown): BlockedTargetMeta['blocker'] | undefined {
   }
 }
 
+// Whether the check scrolled the page to reach the target, on a success or a refusal alike.
+export function readTargetScrolled(result?: { metadata?: Record<string, unknown> }): boolean {
+  return result?.metadata?.['targetScrolled'] === true
+}
+
 // Narrows field by field; a hand-edited or partial block reads as undefined.
 export function readBlockedTargetMeta(
   result?: { metadata?: Record<string, unknown> },

@@ -3,11 +3,30 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createCtrlSession } from '@vostride/agent-qa-ctrl'
 import type { Planner, PlannerConfig, StepContext } from '@vostride/agent-qa-runner'
-import { readBindingOutcomeMeta, readBlockedTargetMeta } from '@vostride/agent-qa-schema'
+import {
+  readBindingOutcomeMeta,
+  readBlockedTargetMeta,
+  readTargetScrolled,
+} from '@vostride/agent-qa-schema'
 import type { Action, Ref } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
-import { PAY_PAGE, SEND_PAGE } from './fixtures/check-pages.js'
-import type { PayPage, SendPage } from './fixtures/check-pages.js'
+import {
+  BELOW_THE_FOLD_PAGE,
+  COVER_PAGE,
+  FIXED_HEADER_PAGE,
+  MODAL_PAGE,
+  PAY_PAGE,
+  SCROLLER_PAGE,
+  SEND_PAGE,
+} from './fixtures/check-pages.js'
+import type {
+  CoverPage,
+  FixedHeaderPage,
+  ModalPage,
+  PayPage,
+  ScrollPage,
+  SendPage,
+} from './fixtures/check-pages.js'
 import {
   act,
   changingBeforeDispatch,
@@ -273,6 +292,128 @@ describe('a pointer target changed after the observation, through the session', 
     expect(result.reason).toBe('stale-ref')
     expect('cause' in result ? result.cause : undefined).toBe('binding-lost')
     expect(result.staleBinding.observation.id).not.toBe(first.id)
+    expect(await pageEvents(web)).toEqual([])
+  }, 90_000)
+})
+
+async function offsets(web: WebPlatformAdapter) {
+  return web.getPage()!.evaluate(() => (globalThis as unknown as ScrollPage).offsets())
+}
+
+async function goOn(html: string): Promise<{ web: WebPlatformAdapter; go: Ref }> {
+  const web = await open(html)
+  return { web, go: refFor(await web.observe(), 'button', 'Go') }
+}
+
+describe('a pointer target the check tests at the point the action would press', () => {
+  it('a click on a button a fixed cover was put over after the observation is refused as covered, naming the cover, and the page receives nothing', async () => {
+    const { web, go } = await goOn(COVER_PAGE)
+    await web.getPage()!.evaluate(() => { (globalThis as unknown as CoverPage).coverTheView() })
+
+    const result = await web.execute({ type: 'click', ref: go })
+
+    expect(result.success).toBe(false)
+    expect(result.error).toBe(
+      `target-covered: ref ${go} — another element covers the point the action would press; `
+        + 'nothing was sent',
+    )
+    expect(readBlockedTargetMeta(result)).toStrictEqual({
+      reason: 'covered',
+      ref: go,
+      inputSent: false,
+      blocker: { role: 'alert', name: 'Session expired' },
+    })
+    expect(readTargetScrolled(result)).toBe(false)
+    expect(await pageEvents(web)).toEqual([])
+  }, 90_000)
+
+  it('a hover on a button a fixed cover was put over after the observation is refused as covered, and the page receives nothing', async () => {
+    const { web, go } = await goOn(COVER_PAGE)
+    await web.getPage()!.evaluate(() => { (globalThis as unknown as CoverPage).coverTheView() })
+
+    const result = await web.execute({ type: 'hover', ref: go })
+
+    expect(result.success).toBe(false)
+    expect(readBlockedTargetMeta(result)).toMatchObject({ reason: 'covered', ref: go })
+    expect(await pageEvents(web)).toEqual([])
+  }, 90_000)
+
+  it('a click on a button in the view with nothing on top is sent, and the result reports no scroll', async () => {
+    const { web, go } = await goOn(COVER_PAGE)
+
+    const result = await web.execute({ type: 'click', ref: go })
+
+    expect(result.success).toBe(true)
+    expect(readTargetScrolled(result)).toBe(false)
+    expect(await pageEvents(web)).toContain('click go')
+    expect(await offsets(web)).toEqual({ window: [0, 0], scroller: null })
+  }, 90_000)
+
+  it('a click on a button below the fold is sent after the check scrolled it into view, and lands on the button', async () => {
+    const { web, go } = await goOn(BELOW_THE_FOLD_PAGE)
+
+    const result = await web.execute({ type: 'click', ref: go })
+
+    expect(result.success).toBe(true)
+    expect(readTargetScrolled(result)).toBe(true)
+    expect(await pageEvents(web)).toContain('click go')
+    const after = await offsets(web)
+    expect(after.window[1]).toBeGreaterThan(0)
+    const page = web.getPage()!
+    const box = await page.locator('#go').boundingBox()
+    expect(result.boundingBox).toEqual(box)
+    expect(result.coordinates).toEqual({ x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 })
+  }, 90_000)
+
+  it('a click on a button inside a scroller, out of its view, is sent and reports the scroll though the window did not move', async () => {
+    const { web, go } = await goOn(SCROLLER_PAGE)
+
+    const result = await web.execute({ type: 'click', ref: go })
+
+    expect(result.success).toBe(true)
+    expect(readTargetScrolled(result)).toBe(true)
+    expect(await pageEvents(web)).toContain('click go')
+    const after = await offsets(web)
+    expect(after.window).toEqual([0, 0])
+    expect(after.scroller![1]).toBeGreaterThan(0)
+  }, 90_000)
+
+  it('a click on a button behind a fixed header inside the view is sent once an alignment moved it out, and reports the scroll', async () => {
+    const web = await open(FIXED_HEADER_PAGE)
+    await web.getPage()!.evaluate(() => {
+      (globalThis as unknown as FixedHeaderPage).scrollUnderTheHeader()
+    })
+    const go = refFor(await web.observe(), 'button', 'Go')
+    const before = await offsets(web)
+
+    const result = await web.execute({ type: 'click', ref: go })
+
+    expect(result.success).toBe(true)
+    expect(readTargetScrolled(result)).toBe(true)
+    expect(await pageEvents(web)).toContain('click go')
+    expect(await offsets(web)).not.toEqual(before)
+  }, 90_000)
+
+  it('a click on a button under a modal backdrop is refused as covered after every alignment, naming the dialog, and says the page was scrolled', async () => {
+    const { web, go } = await goOn(MODAL_PAGE)
+    await web.getPage()!.evaluate(() => { (globalThis as unknown as ModalPage).openTheModal() })
+    const before = await offsets(web)
+
+    const result = await web.execute({ type: 'click', ref: go })
+
+    expect(result.success).toBe(false)
+    expect(await offsets(web)).not.toEqual(before)
+    expect(result.error).toBe(
+      `target-covered: ref ${go} — another element covers the point the action would press; `
+        + 'nothing was sent, and the page was scrolled to reach it',
+    )
+    expect(readBlockedTargetMeta(result)).toStrictEqual({
+      reason: 'covered',
+      ref: go,
+      inputSent: false,
+      blocker: { role: 'dialog', name: 'Confirm delete' },
+    })
+    expect(readTargetScrolled(result)).toBe(true)
     expect(await pageEvents(web)).toEqual([])
   }, 90_000)
 })

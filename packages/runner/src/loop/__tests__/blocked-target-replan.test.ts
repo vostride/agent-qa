@@ -228,6 +228,39 @@ describe('a live action the adapter refuses as blocked', () => {
     expect(replan.subActionHistory!.map((entry) => entry.result)).toEqual(['success', 'refused'])
     expect(adapter.executed).toHaveLength(3)
   })
+
+  it('tells the turn after a refusal that scrolled that the page was scrolled', async () => {
+    const scrolled = covered('e2')
+    const refusal: ActionResult = {
+      ...scrolled,
+      error: scrolled.error!.replace(
+        /nothing was sent$/,
+        'nothing was sent, and the page was scrolled to reach it',
+      ),
+      metadata: { ...scrolled.metadata, targetScrolled: true },
+    }
+    const adapter = adapterBySends([DRAFT, DRAFT, SAVED], [refusal])
+    const planner = recordingPlanner([CLICK_SAVE, CLICK_SAVE])
+
+    const step = await executeStep(
+      'Save the draft',
+      makeLoopPorts({ adapter, planner, verifier: makeVerifier() }),
+      makeStepContext({ stepInstruction: 'Save the draft' }),
+    )
+
+    expect(step.status).toBe('passed')
+    expect(planner.contexts[1]!.actionNotice).toBe(
+      [
+        HEADING,
+        'Sub-action 1 named ref e2. Another element covers the point the action would press.',
+        'What covers it:',
+        APP_OBSERVED_DATA_OPEN,
+        'dialog "Cookie settings"',
+        APP_OBSERVED_DATA_CLOSE,
+        'The page was scrolled to bring the element into view.',
+      ].join('\n'),
+    )
+  })
 })
 
 async function savedDraftPath() {

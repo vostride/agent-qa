@@ -11,6 +11,7 @@ import {
   parseProcedureBody,
   procedureSourceBinding,
   readBlockedTargetMeta,
+  readTargetScrolled,
   servingRecordMetadata,
   toRecordedActionResult,
   validRecordingAnnotation,
@@ -1919,6 +1920,7 @@ export async function executeStep(
           ref: blocked.ref,
           reason: blocked.reason,
           ...(blocked.blocker !== undefined ? { blocker: blocked.blocker } : {}),
+          scrolled: readTargetScrolled(execResult),
           mask: recordMask,
         })
       } else {
