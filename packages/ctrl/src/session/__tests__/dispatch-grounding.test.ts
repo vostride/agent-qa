@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { asRef, screenIdentityHash } from '@vostride/agent-qa-schema'
 import type { Action, ElementInfo, ScreenState } from '@vostride/agent-qa-schema'
 
+import { SecretRedactor, SecretStore } from '../../secrets.js'
 import { makeScreenState } from '../../testing/screen-fixtures.js'
 import { createCtrlSession } from '../session.js'
 import type { CtrlActionMeter } from '../status.js'
@@ -269,5 +270,326 @@ describe('the screen a dispatch grounds on', () => {
     })
     expect(fake.executed.map(({ action }) => action)).toStrictEqual([{ type: 'click', ref: 'e9' }])
     expect(meter.calls).toBe(1)
+  })
+})
+
+const followUp =
+  'No input was sent. Re-observe the screen and use the ref of the element you mean, '
+  + 'or state the element this ref really is.'
+
+describe('what the stated-target check judges', () => {
+  it('judges the stated targets the context hands in for an action that carries no target', async () => {
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+    const mismatch =
+      'target-mismatch: ref e2 is button "Log in", but the stated target is button "Sign up" '
+      + `(name-no-shared-word). ${followUp}`
+
+    const refused = await session.dispatch({ type: 'click', ref: 'e2' } as Action, {
+      decidedBy: 'agent-qa-loop',
+      screen: login,
+      statedTargets: { ref: { role: 'button', name: 'Sign up' } },
+    })
+
+    expect(refused).toStrictEqual({
+      status: 'refused',
+      reason: 'target-mismatch',
+      ...loop,
+      result: {
+        success: false,
+        error: mismatch,
+        metadata: {
+          targetRefusal: {
+            kind: 'target-mismatch',
+            lane: 'ref',
+            path: 'live',
+            stated: { role: 'button', name: 'Sign up' },
+            observed: { role: 'button', name: 'Log in' },
+            reasons: ['name-no-shared-word'],
+            rowStated: false,
+            inputSent: false,
+          },
+        },
+      },
+      error: mismatch,
+    })
+    expect(fake.calls).toStrictEqual([])
+  })
+
+  it('comes back with a declared secret masked in the stated and the observed name, in the block and in the sentence', async () => {
+    const secret = 'tulip-orbit-7731'
+    const [field, logIn] = login.elements
+    const screen = makeScreenState({
+      elements: [{ ...field!, name: `Notes ${secret}`, labels: {} }, logIn!],
+    })
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+    const mismatch =
+      'target-mismatch: ref e1 is textbox "Notes [secret:CODE]", but the stated target is '
+      + `button "Open [secret:CODE]" (role-kind). ${followUp}`
+
+    const refused = await session.dispatch(
+      act({ type: 'click', ref: 'e1', target: { role: 'button', name: `Open ${secret}` } }),
+      {
+        decidedBy: 'agent-qa-loop',
+        screen,
+        secretRedactor: new SecretRedactor(new SecretStore({ CODE: secret })),
+      },
+    )
+
+    expect(refused).toStrictEqual({
+      status: 'refused',
+      reason: 'target-mismatch',
+      ...loop,
+      result: {
+        success: false,
+        error: mismatch,
+        metadata: {
+          targetRefusal: {
+            kind: 'target-mismatch',
+            lane: 'ref',
+            path: 'live',
+            stated: { role: 'button', name: 'Open [secret:CODE]' },
+            observed: { role: 'textbox', name: 'Notes [secret:CODE]' },
+            reasons: ['role-kind'],
+            rowStated: false,
+            inputSent: false,
+          },
+        },
+      },
+      error: mismatch,
+    })
+    expect(fake.calls).toStrictEqual([])
+  })
+
+  it('cuts the observed row to 200 characters in the block', async () => {
+    const order = `Order 1001 ${'with a long delivery note '.repeat(12).trim()}`
+    const row = { ...button('e1', order), role: 'row' }
+    const edit = { ...button('e2', 'Edit'), hierarchy: { parentRef: asRef('e1') } }
+    const session = createCtrlSession(makeFakeAdapter().adapter)
+    const observedRow = order.slice(0, 200)
+    const mismatch =
+      `target-mismatch: ref e2 is button "Edit" in row "${observedRow.slice(0, 80)}…", `
+      + `but the stated target is button "Edit" in row "Order 2002" (row). ${followUp}`
+
+    const stated = { role: 'button', name: 'Edit', row: 'Order 2002' }
+
+    const refused = await session.dispatch(act({ type: 'click', ref: 'e2', target: stated }), {
+      decidedBy: 'agent-qa-loop',
+      screen: screenWith(row, edit),
+    })
+
+    expect(order.length).toBeGreaterThan(200)
+    expect(refused).toStrictEqual({
+      status: 'refused',
+      reason: 'target-mismatch',
+      ...loop,
+      result: {
+        success: false,
+        error: mismatch,
+        metadata: {
+          targetRefusal: {
+            kind: 'target-mismatch',
+            lane: 'ref',
+            path: 'live',
+            stated,
+            observed: { role: 'button', name: 'Edit', row: observedRow },
+            reasons: ['row'],
+            rowStated: true,
+            inputSent: false,
+          },
+        },
+      },
+      error: mismatch,
+    })
+  })
+
+  it('sends a stated target that agrees with its ref, without the target', async () => {
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+
+    const sent = await session.dispatch(
+      act({ type: 'click', ref: 'e2', target: { role: 'button', name: 'Log in' } }),
+      { decidedBy: 'agent-qa-loop', screen: login },
+    )
+
+    expect(sent).toStrictEqual({ status: 'dispatched', ...loop, result: { success: true } })
+    expect(fake.executed.map(({ action }) => action)).toStrictEqual([{ type: 'click', ref: 'e2' }])
+  })
+})
+
+describe('what the stated-target check reads of a value', () => {
+  const notes = { role: 'textbox', name: 'Shipping notes' }
+
+  function unnamedField(platform: ScreenState['platform']): ScreenState {
+    const [field, logIn] = login.elements
+    return makeScreenState({
+      platform,
+      elements: [
+        { ...field!, name: '', nameNormalized: '', labels: {}, value: 'alice@example.test' },
+        logIn!,
+      ],
+    })
+  }
+
+  it('on a web screen leaves a field value out of the name comparison, and sends', async () => {
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+
+    const sent = await session.dispatch(act({ type: 'click', ref: 'e1', target: notes }), {
+      decidedBy: 'agent-qa-loop',
+      screen: unnamedField('web'),
+    })
+
+    expect(sent.status).toBe('dispatched')
+    expect(fake.executed.map(({ action }) => action)).toStrictEqual([{ type: 'click', ref: 'e1' }])
+  })
+
+  it('on an Android screen reads a field value into the name comparison, and refuses an unrelated name', async () => {
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+    const mismatch =
+      'target-mismatch: ref e1 is textbox "", but the stated target is textbox "Shipping notes" '
+      + `(name-no-shared-word). ${followUp}`
+
+    const refused = await session.dispatch(act({ type: 'click', ref: 'e1', target: notes }), {
+      decidedBy: 'agent-qa-loop',
+      screen: unnamedField('android'),
+    })
+
+    expect(refused).toStrictEqual({
+      status: 'refused',
+      reason: 'target-mismatch',
+      ...loop,
+      result: {
+        success: false,
+        error: mismatch,
+        metadata: {
+          targetRefusal: {
+            kind: 'target-mismatch',
+            lane: 'ref',
+            path: 'live',
+            stated: notes,
+            observed: { role: 'textbox', name: '' },
+            reasons: ['name-no-shared-word'],
+            rowStated: false,
+            inputSent: false,
+          },
+        },
+      },
+      error: mismatch,
+    })
+    expect(fake.calls).toStrictEqual([])
+  })
+})
+
+describe('coordinates on the screen a dispatch grounds on', () => {
+  it('refuses coordinates outside the viewport as coordinates-out-of-bounds, sending nothing', async () => {
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+    const outside = 'Coordinates (500, 100) for tool "tapCoordinate" are outside bounds 390x844.'
+
+    const refused = await session.dispatch({ type: 'tapCoordinate', x: 500, y: 100 } as Action, {
+      decidedBy: 'agent-qa-loop',
+      screen: login,
+    })
+
+    expect(refused).toStrictEqual({
+      status: 'refused',
+      reason: 'coordinates-out-of-bounds',
+      ...loop,
+      result: { success: false, error: outside },
+      error: outside,
+    })
+    expect(fake.calls).toStrictEqual([])
+  })
+})
+
+describe('the debit around the gate and the stated-target check', () => {
+  const refusals: { label: string; action: Action }[] = [
+    { label: 'a ref not on the screen', action: { type: 'click', ref: 'e9' } as Action },
+    {
+      label: 'a target that names two elements',
+      action: act({ type: 'click', target: { role: 'button', name: 'Next' } }),
+    },
+    {
+      label: 'a target that names no element',
+      action: act({ type: 'click', target: { role: 'button', name: 'Sign up' } }),
+    },
+    { label: 'an element action with no handle', action: { type: 'click' } as Action },
+    {
+      label: 'a stated target that contradicts its ref',
+      action: act({ type: 'click', ref: 'e1', target: { role: 'button', name: 'Back' } }),
+    },
+    {
+      label: 'coordinates outside the viewport',
+      action: { type: 'tapCoordinate', x: 500, y: 100 } as Action,
+    },
+  ]
+
+  for (const { label, action } of refusals) {
+    it(`leaves a bound meter undebited for ${label}`, async () => {
+      const fake = makeFakeAdapter()
+      const meter = countingMeter()
+      const session = createCtrlSession(fake.adapter)
+
+      const refused = await session.dispatch(action, {
+        decidedBy: 'agent-qa-loop',
+        screen: screenWith(button('e1', 'Next'), button('e2', 'Next')),
+        meter,
+      })
+
+      expect(refused.status).toBe('refused')
+      expect(fake.executed).toStrictEqual([])
+      expect(meter.calls).toBe(0)
+    })
+  }
+
+  it('debits once an action that passes both', async () => {
+    const fake = makeFakeAdapter()
+    const meter = countingMeter()
+    const session = createCtrlSession(fake.adapter)
+
+    const sent = await session.dispatch(
+      act({ type: 'click', ref: 'e2', target: { role: 'button', name: 'Log in' } }),
+      { decidedBy: 'agent-qa-loop', screen: login, meter },
+    )
+
+    expect(sent.status).toBe('dispatched')
+    expect(meter.calls).toBe(1)
+  })
+})
+
+describe('the screen the desired state is judged on', () => {
+  const box = (checked: boolean): ElementInfo => ({
+    ...button('e1', 'Remember me'),
+    role: 'checkbox',
+    state: { enabled: true, focused: false, visible: true, checked },
+  })
+  const tapChecked = { type: 'tap', ref: 'e1', desiredState: 'checked' } as Action
+
+  it("is not the session's latest observation: with no screen handed in the action is sent", async () => {
+    const fake = makeFakeAdapter({ observeResults: [screenWith(box(true))] })
+    const session = createCtrlSession(fake.adapter)
+    await session.observe()
+
+    const sent = await session.dispatch(tapChecked, { decidedBy: 'caller' })
+
+    expect(sent.status).toBe('dispatched')
+    expect(fake.executed.map(({ action }) => action)).toStrictEqual([tapChecked])
+  })
+
+  it('is the screen handed in, whatever the latest observation shows', async () => {
+    const fake = makeFakeAdapter({ observeResults: [screenWith(box(false))] })
+    const session = createCtrlSession(fake.adapter)
+    await session.observe()
+
+    const skipped = await session.dispatch(tapChecked, {
+      decidedBy: 'caller',
+      screen: screenWith(box(true)),
+    })
+
+    expect(skipped.status).toBe('no-op')
+    expect(fake.executed).toStrictEqual([])
   })
 })
