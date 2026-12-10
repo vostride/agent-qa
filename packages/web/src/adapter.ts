@@ -49,6 +49,8 @@ import { captureWebScroll, observeTree } from './observation.js'
 import type { SnapshotOptions } from './observation.js'
 import { boundingBoxOf, locatorOf } from './element-resolver.js'
 import { bindingRefusal, checkRef, laneRefs } from './binding.js'
+import { lookupTimeoutMs } from './enrichment.js'
+import { blockedRefusal, checkTarget, targetKindOf } from './target-check.js'
 import { validateAction } from './action-validator.js'
 import { waitForPageReady } from './smart-wait.js'
 import { runWebFillCompound, runWebScrollCompound, webOpenAppError } from './compound-web.js'
@@ -1731,9 +1733,10 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   ): Promise<ActionResult> {
     const page = this.page!
 
-    // Every ref the action names is checked against the session's entry before anything is sent;
-    // a ref that is not confirmed is a typed refusal. A scroll's ref names its container, whose
-    // rows may change under it, so its role, name and row are not compared.
+    // Before anything is sent, every ref the action names is checked against the session's entry,
+    // and a ref that is not confirmed is a typed refusal. A scroll's ref names its container,
+    // whose rows may change under it, so its role, name and row are not compared. A click then
+    // reads its confirmed target's live state once, and a target that cannot take it is refused.
     for (const ref of laneRefs(action)) {
       const check = await checkRef(page, this.sessionRefs, ref, {
         compare: action.type !== 'scroll',
@@ -1761,8 +1764,20 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
 
     switch (action.type) {
       case 'click': {
+        const entry = checked.get(action.ref)
+        const kind = targetKindOf(action)
+        const target = entry === undefined || kind === undefined
+          ? undefined
+          : await checkTarget(page, entry, kind, lookupTimeoutMs(OBSERVE_SNAPSHOT.timeoutMs))
+        if (target !== undefined && target.outcome !== 'clear') {
+          return target.outcome === 'blocked'
+            ? blockedRefusal(target.reason, action.ref)
+            : bindingRefusal(target.outcome, action.ref)
+        }
         const locator = locatorFor(action.ref)
-        const box = await boundingBoxOf(locator)
+        const box = entry?.frame === '' && target?.box !== undefined
+          ? target.box
+          : await boundingBoxOf(locator)
         const coordinates = box ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : undefined
         await locator.click({
           ...clickDelayOption(action.clickDelay),

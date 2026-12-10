@@ -31,7 +31,7 @@ const WHAT_CHANGED: Record<BindingOutcome, string> = {
   'ref-unresolved': 'this session issued no such ref',
 }
 
-function invalidFrame(error: unknown): boolean {
+export function invalidFrame(error: unknown): boolean {
   return error instanceof Error && INVALID_FRAME.test(error.message)
 }
 
