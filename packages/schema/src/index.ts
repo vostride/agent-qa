@@ -760,6 +760,8 @@ export type { BindingOutcome, BindingOutcomeMeta } from './result/index'
 export { BINDING_OUTCOME_KEYS, readBindingOutcomeMeta } from './result/index'
 export type { BlockedTargetMeta, BlockedTargetReason } from './result/index'
 export { BLOCKED_TARGET_KEYS, readBlockedTargetMeta, readTargetScrolled } from './result/index'
+export type { CutShortMeta } from './result/index'
+export { CUT_SHORT_KEYS, readCutShortMeta } from './result/index'
 export { computeEvidenceToken } from './ids/index'
 
 export type { IndexEntry, RecordBody, BriefBlock, CautionBlock, ProcedureMatch } from './reader/index'
