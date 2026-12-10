@@ -52,6 +52,13 @@ import { bindingRefusal, checkRef, laneRefs } from './binding.js'
 import type { BindingLane } from './binding.js'
 import { lookupTimeoutMs } from './enrichment.js'
 import {
+  ActionBudgetSpentError,
+  budgetSpentResult,
+  createActionBudget,
+  spent,
+} from './action-budget.js'
+import type { ActionBudget } from './action-budget.js'
+import {
   blockedRefusal,
   checkParentFrames,
   checkTarget,
@@ -103,6 +110,8 @@ const OBSERVE_SNAPSHOT: SnapshotOptions = {
 }
 /** The longest screenshot() waits before it gives up and returns undefined. */
 export const SCREENSHOT_TIMEOUT_MS = 5_000
+/** The most one Playwright call of an action is given: Playwright's default. */
+export const ACTION_TIMEOUT_MS = 30_000
 /** The longest a remote cleanup waits on the remote before it disconnects anyway. */
 export const REMOTE_CLEANUP_BOUND_MS = 2_000
 // The disconnect's grace: a silent remote never answers its close, and what waited on it rejects.
@@ -1519,9 +1528,15 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       throw new Error('WebPlatformAdapter not initialized — call setup() first')
     }
 
+    // The deadline is set once, when the action starts; a step with nothing left gets no call.
+    const budget = createActionBudget(options, ACTION_TIMEOUT_MS)
+    if (budget.read() === undefined) {
+      this.recordingCapability?.endAction()
+      return budgetSpentResult(action.type, false)
+    }
     const capture = this.operationCapture
     await capture?.arm(action, options, this.page)
-    const result = await this.executeWithErrorResult(action, options)
+    const result = await this.executeWithErrorResult(action, budget, options)
     // The download-start grace and clipboard read-back follow the action, outside its interval.
     this.recordingCapability?.endAction()
     let captured: CapturedOperations | undefined
@@ -1546,6 +1561,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
 
   private async executeWithErrorResult(
     action: ActionsFor<'web'>,
+    budget: ActionBudget,
     options?: ExecuteOptions,
   ): Promise<ActionResult> {
     if (!this.page) {
@@ -1553,9 +1569,15 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     }
     // The entries this call's check returned: a failure takes a box only through one of them.
     const checked = new Map<string, RefEntry>()
+    const live: { target?: TargetCheck } = {}
     try {
-      return await this.executeAction(action, checked, options)
+      return await this.executeAction(action, checked, live, budget, options)
     } catch (err) {
+      // A call the budget had no time for was not made, so there is nothing to screenshot.
+      if (err instanceof ActionBudgetSpentError) {
+        const cut = budgetSpentResult(action.type, err.inputStarted)
+        return { ...cut, metadata: { ...cut.metadata, ...scrolledMetadata(live.target).metadata } }
+      }
       let screenshot: Buffer | undefined
       let boundingBox: { x: number; y: number; width: number; height: number } | undefined
       try {
@@ -1752,9 +1774,15 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   private async executeAction(
     action: ActionsFor<'web'>,
     checked: Map<string, RefEntry>,
+    live: { target?: TargetCheck },
+    budget: ActionBudget,
     options?: ExecuteOptions,
   ): Promise<ActionResult> {
     const page = this.page!
+    // Every Playwright call below with no timeout of its own spreads the budget's options: `next`
+    // for a call that can send input, `read` for one that only reads.
+    const inputCall = () => budget.next() ?? spent(budget)
+    const readCall = () => budget.read() ?? spent(budget)
 
     // Before anything is sent, every ref the action names is checked against the session's entry,
     // and a ref that is not confirmed is a typed refusal. A scroll's ref names its container,
@@ -1775,24 +1803,25 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       : undefined
     let target: TargetCheck | undefined
     for (const { lane, ref } of laneRefs(action)) {
-      const live = ref === actionRef ? liveKind : undefined
+      const kind = ref === actionRef ? liveKind : undefined
       const rowWords = statedRowWordsOf(options, lane)
       const check = await checkRef(page, this.sessionRefs, ref, {
         compare: action.type !== 'scroll',
         snapshot: OBSERVE_SNAPSHOT,
-        ...(live !== undefined ? { kind: live, ...(offset ? { offset } : {}) } : {}),
+        ...(kind !== undefined ? { kind, ...(offset ? { offset } : {}) } : {}),
         ...(rowWords !== undefined ? { rowWords } : {}),
       })
       if (check.outcome !== 'ok') return bindingRefusal(check.outcome, ref, check.rowText)
       checked.set(ref, check.entry)
-      if (live !== undefined && check.target !== undefined) {
+      if (kind !== undefined && check.target !== undefined) {
         target = await checkParentFrames(
           page,
           check.entry,
-          live,
-          checkTarget(check.target, live),
+          kind,
+          checkTarget(check.target, kind),
           lookupTimeoutMs(OBSERVE_SNAPSHOT.timeoutMs),
         )
+        live.target = target
       }
     }
     if (target?.outcome === 'blocked' && typeof actionRef === 'string') {
@@ -1820,9 +1849,10 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
         const locator = locatorFor(action.ref)
         const box = target?.outcome === 'clear' && target.box !== undefined
           ? target.box
-          : await boundingBoxOf(locator)
+          : await boundingBoxOf(locator, readCall())
         const coordinates = box ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : undefined
         await locator.click({
+          ...inputCall(),
           ...clickDelayOption(action.clickDelay),
           ...(this.operationCapture ? { noWaitAfter: true } : {}),
         })
@@ -1838,8 +1868,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
         const locator = locatorFor(action.ref)
         const box = target?.outcome === 'clear' && target.box !== undefined
           ? target.box
-          : await boundingBoxOf(locator)
-        const filled = await runWebFillCompound(locator, box ?? undefined, action)
+          : await boundingBoxOf(locator, readCall())
+        const filled = await runWebFillCompound(locator, box ?? undefined, action, budget)
         const scrolled = scrolledMetadata(target).metadata
         return scrolled ? { ...filled, metadata: { ...filled.metadata, ...scrolled } } : filled
       }
@@ -1852,8 +1882,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
         const locator = locatorFor(action.ref)
         const box = target?.outcome === 'clear' && target.box !== undefined
           ? target.box
-          : await boundingBoxOf(locator)
-        await locator.selectOption(action.value)
+          : await boundingBoxOf(locator, readCall())
+        await locator.selectOption(action.value, inputCall())
         return { success: true, boundingBox: box ?? undefined, ...scrolledMetadata(target) }
       }
 
@@ -1882,7 +1912,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       }
 
       case 'scroll': {
-        return runWebScrollCompound(page, (ref) => this.sessionRefs.entryOf(ref), action)
+        return runWebScrollCompound(page, (ref) => this.sessionRefs.entryOf(ref), action, budget)
       }
 
       case 'waitFor': {
@@ -1947,8 +1977,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
         const locator = locatorFor(action.ref)
         const box = target?.outcome === 'clear' && target.box !== undefined
           ? target.box
-          : await boundingBoxOf(locator)
-        await locator.hover()
+          : await boundingBoxOf(locator, readCall())
+        await locator.hover(inputCall())
         return { success: true, boundingBox: box ?? undefined, ...scrolledMetadata(target) }
       }
 
@@ -1956,8 +1986,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
         const locator = locatorFor(action.ref)
         const box = target?.outcome === 'clear' && target.box !== undefined
           ? target.box
-          : await boundingBoxOf(locator)
-        await locator.focus()
+          : await boundingBoxOf(locator, readCall())
+        await locator.focus(inputCall())
         await page.evaluate(dispatchPaste, action.value)
         return { success: true, boundingBox: box ?? undefined, ...scrolledMetadata(target) }
       }
@@ -1971,15 +2001,15 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
           }
         }
         const locator = locatorFor(action.ref)
-        const box = await boundingBoxOf(locator)
-        await locator.setInputFiles(action.files)
+        const box = await boundingBoxOf(locator, readCall())
+        await locator.setInputFiles(action.files, inputCall())
         return { success: true, boundingBox: box ?? undefined }
       }
 
       case 'copy': {
         const locator = locatorFor(action.ref)
-        const box = await boundingBoxOf(locator)
-        const text = (await locator.textContent()) ?? ''
+        const box = await boundingBoxOf(locator, readCall())
+        const text = (await locator.textContent(readCall())) ?? ''
         await page.evaluate(writeClipboardText, text)
         return { success: true, boundingBox: box ?? undefined, data: { copied: text } }
       }
@@ -2107,8 +2137,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
         const locator = locatorFor(action.ref)
         const box = target?.outcome === 'clear' && target.box !== undefined
           ? target.box
-          : await boundingBoxOf(locator)
-        await locator.focus()
+          : await boundingBoxOf(locator, readCall())
+        await locator.focus(inputCall())
         return { success: true, boundingBox: box ?? undefined, ...scrolledMetadata(target) }
       }
 
@@ -2139,8 +2169,8 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
         const loc = locatorFor(action.ref)
         const clearBox = target?.outcome === 'clear' && target.box !== undefined
           ? target.box
-          : await boundingBoxOf(loc)
-        await loc.clear()
+          : await boundingBoxOf(loc, readCall())
+        await loc.clear(inputCall())
         return { success: true, boundingBox: clearBox ?? undefined, ...scrolledMetadata(target) }
       }
 
@@ -2148,13 +2178,14 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
         const locator = locatorFor(action.ref)
         const box = target?.outcome === 'clear' && target.box !== undefined
           ? target.box
-          : await boundingBoxOf(locator)
+          : await boundingBoxOf(locator, readCall())
         const coordinates = box
           ? action.relativePosition
             ? { x: box.x + action.relativePosition.x, y: box.y + action.relativePosition.y }
             : { x: box.x + box.width / 2, y: box.y + box.height / 2 }
           : undefined
         await locator.dblclick({
+          ...inputCall(),
           ...(action.relativePosition && { position: action.relativePosition }),
           ...clickDelayOption(action.clickDelay),
         })
@@ -2170,13 +2201,14 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
         const locator = locatorFor(action.ref)
         const box = target?.outcome === 'clear' && target.box !== undefined
           ? target.box
-          : await boundingBoxOf(locator)
+          : await boundingBoxOf(locator, readCall())
         const coordinates = box
           ? action.relativePosition
             ? { x: box.x + action.relativePosition.x, y: box.y + action.relativePosition.y }
             : { x: box.x + box.width / 2, y: box.y + box.height / 2 }
           : undefined
         await locator.click({
+          ...inputCall(),
           button: 'right',
           ...(action.relativePosition && { position: action.relativePosition }),
           ...clickDelayOption(action.clickDelay),

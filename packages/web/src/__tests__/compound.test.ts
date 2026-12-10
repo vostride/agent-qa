@@ -1,5 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { WebPlatformAdapter } from '../adapter.js'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import type { MockInstance } from 'vitest'
+import { readCutShortMeta } from '@vostride/agent-qa-schema'
+import { ACTION_TIMEOUT_MS, WebPlatformAdapter } from '../adapter.js'
 import { buildScrollPrimitives, runWebScrollCompound } from '../compound-web.js'
 import type { RefEntry } from '../types.js'
 import { hideAgentQaElements, restoreAgentQaElements } from '../page/overlays.js'
@@ -135,7 +137,10 @@ describe('WebPlatformAdapter compound behaviors', () => {
 
       expect(result.success).toBe(true)
       expect(locator.inputValue).toHaveBeenCalled()
-      expect(locator.press).toHaveBeenCalledWith('Enter')
+      expect(locator.press).toHaveBeenCalledWith(
+        'Enter',
+        expect.objectContaining({ timeout: ACTION_TIMEOUT_MS }),
+      )
       const readIdx = calls.indexOf('inputValue')
       const enterIdx = calls.lastIndexOf('press:Enter')
       expect(enterIdx).toBeGreaterThan(readIdx)
@@ -175,8 +180,14 @@ describe('WebPlatformAdapter compound behaviors', () => {
         'pressSeq:XYZ',
         'inputValue',
       ])
-      expect(locator.pressSequentially).toHaveBeenCalledWith('XYZ')
-      expect(locator.press).toHaveBeenCalledWith('End')
+      expect(locator.pressSequentially).toHaveBeenCalledWith(
+        'XYZ',
+        expect.objectContaining({ timeout: ACTION_TIMEOUT_MS }),
+      )
+      expect(locator.press).toHaveBeenCalledWith(
+        'End',
+        expect.objectContaining({ timeout: ACTION_TIMEOUT_MS }),
+      )
       expect(result.metadata?.fillReread).toMatchObject({ expected: 'abcXYZ', actual: 'abcXYZ' })
     })
 
@@ -220,6 +231,158 @@ describe('WebPlatformAdapter compound behaviors', () => {
       expect(result.success).toBe(true)
       expect(result.metadata?.fillReread).toBeUndefined()
       expect(result.metadata?.fillVerdict).toEqual({ verb: 'fill', verdict: 'unverified' })
+    })
+  })
+
+  describe('the action bound in a fill', () => {
+    let now: MockInstance<() => number>
+    let clock: number
+
+    beforeEach(() => {
+      clock = 1_000
+      now = vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    })
+
+    afterEach(() => {
+      now.mockRestore()
+    })
+
+    // Each of the fill's own calls takes 1 000 ms of the fixed clock once it was made.
+    function ticking(method: 'inputValue' | 'getAttribute' | 'focus' | 'press' | 'pressSequentially' | 'fill') {
+      const answer = locator[method].getMockImplementation()
+      locator[method].mockImplementation((...args: unknown[]) => {
+        const result = answer?.(...args)
+        clock += 1_000
+        return result
+      })
+    }
+
+    // The fixed clock moves past the deadline once the named call was made.
+    function spendsAfter(method: 'getAttribute' | 'focus' | 'fill') {
+      const answer = locator[method].getMockImplementation()
+      locator[method].mockImplementation((...args: unknown[]) => {
+        const result = answer?.(...args)
+        clock = 1_000_000
+        return result
+      })
+    }
+
+    it('each call of an append is given what is left of the step when it is made', async () => {
+      const ref = await setupWithEmailField(adapter)
+      let firstRead = true
+      locator.inputValue.mockImplementation(() => {
+        calls.push('inputValue')
+        const value = firstRead ? 'abc' : 'abcXYZ'
+        firstRead = false
+        return Promise.resolve(value)
+      })
+      for (const method of ['inputValue', 'getAttribute', 'focus', 'press', 'pressSequentially'] as const) {
+        ticking(method)
+      }
+
+      const result = await adapter.execute(
+        { type: 'fill', ref, text: 'XYZ', clearMode: 'append', submit: false } as unknown as ExecAction,
+        { remainingStepMs: 10_000 },
+      )
+
+      expect(result.success).toBe(true)
+      expect(locator.inputValue.mock.calls).toEqual([
+        [expect.objectContaining({ timeout: 10_000 })],
+        [expect.objectContaining({ timeout: 5_000 })],
+      ])
+      expect(locator.getAttribute).toHaveBeenCalledWith('type', expect.objectContaining({ timeout: 9_000 }))
+      expect(locator.focus).toHaveBeenCalledWith(expect.objectContaining({ timeout: 8_000 }))
+      expect(locator.press).toHaveBeenCalledWith('End', expect.objectContaining({ timeout: 7_000 }))
+      expect(locator.pressSequentially).toHaveBeenCalledWith(
+        'XYZ',
+        expect.objectContaining({ timeout: 6_000 }),
+      )
+    })
+
+    it('a replace with submit gives its fill and its Enter what is left of the step', async () => {
+      const ref = await setupWithEmailField(adapter)
+      inputValueReturn = 'hello'
+
+      const result = await adapter.execute(
+        { type: 'fill', ref, text: 'hello', clearMode: 'replace', submit: true } as unknown as ExecAction,
+        { remainingStepMs: 2_500 },
+      )
+
+      expect(result.success).toBe(true)
+      expect(locator.fill).toHaveBeenCalledWith('hello', expect.objectContaining({ timeout: 2_500 }))
+      expect(locator.press).toHaveBeenCalledWith('Enter', expect.objectContaining({ timeout: 2_500 }))
+    })
+
+    it('a fill whose budget runs out after its reads makes no further call and is cut short before input', async () => {
+      const ref = await setupWithEmailField(adapter)
+      spendsAfter('getAttribute')
+
+      const result = await adapter.execute(
+        { type: 'fill', ref, text: 'hello', clearMode: 'replace', submit: true } as unknown as ExecAction,
+        { remainingStepMs: 2_500 },
+      )
+
+      expect(calls).toEqual(['evaluate', 'getAttr:type'])
+      expect(locator.fill).not.toHaveBeenCalled()
+      expect(result.success).toBe(false)
+      expect(result.error).toBe(
+        'cancelled-before-input: the fill was cut short before any input reached the page',
+      )
+      expect(readCutShortMeta(result)).toEqual({ by: 'step-budget', input: 'none' })
+      expect(mockPage.screenshot).not.toHaveBeenCalled()
+    })
+
+    it('an append whose budget runs out after its field was focused makes no further call and reads unknown', async () => {
+      const ref = await setupWithEmailField(adapter)
+      spendsAfter('focus')
+
+      const result = await adapter.execute(
+        { type: 'fill', ref, text: 'XYZ', clearMode: 'append', submit: false } as unknown as ExecAction,
+        { remainingStepMs: 2_500 },
+      )
+
+      expect(calls).toEqual(['evaluate', 'inputValue', 'getAttr:type', 'focus'])
+      expect(locator.press).not.toHaveBeenCalled()
+      expect(locator.pressSequentially).not.toHaveBeenCalled()
+      expect(result.success).toBe(false)
+      expect(result.error).toBe(
+        'outcome-unknown: the fill was cut short after input may have reached the page; whether it took effect is not known',
+      )
+      expect(readCutShortMeta(result)).toEqual({ by: 'step-budget', input: 'unknown' })
+      expect(mockPage.screenshot).not.toHaveBeenCalled()
+    })
+
+    it('a replace whose budget runs out after its field was filled makes no further call and reads unknown', async () => {
+      const ref = await setupWithEmailField(adapter)
+      spendsAfter('fill')
+
+      const result = await adapter.execute(
+        { type: 'fill', ref, text: 'hello', clearMode: 'replace', submit: true } as unknown as ExecAction,
+        { remainingStepMs: 2_500 },
+      )
+
+      expect(calls).toEqual(['evaluate', 'getAttr:type', 'fill:hello'])
+      expect(locator.inputValue).not.toHaveBeenCalled()
+      expect(locator.press).not.toHaveBeenCalled()
+      expect(result.success).toBe(false)
+      expect(result.error).toBe(
+        'outcome-unknown: the fill was cut short after input may have reached the page; whether it took effect is not known',
+      )
+      expect(readCutShortMeta(result)).toEqual({ by: 'step-budget', input: 'unknown' })
+    })
+
+    it("an untilVisible scroll's native search is given what is left of the step", async () => {
+      await adapter.setup({ platform: 'web' })
+      await adapter.observe()
+
+      await adapter.execute(
+        {
+          type: 'scroll', mode: 'untilVisible', text: 'Load more', direction: 'down', maxSwipes: 1, retryOpposite: false,
+        } as unknown as ExecAction,
+        { remainingStepMs: 2_500 },
+      )
+
+      expect(locator.scrollIntoViewIfNeeded).toHaveBeenCalledWith(expect.objectContaining({ timeout: 2_500 }))
     })
   })
 

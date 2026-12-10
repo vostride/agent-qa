@@ -528,8 +528,9 @@ describe('model-free step outcomes through the real loop', () => {
     expectOutcomeOnly(run, liveActions(planner))
   }, 60_000)
 
-  // The web native search waits Playwright's default action timeout (30 s) for a target that is
-  // not in the DOM yet; a short page default keeps these cells quick and changes no result.
+  // A short page default bounds every Playwright call of these cells with no timeout of its own.
+  // The native search of a scroll is given the action's bound, 30 s, so a target not in the DOM yet
+  // costs these cells that long.
   const NATIVE_SEARCH_TIMEOUT_MS = 2_000
 
   it('a same-hash scroll does not reverse or retry', async () => {

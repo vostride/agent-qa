@@ -182,8 +182,10 @@ const PAGES: Record<string, string | ((port: number) => string)> = {
   '/stale': STALE,
 }
 
-// The web native search waits the page's default action timeout for a target that is not in the
-// DOM; a short default keeps the absent-target cells quick and changes no result.
+// A short page default bounds every Playwright call with no timeout of its own, so a native search
+// the cells run through `buildScrollPrimitives` waits it for a target that is not in the DOM. A
+// native search an action runs through `execute` is given the action's bound, 30 s, or what is left
+// of the step a cell hands in.
 const NATIVE_SEARCH_TIMEOUT_MS = 2_000
 
 let server: Server
@@ -699,7 +701,7 @@ describe('untilVisible across iframes', () => {
     const { web } = await openHung('/hung-absent')
     const run = await withSentinel(web.execute(
       { ...untilVisible('No such text', 3), retryOpposite: true },
-      { remainingStepMs: 60_000 },
+      { remainingStepMs: NATIVE_SEARCH_TIMEOUT_MS },
     ))
     expect(run.value).not.toBe(STILL_WAITING)
     expect(run.ms).toBeLessThan(15_000)

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { asRef } from '@vostride/agent-qa-schema'
-import { WebPlatformAdapter } from '../adapter.js'
+import { ACTION_TIMEOUT_MS, WebPlatformAdapter } from '../adapter.js'
 import { hideAgentQaElements, restoreAgentQaElements } from '../page/overlays.js'
 
 // The overlay pair answers one fixed generation, so every observation is of one known document.
@@ -261,7 +261,10 @@ describe('Integration: WebPlatformAdapter lifecycle', () => {
 
     const result = await adapter.execute({ type: 'fill', ref: textbox!.ref!, text: 'test@example.com', clearMode: 'replace', submit: false })
     expect(result.success).toBe(true)
-    expect(mockFillFn).toHaveBeenCalledWith('test@example.com')
+    expect(mockFillFn).toHaveBeenCalledWith(
+      'test@example.com',
+      expect.objectContaining({ timeout: ACTION_TIMEOUT_MS }),
+    )
   })
 
   it('execute navigate action calls page.goto()', async () => {
