@@ -8,7 +8,7 @@ import {
 } from '../grounding/binding-proposal.js'
 import { redactSecretValue } from '../secrets.js'
 import type { CtrlStaleBindingVerdict } from './dispatch.js'
-import { observe } from './observe.js'
+import { observe, type IssueObservation } from './observe.js'
 import type { CtrlDispatchContext, CtrlStaleBinding } from './status.js'
 
 // The proposal is matched on the observation it is returned with, never on another.
@@ -16,7 +16,7 @@ export async function observeStaleBinding(
   adapter: PlatformAdapter,
   action: Action,
   context: CtrlDispatchContext,
-  nextId: () => string,
+  issue: IssueObservation,
 ): Promise<CtrlStaleBinding> {
   const asked = context.staleBindingObserve
   const observation = await observe(
@@ -28,7 +28,7 @@ export async function observeStaleBinding(
       signal: context.signal,
       secretRedactor: context.secretRedactor,
     },
-    nextId,
+    issue,
   )
   const proposal = proposeBinding(action, context.screen?.elements, observation.state.elements)
   return { observation, proposal }
@@ -48,7 +48,7 @@ export function staleBindingBlock(
   }
 }
 
-function firstRef(action: Action): string | undefined {
+export function firstRef(action: Action): string | undefined {
   for (const lane of BINDING_LANES) {
     const ref: unknown = Reflect.get(action, lane)
     if (typeof ref === 'string' && ref !== '') return ref
@@ -63,10 +63,10 @@ export async function reportRefMiss(
   action: Action,
   miss: { error: string; ref?: string },
   context: CtrlDispatchContext,
-  nextId: () => string,
+  issue: IssueObservation,
 ): Promise<CtrlStaleBindingVerdict> {
   const error = redactSecretValue(miss.error, context.secretRedactor)
-  const staleBinding = await observeStaleBinding(adapter, action, context, nextId)
+  const staleBinding = await observeStaleBinding(adapter, action, context, issue)
   const missed = miss.ref !== undefined && miss.ref !== '' ? miss.ref : firstRef(action)
   const metadata = missed !== undefined
     ? {

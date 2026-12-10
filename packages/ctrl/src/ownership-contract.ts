@@ -17,6 +17,7 @@ export const AGENT_QA_CTRL_ALLOWED_RESPONSIBILITIES = [
   'settling the screen and the abort and timeout helpers of a step or a test',
   'secret templates, their resolution and the redaction of declared secrets',
   'the control session over one platform adapter, which observes with settle and dispatches one action for a caller that hands in its state, and returns a status, a decider and a verification with every result and an id with every observation',
+  'the gate and the stated-target check before every dispatch that has a screen to ground on',
 ] as const
 export const AGENT_QA_CTRL_FORBIDDEN_RESPONSIBILITIES = [
   'naming a model package (ai, @ai-sdk/*, @vostride/agent-qa-model) or calling a model provider',

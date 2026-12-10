@@ -41,7 +41,14 @@ const uncheckedBox = element('e1', 'checkbox', {
   state: { enabled: true, focused: false, visible: true, checked: false },
 })
 
-const screenWith = (...elements: ElementInfo[]): ScreenState => makeScreenState({ elements })
+const box = { bounds: { x: 0, y: 0, width: 10, height: 10 }, center: { x: 5, y: 5 } }
+
+// The ref map holds every element's ref beside the fixture's own, so the gate finds the refs.
+const screenWith = (...elements: ElementInfo[]): ScreenState => {
+  const fixture = makeScreenState({ elements })
+  const refs = Object.fromEntries(elements.map((element) => [element.ref, box]))
+  return { ...fixture, refMap: { ...fixture.refMap, ...refs } }
+}
 
 const tapChecked = { type: 'tap', ref: 'e1', desiredState: 'checked' } as Action
 
@@ -109,7 +116,7 @@ describe('a dispatch with no meter bound', () => {
 })
 
 describe('the order inside a dispatch', () => {
-  it('debits before the desired state is judged and before anything is sent', async () => {
+  it('grounds on the screen, then debits, then judges the desired state, then sends', async () => {
     const marks: string[] = []
     const fake = makeFakeAdapter()
     const execute = fake.adapter.execute
@@ -118,7 +125,14 @@ describe('the order inside a dispatch', () => {
       return execute(action, options)
     }
     const screen = screenWith(uncheckedBox)
-    const elements = screen.elements
+    const { elements, refMap } = screen
+    // The gate finds a ref in the ref map; the desired state reads the elements.
+    Object.defineProperty(screen, 'refMap', {
+      get() {
+        marks.push('ground')
+        return refMap
+      },
+    })
     Object.defineProperty(screen, 'elements', {
       get() {
         marks.push('judge')
@@ -133,7 +147,7 @@ describe('the order inside a dispatch', () => {
       screen,
     })
 
-    expect(marks).toStrictEqual(['debit', 'judge', 'send'])
+    expect(marks).toStrictEqual(['ground', 'debit', 'judge', 'send'])
   })
 })
 
