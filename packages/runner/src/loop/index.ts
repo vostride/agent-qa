@@ -1314,7 +1314,10 @@ export async function executeStep(
         residualStatedTargets = read.statedTargets
       }
     }
-    const statedTargets = rawPlan.statedTargets ?? residualStatedTargets
+    const dispatchStatedTargets = rawPlan.statedTargets ?? residualStatedTargets
+    // A replay's stated targets go to dispatch only: its evidence and its cache writes are built
+    // with none, as they were before a replay carried them.
+    const statedTargets = cached || procedureReplayed ? undefined : dispatchStatedTargets
 
     // Redacted before record.
     let grounding = buildGroundingEvidence(
@@ -1406,7 +1409,7 @@ export async function executeStep(
       ...dispatchContext,
       screen: screenState,
       meter,
-      ...(statedTargets !== undefined ? { statedTargets } : {}),
+      ...(dispatchStatedTargets !== undefined ? { statedTargets: dispatchStatedTargets } : {}),
       staleBindingObserve: {
         settle: { maxPolls: settlePolicy.maxPolls, intervalMs: settlePolicy.planIntervalMs },
         screenshot: true,
@@ -2221,11 +2224,19 @@ function replayFromCache(value: CachedPlanValue, elements: readonly ElementInfo[
   // A ref lane with no stored locator is an unreplayable value ⇒ invalidate ⇒ replan.
   if (value.groundedLocator.length < lanes.length) return { ok: false, reason: 'non-replayable' }
 
+  // Each lane states the locator it was re-found by, so its row words reach dispatch.
+  const statedTargets: StatedTargets = {}
   for (let lane = 0; lane < lanes.length; lane++) {
-    const match = deterministicDescriptorMatcher.reground(value.groundedLocator[lane], elements)
+    const locator = value.groundedLocator[lane]
+    const match = deterministicDescriptorMatcher.reground(locator, elements)
     if (match.kind === 'absent') return { ok: false, reason: 'strict-absent' }
     if (match.kind === 'not-unique') return { ok: false, reason: 'strict-not-unique' }
     replayAction[lanes[lane]] = match.ref
+    statedTargets[lanes[lane] as StatedTargetLane] = {
+      role: locator.role,
+      name: locator.name,
+      ...(locator.row !== undefined ? { row: locator.row } : {}),
+    }
   }
 
   return {
@@ -2235,6 +2246,7 @@ function replayFromCache(value: CachedPlanValue, elements: readonly ElementInfo[
       action: replayAction as ActionPlan['action'],
       confidence: 1,
       stepComplete: value.completesStep,
+      ...(lanes.length > 0 ? { statedTargets } : {}),
     },
   }
 }
@@ -2506,6 +2518,7 @@ function attemptProcedureReplayAction(input: {
     return { ok: false, reason: 'gate-refused', location: { kind: 'grounding-gate' } }
   }
 
+  const statedTargets = gate.statedTargets ?? storedStatedTargets(spec.targets)
   return {
     ok: true,
     plan: {
@@ -2514,8 +2527,27 @@ function attemptProcedureReplayAction(input: {
       confidence: 1,
       stepComplete: input.isFinal,
       groundingAttempts: gate.attempts,
+      ...(statedTargets !== undefined ? { statedTargets } : {}),
     },
   }
+}
+
+// A stored body names each lane's target, which the guard resolved to a ref before the gate, so
+// the gate keeps none of its own: each lane states the target it was re-found by.
+function storedStatedTargets(
+  targets: ProcedureStepSpec['action']['targets'],
+): StatedTargets | undefined {
+  const stated: StatedTargets = {}
+  for (const lane of STATED_TARGET_LANES) {
+    const target = Object.hasOwn(targets, lane) ? targets[lane] : undefined
+    if (target?.name === undefined) continue
+    stated[lane] = {
+      role: target.role,
+      name: target.name,
+      ...(target.row !== undefined ? { row: target.row } : {}),
+    }
+  }
+  return Object.keys(stated).length > 0 ? stated : undefined
 }
 
 function projectProcedureRecoveryDescriptor(

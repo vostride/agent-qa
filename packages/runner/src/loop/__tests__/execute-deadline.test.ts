@@ -1,18 +1,23 @@
 import { describe, expect, it } from 'vitest'
+import type { ScreenState } from '@vostride/agent-qa-schema'
 import type { Action, ExecuteOptions, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import type { LoopPorts } from '../ports.js'
 import { executeStep } from '../index.js'
 import {
+  makeActionPlan,
   makeAdapter,
   makePlanner,
   makeStepContext,
   makeVerifier,
   makeLoopPorts,
 } from './loop-harness.js'
+import { timerRowsScreen } from './fixtures/timer-rows.js'
 
-function recordingAdapter(): { adapter: PlatformAdapter; calls: unknown[][] } {
+function recordingAdapter(
+  observeResults?: ScreenState[],
+): { adapter: PlatformAdapter; calls: unknown[][] } {
   const calls: unknown[][] = []
-  const base = makeAdapter()
+  const base = makeAdapter({ observeResults })
   const adapter: PlatformAdapter = {
     ...base,
     async execute(action: Action, options?: ExecuteOptions) {
@@ -23,8 +28,11 @@ function recordingAdapter(): { adapter: PlatformAdapter; calls: unknown[][] } {
   return { adapter, calls }
 }
 
-async function runOnce(overrides: Partial<LoopPorts>): Promise<unknown[][]> {
-  const { adapter, calls } = recordingAdapter()
+async function runOnce(
+  overrides: Partial<LoopPorts>,
+  observeResults?: ScreenState[],
+): Promise<unknown[][]> {
+  const { adapter, calls } = recordingAdapter(observeResults)
   const result = await executeStep(
     'Click the Log in button',
     makeLoopPorts({ adapter, planner: makePlanner(), verifier: makeVerifier(), ...overrides }),
@@ -52,5 +60,26 @@ describe('the time left to the step deadline reaches execute', () => {
       const [[, options]] = await runOnce(overrides)
       expect(JSON.stringify(options ?? {})).toBe('{}')
     }
+  })
+
+  it('a plan with stated row words hands execute those words beside the time left and the signal', async () => {
+    const controller = new AbortController()
+    const planner = makePlanner([makeActionPlan({
+      action: { type: 'click', ref: 'e2' },
+      statedTargets: { ref: { role: 'button', name: 'Stop', row: 'Build web' } },
+    })])
+    const [[, options]] = await runOnce(
+      { stepTimeout: 5_000, abortSignal: controller.signal, planner },
+      [timerRowsScreen('0:01')],
+    )
+
+    const handed = options as ExecuteOptions
+    expect(handed).toEqual({
+      remainingStepMs: handed.remainingStepMs,
+      abortSignal: controller.signal,
+      statedRowWords: { ref: 'Build web' },
+    })
+    expect(handed.remainingStepMs!).toBeGreaterThan(0)
+    expect(handed.remainingStepMs!).toBeLessThanOrEqual(5_000)
   })
 })
