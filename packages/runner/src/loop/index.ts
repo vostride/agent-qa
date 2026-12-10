@@ -1668,8 +1668,9 @@ export async function executeStep(
       return { noInput, coreRefused, outcomeUnknown }
     }
 
-    // An action cut short after the adapter received it is recorded with the result it has; the
-    // step then ends with the abort's own message and nothing else of the turn runs.
+    // An action the adapter received is recorded before an abort ends the step, wherever in the
+    // turn the abort is seen, so the step's result, trace and event hold it. The step keeps the
+    // abort's own message and nothing else of the turn runs.
     if (ports.abortSignal?.aborted) {
       recordStepAction()
       recordTakenAction(
@@ -1786,11 +1787,23 @@ export async function executeStep(
     }
 
     const annotation = buildAnnotation(action, execResult, viewport, !!execError)
+    const endCutShort = (): StepResult => {
+      recordTakenAction(
+        recorder,
+        reasoning,
+        recordedPair,
+        execResult,
+        annotation,
+        cached,
+        grounding,
+        decisionEvidence,
+      )
+      return checkAbort()!
+    }
 
     // Best-effort "after" screenshot for artifacts.
     await session.screenshot({ signal: ports.abortSignal })
-    const abortAfterPostShot = checkAbort()
-    if (abortAfterPostShot) return abortAfterPostShot
+    if (ports.abortSignal?.aborted) return endCutShort()
 
     // 4. EXECUTION FAILURE: replan with the failure as context. The failed sub-action's stateAfter
     // is the next observation, and a failed replay of a saved path arms the heal.
@@ -1967,13 +1980,11 @@ export async function executeStep(
         afterState = settledAfter.state
         verifyScreenshot = settledAfter.screenshot
       } catch (err) {
-        const abortResult = checkAbort()
-        if (abortResult) return abortResult
+        if (ports.abortSignal?.aborted) return endCutShort()
         throw err
       }
 
-      const abortBeforeVerify = checkAbort()
-      if (abortBeforeVerify) return abortBeforeVerify
+      if (ports.abortSignal?.aborted) return endCutShort()
 
       // The verifier judges the whole step, from its settled start to its final screen.
       const record = stepRecord.snapshot()
@@ -1993,8 +2004,7 @@ export async function executeStep(
           ports.abortSignal,
         )
       } catch (verifyError: unknown) {
-        const abortDuringVerify = checkAbort()
-        if (abortDuringVerify) return abortDuringVerify
+        if (ports.abortSignal?.aborted) return endCutShort()
         throw verifyError
       }
       if (verifyResult.tokenUsage) {
@@ -2028,8 +2038,7 @@ export async function executeStep(
       verifierReasoning = judged.pass ? verifyResult.verification.reasoning : judged.reason
       if (!judged.pass) lastVerifierRejection = verifierReasoning
 
-      const abortAfterVerify = checkAbort()
-      if (abortAfterVerify) return abortAfterVerify
+      if (ports.abortSignal?.aborted) return endCutShort()
 
       if (judged.pass) {
         recorder.recordVerdictSource('verifier-model')
