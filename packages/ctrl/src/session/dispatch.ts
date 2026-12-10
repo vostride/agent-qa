@@ -1,4 +1,8 @@
-import { readBindingOutcomeMeta, readBlockedTargetMeta } from '@vostride/agent-qa-schema'
+import {
+  readBindingOutcomeMeta,
+  readBlockedTargetMeta,
+  readCutShortMeta,
+} from '@vostride/agent-qa-schema'
 import type {
   Action,
   AssertValueOp,
@@ -191,7 +195,7 @@ async function send(
       )
     }
   } catch (err) {
-    // An abort never lands here: an adapter that rejects after one is read as outcome-unknown above.
+    // An abort never lands here: a rejection after one is read as outcome-unknown above.
     const message = err instanceof Error ? err.message : String(err)
     const error = redactSecretValue(message, context.secretRedactor)
     const failed: ActionResult = { success: false, error }
@@ -240,6 +244,16 @@ async function send(
   if (blocked !== undefined) {
     const cause = blocked.reason
     return { verdict: { status: 'refused', reason: 'target-blocked', cause, result, error }, read }
+  }
+  // Unknown only where the adapter says input may have been sent; its own bound with no input is a
+  // failed action, and an abort or a spent budget with none sent nothing.
+  const cutShort = readCutShortMeta(executed)
+  if (cutShort !== undefined) {
+    if (cutShort.input !== 'none') {
+      return { verdict: { status: 'outcome-unknown', result, error }, read }
+    }
+    if (cutShort.by === 'timeout') return { verdict: { status: 'failed', result, error }, read }
+    return { verdict: { status: 'refused', reason: 'cancelled-before-input', result, error }, read }
   }
   if (readFillRefusalMeta(executed) !== undefined) {
     return { verdict: { status: 'refused', reason: 'fill-refused', result, error }, read }

@@ -71,7 +71,7 @@ export type SettledOnAbort<T> =
   | { settled: false; cause: 'bound-ran-out' | 'rejected-after-abort' }
 
 // Never races the promise against the abort: once the signal aborts it waits up to boundMs more
-// for the promise's own answer. A rejection before any abort is rethrown; one after it is swallowed.
+// for the promise's own answer. A rejection before any abort is rethrown; one after is swallowed.
 export async function settleOnAbort<T>(
   promise: Promise<T>,
   signal: AbortSignal | undefined,

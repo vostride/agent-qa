@@ -265,6 +265,136 @@ describe("the adapter's own blocks decide a refusal", () => {
     })
     expect(fake.calls).toStrictEqual(['execute'])
   })
+
+  describe('a cut-short block', () => {
+    const CANCELLED =
+      'cancelled-before-input: the click was cut short before any input reached the page'
+    const UNKNOWN =
+      'outcome-unknown: the click was cut short after input may have reached the page; '
+      + 'whether it took effect is not known'
+
+    async function sendCutShort(adapterResult: ActionResult, action: Action = click) {
+      const fake = makeFakeAdapter({
+        executeResult: adapterResult,
+        screenshot: async () => Buffer.from('png'),
+      })
+      const session = createCtrlSession(fake.adapter)
+      let debits = 0
+      const meter: CtrlActionMeter = {
+        tryDebitAction() {
+          debits++
+          return true
+        },
+      }
+      const dispatched = await session.dispatch(action, {
+        decidedBy: 'agent-qa-loop',
+        meter,
+        ...declared(),
+      })
+      return { dispatched, calls: fake.calls, debits }
+    }
+
+    const cutShort = (by: string, input: string, error: string): ActionResult => ({
+      success: false,
+      error,
+      metadata: { cutShort: { by, input } },
+    })
+
+    it('refuses an action an abort cut short before any input, as cancelled before input', async () => {
+      const adapterResult = cutShort('abort', 'none', CANCELLED)
+
+      expect(await sendCutShort(adapterResult)).toStrictEqual({
+        dispatched: {
+          status: 'refused',
+          reason: 'cancelled-before-input',
+          ...loop,
+          result: adapterResult,
+          error: CANCELLED,
+        },
+        calls: ['execute'],
+        debits: 1,
+      })
+    })
+
+    it('refuses an action a spent step budget cut short before any input, as cancelled before input', async () => {
+      const adapterResult = cutShort('step-budget', 'none', CANCELLED)
+
+      expect(await sendCutShort(adapterResult)).toStrictEqual({
+        dispatched: {
+          status: 'refused',
+          reason: 'cancelled-before-input',
+          ...loop,
+          result: adapterResult,
+          error: CANCELLED,
+        },
+        calls: ['execute'],
+        debits: 1,
+      })
+    })
+
+    it("fails an action its own bound cut short before any input, with the adapter's error unchanged", async () => {
+      const timedOut = 'locator.click: Timeout 30000ms exceeded.'
+      const adapterResult = cutShort('timeout', 'none', timedOut)
+
+      expect(await sendCutShort(adapterResult)).toStrictEqual({
+        dispatched: { status: 'failed', ...loop, result: adapterResult, error: timedOut },
+        calls: ['execute'],
+        debits: 1,
+      })
+    })
+
+    it('is outcome-unknown for input sent or unknown, by an abort, a timeout and a spent budget alike', async () => {
+      const blocks = ['abort', 'timeout', 'step-budget'].flatMap((by) =>
+        ['sent', 'unknown'].map((input) => ({ by, input })),
+      )
+      const sent = []
+      for (const { by, input } of blocks) {
+        sent.push({ by, input, ...(await sendCutShort(cutShort(by, input, UNKNOWN))) })
+      }
+
+      expect(sent).toStrictEqual(blocks.map(({ by, input }) => ({
+        by,
+        input,
+        dispatched: {
+          status: 'outcome-unknown',
+          ...loop,
+          result: cutShort(by, input, UNKNOWN),
+          error: UNKNOWN,
+        },
+        calls: ['execute'],
+        debits: 1,
+      })))
+    })
+
+    it("fails a navigation that ran out with no block, with the adapter's own message", async () => {
+      const navigate = { type: 'navigate', url: 'https://example.com/slow' } as Action
+      const timedOut = 'page.goto: Timeout 30000ms exceeded.'
+      const adapterResult = { success: false, error: timedOut }
+
+      expect(await sendCutShort(adapterResult, navigate)).toStrictEqual({
+        dispatched: { status: 'failed', ...loop, result: adapterResult, error: timedOut },
+        calls: ['execute'],
+        debits: 1,
+      })
+    })
+
+    it("masks a declared secret in a cut-short action's error", async () => {
+      const echoed = `outcome-unknown: the fill of ${PASSWORD} was cut short`
+      const masked = 'outcome-unknown: the fill of [secret:PASSWORD] was cut short'
+
+      expect(await sendCutShort(cutShort('abort', 'unknown', echoed), fill('{{secret:PASSWORD}}')))
+        .toStrictEqual({
+          dispatched: {
+            status: 'outcome-unknown',
+            ...loop,
+            result: cutShort('abort', 'unknown', masked),
+            error: masked,
+          },
+          calls: ['execute'],
+          debits: 1,
+        })
+    })
+  })
 })
 
 describe('an attempted send that went wrong is failed', () => {
