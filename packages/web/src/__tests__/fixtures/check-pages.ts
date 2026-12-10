@@ -304,6 +304,97 @@ export const TALL_HEADER_PAGE = barsPage(400, 60)
 // leaves the button's middle clear.
 export const TALL_FOOTER_PAGE = barsPage(60, 400)
 
+// The pages of the text-entry check: each logs the document's capture-phase keyboard, input, paste,
+// focus, pointer and mouse events as `<type> <target id or tag>`, reads back every field's value
+// and the window's scroll offsets, and holds one function per change a test makes.
+const entryPage = (style: string, body: string, changes: string): string =>
+  html(
+    `<style>${style}</style><script>
+      window.__events = []
+      const types = [
+        'keydown', 'keyup', 'beforeinput', 'input', 'change', 'paste', 'focusin',
+        'pointerover', 'pointermove', 'pointerdown', 'pointerup', 'mouseover', 'mousemove',
+        'mousedown', 'mouseup', 'click',
+      ]
+      for (const type of types) {
+        document.addEventListener(type, (event) => {
+          const target = event.composedPath()[0]
+          window.__events.push(type + ' ' + (target.id || target.localName))
+        }, { capture: true })
+      }
+      window.clearLog = () => { window.__events.length = 0 }
+      window.values = () => Object.fromEntries(
+        [...document.querySelectorAll('input, textarea, select')].map((field) => [field.id, field.value]),
+      )
+      window.offsets = () => [scrollX, scrollY]
+      ${changes}
+    </script>`,
+    body,
+  )
+
+export interface EntryPage {
+  __events: string[]
+  clearLog: () => void
+  values: () => Record<string, string>
+  offsets: () => [number, number]
+}
+
+export interface FormPage extends EntryPage {
+  openTheNativeDialog: () => void
+  openTheAriaDialog: () => void
+  makeTheAppInert: () => void
+}
+
+// A form with a "Background name" field holding "Ada", a "Background colour" select on "Red" and a
+// read-only "Order id" field, with a native dialog "Edit profile" that holds an "Inside name"
+// field, and an `aria-modal` dialog that is never shown. `openTheNativeDialog` shows the native one
+// as a modal; `openTheAriaDialog` puts a backdrop over the whole view and an `aria-modal` dialog
+// "Edit profile" beside the form; `makeTheAppInert` makes the form's container inert.
+export const FORM_PAGE = entryPage(
+  '',
+  `<div id="app">
+    <p><label>Background name <input id="bg" value="Ada"></label></p>
+    <p><label>Background colour <select id="bgsel"><option>Red</option><option>Blue</option></select></label></p>
+    <p><label>Order id <input id="ro" value="A-1" readonly></label></p>
+  </div>
+  <dialog id="dlg" aria-label="Edit profile"><label>Inside name <input id="inside" value=""></label></dialog>
+  <div role="dialog" aria-modal="true" aria-label="Hidden settings" style="display:none">
+    <label>Hidden name <input id="hidden-name" value=""></label>
+  </div>`,
+  `window.openTheNativeDialog = () => { document.getElementById('dlg').showModal() }
+  window.openTheAriaDialog = () => {
+    const layer = document.createElement('div')
+    layer.innerHTML = '<div id="backdrop" style="position:fixed;inset:0;background:rgba(0,0,0,.4)"></div>'
+      + '<div role="dialog" aria-modal="true" aria-label="Edit profile" '
+      + 'style="position:fixed;left:400px;top:120px;width:420px;height:260px;background:#fff">'
+      + '<label>Dialog name <input id="dialog-name" value=""></label></div>'
+    document.body.append(layer)
+  }
+  window.makeTheAppInert = () => { document.getElementById('app').inert = true }`,
+)
+
+export interface StackedModalsPage extends EntryPage {
+  openTheFirst: () => void
+  openTheSecond: () => void
+}
+
+// Two native dialogs: "Edit profile" holds a "Background name" field holding "Ada", and
+// "Discard changes?" holds an "Inside name" field; each opens as a modal over what is open.
+export const STACKED_MODALS_PAGE = entryPage(
+  '',
+  `<dialog id="first" aria-label="Edit profile"><label>Background name <input id="bg" value="Ada"></label></dialog>
+  <dialog id="second" aria-label="Discard changes?"><label>Inside name <input id="inside" value=""></label></dialog>`,
+  `window.openTheFirst = () => { document.getElementById('first').showModal() }
+  window.openTheSecond = () => { document.getElementById('second').showModal() }`,
+)
+
+// A "Note" field below the fold, with a page taller than the view above and below it.
+export const FIELD_BELOW_THE_FOLD_PAGE = entryPage(
+  '.tall{height:1500px}',
+  `<div class="tall"></div><label>Note <input id="note" value=""></label><div class="tall"></div>`,
+  '',
+)
+
 // Every document of the frame pages logs its own capture-phase pointer, mouse and click events as
 // `<type> <target id or tag>`.
 const LOG_EVENTS = `window.__events = []

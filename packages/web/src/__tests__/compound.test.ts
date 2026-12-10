@@ -166,7 +166,7 @@ describe('WebPlatformAdapter compound behaviors', () => {
       const result = await adapter.execute({ type: 'fill', ref, text: 'XYZ', clearMode: 'append', submit: false } as unknown as ExecAction)
 
       expect(result.success).toBe(true)
-      expect(calls[0]).toBe('inputValue')
+      expect(calls.slice(0, 2)).toEqual(['evaluate', 'inputValue'])
       expect(locator.pressSequentially).toHaveBeenCalledWith('XYZ')
       expect(locator.press).toHaveBeenCalledWith('End')
       expect(result.metadata?.fillReread).toMatchObject({ expected: 'abcXYZ', actual: 'abcXYZ' })

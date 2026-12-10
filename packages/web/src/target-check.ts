@@ -23,6 +23,8 @@ export type TargetState = {
   visible?: boolean
   inert?: boolean
   disabled?: boolean
+  readOnly?: boolean
+  outsideModal?: boolean
   scrolled: boolean
   hit?: (typeof HITS)[number]
   blocker?: Blocker
@@ -46,6 +48,8 @@ function hitOf(value: unknown): (typeof HITS)[number] | undefined {
 const COVERING: ReadonlySet<string> = new Set(['label', 'other', 'none'])
 
 const COVER_TESTED: ReadonlySet<TargetKind> = new Set(['pointer', 'hover'])
+
+const MODAL_TESTED: ReadonlySet<TargetKind> = new Set(['entry', 'select', 'focus'])
 
 const NAME_LIMIT = 200
 
@@ -109,6 +113,8 @@ export function targetStateOf(raw: unknown): TargetState {
   const visible = coerceBoolean(Reflect.get(raw, 'visible'))
   const inert = coerceBoolean(Reflect.get(raw, 'inert'))
   const disabled = coerceBoolean(Reflect.get(raw, 'disabled'))
+  const readOnly = coerceBoolean(Reflect.get(raw, 'readOnly'))
+  const outsideModal = coerceBoolean(Reflect.get(raw, 'outsideModal'))
   const hit = hitOf(Reflect.get(raw, 'hit'))
   const blocker = blockerOf(Reflect.get(raw, 'blocker'))
   const own = coerceBounds(Reflect.get(raw, 'box'))
@@ -118,6 +124,8 @@ export function targetStateOf(raw: unknown): TargetState {
     ...(visible !== undefined ? { visible } : {}),
     ...(inert !== undefined ? { inert } : {}),
     ...(disabled !== undefined ? { disabled } : {}),
+    ...(readOnly !== undefined ? { readOnly } : {}),
+    ...(outsideModal !== undefined ? { outsideModal } : {}),
     scrolled: coerceBoolean(Reflect.get(raw, 'scrolled')) === true,
     ...(hit !== undefined ? { hit } : {}),
     ...(blocker !== undefined ? { blocker } : {}),
@@ -128,14 +136,26 @@ export function targetStateOf(raw: unknown): TargetState {
   }
 }
 
-// Hidden, then inert, then disabled, then covered for a pointer kind: the first that holds is
-// the reason. A fact the read did not give blocks nothing.
+// Hidden, then inert, then disabled, then read-only for text entry, then outside the open modal
+// dialog for text entry, select and focus, then covered for a pointer kind: the first that holds
+// is the reason. A fact the read did not give blocks nothing.
 export function checkTarget(state: TargetState, kind: TargetKind): TargetCheck {
   const { scrolled } = state
   if (state.visible === false) return { outcome: 'blocked', reason: 'hidden', scrolled }
   if (state.inert === true) return { outcome: 'blocked', reason: 'inert', scrolled }
   if (state.disabled === true && REFUSED_WHEN_DISABLED.has(kind)) {
     return { outcome: 'blocked', reason: 'disabled', scrolled }
+  }
+  if (kind === 'entry' && state.readOnly === true) {
+    return { outcome: 'blocked', reason: 'read-only', scrolled }
+  }
+  if (MODAL_TESTED.has(kind) && state.outsideModal === true) {
+    return {
+      outcome: 'blocked',
+      reason: 'outside-modal',
+      ...(state.blocker !== undefined ? { blocker: state.blocker } : {}),
+      scrolled,
+    }
   }
   if (COVER_TESTED.has(kind) && state.hit !== undefined && COVERING.has(state.hit)) {
     return {

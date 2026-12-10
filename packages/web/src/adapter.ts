@@ -1743,14 +1743,15 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     // Before anything is sent, every ref the action names is checked against the session's entry,
     // and a ref that is not confirmed is a typed refusal. A scroll's ref names its container,
     // whose rows may change under it, so its role, name and row are not compared. For a click, a
-    // double click, a right click and a hover the check also reads the confirmed target's live
-    // state once, which brings the target into view and tests the point the action would press,
-    // in its own frame and then in each parent frame on the iframe that holds it, and a target
-    // that cannot take the action is refused. A result's box is the read's, taken
-    // after its scroll; a target behind a parent frame of another origin, which the read cannot
-    // place in the top frame, has its box read on its own.
-    const kind = targetKindOf(action)
-    const liveKind = kind === 'pointer' || kind === 'hover' ? kind : undefined
+    // double click, a right click, a hover, a fill, a clear, a select, a focus and a paste the
+    // check also reads the confirmed target's live state once and brings it into view. A pointer
+    // target is then tested at the point the action would press, in its own frame and then in each
+    // parent frame on the iframe that holds it; a field is tested against an open modal dialog.
+    // A target that cannot take the action is refused before any input, a fill's typed keys and
+    // its Enter included. A result's box is the read's, taken after its scroll; a target behind a
+    // parent frame of another origin, which the read cannot place in the top frame, has its box
+    // read on its own. A file upload and a copy get the binding check only.
+    const liveKind = targetKindOf(action)
     const actionRef: unknown = Reflect.get(action, 'ref')
     const offset = action.type === 'doubleClick' || action.type === 'rightClick'
       ? action.relativePosition
@@ -1816,8 +1817,12 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
 
       case 'fill': {
         const locator = locatorFor(action.ref)
-        const box = await boundingBoxOf(locator)
-        return runWebFillCompound(locator, box ?? undefined, action)
+        const box = target?.outcome === 'clear' && target.box !== undefined
+          ? target.box
+          : await boundingBoxOf(locator)
+        const filled = await runWebFillCompound(locator, box ?? undefined, action)
+        const scrolled = scrolledMetadata(target).metadata
+        return scrolled ? { ...filled, metadata: { ...filled.metadata, ...scrolled } } : filled
       }
 
       case 'openApp': {
@@ -1826,9 +1831,11 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
 
       case 'select': {
         const locator = locatorFor(action.ref)
-        const box = await boundingBoxOf(locator)
+        const box = target?.outcome === 'clear' && target.box !== undefined
+          ? target.box
+          : await boundingBoxOf(locator)
         await locator.selectOption(action.value)
-        return { success: true, boundingBox: box ?? undefined }
+        return { success: true, boundingBox: box ?? undefined, ...scrolledMetadata(target) }
       }
 
       case 'navigate': {
@@ -1928,10 +1935,12 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
 
       case 'paste': {
         const locator = locatorFor(action.ref)
-        const box = await boundingBoxOf(locator)
+        const box = target?.outcome === 'clear' && target.box !== undefined
+          ? target.box
+          : await boundingBoxOf(locator)
         await locator.focus()
         await page.evaluate(dispatchPaste, action.value)
-        return { success: true, boundingBox: box ?? undefined }
+        return { success: true, boundingBox: box ?? undefined, ...scrolledMetadata(target) }
       }
 
       case 'fileUpload': {
@@ -2077,9 +2086,11 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
 
       case 'focus': {
         const locator = locatorFor(action.ref)
-        const box = await boundingBoxOf(locator)
+        const box = target?.outcome === 'clear' && target.box !== undefined
+          ? target.box
+          : await boundingBoxOf(locator)
         await locator.focus()
-        return { success: true, boundingBox: box ?? undefined }
+        return { success: true, boundingBox: box ?? undefined, ...scrolledMetadata(target) }
       }
 
       case 'assertValue': {
@@ -2107,9 +2118,11 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
 
       case 'clearText': {
         const loc = locatorFor(action.ref)
-        const clearBox = await boundingBoxOf(loc)
+        const clearBox = target?.outcome === 'clear' && target.box !== undefined
+          ? target.box
+          : await boundingBoxOf(loc)
         await loc.clear()
-        return { success: true, boundingBox: clearBox ?? undefined }
+        return { success: true, boundingBox: clearBox ?? undefined, ...scrolledMetadata(target) }
       }
 
       case 'doubleClick': {

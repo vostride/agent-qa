@@ -10,10 +10,14 @@
 // anything it is inside in the flat tree, through assigned slots and shadow hosts.
 // Disabled is read as Playwright's enabled check reads it: on the control the element stands for,
 // a native `disabled` (a disabled optgroup or fieldset included), or `aria-disabled="true"` up to
-// the first explicit `false`, counted only for a role that supports it.
-// When none of those refuses the target for its kind, the target is brought into view, and for a
-// pointer kind the point the action would press is tested in each of Playwright's alignments in
-// turn. It focuses nothing, clicks nothing and writes no value; `scrolled` says whether any scroll
+// the first explicit `false`, counted only for a role that supports it. For text entry, select and
+// focus it also reads read-only, as Playwright's editable check does, and whether the target is
+// outside the top native modal dialog.
+// When none of those refuses the target for its kind, the target is brought into view. For a
+// pointer kind the point the action would press is then tested in each of Playwright's alignments
+// in turn; for text entry, select and focus the page is asked at the target's own point only when
+// a visible `aria-modal` dialog is open and the target is outside it, and no other cover is tested.
+// It focuses nothing, clicks nothing and writes no value; `scrolled` says whether any scroll
 // offset of the window or of an ancestor changed, in its own frame and in each parent frame of the
 // same origin. `origin` is where its frame's viewport starts in the top frame's, or null when a
 // parent frame of another origin hides it.
@@ -117,10 +121,14 @@ export function readTargetState(
   const disabled = nativelyDisabled(control)
     || (supportsAriaDisabled(control) && ariaDisabledInChain(control))
   const rect = target.getBoundingClientRect()
-  const visible = target.checkVisibility()
-    && window.getComputedStyle(target).visibility === 'visible'
-    && rect.width > 0
-    && rect.height > 0
+  const visibleOf = (el: Element): boolean => {
+    const r = el.getBoundingClientRect()
+    return el.checkVisibility()
+      && window.getComputedStyle(el).visibility === 'visible'
+      && r.width > 0
+      && r.height > 0
+  }
+  const visible = visibleOf(target)
 
   const flatParentOf = (node: Element): Element | null =>
     node.assignedSlot ?? node.parentElement
@@ -129,6 +137,19 @@ export function readTargetState(
   for (let node: Element | null = target; node && !inert; node = flatParentOf(node)) {
     inert = node.hasAttribute('inert')
   }
+
+  // Read-only as Playwright's editable check reads it, on the control the element stands for.
+  const READONLY_ROLES = [
+    'checkbox', 'combobox', 'grid', 'gridcell', 'listbox', 'radiogroup', 'slider', 'spinbutton',
+    'textbox', 'columnheader', 'rowheader', 'searchbox', 'switch', 'treegrid',
+  ]
+  const textKind = args.kind === 'entry' || args.kind === 'select' || args.kind === 'focus'
+  const readOnlyOf = (el: Element): boolean => {
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return el.hasAttribute('readonly')
+    const role = el === target ? args.role : el.getAttribute('role')?.trim().split(/\s+/)[0] ?? ''
+    return READONLY_ROLES.includes(role) && el.getAttribute('aria-readonly') === 'true'
+  }
+  const readOnly = textKind && readOnlyOf(control)
 
   // The frame elements up to the top frame, innermost first, while each parent is of this origin:
   // a parent of another origin gives no frame element.
@@ -172,9 +193,96 @@ export function readTargetState(
   }
 
   const boxOf = (r: DOMRect) => ({ x: r.x, y: r.y, width: r.width, height: r.height })
-  const facts = { generation, disabled, visible, inert }
-  if (!visible || inert || (disabled && args.kind !== 'hover')) {
+  const facts = { generation, disabled, visible, inert, ...(textKind ? { readOnly } : {}) }
+  if (
+    !visible
+    || inert
+    || (disabled && args.kind !== 'hover')
+    || (readOnly && args.kind === 'entry')
+  ) {
     return { box: boxOf(rect), origin: origin(), ...facts, scrolled: false }
+  }
+
+  const within = (container: Element, node: Element): boolean => {
+    for (let at: Element | null = node; at; at = flatParentOf(at)) {
+      if (at === container) return true
+    }
+    return false
+  }
+  const ours = (el: Element) => el.closest('[data-agent-qa-internal]') !== null
+  const tidy = (text: string | null) => (text ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
+  const roleOf = (el: Element): string => {
+    const explicit = el.getAttribute('role')?.trim().split(/\s+/)[0]
+    if (explicit) return explicit
+    return el.localName === 'dialog' ? 'dialog' : el.localName
+  }
+  const labelOf = (el: Element): string => {
+    const own = tidy(el.getAttribute('aria-label'))
+    if (own) return own
+    const ids = (el.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean)
+    const root = el.getRootNode()
+    const scope = root instanceof Document || root instanceof ShadowRoot ? root : document
+    return tidy(ids.map((id) => scope.getElementById(id)?.textContent ?? '').join(' '))
+  }
+  const named = (el: Element, name: string) =>
+    name ? { role: roleOf(el), name } : { role: roleOf(el) }
+
+  // Every element of this frame that matches, through open shadow roots, in tree order.
+  const allOf = (selector: string): Element[] => {
+    const found: Element[] = []
+    const visit = (root: Document | ShadowRoot) => {
+      for (const el of Array.from(root.querySelectorAll('*'))) {
+        if (el.matches(selector)) found.push(el)
+        if (el.shadowRoot) visit(el.shadowRoot)
+      }
+    }
+    visit(document)
+    return found
+  }
+
+  // Outside the top native modal dialog, everything is inert to the browser, a popover shown from
+  // outside it included. With several open, the top one is the one the page answers with at a
+  // dialog's middle, since inert content is never hit; the page is asked from the document down
+  // through each open shadow root the answer holds.
+  const deepHitAt = (x: number, y: number): Element | null => {
+    let root: Document | ShadowRoot = document
+    let found: Element | null = null
+    for (;;) {
+      const inner: Element | undefined = root.elementsFromPoint(x, y).find((el) => !ours(el))
+      if (!inner) break
+      found = inner
+      if (!inner.shadowRoot || inner.shadowRoot === root) break
+      root = inner.shadowRoot
+    }
+    return found
+  }
+  const topNativeModal = (): Element | undefined => {
+    const open = allOf('dialog:modal')
+    if (open.length <= 1) return open[0]
+    for (const dialog of open) {
+      const r = dialog.getBoundingClientRect()
+      const x = Math.min(Math.max(Math.round(r.left + r.width / 2), 0), window.innerWidth - 1)
+      const y = Math.min(Math.max(Math.round(r.top + r.height / 2), 0), window.innerHeight - 1)
+      const hit = deepHitAt(x, y)
+      if (!hit) continue
+      for (let index = open.length - 1; index >= 0; index--) {
+        if (within(open[index], hit)) return open[index]
+      }
+    }
+    return open[open.length - 1]
+  }
+  if (textKind) {
+    const modal = topNativeModal()
+    if (modal && !within(modal, target)) {
+      return {
+        box: boxOf(rect),
+        origin: origin(),
+        ...facts,
+        scrolled: false,
+        outsideModal: true,
+        blocker: named(modal, labelOf(modal)),
+      }
+    }
   }
 
   const offsets = (): number[] => {
@@ -200,78 +308,77 @@ export function readTargetState(
   if (typeof ifNeeded === 'function') ifNeeded.call(target, true)
   else target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
 
+  // The point the action would press: the middle of the first box of the target inside the view,
+  // or the corner of its padding box plus the action's offset.
+  const pointOf = (): { x: number; y: number } | null => {
+    if (args.offset) {
+      const r = target.getBoundingClientRect()
+      return {
+        x: Math.round(r.left + target.clientLeft + args.offset.x),
+        y: Math.round(r.top + target.clientTop + args.offset.y),
+      }
+    }
+    for (const r of Array.from(target.getClientRects())) {
+      const left = Math.max(r.left, 0)
+      const top = Math.max(r.top, 0)
+      const right = Math.min(r.right, window.innerWidth)
+      const bottom = Math.min(r.bottom, window.innerHeight)
+      if (right - left > 0.99 && bottom - top > 0.99) {
+        return { x: Math.round((left + right) / 2), y: Math.round((top + bottom) / 2) }
+      }
+    }
+    return null
+  }
+
+  // The roots from the target's side up to the document, asked from the document down, as
+  // Playwright's own hit test asks them; agent-qa's own elements are left out.
+  const roots: Array<Document | ShadowRoot> = []
+  for (let node: Element | null = target; node;) {
+    const root = node.getRootNode()
+    if (root instanceof Document) {
+      roots.push(root)
+      break
+    }
+    if (!(root instanceof ShadowRoot)) break
+    roots.push(root)
+    node = root.host
+  }
+  const hitAt = (at: { x: number; y: number }): Element | null => {
+    let found: Element | null = null
+    for (let index = roots.length - 1; index >= 0; index--) {
+      const inner = roots[index].elementsFromPoint(at.x, at.y).find((el) => !ours(el))
+      if (!inner) break
+      found = inner
+      if (index > 0) {
+        const next = roots[index - 1]
+        if (!(next instanceof ShadowRoot) || inner !== next.host) break
+      }
+    }
+    return found
+  }
+
+  const ownLabelOf = (el: Element): Element | null => {
+    const label = el.closest('label')
+    if (!(label instanceof HTMLLabelElement)) return null
+    return label.control === control || label.contains(target) ? label : null
+  }
+  const judge = (at: { x: number; y: number } | null) => {
+    if (!at) return { hit: 'none' as const, cover: null }
+    const found = hitAt(at)
+    if (!found) return { hit: 'none' as const, cover: null }
+    if (found === target) return { hit: 'target' as const, cover: found }
+    for (let node = flatParentOf(found); node; node = flatParentOf(node)) {
+      if (node === target) return { hit: 'inside' as const, cover: found }
+    }
+    if (ownLabelOf(found)) return { hit: 'label' as const, cover: found }
+    return { hit: 'other' as const, cover: found }
+  }
+
   let hit: 'target' | 'inside' | 'label' | 'other' | 'none' | undefined
   let point: { x: number; y: number } | null = null
   let blocker: { role: string; name?: string; ownLabel?: true } | undefined
+  let outsideModal = false
   if (args.kind === 'pointer' || args.kind === 'hover') {
-    // The point the action would press: the middle of the first box of the target inside the
-    // view, or the corner of its padding box plus the action's offset.
-    const pointOf = (): { x: number; y: number } | null => {
-      if (args.offset) {
-        const r = target.getBoundingClientRect()
-        return {
-          x: Math.round(r.left + target.clientLeft + args.offset.x),
-          y: Math.round(r.top + target.clientTop + args.offset.y),
-        }
-      }
-      for (const r of Array.from(target.getClientRects())) {
-        const left = Math.max(r.left, 0)
-        const top = Math.max(r.top, 0)
-        const right = Math.min(r.right, window.innerWidth)
-        const bottom = Math.min(r.bottom, window.innerHeight)
-        if (right - left > 0.99 && bottom - top > 0.99) {
-          return { x: Math.round((left + right) / 2), y: Math.round((top + bottom) / 2) }
-        }
-      }
-      return null
-    }
-
-    // The roots from the target's side up to the document, asked from the document down, as
-    // Playwright's own hit test asks them; agent-qa's own elements are left out.
-    const roots: Array<Document | ShadowRoot> = []
-    for (let node: Element | null = target; node;) {
-      const root = node.getRootNode()
-      if (root instanceof Document) {
-        roots.push(root)
-        break
-      }
-      if (!(root instanceof ShadowRoot)) break
-      roots.push(root)
-      node = root.host
-    }
-    const ours = (el: Element) => el.closest('[data-agent-qa-internal]') !== null
-    const hitAt = (at: { x: number; y: number }): Element | null => {
-      let found: Element | null = null
-      for (let index = roots.length - 1; index >= 0; index--) {
-        const inner = roots[index].elementsFromPoint(at.x, at.y).find((el) => !ours(el))
-        if (!inner) break
-        found = inner
-        if (index > 0) {
-          const next = roots[index - 1]
-          if (!(next instanceof ShadowRoot) || inner !== next.host) break
-        }
-      }
-      return found
-    }
-
-    const control = controlOf(target)
-    const ownLabelOf = (el: Element): Element | null => {
-      const label = el.closest('label')
-      if (!(label instanceof HTMLLabelElement)) return null
-      return label.control === control || label.contains(target) ? label : null
-    }
-    const judge = (at: { x: number; y: number } | null) => {
-      if (!at) return { hit: 'none' as const, cover: null }
-      const found = hitAt(at)
-      if (!found) return { hit: 'none' as const, cover: null }
-      if (found === target) return { hit: 'target' as const, cover: found }
-      for (let node = flatParentOf(found); node; node = flatParentOf(node)) {
-        if (node === target) return { hit: 'inside' as const, cover: found }
-      }
-      if (ownLabelOf(found)) return { hit: 'label' as const, cover: found }
-      return { hit: 'other' as const, cover: found }
-    }
-
     const ALIGNMENTS = [null, 'end', 'center', 'start'] as const
     let judged = judge(null)
     for (const alignment of ALIGNMENTS) {
@@ -284,22 +391,6 @@ export function readTargetState(
     }
     hit = judged.hit
 
-    const tidy = (text: string | null) => (text ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
-    const roleOf = (el: Element): string => {
-      const explicit = el.getAttribute('role')?.trim().split(/\s+/)[0]
-      if (explicit) return explicit
-      return el.localName === 'dialog' ? 'dialog' : el.localName
-    }
-    const labelOf = (el: Element): string => {
-      const own = tidy(el.getAttribute('aria-label'))
-      if (own) return own
-      const ids = (el.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean)
-      const root = el.getRootNode()
-      const scope = root instanceof Document || root instanceof ShadowRoot ? root : document
-      return tidy(ids.map((id) => scope.getElementById(id)?.textContent ?? '').join(' '))
-    }
-    const named = (el: Element, name: string) =>
-      name ? { role: roleOf(el), name } : { role: roleOf(el) }
     const DIALOG = 'dialog, [role=dialog], [role=alertdialog]'
     // The dialog the hit is in, else a dialog it holds, else the nearest name the page states
     // outright, else the hit's own text; the target's own label is named as itself.
@@ -320,6 +411,21 @@ export function readTargetState(
       return named(cover, tidy(cover.textContent))
     }
     if ((hit === 'label' || hit === 'other') && judged.cover) blocker = nameCover(judged.cover)
+  } else if (textKind) {
+    // The top `aria-modal` dialog is the last visible one in tree order. A target outside it is
+    // still reachable where the page answers at its own point with it, something inside it or its
+    // label, as in a popup the dialog opened; behind the dialog's backdrop it is not. The point is
+    // asked after the scroll, since the page answers only inside the view.
+    const dialogs = allOf('[aria-modal="true"]').filter((el) =>
+      (roleOf(el) === 'dialog' || roleOf(el) === 'alertdialog') && visibleOf(el))
+    const dialog = dialogs[dialogs.length - 1]
+    if (dialog && !within(dialog, target)) {
+      const answered = judge(pointOf()).hit
+      if (answered !== 'target' && answered !== 'inside' && answered !== 'label') {
+        outsideModal = true
+        blocker = named(dialog, labelOf(dialog))
+      }
+    }
   }
 
   const after = offsets()
@@ -329,6 +435,7 @@ export function readTargetState(
     origin: origin(),
     ...facts,
     scrolled,
+    ...(textKind ? { outsideModal } : {}),
     ...(hit !== undefined ? { hit, point } : {}),
     ...(blocker !== undefined ? { blocker } : {}),
   }
