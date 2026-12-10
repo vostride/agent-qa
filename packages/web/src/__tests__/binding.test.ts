@@ -272,6 +272,10 @@ describe('binding outcomes when the page changes between observe and dispatch', 
       outcome: 'binding-changed',
       ref: elm,
       inputSent: false,
+      rowText: {
+        observed: 'Work 7 Elm Street, Springfield Edit label',
+        current: 'Old 9 Oak Road, Springfield Edit label',
+      },
     })
     expect(await pageClicks(web)).toEqual([])
   }, 60_000)

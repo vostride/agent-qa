@@ -45,6 +45,7 @@ export function staleBindingBlock(
   outcome: BindingOutcome,
   ref: string,
   proposal: BindingProposal,
+  rowText?: BindingOutcomeMeta['rowText'],
 ): BindingOutcomeMeta {
   return {
     outcome,
@@ -52,6 +53,7 @@ export function staleBindingBlock(
     inputSent: false,
     ...(proposal.kind === 'proposed' ? { proposal: { ...proposal.refs } } : {}),
     ...(proposal.kind === 'none' ? { heal: proposal.why } : {}),
+    ...(rowText !== undefined ? { rowText } : {}),
   }
 }
 

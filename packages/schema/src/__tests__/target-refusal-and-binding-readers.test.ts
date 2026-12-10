@@ -177,6 +177,48 @@ describe('target refusal and binding readers', () => {
     expect(readBindingOutcomeMeta(withBinding(block))).toEqual(block)
   })
 
+  it('reads a changed binding block back with the observed and the current row text', () => {
+    const block = {
+      outcome: 'binding-changed',
+      ref: 'e7',
+      inputSent: false,
+      heal: 'absent',
+      rowText: { observed: 'Work 7 Elm Street Edit label', current: 'Old 9 Oak Road Edit label' },
+    }
+    expect(readBindingOutcomeMeta(withBinding(block))).toEqual(block)
+  })
+
+  it('reads a changed binding block back whose current row is not known', () => {
+    const block = {
+      outcome: 'binding-changed',
+      ref: 'e7',
+      inputSent: false,
+      rowText: { observed: 'Work 7 Elm Street Edit label' },
+    }
+    expect(readBindingOutcomeMeta(withBinding(block))).toEqual(block)
+  })
+
+  it('returns undefined for a binding block whose row text is not an object of strings', () => {
+    const shapes = [
+      'Work 7 Elm Street',
+      null,
+      ['Work 7 Elm Street'],
+      { observed: 7 },
+      { current: null },
+      { observed: 'Work 7 Elm Street', before: 'Old 9 Oak Road' },
+    ]
+    for (const rowText of shapes) {
+      const block = { outcome: 'binding-changed', ref: 'e7', inputSent: false, rowText }
+      expect(readBindingOutcomeMeta(withBinding(block))).toBeUndefined()
+    }
+  })
+
+  it('a binding block row text holds the observed and the current row', () => {
+    expectTypeOf<Pick<BindingOutcomeMeta, 'rowText'>>().toEqualTypeOf<{
+      rowText?: { observed?: string; current?: string }
+    }>()
+  })
+
   it('a binding block proposal holds one ref per lane', () => {
     expectTypeOf<Pick<BindingOutcomeMeta, 'proposal'>>().toEqualTypeOf<{
       proposal?: { ref?: string; fromRef?: string; toRef?: string }

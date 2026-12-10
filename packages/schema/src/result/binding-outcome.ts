@@ -14,9 +14,18 @@ export interface BindingOutcomeMeta {
   // Why there is no proposal.
   heal?: 'absent' | 'not-unique'
   proposal?: Partial<Record<'ref' | 'fromRef' | 'toRef', string>>
+  // The row as observed and as it is now, when the row is what differed.
+  rowText?: { observed?: string; current?: string }
 }
 
-export const BINDING_OUTCOME_KEYS = ['outcome', 'ref', 'inputSent', 'heal', 'proposal'] as const
+export const BINDING_OUTCOME_KEYS = [
+  'outcome',
+  'ref',
+  'inputSent',
+  'heal',
+  'proposal',
+  'rowText',
+] as const
 
 const OUTCOMES: ReadonlySet<unknown> = new Set([
   'stale-observation',
@@ -38,23 +47,37 @@ function readProposal(raw: unknown): BindingOutcomeMeta['proposal'] | undefined 
   return Object.fromEntries(entries) as NonNullable<BindingOutcomeMeta['proposal']>
 }
 
+const ROW_TEXT_KEYS: ReadonlySet<string> = new Set(['observed', 'current'])
+
+function readRowText(raw: unknown): BindingOutcomeMeta['rowText'] | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+  const entries = Object.entries(raw)
+  for (const [key, text] of entries) {
+    if (!ROW_TEXT_KEYS.has(key) || typeof text !== 'string') return undefined
+  }
+  return Object.fromEntries(entries) as NonNullable<BindingOutcomeMeta['rowText']>
+}
+
 // Narrows field by field; a hand-edited or partial block reads as undefined.
 export function readBindingOutcomeMeta(
   result?: { metadata?: Record<string, unknown> },
 ): BindingOutcomeMeta | undefined {
   const raw = result?.metadata?.['binding']
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
-  const { outcome, ref, inputSent, heal, proposal } = raw as Record<string, unknown>
+  const { outcome, ref, inputSent, heal, proposal, rowText } = raw as Record<string, unknown>
   if (!OUTCOMES.has(outcome) || typeof ref !== 'string' || inputSent !== false) return undefined
   if (heal !== undefined && !HEALS.has(heal)) return undefined
   const narrowed = proposal === undefined ? undefined : readProposal(proposal)
   if (proposal !== undefined && narrowed === undefined) return undefined
   if (narrowed !== undefined && heal !== undefined) return undefined
+  const rows = rowText === undefined ? undefined : readRowText(rowText)
+  if (rowText !== undefined && rows === undefined) return undefined
   return {
     outcome: outcome as BindingOutcome,
     ref,
     inputSent,
     ...(heal !== undefined ? { heal: heal as NonNullable<BindingOutcomeMeta['heal']> } : {}),
     ...(narrowed !== undefined ? { proposal: narrowed } : {}),
+    ...(rows !== undefined ? { rowText: rows } : {}),
   }
 }

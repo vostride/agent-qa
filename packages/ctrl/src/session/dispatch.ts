@@ -3,6 +3,7 @@ import type {
   Action,
   AssertValueOp,
   BindingOutcome,
+  BindingOutcomeMeta,
   BlockedTargetReason,
   OperationEvidence,
   RecordingAnnotationWitness,
@@ -70,12 +71,15 @@ export type CtrlStaleBindingVerdict = Extract<
 >
 
 // Never returned: `dispatch` turns an adapter's binding refusal, and a ref the gate cannot find,
-// into the stale-binding arm. `bindingRef` is already masked.
+// into the stale-binding arm. `bindingRef` and `rowText` are already masked.
 type AdapterBindingRefusal = CtrlVerdictFacts & {
   status: 'refused'
   outcome: BindingOutcome
   bindingRef: string
+  rowText?: BindingOutcomeMeta['rowText']
 }
+
+const ROW_TEXT_CAP = 200
 
 export type RoutedVerdict =
   | Exclude<CtrlDispatchVerdict, CtrlStaleBindingVerdict>
@@ -175,9 +179,29 @@ async function send(
   // An adapter's binding block says it stopped before any input, whatever its outcome.
   const binding = readBindingOutcomeMeta(executed)
   if (binding !== undefined) {
+    const rowOf = (text: string) =>
+      redactSecretValue(text, context.secretRedactor).slice(0, ROW_TEXT_CAP)
     const bindingRef = redactSecretValue(binding.ref, context.secretRedactor)
     const { outcome } = binding
-    return { verdict: { status: 'refused', outcome, result, error, bindingRef }, read }
+    const observed = binding.rowText?.observed
+    const current = binding.rowText?.current
+    const rowText = binding.rowText !== undefined
+      ? {
+          ...(observed !== undefined ? { observed: rowOf(observed) } : {}),
+          ...(current !== undefined ? { current: rowOf(current) } : {}),
+        }
+      : undefined
+    return {
+      verdict: {
+        status: 'refused',
+        outcome,
+        result,
+        error,
+        bindingRef,
+        ...(rowText !== undefined ? { rowText } : {}),
+      },
+      read,
+    }
   }
   // The target could not take the action: no fresh observation and no proposal.
   const blocked = readBlockedTargetMeta(executed)
@@ -240,9 +264,9 @@ async function withStaleBinding(
   statedTargets: StatedTargets | undefined,
 ): Promise<CtrlDispatchVerdict> {
   if (!('bindingRef' in routed)) return routed
-  const { bindingRef, outcome, ...refused } = routed
+  const { bindingRef, outcome, rowText, ...refused } = routed
   const staleBinding = await observeStaleBinding(adapter, action, context, issue, statedTargets)
-  const binding = staleBindingBlock(outcome, bindingRef, staleBinding.proposal)
+  const binding = staleBindingBlock(outcome, bindingRef, staleBinding.proposal, rowText)
   const result = { ...refused.result, metadata: { ...refused.result.metadata, binding } }
   if (outcome === 'ref-unresolved') {
     return { ...refused, reason: 'ref-unresolved', result, staleBinding }
