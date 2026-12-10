@@ -1,9 +1,10 @@
 // A target that cannot take the action when the action arrives is refused before any input, on
 // real Chromium: what the adapter returns, what the page received and what the planner reads next.
 import { afterEach, describe, expect, it } from 'vitest'
+import { createCtrlSession } from '@vostride/agent-qa-ctrl'
 import type { Planner, PlannerConfig, StepContext } from '@vostride/agent-qa-runner'
 import { readBindingOutcomeMeta, readBlockedTargetMeta } from '@vostride/agent-qa-schema'
-import type { Ref } from '@vostride/agent-qa-schema'
+import type { Action, Ref } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
 import { PAY_PAGE, SEND_PAGE } from './fixtures/check-pages.js'
 import type { PayPage, SendPage } from './fixtures/check-pages.js'
@@ -232,5 +233,46 @@ describe('a pointer target changed after the observation', () => {
 
     expect(result.success).toBe(true)
     expect(await pageEvents(web)).toContain('pointerover')
+  }, 90_000)
+})
+
+describe('a pointer target changed after the observation, through the session', () => {
+  it('a click on a button whose panel was made inert comes back refused as a blocked target, with no stale binding', async () => {
+    const web = await open(SEND_PAGE)
+    const session = createCtrlSession(web)
+    const first = await session.observe()
+    const send = refFor(first.state, 'button', 'Send')
+    await web.getPage()!.evaluate(() => { (globalThis as unknown as SendPage).makePanelInert() })
+
+    const result = await session.dispatch({ type: 'click', ref: send } as Action, {
+      decidedBy: 'caller',
+      screen: first.state,
+    })
+
+    expect(result.status).toBe('refused')
+    expect('reason' in result ? result.reason : undefined).toBe('target-blocked')
+    expect('cause' in result ? result.cause : undefined).toBe('inert')
+    expect('staleBinding' in result).toBe(false)
+    expect(await pageEvents(web)).toEqual([])
+  }, 90_000)
+
+  it('a click on a button hidden after the observation comes back refused as a stale ref whose element is gone, with a fresh observation', async () => {
+    const web = await open(SEND_PAGE)
+    const session = createCtrlSession(web)
+    const first = await session.observe()
+    const send = refFor(first.state, 'button', 'Send')
+    await web.getPage()!.evaluate(() => { (globalThis as unknown as SendPage).hideByDisplay() })
+
+    const result = await session.dispatch({ type: 'click', ref: send } as Action, {
+      decidedBy: 'caller',
+      screen: first.state,
+    })
+
+    expect(result.status).toBe('refused')
+    if (!('staleBinding' in result)) throw new Error('the result carries no stale binding')
+    expect(result.reason).toBe('stale-ref')
+    expect('cause' in result ? result.cause : undefined).toBe('binding-lost')
+    expect(result.staleBinding.observation.id).not.toBe(first.id)
+    expect(await pageEvents(web)).toEqual([])
   }, 90_000)
 })
