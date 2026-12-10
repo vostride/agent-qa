@@ -2,11 +2,11 @@
 // real Chromium: what the adapter returns, what the page received and what the planner reads next.
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Planner, PlannerConfig, StepContext } from '@vostride/agent-qa-runner'
-import { readBlockedTargetMeta } from '@vostride/agent-qa-schema'
+import { readBindingOutcomeMeta, readBlockedTargetMeta } from '@vostride/agent-qa-schema'
 import type { Ref } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
-import { PAY_PAGE } from './fixtures/check-pages.js'
-import type { PayPage } from './fixtures/check-pages.js'
+import { PAY_PAGE, SEND_PAGE } from './fixtures/check-pages.js'
+import type { PayPage, SendPage } from './fixtures/check-pages.js'
 import {
   act,
   changingBeforeDispatch,
@@ -41,6 +41,19 @@ async function open(html: string): Promise<WebPlatformAdapter> {
 
 async function pageEvents(web: WebPlatformAdapter): Promise<string[]> {
   return web.getPage()!.evaluate(() => [...(globalThis as unknown as PayPage).__events])
+}
+
+type SendChange = Exclude<keyof SendPage, '__events'>
+
+// Opens the Send page, observes it, then makes the change: the action that follows is planned on
+// the observation from before it.
+async function sendAfter(change: SendChange): Promise<{ web: WebPlatformAdapter; send: Ref }> {
+  const web = await open(SEND_PAGE)
+  const send = refFor(await web.observe(), 'button', 'Send')
+  await web.getPage()!.evaluate((name) => {
+    (globalThis as unknown as SendPage)[name]()
+  }, change)
+  return { web, send }
 }
 
 describe('a target blocked after the observation', () => {
@@ -131,5 +144,93 @@ describe('a caller that goes around the session', () => {
       inputSent: false,
     })
     expect(await pageEvents(web)).toEqual([])
+  }, 90_000)
+})
+
+describe('a pointer target changed after the observation', () => {
+  const hiddenWays: Array<[string, SendChange]> = [
+    ['given display none', 'hideByDisplay'],
+    ['whose panel was given visibility hidden', 'hidePanel'],
+    ['given zero size', 'shrinkToZero'],
+  ]
+
+  for (const [how, change] of hiddenWays) {
+    it(`a click on a button ${how} is refused as a stale ref whose element is gone, and the page receives nothing`, async () => {
+      const { web, send } = await sendAfter(change)
+
+      const result = await web.execute({ type: 'click', ref: send })
+
+      expect(result.success).toBe(false)
+      expect(readBindingOutcomeMeta(result)).toStrictEqual({
+        outcome: 'binding-lost',
+        ref: send,
+        inputSent: false,
+      })
+      expect(await pageEvents(web)).toEqual([])
+    }, 90_000)
+  }
+
+  it('a hover on a button hidden after the observation is refused as a stale ref whose element is gone, and the page receives nothing', async () => {
+    const { web, send } = await sendAfter('hideByDisplay')
+
+    const result = await web.execute({ type: 'hover', ref: send })
+
+    expect(result.success).toBe(false)
+    expect(readBindingOutcomeMeta(result)).toStrictEqual({
+      outcome: 'binding-lost',
+      ref: send,
+      inputSent: false,
+    })
+    expect(await pageEvents(web)).toEqual([])
+  }, 90_000)
+
+  it('a click on a button whose panel was made inert is refused as inert, and the page receives nothing', async () => {
+    const { web, send } = await sendAfter('makePanelInert')
+
+    const result = await web.execute({ type: 'click', ref: send })
+
+    expect(result.success).toBe(false)
+    expect(result.error).toMatch(/^target-inert:/)
+    expect(readBlockedTargetMeta(result)).toStrictEqual({
+      reason: 'inert',
+      ref: send,
+      inputSent: false,
+    })
+    expect(await pageEvents(web)).toEqual([])
+  }, 90_000)
+
+  it('a click on a button made fully transparent with opacity 0 is sent, and the page records it', async () => {
+    const { web, send } = await sendAfter('fadeSend')
+
+    const result = await web.execute({ type: 'click', ref: send })
+
+    expect(result.success).toBe(true)
+    expect(await pageEvents(web)).toContain('click')
+  }, 90_000)
+
+  for (const type of ['doubleClick', 'rightClick'] as const) {
+    it(`a ${type} on a button disabled after the observation is refused as disabled, and the page receives nothing`, async () => {
+      const { web, send } = await sendAfter('disableSend')
+
+      const result = await web.execute({ type, ref: send })
+
+      expect(result.success).toBe(false)
+      expect(result.error).toMatch(/^target-disabled:/)
+      expect(readBlockedTargetMeta(result)).toStrictEqual({
+        reason: 'disabled',
+        ref: send,
+        inputSent: false,
+      })
+      expect(await pageEvents(web)).toEqual([])
+    }, 90_000)
+  }
+
+  it('a hover on a button disabled after the observation is sent, and the page records the pointer over it', async () => {
+    const { web, send } = await sendAfter('disableSend')
+
+    const result = await web.execute({ type: 'hover', ref: send })
+
+    expect(result.success).toBe(true)
+    expect(await pageEvents(web)).toContain('pointerover')
   }, 90_000)
 })

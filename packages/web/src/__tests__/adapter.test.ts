@@ -6,6 +6,7 @@ import { asRef } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
 import { writeClipboardText } from '../page/clipboard.js'
 import { hideAgentQaElements, restoreAgentQaElements } from '../page/overlays.js'
+import { readTargetState } from '../page/target-state.js'
 
 // The overlay pair answers one fixed generation, so every observation is of one known document.
 const GENERATION = 1000
@@ -416,6 +417,42 @@ describe('WebPlatformAdapter', () => {
     expect(result.error).toBe('Element is not attached to the DOM')
     expect(result.boundingBox).toEqual({ x: 50, y: 100, width: 200, height: 40 })
   })
+
+  // The live read's answer for a target that is not visible and that nothing else blocks. On a real
+  // page only an element hidden between the check's re-capture and its read gets this answer.
+  const NOT_VISIBLE = {
+    box: { x: 0, y: 0, width: 0, height: 0 },
+    disabled: false,
+    visible: false,
+    inert: false,
+  }
+
+  for (const type of ['click', 'hover'] as const) {
+    it(`a ${type} whose target is hidden at the live read is refused as hidden with nothing sent`, async () => {
+      await adapter.setup({ platform: 'web' })
+      await adapter.observe()
+      mockLocator.evaluate.mockImplementation(async (fn: unknown) =>
+        fn === readTargetState ? NOT_VISIBLE : undefined,
+      )
+      try {
+        const result = await adapter.execute({ type, ref: asRef('e1') })
+
+        expect(result.success).toBe(false)
+        expect(result.error).toBe(
+          'target-hidden: ref e1 — the element is not visible; nothing was sent',
+        )
+        expect(result.metadata?.['blockedTarget']).toStrictEqual({
+          reason: 'hidden',
+          ref: 'e1',
+          inputSent: false,
+        })
+        expect(mockLocator.click).not.toHaveBeenCalled()
+        expect(mockLocator.hover).not.toHaveBeenCalled()
+      } finally {
+        mockLocator.evaluate.mockResolvedValue(undefined)
+      }
+    })
+  }
 
   it('a click whose ref is missing gets the Unknown ref text and no binding block', async () => {
     await adapter.setup({ platform: 'web' })
