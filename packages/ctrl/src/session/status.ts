@@ -1,5 +1,6 @@
 import type {
   BindingOutcome,
+  BlockedTargetReason,
   ObservedNode,
   OperationEvidence,
   ScreenState,
@@ -33,6 +34,7 @@ export type CtrlRefusalReason =
   | 'storage-state-unavailable'
   | 'storage-state-not-found'
   | 'fill-refused'
+  | 'target-blocked'
   | 'shell-unavailable'
   | 'verb-not-on-platform'
   | 'unknown-verb'
@@ -56,7 +58,12 @@ export type CtrlDispatchResult =
   | (CtrlDispatchFacts & { status: Exclude<CtrlStatus, 'refused'> })
   | (CtrlDispatchFacts & {
       status: 'refused'
-      reason: Exclude<CtrlRefusalReason, CtrlStaleBindingReason>
+      reason: Exclude<CtrlRefusalReason, CtrlStaleBindingReason | 'target-blocked'>
+    })
+  | (CtrlDispatchFacts & {
+      status: 'refused'
+      reason: 'target-blocked'
+      cause: BlockedTargetReason
     })
   | (CtrlDispatchFacts & {
       status: 'refused'

@@ -125,6 +125,8 @@ export interface StepContext {
   failureContext?: string
   // The block for the planning turn after a stale-binding result; never under the failure heading.
   staleBinding?: string
+  // The block for the planning turn after a blocked target; never under the failure heading.
+  actionNotice?: string
   // Outcomes decide; screen change is not recorded here.
   subActionHistory?: { action: string; reasoning?: string; result: 'success' | 'failure' | 'no-input' | 'refused'; error?: string; verifierRejection?: string; data?: string; evidence?: string }[]
   plannerConfig?: PlannerConfig

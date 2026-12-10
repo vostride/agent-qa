@@ -1,8 +1,9 @@
-import { readBindingOutcomeMeta } from '@vostride/agent-qa-schema'
+import { readBindingOutcomeMeta, readBlockedTargetMeta } from '@vostride/agent-qa-schema'
 import type {
   Action,
   AssertValueOp,
   BindingOutcome,
+  BlockedTargetReason,
   OperationEvidence,
   RecordingAnnotationWitness,
 } from '@vostride/agent-qa-schema'
@@ -41,11 +42,12 @@ interface CtrlVerdictFacts {
   operationEvidence?: OperationEvidence
 }
 
-type PlainRefusalReason = Exclude<CtrlRefusalReason, CtrlStaleBindingReason>
+type PlainRefusalReason = Exclude<CtrlRefusalReason, CtrlStaleBindingReason | 'target-blocked'>
 
 export type CtrlDispatchVerdict =
   | (CtrlVerdictFacts & { status: Exclude<CtrlStatus, 'refused'> })
   | (CtrlVerdictFacts & { status: 'refused'; reason: PlainRefusalReason })
+  | (CtrlVerdictFacts & { status: 'refused'; reason: 'target-blocked'; cause: BlockedTargetReason })
   | (CtrlVerdictFacts & {
       status: 'refused'
       reason: 'stale-ref'
@@ -168,6 +170,12 @@ async function send(
     const bindingRef = redactSecretValue(binding.ref, context.secretRedactor)
     const { outcome } = binding
     return { verdict: { status: 'refused', outcome, result, error, bindingRef }, read }
+  }
+  // The target could not take the action: no fresh observation and no proposal.
+  const blocked = readBlockedTargetMeta(executed)
+  if (blocked !== undefined) {
+    const cause = blocked.reason
+    return { verdict: { status: 'refused', reason: 'target-blocked', cause, result, error }, read }
   }
   if (readFillRefusalMeta(executed) !== undefined) {
     return { verdict: { status: 'refused', reason: 'fill-refused', result, error }, read }

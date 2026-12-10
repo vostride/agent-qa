@@ -758,6 +758,8 @@ export type { TargetIdentity, TargetMismatchReason, TargetRefusalMeta } from './
 export { readTargetRefusalMeta, TARGET_IDENTITY_KEYS, TARGET_REFUSAL_KEYS } from './result/index'
 export type { BindingOutcome, BindingOutcomeMeta } from './result/index'
 export { BINDING_OUTCOME_KEYS, readBindingOutcomeMeta } from './result/index'
+export type { BlockedTargetMeta, BlockedTargetReason } from './result/index'
+export { BLOCKED_TARGET_KEYS, readBlockedTargetMeta } from './result/index'
 export { computeEvidenceToken } from './ids/index'
 
 export type { IndexEntry, RecordBody, BriefBlock, CautionBlock, ProcedureMatch } from './reader/index'
