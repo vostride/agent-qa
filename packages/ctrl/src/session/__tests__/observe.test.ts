@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { screenIdentityHash } from '@vostride/agent-qa-schema'
 import type { Action, ElementInfo, ObservedNode, ScreenState } from '@vostride/agent-qa-schema'
 
+import { renderStateTree } from '../../screen-builder.js'
 import { SecretRedactor, SecretStore } from '../../secrets.js'
 import { makeScreenState } from '../../testing/screen-fixtures.js'
 import { createCtrlSession } from '../session.js'
@@ -187,7 +188,17 @@ describe("a session masks the values it returns with its caller's redactor", () 
 
     expect(observation.state.elements[0].value).toBe('key [secret:TOKEN]')
     expect(observation.state.elements[0].name).toBe('alpha')
+    expect(observation.state.tree).toBe(renderStateTree(observation.state))
     expect(screen.elements[0].value).toBe('key s3cret')
+  })
+
+  it("returns the adapter's tree string when the state holds nothing to mask", async () => {
+    const screen = { ...screenWithValue('alpha', 'plain'), tree: 'the adapter tree' }
+    const session = createCtrlSession(makeFakeAdapter({ observeResults: [screen] }).adapter)
+
+    const observation = await session.observe({ secretRedactor: redactor })
+
+    expect(observation.state.tree).toBe('the adapter tree')
   })
 
   it("returns the adapter's state object when it is given no redactor", async () => {

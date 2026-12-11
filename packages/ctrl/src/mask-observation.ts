@@ -4,9 +4,14 @@
 // depth as the value is: the node's own text, a string among its children and the text of every
 // node under it. Names are left alone, because they feed the identity hash, and so are the limits
 // valuemin and valuemax.
+//
+// The tree string is never masked. When the mask changed a value of a web state, the tree is
+// rendered again from the masked elements, so a secret is replaced before it is encoded. Any other
+// state keeps its own tree: an Android or iOS state's, and a web state the mask changed nothing in.
 
 import { FIELD_ROLES } from '@vostride/agent-qa-schema'
 import type { ElementInfo, ObservedNode, ScreenState } from '@vostride/agent-qa-schema'
+import { renderStateTree } from './screen-builder.js'
 import { redactSecretValue, type SecretRedactorPort } from './secrets.js'
 
 const VALUE_ATTRIBUTES = ['valuetext', 'valuenow'] as const
@@ -16,7 +21,27 @@ export function maskObservedValues(
   redactor: SecretRedactorPort | undefined,
 ): ScreenState {
   if (!redactor) return state
-  return { ...state, elements: state.elements.map((element) => maskElement(element, redactor)) }
+  const masked = {
+    ...state,
+    elements: state.elements.map((element) => maskElement(element, redactor)),
+  }
+  if (state.platform !== 'web') return masked
+  const changed = state.elements.some((element, i) => valuesDiffer(element, masked.elements[i]))
+  return changed ? { ...masked, tree: renderStateTree(masked) } : masked
+}
+
+// maskElement returns a new object even when nothing was masked, so the strings are compared.
+function valueStrings(element: ElementInfo): (string | undefined)[] {
+  return [
+    element.value,
+    ...(element.selectedOptions ?? []).flatMap((option) => [option.label, option.value]),
+    ...VALUE_ATTRIBUTES.map((key) => element.attributes?.[key]),
+  ]
+}
+
+function valuesDiffer(original: ElementInfo, masked: ElementInfo): boolean {
+  const after = valueStrings(masked)
+  return valueStrings(original).some((value, i) => value !== after[i])
 }
 
 export function maskObservedTree(

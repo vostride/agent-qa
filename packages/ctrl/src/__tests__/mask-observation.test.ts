@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { screenIdentityHash, type ObservedNode, type ScreenState } from '@vostride/agent-qa-schema'
 import { maskObservedTree, maskObservedValues } from '../mask-observation.js'
+import { renderStateTree } from '../screen-builder.js'
 import { SecretRedactor, SecretStore } from '../secrets.js'
 import { makeScreenState } from '../testing/screen-fixtures.js'
 
@@ -90,7 +91,7 @@ describe('maskObservedValues', () => {
     expect(maskObservedValues(plain, pinRedactor)).toEqual(plain)
   })
 
-  it('leaves every name as it was, with the tree text, the folded text, the labels, the bounds and the state', () => {
+  it('leaves every name as it was, with the folded text, the labels, the bounds and the state', () => {
     const state = stateWith({
       name: 's3cret field',
       nameNormalized: 's3cret field',
@@ -110,7 +111,8 @@ describe('maskObservedValues', () => {
     expect(after.labels).toBe(before.labels)
     expect(after.bounds).toBe(before.bounds)
     expect(after.state).toBe(before.state)
-    expect(masked.tree).toBe(withTree.tree)
+    expect(masked.tree).toBe(renderStateTree(masked))
+    expect(masked.tree).not.toBe(withTree.tree)
     expect(masked.elements[1]).toBe(withTree.elements[1])
     expect(screenIdentityHash(masked)).toBe(screenIdentityHash(withTree))
   })
@@ -118,6 +120,59 @@ describe('maskObservedValues', () => {
   it('returns the very state it was given when there is no redactor', () => {
     const state = stateWith({ value: 's3cret' })
     expect(maskObservedValues(state, undefined)).toBe(state)
+  })
+})
+
+describe('the tree a masked state carries', () => {
+  const handWritten = '[Viewport: 390x844] [2 elements]\n- textbox "hand written"'
+
+  it('is rendered again from the masked elements on a web state whose value held a secret', () => {
+    const state = { ...stateWith({ value: 'key s3cret here' }), tree: handWritten }
+    const masked = maskObservedValues(state, redactor)
+    expect(masked.elements[0].value).toBe('key [secret:TOKEN] here')
+    expect(masked.tree).toBe(renderStateTree(masked))
+    expect(masked.tree).not.toBe(handWritten)
+  })
+
+  it.each<[string, Partial<ScreenState['elements'][number]>]>([
+    ['a chosen option label', { selectedOptions: [{ label: 's3cret', value: 'plain' }] }],
+    ['a chosen option value attribute', { selectedOptions: [{ label: 'plain', value: 's3cret' }] }],
+    ['a valuetext', { role: 'slider', attributes: { valuetext: 'at s3cret' } }],
+    ['a valuenow', { role: 'slider', attributes: { valuenow: 's3cret' } }],
+  ])('is rendered again on a web state where only %s held the secret', (_, element) => {
+    const masked = maskObservedValues({ ...stateWith(element), tree: handWritten }, redactor)
+    expect(masked.tree).toBe(renderStateTree(masked))
+    expect(masked.tree).not.toBe(handWritten)
+  })
+
+  it('is the very string it was given on a web state whose values hold no secret', () => {
+    const state = {
+      ...stateWith({
+        value: 'plain',
+        selectedOptions: [{ label: 'one', value: '1' }],
+        attributes: { valuetext: 'half', valuenow: '50' },
+      }),
+      tree: handWritten,
+    }
+    expect(maskObservedValues(state, redactor).tree).toBe(handWritten)
+  })
+
+  it("is the very string it was given on an android state, while the element's value is masked", () => {
+    const state: ScreenState = {
+      ...stateWith({ value: 'key s3cret' }),
+      platform: 'android',
+      tree: handWritten,
+    }
+    const masked = maskObservedValues(state, redactor)
+    expect(masked.elements[0].value).toBe('key [secret:TOKEN]')
+    expect(masked.tree).toBe(handWritten)
+  })
+
+  it('leaves the given state as it was', () => {
+    const state = { ...stateWith({ value: 'key s3cret' }), tree: handWritten }
+    maskObservedValues(state, redactor)
+    expect(state.tree).toBe(handWritten)
+    expect(state.elements[0].value).toBe('key s3cret')
   })
 })
 
