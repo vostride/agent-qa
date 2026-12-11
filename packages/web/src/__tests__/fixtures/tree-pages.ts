@@ -21,6 +21,42 @@ export const OWN_TEXT_PAGE = html(`
   </ul>
   <button type="button">Continue</button>`)
 
+// Each of the four flags set, unset and not stated: checkboxes, tabs, an open and a closed select,
+// disclosure buttons, an open and a closed details, and toggle buttons, with mixed where it exists.
+export const STATE_MARKS_PAGE = html(`
+  <label><input type="checkbox" checked> Ticked</label>
+  <label><input type="checkbox"> Unticked</label>
+  <label><input type="checkbox" id="partly"> Partly</label>
+  <div role="checkbox" tabindex="0">Unstated box</div>
+  <div role="tablist" aria-label="Product">
+    <button role="tab" aria-selected="true">Overview</button>
+    <button role="tab" aria-selected="false">Specs</button>
+    <button role="tab">Reviews</button>
+  </div>
+  <label>Sizes <select multiple size="3">
+    <option selected>Small</option><option>Medium</option><option selected>Large</option>
+  </select></label>
+  <label>Colour <select>
+    <option>Red</option><option selected>Green</option><option>Blue</option>
+  </select></label>
+  <button aria-expanded="true">Menu</button>
+  <button aria-expanded="false">Filters</button>
+  <button>Save</button>
+  <details open><summary role="button">Shipping</summary><p>Ships in two days.</p></details>
+  <details><summary role="button">Returns</summary><p>Free within a month.</p></details>
+  <button aria-pressed="true">Bold</button>
+  <button aria-pressed="false">Italic</button>
+  <button aria-pressed="mixed">Underline</button>
+  <button>Clear</button>
+  <script>document.getElementById('partly').indeterminate = true</script>`)
+
+// A level-two heading, a field the page marks invalid and a field that holds focus.
+export const FOCUS_AND_VALIDITY_PAGE = html(`
+  <h2>Delivery</h2>
+  <label>Email <input id="email" type="email" aria-invalid="true"></label>
+  <label>Name <input id="name"></label>
+  <script>document.getElementById('name').focus()</script>`)
+
 // Text inside containers: a sign-in dialog whose paragraphs, labels, fields, button and an error
 // under its email field sit in that order, one paragraph holding a `strong`; beside it, under
 // `main`, a paragraph holding an `em` and an article of a sentence, a link and another sentence.

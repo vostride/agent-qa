@@ -1,11 +1,14 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { desiredStateSatisfied } from '@vostride/agent-qa-ctrl'
 import type { ScreenState } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
+import { readFrame } from '../page/read-frame.js'
+import { FOCUS_AND_VALIDITY_PAGE, STATE_MARKS_PAGE } from './fixtures/tree-pages.js'
 
 let adapter: WebPlatformAdapter | undefined
 
 afterEach(async () => {
+  vi.restoreAllMocks()
   await adapter?.cleanup()
   adapter = undefined
 }, 60_000)
@@ -15,6 +18,11 @@ async function treeOf(body: string): Promise<string> {
 }
 
 async function observe(body: string): Promise<ScreenState> {
+  const html = `<!doctype html><html><head><meta charset="utf-8"></head><body>${body}</body></html>`
+  return (await openPage(html)).observe()
+}
+
+async function openPage(html: string): Promise<WebPlatformAdapter> {
   const created = new WebPlatformAdapter()
   try {
     await created.setup({ platform: 'web', browser: { name: 'chromium', headless: true } })
@@ -24,9 +32,8 @@ async function observe(body: string): Promise<ScreenState> {
     })
   }
   adapter = created
-  const html = `<!doctype html><html><head><meta charset="utf-8"></head><body>${body}</body></html>`
   await created.getPage()!.setContent(html)
-  return created.observe()
+  return created
 }
 
 function lineOf(tree: string, role: string, name: string): string {
@@ -57,11 +64,19 @@ type Mark =
 
 const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
+const marksOf = (marks: Mark[]): string => marks.map((mark) => ` \\[${escape(mark)}\\]`).join('')
+
+const headOf = (role: string, name: string): string =>
+  `^${escape(`- ${role} ${JSON.stringify(name)}`)} \\[ref=[^\\]]+\\]( @\\(-?\\d+,-?\\d+ \\d+x\\d+\\))?`
+
 // The whole line: role, name, ref, any bounds, and exactly the marks asked for, in that order.
 function wholeLine(role: string, name: string, ...marks: Mark[]): RegExp {
-  const head = escape(`- ${role} ${JSON.stringify(name)}`)
-  const tail = marks.map((mark) => ` \\[${escape(mark)}\\]`).join('')
-  return new RegExp(`^${head} \\[ref=[^\\]]+\\]( @\\(-?\\d+,-?\\d+ \\d+x\\d+\\))?${tail}$`)
+  return new RegExp(`${headOf(role, name)}${marksOf(marks)}$`)
+}
+
+// A field's line up to its marks: exactly the marks asked for, and no other mark after them.
+function fieldMarks(role: string, name: string, ...marks: Mark[]): RegExp {
+  return new RegExp(`${headOf(role, name)}${marksOf(marks)}(?! \\[)`)
 }
 
 describe('the state marks the web planner tree prints', () => {
@@ -140,5 +155,93 @@ describe('the state marks the web planner tree prints', () => {
 
     expect(lineOf(tree, 'button', 'Menu')).toMatch(wholeLine('button', 'Menu', 'expanded'))
     expect(lineOf(tree, 'button', 'Bold')).toMatch(wholeLine('button', 'Bold', 'pressed'))
+  })
+})
+
+describe('both values of each flag on a real page', () => {
+  async function marksTree(): Promise<string> {
+    return (await (await openPage(STATE_MARKS_PAGE)).observe()).tree
+  }
+
+  it('a ticked checkbox prints checked, an unticked one unchecked, an indeterminate one checked=mixed, and a checkbox role with no aria-checked prints no checked mark', async () => {
+    const tree = await marksTree()
+
+    expect(lineOf(tree, 'checkbox', 'Ticked')).toMatch(wholeLine('checkbox', 'Ticked', 'checked'))
+    expect(lineOf(tree, 'checkbox', 'Unticked')).toMatch(
+      wholeLine('checkbox', 'Unticked', 'unchecked'),
+    )
+    expect(lineOf(tree, 'checkbox', 'Partly')).toMatch(
+      wholeLine('checkbox', 'Partly', 'checked=mixed'),
+    )
+    expect(lineOf(tree, 'checkbox', 'Unstated box')).toMatch(wholeLine('checkbox', 'Unstated box'))
+  })
+
+  it('a tab with aria-selected true prints selected, one with false prints unselected, and one with neither prints no selected mark', async () => {
+    const tree = await marksTree()
+
+    expect(lineOf(tree, 'tab', 'Overview')).toMatch(wholeLine('tab', 'Overview', 'selected'))
+    expect(lineOf(tree, 'tab', 'Specs')).toMatch(wholeLine('tab', 'Specs', 'unselected'))
+    expect(lineOf(tree, 'tab', 'Reviews')).toMatch(wholeLine('tab', 'Reviews'))
+  })
+
+  it('in an open multiple select a chosen option prints selected and one not chosen unselected, and in a closed select only the chosen option prints selected', async () => {
+    const tree = await marksTree()
+
+    expect(lineOf(tree, 'option', 'Small')).toMatch(wholeLine('option', 'Small', 'selected'))
+    expect(lineOf(tree, 'option', 'Medium')).toMatch(wholeLine('option', 'Medium', 'unselected'))
+    expect(lineOf(tree, 'option', 'Large')).toMatch(wholeLine('option', 'Large', 'selected'))
+    expect(lineOf(tree, 'option', 'Green')).toBe('- option "Green" [selected] [no ref: zero size]')
+    expect(lineOf(tree, 'option', 'Red')).toBe('- option "Red" [no ref: zero size]')
+    expect(lineOf(tree, 'option', 'Blue')).toBe('- option "Blue" [no ref: zero size]')
+  })
+
+  it('aria-expanded true prints expanded and false collapsed, the summary of an open details prints expanded and of a closed one collapsed, and a button with neither prints no expanded mark', async () => {
+    const tree = await marksTree()
+
+    expect(lineOf(tree, 'button', 'Menu')).toMatch(wholeLine('button', 'Menu', 'expanded'))
+    expect(lineOf(tree, 'button', 'Filters')).toMatch(wholeLine('button', 'Filters', 'collapsed'))
+    expect(lineOf(tree, 'button', 'Shipping')).toMatch(wholeLine('button', 'Shipping', 'expanded'))
+    expect(lineOf(tree, 'button', 'Returns')).toMatch(wholeLine('button', 'Returns', 'collapsed'))
+    expect(lineOf(tree, 'button', 'Save')).toMatch(wholeLine('button', 'Save'))
+  })
+
+  it('aria-pressed true, false and mixed print pressed, unpressed and pressed=mixed, and a plain button prints no pressed mark', async () => {
+    const tree = await marksTree()
+
+    expect(lineOf(tree, 'button', 'Bold')).toMatch(wholeLine('button', 'Bold', 'pressed'))
+    expect(lineOf(tree, 'button', 'Italic')).toMatch(wholeLine('button', 'Italic', 'unpressed'))
+    expect(lineOf(tree, 'button', 'Underline')).toMatch(
+      wholeLine('button', 'Underline', 'pressed=mixed'),
+    )
+    expect(lineOf(tree, 'button', 'Clear')).toMatch(wholeLine('button', 'Clear'))
+  })
+
+  it('with the page read failing no flag prints a false mark, and a ticked checkbox still prints checked', async () => {
+    const web = await openPage(STATE_MARKS_PAGE)
+    const page = web.getPage()!
+    const evaluate = page.evaluate.bind(page)
+    vi.spyOn(page, 'evaluate').mockImplementation((fn, arg) =>
+      Object.is(fn, readFrame)
+        ? Promise.reject(new Error('Execution context was destroyed'))
+        : evaluate(fn, arg),
+    )
+
+    const { tree } = await web.observe()
+
+    for (const mark of ['[unchecked]', '[unselected]', '[collapsed]', '[unpressed]']) {
+      expect(tree).not.toContain(mark)
+    }
+    expect(lineOf(tree, 'checkbox', 'Ticked')).toMatch(wholeLine('checkbox', 'Ticked', 'checked'))
+    expect(lineOf(tree, 'checkbox', 'Unticked')).toMatch(wholeLine('checkbox', 'Unticked'))
+  })
+})
+
+describe('focus, validity and level on a real page', () => {
+  it('the field that has focus prints focused, a field marked invalid prints invalid, and an h2 prints level=2', async () => {
+    const { tree } = await (await openPage(FOCUS_AND_VALIDITY_PAGE)).observe()
+
+    expect(lineOf(tree, 'textbox', 'Name')).toMatch(fieldMarks('textbox', 'Name', 'focused'))
+    expect(lineOf(tree, 'textbox', 'Email')).toMatch(fieldMarks('textbox', 'Email', 'invalid'))
+    expect(lineOf(tree, 'heading', 'Delivery')).toMatch(wholeLine('heading', 'Delivery', 'level=2'))
   })
 })
