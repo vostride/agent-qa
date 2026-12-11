@@ -20,3 +20,27 @@ export const OWN_TEXT_PAGE = html(`
     <li>${LONG_ROW_TEXT} <button type="button">Edit</button></li>
   </ul>
   <button type="button">Continue</button>`)
+
+// Text inside containers: a sign-in dialog whose paragraphs, labels, fields, button and an error
+// under its email field sit in that order, one paragraph holding a `strong`; beside it, under
+// `main`, a paragraph holding an `em` and an article of a sentence, a link and another sentence.
+export const SIGN_IN_DIALOG_PAGE = html(`
+  <div role="dialog" aria-label="Sign in">
+    <p>Use your work email.</p>
+    <p>New here? <strong>Create</strong> an account below.</p>
+    <label for="email">Email</label>
+    <input id="email" type="email">
+    <p>Enter a valid email address.</p>
+    <label for="password">Password</label>
+    <input id="password" type="password">
+    <button type="button">Continue</button>
+    <p>We never share your email.</p>
+  </div>
+  <main>
+    <p>Read the <em>full</em> terms first.</p>
+    <article>
+      <p>Orders ship in two days.</p>
+      <a href="/returns">Returns</a>
+      <p>Returns are free within a month.</p>
+    </article>
+  </main>`)
