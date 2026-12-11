@@ -248,14 +248,32 @@ export function buildScreenState(input: BuildScreenStateInput): BuildScreenState
 }
 
 const LINE_BREAKS = /\s*[\r\n\u2028\u2029]+\s*/g
-const ROW_TEXT_CAP = 120
+function isRowContainer(element: ElementInfo): boolean {
+  return ROW_CONTAINER_ROLES.includes(element.role)
+}
+
+function oneLineText(element: ElementInfo): string | undefined {
+  return element.text?.replace(LINE_BREAKS, ' ') || undefined
+}
 
 function renderedRowText(element: ElementInfo): string | undefined {
-  if (!ROW_CONTAINER_ROLES.includes(element.role)) return undefined
-  const oneLine = element.text?.replace(LINE_BREAKS, ' ')
-  if (!oneLine) return undefined
-  const chars = Array.from(oneLine)
-  return chars.length > ROW_TEXT_CAP ? `${chars.slice(0, ROW_TEXT_CAP).join('')}…` : oneLine
+  return isRowContainer(element) ? oneLineText(element) : undefined
+}
+
+const tidy = (text: string): string => text.replace(/\s+/g, ' ').trim()
+
+// A row container and an element with no child elements keep their text on their line; any other
+// element prints the runs it owns as lines of their own.
+function keepsTextOnItsLine(element: ElementInfo): boolean {
+  return isRowContainer(element) || (element.hierarchy?.childIndices?.length ?? 0) === 0
+}
+
+// A text that only repeats the name is not printed. With no run of its own on the state an element
+// prints its text on its line, so a state built without runs loses none.
+function webLineText(element: ElementInfo, ownsRuns: boolean): string | undefined {
+  const text = oneLineText(element)
+  if (text === undefined || tidy(text) === tidy(element.name)) return undefined
+  return keepsTextOnItsLine(element) || !ownsRuns ? text : undefined
 }
 
 function treeHeader(elements: readonly ElementInfo[], metadata: ScreenStateMetadata): string {
@@ -274,15 +292,13 @@ function lineHead(element: ElementInfo, depth: number): string {
   return line
 }
 
-function lineMarks(element: ElementInfo, quote: (text: string) => string): string {
+function lineMarks(element: ElementInfo): string {
   let marks = ''
   if (!element.state.enabled) marks += ' [disabled]'
   if (element.state.visible === false) marks += ' [offscreen]'
   if (element.state.checked === true && isToggleElement(element)) marks += ' [checked]'
   if (element.state.selected === true) marks += ' [selected]'
   if (element.state.editable === true) marks += ' [editable]'
-  const rowText = renderedRowText(element)
-  if (rowText !== undefined) marks += ` text: ${quote(rowText)}`
   return marks
 }
 
@@ -307,35 +323,64 @@ export function renderScreenTree(
   metadata: ScreenStateMetadata,
 ): string {
   const structure = structureOf(elements)
-  const lines = elements.map(
-    (element) =>
+  const lines = elements.map((element) => {
+    const rowText = renderedRowText(element)
+    return (
       lineHead(element, structure.ancestorsOf(element).length) +
-      lineMarks(element, (text) => JSON.stringify(text)),
-  )
+      lineMarks(element) +
+      (rowText !== undefined ? ` text: ${JSON.stringify(rowText)}` : '')
+    )
+  })
   return [treeHeader(elements, metadata), ...lines].join('\n')
 }
 
-// The web grammar adds the page's text: a run under no kept element prints on its own line with no
-// indent, before the line of the element it comes before, or after the last line. A text line is no
-// element and is not counted in the header.
+interface TextLine {
+  text: string
+  depth: number
+}
+
+// The web grammar adds the page's text. A run under no kept element prints on its own line with no
+// indent, and a run whose owner prints its runs one level deeper than the owner; each goes before
+// the line of the element it comes before, or after the last line. A text line is no element and is
+// not counted in the header.
 function renderWebTree(state: ScreenState): string {
   const { elements } = state
   const structure = structureOf(elements)
+  const depthOf = (element: ElementInfo): number => structure.ancestorsOf(element).length
   const { quote } = pageTextQuoter()
-  const loose: string[][] = elements.map(() => [])
-  const trailing: string[] = []
-  for (const run of state.textRuns ?? []) {
-    if (run.owner !== undefined) continue
-    const line = `- text ${quote(run.text)}`
-    const at = Number.isInteger(run.before) && run.before >= 0 ? loose[run.before] : undefined
+  const runs = state.textRuns ?? []
+  const ownerOf = (owner: number | undefined): ElementInfo | undefined =>
+    owner === undefined ? undefined : elements[owner]
+
+  const owning = new Set<ElementInfo>()
+  for (const run of runs) {
+    const owner = ownerOf(run.owner)
+    if (owner !== undefined) owning.add(owner)
+  }
+
+  const textBefore: TextLine[][] = elements.map(() => [])
+  const trailing: TextLine[] = []
+  for (const run of runs) {
+    const owner = ownerOf(run.owner)
+    if (owner !== undefined && keepsTextOnItsLine(owner)) continue
+    const line = { text: run.text, depth: owner === undefined ? 0 : depthOf(owner) + 1 }
+    const at = Number.isInteger(run.before) && run.before >= 0 ? textBefore[run.before] : undefined
     if (at !== undefined) at.push(line)
     else trailing.push(line)
   }
-  const lines = elements.flatMap((element, i) => [
-    ...loose[i],
-    lineHead(element, structure.ancestorsOf(element).length) + lineMarks(element, quote),
-  ])
-  return [treeHeader(elements, state.metadata), ...lines, ...trailing].join('\n')
+
+  const textLine = ({ text, depth }: TextLine): string =>
+    `${'  '.repeat(depth)}- text ${quote(text)}`
+  const lines = elements.flatMap((element, i) => {
+    const before = textBefore[i].map(textLine)
+    const text = webLineText(element, owning.has(element))
+    const line =
+      lineHead(element, depthOf(element)) +
+      lineMarks(element) +
+      (text !== undefined ? ` text: ${quote(text)}` : '')
+    return [...before, line]
+  })
+  return [treeHeader(elements, state.metadata), ...lines, ...trailing.map(textLine)].join('\n')
 }
 
 // The one place a state's grammar is chosen, by its platform alone.

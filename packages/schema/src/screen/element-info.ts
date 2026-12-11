@@ -70,6 +70,6 @@ export interface ElementInfo {
   labels: ElementLabels
   hierarchy?: ElementHierarchy
   attributes: Record<string, string>
-  // App-observed data from non-element children; never part of identity hashing or serialization.
+  // App-observed data from non-element children; never part of identity hashing. The tree prints it.
   text?: string
 }

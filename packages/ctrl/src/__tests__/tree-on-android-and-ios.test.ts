@@ -278,13 +278,6 @@ describe.each(MOBILE_PLATFORMS)('the row text an %s state prints', (platform) =>
     ])
   })
 
-  it('a row with 130 characters of text renders the first 120 then an ellipsis', () => {
-    const text = 'x'.repeat(130)
-    expect(treeOf([{ role: 'row', name: 'Green mug Remove', text }])).toEqual([
-      `- row "Green mug Remove" [ref=e1] text: "${'x'.repeat(120)}…"`,
-    ])
-  })
-
   it('a text with a line break renders one space', () => {
     expect(treeOf([{ role: 'article', text: 'Order 12\n  shipped' }])).toEqual([
       '- article [ref=e1] text: "Order 12 shipped"',
