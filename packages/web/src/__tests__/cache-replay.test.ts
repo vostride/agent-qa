@@ -97,6 +97,22 @@ async function replay(cache: MemoryCache, numbers: readonly number[], extra = ''
   return { run, planner, clicks: await pageClicks(web), web }
 }
 
+// Run 2 with a second tab open in the context; the first tab stays the acting one.
+async function replayWithSecondTab(cache: MemoryCache, numbers: readonly number[]) {
+  const web = await open(invoicesPage(numbers))
+  await web.getPage()!.context().newPage()
+  const planner = scriptedPlanner([() => giveUp('invoice 947 is not on the page')])
+  const run = await runScriptedStep({
+    adapter: web,
+    instruction: INSTRUCTION,
+    planner,
+    verifier: passes,
+    cache,
+    plannerConfig: LIMITS,
+  })
+  return { run, planner, clicks: await pageClicks(web), web }
+}
+
 describe('a cached target replays only onto one element with its role and exact name', () => {
   it('947 stored, replayed against 946 alone, is a miss', async () => {
     const cache = memoryCache()
@@ -167,6 +183,8 @@ describe('a page whose only change is what a control holds keeps its identity an
     const replayed = await second.web.observe()
     const valueOf = (state: typeof stored) => state.elements.find((e) => e.name === 'Note')?.value
     expect([valueOf(stored), valueOf(replayed)]).toEqual(['first draft', 'second draft'])
+    expect(stored.tree).toContain('value: "first draft"')
+    expect(replayed.tree).toContain('value: "second draft"')
     expect(screenIdentityHash(replayed)).toBe(screenIdentityHash(stored))
     expect(cache.gets.at(-1)).toEqual({ key: cache.sets[0], hit: true })
     expect(second.planner.calls).toBe(0)
@@ -185,6 +203,45 @@ describe('a page whose only change is what a control holds keeps its identity an
     const ticked = (state: typeof stored) =>
       state.elements.find((e) => e.name === 'Paid')?.state.checked
     expect([ticked(stored), ticked(replayed)]).toEqual([false, true])
+    expect(screenIdentityHash(replayed)).toBe(screenIdentityHash(stored))
+    expect(cache.gets.at(-1)).toEqual({ key: cache.sets[0], hit: true })
+    expect(second.planner.calls).toBe(0)
+    expect(second.clicks).toEqual(['Invoice 947'])
+    expect(second.run.result.evidence?.cacheStatus).toBe('hit')
+  }, 90_000)
+})
+
+describe('a page whose only change is its text or its tabs keeps its identity and its cached step', () => {
+  it('a page whose only change is a paragraph under no element keeps its identity hash and hits the cached step', async () => {
+    const cache = memoryCache()
+    const shipped = (day: string) => `<p>Shipped on ${day}</p>`
+    expect(shipped('Monday')).toHaveLength(shipped('Friday').length)
+    const first = await storeInvoice947(cache, [947], shipped('Monday'))
+    const second = await replay(cache, [947], shipped('Friday'))
+
+    const stored = await first.web.observe()
+    const replayed = await second.web.observe()
+    expect(stored.tree.split('\n')).toContain('- text "Shipped on Monday"')
+    expect(replayed.tree.split('\n')).toContain('- text "Shipped on Friday"')
+    expect(replayed.elements.map((e) => [e.role, e.name]))
+      .toEqual(stored.elements.map((e) => [e.role, e.name]))
+    expect(screenIdentityHash(replayed)).toBe(screenIdentityHash(stored))
+    expect(cache.gets.at(-1)).toEqual({ key: cache.sets[0], hit: true })
+    expect(second.planner.calls).toBe(0)
+    expect(second.clicks).toEqual(['Invoice 947'])
+    expect(second.run.result.evidence?.cacheStatus).toBe('hit')
+  }, 90_000)
+
+  it('a replay with a second tab open keeps the identity hash and hits the cached step', async () => {
+    const cache = memoryCache()
+    const first = await storeInvoice947(cache, [947])
+    const second = await replayWithSecondTab(cache, [947])
+
+    const stored = await first.web.observe()
+    const replayed = await second.web.observe()
+    expect(stored.tabs).toHaveLength(1)
+    expect(replayed.tabs).toHaveLength(2)
+    expect(replayed.tabs?.map((tab) => tab.acting)).toEqual([true, false])
     expect(screenIdentityHash(replayed)).toBe(screenIdentityHash(stored))
     expect(cache.gets.at(-1)).toEqual({ key: cache.sets[0], hit: true })
     expect(second.planner.calls).toBe(0)
