@@ -988,10 +988,9 @@ async function runMemberAttempt(
             config.bound.adapter.observe(),
             stepAbortController.signal,
           )
-          // A selector or regex capture reads the state as observed: a captured value is the
-          // test's own data for later steps. A model-read capture is handed the masked state, but
-          // its prompt is built from the tree, the address, the metadata and the bounds, and the
-          // tree prints no value, so the mask changes nothing that prompt reads today.
+          // A model-read capture is handed the masked state, whose tree is rendered from the
+          // masked elements. A selector or regex capture reads the state as observed, because a
+          // captured value is the test's own data for later steps.
           const screenState = method === 'ai'
             ? maskObservedValues(observed, config.secretRedactor)
             : observed

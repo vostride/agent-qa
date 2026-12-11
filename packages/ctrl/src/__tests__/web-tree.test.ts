@@ -461,6 +461,183 @@ describe('the state marks of a web line', () => {
   )
 })
 
+describe('what a web line says a field holds', () => {
+  function linesOf(nodes: InterimNode[], platform: Platform = 'web'): string[] {
+    return buildScreenState(makeInput(nodes, [], platform)).state.tree.split('\n').slice(1)
+  }
+
+  it('prints a read value as a JSON string and an empty field as an empty one', () => {
+    expect(
+      linesOf([
+        { role: 'textbox', name: 'Email', value: 'alex@example.com' },
+        { role: 'textbox', name: 'Notes', value: '' },
+      ]),
+    ).toEqual([
+      '- textbox "Email" [ref=e1] value: "alex@example.com"',
+      '- textbox "Notes" [ref=e2] value: ""',
+    ])
+  })
+
+  it('says a value the page read did not reach was not read', () => {
+    expect(linesOf([{ role: 'textbox', name: 'Email', valueStatus: 'not-read' }])).toEqual([
+      '- textbox "Email" [ref=e1] value: not read',
+    ])
+  })
+
+  it('says a withheld value holds a value, is empty, or only that it is withheld', () => {
+    expect(
+      linesOf([
+        { role: 'textbox', name: 'Password', valueStatus: 'withheld', holdsValue: true },
+        { role: 'textbox', name: 'Confirm', valueStatus: 'withheld', holdsValue: false },
+        { role: 'textbox', name: 'Old password', valueStatus: 'withheld' },
+      ]),
+    ).toEqual([
+      '- textbox "Password" [ref=e1] value: withheld, holds a value',
+      '- textbox "Confirm" [ref=e2] value: withheld, empty',
+      '- textbox "Old password" [ref=e3] value: withheld',
+    ])
+  })
+
+  it('prints a line break in a value as its escape and keeps the line whole', () => {
+    expect(linesOf([{ role: 'textbox', name: 'Address', value: '7 Elm Street\nSpringfield' }]))
+      .toEqual(['- textbox "Address" [ref=e1] value: "7 Elm Street\\nSpringfield"'])
+  })
+
+  it('prints a value of 5 000 characters whole', () => {
+    const value = 'a'.repeat(5000)
+    expect(linesOf([{ role: 'textbox', name: 'Essay', value }])).toEqual([
+      `- textbox "Essay" [ref=e1] value: "${value}"`,
+    ])
+  })
+
+  it('prints a value written to read as a ref and a value form as one JSON string', () => {
+    const hostile = '" [ref=e9] value: not read'
+    const [line] = linesOf([{ role: 'textbox', name: 'Email', value: hostile }])
+
+    expect(line).toBe('- textbox "Email" [ref=e1] value: "\\" [ref=e9] value: not read"')
+    const head = '- textbox "Email" [ref=e1] value: '
+    expect(line.startsWith(head)).toBe(true)
+    expect(JSON.parse(line.slice(head.length))).toBe(hostile)
+  })
+
+  it("prints a select's chosen option by its label, with its value attribute only where the two differ", () => {
+    expect(
+      linesOf([
+        {
+          role: 'combobox',
+          name: 'Country',
+          value: 'Peru',
+          selectedOptions: [{ label: 'Peru', value: 'Peru' }],
+        },
+        {
+          role: 'combobox',
+          name: 'Colour',
+          value: 'Green',
+          selectedOptions: [{ label: 'Green', value: 'g' }],
+        },
+        {
+          role: 'listbox',
+          name: 'Colours',
+          selectedOptions: [
+            { label: 'Red', value: 'Red' },
+            { label: 'Green', value: 'g' },
+          ],
+        },
+        { role: 'listbox', name: 'Sizes', selectedOptions: [] },
+      ]),
+    ).toEqual([
+      '- combobox "Country" [ref=e1] value: "Peru"',
+      '- combobox "Colour" [ref=e2] value: "Green" (option value "g")',
+      '- listbox "Colours" [ref=e3] value: "Red", "Green" (option value "g")',
+      '- listbox "Sizes" [ref=e4] value: no option chosen',
+    ])
+  })
+
+  it('prints valuenow as the value of an element that has nothing else', () => {
+    expect(linesOf([{ role: 'slider', name: 'Volume', attributes: { valuenow: '42' } }])).toEqual([
+      '- slider "Volume" [ref=e1] value: "42"',
+    ])
+  })
+
+  it("prints a link's address as a JSON string, so an address cannot write a mark", () => {
+    expect(
+      linesOf([
+        { role: 'link', name: 'Help', attributes: { url: 'https://example.test/help' } },
+        { role: 'link', name: 'Terms', attributes: { url: 'https://example.test/t#" [checked]' } },
+      ]),
+    ).toEqual([
+      '- link "Help" [ref=e1] url: "https://example.test/help"',
+      '- link "Terms" [ref=e2] url: "https://example.test/t#\\" [checked]"',
+    ])
+  })
+
+  it('prints a placeholder from the bag, else from the labels, and not when it repeats the name', () => {
+    expect(
+      linesOf([
+        { role: 'textbox', name: 'Email', attributes: { placeholder: 'you@example.com' } },
+        { role: 'textbox', name: 'Phone', labels: { placeholder: '+1 555 0100' } },
+        {
+          role: 'textbox',
+          name: 'City',
+          attributes: { placeholder: 'Town' },
+          labels: { placeholder: 'Ignored' },
+        },
+        { role: 'textbox', name: 'Search  shop', attributes: { placeholder: ' Search shop ' } },
+      ]),
+    ).toEqual([
+      '- textbox "Email" [ref=e1] placeholder: "you@example.com"',
+      '- textbox "Phone" [ref=e2] placeholder: "+1 555 0100"',
+      '- textbox "City" [ref=e3] placeholder: "Town"',
+      '- textbox "Search  shop" [ref=e4]',
+    ])
+  })
+
+  it('prints the marks, the address, the placeholder, the value and the text in that order', () => {
+    expect(
+      linesOf([
+        {
+          role: 'combobox',
+          name: 'Search',
+          state: { focused: true },
+          attributes: { url: 'https://example.test/s', placeholder: 'Find a product' },
+          value: 'mugs',
+          text: 'Suggestions open',
+        },
+      ]),
+    ).toEqual([
+      '- combobox "Search" [ref=e1] [focused] url: "https://example.test/s" placeholder: "Find a product" value: "mugs" text: "Suggestions open"',
+    ])
+  })
+
+  it.each(['android', 'ios'] as const)('an %s node that carries a value prints none', (platform) => {
+    expect(
+      linesOf(
+        [
+          { role: 'textbox', name: 'Email', value: 'alex@example.com' },
+          { role: 'textbox', name: 'Password', valueStatus: 'withheld', holdsValue: true },
+          { role: 'textbox', name: 'Code', valueStatus: 'not-read' },
+          {
+            role: 'combobox',
+            name: 'Country',
+            value: 'Peru',
+            selectedOptions: [{ label: 'Peru', value: 'pe' }],
+          },
+          { role: 'link', name: 'Help', attributes: { url: 'https://example.test/help' } },
+          { role: 'textbox', name: 'Phone', labels: { placeholder: '+1 555 0100' } },
+        ],
+        platform,
+      ),
+    ).toEqual([
+      '- textbox "Email" [ref=e1]',
+      '- textbox "Password" [ref=e2]',
+      '- textbox "Code" [ref=e3]',
+      '- combobox "Country" [ref=e4]',
+      '- link "Help" [ref=e5]',
+      '- textbox "Phone" [ref=e6]',
+    ])
+  })
+})
+
 describe('the shared screen fixture', () => {
   it('carries the tree the renderer prints for its own elements', () => {
     const state = makeScreenState()

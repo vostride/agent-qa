@@ -361,6 +361,48 @@ function pageTextQuoter(): { quote: (text: string) => string; printed: string[] 
   }
 }
 
+type Quote = (text: string) => string
+
+function webPlaceholder(element: ElementInfo): string | undefined {
+  const placeholder = element.attributes.placeholder ?? element.labels.placeholder
+  if (placeholder === undefined || tidy(placeholder) === tidy(element.name)) return undefined
+  return placeholder
+}
+
+function chosenOptions(options: readonly SelectedOption[], quote: Quote): string {
+  if (options.length === 0) return 'no option chosen'
+  return options
+    .map(({ label, value }) =>
+      value === label ? quote(label) : `${quote(label)} (option value ${quote(value)})`,
+    )
+    .join(', ')
+}
+
+// The words outside quotes are agent-qa's; whatever the page wrote is a JSON string, and a value is
+// never collapsed or cut.
+function valueForm(element: ElementInfo, quote: Quote): string | undefined {
+  if (element.valueStatus === 'withheld') {
+    if (element.holdsValue === undefined) return 'withheld'
+    return element.holdsValue ? 'withheld, holds a value' : 'withheld, empty'
+  }
+  if (element.valueStatus === 'not-read') return 'not read'
+  if (element.selectedOptions !== undefined) return chosenOptions(element.selectedOptions, quote)
+  if (element.value !== undefined) return quote(element.value)
+  const valuenow = element.attributes.valuenow
+  return valuenow !== undefined ? quote(valuenow) : undefined
+}
+
+function webLineFacts(element: ElementInfo, quote: Quote): string {
+  let facts = ''
+  const url = element.attributes.url
+  if (url !== undefined) facts += ` url: ${quote(url)}`
+  const placeholder = webPlaceholder(element)
+  if (placeholder !== undefined) facts += ` placeholder: ${quote(placeholder)}`
+  const value = valueForm(element, quote)
+  if (value !== undefined) facts += ` value: ${value}`
+  return facts
+}
+
 // The grammar Android and iOS read: the header, then one line per element at its depth.
 export function renderScreenTree(
   elements: ElementInfo[],
@@ -421,6 +463,7 @@ function renderWebTree(state: ScreenState): string {
     const line =
       lineHead(element, depthOf(element)) +
       webLineMarks(element) +
+      webLineFacts(element, quote) +
       (text !== undefined ? ` text: ${quote(text)}` : '')
     return [...before, line]
   })

@@ -518,7 +518,7 @@ describe('buildScreenState — flags and value facts', () => {
     ])
   })
 
-  it('renders a valued element on the line it has without its value, and an expanded and pressed one with both marks', () => {
+  it("renders a valued element's value at the end of its line, and an expanded and pressed one with both marks", () => {
     const bounds = { x: 1, y: 2, width: 3, height: 4 }
     const plain = buildScreenState(
       makeInput([
@@ -544,7 +544,11 @@ describe('buildScreenState — flags and value facts', () => {
     ).state
 
     expect(carried.tree).toBe(
-      plain.tree.replace('- button "Menu" [ref=e1] @(1,2 3x4)', '$& [expanded] [pressed]'),
+      plain.tree
+        .replace('- button "Menu" [ref=e1] @(1,2 3x4)', '$& [expanded] [pressed]')
+        .replace('- textbox "City" [ref=e2] @(1,2 3x4)', '$& value: "Paris"')
+        .replace('- textbox "Password" [ref=e3] @(1,2 3x4)', '$& value: withheld, holds a value')
+        .replace('- combobox "Shade" [ref=e4] @(1,2 3x4)', '$& value: "Red" (option value "r")'),
     )
     expect(carried.tree).not.toBe(plain.tree)
   })

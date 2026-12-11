@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { screenIdentityHash, type ObservedNode, type ScreenState } from '@vostride/agent-qa-schema'
 import { maskObservedTree, maskObservedValues } from '../mask-observation.js'
-import { renderStateTree } from '../screen-builder.js'
+import { buildScreenState, renderStateTree } from '../screen-builder.js'
 import { SecretRedactor, SecretStore } from '../secrets.js'
 import { makeScreenState } from '../testing/screen-fixtures.js'
 
@@ -166,6 +166,30 @@ describe('the tree a masked state carries', () => {
     const masked = maskObservedValues(state, redactor)
     expect(masked.elements[0].value).toBe('key [secret:TOKEN]')
     expect(masked.tree).toBe(handWritten)
+  })
+
+  it.each([
+    ['a plain secret', 's3cret'],
+    ['a secret with a quote and a backslash', 'pa"ss\\word'],
+  ])("prints the marker inside a field's value and not %s, on a web state the builder made", (_, secret) => {
+    const { state } = buildScreenState({
+      platform: 'web',
+      nodes: [
+        { role: 'textbox', name: 'API key', value: `key ${secret} here` },
+        { role: 'button', name: 'Save' },
+      ],
+      viewport: { width: 390, height: 844 },
+      scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+      coordSpace: 'viewport',
+      timestamp: 1700000000000,
+    })
+    expect(state.tree).toContain(`value: ${JSON.stringify(`key ${secret} here`)}`)
+
+    const masked = maskObservedValues(state, new SecretRedactor(new SecretStore({ KEY: secret })))
+
+    expect(masked.tree).toContain('- textbox "API key" [ref=e1] value: "key [secret:KEY] here"')
+    expect(masked.tree).not.toContain(secret)
+    expect(masked.tree).not.toContain(JSON.stringify(secret).slice(1, -1))
   })
 
   it('leaves the given state as it was', () => {
