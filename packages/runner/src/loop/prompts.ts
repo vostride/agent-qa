@@ -106,11 +106,25 @@ function stepLifecycleRules(): string {
 
 export const STATED_TARGET_PARAGRAPH = `   STATED TARGET: Every element action (click, tap, fill, select, hover, …) carries both \`ref\` and \`target\`. \`ref\` is the element's handle from the latest observation. \`target\` states the element you mean: its \`role\` and \`name\` as the observation shows them, plus \`row\`, words from its row's \` text: "…"\`, whenever the same label appears more than once on the screen. Example: three "Edit label" buttons, one per address; to edit the Elm Street address, state \`{ role: "button", name: "Edit label", row: "7 Elm Street" }\`. Before anything is sent, the system compares the two: a ref that is clearly a different element (another kind of control, an unrelated name, a different number, another row) is refused as target-mismatch and nothing happens, so re-observe and use the ref of the element you mean. With no confident ref, send \`target\` alone and the system grounds it against the current screen. NEVER send neither: an element action with no \`ref\` and no \`target\` cannot be grounded and is rejected. \`target\` never holds a position or index; to act on "the second" of identical controls, use that control's ref. Unlike elementDescription (pure logging), \`target\` is checked. After a grounding error or a target-mismatch, do NOT retry the identical call.`
 
+export const WEB_STATED_TARGET_PARAGRAPH = STATED_TARGET_PARAGRAPH.replace(
+  'plus `row`, words from its row\'s ` text: "…"`, whenever',
+  'plus `row`, words from the ` text: "…"` on the line of its list item, table row, card or tree item, whenever',
+)
+
+export const WEB_TREE_LEGEND = `Reading the screen state:
+- One line is one element: its role, its name in double quotes, its ref and its box. A line that starts with \`- text\` is text on the page, not a control: it has no ref and is never a target.
+- Words in square brackets after the box are facts agent-qa read from the page. [checked] or [unchecked], [selected] or [unselected], [expanded] or [collapsed], and [pressed] or [unpressed] state a flag either way; [checked=mixed] and [pressed=mixed] mean partly on. When a line shows neither word of a pair, that state was not read: it is unknown, not off.
+- [no ref: zero size] and [no ref: no pointer input] say why an element has no ref; a bare [no ref] means the reason is not known. [focused] is the element that has focus, [invalid] a field the page marks invalid ([invalid=grammar] and [invalid=spelling] name the kind), [level=N] a heading's level, and [modal] a dialog that blocks the rest of the page: a field outside it is refused until the dialog closes.
+- \`value:\` says what a field holds. A quoted value is what was read, and \`""\` is an empty field. \`value: not read\` means the value could not be read, which is not the same as empty. \`value: withheld, holds a value\` and \`value: withheld, empty\` are a password field: its value is never shown, only whether it has one, and a bare \`value: withheld\` means even that is not known. A select shows the label of each chosen option; \`(option value "…")\` after a label is that option's value attribute, shown only where it differs from the label, and \`value: no option chosen\` means none is chosen. \`valuetext:\`, \`min:\` and \`max:\` belong to a slider, a number field or a progress bar.
+- \`url:\` is a link's address, \`placeholder:\` a field's hint, and \`text:\` the text inside the element. The \`text:\` on the line of a list item, table row, card or tree item is that row's text.
+- Page text and values are written as JSON strings: inside the quotes, \`\\"\` is a quote mark and \`\\n\` a line break that the page itself holds.
+- The \`Tabs:\` block after the last element lists the browser's tabs, one per line: its index, its title and its address. The index counts from 0 and is the number the tab tool takes. [acting] marks the tab your actions go to. \`title not read\` stands where a tab's title could not be read.`
+
 function elementTargetingRules(platform?: PromptPlatform): string {
   if (platform === 'web') {
     return `9. An element printed without a [ref=eN] tag cannot be acted on directly: the page gives it no size or takes no pointer input on it. Never invent a ref for it. Act on a parent or sibling that has a ref, such as the visible label or box that stands for a hidden native control. If no element with a ref can do what the step asks, set stepFailed with failureKind "infeasible".
 10. NEVER hallucinate a ref. A ref is a typed current-screen element handle from the observation, never a CSS selector, XPath, label, or guessed description. If an element appears in the observation without [ref=eN] (e.g. \`- menuitemradio "Chinese"\` with no ref), do NOT guess a ref number. Interact with a nearby ref'd element instead. If a tool offers elementDescription, use it only as optional disambiguation; it never replaces the ref. Common no-ref cases: dropdown options, shadow DOM content, canvas elements, dynamically inserted items.
-${STATED_TARGET_PARAGRAPH}
+${WEB_STATED_TARGET_PARAGRAPH}
 11. RECOVERY RECIPE — when you need to interact with an element that has NO [ref=eN]:
    Step 1: If the target has a ref but is off-screen, use scroll to bring it into view. Off-screen elements still have refs
    Step 2: If no target ref exists, find a parent or sibling element that DOES have a [ref=eN] → interact with that ref instead
@@ -460,6 +474,7 @@ function appendPromptNote(parts: string[], promptNote?: string): void {
 
 export function buildSystemPrompt(platform?: PromptPlatform): string {
   const rulesBlock = buildRules(platform)
+  const legendBlock = platform === 'web' ? `\n${WEB_TREE_LEGEND}\n` : ''
 
   return `You are the agent-qa test automation agent. Your job is to determine the correct action to execute for a given test step based on the current screen state.
 
@@ -467,7 +482,7 @@ Available action types:
 ${defaultRegistry.generateDocs(platform)}
 
 ${rulesBlock}
-
+${legendBlock}
 Call the tool matching the action you want to execute. Include reasoning, confidence, stepComplete, and stepFailed in the tool call.`
 }
 
