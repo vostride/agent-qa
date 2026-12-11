@@ -14,7 +14,6 @@ import {
 } from '../../loop/__tests__/loop-harness.js'
 import { executePlanningTurn } from '../../loop/planning-turn.js'
 import { LLMVerifier } from '../../loop/verifier.js'
-import { LLMAssertionEvaluator } from '../../loop/asserter.js'
 import { LLMVariableExtractor } from '../../loop/llm-variable-extractor.js'
 import { LLMPlanner } from '../../loop/planner.js'
 import { buildTools, defaultRegistry } from '../../tools/index.js'
@@ -212,22 +211,18 @@ test('USAGE-RETRY-FAILURE: verifier clamp and middleware retries count every dis
   expect(f.scope.snapshot()).not.toHaveProperty('cachedInputTokens')
 })
 
-test('USAGE-ASSERTION: legacy AI assertions, structured judgments and extraction all use verifier scope', async () => {
+test('structured judgments and extraction both use the verifier scope', async () => {
   const f = sdkFixture([
-    { report, text: '{"passed":true,"reasoning":"synthetic","evidence":"visible"}' },
     { report, text: '{"verdict":true,"rationale":"visible"}' },
     { report, text: '{"name":"visible"}' },
   ])
-  expect((await new LLMAssertionEvaluator(f.scope.verifierModel).evaluate(
-    { type: 'ai', value: 'visible' }, makeScreenState(),
-  )).passed).toBe(true)
   expect(await f.scope.verifier!.judgeClaim!('visible', makeScreenState(), { mode: 'multimodal' }))
     .toMatchObject({ outcome: 'judged', verdict: true })
   expect(await f.scope.verifier!.extractData!('name', makeScreenState(),
     { fields: [{ name: 'name', type: 'string', description: 'the name' }] }))
     .toEqual({ outcome: 'extracted', fields: { name: 'visible' } })
-  expect(f.scope.finish()).toMatchObject({ started: 3, inputTokens: 300, outputTokens: 30,
-    cachedInputTokens: 120, roles: { verifier: { respondingModelIds: ['raw-model'] },
+  expect(f.scope.finish()).toMatchObject({ started: 2, inputTokens: 200, outputTokens: 20,
+    cachedInputTokens: 80, roles: { verifier: { respondingModelIds: ['raw-model'] },
       planner: { respondingModelIds: [] } } })
 })
 

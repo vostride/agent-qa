@@ -13,7 +13,6 @@ import type { ModelMessage, SystemModelMessage } from 'ai'
 import type { Action } from '@vostride/agent-qa-schema'
 import type {
   StepContext,
-  AssertionInput,
   ExtractorInput,
   VerifierAuthorContext,
   RerunFreshStart,
@@ -955,31 +954,6 @@ export function buildVerificationPrompt(
     parts.push('Operation evidence from the actions taken in this step:')
     parts.push(wrapAppObservedData(evidence))
   }
-
-  return parts.join('\n')
-}
-
-export function buildAssertionPrompt(
-  assertion: AssertionInput,
-  screenState: ScreenState,
-): string {
-  const parts: string[] = []
-
-  parts.push('You are verifying a test assertion against the current screen state.')
-  parts.push('')
-  parts.push(`Assertion: "${assertion.value}"`)
-  if (assertion.expected) {
-    parts.push(`Expected: "${assertion.expected}"`)
-  }
-  parts.push('')
-  parts.push('Current screen state:')
-  parts.push(truncateScreenState(screenState))
-  parts.push('')
-  parts.push('Evaluate whether the assertion is satisfied based on what you see on screen.')
-  parts.push('Return a JSON object with:')
-  parts.push('- passed (boolean): whether the assertion holds true')
-  parts.push('- reasoning (string): explanation of your judgment')
-  parts.push('- evidence (string): specific text or elements from the screen that support your judgment')
 
   return parts.join('\n')
 }

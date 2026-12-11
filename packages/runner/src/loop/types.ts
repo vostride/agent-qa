@@ -199,27 +199,6 @@ export interface Verifier {
   ): Promise<AiExtraction>
 }
 
-// Kept in the runner vocabulary so the asserter imports only runner-local modules.
-export type AssertionType = 'text-presence' | 'element-visibility' | 'url-match' | 'element-count' | 'ai'
-
-export interface AssertionInput {
-  type: AssertionType
-  value: string
-  expected?: string
-}
-
-export interface AssertionResult {
-  passed: boolean
-  assertionType: AssertionType
-  expected: string
-  actual: string
-  reasoning: string
-}
-
-export interface Asserter {
-  evaluate(assertion: AssertionInput, screenState: ScreenState): Promise<AssertionResult>
-}
-
 export type ExtractionMethod = 'regex' | 'selector' | 'ai'
 
 export interface ExtractorInput {

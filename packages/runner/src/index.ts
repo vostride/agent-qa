@@ -227,10 +227,6 @@ export type {
   AiExtraction,
   AssertAiMode,
   ExtractField,
-  Asserter,
-  AssertionInput,
-  AssertionResult,
-  AssertionType,
   ExtractionMethod,
   ExtractorInput,
   CaptureResult,
@@ -254,7 +250,6 @@ export type {
   ExecutePlanningTurnOptions,
 } from './loop/planning-turn.js'
 export { LLMVerifier, VerificationResultSchema, AiJudgmentResultSchema } from './loop/verifier.js'
-export { AssertionEvaluator, LLMAssertionEvaluator, createAsserter } from './loop/asserter.js'
 // The variables subsystem: store, interpolation and extractors.
 export * from './variables/index.js'
 export {
@@ -265,7 +260,6 @@ export {
   composeTurnMessages,
   buildVerifierStableTier,
   buildVerificationPrompt,
-  buildAssertionPrompt,
   buildExtractionPrompt,
   formatAction,
   estimateTokens,
