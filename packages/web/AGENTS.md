@@ -29,6 +29,27 @@ Playwright leaves unnamed is named by its own text, which folds nowhere either.
 A password field's value is withheld: the page read returns only whether it
 holds one.
 
+`readSnapshotTree` returns a text run for every piece of text it folds, with
+the element it folds into and the element it comes before, and a run with no
+owner for text under no kept element. Runs are grouped so a dropped subtree with
+no kept element is one run and strings that follow one another are one run; the
+runs an element owns, joined by one space, are its text. It emits none under a
+field.
+
+Inside the one read per frame, `readFrame` (`src/page/read-frame.ts`) also
+reads a native progress bar's value and maximum, and whether the element is a
+modal dialog by the two shapes the check before each action reads: a native
+modal dialog, or a shown `dialog` or `alertdialog` with `aria-modal="true"`.
+`progressbar` is a value role, so one the read did not reach says
+`value: not read`.
+
+`observeDocument` (`src/adapter.ts`) lists the context's pages through
+`readTabs`, started beside the scroll capture: the index is the page's place
+from 0, each title read is caught and bounded by `TAB_TITLE_READ_TIMEOUT_MS`
+(1 s), a reused remote default context's earlier tabs are listed, and no title
+or address is logged. What the tree prints of the runs, the facts and the tabs
+is decided by ctrl's renderer, not here.
+
 One ref table serves a browser session, from `setup` to `cleanup`.
 `src/session-refs.ts` owns its instance and composes its key from the
 adapter's number for the page, the attempt, the frame's key, the frame's

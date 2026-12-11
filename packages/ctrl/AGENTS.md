@@ -12,7 +12,9 @@ adapters share.
 - The package has three entries: the main entry, `./adapter` and `./testing`.
 - The main entry holds key conversion, the tool registry with the bare action
   schemas and the grounding error, the storage-state port, the screen builder
-  (`buildScreenState`, `renderScreenTree`, `stampCaptureMode`), deterministic
+  (`buildScreenState`, `renderScreenTree`, `plainTreeStrings`,
+  `stampCaptureMode`), the observation mask (`maskObservedValues`,
+  `maskObservedTree`), deterministic
   grounding (the matcher, the gate `groundActionPlan`, row text, strict match,
   the stated-target check and the binding proposal), the pure compound helpers
   in `src/compound/` (the action metadata readers, fill re-read, desired state,
@@ -33,6 +35,50 @@ adapters share.
   links where both ends have a ref. A walk goes through
   `src/grounding/structure.ts`, and an element is identified by its place. A
   match whose only element has no ref is no match.
+- The screen builder's module (`src/screen-builder.ts`) holds two grammars.
+  `renderScreenTree(elements, metadata)` is the one an Android or iOS state
+  prints. `renderStateTree(state)`, exported from the module and not from the
+  barrel, picks by the state's platform: the web grammar for a web state, the
+  other for any other. The web grammar is never chosen by which fields an
+  element carries. `buildScreenState` sets a state's tree with it.
+  A web line keeps the head every platform has (role, name, ref tag and box)
+  and then prints, in one fixed order: `[disabled]` and `[offscreen]`; the
+  checked and selected marks; `[editable]`; why the element has no ref
+  (`[no ref: zero size]`, `[no ref: no pointer input]` or a bare `[no ref]`);
+  the expanded and pressed marks; `[focused]`, `[invalid]`, a heading's
+  `[level=N]` and `[modal]` for a modal dialog; a link's `url:`, a
+  `placeholder:`, what a field holds (`value:` with a value, `""` when empty,
+  `not read`, `withheld` with whether it holds one, or a select's chosen
+  labels), `valuetext:` and the `min:` and `max:` limits; then `text:`. A state
+  mark prints in both of its values (`[checked]` or `[unchecked]`) and is
+  absent when the state was not read, and `[checked=mixed]` or
+  `[pressed=mixed]` stands in place of a mixed flag.
+  In a web tree every string a page wrote prints as a JSON string through one
+  quoting helper, and agent-qa's own words print bare; a limit prints bare only
+  when it is a plain number. `plainTreeStrings(state)` returns the plain form
+  of each string a state's tree prints as a JSON string, in print order. Names
+  keep their raw form inside double quotes, with their line breaks collapsed.
+  Page text: a run with no owner prints as a `- text "…"` line in place,
+  before the element it comes before; a run whose owner is neither a row
+  container nor an element with no child elements prints as a text line one
+  level under its owner; a row container and an element with no child
+  elements keep `text:` on their own line. An element prints `text:` or its
+  runs as lines, never both, and prints `text:` when the state carries no run
+  it owns. A text that only repeats the name is not printed, and nothing is
+  cut.
+  The tab list is a web tree's last block (`Tabs:`), one entry per tab by the
+  tab tool's index from 0, with `[acting]` on the acting tab and the title, or
+  `title not read`, before the address. Nothing of agent-qa's comes after page
+  text in an entry. A text line and a tab entry are no elements: the header
+  does not count them and they have no ref. The identity hash reads neither;
+  the state hash reads them only as part of the tree string, and no hash reads
+  `textRuns` or `tabs`.
+- `maskObservedValues` (`src/mask-observation.ts`) renders a web state's tree
+  again from the masked elements when a masked string differs from its
+  original, and returns the state's own tree otherwise, as it does for every
+  Android and iOS state. No tree string is ever masked. It masks values, chosen
+  options, `valuetext` and `valuenow`; page text and a tab's title and address
+  are not masked.
 - The main entry also holds the control session. `createCtrlSession` builds a
   `CtrlSession` over one adapter, and `bindAdapter` builds an adapter with its
   one session, a `CtrlBoundAdapter`. A member config, the input of
@@ -122,7 +168,8 @@ adapters share.
   session never call them. A session built once per adapter stays valid across
   a fresh attempt: build no second one.
 - The `./testing` entry holds what tests share: the screen fixtures
-  (`makeScreenState`, `makeInterimNodes`), the screen conformance cases
+  (`makeScreenState`, `makeInterimNodes`; `makeScreenState` takes its tree
+  from the renderer), the screen conformance cases
   (`screenConformanceCases`) and the session workflow case
   (`runSessionWorkflow`). The workflow case takes a session its caller built,
   observes, dispatches the action the caller picks from that observation,
