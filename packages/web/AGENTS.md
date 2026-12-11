@@ -95,23 +95,38 @@ A pointer or hover target is tested at the point the action would press,
 rounded to whole pixels, after it is brought into view and in each of the
 alignments Playwright's own click tries (as it stands, then `end`, `center` and
 `start`); the first where nothing covers it is kept. A point given by the
-action's offset is judged only in an alignment that brings it inside the view;
-when none does it is left unjudged: nothing is refused, no parent frame is
-asked, and Playwright scrolls to the point and runs its own hit test. The target
-or anything inside it passes; anything else covers it, the target's own label
-included, and agent-qa's `[data-agent-qa-internal]` elements are left out. A
-pointer target inside an iframe is then tested in each parent frame, on its
-iframe element (`readFrameHit`). Text entry, select and focus are refused under
-`inert` and outside an open modal dialog, native or `aria-modal`, and have no
-other cover test: a toast, a sticky header or a floating label never refuses a
-fill.
+action's offset is judged in no alignment that leaves it outside the window.
+Inside the window it is judged where the target is in the page's stack at it:
+the list `elementsFromPoint` gives there, asked of the target's own root, holds
+the target or something inside it. An alignment skips it only where the target
+could take pointer input and is not in the stack there, as where a scrolling
+ancestor clips it. A target takes no pointer input when its computed
+`pointer-events` is `none` or a native modal dialog is open and the top one
+does not hold it; its point is then judged as any other, and what the page
+answers with there is named. When no alignment judges the point it is left
+unjudged: nothing is refused, no parent frame is asked, and Playwright scrolls
+to the point and runs its own hit test. The target or anything inside it
+passes; anything else covers it, the target's own label included, and
+agent-qa's `[data-agent-qa-internal]` elements are left out. A pointer target
+inside an iframe is then tested in each parent frame, on its iframe element
+(`readFrameHit`). A parent frame's point is left unjudged, and the walk ends
+with nothing refused, where it is outside that frame's view, or where the
+iframe could take pointer input and is not in that frame's stack there. An
+iframe that takes none, by either of the two above or by the `inert` attribute
+on it or above it in the flat tree, is judged, and a dialog over it is named.
+Text entry, select and focus are refused under `inert` and outside an open
+modal dialog, native or `aria-modal`, and have no other cover test: a toast, a
+sticky header or a floating label never refuses a fill.
 
 What covers a target is named by the dialog the hit is in, else a dialog the
 hit holds, else the nearest name the page states (`aria-label` or
-`aria-labelledby`), else the text the page shows (`innerText`), so hidden text,
-script and style text and field values stay out of it; the target's own label
-is named as itself, and a cover that is no HTML element has a role and no name.
-The page returns no more than 2 000 characters of a cover's name or role
+`aria-labelledby`), else the text the page shows (`innerText`). That text
+leaves out text under `display: none` or `visibility: hidden` and in a closed
+`details`, script and style text, and the values of inputs and textareas; it
+keeps a `select`'s option labels, chosen or not, the text of a `contenteditable`
+editor, and text hidden only by a clip or by `opacity: 0`. The target's own
+label is named as itself, and a cover that is no HTML element has a role and no
+name. The page returns no more than 2 000 characters of a cover's name or role
 (`PAGE_TEXT_BOUND` in `src/target-check.ts`, handed to the page as an argument
 and applied again in Node), and nothing cuts either to what is stored before
 the core has masked it.
@@ -142,6 +157,8 @@ cut short before input, and unknown is kept for a compound cut between two of
 its calls. After an aborted call the failure path takes no screenshot and reads
 no box. After any other failure the screenshot and the box read take the
 budget's options, the signal included, and are not made when nothing is left.
+The budget is read again before the box read, so a screenshot that used what
+was left leaves none.
 
 The live read arms the input witness on the target's frame's window:
 capture-phase passive listeners for pointer, mouse, key, `beforeinput`, `input`,
