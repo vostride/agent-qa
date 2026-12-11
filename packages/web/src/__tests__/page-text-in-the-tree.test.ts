@@ -79,11 +79,12 @@ describe('page text under no kept element', () => {
     </main>`)
 
     const lines = screen.tree.split('\n')
-    expect(lines).toHaveLength(4)
+    expect(lines).toHaveLength(6)
     expect(lines[0]).toMatch(/^\[Viewport: \d+x\d+\] \[2 elements\]$/)
     expect(lines[1]).toMatch(elementLine('heading', 'Account', ' [level=1]'))
     expect(lines[2]).toBe('- text "Plain paragraph text."')
     expect(lines[3]).toMatch(elementLine('button', 'Save'))
+    expect(lines.slice(4)).toEqual(['Tabs:', '  0. [acting] "" "about:blank"'])
     expect(screen.elements).toHaveLength(2)
     expect(screen.textRuns).toEqual([{ text: 'Plain paragraph text.', before: 1 }])
   })
