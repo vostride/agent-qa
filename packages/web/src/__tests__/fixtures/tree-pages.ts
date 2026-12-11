@@ -91,6 +91,32 @@ export const RANGES_PAGE = html(`
   <progress aria-label="Upload" value="30" max="100"></progress>
   <progress aria-label="Sync"></progress>`)
 
+// A native dialog the page's own script opens with `showModal()`, holding a paragraph and a field.
+export const NATIVE_MODAL_PAGE = html(`
+  <button type="button">Behind the dialog</button>
+  <dialog id="sign-in" aria-label="Sign in">
+    <p>Use your work email.</p>
+    <label>Email <input id="email" type="email"></label>
+  </dialog>
+  <script>document.getElementById('sign-in').showModal()</script>`)
+
+// Open dialogs of each shape: two `aria-modal` dialogs and an `aria-modal` alert dialog, a native
+// dialog opened without `showModal()`, and a region that carries `aria-modal`.
+export const ARIA_MODAL_PAGE = html(`
+  <div role="dialog" aria-modal="true" aria-label="Shipping address">
+    <label>Street <input id="street"></label>
+  </div>
+  <div role="dialog" aria-modal="true" aria-label="Gift note">
+    <label>Note <input id="note"></label>
+  </div>
+  <div role="alertdialog" aria-modal="true" aria-label="Remove the item?">
+    <button type="button">Remove</button>
+  </div>
+  <dialog open aria-label="Cookie notice"><button type="button">Accept</button></dialog>
+  <section role="region" aria-modal="true" aria-label="Promotions">
+    <button type="button">See offers</button>
+  </section>`)
+
 // Text inside containers: a sign-in dialog whose paragraphs, labels, fields, button and an error
 // under its email field sit in that order, one paragraph holding a `strong`; beside it, under
 // `main`, a paragraph holding an `em` and an article of a sentence, a link and another sentence.

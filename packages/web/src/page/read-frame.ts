@@ -60,6 +60,8 @@ export interface FrameRecord {
   // An input or a textarea whose display computes inline: Playwright prints no space after its
   // value.
   inline?: boolean
+  // A native modal dialog, or a shown dialog or alertdialog with aria-modal="true"; only when true.
+  modal?: boolean
 }
 
 interface FrameRead {
@@ -238,6 +240,26 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
       && Array.from(parent.children).find((child) => child.tagName === 'SUMMARY') === el
     ) {
       record.open = parent.open
+    }
+    // The two shapes the check before each action counts as an open modal dialog. Shown is that
+    // check's rule, not the record's own `visible`.
+    let nativeModal = false
+    try {
+      nativeModal = el.matches('dialog:modal')
+    } catch {
+      // A browser that does not know the selector has no native modal to report.
+    }
+    const explicitRole = attr('role')?.trim().split(/\s+/)[0]
+    const role = explicitRole || (el.localName === 'dialog' ? 'dialog' : '')
+    const shown = (): boolean => el.checkVisibility()
+      && style.visibility === 'visible'
+      && r.width > 0
+      && r.height > 0
+    if (
+      nativeModal
+      || (attr('aria-modal') === 'true' && (role === 'dialog' || role === 'alertdialog') && shown())
+    ) {
+      record.modal = true
     }
     return record
   }
