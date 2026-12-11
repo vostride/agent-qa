@@ -8,33 +8,34 @@ function elementsOf(snapshot: unknown) {
   return { nodes, nativeRefs, frameKeys }
 }
 
-describe("the reader of Playwright's JSON aria snapshot", () => {
-  it("keeps today's roles and drops the rest, folding a dropped node's name and text into its nearest kept parent in document order", () => {
-    const snapshot = [
+// A navigation that folds a paragraph's text, a dropped group's name and a string child.
+const NAVIGATION_SNAPSHOT = [
+  {
+    role: 'navigation',
+    name: 'Main',
+    ref: 'e1',
+    children: [
       {
-        role: 'navigation',
-        name: 'Main',
-        ref: 'e1',
+        role: 'list',
+        ref: 'e2',
         children: [
           {
-            role: 'list',
-            ref: 'e2',
-            children: [
-              {
-                role: 'listitem',
-                ref: 'e3',
-                children: [{ role: 'link', name: 'Home', ref: 'e4' }],
-              },
-            ],
+            role: 'listitem',
+            ref: 'e3',
+            children: [{ role: 'link', name: 'Home', ref: 'e4' }],
           },
-          { role: 'paragraph', ref: 'e5', text: 'Open daily' },
-          { role: 'group', name: 'Hours', children: ['Mon to  Fri'] },
-          { role: 'link', name: 'About', ref: 'e6' },
         ],
       },
-    ]
+      { role: 'paragraph', ref: 'e5', text: 'Open daily' },
+      { role: 'group', name: 'Hours', children: ['Mon to  Fri'] },
+      { role: 'link', name: 'About', ref: 'e6' },
+    ],
+  },
+]
 
-    expect(elementsOf(snapshot)).toEqual({
+describe("the reader of Playwright's JSON aria snapshot", () => {
+  it("keeps today's roles and drops the rest, folding a dropped node's name and text into its nearest kept parent in document order", () => {
+    expect(elementsOf(NAVIGATION_SNAPSHOT)).toEqual({
       nodes: [
         { role: 'navigation', name: 'Main', text: 'Open daily Hours Mon to Fri' },
         { role: 'listitem', parentIndex: 0 },
@@ -1593,5 +1594,178 @@ describe('text under no kept element', () => {
     expect(readSnapshotTree(snapshot).textRuns).toEqual([
       { text: 'We never share it.', before: 1 },
     ])
+  })
+})
+
+// Reads the snapshot and holds that, for every element, the runs it owns joined by one space are
+// its text, and that an element with no text owns no run.
+function readHoldingRuns(snapshot: unknown) {
+  const read = readSnapshotTree(snapshot)
+  read.nodes.forEach((node, i) => {
+    const owned = read.textRuns.filter((run) => run.owner === i).map((run) => run.text)
+    if (node.text === undefined) expect(owned, `element ${String(i)}`).toEqual([])
+    else expect(owned.join(' '), `element ${String(i)}`).toBe(node.text)
+  })
+  return read
+}
+
+describe('where each piece of folded text sits', () => {
+  it("a navigation's runs, a paragraph's text and a dropped group's name with its string, join to its text", () => {
+    const { nodes, textRuns } = readHoldingRuns(NAVIGATION_SNAPSHOT)
+
+    expect(nodes[0].text).toBe('Open daily Hours Mon to Fri')
+    expect(textRuns).toEqual([
+      { text: 'Open daily', owner: 0, before: 3 },
+      { text: 'Hours Mon to Fri', owner: 0, before: 3 },
+    ])
+  })
+
+  it('a paragraph of a string, a strong node and a string is one run owned by the dialog, before its field', () => {
+    const { textRuns } = readHoldingRuns([
+      {
+        role: 'dialog',
+        name: 'Sign in',
+        ref: 'e1',
+        children: [
+          {
+            role: 'paragraph',
+            children: ['New here?', { role: 'strong', children: ['Create'] }, 'an account below.'],
+          },
+          { role: 'textbox', name: 'Email', ref: 'e2' },
+        ],
+      },
+    ])
+
+    expect(textRuns).toEqual([{ text: 'New here? Create an account below.', owner: 0, before: 1 }])
+  })
+
+  it('a paragraph followed by a string, both before the dialog field, are two runs', () => {
+    const { textRuns } = readHoldingRuns([
+      {
+        role: 'dialog',
+        name: 'Sign in',
+        ref: 'e1',
+        children: [
+          { role: 'paragraph', text: 'Use your work email.' },
+          'Email',
+          { role: 'textbox', name: 'Email', ref: 'e2' },
+        ],
+      },
+    ])
+
+    expect(textRuns).toEqual([
+      { text: 'Use your work email.', owner: 0, before: 1 },
+      { text: 'Email', owner: 0, before: 1 },
+    ])
+  })
+
+  it('two strings that follow one another under one node are one run', () => {
+    const { textRuns } = readHoldingRuns([
+      {
+        role: 'dialog',
+        name: 'Progress',
+        ref: 'e1',
+        children: [
+          'Step one',
+          { role: 'text', text: 'of  two' },
+          { role: 'button', name: 'Next', ref: 'e2' },
+        ],
+      },
+    ])
+
+    expect(textRuns).toEqual([{ text: 'Step one of two', owner: 0, before: 1 }])
+  })
+
+  it("text after an element's last child element comes before the first element past it, or the element count", () => {
+    const { textRuns } = readHoldingRuns([
+      {
+        role: 'dialog',
+        name: 'Done',
+        ref: 'e1',
+        children: [{ role: 'button', name: 'Close', ref: 'e2' }, 'Thanks.'],
+      },
+      { role: 'button', name: 'Next', ref: 'e3' },
+      {
+        role: 'region',
+        name: 'Footer',
+        ref: 'e4',
+        children: [{ role: 'link', name: 'Help', ref: 'e5' }, 'Bye.'],
+      },
+    ])
+
+    expect(textRuns).toEqual([
+      { text: 'Thanks.', owner: 0, before: 2 },
+      { text: 'Bye.', owner: 3, before: 5 },
+    ])
+  })
+
+  it("a heading's own text is a run it owns, before the element after it", () => {
+    const { textRuns } = readHoldingRuns([
+      { role: 'heading', name: 'Account', level: 1, ref: 'e1', text: 'Your account details' },
+      { role: 'button', name: 'Edit', ref: 'e2' },
+    ])
+
+    expect(textRuns).toEqual([{ text: 'Your account details', owner: 0, before: 1 }])
+  })
+
+  it('a dropped subtree that holds a kept element gives the text before it and the text after it as two runs', () => {
+    const { textRuns } = readHoldingRuns([
+      {
+        role: 'region',
+        name: 'Docs',
+        ref: 'e1',
+        children: [
+          {
+            role: 'generic',
+            children: ['Before the link.', { role: 'link', name: 'Guide', ref: 'e2' }, 'After it.'],
+          },
+        ],
+      },
+    ])
+
+    expect(textRuns).toEqual([
+      { text: 'Before the link.', owner: 0, before: 1 },
+      { text: 'After it.', owner: 0, before: 2 },
+    ])
+  })
+
+  it("a field's own text and a string under a field give no run", () => {
+    const read = readHoldingRuns([
+      {
+        role: 'region',
+        name: 'Form',
+        ref: 'e1',
+        children: [
+          { role: 'textbox', name: 'Email', ref: 'e2', text: 'made-up@example.com' },
+          {
+            role: 'combobox',
+            name: 'Pin',
+            ref: 'e3',
+            children: ['made-up-pin', { role: 'generic', text: 'made-up hint' }],
+          },
+        ],
+      },
+    ])
+
+    expect(read.textRuns).toEqual([])
+    expect(JSON.stringify(read.textRuns)).not.toContain('made-up')
+  })
+
+  it('a paragraph with an inline node under no kept element is one run with no owner', () => {
+    const { textRuns } = readHoldingRuns([
+      {
+        role: 'main',
+        children: [
+          {
+            role: 'paragraph',
+            children: ['Read the', { role: 'emphasis', children: ['full'] }, 'terms.'],
+          },
+          { role: 'button', name: 'Accept', ref: 'e1' },
+        ],
+      },
+    ])
+
+    expect(textRuns).toEqual([{ text: 'Read the full terms.', before: 0 }])
+    expect(textRuns[0]).not.toHaveProperty('owner')
   })
 })

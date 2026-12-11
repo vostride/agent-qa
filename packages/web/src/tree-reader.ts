@@ -486,8 +486,11 @@ export function listFrameNodes(snapshot: unknown): SnapshotFrame[] {
 
 // The kept nodes in document order, with each one's native ref and its frame's key, index-aligned,
 // and the whole snapshot tree beside them. A dropped node's name and text fold into its nearest
-// kept ancestor, but text under a field folds nowhere and names nothing. Text with no kept ancestor
-// is a text run, placed before the kept node that follows it.
+// kept ancestor, but text under a field folds nowhere and names nothing.
+// Each piece of folded text is also a text run, with the kept node it folds into as its owner and
+// the kept node it comes before; text with no kept ancestor is a run with no owner. A dropped
+// subtree in which nothing is kept is one run, and so are text children that follow one another,
+// so the runs a node owns, joined by one space, are its text.
 // The page's facts, keyed as `listFrameNodes` keys a node, give values and flags; names, parents,
 // order and text never depend on them.
 export function readSnapshotTree(
@@ -505,9 +508,17 @@ export function readSnapshotTree(
   const frameKeys: string[] = []
   const textRuns: ScreenTextRun[] = []
 
-  const looseText = (raw: string | undefined): void => {
+  const emitRun = (raw: string | undefined, owner: number | undefined, before: number): void => {
     const tidied = tidy(raw)
-    if (tidied) textRuns.push({ text: tidied, before: nodes.length })
+    if (!tidied) return
+    textRuns.push(owner === undefined ? { text: tidied, before } : { text: tidied, owner, before })
+  }
+
+  // The runs from `start` on share one owner and one `before`, so they become one.
+  const joinRunsFrom = (start: number): void => {
+    if (textRuns.length - start < 2) return
+    const joined = textRuns.splice(start)
+    textRuns.push({ ...joined[0], text: joined.map((run) => run.text).join(' ') })
   }
 
   const visitText = (
@@ -518,7 +529,7 @@ export function readSnapshotTree(
     const tidied = tidy(raw)
     if (tidied) parent?.parts.push(tidied)
     if (kept !== undefined) appendText(nodes[kept], raw)
-    else looseText(raw)
+    emitRun(raw, kept, nodes.length)
   }
 
   // Returns the node as the whole tree holds it; `withheld` says the parent's text is withheld,
@@ -566,14 +577,18 @@ export function readSnapshotTree(
     const tidiedText = tidy(namingText)
     if (tidiedText) line.parts.push(tidiedText)
 
+    const dropped = !interactive && !content
+    const runsAt = textRuns.length
+    const nodesAt = nodes.length
     let index: number | undefined
-    if (!interactive && !content) {
+    if (dropped) {
       if (kept !== undefined) {
         appendText(nodes[kept], name)
         appendText(nodes[kept], ownText)
-      } else {
-        looseText(name)
-        looseText(ownText)
+      }
+      if (!underField) {
+        emitRun(name, kept, nodes.length)
+        emitRun(ownText, kept, nodes.length)
       }
     } else {
       const ref = stringField(value.ref)
@@ -596,7 +611,10 @@ export function readSnapshotTree(
       const bounds = ref === undefined ? undefined : boundsOf(value.box)
       if (bounds !== undefined) node.bounds = bounds
       if (ref === undefined) node.noRef = noRefReasonOf(value.box)
-      if (content) appendText(node, ownText)
+      if (content) {
+        appendText(node, ownText)
+        emitRun(ownText, nodes.length, nodes.length + 1)
+      }
       index = nodes.length
       nodes.push(node)
       nativeRefs.push(ref)
@@ -610,13 +628,25 @@ export function readSnapshotTree(
     const childUnderField = index === undefined ? underField : FIELD_ROLES.has(role)
     if (Array.isArray(value.children)) {
       const children: (ObservedNode | string)[] = []
+      // The run the text children just before this child began, while no other node came between.
+      let textChildrenRun: number | undefined
       value.children.forEach((child: unknown, i) => {
         const at = `${key}.${String(i)}`
+        const childRunsAt = textRuns.length
         const kid = visit(child, at, line, childKept, childFrame, withholdText, childUnderField)
         if (kid !== undefined) children.push(kid)
+        const isNode = isSnapshotNode(child)
+        const textChild = typeof child === 'string' || (isNode && child.role.toLowerCase() === 'text')
+        if (!textChild) {
+          if (isNode) textChildrenRun = undefined
+        } else if (textRuns.length > childRunsAt) {
+          if (textChildrenRun === undefined) textChildrenRun = childRunsAt
+          else joinRunsFrom(textChildrenRun)
+        }
       })
       if (children.length > 0) observed.children = children
     }
+    if (dropped && nodes.length === nodesAt) joinRunsFrom(runsAt)
 
     const own = index === undefined ? undefined : nodes[index]
     if (own && !line.name && NAME_FROM_CONTENT_ROLES.has(role) && line.parts.length > 0) {
