@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { computeCacheKey } from '@vostride/agent-qa-schema'
+import { buildScreenState } from '@vostride/agent-qa-ctrl'
+import type { BuildScreenStateInput, InterimNode } from '@vostride/agent-qa-ctrl'
+import { computeCacheKey, screenIdentityHash } from '@vostride/agent-qa-schema'
 import type { RedactedEnvVar } from '@vostride/agent-qa-schema'
 
 import { buildCacheableStepInput } from '../key.js'
@@ -59,5 +61,46 @@ describe('buildCacheableStepInput → computeCacheKey determinism', () => {
 
   it('branch is never a key component — the same tuple under two branches yields the same key', () => {
     expect(keyOf({ branch: 'main' })).toBe(keyOf({ branch: 'feature/x' }))
+  })
+})
+
+describe('a cache key on a web screen', () => {
+  const nodes: InterimNode[] = [
+    { role: 'textbox', name: 'Note', bounds: { x: 10, y: 10, width: 200, height: 30 } },
+    { role: 'button', name: 'Save', bounds: { x: 10, y: 60, width: 80, height: 30 } },
+  ]
+
+  function stateOf(page: Pick<BuildScreenStateInput, 'textRuns' | 'tabs'>, value?: string) {
+    return buildScreenState({
+      platform: 'web',
+      nodes: value === undefined ? nodes : [{ ...nodes[0], value }, nodes[1]],
+      viewport: { width: 390, height: 844 },
+      scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+      coordSpace: 'viewport',
+      timestamp: 1700000000000,
+      url: 'https://x/notes',
+      ...page,
+    }).state
+  }
+
+  it('is the same with and without a text line, a printed value and a second tab', () => {
+    const plain = stateOf({})
+    const full = stateOf(
+      {
+        textRuns: [{ text: 'Saved a minute ago', before: 0 }],
+        tabs: [
+          { index: 0, title: 'Notes', url: 'https://x/notes', acting: true },
+          { index: 1, title: 'Help', url: 'https://x/help', acting: false },
+        ],
+      },
+      'first draft',
+    )
+
+    expect(full.tree).toContain('- text "Saved a minute ago"')
+    expect(full.tree).toContain('value: "first draft"')
+    expect(full.tree).toContain('Tabs:')
+    expect(full.tree).not.toBe(plain.tree)
+    expect(keyOf({ screenIdentityHash: screenIdentityHash(full) }))
+      .toBe(keyOf({ screenIdentityHash: screenIdentityHash(plain) }))
   })
 })

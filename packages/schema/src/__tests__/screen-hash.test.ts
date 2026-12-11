@@ -8,7 +8,7 @@ import type {
   ElementState,
   NoRefReason,
 } from '../screen/element-info'
-import type { ScreenState } from '../screen/screen-state'
+import type { ScreenState, ScreenTab, ScreenTextRun } from '../screen/screen-state'
 import { screenIdentityHash, screenStateHash } from '../determinism/screen-hash'
 import { sha256hex } from '../determinism/sha256'
 
@@ -31,6 +31,7 @@ function makeState(options: {
   refMapOrder?: 'button-first' | 'link-first'
   button?: ButtonFacts
   hierarchies?: [ElementHierarchy | undefined, ElementHierarchy | undefined]
+  page?: Pick<ScreenState, 'textRuns' | 'tabs'>
 } = {}): ScreenState {
   const scrollOffsetY = options.scrollOffsetY ?? 0
   const attributes = options.attributes ?? { id: 'checkout', class: 'primary' }
@@ -76,6 +77,7 @@ function makeState(options: {
     ],
     refMap,
     url: 'https://example.test/checkout',
+    ...options.page,
     timestamp: 1700000000000,
     metadata: {
       captureMode: 'textOnly',
@@ -195,6 +197,48 @@ describe('the newer facts of an element', () => {
       expect(screenIdentityHash(makeState({ button: facts }))).toBe(screenIdentityHash(makeState()))
     },
   )
+})
+
+describe('the page text and the tabs of a state', () => {
+  const textRuns: ScreenTextRun[] = [
+    { text: 'Your order ships today', before: 0 },
+    { text: 'Read before you pay', owner: 1, before: 2 },
+  ]
+  const otherTextRuns: ScreenTextRun[] = [
+    { text: 'Your order ships later', before: 0 },
+  ]
+  const tabs: ScreenTab[] = [
+    { index: 0, title: 'Checkout', url: 'https://example.test/checkout', acting: true },
+    { index: 1, url: 'https://example.test/terms', acting: false },
+  ]
+
+  it('keeps the identity hash of a state that differs only in its text runs', () => {
+    const base = screenIdentityHash(makeState())
+
+    expect(screenIdentityHash(makeState({ page: { textRuns } }))).toBe(base)
+    expect(screenIdentityHash(makeState({ page: { textRuns: otherTextRuns } }))).toBe(base)
+  })
+
+  it('keeps the identity hash of a state that differs only in its tabs', () => {
+    const base = screenIdentityHash(makeState())
+
+    expect(screenIdentityHash(makeState({ page: { tabs } }))).toBe(base)
+    expect(screenIdentityHash(makeState({ page: { tabs: tabs.slice(0, 1) } }))).toBe(base)
+  })
+
+  it('a state with text runs and tabs and the same tree has the same state hash', () => {
+    expect(screenStateHash(makeState({ page: { textRuns, tabs } })))
+      .toBe(screenStateHash(makeState()))
+  })
+
+  it('a state with text runs and tabs serializes to the bytes of the same state without them', () => {
+    const plain = canonicalOf(makeState())
+    const withPage = canonicalOf(makeState({ page: { textRuns, tabs } }))
+
+    expect(withPage).toBe(plain)
+    expect(plain).not.toContain('Your order ships today')
+    expect(plain).not.toContain('https://example.test/terms')
+  })
 })
 
 describe('the index links of an element', () => {
