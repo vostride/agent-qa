@@ -7,6 +7,7 @@ import {
   type ScreenState,
   type ServedPromptTurn,
 } from '@vostride/agent-qa-schema'
+import { plainTreeStrings } from '@vostride/agent-qa-ctrl'
 import { wrapAppObservedData } from '@vostride/agent-qa-safety'
 import type { ModelMessage, SystemModelMessage } from 'ai'
 import type { Action } from '@vostride/agent-qa-schema'
@@ -818,7 +819,15 @@ function verifierActionLine(action: Action, beforeState: ScreenState): string {
   return actionDesc
 }
 
-// Rendered with the prompt's own helpers, so a quote copied from the request is found here.
+// A screen's text as the prompt shows it, then the plain form of each string its tree prints as JSON.
+function screenSource(state: ScreenState, ...shown: string[]): string {
+  return [truncateScreenState(state), ...shown, ...plainTreeStrings(state)]
+    .filter((part) => part.length > 0)
+    .join('\n')
+}
+
+// Rendered with the prompt's own helpers, so a quote copied from the request is found here, and each
+// screen also holds its page text and values as the page shows them, so a plain quote is found too.
 export function buildVerifierCitationSources(
   beforeState: ScreenState,
   afterState: ScreenState,
@@ -828,10 +837,9 @@ export function buildVerifierCitationSources(
 ): CitationSources {
   if (record !== undefined) {
     const rendered = renderCitationRecord(record)
-    const limits = renderControlLimits(afterState.elements)
     return {
-      'start-screen': truncateScreenState(record.startScreen),
-      'final-screen': [truncateScreenState(afterState), limits].filter((part) => part.length > 0).join('\n'),
+      'start-screen': screenSource(record.startScreen),
+      'final-screen': screenSource(afterState, renderControlLimits(afterState.elements)),
       action: [rendered.actions, rendered.operationEvidence].filter((part) => part.length > 0).join('\n'),
       read: rendered.reads,
       carried: rendered.carried,
@@ -841,8 +849,8 @@ export function buildVerifierCitationSources(
   const actionPart = [`Action taken: ${verifierActionLine(action, beforeState)}`]
   if (evidence.length > 0) actionPart.push(evidence)
   return {
-    'start-screen': truncateScreenState(beforeState),
-    'final-screen': truncateScreenState(afterState),
+    'start-screen': screenSource(beforeState),
+    'final-screen': screenSource(afterState),
     action: actionPart.join('\n'),
     read: '',
     carried: '',

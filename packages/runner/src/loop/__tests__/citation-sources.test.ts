@@ -2,10 +2,11 @@
 
 import { describe, expect, it } from 'vitest'
 import type { CitationSource } from '@vostride/agent-qa-schema'
+import { buildScreenState } from '@vostride/agent-qa-ctrl'
 import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { buildVerificationPrompt, buildVerifierCitationSources } from '../prompts.js'
-import { judgeConditions } from '../requested-conditions.js'
+import { judgeConditions, type CitationSources } from '../requested-conditions.js'
 import type { RecordedAction, RecordedRead, VerifierStepRecord } from '../step-record.js'
 import type { ConditionJudgment } from '../types.js'
 
@@ -84,6 +85,18 @@ function judge(
   final = FINAL,
 ) {
   const last = stepRecord.actions[stepRecord.actions.length - 1]!.action
+  return judgeOn(
+    buildVerifierCitationSources(stepRecord.startScreen, final, last, undefined, stepRecord),
+    stepText,
+    citations,
+  )
+}
+
+function judgeOn(
+  sources: CitationSources,
+  stepText: string,
+  citations: { source: CitationSource; quote: string }[],
+) {
   const condition: ConditionJudgment = {
     quote: stepText,
     verdict: 'met',
@@ -96,7 +109,7 @@ function judge(
   return judgeConditions({
     stepText,
     output: { conditions: [condition], dialogs: [], isAppError: false, reasoning: 'overall' },
-    sources: buildVerifierCitationSources(stepRecord.startScreen, final, last, undefined, stepRecord),
+    sources,
     mask: identity,
     imageAttached: false,
     ending: 'completion',
@@ -243,4 +256,70 @@ describe('which record lines a verdict may cite', () => {
     expect(sources).not.toContain(error)
     expect(sources).not.toContain(rationale)
   })
+})
+
+describe('page text the tree prints as a JSON string, cited plainly or as printed', () => {
+  const STEP = 'Check the saved note'
+  const HARD = buildScreenState({
+    platform: 'web',
+    nodes: [
+      { role: 'heading', name: 'Greeting', text: 'He said "hi"' },
+      { role: 'cell', name: 'Export', text: 'C:\\temp\\out.csv' },
+      { role: 'textbox', name: 'Address', value: 'Line one\nLine two' },
+    ],
+    viewport: { width: 390, height: 844 },
+    scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+    coordSpace: 'viewport',
+    timestamp: 1700000000000,
+    url: 'https://x/notes',
+  }).state
+
+  const CASES = [
+    { kind: 'a text with a quote', plain: 'He said "hi"', printed: 'He said \\"hi\\"' },
+    { kind: 'a text with a backslash', plain: 'C:\\temp\\out.csv', printed: 'C:\\\\temp\\\\out.csv' },
+    { kind: 'a value with a line break', plain: 'Line one Line two', printed: 'Line one\\nLine two' },
+  ]
+  const SCREENS = ['final-screen', 'start-screen'] as const
+
+  function withRecord(screen: (typeof SCREENS)[number]): CitationSources {
+    const start = screen === 'start-screen' ? HARD : START
+    const final = screen === 'final-screen' ? HARD : FINAL
+    return buildVerifierCitationSources(start, final, FILL, undefined, { ...FILL_RECORD, startScreen: start })
+  }
+
+  function withoutRecord(screen: (typeof SCREENS)[number]): CitationSources {
+    const start = screen === 'start-screen' ? HARD : START
+    const final = screen === 'final-screen' ? HARD : FINAL
+    return buildVerifierCitationSources(start, final, FILL)
+  }
+
+  it('prints each hard string in the tree only in its escaped form', () => {
+    for (const { plain, printed } of CASES) {
+      expect(HARD.tree).toContain(printed)
+      expect(HARD.tree).not.toContain(plain)
+    }
+  })
+
+  for (const screen of SCREENS) {
+    for (const { kind, plain, printed } of CASES) {
+      it(`${kind} is found from the ${screen} when cited plainly and when cited as printed`, () => {
+        expectCitable(judgeOn(withRecord(screen), STEP, [{ source: screen, quote: plain }]))
+        expectCitable(judgeOn(withRecord(screen), STEP, [{ source: screen, quote: printed }]))
+      })
+    }
+
+    it(`without a step record, the ${screen} holds the plain strings`, () => {
+      for (const { plain, printed } of CASES) {
+        expectCitable(judgeOn(withoutRecord(screen), STEP, [{ source: screen, quote: plain }]))
+        expectCitable(judgeOn(withoutRecord(screen), STEP, [{ source: screen, quote: printed }]))
+      }
+    })
+
+    it(`a quote on neither screen in either form is not found from the ${screen}`, () => {
+      for (const sources of [withRecord(screen), withoutRecord(screen)]) {
+        expectNotCitable(judgeOn(sources, STEP, [{ source: screen, quote: 'He said "bye"' }]))
+        expectNotCitable(judgeOn(sources, STEP, [{ source: screen, quote: 'He said \\"bye\\"' }]))
+      }
+    })
+  }
 })
