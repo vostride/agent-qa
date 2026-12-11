@@ -3,9 +3,11 @@ import { screenIdentityHash, type Platform, type ScreenTextRun } from '@vostride
 import {
   buildScreenState,
   renderScreenTree,
+  renderStateTree,
   type BuildScreenStateInput,
   type InterimNode,
 } from '../screen-builder.js'
+import { makeScreenState } from '../testing/screen-fixtures.js'
 
 function makeInput(
   nodes: InterimNode[],
@@ -274,5 +276,24 @@ describe("an element's own text in a web tree", () => {
     for (const piece of runs.map((run) => run.text)) {
       expect(tree.split(piece), piece).toHaveLength(2)
     }
+  })
+})
+
+describe('the shared screen fixture', () => {
+  it('carries the tree the renderer prints for its own elements', () => {
+    const state = makeScreenState()
+    expect(state.tree).toBe(renderStateTree(state))
+  })
+
+  it('prints the header and one line for the email field and one for the button', () => {
+    expect(makeScreenState().tree.split('\n')).toEqual([
+      '[Viewport: 390x844] [2 elements]',
+      '- textbox "Email" [ref=e1] @(20,120 350x44)',
+      '- button "Log in" [ref=e2] @(20,200 350x44)',
+    ])
+  })
+
+  it("keeps a caller's own tree", () => {
+    expect(makeScreenState({ tree: 'x' }).tree).toBe('x')
   })
 })

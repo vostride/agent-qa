@@ -1,7 +1,7 @@
 // Framework-free, because this module ships in the `./testing` entry.
 
 import { asRef, type ScreenState } from '@vostride/agent-qa-schema'
-import type { BuildScreenStateInput, InterimNode } from '../screen-builder.js'
+import { renderStateTree, type BuildScreenStateInput, type InterimNode } from '../screen-builder.js'
 
 /**
  * A complete, valid v2 `ScreenState` with `captureMode: 'textOnly'`. Callers override
@@ -15,11 +15,7 @@ export function makeScreenState(overrides: Partial<ScreenState> = {}): ScreenSta
 
   const base: ScreenState = {
     platform: 'web',
-    tree: [
-      '[Viewport: 390x844] [2 elements]',
-      '- textbox "Email" [ref=e1] @(20,120 350x44)',
-      '- button "Log in" [ref=e2] @(20,200 350x44)',
-    ].join('\n'),
+    tree: '',
     elements: [
       {
         ref: inputRef,
@@ -58,6 +54,7 @@ export function makeScreenState(overrides: Partial<ScreenState> = {}): ScreenSta
       scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
     },
   }
+  base.tree = renderStateTree(base)
 
   return { ...base, ...overrides }
 }
