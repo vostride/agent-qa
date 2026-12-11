@@ -1479,7 +1479,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     // page read per frame, which makes one more call, a lookup by its own ref, for each kept node
     // with a native ref and no box that it left without an element: one that has nothing located
     // inside it, and one the walk could not place through a located descendant.
-    const { nodes, nativeRefs, frameKeys, fullTree, generations } =
+    const { nodes, nativeRefs, frameKeys, fullTree, generations, textRuns } =
       await observeTree(page, OBSERVE_SNAPSHOT)
     const { viewport, scroll } = await captureWebScroll(page)
 
@@ -1495,6 +1495,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       coordSpace: 'viewport',
       timestamp: Date.now(),
       url: page.url(),
+      textRuns,
     })
 
     this.sessionRefs.remember(nodes, state.elements)

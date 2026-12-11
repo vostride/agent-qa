@@ -19,6 +19,7 @@ import {
   type ScreenState,
   type ScreenStateMetadata,
   type ScreenStateMetadataBase,
+  type ScreenTextRun,
   type ScrollContext,
   type SelectedOption,
   type ValueStatus,
@@ -70,6 +71,8 @@ export interface BuildScreenStateInput {
   /** Caller-supplied — keeps the builder pure and deterministic. */
   timestamp: number
   url?: string
+  // The page's text runs, in document order; only the web adapter has them.
+  textRuns?: ScreenTextRun[]
 }
 
 // `index` is the live node's place in the input array, private to execute-time resolution.
@@ -231,13 +234,15 @@ export function buildScreenState(input: BuildScreenStateInput): BuildScreenState
 
   const state: ScreenState = {
     platform: input.platform,
-    tree: renderScreenTree(elements, metadata),
+    tree: '',
     elements,
     refMap,
     timestamp: input.timestamp,
     metadata,
     ...(input.url !== undefined ? { url: input.url } : {}),
+    ...(input.textRuns !== undefined ? { textRuns: input.textRuns } : {}),
   }
+  state.tree = renderStateTree(state)
 
   return { state, binding }
 }
@@ -253,34 +258,91 @@ function renderedRowText(element: ElementInfo): string | undefined {
   return chars.length > ROW_TEXT_CAP ? `${chars.slice(0, ROW_TEXT_CAP).join('')}…` : oneLine
 }
 
-// Row text is a JSON string, so app text with a quote or backslash cannot forge a ref or line.
+function treeHeader(elements: readonly ElementInfo[], metadata: ScreenStateMetadata): string {
+  return `[Viewport: ${metadata.viewportWidth}x${metadata.viewportHeight}] [${elements.length} elements]`
+}
+
+// The head both grammars write: role, name, ref tag and box.
+function lineHead(element: ElementInfo, depth: number): string {
+  let line = `${'  '.repeat(depth)}- ${element.role}`
+  if (element.name) line += ` "${element.name.replace(LINE_BREAKS, ' ')}"`
+  if (element.ref !== undefined) line += ` [ref=${element.ref}]`
+  if (element.bounds) {
+    const b = element.bounds
+    line += ` @(${b.x},${b.y} ${b.width}x${b.height})`
+  }
+  return line
+}
+
+function lineMarks(element: ElementInfo, quote: (text: string) => string): string {
+  let marks = ''
+  if (!element.state.enabled) marks += ' [disabled]'
+  if (element.state.visible === false) marks += ' [offscreen]'
+  if (element.state.checked === true && isToggleElement(element)) marks += ' [checked]'
+  if (element.state.selected === true) marks += ' [selected]'
+  if (element.state.editable === true) marks += ' [editable]'
+  const rowText = renderedRowText(element)
+  if (rowText !== undefined) marks += ` text: ${quote(rowText)}`
+  return marks
+}
+
+// Page text is a JSON string, so app text with a quote, a backslash or a line break cannot forge a
+// ref or a line. JSON leaves the other line terminators raw, so they are escaped too.
+function pageTextQuoter(): { quote: (text: string) => string; printed: string[] } {
+  const printed: string[] = []
+  return {
+    printed,
+    quote: (text) => {
+      printed.push(text)
+      return JSON.stringify(text).replace(/[\u0085\u2028\u2029]/g, (c) =>
+        `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+      )
+    },
+  }
+}
+
+// The grammar Android and iOS read: the header, then one line per element at its depth.
 export function renderScreenTree(
   elements: ElementInfo[],
   metadata: ScreenStateMetadata,
 ): string {
   const structure = structureOf(elements)
-  const header = `[Viewport: ${metadata.viewportWidth}x${metadata.viewportHeight}] [${elements.length} elements]`
+  const lines = elements.map(
+    (element) =>
+      lineHead(element, structure.ancestorsOf(element).length) +
+      lineMarks(element, (text) => JSON.stringify(text)),
+  )
+  return [treeHeader(elements, metadata), ...lines].join('\n')
+}
 
-  const lines = elements.map(element => {
-    const indent = '  '.repeat(structure.ancestorsOf(element).length)
-    let line = `${indent}- ${element.role}`
-    if (element.name) line += ` "${element.name.replace(LINE_BREAKS, ' ')}"`
-    if (element.ref !== undefined) line += ` [ref=${element.ref}]`
-    if (element.bounds) {
-      const b = element.bounds
-      line += ` @(${b.x},${b.y} ${b.width}x${b.height})`
-    }
-    if (!element.state.enabled) line += ' [disabled]'
-    if (element.state.visible === false) line += ' [offscreen]'
-    if (element.state.checked === true && isToggleElement(element)) line += ' [checked]'
-    if (element.state.selected === true) line += ' [selected]'
-    if (element.state.editable === true) line += ' [editable]'
-    const rowText = renderedRowText(element)
-    if (rowText !== undefined) line += ` text: ${JSON.stringify(rowText)}`
-    return line
-  })
+// The web grammar adds the page's text: a run under no kept element prints on its own line with no
+// indent, before the line of the element it comes before, or after the last line. A text line is no
+// element and is not counted in the header.
+function renderWebTree(state: ScreenState): string {
+  const { elements } = state
+  const structure = structureOf(elements)
+  const { quote } = pageTextQuoter()
+  const loose: string[][] = elements.map(() => [])
+  const trailing: string[] = []
+  for (const run of state.textRuns ?? []) {
+    if (run.owner !== undefined) continue
+    const line = `- text ${quote(run.text)}`
+    const at = Number.isInteger(run.before) && run.before >= 0 ? loose[run.before] : undefined
+    if (at !== undefined) at.push(line)
+    else trailing.push(line)
+  }
+  const lines = elements.flatMap((element, i) => [
+    ...loose[i],
+    lineHead(element, structure.ancestorsOf(element).length) + lineMarks(element, quote),
+  ])
+  return [treeHeader(elements, state.metadata), ...lines, ...trailing].join('\n')
+}
 
-  return [header, ...lines].join('\n')
+// The one place a state's grammar is chosen, by its platform alone.
+export function renderStateTree(state: ScreenState): string {
+  return state.platform === 'web'
+    ? renderWebTree(state)
+    : renderScreenTree(state.elements, state.metadata)
 }
 
 // Builds fresh metadata and a new ScreenState; the input is never mutated.

@@ -7,6 +7,7 @@ import {
   type ElementState,
   type NoRefReason,
   type ObservedNode,
+  type ScreenTextRun,
 } from '@vostride/agent-qa-schema'
 import type { NodeFacts } from './enrichment.js'
 
@@ -485,7 +486,8 @@ export function listFrameNodes(snapshot: unknown): SnapshotFrame[] {
 
 // The kept nodes in document order, with each one's native ref and its frame's key, index-aligned,
 // and the whole snapshot tree beside them. A dropped node's name and text fold into its nearest
-// kept ancestor, but text under a field folds nowhere and names nothing.
+// kept ancestor, but text under a field folds nowhere and names nothing. Text with no kept ancestor
+// is a text run, placed before the kept node that follows it.
 // The page's facts, keyed as `listFrameNodes` keys a node, give values and flags; names, parents,
 // order and text never depend on them.
 export function readSnapshotTree(
@@ -496,10 +498,17 @@ export function readSnapshotTree(
   nativeRefs: (string | undefined)[]
   frameKeys: string[]
   fullTree: ObservedNode[]
+  textRuns: ScreenTextRun[]
 } {
   const nodes: InterimNode[] = []
   const nativeRefs: (string | undefined)[] = []
   const frameKeys: string[] = []
+  const textRuns: ScreenTextRun[] = []
+
+  const looseText = (raw: string | undefined): void => {
+    const tidied = tidy(raw)
+    if (tidied) textRuns.push({ text: tidied, before: nodes.length })
+  }
 
   const visitText = (
     raw: string | undefined,
@@ -509,6 +518,7 @@ export function readSnapshotTree(
     const tidied = tidy(raw)
     if (tidied) parent?.parts.push(tidied)
     if (kept !== undefined) appendText(nodes[kept], raw)
+    else looseText(raw)
   }
 
   // Returns the node as the whole tree holds it; `withheld` says the parent's text is withheld,
@@ -561,6 +571,9 @@ export function readSnapshotTree(
       if (kept !== undefined) {
         appendText(nodes[kept], name)
         appendText(nodes[kept], ownText)
+      } else {
+        looseText(name)
+        looseText(ownText)
       }
     } else {
       const ref = stringField(value.ref)
@@ -624,5 +637,5 @@ export function readSnapshotTree(
     const observed = visit(root, String(i), undefined, undefined, '', false, false)
     if (typeof observed === 'object') fullTree.push(observed)
   })
-  return { nodes, nativeRefs, frameKeys, fullTree }
+  return { nodes, nativeRefs, frameKeys, fullTree, textRuns }
 }
