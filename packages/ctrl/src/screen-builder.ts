@@ -351,22 +351,26 @@ function webLineMarks(element: ElementInfo): string {
   return marks
 }
 
-// Page text is a JSON string, so app text with a quote, a backslash or a line break cannot forge a
-// ref or a line. JSON leaves the other line terminators raw, so they are escaped too.
-function pageTextQuoter(): { quote: (text: string) => string; printed: string[] } {
+type Quote = (text: string) => string
+
+// Every string a tree prints as JSON goes through one quoter, which records the plain string.
+function recordingQuoter(toJson: Quote): { quote: Quote; printed: string[] } {
   const printed: string[] = []
   return {
     printed,
     quote: (text) => {
       printed.push(text)
-      return JSON.stringify(text).replace(/[\u0085\u2028\u2029]/g, (c) =>
-        `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
-      )
+      return toJson(text)
     },
   }
 }
 
-type Quote = (text: string) => string
+// Page text is a JSON string, so app text with a quote, a backslash or a line break cannot forge a
+// ref or a line. JSON leaves the other line terminators raw, so they are escaped too.
+const webJson: Quote = (text) =>
+  JSON.stringify(text).replace(/[\u0085\u2028\u2029]/g, (c) =>
+    `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  )
 
 function webPlaceholder(element: ElementInfo): string | undefined {
   const placeholder = element.attributes.placeholder ?? element.labels.placeholder
@@ -420,13 +424,21 @@ export function renderScreenTree(
   elements: ElementInfo[],
   metadata: ScreenStateMetadata,
 ): string {
+  return renderSharedTree(elements, metadata, JSON.stringify)
+}
+
+function renderSharedTree(
+  elements: ElementInfo[],
+  metadata: ScreenStateMetadata,
+  quote: Quote,
+): string {
   const structure = structureOf(elements)
   const lines = elements.map((element) => {
     const rowText = renderedRowText(element)
     return (
       lineHead(element, structure.ancestorsOf(element).length) +
       lineMarks(element) +
-      (rowText !== undefined ? ` text: ${JSON.stringify(rowText)}` : '')
+      (rowText !== undefined ? ` text: ${quote(rowText)}` : '')
     )
   })
   return [treeHeader(elements, metadata), ...lines].join('\n')
@@ -441,11 +453,10 @@ interface TextLine {
 // indent, and a run whose owner prints its runs one level deeper than the owner; each goes before
 // the line of the element it comes before, or after the last line. A text line is no element and is
 // not counted in the header.
-function renderWebTree(state: ScreenState): string {
+function renderWebTree(state: ScreenState, quote: Quote): string {
   const { elements } = state
   const structure = structureOf(elements)
   const depthOf = (element: ElementInfo): number => structure.ancestorsOf(element).length
-  const { quote } = pageTextQuoter()
   const runs = state.textRuns ?? []
   const ownerOf = (owner: number | undefined): ElementInfo | undefined =>
     owner === undefined ? undefined : elements[owner]
@@ -502,10 +513,23 @@ function tabLines(tabs: readonly ScreenTab[] | undefined, quote: Quote): string[
 }
 
 // The one place a state's grammar is chosen, by its platform alone.
+function renderState(state: ScreenState): { tree: string; printed: string[] } {
+  if (state.platform === 'web') {
+    const { quote, printed } = recordingQuoter(webJson)
+    return { tree: renderWebTree(state, quote), printed }
+  }
+  const { quote, printed } = recordingQuoter(JSON.stringify)
+  return { tree: renderSharedTree(state.elements, state.metadata, quote), printed }
+}
+
 export function renderStateTree(state: ScreenState): string {
-  return state.platform === 'web'
-    ? renderWebTree(state)
-    : renderScreenTree(state.elements, state.metadata)
+  return renderState(state).tree
+}
+
+// The plain form of every string the state's tree prints as a JSON string, in print order. Names
+// print raw and agent-qa's own words bare, so neither is here.
+export function plainTreeStrings(state: ScreenState): string[] {
+  return renderState(state).printed
 }
 
 // Builds fresh metadata and a new ScreenState; the input is never mutated.

@@ -10,6 +10,7 @@ import {
 import { maskObservedValues } from '../mask-observation.js'
 import {
   buildScreenState,
+  plainTreeStrings,
   renderScreenTree,
   renderStateTree,
   type BuildScreenStateInput,
@@ -878,6 +879,124 @@ describe("a web state's tab list", () => {
       'Tabs:',
       '  0. [acting] "Sign in · Komazon" "https://komazon.example/sign-in"',
     ])
+  })
+})
+
+describe('the plain strings of a tree', () => {
+  const TABS: ScreenTab[] = [
+    { index: 0, title: 'Orders · Komazon', url: 'https://komazon.example/orders', acting: true },
+    { index: 1, title: 'Invoice 947', url: 'https://komazon.example/invoice/947', acting: false },
+  ]
+  const NODES: InterimNode[] = [
+    { role: 'heading', name: 'Orders', text: 'Your recent orders' },
+    {
+      role: 'textbox',
+      name: 'Email',
+      attributes: { placeholder: 'you@example.com' },
+      value: 'alex@example.com',
+    },
+    {
+      role: 'combobox',
+      name: 'Colour',
+      value: 'Green',
+      selectedOptions: [{ label: 'Green', value: 'g' }],
+    },
+    {
+      role: 'slider',
+      name: 'Volume',
+      attributes: { valuenow: '40', valuetext: '40 percent', valuemin: '0', valuemax: '1e3 [max]' },
+    },
+    { role: 'link', name: 'Help', attributes: { url: 'https://example.test/help' } },
+  ]
+
+  function stateOf(
+    nodes: InterimNode[],
+    textRuns: ScreenTextRun[],
+    tabs?: ScreenTab[],
+    platform: Platform = 'web',
+  ) {
+    const input = makeInput(nodes, textRuns, platform)
+    return buildScreenState(tabs === undefined ? input : { ...input, tabs }).state
+  }
+
+  it('returns every string a web tree prints as JSON, in print order', () => {
+    const state = stateOf(NODES, [{ text: 'Signed in as Alex.', before: 0 }], TABS)
+    expect(plainTreeStrings(state)).toEqual([
+      'Signed in as Alex.',
+      'Your recent orders',
+      'you@example.com',
+      'alex@example.com',
+      'Green',
+      'g',
+      '40',
+      '40 percent',
+      '1e3 [max]',
+      'https://example.test/help',
+      'Orders · Komazon',
+      'https://komazon.example/orders',
+      'Invoice 947',
+      'https://komazon.example/invoice/947',
+    ])
+  })
+
+  it('returns only strings whose JSON form the tree holds, a quote, a backslash and a line break included', () => {
+    const state = stateOf(
+      [
+        { role: 'heading', name: 'Quote', text: 'He said "hi"' },
+        { role: 'cell', name: 'Path', text: 'C:\\temp\\out.csv' },
+        { role: 'textbox', name: 'Address', value: 'Line one\nLine two' },
+        ...NODES,
+      ],
+      [{ text: 'Say "yes"\nor no', before: 0 }],
+      TABS,
+    )
+    const plain = plainTreeStrings(state)
+
+    expect(plain).toEqual(
+      expect.arrayContaining(['He said "hi"', 'C:\\temp\\out.csv', 'Line one\nLine two']),
+    )
+    for (const text of plain) expect(state.tree, text).toContain(JSON.stringify(text))
+  })
+
+  it('returns no name, none of the words agent-qa writes and no limit that printed bare', () => {
+    const state = stateOf(
+      [
+        { role: 'textbox', name: 'Code', valueStatus: 'not-read' },
+        { role: 'textbox', name: 'Password', valueStatus: 'withheld', holdsValue: true },
+        { role: 'listbox', name: 'Sizes', selectedOptions: [] },
+        { role: 'slider', name: 'Volume', attributes: { valuemin: '0', valuemax: '100' } },
+        { role: 'checkbox', name: 'Terms', state: { checked: false, focused: true } },
+      ],
+      [],
+      [{ index: 0, url: 'about:blank', acting: true }],
+    )
+    expect(plainTreeStrings(state)).toEqual(['about:blank'])
+  })
+
+  it('returns the text of an android list item, which its tree prints as JSON', () => {
+    const state = stateOf(
+      [
+        { role: 'list', name: 'Results' },
+        { role: 'listitem', parentIndex: 0, text: 'Green mug 9.00' },
+        { role: 'textbox', name: 'Email', value: 'alex@example.com' },
+      ],
+      [],
+      undefined,
+      'android',
+    )
+    expect(plainTreeStrings(state)).toEqual(['Green mug 9.00'])
+    expect(state.tree).toContain(JSON.stringify('Green mug 9.00'))
+  })
+
+  it('returns an empty list for a tree that prints nothing as JSON', () => {
+    const state = stateOf(
+      [
+        { role: 'heading', name: 'Account', attributes: { level: '1' } },
+        { role: 'button', name: 'Save', state: { pressed: false } },
+      ],
+      [],
+    )
+    expect(plainTreeStrings(state)).toEqual([])
   })
 })
 

@@ -10,7 +10,12 @@ export type {
 } from './storage-state/port.js'
 export type { ActionResult } from './action-result.js'
 export type { AccessibilityViolation, ConsoleLogEntry, NetworkLogEntry } from './log-entries.js'
-export { buildScreenState, renderScreenTree, stampCaptureMode } from './screen-builder.js'
+export {
+  buildScreenState,
+  plainTreeStrings,
+  renderScreenTree,
+  stampCaptureMode,
+} from './screen-builder.js'
 export type {
   InterimNode,
   BuildScreenStateInput,
