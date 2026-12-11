@@ -21,12 +21,14 @@ import {
   FIELD_LABEL_PAGE,
   FIXED_HEADER_PAGE,
   INSIDE_TARGET_PAGE,
+  MODAL_OFFSET_PAGE,
   MODAL_PAGE,
   OFFSET_PAGE,
   OVERLAY_PAGE,
   PAY_PAGE,
   SCROLLER_PAGE,
   SEND_PAGE,
+  SHADOW_FRAME_PAGE,
   SHADOW_OFFSET_PAGE,
   SHADOW_ROOT_PAGE,
   SLOTTED_PAGE,
@@ -34,6 +36,7 @@ import {
   TALL_FOOTER_PAGE,
   TALL_HEADER_PAGE,
   TALL_PANE_PAGE,
+  TWO_MODALS_FRAME_PAGE,
   WIDE_BUTTON_PAGE,
   WIDE_PANE_PAGE,
   startFramePages,
@@ -43,17 +46,20 @@ import type {
   CoverPage,
   FixedHeaderPage,
   FrameHostPage,
+  FrameModalHostPage,
   FrameNestPage,
   FramePaneHostPage,
   FramePages,
   LabelPage,
   LargeButtonPage,
+  ModalOffsetPage,
   ModalPage,
   OffsetPage,
   OverlayPage,
   PayPage,
   ScrollPage,
   SendPage,
+  ShadowFramePage,
 } from './fixtures/check-pages.js'
 import {
   act,
@@ -1237,5 +1243,171 @@ describe('a pointer target inside an iframe, tested in each parent frame', () =>
     expect(result.success).toBe(true)
     expect(readBlockedTargetMeta(result)).toBeUndefined()
     expect(await web.getPage()!.frameLocator('#inner').locator('#note').inputValue()).toBe('kept')
+  }, 90_000)
+})
+
+function callOnPage<T>(web: WebPlatformAdapter, name: keyof T & string): Promise<void> {
+  return web.getPage()!.evaluate((called) => {
+    (globalThis as unknown as Record<string, () => void>)[called]()
+  }, name)
+}
+
+const SETTINGS_DIALOG = { role: 'dialog', name: 'Settings' }
+
+const CONFIRM_DELETE_DIALOG = { role: 'dialog', name: 'Confirm delete' }
+
+describe('a pointer target, or its iframe, behind an open modal dialog', () => {
+  it('a click on a button inside an iframe while a native modal dialog is open in the host is refused as covered, naming the dialog, and neither document records anything', async () => {
+    const web = await openFrames('/frame-modal-host')
+    const pay = refFor(await web.observe(), 'button', 'Pay')
+    await callOnPage<FrameModalHostPage>(web, 'openTheNativeDialog')
+
+    const result = await web.execute({ type: 'click', ref: pay })
+
+    expect(result.success).toBe(false)
+    expect(readBlockedTargetMeta(result)).toStrictEqual({
+      reason: 'covered',
+      ref: pay,
+      inputSent: false,
+      blocker: CONFIRM_DELETE_DIALOG,
+    })
+    expect(await innerEvents(web)).toEqual([])
+    expect(await hostEvents(web)).toEqual([])
+  }, 90_000)
+
+  it('a hover on a button inside an iframe while a native modal dialog is open in the host is refused as covered, naming the dialog, and neither document records anything', async () => {
+    const web = await openFrames('/frame-modal-host')
+    const pay = refFor(await web.observe(), 'button', 'Pay')
+    await callOnPage<FrameModalHostPage>(web, 'openTheNativeDialog')
+
+    const result = await web.execute({ type: 'hover', ref: pay })
+
+    expect(result.success).toBe(false)
+    expect(readBlockedTargetMeta(result)).toStrictEqual({
+      reason: 'covered',
+      ref: pay,
+      inputSent: false,
+      blocker: CONFIRM_DELETE_DIALOG,
+    })
+    expect(await innerEvents(web)).toEqual([])
+    expect(await hostEvents(web)).toEqual([])
+  }, 90_000)
+
+  it('a click on a button inside an iframe that sits inside an inert element under a dialog is refused as covered, naming the dialog, and neither document records anything', async () => {
+    const web = await openFrames('/frame-modal-host')
+    const pay = refFor(await web.observe(), 'button', 'Pay')
+    await callOnPage<FrameModalHostPage>(web, 'makeTheWrapperInert')
+    await callOnPage<FrameModalHostPage>(web, 'putTheSettingsDialogOver')
+
+    const result = await web.execute({ type: 'click', ref: pay })
+
+    expect(result.success).toBe(false)
+    expect(readBlockedTargetMeta(result)).toStrictEqual({
+      reason: 'covered',
+      ref: pay,
+      inputSent: false,
+      blocker: SETTINGS_DIALOG,
+    })
+    expect(await innerEvents(web)).toEqual([])
+    expect(await hostEvents(web)).toEqual([])
+  }, 90_000)
+
+  it('a click on a button inside an iframe under a host body that takes no pointer input, with a dialog over it, is refused as covered, naming the dialog, and neither document records anything', async () => {
+    const web = await openFrames('/frame-modal-host')
+    const pay = refFor(await web.observe(), 'button', 'Pay')
+    await callOnPage<FrameModalHostPage>(web, 'stopPointerInput')
+    await callOnPage<FrameModalHostPage>(web, 'putTheSettingsDialogOver')
+
+    const result = await web.execute({ type: 'click', ref: pay })
+
+    expect(result.success).toBe(false)
+    expect(readBlockedTargetMeta(result)).toStrictEqual({
+      reason: 'covered',
+      ref: pay,
+      inputSent: false,
+      blocker: SETTINGS_DIALOG,
+    })
+    expect(await innerEvents(web)).toEqual([])
+    expect(await hostEvents(web)).toEqual([])
+  }, 90_000)
+
+  it('a double click at an offset on a button behind a native modal dialog is refused as covered, naming the dialog, and the page records nothing', async () => {
+    const { web, go } = await goOn(MODAL_OFFSET_PAGE)
+    await callOnPage<ModalOffsetPage>(web, 'openTheNativeDialog')
+
+    const result = await web.execute({
+      type: 'doubleClick',
+      ref: go,
+      relativePosition: { x: 20, y: 20 },
+    })
+
+    expect(result.success).toBe(false)
+    expect(readBlockedTargetMeta(result)).toStrictEqual({
+      reason: 'covered',
+      ref: go,
+      inputSent: false,
+      blocker: CONFIRM_DELETE_DIALOG,
+    })
+    expect(await pageEvents(web)).toEqual([])
+  }, 90_000)
+
+  it("the page's own read, handed an offset on a button under a body that takes no pointer input, names the dialog over it", async () => {
+    const web = await open(MODAL_OFFSET_PAGE)
+    await callOnPage<ModalOffsetPage>(web, 'stopPointerInput')
+    await callOnPage<ModalOffsetPage>(web, 'putTheSettingsDialogOver')
+
+    const answer = await web.getPage()!.locator('#go').evaluate(readTargetState, {
+      role: 'button',
+      kind: 'pointer' as const,
+      offset: { x: 20, y: 20 },
+      textBound: 2_000,
+    })
+
+    expect(answer).toMatchObject({ hit: 'other' })
+    expect((answer as { blocker?: unknown }).blocker).toStrictEqual(SETTINGS_DIALOG)
+  }, 90_000)
+
+  it("the parent frame's own read names the dialog over an iframe in a shadow root whose host sits inside an inert element", async () => {
+    const web = await open(SHADOW_FRAME_PAGE)
+    await callOnPage<ShadowFramePage>(web, 'makeTheWrapperInert')
+    await callOnPage<ShadowFramePage>(web, 'putTheSettingsDialogOver')
+
+    const answer = await web
+      .getPage()!
+      .locator('#inner')
+      .evaluate(readFrameHit, { point: { x: 10, y: 10 }, textBound: 2_000 })
+
+    expect(answer).toStrictEqual({
+      hit: false,
+      point: expect.any(Object),
+      blocker: SETTINGS_DIALOG,
+    })
+  }, 90_000)
+
+  it("the parent frame's own read names a native modal dialog that is open inside a shadow root, for the iframe beside it", async () => {
+    const web = await open(SHADOW_FRAME_PAGE)
+    await callOnPage<ShadowFramePage>(web, 'openTheShadowDialog')
+
+    const answer = await web
+      .getPage()!
+      .locator('#inner')
+      .evaluate(readFrameHit, { point: { x: 10, y: 10 }, textBound: 2_000 })
+
+    expect(answer).toStrictEqual({
+      hit: false,
+      point: expect.any(Object),
+      blocker: CONFIRM_DELETE_DIALOG,
+    })
+  }, 90_000)
+
+  it("the parent frame's own read answers nothing for an iframe inside the top one of two open native modal dialogs, at a point that dialog's scroll pane clips", async () => {
+    const web = await open(TWO_MODALS_FRAME_PAGE)
+
+    const answer = await web
+      .getPage()!
+      .locator('#inner')
+      .evaluate(readFrameHit, { point: { x: 10, y: 250 }, textBound: 2_000 })
+
+    expect(answer).toBeNull()
   }, 90_000)
 })

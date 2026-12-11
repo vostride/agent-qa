@@ -975,8 +975,110 @@ const FRAME_PANE_INNER_PAGE = html(
   `<button id="go" type="button">Go</button><script>${LOG_BUTTON_HITS}</script>`,
 )
 
+// A fixed dialog "Settings" over the whole view of the document that runs it, which takes pointer
+// input whatever its ancestors take.
+const PUT_THE_SETTINGS_DIALOG_OVER = `window.putTheSettingsDialogOver = () => {
+      const dialog = document.createElement('div')
+      dialog.setAttribute('role', 'dialog')
+      dialog.setAttribute('aria-modal', 'true')
+      dialog.setAttribute('aria-label', 'Settings')
+      dialog.style.cssText =
+        'position:fixed;inset:0;pointer-events:auto;background:rgba(0,0,0,.4)'
+      document.body.append(dialog)
+    }`
+
+export interface FrameModalHostPage {
+  __events: string[]
+  innerEvents: () => string[]
+  openTheNativeDialog: () => void
+  makeTheWrapperInert: () => void
+  stopPointerInput: () => void
+  putTheSettingsDialogOver: () => void
+}
+
+// The short Pay document in an iframe 400 by 300 px inside a wrapper, and a native dialog "Confirm
+// delete". `openTheNativeDialog` shows it as a modal, `makeTheWrapperInert` sets `inert` on the
+// wrapper, `stopPointerInput` gives the body `pointer-events: none`, and `putTheSettingsDialogOver`
+// puts the dialog "Settings" over the whole view.
+const FRAME_MODAL_HOST_PAGE = html(
+  `<title>frame-modal-host</title><script>${LOG_EVENTS}
+    window.innerEvents = () => [...document.getElementById('inner').contentWindow.__events]
+    window.openTheNativeDialog = () => { document.getElementById('dlg').showModal() }
+    window.makeTheWrapperInert = () => { document.getElementById('wrapper').inert = true }
+    window.stopPointerInput = () => { document.body.style.pointerEvents = 'none' }
+    ${PUT_THE_SETTINGS_DIALOG_OVER}
+  </script>`,
+  `<div id="wrapper"><iframe id="inner" title="Inner" src="/frame-inner-short" style="width:400px;height:300px"></iframe></div>
+  <dialog id="dlg" aria-label="Confirm delete"><p>Delete the file?</p></dialog>`,
+)
+
+export interface ModalOffsetPage {
+  __events: string[]
+  openTheNativeDialog: () => void
+  stopPointerInput: () => void
+  putTheSettingsDialogOver: () => void
+}
+
+// The offset page's large "Go" button, its document's pointer and mouse events logged, and a
+// native dialog "Confirm delete", with the same changes as the host page above.
+export const MODAL_OFFSET_PAGE = html(
+  `<style>${OFFSET_BUTTON_STYLE}</style><script>{
+    window.__events = []
+    for (const type of ['pointerdown', 'mousedown', 'mouseup', 'click', 'dblclick']) {
+      document.addEventListener(type, (event) => {
+        const target = event.composedPath()[0]
+        window.__events.push(type + ' ' + (target.id || target.localName))
+      }, { capture: true })
+    }
+    window.openTheNativeDialog = () => { document.getElementById('dlg').showModal() }
+    window.stopPointerInput = () => { document.body.style.pointerEvents = 'none' }
+    ${PUT_THE_SETTINGS_DIALOG_OVER}
+  }</script>`,
+  `<button id="go" type="button">Go</button>
+  <dialog id="dlg" aria-label="Confirm delete"><p>Delete the file?</p></dialog>`,
+)
+
+export interface ShadowFramePage {
+  makeTheWrapperInert: () => void
+  openTheShadowDialog: () => void
+  putTheSettingsDialogOver: () => void
+}
+
+// An open shadow root, whose host sits inside a wrapper, holding an iframe 400 by 300 px and a
+// native dialog "Confirm delete". `openTheShadowDialog` shows that dialog as a modal.
+export const SHADOW_FRAME_PAGE = html(
+  `<script>{
+    window.makeTheWrapperInert = () => { document.getElementById('wrapper').inert = true }
+    window.openTheShadowDialog = () => {
+      document.getElementById('host').shadowRoot.getElementById('dlg').showModal()
+    }
+    ${PUT_THE_SETTINGS_DIALOG_OVER}
+  }</script>`,
+  `<div id="wrapper"><div id="host"></div></div><script>{
+    document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML =
+      '<iframe id="inner" title="Inner" style="width:400px;height:300px"></iframe>'
+      + '<dialog id="dlg" aria-label="Confirm delete"><p>Delete the file?</p></dialog>'
+  }</script>`,
+)
+
+// Two native dialogs, "Edit profile" and "Discard changes?", shown as modals in that order. The
+// second, 320 px wide with no padding and no border, holds a pane 200 px tall with its own scroll
+// around an iframe 300 by 600 px with no border, and a block 100 px tall under the pane: in a view
+// 1 280 by 720 it is centred at left 480 and top 210, 300 px tall.
+export const TWO_MODALS_FRAME_PAGE = html(
+  `<style>#second{width:320px;padding:0;border:0}#pane{height:200px;overflow:auto}`
+    + `#inner{display:block;width:300px;height:600px;border:0}#below{height:100px}</style>`,
+  `<dialog id="first" aria-label="Edit profile"><p>Profile</p></dialog>
+  <dialog id="second" aria-label="Discard changes?"><div id="pane"><iframe id="inner" title="Inner"></iframe></div><div id="below">Below</div></dialog>
+  <script>{
+    document.getElementById('first').showModal()
+    document.getElementById('second').showModal()
+  }</script>`,
+)
+
 const FRAME_PAGES: Record<string, string> = {
   '/frame-host': frameHostPage('/frame-inner-short', 0),
+  '/frame-modal-host': FRAME_MODAL_HOST_PAGE,
   '/frame-pane-host': FRAME_PANE_HOST_PAGE,
   '/frame-pane-inner': FRAME_PANE_INNER_PAGE,
   '/frame-host-low': frameHostPage('/frame-inner-a', 1500),

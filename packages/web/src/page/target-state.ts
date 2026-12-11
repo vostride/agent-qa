@@ -5,7 +5,9 @@
 // caller already knows the check refuses.
 // An offset point is judged only in an alignment where it is in the view and the target is in the
 // page's stack there: one a scroll pane clips is not on the target, and Playwright's own action
-// scrolls to the point itself.
+// scrolls to the point itself. A target that takes no pointer input, by its own `pointer-events` or
+// outside the top native modal dialog, is in no stack, so it is judged wherever the point is in the
+// view.
 // Each arm registers the witness's one counting function again: the browser keeps it as one
 // listener, and that restores it after `document.open()` removed it.
 export function readTargetState(
@@ -375,13 +377,18 @@ export function readTargetState(
     const onTarget = (at: { x: number; y: number }) =>
       roots[0]?.elementsFromPoint(at.x, at.y).some((el) => el === target || within(target, el))
         === true
+    const modal = args.offset ? topNativeModal() : undefined
+    const takesNoInput = args.offset !== undefined && (
+      window.getComputedStyle(target).pointerEvents === 'none'
+      || (modal !== undefined && !within(modal, target))
+    )
     let judged: ReturnType<typeof judge> | undefined
     for (const alignment of ALIGNMENTS) {
       if (alignment !== null) {
         target.scrollIntoView({ block: alignment, inline: alignment, behavior: 'instant' })
       }
       const at = pointOf()
-      if (args.offset && at && (!inView(at) || !onTarget(at))) continue
+      if (args.offset && at && (!inView(at) || (!takesNoInput && !onTarget(at)))) continue
       point = at
       judged = judge(at)
       if (judged.hit === 'target' || judged.hit === 'inside') break
@@ -475,8 +482,10 @@ export function readTargetState(
 // viewport and is converted by the iframe's box plus its border and padding, then rounded. The
 // page is asked through the root chain from the iframe's side, with agent-qa's own elements left
 // out, as the target's own read asks it. Anything else there is named as that read names a cover.
-// A point outside this frame's view, or where the iframe is not in the page's stack, as where a
-// scroll pane clips it, cannot be judged and answers null. It scrolls nothing.
+// A point outside this frame's view cannot be judged and answers null, as does one where the iframe
+// is not in the page's stack, as where a scroll pane clips it, while the iframe could take pointer
+// input. One that takes none (its `pointer-events`, an `inert` ancestor, or outside the top native
+// modal dialog) is in no stack, so its point is judged. It scrolls nothing.
 export function readFrameHit(
   frameElement: unknown,
   args: { point: { x: number; y: number }; textBound: number },
@@ -505,8 +514,62 @@ export function readFrameHit(
     roots.push(root)
     node = root.host
   }
-  if (!roots[0]?.elementsFromPoint(at.x, at.y).includes(el)) return null
   const ours = (found: Element) => found.closest('[data-agent-qa-internal]') !== null
+  if (!roots[0]?.elementsFromPoint(at.x, at.y).includes(el)) {
+    const flatParentOf = (node: Element): Element | null =>
+      node.assignedSlot ?? node.parentElement
+        ?? (node.parentNode instanceof ShadowRoot ? node.parentNode.host : null)
+    const within = (container: Element, node: Element): boolean => {
+      for (let up: Element | null = node; up; up = flatParentOf(up)) {
+        if (up === container) return true
+      }
+      return false
+    }
+    let inert = false
+    for (let node: Element | null = el; node && !inert; node = flatParentOf(node)) {
+      inert = node.hasAttribute('inert')
+    }
+    const open: Element[] = []
+    const visit = (root: Document | ShadowRoot) => {
+      for (const node of Array.from(root.querySelectorAll('*'))) {
+        if (node.matches('dialog:modal')) open.push(node)
+        if (node.shadowRoot) visit(node.shadowRoot)
+      }
+    }
+    visit(document)
+    // With several open, the top one is the one the page answers with at a dialog's middle.
+    const deepHitAt = (x: number, y: number): Element | null => {
+      let root: Document | ShadowRoot = document
+      let hit: Element | null = null
+      for (;;) {
+        const inner: Element | undefined = root.elementsFromPoint(x, y).find((node) => !ours(node))
+        if (!inner) break
+        hit = inner
+        if (!inner.shadowRoot || inner.shadowRoot === root) break
+        root = inner.shadowRoot
+      }
+      return hit
+    }
+    const topModal = (): Element | undefined => {
+      if (open.length <= 1) return open[0]
+      for (const dialog of open) {
+        const box = dialog.getBoundingClientRect()
+        const x = Math.min(Math.max(Math.round(box.left + box.width / 2), 0), window.innerWidth - 1)
+        const y = Math.min(Math.max(Math.round(box.top + box.height / 2), 0), window.innerHeight - 1)
+        const hit = deepHitAt(x, y)
+        if (!hit) continue
+        for (let index = open.length - 1; index >= 0; index--) {
+          if (within(open[index], hit)) return open[index]
+        }
+      }
+      return open[open.length - 1]
+    }
+    const modal = topModal()
+    const takesNoInput = style.pointerEvents === 'none'
+      || inert
+      || (modal !== undefined && !within(modal, el))
+    if (!takesNoInput) return null
+  }
   let found: Element | null = null
   for (let index = roots.length - 1; index >= 0; index--) {
     const inner = roots[index].elementsFromPoint(at.x, at.y).find((candidate) => !ours(candidate))
