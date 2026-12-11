@@ -153,6 +153,9 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     const inputType = input ? input.type : null
     const isRange = inputType === 'range'
     const isNumber = inputType === 'number'
+    // A progress bar with no value attribute is indeterminate and has no value.
+    const progress = el instanceof HTMLProgressElement ? el : null
+    const progressValue = progress?.hasAttribute('value') ? String(progress.value) : null
     const autocomplete = (attr('autocomplete') ?? '').split(/\s+/).filter(Boolean)
     const tokens = autocomplete.map((token) => token.toLowerCase())
     const password = inputType === 'password'
@@ -177,6 +180,8 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
       value = el.innerText
     } else if (attr('aria-valuenow') !== null) {
       value = attr('aria-valuenow') ?? undefined
+    } else if (progressValue !== null) {
+      value = progressValue
     } else if (customField(el)) {
       value = el instanceof HTMLElement ? el.innerText : el.textContent ?? ''
     }
@@ -193,11 +198,14 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
       placeholder: attr('placeholder'),
       title: attr('title'),
       valuenow: attr('aria-valuenow')
-        ?? (input && !password && (isRange || isNumber) ? String(input.value) : null),
+        ?? (input && !password && (isRange || isNumber) ? String(input.value) : null)
+        ?? progressValue,
       valuemin: attr('aria-valuemin')
-        ?? (input && isRange ? input.min || '0' : input && isNumber ? input.min || null : null),
+        ?? (input && isRange ? input.min || '0' : input && isNumber ? input.min || null : null)
+        ?? (progress ? '0' : null),
       valuemax: attr('aria-valuemax')
-        ?? (input && isRange ? input.max || '100' : input && isNumber ? input.max || null : null),
+        ?? (input && isRange ? input.max || '100' : input && isNumber ? input.max || null : null)
+        ?? (progress ? String(progress.max) : null),
       password,
       ariaChecked: attr('aria-checked'),
       ariaPressed: attr('aria-pressed'),

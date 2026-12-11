@@ -97,7 +97,15 @@ function attributesOf(node: SnapshotNode, ref: string | undefined): Record<strin
 }
 
 // Roles a value can be read for: without the page's read such a node's value is not read.
-const VALUE_ROLES = new Set(['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider', 'listbox'])
+const VALUE_ROLES = new Set([
+  'textbox',
+  'searchbox',
+  'combobox',
+  'spinbutton',
+  'slider',
+  'listbox',
+  'progressbar',
+])
 
 const LIMIT_KEYS = ['valuenow', 'valuemin', 'valuemax'] as const
 

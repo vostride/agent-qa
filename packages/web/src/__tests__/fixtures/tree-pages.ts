@@ -78,6 +78,19 @@ second line</textarea></label>
   <label>Phone <input id="phone" placeholder="+1 555 0100"></label>
   <script>document.getElementById('essay').value = 'x'.repeat(5000)</script>`)
 
+// A control of each kind with limits: an ARIA slider with a value text, one whose minimum is
+// written to read as a ref, a range input, a number input, and a determinate and an indeterminate
+// native progress bar.
+export const RANGES_PAGE = html(`
+  <div role="slider" aria-label="Volume" aria-valuenow="40" aria-valuetext="40 percent"
+    aria-valuemin="0" aria-valuemax="100" tabindex="0" style="width: 200px; height: 20px"></div>
+  <div role="slider" aria-label="Pan" aria-valuenow="5" aria-valuemin="0 [ref=e1]"
+    aria-valuemax="10" tabindex="0" style="width: 200px; height: 20px"></div>
+  <label>Level <input type="range" min="0" max="10" value="10"></label>
+  <label>Guests <input type="number" min="1" max="5" value="2"></label>
+  <progress aria-label="Upload" value="30" max="100"></progress>
+  <progress aria-label="Sync"></progress>`)
+
 // Text inside containers: a sign-in dialog whose paragraphs, labels, fields, button and an error
 // under its email field sit in that order, one paragraph holding a `strong`; beside it, under
 // `main`, a paragraph holding an `em` and an article of a sentence, a link and another sentence.

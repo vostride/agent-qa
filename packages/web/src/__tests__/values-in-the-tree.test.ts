@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebPlatformAdapter } from '../adapter.js'
 import { readFrame } from '../page/read-frame.js'
-import { VALUES_PAGE } from './fixtures/tree-pages.js'
+import { RANGES_PAGE, VALUES_PAGE } from './fixtures/tree-pages.js'
 
 let adapter: WebPlatformAdapter | undefined
 
@@ -96,5 +96,74 @@ describe("what a field's line says it holds on a real page", () => {
 
     expect(afterHead(tree, 'textbox', 'Email')).toBe(' value: not read')
     expect(tree).not.toContain('alex@example.com')
+  })
+})
+
+describe('what a range line says on a real page', () => {
+  async function openRangesPage(): Promise<WebPlatformAdapter> {
+    const created = new WebPlatformAdapter()
+    try {
+      await created.setup({ platform: 'web', browser: { name: 'chromium', headless: true } })
+    } catch (error) {
+      throw new Error('Real Chromium required: run `pnpm exec playwright install chromium`', {
+        cause: error,
+      })
+    }
+    adapter = created
+    await created.getPage()!.setContent(RANGES_PAGE)
+    return created
+  }
+
+  it('an ARIA slider prints its value, its value text and its limits', async () => {
+    const { tree } = await (await openRangesPage()).observe()
+
+    expect(afterHead(tree, 'slider', 'Volume')).toBe(
+      ' value: "40" valuetext: "40 percent" min: 0 max: 100',
+    )
+  })
+
+  it('a range input and a number input print their value and their limits', async () => {
+    const { tree } = await (await openRangesPage()).observe()
+
+    expect(afterHead(tree, 'slider', 'Level')).toBe(' value: "10" min: 0 max: 10')
+    expect(afterHead(tree, 'spinbutton', 'Guests')).toBe(' value: "2" min: 1 max: 5')
+  })
+
+  it('a native progress bar prints its value and its limits, and an indeterminate one only its limits', async () => {
+    const { tree } = await (await openRangesPage()).observe()
+
+    expect(afterHead(tree, 'progressbar', 'Upload')).toBe(' value: "30" min: 0 max: 100')
+    expect(afterHead(tree, 'progressbar', 'Sync')).toBe(' min: 0 max: 1')
+  })
+
+  it('a minimum written to read as a ref prints inside a JSON string', async () => {
+    const { tree } = await (await openRangesPage()).observe()
+
+    expect(afterHead(tree, 'slider', 'Pan')).toBe(' value: "5" min: "0 [ref=e1]" max: 10')
+  })
+
+  it("with the frame's page read failing a slider and a progress bar say their value was not read", async () => {
+    const web = await openRangesPage()
+    const page = web.getPage()!
+    const evaluate = page.evaluate.bind(page)
+    vi.spyOn(page, 'evaluate').mockImplementation((fn, arg) =>
+      Object.is(fn, readFrame)
+        ? Promise.reject(new Error('Execution context was destroyed'))
+        : evaluate(fn, arg),
+    )
+
+    const { tree } = await web.observe()
+
+    expect(afterHead(tree, 'slider', 'Volume')).toBe(' value: not read')
+    expect(afterHead(tree, 'progressbar', 'Upload')).toBe(' value: not read')
+  })
+
+  it('an observe of the page makes one page read for its one frame', async () => {
+    const web = await openRangesPage()
+    const evaluate = vi.spyOn(web.getPage()!, 'evaluate')
+
+    await web.observe()
+
+    expect(evaluate.mock.calls.filter(([fn]) => Object.is(fn, readFrame))).toHaveLength(1)
   })
 })
