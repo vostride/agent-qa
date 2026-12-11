@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { asRef, normalizeAccessibleName } from '@vostride/agent-qa-schema'
 import type { ScreenState, ElementInfo } from '@vostride/agent-qa-schema'
+import { buildScreenState } from '@vostride/agent-qa-ctrl'
 import { makeScreenState as makeBaseScreenState } from '@vostride/agent-qa-ctrl/testing'
 import {
   VariableStore,
@@ -533,6 +534,86 @@ describe('ExplicitExtractor', () => {
 
     expect(result.success).toBe(false)
     expect(result.variableName).toBe('missing')
+  })
+
+  describe('regex mode on a web tree the renderer built', () => {
+    function webState(input: Partial<Parameters<typeof buildScreenState>[0]>): ScreenState {
+      return buildScreenState({
+        platform: 'web',
+        nodes: [],
+        viewport: { width: 1280, height: 720 },
+        scroll: { offsetX: 0, offsetY: 0, contentWidth: 1280, contentHeight: 720 },
+        coordSpace: 'viewport',
+        timestamp: 1700000000000,
+        url: 'https://shop.example/checkout',
+        ...input,
+      }).state
+    }
+
+    async function captureByRegex(pattern: string, state: ScreenState) {
+      return new ExplicitExtractor().extract(
+        { method: 'regex', variableName: 'captured', pattern },
+        state,
+      )
+    }
+
+    it("captures a field's value between the quotes after value: on the field's line", async () => {
+      const state = webState({
+        nodes: [
+          { role: 'heading', name: 'Checkout' },
+          { role: 'textbox', name: 'Email', value: 'ada@example.test' },
+          { role: 'textbox', name: 'Nickname', value: 'ada' },
+        ],
+      })
+
+      const result = await captureByRegex('- textbox "Email"[^\\n]* value: "([^"]*)"', state)
+
+      expect(result).toMatchObject({ success: true, value: 'ada@example.test' })
+    })
+
+    it('captures a line of page text that sits under no element', async () => {
+      const state = webState({
+        nodes: [
+          { role: 'heading', name: 'Order confirmed' },
+          { role: 'button', name: 'Continue' },
+        ],
+        textRuns: [{ text: 'Your order ID is ORD-456', before: 1 }],
+      })
+
+      const result = await captureByRegex('- text "Your order ID is ([^"]*)"', state)
+
+      expect(state.tree).toContain('- text "Your order ID is ORD-456"')
+      expect(result).toMatchObject({ success: true, value: 'ORD-456' })
+    })
+
+    it('captures a value that holds a quote with the backslash the tree prints before it', async () => {
+      const state = webState({
+        nodes: [{ role: 'textbox', name: 'Greeting', value: 'Say "hi"' }],
+      })
+
+      const result = await captureByRegex(
+        '- textbox "Greeting"[^\\n]* value: "((?:[^"\\\\]|\\\\.)*)"',
+        state,
+      )
+
+      expect(result).toMatchObject({ success: true, value: 'Say \\"hi\\"' })
+    })
+
+    it("takes the page's text over a tab's title when the pattern fits both, since the tab list is last", async () => {
+      const state = webState({
+        nodes: [{ role: 'button', name: 'Continue' }],
+        textRuns: [{ text: 'Welcome back, Ada', before: 0 }],
+        tabs: [
+          { index: 0, title: 'Welcome back to the shop', url: 'https://shop.example/', acting: true },
+        ],
+      })
+
+      const result = await captureByRegex('"(Welcome back[^"]*)"', state)
+
+      expect(state.tree.indexOf('Tabs:')).toBeGreaterThan(state.tree.indexOf('Welcome back, Ada'))
+      expect(state.tree).toContain('"Welcome back to the shop"')
+      expect(result).toMatchObject({ success: true, value: 'Welcome back, Ada' })
+    })
   })
 
   it('selector mode: finds element by role and extracts name', async () => {
