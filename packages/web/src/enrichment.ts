@@ -64,6 +64,9 @@ export interface NodeFacts {
   // An input or a textarea whose display computes inline. Only the check of a record against its
   // node reads it.
   inline?: boolean
+  // A native modal dialog, or a shown dialog or alertdialog with aria-modal="true". Set only when
+  // true.
+  modal?: boolean
 }
 
 interface FrameReadCount {
@@ -154,6 +157,7 @@ function factsOf(record: object): NodeFacts {
   }
   const inline = coerceBoolean(field('inline'))
   if (inline !== undefined) facts.inline = inline
+  if (coerceBoolean(field('modal')) === true) facts.modal = true
   return facts
 }
 

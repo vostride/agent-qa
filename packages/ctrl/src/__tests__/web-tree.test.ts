@@ -707,6 +707,58 @@ describe("a web range line's value text and limits", () => {
   )
 })
 
+describe('a modal dialog in a web tree', () => {
+  function linesOf(nodes: InterimNode[], platform: Platform = 'web'): string[] {
+    return buildScreenState(makeInput(nodes, [], platform)).state.tree.split('\n').slice(1)
+  }
+
+  it('prints modal on a dialog and an alert dialog whose bag says so, and nothing on one whose bag does not', () => {
+    expect(
+      linesOf([
+        { role: 'dialog', name: 'Sign in', attributes: { modal: 'true' } },
+        { role: 'alertdialog', name: 'Delete the list?', attributes: { modal: 'true' } },
+        { role: 'dialog', name: 'Cookie settings' },
+      ]),
+    ).toEqual([
+      '- dialog "Sign in" [ref=e1] [modal]',
+      '- alertdialog "Delete the list?" [ref=e2] [modal]',
+      '- dialog "Cookie settings" [ref=e3]',
+    ])
+  })
+
+  it('prints modal after the other marks and before the address, the value and the text', () => {
+    expect(
+      linesOf([
+        {
+          role: 'dialog',
+          name: 'Terms',
+          state: { focused: true },
+          attributes: { level: '2', modal: 'true', url: 'https://example.test/terms' },
+          value: 'v2',
+          text: 'Read them all',
+        },
+      ]),
+    ).toEqual([
+      '- dialog "Terms" [ref=e1] [focused] [level=2] [modal] url: "https://example.test/terms" value: "v2" text: "Read them all"',
+    ])
+  })
+
+  it.each(['android', 'ios'] as const)(
+    'an %s element whose bag says modal prints no mark',
+    (platform) => {
+      expect(
+        linesOf(
+          [
+            { role: 'dialog', name: 'Sign in', attributes: { modal: 'true' } },
+            { role: 'alertdialog', name: 'Delete the list?', attributes: { modal: 'true' } },
+          ],
+          platform,
+        ),
+      ).toEqual(['- dialog "Sign in" [ref=e1]', '- alertdialog "Delete the list?" [ref=e2]'])
+    },
+  )
+})
+
 describe('the shared screen fixture', () => {
   it('carries the tree the renderer prints for its own elements', () => {
     const state = makeScreenState()

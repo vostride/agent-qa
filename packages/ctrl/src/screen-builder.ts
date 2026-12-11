@@ -343,6 +343,7 @@ function webLineMarks(element: ElementInfo): string {
   marks += invalidMark(attributes.invalid)
   const level = attributes.level
   if (level !== undefined && BARE_NUMBER.test(level)) marks += ` [level=${level}]`
+  if (attributes.modal === 'true') marks += ' [modal]'
   return marks
 }
 

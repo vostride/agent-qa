@@ -816,6 +816,37 @@ describe("the reader with the page's facts", () => {
     ])
   })
 
+  it("gives a dialog the page read found modal the modal key in its bag and in the whole tree's read, with or without a native ref, and gives one whose facts do not say so none", () => {
+    const box = { x: 40, y: 60, width: 300, height: 200 }
+    const snapshot = [
+      { role: 'dialog', name: 'Sign in', ref: 'e1', box },
+      { role: 'alertdialog', name: 'Delete the list?', box },
+      { role: 'dialog', name: 'Cookie settings', ref: 'e3', box },
+      { role: 'dialog', name: 'Help', ref: 'e4', box },
+    ]
+    const facts = new Map<string, NodeFacts>([
+      ['0', { modal: true }],
+      ['1', { modal: true }],
+      ['2', { modal: false }],
+      ['3', {}],
+    ])
+
+    const read = readSnapshotTree(snapshot, facts)
+
+    expect(read.nodes.map((node) => node.attributes)).toEqual([
+      { modal: 'true' },
+      { modal: 'true' },
+      undefined,
+      undefined,
+    ])
+    expect(read.fullTree.map((node) => node.read?.attributes)).toEqual([
+      { modal: 'true' },
+      { modal: 'true' },
+      undefined,
+      undefined,
+    ])
+  })
+
   it("gives every node the same role, name, parent and text with the page's facts and without them", () => {
     const box = (y: number) => ({ x: 0, y, width: 100, height: 20 })
     const snapshot = [

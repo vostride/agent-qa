@@ -348,6 +348,7 @@ function readOf(
   if (facts.multiple !== undefined) attributes.multiple = String(facts.multiple)
   if (valuetext !== undefined) attributes.valuetext = valuetext
   Object.assign(attributes, limitsOf(facts))
+  if (facts.modal === true) attributes.modal = 'true'
   if (Object.keys(attributes).length > 0) read.attributes = attributes
   return read
 }
@@ -609,6 +610,7 @@ export function readSnapshotTree(
         ...attributesOf(value, ref),
         ...(valuetext !== undefined ? { valuetext } : {}),
         ...(ref !== undefined ? limitsOf(nodeFacts) : {}),
+        ...(nodeFacts?.modal === true ? { modal: 'true' } : {}),
       }
       if (Object.keys(attributes).length > 0) node.attributes = attributes
       const state = stateOf(value, nodeFacts, ref)
