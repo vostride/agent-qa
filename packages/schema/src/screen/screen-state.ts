@@ -14,6 +14,18 @@ export interface ScreenTextRun {
   before: number
 }
 
+// A browser tab of the session, as the web adapter listed it.
+export interface ScreenTab {
+  // The tab's place in the context's pages, from 0: the number the tab tool takes.
+  index: number
+  // The page's title; absent when it could not be read.
+  title?: string
+  // The page's address.
+  url: string
+  // Whether actions go to this tab.
+  acting: boolean
+}
+
 export interface ScreenState {
   platform: Platform
   tree: string
@@ -23,6 +35,8 @@ export interface ScreenState {
   url?: string
   // The page's text runs; only the web adapter fills them.
   textRuns?: ScreenTextRun[]
+  // The session's tabs in order; only the web adapter fills them.
+  tabs?: ScreenTab[]
   timestamp: number
   metadata: ScreenStateMetadata
 }

@@ -19,6 +19,7 @@ import {
   type ScreenState,
   type ScreenStateMetadata,
   type ScreenStateMetadataBase,
+  type ScreenTab,
   type ScreenTextRun,
   type ScrollContext,
   type SelectedOption,
@@ -73,6 +74,8 @@ export interface BuildScreenStateInput {
   url?: string
   // The page's text runs, in document order; only the web adapter has them.
   textRuns?: ScreenTextRun[]
+  // The session's tabs in order; only the web adapter has them.
+  tabs?: ScreenTab[]
 }
 
 // `index` is the live node's place in the input array, private to execute-time resolution.
@@ -241,6 +244,7 @@ export function buildScreenState(input: BuildScreenStateInput): BuildScreenState
     metadata,
     ...(input.url !== undefined ? { url: input.url } : {}),
     ...(input.textRuns !== undefined ? { textRuns: input.textRuns } : {}),
+    ...(input.tabs !== undefined ? { tabs: input.tabs } : {}),
   }
   state.tree = renderStateTree(state)
 
@@ -475,7 +479,26 @@ function renderWebTree(state: ScreenState): string {
       (text !== undefined ? ` text: ${quote(text)}` : '')
     return [...before, line]
   })
-  return [treeHeader(elements, state.metadata), ...lines, ...trailing.map(textLine)].join('\n')
+  return [
+    treeHeader(elements, state.metadata),
+    ...lines,
+    ...trailing.map(textLine),
+    ...tabLines(state.tabs, quote),
+  ].join('\n')
+}
+
+// The tab list is the last block. In an entry agent-qa's words come first and the page's title and
+// address last, so nothing a page wrote can be read as an index or the acting mark.
+function tabLines(tabs: readonly ScreenTab[] | undefined, quote: Quote): string[] {
+  if (tabs === undefined) return []
+  return [
+    'Tabs:',
+    ...tabs.map(({ index, title, url, acting }) => {
+      const mark = acting ? ' [acting]' : ''
+      const titleForm = title === undefined ? 'title not read' : quote(title)
+      return `  ${index}.${mark} ${titleForm} ${quote(url)}`
+    }),
+  ]
 }
 
 // The one place a state's grammar is chosen, by its platform alone.
