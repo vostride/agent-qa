@@ -1547,3 +1547,51 @@ describe('the reason a node has no ref, read from its box', () => {
     expect(node).not.toHaveProperty('noRef')
   })
 })
+
+describe('text under no kept element', () => {
+  it('is a run with no owner, for a string and for a paragraph, before the kept element that follows it', () => {
+    const snapshot = [
+      {
+        role: 'main',
+        children: [
+          'Welcome  back',
+          { role: 'heading', name: 'Account', ref: 'e1', level: 1 },
+          { role: 'paragraph', text: 'Plain paragraph text.' },
+          { role: 'button', name: 'Save', ref: 'e2' },
+          { role: 'paragraph', children: ['All rights reserved.'] },
+        ],
+      },
+    ]
+
+    const { nodes, textRuns } = readSnapshotTree(snapshot)
+
+    expect(nodes.map((node) => node.role)).toEqual(['heading', 'button'])
+    expect(textRuns).toEqual([
+      { text: 'Welcome back', before: 0 },
+      { text: 'Plain paragraph text.', before: 1 },
+      { text: 'All rights reserved.', before: 2 },
+    ])
+  })
+
+  it('gives no run for text under a field', () => {
+    const snapshot = [
+      {
+        role: 'main',
+        children: [
+          {
+            role: 'textbox',
+            name: 'Email',
+            ref: 'e1',
+            text: 'ada@example.com',
+            children: ['ada@example.com', { role: 'generic', text: 'typed hint' }],
+          },
+          { role: 'paragraph', text: 'We never share it.' },
+        ],
+      },
+    ]
+
+    expect(readSnapshotTree(snapshot).textRuns).toEqual([
+      { text: 'We never share it.', before: 1 },
+    ])
+  })
+})
