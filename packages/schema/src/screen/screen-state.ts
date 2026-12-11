@@ -20,7 +20,6 @@ export interface ScreenTab {
   index: number
   // The page's title; absent when it could not be read.
   title?: string
-  // The page's address.
   url: string
   // Whether actions go to this tab.
   acting: boolean
