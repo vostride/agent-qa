@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import type { ScreenState } from '@vostride/agent-qa-schema'
 import type { PlatformAdapter, Action, ActionResult } from '@vostride/agent-qa-ctrl/adapter'
-import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
+import { SecretRedactor, SecretStore, buildScreenState } from '@vostride/agent-qa-ctrl'
 import { executeStep } from '../index.js'
 import type { Planner } from '../types.js'
 import { buildAgentScreenState } from './screen-fixtures.js'
@@ -58,16 +58,25 @@ async function run(observation: ScreenState, action: Record<string, unknown> & {
 
 describe('a declared secret inside an observed value', () => {
   it('the planner never reads a declared secret, nor does the recorded state', async () => {
-    const observation = buildAgentScreenState({
+    const { state: observation } = buildScreenState({
       platform: 'web',
-      elements: [{ ref: 'e1', role: 'textbox', name: 'Vault code', value: SECRET, bounds: BOUNDS }],
+      nodes: [{ role: 'textbox', name: 'Vault code', value: SECRET, bounds: BOUNDS }],
+      viewport: { width: 390, height: 844 },
+      scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+      coordSpace: 'viewport',
+      timestamp: 1700000000000,
     })
+    expect(observation.tree).toContain(`value: ${JSON.stringify(SECRET)}`)
     const { screens, result } = await run(observation, { type: 'click', ref: 'e1' })
     expect(screens).toHaveLength(1)
     expect(screens[0].elements[0].value).toBe(MARKER)
+    expect(screens[0].tree).toContain(`value: ${JSON.stringify(MARKER)}`)
+    expect(screens[0].tree).not.toContain(SECRET)
     expect(JSON.stringify(screens[0])).not.toContain(SECRET)
     const stateBefore = result.evidence?.subActions[0]?.stateBefore
     expect(stateBefore?.elements[0].value).toBe(MARKER)
+    expect(stateBefore?.tree).toContain(`value: ${JSON.stringify(MARKER)}`)
+    expect(stateBefore?.tree).not.toContain(SECRET)
     expect(JSON.stringify(stateBefore)).not.toContain(SECRET)
   })
 
