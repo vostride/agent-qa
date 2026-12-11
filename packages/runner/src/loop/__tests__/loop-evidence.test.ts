@@ -6,7 +6,7 @@ import type { ActionPlanCache, CacheablePlannedAction, CachedPlanValue } from '.
 import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 import type { Planner } from '../types.js'
 import { executeStep } from '../index.js'
-import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
+import { buildScreenState, SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import {
   makeActionPlan,
   makeAdapter,
@@ -51,6 +51,36 @@ describe('loop evidence matrix', () => {
     expect(sub.stateAfter).toBeDefined()
     expect(sub.stateAfter?.url).toBe('https://example.test/after')
     expect(sub.stateBefore.url).toBe('https://example.test/before')
+  })
+
+  it('the state recorded before an action holds the web tree with its text line and its Tabs: block', async () => {
+    const screen = buildScreenState({
+      platform: 'web',
+      nodes: [
+        { role: 'heading', name: 'Sign in', bounds: { x: 0, y: 0, width: 200, height: 40 } },
+        { role: 'button', name: 'Log in', bounds: { x: 0, y: 80, width: 120, height: 40 } },
+      ],
+      viewport: { width: 1280, height: 720 },
+      scroll: { offsetX: 0, offsetY: 0, contentWidth: 1280, contentHeight: 720 },
+      coordSpace: 'viewport',
+      timestamp: 1700000000000,
+      url: 'https://example.test/sign-in',
+      textRuns: [{ text: 'Use your work email.', before: 1 }],
+      tabs: [{ index: 0, title: 'Sign in', url: 'https://example.test/sign-in', acting: true }],
+    }).state
+
+    const result = await executeStep(
+      'Click Log in',
+      ports({ adapter: makeAdapter({ observeResults: [screen, screen] }), planner: makePlanner() }),
+      makeStepContext(),
+    )
+
+    const recorded = result.evidence!.subActions[0].stateBefore
+    expect(recorded.tree).toBe(screen.tree)
+    expect(recorded.tree).toContain('\n- text "Use your work email."\n')
+    expect(recorded.tree).toContain('\nTabs:\n  0. [acting] "Sign in" "https://example.test/sign-in"')
+    expect(recorded.textRuns).toEqual(screen.textRuns)
+    expect(recorded.tabs).toEqual(screen.tabs)
   })
 
   it('a failed-then-recovered pair with no saved path shares the boundary observation and records no self-heal', async () => {

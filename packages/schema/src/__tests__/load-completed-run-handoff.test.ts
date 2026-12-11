@@ -761,6 +761,45 @@ describe('a persisted rootCause memoryOnPath at the load boundary', () => {
   })
 })
 
+// A retried test whose first attempt's decision stores `stateBefore` with its hash.
+function retriedHandoff(stateBefore: ScreenState): Record<string, unknown> {
+  const handoff = makeHandoffWithStep()
+  const [test] = handoff.tests as Record<string, unknown>[]
+  const step = {
+    ...(makeStepWithRung() as Record<string, unknown>),
+    subActions: [{
+      plan: 'Save the record',
+      plannedAction: { type: 'click', ref: 'e1' },
+      stateBefore,
+      result: { success: false, error: 'not saved' },
+    }],
+  }
+  const facts = {
+    runId: handoff.runId,
+    testId: test.testId,
+    testIndex: test.testIndex,
+    stepIndex: 0,
+    decisionOrdinal: 0,
+    evidence: step,
+  }
+  const decision = {
+    ...facts,
+    screenStateHash: screenStateHash(stateBefore),
+    evidenceDigest: sha256hex(canonicalJson(facts)),
+  }
+  const origin = { attempt: 0, outcome: 'failed', decisions: [decision] }
+  return {
+    ...handoff,
+    tests: [{
+      ...test,
+      steps: [step],
+      isRerun: true,
+      rerunAttempt: 1,
+      rerunOrigin: { ...origin, evidenceDigest: sha256hex(canonicalJson(origin)) },
+    }],
+  }
+}
+
 describe('a stored state with an element that has no ref at the load boundary', () => {
   const stateBefore: ScreenState = {
     platform: 'web',
@@ -797,51 +836,71 @@ describe('a stored state with an element that has no ref at the load boundary', 
     },
   }
 
-  function retriedHandoff(): Record<string, unknown> {
-    const handoff = makeHandoffWithStep()
-    const [test] = handoff.tests as Record<string, unknown>[]
-    const step = {
-      ...(makeStepWithRung() as Record<string, unknown>),
-      subActions: [{
-        plan: 'Save the record',
-        plannedAction: { type: 'click', ref: 'e1' },
-        stateBefore,
-        result: { success: false, error: 'not saved' },
-      }],
-    }
-    const facts = {
-      runId: handoff.runId,
-      testId: test.testId,
-      testIndex: test.testIndex,
-      stepIndex: 0,
-      decisionOrdinal: 0,
-      evidence: step,
-    }
-    const decision = {
-      ...facts,
-      screenStateHash: screenStateHash(stateBefore),
-      evidenceDigest: sha256hex(canonicalJson(facts)),
-    }
-    const origin = { attempt: 0, outcome: 'failed', decisions: [decision] }
-    return {
-      ...handoff,
-      tests: [{
-        ...test,
-        steps: [step],
-        isRerun: true,
-        rerunAttempt: 1,
-        rerunOrigin: { ...origin, evidenceDigest: sha256hex(canonicalJson(origin)) },
-      }],
-    }
-  }
-
   it('loads, with the hash screenStateHash gives the state', () => {
-    const loaded = guardCompletedRunHandoff(JSON.parse(JSON.stringify(retriedHandoff())))
+    const loaded = guardCompletedRunHandoff(JSON.parse(JSON.stringify(retriedHandoff(stateBefore))))
     const [decision] = loaded.tests[0]?.rerunOrigin?.decisions ?? []
     const [unreffed] = decision?.evidence.subActions[0]?.stateBefore.elements ?? []
 
     expect(decision?.screenStateHash).toBe(screenStateHash(stateBefore))
     expect(unreffed).toEqual(stateBefore.elements[0])
     expect(unreffed).not.toHaveProperty('ref')
+  })
+})
+
+describe('a stored web state with text runs and tabs at the load boundary', () => {
+  const stateBefore: ScreenState = {
+    platform: 'web',
+    url: 'https://shop.example/sign-in',
+    tree: [
+      '[Viewport: 1280x720] [2 elements]',
+      '- heading "Sign in" [ref=e1]',
+      '- text "Use your work email."',
+      '- button "Log in" [ref=e2]',
+      'Tabs:',
+      '  0. [acting] "Sign in" "https://shop.example/sign-in"',
+    ].join('\n'),
+    elements: [
+      {
+        ref: asRef('e1'),
+        role: 'heading',
+        name: 'Sign in',
+        nameNormalized: 'sign in',
+        state: { enabled: true, focused: false, visible: true },
+        labels: {},
+        attributes: {},
+      },
+      {
+        ref: asRef('e2'),
+        role: 'button',
+        name: 'Log in',
+        nameNormalized: 'log in',
+        state: { enabled: true, focused: false, visible: true },
+        labels: {},
+        attributes: {},
+      },
+    ],
+    refMap: {},
+    textRuns: [{ text: 'Use your work email.', before: 1 }],
+    tabs: [{ index: 0, title: 'Sign in', url: 'https://shop.example/sign-in', acting: true }],
+    timestamp: 0,
+    metadata: {
+      captureMode: 'textOnly',
+      coordSpace: 'viewport',
+      viewportWidth: 1280,
+      viewportHeight: 720,
+      scroll: { offsetX: 0, offsetY: 0, contentWidth: 1280, contentHeight: 720 },
+    },
+  }
+
+  it('loads with its text runs and tabs intact, and its recomputed hash equals the stored one', () => {
+    const loaded = guardCompletedRunHandoff(JSON.parse(JSON.stringify(retriedHandoff(stateBefore))))
+    const [decision] = loaded.tests[0]?.rerunOrigin?.decisions ?? []
+    const stored = decision?.evidence.subActions[0]?.stateBefore
+
+    expect(decision?.screenStateHash).toBe(screenStateHash(stateBefore))
+    expect(stored && screenStateHash(stored)).toBe(decision?.screenStateHash)
+    expect(stored?.textRuns).toEqual(stateBefore.textRuns)
+    expect(stored?.tabs).toEqual(stateBefore.tabs)
+    expect(stored?.tree).toBe(stateBefore.tree)
   })
 })
