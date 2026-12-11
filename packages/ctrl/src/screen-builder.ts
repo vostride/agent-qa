@@ -392,14 +392,21 @@ function valueForm(element: ElementInfo, quote: Quote): string | undefined {
   return valuenow !== undefined ? quote(valuenow) : undefined
 }
 
+// A limit the page wrote prints bare only as a plain number, so it cannot write a mark.
+const limitForm = (limit: string, quote: Quote): string =>
+  BARE_NUMBER.test(limit) ? limit : quote(limit)
+
 function webLineFacts(element: ElementInfo, quote: Quote): string {
+  const { attributes } = element
   let facts = ''
-  const url = element.attributes.url
-  if (url !== undefined) facts += ` url: ${quote(url)}`
+  if (attributes.url !== undefined) facts += ` url: ${quote(attributes.url)}`
   const placeholder = webPlaceholder(element)
   if (placeholder !== undefined) facts += ` placeholder: ${quote(placeholder)}`
   const value = valueForm(element, quote)
   if (value !== undefined) facts += ` value: ${value}`
+  if (attributes.valuetext !== undefined) facts += ` valuetext: ${quote(attributes.valuetext)}`
+  if (attributes.valuemin !== undefined) facts += ` min: ${limitForm(attributes.valuemin, quote)}`
+  if (attributes.valuemax !== undefined) facts += ` max: ${limitForm(attributes.valuemax, quote)}`
   return facts
 }
 

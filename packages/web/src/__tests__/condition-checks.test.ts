@@ -299,7 +299,8 @@ describe('the runner\'s checks over the verifier\'s per-condition output', () =>
     const screen = await web.observe()
     const range = screen.elements.find((element) => element.ref === refFor(screen, 'slider', 'Volume'))!
     expect(range.attributes).toMatchObject({ valuenow: '100', valuemin: '0', valuemax: '100' })
-    expect(screen.tree).not.toContain('valuemax')
+    const line = screen.tree.split('\n').find((text) => text.includes('slider "Volume"'))
+    expect(line).toContain('min: 0 max: 100')
   }, 60_000)
 
   it('a control that reports no limit leaves the condition unverified', async () => {

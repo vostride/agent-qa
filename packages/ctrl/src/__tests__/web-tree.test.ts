@@ -638,6 +638,75 @@ describe('what a web line says a field holds', () => {
   })
 })
 
+describe("a web range line's value text and limits", () => {
+  function linesOf(nodes: InterimNode[], platform: Platform = 'web'): string[] {
+    return buildScreenState(makeInput(nodes, [], platform)).state.tree.split('\n').slice(1)
+  }
+
+  const VOLUME = { valuenow: '40', valuetext: '40 percent', valuemin: '0', valuemax: '100' }
+
+  it('prints the value, its text and both limits after the marks', () => {
+    expect(
+      linesOf([{ role: 'slider', name: 'Volume', state: { focused: true }, attributes: VOLUME }]),
+    ).toEqual([
+      '- slider "Volume" [ref=e1] [focused] value: "40" valuetext: "40 percent" min: 0 max: 100',
+    ])
+  })
+
+  it('prints a limit bare only when it is a plain number, and as a JSON string otherwise', () => {
+    expect(
+      linesOf([
+        { role: 'slider', name: 'Balance', attributes: { valuemin: '-1.5', valuemax: '1.5' } },
+        { role: 'slider', name: 'Gain', attributes: { valuemin: '0 [ref=e1]', valuemax: '1e3' } },
+      ]),
+    ).toEqual([
+      '- slider "Balance" [ref=e1] min: -1.5 max: 1.5',
+      '- slider "Gain" [ref=e2] min: "0 [ref=e1]" max: "1e3"',
+    ])
+  })
+
+  it('prints a value text holding a quote as one JSON string', () => {
+    expect(
+      linesOf([{ role: 'slider', name: 'Size', attributes: { valuetext: '12" wide [max]' } }]),
+    ).toEqual(['- slider "Size" [ref=e1] valuetext: "12\\" wide [max]"'])
+  })
+
+  it('prints a maximum with no minimum alone', () => {
+    expect(linesOf([{ role: 'progressbar', name: 'Upload', attributes: { valuemax: '100' } }]))
+      .toEqual(['- progressbar "Upload" [ref=e1] max: 100'])
+  })
+
+  it('prints the limits of an element whose value was not read', () => {
+    expect(
+      linesOf([
+        {
+          role: 'slider',
+          name: 'Volume',
+          valueStatus: 'not-read',
+          attributes: { valuemin: '0', valuemax: '100' },
+        },
+      ]),
+    ).toEqual(['- slider "Volume" [ref=e1] value: not read min: 0 max: 100'])
+  })
+
+  it('prints the value text and the limits before the text', () => {
+    expect(
+      linesOf([{ role: 'slider', name: 'Volume', attributes: VOLUME, text: 'Loud enough' }]),
+    ).toEqual([
+      '- slider "Volume" [ref=e1] value: "40" valuetext: "40 percent" min: 0 max: 100 text: "Loud enough"',
+    ])
+  })
+
+  it.each(['android', 'ios'] as const)(
+    'an %s node that carries a value text and limits prints none',
+    (platform) => {
+      expect(linesOf([{ role: 'slider', name: 'Volume', attributes: VOLUME }], platform)).toEqual([
+        '- slider "Volume" [ref=e1]',
+      ])
+    },
+  )
+})
+
 describe('the shared screen fixture', () => {
   it('carries the tree the renderer prints for its own elements', () => {
     const state = makeScreenState()
