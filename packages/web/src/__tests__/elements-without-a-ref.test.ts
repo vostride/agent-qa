@@ -65,18 +65,18 @@ function lineWithRef(tree: string, ref: string): string {
 const indentOf = (line: string): number => line.length - line.trimStart().length
 
 describe('an element Playwright gives no native ref', () => {
-  it('a control that takes no pointer input has no ref and keeps its line, with its role and name and no ref tag', async () => {
+  it('a control that takes no pointer input has no ref and keeps its line, with its role, its name and the reason it has no ref', async () => {
     const state = await observePage(NODES_WITHOUT_A_NATIVE_REF_PAGE)
 
     const button = elementOf(state, 'button', 'No pointer events')
     expect(button).not.toHaveProperty('ref')
     expect(button.noRef).toBe('no-pointer-input')
     expect(lineOf(state.tree, 'button', 'No pointer events').trimStart()).toBe(
-      '- button "No pointer events"',
+      '- button "No pointer events" [no ref: no pointer input]',
     )
   })
 
-  it('a control disabled the way component libraries do it shows its disabled mark and no ref tag', async () => {
+  it('a control disabled the way component libraries do it shows its disabled mark and then the reason it has no ref', async () => {
     const state = await observePage(NODES_WITHOUT_A_NATIVE_REF_PAGE)
 
     const button = elementOf(state, 'button', 'Disabled the library way')
@@ -84,17 +84,19 @@ describe('an element Playwright gives no native ref', () => {
     expect(button.noRef).toBe('no-pointer-input')
     expect(button.state.enabled).toBe(false)
     expect(lineOf(state.tree, 'button', 'Disabled the library way').trimStart()).toBe(
-      '- button "Disabled the library way" [disabled]',
+      '- button "Disabled the library way" [disabled] [no ref: no pointer input]',
     )
   })
 
-  it('a control of zero size has no ref and the reason zero-size', async () => {
+  it('a control of zero size has no ref and its line gives the reason zero size', async () => {
     const state = await observePage(NODES_WITHOUT_A_NATIVE_REF_PAGE)
 
     const button = elementOf(state, 'button', 'Zero size')
     expect(button).not.toHaveProperty('ref')
     expect(button.noRef).toBe('zero-size')
-    expect(lineOf(state.tree, 'button', 'Zero size').trimStart()).toBe('- button "Zero size"')
+    expect(lineOf(state.tree, 'button', 'Zero size').trimStart()).toBe(
+      '- button "Zero size" [no ref: zero size]',
+    )
   })
 
   it('a container that takes no pointer input has no ref, and its child that sets pointer-events to auto keeps its ref, prints one level under it and has it as its parent by index', async () => {
@@ -111,7 +113,7 @@ describe('an element Playwright gives no native ref', () => {
     expect(saved?.hierarchy?.parentIndex).toBe(state.elements.indexOf(region))
 
     const regionLine = lineOf(state.tree, 'region', 'Toasts')
-    expect(regionLine.trimStart()).toBe('- region "Toasts"')
+    expect(regionLine.trimStart()).toBe('- region "Toasts" [no ref: no pointer input]')
     const savedLine = lineWithRef(state.tree, saved!.ref!)
     expect(indentOf(savedLine)).toBe(indentOf(regionLine) + 2)
     expect(savedLine).toContain('text: "Saved"')
@@ -205,13 +207,15 @@ describe('a hidden file input', () => {
     }
   })
 
-  it('a file input of zero size inside its label is in the tree with no ref tag', async () => {
+  it('a file input of zero size inside its label is in the tree with the reason it has no ref', async () => {
     const state = await observePage(HIDDEN_FILE_INPUTS_PAGE)
 
     const input = elementOf(state, 'button', 'Wrapped')
     expect(input).not.toHaveProperty('ref')
     expect(input.noRef).toBe('zero-size')
-    expect(lineOf(state.tree, 'button', 'Wrapped').trimStart()).toBe('- button "Wrapped"')
+    expect(lineOf(state.tree, 'button', 'Wrapped').trimStart()).toBe(
+      '- button "Wrapped" [no ref: zero size]',
+    )
   })
 
   it('a file input hidden with display none is not in the tree at all', async () => {

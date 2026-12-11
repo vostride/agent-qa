@@ -40,15 +40,32 @@ function lineOf(tree: string, role: string, name: string): string {
   return found[0]!.trimStart()
 }
 
-// The whole line: role, name, ref, any bounds, and the one mark asked for or none.
-function wholeLine(role: string, name: string, mark?: 'checked' | 'selected'): RegExp {
-  const escaped = `- ${role} ${JSON.stringify(name)}`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const tail = mark === undefined ? '' : ` \\[${mark}\\]`
-  return new RegExp(`^${escaped} \\[ref=[^\\]]+\\]( @\\(-?\\d+,-?\\d+ \\d+x\\d+\\))?${tail}$`)
+type Mark =
+  | 'checked'
+  | 'unchecked'
+  | 'checked=mixed'
+  | 'selected'
+  | 'unselected'
+  | 'expanded'
+  | 'collapsed'
+  | 'pressed'
+  | 'unpressed'
+  | 'pressed=mixed'
+  | 'focused'
+  | 'invalid'
+  | 'level=2'
+
+const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+// The whole line: role, name, ref, any bounds, and exactly the marks asked for, in that order.
+function wholeLine(role: string, name: string, ...marks: Mark[]): RegExp {
+  const head = escape(`- ${role} ${JSON.stringify(name)}`)
+  const tail = marks.map((mark) => ` \\[${escape(mark)}\\]`).join('')
+  return new RegExp(`^${head} \\[ref=[^\\]]+\\]( @\\(-?\\d+,-?\\d+ \\d+x\\d+\\))?${tail}$`)
 }
 
 describe('the state marks the web planner tree prints', () => {
-  it('a ticked checkbox, a chosen radio and an on switch print checked, and the same controls not ticked print none', async () => {
+  it('a ticked checkbox, a chosen radio and an on switch print checked, and the same controls not ticked print unchecked', async () => {
     const tree = await treeOf(`
       <label><input type="checkbox" checked> Terms</label>
       <label><input type="checkbox"> News</label>
@@ -60,12 +77,14 @@ describe('the state marks the web planner tree prints', () => {
     expect(lineOf(tree, 'checkbox', 'Terms')).toMatch(wholeLine('checkbox', 'Terms', 'checked'))
     expect(lineOf(tree, 'radio', 'Large')).toMatch(wholeLine('radio', 'Large', 'checked'))
     expect(lineOf(tree, 'switch', 'Wifi')).toMatch(wholeLine('switch', 'Wifi', 'checked'))
-    expect(lineOf(tree, 'checkbox', 'News')).toMatch(wholeLine('checkbox', 'News'))
-    expect(lineOf(tree, 'radio', 'Small')).toMatch(wholeLine('radio', 'Small'))
-    expect(lineOf(tree, 'switch', 'Bluetooth')).toMatch(wholeLine('switch', 'Bluetooth'))
+    expect(lineOf(tree, 'checkbox', 'News')).toMatch(wholeLine('checkbox', 'News', 'unchecked'))
+    expect(lineOf(tree, 'radio', 'Small')).toMatch(wholeLine('radio', 'Small', 'unchecked'))
+    expect(lineOf(tree, 'switch', 'Bluetooth')).toMatch(
+      wholeLine('switch', 'Bluetooth', 'unchecked'),
+    )
   })
 
-  it("a selected tab and a select's chosen option print selected", async () => {
+  it("a selected tab and a closed select's chosen option print selected, the other tab prints unselected, and the options say why they have no ref", async () => {
     const tree = await treeOf(`
       <div role="tablist">
         <button role="tab" aria-selected="true">Overview</button>
@@ -74,12 +93,12 @@ describe('the state marks the web planner tree prints', () => {
       <select aria-label="Size"><option>Small</option><option selected>Large</option></select>`)
 
     expect(lineOf(tree, 'tab', 'Overview')).toMatch(wholeLine('tab', 'Overview', 'selected'))
-    expect(lineOf(tree, 'option', 'Large')).toBe('- option "Large" [selected]')
-    expect(lineOf(tree, 'tab', 'Details')).toMatch(wholeLine('tab', 'Details'))
-    expect(lineOf(tree, 'option', 'Small')).toBe('- option "Small"')
+    expect(lineOf(tree, 'option', 'Large')).toBe('- option "Large" [selected] [no ref: zero size]')
+    expect(lineOf(tree, 'tab', 'Details')).toMatch(wholeLine('tab', 'Details', 'unselected'))
+    expect(lineOf(tree, 'option', 'Small')).toBe('- option "Small" [no ref: zero size]')
   })
 
-  it('the options of a closed select after a hidden placeholder print no selected and no ref tag', async () => {
+  it('the options of a closed select after a hidden placeholder print no selected mark and the reason they have no ref', async () => {
     const tree = await treeOf(`
       <select aria-label="Country">
         <option value="" disabled selected hidden>Select a country</option>
@@ -87,11 +106,13 @@ describe('the state marks the web planner tree prints', () => {
         <option value="us">United States</option>
       </select>`)
 
-    expect(lineOf(tree, 'option', 'India')).toBe('- option "India"')
-    expect(lineOf(tree, 'option', 'United States')).toBe('- option "United States"')
+    expect(lineOf(tree, 'option', 'India')).toBe('- option "India" [no ref: zero size]')
+    expect(lineOf(tree, 'option', 'United States')).toBe(
+      '- option "United States" [no ref: zero size]',
+    )
   })
 
-  it('a box after ticked ones inside a closed details prints no checked on a second observation, and a click that asks for checked on it is not skipped', async () => {
+  it('a box after ticked ones inside a closed details prints unchecked on a second observation, and a click that asks for checked on it is not skipped', async () => {
     await observe(`
       <style>.row{display:flex;gap:8px;height:28px;align-items:center}</style>
       <details><summary>Experimental</summary>
@@ -104,21 +125,20 @@ describe('the state marks the web planner tree prints', () => {
     const box = state.elements.find((el) => el.role === 'checkbox' && el.name === 'Email me')
     if (!box) throw new Error('no checkbox "Email me" in the observation')
 
-    expect(lineOf(state.tree, 'checkbox', 'Email me')).toMatch(wholeLine('checkbox', 'Email me'))
+    expect(lineOf(state.tree, 'checkbox', 'Email me')).toMatch(
+      wholeLine('checkbox', 'Email me', 'unchecked'),
+    )
     expect(
       desiredStateSatisfied({ type: 'click', ref: box.ref, desiredState: 'checked' }, state),
     ).toBeUndefined()
   })
 
-  it('an expanded button, a pressed button and a text field holding a value each prints nothing new', async () => {
+  it('an expanded button prints expanded and a pressed button prints pressed', async () => {
     const tree = await treeOf(`
       <button aria-expanded="true">Menu</button>
-      <button aria-pressed="true">Bold</button>
-      <input aria-label="City" value="Springfield">`)
+      <button aria-pressed="true">Bold</button>`)
 
-    expect(lineOf(tree, 'button', 'Menu')).toMatch(wholeLine('button', 'Menu'))
-    expect(lineOf(tree, 'button', 'Bold')).toMatch(wholeLine('button', 'Bold'))
-    expect(lineOf(tree, 'textbox', 'City')).toMatch(wholeLine('textbox', 'City'))
-    expect(tree).not.toContain('Springfield')
+    expect(lineOf(tree, 'button', 'Menu')).toMatch(wholeLine('button', 'Menu', 'expanded'))
+    expect(lineOf(tree, 'button', 'Bold')).toMatch(wholeLine('button', 'Bold', 'pressed'))
   })
 })

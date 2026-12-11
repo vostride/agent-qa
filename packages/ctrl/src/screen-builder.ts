@@ -302,6 +302,50 @@ function lineMarks(element: ElementInfo): string {
   return marks
 }
 
+const NO_REF_MARKS: Readonly<Record<NoRefReason, string>> = {
+  'zero-size': ' [no ref: zero size]',
+  'no-pointer-input': ' [no ref: no pointer input]',
+  unknown: ' [no ref]',
+}
+
+function invalidMark(invalid: string | undefined): string {
+  switch (invalid) {
+    case 'true':
+      return ' [invalid]'
+    case 'grammar':
+      return ' [invalid=grammar]'
+    case 'spelling':
+      return ' [invalid=spelling]'
+    default:
+      return ''
+  }
+}
+
+const BARE_NUMBER = /^-?\d+(\.\d+)?$/
+
+// A flag prints either way only where it was read: a flag that is absent prints nothing, and a
+// mixed marker prints in its flag's place. The order is fixed; the marks whose fact had no mark
+// before come after `[editable]`.
+function webLineMarks(element: ElementInfo): string {
+  const { state, attributes } = element
+  let marks = ''
+  if (!state.enabled) marks += ' [disabled]'
+  if (state.visible === false) marks += ' [offscreen]'
+  if (state.checkedMixed === true) marks += ' [checked=mixed]'
+  else if (state.checked !== undefined) marks += state.checked ? ' [checked]' : ' [unchecked]'
+  if (state.selected !== undefined) marks += state.selected ? ' [selected]' : ' [unselected]'
+  if (state.editable === true) marks += ' [editable]'
+  if (element.ref === undefined) marks += NO_REF_MARKS[element.noRef ?? 'unknown']
+  if (state.expanded !== undefined) marks += state.expanded ? ' [expanded]' : ' [collapsed]'
+  if (state.pressedMixed === true) marks += ' [pressed=mixed]'
+  else if (state.pressed !== undefined) marks += state.pressed ? ' [pressed]' : ' [unpressed]'
+  if (state.focused) marks += ' [focused]'
+  marks += invalidMark(attributes.invalid)
+  const level = attributes.level
+  if (level !== undefined && BARE_NUMBER.test(level)) marks += ` [level=${level}]`
+  return marks
+}
+
 // Page text is a JSON string, so app text with a quote, a backslash or a line break cannot forge a
 // ref or a line. JSON leaves the other line terminators raw, so they are escaped too.
 function pageTextQuoter(): { quote: (text: string) => string; printed: string[] } {
@@ -376,7 +420,7 @@ function renderWebTree(state: ScreenState): string {
     const text = webLineText(element, owning.has(element))
     const line =
       lineHead(element, depthOf(element)) +
-      lineMarks(element) +
+      webLineMarks(element) +
       (text !== undefined ? ` text: ${quote(text)}` : '')
     return [...before, line]
   })

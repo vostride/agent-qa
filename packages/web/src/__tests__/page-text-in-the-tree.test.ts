@@ -62,9 +62,12 @@ async function plannerScreen(body: string): Promise<ScreenState> {
   return screen
 }
 
-function elementLine(role: string, name: string): RegExp {
-  const escaped = `- ${role} ${JSON.stringify(name)}`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(`^${escaped} \\[ref=[^\\]]+\\]( @\\(-?\\d+,-?\\d+ \\d+x\\d+\\))?$`)
+function elementLine(role: string, name: string, marks = ''): RegExp {
+  const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const escaped = escape(`- ${role} ${JSON.stringify(name)}`)
+  return new RegExp(
+    `^${escaped} \\[ref=[^\\]]+\\]( @\\(-?\\d+,-?\\d+ \\d+x\\d+\\))?${escape(marks)}$`,
+  )
 }
 
 describe('page text under no kept element', () => {
@@ -78,7 +81,7 @@ describe('page text under no kept element', () => {
     const lines = screen.tree.split('\n')
     expect(lines).toHaveLength(4)
     expect(lines[0]).toMatch(/^\[Viewport: \d+x\d+\] \[2 elements\]$/)
-    expect(lines[1]).toMatch(elementLine('heading', 'Account'))
+    expect(lines[1]).toMatch(elementLine('heading', 'Account', ' [level=1]'))
     expect(lines[2]).toBe('- text "Plain paragraph text."')
     expect(lines[3]).toMatch(elementLine('button', 'Save'))
     expect(screen.elements).toHaveLength(2)
@@ -111,7 +114,9 @@ describe("an element's own text", () => {
 
   it('prints the words of a heading named by aria-label as text on its line', async () => {
     const tree = await ownTextTree()
-    expect(afterHead(lineOf(tree, 'heading', 'Account'))).toBe(' text: "Your account details"')
+    expect(afterHead(lineOf(tree, 'heading', 'Account'))).toBe(
+      ' [level=1] text: "Your account details"',
+    )
   })
 
   it('prints the content of a cell named by aria-label, and no text on a cell named from its content', async () => {

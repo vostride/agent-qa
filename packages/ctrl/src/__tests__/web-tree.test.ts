@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { screenIdentityHash, type Platform, type ScreenTextRun } from '@vostride/agent-qa-schema'
+import {
+  asRef,
+  screenIdentityHash,
+  type Platform,
+  type Ref,
+  type ScreenTextRun,
+} from '@vostride/agent-qa-schema'
 import {
   buildScreenState,
   renderScreenTree,
@@ -277,6 +283,182 @@ describe("an element's own text in a web tree", () => {
       expect(tree.split(piece), piece).toHaveLength(2)
     }
   })
+})
+
+describe('the state marks of a web line', () => {
+  function linesOf(
+    nodes: InterimNode[],
+    platform: Platform = 'web',
+    refs?: readonly (Ref | undefined)[],
+  ): string[] {
+    const input = makeInput(nodes, [], platform)
+    return buildScreenState(refs === undefined ? input : { ...input, refs }).state.tree
+      .split('\n')
+      .slice(1)
+  }
+
+  it('prints checked, unchecked or checked=mixed on any role that carries the flag, and nothing where it was not read', () => {
+    expect(
+      linesOf([
+        { role: 'checkbox', name: 'Terms', state: { checked: true } },
+        { role: 'checkbox', name: 'News', state: { checked: false } },
+        { role: 'checkbox', name: 'All', state: { checkedMixed: true } },
+        { role: 'checkbox', name: 'Unread' },
+        { role: 'menuitemcheckbox', name: 'Word wrap', state: { checked: false } },
+        { role: 'button', name: 'Mute', state: { checked: true } },
+      ]),
+    ).toEqual([
+      '- checkbox "Terms" [ref=e1] [checked]',
+      '- checkbox "News" [ref=e2] [unchecked]',
+      '- checkbox "All" [ref=e3] [checked=mixed]',
+      '- checkbox "Unread" [ref=e4]',
+      '- menuitemcheckbox "Word wrap" [ref=e5] [unchecked]',
+      '- button "Mute" [ref=e6] [checked]',
+    ])
+  })
+
+  it('prints selected or unselected, and nothing where the flag was not read', () => {
+    expect(
+      linesOf([
+        { role: 'tab', name: 'Overview', state: { selected: true } },
+        { role: 'tab', name: 'Details', state: { selected: false } },
+        { role: 'tab', name: 'Reviews' },
+      ]),
+    ).toEqual([
+      '- tab "Overview" [ref=e1] [selected]',
+      '- tab "Details" [ref=e2] [unselected]',
+      '- tab "Reviews" [ref=e3]',
+    ])
+  })
+
+  it('prints expanded or collapsed, and nothing where the flag was not read', () => {
+    expect(
+      linesOf([
+        { role: 'button', name: 'Menu', state: { expanded: true } },
+        { role: 'button', name: 'Filters', state: { expanded: false } },
+        { role: 'button', name: 'Save' },
+      ]),
+    ).toEqual([
+      '- button "Menu" [ref=e1] [expanded]',
+      '- button "Filters" [ref=e2] [collapsed]',
+      '- button "Save" [ref=e3]',
+    ])
+  })
+
+  it('prints pressed, unpressed or pressed=mixed, and nothing where the flag was not read', () => {
+    expect(
+      linesOf([
+        { role: 'button', name: 'Bold', state: { pressed: true } },
+        { role: 'button', name: 'Italic', state: { pressed: false } },
+        { role: 'button', name: 'Underline', state: { pressedMixed: true } },
+        { role: 'button', name: 'Clear' },
+      ]),
+    ).toEqual([
+      '- button "Bold" [ref=e1] [pressed]',
+      '- button "Italic" [ref=e2] [unpressed]',
+      '- button "Underline" [ref=e3] [pressed=mixed]',
+      '- button "Clear" [ref=e4]',
+    ])
+  })
+
+  it('prints why a line has no ref, by its reason, and no reason on a line with a ref', () => {
+    expect(
+      linesOf(
+        [
+          { role: 'button', name: 'Plain' },
+          { role: 'button', name: 'Zero size', noRef: 'zero-size' },
+          { role: 'button', name: 'No pointer events', noRef: 'no-pointer-input' },
+          { role: 'button', name: 'Unknown reason', noRef: 'unknown' },
+          {
+            role: 'button',
+            name: 'Disabled the library way',
+            noRef: 'no-pointer-input',
+            state: { enabled: false },
+          },
+        ],
+        'web',
+        [asRef('e1'), undefined, undefined, undefined, undefined],
+      ),
+    ).toEqual([
+      '- button "Plain" [ref=e1]',
+      '- button "Zero size" [no ref: zero size]',
+      '- button "No pointer events" [no ref: no pointer input]',
+      '- button "Unknown reason" [no ref]',
+      '- button "Disabled the library way" [disabled] [no ref: no pointer input]',
+    ])
+  })
+
+  it('prints focus, each kind of invalid and a heading level', () => {
+    expect(
+      linesOf([
+        { role: 'textbox', name: 'Email', state: { focused: true } },
+        { role: 'textbox', name: 'Phone', attributes: { invalid: 'true' } },
+        { role: 'textbox', name: 'Bio', attributes: { invalid: 'grammar' } },
+        { role: 'textbox', name: 'Notes', attributes: { invalid: 'spelling' } },
+        { role: 'heading', name: 'Shipping', attributes: { level: '2' } },
+        { role: 'textbox', name: 'City', state: { focused: false } },
+      ]),
+    ).toEqual([
+      '- textbox "Email" [ref=e1] [focused]',
+      '- textbox "Phone" [ref=e2] [invalid]',
+      '- textbox "Bio" [ref=e3] [invalid=grammar]',
+      '- textbox "Notes" [ref=e4] [invalid=spelling]',
+      '- heading "Shipping" [ref=e5] [level=2]',
+      '- textbox "City" [ref=e6]',
+    ])
+  })
+
+  const EVERY_MARK: InterimNode = {
+    role: 'button',
+    name: 'Everything',
+    bounds: { x: 0, y: 120, width: 80, height: 0 },
+    noRef: 'zero-size',
+    state: {
+      enabled: false,
+      visible: false,
+      checked: false,
+      selected: true,
+      editable: true,
+      expanded: false,
+      pressed: true,
+      focused: true,
+    },
+    attributes: { invalid: 'grammar', level: '3' },
+  }
+
+  it('prints every mark of one line after the head, in one order', () => {
+    expect(
+      linesOf([{ role: 'button', name: 'Plain' }, EVERY_MARK], 'web', [asRef('e1'), undefined]),
+    ).toEqual([
+      '- button "Plain" [ref=e1]',
+      '- button "Everything" @(0,120 80x0) [disabled] [offscreen] [unchecked] [selected] [editable] [no ref: zero size] [collapsed] [pressed] [focused] [invalid=grammar] [level=3]',
+    ])
+  })
+
+  it.each(['android', 'ios'] as const)(
+    'an %s state with the same facts prints none of the web marks',
+    (platform) => {
+      expect(
+        linesOf(
+          [
+            { role: 'checkbox', name: 'News', state: { checked: false } },
+            { role: 'button', name: 'Mute', state: { checked: true, selected: false } },
+            { role: 'button', name: 'Bold', state: { pressedMixed: true, expanded: true } },
+            { role: 'heading', name: 'Shipping', attributes: { level: '2', invalid: 'true' } },
+            EVERY_MARK,
+          ],
+          platform,
+          [asRef('e1'), asRef('e2'), asRef('e3'), asRef('e4'), undefined],
+        ),
+      ).toEqual([
+        '- checkbox "News" [ref=e1]',
+        '- button "Mute" [ref=e2]',
+        '- button "Bold" [ref=e3]',
+        '- heading "Shipping" [ref=e4]',
+        '- button "Everything" @(0,120 80x0) [disabled] [offscreen] [selected] [editable]',
+      ])
+    },
+  )
 })
 
 describe('the shared screen fixture', () => {

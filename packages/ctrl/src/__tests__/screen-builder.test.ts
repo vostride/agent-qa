@@ -518,7 +518,7 @@ describe('buildScreenState — flags and value facts', () => {
     ])
   })
 
-  it('renders an expanded, pressed or valued element on the line it has without them', () => {
+  it('renders a valued element on the line it has without its value, and an expanded and pressed one with both marks', () => {
     const bounds = { x: 1, y: 2, width: 3, height: 4 }
     const plain = buildScreenState(
       makeInput([
@@ -543,7 +543,10 @@ describe('buildScreenState — flags and value facts', () => {
       ]),
     ).state
 
-    expect(carried.tree).toBe(plain.tree)
+    expect(carried.tree).toBe(
+      plain.tree.replace('- button "Menu" [ref=e1] @(1,2 3x4)', '$& [expanded] [pressed]'),
+    )
+    expect(carried.tree).not.toBe(plain.tree)
   })
 
   it('passes the conformance case on fabricated state keys when no node gives expanded', () => {
@@ -674,7 +677,7 @@ describe('buildScreenState — bindings and hashes carry no position', () => {
     const { state } = buildScreenState(input)
 
     expect(screenStateHash(state)).toBe(
-      '7a4dacafb53299cb7594aefd70a10e033b872c35f16b4e08b0bde9f8ac3413eb',
+      '4ff1e2ec9e04d5924489c2e84f53269892db382fac77a6f70f6a931ff3261e38',
     )
     expect(screenIdentityHash(state)).toBe(
       '0fcae011286525da2c4169ffebd3ed309de52595a43c39ca33048156eaad3b67',
@@ -685,7 +688,7 @@ describe('buildScreenState — bindings and hashes carry no position', () => {
         '- list "Cart" [ref=e1] @(0,0 390x200)',
         '  - button "Add" [ref=e2] @(10,10 80x40)',
         '  - button "Add " [ref=e3] @(10,60 80x40)',
-        '- link "Help" [ref=e4]',
+        '- link "Help" [ref=e4] [focused]',
       ].join('\n'),
     )
   })
