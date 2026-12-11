@@ -57,6 +57,27 @@ export const FOCUS_AND_VALIDITY_PAGE = html(`
   <label>Name <input id="name"></label>
   <script>document.getElementById('name').focus()</script>`)
 
+// A field of each kind a value is read from: text fields to fill and an empty one, a textarea of
+// two lines, a contenteditable with a line break and a quote, a field the page's own script gives
+// 5 000 characters, three selects, a link and a field with a placeholder.
+export const VALUES_PAGE = html(`
+  <label>Email <input id="email" type="email"></label>
+  <label>Nickname <input id="nickname"></label>
+  <label>Notes <textarea id="notes">first line
+second line</textarea></label>
+  <div contenteditable="true" role="textbox" aria-label="Bio">Line one<br>He said "hi"</div>
+  <label>Essay <input id="essay"></label>
+  <label>Country <select><option>Chile</option><option selected>Peru</option></select></label>
+  <label>Colour <select>
+    <option value="r">Red</option><option value="g" selected>Green</option>
+  </select></label>
+  <label>Toppings <select multiple>
+    <option selected>Cheese</option><option>Ham</option><option selected>Olives</option>
+  </select></label>
+  <a href="https://example.test/help">Help</a>
+  <label>Phone <input id="phone" placeholder="+1 555 0100"></label>
+  <script>document.getElementById('essay').value = 'x'.repeat(5000)</script>`)
+
 // Text inside containers: a sign-in dialog whose paragraphs, labels, fields, button and an error
 // under its email field sit in that order, one paragraph holding a `strong`; beside it, under
 // `main`, a paragraph holding an `em` and an article of a sentence, a link and another sentence.
