@@ -14,6 +14,7 @@ import {
 } from '../index.js'
 import { parseEnvFile, serializeEnvFile } from '../../hooks/env-file.js'
 import type { ExtractorInput } from '../../loop/types.js'
+import { WEB_SCREEN_MARKS_SENTENCE } from '../../loop/prompts.js'
 
 vi.mock('ai', () => ({
   generateText: vi.fn(),
@@ -662,6 +663,53 @@ describe('LLMVariableExtractor', () => {
     expect(result.success).toBe(false)
     expect(result.reasoning).toContain('Overloaded')
     expect(mockGenerateText).toHaveBeenCalledTimes(1)
+  })
+
+  describe('the prompt a model-read capture sends', () => {
+    const input: ExtractorInput = {
+      method: 'ai',
+      variableName: 'orderId',
+      description: 'The order number',
+    }
+    const tree = 'button "Continue" [ref=btn-1]'
+    const head = [
+      'You are extracting a dynamic value from the current screen state.',
+      '',
+      'Variable to capture: "orderId"',
+      'Description: The order number',
+      '',
+      'Current screen state:',
+      'Current page: https://example.com/order/confirmed',
+      '[viewport: 2 elements visible, 0 scrolled above, 0 below viewport]',
+      '',
+      tree,
+    ]
+    const tail = [
+      '',
+      'Return a JSON object with:',
+      '- value (string): the extracted value',
+      '- reasoning (string): why this is the correct value',
+    ]
+
+    async function promptFor(screen: ScreenState): Promise<unknown> {
+      const { generateText } = await import('ai')
+      const mockGenerateText = vi.mocked(generateText)
+      mockGenerateText.mockRejectedValueOnce(new Error('only the prompt is read'))
+      await new LLMVariableExtractor({} as any).extract(input, screen)
+      return (mockGenerateText.mock.calls[0]?.[0] as { prompt?: unknown }).prompt
+    }
+
+    it('on a web screen holds the sentence on its marks after the screen state', async () => {
+      const prompt = await promptFor(makeScreenState({ tree }))
+
+      expect(prompt).toBe([...head, '', WEB_SCREEN_MARKS_SENTENCE, ...tail].join('\n'))
+    })
+
+    it('on an Android screen holds the screen state and no sentence on marks', async () => {
+      const prompt = await promptFor({ ...makeScreenState({ tree }), platform: 'android' })
+
+      expect(prompt).toBe([...head, ...tail].join('\n'))
+    })
   })
 })
 

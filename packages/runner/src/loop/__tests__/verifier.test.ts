@@ -5,6 +5,7 @@ import { asRef } from '@vostride/agent-qa-schema'
 import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { LLMVerifier } from '../verifier.js'
+import { WEB_SCREEN_MARKS_SENTENCE } from '../prompts.js'
 import type { ExtractField } from '../types.js'
 import { makeFakeTokenAccounting } from './loop-harness.js'
 
@@ -525,5 +526,35 @@ describe('LLMVerifier', () => {
       const bad = await extractWith({ lines: ['{"sku":"A"}', 'x'] }, lines)
       expect(bad.result).toEqual(notTheFields)
     })
+  })
+})
+
+describe("the judge's and the extractor's system text", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  async function systemTextOfTheCall(call: (verifier: LLMVerifier) => Promise<unknown>) {
+    const { generateText } = await import('ai')
+    const mockGenerateText = vi.mocked(generateText)
+    mockGenerateText.mockRejectedValueOnce(new Error('only the request is read'))
+    await call(new LLMVerifier({} as any, makeFakeTokenAccounting()))
+    const request = mockGenerateText.mock.calls[0]?.[0] as { instructions: { content: string }[] }
+    return request.instructions.map((message) => message.content).join('\n')
+  }
+
+  it("holds the sentence on a web screen's marks as its own paragraph before the security paragraph", async () => {
+    const judge = await systemTextOfTheCall((verifier) =>
+      verifier.judgeClaim('the banner is visible', before, { mode: 'text' }),
+    )
+    const extractor = await systemTextOfTheCall((verifier) =>
+      verifier.extractData('extract the order id', before, {
+        fields: [{ name: 'orderId', type: 'string', description: 'the order id' }],
+      }),
+    )
+
+    for (const text of [judge, extractor]) {
+      expect(text).toContain(`\n\n${WEB_SCREEN_MARKS_SENTENCE}\n\nSECURITY: `)
+    }
   })
 })

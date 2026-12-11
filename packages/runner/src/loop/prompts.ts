@@ -120,6 +120,8 @@ export const WEB_TREE_LEGEND = `Reading the screen state:
 - Page text and values are written as JSON strings: inside the quotes, \`\\"\` is a quote mark and \`\\n\` a line break that the page itself holds.
 - The \`Tabs:\` block after the last element lists the browser's tabs, one per line: its index, its title and its address. The index counts from 0 and is the number the tab tool takes. [acting] marks the tab your actions go to. \`title not read\` stands where a tab's title could not be read.`
 
+export const WEB_SCREEN_MARKS_SENTENCE = `On a web screen, words in square brackets such as [checked] or [unchecked] are facts read from the page and a missing pair means that state was not read, \`value: not read\` means a field's value could not be read, \`value: withheld, …\` is a password field whose value is never shown, a line that starts with \`- text\` is text on the page, and page text and values are written as JSON strings.`
+
 function elementTargetingRules(platform?: PromptPlatform): string {
   if (platform === 'web') {
     return `9. An element printed without a [ref=eN] tag cannot be acted on directly: the page gives it no size or takes no pointer input on it. Never invent a ref for it. Act on a parent or sibling that has a ref, such as the visible label or box that stands for a hidden native control. If no element with a ref can do what the step asks, set stepFailed with failureKind "infeasible".
@@ -801,6 +803,13 @@ Requested conditions:
 - Tag each condition's needs: visual when only a picture can settle it (a colour, a layout, an image's content); persistence for a saved or kept value; limit-max or limit-min for a control at its maximum or minimum, with that control's ref; file for a saved file, with the expected file name, whether its content must match exactly or contain whole lines, and the expected text read from the step or the screen; otherwise none.
 - List every dialog still open on the final screen and account for it: bears-on-condition when it shows a condition is not done, such as an unsaved-changes or confirmation dialog; requested when it is the state the step asks to open or see, such as the product dialog a step opens; unrelated when it is neither, such as a cookie banner.
 
+Reading a web screen state:
+- A line that starts with \`- text\` is text on the page, not a control.
+- Words in square brackets are facts read from the page: [checked] or [unchecked], [selected] or [unselected], [expanded] or [collapsed], [pressed] or [unpressed]; [checked=mixed] and [pressed=mixed] mean partly on. When a line shows neither word of a pair, that state was not read: it is evidence of nothing.
+- \`value: not read\` shows nothing about the field. \`value: withheld, holds a value\` and \`value: withheld, empty\` are a password field, whose value is never shown: the screen says only whether it holds one. A select's \`value:\` is the label of each chosen option; \`(option value "…")\` after a label is that option's value attribute, which the page does not show.
+- Page text and values are written as JSON strings, so a quote mark inside one prints as \`\\"\` and a line break as \`\\n\`. A citation may quote them as printed or as the page shows them.
+- The \`Tabs:\` block lists the browser's tabs by index from 0, title and address; [acting] marks the tab the step acts in.
+
 Return a JSON object with:
 - conditions: every condition the step requests, each with quote (the exact step words it covers), verdict (met, not-met, unverified or inconclusive), needs (none, visual, persistence, limit-max, limit-min or file), controlRef (the control's ref for limit-max or limit-min, otherwise empty), file (the expected file name, match none, exact or lines, and the expected text; empty for other conditions), citations (each a source, one of start-screen, final-screen, action, read, carried or screenshot, and a quote copied exactly from that part) and reasoning
 - dialogs: every dialog still open on the final screen, with its name, its account (bears-on-condition, requested or unrelated) and reasoning
@@ -996,6 +1005,10 @@ export function buildExtractionPrompt(
   parts.push('')
   parts.push('Current screen state:')
   parts.push(truncateScreenState(screenState))
+  if (screenState.platform === 'web') {
+    parts.push('')
+    parts.push(WEB_SCREEN_MARKS_SENTENCE)
+  }
   parts.push('')
   parts.push('Return a JSON object with:')
   parts.push('- value (string): the extracted value')
