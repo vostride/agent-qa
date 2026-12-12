@@ -1,3 +1,5 @@
+// Every declared secret here is made up.
+
 import { describe, expect, it } from 'vitest'
 import {
   asRef,
