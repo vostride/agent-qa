@@ -361,10 +361,7 @@ describe('rows that change between observation and dispatch', () => {
       ref: (refused.plannedAction as { ref?: string }).ref,
       inputSent: false,
       proposal: { ref: (reissued.plannedAction as { ref?: string }).ref },
-      rowText: {
-        observed: 'Work 7 Elm Street, Springfield Edit label',
-        current: 'Old 9 Oak Road, Springfield Edit label',
-      },
+      rowText: { observed: 'Work 7 Elm Street, Springfield Edit label' },
     })
     expect(reissued.grounding?.usedProposedRef).toBe(true)
   }, 90_000)
@@ -614,7 +611,7 @@ describe('rows under stated row words', () => {
       ref: stop,
       inputSent: false,
       heal: 'absent',
-      rowText: { observed: 'Build web 00:00:01 Stop', current: 'Build web 00:00:02 Stop' },
+      rowText: { observed: 'Build web 00:00:01 Stop' },
     })
     expect(await pageClicks(web)).toEqual([])
   }, 60_000)
@@ -640,7 +637,7 @@ describe('rows under stated row words', () => {
     expect(await pageClicks(web)).toEqual([])
   }, 60_000)
 
-  it('a recycled row whose stated words changed is refused with the old and the new row text, and nothing is clicked', async () => {
+  it('a recycled row whose stated words changed is refused with the row text as observed, and nothing is clicked', async () => {
     const web = await open(INVOICE_ROWS_PAGE)
     const pay = refInRow(await web.observe(), 'Pay', 'Invoice 947')
     await web.getPage()!.evaluate(() => { (globalThis as unknown as InvoiceRowsPage).recycle() })
@@ -655,12 +652,12 @@ describe('rows under stated row words', () => {
       outcome: 'binding-changed',
       ref: pay,
       inputSent: false,
-      rowText: { observed: 'Invoice 947 due Pay', current: 'Invoice 946 due Pay' },
+      rowText: { observed: 'Invoice 947 due Pay' },
     })
     expect(await pageClicks(web)).toEqual([])
   }, 60_000)
 
-  it('a recycled row is refused for a direct caller whose stated row words have no word in them, with the old and the new row text, and nothing is clicked', async () => {
+  it('a recycled row is refused for a direct caller whose stated row words have no word in them, with the row text as observed, and nothing is clicked', async () => {
     const web = await open(INVOICE_ROWS_PAGE)
     const pay = refInRow(await web.observe(), 'Pay', 'Invoice 947')
     await web.getPage()!.evaluate(() => { (globalThis as unknown as InvoiceRowsPage).recycle() })
@@ -675,12 +672,12 @@ describe('rows under stated row words', () => {
       outcome: 'binding-changed',
       ref: pay,
       inputSent: false,
-      rowText: { observed: 'Invoice 947 due Pay', current: 'Invoice 946 due Pay' },
+      rowText: { observed: 'Invoice 947 due Pay' },
     })
     expect(await pageClicks(web)).toEqual([])
   }, 60_000)
 
-  it('through the session, a recycled row is a stale ref with its fresh observation and the stored row texts', async () => {
+  it('through the session, a recycled row is a stale ref with its fresh observation and the row text as observed', async () => {
     const web = await open(INVOICE_ROWS_PAGE)
     const session = createCtrlSession(web)
     const observation = await session.observe()
@@ -703,7 +700,7 @@ describe('rows under stated row words', () => {
       ref: pay,
       inputSent: false,
       heal: 'absent',
-      rowText: { observed: 'Invoice 947 due Pay', current: 'Invoice 946 due Pay' },
+      rowText: { observed: 'Invoice 947 due Pay' },
     })
     const stale = 'staleBinding' in dispatched ? dispatched.staleBinding : undefined
     expect(stale?.observation.id).not.toBe(observation.id)
@@ -816,7 +813,7 @@ describe('rows under stated row words', () => {
       outcome: 'binding-changed',
       ref: (run.executed[0] as { ref?: string }).ref,
       inputSent: false,
-      rowText: { observed: 'Invoice 947 due Pay', current: 'Invoice 946 due Pay' },
+      rowText: { observed: 'Invoice 947 due Pay' },
     })
     expect(changing.logAfterFirst()).toEqual([])
     expect(run.result.evidence!.subActions[0].plan).toBe('Replayed from cache')

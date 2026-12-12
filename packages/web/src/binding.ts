@@ -186,16 +186,9 @@ export async function checkRef(
         : sameRow(row, entry.rowText)
       if (!held) {
         changed = true
-        // The block reports the row as the observation showed it. The current row is read without
-        // the page's facts, so it is given only where the observation withheld nothing from the row.
-        const observed = entry.shownRowText
-        const currentRow = entry.rowText === entry.shownRowText ? row : undefined
-        if (observed !== undefined || currentRow !== undefined) {
-          rowText = {
-            ...(observed !== undefined ? { observed } : {}),
-            ...(currentRow !== undefined ? { current: currentRow } : {}),
-          }
-        }
+        // The block reports the row as the observation showed it. The row as it is now is read
+        // without the page's facts, so it is never reported.
+        if (entry.shownRowText !== undefined) rowText = { observed: entry.shownRowText }
       }
     }
   }

@@ -312,10 +312,7 @@ describe('binding outcomes when the page changes between observe and dispatch', 
       outcome: 'binding-changed',
       ref: elm,
       inputSent: false,
-      rowText: {
-        observed: 'Work 7 Elm Street, Springfield Edit label',
-        current: 'Old 9 Oak Road, Springfield Edit label',
-      },
+      rowText: { observed: 'Work 7 Elm Street, Springfield Edit label' },
     })
     expect(await pageClicks(web)).toEqual([])
   }, 60_000)
@@ -465,4 +462,90 @@ describe('a row that holds a password input the page gave the generic role', () 
     expect(result.success).toBe(true)
     expect(await pageClicks(web)).toEqual(['Go'])
   }, 60_000)
+})
+
+// A list item holding a plain password input, a button labelled through it with aria-labelledby
+// and a second button. The labelled button's name holds what the field holds.
+const LABELLED_THROUGH_PASSWORD_ROW_PAGE = `<!doctype html><html><head><script>window.__clicks = []</script></head><body>
+  <ul>
+    <li><input type="password" id="pw" aria-label="Password"><button type="button" id="show" aria-labelledby="show pw" onclick="window.__clicks.push('Show')">Show</button> <button type="button" onclick="window.__clicks.push('Go')">Go</button></li>
+  </ul>
+</body></html>`
+
+const TYPED_PASSWORD = 'made-up-typed-pw-73'
+
+const PASSWORD_FIELD_ROWS = [
+  { page: GENERIC_PASSWORD_ROW_PAGE, shown: 'first Go' },
+  { page: LABELLED_THROUGH_PASSWORD_ROW_PAGE, shown: 'Password Show Go' },
+]
+
+describe('a row whose password field is empty at the observation', () => {
+  it('a password typed after the observation into a field of the row is in no string of the refusal of a click in that row, whose block holds the row as shown', async () => {
+    const web = await open(GENERIC_PASSWORD_ROW_PAGE)
+    for (const { page, shown } of PASSWORD_FIELD_ROWS) {
+      await web.getPage()!.setContent(page)
+      const go = refFor(await web.observe(), 'button', 'Go')
+
+      const result = await clickAfter(web, go, (now) => now.locator('#pw').fill(TYPED_PASSWORD))
+
+      expect(result.success).toBe(false)
+      expect(result.error).toMatch(/^binding-changed:/)
+      expect(readBindingOutcomeMeta(result)).toEqual({
+        outcome: 'binding-changed',
+        ref: go,
+        inputSent: false,
+        rowText: { observed: shown },
+      })
+      expect(JSON.stringify(result).includes(TYPED_PASSWORD)).toBe(false)
+      expect(await pageClicks(web)).toEqual([])
+    }
+  }, 90_000)
+
+  it('through the session, a password typed after the observation is in no string of the refusal of a click in its row, whose block holds the row as shown, nor in the whole dispatch where no button is labelled through the field', async () => {
+    const web = await open(GENERIC_PASSWORD_ROW_PAGE)
+    const session = createCtrlSession(web)
+    const observation = await session.observe()
+    const go = refFor(observation.state, 'button', 'Go')
+    await web.getPage()!.locator('#pw').fill(TYPED_PASSWORD)
+
+    const dispatched = await session.dispatch({ type: 'click', ref: go } as Action, {
+      decidedBy: 'caller',
+      screen: observation.state,
+    })
+
+    expect(dispatched).toMatchObject({
+      status: 'refused',
+      reason: 'stale-ref',
+      cause: 'binding-changed',
+    })
+    expect(readBindingOutcomeMeta(dispatched.result)?.rowText).toEqual({ observed: 'first Go' })
+    const stale = 'staleBinding' in dispatched ? dispatched.staleBinding : undefined
+    expect(stale?.observation.id).not.toBe(observation.id)
+    expect(stale?.proposal).toBeDefined()
+    expect(JSON.stringify(dispatched).includes(TYPED_PASSWORD)).toBe(false)
+    expect(await pageClicks(web)).toEqual([])
+
+    // The fresh observation names the labelled button with what the field holds, as the page
+    // names it, so on this row only the refusal is searched.
+    await web.getPage()!.setContent(LABELLED_THROUGH_PASSWORD_ROW_PAGE)
+    const labelled = await session.observe()
+    const next = refFor(labelled.state, 'button', 'Go')
+    await web.getPage()!.locator('#pw').fill(TYPED_PASSWORD)
+
+    const refused = await session.dispatch({ type: 'click', ref: next } as Action, {
+      decidedBy: 'caller',
+      screen: labelled.state,
+    })
+
+    expect(refused).toMatchObject({
+      status: 'refused',
+      reason: 'stale-ref',
+      cause: 'binding-changed',
+    })
+    expect(readBindingOutcomeMeta(refused.result)?.rowText).toEqual({
+      observed: 'Password Show Go',
+    })
+    expect(JSON.stringify(refused.result).includes(TYPED_PASSWORD)).toBe(false)
+    expect(await pageClicks(web)).toEqual([])
+  }, 90_000)
 })
