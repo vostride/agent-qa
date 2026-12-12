@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   asRef,
   screenIdentityHash,
+  type NoRefReason,
   type Platform,
   type Ref,
   type ScreenTab,
@@ -178,6 +179,122 @@ describe("an element's own text in a web tree", () => {
       '- button "All products" [ref=e2] text: "All products 1200"',
     ])
   })
+
+  it('prints no line for a run that repeats the name of an owner with a child element', () => {
+    expect(
+      treeOf(
+        [
+          { role: 'button', name: 'Btn', text: 'Btn' },
+          { role: 'textbox', name: 'Pin', parentIndex: 0 },
+        ],
+        [{ text: 'Btn', owner: 0, before: 1 }],
+      ),
+    ).toEqual([
+      '[Viewport: 390x100] [2 elements]',
+      '- button "Btn" [ref=e1]',
+      '  - textbox "Pin" [ref=e2]',
+    ])
+  })
+
+  it('prints no line for two runs on either side of a child element that together repeat the name', () => {
+    expect(
+      treeOf(
+        [
+          { role: 'button', name: 'Save draft', text: 'Save draft' },
+          { role: 'img', name: 'Disk', parentIndex: 0 },
+        ],
+        [
+          { text: 'Save', owner: 0, before: 1 },
+          { text: 'draft', owner: 0, before: 2 },
+        ],
+      ),
+    ).toEqual([
+      '[Viewport: 390x100] [2 elements]',
+      '- button "Save draft" [ref=e1]',
+      '  - img "Disk" [ref=e2]',
+    ])
+  })
+
+  it('prints every run of an owner whose whole text differs from its name, a run equal to the name included', () => {
+    expect(
+      treeOf(
+        [
+          { role: 'region', name: 'Total', text: 'Total $5' },
+          { role: 'button', name: 'Pay', parentIndex: 0 },
+        ],
+        [
+          { text: 'Total', owner: 0, before: 1 },
+          { text: '$5', owner: 0, before: 2 },
+        ],
+      ),
+    ).toEqual([
+      '[Viewport: 390x100] [2 elements]',
+      '- region "Total" [ref=e1]',
+      '  - text "Total"',
+      '  - button "Pay" [ref=e2]',
+      '  - text "$5"',
+    ])
+  })
+
+  it('prints the run of a heading whose text differs from its name by the words of its link', () => {
+    expect(
+      treeOf(
+        [
+          { role: 'heading', name: 'Head go', text: 'Head' },
+          { role: 'link', name: 'go', parentIndex: 0 },
+        ],
+        [{ text: 'Head', owner: 0, before: 1 }],
+      ),
+    ).toEqual([
+      '[Viewport: 390x100] [2 elements]',
+      '- heading "Head go" [ref=e1]',
+      '  - text "Head"',
+      '  - link "go" [ref=e2]',
+    ])
+  })
+
+  it('prints a list item named like its text with no text and no line for its run', () => {
+    expect(
+      treeOf(
+        [
+          { role: 'list', name: 'Addresses' },
+          { role: 'listitem', name: 'Work 7 Elm Street', parentIndex: 0, text: 'Work 7 Elm Street' },
+          { role: 'button', name: 'Edit label', parentIndex: 1 },
+        ],
+        [{ text: 'Work 7 Elm Street', owner: 1, before: 2 }],
+      ),
+    ).toEqual([
+      '[Viewport: 390x100] [3 elements]',
+      '- list "Addresses" [ref=e1]',
+      '  - listitem "Work 7 Elm Street" [ref=e2]',
+      '    - button "Edit label" [ref=e3]',
+    ])
+  })
+
+  it.each(['android', 'ios'] as const)(
+    'an %s state handed runs that repeat a name prints as the mobile grammar does',
+    (platform) => {
+      const { state } = buildScreenState(
+        makeInput(
+          [
+            { role: 'button', name: 'Save draft', text: 'Save draft' },
+            { role: 'img', name: 'Disk', parentIndex: 0 },
+          ],
+          [
+            { text: 'Save', owner: 0, before: 1 },
+            { text: 'draft', owner: 0, before: 2 },
+          ],
+          platform,
+        ),
+      )
+      expect(state.tree).toBe(renderScreenTree(state.elements, state.metadata))
+      expect(state.tree.split('\n')).toEqual([
+        '[Viewport: 390x100] [2 elements]',
+        '- button "Save draft" [ref=e1]',
+        '  - img "Disk" [ref=e2]',
+      ])
+    },
+  )
 
   it('prints a list item with child elements with its text on its line and no line for its run', () => {
     expect(
@@ -391,6 +508,60 @@ describe('the state marks of a web line', () => {
       '- button "Disabled the library way" [disabled] [no ref: no pointer input]',
     ])
   })
+
+  it('prints the bare no-ref mark for a reason outside the three it knows', () => {
+    const lines = linesOf(
+      [
+        { role: 'button', name: 'Covered', noRef: 'covered' as NoRefReason },
+        { role: 'button', name: 'Zero size', noRef: 'zero-size' },
+      ],
+      'web',
+      [undefined, undefined],
+    )
+
+    expect(lines).toEqual(['- button "Covered" [no ref]', '- button "Zero size" [no ref: zero size]'])
+    expect(lines.join('\n')).not.toContain('undefined')
+  })
+
+  it('prints the bare no-ref mark for a stored state the mask renders again', () => {
+    const { state } = buildScreenState({
+      ...makeInput(
+        [
+          { role: 'button', name: 'Covered', noRef: 'covered' as NoRefReason },
+          { role: 'textbox', name: 'Code', value: 'tulip-orbit-7731' },
+        ],
+        [],
+      ),
+      refs: [undefined, asRef('e1')],
+    })
+    const masked = maskObservedValues(
+      state,
+      new SecretRedactor(new SecretStore({ CODE: 'tulip-orbit-7731' })),
+    )
+
+    expect(masked.tree).not.toBe(state.tree)
+    expect(masked.tree.split('\n').slice(1)).toEqual([
+      '- button "Covered" [no ref]',
+      '- textbox "Code" [ref=e1] value: "[secret:CODE]"',
+    ])
+  })
+
+  it.each(['android', 'ios'] as const)(
+    'an %s state with a reason outside the three prints as the mobile grammar does',
+    (platform) => {
+      const input = makeInput(
+        [{ role: 'button', name: 'Covered', noRef: 'covered' as NoRefReason }],
+        [],
+        platform,
+      )
+      const { state } = buildScreenState({ ...input, refs: [undefined] })
+      expect(state.tree).toBe(renderScreenTree(state.elements, state.metadata))
+      expect(state.tree.split('\n')).toEqual([
+        '[Viewport: 390x100] [1 elements]',
+        '- button "Covered"',
+      ])
+    },
+  )
 
   it('prints focus, each kind of invalid and a heading level', () => {
     expect(
@@ -986,6 +1157,26 @@ describe('the plain strings of a tree', () => {
     )
     expect(plainTreeStrings(state)).toEqual(['Green mug 9.00'])
     expect(state.tree).toContain(JSON.stringify('Green mug 9.00'))
+  })
+
+  it('returns no run of an owner whose whole text repeats its name, and every run of one whose text differs', () => {
+    const state = stateOf(
+      [
+        { role: 'button', name: 'Save draft', text: 'Save draft' },
+        { role: 'img', name: 'Disk', parentIndex: 0 },
+        { role: 'region', name: 'Total', text: 'Total $5' },
+        { role: 'button', name: 'Pay', parentIndex: 2 },
+      ],
+      [
+        { text: 'Save', owner: 0, before: 1 },
+        { text: 'draft', owner: 0, before: 2 },
+        { text: 'Total', owner: 2, before: 3 },
+        { text: '$5', owner: 2, before: 4 },
+      ],
+    )
+
+    expect(plainTreeStrings(state)).toEqual(['Total', '$5'])
+    expect(state.tree).toContain('- button "Save draft"')
   })
 
   it('returns an empty list for a tree that prints nothing as JSON', () => {

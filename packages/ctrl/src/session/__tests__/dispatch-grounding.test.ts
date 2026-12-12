@@ -472,6 +472,52 @@ describe('what the stated-target check reads of a value', () => {
     expect(fake.executed.map(({ action }) => action)).toStrictEqual([{ type: 'click', ref: 'e1' }])
   })
 
+  it('on a web screen refuses a named field stated by a word only its value holds', async () => {
+    const [field, logIn] = login.elements
+    const screen = makeScreenState({
+      elements: [
+        { ...field!, name: 'Login', nameNormalized: 'login', labels: {}, value: 'email' },
+        logIn!,
+      ],
+    })
+    const stated = { role: 'textbox', name: 'Email' }
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+    const mismatch =
+      'target-mismatch: ref e1 is textbox "Login", but the stated target is textbox "Email" '
+      + `(name-no-shared-word). ${followUp}`
+
+    const refused = await session.dispatch(act({ type: 'click', ref: 'e1', target: stated }), {
+      decidedBy: 'agent-qa-loop',
+      screen,
+    })
+
+    expect(screen.platform).toBe('web')
+    expect(refused).toStrictEqual({
+      status: 'refused',
+      reason: 'target-mismatch',
+      ...loop,
+      result: {
+        success: false,
+        error: mismatch,
+        metadata: {
+          targetRefusal: {
+            kind: 'target-mismatch',
+            lane: 'ref',
+            path: 'live',
+            stated,
+            observed: { role: 'textbox', name: 'Login' },
+            reasons: ['name-no-shared-word'],
+            rowStated: false,
+            inputSent: false,
+          },
+        },
+      },
+      error: mismatch,
+    })
+    expect(fake.calls).toStrictEqual([])
+  })
+
   it('on an Android screen reads a field value into the name comparison, and refuses an unrelated name', async () => {
     const fake = makeFakeAdapter()
     const session = createCtrlSession(fake.adapter)

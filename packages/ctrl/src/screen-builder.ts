@@ -267,16 +267,23 @@ function renderedRowText(element: ElementInfo): string | undefined {
 const tidy = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
 // A row container and an element with no child elements keep their text on their line; any other
-// element prints the runs it owns as lines of their own.
+// element prints the runs it owns as lines of their own, unless its text only repeats its name.
 function keepsTextOnItsLine(element: ElementInfo): boolean {
   return isRowContainer(element) || (element.hierarchy?.childIndices?.length ?? 0) === 0
 }
 
-// A text that only repeats the name is not printed. With no run of its own on the state an element
-// prints its text on its line, so a state built without runs loses none.
+// The element's whole text is compared, never one run, so runs that together differ all print.
+function repeatsName(element: ElementInfo): boolean {
+  const text = oneLineText(element)
+  return text !== undefined && tidy(text) === tidy(element.name)
+}
+
+// A text that only repeats the name prints neither on the line nor as lines of its runs. With no
+// run of its own on the state an element prints its text on its line, so a state built without
+// runs loses none.
 function webLineText(element: ElementInfo, ownsRuns: boolean): string | undefined {
   const text = oneLineText(element)
-  if (text === undefined || tidy(text) === tidy(element.name)) return undefined
+  if (text === undefined || repeatsName(element)) return undefined
   return keepsTextOnItsLine(element) || !ownsRuns ? text : undefined
 }
 
@@ -339,7 +346,10 @@ function webLineMarks(element: ElementInfo): string {
   else if (state.checked !== undefined) marks += state.checked ? ' [checked]' : ' [unchecked]'
   if (state.selected !== undefined) marks += state.selected ? ' [selected]' : ' [unselected]'
   if (state.editable === true) marks += ' [editable]'
-  if (element.ref === undefined) marks += NO_REF_MARKS[element.noRef ?? 'unknown']
+  // A state read back from a store can carry a reason the type does not name.
+  if (element.ref === undefined) {
+    marks += NO_REF_MARKS[element.noRef ?? 'unknown'] ?? NO_REF_MARKS.unknown
+  }
   if (state.expanded !== undefined) marks += state.expanded ? ' [expanded]' : ' [collapsed]'
   if (state.pressedMixed === true) marks += ' [pressed=mixed]'
   else if (state.pressed !== undefined) marks += state.pressed ? ' [pressed]' : ' [unpressed]'
@@ -471,7 +481,7 @@ function renderWebTree(state: ScreenState, quote: Quote): string {
   const trailing: TextLine[] = []
   for (const run of runs) {
     const owner = ownerOf(run.owner)
-    if (owner !== undefined && keepsTextOnItsLine(owner)) continue
+    if (owner !== undefined && (keepsTextOnItsLine(owner) || repeatsName(owner))) continue
     const line = { text: run.text, depth: owner === undefined ? 0 : depthOf(owner) + 1 }
     const at = Number.isInteger(run.before) && run.before >= 0 ? textBefore[run.before] : undefined
     if (at !== undefined) at.push(line)

@@ -136,7 +136,8 @@ function statedRowWordsOf(
 type TargetRefusal = { message: string; block: TargetRefusalMeta }
 
 // The first lane whose stated target clearly contradicts its ref's element; identities scrubbed.
-// A web element's value is left out: the planner tree prints no value it could have named.
+// On web a field's value is not read as its name: the tree prints the value apart from the name,
+// and a stated name that shares a word only with what a field holds does not say which field.
 function judgeStatedTargets(
   statedTargets: StatedTargets,
   action: Action,
