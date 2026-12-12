@@ -215,6 +215,7 @@ const OWNER_PW = 'made-up-owner-pw-37'
 const HEADER_PW = 'made-up-header-pw-38'
 const ROW_PW = 'made-up-row-pw-39'
 const GRID_TEXT = 'made-up-grid-text-40'
+const CELL_NOTE = 'made-up-cell-note-56'
 
 // Types each value into its field through the page, then observes through a session that masks
 // the declared secrets it is given.
@@ -397,6 +398,19 @@ describe('a native field that carries another role', () => {
     const names = state.elements.map((element) => element.name)
     expect(names.filter((name) => name.includes(GRID_TEXT))).toEqual([])
     expect(state.tree.split(GRID_TEXT)).toHaveLength(2)
+  })
+
+  it("a status-role text input placed over a table cell that a cell-role element fills is in no name, and its row is named by the cell's words alone", async () => {
+    const { state } = await observeTypedInto(
+      page(`
+        <table style="border-collapse:collapse"><tr>
+          <td style="position:relative;padding:0"><input id="note" type="text" role="status" style="position:absolute;right:0;top:0;width:80px;height:12px;margin:0;padding:0;border:0"><div role="cell" style="width:240px;height:40px">Ada</div></td>
+        </tr></table>`),
+      { '#note': CELL_NOTE },
+    )
+
+    expect(onlyOf(state.elements, 'row').name).toBe('Ada')
+    expect(namesTextsAndRuns(state)).not.toContain(CELL_NOTE)
   })
 
   it('a password input with the heading role that owns a status line is not named after its password', async () => {

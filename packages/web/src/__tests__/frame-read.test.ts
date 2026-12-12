@@ -111,7 +111,30 @@ const PAIRS_WITH_NODES = page('', `
   <ul style="list-style:none;padding:0"><li style="padding:0" data-testid="Outer item"><div role="listitem" data-testid="Inner item">in</div></li></ul>
   <button type="button" style="padding:0;border:0" data-testid="Outer button"><span role="button" data-testid="Inner button" style="display:block">in</span></button>`)
 
-const BUTTON = 'position:absolute;left:0;width:50px;height:20px;margin:0;padding:0;border:0'
+// A wrapper and the element inside it that share a box and each have a node, with another node
+// between the two: a close button placed over a modal dialog, and a status-role text input placed
+// over a table cell.
+const DIALOG_WITH_CLOSE_BUTTON = page('', `
+  <dialog id="dialog" data-testid="Outer dialog" style="padding:0;border:0;width:300px;height:120px">
+    <button type="button" data-testid="Close" style="position:absolute;right:4px;top:4px;width:20px;height:20px;padding:0;border:0">x</button>
+    <div role="dialog" aria-label="Sign in" data-testid="Inner dialog" style="width:300px;height:120px"><input aria-label="Email" data-testid="Email"></div>
+  </dialog>
+  <script>document.getElementById('dialog').showModal()</script>`)
+
+const CELL_WITH_STATUS_INPUT = page('', `
+  <table style="border-collapse:collapse"><tr><td style="position:relative;padding:0" data-testid="Outer cell"><input id="note" type="text" role="status" data-testid="Note" style="position:absolute;right:0;top:0;width:80px;height:12px;margin:0;padding:0;border:0"><div role="cell" data-testid="Inner cell" style="width:240px;height:40px">Ada</div></td></tr></table>`)
+
+const NOTE = 'made-up-note-in-a-cell'
+
+// A text input with the gridcell role drawn tightly inside a cell of a presentation table, which
+// has no node of its own, then a button, then another element with the gridcell role laid exactly
+// over the cell.
+const OVERLAID_WRAPPER = page('', `
+  <table role="presentation" style="position:absolute;left:0;top:0;border-collapse:collapse"><tr><td style="padding:0" data-testid="Wrapper cell"><input type="text" role="gridcell" data-testid="Wrapped input" style="display:block;width:120px;height:20px;margin:0;padding:0;border:0"></td></tr></table>
+  <button type="button" data-testid="Between" style="position:absolute;left:0;top:40px">Between</button>
+  <div role="gridcell" data-testid="Laid over" style="position:absolute;left:0;top:0;width:120px;height:20px">Laid over</div>`)
+
+const BUTTON ='position:absolute;left:0;width:50px;height:20px;margin:0;padding:0;border:0'
 
 const OVERLAY_AND_MOVE = page('', `
   <div data-agent-qa-internal="true" style="position:absolute;left:0;top:0"><button data-testid="Overlay" style="display:block;width:50px;height:20px;margin:0;padding:0;border:0">Overlay</button></div>
@@ -258,6 +281,12 @@ function recordWithTestId(read: Read, testId: string): FrameRecord {
   return found[0]
 }
 
+function testIdsOf(read: Read, role: string): (string | null)[] {
+  return read.nodes.flatMap((node, i) =>
+    node.role === role ? [read.records[i]?.testId ?? null] : [],
+  )
+}
+
 const VALUE_KEYS = [
   'value', 'selectedOptions', 'multiple', 'valuetext', 'password', 'holdsValue',
 ] as const
@@ -337,7 +366,7 @@ describe('the page read of one frame', () => {
     expect(JSON.stringify(read.records)).not.toContain('made-up')
   })
 
-  it('keeps a wrapper and the element inside it on their own elements when the two share a box and each has a node', async () => {
+  it('keeps a wrapper and the element inside it on their own elements when the two share a box and their nodes follow one another', async () => {
     const tab = await open(PAIRS_WITH_NODES)
 
     const read = await readMain(tab, await nodesOf(tab))
@@ -347,6 +376,37 @@ describe('the page read of one frame', () => {
     expect(testIds('cell')).toEqual(['Outer cell', 'Inner cell'])
     expect(testIds('listitem')).toEqual(['Outer item', 'Inner item'])
     expect(testIds('button')).toEqual(['Outer button', 'Inner button'])
+  })
+
+  it("keeps a modal dialog, a close button placed over it and the dialog-role element that fills it each on its own element, and the dialog's record still says modal", async () => {
+    const tab = await open(DIALOG_WITH_CLOSE_BUTTON)
+
+    const read = await readMain(tab, await nodesOf(tab))
+
+    expect(testIdsOf(read, 'dialog')).toEqual(['Outer dialog', 'Inner dialog'])
+    expect(testIdsOf(read, 'button')).toEqual(['Close'])
+    expect(testIdsOf(read, 'textbox')).toEqual(['Email'])
+    expect(recordWithTestId(read, 'Outer dialog').modal).toBe(true)
+  })
+
+  it("keeps a table cell, a status-role text input placed over it and the cell-role element that fills it each on its own element, and the input's record holds its value", async () => {
+    const tab = await open(CELL_WITH_STATUS_INPUT)
+    await tab.fill('#note', NOTE)
+
+    const read = await readMain(tab, await nodesOf(tab))
+
+    expect(testIdsOf(read, 'cell')).toEqual(['Outer cell', 'Inner cell'])
+    expect(testIdsOf(read, 'status')).toEqual(['Note'])
+    expect(recordWithTestId(read, 'Note').value).toBe(NOTE)
+  })
+
+  it("with a wrapper that has no node of its own and another element of its role laid exactly over it later in the frame, gives the input's node the wrapper's record", async () => {
+    const tab = await open(OVERLAID_WRAPPER)
+
+    const read = await readMain(tab, await nodesOf(tab))
+
+    expect(testIdsOf(read, 'gridcell')).toEqual(['Wrapper cell', 'Laid over'])
+    expect(testIdsOf(read, 'button')).toEqual(['Between'])
   })
 
   it('keeps a named image on its own element when an image inside it with its box has no name and so no node', async () => {
