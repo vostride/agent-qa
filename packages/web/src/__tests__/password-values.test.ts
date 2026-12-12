@@ -212,6 +212,7 @@ const GRID_SECRET = 'made-up-grid-token-36'
 const OWNER_PW = 'made-up-owner-pw-37'
 const HEADER_PW = 'made-up-header-pw-38'
 const ROW_PW = 'made-up-row-pw-39'
+const GRID_TEXT = 'made-up-grid-text-40'
 
 // Types each value into its field through the page, then observes through a session that masks
 // the declared secrets it is given.
@@ -377,6 +378,23 @@ describe('a native field that carries another role', () => {
     expect(cell.value).toBe('[secret:GRID_TOKEN]')
     expect(afterUnnamedHead(state.tree, 'gridcell')).toMatch(/ value: "\[secret:GRID_TOKEN\]"$/)
     expect(JSON.stringify(observation)).not.toContain(GRID_SECRET)
+  })
+
+  it('an unnamed text input with the gridcell role that fills a cell with the none role prints what is typed as its value, and neither it nor its row is named after that text', async () => {
+    const { state } = await observeTypedInto(
+      page(`
+        <table><tr>
+          <td role="none" style="padding:0"><input id="tight" type="text" role="gridcell" style="display:block"></td>
+          <td>Ada</td>
+        </tr></table>`),
+      { '#tight': GRID_TEXT },
+    )
+
+    expect(onlyOf(state.elements, 'row').name).toBe('Ada')
+    expect(afterUnnamedHead(state.tree, 'gridcell')).toMatch(new RegExp(` value: "${GRID_TEXT}"$`))
+    const names = state.elements.map((element) => element.name)
+    expect(names.filter((name) => name.includes(GRID_TEXT))).toEqual([])
+    expect(state.tree.split(GRID_TEXT)).toHaveLength(2)
   })
 
   it('a password input with the heading role that owns a status line is not named after its password', async () => {

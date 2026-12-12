@@ -59,6 +59,27 @@ const WRAPPED_TABS = page('', `
     <div data-testid="Wrapper two"><div role="tab" aria-selected="false" data-testid="Tab two">Two</div></div>
   </div>`)
 
+// Each password input fills a wrapper whose tag gives the input's role and which has no node of
+// its own in Playwright's tree.
+const WRAPPED_PASSWORDS = page('', `
+  <table role="presentation" style="border-collapse:collapse"><tr><td style="padding:0"><input id="in-cell" type="password" role="gridcell" style="display:block"></td></tr></table>
+  <section style="display:flex"><input id="in-section" type="password" role="region" aria-label="Reg" style="flex:1"></section>
+  <a style="display:inline-flex"><input id="in-link" type="password" role="link"></a>
+  <summary style="display:flex"><input id="in-summary" type="password" role="button" style="flex:1"></summary>`)
+
+const WRAPPED_TYPED = {
+  '#in-cell': 'made-up-wrapped-cell-pw',
+  '#in-section': 'made-up-wrapped-section-pw',
+  '#in-link': 'made-up-wrapped-link-pw',
+  '#in-summary': 'made-up-wrapped-summary-pw',
+}
+
+// Each wrapper and the element inside it share one box, and each has a node of its own.
+const PAIRS_WITH_NODES = page('', `
+  <table style="border-collapse:collapse"><tr><td style="padding:0" data-testid="Outer cell"><div role="cell" data-testid="Inner cell" style="display:block">in</div></td></tr></table>
+  <ul style="list-style:none;padding:0"><li style="padding:0" data-testid="Outer item"><div role="listitem" data-testid="Inner item">in</div></li></ul>
+  <button type="button" style="padding:0;border:0" data-testid="Outer button"><span role="button" data-testid="Inner button" style="display:block">in</span></button>`)
+
 const BUTTON = 'position:absolute;left:0;width:50px;height:20px;margin:0;padding:0;border:0'
 
 const OVERLAY_AND_MOVE = page('', `
@@ -139,6 +160,12 @@ function recordOf(read: Read, role: string, name: string): FrameRecord | null {
   return read.records[at]
 }
 
+function onlyRecordOf(read: Read, role: string): FrameRecord | null {
+  const at = read.nodes.flatMap((node, i) => (node.role === role ? [i] : []))
+  expect(at, role).toHaveLength(1)
+  return read.records[at[0]]
+}
+
 const VALUE_KEYS = [
   'value', 'selectedOptions', 'multiple', 'valuetext', 'password', 'holdsValue',
 ] as const
@@ -200,6 +227,34 @@ describe('the page read of one frame', () => {
 
     expect(recordOf(read, 'tab', 'One')).toMatchObject({ testId: 'Tab one', ariaSelected: 'true' })
     expect(recordOf(read, 'tab', 'Two')).toMatchObject({ testId: 'Tab two', ariaSelected: 'false' })
+  })
+
+  it('gives a password input that fills a wrapper with no node of its own, whose tag gives the same role, the record of the input', async () => {
+    const tab = await open(WRAPPED_PASSWORDS)
+    for (const [selector, typed] of Object.entries(WRAPPED_TYPED)) await tab.fill(selector, typed)
+
+    const read = await readMain(tab, await nodesOf(tab))
+
+    for (const role of ['gridcell', 'region', 'link', 'button']) {
+      expect(pick(onlyRecordOf(read, role), ['tag', ...VALUE_KEYS]), role).toEqual({
+        tag: 'input',
+        password: true,
+        holdsValue: true,
+      })
+    }
+    expect(JSON.stringify(read.records)).not.toContain('made-up')
+  })
+
+  it('keeps a wrapper and the element inside it on their own elements when the two share a box and each has a node', async () => {
+    const tab = await open(PAIRS_WITH_NODES)
+
+    const read = await readMain(tab, await nodesOf(tab))
+
+    const testIds = (role: string): (string | null)[] =>
+      read.nodes.flatMap((node, i) => (node.role === role ? [read.records[i]?.testId ?? null] : []))
+    expect(testIds('cell')).toEqual(['Outer cell', 'Inner cell'])
+    expect(testIds('listitem')).toEqual(['Outer item', 'Inner item'])
+    expect(testIds('button')).toEqual(['Outer button', 'Inner button'])
   })
 
   it('gives the exact value of a field, a textarea, a single and a multiple select, a contenteditable and an ARIA slider', async () => {

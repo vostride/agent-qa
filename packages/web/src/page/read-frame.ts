@@ -398,21 +398,27 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
   // Playwright's ai-mode tree keeps an element not hidden for aria or visible by its box.
   const kept = (q: number): boolean => !hiddenForAria(order[q]) || boxVisible(order[q])
 
-  // When the element fits only because no tag gives the role, an element inside it with its box
-  // could be the node instead: Playwright leaves a wrapper out of its tree. One that carries the
-  // role in its attribute is the node. Otherwise, while such elements outnumber the snapshot
-  // nodes that follow with the same box, which one is the node cannot be told, and none is read.
+  // Playwright leaves a wrapper out of its tree, so a candidate with the node's box can be a
+  // wrapper around the node's element, an element inside it with that box. A candidate that
+  // carries the role in its attribute is the node. One that fits only because no tag gives the
+  // role yields to an element inside that carries the role in its attribute; failing that, while
+  // the elements inside that fit outnumber the snapshot nodes that follow with the same box, which
+  // one is the node cannot be told, and none is read. One whose tag gives the role yields to an
+  // element inside that carries the role in its attribute only while those elements outnumber the
+  // nodes that follow: the wrapper then has no node of its own.
   const settle = (q: number, i: number, role: string, box: ReadFrameBox): number => {
-    if (Object.hasOwn(TAGS, role) || hasRole(role, order[q])) return q
+    if (hasRole(role, order[q])) return q
     const inside: number[] = []
     for (let r = q + 1; r < ends[q]; r++) {
       if (sameBox(r, box) && fits(role, order[r]) && kept(r)) inside.push(r)
     }
     const explicit = inside.find((r) => hasRole(role, order[r]))
-    if (explicit !== undefined) return explicit
     let following = 0
     while (boxesEqual(payload.nodes[i + following + 1]?.box ?? null, box)) following++
-    return inside.length > following ? -1 : q
+    const leftOut = inside.length > following
+    if (Object.hasOwn(TAGS, role)) return explicit !== undefined && leftOut ? explicit : q
+    if (explicit !== undefined) return explicit
+    return leftOut ? -1 : q
   }
 
   // A node takes the next element, at or after the last match, with its box and a fitting tag that
