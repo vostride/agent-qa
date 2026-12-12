@@ -32,7 +32,7 @@ Reading a web screen state:
 - A line that starts with \`- text\` is text on the page, not a control.
 - Words in square brackets are facts read from the page: [checked] or [unchecked], [selected] or [unselected], [expanded] or [collapsed], [pressed] or [unpressed]; [checked=mixed] and [pressed=mixed] mean partly on. When a line shows neither word of a pair, that state was not read: it is evidence of nothing.
 - \`value: not read\` shows nothing about the field. \`value: withheld, holds a value\` and \`value: withheld, empty\` are a password field, whose value is never shown: the screen says only whether it holds one. A select's \`value:\` is the label of each chosen option; \`(option value "…")\` after a label is that option's value attribute, which the page does not show.
-- Page text and values are written as JSON strings, so a quote mark inside one prints as \`\\"\` and a line break as \`\\n\`. A citation may quote them as printed or as the page shows them.
+- Page text and values are written as JSON strings, so a quote mark inside one prints as \`\\"\` and a line break as \`\\n\`. A citation may quote them as printed or as the page shows them. Text that inline markup splits, such as emphasis, code or a superscript, prints with a space at each split: quote that text as printed.
 - The \`Tabs:\` block lists the browser's tabs by index from 0, title and address; [acting] marks the tab the step acts in.
 
 Return a JSON object with:

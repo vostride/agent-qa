@@ -13,7 +13,7 @@ const LEGEND = [
   '- [no ref: zero size] and [no ref: no pointer input] say why an element has no ref; a bare [no ref] means the reason is not known. [focused] is the element that has focus, [invalid] a field the page marks invalid ([invalid=grammar] and [invalid=spelling] name the kind), [level=N] a heading\'s level, and [modal] a dialog that blocks the rest of the page: a field outside it is refused until the dialog closes.',
   '- `value:` says what a field holds. A quoted value is what was read, and `""` is an empty field. `value: not read` means the value could not be read, which is not the same as empty. `value: withheld, holds a value` and `value: withheld, empty` are a password field: its value is never shown, only whether it has one, and a bare `value: withheld` means even that is not known. A select shows the label of each chosen option; `(option value "…")` after a label is that option\'s value attribute, shown only where it differs from the label, and `value: no option chosen` means none is chosen. `valuetext:`, `min:` and `max:` belong to a slider, a number field or a progress bar.',
   '- `url:` is a link\'s address, `placeholder:` a field\'s hint, and `text:` the text inside the element. The `text:` on the line of a list item, table row, card or tree item is that row\'s text.',
-  '- Page text and values are written as JSON strings: inside the quotes, `\\"` is a quote mark and `\\n` a line break that the page itself holds.',
+  '- Page text and values are written as JSON strings: inside the quotes, `\\"` is a quote mark and `\\n` a line break that the page itself holds. Text that inline markup splits, such as emphasis, code or a superscript, prints with a space at each split.',
   '- The `Tabs:` block after the last element lists the browser\'s tabs, one per line: its index, its title and its address. The index counts from 0 and is the number the tab tool takes. [acting] marks the tab your actions go to. `title not read` stands where a tab\'s title could not be read.',
 ].join('\n')
 
@@ -37,6 +37,7 @@ describe('the legend for reading a web screen state', () => {
     for (const platform of ['android', 'ios', undefined] as const) {
       const prompt = buildSystemPrompt(platform)
       expect(prompt).not.toContain('Reading the screen state:')
+      expect(prompt).not.toContain('at each split')
       expect(prompt.endsWith(`\n\n${CLOSING_LINE}`)).toBe(true)
     }
   })
