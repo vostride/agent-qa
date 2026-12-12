@@ -411,7 +411,9 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
   // the elements inside that fit outnumber the snapshot nodes that follow with the same box, which
   // one is the node cannot be told, and none is read. One whose tag gives the role yields to an
   // element inside that carries the role in its attribute only while those elements outnumber the
-  // nodes that follow: the wrapper then has no node of its own.
+  // nodes that follow: the wrapper then has no node of its own. Not for an image: Playwright also
+  // leaves out an image with no name, so there the count cannot tell which one has no node, and
+  // the candidate is the node.
   const settle = (q: number, i: number, role: string, box: ReadFrameBox): number => {
     if (hasRole(role, order[q])) return q
     const inside: number[] = []
@@ -422,7 +424,9 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     let following = 0
     while (boxesEqual(payload.nodes[i + following + 1]?.box ?? null, box)) following++
     const leftOut = inside.length > following
-    if (Object.hasOwn(TAGS, role)) return explicit !== undefined && leftOut ? explicit : q
+    if (Object.hasOwn(TAGS, role)) {
+      return explicit !== undefined && leftOut && role !== 'img' ? explicit : q
+    }
     if (explicit !== undefined) return explicit
     return leftOut ? -1 : q
   }

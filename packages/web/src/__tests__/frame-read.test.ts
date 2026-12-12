@@ -100,6 +100,11 @@ const WRAPPED_TYPED = {
   '#in-summary': 'made-up-wrapped-summary-pw',
 }
 
+// A named image holding an image of its box that has no name, which Playwright leaves out of its
+// tree.
+const IMAGE_IN_IMAGE = page('', `
+  <svg aria-label="Logo" data-testid="Outer image" width="40" height="40" style="display:block"><g role="img" data-testid="Inner image"><rect width="40" height="40"></rect></g></svg>`)
+
 // Each wrapper and the element inside it share one box, and each has a node of its own.
 const PAIRS_WITH_NODES = page('', `
   <table style="border-collapse:collapse"><tr><td style="padding:0" data-testid="Outer cell"><div role="cell" data-testid="Inner cell" style="display:block">in</div></td></tr></table>
@@ -288,6 +293,14 @@ describe('the page read of one frame', () => {
     expect(testIds('cell')).toEqual(['Outer cell', 'Inner cell'])
     expect(testIds('listitem')).toEqual(['Outer item', 'Inner item'])
     expect(testIds('button')).toEqual(['Outer button', 'Inner button'])
+  })
+
+  it('keeps a named image on its own element when an image inside it with its box has no name and so no node', async () => {
+    const tab = await open(IMAGE_IN_IMAGE)
+
+    const read = await readMain(tab, await nodesOf(tab))
+
+    expect(onlyRecordOf(read, 'img')?.testId).toBe('Outer image')
   })
 
   it('gives the exact value of a field, a textarea, a single and a multiple select, a contenteditable and an ARIA slider', async () => {
