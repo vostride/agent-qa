@@ -52,7 +52,9 @@ adapters share.
   labels), `valuetext:` and the `min:` and `max:` limits; then `text:`. A state
   mark prints in both of its values (`[checked]` or `[unchecked]`) and is
   absent when the state was not read, and `[checked=mixed]` or
-  `[pressed=mixed]` stands in place of a mixed flag.
+  `[pressed=mixed]` stands in place of a mixed flag. A no-ref reason that
+  `NoRefReason` does not name, as a state read back from a store can carry,
+  prints the bare `[no ref]` (`webLineMarks` in `src/screen-builder.ts`).
   In a web tree every string a page wrote prints as a JSON string through one
   quoting helper, and agent-qa's own words print bare; a limit prints bare only
   when it is a plain number. `plainTreeStrings(state)` returns the plain form
@@ -64,8 +66,9 @@ adapters share.
   level under its owner; a row container and an element with no child
   elements keep `text:` on their own line. An element prints `text:` or its
   runs as lines, never both, and prints `text:` when the state carries no run
-  it owns. A text that only repeats the name is not printed, and nothing is
-  cut.
+  it owns. An element whose whole text only repeats its name prints it neither
+  as `text:` nor as its runs' lines (`repeatsName` in `src/screen-builder.ts`),
+  and nothing is cut.
   The tab list is a web tree's last block (`Tabs:`), one entry per tab by the
   tab tool's index from 0, with `[acting]` on the acting tab and the title, or
   `title not read`, before the address. Nothing of agent-qa's comes after page
@@ -104,7 +107,10 @@ adapters share.
   `descriptor-ambiguous`, `descriptor-unresolved`,
   `coordinates-out-of-bounds`), the stated-target check's `target-mismatch`
   and the coordinate rule's come back `refused` with no fresh observation,
-  and none of them is debited.
+  and none of them is debited. On a web screen the stated-target check does
+  not read a field's value as its name, since the tree prints the value apart
+  from the name; on Android and iOS it does (`judgeStatedTargets` in
+  `src/session/grounding.ts`).
   The session's `reportRefMiss` answers a ref miss a caller found by itself,
   naming the ref that missed. In agent-qa that is an Android or iOS adapter's
   error text (`Unknown ref "…"`, `resolved to N elements`), which the loop

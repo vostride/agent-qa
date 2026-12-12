@@ -24,10 +24,22 @@ the walk could not place through a located descendant. A lookup has a short
 bound of its own, 2 s or the caller's bound where that is shorter, so an element
 that left the page after the snapshot costs an observe that bound and leaves its
 node unread. A field's own text child, which is its value as Playwright prints
-it, names nothing and folds nowhere. A control named from content that
-Playwright leaves unnamed is named by its own text, which folds nowhere either.
-A password field's value is withheld: the page read returns only whether it
-holds one.
+it, names nothing and folds nowhere. The same holds for a node the page read
+says is a native text-entry control, whatever role the page gave it: a password
+field on any tag, a `textarea`, or an `input` that is no submit, button, reset
+or image input. Such a control is read as a field: its own text and every
+string under it name nothing, fold into no element's text and give no text run
+(`isNativeTextEntry` in `src/tree-reader.ts`). The rule reads the page read's
+facts for the node (its tag, its input type and whether it is a password
+field), never whether a value was read. Where the page read gave the node no
+record, or one that contradicts the node and is set aside, the rule cannot fire
+and the node's text is read by its role alone. A control named from content
+that Playwright leaves unnamed is named by its own text, which folds nowhere
+either, unless it is a native text-entry control. A password field's value is
+withheld: the page read returns only whether it holds one. An input of type
+submit, button, reset or image carries no value (`valueOf` in
+`src/tree-reader.ts`): it holds nothing typed, and the label it shows is its
+name unless the page names it otherwise.
 
 `readSnapshotTree` returns a text run for every piece of text it folds, with
 the element it folds into and the element it comes before, and a run with no
@@ -77,7 +89,9 @@ but the last. The row is compared by the stated row words the core hands in for
 that lane (`ExecuteOptions.statedRowWords`), which the current row must hold,
 an unknown row being a change, and whole otherwise; words with no word in them
 are no words, and the whole row is compared. A changed row's block carries the
-row text as observed and as it is now. For a verb the check reads,
+row text as the observation showed it (the entry's `shownRowText`), and the row
+text as it is now, read without the page's facts, only where the observation
+withheld nothing from that row. For a verb the check reads,
 the target's live state is then read once through the ref by
 `src/page/target-state.ts`, in the target's own frame. For a target inside an
 iframe that is the same read that gives the frame's generation, and it returns
@@ -86,7 +100,14 @@ comparison already failed. What it cannot confirm is refused with a typed block
 and nothing sent. A re-capture that rejects on an open page is refused as a new
 document; on a closed page the check fails as any call on that page does.
 Refs resolve through `page.getByRef()` on a native ref the session stored, and
-through nothing else. Aria tracing is never turned on.
+through nothing else. Aria tracing is never turned on. Both sides of the
+comparison read a snapshot without the page's facts, and `comparedElementsOf`
+(`src/binding.ts`) builds the elements of each. An observe reads its snapshot a
+second time that way, with no page call (`comparedNodes` from `observeTree` in
+`src/observation.ts`), and the session's entry (`src/session-refs.ts`) keeps
+that reading's name and row, and the row as the observation showed it. The
+state, the tree, the hashes and the prompts take the reading made with the
+facts. The facts decide no node's place, so the two readings are index-aligned.
 
 `src/target-check.ts` decides the live read's answer for the verb's kind. A
 click, a double click and a right click are refused when the target is hidden,
