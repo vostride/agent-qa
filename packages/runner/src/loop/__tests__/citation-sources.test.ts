@@ -289,6 +289,19 @@ describe('page text the tree prints as a JSON string, cited plainly or as printe
     timestamp: 1700000000000,
     url: 'https://x/checkout',
   }).state
+  const PLACED = buildScreenState({
+    platform: 'web',
+    nodes: [{ role: 'link', name: 'View order' }],
+    textRuns: [
+      { text: 'Order placed', before: 0 },
+      { text: 'Thank you, Ada', before: 0 },
+    ],
+    viewport: { width: 390, height: 844 },
+    scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+    coordSpace: 'viewport',
+    timestamp: 1700000000000,
+    url: 'https://x/orders',
+  }).state
 
   const CASES = [
     { kind: 'a text with a quote', plain: 'He said "hi"', printed: 'He said \\"hi\\"' },
@@ -351,6 +364,15 @@ describe('page text the tree prints as a JSON string, cited plainly or as printe
       expect(CODE.tree.endsWith('value: "SAVE10"')).toBe(true)
       for (const sources of [withRecord(screen, CODE), withoutRecord(screen, CODE)]) {
         expectNotCitable(judgeOn(sources, STEP, [{ source: screen, quote: '"SAVE10" Enter code' }]))
+      }
+    })
+
+    it(`a quote that runs from one text line into the next is not found from the ${screen}, and each line alone is`, () => {
+      expect(PLACED.tree).toContain('- text "Order placed"\n- text "Thank you, Ada"')
+      for (const sources of [withRecord(screen, PLACED), withoutRecord(screen, PLACED)]) {
+        expectNotCitable(judgeOn(sources, STEP, [{ source: screen, quote: 'Order placed Thank you, Ada' }]))
+        expectCitable(judgeOn(sources, STEP, [{ source: screen, quote: 'Order placed' }]))
+        expectCitable(judgeOn(sources, STEP, [{ source: screen, quote: 'Thank you, Ada' }]))
       }
     })
   }
