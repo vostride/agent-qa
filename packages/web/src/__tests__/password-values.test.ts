@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import type { Page } from 'playwright-core'
 import { createCtrlSession, rowTextOf, SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import type { CtrlObservation } from '@vostride/agent-qa-ctrl'
 import type { ElementInfo, ObservedNode } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
 
-// Every value typed here, each password, note and declared secret among them, is made up.
+// Every value typed or written into a page here, each password, note and declared secret among them,
+// is made up.
 const TYPED = {
   '#in-cell': 'made-up-cell-pw',
   '#with-hint': 'made-up-hint-pw',
@@ -535,5 +537,419 @@ describe('a control labelled through a password field', () => {
     expect(buttons.map((element) => element.name)).toEqual(['Go', 'Show'])
     expect(afterHead(state.tree, 'textbox', 'Password')).toMatch(/ value: withheld, holds a value$/)
     expect(JSON.stringify(observation)).not.toContain(LABELLED_PW)
+  })
+})
+
+const WRAPPED_PW = 'made-up-wrapped-pw-45'
+const NAMED_PW = 'made-up-named-through-pw-46'
+const NO_REF_PW = 'made-up-no-ref-pw-47'
+const FORM_PW = 'made-up-form-pw-48'
+const DEFAULT_ATTRIBUTE = 'made-up-default-pw-49'
+const SHADOW_PW = 'made-up-shadow-pw-50'
+const FRAME_PW = 'made-up-frame-pw-51'
+const FRAME_PIN = 'made-up-frame-pin-52'
+const LOGIN_PW = 'made-up-login-pw-53'
+const PRINTED_PW = 'made-up-printed-pw-54'
+const SAME_PW = 'made-up-same-pw-55'
+const ONE_CHARACTER_PW = 'a'
+
+// Types through the page as a cell says, then observes through a session.
+async function observeAfter(
+  html: string,
+  type: (opened: Page) => Promise<void>,
+): Promise<CtrlObservation> {
+  const created = await openPage(html)
+  await type(created.getPage()!)
+  return createCtrlSession(created).observe({
+    secretRedactor: new SecretRedactor(new SecretStore({})),
+  })
+}
+
+const srcdoc = (html: string): string => html.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
+
+// A box of no size at the top left corner of the page, which the page read matches to no node.
+const ZERO_BOX_AT_THE_ORIGIN =
+  'position:absolute;left:0;top:0;width:0;height:0;border:0;padding:0;margin:0'
+
+// A field with no box is never visible to Playwright, so it is typed into with the checks skipped.
+const typeIntoZeroBox = (value: string) => (opened: Page) =>
+  opened.locator('#pw').fill(value, { force: true })
+
+// A password input that carries a role, drawn tightly inside a wrapper whose tag gives that role
+// and which has no node of its own in the snapshot: the role, the name the input's own label gives
+// it, the wrapper, and the page's body.
+const WRAPPED_FIELDS = [
+  [
+    'gridcell',
+    '',
+    'a table cell with no padding',
+    '<table role="presentation" style="border-collapse:collapse"><tr><td style="padding:0">' +
+      '<input id="pw" type="password" role="gridcell" style="display:block"></td></tr></table>',
+  ],
+  [
+    'region',
+    'Reg',
+    'a flex section',
+    '<section style="display:flex">' +
+      '<input id="pw" type="password" role="region" aria-label="Reg" style="flex:1"></section>',
+  ],
+  [
+    'link',
+    '',
+    'an inline-flex link with no address',
+    '<a style="display:inline-flex"><input id="pw" type="password" role="link"></a>',
+  ],
+  [
+    'button',
+    '',
+    'a summary outside details',
+    '<summary style="display:flex">' +
+      '<input id="pw" type="password" role="button" style="flex:1"></summary>',
+  ],
+] as const
+
+describe("a password field under a wrapper's box", () => {
+  for (const [role, name, wrapper, body] of WRAPPED_FIELDS) {
+    it(`a password input with the ${role} role drawn tightly inside ${wrapper} is not named after its password, its line says only that it holds a value, and the password is in no string of the observation`, async () => {
+      const observation = await observeTypedInto(page(body), { '#pw': WRAPPED_PW })
+      const { state } = observation
+
+      expect(onlyOf(state.elements, role).name).toBe(name)
+      const line =
+        name === '' ? afterUnnamedHead(state.tree, role) : afterHead(state.tree, role, name)
+      expect(line).toMatch(/ value: withheld, holds a value$/)
+      expect(JSON.stringify(observation)).not.toContain(WRAPPED_PW)
+    })
+  }
+})
+
+describe('another element named through a password field', () => {
+  it('a checkbox whose label holds a password field between two words is named by the two words, and the password is in no string of the observation', async () => {
+    const observation = await observeTypedInto(
+      page(`
+        <label for="cb">I agree <input id="pw" type="password"> here</label>
+        <input type="checkbox" id="cb">`),
+      { '#pw': NAMED_PW },
+    )
+
+    expect(onlyOf(observation.state.elements, 'checkbox').name).toBe('I agree here')
+    expect(JSON.stringify(observation)).not.toContain(NAMED_PW)
+  })
+
+  it('a second password field labelled by the first is unnamed and reads withheld, empty, and the password is in no string of the observation', async () => {
+    const observation = await observeTypedInto(
+      page(`
+        <input id="pw" type="password" aria-label="PW">
+        <input id="second" type="password" aria-labelledby="pw">`),
+      { '#pw': NAMED_PW },
+    )
+    const { state } = observation
+
+    expect(state.elements.map(({ role, name }) => ({ role, name }))).toEqual([
+      { role: 'textbox', name: 'PW' },
+      { role: 'textbox', name: '' },
+    ])
+    expect(afterUnnamedHead(state.tree, 'textbox')).toBe(' value: withheld, empty')
+    expect(JSON.stringify(observation)).not.toContain(NAMED_PW)
+  })
+
+  it('a group the reader drops, labelled by a word and a password field, still prints its word as a text line, and no text line holds the password', async () => {
+    const observation = await observeTypedInto(
+      page(`
+        <span id="lbl">Secret</span><input id="pw" type="password" aria-label="PW">
+        <div role="group" aria-labelledby="lbl pw"><button type="button">Go</button></div>`),
+      { '#pw': NAMED_PW },
+    )
+    const { state } = observation
+
+    expect(textLines(state.tree)).toEqual(['- text "Secret"', '- text "Secret"'])
+    expect(state.textRuns?.map((run) => run.text)).toEqual(['Secret', 'Secret'])
+    expect(JSON.stringify(observation)).not.toContain(NAMED_PW)
+  })
+
+  it('in a table row, a button labelled by itself and a password field is named by its own text, and neither it, its cell nor its row holds the password', async () => {
+    const observation = await observeTypedInto(
+      page(`
+        <table><tr>
+          <td><input id="pw" type="password" aria-label="Password"></td>
+          <td><button type="button" id="show" aria-labelledby="show pw">Show</button></td>
+        </tr></table>`),
+      { '#pw': NAMED_PW },
+    )
+    const { state } = observation
+
+    expect(state.elements.map(({ role, name }) => ({ role, name }))).toEqual([
+      { role: 'row', name: 'Password Show' },
+      { role: 'cell', name: 'Password' },
+      { role: 'textbox', name: 'Password' },
+      { role: 'cell', name: 'Show' },
+      { role: 'button', name: 'Show' },
+    ])
+    expect(JSON.stringify(observation)).not.toContain(NAMED_PW)
+  })
+
+  it('a button labelled by a block that holds a word, a password field and another word is named by the two words, and the password is in no string of the observation', async () => {
+    const observation = await observeTypedInto(
+      page(`
+        <div id="lbl">PIN <input id="pw" type="password"> code</div>
+        <button type="button" aria-labelledby="lbl">x</button>`),
+      { '#pw': NAMED_PW },
+    )
+
+    expect(onlyOf(observation.state.elements, 'button').name).toBe('PIN code')
+    expect(JSON.stringify(observation)).not.toContain(NAMED_PW)
+  })
+})
+
+describe('a name from content where a ref is missing', () => {
+  it('in a table that takes no pointer input, neither the row nor the cell that holds a password field is named after it, and the password is in no string of the observation', async () => {
+    const observation = await observeTypedInto(
+      page(`
+        <table style="pointer-events: none"><tr>
+          <td>Password</td><td><input id="pw" type="password"></td>
+        </tr></table>`),
+      { '#pw': NO_REF_PW },
+    )
+    const { state } = observation
+
+    expect(state.elements.map(({ role, name, noRef }) => ({ role, name, noRef }))).toEqual([
+      { role: 'row', name: 'Password', noRef: 'no-pointer-input' },
+      { role: 'cell', name: 'Password', noRef: 'no-pointer-input' },
+      { role: 'cell', name: '', noRef: 'no-pointer-input' },
+      { role: 'textbox', name: '', noRef: 'no-pointer-input' },
+    ])
+    expect(JSON.stringify(observation)).not.toContain(NO_REF_PW)
+  })
+
+  it('a button that takes no pointer input and holds a password field is named by its own text, printed once, and the password is in no string of the observation', async () => {
+    const observation = await observeTypedInto(
+      page(`
+        <button type="button" style="pointer-events: none">
+          Unlock <input id="pw" type="password"></button>`),
+      { '#pw': NO_REF_PW },
+    )
+    const { state } = observation
+
+    expect(onlyOf(state.elements, 'button')).toMatchObject({
+      name: 'Unlock',
+      noRef: 'no-pointer-input',
+    })
+    expect(state.tree.split('Unlock')).toHaveLength(2)
+    expect(JSON.stringify(observation)).not.toContain(NO_REF_PW)
+  })
+
+  it('a heading-role password input with a zero box at the top left corner of the page is unnamed, and the password is in no string of the observation', async () => {
+    const observation = await observeAfter(
+      page(`
+        <p>Before</p>
+        <input id="pw" type="password" role="heading" style="${ZERO_BOX_AT_THE_ORIGIN}">`),
+      typeIntoZeroBox(NO_REF_PW),
+    )
+
+    expect(onlyOf(observation.state.elements, 'heading')).toMatchObject({
+      name: '',
+      noRef: 'zero-size',
+    })
+    expect(JSON.stringify(observation)).not.toContain(NO_REF_PW)
+  })
+})
+
+const TIGHT_LABEL_PAGE = page(`
+  <label for="cb">I agree<input id="pw" type="password" style="all: unset; display: inline">here</label>
+  <input type="checkbox" id="cb">`)
+
+describe("the forms of a password field's value", () => {
+  it('a heading-role password input with content after it and a zero box at the top left corner of the page is named by that content alone, and the password is in no string of the observation', async () => {
+    const observation = await observeAfter(
+      page(`
+        <style>#pw::after { content: "*" }</style>
+        <p>Before</p>
+        <input id="pw" type="password" role="heading" style="${ZERO_BOX_AT_THE_ORIGIN}">`),
+      typeIntoZeroBox(FORM_PW),
+    )
+
+    expect(onlyOf(observation.state.elements, 'heading').name).toBe('*')
+    expect(JSON.stringify(observation)).not.toContain(FORM_PW)
+  })
+
+  it('a password field that joins its neighbours with no space, inside the label of a checkbox, is in no string of the observation, and the checkbox is named as it is with the field empty', async () => {
+    const created = await openPage(TIGHT_LABEL_PAGE)
+    const session = createCtrlSession(created)
+    const empty = await session.observe()
+    await created.getPage()!.fill('#pw', FORM_PW)
+    const observation = await session.observe()
+
+    expect(onlyOf(empty.state.elements, 'checkbox').name).toBe('I agreehere')
+    expect(onlyOf(observation.state.elements, 'checkbox').name).toBe('I agreehere')
+    expect(JSON.stringify(observation)).not.toContain(FORM_PW)
+  })
+
+  it('a spinbutton-role password input whose value attribute differs from what is typed puts neither string into the button it labels or anywhere in the observation', async () => {
+    const observation = await observeTypedInto(
+      page(`
+        <input id="pw" type="password" role="spinbutton" aria-label="PIN" value="${DEFAULT_ATTRIBUTE}">
+        <button type="button" aria-labelledby="pw">Go</button>`),
+      { '#pw': FORM_PW },
+    )
+    const serialized = JSON.stringify(observation)
+
+    expect(onlyOf(observation.state.elements, 'button').name).toBe('Go')
+    expect(serialized).not.toContain(FORM_PW)
+    expect(serialized).not.toContain(DEFAULT_ATTRIBUTE)
+  })
+})
+
+// A document whose body takes no pointer input, so none of its nodes has a native ref.
+const NO_POINTER_INPUT_FRAME = `<!doctype html><html><head><meta charset="utf-8"></head><body style="pointer-events: none">
+  <input id="pw" type="password" role="heading">
+  <input id="pin" type="password" aria-label="PIN">
+  <button type="button" aria-labelledby="pin">Go</button>
+</body></html>`
+
+describe('a password field in a shadow root and in a frame', () => {
+  it('a password field in an open shadow root that labels a button there is in no string of the observation', async () => {
+    const observation = await observeTypedInto(
+      page(`
+        <x-login></x-login>
+        <script>
+          customElements.define('x-login', class extends HTMLElement {
+            connectedCallback() {
+              this.attachShadow({ mode: 'open' }).innerHTML =
+                '<input id="pw" type="password" aria-label="PW">' +
+                '<button type="button" aria-labelledby="pw">Go</button>'
+            }
+          })
+        </script>`),
+      { '#pw': SHADOW_PW },
+    )
+
+    expect(onlyOf(observation.state.elements, 'button').name).toBe('Go')
+    expect(JSON.stringify(observation)).not.toContain(SHADOW_PW)
+  })
+
+  it('a password field in an iframe that labels a button there is in no string of the observation', async () => {
+    const frame = page(`
+      <input id="pw" type="password" aria-label="PW">
+      <button type="button" aria-labelledby="pw">Go</button>`)
+    const observation = await observeAfter(
+      page(`<iframe srcdoc="${srcdoc(frame)}"></iframe>`),
+      (opened) => opened.frameLocator('iframe').locator('#pw').fill(FRAME_PW),
+    )
+
+    expect(onlyOf(observation.state.elements, 'button').name).toBe('Go')
+    expect(JSON.stringify(observation)).not.toContain(FRAME_PW)
+  })
+
+  it('in an iframe whose body takes no pointer input, a heading-role password input and a password field a button is labelled through each read withheld, holds a value, the button is named by its own text, and neither password is in a string of the observation', async () => {
+    const observation = await observeAfter(
+      page(`<iframe srcdoc="${srcdoc(NO_POINTER_INPUT_FRAME)}"></iframe>`),
+      async (opened) => {
+        const inside = opened.frameLocator('iframe')
+        await inside.locator('#pw').fill(FRAME_PW)
+        await inside.locator('#pin').fill(FRAME_PIN)
+      },
+    )
+    const { state } = observation
+
+    expect(afterUnnamedHead(state.tree, 'heading')).toMatch(/ value: withheld, holds a value$/)
+    expect(afterHead(state.tree, 'textbox', 'PIN')).toMatch(/ value: withheld, holds a value$/)
+    expect(onlyOf(state.elements, 'button')).toMatchObject({
+      name: 'Go',
+      noRef: 'no-pointer-input',
+    })
+    const serialized = JSON.stringify(observation)
+    expect(serialized).not.toContain(FRAME_PW)
+    expect(serialized).not.toContain(FRAME_PIN)
+  })
+})
+
+const LOGIN_PAGE = page(`
+  <h1>Sign in</h1>
+  <form>
+    <label>Email <input type="email" value="ada@example.test"></label>
+    <label>Password <input id="pw" type="password"></label>
+    <a href="#reset">Forgot password?</a>
+    <button type="button">Sign in</button>
+  </form>`)
+
+describe('a plain login form', () => {
+  it("reads the same with its password field empty and filled, but for what the field's line says it holds", async () => {
+    const created = await openPage(LOGIN_PAGE)
+    const session = createCtrlSession(created)
+    const empty = (await session.observe()).state.tree.split('\n')
+    const opened = created.getPage()!
+    await opened.fill('#pw', LOGIN_PW)
+    await opened.locator('#pw').blur()
+    const observation = await session.observe()
+    const { tree } = observation.state
+    const filled = tree.split('\n')
+
+    expect(textLines(tree)).toEqual(['- text "Email"', '- text "Password"'])
+    expect(filled.find((line) => line.startsWith('- link "Forgot password?" '))).toMatch(
+      / url: "#reset"$/,
+    )
+    expect(afterHead(tree, 'button', 'Sign in')).toBe('')
+    const field = empty.findIndex((line) => line.trimStart().startsWith('- textbox "Password"'))
+    expect(empty[field]).toMatch(/ value: withheld, empty$/)
+    expect(filled[field]).toBe(empty[field]!.replace(/ empty$/, ' holds a value'))
+    expect(filled.filter((_, i) => i !== field)).toEqual(empty.filter((_, i) => i !== field))
+    expect(JSON.stringify(observation)).not.toContain(LOGIN_PW)
+  })
+})
+
+describe('a page that prints what a password field holds', () => {
+  it('while a field holds the string the page prints, a longer text line that holds it stays, a text line that is exactly it is not printed, and a button named exactly it is unnamed', async () => {
+    const observation = await observeTypedInto(
+      page(`
+        <p>Demo password: ${PRINTED_PW}</p>
+        <p>${PRINTED_PW}</p>
+        <label>Password <input id="pw" type="password"></label>
+        <button type="button">${PRINTED_PW}</button>`),
+      { '#pw': PRINTED_PW },
+    )
+    const { state } = observation
+
+    expect(textLines(state.tree)).toEqual([
+      `- text "Demo password: ${PRINTED_PW}"`,
+      '- text "Password"',
+    ])
+    expect(onlyOf(state.elements, 'button').name).toBe('')
+  })
+
+  it('with the one-character password a, a hint line and an error line that hold the letter print whole, and the heading loses only its word a', async () => {
+    const observation = await observeTypedInto(
+      page(`
+        <h1>Create a new account</h1>
+        <label for="pw">Password</label> <input id="pw" type="password">
+        <p>At least 8 characters, and a number.</p>
+        <p role="alert">Password is too short</p>
+        <button type="button">Create account</button>`),
+      { '#pw': ONE_CHARACTER_PW },
+    )
+    const { state } = observation
+
+    expect(textLines(state.tree)).toEqual([
+      '- text "Password"',
+      '- text "At least 8 characters, and a number."',
+      '- text "Password is too short"',
+    ])
+    expect(state.elements.map(({ role, name }) => ({ role, name }))).toEqual([
+      { role: 'heading', name: 'Create new account' },
+      { role: 'textbox', name: 'Password' },
+      { role: 'button', name: 'Create account' },
+    ])
+  })
+
+  it('a text input that holds the same string as a password field prints it as its own value', async () => {
+    const { state } = await observeTypedInto(
+      page(`
+        <input id="pw" type="password" aria-label="Password">
+        <input id="copy" type="text" aria-label="Copy">`),
+      { '#pw': SAME_PW, '#copy': SAME_PW },
+    )
+
+    expect(afterHead(state.tree, 'textbox', 'Password')).toMatch(/ value: withheld, holds a value$/)
+    expect(afterHead(state.tree, 'textbox', 'Copy')).toMatch(new RegExp(` value: "${SAME_PW}"$`))
+    expect(one(state.elements, 'textbox', 'Copy').value).toBe(SAME_PW)
   })
 })
