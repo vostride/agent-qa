@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebPlatformAdapter } from '../adapter.js'
 import { readFrame } from '../page/read-frame.js'
-import { RANGES_PAGE, VALUES_PAGE } from './fixtures/tree-pages.js'
+import { BUTTON_INPUTS_PAGE, RANGES_PAGE, VALUES_PAGE } from './fixtures/tree-pages.js'
 
 let adapter: WebPlatformAdapter | undefined
 
@@ -96,6 +96,34 @@ describe("what a field's line says it holds on a real page", () => {
 
     expect(afterHead(tree, 'textbox', 'Email')).toBe(' value: not read')
     expect(tree).not.toContain('alex@example.com')
+  })
+})
+
+describe('what a button input line says on a real page', () => {
+  it('a submit, a reset, a button and an image input, and a submit with the heading role, are named by their label and print no value, and a text field prints its value', async () => {
+    const created = new WebPlatformAdapter()
+    try {
+      await created.setup({ platform: 'web', browser: { name: 'chromium', headless: true } })
+    } catch (error) {
+      throw new Error('Real Chromium required: run `pnpm exec playwright install chromium`', {
+        cause: error,
+      })
+    }
+    adapter = created
+    await created.getPage()!.setContent(BUTTON_INPUTS_PAGE)
+
+    const { tree } = await created.observe()
+
+    for (const [role, name] of [
+      ['button', 'Go'],
+      ['button', 'Clear'],
+      ['button', 'Press'],
+      ['button', 'Pic'],
+      ['heading', 'Send'],
+    ] as const) {
+      expect(afterHead(tree, role, name), name).not.toContain('value:')
+    }
+    expect(afterHead(tree, 'textbox', 'City')).toBe(' value: "Pune"')
   })
 })
 

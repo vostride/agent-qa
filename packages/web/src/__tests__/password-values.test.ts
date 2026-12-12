@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { createCtrlSession, SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
+import { createCtrlSession, rowTextOf, SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import type { CtrlObservation } from '@vostride/agent-qa-ctrl'
-import type { ElementInfo } from '@vostride/agent-qa-schema'
+import type { ElementInfo, ObservedNode } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
 
-// Every password and the declared secret here are made up.
+// Every password, note and declared secret here is made up.
 const TYPED = {
   '#in-cell': 'made-up-cell-pw',
   '#with-hint': 'made-up-hint-pw',
@@ -39,7 +39,7 @@ afterEach(async () => {
   adapter = undefined
 }, 60_000)
 
-async function openPage(): Promise<WebPlatformAdapter> {
+async function openPage(html = PAGE): Promise<WebPlatformAdapter> {
   const created = new WebPlatformAdapter()
   try {
     await created.setup({ platform: 'web', browser: { name: 'chromium', headless: true } })
@@ -49,7 +49,7 @@ async function openPage(): Promise<WebPlatformAdapter> {
     })
   }
   adapter = created
-  await created.getPage()!.setContent(PAGE)
+  await created.getPage()!.setContent(html)
   return created
 }
 
@@ -184,5 +184,245 @@ describe("a password field's line in the tree", () => {
       expect(state.tree).not.toContain(secret)
       expect(state.tree).not.toContain(JSON.stringify(secret).slice(1, -1))
     }
+  })
+})
+
+// What an unnamed element's line says after its head: the role, the ref and the box.
+function afterUnnamedHead(tree: string, role: string): string {
+  const head = new RegExp(
+    `^- ${role}( \\[ref=[^\\]]+\\])?( @\\(-?\\d+,-?\\d+ \\d+x\\d+\\))?(?= (?!")|$)`,
+  )
+  const found = tree.split('\n').filter((line) => head.test(line.trimStart()))
+  if (found.length !== 1) {
+    throw new Error(`expected one unnamed ${role} line, found ${String(found.length)}:\n${tree}`)
+  }
+  return found[0]!.trimStart().replace(head, '')
+}
+
+// Each page holds one shape of a native field the page gave a role that is no field's.
+const page = (body: string): string =>
+  `<!doctype html><html><head><meta charset="utf-8"></head><body><main>${body}</main></body></html>`
+
+const ROLE_PW = 'made-up-named-pw-31'
+const CONTENT_PW = 'made-up-content-pw-32'
+const DROPPED_PW = 'made-up-dropped-pw-33'
+const HEADING_NOTE = 'made-up heading note 34'
+const GENERIC_NOTE = 'made-up generic note 35'
+const GRID_SECRET = 'made-up-grid-token-36'
+const OWNER_PW = 'made-up-owner-pw-37'
+const HEADER_PW = 'made-up-header-pw-38'
+const ROW_PW = 'made-up-row-pw-39'
+
+// Types each value into its field through the page, then observes through a session that masks
+// the declared secrets it is given.
+async function observeTypedInto(
+  html: string,
+  typed: Record<string, string>,
+  secrets: Record<string, string> = {},
+): Promise<CtrlObservation> {
+  const created = await openPage(html)
+  const opened = created.getPage()!
+  for (const [selector, value] of Object.entries(typed)) await opened.fill(selector, value)
+  const redactor = new SecretRedactor(new SecretStore(secrets))
+  return createCtrlSession(created).observe({ secretRedactor: redactor })
+}
+
+function onlyOf(elements: readonly ElementInfo[], role: string): ElementInfo {
+  const found = elements.filter((element) => element.role === role)
+  if (found.length !== 1) throw new Error(`expected one ${role}, found ${String(found.length)}`)
+  return found[0]!
+}
+
+// Every node of the whole tree, depth first.
+function wholeTreeNodes(nodes: readonly (ObservedNode | string)[]): ObservedNode[] {
+  return nodes.flatMap((node) =>
+    typeof node === 'string' ? [] : [node, ...wholeTreeNodes(node.children ?? [])])
+}
+
+// The names, texts and text runs of an observation's state.
+function namesTextsAndRuns(state: CtrlObservation['state']): string {
+  return JSON.stringify({
+    names: state.elements.map((element) => element.name),
+    texts: state.elements.map((element) => element.text),
+    runs: state.textRuns,
+  })
+}
+
+const NAMED_FROM_CONTENT_ROLES = [
+  'button',
+  'link',
+  'heading',
+  'tab',
+  'option',
+  'cell',
+  'gridcell',
+  'checkbox',
+  'menuitem',
+  'treeitem',
+  'switch',
+]
+
+describe('a native field that carries another role', () => {
+  for (const role of NAMED_FROM_CONTENT_ROLES) {
+    it(`an unnamed password input with the ${role} role is unnamed, its line says only that it holds a value, and its password is in no string of the observation`, async () => {
+      const observation = await observeTypedInto(
+        page(`<input id="pw" type="password" role="${role}">`),
+        { '#pw': ROLE_PW },
+      )
+      const { state } = observation
+
+      expect(onlyOf(state.elements, role).name).toBe('')
+      expect(afterUnnamedHead(state.tree, role)).toMatch(/ value: withheld, holds a value$/)
+      expect(JSON.stringify(observation)).not.toContain(ROLE_PW)
+    })
+  }
+
+  it('a password input with the region role and a name, or with the dialog, listitem or article role, holds no text and its line prints none', async () => {
+    const observation = await observeTypedInto(
+      page(`
+        <input id="region" type="password" role="region" aria-label="Reg">
+        <input id="dialog" type="password" role="dialog">
+        <input id="listitem" type="password" role="listitem">
+        <input id="article" type="password" role="article">`),
+      {
+        '#region': CONTENT_PW,
+        '#dialog': CONTENT_PW,
+        '#listitem': CONTENT_PW,
+        '#article': CONTENT_PW,
+      },
+    )
+    const { state } = observation
+
+    for (const [role, name] of [
+      ['region', 'Reg'],
+      ['dialog', ''],
+      ['listitem', ''],
+      ['article', ''],
+    ] as const) {
+      expect(one(state.elements, role, name).text, role).toBeUndefined()
+      const line =
+        name === '' ? afterUnnamedHead(state.tree, role) : afterHead(state.tree, role, name)
+      expect(line, role).not.toContain('text:')
+    }
+    expect(JSON.stringify(observation)).not.toContain(CONTENT_PW)
+  })
+
+  it('a password input with the generic or the status role is no element, no text line and no run, and its whole-tree node holds no text and reads withheld', async () => {
+    const observation = await observeTypedInto(
+      page(`
+        <p>Before the fields.</p>
+        <input id="generic" type="password" role="generic">
+        <input id="status" type="password" role="status">
+        <button type="button">Go</button>`),
+      { '#generic': DROPPED_PW, '#status': DROPPED_PW },
+    )
+    const { state } = observation
+
+    expect(state.elements.map((element) => element.role)).toEqual(['button'])
+    expect(state.textRuns?.map((run) => run.text)).toEqual(['Before the fields.'])
+    expect(
+      state.tree.split('\n').filter((line) => line.trimStart().startsWith('- text ')),
+    ).toEqual(['- text "Before the fields."'])
+    const fields = wholeTreeNodes(observation.fullTree ?? [])
+      .filter((node) => node.read?.attributes?.inputType === 'password')
+    expect(fields.map(({ role, text, read }) => ({
+      role,
+      text,
+      valueStatus: read?.valueStatus,
+      holdsValue: read?.holdsValue,
+    }))).toEqual([
+      { role: 'generic', text: undefined, valueStatus: 'withheld', holdsValue: true },
+      { role: 'status', text: undefined, valueStatus: 'withheld', holdsValue: true },
+    ])
+    expect(JSON.stringify(observation)).not.toContain(DROPPED_PW)
+  })
+
+  it('a textarea with the heading role is not named after its note and prints it only in its value, and one with the generic role prints it nowhere and keeps it in its whole-tree read', async () => {
+    const observation = await observeTypedInto(
+      page(`
+        <textarea id="as-heading" role="heading"></textarea>
+        <textarea id="as-generic" role="generic"></textarea>`),
+      { '#as-heading': HEADING_NOTE, '#as-generic': GENERIC_NOTE },
+    )
+    const { state } = observation
+
+    const heading = onlyOf(state.elements, 'heading')
+    expect(heading.name).toBe('')
+    expect(heading.text).toBeUndefined()
+    expect(heading.value).toBe(HEADING_NOTE)
+    expect(afterUnnamedHead(state.tree, 'heading')).toContain(
+      ` value: ${JSON.stringify(HEADING_NOTE)}`,
+    )
+    expect(state.tree.split(HEADING_NOTE)).toHaveLength(2)
+    expect(state.elements.filter((element) => element.role === 'generic')).toEqual([])
+    expect(state.tree).not.toContain(GENERIC_NOTE)
+    expect(namesTextsAndRuns(state)).not.toContain(HEADING_NOTE)
+    expect(namesTextsAndRuns(state)).not.toContain(GENERIC_NOTE)
+    const generic = wholeTreeNodes(observation.fullTree ?? []).find(
+      (node) => node.role === 'generic' && node.read?.attributes?.tag === 'textarea',
+    )
+    expect(generic?.text).toBeUndefined()
+    expect(generic?.read?.value).toBe(GENERIC_NOTE)
+  })
+
+  it('an unnamed text input with the gridcell role holding a declared secret is not named after it, prints its marker as its value, and the secret is in no string of the observation', async () => {
+    const observation = await observeTypedInto(
+      page('<input id="grid-token" role="gridcell">'),
+      { '#grid-token': GRID_SECRET },
+      { GRID_TOKEN: GRID_SECRET },
+    )
+    const { state } = observation
+
+    const cell = onlyOf(state.elements, 'gridcell')
+    expect(cell.name).toBe('')
+    expect(cell.value).toBe('[secret:GRID_TOKEN]')
+    expect(afterUnnamedHead(state.tree, 'gridcell')).toMatch(/ value: "\[secret:GRID_TOKEN\]"$/)
+    expect(JSON.stringify(observation)).not.toContain(GRID_SECRET)
+  })
+
+  it('a password input with the heading role that owns a status line is not named after its password', async () => {
+    const observation = await observeTypedInto(
+      page(`
+        <input id="owner" type="password" role="heading" aria-owns="strength">
+        <div id="strength" role="status">Strength: weak</div>`),
+      { '#owner': OWNER_PW },
+    )
+
+    expect(onlyOf(observation.state.elements, 'heading').name).not.toContain(OWNER_PW)
+    expect(JSON.stringify(observation)).not.toContain(OWNER_PW)
+  })
+
+  it('a password input with the columnheader role in a table row is in neither the name nor the text of its row', async () => {
+    const observation = await observeTypedInto(
+      page(`
+        <table><tr>
+          <th><input id="header" type="password" role="columnheader"></th><td>Ada</td>
+        </tr></table>`),
+      { '#header': HEADER_PW },
+    )
+
+    const row = onlyOf(observation.state.elements, 'row')
+    expect(row.name).toContain('Ada')
+    expect(row.name).not.toContain(HEADER_PW)
+    expect(row.text ?? '').not.toContain(HEADER_PW)
+    expect(JSON.stringify(observation)).not.toContain(HEADER_PW)
+  })
+
+  it('a list item holding a password input with the generic role and a button: neither its text nor the button row holds the password', async () => {
+    const observation = await observeTypedInto(
+      page(`
+        <ul><li>
+          <input id="in-row" type="password" role="generic"><span>first</span>
+          <button type="button">Go</button>
+        </li></ul>`),
+      { '#in-row': ROW_PW },
+    )
+    const { state } = observation
+
+    expect(onlyOf(state.elements, 'listitem').text ?? '').not.toContain(ROW_PW)
+    const row = rowTextOf(one(state.elements, 'button', 'Go'), state.elements)
+    expect(row).toContain('first')
+    expect(row).not.toContain(ROW_PW)
+    expect(JSON.stringify(observation)).not.toContain(ROW_PW)
   })
 })

@@ -140,3 +140,13 @@ export const SIGN_IN_DIALOG_PAGE = html(`
       <p>Returns are free within a month.</p>
     </article>
   </main>`)
+
+// Inputs whose value is their label: a submit, a reset, a button, an image and a submit given the
+// heading role, beside a text field holding a value.
+export const BUTTON_INPUTS_PAGE = html(`
+  <input type="submit" value="Go">
+  <input type="reset" value="Clear">
+  <input type="button" value="Press">
+  <input type="image" alt="Pic" src="data:," style="width: 40px; height: 20px">
+  <input type="submit" value="Send" role="heading">
+  <label>City <input id="city" value="Pune"></label>`)

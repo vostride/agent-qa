@@ -1427,7 +1427,13 @@ describe('a native text-entry control that carries another role', () => {
     const read = readSnapshotTree(snapshot, facts)
 
     expect(read.nodes).toEqual([
-      { role: 'region', name: 'Reg', valueStatus: 'withheld', holdsValue: true, state: SHOWN_STATE },
+      {
+        role: 'region',
+        name: 'Reg',
+        valueStatus: 'withheld',
+        holdsValue: true,
+        state: SHOWN_STATE,
+      },
       { role: 'listitem', valueStatus: 'withheld', holdsValue: true, state: SHOWN_STATE },
       { role: 'dialog', value: NOTE, state: SHOWN_STATE },
       { role: 'article', value: NOTE, state: SHOWN_STATE },
@@ -1453,7 +1459,12 @@ describe('a native text-entry control that carries another role', () => {
           { role: 'button', name: 'Go', ref: 'e3' },
         ],
       },
-      { role: 'region', name: 'Notes', ref: 'e4', children: [{ role: 'status', ref: 'e5', text: NOTE }] },
+      {
+        role: 'region',
+        name: 'Notes',
+        ref: 'e4',
+        children: [{ role: 'status', ref: 'e5', text: NOTE }],
+      },
       { role: 'generic', ref: 'e6', text: PW },
       { role: 'generic', ref: 'e7', text: NOTE },
     ]
@@ -1496,7 +1507,9 @@ describe('a native text-entry control that carries another role', () => {
       {
         role: 'row',
         ref: 'e1',
-        children: [{ role: 'cell', ref: 'e2', children: [{ role: 'generic', ref: 'e3', text: PW }] }],
+        children: [
+          { role: 'cell', ref: 'e2', children: [{ role: 'generic', ref: 'e3', text: PW }] },
+        ],
       },
       {
         role: 'row',
