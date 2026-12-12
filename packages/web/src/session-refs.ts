@@ -96,6 +96,11 @@ export function createSessionRefs(): SessionRefs {
     remember(nodes, elements, shownElements) {
       const issued = last
       if (issued === undefined) return
+      // Rows are built from names and texts over one structure, so where every name and text
+      // agrees the shown row is the compared row, and each is computed once.
+      const agree = elements.length === shownElements.length
+        && elements.every((element, i) =>
+          element.name === shownElements[i]?.name && element.text === shownElements[i]?.text)
       issued.keys.forEach((key, i) => {
         const nativeRef = issued.nativeRefs[i]
         const frame: string | undefined = issued.frameKeys[i]
@@ -117,7 +122,7 @@ export function createSessionRefs(): SessionRefs {
         }
         const rowText = rowTextOf(element, elements)
         if (rowText !== undefined) entry.rowText = rowText
-        const shownRowText = rowTextOf(shown, shownElements)
+        const shownRowText = agree ? rowText : rowTextOf(shown, shownElements)
         if (shownRowText !== undefined) entry.shownRowText = shownRowText
         entries.set(key, entry)
       })
