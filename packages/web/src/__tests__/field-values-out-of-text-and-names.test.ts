@@ -6,9 +6,11 @@ import type { ElementInfo, ObservedNode } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
 import { observeTree, recaptureTree } from '../observation.js'
 
-// Every password and the declared secret here are made up; no option's or hint's text holds one.
+// Every password, note and the declared secret here are made up; no option's or hint's text holds
+// one.
 const PASSWORD = 'made-up-owned-pw'
 const CARD = 'made-up-card-4417'
+const NOTE = 'made-up heading note 71'
 
 const OWNED_STATUS = `<!doctype html><html><body><main>
   <label for="pw">Password</label>
@@ -41,6 +43,19 @@ const EDITOR_WITH_SECRET = `<!doctype html><html><body><main>
 const EDITOR_IN_DIALOG = `<!doctype html><html><body><main>
   <div role="dialog" aria-label="Compose"><div contenteditable="true"><p>hello</p><p
     >${CARD}</p></div></div>
+</main></body></html>`
+
+const UNNAMED_BUTTON_PASSWORD = `<!doctype html><html><body><main>
+  <input id="pw" type="password" role="button">
+</main></body></html>`
+
+const GENERIC_PASSWORD_IN_ROW = `<!doctype html><html><body><main>
+  <ul><li><input id="pw" type="password" role="generic"><span>first</span>
+    <button type="button">Go</button></li></ul>
+</main></body></html>`
+
+const HEADING_TEXTAREA = `<!doctype html><html><body><main>
+  <textarea id="note" role="heading"></textarea>
 </main></body></html>`
 
 let adapter: WebPlatformAdapter | undefined
@@ -102,6 +117,13 @@ async function expectRecaptureAgrees(page: Page): Promise<void> {
   const observed = shape((await observeTree(page)).comparedNodes)
   expect(observed.length).toBeGreaterThan(0)
   expect(shape((await recaptureTree(page)).nodes)).toEqual(observed)
+}
+
+// The reading the observation shows and the one it compares hold the same nodes in the same order.
+async function expectReadingsAlign(page: Page): Promise<void> {
+  const { nodes, comparedNodes } = await observeTree(page)
+  expect(nodes.length).toBeGreaterThan(0)
+  expect(nodes.map(({ role }) => role)).toEqual(comparedNodes.map(({ role }) => role))
 }
 
 describe("a field's value through the adapter and the session, when the field has an element child", () => {
@@ -187,5 +209,32 @@ describe("a field's value through the adapter and the session, when the field ha
     )
     expect(JSON.stringify(observation.fullTree).includes(CARD)).toBe(false)
     await expectRecaptureAgrees(page)
+  })
+})
+
+describe('a native field that carries another role, before dispatch', () => {
+  it('an unnamed password input with the button role: the re-capture agrees, and the shown reading has the compared nodes in order', async () => {
+    const { observation, page } = await observePage(UNNAMED_BUTTON_PASSWORD, { '#pw': PASSWORD })
+
+    expect(JSON.stringify(observation).includes(PASSWORD)).toBe(false)
+    await expectRecaptureAgrees(page)
+    await expectReadingsAlign(page)
+  })
+
+  it('a password input with the generic role in a list item beside a button: the re-capture agrees, and the shown reading has the compared nodes in order', async () => {
+    const { observation, page } = await observePage(GENERIC_PASSWORD_IN_ROW, { '#pw': PASSWORD })
+
+    expect(JSON.stringify(observation).includes(PASSWORD)).toBe(false)
+    await expectRecaptureAgrees(page)
+    await expectReadingsAlign(page)
+  })
+
+  it('a textarea with the heading role: the re-capture agrees, and the shown reading has the compared nodes in order', async () => {
+    const { observation, page } = await observePage(HEADING_TEXTAREA, { '#note': NOTE })
+
+    const heading = observation.state.elements.filter((element) => element.role === 'heading')
+    expect(heading.map(({ name, value }) => ({ name, value }))).toEqual([{ name: '', value: NOTE }])
+    await expectRecaptureAgrees(page)
+    await expectReadingsAlign(page)
   })
 })
