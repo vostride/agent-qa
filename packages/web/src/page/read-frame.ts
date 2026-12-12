@@ -525,9 +525,10 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
   // autofill off, and the words typed into those are the page's own.
   const normal = (text: string): string =>
     text.replace(/[\u200b\u00ad]/g, '').trim().replace(/\s+/g, ' ')
+  // As in Playwright's own test, an empty content string is no content.
   const hasContent = (el: Element, pseudo: string): boolean => {
     const content = getComputedStyle(el, pseudo).content
-    return content !== 'none' && content !== 'normal' && content !== '""'
+    return content !== '' && content !== 'none' && content !== 'normal' && content !== '""'
   }
   const fields: HTMLInputElement[] = []
   const collect = (el: Element): void => {

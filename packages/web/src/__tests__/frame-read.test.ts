@@ -168,6 +168,26 @@ const TIGHT_FIELDS = page('.starred::after{content:"*"}', `
   <input id="agree" type="checkbox">
   <input id="starred" type="password" class="starred">`)
 
+// A password field on a page whose own script makes getComputedStyle answer an empty content for
+// a pseudo-element and the real style otherwise, as an engine that reports no pseudo-element as
+// the empty string would.
+const EMPTY_PSEUDO_CONTENT = page('', `
+  <label>Secret <input id="pw" type="password"></label>
+  <script>
+    const real = window.getComputedStyle
+    window.getComputedStyle = (el, pseudo) => {
+      const style = real.call(window, el, pseudo)
+      if (!pseudo) return style
+      return new Proxy(style, {
+        get: (target, key) => {
+          if (key === 'content') return ''
+          const value = Reflect.get(target, key)
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+      })
+    }
+  </script>`)
+
 const VALUE_ATTRIBUTE = page('', `
   <input id="pw" type="password" value="made-up-attribute-pw">`)
 
@@ -703,6 +723,18 @@ describe("the page read's search for a frame's password values in the strings it
     expect(JSON.stringify(answer)).not.toContain('made-up')
   })
 
+  it("counts an empty content string before or after a field as no content, so the field's value is cut only where it stands as a word", async () => {
+    const tab = await open(EMPTY_PSEUDO_CONTENT)
+    await tab.fill('#pw', 'made-up-empty-content-pw')
+
+    const answer = await searchMain(tab, {
+      names: ['Show made-up-empty-content-pw', 'Show premade-up-empty-content-pw'],
+      texts: ['Your password made-up-empty-content-pw is set'],
+    })
+
+    expect(answer.cleaned).toEqual({ names: [[0, 'Show']], texts: [] })
+  })
+
   it('cuts both what a field holds and its value attribute where the two differ', async () => {
     const tab = await open(VALUE_ATTRIBUTE)
     await tab.fill('#pw', 'made-up-typed-pw')
@@ -733,7 +765,7 @@ describe("the page read's search for a frame's password values in the strings it
     expect(JSON.stringify(answer)).not.toContain('made-up')
   })
 
-  it('finds a value typed with spaces around it, a run of spaces, a tab, a zero-width space, a soft hyphen and a no-break space in the form Playwright prints it', async () => {
+  it('finds a value typed with spaces around it, a run of spaces, a tab, a zero-width space, a soft hyphen and a no-break space in its normalised form: trimmed, each run of whitespace one space, the zero-width space and the soft hyphen removed', async () => {
     const tab = await open(ONE_PASSWORD)
     await tab.fill('#pw', '  made-up\u00a0spaced   value\twith\u200bzero\u00adsoft  ')
 
