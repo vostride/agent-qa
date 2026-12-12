@@ -7,6 +7,7 @@ import {
   BUTTON_HOLDING_A_FIELD_PAGE,
   LONG_ROW_TEXT,
   OWN_TEXT_PAGE,
+  OWNED_LABELS_PAGE,
   SIGN_IN_DIALOG_PAGE,
 } from './fixtures/tree-pages.js'
 import {
@@ -161,6 +162,12 @@ describe("an element's own text", () => {
     expect(lines.some((line) => line.trimStart() === '- text "Unlock"')).toBe(false)
     expect(headingText).toBe(heading + 1)
     expect(indentOf(lines[headingText]!)).toBe(indentOf(lines[heading]!) + 2)
+  })
+
+  it('names a checkbox and a radio by the label each owns through aria-owns', async () => {
+    const tree = (await (await openPage(OWNED_LABELS_PAGE)).observe()).tree
+    expect(afterHead(lineOf(tree, 'checkbox', 'Accept the terms'))).toBe(' [unchecked]')
+    expect(afterHead(lineOf(tree, 'radio', 'Monthly billing'))).toBe(' [unchecked]')
   })
 })
 

@@ -146,6 +146,11 @@ export const BUTTON_HOLDING_A_FIELD_PAGE = html(`
   <button type="button">Unlock <input type="text" aria-label="Pin"></button>
   <h2>Plan details <a href="#compare">compare</a></h2>`)
 
+// A checkbox and a radio, each owning the span after it, its label, through `aria-owns`.
+export const OWNED_LABELS_PAGE = html(`
+  <input type="checkbox" aria-owns="terms"><span id="terms">Accept the terms</span>
+  <input type="radio" aria-owns="billing"><span id="billing">Monthly billing</span>`)
+
 // Inputs whose value is their label: a submit, a reset, a button, an image and a submit given the
 // heading role, beside a text field holding a value.
 export const BUTTON_INPUTS_PAGE = html(`

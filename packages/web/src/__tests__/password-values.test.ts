@@ -4,7 +4,7 @@ import type { CtrlObservation } from '@vostride/agent-qa-ctrl'
 import type { ElementInfo, ObservedNode } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
 
-// Every password, note and declared secret here is made up.
+// Every value typed here, each password, note and declared secret among them, is made up.
 const TYPED = {
   '#in-cell': 'made-up-cell-pw',
   '#with-hint': 'made-up-hint-pw',
@@ -441,5 +441,76 @@ describe('a native field that carries another role', () => {
     expect(row).toContain('first')
     expect(row).not.toContain(ROW_PW)
     expect(JSON.stringify(observation)).not.toContain(ROW_PW)
+  })
+})
+
+const HOST_PW = 'made-up-host-pw-41'
+const WRAPPER_PW = 'made-up-wrapper-pw-42'
+const EDITABLE_PW = 'made-up-editable-pw-43'
+
+// A sign-up field's label, its password input, its help line and its error line.
+const FIELD_PARTS =
+  '<label for="pw">Password</label><div><input id="pw" type="password"></div>' +
+  '<div>At least 8 characters</div><div role="alert">Password is too short</div>'
+
+// The field rendered into the open shadow root of a custom element whose host carries the token.
+const HOSTED_FIELD_PAGE = page(`
+  <p>Create your account</p>
+  <x-field autocomplete="new-password"></x-field>
+  <button type="button">Continue</button>
+  <script>
+    customElements.define('x-field', class extends HTMLElement {
+      connectedCallback() {
+        const root = this.attachShadow({ mode: 'open' })
+        root.innerHTML = '<style>:host{display:block}</style>${FIELD_PARTS}'
+      }
+    })
+  </script>`)
+
+const WRAPPED_FIELD_PAGE = page(`
+  <p>Create your account</p>
+  <div autocomplete="new-password">${FIELD_PARTS}</div>
+  <button type="button">Continue</button>`)
+
+const EDITABLE_PAGE = page(`
+  <p>Before</p>
+  <div id="editable" contenteditable autocomplete="current-password" style="min-height:20px"></div>
+  <button type="button">Go</button>`)
+
+function textLines(tree: string): string[] {
+  return tree
+    .split('\n')
+    .map((line) => line.trimStart())
+    .filter((line) => line.startsWith('- text '))
+}
+
+describe('an element that carries a password token', () => {
+  for (const [shape, html, typed] of [
+    ['a custom element whose host', HOSTED_FIELD_PAGE, HOST_PW],
+    ['a plain wrapper that', WRAPPED_FIELD_PAGE, WRAPPER_PW],
+  ] as const) {
+    it(`${shape} carries the token keeps the label, the help line and the error line under it in the tree, and the field's line says only that it holds a value`, async () => {
+      const observation = await observeTypedInto(html, { '#pw': typed })
+      const { state } = observation
+
+      expect(textLines(state.tree)).toEqual(
+        expect.arrayContaining([
+          '- text "Password"',
+          '- text "At least 8 characters"',
+          '- text "Password is too short"',
+        ]),
+      )
+      expect(afterHead(state.tree, 'textbox', 'Password')).toMatch(
+        /^( \[focused\])? value: withheld, holds a value$/,
+      )
+      expect(JSON.stringify(observation)).not.toContain(typed)
+    })
+  }
+
+  it('what is typed into an editable element that carries the token and no role is in no string of the observation', async () => {
+    const observation = await observeTypedInto(EDITABLE_PAGE, { '#editable': EDITABLE_PW })
+
+    expect(textLines(observation.state.tree)).toEqual(['- text "Before"'])
+    expect(JSON.stringify(observation)).not.toContain(EDITABLE_PW)
   })
 })
