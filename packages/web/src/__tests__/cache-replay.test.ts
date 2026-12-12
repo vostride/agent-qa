@@ -259,8 +259,11 @@ const PASSWORD_AS_BUTTON_PAGE = `<!doctype html><html><head><script>window.__cli
   <button type="button" onclick="window.__clicks.push('Continue')">Continue</button>
 </body></html>`
 
-async function openWithPassword(password: string): Promise<WebPlatformAdapter> {
-  const web = await open(PASSWORD_AS_BUTTON_PAGE)
+async function openWithPassword(
+  password: string,
+  html = PASSWORD_AS_BUTTON_PAGE,
+): Promise<WebPlatformAdapter> {
+  const web = await open(html)
   await web.getPage()!.fill('#pw', password)
   return web
 }
@@ -272,8 +275,9 @@ async function clickStep(
   password: string,
   instruction: string,
   turn: ScriptedTurn,
+  html = PASSWORD_AS_BUTTON_PAGE,
 ) {
-  const web = await openWithPassword(password)
+  const web = await openWithPassword(password, html)
   const planner = scriptedPlanner([turn])
   const run = await runScriptedStep({
     adapter: web,
@@ -286,9 +290,12 @@ async function clickStep(
   return { run, planner, clicks: await pageClicks(web) }
 }
 
-function storedHoldsAPassword(cache: MemoryCache): boolean {
+function storedHoldsAPassword(
+  cache: MemoryCache,
+  passwords: readonly string[] = PASSWORDS,
+): boolean {
   const stored = JSON.stringify([...cache.store.values()])
-  return PASSWORDS.some((password) => stored.includes(password))
+  return passwords.some((password) => stored.includes(password))
 }
 
 describe('a native field that carries another role keeps its value out of the identity hash and the cached step', () => {
@@ -347,4 +354,93 @@ describe('a native field that carries another role keeps its value out of the id
     expect(cache.store.get(cache.sets[0])?.groundedLocator).toEqual([{ role: 'button', name: '' }])
     expect(storedHoldsAPassword(cache)).toBe(false)
   }, 90_000)
+})
+
+const NAMING_PASSWORDS = ['made-up-pw-first-63', 'made-up-pw-second-64'] as const
+
+const passwordPage = (body: string): string =>
+  `<!doctype html><html><head><script>window.__clicks = []</script></head><body>${body}</body></html>`
+
+// A button labelled by a password field with aria-labelledby, which Playwright names with what the
+// field holds.
+const LABELLED_BY_PASSWORD_PAGE = passwordPage(`
+  <input id="pw" type="password" aria-label="Password">
+  <button type="button" aria-labelledby="pw" onclick="window.__clicks.push('Go')">Go</button>`)
+
+// Pages on which Playwright writes what a password field holds into a name: the shape and its page.
+const PASSWORD_IN_A_NAME_PAGES = [
+  ['a button labelled by the field', LABELLED_BY_PASSWORD_PAGE],
+  [
+    'a checkbox whose label holds the field',
+    passwordPage(`
+      <label for="cb">I agree <input id="pw" type="password"> here</label>
+      <input type="checkbox" id="cb">`),
+  ],
+  [
+    'a gridcell-role password input drawn tightly inside a table cell',
+    passwordPage(
+      '<table role="presentation" style="border-collapse:collapse"><tr><td style="padding:0">' +
+        '<input id="pw" type="password" role="gridcell" style="display:block"></td></tr></table>',
+    ),
+  ],
+  [
+    'a table that takes no pointer input with the field in a cell',
+    passwordPage(`
+      <table style="pointer-events: none"><tr>
+        <td>Password</td><td><input id="pw" type="password"></td>
+      </tr></table>`),
+  ],
+] as const
+
+describe('a password field whose value reached a name keeps it out of the identity hash and the cached step', () => {
+  for (const [shape, html] of PASSWORD_IN_A_NAME_PAGES) {
+    it(`on a page with ${shape}, the field empty and two passwords give one identity hash`, async () => {
+      const web = await open(html)
+      const hashes: string[] = []
+      for (const password of ['', ...NAMING_PASSWORDS]) {
+        await web.getPage()!.setContent(html)
+        if (password !== '') await web.getPage()!.fill('#pw', password)
+        hashes.push(screenIdentityHash(await web.observe()))
+      }
+
+      expect(hashes).toEqual([hashes[0], hashes[0], hashes[0]])
+    }, 90_000)
+  }
+
+  it('a click on a button labelled by a password field, stored with one password, is replayed from the cache with another, and the stored entry holds neither', async () => {
+    const cache = memoryCache()
+    const stored = await clickStep(
+      cache,
+      NAMING_PASSWORDS[0],
+      'Go',
+      (screen) => act(
+        {
+          type: 'click',
+          ref: refFor(screen, 'button', 'Go'),
+          target: { role: 'button', name: 'Go' },
+        },
+        true,
+        'Go',
+      ),
+      LABELLED_BY_PASSWORD_PAGE,
+    )
+    expect(stored.clicks).toEqual(['Go'])
+    expect(cache.sets).toHaveLength(1)
+    expect(cache.store.get(cache.sets[0])?.groundedLocator).toEqual([
+      { role: 'button', name: 'Go' },
+    ])
+
+    const replayed = await clickStep(
+      cache,
+      NAMING_PASSWORDS[1],
+      'Go',
+      () => giveUp('Go is not on the page'),
+      LABELLED_BY_PASSWORD_PAGE,
+    )
+    expect(cache.gets.at(-1)).toEqual({ key: cache.sets[0], hit: true })
+    expect(replayed.planner.calls).toBe(0)
+    expect(replayed.clicks).toEqual(['Go'])
+    expect(replayed.run.result.evidence?.cacheStatus).toBe('hit')
+    expect(storedHoldsAPassword(cache, NAMING_PASSWORDS)).toBe(false)
+  }, 120_000)
 })
