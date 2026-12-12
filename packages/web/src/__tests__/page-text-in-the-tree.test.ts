@@ -3,7 +3,12 @@ import { ROW_CONTAINER_ROLES } from '@vostride/agent-qa-ctrl'
 import type { PlannerConfig } from '@vostride/agent-qa-runner'
 import type { ScreenState } from '@vostride/agent-qa-schema'
 import { WebPlatformAdapter } from '../adapter.js'
-import { LONG_ROW_TEXT, OWN_TEXT_PAGE, SIGN_IN_DIALOG_PAGE } from './fixtures/tree-pages.js'
+import {
+  BUTTON_HOLDING_A_FIELD_PAGE,
+  LONG_ROW_TEXT,
+  OWN_TEXT_PAGE,
+  SIGN_IN_DIALOG_PAGE,
+} from './fixtures/tree-pages.js'
 import {
   giveUp,
   runScriptedStep,
@@ -141,6 +146,21 @@ describe("an element's own text", () => {
   it('prints no text on a button named from its content', async () => {
     const tree = await ownTextTree()
     expect(afterHead(lineOf(tree, 'button', 'Continue'))).toBe('')
+  })
+
+  it('prints the words of a button that holds a field once, in its name, and the text of a heading that differs from its name', async () => {
+    const lines = (await (await openPage(BUTTON_HOLDING_A_FIELD_PAGE)).observe()).tree.split('\n')
+    const button = lineIndex(lines, 'button', 'Unlock')
+    const field = lineIndex(lines, 'textbox', 'Pin')
+    const heading = lineIndex(lines, 'heading', 'Plan details compare')
+    const headingText = textLineIndex(lines, 'Plan details')
+
+    expect(afterHead(lines[button]!.trimStart())).toBe('')
+    expect(field).toBe(button + 1)
+    expect(indentOf(lines[field]!)).toBe(indentOf(lines[button]!) + 2)
+    expect(lines.some((line) => line.trimStart() === '- text "Unlock"')).toBe(false)
+    expect(headingText).toBe(heading + 1)
+    expect(indentOf(lines[headingText]!)).toBe(indentOf(lines[heading]!) + 2)
   })
 })
 

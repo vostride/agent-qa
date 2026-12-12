@@ -141,6 +141,11 @@ export const SIGN_IN_DIALOG_PAGE = html(`
     </article>
   </main>`)
 
+// A button named from its word that holds an empty text field, and a heading that holds a link.
+export const BUTTON_HOLDING_A_FIELD_PAGE = html(`
+  <button type="button">Unlock <input type="text" aria-label="Pin"></button>
+  <h2>Plan details <a href="#compare">compare</a></h2>`)
+
 // Inputs whose value is their label: a submit, a reset, a button, an image and a submit given the
 // heading role, beside a text field holding a value.
 export const BUTTON_INPUTS_PAGE = html(`
