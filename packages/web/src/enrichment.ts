@@ -175,8 +175,28 @@ function factsOf(record: object): NodeFacts {
   return facts
 }
 
+const WHITESPACE = /\s/
+
+// Whether `shown` is `handed` with characters removed, in order, each run of whitespace in
+// `handed` read as one space. One pass over the two strings.
+function isCutOf(handed: string, shown: string): boolean {
+  let at = 0
+  for (let i = 0; i < handed.length && at < shown.length; i++) {
+    if (WHITESPACE.test(handed[i])) {
+      while (i + 1 < handed.length && WHITESPACE.test(handed[i + 1])) i++
+      if (shown[at] === ' ') at++
+    } else if (handed[i] === shown[at]) {
+      at++
+    }
+  }
+  return at === shown.length
+}
+
 // The read's answer for the strings it was handed, narrowed pair by pair: the index of a handed
-// string and a string. Anything else is dropped.
+// string and that string with characters removed, in order, where a run of whitespace in the
+// handed string may stand as one space, which is every form the search answers with. The read
+// runs in the page's own world, so any other answer is dropped and its string stays as handed: a
+// page cannot rewrite a name or a text through the answer. A kept answer is stored as it came.
 function cleanedOf(answer: unknown, frame: SnapshotFrame): CleanedStrings | undefined {
   if (typeof answer !== 'object' || answer === null) return undefined
   const pairsOf = (list: unknown, handed: readonly string[] = []): Map<string, string> => {
@@ -188,7 +208,7 @@ function cleanedOf(answer: unknown, frame: SnapshotFrame): CleanedStrings | unde
       const shown: unknown = pair[1]
       if (typeof index !== 'number' || typeof shown !== 'string') continue
       if (Number.isInteger(index) && index >= 0 && index < handed.length) {
-        strings.set(handed[index], shown)
+        if (isCutOf(handed[index], shown)) strings.set(handed[index], shown)
       }
     }
     return strings

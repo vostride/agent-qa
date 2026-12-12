@@ -333,6 +333,78 @@ describe('one page read per frame, and one more call, a lookup by its own ref, f
     }
   })
 
+  it('drops an answer that is not the handed string with characters removed: a longer string, an unrelated one, a reordered one and one with a line break put in, and keeps one that is', async () => {
+    context = await browser.newContext()
+    const tab = await context.newPage()
+    const box = { x: 0, y: 0, width: 10, height: 10 }
+    const [first, second] = ['made-up-first', 'made-up-second']
+    const frame: SnapshotFrame = {
+      key: '',
+      nodes: [{ key: 'a', role: 'button', box }],
+      names: [`${first} ${second}`, `Show ${TYPED_PASSWORD}`],
+    }
+    const answers: [number, string][] = [
+      [0, `${first} ${second} made-up-third`],
+      [0, 'made-up-unrelated'],
+      [0, `${second} ${first}`],
+      [0, `${first}\n${second}`],
+      [1, 'Show'],
+    ]
+    const evaluate = vi.spyOn(tab, 'evaluate')
+    for (const pair of answers) {
+      evaluate.mockResolvedValueOnce({
+        records: [{ tag: 'button', password: false }],
+        generation: 7,
+        cleaned: { names: [pair], texts: [] },
+      })
+    }
+
+    const reads: Awaited<ReturnType<typeof readFrames>>[] = []
+    while (reads.length < answers.length) reads.push(await readFrames(tab, [frame], BOUND))
+
+    expect(reads.map((read) => [...read.cleaned])).toEqual([
+      [],
+      [],
+      [],
+      [],
+      [['', { names: new Map([[`Show ${TYPED_PASSWORD}`, 'Show']]), texts: new Map() }]],
+    ])
+  })
+
+  it('keeps each form the search answers with: a cut in the middle with one space left, a cut at either edge, a string cut to nothing, a zero-width space and a soft hyphen removed, and a run of whitespace made one space', async () => {
+    context = await browser.newContext()
+    const tab = await context.newPage()
+    const box = { x: 0, y: 0, width: 10, height: 10 }
+    // Each string beside what the page function answers for it while the field holds the password
+    // and Playwright joins the field to its neighbours with no space.
+    const names: [string, string][] = [
+      [`Show ${TYPED_PASSWORD} here`, 'Show here'],
+      [`${TYPED_PASSWORD} hidden`, 'hidden'],
+      [`Show ${TYPED_PASSWORD}`, 'Show'],
+      [`Show \u{200b}${TYPED_PASSWORD}\u{00ad} here`, 'Show here'],
+      [`Show\t${TYPED_PASSWORD}  here`, 'Show here'],
+    ]
+    const texts: [string, string][] = [[TYPED_PASSWORD, '']]
+    const frame: SnapshotFrame = {
+      key: '',
+      nodes: [{ key: 'a', role: 'button', box }],
+      names: names.map(([handed]) => handed),
+      texts: texts.map(([handed]) => handed),
+    }
+    vi.spyOn(tab, 'evaluate').mockResolvedValue({
+      records: [{ tag: 'button', password: false }],
+      generation: 7,
+      cleaned: {
+        names: names.map(([, answer], i) => [i, answer]),
+        texts: texts.map(([, answer], i) => [i, answer]),
+      },
+    })
+
+    const read = await readFrames(tab, [frame], BOUND)
+
+    expect([...read.cleaned]).toEqual([['', { names: new Map(names), texts: new Map(texts) }]])
+  })
+
   it('says for each frame how many nodes it had and how many were matched', async () => {
     const tab = await open('frames')
     const frames = await framesOf(tab)
