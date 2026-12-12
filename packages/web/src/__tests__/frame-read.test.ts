@@ -62,6 +62,16 @@ const TOKEN_FIELDS = page('', `
   <select id="token-select" aria-label="Token select" autocomplete="new-password"><option>made-up first choice</option><option>made-up second choice</option></select>
   <div role="textbox" aria-label="Token textbox" autocomplete="current-password">made-up-built-field-text</div>`)
 
+// An input of each type that holds nothing typed, each with a password token.
+const UNTYPED_WITH_TOKEN = page('', `
+  <label><input type="checkbox" data-testid="Token checkbox" autocomplete="new-password"> Remember me</label>
+  <label><input type="radio" data-testid="Token radio" autocomplete="current-password"> Pick me</label>
+  <input type="file" data-testid="Token file" aria-label="Upload" autocomplete="new-password">
+  <input type="submit" data-testid="Token submit" value="Send" autocomplete="current-password">
+  <input type="button" data-testid="Token button" value="Press" autocomplete="new-password">
+  <input type="reset" data-testid="Token reset" value="Clear" autocomplete="current-password">
+  <input type="image" data-testid="Token image" alt="Go" autocomplete="new-password" style="width:40px;height:20px">`)
+
 const FLAGS = page('', `
   <label><input type="checkbox" checked> Native on</label>
   <label><input type="checkbox" id="mixed"> Native mixed</label>
@@ -510,6 +520,18 @@ describe('the page read of one frame', () => {
     expect(pick(recordOf(read, 'combobox', 'Token select'), VALUE_KEYS)).toEqual(withheld)
     expect(pick(recordOf(read, 'textbox', 'Token textbox'), VALUE_KEYS)).toEqual(withheld)
     expect(JSON.stringify(read.records)).not.toContain('made-up')
+  })
+
+  it('makes no password field of an input that holds nothing typed, whatever password token it carries, and looks for no value of one', async () => {
+    const tab = await open(UNTYPED_WITH_TOKEN)
+
+    const read = await readMain(tab, await nodesOf(tab), { names: ['Turn on'], texts: ['on'] })
+
+    for (const type of ['checkbox', 'radio', 'file', 'submit', 'button', 'reset', 'image']) {
+      const record = recordWithTestId(read, `Token ${type}`)
+      expect(pick(record, ['password', 'holdsValue']), type).toEqual({ password: false })
+    }
+    expect(read.cleaned).toBeUndefined()
   })
 
   it('gives the flags as the page has them: native checkbox, ARIA attributes as written or null, an option and a summary of a details', async () => {

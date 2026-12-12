@@ -529,6 +529,19 @@ describe('an element that carries a password token', () => {
     expect(textLines(observation.state.tree)).toEqual(['- text "Before"'])
     expect(JSON.stringify(observation)).not.toContain(EDITABLE_PW)
   })
+
+  it('a checkbox that carries the token prints no withheld value, and the button and the text line that hold its default value print whole', async () => {
+    const { state } = await observeTypedInto(
+      page(`
+        <label><input type="checkbox" autocomplete="new-password"> Remember me</label>
+        <button type="button">Turn on</button><p>on</p>`),
+      {},
+    )
+
+    expect(afterHead(state.tree, 'checkbox', 'Remember me')).toBe(' [unchecked]')
+    expect(afterHead(state.tree, 'button', 'Turn on')).toBe('')
+    expect(textLines(state.tree)).toContain('- text "on"')
+  })
 })
 
 const LABELLED_PW = 'made-up-labelled-pw-44'

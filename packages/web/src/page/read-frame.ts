@@ -154,6 +154,8 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     const tokens = (el.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/)
     return tokens.includes('current-password') || tokens.includes('new-password')
   }
+  // Input types that hold nothing typed.
+  const UNTYPED = ['checkbox', 'radio', 'file', 'submit', 'button', 'reset', 'image']
 
   const active = document.activeElement
   const read = (el: Element): FrameRecord => {
@@ -173,12 +175,16 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     const progressValue = progress?.hasAttribute('value') ? String(progress.value) : null
     const autocomplete = (attr('autocomplete') ?? '').split(/\s+/).filter(Boolean)
     // A password token makes a password field only of an element that can hold a value: a host or
-    // a wrapper that carries one holds page text, not what was typed.
-    const canHoldValue = input !== null
+    // a wrapper that carries one holds page text, not what was typed, and an input that holds
+    // nothing typed is no password field either, whatever else it carries.
+    const untyped = input !== null && UNTYPED.includes(input.type)
+    const canHoldValue = !untyped && (
+      input !== null
       || el instanceof HTMLTextAreaElement
       || el instanceof HTMLSelectElement
       || (el instanceof HTMLElement && el.isContentEditable)
       || customField(el)
+    )
     const password = inputType === 'password' || (passwordToken(el) && canHoldValue)
 
     let value: string | undefined
@@ -513,6 +519,7 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
   const joined = new Map<string, boolean>()
   for (const el of order) {
     if (!(el instanceof HTMLInputElement) && !(el instanceof HTMLTextAreaElement)) continue
+    if (el instanceof HTMLInputElement && UNTYPED.includes(el.type)) continue
     if (!(el instanceof HTMLInputElement && el.type === 'password') && !passwordToken(el)) continue
     const tight = styleOf(el).display === 'inline'
       || hasContent(el, '::before')
