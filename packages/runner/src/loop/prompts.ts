@@ -842,11 +842,16 @@ function verifierActionLine(action: Action, beforeState: ScreenState): string {
   return actionDesc
 }
 
-// A screen's text as the prompt shows it, then the plain form of each string its tree prints as JSON.
+// The citation search collapses every run of whitespace, so a line break alone would let a quote run
+// from one part into the next. The unit separator is no whitespace to it, and no quote holds it.
+const SOURCE_PART_SEPARATOR = '\n\u001f\n'
+
+// A screen's text as the prompt shows it, then the plain form of each string its tree prints as JSON,
+// each part kept apart from the next by the separator.
 function screenSource(state: ScreenState, ...shown: string[]): string {
   return [truncateScreenState(state), ...shown, ...plainTreeStrings(state)]
     .filter((part) => part.length > 0)
-    .join('\n')
+    .join(SOURCE_PART_SEPARATOR)
 }
 
 // Rendered with the prompt's own helpers, so a quote copied from the request is found here, and each

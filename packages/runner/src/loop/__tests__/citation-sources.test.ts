@@ -273,6 +273,22 @@ describe('page text the tree prints as a JSON string, cited plainly or as printe
     timestamp: 1700000000000,
     url: 'https://x/notes',
   }).state
+  const CODE = buildScreenState({
+    platform: 'web',
+    nodes: [
+      {
+        role: 'textbox',
+        name: 'Discount',
+        value: 'SAVE10',
+        attributes: { placeholder: 'Enter code' },
+      },
+    ],
+    viewport: { width: 390, height: 844 },
+    scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+    coordSpace: 'viewport',
+    timestamp: 1700000000000,
+    url: 'https://x/checkout',
+  }).state
 
   const CASES = [
     { kind: 'a text with a quote', plain: 'He said "hi"', printed: 'He said \\"hi\\"' },
@@ -281,15 +297,15 @@ describe('page text the tree prints as a JSON string, cited plainly or as printe
   ]
   const SCREENS = ['final-screen', 'start-screen'] as const
 
-  function withRecord(screen: (typeof SCREENS)[number]): CitationSources {
-    const start = screen === 'start-screen' ? HARD : START
-    const final = screen === 'final-screen' ? HARD : FINAL
+  function withRecord(screen: (typeof SCREENS)[number], state = HARD): CitationSources {
+    const start = screen === 'start-screen' ? state : START
+    const final = screen === 'final-screen' ? state : FINAL
     return buildVerifierCitationSources(start, final, FILL, undefined, { ...FILL_RECORD, startScreen: start })
   }
 
-  function withoutRecord(screen: (typeof SCREENS)[number]): CitationSources {
-    const start = screen === 'start-screen' ? HARD : START
-    const final = screen === 'final-screen' ? HARD : FINAL
+  function withoutRecord(screen: (typeof SCREENS)[number], state = HARD): CitationSources {
+    const start = screen === 'start-screen' ? state : START
+    const final = screen === 'final-screen' ? state : FINAL
     return buildVerifierCitationSources(start, final, FILL)
   }
 
@@ -319,6 +335,22 @@ describe('page text the tree prints as a JSON string, cited plainly or as printe
       for (const sources of [withRecord(screen), withoutRecord(screen)]) {
         expectNotCitable(judgeOn(sources, STEP, [{ source: screen, quote: 'He said "bye"' }]))
         expectNotCitable(judgeOn(sources, STEP, [{ source: screen, quote: 'He said \\"bye\\"' }]))
+      }
+    })
+
+    it(`a quote that runs from a placeholder into a value is not found from the ${screen}, and each alone is`, () => {
+      expect(CODE.tree).toContain('placeholder: "Enter code" value: "SAVE10"')
+      for (const sources of [withRecord(screen, CODE), withoutRecord(screen, CODE)]) {
+        expectNotCitable(judgeOn(sources, STEP, [{ source: screen, quote: 'Enter code SAVE10' }]))
+        expectCitable(judgeOn(sources, STEP, [{ source: screen, quote: 'Enter code' }]))
+        expectCitable(judgeOn(sources, STEP, [{ source: screen, quote: 'SAVE10' }]))
+      }
+    })
+
+    it(`a quote that runs from the screen text into its first plain string is not found from the ${screen}`, () => {
+      expect(CODE.tree.endsWith('value: "SAVE10"')).toBe(true)
+      for (const sources of [withRecord(screen, CODE), withoutRecord(screen, CODE)]) {
+        expectNotCitable(judgeOn(sources, STEP, [{ source: screen, quote: '"SAVE10" Enter code' }]))
       }
     })
   }
