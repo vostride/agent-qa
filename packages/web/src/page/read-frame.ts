@@ -21,6 +21,9 @@ export interface ReadFramePayload {
   documentRoot?: boolean
   // What the read stores as the document's token where the native generation read gives none.
   candidate?: number
+  // The frame's names and its text strings, each once, to search for its password fields' values.
+  names?: string[]
+  texts?: string[]
 }
 
 interface ReadOption {
@@ -69,13 +72,18 @@ interface FrameRead {
   // The frame's document: its `performance.timeOrigin`, or where that gives no finite number the
   // token agent-qa keeps on the document; compared for equality only.
   generation: number | null
+  // For each handed string that held a password field's value, its index in its list and the
+  // string without the value; absent when no string changed.
+  cleaned?: { names: [number, string][]; texts: [number, string][] }
 }
 
 // One record per payload node, in order, and null for a node the walk could not match; with a
-// payload that says so, the one record of the element a locator's evaluate hands it. Beside the
-// records, the generation of the document the call ran in. Self-contained, because Playwright
-// sends its source into the frame. A locator's evaluate hands the element first, so the payload is
-// always the last argument.
+// payload that says so, the one record of the element a locator's evaluate hands it, and nothing
+// searched. Beside the records, the generation of the document the call ran in, and, where the
+// payload hands the frame's names and text strings, each of those that held one of the frame's
+// password values without it: no value, no field and no count leaves the page. Self-contained,
+// because Playwright sends its source into the frame. A locator's evaluate hands the element
+// first, so the payload is always the last argument.
 export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePayload]): FrameRead {
   const payload = args.length === 2 ? args[1] : args[0]
   // Through the prototype's getter, so a page that shadows the property cannot make two of its
@@ -142,6 +150,11 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
       && !el.hasAttribute('aria-valuetext')
   }
 
+  const passwordToken = (el: Element): boolean => {
+    const tokens = (el.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/)
+    return tokens.includes('current-password') || tokens.includes('new-password')
+  }
+
   const active = document.activeElement
   const read = (el: Element): FrameRecord => {
     const attr = (name: string): string | null => el.getAttribute(name)
@@ -159,8 +172,6 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     const progress = el instanceof HTMLProgressElement ? el : null
     const progressValue = progress?.hasAttribute('value') ? String(progress.value) : null
     const autocomplete = (attr('autocomplete') ?? '').split(/\s+/).filter(Boolean)
-    const tokens = autocomplete.map((token) => token.toLowerCase())
-    const passwordToken = tokens.includes('current-password') || tokens.includes('new-password')
     // A password token makes a password field only of an element that can hold a value: a host or
     // a wrapper that carries one holds page text, not what was typed.
     const canHoldValue = input !== null
@@ -168,7 +179,7 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
       || el instanceof HTMLSelectElement
       || (el instanceof HTMLElement && el.isContentEditable)
       || customField(el)
-    const password = inputType === 'password' || (passwordToken && canHoldValue)
+    const password = inputType === 'password' || (passwordToken(el) && canHoldValue)
 
     let value: string | undefined
     let selectedOptions: ReadOption[] | undefined
@@ -478,5 +489,83 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     if (around.length === 1) matched[i] = order[around[0]]
   })
 
-  return { records: matched.map((el) => (el === null ? null : read(el))), generation }
+  const records = matched.map((el) => (el === null ? null : read(el)))
+  const names = payload.names ?? []
+  const texts = payload.texts ?? []
+  if (names.length === 0 && texts.length === 0) return { records, generation }
+
+  // Each value a password input or textarea of the frame holds or carries in its value attribute,
+  // normalised as Playwright normalises a string, and whether Playwright joins it to what is beside
+  // it with no space: a display that computes inline, or content before or after the field.
+  const normal = (text: string): string =>
+    text.replace(/[\u200b\u00ad]/g, '').trim().replace(/\s+/g, ' ')
+  const hasContent = (el: Element, pseudo: string): boolean => {
+    const content = getComputedStyle(el, pseudo).content
+    return content !== 'none' && content !== 'normal' && content !== '""'
+  }
+  const joined = new Map<string, boolean>()
+  for (const el of order) {
+    if (!(el instanceof HTMLInputElement) && !(el instanceof HTMLTextAreaElement)) continue
+    if (!(el instanceof HTMLInputElement && el.type === 'password') && !passwordToken(el)) continue
+    const tight = styleOf(el).display === 'inline'
+      || hasContent(el, '::before')
+      || hasContent(el, '::after')
+    for (const held of [el.value, el.getAttribute('value') ?? '']) {
+      const value = normal(held)
+      if (value !== '') joined.set(value, joined.get(value) === true || tight)
+    }
+  }
+  if (joined.size === 0) return { records, generation }
+  const values = [...joined].sort(([a], [b]) => b.length - a.length)
+
+  // A field's value reaches a text only as the whole of the field's own text, so a text equal to a
+  // value is withheld whole. It reaches a name with a space or the string's edge on each side, so a
+  // name loses it only there and keeps a longer word that holds it, which spares the page's own
+  // words. A tight field's value is joined to what is beside it, so it is cut wherever it occurs.
+  // The longest value goes first, so a shorter one inside it leaves no fragment of it, and the cuts
+  // repeat until none applies.
+  const cutWords = (text: string, value: string): string => {
+    let kept = ''
+    let from = 0
+    for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + 1)) {
+      const end = at + value.length
+      const word = (at === 0 || text[at - 1] === ' ') && (end === text.length || text[end] === ' ')
+      if (at >= from && word) {
+        kept += text.slice(from, at)
+        from = end
+      }
+    }
+    return kept + text.slice(from)
+  }
+  const clean = (text: string, name: boolean): string | undefined => {
+    let shown = text
+    let cut = false
+    let again = true
+    while (again) {
+      again = false
+      for (const [value, tight] of values) {
+        let next = shown
+        if (tight) next = shown.split(value).join('')
+        else if (name) next = cutWords(shown, value)
+        else if (shown === value) next = ''
+        if (next !== shown) {
+          shown = normal(next)
+          cut = true
+          again = true
+        }
+      }
+    }
+    return cut ? shown : undefined
+  }
+  const changed = (list: string[], name: boolean): [number, string][] => {
+    const pairs: [number, string][] = []
+    list.forEach((text, i) => {
+      const shown = clean(text, name)
+      if (shown !== undefined) pairs.push([i, shown])
+    })
+    return pairs
+  }
+  const cleaned = { names: changed(names, true), texts: changed(texts, false) }
+  if (cleaned.names.length === 0 && cleaned.texts.length === 0) return { records, generation }
+  return { records, generation, cleaned }
 }
