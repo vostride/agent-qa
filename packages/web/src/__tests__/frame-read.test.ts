@@ -28,13 +28,39 @@ const MATCH = page(SAME_BOX + ZERO, `
     r.innerHTML = '<button data-testid="Shadow first">Shadow first</button><slot name="s"></slot><button data-testid="Shadow last">Shadow last</button>'
   </script>`)
 
-// The passwords are made up.
+// Every password and every value a field holds in this file is made up.
 const PASSWORDS = page('', `
   <label>Plain <input type="password" value="made-up-one"></label>
   <label>Shown <input type="text" autocomplete="current-password" value="made-up-two"></label>
   <label>Signup <input type="text" autocomplete="section-signup new-password" value="made-up-three"></label>
   <label>Empty <input type="password"></label>
   <label>Login <input type="text" autocomplete="username" value="ada"></label>`)
+
+// Elements that carry a password token and can hold no value: a wrapper, a web-component host, a
+// section and a list item.
+const TOKEN_HOLDERS = page('', `
+  <div data-testid="Token wrapper" autocomplete="new-password"><label for="wrapped-pw">Wrapped</label> <input id="wrapped-pw" type="password"> <span>At least 8 characters</span></div>
+  <x-field data-testid="Token host" autocomplete="current-password"></x-field>
+  <section data-testid="Token section" aria-label="Account" autocomplete="new-password"><p>Section words</p></section>
+  <ul><li data-testid="Token item" autocomplete="current-password">Item words <button type="button">Go</button></li></ul>
+  <script>
+    customElements.define('x-field', class extends HTMLElement {
+      connectedCallback() {
+        const root = this.attachShadow({ mode: 'open' })
+        root.innerHTML = '<style>:host{display:block}</style><label for="inner">Hosted</label><div><input id="inner" type="password"></div><div>Help line</div><div role="alert">Error line</div>'
+      }
+    })
+  </script>`)
+
+const TOKEN_EDITABLE = page('', `
+  <p>Before</p>
+  <div id="token-editable" data-testid="Token editable" contenteditable autocomplete="current-password" style="min-height:20px"></div>`)
+
+// A textarea, a select and a field built from another element, each with a password token.
+const TOKEN_FIELDS = page('', `
+  <textarea id="token-area" aria-label="Token area" autocomplete="current-password"></textarea>
+  <select id="token-select" aria-label="Token select" autocomplete="new-password"><option>made-up first choice</option><option>made-up second choice</option></select>
+  <div role="textbox" aria-label="Token textbox" autocomplete="current-password">made-up-built-field-text</div>`)
 
 const FLAGS = page('', `
   <label><input type="checkbox" checked> Native on</label>
@@ -164,6 +190,13 @@ function onlyRecordOf(read: Read, role: string): FrameRecord | null {
   const at = read.nodes.flatMap((node, i) => (node.role === role ? [i] : []))
   expect(at, role).toHaveLength(1)
   return read.records[at[0]]
+}
+
+// The one record the page read gave the element with this test id.
+function recordWithTestId(read: Read, testId: string): FrameRecord {
+  const found = read.records.filter((record): record is FrameRecord => record?.testId === testId)
+  expect(found, testId).toHaveLength(1)
+  return found[0]
 }
 
 const VALUE_KEYS = [
@@ -312,6 +345,43 @@ describe('the page read of one frame', () => {
       value: 'ada',
       password: false,
     })
+    expect(JSON.stringify(read.records)).not.toContain('made-up')
+  })
+
+  it('makes no password field of a wrapper, a web-component host, a section or a list item that carries a password token, since none can hold a value', async () => {
+    const tab = await open(TOKEN_HOLDERS)
+
+    const read = await readMain(tab, await nodesOf(tab))
+
+    for (const testId of ['Token wrapper', 'Token host', 'Token section', 'Token item']) {
+      expect(pick(recordWithTestId(read, testId), VALUE_KEYS), testId).toEqual({ password: false })
+    }
+  })
+
+  it('keeps an editable element that carries a password token a password field: its record says only that it holds what was typed', async () => {
+    const tab = await open(TOKEN_EDITABLE)
+    await tab.fill('#token-editable', 'made-up-editable-pw')
+
+    const read = await readMain(tab, await nodesOf(tab))
+
+    expect(pick(recordWithTestId(read, 'Token editable'), VALUE_KEYS)).toEqual({
+      password: true,
+      holdsValue: true,
+    })
+    expect(JSON.stringify(read.records)).not.toContain('made-up')
+  })
+
+  it('keeps a textarea, a select and a field built from another element that carry a password token password fields, whose records give neither a value nor a chosen option', async () => {
+    const tab = await open(TOKEN_FIELDS)
+    await tab.fill('#token-area', 'made-up-area-pw')
+    await tab.selectOption('#token-select', 'made-up second choice')
+
+    const read = await readMain(tab, await nodesOf(tab))
+
+    const withheld = { password: true, holdsValue: true }
+    expect(pick(recordOf(read, 'textbox', 'Token area'), VALUE_KEYS)).toEqual(withheld)
+    expect(pick(recordOf(read, 'combobox', 'Token select'), VALUE_KEYS)).toEqual(withheld)
+    expect(pick(recordOf(read, 'textbox', 'Token textbox'), VALUE_KEYS)).toEqual(withheld)
     expect(JSON.stringify(read.records)).not.toContain('made-up')
   })
 

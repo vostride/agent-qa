@@ -298,11 +298,16 @@ function isButtonInput(facts: NodeFacts): boolean {
   return facts.tag === 'input' && BUTTON_INPUT_TYPES.has(facts.inputType ?? '')
 }
 
+// Input types that hold nothing typed: the page read gives them no value.
+const UNTYPED_INPUT_TYPES = new Set(['checkbox', 'radio', 'file'])
+
 // A control a person types into, whatever role the page gave it: a password field on any tag, a
-// textarea, or an input that is no button. A checkbox, a radio and a file input are in, and have
-// no text for the rule to hold back.
+// textarea, or an input that is no button. A checkbox, a radio and a file input are no text-entry
+// controls, even with a password token: they hold nothing typed, and the text under one, such as
+// a label it owns through aria-owns, is page text that names it.
 function isNativeTextEntry(facts: NodeFacts | undefined): boolean {
   if (facts === undefined) return false
+  if (facts.tag === 'input' && UNTYPED_INPUT_TYPES.has(facts.inputType ?? '')) return false
   if (facts.password === true || facts.tag === 'textarea') return true
   return facts.tag === 'input' && !isButtonInput(facts)
 }

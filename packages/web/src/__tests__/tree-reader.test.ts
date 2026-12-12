@@ -1662,6 +1662,50 @@ describe('a native text-entry control that carries another role', () => {
     ])
   })
 
+  it('a checkbox, a radio and a file input are no text-entry controls: each is named by the string under it', () => {
+    const snapshot = [
+      { role: 'checkbox', ref: 'e1', children: ['Accept the terms'] },
+      { role: 'radio', ref: 'e2', children: ['Monthly billing'] },
+      { role: 'button', ref: 'e3', children: ['Upload a photo'] },
+    ]
+    const toggle = { checked: false, indeterminate: false }
+    const facts = new Map<string, NodeFacts>([
+      ['0', { ...READ, ...toggle, tag: 'input', inputType: 'checkbox' }],
+      ['1', { ...READ, ...toggle, tag: 'input', inputType: 'radio' }],
+      ['2', { ...READ, tag: 'input', inputType: 'file' }],
+    ])
+
+    const read = readSnapshotTree(snapshot, facts)
+
+    expect(read.nodes.map(({ role, name }) => ({ role, name }))).toEqual([
+      { role: 'checkbox', name: 'Accept the terms' },
+      { role: 'radio', name: 'Monthly billing' },
+      { role: 'button', name: 'Upload a photo' },
+    ])
+  })
+
+  it('the strings under a web-component host that is no password field are text runs', () => {
+    const snapshot = [
+      {
+        role: 'generic',
+        ref: 'e1',
+        children: [
+          'Password',
+          { role: 'textbox', name: 'Password', ref: 'e2' },
+          'At least 8 characters',
+        ],
+      },
+    ]
+    const facts = new Map<string, NodeFacts>([
+      ['0', { ...READ, tag: 'x-field' }],
+      ['0.1', PASSWORD_INPUT],
+    ])
+
+    const read = readSnapshotTree(snapshot, facts)
+
+    expect(read.textRuns.map((run) => run.text)).toEqual(['Password', 'At least 8 characters'])
+  })
+
   it('the reading with the facts and the one without have the same length, roles, parents, native refs and frame keys', () => {
     const snapshot = [
       { role: 'button', ref: 'e1', text: PW },

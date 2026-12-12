@@ -160,9 +160,15 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     const progressValue = progress?.hasAttribute('value') ? String(progress.value) : null
     const autocomplete = (attr('autocomplete') ?? '').split(/\s+/).filter(Boolean)
     const tokens = autocomplete.map((token) => token.toLowerCase())
-    const password = inputType === 'password'
-      || tokens.includes('current-password')
-      || tokens.includes('new-password')
+    const passwordToken = tokens.includes('current-password') || tokens.includes('new-password')
+    // A password token makes a password field only of an element that can hold a value: a host or
+    // a wrapper that carries one holds page text, not what was typed.
+    const canHoldValue = input !== null
+      || el instanceof HTMLTextAreaElement
+      || el instanceof HTMLSelectElement
+      || (el instanceof HTMLElement && el.isContentEditable)
+      || customField(el)
+    const password = inputType === 'password' || (passwordToken && canHoldValue)
 
     let value: string | undefined
     let selectedOptions: ReadOption[] | undefined
