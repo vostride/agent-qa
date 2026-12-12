@@ -942,6 +942,106 @@ describe('a password field in a shadow root and in a frame', () => {
   })
 })
 
+const OUTSIDE_BODY_PW = 'made-up-outside-body-pw-59'
+const MOVED_PW = 'made-up-moved-pw-60'
+const MOVED_PIN = 'made-up-moved-pin-61'
+const OWNING_PW = 'made-up-owning-pw-62'
+const OWNED_HINT = 'made-up owned hint 63'
+
+// A frame whose own script appends a password input to its document element, outside its body,
+// and whose button is labelled by itself and that field.
+const OUTSIDE_BODY_FRAME = page(`
+  <p>Unlock the vault</p>
+  <button type="button" id="show" aria-labelledby="show pw">Show</button>
+  <script>
+    const field = document.createElement('input')
+    field.type = 'password'
+    field.id = 'pw'
+    document.documentElement.appendChild(field)
+  </script>`)
+
+// A frame with a place for a field, a button labelled by itself and that field, and a checkbox
+// whose label holds a place for another field between two words.
+const FRAME_WITH_PLACES = page(`
+  <div id="field-place"></div>
+  <button type="button" id="show" aria-labelledby="show pw">Show</button>
+  <label for="cb">Remember <span id="pin-place"></span> PIN</label><input type="checkbox" id="cb">`)
+
+// Once the frame's document has loaded, the host page moves two password inputs it made with its
+// own document into the frame's places. The host keeps the fields it made, as a page's own code
+// does: a script object nothing holds can be collected and made again in the frame, as an instance
+// of the frame's own classes.
+const HOST_THAT_MOVES_FIELDS = page(`
+  <iframe title="Moved" srcdoc="${srcdoc(FRAME_WITH_PLACES)}"></iframe>
+  <script>
+    const made = []
+    document.querySelector('iframe').addEventListener('load', (event) => {
+      const inner = event.target.contentDocument
+      if (inner.getElementById('field-place') === null || inner.getElementById('pw')) return
+      const field = document.createElement('input')
+      field.type = 'password'
+      field.id = 'pw'
+      field.setAttribute('aria-label', 'Password')
+      const pin = document.createElement('input')
+      pin.type = 'password'
+      pin.id = 'pin'
+      made.push(field, pin)
+      inner.getElementById('field-place').appendChild(field)
+      inner.getElementById('pin-place').appendChild(pin)
+    })
+  </script>`)
+
+// A password input with a role that is no field's, at the zero box at the page's origin, which owns
+// a hint through aria-owns.
+const owningField = (role: string) => page(`
+  <input id="pw" type="password" role="${role}" aria-owns="hint" style="${ZERO_BOX_AT_THE_ORIGIN}">
+  <span id="hint">${OWNED_HINT}</span>`)
+
+describe('a password field outside the body, made in another document, or one that owns text', () => {
+  it('a button in an iframe labelled through a password input a script appended to the document element is named by its own text, and the password is in no string of the observation', async () => {
+    const observation = await observeAfter(
+      page(`<iframe title="Vault" srcdoc="${srcdoc(OUTSIDE_BODY_FRAME)}"></iframe>`),
+      (opened) => opened.frameLocator('iframe').locator('#pw').fill(OUTSIDE_BODY_PW),
+    )
+
+    expect(onlyOf(observation.state.elements, 'button').name).toBe('Show')
+    expect(JSON.stringify(observation)).not.toContain(OUTSIDE_BODY_PW)
+  })
+
+  it('password inputs the host page made with its own document and moved into its iframe read withheld, holds a value, the button and the checkbox named through them hold neither password, and neither is in a string of the observation', async () => {
+    const observation = await observeAfter(HOST_THAT_MOVES_FIELDS, async (opened) => {
+      const inside = opened.frameLocator('iframe')
+      await inside.locator('#pw').fill(MOVED_PW)
+      await inside.locator('#pin').fill(MOVED_PIN)
+    })
+    const { state } = observation
+
+    expect(afterHead(state.tree, 'textbox', 'Password')).toMatch(/ value: withheld, holds a value$/)
+    expect(afterUnnamedHead(state.tree, 'textbox')).toMatch(/ value: withheld, holds a value$/)
+    expect(onlyOf(state.elements, 'button').name).toBe('Show')
+    expect(onlyOf(state.elements, 'checkbox').name).toBe('Remember PIN')
+    const serialized = JSON.stringify(observation)
+    expect(serialized).not.toContain(MOVED_PW)
+    expect(serialized).not.toContain(MOVED_PIN)
+  })
+
+  for (const role of ['heading', 'generic', 'region']) {
+    it(`a ${role}-role password input with a zero box at the top left corner of the page that owns a hint through aria-owns puts its password in no string of the observation, and the hint still prints`, async () => {
+      const observation = await observeAfter(owningField(role), typeIntoZeroBox(OWNING_PW))
+
+      expect(JSON.stringify(observation)).not.toContain(OWNING_PW)
+      expect(observation.state.tree).toContain(OWNED_HINT)
+    })
+  }
+
+  it('a heading-role password input with a zero box at the top left corner of the page that owns a hint through aria-owns is named by the hint alone', async () => {
+    const observation = await observeAfter(owningField('heading'), typeIntoZeroBox(OWNING_PW))
+
+    expect(onlyOf(observation.state.elements, 'heading').name).toBe(OWNED_HINT)
+    expect(JSON.stringify(observation)).not.toContain(OWNING_PW)
+  })
+})
+
 const LOGIN_PAGE = page(`
   <h1>Sign in</h1>
   <form>
