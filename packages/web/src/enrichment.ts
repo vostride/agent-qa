@@ -71,6 +71,13 @@ export interface NodeFacts {
   modal?: boolean
 }
 
+// One frame's names and text strings that held a password field's value: each raw string, as the
+// frame's page read was handed it, to the string without the value.
+export interface CleanedStrings {
+  names: ReadonlyMap<string, string>
+  texts: ReadonlyMap<string, string>
+}
+
 interface FrameReadCount {
   nodes: number
   matched: number
