@@ -239,7 +239,6 @@ function wholeTreeNodes(nodes: readonly (ObservedNode | string)[]): ObservedNode
     typeof node === 'string' ? [] : [node, ...wholeTreeNodes(node.children ?? [])])
 }
 
-// The names, texts and text runs of an observation's state.
 function namesTextsAndRuns(state: CtrlObservation['state']): string {
   return JSON.stringify({
     names: state.elements.map((element) => element.name),
