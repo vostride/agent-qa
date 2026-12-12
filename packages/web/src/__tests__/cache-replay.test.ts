@@ -1,4 +1,5 @@
-// `Invoice 947` and `Invoice 946` share a cache key, so the stored name decides the replay.
+// `Invoice 947` and `Invoice 946` share a cache key, so the stored name decides the replay. Every
+// password here is made up.
 
 import { afterEach, describe, expect, it } from 'vitest'
 import type { PlannerConfig } from '@vostride/agent-qa-runner'
@@ -13,7 +14,7 @@ import {
   scriptedPlanner,
   scriptedVerifier,
 } from './fixtures/scripted-loop.js'
-import type { MemoryCache } from './fixtures/scripted-loop.js'
+import type { MemoryCache, ScriptedTurn } from './fixtures/scripted-loop.js'
 
 const LIMITS: PlannerConfig = { maxActions: 30, maxPlanningTurns: 30, previousStepCount: 0 }
 
@@ -247,5 +248,103 @@ describe('a page whose only change is its text or its tabs keeps its identity an
     expect(second.planner.calls).toBe(0)
     expect(second.clicks).toEqual(['Invoice 947'])
     expect(second.run.result.evidence?.cacheStatus).toBe('hit')
+  }, 90_000)
+})
+
+const PASSWORDS = ['made-up-pw-first-61', 'made-up-pw-second-62'] as const
+
+// An unnamed password input the page gave the button role, and a named button.
+const PASSWORD_AS_BUTTON_PAGE = `<!doctype html><html><head><script>window.__clicks = []</script></head><body>
+  <input id="pw" type="password" role="button" onclick="window.__clicks.push('field')">
+  <button type="button" onclick="window.__clicks.push('Continue')">Continue</button>
+</body></html>`
+
+async function openWithPassword(password: string): Promise<WebPlatformAdapter> {
+  const web = await open(PASSWORD_AS_BUTTON_PAGE)
+  await web.getPage()!.fill('#pw', password)
+  return web
+}
+
+const clicked = scriptedVerifier(() => ({ pass: true, reason: 'the click landed' }))
+
+async function clickStep(
+  cache: MemoryCache,
+  password: string,
+  instruction: string,
+  turn: ScriptedTurn,
+) {
+  const web = await openWithPassword(password)
+  const planner = scriptedPlanner([turn])
+  const run = await runScriptedStep({
+    adapter: web,
+    instruction,
+    planner,
+    verifier: clicked,
+    cache,
+    plannerConfig: LIMITS,
+  })
+  return { run, planner, clicks: await pageClicks(web) }
+}
+
+function storedHoldsAPassword(cache: MemoryCache): boolean {
+  const stored = JSON.stringify([...cache.store.values()])
+  return PASSWORDS.some((password) => stored.includes(password))
+}
+
+describe('a native field that carries another role keeps its value out of the identity hash and the cached step', () => {
+  it('two passwords in an unnamed password input with the button role give one identity hash, and the input is unnamed both times', async () => {
+    const first = await (await openWithPassword(PASSWORDS[0])).observe()
+    const second = await (await openWithPassword(PASSWORDS[1])).observe()
+
+    const unnamed = (state: typeof first) =>
+      state.elements.filter((e) => e.role === 'button' && e.name !== 'Continue').map((e) => e.name)
+    expect(unnamed(first)).toEqual([''])
+    expect(unnamed(second)).toEqual([''])
+    expect(screenIdentityHash(second)).toBe(screenIdentityHash(first))
+  }, 90_000)
+
+  it('a click on the named button stored with one password is replayed from the cache with another, and the stored entry holds neither', async () => {
+    const cache = memoryCache()
+    const instruction = 'Continue'
+    const stored = await clickStep(cache, PASSWORDS[0], instruction, (screen) => act(
+      {
+        type: 'click',
+        ref: refFor(screen, 'button', 'Continue'),
+        target: { role: 'button', name: 'Continue' },
+      },
+      true,
+      'Continue',
+    ))
+    expect(stored.clicks).toEqual(['Continue'])
+    expect(cache.sets).toHaveLength(1)
+
+    const replayed = await clickStep(
+      cache,
+      PASSWORDS[1],
+      instruction,
+      () => giveUp('Continue is not on the page'),
+    )
+    expect(cache.gets.at(-1)).toEqual({ key: cache.sets[0], hit: true })
+    expect(replayed.planner.calls).toBe(0)
+    expect(replayed.clicks).toEqual(['Continue'])
+    expect(replayed.run.result.evidence?.cacheStatus).toBe('hit')
+    expect(storedHoldsAPassword(cache)).toBe(false)
+  }, 120_000)
+
+  it('a click on the password input itself is stored with the input unnamed, and the stored entry holds no password', async () => {
+    const cache = memoryCache()
+    // The input is the button not named Continue, so the step targets it whatever it is named.
+    const field = (screen: Parameters<ScriptedTurn>[0]) =>
+      screen.elements.find((e) => e.role === 'button' && e.name !== 'Continue')!.ref!
+    const stored = await clickStep(cache, PASSWORDS[0], 'Click the password field', (screen) => act(
+      { type: 'click', ref: field(screen) },
+      true,
+      'Click the password field',
+    ))
+    expect(stored.clicks).toEqual(['field'])
+    expect(stored.run.result.status).toBe('passed')
+    expect(cache.sets).toHaveLength(1)
+    expect(cache.store.get(cache.sets[0])?.groundedLocator).toEqual([{ role: 'button', name: '' }])
+    expect(storedHoldsAPassword(cache)).toBe(false)
   }, 90_000)
 })
