@@ -252,7 +252,6 @@ function onlyRecordOf(read: Read, role: string): FrameRecord | null {
   return read.records[at[0]]
 }
 
-// The one record the page read gave the element with this test id.
 function recordWithTestId(read: Read, testId: string): FrameRecord {
   const found = read.records.filter((record): record is FrameRecord => record?.testId === testId)
   expect(found, testId).toHaveLength(1)
