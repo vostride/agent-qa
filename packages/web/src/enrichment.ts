@@ -1,10 +1,11 @@
 // The page read: one evaluate per frame, which finds each snapshot node's element by order, box and
-// role and reads what the tree leaves out. A child frame is read through one of its own native
-// refs or, where none of its nodes has one, through its iframe's; a frame no ref reaches is not
-// read. A kept node with a native ref and no box that the frame's read left without an element,
-// one that has nothing located inside it or one the walk could not place through a located
-// descendant, costs one more call: a lookup by its own ref. What comes back is narrowed field by
-// field.
+// role and reads what the tree leaves out. It is handed the frame's names and text strings and
+// answers each that holds the value of one of the frame's password fields with the string without
+// it. A child frame is read through one of its own native refs or, where none of its nodes has
+// one, through its iframe's; a frame no ref reaches is not read. A kept node with a native ref and
+// no box that the frame's read left without an element, one that has nothing located inside it or
+// one the walk could not place through a located descendant, costs one more call: a lookup by its
+// own ref, which carries no strings. What comes back is narrowed field by field.
 
 import type { Page } from 'playwright-core'
 import type { ElementLabels, SelectedOption } from '@vostride/agent-qa-schema'
@@ -97,6 +98,9 @@ export interface FramesRead {
   facts: Map<string, NodeFacts>
   // One per frame, in the order of the frames given.
   frames: FrameReadCount[]
+  // Keyed on the frames' keys: the strings each frame's read answered without a password field's
+  // value. A frame with no answer has no entry.
+  cleaned: Map<string, CleanedStrings>
 }
 
 export interface ReadFramesOptions {
@@ -171,6 +175,29 @@ function factsOf(record: object): NodeFacts {
   return facts
 }
 
+// The read's answer for the strings it was handed, narrowed pair by pair: the index of a handed
+// string and a string. Anything else is dropped.
+function cleanedOf(answer: unknown, frame: SnapshotFrame): CleanedStrings | undefined {
+  if (typeof answer !== 'object' || answer === null) return undefined
+  const pairsOf = (list: unknown, handed: readonly string[] = []): Map<string, string> => {
+    const strings = new Map<string, string>()
+    if (!Array.isArray(list)) return strings
+    for (const pair of list) {
+      if (!Array.isArray(pair)) continue
+      const index: unknown = pair[0]
+      const shown: unknown = pair[1]
+      if (typeof index !== 'number' || typeof shown !== 'string') continue
+      if (Number.isInteger(index) && index >= 0 && index < handed.length) {
+        strings.set(handed[index], shown)
+      }
+    }
+    return strings
+  }
+  const names = pairsOf(Reflect.get(answer, 'names'), frame.names)
+  const texts = pairsOf(Reflect.get(answer, 'texts'), frame.texts)
+  return names.size > 0 || texts.size > 0 ? { names, texts } : undefined
+}
+
 function childFrameTarget(page: Page, frame: SnapshotFrame) {
   if (frame.ref !== undefined) return page.getByRef(frame.ref)
   if (frame.key.startsWith('~')) return undefined
@@ -182,16 +209,19 @@ function childFrameTarget(page: Page, frame: SnapshotFrame) {
 // `page.getByRef` on one of its own native refs, which Playwright sends to that frame, or, where
 // none of its nodes has one, at its body inside the iframe whose native ref ends the frame's key.
 // A frame with no native ref of its own whose key starts with `~` names a place, which no ref
-// reaches, and is not read. Then each kept node with a native ref and no box that the frame's read
-// left without a record, one that has nothing located inside it or one the walk could not place
-// through a located descendant, is read through `page.getByRef` on its own ref, a frame's lookups
-// together, each with the lookup's own bound or the caller's where that is shorter.
+// reaches, and is not read. Each evaluate is handed the frame's names and text strings, and the
+// strings it answers without a password field's value are kept under the frame's key. Then each
+// kept node with a native ref and no box that the frame's read left without a record, one that
+// has nothing located inside it or one the walk could not place through a located descendant, is
+// read through `page.getByRef` on its own ref, with no strings, a frame's lookups together, each
+// with the lookup's own bound or the caller's where that is shorter.
 export async function readFrames(
   page: Page,
   frames: readonly SnapshotFrame[],
   options: ReadFramesOptions = {},
 ): Promise<FramesRead> {
   const facts = new Map<string, NodeFacts>()
+  const cleaned = new Map<string, CleanedStrings>()
   const lookupBound = { timeout: lookupTimeoutMs(options.timeoutMs) }
 
   const readOne = async (frame: SnapshotFrame, isMain: boolean): Promise<FrameReadCount> => {
@@ -212,6 +242,8 @@ export async function readFrames(
       })),
       ...(isMain ? { documentRoot: true } : {}),
       candidate: generationCandidate(),
+      ...(frame.names !== undefined && frame.names.length > 0 ? { names: frame.names } : {}),
+      ...(frame.texts !== undefined && frame.texts.length > 0 ? { texts: frame.texts } : {}),
     }
     const bound = options.timeoutMs === undefined ? undefined : { timeout: options.timeoutMs }
     count.reached = true
@@ -228,6 +260,8 @@ export async function readFrames(
     if (typeof raw !== 'object' || raw === null) return count
     const generation = finiteNumber(Reflect.get(raw, 'generation'))
     if (generation !== undefined) count.generation = generation
+    const strings = cleanedOf(Reflect.get(raw, 'cleaned'), frame)
+    if (strings !== undefined) cleaned.set(frame.key, strings)
     const records: unknown = Reflect.get(raw, 'records')
     if (!Array.isArray(records)) return count
     const length = Math.min(records.length, frame.nodes.length)
@@ -258,5 +292,5 @@ export async function readFrames(
   }
 
   const counts = await Promise.all(frames.map((frame, i) => readOne(frame, i === 0)))
-  return { facts, frames: counts }
+  return { facts, frames: counts, cleaned }
 }

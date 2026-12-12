@@ -514,3 +514,26 @@ describe('an element that carries a password token', () => {
     expect(JSON.stringify(observation)).not.toContain(EDITABLE_PW)
   })
 })
+
+const LABELLED_PW = 'made-up-labelled-pw-44'
+
+// A button labelled by a password field with aria-labelledby, and one labelled by itself and the
+// field: Playwright names each with what the field holds.
+const LABELLED_THROUGH_FIELD_PAGE = page(`
+  <input id="pw" type="password" aria-label="Password">
+  <button type="button" id="go" aria-labelledby="pw">Go</button>
+  <button type="button" id="show" aria-labelledby="show pw">Show</button>`)
+
+describe('a control labelled through a password field', () => {
+  it('a button labelled by the field is named by its own text, one labelled by itself and the field by its name without the value, and the password is in no string of the observation', async () => {
+    const observation = await observeTypedInto(LABELLED_THROUGH_FIELD_PAGE, {
+      '#pw': LABELLED_PW,
+    })
+    const { state } = observation
+
+    const buttons = state.elements.filter((element) => element.role === 'button')
+    expect(buttons.map((element) => element.name)).toEqual(['Go', 'Show'])
+    expect(afterHead(state.tree, 'textbox', 'Password')).toMatch(/ value: withheld, holds a value$/)
+    expect(JSON.stringify(observation)).not.toContain(LABELLED_PW)
+  })
+})

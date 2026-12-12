@@ -525,8 +525,7 @@ describe('a row whose password field is empty at the observation', () => {
     expect(JSON.stringify(dispatched).includes(TYPED_PASSWORD)).toBe(false)
     expect(await pageClicks(web)).toEqual([])
 
-    // The fresh observation names the labelled button with what the field holds, as the page
-    // names it, so on this row only the refusal is searched.
+    // The row whose button is labelled through the field: the refusal holds the row as shown.
     await web.getPage()!.setContent(LABELLED_THROUGH_PASSWORD_ROW_PAGE)
     const labelled = await session.observe()
     const next = refFor(labelled.state, 'button', 'Go')
@@ -548,4 +547,28 @@ describe('a row whose password field is empty at the observation', () => {
     expect(JSON.stringify(refused.result).includes(TYPED_PASSWORD)).toBe(false)
     expect(await pageClicks(web)).toEqual([])
   }, 90_000)
+})
+
+// A password input and a button labelled by it with aria-labelledby, whose name Playwright gives
+// as what the field holds.
+const LABELLED_BY_PASSWORD_PAGE = `<!doctype html><html><head><script>window.__clicks = []</script></head><body>
+  <input type="password" id="pw" aria-label="Password">
+  <button type="button" aria-labelledby="pw" onclick="window.__clicks.push('Go')">Go</button>
+</body></html>`
+
+describe('a control labelled through a password field', () => {
+  it('a click on a button labelled by a password field that holds a value is dispatched and reaches the page', async () => {
+    const web = await open(LABELLED_BY_PASSWORD_PAGE)
+    await web.getPage()!.locator('#pw').fill(TYPED_PASSWORD)
+    const state = await web.observe()
+    const button = state.elements.find((element) => element.role === 'button')
+    expect(button?.ref).toBeDefined()
+
+    const result = await web.execute({ type: 'click', ref: asRef(button!.ref!) } as never)
+
+    expect(result.error).toBeUndefined()
+    expect(readBindingOutcomeMeta(result)).toBeUndefined()
+    expect(result.success).toBe(true)
+    expect(await pageClicks(web)).toEqual(['Go'])
+  }, 60_000)
 })

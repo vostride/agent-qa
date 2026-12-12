@@ -1,3 +1,5 @@
+// Every password in this file is made up.
+
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { chromium } from 'playwright-core'
 import type { Browser, BrowserContext, Frame, Page } from 'playwright-core'
@@ -11,6 +13,14 @@ import { startReaderPages } from './fixtures/reader-pages.js'
 import type { ReaderPageName, ReaderPages } from './fixtures/reader-pages.js'
 
 const BOUND = { timeoutMs: 5_000 }
+
+// A button labelled by itself and a password field, whose name holds what the field holds.
+const LABELLED_THROUGH_PASSWORD = `
+  <label>Password <input id="pw" type="password"></label>
+  <button type="button" id="show" aria-labelledby="show pw">Show</button>
+  <p>Forgot it?</p>`
+
+const TYPED_PASSWORD = 'made-up-strings-pw-81'
 
 let browser: Browser
 let pages: ReaderPages
@@ -248,6 +258,79 @@ describe('one page read per frame, and one more call, a lookup by its own ref, f
     expect(read.frames).toEqual([
       { nodes: 3, matched: 2, reached: true, failed: false, generation: 1234.5 },
     ])
+  })
+
+  it("hands a frame's one evaluate the frame's names and text strings, and observes a page with a filled password field with one page read and the two overlay evaluates", async () => {
+    const tab = await openHtml(LABELLED_THROUGH_PASSWORD)
+    await tab.fill('#pw', TYPED_PASSWORD)
+    const evaluate = vi.spyOn(tab, 'evaluate')
+    const lookUp = vi.spyOn(tab, '$')
+    const lookUpByRef = vi.spyOn(tab, 'getByRef')
+    const handle = vi.spyOn(tab, 'evaluateHandle')
+
+    const observed = await observeTree(tab, BOUND)
+
+    expect(evaluate.mock.calls.map(([fn]) => fn)).toEqual([
+      hideAgentQaElements,
+      restoreAgentQaElements,
+      readFrame,
+    ])
+    expect(evaluate.mock.calls[2][1]).toMatchObject({
+      names: expect.arrayContaining([`Show ${TYPED_PASSWORD}`]),
+      texts: expect.arrayContaining(['Forgot it?']),
+    })
+    expect(lookUp).not.toHaveBeenCalled()
+    expect(lookUpByRef).not.toHaveBeenCalled()
+    expect(handle).not.toHaveBeenCalled()
+    expect(observed.nodes.find((node) => node.role === 'button')?.name).toBe('Show')
+  })
+
+  it("drops an answer for a frame's strings that is not an object, a pair of the wrong type and an index past the strings handed, without a throw, and keeps the frame's facts as they were", async () => {
+    context = await browser.newContext()
+    const tab = await context.newPage()
+    const box = { x: 0, y: 0, width: 10, height: 10 }
+    const frame: SnapshotFrame = {
+      key: '',
+      nodes: [{ key: 'a', role: 'button', box }],
+      names: [`Show ${TYPED_PASSWORD}`, 'Go'],
+      texts: [TYPED_PASSWORD],
+    }
+    const answers: unknown[] = [
+      'not an answer',
+      [[0, 'Show']],
+      {
+        names: [['0', 'Show'], [0, 7], 'pair', [0.5, 'Show'], [-1, 'Show'], [2, 'Show']],
+        texts: [[1, '']],
+      },
+      { names: [[0, 'Show'], [9, 'Show']], texts: 'not a list' },
+    ]
+    const evaluate = vi.spyOn(tab, 'evaluate')
+    for (const cleaned of answers) {
+      evaluate.mockResolvedValueOnce({
+        records: [{ tag: 'button', password: false }],
+        generation: 7,
+        cleaned,
+      })
+    }
+
+    const reads: Awaited<ReturnType<typeof readFrames>>[] = []
+    while (reads.length < answers.length) reads.push(await readFrames(tab, [frame], BOUND))
+
+    expect(evaluate.mock.calls.map(([, payload]) => payload)).toEqual(
+      answers.map(() => expect.objectContaining({ names: frame.names, texts: frame.texts })),
+    )
+    expect(reads.map((read) => [...read.cleaned])).toEqual([
+      [],
+      [],
+      [],
+      [['', { names: new Map([[`Show ${TYPED_PASSWORD}`, 'Show']]), texts: new Map() }]],
+    ])
+    for (const read of reads) {
+      expect([...read.facts]).toEqual([['a', { tag: 'button', password: false }]])
+      expect(read.frames).toEqual([
+        { nodes: 1, matched: 1, reached: true, failed: false, generation: 7 },
+      ])
+    }
   })
 
   it('says for each frame how many nodes it had and how many were matched', async () => {
