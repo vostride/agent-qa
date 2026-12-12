@@ -468,8 +468,8 @@ export interface SnapshotFrame {
   // is read through the iframe's native ref its key ends with, unless its key names a place.
   ref?: string
   // The strings the frame's snapshot carries, each once: every node's name, and every node's text,
-  // string child and text node's text, which the frame's page read searches for a password
-  // field's value.
+  // string child and text node's text, which the frame's page read searches for the values of its
+  // inputs of type password.
   names?: string[]
   texts?: string[]
 }

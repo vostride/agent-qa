@@ -567,6 +567,58 @@ describe('a control labelled through a password field', () => {
   })
 })
 
+const SEARCH_WORD = 'made-up-search-word-57'
+const SWITCHED_PW = 'made-up-switched-pw-58'
+
+// A search box that carries a password token, as a page does to turn a browser's autofill off,
+// on a page whose heading, link, buttons and paragraph hold the word it holds.
+const TOKEN_SEARCH_PAGE = page(`
+  <input id="search" type="text" aria-label="Search" autocomplete="new-password">
+  <h1>Results for ${SEARCH_WORD}</h1>
+  <a href="#running">Running ${SEARCH_WORD}</a>
+  <button type="button">Add ${SEARCH_WORD}</button>
+  <button type="button">Save ${SEARCH_WORD}</button>
+  <p>${SEARCH_WORD}</p>`)
+
+// A password field with a token, and a button labelled by itself and the field whose click
+// switches the field to a text input.
+const SHOW_PASSWORD_PAGE = page(`
+  <input id="pw" type="password" aria-label="Password" autocomplete="current-password">
+  <button type="button" id="show" aria-labelledby="show pw" onclick="document.getElementById('pw').type = 'text'">Show</button>`)
+
+describe('a field that is a password field by its token alone', () => {
+  it('a search box that carries the token keeps its own value withheld, and the heading, the link, the buttons and the text line that hold its word print whole', async () => {
+    const { state } = await observeTypedInto(TOKEN_SEARCH_PAGE, { '#search': SEARCH_WORD })
+
+    expect(state.elements.map(({ role, name }) => ({ role, name }))).toEqual(
+      expect.arrayContaining([
+        { role: 'heading', name: `Results for ${SEARCH_WORD}` },
+        { role: 'link', name: `Running ${SEARCH_WORD}` },
+        { role: 'button', name: `Add ${SEARCH_WORD}` },
+        { role: 'button', name: `Save ${SEARCH_WORD}` },
+      ]),
+    )
+    expect(textLines(state.tree)).toContain(`- text "${SEARCH_WORD}"`)
+    expect(afterHead(state.tree, 'textbox', 'Search')).toMatch(/ value: withheld, holds a value$/)
+  })
+
+  it('a password field switched to a text input that keeps its token still reads withheld on its own line, and the button labelled through it is named with what it holds while it is shown', async () => {
+    const created = await openPage(SHOW_PASSWORD_PAGE)
+    const session = createCtrlSession(created)
+    const opened = created.getPage()!
+    await opened.fill('#pw', SWITCHED_PW)
+    const hidden = await session.observe()
+    await opened.click('#show')
+    const shown = await session.observe()
+
+    expect(onlyOf(hidden.state.elements, 'button').name).toBe('Show')
+    expect(onlyOf(shown.state.elements, 'button').name).toBe(`Show ${SWITCHED_PW}`)
+    expect(afterHead(shown.state.tree, 'textbox', 'Password')).toMatch(
+      / value: withheld, holds a value$/,
+    )
+  })
+})
+
 const WRAPPED_PW = 'made-up-wrapped-pw-45'
 const NAMED_PW = 'made-up-named-through-pw-46'
 const NO_REF_PW = 'made-up-no-ref-pw-47'

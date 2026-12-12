@@ -59,11 +59,11 @@ export async function takeSnapshot(page: Page, options: SnapshotOptions = {}): P
 // frame's is there only when its reads before and after the snapshot agree, and a child frame's
 // only when its page read gave one: a frame that changed document during the observe, or whose
 // read failed, has none. Each frame's read is handed the frame's names and text strings and
-// answers each that held a password field's value with the string without it. The read makes one
-// more call, a lookup by its own ref, for each kept node with a native ref and no box that it left
-// without an element: one that has nothing located inside it, and one the walk could not place
-// through a located descendant. A page read that fails leaves its nodes unread and its strings as
-// the snapshot gave them; only the snapshot throws.
+// answers each that held the value of one of its inputs of type password with the string without
+// it. The read makes one more call, a lookup by its own ref, for each kept node with a native ref
+// and no box that it left without an element: one that has nothing located inside it, and one the
+// walk could not place through a located descendant. A page read that fails leaves its nodes
+// unread and its strings as the snapshot gave them; only the snapshot throws.
 // The shown reading takes the facts and the cleaned strings. The same snapshot is read a second
 // time with neither, which makes no page call: those nodes, `comparedNodes`, are what a re-capture
 // computes, and only the session's entry keeps them, for the binding check. Neither decides a

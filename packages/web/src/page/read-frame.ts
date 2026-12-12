@@ -21,7 +21,8 @@ export interface ReadFramePayload {
   documentRoot?: boolean
   // What the read stores as the document's token where the native generation read gives none.
   candidate?: number
-  // The frame's names and its text strings, each once, to search for its password fields' values.
+  // The frame's names and its text strings, each once, to search for the values of its inputs of
+  // type password.
   names?: string[]
   texts?: string[]
 }
@@ -46,7 +47,7 @@ export interface FrameRecord {
   valuemin: string | null
   valuemax: string | null
   password: boolean
-  // A password field's value never leaves the page: only whether it holds one does.
+  // A password field's record holds no value, only whether the field holds one.
   holdsValue?: boolean
   value?: string
   selectedOptions?: ReadOption[]
@@ -72,18 +73,19 @@ interface FrameRead {
   // The frame's document: its `performance.timeOrigin`, or where that gives no finite number the
   // token agent-qa keeps on the document; compared for equality only.
   generation: number | null
-  // For each handed string that held a password field's value, its index in its list and the
-  // string without the value; absent when no string changed.
+  // For each handed string that held the value of one of the frame's inputs of type password, its
+  // index in its list and the string without the value; absent when no string changed.
   cleaned?: { names: [number, string][]; texts: [number, string][] }
 }
 
 // One record per payload node, in order, and null for a node the walk could not match; with a
 // payload that says so, the one record of the element a locator's evaluate hands it, and nothing
 // searched. Beside the records, the generation of the document the call ran in, and, where the
-// payload hands the frame's names and text strings, each of those that held one of the frame's
-// password values without it: no value, no field and no count leaves the page. Self-contained,
-// because Playwright sends its source into the frame. A locator's evaluate hands the element
-// first, so the payload is always the last argument.
+// payload hands the frame's names and text strings, each of those that held the value of one of
+// the frame's inputs of type password without it. That answer holds none of the values it looks
+// for, no field and no count; the snapshot itself carries every field's value to the Node side.
+// Self-contained, because Playwright sends its source into the frame. A locator's evaluate hands
+// the element first, so the payload is always the last argument.
 export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePayload]): FrameRead {
   const payload = args.length === 2 ? args[1] : args[0]
   // Through the prototype's getter, so a page that shadows the property cannot make two of its
@@ -507,9 +509,12 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
   const texts = payload.texts ?? []
   if (names.length === 0 && texts.length === 0) return { records, generation }
 
-  // Each value a password input or textarea of the frame holds or carries in its value attribute,
+  // Each value an input of type password of the frame holds or carries in its value attribute,
   // normalised as Playwright normalises a string, and whether Playwright joins it to what is beside
-  // it with no space: a display that computes inline, or content before or after the field.
+  // it with no space: a display that computes inline, or content before or after the field. A text
+  // input or a textarea that is a password field by a password token alone keeps its own value
+  // withheld and is not looked for: pages also put the token on ordinary fields to turn a browser's
+  // autofill off, and the words typed into those are the page's own.
   const normal = (text: string): string =>
     text.replace(/[\u200b\u00ad]/g, '').trim().replace(/\s+/g, ' ')
   const hasContent = (el: Element, pseudo: string): boolean => {
@@ -518,9 +523,7 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
   }
   const joined = new Map<string, boolean>()
   for (const el of order) {
-    if (!(el instanceof HTMLInputElement) && !(el instanceof HTMLTextAreaElement)) continue
-    if (el instanceof HTMLInputElement && UNTYPED.includes(el.type)) continue
-    if (!(el instanceof HTMLInputElement && el.type === 'password') && !passwordToken(el)) continue
+    if (!(el instanceof HTMLInputElement) || el.type !== 'password') continue
     const tight = styleOf(el).display === 'inline'
       || hasContent(el, '::before')
       || hasContent(el, '::after')

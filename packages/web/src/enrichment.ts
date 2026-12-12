@@ -1,11 +1,11 @@
 // The page read: one evaluate per frame, which finds each snapshot node's element by order, box and
 // role and reads what the tree leaves out. It is handed the frame's names and text strings and
-// answers each that holds the value of one of the frame's password fields with the string without
-// it. A child frame is read through one of its own native refs or, where none of its nodes has
-// one, through its iframe's; a frame no ref reaches is not read. A kept node with a native ref and
-// no box that the frame's read left without an element, one that has nothing located inside it or
-// one the walk could not place through a located descendant, costs one more call: a lookup by its
-// own ref, which carries no strings. What comes back is narrowed field by field.
+// answers each that holds the value of one of the frame's inputs of type password with the string
+// without it. A child frame is read through one of its own native refs or, where none of its nodes
+// has one, through its iframe's; a frame no ref reaches is not read. A kept node with a native ref
+// and no box that the frame's read left without an element, one that has nothing located inside it
+// or one the walk could not place through a located descendant, costs one more call: a lookup by
+// its own ref, which carries no strings. What comes back is narrowed field by field.
 
 import type { Page } from 'playwright-core'
 import type { ElementLabels, SelectedOption } from '@vostride/agent-qa-schema'

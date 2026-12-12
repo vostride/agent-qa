@@ -461,7 +461,7 @@ describe('the page read of one frame', () => {
     })
   })
 
-  it("a password field's value never leaves the page: its record says only whether it holds one", async () => {
+  it("a password field's record holds no value: it says only whether the field holds one", async () => {
     const tab = await open(PASSWORDS)
 
     const read = await readMain(tab, await nodesOf(tab))
@@ -702,7 +702,7 @@ describe("the page read's search for a frame's password values in the strings it
     expect(JSON.stringify(answer)).not.toContain('made-up')
   })
 
-  it('finds the values of a password field in an open shadow root, and of a text input and a textarea that carry a password token', async () => {
+  it('finds the value of a password input in an open shadow root, and looks for no value of a text input or a textarea that is a password field by its token alone', async () => {
     const tab = await open(TOKEN_AND_SHADOW_FIELDS)
     await tab.fill('#shadow-pw', 'made-up-shadow-pw')
     await tab.fill('#token-text', 'made-up-token-text')
@@ -713,10 +713,7 @@ describe("the page read's search for a frame's password values in the strings it
       texts: ['made-up-shadow-pw', 'made-up-token-text', 'made-up-token-area'],
     })
 
-    expect(answer.cleaned).toEqual({
-      names: [[0, 'Go'], [1, 'Go'], [2, 'Go']],
-      texts: [[0, ''], [1, ''], [2, '']],
-    })
+    expect(answer.cleaned).toEqual({ names: [[0, 'Go']], texts: [[0, '']] })
     expect(JSON.stringify(answer)).not.toContain('made-up')
   })
 
