@@ -184,6 +184,43 @@ const TOKEN_AND_SHADOW_FIELDS = page('', `
       '<input id="shadow-pw" type="password">'
   </script>`)
 
+const srcdoc = (html: string): string => html.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
+
+// A child frame whose script appends a password input to its document element, outside its body.
+const OUTSIDE_BODY_FRAME = page('', `
+  <p>Unlock the vault</p>
+  <button type="button" id="show" aria-labelledby="show pw">Show</button>
+  <script>
+    const field = document.createElement('input')
+    field.type = 'password'
+    field.id = 'pw'
+    document.documentElement.appendChild(field)
+  </script>`)
+
+// A same-origin child frame into which the host page, once the frame's document has loaded,
+// appends a password input it made with its own document. The host keeps the field it made, as a
+// page's own code does: a script object nothing holds can be collected and made again in the
+// frame, as an instance of the frame's own classes.
+const MOVED_INTO_FRAME = page('', `
+  <iframe title="Moved" srcdoc="${srcdoc(page('', '<p>Inside</p>'))}"></iframe>
+  <script>
+    const made = []
+    document.querySelector('iframe').addEventListener('load', (event) => {
+      const inner = event.target.contentDocument
+      if (inner.querySelector('p') === null || inner.getElementById('pw') !== null) return
+      const field = document.createElement('input')
+      field.type = 'password'
+      field.id = 'pw'
+      field.setAttribute('aria-label', 'PIN')
+      made.push(field)
+      inner.body.appendChild(field)
+    })
+  </script>`)
+
+const OWNING_PASSWORD = page('', `
+  <input id="pw" type="password" aria-owns="hint">
+  <span id="hint">Owned words</span>`)
+
 interface Listed {
   snapshot: unknown
   nodes: FrameNode[]
@@ -248,6 +285,13 @@ async function readMain(
   }
   const { records, cleaned } = await tab.evaluate(readFrame, payload)
   return { snapshot, nodes, records, cleaned }
+}
+
+async function childFrameNodes(tab: Page): Promise<FrameNode[]> {
+  const { snapshot } = await takeSnapshot(tab, { boxes: true })
+  const [, child] = listFrameNodes(snapshot)
+  expect(child, 'the child frame in the listing').toBeDefined()
+  return child.nodes
 }
 
 // The page read's whole answer for the main frame, handed the strings to search.
@@ -714,6 +758,56 @@ describe("the page read's search for a frame's password values in the strings it
     })
 
     expect(answer.cleaned).toEqual({ names: [[0, 'Go']], texts: [[0, '']] })
+    expect(JSON.stringify(answer)).not.toContain('made-up')
+  })
+
+  it('finds a password input a script put outside the body of a child frame', async () => {
+    const tab = await open(page('', `<iframe title="Vault" srcdoc="${srcdoc(OUTSIDE_BODY_FRAME)}"></iframe>`))
+    const inner = tab.frameLocator('iframe')
+    await inner.locator('#pw').fill('made-up-outside-pw')
+    const nodes = await childFrameNodes(tab)
+
+    const answer = await inner.locator('body').evaluate(readFrame, {
+      nodes: nodes.map((node) => ({ role: node.role, box: node.box ?? null })),
+      names: ['Show made-up-outside-pw'],
+    })
+
+    expect(answer.cleaned).toEqual({ names: [[0, 'Show']], texts: [] })
+    expect(JSON.stringify(answer)).not.toContain('made-up')
+  })
+
+  it('reads an input made in another document and moved into the frame as an input: its record says it is a password field, and its value is looked for', async () => {
+    const tab = await open(MOVED_INTO_FRAME)
+    const inner = tab.frameLocator('iframe')
+    await inner.locator('#pw').fill('made-up-moved-pw')
+    const nodes = await childFrameNodes(tab)
+
+    const answer = await inner.locator('body').evaluate(readFrame, {
+      nodes: nodes.map((node) => ({ role: node.role, box: node.box ?? null })),
+      names: ['Show made-up-moved-pw'],
+    })
+
+    const fields = nodes.flatMap((node, i) => (node.role === 'textbox' ? [i] : []))
+    expect(fields).toHaveLength(1)
+    expect(pick(answer.records[fields[0]], ['tag', ...VALUE_KEYS])).toEqual({
+      tag: 'input',
+      password: true,
+      holdsValue: true,
+    })
+    expect(answer.cleaned).toEqual({ names: [[0, 'Show']], texts: [] })
+    expect(JSON.stringify(answer)).not.toContain('made-up')
+  })
+
+  it('cuts the value of a password input that owns text through aria-owns wherever it occurs, in a name and in a text that holds it before other words', async () => {
+    const tab = await open(OWNING_PASSWORD)
+    await tab.fill('#pw', 'made-up-owning-pw')
+
+    const answer = await searchMain(tab, {
+      names: ['made-up-owning-pw Owned words'],
+      texts: ['made-up-owning-pw Owned words'],
+    })
+
+    expect(answer.cleaned).toEqual({ names: [[0, 'Owned words']], texts: [[0, 'Owned words']] })
     expect(JSON.stringify(answer)).not.toContain('made-up')
   })
 

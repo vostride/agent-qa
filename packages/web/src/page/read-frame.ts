@@ -139,11 +139,16 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     return TAGS[role].includes(el.tagName.toUpperCase())
   }
 
+  // An input is told by its namespace and its local name: one made in another document and moved
+  // into this one is no instance of this frame's classes.
+  const isInput = (el: Element): el is HTMLInputElement =>
+    el.namespaceURI === 'http://www.w3.org/1999/xhtml' && el.localName === 'input'
+
   // A field built from another element shows its value as its text, and rendered text never
   // holds an input's value. A native field and editable content are read as such.
   const customField = (el: Element): boolean => {
     const role = (el.getAttribute('role') ?? '').trim().split(/\s+/)[0]
-    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return false
+    if (isInput(el) || el instanceof HTMLTextAreaElement) return false
     if (el instanceof HTMLSelectElement) return false
     if (el instanceof HTMLElement && el.isContentEditable) return false
     if (role === 'combobox' || role === 'textbox' || role === 'searchbox') return true
@@ -168,7 +173,7 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     const disabled = ('disabled' in el && el.disabled === true)
       || el.hasAttribute('disabled')
       || attr('aria-disabled') === 'true'
-    const input = el instanceof HTMLInputElement ? el : null
+    const input = isInput(el) ? el : null
     const inputType = input ? input.type : null
     const isRange = inputType === 'range'
     const isNumber = inputType === 'number'
@@ -511,8 +516,11 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
 
   // Each value an input of type password of the frame holds or carries in its value attribute,
   // normalised as Playwright normalises a string, and whether Playwright joins it to what is beside
-  // it with no space: a display that computes inline, or content before or after the field. A text
-  // input or a textarea that is a password field by a password token alone keeps its own value
+  // it with no space: a display that computes inline, or content before or after the field. A field
+  // that owns text through aria-owns is cut as such a field is. The inputs are collected from the
+  // document element down, open shadow roots included and agent-qa's own elements left out, so one
+  // a script put outside a child frame's body is found too, where the walk starts at the body. A
+  // text input or a textarea that is a password field by a password token alone keeps its own value
   // withheld and is not looked for: pages also put the token on ordinary fields to turn a browser's
   // autofill off, and the words typed into those are the page's own.
   const normal = (text: string): string =>
@@ -521,12 +529,27 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     const content = getComputedStyle(el, pseudo).content
     return content !== 'none' && content !== 'normal' && content !== '""'
   }
+  const fields: HTMLInputElement[] = []
+  const collect = (el: Element): void => {
+    if (el.hasAttribute('data-agent-qa-internal')) return
+    if (isInput(el) && el.type === 'password') fields.push(el)
+    for (let child = el.firstElementChild; child; child = child.nextElementSibling) {
+      collect(child)
+    }
+    const root = el.shadowRoot
+    if (root) {
+      for (let child = root.firstElementChild; child; child = child.nextElementSibling) {
+        collect(child)
+      }
+    }
+  }
+  collect(document.documentElement)
   const joined = new Map<string, boolean>()
-  for (const el of order) {
-    if (!(el instanceof HTMLInputElement) || el.type !== 'password') continue
+  for (const el of fields) {
     const tight = styleOf(el).display === 'inline'
       || hasContent(el, '::before')
       || hasContent(el, '::after')
+      || el.hasAttribute('aria-owns')
     for (const held of [el.value, el.getAttribute('value') ?? '']) {
       const value = normal(held)
       if (value !== '') joined.set(value, joined.get(value) === true || tight)
@@ -535,12 +558,14 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
   if (joined.size === 0) return { records, generation }
   const values = [...joined].sort(([a], [b]) => b.length - a.length)
 
-  // A field's value reaches a text only as the whole of the field's own text, so a text equal to a
-  // value is withheld whole. It reaches a name with a space or the string's edge on each side, so a
-  // name loses it only there and keeps a longer word that holds it, which spares the page's own
-  // words. A tight field's value is joined to what is beside it, so it is cut wherever it occurs.
-  // The longest value goes first, so a shorter one inside it leaves no fragment of it, and the cuts
-  // repeat until none applies.
+  // A field's value reaches a text as the whole of the field's own text or, where the field owns
+  // text through aria-owns, before what it owns: Playwright prints such a field's own text as its
+  // value, a space and the text it owns, which equals no value. So a text equal to a value is
+  // withheld whole, and the value of a field that owns text is cut wherever it occurs. A value
+  // reaches a name with a space or the string's edge on each side, so a name loses it only there
+  // and keeps a longer word that holds it, which spares the page's own words. A tight field's value
+  // is joined to what is beside it, so it is cut wherever it occurs. The longest value goes first,
+  // so a shorter one inside it leaves no fragment of it, and the cuts repeat until none applies.
   const cutWords = (text: string, value: string): string => {
     let kept = ''
     let from = 0
