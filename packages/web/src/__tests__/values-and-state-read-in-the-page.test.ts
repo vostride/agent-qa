@@ -840,6 +840,59 @@ describe('a node with a native ref and no box of its own', () => {
   })
 })
 
+const srcdoc = (html: string) => html.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
+
+// A document whose body takes no pointer input, so none of its nodes has a native ref: a text field
+// holding a value, a ticked checkbox and one not ticked. Playwright's tree states a ticked box
+// whether or not the page read reaches it; a box not ticked reads false only in the page.
+const NO_POINTER_INPUT_DOCUMENT = `<!doctype html><html><head><meta charset="utf-8"></head><body style="pointer-events: none">
+  <input aria-label="Name" value="Ada Lovelace">
+  <label><input type="checkbox" checked> Agree</label>
+  <label><input type="checkbox"> Subscribe</label>
+</body></html>`
+
+async function expectFrameFieldsRead(tab: Page) {
+  const read = await observeTree(tab, BOUNDS)
+
+  const name = find(read.nodes, 'textbox', 'Name')
+  expect(name.value).toBe('Ada Lovelace')
+  expect(name.valueStatus).toBeUndefined()
+  expect(find(read.nodes, 'checkbox', 'Agree').state?.checked).toBe(true)
+  expect(find(read.nodes, 'checkbox', 'Subscribe').state?.checked).toBe(false)
+  const { state } = buildScreenState({
+    platform: 'web',
+    nodes: read.nodes,
+    viewport: { width: 1000, height: 800 },
+    scroll: { offsetX: 0, offsetY: 0, contentWidth: 1000, contentHeight: 800 },
+    coordSpace: 'viewport',
+    timestamp: 0,
+  })
+  const lines = state.tree.split('\n')
+  expect(lines.find((line) => line.includes('textbox "Name"'))).toContain('value: "Ada Lovelace"')
+  expect(lines.find((line) => line.includes('checkbox "Agree"'))).toContain('[checked]')
+  expect(lines.find((line) => line.includes('checkbox "Subscribe"'))).toContain('[unchecked]')
+}
+
+describe('a child frame none of whose nodes has a native ref', () => {
+  it("reads a field's value, a ticked checkbox and one not ticked in an iframe whose body takes no pointer input, through the iframe's ref", async () => {
+    const tab = await open(`<iframe srcdoc="${srcdoc(NO_POINTER_INPUT_DOCUMENT)}"></iframe>`)
+    await tab.frameLocator('iframe').getByRole('checkbox', { name: 'Subscribe' }).waitFor()
+
+    await expectFrameFieldsRead(tab)
+  })
+
+  it("reads them in such a frame two levels down, through its own iframe's ref", async () => {
+    const outer = `<!doctype html><html><head><meta charset="utf-8"></head><body>
+      <p>Outer frame</p><iframe srcdoc="${srcdoc(NO_POINTER_INPUT_DOCUMENT)}"></iframe>
+    </body></html>`
+    const tab = await open(`<iframe srcdoc="${srcdoc(outer)}"></iframe>`)
+    const inner = tab.frameLocator('iframe').frameLocator('iframe')
+    await inner.getByRole('checkbox', { name: 'Subscribe' }).waitFor()
+
+    await expectFrameFieldsRead(tab)
+  })
+})
+
 // The nodes of the whole tree with this role, in order.
 function observedOf(nodes: readonly (ObservedNode | string)[], role: string): ObservedNode[] {
   return nodes.flatMap((node) => {

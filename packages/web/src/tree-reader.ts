@@ -464,7 +464,8 @@ function allZero(box: FrameNode['box']): boolean {
 export interface SnapshotFrame {
   key: string
   nodes: FrameNode[]
-  // One native ref of the frame, which carries a page read into it.
+  // One native ref of the frame's own nodes, which carries a page read into it. A frame with none
+  // is read through the iframe's native ref its key ends with, unless its key names a place.
   ref?: string
 }
 

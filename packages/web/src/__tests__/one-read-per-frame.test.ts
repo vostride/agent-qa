@@ -134,21 +134,49 @@ describe('one page read per frame, and one more call, a lookup by its own ref, f
     expect(crossField?.labels).toEqual({ ariaLabel: 'Cross field 1' })
   })
 
-  it('does not read a frame with no native ref, and gives its nodes no facts', async () => {
+  // A child frame's key ends with its iframe's native ref, here the whole key.
+  it("reads a frame with no native ref of its own through its iframe's ref, in one evaluate, and gives its nodes facts", async () => {
     const tab = await open('iframe-served')
     const [main, child] = await framesOf(tab)
+    const evaluate = vi.spyOn(tab, 'evaluate')
     const lookUpByRef = vi.spyOn(tab, 'getByRef')
 
     const read = await readFrames(tab, [main, { key: child.key, nodes: child.nodes }], BOUND)
 
+    expect(evaluate).toHaveBeenCalledTimes(1)
+    expect(lookUpByRef.mock.calls.map(([ref]) => ref)).toEqual([child.key])
+    expect(read.facts.get(keyOf([child], 'button', 'Approve'))?.tag).toBe('button')
+    expect(read.frames[1]).toEqual({
+      nodes: child.nodes.length,
+      matched: child.nodes.length,
+      reached: true,
+      failed: false,
+      generation: expect.any(Number),
+    })
+    expect(read.facts.get(keyOf([main], 'button', 'Outside'))?.tag).toBe('button')
+  })
+
+  it('leaves unread a frame keyed by its place that has no native ref of its own, whether its key ends with the place or with a ref', async () => {
+    const tab = await open('iframe-served')
+    const [main, child] = await framesOf(tab)
+    const place = main.nodes.find((node) => node.role === 'iframe')!.key
+    const keys = [`~${place}`, `~${place}/${child.key}`]
+    const lookUpByRef = vi.spyOn(tab, 'getByRef')
+
+    const read = await readFrames(
+      tab,
+      [main, ...keys.map((key) => ({ key, nodes: child.nodes }))],
+      BOUND,
+    )
+
     expect(lookUpByRef).not.toHaveBeenCalled()
     expect(child.nodes.filter((node) => read.facts.has(node.key))).toEqual([])
-    expect(read.frames[1]).toEqual({
+    expect(read.frames.slice(1)).toEqual(keys.map(() => ({
       nodes: child.nodes.length,
       matched: 0,
       reached: false,
       failed: false,
-    })
+    })))
     expect(read.facts.get(keyOf([main], 'button', 'Outside'))?.tag).toBe('button')
   })
 
