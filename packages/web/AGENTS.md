@@ -23,21 +23,48 @@ read left without an element: one that has nothing located inside it, and one
 the walk could not place through a located descendant. A lookup has a short
 bound of its own, 2 s or the caller's bound where that is shorter, so an element
 that left the page after the snapshot costs an observe that bound and leaves its
-node unread. A field's own text child, which is its value as Playwright prints
-it, names nothing and folds nowhere. The same holds for a node the page read
-says is a native text-entry control, whatever role the page gave it: a password
-field on any tag, a `textarea`, or an `input` that is no submit, button, reset
-or image input. Such a control is read as a field: its own text and every
-string under it name nothing, fold into no element's text and give no text run
-(`isNativeTextEntry` in `src/tree-reader.ts`). The rule reads the page read's
-facts for the node (its tag, its input type and whether it is a password
-field), never whether a value was read. Where the page read gave the node no
-record, or one that contradicts the node and is set aside, the rule cannot fire
-and the node's text is read by its role alone. A control named from content
-that Playwright leaves unnamed is named by its own text, which folds nowhere
-either, unless it is a native text-entry control. A password field's value is
-withheld: the page read returns only whether it holds one. An input of type
-submit, button, reset or image carries no value (`valueOf` in
+node unread. The frame's read is handed the frame's names and text strings, and
+answers each that holds the value of one of its password inputs or textareas
+with the string without it (the `cleaned` strings `readFrames` returns in
+`src/enrichment.ts`); a lookup is handed none. A child frame is read through one
+of its own native refs or, where none of its nodes has one, through its
+iframe's ref (`childFrameTarget` in `src/enrichment.ts`), in that frame's one
+read. A frame whose key names a place, behind an iframe node with no native ref,
+stays unread: Playwright fills an iframe's children only through its ref, so
+such a frame has no node and nothing in it prints. A field's own text child,
+which is its value as Playwright prints it, names nothing and folds nowhere. The
+same holds for a node the page read says is a native text-entry control,
+whatever role the page gave it: a password field, a `textarea`, or an `input`
+that is no submit, button, reset or image input, and never a checkbox, radio or
+file input, even one with a password token. Such a control is read as a field:
+its own text and every string under it name nothing, fold into no element's text
+and give no text run (`isNativeTextEntry` in `src/tree-reader.ts`). The rule
+reads the page read's facts for the node (its tag, its input type and whether it
+is a password field), never whether a value was read. A password token
+(`current-password` or `new-password` in `autocomplete`) makes a password field
+only of an element that can hold a value: an `input`, a `textarea`, a `select`,
+an editable element or a field built from another element; an `input` of type
+`password` is one as it is (`read` in `src/page/read-frame.ts`). Where the page
+read gave the node no record, or one that contradicts the node and is set aside,
+the rule cannot fire and the node's text is read by its role alone. The value of
+each `input` and `textarea` the page read calls a password field is cut from the
+names and text strings of its frame, whatever record its node got: the frame's
+read looks for what each holds and for its `value` attribute, open shadow roots
+included. A text string that equals a value is withheld whole; a name loses a
+value where it stands with the string's edge or a space on each side; the value
+of a field Playwright joins to its neighbours with no space, one whose display
+computes `inline` or whose `::before` or `::after` has content, is cut wherever
+it occurs. Longer values are cut first and the cuts repeat until none applies;
+nothing is put in a value's place, and there is no minimum length. A string cut
+to nothing is no name and no text, and a record is still checked against the raw
+node (`readSnapshotTree` in `src/tree-reader.ts`). In a frame whose
+page read throws neither the rule nor the cut applies, so a password field's
+value there can print in a name or a text. A control named from content that
+Playwright leaves unnamed is named by its own text, which folds nowhere either,
+unless it is a native text-entry control. A password field's value is withheld:
+the page read returns only whether it holds one. The read's answer for a string
+is that string without the value, and holds no value, no field and no count. An
+input of type submit, button, reset or image carries no value (`valueOf` in
 `src/tree-reader.ts`): it holds nothing typed, and the label it shows is its
 name unless the page names it otherwise.
 
@@ -53,7 +80,13 @@ reads a native progress bar's value and maximum, and whether the element is a
 modal dialog by the two shapes the check before each action reads: a native
 modal dialog, or a shown `dialog` or `alertdialog` with `aria-modal="true"`.
 `progressbar` is a value role, so one the read did not reach says
-`value: not read`.
+`value: not read`. The read matches each node to its element by order, box and
+role. Where a wrapper and an element inside it share a box and the wrapper has
+no node of its own in the snapshot, the element that carries the role in its own
+attribute gets the record, not the wrapper (`settle` in
+`src/page/read-frame.ts`); a wrapper and an element inside it that each have a
+node keep their own elements. The `img` role is left out of this, since
+Playwright also leaves out an image with no name.
 
 `observeDocument` (`src/adapter.ts`) lists the context's pages through
 `readTabs`, started beside the scroll capture: the index is the page's place
@@ -89,9 +122,9 @@ but the last. The row is compared by the stated row words the core hands in for
 that lane (`ExecuteOptions.statedRowWords`), which the current row must hold,
 an unknown row being a change, and whole otherwise; words with no word in them
 are no words, and the whole row is compared. A changed row's block carries the
-row text as the observation showed it (the entry's `shownRowText`), and the row
-text as it is now, read without the page's facts, only where the observation
-withheld nothing from that row. For a verb the check reads,
+row text as the observation showed it (the entry's `shownRowText`) and
+no current row, since the row as it is now is read without the page's
+facts. For a verb the check reads,
 the target's live state is then read once through the ref by
 `src/page/target-state.ts`, in the target's own frame. For a target inside an
 iframe that is the same read that gives the frame's generation, and it returns
@@ -107,7 +140,9 @@ second time that way, with no page call (`comparedNodes` from `observeTree` in
 `src/observation.ts`), and the session's entry (`src/session-refs.ts`) keeps
 that reading's name and row, and the row as the observation showed it. The
 state, the tree, the hashes and the prompts take the reading made with the
-facts. The facts decide no node's place, so the two readings are index-aligned.
+facts and with each frame's cleaned strings; the compared reading takes
+neither. Neither the facts nor the cleaned strings decide a node's place, so the
+two readings are index-aligned.
 
 `src/target-check.ts` decides the live read's answer for the verb's kind. A
 click, a double click and a right click are refused when the target is hidden,

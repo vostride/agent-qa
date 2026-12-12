@@ -48,8 +48,10 @@ and holds a block on reading a web screen state. `WEB_TREE_LEGEND` and the
 verifier's block on reading a web screen state (both in `src/loop/prompts.ts`)
 say that text inline markup splits, such as emphasis, code or a superscript,
 prints with a space at each split, and the verifier's block says to quote that
-text as printed. The judge's and the extractor's tiers (`src/loop/verifier.ts`),
-and the `capture: ai` prompt for a web screen, hold
+text as printed, and to quote from one string at a time, since a plain quote
+that runs from one quoted string into the next, on the same line or the line
+after it, is not found. The judge's and the extractor's tiers
+(`src/loop/verifier.ts`), and the `capture: ai` prompt for a web screen, hold
 `WEB_SCREEN_MARKS_SENTENCE`. The verifier's two screen sources hold, beside the
 screen text, the plain strings ctrl's `plainTreeStrings` gives, imported from
 `@vostride/agent-qa-ctrl` directly; the citation search
