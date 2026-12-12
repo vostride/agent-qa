@@ -291,7 +291,24 @@ type ValueFacts = Pick<InterimNode, 'value' | 'valueStatus' | 'holdsValue' | 'se
   valuetext?: string
 }
 
-// A record that does not say whether the field is a password field gave no value.
+// Input types whose value is the button's label, not something typed.
+const BUTTON_INPUT_TYPES = new Set(['submit', 'button', 'reset', 'image'])
+
+function isButtonInput(facts: NodeFacts): boolean {
+  return facts.tag === 'input' && BUTTON_INPUT_TYPES.has(facts.inputType ?? '')
+}
+
+// A control a person types into, whatever role the page gave it: a password field on any tag, a
+// textarea, or an input that is no button. A checkbox, a radio and a file input are in, and have
+// no text for the rule to hold back.
+function isNativeTextEntry(facts: NodeFacts | undefined): boolean {
+  if (facts === undefined) return false
+  if (facts.password === true || facts.tag === 'textarea') return true
+  return facts.tag === 'input' && !isButtonInput(facts)
+}
+
+// A record that does not say whether the field is a password field gave no value. A button input
+// holds none: its value is its label.
 function valueOf(role: string, facts: NodeFacts | undefined): ValueFacts {
   if (facts?.password === undefined) {
     return VALUE_ROLES.has(role) ? { valueStatus: 'not-read' } : {}
@@ -302,6 +319,7 @@ function valueOf(role: string, facts: NodeFacts | undefined): ValueFacts {
       ...(facts.holdsValue !== undefined ? { holdsValue: facts.holdsValue } : {}),
     }
   }
+  if (isButtonInput(facts)) return {}
   const read: ValueFacts = {}
   if (facts.selectedOptions !== undefined) {
     read.selectedOptions = facts.selectedOptions.map((option) => ({ ...option }))
@@ -500,8 +518,9 @@ export function listFrameNodes(snapshot: unknown): SnapshotFrame[] {
 // the kept node it comes before; text with no kept ancestor is a run with no owner. A dropped
 // subtree in which nothing is kept is one run, and so are text children that follow one another,
 // so the runs a node owns, joined by one space, are its text.
-// The page's facts, keyed as `listFrameNodes` keys a node, give values and flags; names, parents,
-// order and text never depend on them.
+// The page's facts, keyed as `listFrameNodes` keys a node, give values and flags, and decide
+// whether a node's own text is a field's value: a native text-entry control is read as a field
+// whatever its role. Which nodes are kept, their parents and their order never depend on them.
 export function readSnapshotTree(
   snapshot: unknown,
   facts?: ReadonlyMap<string, NodeFacts>,
@@ -542,7 +561,8 @@ export function readSnapshotTree(
   }
 
   // Returns the node as the whole tree holds it; `withheld` says the parent's text is withheld,
-  // and `underField` that the nearest kept node above is a field.
+  // and `underField` that the nearest kept node above is a field, or that a native text-entry
+  // control is above it.
   const visit = (
     value: unknown,
     key: string,
@@ -567,19 +587,24 @@ export function readSnapshotTree(
 
     const record = facts?.get(key)
     const nodeFacts = record !== undefined && contradicts(value, role, record) ? undefined : record
-    const withholdText = nodeFacts?.password === true || FIELD_ROLES.has(role)
+    const nativeField = isNativeTextEntry(nodeFacts)
+    const withholdText = nativeField || FIELD_ROLES.has(role)
     const observed = observedOf(value, nodeFacts, withholdText)
 
     const interactive = INTERACTIVE_ROLES.has(role)
     const content = CONTENT_ROLES.has(role)
     // A control's own text can be a field's value, a password's included: it is never text and
     // folds into nothing. It still names an unnamed control whose role is named from content,
-    // such as an aria-hidden button; a field has such a role only when the page gives it one.
+    // such as an aria-hidden button. A field has another role only when the page gives it one;
+    // where the page read says the node is a native text-entry control, it is read as a field
+    // under any role: its own text names nothing and is no text, and so is everything under it.
     // The text of a dropped node under a field is the field's, as a string under it is.
     const fieldText = underField && !interactive && !content
-    const ownText = interactive || fieldText ? undefined : text
+    const ownText = interactive || fieldText || nativeField ? undefined : text
     const namingText =
-      (interactive && !NAME_FROM_CONTENT_ROLES.has(role)) || fieldText ? undefined : text
+      (interactive && !NAME_FROM_CONTENT_ROLES.has(role)) || fieldText || nativeField
+        ? undefined
+        : text
     const line: Line = { role, parts: [] }
     const tidiedName = tidy(name)
     if (tidiedName) line.name = tidiedName
@@ -635,7 +660,8 @@ export function readSnapshotTree(
     const childKept = index ?? kept
     const childFrame =
       role === 'iframe' ? childFrameKey(frame, stringField(value.ref), key) : frame
-    const childUnderField = index === undefined ? underField : FIELD_ROLES.has(role)
+    const childUnderField =
+      nativeField || (index === undefined ? underField : FIELD_ROLES.has(role))
     if (Array.isArray(value.children)) {
       const children: (ObservedNode | string)[] = []
       // The run the text children just before this child began, while no other node came between.

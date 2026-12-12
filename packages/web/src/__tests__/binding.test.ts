@@ -111,6 +111,16 @@ function changingBeforeDispatch(web: WebPlatformAdapter, script: string): WebPla
   })
 }
 
+// A list item holding a text input the page gave the gridcell role, and a button.
+const GRIDCELL_ROW_PAGE = `<!doctype html><html><head><script>window.__clicks = []</script></head><body>
+  <ul>
+    <li><input type="text" role="gridcell" id="card" onclick="window.__clicks.push('cell')"><button type="button" onclick="window.__clicks.push('Go')">Go</button></li>
+  </ul>
+</body></html>`
+
+// Made up: no real card number.
+const TYPED_CARD = 'made-up-card-4417'
+
 const passes = scriptedVerifier(() => ({ pass: true, reason: 'the click landed' }))
 
 describe('dispatch binds to the observed element', () => {
@@ -204,6 +214,34 @@ describe('dispatch binds to the observed element', () => {
     expect(readBindingOutcomeMeta(result)).toBeUndefined()
     expect(result.success).toBe(true)
     expect(await pageClicks(web)).toEqual(['Invoice 947'])
+  }, 60_000)
+
+  it('a click on a text input the page gave the gridcell role, holding a typed value, is dispatched', async () => {
+    const web = await open(GRIDCELL_ROW_PAGE)
+    await web.getPage()!.locator('#card').fill(TYPED_CARD)
+    const state = await web.observe()
+    const cell = state.elements.find((element) => element.role === 'gridcell')
+    expect(cell?.ref).toBeDefined()
+
+    const result = await web.execute({ type: 'click', ref: asRef(cell!.ref!) } as never)
+
+    expect(result.error).toBeUndefined()
+    expect(readBindingOutcomeMeta(result)).toBeUndefined()
+    expect(result.success).toBe(true)
+    expect(await pageClicks(web)).toEqual(['cell'])
+  }, 60_000)
+
+  it('a click on a button in the row of such an input is dispatched and reaches the page', async () => {
+    const web = await open(GRIDCELL_ROW_PAGE)
+    await web.getPage()!.locator('#card').fill(TYPED_CARD)
+    const go = refFor(await web.observe(), 'button', 'Go')
+
+    const result = await web.execute({ type: 'click', ref: asRef(go) } as never)
+
+    expect(result.error).toBeUndefined()
+    expect(readBindingOutcomeMeta(result)).toBeUndefined()
+    expect(result.success).toBe(true)
+    expect(await pageClicks(web)).toEqual(['Go'])
   }, 60_000)
 })
 
