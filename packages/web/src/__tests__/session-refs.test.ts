@@ -15,12 +15,18 @@ const ROW_NODES: InterimNode[] = [
   { role: 'button', name: 'Pay', parentIndex: 0, bounds: { x: 10, y: 20, width: 30, height: 40 } },
 ]
 
-// Issues the nodes' refs and remembers their entries, as the adapter's observe does.
+// Issues the nodes' refs and remembers their entries, as the adapter's observe does: `nodes` is
+// the reading made without the page's facts, and `shownNodes`, when given, the one the state shows.
 function observe(
   refs: SessionRefs,
   page: Page,
   nativeRefs: readonly (string | undefined)[],
-  options: { frameKeys?: readonly string[]; generations?: ReadonlyMap<string, number>; nodes?: InterimNode[] } = {},
+  options: {
+    frameKeys?: readonly string[]
+    generations?: ReadonlyMap<string, number>
+    nodes?: InterimNode[]
+    shownNodes?: InterimNode[]
+  } = {},
 ) {
   const nodes = options.nodes ?? nativeRefs.map(() => ({ role: 'button', name: 'Go' }))
   const issued = refs.issue({
@@ -29,16 +35,16 @@ function observe(
     frameKeys: options.frameKeys ?? nativeRefs.map(() => ''),
     generations: options.generations ?? MAIN,
   })
-  const { state } = buildScreenState({
+  const build = (from: InterimNode[], withRefs: boolean) => buildScreenState({
     platform: 'web',
-    nodes,
-    refs: issued,
+    nodes: from,
+    ...(withRefs ? { refs: issued } : {}),
     viewport: { width: 800, height: 600 },
     scroll: { offsetX: 0, offsetY: 0, contentWidth: 800, contentHeight: 600 },
     coordSpace: 'viewport',
     timestamp: 0,
-  })
-  refs.remember(nodes, state.elements)
+  }).state.elements
+  refs.remember(nodes, build(nodes, false), build(options.shownNodes ?? nodes, true))
   return issued
 }
 
@@ -121,7 +127,7 @@ describe('the session refs: a ref for a page, an attempt, a frame, a generation 
     expect(refs.entryOf(next!)).toMatchObject({ frame: '', nativeRef: 'e3' })
   })
 
-  it('remembers for an issued ref its page, attempt, frame, generation, observation, native ref, role, name and row', () => {
+  it('remembers for an issued ref its page, attempt, frame, generation, observation, native ref, role, name, row and shown row', () => {
     const refs = createSessionRefs()
     const page = fakePage()
     refs.retire()
@@ -136,7 +142,42 @@ describe('the session refs: a ref for a page, an attempt, a frame, a generation 
       role: 'button',
       name: 'Pay',
       rowText: 'Alice Pay',
+      shownRowText: 'Alice Pay',
     })
+  })
+
+  it('keeps the name and the row of the reading made without the page facts, and the row the state shows', () => {
+    const refs = createSessionRefs()
+    const page = fakePage()
+    const compared: InterimNode[] = [
+      { role: 'row', name: 'Alice' },
+      { role: 'cell', name: 'made-up-row-value', parentIndex: 0 },
+      { role: 'button', name: 'Pay', parentIndex: 0 },
+    ]
+    const shown: InterimNode[] = [
+      { role: 'row', name: 'Alice' },
+      { role: 'cell', name: '', parentIndex: 0 },
+      { role: 'button', name: 'Pay', parentIndex: 0 },
+    ]
+    const [, cell, pay] = observe(refs, page, ['e1', 'e2', 'e3'], {
+      nodes: compared,
+      shownNodes: shown,
+    })
+    expect(refs.entryOf(cell!)).toMatchObject({ name: 'made-up-row-value' })
+    expect(refs.entryOf(pay!)).toMatchObject({
+      name: 'Pay',
+      rowText: 'Alice made-up-row-value Pay',
+      shownRowText: 'Alice Pay',
+    })
+  })
+
+  it('keeps neither a row nor a shown row for an element with no row', () => {
+    const refs = createSessionRefs()
+    const [go] = observe(refs, fakePage(), ['e1'])
+    const entry = refs.entryOf(go!)
+    expect(entry).toMatchObject({ role: 'button', name: 'Go' })
+    expect(entry).not.toHaveProperty('rowText')
+    expect(entry).not.toHaveProperty('shownRowText')
   })
 
   it('stores no generation in the entry of a frame the observation could not confirm', () => {

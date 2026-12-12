@@ -94,11 +94,12 @@ function textsOf(nodes: readonly (ObservedNode | string)[]): string[] {
   )
 }
 
-// The re-capture before dispatch gives every node the role, name and text the observation gives.
+// The re-capture before dispatch gives every node the role, name and text of the reading the
+// observation keeps for the binding check, the one it makes without the page's facts.
 async function expectRecaptureAgrees(page: Page): Promise<void> {
   const shape = (nodes: Awaited<ReturnType<typeof recaptureTree>>['nodes']) =>
     nodes.map(({ role, name, text }) => ({ role, name, text }))
-  const observed = shape((await observeTree(page)).nodes)
+  const observed = shape((await observeTree(page)).comparedNodes)
   expect(observed.length).toBeGreaterThan(0)
   expect(shape((await recaptureTree(page)).nodes)).toEqual(observed)
 }

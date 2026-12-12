@@ -62,10 +62,14 @@ export async function takeSnapshot(page: Page, options: SnapshotOptions = {}): P
 // with a native ref and no box that it left without an element: one that has nothing located
 // inside it, and one the walk could not place through a located descendant. A page read that fails
 // leaves its nodes unread; only the snapshot throws.
+// The same snapshot is read a second time with no facts, which makes no page call: those nodes,
+// `comparedNodes`, are what a re-capture computes, and only the session's entry keeps them, for the
+// binding check. Facts decide no node's place, so node `i` of one reading is node `i` of the other.
 export async function observeTree(
   page: Page,
   options: Pick<SnapshotOptions, 'timeoutMs' | 'retryTimeoutMs'> = {},
 ): Promise<ReturnType<typeof readSnapshotTree> & {
+  comparedNodes: ReturnType<typeof readSnapshotTree>['nodes']
   frames: FramesRead['frames']
   generations: Map<string, number>
 }> {
@@ -78,12 +82,18 @@ export async function observeTree(
     const generation = read.frames[i].generation
     if (i > 0 && generation !== undefined) generations.set(frame.key, generation)
   })
-  return { ...readSnapshotTree(snapshot, read.facts), frames: read.frames, generations }
+  return {
+    ...readSnapshotTree(snapshot, read.facts),
+    comparedNodes: readSnapshotTree(snapshot).nodes,
+    frames: read.frames,
+    generations,
+  }
 }
 
 // The re-capture before dispatch: the tree alone, with no boxes and no page read, and the main
-// frame's generation read after its snapshot. Names, rows and order are the observation's, since
-// the reader never takes them from the page's facts.
+// frame's generation read after its snapshot. The session's entry holds the reading the
+// observation made the same way from its own snapshot, so the two sides the binding check compares
+// are one function on two snapshots.
 export async function recaptureTree(
   page: Page,
   options: Pick<SnapshotOptions, 'timeoutMs' | 'retryTimeoutMs'> = {},

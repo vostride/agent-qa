@@ -16,9 +16,15 @@ interface ObservedRefs {
 export interface SessionRefs {
   // A node with no native ref or no frame key gets no ref and takes no number.
   issue(observed: ObservedRefs): readonly (Ref | undefined)[]
-  // Stores or refreshes the entry of each ref the last `issue` gave, once the state is built;
-  // `nodes` and `elements` are index-aligned with what that `issue` was handed.
-  remember(nodes: readonly InterimNode[], elements: readonly ElementInfo[]): void
+  // Stores or refreshes the entry of each ref the last `issue` gave, once the state is built.
+  // `nodes` and `elements` are the reading made without the page's facts, which give the entry's
+  // name and row; `shownElements` are the state's own, which give its shown row. All three are
+  // index-aligned with what that `issue` was handed.
+  remember(
+    nodes: readonly InterimNode[],
+    elements: readonly ElementInfo[],
+    shownElements: readonly ElementInfo[],
+  ): void
   entryOf(ref: string): RefEntry | undefined
   pageNumberOf(page: Page): number
   latestObservationOf(page: Page): number | undefined
@@ -87,7 +93,7 @@ export function createSessionRefs(): SessionRefs {
       return keys.map((key) => (key === undefined ? undefined : table.issue(key)))
     },
 
-    remember(nodes, elements) {
+    remember(nodes, elements, shownElements) {
       const issued = last
       if (issued === undefined) return
       issued.keys.forEach((key, i) => {
@@ -95,8 +101,9 @@ export function createSessionRefs(): SessionRefs {
         const frame: string | undefined = issued.frameKeys[i]
         const node = nodes[i]
         const element = elements[i]
+        const shown = shownElements[i]
         if (key === undefined || nativeRef === undefined || frame === undefined) return
-        if (!node || !element) return
+        if (!node || !element || !shown) return
         const generation = issued.generations.get(frame)
         const entry: RefEntry = {
           page: issued.page,
@@ -110,6 +117,8 @@ export function createSessionRefs(): SessionRefs {
         }
         const rowText = rowTextOf(element, elements)
         if (rowText !== undefined) entry.rowText = rowText
+        const shownRowText = rowTextOf(shown, shownElements)
+        if (shownRowText !== undefined) entry.shownRowText = shownRowText
         entries.set(key, entry)
       })
     },

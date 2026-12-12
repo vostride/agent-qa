@@ -48,7 +48,7 @@ import { convertKeysForPlatform, isMacPlatform } from '@vostride/agent-qa-ctrl'
 import { captureWebScroll, observeTree } from './observation.js'
 import type { SnapshotOptions } from './observation.js'
 import { boundingBoxOf, locatorOf } from './element-resolver.js'
-import { bindingRefusal, checkRef, laneRefs } from './binding.js'
+import { bindingRefusal, checkRef, comparedElementsOf, laneRefs } from './binding.js'
 import type { BindingLane } from './binding.js'
 import { lookupTimeoutMs } from './enrichment.js'
 import {
@@ -1498,7 +1498,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     // page read per frame, which makes one more call, a lookup by its own ref, for each kept node
     // with a native ref and no box that it left without an element: one that has nothing located
     // inside it, and one the walk could not place through a located descendant.
-    const { nodes, nativeRefs, frameKeys, fullTree, generations, textRuns } =
+    const { nodes, comparedNodes, nativeRefs, frameKeys, fullTree, generations, textRuns } =
       await observeTree(page, OBSERVE_SNAPSHOT)
     const [{ viewport, scroll }, tabs] = await Promise.all([
       captureWebScroll(page),
@@ -1521,7 +1521,9 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       tabs,
     })
 
-    this.sessionRefs.remember(nodes, state.elements)
+    // The entry keeps the reading made without the page's facts, the one the binding check compares
+    // with a re-capture, and the row as the state shows it.
+    this.sessionRefs.remember(comparedNodes, comparedElementsOf(comparedNodes), state.elements)
     this.fullTrees.set(state, fullTree)
     return state
   }

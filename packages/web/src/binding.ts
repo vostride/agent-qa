@@ -13,8 +13,9 @@ import {
   rowTextOf,
   sameRow,
   wordTokens,
+  type InterimNode,
 } from '@vostride/agent-qa-ctrl'
-import type { BindingOutcome, BindingOutcomeMeta } from '@vostride/agent-qa-schema'
+import type { BindingOutcome, BindingOutcomeMeta, ElementInfo } from '@vostride/agent-qa-schema'
 import { finiteNumber } from './coerce.js'
 import { lookupTimeoutMs } from './enrichment.js'
 import { generationCandidate } from './generation-candidate.js'
@@ -80,6 +81,19 @@ async function frameDetached(page: Page, entry: RefEntry): Promise<boolean> {
 
 function tidy(text: string | undefined): string | undefined {
   return text?.replace(/\s+/g, ' ').trim()
+}
+
+// The elements of a reading made without the page's facts, built one way for the observation's
+// side of the check and for the re-capture's.
+export function comparedElementsOf(nodes: InterimNode[]): ElementInfo[] {
+  return buildScreenState({
+    platform: 'web',
+    nodes,
+    viewport: { width: 0, height: 0 },
+    scroll: { offsetX: 0, offsetY: 0, contentWidth: 0, contentHeight: 0 },
+    coordSpace: 'viewport',
+    timestamp: 0,
+  }).state.elements
 }
 
 // The target's live state read through its ref, with what a throw means: in a child frame an invalid
@@ -158,20 +172,13 @@ export async function checkRef(
   let changed = false
   let rowText: RowText
   if (options.compare) {
-    const { state } = buildScreenState({
-      platform: 'web',
-      nodes,
-      viewport: { width: 0, height: 0 },
-      scroll: { offsetX: 0, offsetY: 0, contentWidth: 0, contentHeight: 0 },
-      coordSpace: 'viewport',
-      timestamp: 0,
-    })
-    const current = state.elements[index]
+    const elements = comparedElementsOf(nodes)
+    const current = elements[index]
     changed = current === undefined
       || current.role !== entry.role
       || tidy(current.name) !== tidy(entry.name)
     if (!changed && current !== undefined) {
-      const row = rowTextOf(current, state.elements)
+      const row = rowTextOf(current, elements)
       // Stated words with no word in them are no words, as the core reads them.
       const rowWords = wordTokens(options.rowWords).length > 0 ? options.rowWords : undefined
       const held = rowWords !== undefined
@@ -179,10 +186,14 @@ export async function checkRef(
         : sameRow(row, entry.rowText)
       if (!held) {
         changed = true
-        if (entry.rowText !== undefined || row !== undefined) {
+        // The block reports the row as the observation showed it. The current row is read without
+        // the page's facts, so it is given only where the observation withheld nothing from the row.
+        const observed = entry.shownRowText
+        const currentRow = entry.rowText === entry.shownRowText ? row : undefined
+        if (observed !== undefined || currentRow !== undefined) {
           rowText = {
-            ...(entry.rowText !== undefined ? { observed: entry.rowText } : {}),
-            ...(row !== undefined ? { current: row } : {}),
+            ...(observed !== undefined ? { observed } : {}),
+            ...(currentRow !== undefined ? { current: currentRow } : {}),
           }
         }
       }
