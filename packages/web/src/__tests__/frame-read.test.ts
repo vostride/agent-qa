@@ -713,7 +713,10 @@ describe('the page read of one frame', () => {
   it('makes no password field of an input that holds nothing typed, whatever password token it carries, and looks for no value of one', async () => {
     const tab = await open(UNTYPED_WITH_TOKEN)
 
-    const read = await readMain(tab, await nodesOf(tab), { names: ['Turn on'], texts: ['on'] })
+    const read = await readMain(tab, await nodesOf(tab), {
+      names: ['Turn on', 'Send', 'Press', 'Clear'],
+      texts: ['on', 'Send', 'Press', 'Clear'],
+    })
 
     for (const type of ['checkbox', 'radio', 'file', 'submit', 'button', 'reset', 'image']) {
       const record = recordWithTestId(read, `Token ${type}`)
