@@ -257,11 +257,7 @@ function contradicts(node: SnapshotNode, role: string, facts: NodeFacts): boolea
   ) {
     return true
   }
-  if (
-    (facts.tag === 'input' || facts.tag === 'textarea')
-    && facts.password !== true
-    && facts.value !== undefined
-  ) {
+  if ((facts.tag === 'input' || facts.tag === 'textarea') && facts.value !== undefined) {
     const value = normalizedText(facts.value)
     if (value !== '' && !printsValue(node, value, facts.inline === true)) return true
   }
@@ -287,7 +283,7 @@ function stateOf(
   return Object.keys(state).length > 0 ? state : undefined
 }
 
-type ValueFacts = Pick<InterimNode, 'value' | 'valueStatus' | 'holdsValue' | 'selectedOptions'> & {
+type ValueFacts = Pick<InterimNode, 'value' | 'valueStatus' | 'selectedOptions'> & {
   valuetext?: string
 }
 
@@ -301,28 +297,22 @@ function isButtonInput(facts: NodeFacts): boolean {
 // Input types that hold nothing typed: the page read gives them no value.
 const UNTYPED_INPUT_TYPES = new Set(['checkbox', 'radio', 'file'])
 
-// A control a person types into, whatever role the page gave it: a password field on any tag, a
-// textarea, or an input that is no button. A checkbox, a radio and a file input are no text-entry
-// controls, even with a password token: they hold nothing typed, and the text under one, such as
-// a label it owns through aria-owns, is page text that names it.
+// A control a person types into, whatever role the page gave it: a textarea, or an input that is
+// no button. A checkbox, a radio and a file input are no text-entry controls: they hold nothing
+// typed, and the text under one, such as a label it owns through aria-owns, is page text that
+// names it.
 function isNativeTextEntry(facts: NodeFacts | undefined): boolean {
   if (facts === undefined) return false
   if (facts.tag === 'input' && UNTYPED_INPUT_TYPES.has(facts.inputType ?? '')) return false
-  if (facts.password === true || facts.tag === 'textarea') return true
+  if (facts.tag === 'textarea') return true
   return facts.tag === 'input' && !isButtonInput(facts)
 }
 
-// A record that does not say whether the field is a password field gave no value. A button input
-// holds none: its value is its label.
+// Every record the page read builds names its element's tag; one that names none gave no value.
+// A button input holds none: its value is its label.
 function valueOf(role: string, facts: NodeFacts | undefined): ValueFacts {
-  if (facts?.password === undefined) {
+  if (facts?.tag === undefined) {
     return VALUE_ROLES.has(role) ? { valueStatus: 'not-read' } : {}
-  }
-  if (facts.password) {
-    return {
-      valueStatus: 'withheld',
-      ...(facts.holdsValue !== undefined ? { holdsValue: facts.holdsValue } : {}),
-    }
   }
   if (isButtonInput(facts)) return {}
   const read: ValueFacts = {}
@@ -377,8 +367,7 @@ function readOf(
 }
 
 // Playwright's fields of a node as given, but its native ref, and its own text only where it is no
-// field's text: a field's value is in its read when the page read it, never in its text, since a
-// match by position cannot prove the field is no password field.
+// field's text: a field's value is in its read when the page read it, never in its text.
 function observedOf(
   node: SnapshotNode,
   facts: NodeFacts | undefined,
@@ -599,12 +588,12 @@ export function readSnapshotTree(
 
     const interactive = INTERACTIVE_ROLES.has(role)
     const content = CONTENT_ROLES.has(role)
-    // A control's own text can be a field's value, a password's included: it is never text and
-    // folds into nothing. It still names an unnamed control whose role is named from content,
-    // such as an aria-hidden button. A field has another role only when the page gives it one;
-    // where the page read says the node is a native text-entry control, it is read as a field
-    // under any role: its own text names nothing and is no text, and so is everything under it.
-    // The text of a dropped node under a field is the field's, as a string under it is.
+    // A control's own text can be a field's value: it is never text and folds into nothing. It
+    // still names an unnamed control whose role is named from content, such as an aria-hidden
+    // button. A field has another role only when the page gives it one; where the page read says
+    // the node is a native text-entry control, it is read as a field under any role: its own text
+    // names nothing and is no text, and so is everything under it. The text of a dropped node
+    // under a field is the field's, as a string under it is.
     const fieldText = underField && !interactive && !content
     const ownText = interactive || fieldText || nativeField ? undefined : text
     const namingText =

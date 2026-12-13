@@ -224,7 +224,6 @@ describe('one page read per frame, and one more call, a lookup by its own ref, f
         {
           tag: 7,
           enabled: 'yes',
-          password: false,
           value: '',
           autocomplete: ['on', 3],
           selectedOptions: [{ label: 'only a label' }],
@@ -233,7 +232,7 @@ describe('one page read per frame, and one more call, a lookup by its own ref, f
           checked: true,
           testId: '',
         },
-        { tag: 'button', password: 'no', value: 'never given' },
+        { tag: 'button', value: 7 },
         { tag: 'past the payload' },
       ],
       generation: 1234.5,
@@ -242,7 +241,7 @@ describe('one page read per frame, and one more call, a lookup by its own ref, f
     const read = await readFrames(tab, frames, BOUND)
 
     expect([...read.facts]).toEqual([
-      ['b', { password: false, value: '', ariaChecked: null, checked: true }],
+      ['b', { value: '', ariaChecked: null, checked: true }],
       ['c', { tag: 'button' }],
     ])
     expect(read.frames).toEqual([

@@ -155,7 +155,7 @@ second</textarea>
     })
   })
 
-  it('a select-only combobox and a textbox and a searchbox built from a div give the text they show whole as their value, beside a password input that gives none and native fields that read as before', async () => {
+  it('a select-only combobox and a textbox and a searchbox built from a div give the text they show whole as their value, beside a password input and native fields that give theirs', async () => {
     // The password is made up.
     const tab = await open(`
       <div role="combobox" tabindex="0" aria-label="Fruit" aria-expanded="false">Apple  pie</div>
@@ -218,17 +218,13 @@ second</textarea>
     expect(find(read.nodes, 'textbox', 'Secret')).toEqual({
       role: 'textbox',
       name: 'Secret',
-      valueStatus: 'withheld',
-      holdsValue: true,
+      value: 'made-up-five',
       state: SHOWN,
       labels: { ariaLabel: 'Secret' },
     })
     expect(find(read.nodes, 'textbox', 'City').value).toBe('Pune')
     expect(find(read.nodes, 'combobox', 'Size').value).toBe('Small')
     expect(find(read.nodes, 'textbox', 'Editor').value).toBe('typed')
-    expect(JSON.stringify({ nodes: read.nodes, fullTree: read.fullTree })).not.toContain(
-      'made-up-five',
-    )
   })
 
   it('a custom slider with neither aria-valuenow nor aria-valuetext gives the text it shows as its value, and one with aria-valuenow gives that, with its value text beside it', async () => {
@@ -483,7 +479,7 @@ second</textarea>
     ])
   })
 
-  it("a password field is withheld with whether it holds a value, and its value is in no string of the nodes or of the whole tree", async () => {
+  it('a password input gives its value named, unnamed in a table cell and empty, and so does a text input that carries a password token', async () => {
     // The passwords are made up.
     const tab = await open(`
       <label>Plain <input type="password" value="made-up-one"></label>
@@ -498,32 +494,26 @@ second</textarea>
       find(read.nodes, 'textbox', 'Shown'),
       find(read.nodes, 'textbox', 'Empty'),
     ]).toEqual([
-      { role: 'textbox', name: 'Plain', valueStatus: 'withheld', holdsValue: true, state: SHOWN },
+      { role: 'textbox', name: 'Plain', value: 'made-up-one', state: SHOWN },
       {
         role: 'textbox',
         name: 'Shown',
-        valueStatus: 'withheld',
-        holdsValue: true,
+        value: 'made-up-two',
         state: SHOWN,
         labels: { ariaLabel: 'Shown' },
       },
       {
         role: 'textbox',
         name: 'Empty',
-        valueStatus: 'withheld',
-        holdsValue: false,
+        value: '',
         state: SHOWN,
         labels: { ariaLabel: 'Empty' },
       },
     ])
     const unnamed = read.nodes.filter((node) => node.role === 'textbox' && node.name === undefined)
-    expect(unnamed.map(({ valueStatus, holdsValue }) => ({ valueStatus, holdsValue }))).toEqual([
-      { valueStatus: 'withheld', holdsValue: true },
+    expect(unnamed.map(({ value, valueStatus }) => ({ value, valueStatus }))).toEqual([
+      { value: 'made-up-three' },
     ])
-    const serialized = JSON.stringify({ nodes: read.nodes, fullTree: read.fullTree })
-    for (const password of ['made-up-one', 'made-up-two', 'made-up-three']) {
-      expect(serialized).not.toContain(password)
-    }
   })
 
   it("the options of a closed select after a hidden placeholder read nothing of the page: no selected, no label and no state", async () => {
@@ -592,14 +582,12 @@ second</textarea>
     expect(find(read.nodes, 'textbox', 'Password')).toEqual({
       role: 'textbox',
       name: 'Password',
-      valueStatus: 'withheld',
-      holdsValue: true,
+      value: 'made-up-four',
       state: SHOWN,
       labels: { ariaLabel: 'Password' },
     })
     const serialized = JSON.stringify({ nodes: read.nodes, fullTree: read.fullTree })
     expect(serialized).not.toContain('plain-twin')
-    expect(serialized).not.toContain('made-up-four')
   })
 
   it('a field whose display computes inline, with content printed right after its value, reads its value, its labels and its state, twice running', async () => {
@@ -723,15 +711,13 @@ describe('an element Playwright leaves out of its tree gives a node nothing, on 
         field: {
           role: 'textbox',
           name: 'Password',
-          valueStatus: 'withheld',
-          holdsValue: true,
+          value: 'made-up-five',
           state: SHOWN,
           labels: { ariaLabel: 'Password' },
         },
       })
       const serialized = JSON.stringify({ nodes: read.nodes, fullTree: read.fullTree })
       expect(serialized).not.toContain('plain-twin')
-      expect(serialized).not.toContain('made-up-five')
     }
   })
 

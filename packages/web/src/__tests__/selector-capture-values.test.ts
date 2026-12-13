@@ -69,10 +69,9 @@ describe('what a selector capture returns on a real page', () => {
     expect(captured).toMatchObject({ success: true, value: 'Nickname' })
   })
 
-  it('a password field returns its name, never its value', async () => {
+  it('a password field returns what it holds', async () => {
     const [captured] = await captureEach(['Password'])
 
-    expect(captured).toMatchObject({ success: true, value: 'Password' })
-    expect(JSON.stringify(captured).includes(PASSWORD), `found ${PASSWORD}`).toBe(false)
+    expect(captured).toMatchObject({ success: true, value: PASSWORD })
   })
 })

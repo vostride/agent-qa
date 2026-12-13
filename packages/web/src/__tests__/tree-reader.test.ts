@@ -635,7 +635,7 @@ describe("the reader with the page's facts", () => {
   })
 
   it("a node the tree calls disabled reads enabled false in its element and in the whole tree's read, and the page's enabled decides only where the tree says nothing", () => {
-    const shown = { ...NO_ARIA, password: false, focused: false, visible: true }
+    const shown = { ...NO_ARIA, focused: false, visible: true }
     const snapshot = [
       { role: 'button', name: 'Pay', disabled: true, ref: 'e1' },
       { role: 'button', name: 'Refund', ref: 'e2' },
@@ -668,10 +668,7 @@ describe("the reader with the page's facts", () => {
   it('a custom checkbox with no aria-checked stays unknown: its state has no checked key', () => {
     const snapshot = [{ role: 'checkbox', name: 'Custom', ref: 'e1' }]
     const facts = new Map([
-      [
-        '0',
-        { ...NO_ARIA, tag: 'div', password: false, enabled: true, focused: false, visible: true },
-      ],
+      ['0', { ...NO_ARIA, tag: 'div', enabled: true, focused: false, visible: true }],
     ])
 
     const [node] = readSnapshotTree(snapshot, facts).nodes
@@ -698,21 +695,21 @@ describe("the reader with the page's facts", () => {
       { role: 'button', name: 'Go' },
     ]
     const facts = new Map<string, NodeFacts>([
-      ['0', { password: false, value: 'two  spaces' }],
-      ['1', { password: false, value: 'first\nsecond' }],
-      ['2', { password: false, value: '' }],
-      ['3', { password: false, value: long }],
+      ['0', { tag: 'div', value: 'two  spaces' }],
+      ['1', { tag: 'div', value: 'first\nsecond' }],
+      ['2', { tag: 'div', value: '' }],
+      ['3', { tag: 'div', value: long }],
       [
         '5',
         {
-          password: false,
+          tag: 'div',
           value: '3',
           valuetext: 'Medium',
           limits: { valuenow: '3', valuemin: '0', valuemax: '5' },
         },
       ],
       ['6', {}],
-      ['7', { password: false }],
+      ['7', { tag: 'button' }],
     ])
 
     const { nodes } = readSnapshotTree(snapshot, facts)
@@ -744,12 +741,12 @@ describe("the reader with the page's facts", () => {
     const facts = new Map<string, NodeFacts>([
       [
         '0',
-        { password: false, multiple: false, selectedOptions: [{ label: 'India', value: 'in' }] },
+        { tag: 'select', multiple: false, selectedOptions: [{ label: 'India', value: 'in' }] },
       ],
       [
         '1',
         {
-          password: false,
+          tag: 'select',
           multiple: true,
           selectedOptions: [
             { label: 'Alpha', value: 'a' },
@@ -757,7 +754,7 @@ describe("the reader with the page's facts", () => {
           ],
         },
       ],
-      ['2', { password: false, multiple: false, selectedOptions: [] }],
+      ['2', { tag: 'select', multiple: false, selectedOptions: [] }],
     ])
 
     expect(readSnapshotTree(snapshot, facts).nodes).toEqual([
@@ -785,7 +782,7 @@ describe("the reader with the page's facts", () => {
     const box = { x: 8, y: 20, width: 60, height: 24 }
     const facts: NodeFacts = {
       ...NO_ARIA,
-      password: false,
+      tag: 'div',
       value: '2',
       enabled: true,
       focused: true,
@@ -878,9 +875,9 @@ describe("the reader with the page's facts", () => {
           node.key,
           {
             ...NO_ARIA,
-            password: node.key === '0.0.0',
-            holdsValue: true,
-            value: 'Teal',
+            ...(node.key === '0.0.0'
+              ? { tag: 'input', inputType: 'password', value: 'made-up-secret' }
+              : { value: 'Teal' }),
             checked: false,
           },
         ]),
@@ -891,7 +888,7 @@ describe("the reader with the page's facts", () => {
     const bare = readSnapshotTree(snapshot)
     const read = readSnapshotTree(snapshot, facts)
 
-    expect(read.nodes[2].valueStatus).toBe('withheld')
+    expect(read.nodes[2].value).toBe('made-up-secret')
     expect(read.nodes[5].state).toEqual({ checked: false })
     expect(shape(read)).toEqual(shape(bare))
     expect(read.nativeRefs).toEqual(bare.nativeRefs)
@@ -921,7 +918,6 @@ describe("the reader with the page's facts", () => {
           ...NO_ARIA,
           tag: 'button',
           autocomplete: [],
-          password: false,
           enabled: true,
           focused: false,
           visible: true,
@@ -936,7 +932,6 @@ describe("the reader with the page's facts", () => {
           tag: 'input',
           inputType: 'checkbox',
           autocomplete: ['off'],
-          password: false,
           checked: false,
           indeterminate: true,
         },
@@ -992,91 +987,47 @@ describe("the reader with the page's facts", () => {
       { role: 'slider', name: 'Rating', children: ['3 stars', { role: 'text', text: 'of 5' }] },
     ]
     const facts = new Map<string, NodeFacts>([
-      ['0', { password: false, value: 'visible  words' }],
-      ['2', { password: true, holdsValue: true }],
-      ['4', { password: true, holdsValue: true }],
-      ['5', { password: false, value: '3 stars of 5' }],
+      ['0', { tag: 'input', value: 'visible  words' }],
+      ['2', { tag: 'input', inputType: 'password', value: 'made-up-pin' }],
+      ['4', { tag: 'input', inputType: 'password', value: 'made-up-other' }],
+      ['5', { tag: 'div', value: '3 stars of 5' }],
     ])
+    const password = { tag: 'input', inputType: 'password' }
 
     expect(readSnapshotTree(snapshot, facts).fullTree).toEqual([
       {
         role: 'textbox',
         name: 'Shown',
         elementIndex: 0,
-        read: { value: 'visible  words' },
+        read: { value: 'visible  words', attributes: { tag: 'input' } },
       },
       { role: 'searchbox', name: 'Unread', elementIndex: 1 },
       {
         role: 'combobox',
         name: 'Pin',
         elementIndex: 2,
-        read: { valueStatus: 'withheld', holdsValue: true },
+        read: { value: 'made-up-pin', attributes: password },
       },
       { role: 'listitem', text: 'Free delivery', elementIndex: 3 },
       {
         role: 'button',
         name: 'Odd',
         elementIndex: 4,
-        read: { valueStatus: 'withheld', holdsValue: true },
+        read: { value: 'made-up-other', attributes: password },
       },
-      { role: 'slider', name: 'Rating', elementIndex: 5, read: { value: '3 stars of 5' } },
-    ])
-  })
-
-  it("a password field's value is withheld: its element says only whether it holds one, and the value is in no string of the result", () => {
-    const password = 'made-up-secret'
-    const snapshot = [
       {
-        role: 'row',
-        ref: 'e1',
-        children: [
-          { role: 'cell', ref: 'e2', children: [{ role: 'textbox', ref: 'e3', text: password }] },
-        ],
+        role: 'slider',
+        name: 'Rating',
+        elementIndex: 5,
+        read: { value: '3 stars of 5', attributes: { tag: 'div' } },
       },
-      { role: 'textbox', name: 'Pw', placeholder: 'Password', ref: 'e4', text: password },
-      { role: 'combobox', name: 'Pin', ref: 'e5', text: password },
-      { role: 'textbox', name: 'Empty', ref: 'e6' },
-    ]
-    const facts = new Map<string, NodeFacts>([
-      ['0.0.0', { tag: 'input', inputType: 'password', password: true, holdsValue: true }],
-      [
-        '1',
-        {
-          tag: 'input',
-          inputType: 'text',
-          autocomplete: ['current-password'],
-          password: true,
-          holdsValue: true,
-        },
-      ],
-      ['2', { tag: 'input', password: true, holdsValue: true }],
-      ['3', { tag: 'input', inputType: 'password', password: true, holdsValue: false }],
     ])
-
-    const read = readSnapshotTree(snapshot, facts)
-
-    expect(read.nodes).toEqual([
-      { role: 'row' },
-      { role: 'cell', parentIndex: 0 },
-      { role: 'textbox', parentIndex: 1, valueStatus: 'withheld', holdsValue: true },
-      {
-        role: 'textbox',
-        name: 'Pw',
-        valueStatus: 'withheld',
-        holdsValue: true,
-        attributes: { placeholder: 'Password' },
-      },
-      { role: 'combobox', name: 'Pin', valueStatus: 'withheld', holdsValue: true },
-      { role: 'textbox', name: 'Empty', valueStatus: 'withheld', holdsValue: false },
-    ])
-    expect(JSON.stringify(read)).not.toContain(password)
   })
 })
 
 // What the page gives for an element it read, shown and enabled, beside the four ARIA flags.
 const READ: NodeFacts = {
   ...NO_ARIA,
-  password: false,
   enabled: true,
   focused: false,
   visible: true,
@@ -1196,7 +1147,7 @@ describe('a record checked against what the tree states for its node', () => {
     ])
   })
 
-  it("a field's record contradicts its node unless its value is the node's printed text or begins it followed by a space, or is its name where it prints no text, and never for a password field", () => {
+  it("a field's record contradicts its node unless its value is the node's printed text or begins it followed by a space, or is its name where it prints no text", () => {
     const field = (value: string): NodeFacts => ({
       ...READ,
       tag: 'input',
@@ -1254,21 +1205,14 @@ describe('a record checked against what the tree states for its node', () => {
       taken('cob​web­'),
     ])
 
-    const password: NodeFacts = {
-      ...READ,
-      tag: 'input',
-      inputType: 'password',
-      password: true,
-      holdsValue: true,
-      labels: { ariaLabel: 'Password' },
-    }
-    const { element } = bothOf({ role: 'textbox', name: 'Password', text: 'other' }, password)
-    expect(element).toEqual({
-      valueStatus: 'withheld',
-      holdsValue: true,
-      state: { enabled: true, focused: false, visible: true },
-      labels: { ariaLabel: 'Password' },
-    })
+    const password = (value: string): NodeFacts => ({ ...field(value), inputType: 'password' })
+    expect([
+      fieldOf({ role: 'textbox', name: 'Password', text: 'other' }, password('made-up-pw-24')),
+      fieldOf(
+        { role: 'textbox', name: 'Password', text: 'made-up-pw-24' },
+        password('made-up-pw-24'),
+      ),
+    ]).toEqual([refused, taken('made-up-pw-24')])
   })
 
   it("a field whose display computes inline is taken when its value begins its printed text or its name, since Playwright prints no space after it, and the fact is in no element and no node's read", () => {
@@ -1345,8 +1289,7 @@ const PASSWORD_INPUT: NodeFacts = {
   ...READ,
   tag: 'input',
   inputType: 'password',
-  password: true,
-  holdsValue: true,
+  value: PW,
 }
 const textareaHolding = (value: string): NodeFacts => ({ ...READ, tag: 'textarea', value })
 const inputOf = (inputType: string, value: string): NodeFacts => ({
@@ -1390,14 +1333,8 @@ describe('a native text-entry control that carries another role', () => {
     const read = readSnapshotTree(snapshot, facts)
 
     expect(read.nodes).toEqual([
-      { role: 'button', valueStatus: 'withheld', holdsValue: true, state: SHOWN_STATE },
-      {
-        role: 'heading',
-        valueStatus: 'withheld',
-        holdsValue: true,
-        attributes: { level: '2' },
-        state: SHOWN_STATE,
-      },
+      { role: 'button', value: PW, state: SHOWN_STATE },
+      { role: 'heading', value: PW, attributes: { level: '2' }, state: SHOWN_STATE },
       { role: 'button', value: NOTE, state: SHOWN_STATE },
       { role: 'heading', value: NOTE, attributes: { level: '2' }, state: SHOWN_STATE },
     ])
@@ -1408,7 +1345,7 @@ describe('a native text-entry control that carries another role', () => {
       undefined,
       undefined,
     ])
-    expect(JSON.stringify(read)).not.toContain(PW)
+    expect(namesTextsAndRuns(read)).not.toContain(PW)
     expect(namesTextsAndRuns(read)).not.toContain(NOTE)
   })
 
@@ -1429,14 +1366,8 @@ describe('a native text-entry control that carries another role', () => {
     const read = readSnapshotTree(snapshot, facts)
 
     expect(read.nodes).toEqual([
-      {
-        role: 'region',
-        name: 'Reg',
-        valueStatus: 'withheld',
-        holdsValue: true,
-        state: SHOWN_STATE,
-      },
-      { role: 'listitem', valueStatus: 'withheld', holdsValue: true, state: SHOWN_STATE },
+      { role: 'region', name: 'Reg', value: PW, state: SHOWN_STATE },
+      { role: 'listitem', value: PW, state: SHOWN_STATE },
       { role: 'dialog', value: NOTE, state: SHOWN_STATE },
       { role: 'article', value: NOTE, state: SHOWN_STATE },
     ])
@@ -1447,7 +1378,7 @@ describe('a native text-entry control that carries another role', () => {
       undefined,
       undefined,
     ])
-    expect(JSON.stringify(read)).not.toContain(PW)
+    expect(namesTextsAndRuns(read)).not.toContain(PW)
     expect(namesTextsAndRuns(read)).not.toContain(NOTE)
   })
 
@@ -1485,12 +1416,11 @@ describe('a native text-entry control that carries another role', () => {
       { role: 'region', name: 'Notes' },
     ])
     expect(read.textRuns).toEqual([])
-    const withheld = {
+    const password = {
       role: 'generic',
       read: {
         state: SHOWN_STATE,
-        valueStatus: 'withheld',
-        holdsValue: true,
+        value: PW,
         attributes: { tag: 'input', inputType: 'password' },
       },
     }
@@ -1499,8 +1429,8 @@ describe('a native text-entry control that carries another role', () => {
       read: { state: SHOWN_STATE, value: NOTE, attributes: { tag: 'textarea' } },
     })
     const fields = wholeTreeNodes(read.fullTree).filter((node) => node.read !== undefined)
-    expect(fields).toEqual([withheld, note('status'), withheld, note('generic')])
-    expect(JSON.stringify(read)).not.toContain(PW)
+    expect(fields).toEqual([password, note('status'), password, note('generic')])
+    expect(namesTextsAndRuns(read)).not.toContain(PW)
     expect(namesTextsAndRuns(read)).not.toContain(NOTE)
   })
 
@@ -1535,7 +1465,7 @@ describe('a native text-entry control that carries another role', () => {
       { role: 'row', name: 'Ada' },
       { role: 'cell', name: 'Ada', parentIndex: 2, text: 'Ada' },
     ])
-    expect(JSON.stringify(read)).not.toContain(PW)
+    expect(namesTextsAndRuns(read)).not.toContain(PW)
   })
 
   it('a string under such a control beside an element child is no text of any element, names nothing and gives no run', () => {
@@ -1566,13 +1496,7 @@ describe('a native text-entry control that carries another role', () => {
     const read = readSnapshotTree(snapshot, facts)
 
     expect(read.nodes).toEqual([
-      {
-        role: 'heading',
-        valueStatus: 'withheld',
-        holdsValue: true,
-        attributes: { level: '2' },
-        state: SHOWN_STATE,
-      },
+      { role: 'heading', value: PW, attributes: { level: '2' }, state: SHOWN_STATE },
       { role: 'listitem' },
       { role: 'button', name: 'Show', parentIndex: 1 },
     ])
@@ -1580,7 +1504,7 @@ describe('a native text-entry control that carries another role', () => {
     expect(read.fullTree[0].children).toEqual([{ role: 'status', text: 'Strength: weak' }])
     const editor = wholeTreeNodes(read.fullTree).find((node) => node.role === 'generic')
     expect(editor?.children).toEqual([{ role: 'button', name: 'Show', elementIndex: 2 }])
-    expect(JSON.stringify(read)).not.toContain(PW)
+    expect(namesTextsAndRuns(read)).not.toContain(PW)
     expect(namesTextsAndRuns(read)).not.toContain(NOTE)
   })
 
@@ -1686,28 +1610,6 @@ describe('a native text-entry control that carries another role', () => {
     ])
   })
 
-  it('the strings under a web-component host that is no password field are text runs', () => {
-    const snapshot = [
-      {
-        role: 'generic',
-        ref: 'e1',
-        children: [
-          'Password',
-          { role: 'textbox', name: 'Password', ref: 'e2' },
-          'At least 8 characters',
-        ],
-      },
-    ]
-    const facts = new Map<string, NodeFacts>([
-      ['0', { ...READ, tag: 'x-field' }],
-      ['0.1', PASSWORD_INPUT],
-    ])
-
-    const read = readSnapshotTree(snapshot, facts)
-
-    expect(read.textRuns.map((run) => run.text)).toEqual(['Password', 'At least 8 characters'])
-  })
-
   it('the reading with the facts and the one without have the same length, roles, parents, native refs and frame keys', () => {
     const snapshot = [
       { role: 'button', ref: 'e1', text: PW },
@@ -1760,7 +1662,7 @@ describe('a native text-entry control that carries another role', () => {
     expect(read.nativeRefs).toEqual(bare.nativeRefs)
     expect(read.frameKeys).toEqual(bare.frameKeys)
     expect(namesTextsAndRuns(bare)).toContain(PW)
-    expect(JSON.stringify(read)).not.toContain(PW)
+    expect(namesTextsAndRuns(read)).not.toContain(PW)
   })
 })
 

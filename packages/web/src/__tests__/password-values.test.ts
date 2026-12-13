@@ -16,10 +16,6 @@ const TYPED = {
   '#token': 'made-up-token-4417',
   '#quoted-token': 'made-up"to\\ken-9052',
 }
-const DECLARED = ['#token', '#quoted-token']
-const PASSWORDS = Object.entries(TYPED)
-  .filter(([selector]) => !DECLARED.includes(selector))
-  .map(([, typed]) => typed)
 const FILLED_LATER = 'made-up-later-pw'
 
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"></head><body><main>
@@ -60,7 +56,11 @@ async function observeTyped(): Promise<CtrlObservation> {
   const page = created.getPage()!
   for (const [selector, typed] of Object.entries(TYPED)) await page.fill(selector, typed)
   const redactor = new SecretRedactor(
-    new SecretStore({ API_TOKEN: TYPED['#token'], QUOTED_TOKEN: TYPED['#quoted-token'] }),
+    new SecretStore({
+      API_TOKEN: TYPED['#token'],
+      QUOTED_TOKEN: TYPED['#quoted-token'],
+      HINT_PASSWORD: TYPED['#with-hint'],
+    }),
   )
   return createCtrlSession(created).observe({ secretRedactor: redactor })
 }
@@ -86,17 +86,7 @@ function one(elements: readonly ElementInfo[], role: string, name: string): Elem
 }
 
 describe("a password field's value through the adapter and the session", () => {
-  it('a password typed into any kind of password field is in no string of the observation', async () => {
-    const observation = await observeTyped()
-
-    expect(observation.fullTree).toBeDefined()
-    const serialized = JSON.stringify(observation)
-    for (const password of PASSWORDS) {
-      expect(serialized.includes(password), `found ${password}`).toBe(false)
-    }
-  })
-
-  it('each password field says only that it is withheld and whether it holds a value', async () => {
+  it('a password field holds what was typed as its value, an empty one the empty string, and a text input that carries a password token reads as any text input', async () => {
     const { state } = await observeTyped()
 
     const unnamed = state.elements.filter((e) => e.role === 'textbox' && e.name === '')
@@ -108,19 +98,14 @@ describe("a password field's value through the adapter and the session", () => {
       one(state.elements, 'textbox', 'Sign-up'),
       one(state.elements, 'textbox', 'Empty'),
     ]
-    expect(fields.map(({ valueStatus, holdsValue }) => ({ valueStatus, holdsValue }))).toEqual([
-      { valueStatus: 'withheld', holdsValue: true },
-      { valueStatus: 'withheld', holdsValue: true },
-      { valueStatus: 'withheld', holdsValue: true },
-      { valueStatus: 'withheld', holdsValue: true },
-      { valueStatus: 'withheld', holdsValue: true },
-      { valueStatus: 'withheld', holdsValue: false },
+    expect(fields.map(({ value, valueStatus }) => ({ value, valueStatus }))).toEqual([
+      { value: TYPED['#in-cell'] },
+      { value: '[secret:HINT_PASSWORD]' },
+      { value: TYPED['#odd-role'] },
+      { value: TYPED['#shown'] },
+      { value: TYPED['#signup'] },
+      { value: '' },
     ])
-    for (const field of fields) {
-      const keys = [...Object.keys(field), ...Object.keys(field.attributes)]
-      expect(keys).not.toContain('value')
-      expect(keys.filter((key) => /length|size|count/i.test(key))).toEqual([])
-    }
   })
 
   it('the cell and the row around an unnamed password field are not named after its value', async () => {
@@ -142,12 +127,12 @@ describe("a password field's value through the adapter and the session", () => {
 })
 
 describe("a password field's line in the tree", () => {
-  it('reads withheld, empty before a password is typed and withheld, holds a value after, and the tree holds the password nowhere', async () => {
+  it('reads value: "" before a password is typed and the typed password after', async () => {
     const web = await openPage()
     const before = await web.observe()
     const field = one(before.elements, 'textbox', 'Empty')
 
-    expect(afterHead(before.tree, 'textbox', 'Empty')).toBe(' value: withheld, empty')
+    expect(afterHead(before.tree, 'textbox', 'Empty')).toBe(' value: ""')
 
     const filled = await web.execute({
       type: 'fill',
@@ -159,20 +144,18 @@ describe("a password field's line in the tree", () => {
     expect(filled.success).toBe(true)
     const after = await web.observe()
 
-    expect(afterHead(after.tree, 'textbox', 'Empty')).toMatch(/ value: withheld, holds a value$/)
-    expect(after.tree).not.toContain(FILLED_LATER)
+    expect(afterHead(after.tree, 'textbox', 'Empty')).toMatch(/ value: "made-up-later-pw"$/)
   })
 
-  it('every password field typed into reads withheld, holds a value, and no typed password is in the tree', async () => {
-    const { state } = await observeTyped()
+  it("a password field that holds a declared secret prints the secret's marker as its value, and one that holds no declared secret prints what was typed", async () => {
+    const observation = await observeTyped()
+    const { state } = observation
 
     expect(afterHead(state.tree, 'textbox', 'With hint')).toBe(
-      ' placeholder: "your password" value: withheld, holds a value',
+      ' placeholder: "your password" value: "[secret:HINT_PASSWORD]"',
     )
-    expect(afterHead(state.tree, 'combobox', 'Odd role')).toBe(' value: withheld, holds a value')
-    for (const password of PASSWORDS) {
-      expect(state.tree.includes(password), `found ${password}`).toBe(false)
-    }
+    expect(afterHead(state.tree, 'combobox', 'Odd role')).toBe(' value: "made-up-role-pw"')
+    expect(JSON.stringify(observation)).not.toContain(TYPED['#with-hint'])
   })
 
   it('a declared secret typed into an ordinary field prints as its marker in the value, a secret with a quote and a backslash included, and is in the tree nowhere', async () => {
@@ -265,16 +248,16 @@ const NAMED_FROM_CONTENT_ROLES = [
 
 describe('a native field that carries another role', () => {
   for (const role of NAMED_FROM_CONTENT_ROLES) {
-    it(`an unnamed password input with the ${role} role is unnamed, its line says only that it holds a value, and its password is in no string of the observation`, async () => {
-      const observation = await observeTypedInto(
+    it(`an unnamed password input with the ${role} role is unnamed and prints what was typed as its value, once`, async () => {
+      const { state } = await observeTypedInto(
         page(`<input id="pw" type="password" role="${role}">`),
         { '#pw': ROLE_PW },
       )
-      const { state } = observation
 
       expect(onlyOf(state.elements, role).name).toBe('')
-      expect(afterUnnamedHead(state.tree, role)).toMatch(/ value: withheld, holds a value$/)
-      expect(JSON.stringify(observation)).not.toContain(ROLE_PW)
+      expect(afterUnnamedHead(state.tree, role)).toMatch(/ value: "made-up-named-pw-31"$/)
+      expect(state.tree.split(ROLE_PW)).toHaveLength(2)
+      expect(namesTextsAndRuns(state)).not.toContain(ROLE_PW)
     })
   }
 
@@ -305,10 +288,10 @@ describe('a native field that carries another role', () => {
         name === '' ? afterUnnamedHead(state.tree, role) : afterHead(state.tree, role, name)
       expect(line, role).not.toContain('text:')
     }
-    expect(JSON.stringify(observation)).not.toContain(CONTENT_PW)
+    expect(namesTextsAndRuns(state)).not.toContain(CONTENT_PW)
   })
 
-  it('a password input with the generic or the status role is no element, no text line and no run, and its whole-tree node holds no text and reads withheld', async () => {
+  it('a password input with the generic or the status role is no element, no text line and no run, and its whole-tree node holds no text and its read holds what was typed', async () => {
     const observation = await observeTypedInto(
       page(`
         <p>Before the fields.</p>
@@ -326,16 +309,11 @@ describe('a native field that carries another role', () => {
     ).toEqual(['- text "Before the fields."'])
     const fields = wholeTreeNodes(observation.fullTree ?? [])
       .filter((node) => node.read?.attributes?.inputType === 'password')
-    expect(fields.map(({ role, text, read }) => ({
-      role,
-      text,
-      valueStatus: read?.valueStatus,
-      holdsValue: read?.holdsValue,
-    }))).toEqual([
-      { role: 'generic', text: undefined, valueStatus: 'withheld', holdsValue: true },
-      { role: 'status', text: undefined, valueStatus: 'withheld', holdsValue: true },
+    expect(fields.map(({ role, text, read }) => ({ role, text, value: read?.value }))).toEqual([
+      { role: 'generic', text: undefined, value: DROPPED_PW },
+      { role: 'status', text: undefined, value: DROPPED_PW },
     ])
-    expect(JSON.stringify(observation)).not.toContain(DROPPED_PW)
+    expect(state.tree).not.toContain(DROPPED_PW)
   })
 
   it('a textarea with the heading role is not named after its note and prints it only in its value, and one with the generic role prints it nowhere and keeps it in its whole-tree read', async () => {
@@ -390,7 +368,7 @@ describe('a native field that carries another role', () => {
     )
 
     expect(onlyOf(observation.state.elements, 'heading').name).not.toContain(OWNER_PW)
-    expect(JSON.stringify(observation)).not.toContain(OWNER_PW)
+    expect(namesTextsAndRuns(observation.state)).not.toContain(OWNER_PW)
   })
 
   it('a password input with the columnheader role in a table row is in neither the name nor the text of its row', async () => {
@@ -406,7 +384,7 @@ describe('a native field that carries another role', () => {
     expect(row.name).toContain('Ada')
     expect(row.name).not.toContain(HEADER_PW)
     expect(row.text ?? '').not.toContain(HEADER_PW)
-    expect(JSON.stringify(observation)).not.toContain(HEADER_PW)
+    expect(namesTextsAndRuns(observation.state)).not.toContain(HEADER_PW)
   })
 
   it('a list item holding a password input with the generic role and a button: neither its text nor the button row holds the password', async () => {
@@ -424,91 +402,7 @@ describe('a native field that carries another role', () => {
     const row = rowTextOf(one(state.elements, 'button', 'Go'), state.elements)
     expect(row).toContain('first')
     expect(row).not.toContain(ROW_PW)
-    expect(JSON.stringify(observation)).not.toContain(ROW_PW)
-  })
-})
-
-const HOST_PW = 'made-up-host-pw-41'
-const WRAPPER_PW = 'made-up-wrapper-pw-42'
-const EDITABLE_PW = 'made-up-editable-pw-43'
-
-// A sign-up field's label, its password input, its help line and its error line.
-const FIELD_PARTS =
-  '<label for="pw">Password</label><div><input id="pw" type="password"></div>' +
-  '<div>At least 8 characters</div><div role="alert">Password is too short</div>'
-
-// The field rendered into the open shadow root of a custom element whose host carries the token.
-const HOSTED_FIELD_PAGE = page(`
-  <p>Create your account</p>
-  <x-field autocomplete="new-password"></x-field>
-  <button type="button">Continue</button>
-  <script>
-    customElements.define('x-field', class extends HTMLElement {
-      connectedCallback() {
-        const root = this.attachShadow({ mode: 'open' })
-        root.innerHTML = '<style>:host{display:block}</style>${FIELD_PARTS}'
-      }
-    })
-  </script>`)
-
-const WRAPPED_FIELD_PAGE = page(`
-  <p>Create your account</p>
-  <div autocomplete="new-password">${FIELD_PARTS}</div>
-  <button type="button">Continue</button>`)
-
-const EDITABLE_PAGE = page(`
-  <p>Before</p>
-  <div id="editable" contenteditable autocomplete="current-password" style="min-height:20px"></div>
-  <button type="button">Go</button>`)
-
-function textLines(tree: string): string[] {
-  return tree
-    .split('\n')
-    .map((line) => line.trimStart())
-    .filter((line) => line.startsWith('- text '))
-}
-
-describe('an element that carries a password token', () => {
-  for (const [shape, html, typed] of [
-    ['a custom element whose host', HOSTED_FIELD_PAGE, HOST_PW],
-    ['a plain wrapper that', WRAPPED_FIELD_PAGE, WRAPPER_PW],
-  ] as const) {
-    it(`${shape} carries the token keeps the label, the help line and the error line under it in the tree, and the field's line says only that it holds a value`, async () => {
-      const observation = await observeTypedInto(html, { '#pw': typed })
-      const { state } = observation
-
-      expect(textLines(state.tree)).toEqual(
-        expect.arrayContaining([
-          '- text "Password"',
-          '- text "At least 8 characters"',
-          '- text "Password is too short"',
-        ]),
-      )
-      expect(afterHead(state.tree, 'textbox', 'Password')).toMatch(
-        /^( \[focused\])? value: withheld, holds a value$/,
-      )
-      expect(JSON.stringify(observation)).not.toContain(typed)
-    })
-  }
-
-  it('what is typed into an editable element that carries the token and no role is in no string of the observation', async () => {
-    const observation = await observeTypedInto(EDITABLE_PAGE, { '#editable': EDITABLE_PW })
-
-    expect(textLines(observation.state.tree)).toEqual(['- text "Before"'])
-    expect(JSON.stringify(observation)).not.toContain(EDITABLE_PW)
-  })
-
-  it('a checkbox that carries the token prints no withheld value, and the button and the text line that hold its default value print whole', async () => {
-    const { state } = await observeTypedInto(
-      page(`
-        <label><input type="checkbox" autocomplete="new-password"> Remember me</label>
-        <button type="button">Turn on</button><p>on</p>`),
-      {},
-    )
-
-    expect(afterHead(state.tree, 'checkbox', 'Remember me')).toBe(' [unchecked]')
-    expect(afterHead(state.tree, 'button', 'Turn on')).toBe('')
-    expect(textLines(state.tree)).toContain('- text "on"')
+    expect(namesTextsAndRuns(state)).not.toContain(ROW_PW)
   })
 })
 
@@ -556,14 +450,13 @@ const HOST_THAT_SLOTS_A_FIELD = page(`
   </script>`)
 
 describe('a password input the host page made with its own document', () => {
-  it('a password input the host page made with its own document, moved into its iframe and assigned to a slot there reads withheld, holds a value, and its password is in no string of the observation', async () => {
+  it('a password input the host page made with its own document, moved into its iframe and assigned to a slot there prints what was typed as its value', async () => {
     const observation = await observeAfter(HOST_THAT_SLOTS_A_FIELD, (opened) =>
       opened.frameLocator('iframe').locator('#pw').fill(SLOTTED_PW),
     )
 
     expect(afterHead(observation.state.tree, 'textbox', 'Password')).toMatch(
-      / value: withheld, holds a value$/,
+      / value: "made-up-slotted-pw-68"$/,
     )
-    expect(JSON.stringify(observation)).not.toContain(SLOTTED_PW)
   })
 })

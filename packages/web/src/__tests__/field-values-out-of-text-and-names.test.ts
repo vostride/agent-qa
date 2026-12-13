@@ -127,14 +127,13 @@ async function expectReadingsAlign(page: Page): Promise<void> {
 }
 
 describe("a field's value through the adapter and the session, when the field has an element child", () => {
-  it('a password field that owns a status line is withheld, and its password is in no string of the observation', async () => {
+  it('a password field that owns a status line holds what was typed as its value and no text', async () => {
     const { observation, page } = await observePage(OWNED_STATUS, { '#pw': PASSWORD })
 
     const field = one(observation.state.elements, 'textbox', 'Password')
-    expect(field.valueStatus).toBe('withheld')
+    expect(field.value).toBe(PASSWORD)
     expect(field.text).toBeUndefined()
     expect(observation.fullTree).toBeDefined()
-    expect(JSON.stringify(observation).includes(PASSWORD)).toBe(false)
     await expectRecaptureAgrees(page)
   })
 
@@ -145,7 +144,6 @@ describe("a field's value through the adapter and the session, when the field ha
       { role: 'row', name: 'eye' },
       { role: 'cell', name: 'eye' },
     ])
-    expect(JSON.stringify(observation).includes(PASSWORD)).toBe(false)
     await expectRecaptureAgrees(page)
   })
 
@@ -214,17 +212,15 @@ describe("a field's value through the adapter and the session, when the field ha
 
 describe('a native field that carries another role, before dispatch', () => {
   it('an unnamed password input with the button role: the re-capture agrees, and the shown reading has the compared nodes in order', async () => {
-    const { observation, page } = await observePage(UNNAMED_BUTTON_PASSWORD, { '#pw': PASSWORD })
+    const { page } = await observePage(UNNAMED_BUTTON_PASSWORD, { '#pw': PASSWORD })
 
-    expect(JSON.stringify(observation).includes(PASSWORD)).toBe(false)
     await expectRecaptureAgrees(page)
     await expectReadingsAlign(page)
   })
 
   it('a password input with the generic role in a list item beside a button: the re-capture agrees, and the shown reading has the compared nodes in order', async () => {
-    const { observation, page } = await observePage(GENERIC_PASSWORD_IN_ROW, { '#pw': PASSWORD })
+    const { page } = await observePage(GENERIC_PASSWORD_IN_ROW, { '#pw': PASSWORD })
 
-    expect(JSON.stringify(observation).includes(PASSWORD)).toBe(false)
     await expectRecaptureAgrees(page)
     await expectReadingsAlign(page)
   })

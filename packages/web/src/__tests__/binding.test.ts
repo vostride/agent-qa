@@ -426,7 +426,7 @@ describe('a row that holds a password input the page gave the generic role', () 
     expect(await pageClicks(web)).toEqual([])
   }, 60_000)
 
-  it('changed after the observation, through the session, a click in it is a stale ref with no password in the dispatch, its fresh observation or its proposal', async () => {
+  it('changed after the observation, through the session, a click in it is a stale ref whose block gives the row as shown, without what was typed', async () => {
     const web = await openWithTypedPassword()
     const session = createCtrlSession(web)
     const observation = await session.observe()
@@ -447,7 +447,7 @@ describe('a row that holds a password input the page gave the generic role', () 
     const stale = 'staleBinding' in dispatched ? dispatched.staleBinding : undefined
     expect(stale?.observation.id).not.toBe(observation.id)
     expect(stale?.proposal).toBeDefined()
-    expect(JSON.stringify(dispatched).includes(ROW_PASSWORD)).toBe(false)
+    expect(JSON.stringify(stale?.proposal)).not.toContain(ROW_PASSWORD)
     expect(await pageClicks(web)).toEqual([])
   }, 60_000)
 

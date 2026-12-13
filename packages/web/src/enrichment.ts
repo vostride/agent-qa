@@ -48,8 +48,6 @@ export interface NodeFacts {
   visible?: boolean
   labels?: ElementLabels
   limits?: Partial<Record<(typeof LIMIT_KEYS)[number], string>>
-  password?: boolean
-  holdsValue?: boolean
   value?: string
   selectedOptions?: SelectedOption[]
   multiple?: boolean
@@ -133,20 +131,12 @@ function factsOf(record: object): NodeFacts {
   }
   if (Object.keys(limits).length > 0) facts.limits = limits
 
-  const password = coerceBoolean(field('password'))
-  if (password !== undefined) facts.password = password
-  if (password === true) {
-    const holdsValue = coerceBoolean(field('holdsValue'))
-    if (holdsValue !== undefined) facts.holdsValue = holdsValue
-  } else if (password === false) {
-    // A record that does not say the field is no password field gives no value.
-    const value = coerceText(field('value'))
-    if (value !== undefined) facts.value = value
-    const selectedOptions = coerceSelectedOptions(field('selectedOptions'))
-    if (selectedOptions !== undefined) facts.selectedOptions = selectedOptions
-    const valuetext = coerceText(field('valuetext'))
-    if (valuetext !== undefined) facts.valuetext = valuetext
-  }
+  const value = coerceText(field('value'))
+  if (value !== undefined) facts.value = value
+  const selectedOptions = coerceSelectedOptions(field('selectedOptions'))
+  if (selectedOptions !== undefined) facts.selectedOptions = selectedOptions
+  const valuetext = coerceText(field('valuetext'))
+  if (valuetext !== undefined) facts.valuetext = valuetext
   const multiple = coerceBoolean(field('multiple'))
   if (multiple !== undefined) facts.multiple = multiple
 

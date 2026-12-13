@@ -42,9 +42,6 @@ export interface FrameRecord {
   valuenow: string | null
   valuemin: string | null
   valuemax: string | null
-  password: boolean
-  // A password field's record holds no value, only whether the field holds one.
-  holdsValue?: boolean
   value?: string
   selectedOptions?: ReadOption[]
   multiple?: boolean
@@ -149,13 +146,6 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
       && !el.hasAttribute('aria-valuetext')
   }
 
-  const passwordToken = (el: Element): boolean => {
-    const tokens = (el.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/)
-    return tokens.includes('current-password') || tokens.includes('new-password')
-  }
-  // Input types that hold nothing typed.
-  const UNTYPED = ['checkbox', 'radio', 'file', 'submit', 'button', 'reset', 'image']
-
   const active = document.activeElement
   const read = (el: Element): FrameRecord => {
     const attr = (name: string): string | null => el.getAttribute(name)
@@ -173,18 +163,6 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     const progress = el instanceof HTMLProgressElement ? el : null
     const progressValue = progress?.hasAttribute('value') ? String(progress.value) : null
     const autocomplete = (attr('autocomplete') ?? '').split(/\s+/).filter(Boolean)
-    // A password token makes a password field only of an element that can hold a value: a host or
-    // a wrapper that carries one holds page text, not what was typed, and an input that holds
-    // nothing typed is no password field either, whatever else it carries.
-    const untyped = input !== null && UNTYPED.includes(input.type)
-    const canHoldValue = !untyped && (
-      input !== null
-      || el instanceof HTMLTextAreaElement
-      || el instanceof HTMLSelectElement
-      || (el instanceof HTMLElement && el.isContentEditable)
-      || customField(el)
-    )
-    const password = inputType === 'password' || (passwordToken(el) && canHoldValue)
 
     let value: string | undefined
     let selectedOptions: ReadOption[] | undefined
@@ -222,7 +200,7 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
       placeholder: attr('placeholder'),
       title: attr('title'),
       valuenow: attr('aria-valuenow')
-        ?? (input && !password && (isRange || isNumber) ? String(input.value) : null)
+        ?? (input && (isRange || isNumber) ? String(input.value) : null)
         ?? progressValue,
       valuemin: attr('aria-valuemin')
         ?? (input && isRange ? input.min || '0' : input && isNumber ? input.min || null : null)
@@ -230,22 +208,16 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
       valuemax: attr('aria-valuemax')
         ?? (input && isRange ? input.max || '100' : input && isNumber ? input.max || null : null)
         ?? (progress ? String(progress.max) : null),
-      password,
       ariaChecked: attr('aria-checked'),
       ariaPressed: attr('aria-pressed'),
       ariaExpanded: attr('aria-expanded'),
       ariaSelected: attr('aria-selected'),
     }
-    if (password) {
-      record.holdsValue = (value !== undefined && value.length > 0)
-        || (selectedOptions !== undefined && selectedOptions.length > 0)
-    } else {
-      if (value !== undefined) record.value = value
-      if (selectedOptions !== undefined) record.selectedOptions = selectedOptions
-      if (multiple !== undefined) record.multiple = multiple
-      const valuetext = attr('aria-valuetext')
-      if (valuetext !== null) record.valuetext = valuetext
-    }
+    if (value !== undefined) record.value = value
+    if (selectedOptions !== undefined) record.selectedOptions = selectedOptions
+    if (multiple !== undefined) record.multiple = multiple
+    const valuetext = attr('aria-valuetext')
+    if (valuetext !== null) record.valuetext = valuetext
     if (input && (input.type === 'checkbox' || input.type === 'radio')) {
       record.checked = input.checked
       record.indeterminate = input.indeterminate
