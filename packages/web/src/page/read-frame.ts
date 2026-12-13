@@ -73,17 +73,17 @@ interface FrameRead {
   // The frame's document: its `performance.timeOrigin`, or where that gives no finite number the
   // token agent-qa keeps on the document; compared for equality only.
   generation: number | null
-  // For each handed string that held the value of one of the frame's inputs of type password, its
-  // index in its list and the string without the value; absent when no string changed.
+  // For each handed string from which the search cut the value of one of the frame's inputs of type
+  // password, its index in its list and what is left; absent when no string changed.
   cleaned?: { names: [number, string][]; texts: [number, string][] }
 }
 
 // One record per payload node, in order, and null for a node the walk could not match; with a
 // payload that says so, the one record of the element a locator's evaluate hands it, and nothing
 // searched. Beside the records, the generation of the document the call ran in, and, where the
-// payload hands the frame's names and text strings, each of those that held the value of one of
-// the frame's inputs of type password without it. That answer holds no value
-// where the search cuts one, no field and no count; the snapshot itself carries every field's
+// payload hands the frame's names and text strings, each of those from which the search cut the
+// value of one of the frame's inputs of type password, with what is left. That answer holds no
+// value where the search cuts one, no field and no count; the snapshot itself carries every field's
 // value to the Node side. Self-contained, because Playwright sends its source into the frame. A
 // locator's evaluate hands the element first, so the payload is always the last argument.
 export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePayload]): FrameRead {
@@ -344,8 +344,8 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
         if (target) owned.push(target)
       }
     }
-    // No class of this frame is read here: an element made in another document is no instance of
-    // them, and neither is a slot the walk first reaches through one.
+    // Nothing here is told by a class of this frame: an element made in another document is no
+    // instance of them, and neither is a slot the walk first reaches through one.
     const assigned = isSlot(el) ? el.assignedNodes() : []
     if (assigned.length > 0) {
       for (const child of assigned) {
@@ -464,22 +464,23 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
   // the elements inside that fit outnumber the snapshot nodes directly after this one with the same
   // box, which one is the node cannot be told, and none is read. One whose tag gives the role
   // counts, of the elements inside with its box, one whose first valid role token is the role, and
-  // one whose tag fits the role and whose first valid role token is absent, none or presentation.
-  // Playwright gives an element whose first valid role token is any other role that role, so such
-  // an element is not counted. On the other side it counts the later snapshot nodes of the role and
-  // box, wherever they stand. While the counted elements outnumber those nodes, the wrapper is taken to have no
-  // node of its own, and it yields to the first counted element whose first valid role token is
-  // the role. The count reads roles and boxes alone, so another element of the role laid exactly
-  // over a wrapper that has no node, whose node comes later in the frame, counts as the wrapper's
-  // own: the wrapper keeps the record, and the node of the element inside it gets the wrapper's.
-  // An element counted by its tag that has no node, such as a cell of a presentation table, or one
-  // with the none or the presentation role that Playwright gives no node, counts as one that has: a
-  // wrapper that has a node and holds such an element and the one that carries the role gives its
-  // node the record of the one that carries the role, whose own node gets none. The list of valid
-  // roles is a copy of Playwright's and can fall behind it when Playwright adds a role: an element
-  // whose first token is such a role is then read as having no valid role token. Not for an image:
-  // Playwright also leaves out an image with no name, so there the count cannot tell which one has
-  // no node, and the candidate is the node.
+  // one whose tag fits the role, or that is editable content where the role is textbox, and whose
+  // first valid role token is absent, none or presentation. Playwright gives an element whose first
+  // valid role token is any other role that role, so such an element is not counted. On the other
+  // side it counts the later snapshot nodes of the role and box, wherever they stand. While the
+  // counted elements outnumber those nodes, the wrapper is taken to have no node of its own, and it
+  // yields to the first counted element whose first valid role token is the role. The nodes are
+  // counted by role and box alone, so another element of the role laid exactly over a wrapper that
+  // has no node, whose node comes later in the frame, counts as the wrapper's own: the wrapper
+  // keeps the record, and the node of the element inside it gets the wrapper's. An element counted
+  // by its tag that has no node, such as a cell of a presentation table, or one with the none or
+  // the presentation role that Playwright gives no node, counts as one that has: a wrapper that has
+  // a node and holds such an element and the one that carries the role gives its node the record of
+  // the one that carries the role, whose own node gets none. The list of valid roles is a copy of
+  // Playwright's and can fall behind it when Playwright adds a role: an element whose first token
+  // is such a role is then read as if it did not carry that token, by a later valid token or by its
+  // tag. Not for an image: Playwright also leaves out an image with no name, so there the count
+  // cannot tell which one has no node, and the candidate is the node.
   const settle = (q: number, i: number, role: string, box: ReadFrameBox): number => {
     if (hasRole(role, order[q])) return q
     const inside: number[] = []
@@ -563,13 +564,14 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
   // Each value an input of type password of the frame holds or carries in its value attribute,
   // normalised as Playwright normalises a string, and whether it is cut wherever it occurs: the
   // value of a field whose display computes inline, around which Playwright puts no space, and of
-  // one whose own text Playwright prints as more than its value, by content before or after it,
-  // text it owns through aria-owns or a child node it holds. The inputs are collected from the
-  // document element down, open shadow roots included and agent-qa's own elements left out, so one
-  // a script put outside a child frame's body is found too, where the walk starts at the body. A
-  // text input or a textarea that is a password field by a password token alone keeps its own value
-  // withheld and is not looked for: pages also put the token on ordinary fields to turn a browser's
-  // autofill off, and the words typed into those are the page's own.
+  // a field whose own text Playwright can print as more than its value, one with content before or
+  // after it, one that carries aria-owns or one that holds a child node, whatever the node is. The
+  // inputs are collected from the document element down, open shadow roots included and agent-qa's
+  // own elements left out, so one a script put outside a child frame's body is found too, where the
+  // walk starts at the body. A text input or a textarea that is a password field by a password
+  // token alone keeps its own value withheld and is not looked for: pages also put the token on
+  // ordinary fields to turn a browser's autofill off, and the words typed into those are the page's
+  // own.
   const normal = (text: string): string =>
     text.replace(/[\u200b\u00ad]/g, '').trim().replace(/\s+/g, ' ')
   // As in Playwright's own test, an empty content string is no content.
@@ -608,14 +610,15 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
   const values = [...joined].sort(([a], [b]) => b.length - a.length)
 
   // A field's value reaches a text as the whole of the field's own text, or before what it owns,
-  // its content before or after it, or a text node it holds: Playwright prints such a field's own
-  // text as its value followed by the rest, with a space between where the field's display is not
-  // inline, which equals no value. So a text equal to a value is withheld whole, and the value of
-  // such a field is cut wherever it occurs. A value reaches a name with a space or the string's
-  // edge on each side, so a name loses it only there and keeps a longer word that holds it, which
-  // spares the page's own words. Playwright puts no space around the value of a field whose display
-  // computes inline, so that value is cut wherever it occurs too. The longest value goes first, so
-  // a shorter one inside it leaves no fragment of it, and the cuts repeat until none applies.
+  // its content before or after it, or, under a role other than textbox, a text node it holds:
+  // Playwright prints such a field's own text as its value followed by the rest, with a space
+  // between where the field's display is not inline, which equals no value. So a text equal to a
+  // value is withheld whole, and the value of such a field is cut wherever it occurs. A value
+  // reaches a name with a space or the string's edge on each side, so a name loses it only there
+  // and keeps a longer word that holds it, which spares the page's own words. Playwright puts no
+  // space around the value of a field whose display computes inline, so that value is cut wherever
+  // it occurs too. The longest value goes first, so a shorter one inside it leaves no fragment of
+  // it, and the cuts repeat until none applies.
   const cutWords = (text: string, value: string): string => {
     let kept = ''
     let from = 0

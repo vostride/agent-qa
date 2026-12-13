@@ -291,7 +291,7 @@ const OWNING_PASSWORD = page('', `
   <span id="hint">Owned words</span>`)
 
 // A password input whose script appended a text node to it, which Playwright prints after its
-// value in the field's own text.
+// value in the field's own text under a role other than textbox.
 const PASSWORD_WITH_TEXT_NODE = page('', `
   <input id="pw" type="password">
   <script>document.getElementById('pw').append('Hint words')</script>`)
