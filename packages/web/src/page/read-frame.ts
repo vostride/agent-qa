@@ -82,10 +82,10 @@ interface FrameRead {
 // payload that says so, the one record of the element a locator's evaluate hands it, and nothing
 // searched. Beside the records, the generation of the document the call ran in, and, where the
 // payload hands the frame's names and text strings, each of those that held the value of one of
-// the frame's inputs of type password without it. That answer holds none of the values it looks
-// for, no field and no count; the snapshot itself carries every field's value to the Node side.
-// Self-contained, because Playwright sends its source into the frame. A locator's evaluate hands
-// the element first, so the payload is always the last argument.
+// the frame's inputs of type password without it. That answer holds no value
+// where the search cuts one, no field and no count; the snapshot itself carries every field's
+// value to the Node side. Self-contained, because Playwright sends its source into the frame. A
+// locator's evaluate hands the element first, so the payload is always the last argument.
 export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePayload]): FrameRead {
   const payload = args.length === 2 ? args[1] : args[0]
   // Through the prototype's getter, so a page that shadows the property cannot make two of its
