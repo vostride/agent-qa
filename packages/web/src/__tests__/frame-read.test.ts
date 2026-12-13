@@ -144,6 +144,55 @@ const OVERLAID_WRAPPER = page('', `
   <button type="button" data-testid="Between" style="position:absolute;left:0;top:40px">Between</button>
   <div role="gridcell" data-testid="Laid over" style="position:absolute;left:0;top:0;width:120px;height:20px">Laid over</div>`)
 
+// A list item and the element that fills it, whose role attribute lists another role before the
+// list item's: Playwright gives that element the first role its attribute lists.
+const ITEM_WITH_ANOTHER_ROLE_FIRST = page('', `
+  <ul style="list-style:none;padding:0"><li style="padding:0" data-testid="Outer item"><div role="button listitem" data-testid="Inner element" style="height:40px">Row words</div></li></ul>`)
+
+// A modal dialog, a dialog with the alertdialog role that fills it, and an element with the dialog
+// role that fills that.
+const NESTED_DIALOGS = page('', `
+  <dialog id="dialog" data-testid="Outer dialog" style="padding:0;border:0;width:300px;height:120px">
+    <dialog open role="alertdialog" data-testid="Middle dialog" style="position:static;margin:0;padding:0;border:0;width:300px;height:120px">
+      <div role="dialog" data-testid="Inner dialog" style="width:300px;height:120px"><input aria-label="Email" data-testid="Email"></div>
+    </dialog>
+  </dialog>
+  <script>document.getElementById('dialog').showModal()</script>`)
+
+// A list item and the element that fills it, whose role attribute lists the none role before the
+// list item's, holding a button.
+const ITEM_WITH_NONE_FIRST = page('', `
+  <ul style="list-style:none;padding:0"><li style="padding:0" data-testid="Outer item"><div role="none listitem" data-testid="Inner element" style="height:40px"><button type="button" data-testid="Inner button">Go</button></div></li></ul>`)
+
+// An input whose role attribute starts with a word that is no role, drawn tightly inside a cell of
+// a presentation table, which has no node of its own.
+const INPUT_WITH_NO_ROLE_FIRST = page('', `
+  <table role="presentation" style="border-collapse:collapse"><tr><td style="padding:0" data-testid="Wrapper cell"><input type="text" role="foo gridcell" data-testid="Wrapped input" style="display:block"></td></tr></table>`)
+
+// A list item and the element that fills it, whose role attribute starts with a word that is no
+// role.
+const ITEM_WITH_NO_ROLE_FIRST = page('', `
+  <ul style="list-style:none;padding:0"><li style="padding:0" data-testid="Outer item"><div role="foo listitem" data-testid="Inner item" style="height:40px">Row words</div></li></ul>`)
+
+// A heading with the presentation role around a heading-role element around a focusable heading
+// with the none role, all of one box. Playwright gives a focusable element with the none role its
+// tag's role, so the inner heading has a node.
+const HEADINGS_WITH_NONE_INSIDE = page('', `
+  <h1 role="presentation" data-testid="Outer heading" style="margin:0;font-size:16px;font-weight:normal"><div role="heading" aria-level="2" data-testid="Middle heading"><h2 role="none" tabindex="0" data-testid="Inner heading" style="margin:0;font-size:16px;font-weight:normal">Title words</h2></div></h1>`)
+
+// A presentation table's cell around a cell-role element around a table whose one cell has the
+// presentation role and a label, all of one box. Playwright gives a labelled element with the
+// presentation role its tag's role, so the inner cell has a node.
+const CELLS_WITH_PRESENTATION_INSIDE = page('', `
+  <table role="presentation" style="border-collapse:collapse"><tr><td style="padding:0" data-testid="Wrapper cell"><div role="cell" data-testid="Middle cell"><table style="border-collapse:collapse"><tr><td role="presentation" aria-label="x" style="padding:0" data-testid="Inner cell">Cell words</td></tr></table></div></td></tr></table>`)
+
+// A heading with the presentation role, which has no node of its own, around the heading-role
+// element that carries its role, around a focusable heading with the button role, all of one box,
+// then another heading-role element laid exactly over them later in the frame.
+const LAID_OVER_WITH_ANOTHER_ROLE_INSIDE = page('', `
+  <h1 role="presentation" data-testid="Wrapper heading" style="margin:0;height:20px;line-height:20px;font-size:16px;font-weight:normal"><div role="heading" aria-level="2" data-testid="Carrier" style="height:20px"><h2 role="button" tabindex="0" data-testid="Inner button" style="margin:0;height:20px;line-height:20px;font-size:16px;font-weight:normal">Title words</h2></div></h1>
+  <div role="heading" aria-level="2" data-testid="Laid over" style="position:absolute;left:0;top:0;width:100%;height:20px"></div>`)
+
 const BUTTON = 'position:absolute;left:0;width:50px;height:20px;margin:0;padding:0;border:0'
 
 const OVERLAY_AND_MOVE = page('', `
@@ -489,6 +538,75 @@ describe('the page read of one frame', () => {
     const read = await readMain(tab, await nodesOf(tab))
 
     expect(onlyRecordOf(read, 'img')?.testId).toBe('Outer image')
+  })
+
+  it("keeps a list item and the element inside it whose role attribute lists another role before the list item's each on its own element", async () => {
+    const tab = await open(ITEM_WITH_ANOTHER_ROLE_FIRST)
+
+    const read = await readMain(tab, await nodesOf(tab))
+
+    expect(testIdsOf(read, 'listitem')).toEqual(['Outer item'])
+    expect(testIdsOf(read, 'button')).toEqual(['Inner element'])
+  })
+
+  it("keeps a modal dialog, the alertdialog-role dialog that fills it and the dialog-role element that fills that each on its own element, and the outer dialog's record still says modal", async () => {
+    const tab = await open(NESTED_DIALOGS)
+
+    const read = await readMain(tab, await nodesOf(tab))
+
+    expect(testIdsOf(read, 'dialog')).toEqual(['Outer dialog', 'Inner dialog'])
+    expect(testIdsOf(read, 'alertdialog')).toEqual(['Middle dialog'])
+    expect(recordWithTestId(read, 'Outer dialog').modal).toBe(true)
+  })
+
+  it("keeps a list item on its own element when the element that fills it lists the none role before the list item's, and the button inside it on its own", async () => {
+    const tab = await open(ITEM_WITH_NONE_FIRST)
+
+    const read = await readMain(tab, await nodesOf(tab))
+
+    expect(testIdsOf(read, 'listitem')).toEqual(['Outer item'])
+    expect(testIdsOf(read, 'button')).toEqual(['Inner button'])
+  })
+
+  it("gives an input whose role attribute starts with a word that is no role its own record when it fills a presentation table's cell", async () => {
+    const tab = await open(INPUT_WITH_NO_ROLE_FIRST)
+
+    const read = await readMain(tab, await nodesOf(tab))
+
+    expect(onlyRecordOf(read, 'gridcell')?.testId).toBe('Wrapped input')
+  })
+
+  it('keeps a list item and the element inside it whose role attribute starts with a word that is no role each on its own element', async () => {
+    const tab = await open(ITEM_WITH_NO_ROLE_FIRST)
+
+    const read = await readMain(tab, await nodesOf(tab))
+
+    expect(testIdsOf(read, 'listitem')).toEqual(['Outer item', 'Inner item'])
+  })
+
+  it('keeps a heading-role element and the focusable none-role heading inside it each on its own element under a presentation-role heading of the same box', async () => {
+    const tab = await open(HEADINGS_WITH_NONE_INSIDE)
+
+    const read = await readMain(tab, await nodesOf(tab))
+
+    expect(testIdsOf(read, 'heading')).toEqual(['Middle heading', 'Inner heading'])
+  })
+
+  it("keeps a cell-role element and the labelled presentation-role table cell inside it each on its own element under a presentation table's cell of the same box", async () => {
+    const tab = await open(CELLS_WITH_PRESENTATION_INSIDE)
+
+    const read = await readMain(tab, await nodesOf(tab))
+
+    expect(testIdsOf(read, 'cell')).toEqual(['Middle cell', 'Inner cell'])
+  })
+
+  it("with a wrapper that has no node of its own, an element of another role inside the element that carries the wrapper's role, and another element of that role laid exactly over them, gives the carrier's node the wrapper's record", async () => {
+    const tab = await open(LAID_OVER_WITH_ANOTHER_ROLE_INSIDE)
+
+    const read = await readMain(tab, await nodesOf(tab))
+
+    expect(testIdsOf(read, 'heading')).toEqual(['Wrapper heading', 'Laid over'])
+    expect(testIdsOf(read, 'button')).toEqual(['Inner button'])
   })
 
   it('gives the exact value of a field, a textarea, a single and a multiple select, a contenteditable and an ARIA slider', async () => {

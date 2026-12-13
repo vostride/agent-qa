@@ -59,6 +59,17 @@ const DIALOG_WITH_CLOSE_BUTTON_PAGE = `<!doctype html><html><head><meta charset=
   <script>document.getElementById('dialog').showModal()</script>
 </body></html>`
 
+// A modal dialog around a dialog with the alertdialog role that fills it, around a dialog-role
+// element that fills that.
+const NESTED_DIALOGS_PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0}</style></head><body>
+  <dialog id="dialog" aria-label="Account" style="padding:0;border:0;width:300px;height:120px">
+    <dialog open role="alertdialog" aria-label="Confirm" style="position:static;margin:0;padding:0;border:0;width:300px;height:120px">
+      <div role="dialog" aria-label="Sign in" style="width:300px;height:120px"><input aria-label="Email"></div>
+    </dialog>
+  </dialog>
+  <script>document.getElementById('dialog').showModal()</script>
+</body></html>`
+
 describe('a modal dialog in the web tree on a real page', () => {
   it('a dialog the page opened with showModal prints modal', async () => {
     const tree = await treeOf(NATIVE_MODAL_PAGE)
@@ -102,6 +113,13 @@ describe('a modal dialog in the web tree on a real page', () => {
 
   it('a modal dialog that holds a close button placed over it and a dialog-role element that fills it still prints modal', async () => {
     const tree = await treeOf(DIALOG_WITH_CLOSE_BUTTON_PAGE)
+
+    expect(lineOf(tree, 'dialog', 'Account')).toMatch(wholeLine('dialog', 'Account', true))
+    expect(lineOf(tree, 'dialog', 'Sign in')).toMatch(wholeLine('dialog', 'Sign in', false))
+  })
+
+  it('a modal dialog around an alertdialog-role dialog that fills it and a dialog-role element that fills that still prints modal', async () => {
+    const tree = await treeOf(NESTED_DIALOGS_PAGE)
 
     expect(lineOf(tree, 'dialog', 'Account')).toMatch(wholeLine('dialog', 'Account', true))
     expect(lineOf(tree, 'dialog', 'Sign in')).toMatch(wholeLine('dialog', 'Sign in', false))
