@@ -166,6 +166,8 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
   // into this one is no instance of this frame's classes.
   const isInput = (el: Element): el is HTMLInputElement =>
     el.namespaceURI === 'http://www.w3.org/1999/xhtml' && el.localName === 'input'
+  const isSlot = (el: Element): el is HTMLSlotElement =>
+    el.namespaceURI === 'http://www.w3.org/1999/xhtml' && el.localName === 'slot'
 
   // A field built from another element shows its value as its text, and rendered text never
   // holds an input's value. A native field and editable content are read as such.
@@ -342,9 +344,13 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
         if (target) owned.push(target)
       }
     }
-    const assigned = el instanceof HTMLSlotElement ? el.assignedNodes() : []
+    // No class of this frame is read here: an element made in another document is no instance of
+    // them, and neither is a slot the walk first reaches through one.
+    const assigned = isSlot(el) ? el.assignedNodes() : []
     if (assigned.length > 0) {
-      for (const child of assigned) if (child instanceof Element) visit(child)
+      for (const child of assigned) {
+        if (child.nodeType === Node.ELEMENT_NODE) visit(child as Element)
+      }
     } else {
       for (let child = el.firstElementChild; child; child = child.nextElementSibling) {
         if (!child.assignedSlot) visit(child)

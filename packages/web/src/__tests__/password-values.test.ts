@@ -982,6 +982,7 @@ const MOVED_PW = 'made-up-moved-pw-60'
 const MOVED_PIN = 'made-up-moved-pin-61'
 const OWNING_PW = 'made-up-owning-pw-62'
 const OWNED_HINT = 'made-up owned hint 63'
+const SLOTTED_PW = 'made-up-slotted-pw-68'
 
 // A frame whose own script appends a password input to its document element, outside its body,
 // and whose button is labelled by itself and that field.
@@ -1032,6 +1033,33 @@ const owningField = (role: string) => page(`
   <input id="pw" type="password" role="${role}" aria-owns="hint" style="${ZERO_BOX_AT_THE_ORIGIN}">
   <span id="hint">${OWNED_HINT}</span>`)
 
+// A frame whose own script gives an element an open shadow root that holds a slot.
+const FRAME_WITH_A_SLOT = page(`
+  <p>Sign in</p>
+  <div id="slot-host"></div>
+  <script>
+    const root = document.getElementById('slot-host').attachShadow({ mode: 'open' })
+    root.innerHTML = '<slot></slot>'
+  </script>`)
+
+// Once the frame's document has loaded, the host page moves a password input it made with its own
+// document into the frame's element with the slot, and keeps the field it made.
+const HOST_THAT_SLOTS_A_FIELD = page(`
+  <iframe title="Slotted" srcdoc="${srcdoc(FRAME_WITH_A_SLOT)}"></iframe>
+  <script>
+    const made = []
+    document.querySelector('iframe').addEventListener('load', (event) => {
+      const inner = event.target.contentDocument
+      if (inner.getElementById('slot-host') === null || inner.getElementById('pw')) return
+      const field = document.createElement('input')
+      field.type = 'password'
+      field.id = 'pw'
+      field.setAttribute('aria-label', 'Password')
+      made.push(field)
+      inner.getElementById('slot-host').appendChild(field)
+    })
+  </script>`)
+
 describe('a password field outside the body, made in another document, or one that owns text', () => {
   it('a button in an iframe labelled through a password input a script appended to the document element is named by its own text, and the password is in no string of the observation', async () => {
     const observation = await observeAfter(
@@ -1074,6 +1102,17 @@ describe('a password field outside the body, made in another document, or one th
 
     expect(onlyOf(observation.state.elements, 'heading').name).toBe(OWNED_HINT)
     expect(JSON.stringify(observation)).not.toContain(OWNING_PW)
+  })
+
+  it('a password input the host page made with its own document, moved into its iframe and assigned to a slot there reads withheld, holds a value, and its password is in no string of the observation', async () => {
+    const observation = await observeAfter(HOST_THAT_SLOTS_A_FIELD, (opened) =>
+      opened.frameLocator('iframe').locator('#pw').fill(SLOTTED_PW),
+    )
+
+    expect(afterHead(observation.state.tree, 'textbox', 'Password')).toMatch(
+      / value: withheld, holds a value$/,
+    )
+    expect(JSON.stringify(observation)).not.toContain(SLOTTED_PW)
   })
 })
 
