@@ -24,8 +24,8 @@ the walk could not place through a located descendant. A lookup has a short
 bound of its own, 2 s or the caller's bound where that is shorter, so an element
 that left the page after the snapshot costs an observe that bound and leaves its
 node unread. The frame's read is handed the frame's names and text strings, and
-answers each that holds the value of one of the frame's `input` elements of type
-`password` with the string without it (the `cleaned` strings `readFrames`
+answers each from which it cuts the value of one of the frame's `input` elements
+of type `password` with what is left (the `cleaned` strings `readFrames`
 returns in `src/enrichment.ts`); a lookup is handed none. A child frame is read
 through one of its own native refs or, where none of its nodes has one, through
 its iframe's ref (`childFrameTarget` in `src/enrichment.ts`), in that frame's
@@ -59,14 +59,26 @@ local name, and never by the frame's own class, in the search and in the record
 it gives a node, so one made in another document and moved into the frame is
 read as an input; a lookup by an element's own ref still tests the frame's
 `Element` class, so an element moved in from another document may get no record
-there. A text string that equals a value is withheld whole; a name loses a value
-where it stands with the string's edge or a space on each side; the value of a
-field Playwright joins to its neighbours with no space, one whose display
-computes `inline` or whose `::before` or `::after` has content, is cut wherever
-it occurs, and so is the value of a field that owns text through `aria-owns`,
-whose own text Playwright prints as its value, a space and the text it owns (any
-field that carries the attribute counts); an empty content string before or
-after a field is no content, as Playwright reads it. Longer values are cut first
+there. The walk tells a slot by its tag in the same way and takes its assigned
+nodes by their node type, so an input made in another document, moved into the
+frame and assigned to a slot there gets its record. A `textarea`, a `select` and
+an editable element are told by the frame's own classes, and so are a progress
+bar, an option and a `details`, so one moved in from another document is not
+read as what it is: a moved `textarea`'s typed value is not read, and its
+password token makes no password field of it unless its role attribute makes it
+a field built from another element, while the reader still withholds its text by
+its tag. A text string that equals a value is withheld whole; a name loses a
+value where it stands with the string's edge or a space on each side. Playwright
+puts no space around the value of a field whose display computes `inline`. Of
+any other field it prints as its own text its value, a space and then the
+content before or after it, where its `::before` or `::after` has content; the
+text it owns, where it owns text through `aria-owns`; and, under a role other
+than `textbox`, a text node it holds, which a script can append or an XHTML page
+write inside an input. So the value of a password input whose display computes
+`inline`, whose `::before` or `::after` has content, that carries `aria-owns` or
+that holds a child node, whatever the node is, is cut wherever it occurs. An
+empty content string before or after a field is no content, as Playwright reads
+it. Longer values are cut first
 and the cuts repeat until none applies; nothing is put in a value's place, and
 there is no minimum length. A string cut to nothing is no name and no text, and
 a record is still checked against the raw node (`readSnapshotTree` in
@@ -81,13 +93,17 @@ cut applies, so a password field's value there can print in a name or a text. A
 control named from content that Playwright leaves unnamed is named by its own
 text, which folds nowhere either, unless it is a native text-entry control. A
 password field's value is withheld: the page read returns only whether it holds
-one. The read's answer for a string is that string without the value, and holds
-no value, no field and no count; Playwright's snapshot itself carries a field's
-value to the Node side, a password field's included. `cleanedOf`
-(`src/enrichment.ts`) keeps an answer only when it is the handed string
-with characters removed, in order, each run of whitespace in the handed string
-read as one space, and drops any other, so a page cannot rewrite a name or a
-text through it. An input of type submit, button, reset or image carries no
+one. The read's answer for a string is that string with the values the search
+cuts from it removed, and holds no value where the search cuts one, no field and
+no count; a value a name keeps inside a longer word stays there, in the name and
+in any answer for it. Playwright's snapshot itself carries a field's value to
+the Node side, a password field's included. `cleanedOf` (`src/enrichment.ts`)
+keeps an answer only when it is the handed string with characters removed, in
+order, each run of whitespace in the handed string read as one space, and drops
+any other, so a page cannot add a character to a name or a text through it, and
+can remove any. It reads one answer for each handed string, the first pair that
+names it, and drops a pair longer than its string before it walks it. An input
+of type submit, button, reset or image carries no
 value (`valueOf` in `src/tree-reader.ts`): it holds nothing typed, and the label
 it shows is its name unless the page names it otherwise.
 
@@ -107,21 +123,40 @@ modal dialog, or a shown `dialog` or `alertdialog` with `aria-modal="true"`.
 role. Where a wrapper and an element inside it share a box and the wrapper has
 no node of its own in the snapshot, the element that carries the role in its own
 attribute gets the record, not the wrapper (`settle` in
-`src/page/read-frame.ts`). For a role a tag gives, the read takes the wrapper to
-have no node of its own when the elements inside it with its box that fit the
-role outnumber the snapshot's later nodes of that role and box,
-wherever they stand, so a wrapper and an element inside it that each have a node
-keep their own elements, with nodes of another box between them or not. The
-count reads roles and boxes alone. It cannot tell an unrelated node of that role
-and box from the wrapper's own: where a wrapper has no node of its own and
-another element of its role is laid exactly over it, with its node later in the
-frame, the wrapper keeps the record and the element inside it that carries the
-role does not get its own. Nor can it tell an element inside that fits the role
-and has no node, such as a cell of a presentation table, from one that has:
-where a wrapper that has a node holds such an element and the one that carries
-the role, both with its box, the wrapper's node gets the record of the element
-that carries the role, and that element's own node gets none. The `img` role is
-left out of this, since Playwright also leaves out an image with no name.
+`src/page/read-frame.ts`); for a role a tag gives, it is one whose first valid
+role token is the role. A role token is valid when it is in the page read's list
+of valid roles, a copy of Playwright's held in the page function, and the
+attribute is read as Playwright reads it: split on single spaces, each piece
+trimmed and compared with the list as written. For a role a tag gives, the read
+counts, of the elements inside the wrapper with its box, one whose first valid
+role token is the role, and one whose tag fits the role, or that is editable
+content where the role is `textbox`, and whose first valid role token is absent,
+`none` or `presentation`; on the other side it counts the snapshot's later nodes
+of that role and box, wherever they stand. While the counted elements outnumber
+those nodes, the read takes the wrapper to have no node of its own and gives the
+record to the first element inside whose first valid role token is the role. So
+a wrapper and an element inside it that each have a node keep their own
+elements, with nodes of another box between them or not, also where the element
+inside lists the wrapper's role after another role or an element of another role
+with the same box stands between them. The nodes are counted by role and box,
+the elements by their first valid role token or their tag, so the count cannot
+tell an unrelated node of that role and box from the wrapper's own: where a
+wrapper has no node of its own and another element of its role is laid exactly
+over it, with its node later in the frame, the wrapper keeps the record and the
+element inside it that carries the role does not get its own. The wrapper keeps
+the record there too where the element that carries the role holds
+an element of another role inside it, with its box, since an element whose first
+valid role token is another role is not counted. Nor can the count tell an
+element counted by its tag, one whose tag fits and whose first valid
+role token is absent, `none` or `presentation`, such as a cell of a presentation
+table, from one that has a node: it is counted as having one where Playwright
+gives it none, and where a wrapper that has a node holds such an element and the
+one that carries the role, both with its box, the wrapper's node gets the record
+of the element that carries the role, and that element's own node gets none. And
+the copy of the list can fall behind Playwright's when Playwright adds a role:
+an element whose first token is such a role is then read as if it did not carry
+that token, by a later valid token or by its tag. The `img` role is left out of
+this, since Playwright also leaves out an image with no name.
 
 `observeDocument` (`src/adapter.ts`) lists the context's pages through
 `readTabs`, started beside the scroll capture: the index is the page's place
