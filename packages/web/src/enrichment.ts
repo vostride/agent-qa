@@ -196,19 +196,26 @@ function isCutOf(handed: string, shown: string): boolean {
 // string and that string with characters removed, in order, where a run of whitespace in the
 // handed string may stand as one space, which is every form the search answers with. The read
 // runs in the page's own world, so any other answer is dropped and its string stays as handed: a
-// page cannot rewrite a name or a text through the answer. A kept answer is stored as it came.
+// page cannot add a character to a name or a text through the answer, and can remove any. One
+// answer is read for each handed string, the first pair that names its index, and one longer than
+// the string is dropped before it is walked, so the check costs one pass over the handed strings
+// whatever the answer holds. A kept answer is stored as it came.
 function cleanedOf(answer: unknown, frame: SnapshotFrame): CleanedStrings | undefined {
   if (typeof answer !== 'object' || answer === null) return undefined
   const pairsOf = (list: unknown, handed: readonly string[] = []): Map<string, string> => {
     const strings = new Map<string, string>()
     if (!Array.isArray(list)) return strings
+    const seen = new Set<number>()
     for (const pair of list) {
       if (!Array.isArray(pair)) continue
       const index: unknown = pair[0]
       const shown: unknown = pair[1]
       if (typeof index !== 'number' || typeof shown !== 'string') continue
-      if (Number.isInteger(index) && index >= 0 && index < handed.length) {
-        if (isCutOf(handed[index], shown)) strings.set(handed[index], shown)
+      if (Number.isInteger(index) && index >= 0 && index < handed.length && !seen.has(index)) {
+        seen.add(index)
+        if (shown.length <= handed[index].length && isCutOf(handed[index], shown)) {
+          strings.set(handed[index], shown)
+        }
       }
     }
     return strings

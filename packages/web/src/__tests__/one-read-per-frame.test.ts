@@ -371,6 +371,37 @@ describe('one page read per frame, and one more call, a lookup by its own ref, f
     ])
   })
 
+  it('reads one answer for each handed string: a later pair for an index whose first pair is no cut of its string is not read, a pair longer than its string is dropped, and a string with one honest pair keeps it', async () => {
+    context = await browser.newContext()
+    const tab = await context.newPage()
+    const box = { x: 0, y: 0, width: 10, height: 10 }
+    const [first, second] = ['made-up-first', 'made-up-second']
+    const frame: SnapshotFrame = {
+      key: '',
+      nodes: [{ key: 'a', role: 'button', box }],
+      names: [`Show ${TYPED_PASSWORD}`, `${first} ${second}`, `Hide ${TYPED_PASSWORD}`],
+    }
+    vi.spyOn(tab, 'evaluate').mockResolvedValue({
+      records: [{ tag: 'button', password: false }],
+      generation: 7,
+      cleaned: {
+        names: [
+          [0, 'made-up-unrelated'],
+          [0, 'Show'],
+          [1, `${first} ${second} made-up-third`],
+          [2, 'Hide'],
+        ],
+        texts: [],
+      },
+    })
+
+    const read = await readFrames(tab, [frame], BOUND)
+
+    expect([...read.cleaned]).toEqual([
+      ['', { names: new Map([[`Hide ${TYPED_PASSWORD}`, 'Hide']]), texts: new Map() }],
+    ])
+  })
+
   it('keeps each form the search answers with: a cut in the middle with one space left, a cut at either edge, a string cut to nothing, a zero-width space and a soft hyphen removed, and a run of whitespace made one space', async () => {
     context = await browser.newContext()
     const tab = await context.newPage()
