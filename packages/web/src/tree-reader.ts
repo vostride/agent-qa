@@ -547,10 +547,11 @@ export function listFrameNodes(snapshot: unknown): SnapshotFrame[] {
 // The page's facts, keyed as `listFrameNodes` keys a node, give values and flags, and decide
 // whether a node's own text is a field's value: a native text-entry control is read as a field
 // whatever its role. The cleaned strings, keyed by frame, put in place of a name or a text of that
-// frame the string its page read answered without a password field's value, wherever the reading
-// takes it: an element, the naming parts of its parent, folded text, runs and the whole tree. A
-// string cleaned to nothing is no name and no text. A record is still checked against the raw
-// node. Which nodes are kept, their parents and their order depend on neither.
+// frame the string its page read answered without the value of one of the frame's inputs of type
+// password, wherever the reading takes it: an element, the naming parts of its parent, folded
+// text, runs and the whole tree. A string cleaned to nothing is no name and no text. A record is
+// still checked against the raw node. Which nodes are kept, their parents and their order depend
+// on neither.
 export function readSnapshotTree(
   snapshot: unknown,
   facts?: ReadonlyMap<string, NodeFacts>,
@@ -636,8 +637,8 @@ export function readSnapshotTree(
     }
 
     const record = facts?.get(key)
-    // The raw node: a text field that holds what a password field holds prints a text the cleaned
-    // node no longer carries.
+    // The raw node: a text field that holds what an input of type password holds prints a text the
+    // cleaned node no longer carries.
     const nodeFacts = record !== undefined && contradicts(value, role, record) ? undefined : record
     const nativeField = isNativeTextEntry(nodeFacts)
     const withholdText = nativeField || FIELD_ROLES.has(role)

@@ -72,8 +72,8 @@ export interface NodeFacts {
   modal?: boolean
 }
 
-// One frame's names and text strings that held a password field's value: each raw string, as the
-// frame's page read was handed it, to the string without the value.
+// One frame's names and text strings that held the value of one of its inputs of type password:
+// each raw string, as the frame's page read was handed it, to the string without the value.
 export interface CleanedStrings {
   names: ReadonlyMap<string, string>
   texts: ReadonlyMap<string, string>
@@ -98,8 +98,8 @@ export interface FramesRead {
   facts: Map<string, NodeFacts>
   // One per frame, in the order of the frames given.
   frames: FrameReadCount[]
-  // Keyed on the frames' keys: the strings each frame's read answered without a password field's
-  // value. A frame with no answer has no entry.
+  // Keyed on the frames' keys: the strings each frame's read answered without the value of one of
+  // its inputs of type password. A frame with no answer has no entry.
   cleaned: Map<string, CleanedStrings>
 }
 
@@ -230,11 +230,12 @@ function childFrameTarget(page: Page, frame: SnapshotFrame) {
 // none of its nodes has one, at its body inside the iframe whose native ref ends the frame's key.
 // A frame with no native ref of its own whose key starts with `~` names a place, which no ref
 // reaches, and is not read. Each evaluate is handed the frame's names and text strings, and the
-// strings it answers without a password field's value are kept under the frame's key. Then each
-// kept node with a native ref and no box that the frame's read left without a record, one that
-// has nothing located inside it or one the walk could not place through a located descendant, is
-// read through `page.getByRef` on its own ref, with no strings, a frame's lookups together, each
-// with the lookup's own bound or the caller's where that is shorter.
+// strings it answers without the value of one of the frame's inputs of type password are kept
+// under the frame's key. Then each kept node with a native ref and no box that the frame's read
+// left without a record, one that has nothing located inside it or one the walk could not place
+// through a located descendant, is read through `page.getByRef` on its own ref, with no strings,
+// a frame's lookups together, each with the lookup's own bound or the caller's where that is
+// shorter.
 export async function readFrames(
   page: Page,
   frames: readonly SnapshotFrame[],

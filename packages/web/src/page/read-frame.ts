@@ -436,11 +436,15 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
   // box, which one is the node cannot be told, and none is read. One whose tag gives the role
   // yields to an element inside that carries the role in its attribute only while the elements
   // inside that fit outnumber the later snapshot nodes of the role and box, wherever they stand:
-  // the wrapper then has no node of its own. The count reads roles and boxes alone, so another
-  // element of the role laid exactly over a wrapper that has no node, whose node comes later in the
-  // frame, counts as the wrapper's own: the wrapper keeps the record, and the node of the element
-  // inside it gets the wrapper's. Not for an image: Playwright also leaves out an image with no
-  // name, so there the count cannot tell which one has no node, and the candidate is the node.
+  // the wrapper is then taken to have no node of its own. The count reads roles and boxes alone,
+  // so another element of the role laid exactly over a wrapper that has no node, whose node comes
+  // later in the frame, counts as the wrapper's own: the wrapper keeps the record, and the node of
+  // the element inside it gets the wrapper's. An element inside that fits the role and has no node,
+  // such as a cell of a presentation table, counts as one that has: a wrapper that has a node and
+  // holds such an element and the one that carries the role gives its node the record of the one
+  // that carries the role, whose own node gets none. Not for an image: Playwright also leaves out
+  // an image with no name, so there the count cannot tell which one has no node, and the candidate
+  // is the node.
   const settle = (q: number, i: number, role: string, box: ReadFrameBox): number => {
     if (hasRole(role, order[q])) return q
     const inside: number[] = []

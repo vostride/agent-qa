@@ -144,7 +144,7 @@ const OVERLAID_WRAPPER = page('', `
   <button type="button" data-testid="Between" style="position:absolute;left:0;top:40px">Between</button>
   <div role="gridcell" data-testid="Laid over" style="position:absolute;left:0;top:0;width:120px;height:20px">Laid over</div>`)
 
-const BUTTON ='position:absolute;left:0;width:50px;height:20px;margin:0;padding:0;border:0'
+const BUTTON = 'position:absolute;left:0;width:50px;height:20px;margin:0;padding:0;border:0'
 
 const OVERLAY_AND_MOVE = page('', `
   <div data-agent-qa-internal="true" style="position:absolute;left:0;top:0"><button data-testid="Overlay" style="display:block;width:50px;height:20px;margin:0;padding:0;border:0">Overlay</button></div>
@@ -794,7 +794,9 @@ describe("the page read's search for a frame's password values in the strings it
   })
 
   it('finds a password input a script put outside the body of a child frame', async () => {
-    const tab = await open(page('', `<iframe title="Vault" srcdoc="${srcdoc(OUTSIDE_BODY_FRAME)}"></iframe>`))
+    const tab = await open(
+      page('', `<iframe title="Vault" srcdoc="${srcdoc(OUTSIDE_BODY_FRAME)}"></iframe>`),
+    )
     const inner = tab.frameLocator('iframe')
     await inner.locator('#pw').fill('made-up-outside-pw')
     const nodes = await childFrameNodes(tab)
