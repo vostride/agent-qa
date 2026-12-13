@@ -103,70 +103,7 @@ const OVERLAY_AND_MOVE = page('', `
   <button id="mover" data-testid="Mover" style="${BUTTON};top:40px">Mover</button>
   <button data-testid="Stays" style="${BUTTON};top:80px">Stays</button>`)
 
-// Pages for the search the read makes for a frame's password values in the strings it is handed.
-const ONE_PASSWORD = page('', `
-  <label>Secret <input id="pw" type="password"></label>
-  <button type="button">Go</button>`)
-
-const NO_FILLED_PASSWORD = page('', `
-  <label>Empty <input type="password"></label>
-  <label>Login <input id="login" type="text"></label>`)
-
-// A field whose display computes inline, around whose value Playwright puts no space, and one whose
-// ::after has content, whose own text Playwright prints as its value, a space and that content.
-const TIGHT_FIELDS = page('.starred::after{content:"*"}', `
-  <label for="agree">I agree<input id="tight" type="password" style="all: unset; display: inline">here</label>
-  <input id="agree" type="checkbox">
-  <input id="starred" type="password" class="starred">`)
-
-// A password field on a page whose own script makes getComputedStyle answer an empty content for
-// a pseudo-element and the real style otherwise, as an engine that reports no pseudo-element as
-// the empty string would.
-const EMPTY_PSEUDO_CONTENT = page('', `
-  <label>Secret <input id="pw" type="password"></label>
-  <script>
-    const real = window.getComputedStyle
-    window.getComputedStyle = (el, pseudo) => {
-      const style = real.call(window, el, pseudo)
-      if (!pseudo) return style
-      return new Proxy(style, {
-        get: (target, key) => {
-          if (key === 'content') return ''
-          const value = Reflect.get(target, key)
-          return typeof value === 'function' ? value.bind(target) : value
-        },
-      })
-    }
-  </script>`)
-
-const VALUE_ATTRIBUTE = page('', `
-  <input id="pw" type="password" value="made-up-attribute-pw">`)
-
-const TWO_PASSWORDS = page('', `
-  <input id="short" type="password">
-  <input id="long" type="password">`)
-
-const TOKEN_AND_SHADOW_FIELDS = page('', `
-  <div id="host"></div>
-  <input id="token-text" type="text" autocomplete="current-password">
-  <textarea id="token-area" autocomplete="new-password"></textarea>
-  <script>
-    document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML =
-      '<input id="shadow-pw" type="password">'
-  </script>`)
-
 const srcdoc = (html: string): string => html.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
-
-// A child frame whose script appends a password input to its document element, outside its body.
-const OUTSIDE_BODY_FRAME = page('', `
-  <p>Unlock the vault</p>
-  <button type="button" id="show" aria-labelledby="show pw">Show</button>
-  <script>
-    const field = document.createElement('input')
-    field.type = 'password'
-    field.id = 'pw'
-    document.documentElement.appendChild(field)
-  </script>`)
 
 // A same-origin child frame into which the host page, once the frame's document has loaded,
 // appends a password input it made with its own document. The host keeps the field it made, as a
@@ -188,31 +125,13 @@ const MOVED_INTO_FRAME = page('', `
     })
   </script>`)
 
-const OWNING_PASSWORD = page('', `
-  <input id="pw" type="password" aria-owns="hint">
-  <span id="hint">Owned words</span>`)
-
-// A password input whose script appended a text node to it, which Playwright prints after its
-// value in the field's own text under a role other than textbox.
-const PASSWORD_WITH_TEXT_NODE = page('', `
-  <input id="pw" type="password">
-  <script>document.getElementById('pw').append('Hint words')</script>`)
-
 interface Listed {
   snapshot: unknown
   nodes: FrameNode[]
 }
 
-interface Strings {
-  names?: string[]
-  texts?: string[]
-}
-
-type Answer = ReturnType<typeof readFrame>
-
 interface Read extends Listed {
   records: (FrameRecord | null)[]
-  cleaned?: Answer['cleaned']
 }
 
 let browser: Browser
@@ -250,18 +169,13 @@ async function nodesOf(tab: Page): Promise<Listed> {
   return { snapshot, nodes: main.nodes }
 }
 
-async function readMain(
-  tab: Page,
-  { snapshot, nodes }: Listed,
-  strings: Strings = {},
-): Promise<Read> {
+async function readMain(tab: Page, { snapshot, nodes }: Listed): Promise<Read> {
   const payload = {
     nodes: nodes.map((node) => ({ role: node.role, box: node.box ?? null })),
     documentRoot: true,
-    ...strings,
   }
-  const { records, cleaned } = await tab.evaluate(readFrame, payload)
-  return { snapshot, nodes, records, cleaned }
+  const { records } = await tab.evaluate(readFrame, payload)
+  return { snapshot, nodes, records }
 }
 
 async function childFrameNodes(tab: Page): Promise<FrameNode[]> {
@@ -269,16 +183,6 @@ async function childFrameNodes(tab: Page): Promise<FrameNode[]> {
   const [, child] = listFrameNodes(snapshot)
   expect(child, 'the child frame in the listing').toBeDefined()
   return child.nodes
-}
-
-// The page read's whole answer for the main frame, handed the strings to search.
-async function searchMain(tab: Page, strings: Strings): Promise<Answer> {
-  const { nodes } = await nodesOf(tab)
-  return tab.evaluate(readFrame, {
-    nodes: nodes.map((node) => ({ role: node.role, box: node.box ?? null })),
-    documentRoot: true,
-    ...strings,
-  })
 }
 
 // The snapshot's node at a first-pass key: its index in each list of children on the way down.
@@ -464,19 +368,15 @@ describe('the page read of one frame', () => {
     expect(JSON.stringify(read.records)).not.toContain('made-up')
   })
 
-  it('makes no password field of an input that holds nothing typed, whatever password token it carries, and looks for no value of one', async () => {
+  it('makes no password field of an input that holds nothing typed, whatever password token it carries', async () => {
     const tab = await open(UNTYPED_WITH_TOKEN)
 
-    const read = await readMain(tab, await nodesOf(tab), {
-      names: ['Turn on', 'Send', 'Press', 'Clear'],
-      texts: ['on', 'Send', 'Press', 'Clear'],
-    })
+    const read = await readMain(tab, await nodesOf(tab))
 
     for (const type of ['checkbox', 'radio', 'file', 'submit', 'button', 'reset', 'image']) {
       const record = recordWithTestId(read, `Token ${type}`)
       expect(pick(record, ['password', 'holdsValue']), type).toEqual({ password: false })
     }
-    expect(read.cleaned).toBeUndefined()
   })
 
   it('gives the flags as the page has them: native checkbox, ARIA attributes as written or null, an option and a summary of a details', async () => {
@@ -538,160 +438,13 @@ describe('the page read of one frame', () => {
     const html = (): Promise<string> => tab.evaluate('document.documentElement.outerHTML')
     const before = await html()
 
-    const read = await readMain(tab, nodes, {
-      names: ['Password field', 'Show s3cret'],
-      texts: ['s3cret', 'hello world'],
-    })
+    const read = await readMain(tab, nodes)
 
     expect(recordOf(read, 'textbox', 'Text field')?.value).toBe('hello   world ')
-    expect(read.cleaned).toEqual({ names: [[1, 'Show']], texts: [[0, '']] })
     expect(await html()).toBe(before)
   })
-})
 
-describe("the page read's search for a frame's password values in the strings it is handed", () => {
-  it("answers a name that holds a password field's value between two words with the name without it, and a name and a text that are the value with the empty string", async () => {
-    const tab = await open(ONE_PASSWORD)
-    await tab.fill('#pw', 'made-up-search-pw')
-
-    const answer = await searchMain(tab, {
-      names: ['Show made-up-search-pw here', 'made-up-search-pw', 'Go'],
-      texts: ['Before', 'made-up-search-pw'],
-    })
-
-    expect(answer.cleaned).toEqual({ names: [[0, 'Show here'], [1, '']], texts: [[1, '']] })
-    expect(JSON.stringify(answer)).not.toContain('made-up')
-  })
-
-  it('answers nothing on a page whose password fields hold no value, whatever the strings hold', async () => {
-    const tab = await open(NO_FILLED_PASSWORD)
-    await tab.fill('#login', 'made-up-login-text')
-
-    const answer = await searchMain(tab, {
-      names: ['Show made-up-login-text', 'made-up-login-text'],
-      texts: ['made-up-login-text'],
-    })
-
-    expect(answer).not.toHaveProperty('cleaned')
-  })
-
-  it('leaves a text that holds the value among other words, and a name where the value is part of a longer word', async () => {
-    const tab = await open(ONE_PASSWORD)
-    await tab.fill('#pw', 'made-up-word-pw')
-
-    const answer = await searchMain(tab, {
-      names: ['Show made-up-word-pwd', 'Show premade-up-word-pw'],
-      texts: ['Your password made-up-word-pw is set'],
-    })
-
-    expect(answer).not.toHaveProperty('cleaned')
-  })
-
-  it('cuts the value of a field whose display computes inline, and of one whose ::after has content, wherever it occurs, in a name and in a text', async () => {
-    const tab = await open(TIGHT_FIELDS)
-    await tab.fill('#tight', 'made-up-tight-pw')
-    await tab.fill('#starred', 'made-up-starred-pw')
-
-    const answer = await searchMain(tab, {
-      names: ['I agreemade-up-tight-pwhere', 'Amade-up-starred-pwB'],
-      texts: ['Beforemade-up-tight-pw', 'made-up-starred-pw *'],
-    })
-
-    expect(answer.cleaned).toEqual({
-      names: [[0, 'I agreehere'], [1, 'AB']],
-      texts: [[0, 'Before'], [1, '*']],
-    })
-    expect(JSON.stringify(answer)).not.toContain('made-up')
-  })
-
-  it("counts an empty content string before or after a field as no content, so the field's value is cut only where it stands as a word", async () => {
-    const tab = await open(EMPTY_PSEUDO_CONTENT)
-    await tab.fill('#pw', 'made-up-empty-content-pw')
-
-    const answer = await searchMain(tab, {
-      names: ['Show made-up-empty-content-pw', 'Show premade-up-empty-content-pw'],
-      texts: ['Your password made-up-empty-content-pw is set'],
-    })
-
-    expect(answer.cleaned).toEqual({ names: [[0, 'Show']], texts: [] })
-  })
-
-  it('cuts both what a field holds and its value attribute where the two differ', async () => {
-    const tab = await open(VALUE_ATTRIBUTE)
-    await tab.fill('#pw', 'made-up-typed-pw')
-
-    const answer = await searchMain(tab, {
-      names: ['Show made-up-attribute-pw', 'Show made-up-typed-pw'],
-      texts: ['made-up-attribute-pw', 'made-up-typed-pw'],
-    })
-
-    expect(answer.cleaned).toEqual({
-      names: [[0, 'Show'], [1, 'Show']],
-      texts: [[0, ''], [1, '']],
-    })
-    expect(JSON.stringify(answer)).not.toContain('made-up')
-  })
-
-  it('cuts the longer of two values first, so no fragment of it is left where the shorter is inside it', async () => {
-    const tab = await open(TWO_PASSWORDS)
-    await tab.fill('#short', 'made-up-inner')
-    await tab.fill('#long', 'made-up-inner made-up-outer')
-
-    const answer = await searchMain(tab, {
-      names: ['Show made-up-inner made-up-outer', 'Show made-up-inner'],
-      texts: ['made-up-inner made-up-outer'],
-    })
-
-    expect(answer.cleaned).toEqual({ names: [[0, 'Show'], [1, 'Show']], texts: [[0, '']] })
-    expect(JSON.stringify(answer)).not.toContain('made-up')
-  })
-
-  it('finds a value typed with spaces around it, a run of spaces, a tab, a zero-width space, a soft hyphen and a no-break space in its normalised form: trimmed, each run of whitespace one space, the zero-width space and the soft hyphen removed', async () => {
-    const tab = await open(ONE_PASSWORD)
-    await tab.fill('#pw', '  made-up\u00a0spaced   value\twith\u200bzero\u00adsoft  ')
-
-    const answer = await searchMain(tab, {
-      names: ['Show made-up spaced value withzerosoft'],
-      texts: ['made-up spaced value withzerosoft'],
-    })
-
-    expect(answer.cleaned).toEqual({ names: [[0, 'Show']], texts: [[0, '']] })
-    expect(JSON.stringify(answer)).not.toContain('made-up')
-  })
-
-  it('finds the value of a password input in an open shadow root, and looks for no value of a text input or a textarea that is a password field by its token alone', async () => {
-    const tab = await open(TOKEN_AND_SHADOW_FIELDS)
-    await tab.fill('#shadow-pw', 'made-up-shadow-pw')
-    await tab.fill('#token-text', 'made-up-token-text')
-    await tab.fill('#token-area', 'made-up-token-area')
-
-    const answer = await searchMain(tab, {
-      names: ['Go made-up-shadow-pw', 'Go made-up-token-text', 'Go made-up-token-area'],
-      texts: ['made-up-shadow-pw', 'made-up-token-text', 'made-up-token-area'],
-    })
-
-    expect(answer.cleaned).toEqual({ names: [[0, 'Go']], texts: [[0, '']] })
-    expect(JSON.stringify(answer)).not.toContain('made-up')
-  })
-
-  it('finds a password input a script put outside the body of a child frame', async () => {
-    const tab = await open(
-      page('', `<iframe title="Vault" srcdoc="${srcdoc(OUTSIDE_BODY_FRAME)}"></iframe>`),
-    )
-    const inner = tab.frameLocator('iframe')
-    await inner.locator('#pw').fill('made-up-outside-pw')
-    const nodes = await childFrameNodes(tab)
-
-    const answer = await inner.locator('body').evaluate(readFrame, {
-      nodes: nodes.map((node) => ({ role: node.role, box: node.box ?? null })),
-      names: ['Show made-up-outside-pw'],
-    })
-
-    expect(answer.cleaned).toEqual({ names: [[0, 'Show']], texts: [] })
-    expect(JSON.stringify(answer)).not.toContain('made-up')
-  })
-
-  it('reads an input made in another document and moved into the frame as an input: its record says it is a password field, and its value is looked for', async () => {
+  it('reads an input made in another document and moved into the frame as an input: its record says it is a password field', async () => {
     const tab = await open(MOVED_INTO_FRAME)
     const inner = tab.frameLocator('iframe')
     await inner.locator('#pw').fill('made-up-moved-pw')
@@ -699,7 +452,6 @@ describe("the page read's search for a frame's password values in the strings it
 
     const answer = await inner.locator('body').evaluate(readFrame, {
       nodes: nodes.map((node) => ({ role: node.role, box: node.box ?? null })),
-      names: ['Show made-up-moved-pw'],
     })
 
     const fields = nodes.flatMap((node, i) => (node.role === 'textbox' ? [i] : []))
@@ -709,64 +461,6 @@ describe("the page read's search for a frame's password values in the strings it
       password: true,
       holdsValue: true,
     })
-    expect(answer.cleaned).toEqual({ names: [[0, 'Show']], texts: [] })
-    expect(JSON.stringify(answer)).not.toContain('made-up')
-  })
-
-  it('cuts the value of a password input that owns text through aria-owns wherever it occurs, in a name and in a text that holds it before other words', async () => {
-    const tab = await open(OWNING_PASSWORD)
-    await tab.fill('#pw', 'made-up-owning-pw')
-
-    const answer = await searchMain(tab, {
-      names: ['made-up-owning-pw Owned words'],
-      texts: ['made-up-owning-pw Owned words'],
-    })
-
-    expect(answer.cleaned).toEqual({ names: [[0, 'Owned words']], texts: [[0, 'Owned words']] })
-    expect(JSON.stringify(answer)).not.toContain('made-up')
-  })
-
-  it("cuts the value of a password input that holds a text node wherever it occurs, in a text that holds it before the node's words and in a name where it is part of a longer word", async () => {
-    const tab = await open(PASSWORD_WITH_TEXT_NODE)
-    await tab.fill('#pw', 'made-up-node-pw')
-
-    const answer = await searchMain(tab, {
-      names: ['Amade-up-node-pwB'],
-      texts: ['made-up-node-pw Hint words'],
-    })
-
-    expect(answer.cleaned).toEqual({ names: [[0, 'AB']], texts: [[0, 'Hint words']] })
-    expect(JSON.stringify(answer)).not.toContain('made-up')
-  })
-
-  it('cuts a one-character password from a name where it stands as a word, and from no longer word', async () => {
-    const tab = await open(ONE_PASSWORD)
-    await tab.fill('#pw', 'q')
-
-    const answer = await searchMain(tab, {
-      names: ['Show q', 'Quick quiz', 'q', 'q and q'],
-      texts: ['q', 'q is set'],
-    })
-
-    expect(answer.cleaned).toEqual({
-      names: [[0, 'Show'], [2, ''], [3, 'and']],
-      texts: [[0, '']],
-    })
-  })
-
-  it('answers nothing for a lookup by a handed element', async () => {
-    const tab = await open(ONE_PASSWORD)
-    await tab.fill('#pw', 'made-up-handed-pw')
-
-    const answer = await tab.locator('#pw').evaluate(readFrame, {
-      nodes: [],
-      handed: true,
-      names: ['Show made-up-handed-pw'],
-      texts: ['made-up-handed-pw'],
-    })
-
-    expect(answer.records.map((record) => record?.tag)).toEqual(['input'])
-    expect(answer).not.toHaveProperty('cleaned')
     expect(JSON.stringify(answer)).not.toContain('made-up')
   })
 })

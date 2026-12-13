@@ -58,16 +58,13 @@ export async function takeSnapshot(page: Page, options: SnapshotOptions = {}): P
 // read's count per frame beside it and each frame's generation keyed on its frame key. The main
 // frame's is there only when its reads before and after the snapshot agree, and a child frame's
 // only when its page read gave one: a frame that changed document during the observe, or whose
-// read failed, has none. Each frame's read is handed the frame's names and text strings and
-// answers each that held the value of one of its inputs of type password with the string without
-// it. The read makes one more call, a lookup by its own ref, for each kept node with a native ref
-// and no box that it left without an element: one that has nothing located inside it, and one the
-// walk could not place through a located descendant. A page read that fails leaves its nodes
-// unread and its strings as the snapshot gave them; only the snapshot throws.
-// The shown reading takes the facts and the cleaned strings. The same snapshot is read a second
-// time with neither, which makes no page call: those nodes, `comparedNodes`, are what a re-capture
-// computes, and only the session's entry keeps them, for the binding check. Neither decides a
-// node's place, so node `i` of one reading is node `i` of the other.
+// read failed, has none. The read makes one more call, a lookup by its own ref, for each kept node
+// with a native ref and no box that it left without an element: one that has nothing located
+// inside it, and one the walk could not place through a located descendant. A page read that fails
+// leaves its nodes unread; only the snapshot throws.
+// The same snapshot is read a second time with no facts, which makes no page call: those nodes,
+// `comparedNodes`, are what a re-capture computes, and only the session's entry keeps them, for the
+// binding check. Facts decide no node's place, so node `i` of one reading is node `i` of the other.
 export async function observeTree(
   page: Page,
   options: Pick<SnapshotOptions, 'timeoutMs' | 'retryTimeoutMs'> = {},
@@ -86,7 +83,7 @@ export async function observeTree(
     if (i > 0 && generation !== undefined) generations.set(frame.key, generation)
   })
   return {
-    ...readSnapshotTree(snapshot, read.facts, read.cleaned),
+    ...readSnapshotTree(snapshot, read.facts),
     comparedNodes: readSnapshotTree(snapshot).nodes,
     frames: read.frames,
     generations,

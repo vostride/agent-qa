@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest'
 import type { ObservedNode } from '@vostride/agent-qa-schema'
-import type { CleanedStrings, NodeFacts } from '../enrichment.js'
+import type { NodeFacts } from '../enrichment.js'
 import { listFrameNodes, readSnapshotTree } from '../tree-reader.js'
 
 // The elements of a reading, without the whole tree beside them.
@@ -1764,269 +1764,6 @@ describe('a native text-entry control that carries another role', () => {
   })
 })
 
-// Each frame's cleaned strings as its page read answers them: raw string to cleaned, by frame key.
-function cleanedOf(
-  frames: Record<string, { names?: Record<string, string>; texts?: Record<string, string> }>,
-): Map<string, CleanedStrings> {
-  return new Map(Object.entries(frames).map(([key, { names = {}, texts = {} }]) => [
-    key,
-    { names: new Map(Object.entries(names)), texts: new Map(Object.entries(texts)) },
-  ]))
-}
-
-describe("a frame's cleaned strings", () => {
-  it("lists each frame's names and text strings, each once, and a string under an iframe node in the child frame's lists", () => {
-    const snapshot = [
-      {
-        role: 'generic',
-        ref: 'e1',
-        children: [
-          'Intro',
-          { role: 'button', name: 'Show', ref: 'e2' },
-          { role: 'button', name: 'Show', ref: 'e3', text: 'Twice' },
-          { role: 'paragraph', text: 'Twice' },
-          {
-            role: 'iframe',
-            name: 'Payments',
-            ref: 'e4',
-            children: [
-              'Inside text',
-              { role: 'button', name: 'Pay', ref: 'f1e1' },
-              { role: 'text', text: 'Loose' },
-            ],
-          },
-          { role: 'text', text: 'Intro' },
-        ],
-      },
-    ]
-
-    const listed = listFrameNodes(snapshot).map(({ key, names, texts }) => ({ key, names, texts }))
-
-    expect(listed).toEqual([
-      { key: '', names: ['Show', 'Payments'], texts: ['Intro', 'Twice'] },
-      { key: 'e4', names: ['Pay'], texts: ['Inside text', 'Loose'] },
-    ])
-  })
-
-  it('puts a cleaned name in place of the raw one in the element, in the naming parts of its parent and in the whole tree', () => {
-    const snapshot = [
-      {
-        role: 'row',
-        ref: 'e1',
-        children: [
-          {
-            role: 'cell',
-            ref: 'e2',
-            children: [{ role: 'button', name: `Show ${PW}`, ref: 'e3' }],
-          },
-        ],
-      },
-    ]
-    const cleaned = cleanedOf({ '': { names: { [`Show ${PW}`]: 'Show' } } })
-
-    const read = readSnapshotTree(snapshot, undefined, cleaned)
-
-    expect(read.nodes.map(({ role, name }) => ({ role, name }))).toEqual([
-      { role: 'row', name: 'Show' },
-      { role: 'cell', name: 'Show' },
-      { role: 'button', name: 'Show' },
-    ])
-    expect(wholeTreeNodes(read.fullTree).find((node) => node.role === 'button')?.name).toBe('Show')
-    expect(JSON.stringify(read)).not.toContain(PW)
-  })
-
-  it('leaves a control named from content whose name is cleaned to nothing named by its own text, and any other element unnamed', () => {
-    const snapshot = [
-      { role: 'button', name: PW, ref: 'e1', text: 'Go' },
-      { role: 'textbox', name: PW, ref: 'e2' },
-      { role: 'region', name: PW, ref: 'e3', text: 'Region words' },
-    ]
-    const cleaned = cleanedOf({ '': { names: { [PW]: '' } } })
-
-    const read = readSnapshotTree(snapshot, undefined, cleaned)
-
-    expect(read.nodes.map(({ role, name, text }) => ({ role, name, text }))).toEqual([
-      { role: 'button', name: 'Go', text: undefined },
-      { role: 'textbox', name: undefined, text: undefined },
-      { role: 'region', name: undefined, text: 'Region words' },
-    ])
-    expect(JSON.stringify(read)).not.toContain(PW)
-  })
-
-  it('gives a text cleaned to nothing no text, no run and no string in the whole tree', () => {
-    const snapshot = [
-      { role: 'region', name: 'Reg', ref: 'e1', text: PW },
-      { role: 'generic', children: ['Before', { role: 'generic', text: PW }] },
-      { role: 'text', text: PW },
-      { role: 'button', name: 'Go', ref: 'e2' },
-    ]
-    const cleaned = cleanedOf({ '': { texts: { [PW]: '' } } })
-
-    const read = readSnapshotTree(snapshot, undefined, cleaned)
-
-    expect(read.nodes.map(({ role, text }) => ({ role, text }))).toEqual([
-      { role: 'region', text: undefined },
-      { role: 'button', text: undefined },
-    ])
-    expect(read.textRuns).toEqual([{ text: 'Before', before: 1 }])
-    expect(JSON.stringify(read.fullTree)).not.toContain(PW)
-    expect(JSON.stringify(read)).not.toContain(PW)
-  })
-
-  it("folds a cleaned name under a dropped node into its kept ancestor's text and its run as the cleaned name", () => {
-    const snapshot = [
-      {
-        role: 'listitem',
-        ref: 'e1',
-        children: [
-          { role: 'group', name: `Secret ${PW}`, children: ['words'] },
-          { role: 'button', name: 'Go', ref: 'e2' },
-        ],
-      },
-    ]
-    const cleaned = cleanedOf({ '': { names: { [`Secret ${PW}`]: 'Secret' } } })
-
-    const read = readSnapshotTree(snapshot, undefined, cleaned)
-
-    expect(read.nodes[0].text).toBe('Secret words')
-    expect(read.textRuns).toEqual([{ text: 'Secret words', owner: 0, before: 1 }])
-    expect(JSON.stringify(read)).not.toContain(PW)
-  })
-
-  it('keeps the record of a text field whose printed text is cleaned, since a record is checked against the raw node', () => {
-    const shared = 'made-up-shared-73'
-    const snapshot = [{ role: 'textbox', name: 'Username', ref: 'e1', text: shared }]
-    const facts = new Map([['0', inputOf('text', shared)]])
-    const cleaned = cleanedOf({ '': { texts: { [shared]: '' } } })
-
-    const read = readSnapshotTree(snapshot, facts, cleaned)
-
-    expect(read.nodes[0]).toMatchObject({ role: 'textbox', name: 'Username', value: shared })
-    expect(read.nodes[0].valueStatus).toBeUndefined()
-    expect(read.fullTree[0].read?.value).toBe(shared)
-  })
-
-  it('prints the cleaned name of a node whose record contradicts it and is set aside, and of a node with no record, since the cut reads no record', () => {
-    const snapshot = [
-      { role: 'checkbox', name: `I agree ${PW} here`, ref: 'e1', checked: true },
-      { role: 'button', name: `Show ${PW}`, ref: 'e2' },
-    ]
-    const unticked: NodeFacts = {
-      ...READ,
-      tag: 'input',
-      inputType: 'checkbox',
-      checked: false,
-      indeterminate: false,
-    }
-    const cleaned = cleanedOf({
-      '': { names: { [`I agree ${PW} here`]: 'I agree here', [`Show ${PW}`]: 'Show' } },
-    })
-
-    const read = readSnapshotTree(snapshot, new Map([['0', unticked]]), cleaned)
-
-    expect(read.nodes.map(({ role, name }) => ({ role, name }))).toEqual([
-      { role: 'checkbox', name: 'I agree here' },
-      { role: 'button', name: 'Show' },
-    ])
-    expect(read.fullTree[0].read).toBeUndefined()
-    expect(JSON.stringify(read)).not.toContain(PW)
-  })
-
-  it('cleans a string in its own frame only: the same string in another frame stays', () => {
-    const snapshot = [
-      { role: 'button', name: `Show ${PW}`, ref: 'e1' },
-      {
-        role: 'iframe',
-        ref: 'e2',
-        children: [{ role: 'button', name: `Show ${PW}`, ref: 'f1e1' }],
-      },
-    ]
-    const cleaned = cleanedOf({ '': { names: { [`Show ${PW}`]: 'Show' } } })
-
-    const read = readSnapshotTree(snapshot, undefined, cleaned)
-
-    expect(read.nodes.map((node) => node.name)).toEqual(['Show', `Show ${PW}`])
-    expect(read.frameKeys).toEqual(['', 'e2'])
-  })
-
-  it('reads as today with no cleaned strings, with none for its frames and with strings no node carries', () => {
-    const snapshot = [
-      { role: 'button', name: `Show ${PW}`, ref: 'e1', text: 'Show' },
-      { role: 'region', name: 'Reg', ref: 'e2', text: PW },
-      { role: 'generic', children: ['Before', { role: 'generic', text: PW }] },
-      { role: 'textbox', name: 'Pw', ref: 'e3', text: PW },
-      { role: 'iframe', ref: 'e4', children: [PW, { role: 'button', name: PW, ref: 'f1e1' }] },
-    ]
-    const facts = new Map([['3', PASSWORD_INPUT]])
-    const today = readSnapshotTree(snapshot, facts)
-
-    expect(readSnapshotTree(snapshot, facts, new Map())).toEqual(today)
-    expect(
-      readSnapshotTree(snapshot, facts, cleanedOf({ elsewhere: { names: { [PW]: '' } } })),
-    ).toEqual(today)
-    const absent = cleanedOf({ '': { names: { Other: '' }, texts: { Else: '' } } })
-    expect(readSnapshotTree(snapshot, facts, absent)).toEqual(today)
-  })
-
-  it('reads the same length, roles, parents, native refs and frame keys with cleaned strings as the reading without facts', () => {
-    const snapshot = [
-      { role: 'button', name: PW, ref: 'e1', text: 'Go' },
-      {
-        role: 'row',
-        name: `Password Show ${PW}`,
-        ref: 'e2',
-        children: [
-          {
-            role: 'cell',
-            name: 'Password',
-            ref: 'e3',
-            children: [{ role: 'textbox', ref: 'e4', text: PW }],
-          },
-          {
-            role: 'cell',
-            name: `Show ${PW}`,
-            ref: 'e5',
-            children: [{ role: 'button', name: `Show ${PW}`, ref: 'e6' }],
-          },
-        ],
-      },
-      { role: 'group', name: `Secret ${PW}`, children: ['Before', { role: 'generic', text: PW }] },
-      { role: 'textbox', name: PW, ref: 'e7' },
-      { role: 'region', name: 'Reg', ref: 'e8', text: PW },
-      {
-        role: 'iframe',
-        ref: 'e9',
-        children: [{ role: 'button', name: PW, ref: 'f1e1', text: 'Unlock' }],
-      },
-    ]
-    const facts = new Map([['1.0.0', PASSWORD_INPUT]])
-    const cleaned = cleanedOf({
-      '': {
-        names: {
-          [PW]: '',
-          [`Password Show ${PW}`]: 'Password Show',
-          [`Show ${PW}`]: 'Show',
-          [`Secret ${PW}`]: 'Secret',
-        },
-        texts: { [PW]: '' },
-      },
-      e9: { names: { [PW]: '' } },
-    })
-    const shape = (read: ReturnType<typeof readSnapshotTree>) =>
-      read.nodes.map(({ role, parentIndex }) => ({ role, parentIndex }))
-
-    const bare = readSnapshotTree(snapshot)
-    const read = readSnapshotTree(snapshot, facts, cleaned)
-
-    expect(read.nodes).toHaveLength(bare.nodes.length)
-    expect(shape(read)).toEqual(shape(bare))
-    expect(read.nativeRefs).toEqual(bare.nativeRefs)
-    expect(read.frameKeys).toEqual(bare.frameKeys)
-    expect(namesTextsAndRuns(bare)).toContain(PW)
-    expect(JSON.stringify(read)).not.toContain(PW)
-  })
-})
-
 describe("the first pass over Playwright's JSON aria snapshot", () => {
   it("lists each frame's element nodes in snapshot order with role and box, keyed by place, and one native ref of each frame", () => {
     const box = (y: number) => ({ x: 0, y, width: 100, height: 20 })
@@ -2069,8 +1806,6 @@ describe("the first pass over Playwright's JSON aria snapshot", () => {
           { key: '0.4', role: 'iframe', box: box(30) },
           { key: '0.5', role: 'button', box: box(40) },
         ],
-        names: ['Title', 'After'],
-        texts: ['Intro', 'loose'],
       },
       {
         key: 'e3',
@@ -2079,15 +1814,8 @@ describe("the first pass over Playwright's JSON aria snapshot", () => {
           { key: '0.4.0', role: 'button', box: box(0) },
           { key: '0.4.1', role: 'iframe', box: box(20) },
         ],
-        names: ['Inside'],
-        texts: [],
       },
-      {
-        key: '~0.4.1',
-        nodes: [{ key: '0.4.1.0', role: 'button', box: box(0) }],
-        names: ['Deep'],
-        texts: [],
-      },
+      { key: '~0.4.1', nodes: [{ key: '0.4.1.0', role: 'button', box: box(0) }] },
     ])
   })
 
@@ -2127,8 +1855,6 @@ describe("the first pass over Playwright's JSON aria snapshot", () => {
           { key: '0.1', role: 'button', box: zero, ref: 'e5' },
           { key: '0.2', role: 'option', box: zero },
         ],
-        names: ['A', 'B', 'Text only', 'Closed'],
-        texts: [],
       },
     ])
   })

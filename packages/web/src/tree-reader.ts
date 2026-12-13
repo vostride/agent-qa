@@ -9,7 +9,7 @@ import {
   type ObservedNode,
   type ScreenTextRun,
 } from '@vostride/agent-qa-schema'
-import type { CleanedStrings, NodeFacts } from './enrichment.js'
+import type { NodeFacts } from './enrichment.js'
 
 const INTERACTIVE_ROLES = new Set([
   'button', 'link', 'textbox', 'checkbox', 'radio', 'combobox', 'listbox',
@@ -467,32 +467,16 @@ export interface SnapshotFrame {
   // One native ref of the frame's own nodes, which carries a page read into it. A frame with none
   // is read through the iframe's native ref its key ends with, unless its key names a place.
   ref?: string
-  // The strings the frame's snapshot carries, each once: every node's name, and every node's text,
-  // string child and text node's text, which the frame's page read searches for the values of its
-  // inputs of type password.
-  names?: string[]
-  texts?: string[]
 }
 
-type ListedFrame = SnapshotFrame & { names: string[]; texts: string[] }
-
-// Each frame's element nodes in snapshot order, kept role or not, main frame first, and the names
-// and text strings each frame carries. A node or a string under an iframe node belongs to that
-// iframe's frame, and the iframe node's own name and text to the frame it is in.
+// Each frame's element nodes in snapshot order, kept role or not, main frame first. A node
+// under an iframe node belongs to that iframe's frame.
 export function listFrameNodes(snapshot: unknown): SnapshotFrame[] {
-  const main: ListedFrame = { key: '', nodes: [], names: [], texts: [] }
+  const main: SnapshotFrame = { key: '', nodes: [] }
   const frames = [main]
 
-  const visit = (value: unknown, key: string, frame: ListedFrame): void => {
-    if (typeof value === 'string') {
-      if (value !== '') frame.texts.push(value)
-      return
-    }
+  const visit = (value: unknown, key: string, frame: SnapshotFrame): void => {
     if (!isSnapshotNode(value)) return
-    const name = stringField(value.name)
-    if (name !== undefined) frame.names.push(name)
-    const text = stringField(value.text)
-    if (text !== undefined) frame.texts.push(text)
     const role = value.role.toLowerCase()
     if (role === 'text') return
     const node: FrameNode = { key, role }
@@ -505,7 +489,7 @@ export function listFrameNodes(snapshot: unknown): SnapshotFrame[] {
 
     let childFrame = frame
     if (role === 'iframe') {
-      childFrame = { key: childFrameKey(frame.key, ref, key), nodes: [], names: [], texts: [] }
+      childFrame = { key: childFrameKey(frame.key, ref, key), nodes: [] }
       frames.push(childFrame)
     }
     if (Array.isArray(value.children)) {
@@ -530,10 +514,6 @@ export function listFrameNodes(snapshot: unknown): SnapshotFrame[] {
   roots.forEach((root, i) => {
     visit(root, String(i), main)
   })
-  for (const frame of frames) {
-    frame.names = [...new Set(frame.names)]
-    frame.texts = [...new Set(frame.texts)]
-  }
   return frames
 }
 
@@ -546,16 +526,10 @@ export function listFrameNodes(snapshot: unknown): SnapshotFrame[] {
 // so the runs a node owns, joined by one space, are its text.
 // The page's facts, keyed as `listFrameNodes` keys a node, give values and flags, and decide
 // whether a node's own text is a field's value: a native text-entry control is read as a field
-// whatever its role. The cleaned strings, keyed by frame, put in place of a name or a text of that
-// frame the string its page read answered without the value of one of the frame's inputs of type
-// password, wherever the reading takes it: an element, the naming parts of its parent, folded
-// text, runs and the whole tree. A string cleaned to nothing is no name and no text. A record is
-// still checked against the raw node. Which nodes are kept, their parents and their order depend
-// on neither.
+// whatever its role. Which nodes are kept, their parents and their order never depend on them.
 export function readSnapshotTree(
   snapshot: unknown,
   facts?: ReadonlyMap<string, NodeFacts>,
-  cleaned?: ReadonlyMap<string, CleanedStrings>,
 ): {
   nodes: InterimNode[]
   nativeRefs: (string | undefined)[]
@@ -592,21 +566,6 @@ export function readSnapshotTree(
     emitRun(raw, kept, nodes.length)
   }
 
-  // A node as the reading takes it: the name and the text its frame's page read cleaned in place
-  // of the raw ones.
-  const shownNode = (value: SnapshotNode, frame: string): SnapshotNode => {
-    const strings = cleaned?.get(frame)
-    if (strings === undefined) return value
-    const name = typeof value.name === 'string' ? strings.names.get(value.name) : undefined
-    const text = typeof value.text === 'string' ? strings.texts.get(value.text) : undefined
-    if (name === undefined && text === undefined) return value
-    return {
-      ...value,
-      ...(name !== undefined ? { name } : {}),
-      ...(text !== undefined ? { text } : {}),
-    }
-  }
-
   // Returns the node as the whole tree holds it; `withheld` says the parent's text is withheld,
   // and `underField` that the nearest kept node above is a field, or that a native text-entry
   // control is above it.
@@ -620,29 +579,23 @@ export function readSnapshotTree(
     underField: boolean,
   ): ObservedNode | string | undefined => {
     if (typeof value === 'string') {
-      const shown = cleaned?.get(frame)?.texts.get(value) ?? value
-      if (!underField) visitText(shown, parent, kept)
-      // A string cleaned to nothing is no string of the whole tree.
-      return withheld || (shown === '' && value !== '') ? undefined : shown
+      if (!underField) visitText(value, parent, kept)
+      return withheld ? undefined : value
     }
     if (!isSnapshotNode(value)) return undefined
     const role = value.role.toLowerCase()
-    const shown = shownNode(value, frame)
-    const name = stringField(shown.name)
-    const text = stringField(shown.text)
+    const name = stringField(value.name)
+    const text = stringField(value.text)
     if (role === 'text') {
       if (!underField) visitText(text, parent, kept)
-      const cleanedAway = text === undefined && stringField(value.text) !== undefined
-      return withheld || cleanedAway ? undefined : observedOf(shown, undefined, false)
+      return withheld ? undefined : observedOf(value, undefined, false)
     }
 
     const record = facts?.get(key)
-    // The raw node: a text field that holds what an input of type password holds prints a text the
-    // cleaned node no longer carries.
     const nodeFacts = record !== undefined && contradicts(value, role, record) ? undefined : record
     const nativeField = isNativeTextEntry(nodeFacts)
     const withholdText = nativeField || FIELD_ROLES.has(role)
-    const observed = observedOf(shown, nodeFacts, withholdText)
+    const observed = observedOf(value, nodeFacts, withholdText)
 
     const interactive = INTERACTIVE_ROLES.has(role)
     const content = CONTENT_ROLES.has(role)
