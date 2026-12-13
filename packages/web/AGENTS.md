@@ -19,93 +19,44 @@ The tree is read from `ariaSnapshotJSON()` by `src/tree-reader.ts`, which is
 pure. Values and the flags the snapshot leaves out are read in the page by
 `src/enrichment.ts`: one page read per frame, and one more call, a lookup by the
 node's own ref, for each kept node with a native ref and no box that the frame's
-read left without an element: one that has nothing located inside it, and one
-the walk could not place through a located descendant. A lookup has a short
-bound of its own, 2 s or the caller's bound where that is shorter, so an element
-that left the page after the snapshot costs an observe that bound and leaves its
-node unread. The frame's read is handed the frame's names and text strings, and
-answers each from which it cuts the value of one of the frame's `input` elements
-of type `password` with what is left (the `cleaned` strings `readFrames`
-returns in `src/enrichment.ts`); a lookup is handed none. A child frame is read
-through one of its own native refs or, where none of its nodes has one, through
-its iframe's ref (`childFrameTarget` in `src/enrichment.ts`), in that frame's
-one read. A frame whose key names a place, behind an iframe node with no native
-ref, stays unread: Playwright fills an iframe's children only through its ref,
-so such a frame has no node and nothing in it prints. A field's own text child,
-which is its value as Playwright prints it, names nothing and folds nowhere. The
-same holds for a node the page read says is a native text-entry control,
-whatever role the page gave it: a password field, a `textarea`, or an `input`
-that is no submit, button, reset or image input, and never a checkbox, radio or
-file input, even one with a password token. Such a control is read as a field:
-its own text and every string under it name nothing, fold into no element's text
-and give no text run (`isNativeTextEntry` in `src/tree-reader.ts`). The rule
-reads the page read's facts for the node (its tag, its input type and whether it
-is a password field), never whether a value was read. A password token
-(`current-password` or `new-password` in `autocomplete`) makes a password field
-only of an element that can hold a value: an `input`, a `textarea`, a `select`,
-an editable element or a field built from another element. An `input` of type
-`checkbox`, `radio`, `file`, `submit`, `button`, `reset` or `image` holds
-nothing typed and is no password field, whatever token it carries; an `input` of
-type `password` is one as it is (`read` in `src/page/read-frame.ts`). Where the
-page read gave the node no record, or one that contradicts the node and is set
-aside, the rule cannot fire and the node's text is read by its role alone. The
-value of each `input` of type `password` is cut from the names and text strings
-of its frame: the frame's read looks for what each holds and for its `value`
-attribute, and collects those inputs, shown or not, from the frame's whole
-document, a child frame's elements outside its body and open shadow roots
-included and agent-qa's own `[data-agent-qa-internal]` elements left out. The
-cut reads no record. The read tells an `input` by its tag, its namespace and
-local name, and never by the frame's own class, in the search and in the record
-it gives a node, so one made in another document and moved into the frame is
-read as an input; a lookup by an element's own ref still tests the frame's
-`Element` class, so an element moved in from another document may get no record
-there. The walk tells a slot by its tag in the same way and takes its assigned
-nodes by their node type, so an input made in another document, moved into the
-frame and assigned to a slot there gets its record. A `textarea`, a `select` and
-an editable element are told by the frame's own classes, and so are a progress
-bar, an option and a `details`, so one moved in from another document is not
-read as what it is: a moved `textarea`'s typed value is not read, and its
-password token makes no password field of it unless its role attribute makes it
-a field built from another element, while the reader still withholds its text by
-its tag. A text string that equals a value is withheld whole; a name loses a
-value where it stands with the string's edge or a space on each side. Playwright
-puts no space around the value of a field whose display computes `inline`. Of
-any other field it prints as its own text its value, a space and then the
-content before or after it, where its `::before` or `::after` has content; the
-text it owns, where it owns text through `aria-owns`; and, under a role other
-than `textbox`, a text node it holds, which a script can append or an XHTML page
-write inside an input. So the value of a password input whose display computes
-`inline`, whose `::before` or `::after` has content, that carries `aria-owns` or
-that holds a child node, whatever the node is, is cut wherever it occurs. An
-empty content string before or after a field is no content, as Playwright reads
-it. Longer values are cut first
-and the cuts repeat until none applies; nothing is put in a value's place, and
-there is no minimum length. A string cut to nothing is no name and no text, and
-a record is still checked against the raw node (`readSnapshotTree` in
-`src/tree-reader.ts`). A field that is a password field by a token alone, such
-as a text input, a `textarea`, a `select` or an editable element that carries
-the token, keeps its own value withheld and is not looked for, so the words
-typed into a field that uses the token to turn autofill off stay in the page's
-names and text. What such a field holds can print in a name Playwright computes
-through it, and as its own text under a role that is not a field's where its
-node has no record. In a frame whose page read throws neither the rule nor the
-cut applies, so a password field's value there can print in a name or a text. A
-control named from content that Playwright leaves unnamed is named by its own
-text, which folds nowhere either, unless it is a native text-entry control. A
-password field's value is withheld: the page read returns only whether it holds
-one. The read's answer for a string is that string with the values the search
-cuts from it removed, and holds no value where the search cuts one, no field and
-no count; a value a name keeps inside a longer word stays there, in the name and
-in any answer for it. Playwright's snapshot itself carries a field's value to
-the Node side, a password field's included. `cleanedOf` (`src/enrichment.ts`)
-keeps an answer only when it is the handed string with characters removed, in
-order, each run of whitespace in the handed string read as one space, and drops
-any other, so a page cannot add a character to a name or a text through it, and
-can remove any. It reads one answer for each handed string, the first pair that
-names it, and drops a pair longer than its string before it walks it. An input
-of type submit, button, reset or image carries no
-value (`valueOf` in `src/tree-reader.ts`): it holds nothing typed, and the label
-it shows is its name unless the page names it otherwise.
+read left without an element. A lookup has a short bound of its own, 2 s or the
+caller's bound where that is shorter, so an element that left the page after the
+snapshot costs an observe that bound and leaves its node unread. A child frame
+is read through one of its own native refs or, where none of its nodes has one,
+through its iframe's ref (`childFrameTarget` in `src/enrichment.ts`), in that
+frame's one read. A frame whose key names a place, behind an iframe node with no
+native ref, stays unread: Playwright fills an iframe's children only through its
+ref, so such a frame has no node and nothing in it prints. A field's own text
+child, which is its value as Playwright prints it, names nothing and folds
+nowhere. The same holds for a node the page read says is a native text-entry
+control, whatever role the page gave it: a `textarea`, or an `input` that is no
+submit, button, reset, image, checkbox, radio or file input, such as a password
+input (`isNativeTextEntry` in `src/tree-reader.ts`). The rule reads the tag and
+the input type the page read gives for the node, never whether a value was read.
+Where the page read gave the node no record, or one that contradicts the node
+and is set aside, the rule cannot fire and the node's text is read by its role
+alone. A control named from content that Playwright leaves unnamed is named by
+its own text, unless it is a native text-entry control. A password input's value
+is read and printed like any input's, and nothing looks for a value in the
+page's names and text. The web adapter sets neither the value status `withheld`
+nor `holdsValue`, which ctrl's grammar still prints for a state that carries
+them. A node of a value role whose record is missing, set aside, empty or
+malformed reads `value: not read`: every record the page read builds names its
+element's tag, and one that names none gives no value (`valueOf` in
+`src/tree-reader.ts`). An input of type submit, button, reset or image carries
+no value (`valueOf`): it holds nothing typed, and the label it shows is its name
+unless the page names it otherwise. The page read gives a checkbox, a radio and
+a file input no value (`read` in `src/page/read-frame.ts`). The core masks a
+declared secret where it prints as a value; a name Playwright computes through a
+field is page text, which the core does not mask. The read tells an `input` by
+its tag, its namespace and local name, never by the frame's own class, so one
+made in another document and moved into the frame is read as an input; the walk
+tells a slot the same way and takes its assigned nodes by their node type. A
+`textarea`, a `select`, an editable element, a progress bar, an option and a
+`details` are told by the frame's own classes, so one moved in from another
+document is not read as what it is. A lookup by an element's own ref still tests
+the frame's `Element` class, so an element moved in from another document may
+get no record there.
 
 `readSnapshotTree` returns a text run for every piece of text it folds, with
 the element it folds into and the element it comes before, and a run with no
@@ -114,49 +65,26 @@ no kept element is one run and strings that follow one another are one run; the
 runs an element owns, joined by one space, are its text. It emits none under a
 field.
 
-Inside the one read per frame, `readFrame` (`src/page/read-frame.ts`) also
-reads a native progress bar's value and maximum, and whether the element is a
-modal dialog by the two shapes the check before each action reads: a native
-modal dialog, or a shown `dialog` or `alertdialog` with `aria-modal="true"`.
+Inside the one read per frame, `readFrame` (`src/page/read-frame.ts`) also reads
+a native progress bar's value and maximum, and whether the element is a modal
+dialog by the two shapes the check before each action reads: a native modal
+dialog, or a shown `dialog` or `alertdialog` with `aria-modal="true"`.
 `progressbar` is a value role, so one the read did not reach says
 `value: not read`. The read matches each node to its element by order, box and
-role. Where a wrapper and an element inside it share a box and the wrapper has
-no node of its own in the snapshot, the element that carries the role in its own
-attribute gets the record, not the wrapper (`settle` in
-`src/page/read-frame.ts`); for a role a tag gives, it is one whose first valid
-role token is the role. A role token is valid when it is in the page read's list
-of valid roles, a copy of Playwright's held in the page function, and the
-attribute is read as Playwright reads it: split on single spaces, each piece
-trimmed and compared with the list as written. For a role a tag gives, the read
-counts, of the elements inside the wrapper with its box, one whose first valid
-role token is the role, and one whose tag fits the role, or that is editable
-content where the role is `textbox`, and whose first valid role token is absent,
-`none` or `presentation`; on the other side it counts the snapshot's later nodes
-of that role and box, wherever they stand. While the counted elements outnumber
-those nodes, the read takes the wrapper to have no node of its own and gives the
-record to the first element inside whose first valid role token is the role. So
-a wrapper and an element inside it that each have a node keep their own
-elements, with nodes of another box between them or not, also where the element
-inside lists the wrapper's role after another role or an element of another role
-with the same box stands between them. The nodes are counted by role and box,
-the elements by their first valid role token or their tag, so the count cannot
-tell an unrelated node of that role and box from the wrapper's own: where a
-wrapper has no node of its own and another element of its role is laid exactly
-over it, with its node later in the frame, the wrapper keeps the record and the
-element inside it that carries the role does not get its own. The wrapper keeps
-the record there too where the element that carries the role holds
-an element of another role inside it, with its box, since an element whose first
-valid role token is another role is not counted. Nor can the count tell an
-element counted by its tag, one whose tag fits and whose first valid
-role token is absent, `none` or `presentation`, such as a cell of a presentation
-table, from one that has a node: it is counted as having one where Playwright
-gives it none, and where a wrapper that has a node holds such an element and the
-one that carries the role, both with its box, the wrapper's node gets the record
-of the element that carries the role, and that element's own node gets none. And
-the copy of the list can fall behind Playwright's when Playwright adds a role:
-an element whose first token is such a role is then read as if it did not carry
-that token, by a later valid token or by its tag. The `img` role is left out of
-this, since Playwright also leaves out an image with no name.
+role: the next element after the last match with the node's box that
+Playwright's tree keeps and that fits the role, by its tag or its role
+attribute, as editable content for a `textbox`, or as any element where no tag
+gives the role. Where a tag gives the role, or the element carries the role in
+its own attribute, it is the node (`settle` in `src/page/read-frame.ts`). Where
+it fits only because no tag gives the role, an element inside it with its box
+that carries the role in its attribute gets the record; where none does and the
+kept elements inside it with its box outnumber the unbroken run of nodes with
+the same box that follows the node in the snapshot, which one is the node cannot
+be told, and the node is left unread. So where a wrapper whose tag gives the
+role has no node of its own, the node of an element inside it with its box takes
+the wrapper's record: the native-field rule cannot fire for a field drawn
+exactly inside such a wrapper, and what is typed into the field is read as page
+text, which can name the node and its row, not as a value.
 
 `observeDocument` (`src/adapter.ts`) lists the context's pages through
 `readTabs`, started beside the scroll capture: the index is the page's place
@@ -210,9 +138,8 @@ second time that way, with no page call (`comparedNodes` from `observeTree` in
 `src/observation.ts`), and the session's entry (`src/session-refs.ts`) keeps
 that reading's name and row, and the row as the observation showed it. The
 state, the tree, the hashes and the prompts take the reading made with the
-facts and with each frame's cleaned strings; the compared reading takes
-neither. Neither the facts nor the cleaned strings decide a node's place, so the
-two readings are index-aligned.
+page's facts, and the compared reading is made without them. The facts never
+decide a node's place, so the two readings are index-aligned.
 
 `src/target-check.ts` decides the live read's answer for the verb's kind. A
 click, a double click and a right click are refused when the target is hidden,
