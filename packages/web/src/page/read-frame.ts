@@ -138,29 +138,6 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     if (role === 'textbox' && el instanceof HTMLElement && el.isContentEditable) return true
     return TAGS[role].includes(el.tagName.toUpperCase())
   }
-  // `fits` without the role attribute: one of the role's tags, or editable content for a textbox.
-  const fitsWithoutAttribute = (role: string, el: Element): boolean =>
-    (role === 'textbox' && el instanceof HTMLElement && el.isContentEditable)
-    || TAGS[role].includes(el.tagName.toUpperCase())
-  // Playwright's own list of the roles a role attribute can give (`validRoles` in the page script
-  // of playwright-core), copied in its order, since this function holds everything it uses.
-  const VALID_ROLES = [
-    'alert', 'alertdialog', 'application', 'article', 'banner', 'blockquote', 'button', 'caption',
-    'cell', 'checkbox', 'code', 'columnheader', 'combobox', 'complementary', 'contentinfo',
-    'definition', 'deletion', 'dialog', 'directory', 'document', 'emphasis', 'feed', 'figure',
-    'form', 'generic', 'grid', 'gridcell', 'group', 'heading', 'img', 'insertion', 'link', 'list',
-    'listbox', 'listitem', 'log', 'main', 'mark', 'marquee', 'math', 'meter', 'menu', 'menubar',
-    'menuitem', 'menuitemcheckbox', 'menuitemradio', 'navigation', 'none', 'note', 'option',
-    'paragraph', 'presentation', 'progressbar', 'radio', 'radiogroup', 'region', 'row', 'rowgroup',
-    'rowheader', 'scrollbar', 'search', 'searchbox', 'separator', 'slider', 'spinbutton', 'status',
-    'strong', 'subscript', 'superscript', 'switch', 'tab', 'table', 'tablist', 'tabpanel', 'term',
-    'textbox', 'time', 'timer', 'toolbar', 'tooltip', 'tree', 'treegrid', 'treeitem',
-  ]
-  // An element's first valid role token, read as Playwright reads an explicit role: the attribute
-  // split on single spaces, each piece trimmed and compared with the list as written.
-  const firstValidRole = (el: Element): string | null =>
-    (el.getAttribute('role') || '').split(' ').map((token) => token.trim())
-      .find((token) => VALID_ROLES.includes(token)) || null
 
   // An input is told by its namespace and its local name: one made in another document and moved
   // into this one is no instance of this frame's classes.
@@ -457,55 +434,20 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
   // Playwright's ai-mode tree keeps an element not hidden for aria or visible by its box.
   const kept = (q: number): boolean => !hiddenForAria(order[q]) || boxVisible(order[q])
 
-  // Playwright leaves a wrapper out of its tree, so a candidate with the node's box can be a
-  // wrapper around the node's element, an element inside it with that box. A candidate that
-  // carries the role in its attribute is the node. One that fits only because no tag gives the
-  // role yields to an element inside that carries the role in its attribute; failing that, while
-  // the elements inside that fit outnumber the snapshot nodes directly after this one with the same
-  // box, which one is the node cannot be told, and none is read. One whose tag gives the role
-  // counts, of the elements inside with its box, one whose first valid role token is the role, and
-  // one whose tag fits the role, or that is editable content where the role is textbox, and whose
-  // first valid role token is absent, none or presentation. Playwright gives an element whose first
-  // valid role token is any other role that role, so such an element is not counted. On the other
-  // side it counts the later snapshot nodes of the role and box, wherever they stand. While the
-  // counted elements outnumber those nodes, the wrapper is taken to have no node of its own, and it
-  // yields to the first counted element whose first valid role token is the role. The nodes are
-  // counted by role and box alone, so another element of the role laid exactly over a wrapper that
-  // has no node, whose node comes later in the frame, counts as the wrapper's own: the wrapper
-  // keeps the record, and the node of the element inside it gets the wrapper's. An element counted
-  // by its tag that has no node, such as a cell of a presentation table, or one with the none or
-  // the presentation role that Playwright gives no node, counts as one that has: a wrapper that has
-  // a node and holds such an element and the one that carries the role gives its node the record of
-  // the one that carries the role, whose own node gets none. The list of valid roles is a copy of
-  // Playwright's and can fall behind it when Playwright adds a role: an element whose first token
-  // is such a role is then read as if it did not carry that token, by a later valid token or by its
-  // tag. Not for an image: Playwright also leaves out an image with no name, so there the count
-  // cannot tell which one has no node, and the candidate is the node.
+  // When the element fits only because no tag gives the role, an element inside it with its box
+  // could be the node instead: Playwright leaves a wrapper out of its tree. One that carries the
+  // role in its attribute is the node. Otherwise, while such elements outnumber the snapshot
+  // nodes that follow with the same box, which one is the node cannot be told, and none is read.
   const settle = (q: number, i: number, role: string, box: ReadFrameBox): number => {
-    if (hasRole(role, order[q])) return q
+    if (Object.hasOwn(TAGS, role) || hasRole(role, order[q])) return q
     const inside: number[] = []
     for (let r = q + 1; r < ends[q]; r++) {
       if (sameBox(r, box) && fits(role, order[r]) && kept(r)) inside.push(r)
     }
     const explicit = inside.find((r) => hasRole(role, order[r]))
-    if (Object.hasOwn(TAGS, role)) {
-      const counted = inside.filter((r) => {
-        const given = firstValidRole(order[r])
-        return given === role
-          || ((given === null || given === 'none' || given === 'presentation')
-            && fitsWithoutAttribute(role, order[r]))
-      })
-      const carries = counted.find((r) => firstValidRole(order[r]) === role)
-      if (carries === undefined || role === 'img') return q
-      let later = 0
-      for (let n = i + 1; n < payload.nodes.length && later < counted.length; n++) {
-        if (payload.nodes[n].role === role && boxesEqual(payload.nodes[n].box, box)) later++
-      }
-      return counted.length > later ? carries : q
-    }
+    if (explicit !== undefined) return explicit
     let following = 0
     while (boxesEqual(payload.nodes[i + following + 1]?.box ?? null, box)) following++
-    if (explicit !== undefined) return explicit
     return inside.length > following ? -1 : q
   }
 

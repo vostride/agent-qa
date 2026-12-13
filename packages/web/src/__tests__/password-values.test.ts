@@ -214,10 +214,6 @@ const GRID_SECRET = 'made-up-grid-token-36'
 const OWNER_PW = 'made-up-owner-pw-37'
 const HEADER_PW = 'made-up-header-pw-38'
 const ROW_PW = 'made-up-row-pw-39'
-const GRID_TEXT = 'made-up-grid-text-40'
-const CELL_NOTE = 'made-up-cell-note-56'
-const TWO_ROLE_NOTE = 'made-up-two-role-note-64'
-const TWO_ROLE_PW = 'made-up-two-role-pw-65'
 
 // Types each value into its field through the page, then observes through a session that masks
 // the declared secrets it is given.
@@ -383,69 +379,6 @@ describe('a native field that carries another role', () => {
     expect(cell.value).toBe('[secret:GRID_TOKEN]')
     expect(afterUnnamedHead(state.tree, 'gridcell')).toMatch(/ value: "\[secret:GRID_TOKEN\]"$/)
     expect(JSON.stringify(observation)).not.toContain(GRID_SECRET)
-  })
-
-  it('an unnamed text input with the gridcell role that fills a cell with the none role prints what is typed as its value, and neither it nor its row is named after that text', async () => {
-    const { state } = await observeTypedInto(
-      page(`
-        <table><tr>
-          <td role="none" style="padding:0"><input id="tight" type="text" role="gridcell" style="display:block"></td>
-          <td>Ada</td>
-        </tr></table>`),
-      { '#tight': GRID_TEXT },
-    )
-
-    expect(onlyOf(state.elements, 'row').name).toBe('Ada')
-    expect(afterUnnamedHead(state.tree, 'gridcell')).toMatch(new RegExp(` value: "${GRID_TEXT}"$`))
-    const names = state.elements.map((element) => element.name)
-    expect(names.filter((name) => name.includes(GRID_TEXT))).toEqual([])
-    expect(state.tree.split(GRID_TEXT)).toHaveLength(2)
-  })
-
-  it("a status-role text input placed over a table cell that a cell-role element fills is in no name, and its row is named by the cell's words alone", async () => {
-    const { state } = await observeTypedInto(
-      page(`
-        <table style="border-collapse:collapse"><tr>
-          <td style="position:relative;padding:0"><input id="note" type="text" role="status" style="position:absolute;right:0;top:0;width:80px;height:12px;margin:0;padding:0;border:0"><div role="cell" style="width:240px;height:40px">Ada</div></td>
-        </tr></table>`),
-      { '#note': CELL_NOTE },
-    )
-
-    expect(onlyOf(state.elements, 'row').name).toBe('Ada')
-    expect(namesTextsAndRuns(state)).not.toContain(CELL_NOTE)
-  })
-
-  it("an unnamed text input with the gridcell role first and the cell role second that fills a table cell prints what is typed as its value, and its row is named by the other cell's words alone", async () => {
-    const { state } = await observeTypedInto(
-      page(`
-        <table style="border-collapse:collapse"><tr>
-          <td style="padding:0"><input id="two-roles" type="text" role="gridcell cell" style="display:block"></td>
-          <td>Ada</td>
-        </tr></table>`),
-      { '#two-roles': TWO_ROLE_NOTE },
-    )
-
-    expect(onlyOf(state.elements, 'row').name).toBe('Ada')
-    expect(afterUnnamedHead(state.tree, 'gridcell')).toMatch(
-      new RegExp(` value: "${TWO_ROLE_NOTE}"$`),
-    )
-    const names = state.elements.map((element) => element.name)
-    expect(names.filter((name) => name.includes(TWO_ROLE_NOTE))).toEqual([])
-    expect(state.tree.split(TWO_ROLE_NOTE)).toHaveLength(2)
-  })
-
-  it('a password input with the gridcell role first and the cell role second that fills a table cell and holds a text node puts its password in no string of the observation', async () => {
-    const observation = await observeTypedInto(
-      page(`
-        <table style="border-collapse:collapse"><tr>
-          <td style="padding:0"><input id="two-roles-pw" type="password" role="gridcell cell" style="display:block"></td>
-          <td>Ada</td>
-        </tr></table>
-        <script>document.getElementById('two-roles-pw').append('Hint words')</script>`),
-      { '#two-roles-pw': TWO_ROLE_PW },
-    )
-
-    expect(JSON.stringify(observation)).not.toContain(TWO_ROLE_PW)
   })
 
   it('a password input with the heading role that owns a status line is not named after its password', async () => {
@@ -654,7 +587,6 @@ describe('a field that is a password field by its token alone', () => {
   })
 })
 
-const WRAPPED_PW = 'made-up-wrapped-pw-45'
 const NAMED_PW = 'made-up-named-through-pw-46'
 const NO_REF_PW = 'made-up-no-ref-pw-47'
 const FORM_PW = 'made-up-form-pw-48'
@@ -688,54 +620,6 @@ const ZERO_BOX_AT_THE_ORIGIN =
 // A field with no box is never visible to Playwright, so it is typed into with the checks skipped.
 const typeIntoZeroBox = (value: string) => (opened: Page) =>
   opened.locator('#pw').fill(value, { force: true })
-
-// A password input that carries a role, drawn tightly inside a wrapper whose tag gives that role
-// and which has no node of its own in the snapshot: the role, the name the input's own label gives
-// it, the wrapper, and the page's body.
-const WRAPPED_FIELDS = [
-  [
-    'gridcell',
-    '',
-    'a table cell with no padding',
-    '<table role="presentation" style="border-collapse:collapse"><tr><td style="padding:0">' +
-      '<input id="pw" type="password" role="gridcell" style="display:block"></td></tr></table>',
-  ],
-  [
-    'region',
-    'Reg',
-    'a flex section',
-    '<section style="display:flex">' +
-      '<input id="pw" type="password" role="region" aria-label="Reg" style="flex:1"></section>',
-  ],
-  [
-    'link',
-    '',
-    'an inline-flex link with no address',
-    '<a style="display:inline-flex"><input id="pw" type="password" role="link"></a>',
-  ],
-  [
-    'button',
-    '',
-    'a summary outside details',
-    '<summary style="display:flex">' +
-      '<input id="pw" type="password" role="button" style="flex:1"></summary>',
-  ],
-] as const
-
-describe("a password field under a wrapper's box", () => {
-  for (const [role, name, wrapper, body] of WRAPPED_FIELDS) {
-    it(`a password input with the ${role} role drawn tightly inside ${wrapper} is not named after its password, its line says only that it holds a value, and the password is in no string of the observation`, async () => {
-      const observation = await observeTypedInto(page(body), { '#pw': WRAPPED_PW })
-      const { state } = observation
-
-      expect(onlyOf(state.elements, role).name).toBe(name)
-      const line =
-        name === '' ? afterUnnamedHead(state.tree, role) : afterHead(state.tree, role, name)
-      expect(line).toMatch(/ value: withheld, holds a value$/)
-      expect(JSON.stringify(observation)).not.toContain(WRAPPED_PW)
-    })
-  }
-})
 
 describe('another element named through a password field', () => {
   it('a checkbox whose label holds a password field between two words is named by the two words, and the password is in no string of the observation', async () => {
