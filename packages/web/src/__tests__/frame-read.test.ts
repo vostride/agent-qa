@@ -210,8 +210,8 @@ const NO_FILLED_PASSWORD = page('', `
   <label>Empty <input type="password"></label>
   <label>Login <input id="login" type="text"></label>`)
 
-// One field whose display computes inline, and one whose ::after has content: Playwright puts no
-// space around either one's value.
+// A field whose display computes inline, around whose value Playwright puts no space, and one whose
+// ::after has content, whose own text Playwright prints as its value, a space and that content.
 const TIGHT_FIELDS = page('.starred::after{content:"*"}', `
   <label for="agree">I agree<input id="tight" type="password" style="all: unset; display: inline">here</label>
   <input id="agree" type="checkbox">
@@ -289,6 +289,12 @@ const MOVED_INTO_FRAME = page('', `
 const OWNING_PASSWORD = page('', `
   <input id="pw" type="password" aria-owns="hint">
   <span id="hint">Owned words</span>`)
+
+// A password input whose script appended a text node to it, which Playwright prints after its
+// value in the field's own text.
+const PASSWORD_WITH_TEXT_NODE = page('', `
+  <input id="pw" type="password">
+  <script>document.getElementById('pw').append('Hint words')</script>`)
 
 interface Listed {
   snapshot: unknown
@@ -824,7 +830,7 @@ describe("the page read's search for a frame's password values in the strings it
     expect(answer).not.toHaveProperty('cleaned')
   })
 
-  it('cuts the value of a field Playwright joins to its neighbours with no space wherever it occurs, in a name and in a text: one whose display computes inline and one whose ::after has content', async () => {
+  it('cuts the value of a field whose display computes inline, and of one whose ::after has content, wherever it occurs, in a name and in a text', async () => {
     const tab = await open(TIGHT_FIELDS)
     await tab.fill('#tight', 'made-up-tight-pw')
     await tab.fill('#starred', 'made-up-starred-pw')
@@ -960,6 +966,19 @@ describe("the page read's search for a frame's password values in the strings it
     })
 
     expect(answer.cleaned).toEqual({ names: [[0, 'Owned words']], texts: [[0, 'Owned words']] })
+    expect(JSON.stringify(answer)).not.toContain('made-up')
+  })
+
+  it("cuts the value of a password input that holds a text node wherever it occurs, in a text that holds it before the node's words and in a name where it is part of a longer word", async () => {
+    const tab = await open(PASSWORD_WITH_TEXT_NODE)
+    await tab.fill('#pw', 'made-up-node-pw')
+
+    const answer = await searchMain(tab, {
+      names: ['Amade-up-node-pwB'],
+      texts: ['made-up-node-pw Hint words'],
+    })
+
+    expect(answer.cleaned).toEqual({ names: [[0, 'AB']], texts: [[0, 'Hint words']] })
     expect(JSON.stringify(answer)).not.toContain('made-up')
   })
 

@@ -1077,6 +1077,43 @@ describe('a password field outside the body, made in another document, or one th
   })
 })
 
+const CHILD_NODE_PW = 'made-up-child-node-pw-66'
+const XHTML_PW = 'made-up-xhtml-pw-67'
+
+// A heading-role password input at the zero box at the page's origin, to which a script appends a
+// text node.
+const HEADING_WITH_TEXT_NODE = page(`
+  <p>Before</p>
+  <input id="pw" type="password" role="heading" style="${ZERO_BOX_AT_THE_ORIGIN}">
+  <script>document.getElementById('pw').append('Hint words')</script>`)
+
+// The same field in a document served as XHTML, whose parser keeps the words written inside the
+// input, opened from a data address so no network is needed.
+const XHTML_WITH_WORDS_IN_THE_INPUT = `data:application/xhtml+xml;charset=utf-8,${encodeURIComponent(`<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Sign in</title></head><body><main>
+  <p>Before</p>
+  <input id="pw" type="password" role="heading" style="${ZERO_BOX_AT_THE_ORIGIN}">Hint words</input>
+</main></body></html>`)}`
+
+describe('a password input that holds a text node', () => {
+  it("a heading-role password input with a zero box at the top left corner of the page that holds a text node a script appended is named by the node's words alone, and its password is in no string of the observation", async () => {
+    const observation = await observeAfter(HEADING_WITH_TEXT_NODE, typeIntoZeroBox(CHILD_NODE_PW))
+
+    expect(onlyOf(observation.state.elements, 'heading').name).toBe('Hint words')
+    expect(JSON.stringify(observation)).not.toContain(CHILD_NODE_PW)
+  })
+
+  it('the same field on a page served as XHTML, with the words written inside the input and no script, is named by those words alone, and its password is in no string of the observation', async () => {
+    const observation = await observeAfter(page(''), async (opened) => {
+      await opened.goto(XHTML_WITH_WORDS_IN_THE_INPUT)
+      await typeIntoZeroBox(XHTML_PW)(opened)
+    })
+
+    expect(onlyOf(observation.state.elements, 'heading').name).toBe('Hint words')
+    expect(JSON.stringify(observation)).not.toContain(XHTML_PW)
+  })
+})
+
 const LOGIN_PAGE = page(`
   <h1>Sign in</h1>
   <form>

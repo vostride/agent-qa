@@ -555,9 +555,10 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
   if (names.length === 0 && texts.length === 0) return { records, generation }
 
   // Each value an input of type password of the frame holds or carries in its value attribute,
-  // normalised as Playwright normalises a string, and whether Playwright joins it to what is beside
-  // it with no space: a display that computes inline, or content before or after the field. A field
-  // that owns text through aria-owns is cut as such a field is. The inputs are collected from the
+  // normalised as Playwright normalises a string, and whether it is cut wherever it occurs: the
+  // value of a field whose display computes inline, around which Playwright puts no space, and of
+  // one whose own text Playwright prints as more than its value, by content before or after it,
+  // text it owns through aria-owns or a child node it holds. The inputs are collected from the
   // document element down, open shadow roots included and agent-qa's own elements left out, so one
   // a script put outside a child frame's body is found too, where the walk starts at the body. A
   // text input or a textarea that is a password field by a password token alone keeps its own value
@@ -591,6 +592,7 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
       || hasContent(el, '::before')
       || hasContent(el, '::after')
       || el.hasAttribute('aria-owns')
+      || el.firstChild !== null
     for (const held of [el.value, el.getAttribute('value') ?? '']) {
       const value = normal(held)
       if (value !== '') joined.set(value, joined.get(value) === true || tight)
@@ -599,14 +601,15 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
   if (joined.size === 0) return { records, generation }
   const values = [...joined].sort(([a], [b]) => b.length - a.length)
 
-  // A field's value reaches a text as the whole of the field's own text or, where the field owns
-  // text through aria-owns, before what it owns: Playwright prints such a field's own text as its
-  // value, a space and the text it owns, which equals no value. So a text equal to a value is
-  // withheld whole, and the value of a field that owns text is cut wherever it occurs. A value
-  // reaches a name with a space or the string's edge on each side, so a name loses it only there
-  // and keeps a longer word that holds it, which spares the page's own words. A tight field's value
-  // is joined to what is beside it, so it is cut wherever it occurs. The longest value goes first,
-  // so a shorter one inside it leaves no fragment of it, and the cuts repeat until none applies.
+  // A field's value reaches a text as the whole of the field's own text, or before what it owns,
+  // its content before or after it, or a text node it holds: Playwright prints such a field's own
+  // text as its value followed by the rest, with a space between where the field's display is not
+  // inline, which equals no value. So a text equal to a value is withheld whole, and the value of
+  // such a field is cut wherever it occurs. A value reaches a name with a space or the string's
+  // edge on each side, so a name loses it only there and keeps a longer word that holds it, which
+  // spares the page's own words. Playwright puts no space around the value of a field whose display
+  // computes inline, so that value is cut wherever it occurs too. The longest value goes first, so
+  // a shorter one inside it leaves no fragment of it, and the cuts repeat until none applies.
   const cutWords = (text: string, value: string): string => {
     let kept = ''
     let from = 0
