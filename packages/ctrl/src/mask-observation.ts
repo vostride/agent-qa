@@ -31,7 +31,7 @@ export function maskObservedValues(
 }
 
 // maskElement returns a new object even when nothing was masked, so the strings are compared.
-function valueStrings(element: ElementInfo): (string | undefined)[] {
+export function valueStrings(element: ElementInfo): (string | undefined)[] {
   return [
     element.value,
     ...(element.selectedOptions ?? []).flatMap((option) => [option.label, option.value]),

@@ -12,6 +12,7 @@ import type {
   CtrlObserveOptions,
   CtrlStaleBindingResult,
 } from './status.js'
+import { isUnchanged } from './unchanged.js'
 
 export interface CtrlSession {
   dispatch(action: Action, context: CtrlDispatchContext): Promise<CtrlDispatchResult>
@@ -40,6 +41,8 @@ export function createCtrlSession(adapter: PlatformAdapter): CtrlSession {
   let observations = 0
   const retained = createRetainedObservations()
   const issue: IssueObservation = (observation) => {
+    const previous = retained.latest()
+    const unchanged = previous !== undefined && isUnchanged(previous, observation)
     const { viewportWidth, viewportHeight } = observation.state.metadata
     const issued: CtrlObservation = {
       id: `o${++observations}`,
@@ -47,7 +50,8 @@ export function createCtrlSession(adapter: PlatformAdapter): CtrlSession {
       capturedAt: observation.state.timestamp,
       refMode: adapter.platform === 'web' ? 'stable' : 'per-observation',
       viewport: { width: viewportWidth, height: viewportHeight },
-      unchanged: false,
+      unchanged,
+      ...(unchanged ? { sameAs: previous.id } : {}),
     }
     retained.add(issued)
     return issued
