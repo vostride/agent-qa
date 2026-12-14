@@ -25,6 +25,8 @@ import type {
   RemoteRefusalMemory,
   RemoteSessionRegistry,
   RemoteUnsupported,
+  ShotCapture,
+  ShotCaptureRequest,
 } from '@vostride/agent-qa-ctrl/adapter'
 import type { SecretResolver } from '@vostride/agent-qa-ctrl'
 import type { InfrastructureOutcome, LiveFrame } from '@vostride/agent-qa-schema'
@@ -47,6 +49,7 @@ import {
 import { buildScreenState } from '@vostride/agent-qa-ctrl'
 import type { CutShortMeta, ObservedNode, ScreenState, ScreenTab } from '@vostride/agent-qa-schema'
 import { convertKeysForPlatform, isMacPlatform } from '@vostride/agent-qa-ctrl'
+import { captureWebShot } from './capture.js'
 import { captureWebScroll, observeTree } from './observation.js'
 import type { SnapshotOptions } from './observation.js'
 import { boundingBoxOf, locatorOf } from './element-resolver.js'
@@ -1748,6 +1751,16 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       return await this.holdingHeartbeat(async () =>
         this.page?.screenshot({ scale: 'css', timeout: SCREENSHOT_TIMEOUT_MS }),
       )
+    } catch {
+      return undefined
+    }
+  }
+
+  async captureShot(request: ShotCaptureRequest): Promise<ShotCapture | undefined> {
+    const page = this.page
+    if (!page) return undefined
+    try {
+      return await this.holdingHeartbeat(() => captureWebShot(page, request, SCREENSHOT_TIMEOUT_MS))
     } catch {
       return undefined
     }
