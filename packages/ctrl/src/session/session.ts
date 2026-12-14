@@ -7,6 +7,7 @@ import {
   type CtrlBoundedTreeResult,
 } from '../reads/bounded-tree.js'
 import { loadedOf } from '../reads/coverage.js'
+import { find, type CtrlFindQuery, type CtrlFindResult } from '../reads/find.js'
 import { read, type CtrlReadRequest, type CtrlReadResult } from '../reads/read.js'
 import { redactSecretValue, type SecretRedactorPort } from '../secrets.js'
 import { dispatch } from './dispatch.js'
@@ -36,6 +37,7 @@ export interface CtrlSession {
   retained(observationId: string): CtrlObservation | undefined
   boundedTree(request: CtrlBoundedTreeRequest): CtrlBoundedTreeResult
   read(request: CtrlReadRequest): CtrlReadResult
+  find(query: CtrlFindQuery): CtrlFindResult
   releaseObservations(): void
   forgetObservations(): void
   screenshot(options?: { signal?: AbortSignal }): Promise<Buffer | undefined>
@@ -61,7 +63,10 @@ function notRetained(request: { observationId: string; secretRedactor?: SecretRe
 export function createCtrlSession(adapter: PlatformAdapter): CtrlSession {
   let observations = 0
   const retained = createRetainedObservations()
-  const issue: IssueObservation = (observation) => {
+  // A report can echo the caller's query. Use the named observation's redactor for that echo
+  // without putting it on the observation or keeping the observation alive.
+  const reportRedactors = new WeakMap<CtrlObservation, SecretRedactorPort>()
+  const issueFor = (redactor?: SecretRedactorPort): IssueObservation => (observation) => {
     const previous = retained.latest()
     const unchanged = previous !== undefined && isUnchanged(previous, observation)
     const { viewportWidth, viewportHeight } = observation.state.metadata
@@ -77,20 +82,23 @@ export function createCtrlSession(adapter: PlatformAdapter): CtrlSession {
       unchanged,
       ...(unchanged ? { sameAs: previous.id } : {}),
     }
+    if (redactor) reportRedactors.set(issued, redactor)
     retained.add(issued)
     return issued
   }
   return {
     async dispatch(action, context) {
+      const issue = issueFor(context.secretRedactor)
       const verdict = await dispatch(adapter, action, context, issue, retained.latest)
       return { ...verdict, decidedBy: context.decidedBy, verification: 'none' }
     },
     async reportRefMiss(action, miss, context) {
+      const issue = issueFor(context.secretRedactor)
       const verdict = await reportRefMiss(adapter, action, miss, context, issue)
       return { ...verdict, decidedBy: context.decidedBy, verification: 'none' }
     },
     async observe(options) {
-      return await observe(adapter, options ?? {}, issue)
+      return await observe(adapter, options ?? {}, issueFor(options?.secretRedactor))
     },
     retained: retained.get,
     boundedTree(request) {
@@ -102,6 +110,12 @@ export function createCtrlSession(adapter: PlatformAdapter): CtrlSession {
       const observation = retained.get(request.observationId)
       if (!observation) return notRetained(request)
       return read(observation, request, observation === retained.latest())
+    },
+    find(query) {
+      const observation = retained.get(query.observationId)
+      if (!observation) return notRetained(query)
+      const secretRedactor = reportRedactors.get(observation) ?? query.secretRedactor
+      return find(observation, { ...query, secretRedactor }, observation === retained.latest())
     },
     releaseObservations: retained.release,
     forgetObservations: retained.forget,

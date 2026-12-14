@@ -119,3 +119,82 @@ it('masks a caller-supplied id in both refusals', () => {
   expect(session.boundedTree(request)).toStrictEqual(expected)
   expect(session.read({ ...request, ref: 'e1' })).toStrictEqual(expected)
 })
+
+it('finds in the named observation and reports whether a newer one exists', async () => {
+  const fake = makeFakeAdapter({
+    observeResults: [earlier, later],
+    screenshot: async () => undefined,
+  })
+  const session = createCtrlSession(fake.adapter)
+  const first = await session.observe()
+  const last = await session.observe()
+  const before = [...fake.calls]
+
+  const query = { observationId: first.id, name: 'Code' }
+  expect(session.find(query)).toMatchObject({
+    kind: 'found',
+    matches: [{ line: earlier.tree.split('\n')[1] }],
+    coverage: { observation: { id: first.id, capturedAt: 100, latest: false } },
+    report: [
+      'find "Code"',
+      'found 1',
+      `answered from observation ${first.id}, which is not the latest`,
+      'loaded: not reported, searched the hierarchy the driver returned',
+    ],
+  })
+  expect(session.find({ ...query, observationId: last.id })).toMatchObject({
+    kind: 'not-found',
+    coverage: { observation: { id: last.id, capturedAt: 200, latest: true } },
+  })
+  session.releaseObservations()
+  expect(session.find(query)).toStrictEqual({
+    kind: 'refused',
+    reason: 'observation-not-retained',
+    sentence:
+      `Observation ${first.id} is not retained by this session: observe again and name the new ` +
+      'one. Nothing was read.',
+  })
+  expect(fake.calls).toEqual(before)
+})
+
+it('searches a run left out of a bounded view without capturing it again', async () => {
+  const fake = makeFakeAdapter({ observeResults: [earlier] })
+  const session = createCtrlSession(fake.adapter)
+  const { id: observationId } = await session.observe()
+  const view = session.boundedTree({ observationId, cap: 1 })
+  if (view.kind !== 'tree') throw new Error(view.sentence)
+  expect(view.tree).not.toContain('More')
+  const before = [...fake.calls]
+  expect(session.find({ observationId, text: 'More' })).toMatchObject({
+    kind: 'found',
+    matches: [{ line: earlier.tree.split('\n')[2], inViewport: false }],
+    coverage: { notSearched: [], notLoaded: [] },
+  })
+  expect(fake.calls).toEqual(before)
+})
+
+it('matches the mask and protects the query in an earlier report', async () => {
+  const fake = makeFakeAdapter({ observeResults: [earlier, later] })
+  const session = createCtrlSession(fake.adapter)
+  const secretRedactor = new SecretRedactor(new SecretStore({ CODE: 'sample' }))
+  const { id: observationId } = await session.observe({ secretRedactor })
+  await session.observe()
+  const before = [...fake.calls]
+  const plain = session.find({ observationId, text: 'sample' })
+  expect(plain).toMatchObject({ kind: 'not-found' })
+  expect(JSON.stringify(plain)).not.toContain('sample')
+  expect(session.find({ observationId, text: '[secret:CODE]' })).toMatchObject({
+    kind: 'found',
+    matches: [
+      { line: '- textbox "Code" [ref=e1] value: "[secret:CODE]"', ref: 'e1', matchedIn: 'value' },
+    ],
+  })
+  expect(session.find({ observationId: 'sample', text: 'Code', secretRedactor })).toStrictEqual({
+    kind: 'refused',
+    reason: 'observation-not-retained',
+    sentence:
+      'Observation [secret:CODE] is not retained by this session: observe again and name ' +
+      'the new one. Nothing was read.',
+  })
+  expect(fake.calls).toEqual(before)
+})
