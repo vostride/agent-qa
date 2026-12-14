@@ -7,6 +7,7 @@ import {
   type CtrlBoundedTreeResult,
 } from '../reads/bounded-tree.js'
 import { loadedOf } from '../reads/coverage.js'
+import { read, type CtrlReadRequest, type CtrlReadResult } from '../reads/read.js'
 import { redactSecretValue, type SecretRedactorPort } from '../secrets.js'
 import { dispatch } from './dispatch.js'
 import { observe, takeScreenshot, type IssueObservation } from './observe.js'
@@ -34,6 +35,7 @@ export interface CtrlSession {
   observe(options?: CtrlObserveOptions): Promise<CtrlObservation>
   retained(observationId: string): CtrlObservation | undefined
   boundedTree(request: CtrlBoundedTreeRequest): CtrlBoundedTreeResult
+  read(request: CtrlReadRequest): CtrlReadResult
   releaseObservations(): void
   forgetObservations(): void
   screenshot(options?: { signal?: AbortSignal }): Promise<Buffer | undefined>
@@ -95,6 +97,11 @@ export function createCtrlSession(adapter: PlatformAdapter): CtrlSession {
       const observation = retained.get(request.observationId)
       if (!observation) return notRetained(request)
       return boundedTree(observation, request, observation === retained.latest())
+    },
+    read(request) {
+      const observation = retained.get(request.observationId)
+      if (!observation) return notRetained(request)
+      return read(observation, request, observation === retained.latest())
     },
     releaseObservations: retained.release,
     forgetObservations: retained.forget,
