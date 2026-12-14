@@ -35,11 +35,21 @@ export interface ObservedNode {
   cursor?: string
   // The node's index in `elements[]` when it is one of them.
   elementIndex?: number
+  // On an iframe node, the key of the frame its children belong to.
+  frameKey?: string
   // What the page read gave for the node; absent when the page read did not reach it.
   read?: {
     // An iframe's border plus padding on the left and top. With neither, both values are zero.
     // The inset is absent on an iframe only when its own record was not read.
     inset?: { x: number; y: number }
+    declared?: {
+      // busy includes being inside a busy region. holdsBusy means a busy region is inside.
+      busy?: true
+      holdsBusy?: true
+      setSize?: number
+      rowCount?: number
+      colCount?: number
+    }
     state?: Partial<ElementState>
     value?: string
     valueStatus?: ValueStatus
