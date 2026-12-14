@@ -1,11 +1,17 @@
 import { expect, it } from 'vitest'
-import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
+import {
+  buildScreenState,
+  createCtrlSession,
+  SecretRedactor,
+  SecretStore,
+} from '@vostride/agent-qa-ctrl'
 import {
   RUN_EVIDENCE_DOCUMENT_SCHEMA_VERSION,
   type EvidenceDocument,
 } from '@vostride/agent-qa-schema'
 import { fullFrameSaver } from '../evidence.js'
 import type { EvidenceArtifactStorePort } from '../ports.js'
+import { makeAdapter } from './loop-harness.js'
 
 const redactor = new SecretRedactor(new SecretStore({ ACCOUNT: 'sample-account' }))
 const sha = 'a'.repeat(64)
@@ -51,12 +57,15 @@ it('offers no full frame saver for a screenshot-only store', () => {
   expect(fullFrameSaver(screenshotsOnly, redactor)).toBeUndefined()
 })
 
-it('keeps a write error inside the saver and returns no id', () => {
-  const { store } = evidenceStore()
-  store.persistEvidenceDocument = () => {
+const failingStore: EvidenceArtifactStorePort = {
+  ...screenshotsOnly,
+  persistEvidenceDocument() {
     throw new Error('Write failed')
-  }
-  const save = fullFrameSaver(store, redactor)
+  },
+}
+
+it('keeps a write error inside the saver and returns no id', () => {
+  const save = fullFrameSaver(failingStore, redactor)
   expect(save!({ tree: 'Orders' })).toBeUndefined()
 })
 
@@ -72,4 +81,67 @@ it('writes nothing when a run supplies no secret redactor', () => {
   const save = fullFrameSaver(store, undefined)
   expect(save!({ tree: 'Orders' })).toBeUndefined()
   expect(documents).toEqual([])
+})
+
+async function ordersView(store: EvidenceArtifactStorePort, height = 100, cap?: number) {
+  const { state } = buildScreenState({
+    platform: 'web',
+    viewport: { width: 390, height },
+    scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 200 },
+    coordSpace: 'viewport',
+    timestamp: 100,
+    nodes: [
+      { role: 'heading', name: 'Orders', bounds: { x: 0, y: 0, width: 80, height: 20 } },
+      { role: 'button', name: 'Pay', bounds: { x: 0, y: 140, width: 60, height: 20 } },
+    ],
+  })
+  const session = createCtrlSession(makeAdapter({ observeResults: [state] }))
+  const observation = await session.observe({ secretRedactor: redactor })
+  const save = fullFrameSaver(store, redactor)
+  const view = session.boundedTree({ observationId: observation.id, save, cap })
+  if (view.kind !== 'tree') throw new Error(view.sentence)
+  return { view, observation }
+}
+
+it('names the saved full frame when the view collapses an off-screen button', async () => {
+  const { store, documents } = evidenceStore()
+  const { view, observation } = await ordersView(store)
+  expect(view.tree.split('\n')[0]).toContain(`[full frame: ${id}]`)
+  expect(view.fullFrame).toEqual({ saved: true, id })
+  expect(view.collapsed).toMatchObject([{ where: 'below' }])
+  expect(observation.state.tree).toContain('Pay')
+  expect(documents).toEqual([
+    {
+      schemaVersion: RUN_EVIDENCE_DOCUMENT_SCHEMA_VERSION,
+      kind: 'aria',
+      tree: observation.state.tree,
+    },
+  ])
+})
+
+it('saves the whole tree when only the character cap cuts the view', async () => {
+  const { store, documents } = evidenceStore()
+  const { view, observation } = await ordersView(store, 200, 10)
+  expect(view.cut?.inViewLeftOut).toBeGreaterThan(0)
+  expect(view.fullFrame).toEqual({ saved: true, id })
+  expect(documents).toMatchObject([{ tree: observation.state.tree }])
+})
+
+it('leaves the store untouched when the whole page fits', async () => {
+  const { store, documents } = evidenceStore()
+  const { view } = await ordersView(store, 200)
+  expect(documents).toEqual([])
+  expect(view.fullFrame).toEqual({ saved: false, why: 'nothing-left-out' })
+})
+
+it('says the full frame was not saved with a screenshot-only store', async () => {
+  const { view } = await ordersView(screenshotsOnly)
+  expect(view.tree.split('\n')[0]).toContain('[full frame: not saved]')
+  expect(view.fullFrame).toEqual({ saved: false, why: 'no-save-function' })
+})
+
+it('returns the view with a failed save when the store throws', async () => {
+  const { view } = await ordersView(failingStore)
+  expect(view.fullFrame).toEqual({ saved: false, why: 'save-failed' })
+  expect(view.tree.split('\n')[0]).toContain('[full frame: not saved]')
 })
