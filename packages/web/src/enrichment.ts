@@ -7,7 +7,7 @@
 // field.
 
 import type { Page } from 'playwright-core'
-import type { ElementLabels, SelectedOption } from '@vostride/agent-qa-schema'
+import type { ElementLabels, ObservedNode, SelectedOption } from '@vostride/agent-qa-schema'
 import {
   coerceAttribute,
   coerceBoolean,
@@ -26,6 +26,7 @@ import type { SnapshotFrame } from './tree-reader.js'
 const LIMIT_KEYS = ['valuenow', 'valuemin', 'valuemax'] as const
 const FLAG_ATTRIBUTES = ['ariaChecked', 'ariaPressed', 'ariaExpanded', 'ariaSelected'] as const
 const FLAGS = ['checked', 'indeterminate', 'selected', 'open'] as const
+const SIZES = ['setSize', 'rowCount', 'colCount'] as const
 // The snapshot has just listed a lookup's element, so it is found at once or it left the page,
 // and Playwright waits the whole bound for one that left.
 const LOOKUP_TIMEOUT_MS = 2_000
@@ -67,6 +68,8 @@ export interface NodeFacts {
   // A native modal dialog, or a shown dialog or alertdialog with aria-modal="true". Set only when
   // true.
   modal?: boolean
+  declared?: NonNullable<ObservedNode['read']>['declared']
+  inset?: NonNullable<ObservedNode['read']>['inset']
 }
 
 interface FrameReadCount {
@@ -81,6 +84,8 @@ interface FrameReadCount {
   // The frame's document as its read gave it; absent when the frame was not reached, its read
   // failed or the value was no finite number.
   generation?: number
+  elementCount?: number
+  busyRegions?: number
 }
 
 export interface FramesRead {
@@ -151,6 +156,24 @@ function factsOf(record: object): NodeFacts {
   const inline = coerceBoolean(field('inline'))
   if (inline !== undefined) facts.inline = inline
   if (coerceBoolean(field('modal')) === true) facts.modal = true
+
+  const declared: NonNullable<NodeFacts['declared']> = {}
+  if (coerceBoolean(field('busy')) === true) declared.busy = true
+  if (coerceBoolean(field('holdsBusy')) === true) declared.holdsBusy = true
+  for (const key of SIZES) {
+    const raw = coerceString(field(key))?.trim()
+    if (!raw || !/^[+-]?\d+$/.test(raw)) continue
+    const size = Number(raw)
+    if (Number.isSafeInteger(size) && size >= -1) declared[key] = size
+  }
+  if (Object.keys(declared).length > 0) facts.declared = declared
+
+  const inset = field('inset')
+  if (typeof inset === 'object' && inset !== null) {
+    const x = finiteNumber(Reflect.get(inset, 'x'))
+    const y = finiteNumber(Reflect.get(inset, 'y'))
+    if (x !== undefined && y !== undefined) facts.inset = { x, y }
+  }
   return facts
 }
 
@@ -211,6 +234,10 @@ export async function readFrames(
     if (typeof raw !== 'object' || raw === null) return count
     const generation = finiteNumber(Reflect.get(raw, 'generation'))
     if (generation !== undefined) count.generation = generation
+    for (const key of ['elementCount', 'busyRegions'] as const) {
+      const value = finiteNumber(Reflect.get(raw, key))
+      if (value !== undefined && Number.isSafeInteger(value) && value >= 0) count[key] = value
+    }
     const records: unknown = Reflect.get(raw, 'records')
     if (!Array.isArray(records)) return count
     const length = Math.min(records.length, frame.nodes.length)
@@ -226,8 +253,9 @@ export async function readFrames(
     if (unplaced.length > 0) count.lookups = unplaced.length
     await Promise.all(unplaced.map(async (node) => {
       try {
+        const lookup = { nodes: [], handed: true, documentRoot: isMain }
         const own: unknown = await page.getByRef(String(node.ref))
-          .evaluate(readFrame, { nodes: [], handed: true }, lookupBound)
+          .evaluate(readFrame, lookup, lookupBound)
         const records: unknown = typeof own === 'object' && own !== null
           ? Reflect.get(own, 'records')
           : undefined

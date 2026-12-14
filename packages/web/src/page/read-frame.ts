@@ -59,10 +59,19 @@ export interface FrameRecord {
   inline?: boolean
   // A native modal dialog, or a shown dialog or alertdialog with aria-modal="true"; only when true.
   modal?: boolean
+  setSize?: string
+  rowCount?: string
+  colCount?: string
+  // Busy includes this element. holdsBusy covers only its descendants in the walk.
+  busy?: true
+  holdsBusy?: true
+  inset?: { x: number; y: number }
 }
 
 interface FrameRead {
   records: (FrameRecord | null)[]
+  elementCount: number
+  busyRegions: number
   // The frame's document: its `performance.timeOrigin`, or where that gives no finite number the
   // token agent-qa keeps on the document; compared for equality only.
   generation: number | null
@@ -146,6 +155,9 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
       && !el.hasAttribute('aria-valuetext')
   }
 
+  const busy = new Set<Element>()
+  const holdsBusy = new Set<Element>()
+  let busyRegions = 0
   const active = document.activeElement
   const read = (el: Element): FrameRecord => {
     const attr = (name: string): string | null => el.getAttribute(name)
@@ -255,12 +267,21 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     ) {
       record.modal = true
     }
+    const setSize = attr('aria-setsize')
+    if (setSize !== null) record.setSize = setSize
+    const rowCount = attr('aria-rowcount')
+    if (rowCount !== null) record.rowCount = rowCount
+    const colCount = attr('aria-colcount')
+    if (colCount !== null) record.colCount = colCount
+    if (busy.has(el)) record.busy = true
+    if (holdsBusy.has(el)) record.holdsBusy = true
+    if (TAGS.iframe.includes(el.tagName.toUpperCase())) {
+      record.inset = {
+        x: el.clientLeft + parseFloat(style.paddingLeft),
+        y: el.clientTop + parseFloat(style.paddingTop),
+      }
+    }
     return record
-  }
-
-  const handed = args.length === 2 ? args[0] : undefined
-  if (payload.handed === true) {
-    return { records: [handed instanceof Element ? read(handed) : null], generation }
   }
 
   // The order Playwright builds its tree in: light children that are not slotted, then the
@@ -269,12 +290,18 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
   // The walk index just past each element's subtree.
   const ends: number[] = []
   const visited = new Set<Element>()
-  const visit = (el: Element): void => {
+  const visit = (el: Element, insideBusy = false): void => {
     if (visited.has(el)) return
     visited.add(el)
     if (el.hasAttribute('data-agent-qa-internal')) return
     const at = order.length
     order.push(el)
+    // The snapshot can omit a busy wrapper or all its children. Count it in the walk itself.
+    const ownBusy = el.getAttribute('aria-busy') === 'true'
+    if (ownBusy) busyRegions++
+    const inBusy = insideBusy || ownBusy
+    if (inBusy) busy.add(el)
+    const beforeChildren = busyRegions
     const owned: Element[] = []
     const owns = el.getAttribute('aria-owns')
     if (owns !== null) {
@@ -288,25 +315,32 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     const assigned = isSlot(el) ? el.assignedNodes() : []
     if (assigned.length > 0) {
       for (const child of assigned) {
-        if (child.nodeType === Node.ELEMENT_NODE) visit(child as Element)
+        if (child.nodeType === Node.ELEMENT_NODE) visit(child as Element, inBusy)
       }
     } else {
       for (let child = el.firstElementChild; child; child = child.nextElementSibling) {
-        if (!child.assignedSlot) visit(child)
+        if (!child.assignedSlot) visit(child, inBusy)
       }
       if (el.shadowRoot) {
         const root = el.shadowRoot
         for (let child = root.firstElementChild; child; child = child.nextElementSibling) {
-          visit(child)
+          visit(child, inBusy)
         }
       }
     }
-    for (const target of owned) visit(target)
+    for (const target of owned) visit(target, inBusy)
+    if (busyRegions > beforeChildren) holdsBusy.add(el)
     ends[at] = order.length
   }
   visit(payload.documentRoot === true
     ? document.documentElement
     : document.body ?? document.documentElement)
+
+  const frame = { generation, elementCount: order.length, busyRegions }
+  if (payload.handed === true) {
+    const handed = args.length === 2 ? args[0] : undefined
+    return { ...frame, records: [handed instanceof Element ? read(handed) : null] }
+  }
 
   const boxes: (number[] | undefined)[] = []
   const boxAt = (q: number): number[] => {
@@ -460,5 +494,5 @@ export function readFrame(...args: [ReadFramePayload] | [unknown, ReadFramePaylo
     if (around.length === 1) matched[i] = order[around[0]]
   })
 
-  return { records: matched.map((el) => (el === null ? null : read(el))), generation }
+  return { ...frame, records: matched.map((el) => (el === null ? null : read(el))) }
 }
