@@ -1,6 +1,7 @@
 import type { Action } from '@vostride/agent-qa-schema'
 
 import type { OperationCaptureSupport, PlatformAdapter } from '../adapter/platform.js'
+import { loadedOf } from '../reads/coverage.js'
 import { dispatch } from './dispatch.js'
 import { observe, takeScreenshot, type IssueObservation } from './observe.js'
 import { createRetainedObservations } from './retained.js'
@@ -44,12 +45,15 @@ export function createCtrlSession(adapter: PlatformAdapter): CtrlSession {
     const previous = retained.latest()
     const unchanged = previous !== undefined && isUnchanged(previous, observation)
     const { viewportWidth, viewportHeight } = observation.state.metadata
+    const { loaded, notLoaded } = loadedOf(observation)
     const issued: CtrlObservation = {
       id: `o${++observations}`,
       ...observation,
       capturedAt: observation.state.timestamp,
       refMode: adapter.platform === 'web' ? 'stable' : 'per-observation',
       viewport: { width: viewportWidth, height: viewportHeight },
+      loaded,
+      ...(loaded === 'partly-loaded' ? { notLoaded } : {}),
       unchanged,
       ...(unchanged ? { sameAs: previous.id } : {}),
     }

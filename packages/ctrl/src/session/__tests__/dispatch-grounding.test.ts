@@ -83,6 +83,7 @@ describe('the gate inside a dispatch', () => {
           capturedAt: replaced.timestamp,
           refMode: 'stable',
           viewport: { width: 390, height: 844 },
+          loaded: 'not-reported',
           unchanged: false,
         },
         proposal: { kind: 'proposed', refs: { ref: 'e31' }, rowsCompared: false },

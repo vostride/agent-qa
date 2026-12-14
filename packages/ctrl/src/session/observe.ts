@@ -21,7 +21,7 @@ export async function takeScreenshot(
 export type IssueObservation = (
   observation: Omit<
     CtrlObservation,
-    'id' | 'capturedAt' | 'refMode' | 'viewport' | 'unchanged' | 'sameAs'
+    'id' | 'capturedAt' | 'refMode' | 'viewport' | 'loaded' | 'notLoaded' | 'unchanged' | 'sameAs'
   >,
 ) => CtrlObservation
 
