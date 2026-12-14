@@ -9,6 +9,7 @@ import { generationCandidate } from './generation-candidate.js'
 import { hideAgentQaElements, restoreAgentQaElements } from './page/overlays.js'
 import { readWindowScroll } from './page/scroll-capture.js'
 import { listFrameNodes, readSnapshotTree } from './tree-reader.js'
+import type { SnapshotFrame } from './tree-reader.js'
 
 export interface SnapshotOptions {
   boxes?: boolean
@@ -71,6 +72,8 @@ export async function observeTree(
 ): Promise<ReturnType<typeof readSnapshotTree> & {
   comparedNodes: ReturnType<typeof readSnapshotTree>['nodes']
   frames: FramesRead['frames']
+  // Index-aligned with the counts, including frames with no nodes.
+  frameHosts: readonly Pick<SnapshotFrame, 'key' | 'iframeBox'>[]
   generations: Map<string, number>
 }> {
   const { snapshot, before, after } = await takeSnapshot(page, { ...options, boxes: true })
@@ -86,6 +89,7 @@ export async function observeTree(
     ...readSnapshotTree(snapshot, read.facts),
     comparedNodes: readSnapshotTree(snapshot).nodes,
     frames: read.frames,
+    frameHosts: frames,
     generations,
   }
 }

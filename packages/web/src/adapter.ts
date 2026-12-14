@@ -4,11 +4,13 @@ import type {
   ActionResult,
   ConsoleLogEntry,
   ExecuteOptions,
+  FrameReadStatus,
   FreshAttemptHooks,
   FreshAttemptResult,
   LiveStreamCapability,
   MemberLeakUndo,
   NetworkLogEntry,
+  ObservationFacts,
   OperationCaptureSupport,
   PlatformAdapter,
   PlatformConfig,
@@ -380,6 +382,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
   // ref an action names resolves through its entry; observe returns only the `ScreenState`.
   private sessionRefs = createSessionRefs()
   private readonly fullTrees = new WeakMap<ScreenState, readonly ObservedNode[]>()
+  private readonly observationFacts = new WeakMap<ScreenState, ObservationFacts>()
   private pageLogBuffers = new Map<Page, PageLogBuffers>()
   private logCaptureConfig: { console: boolean; network: boolean } = { console: true, network: true }
   private navigationTimeoutMs = DEFAULT_NAVIGATION_TIMEOUT_MS
@@ -1493,13 +1496,27 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     return this.fullTrees.get(state)
   }
 
+  // The reader and frame reads that produced this state's whole tree.
+  observationFactsOf(state: ScreenState): ObservationFacts | undefined {
+    return this.observationFacts.get(state)
+  }
+
   private async observeDocument(page: Page): Promise<ScreenState> {
     // One JSON snapshot, whose native refs stay adapter-private for `page.getByRef`, and one
     // page read per frame, which makes one more call, a lookup by its own ref, for each kept node
     // with a native ref and no box that it left without an element: one that has nothing located
     // inside it, and one the walk could not place through a located descendant.
-    const { nodes, comparedNodes, nativeRefs, frameKeys, fullTree, generations, textRuns } =
-      await observeTree(page, OBSERVE_SNAPSHOT)
+    const {
+      nodes,
+      comparedNodes,
+      nativeRefs,
+      frameKeys,
+      fullTree,
+      frames,
+      frameHosts,
+      generations,
+      textRuns,
+    } = await observeTree(page, OBSERVE_SNAPSHOT)
     const [{ viewport, scroll }, tabs] = await Promise.all([
       captureWebScroll(page),
       this.readTabs(),
@@ -1525,6 +1542,25 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     // with a re-capture, and the row as the state shows it.
     this.sessionRefs.remember(comparedNodes, comparedElementsOf(comparedNodes), state.elements)
     this.fullTrees.set(state, fullTree)
+    this.observationFacts.set(state, {
+      reader: 'aria-snapshot',
+      frames: frameHosts.map(({ key, iframeBox }, i) => {
+        const { reached, failed, elementCount, busyRegions } = frames[i]
+        const generation = generations.get(key)
+        let read: FrameReadStatus = 'read'
+        if (failed) read = 'failed'
+        else if (!reached && key !== '') {
+          read = iframeBox?.width === 0 || iframeBox?.height === 0 ? 'not-shown' : 'unreachable'
+        }
+        return {
+          key,
+          read,
+          ...(generation !== undefined ? { generation } : {}),
+          ...(elementCount !== undefined ? { elementCount } : {}),
+          ...(busyRegions !== undefined ? { busyRegions } : {}),
+        }
+      }),
+    })
     return state
   }
 
