@@ -18,6 +18,7 @@ export const AGENT_QA_CTRL_ALLOWED_RESPONSIBILITIES = [
   'secret templates, their resolution and the redaction of declared secrets',
   'the control session over one platform adapter, which observes with settle and dispatches one action for a caller that hands in its state, and returns a status, a decider and a verification with every result and an id with every observation',
   'retaining every observation the session returns until its caller says a step is over, then only the latest, and dropping them all when its caller says a fresh attempt began',
+  'the envelope each observation carries and marking it unchanged only when nothing its tree prints differs from the previous observation the session returned',
   'the gate and the stated-target check before every dispatch that has a screen to ground on',
   "the coordinate rule: a coordinate action needs the session's latest observation id and a transform",
   'stated row words handed to the adapter for a lane they name one row for',
