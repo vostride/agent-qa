@@ -1,8 +1,10 @@
 // Every password, note and card number in this file is made up.
 
 import { describe, expect, it } from 'vitest'
-import type { ObservedNode } from '@vostride/agent-qa-schema'
-import type { NodeFacts } from '../enrichment.js'
+import type { Page } from 'playwright-core'
+import { buildScreenState } from '@vostride/agent-qa-ctrl'
+import { screenStateHash, type ObservedNode } from '@vostride/agent-qa-schema'
+import { readFrames, type NodeFacts } from '../enrichment.js'
 import { listFrameNodes, readSnapshotTree } from '../tree-reader.js'
 
 // The elements of a reading, without the whole tree beside them.
@@ -474,6 +476,104 @@ function stateOf(node: Record<string, unknown>, facts?: NodeFacts) {
 }
 
 describe("the reader with the page's facts", () => {
+  it('keeps declarations on the whole tree while preserving element attributes and the state hash', () => {
+    const snapshot = [
+      { role: 'grid', ref: 'e1', name: 'Orders' },
+      { role: 'table', ref: 'e2', name: 'History' },
+      { role: 'list', ref: 'e3', children: [{ role: 'listitem', ref: 'e4', text: 'Ada' }] },
+    ]
+    const facts = new Map<string, NodeFacts>([
+      ['0', { declared: { rowCount: 500, colCount: -1 } }],
+      ['1', { declared: { rowCount: 80, colCount: 6 } }],
+      ['2', { declared: { holdsBusy: true } }],
+      ['2.0', { declared: { busy: true, setSize: 20 } }],
+    ])
+
+    const read = readSnapshotTree(snapshot, facts)
+    const plain = readSnapshotTree(snapshot)
+
+    expect(read.fullTree).toMatchObject([
+      { role: 'grid', read: { declared: { rowCount: 500, colCount: -1 } } },
+      { role: 'table', read: { declared: { rowCount: 80, colCount: 6 } } },
+      {
+        role: 'list',
+        read: { declared: { holdsBusy: true } },
+        children: [{ role: 'listitem', read: { declared: { busy: true, setSize: 20 } } }],
+      },
+    ])
+    expect(read.nodes).toEqual(plain.nodes)
+    const state = (tree: typeof read) => buildScreenState({
+      nodes: tree.nodes,
+      textRuns: tree.textRuns,
+      platform: 'web',
+      viewport: { width: 800, height: 600 },
+      scroll: { offsetX: 0, offsetY: 0, contentWidth: 800, contentHeight: 600 },
+      coordSpace: 'viewport',
+      timestamp: 0,
+    }).state
+    expect(screenStateHash(state(read))).toBe(screenStateHash(state(plain)))
+  })
+
+  it('keys every iframe and distinguishes a zero inset from an unknown inset', () => {
+    const snapshot = [
+      { role: 'iframe', ref: 'e1', children: [{ role: 'iframe', ref: 'f1e1' }] },
+      { role: 'iframe' },
+      { role: 'iframe', ref: 'e3' },
+    ]
+    const facts = new Map<string, NodeFacts>([
+      ['0', { inset: { x: 0, y: 0 } }],
+      ['0.0', { inset: { x: 3, y: 7 } }],
+      ['1', { tag: 'iframe' }],
+    ])
+
+    expect(readSnapshotTree(snapshot, facts).fullTree).toEqual([
+      {
+        role: 'iframe',
+        frameKey: 'e1',
+        read: { inset: { x: 0, y: 0 } },
+        children: [
+          { role: 'iframe', frameKey: 'e1/f1e1', read: { inset: { x: 3, y: 7 } } },
+        ],
+      },
+      { role: 'iframe', frameKey: '~1', read: { attributes: { tag: 'iframe' } } },
+      { role: 'iframe', frameKey: 'e3' },
+    ])
+  })
+
+  it('narrows each declared size and busy flag, each inset pair and each frame count', async () => {
+    const records = [
+      { rowCount: '500', colCount: '-1', setSize: '', busy: true, holdsBusy: 'true' },
+      { setSize: '30', rowCount: ' ', colCount: '1.5', busy: false, holdsBusy: true },
+      { rowCount: '2px', colCount: '0x10', setSize: '1e2' },
+      { inset: { x: 0, y: 0 } },
+      { inset: { x: 2.5, y: 5 } },
+      { inset: { x: Infinity, y: 0 } },
+      { inset: { x: 0, y: NaN } },
+      { inset: '0,0' },
+    ]
+    const frames = listFrameNodes(records.map(() => ({ role: 'generic' })))
+    const read = (elementCount: unknown, busyRegions: unknown) => readFrames({
+      evaluate: async () => ({ records, elementCount, busyRegions }),
+    } as unknown as Page, frames)
+
+    const answer = await read(0, 0)
+    expect([...answer.facts.values()]).toEqual([
+      { declared: { rowCount: 500, colCount: -1, busy: true } },
+      { declared: { setSize: 30, holdsBusy: true } },
+      {},
+      { inset: { x: 0, y: 0 } },
+      { inset: { x: 2.5, y: 5 } },
+      {},
+      {},
+      {},
+    ])
+    const count = { nodes: records.length, matched: records.length, reached: true, failed: false }
+    expect(answer.frames).toEqual([{ ...count, elementCount: 0, busyRegions: 0 }])
+    expect((await read(-1, 0.5)).frames).toEqual([count])
+    expect((await read('5', 1)).frames).toEqual([{ ...count, busyRegions: 1 }])
+    expect((await read(5, NaN)).frames).toEqual([{ ...count, elementCount: 5 }])
+  })
+
   it('decides each flag true from the tree or a native open, false only from the page, mixed by its marker, and absent when nothing read it', () => {
     const checkbox = { role: 'checkbox', name: 'Box' }
     expect([

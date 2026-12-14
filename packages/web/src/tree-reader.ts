@@ -352,6 +352,8 @@ function readOf(
   const { valuetext, ...value } = valueOf(role, facts)
   Object.assign(read, value)
   if (facts.labels !== undefined) read.labels = { ...facts.labels }
+  if (facts.declared !== undefined) read.declared = { ...facts.declared }
+  if (facts.inset !== undefined) read.inset = { ...facts.inset }
   const attributes: Record<string, string> = {}
   if (facts.tag !== undefined) attributes.tag = facts.tag
   if (facts.inputType !== undefined) attributes.inputType = facts.inputType
@@ -655,6 +657,7 @@ export function readSnapshotTree(
     const childKept = index ?? kept
     const childFrame =
       role === 'iframe' ? childFrameKey(frame, stringField(value.ref), key) : frame
+    if (role === 'iframe') observed.frameKey = childFrame
     const childUnderField =
       nativeField || (index === undefined ? underField : FIELD_ROLES.has(role))
     if (Array.isArray(value.children)) {
