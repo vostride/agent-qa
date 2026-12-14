@@ -4,6 +4,7 @@
 import type {
   Action as SchemaAction,
   ActionsFor as SchemaActionsFor,
+  BoundingBox,
   BrowserConfig as FileBrowserConfig,
   DeviceConfig as FileDeviceConfig,
   InfrastructureOutcome,
@@ -12,9 +13,11 @@ import type {
   ObservedNode,
   Platform,
   PlatformBase,
+  Point,
   RecordingContentType,
   RecordingAnnotationWitness,
   ScreenState,
+  Viewport,
 } from '@vostride/agent-qa-schema'
 import type { ActionResult } from '../action-result.js'
 import type { BindingLane } from '../grounding/binding-proposal.js'
@@ -98,6 +101,34 @@ export interface ObservationFacts {
   readonly frames: readonly ObservedFrameFacts[]
 }
 
+export type ShotCaptureRequest =
+  | { target: 'viewport'; maxSide: number }
+  | { target: 'full-page'; maxSide: number; content: Viewport }
+  | {
+      target: 'element'
+      maxSide: number
+      // The box is in its own frame. Offsets include each iframe's inset, outermost first.
+      box: BoundingBox
+      frameOffsets: readonly Point[]
+      scroll: Point
+      viewport: Viewport
+    }
+
+export interface ShotCapture {
+  image: Buffer
+  // The part captured, in document CSS pixels, and the size before applying the bound.
+  covers: BoundingBox
+  whole: Viewport
+  resizeEventSent: boolean
+  after?: {
+    generation?: number
+    scrollX: number
+    scrollY: number
+    viewportWidth: number
+    viewportHeight: number
+  }
+}
+
 // `remainingStepMs` is set only when a step deadline is armed.
 export interface ExecuteOptions {
   remainingStepMs?: number
@@ -118,6 +149,8 @@ export interface PlatformAdapter<P extends Platform = Platform> {
   observationFactsOf?(state: ScreenState): ObservationFacts | undefined
   execute(action: ActionsFor<P>, options?: ExecuteOptions): Promise<ActionResult>
   screenshot?(): Promise<Buffer | undefined>
+  // Absent means only a viewport screenshot is supported.
+  captureShot?(request: ShotCaptureRequest): Promise<ShotCapture | undefined>
   // Absent means no continuous stream; an adapter whose `screenshot()` mutates state has its own.
   readonly liveStream?: LiveStreamCapability
   readonly recording?: RecordingCapability
