@@ -1,0 +1,91 @@
+import type { Page } from 'playwright-core'
+import {
+  imageSizeOf,
+  type ShotCapture,
+  type ShotCaptureRequest,
+} from '@vostride/agent-qa-ctrl/adapter'
+import type { Viewport } from '@vostride/agent-qa-schema'
+import { finiteNumber } from './coerce.js'
+import { generationCandidate } from './generation-candidate.js'
+import { readCaptureFacts } from './page/capture-facts.js'
+
+async function factsAfterImage(page: Page): Promise<ShotCapture['after']> {
+  try {
+    const raw: unknown = await page.evaluate(readCaptureFacts, generationCandidate())
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+    const after: NonNullable<ShotCapture['after']> = {}
+    const keys = ['generation', 'scrollX', 'scrollY', 'viewportWidth', 'viewportHeight'] as const
+    for (const key of keys) {
+      const value = finiteNumber(Reflect.get(raw, key))
+      if (value !== undefined) after[key] = value
+    }
+    return after
+  } catch {
+    return undefined
+  }
+}
+
+function bounded(size: Viewport | null, maxSide: number) {
+  if (!size) return { width: maxSide, height: maxSide }
+  return { width: Math.min(size.width, maxSide), height: Math.min(size.height, maxSide) }
+}
+
+function captureArea(request: ShotCaptureRequest, pageViewport: Viewport | null) {
+  const { maxSide } = request
+  if (request.target === 'element') {
+    const { box, frameOffsets, scroll, viewport } = request
+    let { x, y } = box
+    for (const frame of frameOffsets) {
+      x += frame.x
+      y += frame.y
+    }
+    // Playwright clips a plain shot in viewport coordinates and a full-page shot in the document.
+    const fullPage =
+      x < 0 || y < 0 || x + box.width > viewport.width || y + box.height > viewport.height
+    const origin = { x: x + scroll.x, y: y + scroll.y }
+    const whole = { width: box.width, height: box.height }
+    const clip = { ...(fullPage ? origin : { x, y }), ...bounded(whole, maxSide) }
+    return { fullPage, origin, whole, clip }
+  }
+
+  const whole = request.target === 'full-page' ? request.content : pageViewport
+  const origin = { x: 0, y: 0 }
+  // Without an emulated viewport, let Playwright intersect the bound with the native window.
+  const clip =
+    !whole || whole.width > maxSide || whole.height > maxSide
+      ? { ...origin, ...bounded(whole, maxSide) }
+      : undefined
+  return { fullPage: request.target === 'full-page', origin, whole, clip }
+}
+
+export async function captureWebShot(
+  page: Page,
+  request: ShotCaptureRequest,
+  timeout: number,
+): Promise<ShotCapture> {
+  const area = captureArea(request, request.target === 'viewport' ? page.viewportSize() : null)
+  const image = await page.screenshot({
+    scale: 'css',
+    timeout,
+    ...(area.fullPage ? { fullPage: true } : {}),
+    ...(area.clip ? { clip: area.clip } : {}),
+  })
+  const after = await factsAfterImage(page)
+  const size = imageSizeOf(image)
+  const whole = area.whole ?? {
+    width: after?.viewportWidth ?? size.width,
+    height: after?.viewportHeight ?? size.height,
+  }
+  const { width, height } = size.width && size.height ? size : area.clip ?? whole
+  const origin =
+    request.target === 'viewport'
+      ? { x: after?.scrollX ?? 0, y: after?.scrollY ?? 0 }
+      : { x: Math.max(0, area.origin.x), y: Math.max(0, area.origin.y) }
+  return {
+    image,
+    covers: { ...origin, width, height },
+    whole,
+    resizeEventSent: area.fullPage,
+    ...(after ? { after } : {}),
+  }
+}

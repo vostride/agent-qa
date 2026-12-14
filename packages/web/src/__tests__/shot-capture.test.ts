@@ -1,0 +1,194 @@
+import { expect, it, vi } from 'vitest'
+
+import type { ShotCaptureRequest } from '@vostride/agent-qa-ctrl/adapter'
+import { SCREENSHOT_TIMEOUT_MS, WebPlatformAdapter } from '../adapter.js'
+import { readCaptureFacts } from '../page/capture-facts.js'
+
+const viewport = { width: 800, height: 600 }
+const scroll = { x: 30, y: 300 }
+const facts = {
+  generation: 42,
+  scrollX: scroll.x,
+  scrollY: scroll.y,
+  viewportWidth: viewport.width,
+  viewportHeight: viewport.height,
+}
+const options = { scale: 'css', timeout: SCREENSHOT_TIMEOUT_MS }
+const view = { target: 'viewport', maxSide: 8_000 } as const
+const element: ShotCaptureRequest = {
+  target: 'element',
+  maxSide: 8_000,
+  viewport,
+  scroll,
+  box: { x: 40, y: 60, width: 90, height: 24 },
+  frameOffsets: [],
+}
+
+function png(width: number, height: number) {
+  const bytes = Buffer.from('89504e470d0a1a0a0000000d494844520000000000000000', 'hex')
+  bytes.writeUInt32BE(width, 16)
+  bytes.writeUInt32BE(height, 20)
+  return bytes
+}
+
+function withPage(image = png(viewport.width, viewport.height)) {
+  const adapter = new WebPlatformAdapter()
+  const page = {
+    viewportSize: vi.fn().mockReturnValue(viewport),
+    screenshot: vi.fn().mockResolvedValue(image),
+    evaluate: vi.fn().mockResolvedValue(facts),
+  }
+  const heartbeat = { enter: vi.fn(), leave: vi.fn() }
+  Object.assign(adapter, { page, heartbeat })
+  return { adapter, page, heartbeat, image }
+}
+
+it('holds the heartbeat across the viewport shot and the one page read that follows', async () => {
+  const { adapter, page, heartbeat, image } = withPage()
+
+  const result = await adapter.captureShot(view)
+
+  expect(result?.image).toBe(image)
+  expect(result).toStrictEqual({
+    image,
+    covers: { ...scroll, ...viewport },
+    whole: viewport,
+    resizeEventSent: false,
+    after: facts,
+  })
+  expect(page.screenshot.mock.calls).toStrictEqual([[options]])
+  expect(page.evaluate.mock.calls).toEqual([[readCaptureFacts, expect.any(Number)]])
+  const candidate = page.evaluate.mock.calls[0][1]
+  expect(Number.isSafeInteger(candidate)).toBe(true)
+  expect(candidate).toBeLessThan(0)
+  expect(heartbeat.enter).toHaveBeenCalledBefore(page.screenshot)
+  expect(page.screenshot).toHaveBeenCalledBefore(page.evaluate)
+  expect(page.evaluate).toHaveBeenCalledBefore(heartbeat.leave)
+})
+
+it('cuts a wide viewport from its top left at CSS scale', async () => {
+  const { adapter, page } = withPage(png(700, 600))
+  const result = await adapter.captureShot({ ...view, maxSide: 700 })
+
+  const clip = { x: 0, y: 0, width: 700, height: 600 }
+  expect(page.screenshot.mock.calls).toStrictEqual([[{ ...options, clip }]])
+  expect(result).toMatchObject({
+    covers: { ...clip, ...scroll },
+    whole: viewport,
+    resizeEventSent: false,
+  })
+})
+
+it('bounds a native viewport and reads its whole size after the image', async () => {
+  const { adapter, page } = withPage(png(420, 420))
+  page.viewportSize.mockReturnValue(null)
+  const result = await adapter.captureShot({ ...view, maxSide: 420 })
+
+  const clip = { x: 0, y: 0, width: 420, height: 420 }
+  expect(page.screenshot.mock.calls).toStrictEqual([[{ ...options, clip }]])
+  expect(result?.covers).toStrictEqual({ ...clip, ...scroll })
+  expect(result?.whole).toStrictEqual(viewport)
+})
+
+it('clips an element through both iframe offsets in viewport coordinates', async () => {
+  const { adapter, page } = withPage(png(90, 24))
+  const frameOffsets = [
+    { x: 52, y: 34 },
+    { x: 17, y: 11 },
+  ]
+  const result = await adapter.captureShot({ ...element, frameOffsets })
+
+  const clip = { x: 109, y: 105, width: 90, height: 24 }
+  expect(page.screenshot.mock.calls).toStrictEqual([[{ ...options, clip }]])
+  expect(result).toMatchObject({
+    covers: { ...clip, x: 139, y: 405 },
+    whole: { width: 90, height: 24 },
+    resizeEventSent: false,
+  })
+})
+
+it('uses a full-page clip in document coordinates for a box crossing the viewport', async () => {
+  const { adapter, page } = withPage(png(90, 24))
+  const box = { ...element.box, y: 570 }
+  const result = await adapter.captureShot({ ...element, box, frameOffsets: [{ x: 7, y: 12 }] })
+
+  const clip = { x: 77, y: 882, width: 90, height: 24 }
+  expect(page.screenshot.mock.calls).toStrictEqual([[{ ...options, fullPage: true, clip }]])
+  expect(result).toMatchObject({ covers: clip, resizeEventSent: true })
+})
+
+it('keeps the top of a tall element and reports the part covered and the full size', async () => {
+  const { adapter, page } = withPage(png(90, 400))
+  const box = { ...element.box, height: 1_500 }
+  const result = await adapter.captureShot({ ...element, box, maxSide: 400 })
+
+  const clip = { x: 70, y: 360, width: 90, height: 400 }
+  expect(page.screenshot.mock.calls).toStrictEqual([[{ ...options, fullPage: true, clip }]])
+  expect(result).toMatchObject({
+    covers: clip,
+    whole: { width: 90, height: 1_500 },
+    resizeEventSent: true,
+  })
+})
+
+it('reads the size of an unclipped full page from its image', async () => {
+  const { adapter, page } = withPage(png(900, 1_500))
+  const content = { width: 900, height: 1_490 }
+  const result = await adapter.captureShot({ target: 'full-page', content, maxSide: 2_000 })
+
+  expect(page.screenshot.mock.calls).toStrictEqual([[{ ...options, fullPage: true }]])
+  expect(result).toMatchObject({
+    covers: { x: 0, y: 0, width: 900, height: 1_500 },
+    whole: content,
+    resizeEventSent: true,
+  })
+})
+
+it('keeps the top left of a large page without shrinking either dimension', async () => {
+  const { adapter, page } = withPage(png(800, 1_200))
+  const content = { width: 800, height: 28_000 }
+  const result = await adapter.captureShot({ target: 'full-page', content, maxSide: 1_200 })
+
+  const clip = { x: 0, y: 0, width: 800, height: 1_200 }
+  expect(page.screenshot.mock.calls).toStrictEqual([[{ ...options, fullPage: true, clip }]])
+  expect(result).toMatchObject({ covers: clip, whole: content, resizeEventSent: true })
+})
+
+it('retains only the finite page facts after the screenshot', async () => {
+  const { adapter, page } = withPage()
+  page.evaluate.mockResolvedValue({
+    ...facts,
+    generation: NaN,
+    scrollY: '300',
+    viewportWidth: Infinity,
+    other: 23,
+  })
+  const result = await adapter.captureShot(view)
+
+  expect(result?.after).toStrictEqual({ scrollX: 30, viewportHeight: 600 })
+})
+
+it.each(['non-object', 'rejection'])('keeps the image without facts on %s', async (why) => {
+  const { adapter, page, image } = withPage()
+  if (why === 'non-object') page.evaluate.mockResolvedValue('unreadable')
+  else page.evaluate.mockRejectedValue(new Error('frame detached'))
+
+  const result = await adapter.captureShot(view)
+
+  expect(result?.image).toBe(image)
+  expect(result).not.toHaveProperty('after')
+})
+
+it('releases the heartbeat on a screenshot failure and skips the page read', async () => {
+  const { adapter, page, heartbeat } = withPage()
+  page.screenshot.mockRejectedValue(new Error('page closed'))
+
+  expect(await adapter.captureShot(view)).toBeUndefined()
+  expect(page.screenshot.mock.calls).toStrictEqual([[options]])
+  expect(page.evaluate).not.toHaveBeenCalled()
+  expect(page.screenshot).toHaveBeenCalledBefore(heartbeat.leave)
+})
+
+it('returns no shot when the adapter has no page', async () => {
+  expect(await new WebPlatformAdapter().captureShot(view)).toBeUndefined()
+})
