@@ -72,10 +72,14 @@ export function compareImage(
   } else if (generation !== after.generation) {
     comparison.differs.push('document')
   }
-  if (scroll.offsetX !== after.scrollX || scroll.offsetY !== after.scrollY) {
+  if (after.scrollX === undefined || after.scrollY === undefined) {
+    comparison.notCompared.push('scroll')
+  } else if (scroll.offsetX !== after.scrollX || scroll.offsetY !== after.scrollY) {
     comparison.differs.push('scroll')
   }
-  if (viewportWidth !== after.viewportWidth || viewportHeight !== after.viewportHeight) {
+  if (after.viewportWidth === undefined || after.viewportHeight === undefined) {
+    comparison.notCompared.push('viewport')
+  } else if (viewportWidth !== after.viewportWidth || viewportHeight !== after.viewportHeight) {
     comparison.differs.push('viewport')
   }
   return comparison

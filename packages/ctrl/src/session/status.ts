@@ -1,6 +1,7 @@
 import type {
   BindingOutcome,
   BlockedTargetReason,
+  ImageComparison,
   ObservedNode,
   OperationEvidence,
   ScreenState,
@@ -120,6 +121,9 @@ export interface CtrlObservation {
   unchanged: boolean
   sameAs?: string
   screenshot?: Buffer
+  imageCapturedAt?: number
+  transform?: CtrlInputTransform
+  imageComparison?: ImageComparison
   // The whole snapshot tree of `state`, when the adapter keeps one.
   fullTree?: readonly ObservedNode[]
 }

@@ -22,6 +22,7 @@ export const AGENT_QA_CTRL_ALLOWED_RESPONSIBILITIES = [
   'saying what a read of a retained observation searched and what was loaded, as typed coverage, from what the adapter read and what the page declares',
   'pure reads of a retained observation, a bounded view with off-screen runs collapsed and a read of a subtree or a run, which make no adapter call and save a full frame only through a function their caller hands in',
   "finding elements and text in a retained observation by the matcher's ladder, by role or by plain text, and saying absent only over a scope that was searched and loaded",
+  'shots on request of a retained observation, viewport, full page or element, bounded in pixels, with the transform and a comparison of the image with the tree',
   'the gate and the stated-target check before every dispatch that has a screen to ground on',
   "the coordinate rule: a coordinate action needs the session's latest observation id and a transform",
   'stated row words handed to the adapter for a lane they name one row for',

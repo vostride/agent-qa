@@ -2,20 +2,8 @@ import { withAbort } from '../abort.js'
 import type { PlatformAdapter } from '../adapter/platform.js'
 import { maskObservedTree, maskObservedValues } from '../mask-observation.js'
 import { settle } from '../settle.js'
+import { captureImage, DEFAULT_SHOT_MAX_SIDE } from './shot.js'
 import type { CtrlObservation, CtrlObserveOptions } from './status.js'
-
-// Best-effort: a failed screenshot is no screenshot.
-export async function takeScreenshot(
-  adapter: PlatformAdapter,
-  signal: AbortSignal | undefined,
-): Promise<Buffer | undefined> {
-  if (!adapter.screenshot) return undefined
-  try {
-    return await withAbort(adapter.screenshot(), signal)
-  } catch {
-    return undefined
-  }
-}
 
 // The session completes the envelope and retains the observation under its next id.
 export type IssueObservation = (
@@ -40,15 +28,22 @@ export async function observe(
   // The adapter keys its tree and frame facts on the state settle returned, before masking.
   const fullTree = adapter.fullTreeOf?.(settled.state)
   const facts = adapter.observationFactsOf?.(settled.state)
-  const screenshot = options.screenshot
-    ? await takeScreenshot(adapter, options.signal)
+  const captured = options.screenshot
+    ? await captureImage(
+        adapter,
+        { target: 'viewport', maxSide: DEFAULT_SHOT_MAX_SIDE },
+        { state: settled.state, frames: facts?.frames },
+        options.signal,
+      )
     : undefined
   return issue({
     state: maskObservedValues(settled.state, options.secretRedactor),
     hash: settled.hash,
     settled: settled.settled,
     ...(facts !== undefined ? { reader: facts.reader, frames: facts.frames } : {}),
-    ...(screenshot !== undefined ? { screenshot } : {}),
+    ...(captured ? { screenshot: captured.image, imageCapturedAt: captured.capturedAt } : {}),
+    ...(captured?.transform ? { transform: captured.transform } : {}),
+    ...(captured?.imageComparison ? { imageComparison: captured.imageComparison } : {}),
     ...(fullTree !== undefined
       ? { fullTree: maskObservedTree(fullTree, options.secretRedactor) }
       : {}),
