@@ -46,7 +46,6 @@ interface WebFieldModel {
   editable: boolean
   matches: boolean
   multiline: boolean
-  secure: boolean
   value: string
   probeValue?: unknown
   readBack?: () => unknown
@@ -55,6 +54,8 @@ interface WebFieldModel {
   // Answers for the first probes, in order; later probes answer from the model.
   probes?: Array<{ editable: boolean; matches: boolean }>
   probeThrows?: boolean
+  // When set, the probe script the adapter sent runs on a focused input of this type.
+  focusedInputType?: string
 }
 
 const WEB_CTX = 'WEBVIEW_app.shop'
@@ -83,7 +84,26 @@ function newField(): FieldModel {
 }
 
 function newWebField(): WebFieldModel {
-  return { editable: true, matches: true, multiline: false, secure: false, value: '' }
+  return { editable: true, matches: true, multiline: false, value: '' }
+}
+
+// Runs the probe script on a made-up document whose focused element, which is also the element at
+// the tapped point, is an input of the given type holding the given value.
+function runProbeScript(source: string, point: unknown[], type: string, value: string): unknown {
+  const input = {
+    tagName: 'INPUT',
+    type,
+    value,
+    readOnly: false,
+    disabled: false,
+    isContentEditable: false,
+    contains: () => false,
+  }
+  const focusedDocument = { activeElement: input, elementFromPoint: () => input }
+  const probe = new Function('document', `return function () {${source}}`) as (
+    d: typeof focusedDocument,
+  ) => (...coordinates: unknown[]) => unknown
+  return probe(focusedDocument)(...point)
 }
 
 function webScript(source: string, args: unknown[]): unknown {
@@ -100,12 +120,14 @@ function webScript(source: string, args: unknown[]): unknown {
   if (args.length === 2) {
     calls.push(`script:probe:${args.join(',')}`)
     if (w.probeThrows) throw new Error('no such window')
+    if (w.focusedInputType !== undefined) {
+      return runProbeScript(source, args, w.focusedInputType, w.value)
+    }
     const next = w.probes?.shift()
     return {
       editable: next ? next.editable : w.editable,
       matches: next ? next.matches : w.matches,
       multiline: w.multiline,
-      secure: w.secure,
       value: 'probeValue' in w ? w.probeValue : w.value,
     }
   }
@@ -1603,38 +1625,39 @@ describe('fill on the WebView path', () => {
     })
   })
 
-  it('a password field is never exact', async () => {
-    await webView({ secure: true })
+  it('a password input is typed, read back and recorded exact with its value, like any input', async () => {
+    await webView({ focusedInputType: 'password' })
 
-    const result = await fill('Email', 'topSecretPw', { submit: true })
+    const result = await fill('Email', 'made-up-webview-pw', { submit: true })
 
     expect(result.success).toBe(true)
-    expect(result.metadata?.fillVerdict).toEqual({
-      verb: 'fill',
-      verdict: 'unverified',
-      path: 'webview',
-      secure: true,
+    expect(result.metadata?.fillVerdict).toEqual({ verb: 'fill', verdict: 'exact', path: 'webview' })
+    expect(result.metadata?.fillReread).toEqual({
+      expected: 'made-up-webview-pw',
+      actual: 'made-up-webview-pw',
     })
     expect(result.metadata?.fillSubmit).toEqual({ sent: true, outcome: 'sent' })
-    expect(JSON.stringify(result)).not.toContain('topSecretPw')
+    expect(count(PRESS_ENTER)).toBe(1)
   })
 
-  it('a secure WebView clear that leaves text is a mismatch', async () => {
-    await webView({ secure: true, value: 'topSecretPw', readBack: () => 'topSecretPw' })
+  it('a clear that leaves text in a password input is a mismatch that names what the field still reads', async () => {
+    await webView({
+      focusedInputType: 'password',
+      value: 'made-up-kept-pw',
+      readBack: () => 'made-up-kept-pw',
+    })
 
     const result = await clear('Email')
 
     expect(count('keys:')).toBe(2)
     expect(result.success).toBe(false)
-    expect(result.error).toBe('field still reads "<len:11>" after clearing — re-observe and retry')
+    expect(result.error).toBe('field still reads "made-up-kept-pw" after clearing — re-observe and retry')
     expect(result.metadata?.fillVerdict).toEqual({
       verb: 'clearText',
       verdict: 'mismatch',
       path: 'webview',
-      secure: true,
     })
-    expect(result.metadata?.fillReread).toEqual({ expected: '<len:0>', actual: '<len:11>' })
-    expect(JSON.stringify(result)).not.toContain('topSecretPw')
+    expect(result.metadata?.fillReread).toEqual({ expected: '', actual: 'made-up-kept-pw' })
   })
 
   it.each([

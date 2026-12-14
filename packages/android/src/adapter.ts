@@ -95,7 +95,7 @@ const WEB_FOCUS_PROBE_SCRIPT =
   'var a = document.activeElement;'
   + 'var hit = document.elementFromPoint(arguments[0], arguments[1]);'
   + 'if (!a) {'
-  + ' return { editable: false, matches: false, multiline: false, secure: false, value: null };'
+  + ' return { editable: false, matches: false, multiline: false, value: null };'
   + '}'
   + 'var tag = a.tagName;'
   + 'var type = tag === "INPUT" ? String(a.type || "text").toLowerCase() : "";'
@@ -108,7 +108,6 @@ const WEB_FOCUS_PROBE_SCRIPT =
   + ' editable: (field && !a.readOnly && !a.disabled) || rich,'
   + ' matches: !!hit && (a === hit || a.contains(hit)),'
   + ' multiline: tag === "TEXTAREA" || rich,'
-  + ' secure: type === "password",'
   + ' value: typeof v === "string" ? v : null'
   + '};'
 // Chromium moves focus a moment after the tap, so the probe is polled before the path refuses.
@@ -231,7 +230,6 @@ type WebFocus = {
   editable: boolean
   matches: boolean
   multiline: boolean
-  secure: boolean
   value?: string
 }
 
@@ -1797,7 +1795,7 @@ export class AndroidPlatformAdapter implements PlatformAdapter<'android'> {
 
   /** Whether the tap left an editable field focused at the ref's point; read-only. */
   private async probeWebFocus(center: { x: number; y: number }): Promise<WebFocus> {
-    const none: WebFocus = { editable: false, matches: false, multiline: false, secure: false }
+    const none: WebFocus = { editable: false, matches: false, multiline: false }
     try {
       const raw = await this.driver!.execute(
         WEB_FOCUS_PROBE_SCRIPT, Math.round(center.x), Math.round(center.y),
@@ -1807,7 +1805,6 @@ export class AndroidPlatformAdapter implements PlatformAdapter<'android'> {
         editable: raw.editable === true,
         matches: raw.matches === true,
         multiline: raw.multiline === true,
-        secure: raw.secure === true,
         ...(typeof raw.value === 'string' ? { value: raw.value } : {}),
       }
     } catch {
@@ -1892,9 +1889,9 @@ export class AndroidPlatformAdapter implements PlatformAdapter<'android'> {
       await driver.keys(['Control', 'a'])
       await driver.keys(['Backspace'])
     } catch {
-      return this.interruptedClear('webview', focus.secure, box)
+      return this.interruptedClear('webview', false, box)
     }
-    return this.settleClear('webview', await this.readWebFieldValue(), focus.secure, box)
+    return this.settleClear('webview', await this.readWebFieldValue(), false, box)
   }
 
   // Trusted input only: no page script writes the field or fires an event.
@@ -1923,13 +1920,13 @@ export class AndroidPlatformAdapter implements PlatformAdapter<'android'> {
       }
       await this.withNativeContext(() => driver.execute('mobile: type', { text: action.text }))
     } catch {
-      return this.interruptedFill('webview', focus.secure, action, box)
+      return this.interruptedFill('webview', false, action, box)
     }
     const actual = prior === undefined ? undefined : await this.readWebFieldValue()
     const verdict = compareFillReread({
       expected: (prior ?? '') + action.text,
       actual,
-      secure: focus.secure,
+      secure: false,
     })
     return await this.settleFill(action, box, {
       path: 'webview',
