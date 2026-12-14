@@ -291,12 +291,12 @@ function treeHeader(elements: readonly ElementInfo[], metadata: ScreenStateMetad
   return `[Viewport: ${metadata.viewportWidth}x${metadata.viewportHeight}] [${elements.length} elements]`
 }
 
-// The head both grammars write: role, name, ref tag and box.
-function lineHead(element: ElementInfo, depth: number): string {
+// Both grammars use the same head, with the box when requested.
+function lineHead(element: ElementInfo, depth: number, boxes: boolean): string {
   let line = `${'  '.repeat(depth)}- ${element.role}`
   if (element.name) line += ` "${element.name.replace(LINE_BREAKS, ' ')}"`
   if (element.ref !== undefined) line += ` [ref=${element.ref}]`
-  if (element.bounds) {
+  if (boxes && element.bounds) {
     const b = element.bounds
     line += ` @(${b.x},${b.y} ${b.width}x${b.height})`
   }
@@ -429,117 +429,133 @@ function webLineFacts(element: ElementInfo, quote: Quote): string {
   return facts
 }
 
+interface PrintedLine {
+  text: string
+  depth: number
+  printed: string[]
+}
+
+type TreeLine = PrintedLine &
+  ({ kind: 'element'; index: number } | { kind: 'text'; owner?: number; before?: number })
+
+interface StateTreeLines {
+  header: string
+  lines: TreeLine[]
+  tabs: PrintedLine[]
+}
+
+function joinTree({ header, lines, tabs }: StateTreeLines): string {
+  return [header, ...lines.map((line) => line.text), ...tabs.map((tab) => tab.text)].join('\n')
+}
+
 // The grammar Android and iOS read: the header, then one line per element at its depth.
 export function renderScreenTree(
   elements: ElementInfo[],
   metadata: ScreenStateMetadata,
 ): string {
-  return renderSharedTree(elements, metadata, JSON.stringify)
+  return joinTree(renderSharedTree(elements, metadata, true))
 }
 
 function renderSharedTree(
   elements: ElementInfo[],
   metadata: ScreenStateMetadata,
-  quote: Quote,
-): string {
+  boxes: boolean,
+): StateTreeLines {
   const structure = structureOf(elements)
-  const lines = elements.map((element) => {
+  const lines = elements.map((element, index): TreeLine => {
+    const { quote, printed } = recordingQuoter(JSON.stringify)
+    const depth = structure.ancestorsOf(element).length
     const rowText = renderedRowText(element)
-    return (
-      lineHead(element, structure.ancestorsOf(element).length) +
+    const text =
+      lineHead(element, depth, boxes) +
       lineMarks(element) +
       (rowText !== undefined ? ` text: ${quote(rowText)}` : '')
-    )
+    return { kind: 'element', index, depth, text, printed }
   })
-  return [treeHeader(elements, metadata), ...lines].join('\n')
-}
-
-interface TextLine {
-  text: string
-  depth: number
+  return { header: treeHeader(elements, metadata), lines, tabs: [] }
 }
 
 // The web grammar adds the page's text. A run under no kept element prints on its own line with no
 // indent, and a run whose owner prints its runs one level deeper than the owner; each goes before
 // the line of the element it comes before, or after the last line. A text line is no element and is
 // not counted in the header.
-function renderWebTree(state: ScreenState, quote: Quote): string {
+function renderWebTree(state: ScreenState, boxes: boolean): StateTreeLines {
   const { elements } = state
   const structure = structureOf(elements)
   const depthOf = (element: ElementInfo): number => structure.ancestorsOf(element).length
-  const runs = state.textRuns ?? []
-  const ownerOf = (owner: number | undefined): ElementInfo | undefined =>
-    owner === undefined ? undefined : elements[owner]
 
   const owning = new Set<ElementInfo>()
-  for (const run of runs) {
-    const owner = ownerOf(run.owner)
-    if (owner !== undefined) owning.add(owner)
-  }
-
-  const textBefore: TextLine[][] = elements.map(() => [])
-  const trailing: TextLine[] = []
-  for (const run of runs) {
-    const owner = ownerOf(run.owner)
-    if (owner !== undefined && (keepsTextOnItsLine(owner) || repeatsName(owner))) continue
-    const line = { text: run.text, depth: owner === undefined ? 0 : depthOf(owner) + 1 }
+  const textBefore: TreeLine[][] = elements.map(() => [])
+  const trailing: TreeLine[] = []
+  for (const run of state.textRuns ?? []) {
+    const owner = run.owner === undefined ? undefined : elements[run.owner]
+    if (owner !== undefined) {
+      owning.add(owner)
+      if (keepsTextOnItsLine(owner) || repeatsName(owner)) continue
+    }
+    const depth = owner === undefined ? 0 : depthOf(owner) + 1
     const at = Number.isInteger(run.before) && run.before >= 0 ? textBefore[run.before] : undefined
-    if (at !== undefined) at.push(line)
-    else trailing.push(line)
+    const { quote, printed } = recordingQuoter(webJson)
+    const destination = at ?? trailing
+    destination.push({
+      kind: 'text',
+      depth,
+      text: `${'  '.repeat(depth)}- text ${quote(run.text)}`,
+      printed,
+      ...(owner !== undefined ? { owner: run.owner } : {}),
+      ...(at !== undefined ? { before: run.before } : {}),
+    })
   }
 
-  const textLine = ({ text, depth }: TextLine): string =>
-    `${'  '.repeat(depth)}- text ${quote(text)}`
-  const lines = elements.flatMap((element, i) => {
-    const before = textBefore[i].map(textLine)
-    const text = webLineText(element, owning.has(element))
-    const line =
-      lineHead(element, depthOf(element)) +
+  const lines = elements.flatMap((element, index): TreeLine[] => {
+    const { quote, printed } = recordingQuoter(webJson)
+    const depth = depthOf(element)
+    const ownText = webLineText(element, owning.has(element))
+    const text =
+      lineHead(element, depth, boxes) +
       webLineMarks(element) +
       webLineFacts(element, quote) +
-      (text !== undefined ? ` text: ${quote(text)}` : '')
-    return [...before, line]
+      (ownText !== undefined ? ` text: ${quote(ownText)}` : '')
+    return [...textBefore[index], { kind: 'element', index, depth, text, printed }]
   })
-  return [
-    treeHeader(elements, state.metadata),
-    ...lines,
-    ...trailing.map(textLine),
-    ...tabLines(state.tabs, quote),
-  ].join('\n')
+  return {
+    header: treeHeader(elements, state.metadata),
+    lines: lines.concat(trailing),
+    tabs: tabLines(state.tabs),
+  }
 }
 
 // The tab list is the last block. In an entry agent-qa's words come first and the page's title and
 // address last, so nothing a page wrote can be read as an index or the acting mark.
-function tabLines(tabs: readonly ScreenTab[] | undefined, quote: Quote): string[] {
+function tabLines(tabs: readonly ScreenTab[] | undefined): PrintedLine[] {
   if (tabs === undefined) return []
   return [
-    'Tabs:',
+    { text: 'Tabs:', depth: 0, printed: [] },
     ...tabs.map(({ index, title, url, acting }) => {
+      const { quote, printed } = recordingQuoter(webJson)
       const mark = acting ? ' [acting]' : ''
       const titleForm = title === undefined ? 'title not read' : quote(title)
-      return `  ${index}.${mark} ${titleForm} ${quote(url)}`
+      return { text: `  ${index}.${mark} ${titleForm} ${quote(url)}`, depth: 1, printed }
     }),
   ]
 }
 
 // The one place a state's grammar is chosen, by its platform alone.
-function renderState(state: ScreenState): { tree: string; printed: string[] } {
-  if (state.platform === 'web') {
-    const { quote, printed } = recordingQuoter(webJson)
-    return { tree: renderWebTree(state, quote), printed }
-  }
-  const { quote, printed } = recordingQuoter(JSON.stringify)
-  return { tree: renderSharedTree(state.elements, state.metadata, quote), printed }
+export function stateTreeLines(state: ScreenState, { boxes = true } = {}): StateTreeLines {
+  return state.platform === 'web'
+    ? renderWebTree(state, boxes)
+    : renderSharedTree(state.elements, state.metadata, boxes)
 }
 
 export function renderStateTree(state: ScreenState): string {
-  return renderState(state).tree
+  return joinTree(stateTreeLines(state))
 }
 
 // The plain form of every string the state's tree prints as a JSON string, in print order. Names
 // print raw and agent-qa's own words bare, so neither is here.
 export function plainTreeStrings(state: ScreenState): string[] {
-  return renderState(state).printed
+  const { lines, tabs } = stateTreeLines(state)
+  return [...lines, ...tabs].flatMap((line) => line.printed)
 }
 
 // Builds fresh metadata and a new ScreenState; the input is never mutated.
