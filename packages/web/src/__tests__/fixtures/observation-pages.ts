@@ -56,3 +56,28 @@ export const PADDED_IFRAME_PAGE = html(`
 // The button's frame has neither a border nor padding.
 export const BORDERLESS_IFRAME_PAGE = html(`
   <iframe style="border:0;padding:0" srcdoc="<button>Send</button>"></iframe>`)
+
+// Each order takes two hundred pixels. The last button sits just beyond the Orders region.
+export const LONG_PAGE = html(`
+  <h1>Order history</h1>
+  <section aria-label="Orders">
+    <ul>
+      ${Array.from(
+        { length: 25 },
+        (_, i) => `<li style="height:200px"><button>Open order ${i + 1}</button></li>`,
+      ).join('')}
+    </ul>
+  </section>
+  <button>Far action</button>`)
+
+// The button is at the top of its document, but the iframe is well below the fold.
+export const IFRAME_BELOW_FOLD_PAGE = html(`
+  <div style="height:2000px"></div>
+  <iframe srcdoc="<button>Preview</button>"></iframe>`)
+
+// The iframe is in view. Only the first button fits in its three hundred pixels.
+export const TALL_IFRAME_PAGE = html(`
+  <iframe height="300" srcdoc="
+    <button>Near</button>
+    <div style='height:1000px'></div>
+    <button>Clipped</button>"></iframe>`)
