@@ -346,15 +346,12 @@ describe('what a run records of a stale-binding result', () => {
     const inner = createCtrlSession(a)
     const observationIds: string[] = []
     const session: CtrlSession = {
-      dispatch: (action, context) => inner.dispatch(action, context),
+      ...inner,
       async reportRefMiss(action, miss, context) {
         const reported = await inner.reportRefMiss(action, miss, context)
         observationIds.push(reported.staleBinding.observation.id)
         return reported
       },
-      observe: (options) => inner.observe(options),
-      screenshot: (options) => inner.screenshot(options),
-      readDownloadBytes: (sha256) => inner.readDownloadBytes(sha256),
       get operationCaptureSupport() {
         return inner.operationCaptureSupport
       },

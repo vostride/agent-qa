@@ -3,6 +3,7 @@ import type { Action } from '@vostride/agent-qa-schema'
 import type { OperationCaptureSupport, PlatformAdapter } from '../adapter/platform.js'
 import { dispatch } from './dispatch.js'
 import { observe, takeScreenshot, type IssueObservation } from './observe.js'
+import { createRetainedObservations } from './retained.js'
 import { reportRefMiss } from './stale-binding.js'
 import type {
   CtrlDispatchContext,
@@ -23,6 +24,9 @@ export interface CtrlSession {
     context: CtrlDispatchContext,
   ): Promise<CtrlStaleBindingResult>
   observe(options?: CtrlObserveOptions): Promise<CtrlObservation>
+  retained(observationId: string): CtrlObservation | undefined
+  releaseObservations(): void
+  forgetObservations(): void
   screenshot(options?: { signal?: AbortSignal }): Promise<Buffer | undefined>
   readDownloadBytes(sha256: string): Uint8Array | undefined
   readonly operationCaptureSupport: OperationCaptureSupport | undefined
@@ -30,17 +34,19 @@ export interface CtrlSession {
 
 // The adapter's methods are read off it at each call, never bound here, so a method replaced
 // on the adapter after the session was built is the one that runs.
-// Every observation the session returns becomes its latest, whichever call returned it.
+// The session keeps every observation it returns until release, then only the latest.
+// A fresh attempt forgets them all and takes the next id from the same counter.
 export function createCtrlSession(adapter: PlatformAdapter): CtrlSession {
   let observations = 0
-  let latest: CtrlObservation | undefined
+  const retained = createRetainedObservations()
   const issue: IssueObservation = (observation) => {
-    latest = { id: `o${++observations}`, ...observation }
-    return latest
+    const issued = { id: `o${++observations}`, ...observation }
+    retained.add(issued)
+    return issued
   }
   return {
     async dispatch(action, context) {
-      const verdict = await dispatch(adapter, action, context, issue, () => latest)
+      const verdict = await dispatch(adapter, action, context, issue, retained.latest)
       return { ...verdict, decidedBy: context.decidedBy, verification: 'none' }
     },
     async reportRefMiss(action, miss, context) {
@@ -50,6 +56,9 @@ export function createCtrlSession(adapter: PlatformAdapter): CtrlSession {
     async observe(options) {
       return await observe(adapter, options ?? {}, issue)
     },
+    retained: retained.get,
+    releaseObservations: retained.release,
+    forgetObservations: retained.forget,
     async screenshot(options) {
       return await takeScreenshot(adapter, options?.signal)
     },

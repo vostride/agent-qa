@@ -129,6 +129,7 @@ function recordingPlanner(
 // Logs each call the loop makes through the session, in order.
 function loggedSession(inner: CtrlSession, log: string[]): CtrlSession {
   return {
+    ...inner,
     async dispatch(action, context) {
       log.push('dispatch')
       return inner.dispatch(action, context)
@@ -145,7 +146,6 @@ function loggedSession(inner: CtrlSession, log: string[]): CtrlSession {
       log.push('screenshot')
       return inner.screenshot(options)
     },
-    readDownloadBytes: (sha256) => inner.readDownloadBytes(sha256),
     get operationCaptureSupport() {
       return inner.operationCaptureSupport
     },
@@ -547,7 +547,10 @@ function gateRun(
   const reported: string[] = []
   const inner = createCtrlSession(a)
   const session: CtrlSession = {
-    ...loggedSession(inner, []),
+    ...inner,
+    get operationCaptureSupport() {
+      return inner.operationCaptureSupport
+    },
     async dispatch(action, context) {
       const outcome = await inner.dispatch(action, context)
       if ('staleBinding' in outcome && outcome.error !== undefined) answered.push(outcome.error)
