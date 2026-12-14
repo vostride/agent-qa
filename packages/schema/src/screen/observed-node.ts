@@ -37,6 +37,9 @@ export interface ObservedNode {
   elementIndex?: number
   // What the page read gave for the node; absent when the page read did not reach it.
   read?: {
+    // An iframe's border plus padding on the left and top. With neither, both values are zero.
+    // The inset is absent on an iframe only when its own record was not read.
+    inset?: { x: number; y: number }
     state?: Partial<ElementState>
     value?: string
     valueStatus?: ValueStatus
