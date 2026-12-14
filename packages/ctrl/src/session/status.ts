@@ -14,6 +14,7 @@ import type { AssertValueResult } from '../compound/assert-value.js'
 import type { UniqueValueGenerator } from '../compound/dispatch-mint.js'
 import type { BindingProposal } from '../grounding/binding-proposal.js'
 import type { StatedTargets } from '../grounding/stated-target.js'
+import type { CtrlLoaded, CtrlNotLoaded } from '../reads/coverage.js'
 import type { SecretRedactorPort, SecretResolver } from '../secrets.js'
 import type { StorageStatePort } from '../storage-state/port.js'
 
@@ -113,6 +114,8 @@ export interface CtrlObservation {
   viewport: { width: number; height: number }
   reader?: string
   frames?: readonly ObservedFrameFacts[]
+  loaded: CtrlLoaded
+  notLoaded?: readonly CtrlNotLoaded[]
   settled: boolean
   unchanged: boolean
   sameAs?: string

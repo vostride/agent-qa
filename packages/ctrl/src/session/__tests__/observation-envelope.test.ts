@@ -50,6 +50,86 @@ it.each(['android', 'ios'] as const)('reports per-observation refs on %s', async
   expect(observation.refMode).toBe('per-observation')
   expect(observation.capturedAt).toBe(state.timestamp)
   expect(observation.viewport).toStrictEqual(buildInput.viewport)
+  expect(observation.loaded).toBe('not-reported')
+  expect('notLoaded' in observation).toBe(false)
+})
+
+it('reports a complete read without a list of gaps', async () => {
+  const { state } = buildScreenState({ ...buildInput, nodes, platform: 'web' })
+  const { adapter } = makeFakeAdapter({ observeResults: [state] })
+  adapter.fullTreeOf = () =>
+    nodes.map(({ role, name }, elementIndex) => ({ role, name, elementIndex, read: {} }))
+  adapter.observationFactsOf = () => ({ reader: facts.reader, frames: [{ key: '', read: 'read' }] })
+
+  const observation = await createCtrlSession(adapter).observe()
+
+  expect(observation.loaded).toBe('loaded')
+  expect('notLoaded' in observation).toBe(false)
+})
+
+it('keeps the frame key and the declared row count when masking a partly loaded grid', async () => {
+  const field = { role: 'textbox', name: 'Filter', value: 'blue-mug' }
+  const { state } = buildScreenState({ ...buildInput, nodes: [field], platform: 'web' })
+  const { adapter } = makeFakeAdapter({ observeResults: [state] })
+  adapter.fullTreeOf = () => [
+    {
+      role: 'iframe',
+      frameKey: 'orders',
+      children: [
+        {
+          role: 'grid',
+          name: 'Orders',
+          read: { declared: { rowCount: 500 } },
+          children: [
+            {
+              role: 'row',
+              children: [
+                {
+                  role: field.role,
+                  name: field.name,
+                  elementIndex: 0,
+                  read: { value: field.value },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  ]
+  adapter.observationFactsOf = () => ({
+    reader: facts.reader,
+    frames: [{ key: '', read: 'read' }, { key: 'orders', read: 'read' }],
+  })
+  const session = createCtrlSession(adapter)
+  const plain = await session.observe()
+  const masked = await session.observe({
+    secretRedactor: new SecretRedactor(new SecretStore({ FILTER: field.value })),
+  })
+
+  expect(plain.loaded).toBe('partly-loaded')
+  expect(plain.notLoaded).toStrictEqual([
+    {
+      kind: 'declares-more',
+      what: 'rows',
+      declared: 500,
+      shown: 1,
+      at: { role: 'grid', name: 'Orders' },
+    },
+  ])
+  expect(masked.loaded).toBe(plain.loaded)
+  expect(masked.notLoaded).toStrictEqual(plain.notLoaded)
+  expect(masked.fullTree).toMatchObject([
+    {
+      frameKey: 'orders',
+      children: [
+        {
+          read: { declared: { rowCount: 500 } },
+          children: [{ children: [{ read: { value: '[secret:FILTER]' } }] }],
+        },
+      ],
+    },
+  ])
 })
 
 it('asks for the reader and frames with the settled state before masking it', async () => {
@@ -85,6 +165,11 @@ it('reports capture and frame facts on a stale binding and a reported ref miss',
   const { state } = buildScreenState({ ...buildInput, nodes, platform: 'web', viewport })
   const { adapter } = makeFakeAdapter({ observeResults: [state] })
   adapter.observationFactsOf = () => facts
+  adapter.fullTreeOf = () => [
+    { role: 'iframe', frameKey: 'f1', name: 'Chat' },
+    { role: 'iframe', frameKey: 'f2', name: 'Help' },
+    { role: 'iframe', frameKey: 'f3' },
+  ]
   const session = createCtrlSession(adapter)
   const click = { type: 'click', ref: asRef('e9') } as Action
   const context = { decidedBy: 'caller', screen: state } as const
@@ -98,6 +183,12 @@ it('reports capture and frame facts on a stale binding and a reported ref miss',
       viewport,
       refMode: 'stable',
       ...facts,
+      loaded: 'partly-loaded',
+      notLoaded: [
+        { kind: 'busy', at: { role: 'document' } },
+        { kind: 'frame-not-read', why: 'failed', at: { role: 'iframe', name: 'Chat' } },
+        { kind: 'frame-not-read', why: 'unreachable', at: { role: 'iframe', name: 'Help' } },
+      ],
     })
   }
 })

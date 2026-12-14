@@ -59,6 +59,7 @@ function firstEnvelope(state: ScreenState) {
     capturedAt: state.timestamp,
     refMode: 'stable',
     viewport: { width: 390, height: 844 },
+    loaded: 'not-reported',
     unchanged: false,
   }
 }
