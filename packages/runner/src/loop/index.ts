@@ -789,8 +789,6 @@ async function runStep(
   const initialAbort = checkAbort()
   if (initialAbort) return initialAbort
 
-  await session.screenshot({ signal: ports.abortSignal })
-
   for (let actionIndex = 0; ; actionIndex++) {
     const pastDeadline = !!deadline && performance.now() > deadline
     // A turn after a stale binding is always live, so a spent planning limit ends the step too.
@@ -1815,8 +1813,6 @@ async function runStep(
       return checkAbort()!
     }
 
-    // Best-effort "after" screenshot for artifacts.
-    await session.screenshot({ signal: ports.abortSignal })
     if (ports.abortSignal?.aborted) return endCutShort()
 
     // 4. EXECUTION FAILURE: replan with the failure as context. The failed sub-action's stateAfter

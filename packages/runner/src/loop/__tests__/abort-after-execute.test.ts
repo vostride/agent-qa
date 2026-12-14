@@ -28,7 +28,7 @@ const OUTCOME_UNKNOWN =
 async function runWithAbortInsideExecute(
   abort: (controller: AbortController) => void,
   returned: ActionResult = { success: true },
-  carried?: CarriedArtifacts,
+  extra: Pick<LoopTestPorts, 'carriedArtifacts' | 'events'> = {},
 ) {
   const controller = new AbortController()
   const adapterCalls: string[] = []
@@ -63,9 +63,9 @@ async function runWithAbortInsideExecute(
       planner,
       verifier: makeVerifier(),
       abortSignal: controller.signal,
-      ...(carried !== undefined ? { carriedArtifacts: carried } : {}),
+      ...extra,
     }),
-    makeStepContext(carried !== undefined ? { stepNumber: 2 } : {}),
+    makeStepContext(extra.carriedArtifacts !== undefined ? { stepNumber: 2 } : {}),
   )
   const afterExecute = adapterCalls.slice(adapterCalls.indexOf('execute') + 1)
   const executed = adapterCalls.filter((call) => call === 'execute').length
@@ -109,7 +109,7 @@ describe('an abort seen right after the adapter returns', () => {
     const { result } = await runWithAbortInsideExecute(
       (controller) => controller.abort(),
       { success: true, metadata: { clipboard: [write] } },
-      carried,
+      { carriedArtifacts: carried },
     )
 
     expect(result.status).toBe('cancelled')
@@ -156,23 +156,57 @@ describe('an abort seen right after the adapter returns', () => {
       result: { success: false, error: OUTCOME_UNKNOWN },
     })
   })
+
+  it('keeps the failed click when the step is cancelled as the adapter returns', async () => {
+    const error = 'the click did not reach its target'
+    const { result, executed, planned, subActions } = await runWithAbortInsideExecute(
+      (controller) => controller.abort(),
+      { success: false, error },
+    )
+
+    expect(executed).toBe(1)
+    expect(planned).toBe(1)
+    expect(result.status).toBe('cancelled')
+    expect(result.error).toBe(CANCELLED_MESSAGE)
+    expect(subActions).toHaveLength(1)
+    expect(subActions[0]).toMatchObject({ plannedAction: CLICK, result: { success: false, error } })
+    expect(result.trace?.subActions).toHaveLength(1)
+    expect(result.trace?.plannedAction).toEqual(CLICK)
+  })
+
+  it('finalizes with the click when cancelled as the adapter returns', async () => {
+    const atFinalize: unknown[][] = []
+    const events: LoopEventEmitPort = {
+      stepFinalized(evidence) {
+        atFinalize.push([...evidence.subActions])
+      },
+      subActionRecorded() {},
+    }
+    const { result, executed, planned } = await runWithAbortInsideExecute(
+      (controller) => controller.abort(),
+      { success: true },
+      { events },
+    )
+
+    expect(executed).toBe(1)
+    expect(planned).toBe(1)
+    expect(result.status).toBe('cancelled')
+    expect(result.error).toBe(CANCELLED_MESSAGE)
+    expect(atFinalize).toHaveLength(1)
+    expect(atFinalize[0]).toHaveLength(1)
+    expect(atFinalize[0][0]).toMatchObject({ plannedAction: CLICK, result: { success: true } })
+  })
 })
 
 type LaterWindow =
-  | 'the after screenshot'
   | 'the verify observe'
   | "the verify observe's screenshot"
   | "the verifier's call"
 
 async function runWithAbortLaterInTurn(
   window: LaterWindow,
-  options: {
-    abort?: (controller: AbortController) => void
-    returned?: ActionResult
-    events?: LoopEventEmitPort
-  } = {},
+  abort = (controller: AbortController) => controller.abort(),
 ) {
-  const abort = options.abort ?? ((controller: AbortController) => controller.abort())
   const controller = new AbortController()
   let executed = 0
   let planned = 0
@@ -191,8 +225,7 @@ async function runWithAbortLaterInTurn(
     async screenshot() {
       if (executed > 0) {
         screenshotsAfterExecute += 1
-        if (window === 'the after screenshot' && screenshotsAfterExecute === 1) abort(controller)
-        if (window === "the verify observe's screenshot" && screenshotsAfterExecute === 2) {
+        if (window === "the verify observe's screenshot" && screenshotsAfterExecute === 1) {
           abort(controller)
         }
       }
@@ -200,7 +233,7 @@ async function runWithAbortLaterInTurn(
     },
     async execute(_action: Action) {
       executed += 1
-      return options.returned ?? { success: true }
+      return { success: true }
     },
   }
   const planner: Planner = {
@@ -223,7 +256,6 @@ async function runWithAbortLaterInTurn(
       planner,
       verifier,
       abortSignal: controller.signal,
-      ...(options.events !== undefined ? { events: options.events } : {}),
     }),
     makeStepContext(),
   )
@@ -232,21 +264,6 @@ async function runWithAbortLaterInTurn(
 }
 
 describe('an abort later in the turn, after the adapter ran the action', () => {
-  it('records the click when the step is cancelled during the after screenshot', async () => {
-    const { result, executed, planned, subActions } = await runWithAbortLaterInTurn(
-      'the after screenshot',
-    )
-
-    expect(executed).toBe(1)
-    expect(planned).toBe(1)
-    expect(result.status).toBe('cancelled')
-    expect(result.error).toBe(CANCELLED_MESSAGE)
-    expect(subActions).toHaveLength(1)
-    expect(subActions[0]).toMatchObject({ plannedAction: CLICK, result: { success: true } })
-    expect(result.trace?.subActions).toHaveLength(1)
-    expect(result.trace?.plannedAction).toEqual(CLICK)
-  })
-
   it('records the click when the step is cancelled during the verify observe', async () => {
     const { result, executed, planned, subActions } = await runWithAbortLaterInTurn(
       'the verify observe',
@@ -296,7 +313,7 @@ describe('an abort later in the turn, after the adapter ran the action', () => {
     const reason = createTimeoutAbortReason('test', 30)
     const { result, executed, planned, subActions } = await runWithAbortLaterInTurn(
       "the verifier's call",
-      { abort: (controller) => controller.abort(reason) },
+      (controller) => controller.abort(reason),
     )
 
     expect(executed).toBe(1)
@@ -307,43 +324,5 @@ describe('an abort later in the turn, after the adapter ran the action', () => {
     expect(subActions[0]).toMatchObject({ plannedAction: CLICK, result: { success: true } })
     expect(result.trace?.subActions).toHaveLength(1)
     expect(result.trace?.plannedAction).toEqual(CLICK)
-  })
-
-  it('records an action that failed with its failed result when the step is cancelled during the after screenshot', async () => {
-    const error = 'the click did not reach its target'
-    const { result, executed, planned, subActions } = await runWithAbortLaterInTurn(
-      'the after screenshot',
-      { returned: { success: false, error } },
-    )
-
-    expect(executed).toBe(1)
-    expect(planned).toBe(1)
-    expect(result.status).toBe('cancelled')
-    expect(result.error).toBe(CANCELLED_MESSAGE)
-    expect(subActions).toHaveLength(1)
-    expect(subActions[0]).toMatchObject({ plannedAction: CLICK, result: { success: false, error } })
-    expect(result.trace?.subActions).toHaveLength(1)
-    expect(result.trace?.plannedAction).toEqual(CLICK)
-  })
-
-  it('hands the step-finalized event evidence that already holds the click, for a step cancelled during the after screenshot', async () => {
-    const atFinalize: unknown[][] = []
-    const events: LoopEventEmitPort = {
-      stepFinalized(evidence) {
-        atFinalize.push([...evidence.subActions])
-      },
-      subActionRecorded() {},
-    }
-    const { result, executed, planned } = await runWithAbortLaterInTurn('the after screenshot', {
-      events,
-    })
-
-    expect(executed).toBe(1)
-    expect(planned).toBe(1)
-    expect(result.status).toBe('cancelled')
-    expect(result.error).toBe(CANCELLED_MESSAGE)
-    expect(atFinalize).toHaveLength(1)
-    expect(atFinalize[0]).toHaveLength(1)
-    expect(atFinalize[0][0]).toMatchObject({ plannedAction: CLICK, result: { success: true } })
   })
 })
