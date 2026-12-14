@@ -75,8 +75,7 @@ export interface NodeFacts {
 interface FrameReadCount {
   nodes: number
   matched: number
-  // False when the frame has no node, or has no native ref of its own and a key that names a place,
-  // so no ref carries the read into it.
+  // True when the read was attempted, even for a child with no nodes reached through its iframe.
   reached: boolean
   failed: boolean
   // The lookups by a node's own ref, present when the frame made any.
@@ -207,7 +206,7 @@ export async function readFrames(
       reached: false,
       failed: false,
     }
-    if (frame.nodes.length === 0) return count
+    if (isMain && frame.nodes.length === 0) return count
     const target = isMain ? undefined : childFrameTarget(page, frame)
     if (!isMain && target === undefined) return count
     const payload: ReadFramePayload = {

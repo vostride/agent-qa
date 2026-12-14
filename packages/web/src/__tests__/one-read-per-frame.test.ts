@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { chromium } from 'playwright-core'
-import type { Browser, BrowserContext, Frame, Page } from 'playwright-core'
+import type { Browser, BrowserContext, Frame, Locator, Page } from 'playwright-core'
 import type { ObservedNode } from '@vostride/agent-qa-schema'
 import { readFrames } from '../enrichment.js'
 import { observeTree, recaptureTree, takeSnapshot } from '../observation.js'
@@ -251,6 +251,93 @@ describe('one page read per frame, and one more call, a lookup by its own ref, f
       busyRegions: 0,
     })
     expect(read.facts.get(keyOf([main], 'button', 'Outside'))?.tag).toBe('button')
+  })
+
+  it('reads a frame with no nodes once through its iframe and counts the body', async () => {
+    const tab = await openHtml('<button>Outside</button><iframe srcdoc=""></iframe>')
+    const [main, child] = await framesOf(tab)
+    expect(child.nodes).toEqual([])
+    const byRef = vi.spyOn(tab, 'getByRef')
+    const locator = Object.getPrototypeOf(tab.locator('body')) as Locator
+    const evaluate = vi.spyOn(locator, 'evaluate')
+
+    const read = await readFrames(tab, [main, child], BOUND)
+
+    expect(byRef.mock.calls.map(([ref]) => ref)).toEqual([child.key])
+    expect(evaluate.mock.calls.map(([fn]) => fn)).toEqual([readFrame])
+    expect(read.frames[1]).toEqual({
+      nodes: 0,
+      matched: 0,
+      reached: true,
+      failed: false,
+      generation: await ownGeneration(tab.frames()[1]),
+      elementCount: 1,
+      busyRegions: 0,
+    })
+  })
+
+  it('leaves an empty frame keyed by its place unread', async () => {
+    const tab = await openHtml('<iframe style="width:0;height:0;border:0" srcdoc=""></iframe>')
+    const [main, child] = await framesOf(tab)
+    expect(child.key).toMatch(/^~/)
+    expect(child.nodes).toEqual([])
+    const byRef = vi.spyOn(tab, 'getByRef')
+
+    const read = await readFrames(tab, [main, child], BOUND)
+
+    expect(byRef).not.toHaveBeenCalled()
+    expect(read.frames[1]).toEqual({ nodes: 0, matched: 0, reached: false, failed: false })
+  })
+
+  it('reads an empty iframe with pointer events disabled through its native ref', async () => {
+    const tab = await openHtml('<iframe style="pointer-events:none" srcdoc=""></iframe>')
+    const [main, child] = await framesOf(tab)
+    expect(child.nodes).toEqual([])
+    const byRef = vi.spyOn(tab, 'getByRef')
+
+    const read = await readFrames(tab, [main, child], BOUND)
+
+    expect(byRef.mock.calls.map(([ref]) => ref)).toEqual([child.key])
+    expect(read.frames[1]).toMatchObject({ reached: true, failed: false, elementCount: 1 })
+  })
+
+  it('keeps the other frames intact when an empty frame read throws', async () => {
+    const tab = await openHtml(`
+      <button>Outside</button>
+      <iframe srcdoc=""></iframe>
+      <iframe srcdoc="<button>Inside</button>"></iframe>`)
+    const frames = await framesOf(tab)
+    expect(frames[1].nodes).toEqual([])
+    const locator = Object.getPrototypeOf(tab.locator('body')) as Locator
+    const evaluate = locator.evaluate
+    vi.spyOn(locator, 'evaluate').mockImplementation(function (this: Locator, fn, arg, options) {
+      const nodes: unknown = Reflect.get(Object(arg), 'nodes')
+      if (Object.is(fn, readFrame) && Array.isArray(nodes) && nodes.length === 0) {
+        return Promise.reject(new Error('Frame was detached'))
+      }
+      return evaluate.call(this, fn, arg, options)
+    })
+
+    const read = await readFrames(tab, frames, BOUND)
+
+    expect(read.frames[1]).toEqual({ nodes: 0, matched: 0, reached: true, failed: true })
+    expect(read.facts.get(keyOf(frames, 'button', 'Outside'))?.tag).toBe('button')
+    expect(read.facts.get(keyOf(frames, 'button', 'Inside'))?.tag).toBe('button')
+  })
+
+  it('makes exactly one extra page call for an empty iframe beside many elements', async () => {
+    const buttons = Array.from({ length: 30 }, (_, i) => `<button>Item ${i}</button>`).join('')
+    const tab = await openHtml('')
+    await tab.setContent(buttons)
+    const calls = pageCalls(tab)
+    await observeTree(tab, BOUND)
+    const baseline = calls()
+    await tab.setContent(`${buttons}<iframe srcdoc=""></iframe>`)
+
+    const observed = await observeTree(tab, BOUND)
+
+    expect(calls()).toEqual({ ...baseline, refs: baseline.refs + 1 })
+    expect(observed.frames[1]).toMatchObject({ nodes: 0, reached: true, elementCount: 1 })
   })
 
   it('leaves unread a frame keyed by its place that has no native ref of its own, whether its key ends with the place or with a ref', async () => {
