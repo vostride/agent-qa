@@ -1,7 +1,13 @@
 import type { Action } from '@vostride/agent-qa-schema'
 
 import type { OperationCaptureSupport, PlatformAdapter } from '../adapter/platform.js'
+import {
+  boundedTree,
+  type CtrlBoundedTreeRequest,
+  type CtrlBoundedTreeResult,
+} from '../reads/bounded-tree.js'
 import { loadedOf } from '../reads/coverage.js'
+import { redactSecretValue, type SecretRedactorPort } from '../secrets.js'
 import { dispatch } from './dispatch.js'
 import { observe, takeScreenshot, type IssueObservation } from './observe.js'
 import { createRetainedObservations } from './retained.js'
@@ -27,11 +33,23 @@ export interface CtrlSession {
   ): Promise<CtrlStaleBindingResult>
   observe(options?: CtrlObserveOptions): Promise<CtrlObservation>
   retained(observationId: string): CtrlObservation | undefined
+  boundedTree(request: CtrlBoundedTreeRequest): CtrlBoundedTreeResult
   releaseObservations(): void
   forgetObservations(): void
   screenshot(options?: { signal?: AbortSignal }): Promise<Buffer | undefined>
   readDownloadBytes(sha256: string): Uint8Array | undefined
   readonly operationCaptureSupport: OperationCaptureSupport | undefined
+}
+
+function notRetained(request: { observationId: string; secretRedactor?: SecretRedactorPort }) {
+  const id = redactSecretValue(request.observationId, request.secretRedactor)
+  return {
+    kind: 'refused',
+    reason: 'observation-not-retained',
+    sentence:
+      `Observation ${id} is not retained by this session: observe again and name the new one. ` +
+      'Nothing was read.',
+  } as const
 }
 
 // The adapter's methods are read off it at each call, never bound here, so a method replaced
@@ -73,6 +91,11 @@ export function createCtrlSession(adapter: PlatformAdapter): CtrlSession {
       return await observe(adapter, options ?? {}, issue)
     },
     retained: retained.get,
+    boundedTree(request) {
+      const observation = retained.get(request.observationId)
+      if (!observation) return notRetained(request)
+      return boundedTree(observation, request, observation === retained.latest())
+    },
     releaseObservations: retained.release,
     forgetObservations: retained.forget,
     async screenshot(options) {
