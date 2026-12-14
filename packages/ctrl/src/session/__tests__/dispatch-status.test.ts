@@ -134,7 +134,16 @@ describe("the adapter's own blocks decide a refusal", () => {
       result: adapterResult,
       error: 'The element under e1 changed',
       staleBinding: {
-        observation: { id: 'o1', state: fresh, hash: screenIdentityHash(fresh), settled: false },
+        observation: {
+          id: 'o1',
+          state: fresh,
+          hash: screenIdentityHash(fresh),
+          settled: false,
+          capturedAt: fresh.timestamp,
+          refMode: 'stable',
+          viewport: { width: 390, height: 844 },
+          unchanged: false,
+        },
         proposal: { kind: 'unknown' },
       },
     })
@@ -1295,7 +1304,16 @@ describe('the raw read of an assertValue stays inside', () => {
       result: adapterResult,
       error: 'The page went away',
       staleBinding: {
-        observation: { id: 'o1', state: fresh, hash: screenIdentityHash(fresh), settled: false },
+        observation: {
+          id: 'o1',
+          state: fresh,
+          hash: screenIdentityHash(fresh),
+          settled: false,
+          capturedAt: fresh.timestamp,
+          refMode: 'stable',
+          viewport: { width: 390, height: 844 },
+          unchanged: false,
+        },
         proposal: { kind: 'unknown' },
       },
     })

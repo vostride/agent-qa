@@ -40,7 +40,15 @@ export function createCtrlSession(adapter: PlatformAdapter): CtrlSession {
   let observations = 0
   const retained = createRetainedObservations()
   const issue: IssueObservation = (observation) => {
-    const issued = { id: `o${++observations}`, ...observation }
+    const { viewportWidth, viewportHeight } = observation.state.metadata
+    const issued: CtrlObservation = {
+      id: `o${++observations}`,
+      ...observation,
+      capturedAt: observation.state.timestamp,
+      refMode: adapter.platform === 'web' ? 'stable' : 'per-observation',
+      viewport: { width: viewportWidth, height: viewportHeight },
+      unchanged: false,
+    }
     retained.add(issued)
     return issued
   }

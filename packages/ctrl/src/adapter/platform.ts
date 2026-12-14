@@ -78,6 +78,26 @@ export type FreshAttemptResult =
   | { readonly ok: true; readonly sessionReplaced: boolean }
   | { readonly ok: false; readonly outcome: InfrastructureOutcome }
 
+export type FrameReadStatus =
+  | 'read' // The frame's page read returned.
+  | 'failed' // The frame's page read failed.
+  | 'unreachable' // No ref reaches the frame and its iframe has a size.
+  | 'not-shown' // No ref reaches the frame and its iframe has no size.
+
+export interface ObservedFrameFacts {
+  readonly key: string
+  readonly read: FrameReadStatus
+  readonly generation?: number
+  readonly elementCount?: number
+  readonly busyRegions?: number
+}
+
+export interface ObservationFacts {
+  readonly reader: string
+  // Main frame first.
+  readonly frames: readonly ObservedFrameFacts[]
+}
+
 // `remainingStepMs` is set only when a step deadline is armed.
 export interface ExecuteOptions {
   remainingStepMs?: number
@@ -94,6 +114,8 @@ export interface PlatformAdapter<P extends Platform = Platform> {
   observe(): Promise<ScreenState>
   // The whole tree read for a state this adapter returned; absent means it keeps none.
   fullTreeOf?(state: ScreenState): readonly ObservedNode[] | undefined
+  // Absent means the adapter reports no reader or frame facts for its states.
+  observationFactsOf?(state: ScreenState): ObservationFacts | undefined
   execute(action: ActionsFor<P>, options?: ExecuteOptions): Promise<ActionResult>
   screenshot?(): Promise<Buffer | undefined>
   // Absent means no continuous stream; an adapter whose `screenshot()` mutates state has its own.

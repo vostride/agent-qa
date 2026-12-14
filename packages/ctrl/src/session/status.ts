@@ -9,6 +9,7 @@ import type {
 } from '@vostride/agent-qa-schema'
 
 import type { ActionResult } from '../action-result.js'
+import type { ObservedFrameFacts } from '../adapter/platform.js'
 import type { AssertValueResult } from '../compound/assert-value.js'
 import type { UniqueValueGenerator } from '../compound/dispatch-mint.js'
 import type { BindingProposal } from '../grounding/binding-proposal.js'
@@ -107,7 +108,14 @@ export interface CtrlObservation {
   id: string
   state: ScreenState
   hash: string
+  capturedAt: number
+  refMode: 'stable' | 'per-observation'
+  viewport: { width: number; height: number }
+  reader?: string
+  frames?: readonly ObservedFrameFacts[]
   settled: boolean
+  unchanged: boolean
+  sameAs?: string
   screenshot?: Buffer
   // The whole snapshot tree of `state`, when the adapter keeps one.
   fullTree?: readonly ObservedNode[]

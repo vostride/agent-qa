@@ -17,8 +17,13 @@ export async function takeScreenshot(
   }
 }
 
-// Gives an observation the session's next id and keeps it as the session's latest.
-export type IssueObservation = (observation: Omit<CtrlObservation, 'id'>) => CtrlObservation
+// The session completes the envelope and retains the observation under its next id.
+export type IssueObservation = (
+  observation: Omit<
+    CtrlObservation,
+    'id' | 'capturedAt' | 'refMode' | 'viewport' | 'unchanged' | 'sameAs'
+  >,
+) => CtrlObservation
 
 // Settle's inner polls take no id: the id is drawn only once an observation is returned.
 export async function observe(
@@ -32,8 +37,9 @@ export async function observe(
     deadline: options.deadline ?? 0,
     signal: options.signal,
   })
-  // Read before masking, with the very object settle returned: the adapter keys its trees on it.
+  // The adapter keys its tree and frame facts on the state settle returned, before masking.
   const fullTree = adapter.fullTreeOf?.(settled.state)
+  const facts = adapter.observationFactsOf?.(settled.state)
   const screenshot = options.screenshot
     ? await takeScreenshot(adapter, options.signal)
     : undefined
@@ -41,6 +47,7 @@ export async function observe(
     state: maskObservedValues(settled.state, options.secretRedactor),
     hash: settled.hash,
     settled: settled.settled,
+    ...(facts !== undefined ? { reader: facts.reader, frames: facts.frames } : {}),
     ...(screenshot !== undefined ? { screenshot } : {}),
     ...(fullTree !== undefined
       ? { fullTree: maskObservedTree(fullTree, options.secretRedactor) }
