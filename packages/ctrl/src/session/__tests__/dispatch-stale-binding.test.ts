@@ -54,6 +54,15 @@ const miss = { error: missed }
 
 const loop = { decidedBy: 'agent-qa-loop', verification: 'none' } as const
 
+function firstEnvelope(state: ScreenState) {
+  return {
+    capturedAt: state.timestamp,
+    refMode: 'stable',
+    viewport: { width: 390, height: 844 },
+    unchanged: false,
+  }
+}
+
 describe('a ref miss reported to the session', () => {
   it('proposes the one element with the same role, name and row on a fresh screen', async () => {
     const fake = makeFakeAdapter({ observeResults: [replaced] })
@@ -89,6 +98,7 @@ describe('a ref miss reported to the session', () => {
           state: replaced,
           hash: screenIdentityHash(replaced),
           settled: false,
+          ...firstEnvelope(replaced),
         },
         proposal: { kind: 'proposed', refs: { ref: 'e31' }, rowsCompared: false },
       },
@@ -125,7 +135,13 @@ describe('a ref miss reported to the session', () => {
       },
       error: missed,
       staleBinding: {
-        observation: { id: 'o1', state: fresh, hash: screenIdentityHash(fresh), settled: false },
+        observation: {
+          id: 'o1',
+          state: fresh,
+          hash: screenIdentityHash(fresh),
+          settled: false,
+          ...firstEnvelope(fresh),
+        },
         proposal: { kind: 'none', why },
       },
     })
@@ -153,6 +169,7 @@ describe('a ref miss reported to the session', () => {
           state: replaced,
           hash: screenIdentityHash(replaced),
           settled: false,
+          ...firstEnvelope(replaced),
         },
         proposal: { kind: 'unknown' },
       },
@@ -229,6 +246,7 @@ describe('a ref miss reported to the session', () => {
       state: replaced,
       hash: screenIdentityHash(replaced),
       settled: true,
+      ...firstEnvelope(replaced),
       screenshot: image,
     })
     expect(fake.calls).toStrictEqual(['observe', 'observe', 'screenshot'])
@@ -451,6 +469,7 @@ describe('every binding block an adapter writes comes back with a fresh observat
             state: replaced,
             hash: screenIdentityHash(replaced),
             settled: false,
+            ...firstEnvelope(replaced),
           },
           proposal: { kind: 'proposed', refs: { ref: 'e31' }, rowsCompared: false },
         },
@@ -562,6 +581,7 @@ describe('every binding block an adapter writes comes back with a fresh observat
           state: replaced,
           hash: screenIdentityHash(replaced),
           settled: true,
+          ...firstEnvelope(replaced),
           screenshot: image,
         },
         proposal: { kind: 'proposed', refs: { ref: 'e31' }, rowsCompared: false },
@@ -597,7 +617,13 @@ describe('every binding block an adapter writes comes back with a fresh observat
       },
       error: 'The element under e12: binding-changed',
       staleBinding: {
-        observation: { id: 'o1', state: gone, hash: screenIdentityHash(gone), settled: false },
+        observation: {
+          id: 'o1',
+          state: gone,
+          hash: screenIdentityHash(gone),
+          settled: false,
+          ...firstEnvelope(gone),
+        },
         proposal: { kind: 'none', why: 'absent' },
       },
     })
@@ -628,6 +654,7 @@ describe('every binding block an adapter writes comes back with a fresh observat
           state: replaced,
           hash: screenIdentityHash(replaced),
           settled: false,
+          ...firstEnvelope(replaced),
         },
         proposal: { kind: 'unknown' },
       },
@@ -669,6 +696,7 @@ describe('every binding block an adapter writes comes back with a fresh observat
           state: replaced,
           hash: screenIdentityHash(replaced),
           settled: false,
+          ...firstEnvelope(replaced),
         },
         proposal: { kind: 'proposed', refs: { ref: 'e31' }, rowsCompared: false },
       },
