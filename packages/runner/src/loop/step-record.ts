@@ -41,8 +41,14 @@ export interface CarriedLine {
   text: string
 }
 
+interface RecordedObservation {
+  id: string
+  for: 'plan' | 'stale-binding' | 'verify' | 'ending'
+}
+
 export interface VerifierStepRecord {
   startScreen: ScreenState
+  observations?: RecordedObservation[]
   actions: RecordedAction[]
   reads: RecordedRead[]
   carried: CarriedLine[]
@@ -62,6 +68,7 @@ const RECORD_HEAD_ACTIONS = 5
 
 export class StepRecordAccumulator {
   private startScreen: ScreenState | undefined
+  private readonly observations: RecordedObservation[] = []
   private readonly actions: RecordedAction[] = []
   private readonly reads: RecordedRead[] = []
   private readonly carried: CarriedLine[] = []
@@ -69,6 +76,10 @@ export class StepRecordAccumulator {
   /** Keeps the first settled observation of the step; later calls are ignored. */
   start(screen: ScreenState): void {
     if (this.startScreen === undefined) this.startScreen = screen
+  }
+
+  addObservation(id: string, purpose: RecordedObservation['for']): void {
+    this.observations.push({ id, for: purpose })
   }
 
   addAction(entry: Omit<RecordedAction, 'index'>): number {
@@ -95,6 +106,7 @@ export class StepRecordAccumulator {
     if (this.startScreen === undefined) throw new Error('The step record has no start screen')
     return {
       startScreen: this.startScreen,
+      observations: [...this.observations],
       actions: [...this.actions],
       reads: [...this.reads],
       carried: [...this.carried],

@@ -173,8 +173,20 @@ function recordingOffsetFrom(zeroMs: number | undefined): number | undefined {
   return Math.max(0, Math.round(performance.now() - zeroMs))
 }
 
-// Execution failures and rejected completions replan with failure context instead of returning.
 export async function executeStep(
+  stepInstruction: string,
+  ports: LoopPorts,
+  context: StepContext,
+): Promise<StepResult> {
+  try {
+    return await runStep(stepInstruction, ports, context)
+  } finally {
+    ports.session.releaseObservations()
+  }
+}
+
+// Execution failures and rejected completions replan with failure context instead of returning.
+async function runStep(
   stepInstruction: string,
   ports: LoopPorts,
   context: StepContext,
@@ -691,12 +703,13 @@ export async function executeStep(
       })
       finalState = settled.state
       screenshot = settled.screenshot
+      stepRecord.start(finalState)
+      stepRecord.addObservation(settled.id, 'ending')
     } catch (observeError: unknown) {
       const abortDuringObserve = checkAbort()
       if (abortDuringObserve) return abortDuringObserve
       return judge(endingVerifierError(observeError), NO_CITATION_SOURCES, false)
     }
-    stepRecord.start(finalState)
     const abortBeforeVerify = checkAbort()
     if (abortBeforeVerify) return abortBeforeVerify
     const record = stepRecord.snapshot()
@@ -819,6 +832,7 @@ export async function executeStep(
       settledHash = settled.hash
       screenshot = settled.screenshot
       stepRecord.start(screenState)
+      if (pendingStaleBinding === undefined) stepRecord.addObservation(observationId, 'plan')
     } catch (err) {
       const abortResult = checkAbort()
       if (abortResult) return abortResult
@@ -1875,6 +1889,8 @@ export async function executeStep(
       }
 
       if (staleBinding !== undefined) {
+        // The action limit can end the step before the next turn uses this observation.
+        stepRecord.addObservation(staleBinding.observation.id, 'stale-binding')
         // Never the failure context: its heading and last line steer away from the same action.
         context.failureContext = undefined
         context.staleBinding = renderStaleBindingBlock({
@@ -1979,6 +1995,7 @@ export async function executeStep(
         })
         afterState = settledAfter.state
         verifyScreenshot = settledAfter.screenshot
+        stepRecord.addObservation(settledAfter.id, 'verify')
       } catch (err) {
         if (ports.abortSignal?.aborted) return endCutShort()
         throw err

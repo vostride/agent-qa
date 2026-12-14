@@ -249,6 +249,7 @@ export function changingBeforeDispatch<Log>(
 
 export async function runScriptedStep(options: {
   adapter: PlatformAdapter
+  onSession?: (session: LoopPorts['session']) => void
   instruction: string
   planner: Planner
   verifier: Verifier
@@ -282,6 +283,7 @@ export async function runScriptedStep(options: {
     plannerModel: {} as StepContext['plannerModel'],
     verifierModel: {} as StepContext['verifierModel'],
   }
+  options.onSession?.(ports.session)
   const result = await executeStep(options.instruction, ports, context)
   return { result, executed }
 }
