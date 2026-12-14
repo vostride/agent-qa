@@ -241,3 +241,151 @@ describe.each(['android', 'ios'] as const)('on %s', (platform) => {
     }
   })
 })
+
+const main = { key: '', read: 'read' } as const
+
+function orders(rowCount: number) {
+  const grid = { role: 'grid', name: 'Orders' }
+  const rows = Array.from({ length: 60 }, (_, i) => ({
+    role: 'row',
+    name: `Order ${i + 1}`,
+    parentIndex: 0,
+  }))
+  return {
+    ...screen({ nodes: [grid, ...rows] }),
+    frames: [main],
+    fullTree: [
+      {
+        ...grid,
+        elementIndex: 0,
+        read: { declared: { rowCount } },
+        children: rows.map(({ role, name }, i) => ({ role, name, elementIndex: i + 1, read: {} })),
+      },
+    ],
+  }
+}
+
+it('reports absence after searching a fully loaded observation', () => {
+  expect(search(orders(60), { text: 'Order 2400' })).toMatchObject({
+    kind: 'not-found',
+    absent: true,
+    coverage: {
+      searched: { scope: 'observation' },
+      loaded: 'loaded',
+      notSearched: [],
+      notLoaded: [],
+    },
+    report: ['find text "Order 2400"', 'absent: its whole scope was searched and loaded'],
+  })
+})
+
+it('reports the same missing rows for a hit and a miss in a partly loaded grid', () => {
+  const page = orders(500)
+  const miss = search(page, { text: 'Order 2400' })
+  expect(miss).toMatchObject({
+    kind: 'not-found',
+    absent: false,
+    coverage: {
+      loaded: 'partly-loaded',
+      notLoaded: [
+        {
+          kind: 'declares-more',
+          what: 'rows',
+          declared: 500,
+          shown: 60,
+          at: { role: 'grid', name: 'Orders', index: 0, ref: 'e1' },
+        },
+      ],
+    },
+    report: [
+      'find text "Order 2400"',
+      'not found in what was searched',
+      'not loaded: grid "Orders" shows 60 of 500 rows',
+    ],
+  })
+  if (miss.kind !== 'not-found') throw new Error('Expected a miss')
+  const hit = search(page, { text: 'Order 12', match: 'exact' })
+  if (hit.kind !== 'found') throw new Error('Expected a match')
+  expect(hit.coverage).toStrictEqual(miss.coverage)
+  expect(hit.report).toEqual([
+    'find text "Order 12"',
+    'found 1',
+    'not loaded: grid "Orders" shows 60 of 500 rows',
+  ])
+})
+
+it('can report absence inside one loaded row of a partly loaded grid', () => {
+  const page = orders(500)
+  expect(search(page, { name: 'Pay', within: { ref: 'e2' } })).toMatchObject({
+    kind: 'not-found',
+    absent: true,
+    coverage: {
+      searched: { scope: 'element', at: { role: 'row', name: 'Order 1', index: 1, ref: 'e2' } },
+      loaded: 'loaded',
+      notLoaded: [],
+      notSearched: [],
+    },
+    report: [
+      'find "Pay", inside row "Order 1"',
+      'absent: its whole scope was searched and loaded',
+      'not searched: outside row "Order 1"',
+    ],
+  })
+})
+
+it('quotes the query and the busy scope so they cannot add report lines', () => {
+  const region = { role: 'region', name: 'Orders"\nfound 8' }
+  const page = {
+    ...screen({ nodes: [region] }),
+    frames: [main],
+    fullTree: [{ ...region, elementIndex: 0, read: { declared: { busy: true } } }],
+  }
+  expect(search(page, { text: 'Next\u2028found 9', within: { index: 0 } })).toMatchObject({
+    kind: 'not-found',
+    absent: false,
+    report: [
+      'find text "Next\\u2028found 9", inside region "Orders\\"\\nfound 8"',
+      'not found in what was searched',
+      'not searched: outside region "Orders\\"\\nfound 8"',
+      'not loaded: region "Orders\\"\\nfound 8" is busy',
+    ],
+  })
+})
+
+it('reports an unread iframe without treating its snapshot node as a searchable element', () => {
+  const page = {
+    ...screen({ nodes: [] }),
+    frames: [main, { key: 'pay', read: 'failed' } as const],
+    fullTree: [{ role: 'iframe', name: 'Payment', frameKey: 'pay' }],
+  }
+  expect(search(page, { text: 'Payment' })).toMatchObject({
+    kind: 'not-found',
+    absent: false,
+    report: [
+      'find text "Payment"',
+      'not found in what was searched',
+      'not loaded: iframe "Payment" could not be read',
+    ],
+  })
+})
+
+it('identifies the unsearched tail when a match limit cuts a role search', () => {
+  expect(search(orders(60), { role: 'row', limit: 2 })).toMatchObject({
+    kind: 'found',
+    report: ['find role row', 'found 2', 'not searched: what follows the first 2 matches'],
+  })
+})
+
+it.each(['android', 'ios'] as const)('reports a miss in the returned %s hierarchy', (platform) => {
+  const page = screen({ platform, nodes: [{ role: 'button', name: 'Cancel' }] })
+  expect(search(page, { role: 'button', name: 'Save' })).toMatchObject({
+    kind: 'not-found',
+    absent: false,
+    coverage: { loaded: 'not-reported', notLoaded: [] },
+    report: [
+      'find button "Save"',
+      'not found in what was searched',
+      'loaded: not reported, searched the hierarchy the driver returned',
+    ],
+  })
+})

@@ -2,10 +2,16 @@ import type { ElementInfo, NoRefReason, Ref } from '@vostride/agent-qa-schema'
 import { firstNonEmptyRung, resolveNameKey } from '../grounding/matcher.js'
 import { structureOf } from '../grounding/structure.js'
 import { valueStrings } from '../mask-observation.js'
-import { stateTreeLines } from '../screen-builder.js'
+import { stateTreeLines, webJson } from '../screen-builder.js'
 import { redactSecretValue, type SecretRedactorPort } from '../secrets.js'
 import type { CtrlObservation } from '../session/status.js'
-import type { CtrlCoverage, CtrlNotSearched } from './coverage.js'
+import {
+  coverageLines,
+  loadedOf,
+  mayReportAbsent,
+  type CtrlCoverage,
+  type CtrlNotSearched,
+} from './coverage.js'
 import { viewportPlacement } from './in-view.js'
 
 export interface CtrlFindQuery {
@@ -30,11 +36,22 @@ export interface CtrlFindMatch {
 }
 
 type Form = 'role-and-name' | 'role' | 'text'
-type Coverage = Pick<CtrlCoverage, 'observation' | 'searched' | 'notSearched'>
 
 export type CtrlFindResult =
-  | { kind: 'found'; form: Form; matches: readonly CtrlFindMatch[]; coverage: Coverage }
-  | { kind: 'not-found'; form: Form; coverage: Coverage }
+  | {
+      kind: 'found'
+      form: Form
+      matches: readonly CtrlFindMatch[]
+      coverage: CtrlCoverage
+      report: readonly string[]
+    }
+  | {
+      kind: 'not-found'
+      form: Form
+      absent: boolean
+      coverage: CtrlCoverage
+      report: readonly string[]
+    }
   | {
       kind: 'refused'
       reason: 'observation-not-retained' | 'scope-not-found' | 'query-invalid' | 'limit-invalid'
@@ -42,6 +59,27 @@ export type CtrlFindResult =
     }
 
 type Observation = Pick<CtrlObservation, 'id' | 'capturedAt' | 'state' | 'fullTree' | 'frames'>
+
+function label({ role, name }: { role?: string; name?: string }) {
+  const words: string[] = []
+  if (role !== undefined) words.push(/^[a-z][\w.-]*$/i.test(role) ? role : webJson(role))
+  if (name !== undefined) words.push(webJson(name))
+  return words.join(' ')
+}
+
+function queryLine(query: CtrlFindQuery, searched: CtrlCoverage['searched']) {
+  // The observation is already masked. Only the caller's words need redacting for the report.
+  const { text, role, name } = redactSecretValue(
+    { text: query.text, role: query.role, name: query.name },
+    query.secretRedactor,
+  )
+  const what =
+    text !== undefined
+      ? `text ${webJson(text)}`
+      : `${name === undefined ? 'role ' : ''}${label({ role, name })}`
+  const where = searched.scope === 'element' ? `, inside ${label(searched.at)}` : ''
+  return `find ${what}${where}`
+}
 
 function fold(value: string) {
   return value.toLowerCase().replace(/\s+/g, ' ').trim()
@@ -80,7 +118,8 @@ export function find(
   const { id, capturedAt, state } = observation
   const { elements } = state
   const { role, name, text, within, limit } = query
-  if ((text !== undefined) === (role !== undefined || name !== undefined)) {
+  const hasDescriptor = role !== undefined || name !== undefined
+  if ((text !== undefined) === hasDescriptor) {
     return {
       kind: 'refused',
       reason: 'query-invalid',
@@ -163,8 +202,21 @@ export function find(
     matches.push(match)
   }
 
-  const coverage = { observation: { id, capturedAt, latest }, searched, notSearched }
-  return matches.length > 0
-    ? { kind: 'found', form, matches, coverage }
-    : { kind: 'not-found', form, coverage }
+  const coverage: CtrlCoverage = {
+    observation: { id, capturedAt, latest },
+    searched,
+    notSearched,
+    ...loadedOf(observation, searched.scope === 'element' ? searched.at.index : undefined),
+  }
+  const first = queryLine(query, searched)
+  const facts = coverageLines(coverage, webJson)
+  if (matches.length) {
+    const report = [first, `found ${matches.length}`, ...facts]
+    return { kind: 'found', form, matches, coverage, report }
+  }
+  const absent = mayReportAbsent(coverage)
+  const outcome = absent
+    ? 'absent: its whole scope was searched and loaded'
+    : 'not found in what was searched'
+  return { kind: 'not-found', form, absent, coverage, report: [first, outcome, ...facts] }
 }
