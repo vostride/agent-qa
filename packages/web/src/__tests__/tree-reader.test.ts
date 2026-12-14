@@ -1812,13 +1812,27 @@ describe("the first pass over Playwright's JSON aria snapshot", () => {
       {
         key: 'e3',
         ref: 'f1e1',
+        iframeBox: box(30),
         nodes: [
           { key: '0.4.0', role: 'button', box: box(0) },
           { key: '0.4.1', role: 'iframe', box: box(20) },
         ],
       },
-      { key: '~0.4.1', nodes: [{ key: '0.4.1.0', role: 'button', box: box(0) }] },
+      {
+        key: '~0.4.1',
+        iframeBox: box(20),
+        nodes: [{ key: '0.4.1.0', role: 'button', box: box(0) }],
+      },
     ])
+  })
+
+  it('distinguishes an iframe with a zero-size box from one with no box', () => {
+    const box = { x: 10, y: 20, width: 0, height: 0 }
+    const [main, zero, unknown] = listFrameNodes([{ role: 'iframe', box }, { role: 'iframe' }])
+
+    expect(main).not.toHaveProperty('iframeBox')
+    expect(zero.iframeBox).toEqual(box)
+    expect(unknown).not.toHaveProperty('iframeBox')
   })
 
   it('gives a node with a native ref and an all-zero box its own ref and the place of its first located node under it, and a node with no ref neither', () => {

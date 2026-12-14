@@ -455,6 +455,8 @@ function allZero(box: FrameNode['box']): boolean {
 export interface SnapshotFrame {
   key: string
   nodes: FrameNode[]
+  // The hosting iframe's box in the parent frame, when the snapshot gives one.
+  iframeBox?: FrameNode['box']
   // One native ref of the frame's own nodes, which carries a page read into it. A frame with none
   // is read through the iframe's native ref its key ends with, unless its key names a place.
   ref?: string
@@ -481,6 +483,7 @@ export function listFrameNodes(snapshot: unknown): SnapshotFrame[] {
     let childFrame = frame
     if (role === 'iframe') {
       childFrame = { key: childFrameKey(frame.key, ref, key), nodes: [] }
+      if (box !== undefined) childFrame.iframeBox = box
       frames.push(childFrame)
     }
     if (Array.isArray(value.children)) {
