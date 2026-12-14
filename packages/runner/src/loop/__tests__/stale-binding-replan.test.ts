@@ -233,7 +233,7 @@ describe('a ref the adapter cannot find goes to one planning turn', () => {
     const missAt = log.indexOf('reportRefMiss')
     const planAt = log.indexOf('plan', missAt)
     expect(missAt).toBeGreaterThan(0)
-    expect(log.slice(missAt + 1, planAt)).toEqual(['screenshot'])
+    expect(log.slice(missAt + 1, planAt)).toEqual([])
   })
 
   it('debits the failed send and the re-issued action, and two planning calls', async () => {
@@ -603,7 +603,7 @@ describe('a binding the adapter refuses goes to one planning turn', () => {
       const firstPlan = log.indexOf('plan')
       const sentAt = log.indexOf('dispatch', firstPlan)
       const replan = log.indexOf('plan', firstPlan + 1)
-      expect(log.slice(sentAt + 1, replan)).toEqual(['screenshot'])
+      expect(log.slice(sentAt + 1, replan)).toEqual([])
       expect(log).not.toContain('reportRefMiss')
       expect(planner.turns).toHaveLength(2)
       expect(planner.turns[1]!.screen.elements).toEqual(FRESH.elements)

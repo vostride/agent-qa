@@ -8,8 +8,9 @@ contract used by runner execution. It stays provider-neutral and
 storage-neutral.
 
 The loop holds a `CtrlSession` and a settle policy on its ports and has no
-adapter port: it observes, screenshots and dispatches through the session it
-is handed. The settle policy and its default are in `src/loop/settle-policy.ts`.
+adapter port. It observes and dispatches through the session it is handed
+and takes an image only with an observe. The settle policy and its default
+are in `src/loop/settle-policy.ts`.
 The member runner reads the adapter of its config's `bound` value, the adapter
 bound with its one session, for its own direct calls (navigate, the `capture:`
 observe, the device-log poll, the log drains, the recording's start and stop,
@@ -26,14 +27,14 @@ stated targets, the id of the observation it planned on and a transform
 `reportRefMiss` only for a failed result whose error holds one of the two
 mobile error texts. After a blocked target or an unknown outcome the planner
 reads a block of its own (`src/loop/blocked-target.ts`), the reason and nothing
-else, never under the failure heading. An action the adapter received is
-written to the step record and the sub-action record before the step ends,
-wherever in the turn the step is cut short after the dispatch returned: as it
-returns, during the after screenshot, the verify observe or the verifier's
-call, or once the verifier has answered. The later windows record it with the
-annotation the turn built, and the step's message stays the abort's own. A
-stale ref whose fresh observation is cut short, and a mobile ref miss whose
-report's observe is cut short, leave no result to record. On web,
+else, never under the failure heading. The loop writes an action the adapter
+received to the step record and the sub-action record before the step ends.
+It does so even if the step is cut short as the dispatch returns, during
+the verify observe or the verifier's call, or once the verifier has answered.
+In the later cases it includes the annotation the turn built, and the step's
+message stays the abort's own. A stale ref whose fresh observation is cut
+short, and a mobile ref miss whose report's observe is cut short, leave no
+result to record. On web,
 planner rules 9 to 11 name no coordinate tool: an element with no ref is
 reached through a parent or sibling that has one, or the step ends as
 infeasible (`elementTargetingRules(platform)` in `src/loop/prompts.ts`).

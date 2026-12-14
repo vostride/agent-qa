@@ -71,13 +71,11 @@ describe("which actions are debited from the step's action budget", () => {
     )
 
     expect(executed).toHaveLength(1)
-    // The core's settled fresh observe with its screenshot, then the loop's own screenshot of the
-    // sub-action, and no observe of the loop's before the next planning turn.
+    // The next planning turn uses the core's fresh observation and its screenshot.
     const sent = calls.indexOf('execute')
     expect(calls.slice(sent + 1, calls.indexOf('plan', sent))).toEqual([
       'observe',
       'observe',
-      'screenshot',
       'screenshot',
     ])
     expect(contexts[1]?.staleBinding).toContain('Sub-action 1 named ref e2.')

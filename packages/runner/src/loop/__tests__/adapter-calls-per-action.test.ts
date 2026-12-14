@@ -68,13 +68,11 @@ async function run(withScreenshot: boolean): Promise<string[]> {
 describe('the adapter calls one action makes', () => {
   it('a step of one action makes these adapter calls, in this order', async () => {
     expect(await run(true)).toEqual([
-      'screenshot',
       'observe',
       'observe',
       'screenshot',
       'plan',
       'execute',
-      'screenshot',
       'observe',
       'observe',
       'screenshot',

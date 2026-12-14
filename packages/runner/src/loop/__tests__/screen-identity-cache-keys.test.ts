@@ -34,8 +34,6 @@ const PINNED_SCREEN_STATE_HASHES = [
 ]
 const SCREENSHOT_BYTES = Buffer.from('agent-qa 436 fixed screenshot bytes')
 const PINNED_SCREENSHOT_SHA = 'e3664c4e81aef9f10bd60d796f5242fa6d5e5924871ee1a55fc22cee11c95142'
-const PINNED_SCREENSHOT_CALLS = 8
-const PINNED_DECISION_REFS = 3
 
 function el(ref: string, role: string, name: string, y: number, value?: string): ElementInfo {
   const bounds = { x: 20, y, width: 350, height: 44 }
@@ -328,7 +326,6 @@ describe('screen identity in cache keys and replay', () => {
   })
 
   it('screenshots are recorded and the artifact sha is the sha-256 of the bytes', async () => {
-    let screenshotCalls = 0
     const persisted: Uint8Array[] = []
     const store: EvidenceArtifactStorePort = {
       persistDecisionScreenshot(bytes): ArtifactRef {
@@ -360,10 +357,7 @@ describe('screen identity in cache keys and replay', () => {
         }
       },
     }
-    const adapter = adapterOver(fixtureScreens(), async () => {
-      screenshotCalls++
-      return SCREENSHOT_BYTES
-    })
+    const adapter = adapterOver(fixtureScreens(), async () => SCREENSHOT_BYTES)
     const result = await executeStep(
       STEP,
       ports({ adapter, planner, verifier, evidenceArtifacts: store }),
@@ -372,12 +366,10 @@ describe('screen identity in cache keys and replay', () => {
     const sha = createHash('sha256').update(SCREENSHOT_BYTES).digest('hex')
     expect(result.status).toBe('passed')
     expect(sha).toBe(PINNED_SCREENSHOT_SHA)
-    expect(screenshotCalls).toBe(PINNED_SCREENSHOT_CALLS)
     expect(planned).toEqual([SCREENSHOT_BYTES, SCREENSHOT_BYTES, SCREENSHOT_BYTES])
     expect(verified).toEqual([SCREENSHOT_BYTES])
     const refs = result.evidence!.subActions.map(subAction => subAction.decisionScreenshotRef)
-    expect(refs).toHaveLength(PINNED_DECISION_REFS)
-    expect(refs).toEqual(refs.map(() => ({ id: `decision-screenshot:${sha}`, sha })))
+    expect(refs).toEqual(planned.map(() => ({ id: `decision-screenshot:${sha}`, sha })))
     expect(persisted.map(bytes => createHash('sha256').update(bytes).digest('hex')))
       .toEqual(refs.map(() => sha))
   })
