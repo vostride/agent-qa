@@ -120,12 +120,13 @@ export interface ShotCapture {
   covers: BoundingBox
   whole: Viewport
   resizeEventSent: boolean
+  // A read can succeed while an individual page value is missing or not finite.
   after?: {
     generation?: number
-    scrollX: number
-    scrollY: number
-    viewportWidth: number
-    viewportHeight: number
+    scrollX?: number
+    scrollY?: number
+    viewportWidth?: number
+    viewportHeight?: number
   }
 }
 

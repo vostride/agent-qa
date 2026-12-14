@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 
 import { asRef, screenIdentityHash, screenStateHash, type Action } from '@vostride/agent-qa-schema'
 
-import type { ObservationFacts } from '../../adapter/platform.js'
+import type { ObservationFacts, ShotCapture, ShotCaptureRequest } from '../../adapter/platform.js'
 import { buildScreenState } from '../../screen-builder.js'
 import { SecretRedactor, SecretStore } from '../../secrets.js'
 import { makeInterimNodes } from '../../testing/screen-fixtures.js'
@@ -191,4 +191,186 @@ it('reports capture and frame facts on a stale binding and a reported ref miss',
       ],
     })
   }
+})
+
+const { state: web } = buildScreenState({ ...buildInput, nodes, platform: 'web', viewport })
+const shot: ShotCapture = {
+  image: Buffer.from('viewport'),
+  covers: { x: 0, y: 0, ...viewport },
+  whole: viewport,
+  resizeEventSent: false,
+}
+const after = {
+  generation: 42,
+  scrollX: 0,
+  scrollY: 0,
+  viewportWidth: viewport.width,
+  viewportHeight: viewport.height,
+}
+const unit = { coordSpace: 'viewport', scaleX: 1, scaleY: 1, offsetX: 0, offsetY: 0 }
+
+it('retains the tree and viewport shot together under one observation id', async () => {
+  const requests: ShotCaptureRequest[] = []
+  const { adapter, calls } = makeFakeAdapter({
+    observeResults: [web],
+    screenshot: async () => Buffer.from('fallback'),
+    async captureShot(request) {
+      requests.push(request)
+      return { ...shot, after }
+    },
+  })
+  adapter.observationFactsOf = (state) => (state === web ? facts : undefined)
+  const session = createCtrlSession(adapter)
+
+  const observation = await session.observe({ screenshot: true })
+
+  expect(observation.screenshot).toBe(shot.image)
+  expect(observation.state).toBe(web)
+  expect(session.retained(observation.id)).toBe(observation)
+  expect(observation.imageCapturedAt).toEqual(expect.any(Number))
+  expect(observation.transform).toStrictEqual(unit)
+  expect(observation.imageComparison).toStrictEqual({ differs: [], notCompared: [] })
+  expect(requests).toStrictEqual([{ target: 'viewport', maxSide: 8_000 }])
+  expect(calls).toStrictEqual(['observe', 'captureShot'])
+  expect((await session.observe()).id).toBe('o2')
+})
+
+it.each([
+  { fact: 'scroll', change: { scrollY: 20 } },
+  { fact: 'viewport', change: { viewportWidth: 800 } },
+  { fact: 'document', change: { generation: 43 } },
+])('reports a changed $fact without taking another observation', async ({ fact, change }) => {
+  const { adapter, calls } = makeFakeAdapter({
+    observeResults: [web],
+    captureShot: async () => ({ ...shot, after: { ...after, ...change } }),
+  })
+  adapter.observationFactsOf = () => facts
+
+  const observation = await createCtrlSession(adapter).observe({ screenshot: true })
+
+  expect(observation.imageComparison).toStrictEqual({ differs: [fact], notCompared: [] })
+  expect(calls).toStrictEqual(['observe', 'captureShot'])
+})
+
+it.each(['tree', 'image'])(
+  'reports a document it cannot compare when the %s lacks a generation',
+  async (source) => {
+    const { adapter } = makeFakeAdapter({
+      observeResults: [web],
+      captureShot: async () => ({
+        ...shot,
+        after: source === 'tree' ? after : { ...after, generation: undefined },
+      }),
+    })
+    adapter.observationFactsOf = () =>
+      source === 'image' ? facts : { reader: facts.reader, frames: [{ key: '', read: 'read' }] }
+
+    const observation = await createCtrlSession(adapter).observe({ screenshot: true })
+
+    expect(observation.imageComparison).toStrictEqual({ differs: [], notCompared: ['document'] })
+  },
+)
+
+it('keeps the image with no comparison when the adapter read no facts after it', async () => {
+  const { adapter } = makeFakeAdapter({ observeResults: [web], captureShot: async () => shot })
+  const observation = await createCtrlSession(adapter).observe({ screenshot: true })
+
+  expect(observation.screenshot).toBe(shot.image)
+  expect(observation.transform).toStrictEqual(unit)
+  expect('imageComparison' in observation).toBe(false)
+})
+
+it('reports incomplete scroll and viewport readings separately from a changed document', async () => {
+  const { adapter } = makeFakeAdapter({
+    observeResults: [web],
+    captureShot: async () => ({
+      ...shot,
+      after: { generation: 43, scrollX: 0, viewportHeight: viewport.height },
+    }),
+  })
+  adapter.observationFactsOf = () => facts
+
+  const observation = await createCtrlSession(adapter).observe({ screenshot: true })
+
+  expect(observation.imageComparison).toStrictEqual({
+    differs: ['document'],
+    notCompared: ['scroll', 'viewport'],
+  })
+})
+
+it('scales each axis of a device screenshot from the size in its header', async () => {
+  const image = Buffer.from('89504e470d0a1a0a0000000d494844520000000000000000', 'hex')
+  image.writeUInt32BE(viewport.width * 2, 16)
+  image.writeUInt32BE(viewport.height * 4, 20)
+  const { state } = buildScreenState({ ...buildInput, nodes, platform: 'android', viewport })
+  const { adapter, calls } = makeFakeAdapter({
+    observeResults: [state],
+    screenshot: async () => image,
+  })
+  adapter.platform = 'android'
+  const observation = await createCtrlSession(adapter).observe({ screenshot: true })
+
+  expect(observation.screenshot).toBe(image)
+  expect(observation.imageCapturedAt).toEqual(expect.any(Number))
+  expect(observation.transform).toStrictEqual({ ...unit, scaleX: 0.5, scaleY: 0.25 })
+  expect('imageComparison' in observation).toBe(false)
+  expect(calls).toStrictEqual(['observe', 'screenshot'])
+})
+
+it('keeps the original screenshot and capture time when the header gives no size', async () => {
+  const image = Buffer.from('unrecognised header')
+  const { adapter } = makeFakeAdapter({ screenshot: async () => image })
+  const observation = await createCtrlSession(adapter).observe({ screenshot: true })
+
+  expect(observation.screenshot).toBe(image)
+  expect(Number.isFinite(observation.imageCapturedAt)).toBe(true)
+  expect('transform' in observation).toBe(false)
+  expect('imageComparison' in observation).toBe(false)
+  for (const value of Object.values(observation)) {
+    if (typeof value === 'number') expect(Number.isFinite(value)).toBe(true)
+  }
+})
+
+it('returns only the tree when a shot is skipped or fails', async () => {
+  const { adapter, calls } = makeFakeAdapter({
+    observeResults: [web],
+    async captureShot() {
+      throw new Error('capture failed')
+    },
+  })
+  const session = createCtrlSession(adapter)
+  const skipped = await session.observe()
+  expect(calls).toStrictEqual(['observe'])
+  const failed = await session.observe({ screenshot: true })
+  expect(calls).toStrictEqual(['observe', 'observe', 'captureShot'])
+
+  for (const observation of [skipped, failed]) {
+    expect(observation.state).toBe(web)
+    expect('screenshot' in observation).toBe(false)
+    expect('imageCapturedAt' in observation).toBe(false)
+    expect('transform' in observation).toBe(false)
+    expect('imageComparison' in observation).toBe(false)
+  }
+})
+
+it('compares the fresh image returned with a stale binding', async () => {
+  const { adapter } = makeFakeAdapter({
+    observeResults: [web],
+    captureShot: async () => ({ ...shot, after: { ...after, scrollX: 12 } }),
+  })
+  adapter.observationFactsOf = () => facts
+  const session = createCtrlSession(adapter)
+  const refusal = await session.dispatch({ type: 'click', ref: asRef('e9') } as Action, {
+    decidedBy: 'caller',
+    screen: web,
+    staleBindingObserve: { screenshot: true },
+  })
+  if (!('staleBinding' in refusal)) throw new Error('expected a stale binding')
+  const { observation } = refusal.staleBinding
+
+  expect(session.retained(observation.id)).toBe(observation)
+  expect(observation.screenshot).toBe(shot.image)
+  expect(observation.imageCapturedAt).toEqual(expect.any(Number))
+  expect(observation.transform).toStrictEqual(unit)
+  expect(observation.imageComparison).toStrictEqual({ differs: ['scroll'], notCompared: [] })
 })

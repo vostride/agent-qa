@@ -249,6 +249,7 @@ describe('a ref miss reported to the session', () => {
       settled: true,
       ...firstEnvelope(replaced),
       screenshot: image,
+      imageCapturedAt: expect.any(Number),
     })
     expect(fake.calls).toStrictEqual(['observe', 'observe', 'screenshot'])
   })
@@ -584,6 +585,7 @@ describe('every binding block an adapter writes comes back with a fresh observat
           settled: true,
           ...firstEnvelope(replaced),
           screenshot: image,
+          imageCapturedAt: expect.any(Number),
         },
         proposal: { kind: 'proposed', refs: { ref: 'e31' }, rowsCompared: false },
       },
