@@ -9,6 +9,7 @@ export interface FakeAdapterOptions {
   executeResult?: ActionResult
   executeResults?: ActionResult[]
   screenshot?: () => Promise<Buffer | undefined>
+  captureShot?: PlatformAdapter['captureShot']
 }
 
 interface ExecutedCall {
@@ -22,8 +23,7 @@ type FakePlatformAdapter = { -readonly [K in keyof PlatformAdapter]: PlatformAda
 export interface FakeAdapter {
   adapter: FakePlatformAdapter
   executed: ExecutedCall[]
-  // Each call to the adapter's own observe, execute and screenshot, in order.
-  calls: Array<'observe' | 'execute' | 'screenshot'>
+  calls: Array<'observe' | 'execute' | 'screenshot' | 'captureShot'>
 }
 
 // Members are plain properties, so a test can replace or add one after a session wraps the adapter.
@@ -63,6 +63,13 @@ export function makeFakeAdapter(options?: FakeAdapterOptions): FakeAdapter {
     adapter.screenshot = async () => {
       calls.push('screenshot')
       return await screenshot()
+    }
+  }
+  const captureShot = options?.captureShot
+  if (captureShot) {
+    adapter.captureShot = async (request) => {
+      calls.push('captureShot')
+      return await captureShot(request)
     }
   }
   return { adapter, executed, calls }

@@ -335,29 +335,6 @@ describe('a session takes a screenshot with an observation on request', () => {
 })
 
 describe("a session's bare reads", () => {
-  it("returns the adapter's screenshot with no observe beside it", async () => {
-    const image = Buffer.from('png')
-    const fake = makeFakeAdapter({ screenshot: async () => image })
-    const session = createCtrlSession(fake.adapter)
-
-    expect(await session.screenshot()).toBe(image)
-    expect(fake.calls).toStrictEqual(['screenshot'])
-  })
-
-  it('returns no screenshot when the adapter has none or throws taking it', async () => {
-    const without = createCtrlSession(makeFakeAdapter().adapter)
-    const throwing = createCtrlSession(
-      makeFakeAdapter({
-        screenshot: async () => {
-          throw new Error('screenshot failed')
-        },
-      }).adapter,
-    )
-
-    expect(await without.screenshot()).toBeUndefined()
-    expect(await throwing.screenshot()).toBeUndefined()
-  })
-
   it("passes a download's hash to the adapter and returns its bytes", () => {
     const bytes = new Uint8Array([1, 2, 3])
     const asked: string[] = []

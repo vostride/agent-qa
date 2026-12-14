@@ -11,8 +11,9 @@ import { find, type CtrlFindQuery, type CtrlFindResult } from '../reads/find.js'
 import { read, type CtrlReadRequest, type CtrlReadResult } from '../reads/read.js'
 import { redactSecretValue, type SecretRedactorPort } from '../secrets.js'
 import { dispatch } from './dispatch.js'
-import { observe, takeScreenshot, type IssueObservation } from './observe.js'
+import { observe, type IssueObservation } from './observe.js'
 import { createRetainedObservations } from './retained.js'
+import { takeShot, type CtrlShotRequest, type CtrlShotResult } from './shot.js'
 import { reportRefMiss } from './stale-binding.js'
 import type {
   CtrlDispatchContext,
@@ -40,7 +41,7 @@ export interface CtrlSession {
   find(query: CtrlFindQuery): CtrlFindResult
   releaseObservations(): void
   forgetObservations(): void
-  screenshot(options?: { signal?: AbortSignal }): Promise<Buffer | undefined>
+  screenshot(request: CtrlShotRequest): Promise<CtrlShotResult>
   readDownloadBytes(sha256: string): Uint8Array | undefined
   readonly operationCaptureSupport: OperationCaptureSupport | undefined
 }
@@ -119,8 +120,12 @@ export function createCtrlSession(adapter: PlatformAdapter): CtrlSession {
     },
     releaseObservations: retained.release,
     forgetObservations: retained.forget,
-    async screenshot(options) {
-      return await takeScreenshot(adapter, options?.signal)
+    async screenshot(request) {
+      const observation = retained.get(request.observationId)
+      if (!observation) return notRetained(request)
+      const secretRedactor = reportRedactors.get(observation) ?? request.secretRedactor
+      const latest = observation === retained.latest()
+      return takeShot(adapter, observation, { ...request, secretRedactor }, latest)
     },
     readDownloadBytes(sha256) {
       return adapter.readDownloadBytes?.(sha256)
