@@ -95,13 +95,13 @@ function resolvedOrNoMatch(element: ElementInfo): MatchResult {
 }
 
 // A pre-normalized `nameNormalized` passes untouched; a raw `name` is normalized once.
-function resolveNameKey(descriptor: DescriptorInput): string | undefined {
+export function resolveNameKey(descriptor: DescriptorInput): string | undefined {
   if (descriptor.nameNormalized !== undefined) return descriptor.nameNormalized
   if (descriptor.name !== undefined) return normalizeAccessibleName(descriptor.name)
   return undefined
 }
 
-function firstNonEmptyRung(
+export function firstNonEmptyRung(
   role: string | undefined,
   nameNormalized: string,
   elements: readonly ElementInfo[],
