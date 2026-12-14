@@ -176,7 +176,6 @@ describe('WebPlatformAdapter compound behaviors', () => {
       expect(calls).toEqual([
         'evaluate',
         'inputValue',
-        'getAttr:type',
         'focus',
         'press:End',
         'pressSeq:XYZ',
@@ -208,17 +207,19 @@ describe('WebPlatformAdapter compound behaviors', () => {
       expect(locator.fill).toHaveBeenCalledTimes(1)
     })
 
-    it('secure field (type=password) verdicts on non-emptiness and never records the raw value', async () => {
+    it('a password input that reads back what was typed is exact and records the value, and is never asked for its type', async () => {
       const ref = await setupWithEmailField(adapter)
       typeAttrReturn = 'password'
-      inputValueReturn = 'sup3rSecret'
+      inputValueReturn = 'made-up-typed-pw'
 
-      const result = await adapter.execute({ type: 'fill', ref, text: 'sup3rSecret', clearMode: 'replace', submit: false } as unknown as ExecAction)
+      const result = await adapter.execute({ type: 'fill', ref, text: 'made-up-typed-pw', clearMode: 'replace', submit: false } as unknown as ExecAction)
 
       expect(result.success).toBe(true)
-      // sentinel metadata present, but the raw secret is absent from the serialized result
-      expect(result.metadata?.fillReread).toBeDefined()
-      expect(JSON.stringify(result)).not.toContain('sup3rSecret')
+      expect(result.metadata).toEqual({
+        fillReread: { expected: 'made-up-typed-pw', actual: 'made-up-typed-pw' },
+        fillVerdict: { verb: 'fill', verdict: 'exact' },
+      })
+      expect(locator.getAttribute).not.toHaveBeenCalled()
     })
 
     it('inputValue throwing on a non-input element attempts an evaluate fallback; unreadable value ⇒ success with NO fillReread key', async () => {
@@ -250,7 +251,7 @@ describe('WebPlatformAdapter compound behaviors', () => {
     })
 
     // Each of the fill's own calls takes 1 000 ms of the fixed clock once it was made.
-    function ticking(method: 'inputValue' | 'getAttribute' | 'focus' | 'press' | 'pressSequentially' | 'fill') {
+    function ticking(method: 'inputValue' | 'focus' | 'press' | 'pressSequentially' | 'fill') {
       const answer = locator[method].getMockImplementation()
       locator[method].mockImplementation((...args: unknown[]) => {
         const result = answer?.(...args)
@@ -260,7 +261,7 @@ describe('WebPlatformAdapter compound behaviors', () => {
     }
 
     // The fixed clock moves past the deadline once the named call was made.
-    function spendsAfter(method: 'getAttribute' | 'focus' | 'fill') {
+    function spendsAfter(method: 'inputValue' | 'focus' | 'fill') {
       const answer = locator[method].getMockImplementation()
       locator[method].mockImplementation((...args: unknown[]) => {
         const result = answer?.(...args)
@@ -278,7 +279,7 @@ describe('WebPlatformAdapter compound behaviors', () => {
         firstRead = false
         return Promise.resolve(value)
       })
-      for (const method of ['inputValue', 'getAttribute', 'focus', 'press', 'pressSequentially'] as const) {
+      for (const method of ['inputValue', 'focus', 'press', 'pressSequentially'] as const) {
         ticking(method)
       }
 
@@ -290,14 +291,13 @@ describe('WebPlatformAdapter compound behaviors', () => {
       expect(result.success).toBe(true)
       expect(locator.inputValue.mock.calls).toEqual([
         [expect.objectContaining({ timeout: 10_000 })],
-        [expect.objectContaining({ timeout: 5_000 })],
+        [expect.objectContaining({ timeout: 6_000 })],
       ])
-      expect(locator.getAttribute).toHaveBeenCalledWith('type', expect.objectContaining({ timeout: 9_000 }))
-      expect(locator.focus).toHaveBeenCalledWith(expect.objectContaining({ timeout: 8_000 }))
-      expect(locator.press).toHaveBeenCalledWith('End', expect.objectContaining({ timeout: 7_000 }))
+      expect(locator.focus).toHaveBeenCalledWith(expect.objectContaining({ timeout: 9_000 }))
+      expect(locator.press).toHaveBeenCalledWith('End', expect.objectContaining({ timeout: 8_000 }))
       expect(locator.pressSequentially).toHaveBeenCalledWith(
         'XYZ',
-        expect.objectContaining({ timeout: 6_000 }),
+        expect.objectContaining({ timeout: 7_000 }),
       )
     })
 
@@ -315,17 +315,18 @@ describe('WebPlatformAdapter compound behaviors', () => {
       expect(locator.press).toHaveBeenCalledWith('Enter', expect.objectContaining({ timeout: 2_500 }))
     })
 
-    it('a fill whose budget runs out after its reads makes no further call and is cut short before input', async () => {
+    it("an append whose budget runs out after it read the field's value makes no further call and is cut short before input", async () => {
       const ref = await setupWithEmailField(adapter)
-      spendsAfter('getAttribute')
+      spendsAfter('inputValue')
 
       const result = await adapter.execute(
-        { type: 'fill', ref, text: 'hello', clearMode: 'replace', submit: true } as unknown as ExecAction,
+        { type: 'fill', ref, text: 'XYZ', clearMode: 'append', submit: true } as unknown as ExecAction,
         { remainingStepMs: 2_500 },
       )
 
-      expect(calls).toEqual(['evaluate', 'getAttr:type'])
-      expect(locator.fill).not.toHaveBeenCalled()
+      expect(calls).toEqual(['evaluate', 'inputValue'])
+      expect(locator.focus).not.toHaveBeenCalled()
+      expect(locator.pressSequentially).not.toHaveBeenCalled()
       expect(result.success).toBe(false)
       expect(result.error).toBe(
         'cancelled-before-input: the fill was cut short before any input reached the page',
@@ -343,7 +344,7 @@ describe('WebPlatformAdapter compound behaviors', () => {
         { remainingStepMs: 2_500 },
       )
 
-      expect(calls).toEqual(['evaluate', 'inputValue', 'getAttr:type', 'focus'])
+      expect(calls).toEqual(['evaluate', 'inputValue', 'focus'])
       expect(locator.press).not.toHaveBeenCalled()
       expect(locator.pressSequentially).not.toHaveBeenCalled()
       expect(result.success).toBe(false)
@@ -363,7 +364,7 @@ describe('WebPlatformAdapter compound behaviors', () => {
         { remainingStepMs: 2_500 },
       )
 
-      expect(calls).toEqual(['evaluate', 'getAttr:type', 'fill:hello'])
+      expect(calls).toEqual(['evaluate', 'fill:hello'])
       expect(locator.inputValue).not.toHaveBeenCalled()
       expect(locator.press).not.toHaveBeenCalled()
       expect(result.success).toBe(false)
@@ -438,7 +439,6 @@ describe('WebPlatformAdapter compound behaviors', () => {
 
       const signalled = expect.objectContaining({ signal: controller.signal })
       expect(locator.inputValue).toHaveBeenCalledWith(signalled)
-      expect(locator.getAttribute).toHaveBeenCalledWith('type', signalled)
       expect(locator.focus).toHaveBeenCalledWith(signalled)
       expect(locator.press).toHaveBeenCalledWith('End', signalled)
       expect(locator.pressSequentially).toHaveBeenCalledWith('', signalled)
@@ -456,7 +456,7 @@ describe('WebPlatformAdapter compound behaviors', () => {
         { abortSignal: controller.signal },
       )
 
-      expect(calls).toEqual(['evaluate', 'getAttr:type', 'fill', 'witness'])
+      expect(calls).toEqual(['evaluate', 'fill', 'witness'])
       expect(result).toEqual({
         success: false,
         error: 'cancelled-before-input: the fill was cut short before any input reached the page',
@@ -477,7 +477,7 @@ describe('WebPlatformAdapter compound behaviors', () => {
       )
 
       expect(calls).toEqual([
-        'evaluate', 'inputValue', 'getAttr:type', 'focus', 'press:End', 'pressSequentially', 'witness',
+        'evaluate', 'inputValue', 'focus', 'press:End', 'pressSequentially', 'witness',
       ])
       expect(result).toEqual({
         success: false,
@@ -565,16 +565,20 @@ describe('WebPlatformAdapter compound behaviors', () => {
       })
     })
 
-    it('a password field records unverified with secure true and never the raw value', async () => {
+    it('a password input that reads back something else is a mismatch that names both values', async () => {
       const ref = await setupWithEmailField(adapter)
       typeAttrReturn = 'password'
-      inputValueReturn = 'sup3rSecret'
+      inputValueReturn = 'made-up-other-pw'
 
-      const result = await adapter.execute({ type: 'fill', ref, text: 'sup3rSecret', clearMode: 'replace', submit: false } as unknown as ExecAction)
+      const result = await adapter.execute({ type: 'fill', ref, text: 'made-up-typed-pw', clearMode: 'replace', submit: true } as unknown as ExecAction)
 
-      expect(result.success).toBe(true)
-      expect(result.metadata?.fillVerdict).toEqual({ verb: 'fill', verdict: 'unverified', secure: true })
-      expect(JSON.stringify(result)).not.toContain('sup3rSecret')
+      expect(result.success).toBe(false)
+      expect(result.error).toBe('field reads "made-up-other-pw" after typing "made-up-typed-pw" — re-observe and retry')
+      expect(result.metadata).toEqual({
+        fillReread: { expected: 'made-up-typed-pw', actual: 'made-up-other-pw' },
+        fillVerdict: { verb: 'fill', verdict: 'mismatch' },
+      })
+      expect(calls).not.toContain('press:Enter')
     })
   })
 

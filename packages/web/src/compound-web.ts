@@ -65,8 +65,6 @@ export async function runWebFillCompound(
   const isAppend = action.clearMode === 'append'
   // The prior value is read before any typing, because append expects prior plus typed.
   const prior = isAppend ? (await safeInputValue(locator, budget)) ?? '' : ''
-  // Secure detection is web-live: the ARIA snapshot carries no input type.
-  const secure = (await locator.getAttribute('type', budget.read() ?? spent(budget))) === 'password'
 
   // Append focuses rather than clicks: a click would wait on a field its own label covers.
   if (isAppend) {
@@ -85,17 +83,13 @@ export async function runWebFillCompound(
     return { success: true, ...box, metadata: { fillVerdict: { verb: 'fill', verdict: 'unverified' } } }
   }
 
-  const verdict = compareFillReread({ expected, actual, secure })
+  const verdict = compareFillReread({ expected, actual, secure: false })
   if (verdict.ok && action.submit) {
     await locator.press('Enter', budget.next() ?? spent(budget))
   }
   const metadata = {
     ...(verdict.meta ? { fillReread: verdict.meta } : {}),
-    fillVerdict: {
-      verb: 'fill',
-      verdict: verdict.verdict,
-      ...(verdict.secure ? { secure: true } : {}),
-    },
+    fillVerdict: { verb: 'fill', verdict: verdict.verdict },
   }
   return verdict.ok
     ? { success: true, ...box, metadata }

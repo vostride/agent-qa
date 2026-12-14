@@ -124,6 +124,23 @@ describe("a password field's value through the adapter and the session", () => {
     expect(one(observation.state.elements, 'textbox', 'Token').value).toBe('[secret:API_TOKEN]')
     expect(JSON.stringify(observation)).not.toContain(TYPED['#token'])
   })
+
+  it('a fill of a password field reads back what it typed and records it as exact, with the value in its record', async () => {
+    const web = await openPage()
+    const field = one((await web.observe()).elements, 'textbox', 'Empty')
+
+    const filled = await web.execute({
+      type: 'fill',
+      ref: field.ref!,
+      text: FILLED_LATER,
+      clearMode: 'replace',
+      submit: false,
+    })
+
+    expect(filled.success).toBe(true)
+    expect(filled.metadata?.fillVerdict).toEqual({ verb: 'fill', verdict: 'exact' })
+    expect(filled.metadata?.fillReread).toEqual({ expected: FILLED_LATER, actual: FILLED_LATER })
+  })
 })
 
 describe("a password field's line in the tree", () => {
