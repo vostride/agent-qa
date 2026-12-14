@@ -1,0 +1,258 @@
+import type {
+  BoundingBox,
+  ImageComparison,
+  ObservedNode,
+  Point,
+  Viewport,
+} from '@vostride/agent-qa-schema'
+
+import { withAbort } from '../abort.js'
+import type { PlatformAdapter, ShotCapture, ShotCaptureRequest } from '../adapter/platform.js'
+import { imageSizeOf } from '../image-size.js'
+import { redactSecretValue, type SecretRedactorPort } from '../secrets.js'
+import type { CtrlInputTransform, CtrlObservation } from './status.js'
+
+export const DEFAULT_SHOT_MAX_SIDE = 8_000
+
+export interface CtrlShotRequest {
+  observationId: string
+  target: 'viewport' | 'full-page' | { ref: string }
+  maxSide?: number
+  signal?: AbortSignal
+  secretRedactor?: SecretRedactorPort
+}
+
+interface ShotTransform extends CtrlInputTransform {
+  scroll?: Point
+  frameOffsets?: readonly Point[]
+}
+
+interface CapturedImage {
+  image: Buffer
+  capturedAt: number
+  covers: BoundingBox
+  whole: Viewport
+  transform?: ShotTransform
+  pageSaw: 'nothing' | 'resize-event' | 'not-reported'
+  imageComparison?: ImageComparison
+}
+
+export type CtrlShotResult =
+  | (CapturedImage & {
+      kind: 'taken'
+      observationId: string
+      latest: boolean
+      target: CtrlShotRequest['target']
+      partial: boolean
+      transform: ShotTransform
+    })
+  | {
+      kind: 'refused'
+      reason:
+        | 'observation-not-retained'
+        | 'unsupported'
+        | 'ref-not-found'
+        | 'box-unknown'
+        | 'bound-invalid'
+      sentence: string
+    }
+  | { kind: 'not-taken'; reason: 'capture-failed' | 'cancelled' | 'size-unknown' }
+
+type Tree = Pick<CtrlObservation, 'state' | 'frames'>
+
+export function compareImage(
+  { state, frames }: Tree,
+  after: NonNullable<ShotCapture['after']>,
+): ImageComparison {
+  const { scroll, viewportWidth, viewportHeight } = state.metadata
+  const generation = frames?.[0]?.generation
+  const comparison: ImageComparison = { differs: [], notCompared: [] }
+  if (generation === undefined || after.generation === undefined) {
+    comparison.notCompared.push('document')
+  } else if (generation !== after.generation) {
+    comparison.differs.push('document')
+  }
+  if (scroll.offsetX !== after.scrollX || scroll.offsetY !== after.scrollY) {
+    comparison.differs.push('scroll')
+  }
+  if (viewportWidth !== after.viewportWidth || viewportHeight !== after.viewportHeight) {
+    comparison.differs.push('viewport')
+  }
+  return comparison
+}
+
+function transformOf(
+  request: ShotCaptureRequest,
+  covers: BoundingBox,
+  { state }: Tree,
+): ShotTransform {
+  const { coordSpace, scroll } = state.metadata
+  const unit = { coordSpace, scaleX: 1, scaleY: 1, offsetX: 0, offsetY: 0 }
+  if (request.target === 'viewport') return unit
+  const origin = request.target === 'element' ? covers : { x: 0, y: 0 }
+  return {
+    ...unit,
+    offsetX: origin.x - scroll.offsetX,
+    offsetY: origin.y - scroll.offsetY,
+    scroll: { x: scroll.offsetX, y: scroll.offsetY },
+    ...(request.target === 'element' ? { frameOffsets: request.frameOffsets } : {}),
+  }
+}
+
+// An observe can keep an image of unknown size. A requested shot needs its transform.
+export async function captureImage(
+  adapter: PlatformAdapter,
+  request: ShotCaptureRequest,
+  tree: Tree,
+  signal?: AbortSignal,
+): Promise<CapturedImage | undefined> {
+  if (signal?.aborted) return undefined
+  if (adapter.captureShot) {
+    let capture: ShotCapture | undefined
+    try {
+      capture = await withAbort(adapter.captureShot(request), signal)
+    } catch {
+      return undefined
+    }
+    if (!capture) return undefined
+    const { image, covers, whole, resizeEventSent, after } = capture
+    return {
+      image,
+      capturedAt: Date.now(),
+      covers,
+      whole,
+      transform: transformOf(request, covers, tree),
+      pageSaw: resizeEventSent ? 'resize-event' : 'nothing',
+      ...(after ? { imageComparison: compareImage(tree, after) } : {}),
+    }
+  }
+
+  if (request.target !== 'viewport' || !adapter.screenshot) return undefined
+  let image: Buffer | undefined
+  try {
+    image = await withAbort(adapter.screenshot(), signal)
+  } catch {
+    return undefined
+  }
+  if (!image) return undefined
+  const { coordSpace, scroll, viewportWidth, viewportHeight } = tree.state.metadata
+  const whole = { width: viewportWidth, height: viewportHeight }
+  const captured: CapturedImage = {
+    image,
+    capturedAt: Date.now(),
+    covers: { x: scroll.offsetX, y: scroll.offsetY, ...whole },
+    whole,
+    pageSaw: 'not-reported',
+  }
+  const { width, height } = imageSizeOf(image)
+  if (width && height) {
+    captured.transform = {
+      coordSpace,
+      scaleX: viewportWidth / width,
+      scaleY: viewportHeight / height,
+      offsetX: 0,
+      offsetY: 0,
+    }
+  }
+  return captured
+}
+
+// Check insets on the way back up, so an unread sibling cannot prevent a clip.
+function frameOffsetsFor(
+  nodes: readonly (ObservedNode | string)[],
+  index: number,
+): Point[] | undefined {
+  for (const node of nodes) {
+    if (typeof node === 'string') continue
+    if (node.elementIndex === index) return []
+    if (!node.children) continue
+    const inner = frameOffsetsFor(node.children, index)
+    if (!inner) continue
+    if (node.role !== 'iframe') return inner
+    const { box, read } = node
+    if (!box || !read?.inset) return undefined
+    return [{ x: box.x + read.inset.x, y: box.y + read.inset.y }, ...inner]
+  }
+}
+
+function prepareShot(
+  adapter: PlatformAdapter,
+  { id, state, fullTree, viewport }: CtrlObservation,
+  { target, maxSide = DEFAULT_SHOT_MAX_SIDE, secretRedactor }: CtrlShotRequest,
+): ShotCaptureRequest | Extract<CtrlShotResult, { kind: 'refused' }> {
+  if (!Number.isFinite(maxSide) || maxSide <= 0) {
+    return {
+      kind: 'refused',
+      reason: 'bound-invalid',
+      sentence: "A screenshot's bound is a number above zero. Nothing was captured.",
+    }
+  }
+  if (target === 'viewport') return { target, maxSide }
+  if (!adapter.captureShot) {
+    return {
+      kind: 'refused',
+      reason: 'unsupported',
+      sentence: 'This adapter takes viewport screenshots only. Nothing was captured.',
+    }
+  }
+  const { offsetX, offsetY, contentWidth, contentHeight } = state.metadata.scroll
+  if (target === 'full-page') {
+    return { target, maxSide, content: { width: contentWidth, height: contentHeight } }
+  }
+  const index = state.elements.findIndex((element) => element.ref === target.ref)
+  if (index === -1) {
+    const ref = redactSecretValue(target.ref, secretRedactor)
+    const source = redactSecretValue(id, secretRedactor)
+    return {
+      kind: 'refused',
+      reason: 'ref-not-found',
+      sentence: `Ref ${ref} is not in observation ${source}. Nothing was read.`,
+    }
+  }
+  const box = state.elements[index].bounds
+  const frameOffsets = fullTree ? frameOffsetsFor(fullTree, index) : []
+  if (!box || !frameOffsets) {
+    const ref = redactSecretValue(target.ref, secretRedactor)
+    const source = redactSecretValue(id, secretRedactor)
+    return {
+      kind: 'refused',
+      reason: 'box-unknown',
+      sentence:
+        `Ref ${ref} has no box in observation ${source}, so it cannot be clipped. ` +
+        'Nothing was captured.',
+    }
+  }
+  return {
+    target: 'element',
+    maxSide,
+    box,
+    frameOffsets,
+    scroll: { x: offsetX, y: offsetY },
+    viewport,
+  }
+}
+
+export async function takeShot(
+  adapter: PlatformAdapter,
+  observation: CtrlObservation,
+  request: CtrlShotRequest,
+  latest: boolean,
+): Promise<CtrlShotResult> {
+  const prepared = prepareShot(adapter, observation, request)
+  if ('kind' in prepared) return prepared
+  const captured = await captureImage(adapter, prepared, observation, request.signal)
+  if (!captured) {
+    return { kind: 'not-taken', reason: request.signal?.aborted ? 'cancelled' : 'capture-failed' }
+  }
+  const { transform, covers, whole } = captured
+  if (!transform) return { kind: 'not-taken', reason: 'size-unknown' }
+  return {
+    kind: 'taken',
+    observationId: observation.id,
+    latest,
+    target: request.target,
+    ...captured,
+    transform,
+    partial: covers.width < whole.width || covers.height < whole.height,
+  }
+}

@@ -142,10 +142,6 @@ function loggedSession(inner: CtrlSession, log: string[]): CtrlSession {
       log.push('observe')
       return inner.observe(options)
     },
-    async screenshot(options) {
-      log.push('screenshot')
-      return inner.screenshot(options)
-    },
     get operationCaptureSupport() {
       return inner.operationCaptureSupport
     },
