@@ -69,6 +69,25 @@ export function persistAriaEvidence(
   if (evidence.stateBefore.tree.length === 0) {
     return { kind: 'aria', state: 'absent', reason: 'empty' }
   }
+  return persistAriaTree(evidence.stateBefore.tree, secretRedactor, store)
+}
+
+export function fullFrameSaver(
+  store: EvidenceArtifactStorePort | undefined,
+  secretRedactor: SecretRedactorPort | undefined,
+) {
+  if (!store?.persistEvidenceDocument) return undefined
+  return ({ tree }: { tree: string }) => {
+    const entry = persistAriaTree(tree, secretRedactor, store)
+    return entry.state === 'present' ? { id: entry.ref.id } : undefined
+  }
+}
+
+function persistAriaTree(
+  tree: string,
+  secretRedactor: SecretRedactorPort | undefined,
+  store: EvidenceArtifactStorePort | undefined,
+): AriaEvidenceEntry {
   try {
     if (!secretRedactor || !store?.persistEvidenceDocument) {
       return { kind: 'aria', state: 'absent', reason: 'failed' }
@@ -76,7 +95,7 @@ export function persistAriaEvidence(
     const ref = EvidenceArtifactRefSchema.parse(store.persistEvidenceDocument({
       schemaVersion: RUN_EVIDENCE_DOCUMENT_SCHEMA_VERSION,
       kind: 'aria',
-      tree: redactSecretValue(evidence.stateBefore.tree, secretRedactor),
+      tree: redactSecretValue(tree, secretRedactor),
     }))
     if (!ref.id.startsWith('aria-state:')) {
       return { kind: 'aria', state: 'absent', reason: 'failed' }
