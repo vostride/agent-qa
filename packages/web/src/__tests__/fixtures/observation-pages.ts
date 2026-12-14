@@ -81,3 +81,14 @@ export const TALL_IFRAME_PAGE = html(`
     <button>Near</button>
     <div style='height:1000px'></div>
     <button>Clipped</button>"></iframe>`)
+
+// A field, a checkbox, a paragraph the page replaces, a second tab and room to scroll.
+export const CHANGING_PAGE = html(`
+  <input aria-label="City">
+  <input type="checkbox" aria-label="Gift wrap">
+  <p id="status">Awaiting review</p>
+  <button onclick="document.getElementById('status').textContent = 'Ready to ship'">
+    Update status
+  </button>
+  <a target="_blank" href="about:blank">Open receipt</a>
+  <div style="height:2000px"></div>`)
