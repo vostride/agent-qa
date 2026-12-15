@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ObservedNode, Point } from '@vostride/agent-qa-schema'
 
-import type { ShotCapture, ShotCaptureRequest } from '../../adapter/platform.js'
+import type { ShotCapture, ShotCaptureRequest, WindowMeasurements } from '../../adapter/platform.js'
 import { buildScreenState } from '../../screen-builder.js'
 import { SecretRedactor, SecretStore } from '../../secrets.js'
 import { makeScreenState } from '../../testing/screen-fixtures.js'
@@ -379,12 +379,30 @@ describe('a capture that cannot finish', () => {
 })
 
 describe('the page after the image compared with the named tree', () => {
-  const same = {
-    generation: 4,
-    scrollX: 30,
-    scrollY: 170,
-    viewportWidth: 800,
-    viewportHeight: 600,
+  const dimensions = { viewportWidth: viewport.width, viewportHeight: viewport.height }
+  const measured = { scrollX: scroll.x, scrollY: scroll.y, ...dimensions }
+  const same = { generation: 4, ...measured }
+  const origin = { scrollX: 0, scrollY: 0, ...dimensions }
+  const { state: atTop } = buildScreenState({
+    platform: 'web',
+    nodes: [],
+    viewport,
+    scroll: { ...web.metadata.scroll, offsetX: 0, offsetY: 0 },
+    coordSpace: 'viewport',
+    timestamp: 1,
+  })
+
+  async function compareShot(measured: WindowMeasurements | undefined, after = same, state = web) {
+    const { session, fake } = webSession({ ...viewportShot, after }, [state])
+    fake.adapter.observationFactsOf = () => ({
+      reader: 'aria-snapshot',
+      frames: [{ key: '', read: 'read', generation: 4 }],
+      ...(measured ? { measured } : {}),
+    })
+    const { id } = await session.observe()
+    const result = await session.screenshot({ observationId: id, target: 'viewport' })
+    if (result.kind !== 'taken') throw new Error(result.reason)
+    return result.imageComparison
   }
 
   it.each([
@@ -402,6 +420,7 @@ describe('the page after the image compared with the named tree', () => {
     fake.adapter.observationFactsOf = () => ({
       reader: 'aria-snapshot',
       frames: [{ key: '', read: 'read', generation: 4 }],
+      measured,
     })
     const { id } = await session.observe()
 
@@ -411,12 +430,58 @@ describe('the page after the image compared with the named tree', () => {
     })
   })
 
+  it.each([
+    { missing: 'scrollX', pair: 'scroll', other: 'viewport' },
+    { missing: 'scrollY', pair: 'scroll', other: 'viewport' },
+    { missing: 'viewportWidth', pair: 'viewport', other: 'scroll' },
+    { missing: 'viewportHeight', pair: 'viewport', other: 'scroll' },
+  ] as const)(
+    "lists a pair as not compared when the tree's own read lacks one of its numbers ($missing)",
+    async ({ missing, pair, other }) => {
+      const partial: WindowMeasurements = { ...measured }
+      delete partial[missing]
+      const comparison = await compareShot(partial, {
+        generation: 5,
+        scrollX: 31,
+        scrollY: 171,
+        viewportWidth: 801,
+        viewportHeight: 601,
+      })
+
+      expect(comparison).toStrictEqual({ differs: ['document', other], notCompared: [pair] })
+    },
+  )
+
+  it('compares neither pair when the adapter reports no measurements', async () => {
+    expect(await compareShot(undefined)).toStrictEqual({
+      differs: [],
+      notCompared: ['scroll', 'viewport'],
+    })
+  })
+
+  it('compares a scroll of zero that both reads gave', async () => {
+    const comparison = await compareShot(origin, { ...same, ...origin }, atTop)
+    expect(comparison).toStrictEqual({ differs: [], notCompared: [] })
+  })
+
+  it('does not take a defaulted offset for a reading', async () => {
+    const comparison = await compareShot(dimensions, { ...same, ...origin }, atTop)
+    expect(comparison).toStrictEqual({ differs: [], notCompared: ['scroll'] })
+  })
+
+  it('compares what was measured where it differs from the state', async () => {
+    const read = { ...origin, viewportWidth: 640, viewportHeight: 480 }
+    const comparison = await compareShot(read, { ...same, ...read })
+    expect(comparison).toStrictEqual({ differs: [], notCompared: [] })
+  })
+
   it('flags the document when either read lacks its generation', async () => {
     for (const missing of ['tree', 'image']) {
       const after = { ...same, generation: missing === 'image' ? undefined : 4 }
       const { session, fake } = webSession({ ...viewportShot, after })
       fake.adapter.observationFactsOf = () => ({
         reader: 'aria-snapshot',
+        measured,
         frames: [
           { key: '', read: 'read', generation: missing === 'tree' ? undefined : 4 },
           { key: 'child', read: 'read', generation: 4 },

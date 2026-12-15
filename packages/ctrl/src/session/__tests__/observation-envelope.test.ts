@@ -231,13 +231,14 @@ const shot: ShotCapture = {
   whole: viewport,
   resizeEventSent: false,
 }
-const after = {
-  generation: 42,
-  scrollX: 0,
-  scrollY: 0,
+const measured = {
+  scrollX: web.metadata.scroll.offsetX,
+  scrollY: web.metadata.scroll.offsetY,
   viewportWidth: viewport.width,
   viewportHeight: viewport.height,
 }
+const measuredFacts = { ...facts, measured }
+const after = { generation: 42, ...measured }
 const unit = { coordSpace: 'viewport', scaleX: 1, scaleY: 1, offsetX: 0, offsetY: 0 }
 
 it('retains the tree and viewport shot together under one observation id', async () => {
@@ -250,7 +251,7 @@ it('retains the tree and viewport shot together under one observation id', async
       return { ...shot, after }
     },
   })
-  adapter.observationFactsOf = (state) => (state === web ? facts : undefined)
+  adapter.observationFactsOf = (state) => (state === web ? measuredFacts : undefined)
   const session = createCtrlSession(adapter)
 
   const observation = await session.observe({ screenshot: true })
@@ -266,6 +267,27 @@ it('retains the tree and viewport shot together under one observation id', async
   expect((await session.observe()).id).toBe('o2')
 })
 
+it(
+  'lists the scroll as not compared on an observe whose own scroll read gave nothing',
+  async () => {
+    const { adapter } = makeFakeAdapter({
+      observeResults: [web],
+      captureShot: async () => ({ ...shot, after }),
+    })
+    adapter.observationFactsOf = () => ({
+      ...facts,
+      measured: { viewportWidth: viewport.width, viewportHeight: viewport.height },
+    })
+    const session = createCtrlSession(adapter)
+    const observation = await session.observe({ screenshot: true })
+    const result = await session.screenshot({ observationId: observation.id, target: 'viewport' })
+
+    expect(observation.imageComparison).toStrictEqual({ differs: [], notCompared: ['scroll'] })
+    if (result.kind !== 'taken') throw new Error(result.reason)
+    expect(result.imageComparison).toStrictEqual(observation.imageComparison)
+  },
+)
+
 it.each([
   { fact: 'scroll', change: { scrollY: 20 } },
   { fact: 'viewport', change: { viewportWidth: 800 } },
@@ -275,7 +297,7 @@ it.each([
     observeResults: [web],
     captureShot: async () => ({ ...shot, after: { ...after, ...change } }),
   })
-  adapter.observationFactsOf = () => facts
+  adapter.observationFactsOf = () => measuredFacts
 
   const observation = await createCtrlSession(adapter).observe({ screenshot: true })
 
@@ -294,7 +316,7 @@ it.each(['tree', 'image'])(
       }),
     })
     adapter.observationFactsOf = () =>
-      source === 'image' ? facts : { reader: facts.reader, frames: [{ key: '', read: 'read' }] }
+      source === 'image' ? measuredFacts : { ...measuredFacts, frames: [{ key: '', read: 'read' }] }
 
     const observation = await createCtrlSession(adapter).observe({ screenshot: true })
 
@@ -319,7 +341,7 @@ it('reports incomplete scroll and viewport readings separately from a changed do
       after: { generation: 43, scrollX: 0, viewportHeight: viewport.height },
     }),
   })
-  adapter.observationFactsOf = () => facts
+  adapter.observationFactsOf = () => measuredFacts
 
   const observation = await createCtrlSession(adapter).observe({ screenshot: true })
 
@@ -389,7 +411,7 @@ it('compares the fresh image returned with a stale binding', async () => {
     observeResults: [web],
     captureShot: async () => ({ ...shot, after: { ...after, scrollX: 12 } }),
   })
-  adapter.observationFactsOf = () => facts
+  adapter.observationFactsOf = () => measuredFacts
   const session = createCtrlSession(adapter)
   const refusal = await session.dispatch({ type: 'click', ref: asRef('e9') } as Action, {
     decidedBy: 'caller',

@@ -51,6 +51,7 @@ async function run({
   adapter.observationFactsOf = () => ({
     reader: 'aria-snapshot',
     frames: [{ key: '', read: 'read', generation: 1 }],
+    measured: { scrollX: 0, scrollY: 0, viewportWidth, viewportHeight },
   })
   let shot = 0
   adapter.captureShot = async () => {
