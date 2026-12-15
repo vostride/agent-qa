@@ -60,7 +60,7 @@ export type CtrlShotResult =
 
 type Tree = Pick<CtrlObservation, 'state' | 'frames'>
 
-export function compareImage(
+function compareImage(
   { state, frames }: Tree,
   after: NonNullable<ShotCapture['after']>,
 ): ImageComparison {

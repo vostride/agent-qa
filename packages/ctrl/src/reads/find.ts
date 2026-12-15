@@ -25,7 +25,7 @@ export interface CtrlFindQuery {
   secretRedactor?: SecretRedactorPort
 }
 
-export interface CtrlFindMatch {
+interface CtrlFindMatch {
   line: string
   containers: readonly string[]
   inViewport: boolean
