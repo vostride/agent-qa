@@ -97,18 +97,21 @@ function compareImage(
 
 function transformOf(
   request: ShotCaptureRequest,
-  covers: BoundingBox,
+  { covers, after }: ShotCapture,
   { state }: Tree,
 ): ShotTransform {
   const { coordSpace, scroll } = state.metadata
   const unit = { coordSpace, scaleX: 1, scaleY: 1, offsetX: 0, offsetY: 0 }
   if (request.target === 'viewport') return unit
-  const origin = request.target === 'element' ? covers : { x: 0, y: 0 }
+  const { x, y } =
+    after?.scrollX !== undefined && after.scrollY !== undefined
+      ? { x: after.scrollX, y: after.scrollY }
+      : { x: scroll.offsetX, y: scroll.offsetY }
   return {
     ...unit,
-    offsetX: origin.x - scroll.offsetX,
-    offsetY: origin.y - scroll.offsetY,
-    scroll: { x: scroll.offsetX, y: scroll.offsetY },
+    offsetX: covers.x - x,
+    offsetY: covers.y - y,
+    scroll: { x, y },
     ...(request.target === 'element' ? { frameOffsets: request.frameOffsets } : {}),
   }
 }
@@ -135,7 +138,7 @@ export async function captureImage(
       capturedAt: Date.now(),
       covers,
       whole,
-      transform: transformOf(request, covers, tree),
+      transform: transformOf(request, capture, tree),
       pageSaw: resizeEventSent ? 'resize-event' : 'nothing',
       ...(after ? { imageComparison: compareImage(tree, after) } : {}),
     }
