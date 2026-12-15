@@ -3,6 +3,7 @@ import type { Page } from 'playwright-core'
 import { createCtrlSession } from '@vostride/agent-qa-ctrl'
 import { imageSizeOf } from '@vostride/agent-qa-ctrl/adapter'
 import { WebPlatformAdapter } from '../adapter.js'
+import { readCentreColour, readShotPage, scrollShotPage } from '../page/__tests__/shot-page.js'
 import {
   BORDERLESS_IFRAME_PAGE,
   PADDED_IFRAME_PAGE,
@@ -18,37 +19,10 @@ afterEach(async () => {
   adapter = undefined
 }, 60_000)
 
-function pageState(page: Page) {
-  return page.evaluate(async () => {
-    const win = globalThis as unknown as {
-      requestAnimationFrame(callback: () => void): void
-      scrollX: number
-      scrollY: number
-      resizeEvents: number
-      scrollEvents: number
-    }
-    // Scroll and resize events queued by the browser run before the next frame.
-    await new Promise<void>((resolve) => win.requestAnimationFrame(resolve))
-    const { scrollX, scrollY, resizeEvents, scrollEvents } = win
-    return { scrollX, scrollY, resizeEvents, scrollEvents }
-  })
-}
-
 async function centreColour(page: Page, image: Buffer) {
   const blank = await page.context().newPage()
   try {
-    return await blank.evaluate(async (bytes) => {
-      const { document } = globalThis as any
-      const img = document.createElement('img')
-      img.src = 'data:image/png;base64,' + bytes
-      await img.decode()
-      const canvas = document.createElement('canvas')
-      canvas.width = img.width
-      canvas.height = img.height
-      const context = canvas.getContext('2d')
-      context.drawImage(img, 0, 0)
-      return [...context.getImageData(img.width / 2, img.height / 2, 1, 1).data]
-    }, image.toString('base64'))
+    return await blank.evaluate(readCentreColour, image.toString('base64'))
   } finally {
     await blank.close()
   }
@@ -66,12 +40,7 @@ async function observe(html: string, scrollY = 0) {
   adapter = web
   const page = web.getPage()!
   await page.setContent(html)
-  if (scrollY) {
-    await page.evaluate((y) => {
-      const win = globalThis as unknown as { scrollTo(x: number, y: number): void }
-      win.scrollTo(0, y)
-    }, scrollY)
-  }
+  if (scrollY) await page.evaluate(scrollShotPage, scrollY)
   const session = createCtrlSession(web)
   const { id: observationId, state } = await session.observe()
 
@@ -86,11 +55,11 @@ async function observe(html: string, scrollY = 0) {
     resizeEvents: 0 | 1,
     maxSide?: number,
   ) {
-    const before = await pageState(page)
+    const before = await page.evaluate(readShotPage)
     expect(before).toMatchObject({ scrollX: 0, scrollY })
     const result = await session.screenshot({ observationId, target, maxSide })
     if (result.kind !== 'taken') throw new Error(result.reason)
-    expect(await pageState(page)).toEqual({
+    expect(await page.evaluate(readShotPage)).toEqual({
       ...before,
       resizeEvents: before.resizeEvents + resizeEvents,
     })
