@@ -533,13 +533,13 @@ export class EvidenceRecorder {
     this.limitStop = evidence
   }
 
-  // Fields arrive masked and bounded; a later judgment of the step replaces an earlier one.
-  recordConditionVerdicts(evidence: ConditionVerdictsEvidence): void {
+  // A later judgment replaces the masked, bounded verdicts and their observation together.
+  recordConditionVerdicts(
+    evidence: ConditionVerdictsEvidence,
+    observation?: ObservationEvidence,
+  ): void {
     this.conditionVerdicts = evidence
-  }
-
-  recordVerifiedObservation(evidence: ObservationEvidence): void {
-    this.verifiedObservation = evidence
+    this.verifiedObservation = observation
   }
 
   /** Record whether the step's platform could capture each operation. */

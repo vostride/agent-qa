@@ -20,13 +20,13 @@ async function run({
   stale = false,
   rejectFirst = false,
   shots = [],
-  failEndingObserve = false,
+  failObserveAt,
 }: {
   plans?: ReturnType<typeof makeActionPlan>[]
   stale?: boolean
   rejectFirst?: boolean
   shots?: ('match' | 'scroll' | 'unknown-document')[]
-  failEndingObserve?: boolean
+  failObserveAt?: number
 } = {}) {
   const adapter = makeAdapter({
     executeResults: stale
@@ -43,7 +43,7 @@ async function run({
   let observes = 0
   adapter.observe = async () => {
     observes++
-    if (failEndingObserve && observes > 1) throw new Error('Screen unavailable')
+    if (observes === failObserveAt) throw new Error('Screen unavailable')
     return makeScreenState({ url: `https://example.test/${observes}` })
   }
   const { viewportWidth, viewportHeight } = makeScreenState().metadata
@@ -123,6 +123,7 @@ async function run({
 
 const twoTurns = [makeActionPlan({ stepComplete: false }), makeActionPlan()]
 const giveUp = [makeActionPlan({ stepComplete: false, stepFailed: true })]
+const completeThenGiveUp = [makeActionPlan(), ...giveUp]
 
 it('names each planning observation and the one behind the final tree and image', async () => {
   const { evidence, entries } = await run({ plans: twoTurns })
@@ -156,10 +157,39 @@ it('replaces the rejected judgment and its mismatch with the accepted one', asyn
 })
 
 it('omits the verified observation when an ending cannot observe a screen', async () => {
-  const { evidence } = await run({ plans: giveUp, failEndingObserve: true })
+  const { evidence } = await run({ plans: giveUp, failObserveAt: 2 })
   expect(evidence.conditionVerdicts?.ending).toBe('give-up')
   expect('verifiedObservation' in evidence).toBe(false)
 })
+
+it(
+  'names no verified observation when a give-up after a rejected completion cannot observe its screen',
+  async () => {
+    const { evidence } = await run({
+      plans: completeThenGiveUp,
+      rejectFirst: true,
+      shots: ['match', 'scroll'],
+      failObserveAt: 4,
+    })
+    expect(evidence.conditionVerdicts?.ending).toBe('give-up')
+    const observed = JSON.stringify(evidence.verifiedObservation)
+    expect('verifiedObservation' in evidence, observed).toBe(false)
+  },
+)
+
+it(
+  "names the ending's observation when a give-up after a rejected completion observes its screen",
+  async () => {
+    const { evidence, entries } = await run({
+      plans: completeThenGiveUp,
+      rejectFirst: true,
+      shots: ['match', 'scroll'],
+    })
+    expect(evidence.conditionVerdicts?.ending).toBe('give-up')
+    expect(entries.map((entry) => entry.for)).toEqual(['plan', 'verify', 'plan', 'ending'])
+    expect(evidence.verifiedObservation).toStrictEqual({ id: entries[3].id })
+  },
+)
 
 it('records a mismatch without another observe or a different verdict', async () => {
   const control = await run()
