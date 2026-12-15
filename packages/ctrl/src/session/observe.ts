@@ -25,7 +25,7 @@ export async function observe(
     deadline: options.deadline ?? 0,
     signal: options.signal,
   })
-  // The adapter keys its tree and frame facts on the state settle returned, before masking.
+  // The adapter keys its tree and observation facts on the state settle returned, before masking.
   const fullTree = adapter.fullTreeOf?.(settled.state)
   const facts = adapter.observationFactsOf?.(settled.state)
   const captured = options.screenshot
@@ -41,6 +41,7 @@ export async function observe(
     hash: settled.hash,
     settled: settled.settled,
     ...(facts !== undefined ? { reader: facts.reader, frames: facts.frames } : {}),
+    ...(facts?.measured !== undefined ? { measured: facts.measured } : {}),
     ...(captured ? { screenshot: captured.image, imageCapturedAt: captured.capturedAt } : {}),
     ...(captured?.transform ? { transform: captured.transform } : {}),
     ...(captured?.imageComparison ? { imageComparison: captured.imageComparison } : {}),

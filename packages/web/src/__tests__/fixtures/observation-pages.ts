@@ -113,6 +113,11 @@ export const TALL_IFRAME_PAGE = html(`
     <div style='height:1000px'></div>
     <button>Clipped</button>"></iframe>`)
 
+// A single fixed button stays in place while the 1,400 px page scrolls.
+export const FIXED_BUTTON_PAGE = html(`
+  <style>body { margin: 0; height: 1400px }</style>
+  <button style="position: fixed; top: 40px; left: 40px">Save</button>`)
+
 // A field, a checkbox, a paragraph the page replaces, a second tab and room to scroll.
 export const CHANGING_PAGE = html(`
   <input aria-label="City">

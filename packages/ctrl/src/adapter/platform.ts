@@ -95,10 +95,18 @@ export interface ObservedFrameFacts {
   readonly busyRegions?: number
 }
 
+export interface WindowMeasurements {
+  scrollX?: number
+  scrollY?: number
+  viewportWidth?: number
+  viewportHeight?: number
+}
+
 export interface ObservationFacts {
   readonly reader: string
   // Main frame first.
   readonly frames: readonly ObservedFrameFacts[]
+  readonly measured?: WindowMeasurements
 }
 
 export type ShotCaptureRequest =
@@ -121,13 +129,7 @@ export interface ShotCapture {
   whole: Viewport
   resizeEventSent: boolean
   // A read can succeed while an individual page value is missing or not finite.
-  after?: {
-    generation?: number
-    scrollX?: number
-    scrollY?: number
-    viewportWidth?: number
-    viewportHeight?: number
-  }
+  after?: WindowMeasurements & { generation?: number }
 }
 
 // `remainingStepMs` is set only when a step deadline is armed.
@@ -146,7 +148,7 @@ export interface PlatformAdapter<P extends Platform = Platform> {
   observe(): Promise<ScreenState>
   // The whole tree read for a state this adapter returned; absent means it keeps none.
   fullTreeOf?(state: ScreenState): readonly ObservedNode[] | undefined
-  // Absent means the adapter reports no reader or frame facts for its states.
+  // Absent means the adapter reports no reader, frame facts or window measurements.
   observationFactsOf?(state: ScreenState): ObservationFacts | undefined
   execute(action: ActionsFor<P>, options?: ExecuteOptions): Promise<ActionResult>
   screenshot?(): Promise<Buffer | undefined>

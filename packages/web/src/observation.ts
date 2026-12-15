@@ -1,6 +1,7 @@
 // The one place agent-qa takes an aria snapshot of a page: a second taker would replace
 // Playwright's ref map and unbind the refs an observation handed out.
 
+import type { WindowMeasurements } from '@vostride/agent-qa-ctrl/adapter'
 import type { Page } from 'playwright-core'
 import { finiteNumber, numberOr } from './coerce.js'
 import { readFrames } from './enrichment.js'
@@ -110,19 +111,30 @@ export async function recaptureTree(
 export async function captureWebScroll(page: Page): Promise<{
   viewport: { width: number; height: number }
   scroll: { offsetX: number; offsetY: number; contentWidth: number; contentHeight: number }
+  measured: WindowMeasurements
 }> {
   const fallbackViewport = page.viewportSize() ?? { width: 0, height: 0 }
   try {
     const raw: unknown = await page.evaluate(readWindowScroll)
     if (raw && typeof raw === 'object') {
+      const viewportWidth = finiteNumber(Reflect.get(raw, 'width'))
+      const viewportHeight = finiteNumber(Reflect.get(raw, 'height'))
+      const scrollX = finiteNumber(Reflect.get(raw, 'offsetX'))
+      const scrollY = finiteNumber(Reflect.get(raw, 'offsetY'))
       return {
+        measured: {
+          ...(scrollX !== undefined ? { scrollX } : {}),
+          ...(scrollY !== undefined ? { scrollY } : {}),
+          ...(viewportWidth !== undefined ? { viewportWidth } : {}),
+          ...(viewportHeight !== undefined ? { viewportHeight } : {}),
+        },
         viewport: {
-          width: numberOr(Reflect.get(raw, 'width'), fallbackViewport.width),
-          height: numberOr(Reflect.get(raw, 'height'), fallbackViewport.height),
+          width: viewportWidth ?? fallbackViewport.width,
+          height: viewportHeight ?? fallbackViewport.height,
         },
         scroll: {
-          offsetX: numberOr(Reflect.get(raw, 'offsetX'), 0),
-          offsetY: numberOr(Reflect.get(raw, 'offsetY'), 0),
+          offsetX: scrollX ?? 0,
+          offsetY: scrollY ?? 0,
           contentWidth: numberOr(Reflect.get(raw, 'contentWidth'), 0),
           contentHeight: numberOr(Reflect.get(raw, 'contentHeight'), 0),
         },
@@ -132,6 +144,7 @@ export async function captureWebScroll(page: Page): Promise<{
     // Scroll capture is best-effort — never block observation.
   }
   return {
+    measured: {},
     viewport: fallbackViewport,
     scroll: { offsetX: 0, offsetY: 0, contentWidth: 0, contentHeight: 0 },
   }
