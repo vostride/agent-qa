@@ -1,6 +1,6 @@
 import type { CtrlObservation } from './status.js'
 
-export const KEPT_AFTER_RELEASE = 1
+const KEPT_AFTER_RELEASE = 1
 
 export function createRetainedObservations() {
   const observations = new Map<string, CtrlObservation>()
