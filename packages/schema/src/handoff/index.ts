@@ -17,6 +17,7 @@ export type {
   InterpolatedVariable,
 } from './step-evidence'
 export type { VerifierVerdict, Decision } from './step-evidence'
+export type { ObservationEvidence } from './observation-evidence'
 export type { SubActionEvidence } from './sub-action-evidence'
 export { actedPair } from './sub-action-evidence'
 export type {

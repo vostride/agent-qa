@@ -8,6 +8,7 @@ import type { RecordedActionResult } from '../result/index'
 import type { ConditionVerdictsEvidence } from './condition-evidence'
 import type { LimitStopEvidence, StepLimitUsage } from './limit-evidence'
 import type { DeclaredModelProfile, ModelIdentity } from './model-call-profile'
+import type { ObservationEvidence } from './observation-evidence'
 import type { OperationCaptureAvailability } from './operation-evidence'
 import type { CycleEvidence, StagnationEvidence } from './progress-evidence'
 import type { SubActionEvidence } from './sub-action-evidence'
@@ -115,6 +116,8 @@ export interface StepEvidence {
   verifierVerdict: VerifierVerdict
   // Recorded beside the verdict so the widely built `VerifierVerdict` value stays unchanged.
   verifierIdentity?: ModelIdentity
+  // The observation the last judgment's tree and image came from.
+  verifiedObservation?: ObservationEvidence
   conditionVerdicts?: ConditionVerdictsEvidence
   planningFailure?: PlanningFailureEvidence
   stagnation?: StagnationEvidence

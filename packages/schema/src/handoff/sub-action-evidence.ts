@@ -4,6 +4,7 @@ import type { RecordedActionResult } from '../result/index'
 import type { ScreenState } from '../screen/screen-state'
 import type { GroundingEvidence } from '../screen/target-descriptor'
 import type { ModelCallRecord } from './model-call-profile'
+import type { ObservationEvidence } from './observation-evidence'
 import type { OperationEvidence } from './operation-evidence'
 import type { LocalEffectEvidence } from './progress-evidence'
 import type { ToolExchangeEvidence } from './tool-exchange'
@@ -12,6 +13,8 @@ export interface SubActionEvidence {
   plan: string
   plannedAction: Action
   stateBefore: ScreenState
+  // The observation this sub-action acted on, absent from older stored runs.
+  observation?: ObservationEvidence
   stateAfter?: ScreenState
   result: RecordedActionResult
   decisionScreenshotRef?: ArtifactRef

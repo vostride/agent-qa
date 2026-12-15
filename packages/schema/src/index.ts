@@ -515,6 +515,7 @@ export type {
   InterpolatedVariable,
   ModelCallRecord,
   ModelIdentity,
+  ObservationEvidence,
   PerTestAttempt,
   PerTestOutcome,
   PlanningFailureEvidence,
