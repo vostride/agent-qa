@@ -38,7 +38,14 @@ async function openPage() {
     })
   }
 
-  return { page, session, beforeImage }
+  function onWindowRead(replace: (evaluate: Page['evaluate']) => Promise<unknown>) {
+    const evaluate = page.evaluate.bind(page)
+    vi.spyOn(page, 'evaluate').mockImplementation((fn, arg) =>
+      Object.is(fn, readWindowScroll) ? replace(evaluate) : evaluate(fn, arg),
+    )
+  }
+
+  return { page, session, beforeImage, onWindowRead }
 }
 
 function scrollDown(page: Page) {
@@ -59,6 +66,26 @@ describe('an image and its tree on a real page', () => {
     expect(imageSizeOf(observation.screenshot!)).toEqual(viewport)
     expect(observation.imageComparison).toStrictEqual({ differs: [], notCompared: [] })
   })
+
+  it(
+    'lists the scroll and the viewport as not compared when the read beside the tree failed',
+    async () => {
+      const { session, onWindowRead } = await openPage()
+      onWindowRead(async () => {
+        throw new Error('Execution context was destroyed')
+      })
+
+      const observation = await session.observe({ screenshot: true })
+
+      expect(observation.state.tree).toContain('button "Far"')
+      expect(imageSizeOf(observation.screenshot!)).toEqual(viewport)
+      expect(observation.measured).toStrictEqual({})
+      expect(observation.imageComparison).toStrictEqual({
+        differs: [],
+        notCompared: ['scroll', 'viewport'],
+      })
+    },
+  )
 
   it('reports a scroll between the tree and the image', async () => {
     const { page, session, beforeImage } = await openPage()

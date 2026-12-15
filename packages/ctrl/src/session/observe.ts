@@ -25,14 +25,15 @@ export async function observe(
     deadline: options.deadline ?? 0,
     signal: options.signal,
   })
-  // The adapter keys its tree and observation facts on the state settle returned, before masking.
+  // Look up the tree and its measurements on the settled state before masking. The state's
+  // own scroll and viewport can include defaults for numbers the adapter could not read.
   const fullTree = adapter.fullTreeOf?.(settled.state)
   const facts = adapter.observationFactsOf?.(settled.state)
   const captured = options.screenshot
     ? await captureImage(
         adapter,
         { target: 'viewport', maxSide: DEFAULT_SHOT_MAX_SIDE },
-        { state: settled.state, frames: facts?.frames },
+        { state: settled.state, frames: facts?.frames, measured: facts?.measured },
         options.signal,
       )
     : undefined

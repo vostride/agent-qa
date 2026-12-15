@@ -58,13 +58,13 @@ export type CtrlShotResult =
     }
   | { kind: 'not-taken'; reason: 'capture-failed' | 'cancelled' | 'size-unknown' }
 
-type Tree = Pick<CtrlObservation, 'state' | 'frames'>
+type Tree = Pick<CtrlObservation, 'state' | 'frames' | 'measured'>
 
 function compareImage(
-  { state, frames }: Tree,
+  { frames, measured }: Tree,
   after: NonNullable<ShotCapture['after']>,
 ): ImageComparison {
-  const { scroll, viewportWidth, viewportHeight } = state.metadata
+  const { scrollX, scrollY, viewportWidth, viewportHeight } = measured ?? {}
   const generation = frames?.[0]?.generation
   const comparison: ImageComparison = { differs: [], notCompared: [] }
   if (generation === undefined || after.generation === undefined) {
@@ -72,12 +72,22 @@ function compareImage(
   } else if (generation !== after.generation) {
     comparison.differs.push('document')
   }
-  if (after.scrollX === undefined || after.scrollY === undefined) {
+  if (
+    scrollX === undefined ||
+    scrollY === undefined ||
+    after.scrollX === undefined ||
+    after.scrollY === undefined
+  ) {
     comparison.notCompared.push('scroll')
-  } else if (scroll.offsetX !== after.scrollX || scroll.offsetY !== after.scrollY) {
+  } else if (scrollX !== after.scrollX || scrollY !== after.scrollY) {
     comparison.differs.push('scroll')
   }
-  if (after.viewportWidth === undefined || after.viewportHeight === undefined) {
+  if (
+    viewportWidth === undefined ||
+    viewportHeight === undefined ||
+    after.viewportWidth === undefined ||
+    after.viewportHeight === undefined
+  ) {
     comparison.notCompared.push('viewport')
   } else if (viewportWidth !== after.viewportWidth || viewportHeight !== after.viewportHeight) {
     comparison.differs.push('viewport')
