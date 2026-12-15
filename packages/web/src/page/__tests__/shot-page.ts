@@ -2,6 +2,10 @@ export function scrollShotPage(y: number) {
   window.scrollTo(0, y)
 }
 
+export function setShotPageHeight(height: number) {
+  document.getElementById('fill')!.style.height = `${height}px`
+}
+
 export function readLabelAt({ x, y }: { x: number; y: number }) {
   return document.elementFromPoint(x, y)?.getAttribute('aria-label') ?? null
 }

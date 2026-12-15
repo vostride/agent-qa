@@ -8,15 +8,18 @@ import {
   readLabelAt,
   readShotPage,
   scrollShotPage,
+  setShotPageHeight,
 } from '../page/__tests__/shot-page.js'
 import {
   BORDERLESS_IFRAME_PAGE,
+  GROWING_PAGE,
   MOVED_PAGE,
   PADDED_IFRAME_PAGE,
   SHOT_PAGE,
 } from './fixtures/observation-pages.js'
 
 const viewport = { width: 800, height: 600 }
+const smallViewport = { width: 500, height: 500 }
 let adapter: WebPlatformAdapter | undefined
 
 afterEach(async () => {
@@ -34,10 +37,13 @@ async function centreColour(page: Page, image: Buffer) {
   }
 }
 
-async function observe(html: string, scrollY = 0) {
+async function observe(html: string, scrollY = 0, size = viewport, initialHeight?: number) {
   const web = new WebPlatformAdapter()
   try {
-    await web.setup({ platform: 'web', browser: { name: 'chromium', headless: true, viewport } })
+    await web.setup({
+      platform: 'web',
+      browser: { name: 'chromium', headless: true, viewport: size },
+    })
   } catch (error) {
     throw new Error('Real Chromium required: run `pnpm exec playwright install chromium`', {
       cause: error,
@@ -46,6 +52,7 @@ async function observe(html: string, scrollY = 0) {
   adapter = web
   const page = web.getPage()!
   await page.setContent(html)
+  if (initialHeight !== undefined) await page.evaluate(setShotPageHeight, initialHeight)
   if (scrollY) await page.evaluate(scrollShotPage, scrollY)
   const session = createCtrlSession(web)
   const { id: observationId, state } = await session.observe()
@@ -109,6 +116,33 @@ describe('screenshots of a real page', () => {
     expect(result.whole).toEqual({ width: 800, height: 5_600 })
     expect(result.covers).toEqual({ x: 0, y: 0, width: 800, height: 1_000 })
     expect(await centreColour(page, result.image)).toEqual([255, 0, 0, 255])
+  })
+
+  it('cuts a page that grew past the bound after it was observed', async () => {
+    const { page, session, observationId } = await observe(GROWING_PAGE, 0, smallViewport)
+    await page.evaluate(setShotPageHeight, 1_400)
+    const result = await session.screenshot({ observationId, target: 'full-page', maxSide: 600 })
+    if (result.kind !== 'taken') throw new Error(result.reason)
+
+    const size = imageSizeOf(result.image)
+    expect(size.height).toBe(600)
+    expect(size.width).toBe(500)
+    expect(result.covers).toEqual({ x: 0, y: 0, ...size })
+    expect(result.whole).toEqual({ width: 500, height: 1_400 })
+    expect(result.partial).toBe(true)
+  })
+
+  it('takes a page whole after it shrank below the bound', async () => {
+    const { page, session, observationId } = await observe(GROWING_PAGE, 0, smallViewport, 1_400)
+    await page.evaluate(setShotPageHeight, 500)
+    const result = await session.screenshot({ observationId, target: 'full-page', maxSide: 600 })
+    if (result.kind !== 'taken') throw new Error(result.reason)
+
+    const size = imageSizeOf(result.image)
+    expect(size).toEqual(smallViewport)
+    expect(result.covers).toEqual({ x: 0, y: 0, ...size })
+    expect(result.partial).toBe(false)
+    expect(result.whole).toEqual(size)
   })
 
   it('clips an element in the viewport without a resize', async () => {

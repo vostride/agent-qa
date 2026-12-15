@@ -130,7 +130,11 @@ export interface ShotCapture {
   whole: Viewport
   resizeEventSent: boolean
   // A read can succeed while an individual page value is missing or not finite.
-  after?: WindowMeasurements & { generation?: number }
+  after?: WindowMeasurements & {
+    generation?: number
+    contentWidth?: number
+    contentHeight?: number
+  }
 }
 
 // `remainingStepMs` is set only when a step deadline is armed.

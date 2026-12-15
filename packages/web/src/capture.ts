@@ -14,7 +14,15 @@ async function factsAfterImage(page: Page): Promise<ShotCapture['after']> {
     const raw: unknown = await page.evaluate(readCaptureFacts, generationCandidate())
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
     const after: NonNullable<ShotCapture['after']> = {}
-    const keys = ['generation', 'scrollX', 'scrollY', 'viewportWidth', 'viewportHeight'] as const
+    const keys = [
+      'generation',
+      'scrollX',
+      'scrollY',
+      'viewportWidth',
+      'viewportHeight',
+      'contentWidth',
+      'contentHeight',
+    ] as const
     for (const key of keys) {
       const value = finiteNumber(Reflect.get(raw, key))
       if (value !== undefined) after[key] = value
@@ -48,14 +56,25 @@ function captureArea(request: ShotCaptureRequest, pageViewport: Viewport | null)
     return { fullPage, origin, whole, clip }
   }
 
-  const whole = request.target === 'full-page' ? request.content : pageViewport
+  const fullPage = request.target === 'full-page'
+  const whole = fullPage ? null : pageViewport
   const origin = { x: 0, y: 0 }
-  // Without an emulated viewport, let Playwright intersect the bound with the native window.
+  // Playwright trims the bound to the live document or native viewport at capture time.
   const clip =
     !whole || whole.width > maxSide || whole.height > maxSide
       ? { ...origin, ...bounded(whole, maxSide) }
       : undefined
-  return { fullPage: request.target === 'full-page', origin, whole, clip }
+  return { fullPage, origin, whole, clip }
+}
+
+function measuredSize(size: Viewport, request: ShotCaptureRequest, after: ShotCapture['after']) {
+  const fullPage = request.target === 'full-page'
+  const side = (pixels: number, measured?: number) =>
+    pixels < request.maxSide ? pixels : Math.max(pixels, measured ?? pixels)
+  return {
+    width: side(size.width, fullPage ? after?.contentWidth : after?.viewportWidth),
+    height: side(size.height, fullPage ? after?.contentHeight : after?.viewportHeight),
+  }
 }
 
 export async function captureWebShot(
@@ -72,10 +91,7 @@ export async function captureWebShot(
   })
   const after = await factsAfterImage(page)
   const size = imageSizeOf(image)
-  const whole = area.whole ?? {
-    width: after?.viewportWidth ?? size.width,
-    height: after?.viewportHeight ?? size.height,
-  }
+  const whole = area.whole ?? measuredSize(size, request, after)
   const { width, height } = size.width && size.height ? size : area.clip ?? whole
   const { x, y } = area.origin
   const origin = area.fullPage

@@ -141,27 +141,43 @@ it('keeps the top of a tall element and reports the part covered and the full si
   })
 })
 
-it('reads the size of an unclipped full page from its image', async () => {
+it('clips a full page to the bound whatever size the request carries', async () => {
   const { adapter, page } = withPage(png(900, 1_500))
   const content = { width: 900, height: 1_490 }
+  page.evaluate.mockResolvedValue({ ...facts, contentWidth: 950, contentHeight: 1_490 })
   const result = await adapter.captureShot({ target: 'full-page', content, maxSide: 2_000 })
 
-  expect(page.screenshot.mock.calls).toStrictEqual([[{ ...options, fullPage: true }]])
+  const clip = { x: 0, y: 0, width: 2_000, height: 2_000 }
+  expect(page.screenshot.mock.calls).toStrictEqual([[{ ...options, fullPage: true, clip }]])
   expect(result).toMatchObject({
     covers: { x: 0, y: 0, width: 900, height: 1_500 },
-    whole: content,
+    whole: { width: 900, height: 1_500 },
     resizeEventSent: true,
   })
+})
+
+it('sizes a full page from the read after the image where it reached the bound', async () => {
+  const { adapter, page } = withPage(png(600, 600))
+  page.evaluate.mockResolvedValue({ ...facts, contentWidth: 1_400, contentHeight: 400 })
+  const result = await adapter.captureShot({ target: 'full-page', content: viewport, maxSide: 600 })
+
+  expect(result?.covers).toStrictEqual({ x: 0, y: 0, width: 600, height: 600 })
+  expect(result?.whole).toStrictEqual({ width: 1_400, height: 600 })
 })
 
 it('keeps the top left of a large page without shrinking either dimension', async () => {
   const { adapter, page } = withPage(png(800, 1_200))
   const content = { width: 800, height: 28_000 }
+  page.evaluate.mockResolvedValue({ ...facts, contentWidth: 800, contentHeight: 28_000 })
   const result = await adapter.captureShot({ target: 'full-page', content, maxSide: 1_200 })
 
-  const clip = { x: 0, y: 0, width: 800, height: 1_200 }
+  const clip = { x: 0, y: 0, width: 1_200, height: 1_200 }
   expect(page.screenshot.mock.calls).toStrictEqual([[{ ...options, fullPage: true, clip }]])
-  expect(result).toMatchObject({ covers: clip, whole: content, resizeEventSent: true })
+  expect(result).toMatchObject({
+    covers: { x: 0, y: 0, width: 800, height: 1_200 },
+    whole: content,
+    resizeEventSent: true,
+  })
 })
 
 it('retains only the finite page facts after the screenshot', async () => {
@@ -171,11 +187,13 @@ it('retains only the finite page facts after the screenshot', async () => {
     generation: NaN,
     scrollY: '300',
     viewportWidth: Infinity,
+    contentWidth: NaN,
+    contentHeight: 1_400,
     other: 23,
   })
   const result = await adapter.captureShot(view)
 
-  expect(result?.after).toStrictEqual({ scrollX: 30, viewportHeight: 600 })
+  expect(result?.after).toStrictEqual({ scrollX: 30, viewportHeight: 600, contentHeight: 1_400 })
 })
 
 it.each(['non-object', 'rejection'])('keeps the image without facts on %s', async (why) => {
