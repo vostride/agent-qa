@@ -49,13 +49,44 @@ export const NO_POINTER_IFRAME_PAGE = html(`
   <iframe title="Preview" style="pointer-events:none"
     srcdoc="<button>Open preview</button>"></iframe>`)
 
+const countEvents = `<script>
+  window.resizeEvents = 0
+  window.scrollEvents = 0
+  window.addEventListener('resize', () => window.resizeEvents++)
+  window.addEventListener('scroll', () => window.scrollEvents++)
+</script>`
+
 // The button sits inside a frame with a five-pixel border and seven pixels of padding.
 export const PADDED_IFRAME_PAGE = html(`
-  <iframe style="border:5px solid;padding:7px" srcdoc="<button>Save</button>"></iframe>`)
+  ${countEvents}
+  <iframe style="border:5px solid;padding:7px" srcdoc="
+    <button aria-label='Save' style='width:20px;height:20px;background:green'></button>
+  "></iframe>`)
 
 // The button's frame has neither a border nor padding.
 export const BORDERLESS_IFRAME_PAGE = html(`
-  <iframe style="border:0;padding:0" srcdoc="<button>Send</button>"></iframe>`)
+  ${countEvents}
+  <iframe style="border:0;padding:0" srcdoc="
+    <button aria-label='Send' style='width:20px;height:20px;background:blue'></button>
+  "></iframe>`)
+
+// A red block marks the centre of the first thousand pixels. The tall block starts green
+// and ends blue. The page counts every scroll and resize, even for a shot of the far button.
+export const SHOT_PAGE = html(`
+  ${countEvents}
+  <style>
+    body { margin: 0; height: 5600px }
+    section, button { position: absolute }
+    #near { left: 310px; top: 470px; width: 180px; height: 60px; background: red }
+    #tall {
+      left: 30px; top: 1500px; width: 100px; height: 1600px;
+      background: linear-gradient(green 400px, blue 400px)
+    }
+    button { left: 70px; top: 5000px; width: 120px; height: 40px; background: blue }
+  </style>
+  <section id="near" aria-label="Near"></section>
+  <section id="tall" aria-label="Tall"></section>
+  <button aria-label="Far"></button>`)
 
 // Each order takes two hundred pixels. The last button sits just beyond the Orders region.
 export const LONG_PAGE = html(`
