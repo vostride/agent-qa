@@ -3,6 +3,7 @@ import { expect, it } from 'vitest'
 import type { ObservedNode } from '@vostride/agent-qa-schema'
 import type { ObservedFrameFacts } from '../adapter/platform.js'
 import { coverageLines, loadedOf, mayReportAbsent, type CtrlCoverage } from '../reads/coverage.js'
+import { find } from '../reads/find.js'
 import { buildScreenState, type InterimNode } from '../screen-builder.js'
 import { makeInterimNodes } from '../testing/screen-fixtures.js'
 
@@ -67,6 +68,28 @@ it('cannot report what was loaded without both the whole tree and frame facts', 
   expect(loadedOf({ state, frames })).toStrictEqual(unreported)
   expect(loadedOf({ state, fullTree })).toStrictEqual(unreported)
   expect(loadedOf({ state, fullTree, frames: [] })).toStrictEqual(unreported)
+})
+
+it('reads a scope whose element has no node in the whole tree as not reported', () => {
+  const { state, frames, fullTree } = page([
+    { role: 'textbox', elementIndex: 0 },
+    { role: 'button', elementIndex: 1, read: {} },
+  ])
+  const observation = {
+    id: 'current',
+    capturedAt: state.timestamp,
+    state,
+    frames,
+    fullTree: fullTree.slice(1),
+  }
+  const query = { observationId: observation.id, within: { index: 0 }, text: 'Missing' }
+
+  expect(loadedOf(observation, 0)).toStrictEqual(unreported)
+  expect(find(observation, query, true)).toMatchObject({
+    kind: 'not-found',
+    absent: false,
+    coverage: unreported,
+  })
 })
 
 it('counts columns in the widest row and leaves nested tables to count their own rows', () => {

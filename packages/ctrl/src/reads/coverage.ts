@@ -150,6 +150,8 @@ export function loadedOf(
   }
 
   for (const root of fullTree) visit(root, main, documentPlace, whole, false)
+  // An element missing from the whole tree never gives its frame a place.
+  if (framePlaces.size === 0) return { loaded: 'not-reported', notLoaded: [] }
   for (const { key, read, busyRegions } of frames) {
     const place = framePlaces.get(key)
     if (!whole && !place) continue
