@@ -87,6 +87,34 @@ describe('an image and its tree on a real page', () => {
     },
   )
 
+  it(
+    'lists only the scroll as not compared when the read beside the tree gave half of it',
+    async () => {
+      const { session, onWindowRead } = await openPage()
+      onWindowRead(async (evaluate) => ({
+        ...(await evaluate(readWindowScroll)),
+        offsetY: Number.NaN,
+      }))
+
+      const observation = await session.observe({ screenshot: true })
+
+      expect(observation.measured).toStrictEqual({
+        scrollX: 0,
+        viewportWidth: viewport.width,
+        viewportHeight: viewport.height,
+      })
+      expect(observation.imageComparison).toStrictEqual({ differs: [], notCompared: ['scroll'] })
+    },
+  )
+
+  it('compares a scroll of zero that both reads gave', async () => {
+    const { session } = await openPage()
+    const observation = await session.observe({ screenshot: true })
+
+    expect(observation.measured).toMatchObject({ scrollX: 0, scrollY: 0 })
+    expect(observation.imageComparison).toStrictEqual({ differs: [], notCompared: [] })
+  })
+
   it('reports a scroll between the tree and the image', async () => {
     const { page, session, beforeImage } = await openPage()
     beforeImage(scrollDown)
