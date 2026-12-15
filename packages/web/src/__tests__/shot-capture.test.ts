@@ -143,9 +143,8 @@ it('keeps the top of a tall element and reports the part covered and the full si
 
 it('clips a full page to the bound whatever size the request carries', async () => {
   const { adapter, page } = withPage(png(900, 1_500))
-  const content = { width: 900, height: 1_490 }
   page.evaluate.mockResolvedValue({ ...facts, contentWidth: 950, contentHeight: 1_490 })
-  const result = await adapter.captureShot({ target: 'full-page', content, maxSide: 2_000 })
+  const result = await adapter.captureShot({ target: 'full-page', maxSide: 2_000 })
 
   const clip = { x: 0, y: 0, width: 2_000, height: 2_000 }
   expect(page.screenshot.mock.calls).toStrictEqual([[{ ...options, fullPage: true, clip }]])
@@ -159,7 +158,7 @@ it('clips a full page to the bound whatever size the request carries', async () 
 it('sizes a full page from the read after the image where it reached the bound', async () => {
   const { adapter, page } = withPage(png(600, 600))
   page.evaluate.mockResolvedValue({ ...facts, contentWidth: 1_400, contentHeight: 400 })
-  const result = await adapter.captureShot({ target: 'full-page', content: viewport, maxSide: 600 })
+  const result = await adapter.captureShot({ target: 'full-page', maxSide: 600 })
 
   expect(result?.covers).toStrictEqual({ x: 0, y: 0, width: 600, height: 600 })
   expect(result?.whole).toStrictEqual({ width: 1_400, height: 600 })
@@ -167,18 +166,35 @@ it('sizes a full page from the read after the image where it reached the bound',
 
 it('keeps the top left of a large page without shrinking either dimension', async () => {
   const { adapter, page } = withPage(png(800, 1_200))
-  const content = { width: 800, height: 28_000 }
   page.evaluate.mockResolvedValue({ ...facts, contentWidth: 800, contentHeight: 28_000 })
-  const result = await adapter.captureShot({ target: 'full-page', content, maxSide: 1_200 })
+  const result = await adapter.captureShot({ target: 'full-page', maxSide: 1_200 })
 
   const clip = { x: 0, y: 0, width: 1_200, height: 1_200 }
   expect(page.screenshot.mock.calls).toStrictEqual([[{ ...options, fullPage: true, clip }]])
   expect(result).toMatchObject({
     covers: { x: 0, y: 0, width: 800, height: 1_200 },
-    whole: content,
+    whole: { width: 800, height: 28_000 },
     resizeEventSent: true,
   })
 })
+
+it.each(['full-page', 'viewport'] as const)(
+  'gives no whole size for a side at the bound that the read after the image did not size (%s)',
+  async (target) => {
+    const { adapter, page, image } = withPage(png(500, 600))
+    page.viewportSize.mockReturnValue(null)
+    page.evaluate.mockResolvedValue({ scrollX: scroll.x, scrollY: scroll.y })
+    const origin = target === 'full-page' ? { x: 0, y: 0 } : scroll
+
+    const bounded = await adapter.captureShot({ target, maxSide: 600 })
+    expect(bounded?.image).toBe(image)
+    expect(bounded?.covers).toStrictEqual({ ...origin, width: 500, height: 600 })
+    expect(bounded).not.toHaveProperty('whole')
+
+    const smaller = await adapter.captureShot({ target, maxSide: 700 })
+    expect(smaller?.whole).toStrictEqual({ width: 500, height: 600 })
+  },
+)
 
 it('retains only the finite page facts after the screenshot', async () => {
   const { adapter, page } = withPage()
@@ -221,7 +237,7 @@ it.each(['missing X', 'missing Y', 'rejection'])(
       expect(result).not.toHaveProperty('covers')
     }
 
-    const full = await adapter.captureShot({ target: 'full-page', content: viewport, maxSide: 90 })
+    const full = await adapter.captureShot({ target: 'full-page', maxSide: 90 })
     expect(full?.covers).toEqual({ x: 0, y: 0, width: 90, height: 24 })
     const far = await adapter.captureShot({ ...element, box: { ...element.box, y: 900 } })
     expect(far?.covers).toEqual({ ...element.box, x: 70, y: 1_200 })
