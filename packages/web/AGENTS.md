@@ -295,23 +295,36 @@ native ref. Chromium can supply that ref with `pointer-events: none`. A child
 with no ref to reach it stays unread. Its status is `not-shown` if the iframe
 has zero width or height and `unreachable` otherwise. A rejected read is
 `failed`.
-`observationFactsOf` on the adapter returns the `aria-snapshot` reader and
-each frame's key and read status, with its generation, element count and busy
-region count when available. On web, `state.visible` means the element has a
+`observationFactsOf` on the adapter returns the `aria-snapshot` reader,
+frame facts and `measured`. Each frame has a key and read status, with its
+generation, element count and busy region count when available. In
+`src/observation.ts`, `captureWebScroll` keeps each finite scroll offset and
+viewport dimension read alongside the tree in `measured`. A failed read
+leaves that block empty. On web, `state.visible` means the element has a
 box and is not hidden. It can be far outside the viewport.
 
 `captureShot` delegates to `src/capture.ts` for viewport, full-page and
 element images. All use `page.screenshot` at CSS scale with Playwright's
 default caret hiding. No shot scrolls the page or calls a locator's
-`screenshot`. An element clip uses the observed box plus each ancestor
-iframe's origin and inset. A box wholly inside the viewport uses a plain
-clip. In Chromium that clip and the viewport shot send no `resize` event.
-A full-page shot and a clip reaching outside the viewport each send one.
+`screenshot`. A full-page shot is always clipped to `maxSide` on both axes
+from the document origin. The browser trims the clip to the live page.
+An element clip uses the observed box plus each ancestor iframe's origin
+and inset. A box wholly inside the viewport uses a plain clip. In Chromium
+that clip and the viewport shot send no `resize` event. A full-page shot
+and a clip reaching outside the viewport each send one.
 
 One page read after the image reports the main document generation, scroll
-position and viewport size. Keep each finite number independently. The core
+position, viewport size and the page's full size as the browser measures it
+for a full-page shot. Keep each finite number independently. For each side
+of a full page, `whole` uses the image size below the bound and the larger
+of the image size and the page reading at the bound. A missing reading at
+the bound leaves `whole` unknown.
+For a viewport clip, `covers` starts at the clip's origin plus the scroll
+read after the image. A document clip keeps its document origin. The core
 lists missing facts and incomplete pairs in `notCompared` and still compares
-the other facts. A failed read leaves the image intact without a comparison.
+the other facts. A failed read leaves an observation's image intact without
+a comparison and leaves a viewport clip without `covers`. A requested shot
+then returns `not-taken`, `place-unknown`.
 
 ## Read First
 

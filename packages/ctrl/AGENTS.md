@@ -195,33 +195,55 @@ adapters share.
 - The run loop reaches a platform adapter only through a `CtrlSession`, and
   nothing in its import closure names `./adapter`.
 - The session calls the optional `fullTreeOf` and `observationFactsOf` with
-  the exact state that settle returned, before masking. The first gives the
-  whole snapshot tree and the second gives the reader and frame facts. Only
-  the returned observation gets an id. Settle's inner polls get none.
+  the exact state that settle returned, before masking. `fullTreeOf` gives
+  the whole snapshot tree. `observationFactsOf` gives the reader, frame
+  facts and any window measurements the adapter reports in `measured`.
+  Only the returned observation gets an id. Settle's inner polls get none.
 - The envelope lives on `CtrlObservation`, outside `ScreenState`, both hashes
   and every cache key. It gives the id, tree capture time (`capturedAt`),
   `refMode` (`stable` on web, `per-observation` on Android and iOS), viewport,
   `settled`, `unchanged` and `loaded`. It includes `reader` and `frames` when
-  supplied and `notLoaded` for a partly loaded tree. An image shares the
-  tree's id and adds `imageCapturedAt`, a `transform` when its size is known
-  and `imageComparison` when the adapter read the page after capture. Omit
-  unavailable fields. Of the envelope, only the id and any image mismatch
-  reach run evidence. The dispatch status, decider and verification stay out.
+  supplied and `notLoaded` for a partly loaded tree. `measured` holds only
+  the finite values the adapter read alongside the tree for `scrollX`,
+  `scrollY`, `viewportWidth` and `viewportHeight`. Adapters that report no
+  measurements, including Android and iOS, omit the block. The state keeps
+  its own numbers, including defaults.
+  An image shares the tree's id and adds `imageCapturedAt`, a `transform`
+  when its size is known and `imageComparison` when the adapter read the
+  page after capture. Omit unavailable fields. Of the envelope, only the id
+  and any image mismatch reach run evidence. The dispatch status, decider
+  and verification stay out.
+- `imageComparison` compares the main frame's generation and the scroll and
+  viewport pairs with the readings after the image. The tree's pairs come
+  only from `measured`. A missing generation or a pair missing either number
+  on either side goes in `notCompared`. The core still compares the other
+  facts and lists differences in `differs`.
 - `src/session/unchanged.ts` compares the last observation the session returned
   with the new one. The identity hashes, tree strings, each element's text,
-  value status and masked value strings, the text runs and the tabs must all
-  match. Even then the session returns the whole observation with a new id,
-  `unchanged: true` and the previous id in `sameAs`.
+  value status and masked value strings, text runs, tabs and both scroll
+  offsets must match. The core compares the scroll offsets as numbers
+  outside both hashes. If either offset is missing from `measured` on
+  either observation, the scrolls cannot match. The core uses the state's
+  offsets only when the adapter omits `measured`. Even on a match the
+  session returns the whole observation with a new id, `unchanged: true`
+  and the previous id in `sameAs`.
 - `boundedTree`, `read` and `find` are pure reads in `src/reads/`. They call
   neither adapter nor model. They refuse an unknown or expired id with
   `observation-not-retained` and answer from an older retained observation
-  with `latest: false`.
+  with `latest: false`. A refusal echoes a caller's id, ref or run handle
+  only through `redactSecretValue`. For a retained observation the session
+  uses that observation's redactor, falling back to the request's. For an
+  id it no longer holds or never issued, it uses the request's redactor or
+  the one last handed to the session by `observe`, `dispatch` or
+  `reportRefMiss`.
 - `src/reads/in-view.ts` places a web box in the viewport through each
   enclosing iframe, adding its origin and inset and clipping to its box.
-  An element without a box uses its nearest ancestor with one. With no such
-  ancestor or a missing iframe box it stays in view. Android and iOS use
-  `state.visible` and place only `false` outside. No platform uses `regionOf`
-  for this test.
+  The bounded view, `find` and element shots use the same `hasArea` test.
+  Both width and height must be positive. For placement, an element with
+  no box or a box with no area uses its nearest ancestor whose box has
+  area. With no such ancestor or a missing iframe box it stays in view.
+  Android and iOS use `state.visible` and place only `false` outside. No
+  platform uses `regionOf` for this test.
 - `src/reads/bounded-tree.ts` keeps page order and nesting. It prints the
   whole tree's lines for in-view elements and their ancestors, with boxes
   only on request. Each off-screen run becomes one summary in place with
@@ -237,27 +259,42 @@ adapters share.
   whitespace) or `exact`. It compiles no pattern and computes no row text.
   Each match includes its line, its containers' lines and viewport placement.
 - `CtrlCoverage` in `src/reads/coverage.ts` reports the scope, what a match
-  limit or cap left unsearched and what loaded. Failed or unreachable frames,
-  unread nodes and busy regions make a scope `partly-loaded`. So does a
-  declared item, row or column count that is unknown or exceeds the number
-  shown. A bounded view reports collapsed runs and cuts separately. Without
-  the whole tree or frame facts, including on Android and iOS, loading is
-  `not-reported`. Never guess from scrolling or spinners. Only a `loaded`
-  scope with an empty `notSearched` can support `absent: true`.
+  limit or cap left unsearched and what loaded. A failed or unreachable
+  frame in the scope makes it `partly-loaded`. The scope's own frame counts
+  once, including the main document. Frames beside or above it do not count.
+  Unread nodes, busy regions and declared item, row or column counts that
+  are unknown or exceed the number shown also make a scope `partly-loaded`.
+  A bounded view reports collapsed runs and cuts separately. Loading is
+  `not-reported` if the scope's element has no node in the whole tree or
+  if the whole tree or frame facts are missing, as on Android and iOS.
+  Never guess from scrolling or spinners. Only a `loaded` scope with an
+  empty `notSearched` can support `absent: true`.
 - `screenshot(request)` takes a new image using a retained observation's id.
   The session asks the adapter's optional `captureShot` for the viewport,
-  the full page or an element by ref. The default bound is 8,000 CSS pixels
-  per side. A shot clips at the bound without shrinking and reports
-  `covers`, `whole`, `partial` and the transform from image pixels to input
-  coordinates.
-  A borderless, unpadded iframe has a zero `read.inset`. A missing inset
-  means the frame's own record was unread. In that case the view uses the
-  origin alone and the session refuses a shot inside it as `box-unknown`.
+  the full page or an element by ref. The default `maxSide` is 8,000 image
+  pixels per side, CSS pixels on web. A full page is always clipped to the
+  bound at capture. `covers` gives the document rectangle in the image,
+  `whole` the size before clipping and `partial` whether any part was cut.
+  The transform maps image pixels to viewport coordinates by subtracting
+  the scroll read after capture from the origin of `covers`. The same read
+  supplies the full page's size for each side that reached the bound. If
+  the read cannot place or size the shot, the request returns `not-taken`,
+  `place-unknown`.
+  An element shot needs the element's own box. The session refuses it as
+  `box-unknown` before capture if the box is missing or has no area, an
+  enclosing iframe lacks a box or inset, or `measured` lacks either scroll
+  offset. A borderless, unpadded iframe has a zero `read.inset`. A missing
+  inset means the frame's own record was unread. The view then uses the
+  origin alone.
 - Without `captureShot`, the session uses the adapter's `screenshot()` for
   the viewport and refuses other targets as `unsupported`. `imageSizeOf` in
-  `src/image-size.ts` reads the image header for the transform. If the size
-  is unknown, `observe` keeps the image and its capture time without a
-  transform. A requested shot returns `size-unknown`.
+  `src/image-size.ts` reads the image header for the transform and bound.
+  If either side exceeds `maxSide`, the request returns `not-taken`,
+  `bound-unsupported` with the native `size` and `maxSide`. The core omits
+  the image because it cannot crop it and never shrinks it. An unknown
+  size gives `not-taken`, `size-unknown`. In all cases `observe` keeps the
+  image it received and its capture time. It omits the transform when the
+  size is unknown.
 
 ## Read First
 

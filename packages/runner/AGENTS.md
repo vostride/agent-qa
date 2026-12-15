@@ -92,11 +92,15 @@ It never calls `boundedTree`, `read` or `find` on the session and ignores
 `VerifierStepRecord.observations` in `src/loop/step-record.ts` lists each id
 in order with its purpose (`plan`, `stale-binding`, `verify` or `ending`).
 The renderers omit the list. A sub-action's `observation` in run evidence
-names the observation it acted on. The step's `verifiedObservation` names the
-one that supplied the last judgment's tree and any accompanying image. The
-loop records a `mismatch` beside either id only when the image comparison
-has entries in `differs` or `notCompared`. It never retries or changes the
-verdict because of a mismatch.
+names the observation it acted on. `EvidenceRecorder.recordConditionVerdicts`
+takes a judgment's verdicts and its observation in one call. If the last
+judgment read a screen, the step's `verifiedObservation` names the observation
+that supplied its tree and optional image. A judgment made with no screen
+clears `verifiedObservation` and any earlier judgment's mismatch. This applies
+to a timeout, cancellation, an unresolved judgment or an ending whose observe
+failed. The loop records a `mismatch` beside either id only when the image
+comparison has entries in `differs` or `notCompared`. It never retries or
+changes the verdict because of a mismatch.
 
 `fullFrameSaver` in `src/loop/evidence.ts` supplies the callback that masks a
 bounded view's full tree and saves it as an `aria` document in the run's
