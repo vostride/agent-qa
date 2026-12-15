@@ -25,7 +25,7 @@ export type {
   WindowMeasurements,
 } from './platform.js'
 export type { ActionResult } from '../action-result.js'
-export { imageSizeOf } from '../image-size.js'
+export { imageSizeOf, wholePixelBound } from '../image-size.js'
 export type { AccessibilityViolation, ConsoleLogEntry, NetworkLogEntry } from '../log-entries.js'
 export {
   createRemoteRefusalMemory,

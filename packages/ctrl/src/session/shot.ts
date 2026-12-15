@@ -8,7 +8,7 @@ import type {
 
 import { withAbort } from '../abort.js'
 import type { PlatformAdapter, ShotCapture, ShotCaptureRequest } from '../adapter/platform.js'
-import { imageSizeOf } from '../image-size.js'
+import { imageSizeOf, wholePixelBound } from '../image-size.js'
 import { hasArea } from '../reads/in-view.js'
 import { redactSecretValue, type SecretRedactorPort } from '../secrets.js'
 import type { CtrlInputTransform, CtrlObservation } from './status.js'
@@ -207,13 +207,14 @@ function frameOffsetsFor(
 function prepareShot(
   adapter: PlatformAdapter,
   { id, state, fullTree, viewport, measured }: CtrlObservation,
-  { target, maxSide = DEFAULT_SHOT_MAX_SIDE, secretRedactor }: CtrlShotRequest,
+  { target, maxSide: requested = DEFAULT_SHOT_MAX_SIDE, secretRedactor }: CtrlShotRequest,
 ): ShotCaptureRequest | Extract<CtrlShotResult, { kind: 'refused' }> {
-  if (!Number.isFinite(maxSide) || maxSide <= 0) {
+  const maxSide = wholePixelBound(requested)
+  if (maxSide === undefined) {
     return {
       kind: 'refused',
       reason: 'bound-invalid',
-      sentence: "A screenshot's bound is a number above zero. Nothing was captured.",
+      sentence: "A screenshot's bound holds at least one whole pixel. Nothing was captured.",
     }
   }
   if (target === 'viewport') return { target, maxSide }

@@ -262,7 +262,7 @@ describe('requests refused before capture', () => {
     expect(result).toStrictEqual({
       kind: 'refused',
       reason: 'bound-invalid',
-      sentence: "A screenshot's bound is a number above zero. Nothing was captured.",
+      sentence: "A screenshot's bound holds at least one whole pixel. Nothing was captured.",
     })
     expect(fake.calls).toStrictEqual(['observe'])
   })
