@@ -5,7 +5,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { generateHookId, generateRunId, generateSuiteId, generateTestId } from '@vostride/agent-qa-ids'
 import { RemoteRefusalError, SecretRedactor, SecretStore } from '@vostride/agent-qa-runner'
 import type { HookDefinition, HookExecutorPort, PlatformAdapter } from '@vostride/agent-qa-runner'
-import { createRunInvocationCore } from '@vostride/agent-qa-agent-local'
+import {
+  bindAdapter,
+  createRunInvocationCore,
+  type CtrlSession,
+} from '@vostride/agent-qa-agent-local'
 import { SuiteDefinitionSchema, TestDefinitionSchema } from '@vostride/agent-qa-core'
 import type { RunEventEnvelope, RunSession } from '@vostride/agent-qa-schema'
 import { produceSuiteRunMembers } from '../commands/run.js'
@@ -33,7 +37,7 @@ const boundary = vi.hoisted(() => ({
   lease: undefined as { end: (...args: unknown[]) => Promise<unknown> } | undefined,
   link: undefined as string | undefined,
   // What each member's run config was handed.
-  handed: [] as Array<{ name: string; freshStart: unknown; rerun: unknown }>,
+  handed: [] as Array<{ name: string; freshStart: unknown; rerun: unknown; session: CtrlSession }>,
   // Member name to the number of runs still to fail.
   failing: new Map<string, number>(),
   current: '',
@@ -52,6 +56,17 @@ vi.mock('../llm-utils.js', async importOriginal => ({
   ...await importOriginal<typeof import('../llm-utils.js')>(),
   resolveModelAuth: async () => ({ kind: 'unauthenticated', credentialKey: 'fixture', provider: 'openai-compatible', optional: true, message: 'fixture' }),
 }))
+vi.mock('@vostride/agent-qa-agent-local', async importOriginal => {
+  const original = await importOriginal<typeof import('@vostride/agent-qa-agent-local')>()
+  return {
+    ...original,
+    bindAdapter: vi.fn((adapter: PlatformAdapter) => {
+      const bound = original.bindAdapter(adapter)
+      vi.spyOn(bound.session, 'forgetObservations')
+      return bound
+    }),
+  }
+})
 vi.mock('@vostride/agent-qa-runner', async importOriginal => {
   const original = await importOriginal<typeof import('@vostride/agent-qa-runner')>()
   return {
@@ -60,7 +75,12 @@ vi.mock('@vostride/agent-qa-runner', async importOriginal => {
       boundary.current = args[0].name
       boundary.log.push(`test:${args[0].name}`)
       boundary.member(args[0].name, args[1].retries)
-      boundary.handed.push({ name: args[0].name, freshStart: args[1].rerunFreshStart, rerun: args[1].rerun })
+      boundary.handed.push({
+        name: args[0].name,
+        freshStart: args[1].rerunFreshStart,
+        rerun: args[1].rerun,
+        session: args[1].bound.session,
+      })
       if (boundary.remember !== undefined) {
         args[1].workingMemory?.capture([
           { key: boundary.remember, value: 'remembered', kind: 'code', provenance: 'observation' },
@@ -674,6 +694,20 @@ it("starts a suite's later attempt fresh, after its teardown and setup hooks and
   expect(verdict).toBe('passed')
 })
 
+it('drops observations on the same session before the first member of a fresh suite attempt', async () => {
+  boundary.failing.set('Member 0', 1)
+  const { verdict } = await runSuite([{}], { suite: { use: { retries: 1 } } })
+  expect(verdict).toBe('passed')
+  expect(bindAdapter).toHaveBeenCalledOnce()
+  const [first, second] = boundary.handed
+  expect(second?.session).toBe(first!.session)
+  const forget = vi.mocked(first!.session.forgetObservations)
+  expect(forget).toHaveBeenCalledOnce()
+  expect(boundary.fresh).toHaveBeenCalledBefore(forget)
+  const retry = boundary.member.mock.invocationCallOrder[1]!
+  expect(forget.mock.invocationCallOrder[0]).toBeLessThan(retry)
+})
+
 it('tells every member a later attempt starts on a fresh browser, and hands the first attempt no re-run', async () => {
   boundary.failing.set('Member 2', 1)
   await runSuite([{}, {}, {}], { suite: { use: { retries: 1 } } })
@@ -752,6 +786,7 @@ it('ends a suite with the infrastructure outcome, and runs no further attempt, w
     expect.objectContaining({ outcome: 'skipped' }),
   ])
   expect(boundary.fresh).toHaveBeenCalledOnce()
+  expect(boundary.handed[0]!.session.forgetObservations).not.toHaveBeenCalled()
   expect(hookRuns('suite-setup')).toBe(2)
   expect(memberOrder()).toEqual(['Member 0', 'Member 1'])
   expect(boundary.log.filter(entry => entry === 'adapter:navigate')).toHaveLength(1)
@@ -783,6 +818,7 @@ it('runs a later attempt on the same session, and tells the members nothing star
   expect(memberOrder()).toEqual(['Member 0', 'Member 1', 'Member 0', 'Member 1'])
   expect(boundary.handed.map(({ freshStart }) => freshStart)).toEqual([undefined, undefined, undefined, undefined])
   expect(boundary.fresh).not.toHaveBeenCalled()
+  expect(boundary.handed[0]!.session.forgetObservations).not.toHaveBeenCalled()
   expect(boundary.setups).toHaveBeenCalledOnce()
   expect(verdict).toBe('passed')
 })
