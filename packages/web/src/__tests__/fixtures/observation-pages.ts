@@ -88,6 +88,20 @@ export const SHOT_PAGE = html(`
   <section id="tall" aria-label="Tall"></section>
   <button aria-label="Far"></button>`)
 
+// A scroll swaps the red button for a blue block or brings the green button into view.
+export const MOVED_PAGE = html(`
+  ${countEvents}
+  <style>
+    body { margin: 0; height: 3000px }
+    div, button { position: absolute; left: 20px; width: 100px; height: 40px }
+    div { top: 60px; background: blue }
+    [aria-label="Near"] { top: 360px; background: red }
+    [aria-label="Far"] { top: 900px; background: green }
+  </style>
+  <div aria-hidden="true"></div>
+  <button aria-label="Near"></button>
+  <button aria-label="Far"></button>`)
+
 // Each order takes two hundred pixels. The last button sits just beyond the Orders region.
 export const LONG_PAGE = html(`
   <h1>Order history</h1>

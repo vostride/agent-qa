@@ -3,9 +3,15 @@ import type { Page } from 'playwright-core'
 import { createCtrlSession } from '@vostride/agent-qa-ctrl'
 import { imageSizeOf } from '@vostride/agent-qa-ctrl/adapter'
 import { WebPlatformAdapter } from '../adapter.js'
-import { readCentreColour, readShotPage, scrollShotPage } from '../page/__tests__/shot-page.js'
+import {
+  readCentreColour,
+  readLabelAt,
+  readShotPage,
+  scrollShotPage,
+} from '../page/__tests__/shot-page.js'
 import {
   BORDERLESS_IFRAME_PAGE,
+  MOVED_PAGE,
   PADDED_IFRAME_PAGE,
   SHOT_PAGE,
 } from './fixtures/observation-pages.js'
@@ -71,7 +77,7 @@ async function observe(html: string, scrollY = 0) {
     return result
   }
 
-  return { web, page, element, shot }
+  return { web, page, element, shot, session, observationId }
 }
 
 describe('screenshots of a real page', () => {
@@ -126,6 +132,68 @@ describe('screenshots of a real page', () => {
     expect(result.transform).toMatchObject({ offsetX: 70, offsetY: 4_700 })
     expect(await centreColour(page, result.image)).toEqual([0, 0, 255, 255])
   })
+
+  it('says where the pixels of a plain clip are after the page scrolled', async () => {
+    const { page, element, session, observationId } = await observe(MOVED_PAGE, 300)
+    const { ref, bounds } = element('Near')
+    const request = { observationId, target: { ref } }
+    expect(bounds).toEqual({ x: 20, y: 60, width: 100, height: 40 })
+    const initial = await page.evaluate(readShotPage)
+    expect(initial.scrollY).toBe(300)
+    const first = await session.screenshot(request)
+    if (first.kind !== 'taken') throw new Error(first.reason)
+    expect(await page.evaluate(readShotPage)).toEqual(initial)
+    expect(first.pageSaw).toBe('nothing')
+    expect(await centreColour(page, first.image)).toEqual([255, 0, 0, 255])
+    expect(first.covers).toEqual({ ...bounds, y: 360 })
+    expect(first.transform).toMatchObject({ offsetX: 20, offsetY: 60, scroll: { x: 0, y: 300 } })
+
+    await page.evaluate(scrollShotPage, 0)
+    const moved = await page.evaluate(readShotPage)
+    expect(moved.scrollY).toBe(0)
+    const second = await session.screenshot(request)
+    if (second.kind !== 'taken') throw new Error(second.reason)
+    expect(await page.evaluate(readShotPage)).toEqual(moved)
+    expect(second.pageSaw).toBe('nothing')
+    expect(second.imageComparison?.differs).toEqual(['scroll'])
+    expect(await centreColour(page, second.image)).toEqual([0, 0, 255, 255])
+    expect(second.covers).toEqual(bounds)
+    expect(second.transform).toMatchObject({ offsetX: 20, offsetY: 60, scroll: { x: 0, y: 0 } })
+  })
+
+  it(
+    'keeps a far element in its clip after the page scrolled and maps it to where it is now',
+    async () => {
+      const { page, element, session, observationId } = await observe(MOVED_PAGE)
+      const { ref, bounds } = element('Far')
+      const request = { observationId, target: { ref } }
+      expect(bounds).toEqual({ x: 20, y: 900, width: 100, height: 40 })
+      const first = await session.screenshot(request)
+      if (first.kind !== 'taken') throw new Error(first.reason)
+      expect(await page.evaluate(readShotPage)).toMatchObject({ scrollX: 0, scrollY: 0 })
+      expect(first.pageSaw).toBe('resize-event')
+      expect(await centreColour(page, first.image)).toEqual([0, 128, 0, 255])
+      expect(first.covers).toEqual(bounds)
+      expect(first.transform).toMatchObject({ offsetX: 20, offsetY: 900, scroll: { x: 0, y: 0 } })
+
+      await page.evaluate(scrollShotPage, 500)
+      const second = await session.screenshot(request)
+      if (second.kind !== 'taken') throw new Error(second.reason)
+      expect(await page.evaluate(readShotPage)).toMatchObject({ scrollX: 0, scrollY: 500 })
+      expect(second.pageSaw).toBe('resize-event')
+      expect(second.imageComparison?.differs).toEqual(['scroll'])
+      expect(await centreColour(page, second.image)).toEqual([0, 128, 0, 255])
+      expect(second.covers).toEqual(bounds)
+      expect(second.transform).toMatchObject({
+        offsetX: 20,
+        offsetY: 400,
+        scroll: { x: 0, y: 500 },
+      })
+      const { offsetX, offsetY } = second.transform
+      const centre = { x: offsetX + bounds.width / 2, y: offsetY + bounds.height / 2 }
+      expect(await page.evaluate(readLabelAt, centre)).toBe('Far')
+    },
+  )
 
   it.each([
     {

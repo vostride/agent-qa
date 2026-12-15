@@ -134,6 +134,33 @@ describe('a screenshot of a retained observation', () => {
     })
   })
 
+  it.each([
+    {
+      target: 'full-page' as const,
+      covers: { x: 0, y: 0, width: 900, height: 9_000 },
+      offsetX: -50,
+      offsetY: -20,
+    },
+    { target: button, covers: { ...box, x: 57, y: 31 }, offsetX: 7, offsetY: 11 },
+  ])('maps a shot through the scroll read after its image ($target)', async (entry) => {
+    const { target, covers, offsetX, offsetY } = entry
+    const { session } = webSession({
+      image: pngHeader(covers.width, covers.height),
+      covers,
+      whole: { width: covers.width, height: covers.height },
+      resizeEventSent: target === 'full-page',
+      after: { scrollX: 50, scrollY: 20 },
+    })
+    const { id } = await session.observe()
+    const result = await session.screenshot({ observationId: id, target, maxSide: 10_000 })
+
+    expect(result).toMatchObject({
+      kind: 'taken',
+      covers,
+      transform: { ...unit, offsetX, offsetY, scroll: { x: 50, y: 20 } },
+    })
+  })
+
   it('uses the earlier box and frame offsets when a later observe moves the ref', async () => {
     const frameOffsets = [{ x: 82, y: 53 }, { x: 85, y: 56 }]
     const covers = { ...box, x: 204, y: 290 }

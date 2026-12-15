@@ -39,12 +39,12 @@ function captureArea(request: ShotCaptureRequest, pageViewport: Viewport | null)
       x += frame.x
       y += frame.y
     }
-    // Playwright clips a plain shot in viewport coordinates and a full-page shot in the document.
+    // Only a document clip needs the box's position at the time of the observation.
     const fullPage =
       x < 0 || y < 0 || x + box.width > viewport.width || y + box.height > viewport.height
-    const origin = { x: x + scroll.x, y: y + scroll.y }
+    const origin = fullPage ? { x: x + scroll.x, y: y + scroll.y } : { x, y }
     const whole = { width: box.width, height: box.height }
-    const clip = { ...(fullPage ? origin : { x, y }), ...bounded(whole, maxSide) }
+    const clip = { ...origin, ...bounded(whole, maxSide) }
     return { fullPage, origin, whole, clip }
   }
 
@@ -77,10 +77,14 @@ export async function captureWebShot(
     height: after?.viewportHeight ?? size.height,
   }
   const { width, height } = size.width && size.height ? size : area.clip ?? whole
-  const origin =
-    request.target === 'viewport'
-      ? { x: after?.scrollX ?? 0, y: after?.scrollY ?? 0 }
-      : { x: Math.max(0, area.origin.x), y: Math.max(0, area.origin.y) }
+  const { x, y } = area.origin
+  const scroll =
+    request.target === 'element' && (after?.scrollX === undefined || after.scrollY === undefined)
+      ? request.scroll
+      : { x: after?.scrollX ?? 0, y: after?.scrollY ?? 0 }
+  const origin = area.fullPage
+    ? { x: Math.max(0, x), y: Math.max(0, y) }
+    : { x: x + scroll.x, y: y + scroll.y }
   return {
     image,
     covers: { ...origin, width, height },

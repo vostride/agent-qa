@@ -107,6 +107,16 @@ it('clips an element through both iframe offsets in viewport coordinates', async
   })
 })
 
+it('places a plain clip by the scroll read after the image', async () => {
+  const { adapter, page } = withPage(png(90, 24))
+  page.evaluate.mockResolvedValue({ ...facts, scrollX: 12, scrollY: 0 })
+
+  const result = await adapter.captureShot(element)
+
+  expect(page.screenshot.mock.calls).toStrictEqual([[{ ...options, clip: element.box }]])
+  expect(result?.covers).toStrictEqual({ ...element.box, x: 52, y: 60 })
+})
+
 it('uses a full-page clip in document coordinates for a box crossing the viewport', async () => {
   const { adapter, page } = withPage(png(90, 24))
   const box = { ...element.box, y: 570 }
