@@ -38,7 +38,7 @@ interface CapturedImage {
   imageComparison?: ImageComparison
 }
 
-type ImageRead = CapturedImage & { nativeSize?: Viewport }
+type ImageRead = CapturedImage & { size: Viewport | undefined }
 
 export type CtrlShotResult =
   | (CapturedImage & {
@@ -128,6 +128,12 @@ function placementOf(
   }
 }
 
+function readImage(image: Buffer) {
+  const capturedAt = Date.now()
+  const size = imageSizeOf(image)
+  return { image, capturedAt, size: size.width > 0 && size.height > 0 ? size : undefined }
+}
+
 // An observe keeps the image even when its size or place is unknown.
 export async function captureImage(
   adapter: PlatformAdapter,
@@ -146,8 +152,7 @@ export async function captureImage(
     if (!capture) return undefined
     const { image, whole, resizeEventSent, after } = capture
     return {
-      image,
-      capturedAt: Date.now(),
+      ...readImage(image),
       ...(whole ? { whole } : {}),
       ...placementOf(request, capture, tree),
       pageSaw: resizeEventSent ? 'resize-event' : 'nothing',
@@ -166,15 +171,13 @@ export async function captureImage(
   const { coordSpace, scroll, viewportWidth, viewportHeight } = tree.state.metadata
   const whole = { width: viewportWidth, height: viewportHeight }
   const captured: ImageRead = {
-    image,
-    capturedAt: Date.now(),
+    ...readImage(image),
     covers: { x: scroll.offsetX, y: scroll.offsetY, ...whole },
     whole,
     pageSaw: 'not-reported',
   }
-  const size = imageSizeOf(image)
-  if (size.width && size.height) {
-    captured.nativeSize = size
+  const { size } = captured
+  if (size) {
     captured.transform = {
       coordSpace,
       scaleX: viewportWidth / size.width,
@@ -273,15 +276,14 @@ export async function takeShot(
   if (!captured) {
     return { kind: 'not-taken', reason: request.signal?.aborted ? 'cancelled' : 'capture-failed' }
   }
-  const { nativeSize: size, transform, covers, whole, ...details } = captured
-  if (!covers || !whole || !transform) {
-    return { kind: 'not-taken', reason: adapter.captureShot ? 'place-unknown' : 'size-unknown' }
-  }
+  const { size, transform, covers, whole, ...details } = captured
+  // Even a clipped image must fit the bound according to its own header.
+  if (!size) return { kind: 'not-taken', reason: 'size-unknown' }
   const { maxSide } = prepared
-  // A viewport-only adapter returns the entire image and the core has no codec to crop it.
-  if (size && (size.width > maxSide || size.height > maxSide)) {
+  if (size.width > maxSide || size.height > maxSide) {
     return { kind: 'not-taken', reason: 'bound-unsupported', size, maxSide }
   }
+  if (!covers || !whole || !transform) return { kind: 'not-taken', reason: 'place-unknown' }
   return {
     kind: 'taken',
     observationId: observation.id,
