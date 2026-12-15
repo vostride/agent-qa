@@ -3,6 +3,7 @@ import type { Page } from 'playwright-core'
 import { createCtrlSession } from '@vostride/agent-qa-ctrl'
 import { imageSizeOf } from '@vostride/agent-qa-ctrl/adapter'
 import { WebPlatformAdapter } from '../adapter.js'
+import { scrollShotPage } from '../page/__tests__/shot-page.js'
 import { readWindowScroll } from '../page/scroll-capture.js'
 import { SHOT_PAGE } from './fixtures/observation-pages.js'
 
@@ -41,10 +42,7 @@ async function openPage() {
 }
 
 function scrollDown(page: Page) {
-  return page.evaluate(() => {
-    const win = globalThis as unknown as { scrollTo(x: number, y: number): void }
-    win.scrollTo(0, 300)
-  })
+  return page.evaluate(scrollShotPage, 300)
 }
 
 describe('an image and its tree on a real page', () => {
