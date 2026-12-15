@@ -270,9 +270,12 @@ it('retains the tree and viewport shot together under one observation id', async
 it(
   'lists the scroll as not compared on an observe whose own scroll read gave nothing',
   async () => {
+    const image = Buffer.from('89504e470d0a1a0a0000000d494844520000000000000000', 'hex')
+    image.writeUInt32BE(viewport.width, 16)
+    image.writeUInt32BE(viewport.height, 20)
     const { adapter } = makeFakeAdapter({
       observeResults: [web],
-      captureShot: async () => ({ ...shot, after }),
+      captureShot: async () => ({ ...shot, image, after }),
     })
     adapter.observationFactsOf = () => ({
       ...facts,

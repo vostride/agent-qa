@@ -69,6 +69,75 @@ function frame(child: ObservedNode, inset?: Point): ObservedNode {
 }
 
 describe('a screenshot of a retained observation', () => {
+  it.each([
+    { width: 101, height: 100 },
+    { width: 100, height: 101 },
+    { width: 100, height: 100 },
+  ])(
+    'does not hand back an image larger than its bound from an adapter that clips ' +
+      '($width × $height)',
+    async (size) => {
+      const image = pngHeader(size.width, size.height)
+      const covers = { ...scroll, width: 100, height: 100 }
+      const { session, fake } = webSession({ ...viewportShot, image, covers })
+      const { id } = await session.observe()
+      const result = await session.screenshot({
+        observationId: id,
+        target: 'viewport',
+        maxSide: 100,
+      })
+
+      expect(fake.calls).toStrictEqual(['observe', 'captureShot'])
+      if (size.width === 100 && size.height === 100) {
+        if (result.kind !== 'taken') throw new Error(result.reason)
+        expect(result.image).toBe(image)
+      } else {
+        expect(result).toStrictEqual({
+          kind: 'not-taken',
+          reason: 'bound-unsupported',
+          size,
+          maxSide: 100,
+        })
+      }
+    },
+  )
+
+  it(
+    'does not hand back an image whose size cannot be read from an adapter that clips',
+    async () => {
+      for (const image of [Buffer.from('unknown'), pngHeader(0, 10), pngHeader(10, 0)]) {
+        const { session, fake } = webSession({ ...viewportShot, image })
+        const { id } = await session.observe()
+        const result = await session.screenshot({ observationId: id, target: 'viewport' })
+
+        expect(fake.calls).toStrictEqual(['observe', 'captureShot'])
+        expect(result).toStrictEqual({ kind: 'not-taken', reason: 'size-unknown' })
+      }
+    },
+  )
+
+  it.each([
+    [100.2, 100],
+    [100.8, 100],
+    [8_000.5, 8_000],
+    [undefined, 8_000],
+    [1.9, 1],
+  ])(
+    'hands the adapter the whole pixels of a bound with a fraction (%s)',
+    async (maxSide, pixels) => {
+      const { session, requests } = webSession({
+        ...viewportShot,
+        image: pngHeader(1, 1),
+        covers: { ...scroll, width: 1, height: 1 },
+      })
+      const { id } = await session.observe()
+      const result = await session.screenshot({ observationId: id, target: 'viewport', maxSide })
+
+      expect(requests).toStrictEqual([{ target: 'viewport', maxSide: pixels }])
+      expect(result.kind).toBe('taken')
+    },
+  )
+
   it('returns the viewport image and its transform at the default bound', async () => {
     const { session, fake, requests } = webSession()
     const { id } = await session.observe()
@@ -254,18 +323,29 @@ describe('requests refused before capture', () => {
     expect(fake.calls).toStrictEqual([])
   })
 
-  it.each([0, -1, NaN, Infinity])('refuses the invalid bound %s', async (maxSide) => {
-    const { session, fake } = webSession()
-    const { id } = await session.observe()
-    const result = await session.screenshot({ observationId: id, target: 'viewport', maxSide })
-
-    expect(result).toStrictEqual({
-      kind: 'refused',
-      reason: 'bound-invalid',
-      sentence: "A screenshot's bound holds at least one whole pixel. Nothing was captured.",
-    })
-    expect(fake.calls).toStrictEqual(['observe'])
-  })
+  it.each([0.75, 0.999, 0, -1, NaN, Infinity, -Infinity])(
+    'refuses a bound that holds no whole pixel (%s)',
+    async (maxSide) => {
+      const clipping = makeFakeAdapter({
+        observeResults: [web],
+        captureShot: async () => viewportShot,
+      })
+      const native = makeFakeAdapter({ screenshot: async () => viewportShot.image })
+      for (const fake of [clipping, native]) {
+        const session = createCtrlSession(fake.adapter)
+        const { id } = await session.observe()
+        for (const target of ['viewport', 'full-page', button] as const) {
+          const result = await session.screenshot({ observationId: id, target, maxSide })
+          expect(result).toStrictEqual({
+            kind: 'refused',
+            reason: 'bound-invalid',
+            sentence: "A screenshot's bound holds at least one whole pixel. Nothing was captured.",
+          })
+        }
+        expect(fake.calls).toStrictEqual(['observe'])
+      }
+    },
+  )
 
   it('masks an unknown ref with the redactor of the observation it names', async () => {
     const { session, fake } = webSession()
@@ -379,6 +459,23 @@ describe('an adapter with only a viewport screenshot', () => {
   describe.each(['android', 'ios'] as const)('a %s image and its bound', (platform) => {
     const state = makeScreenState({ platform })
     const image = pngHeader(780, 844)
+
+    it('compares a device image with the whole pixels of a bound with a fraction', async () => {
+      const result = await takeViewport(state, image, 844.9)
+      if (result.kind !== 'taken') throw new Error(result.reason)
+      expect(result.image).toBe(image)
+      expect(result.partial).toBe(false)
+      expect(result.transform).toStrictEqual({ ...unit, scaleX: 0.5 })
+
+      for (const maxSide of [843.2, 843.8, 843.9, 1]) {
+        expect(await takeViewport(state, image, maxSide)).toStrictEqual({
+          kind: 'not-taken',
+          reason: 'bound-unsupported',
+          size: { width: 780, height: 844 },
+          maxSide: Math.floor(maxSide),
+        })
+      }
+    })
 
     it('is not handed back when it is larger than the bound', async () => {
       for (const maxSide of [100, 843]) {

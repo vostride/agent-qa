@@ -109,6 +109,7 @@ export interface ObservationFacts {
   readonly measured?: WindowMeasurements
 }
 
+// The session supplies maxSide in whole pixels, at least one.
 export type ShotCaptureRequest =
   | { target: 'viewport'; maxSide: number }
   | { target: 'full-page'; maxSide: number }
