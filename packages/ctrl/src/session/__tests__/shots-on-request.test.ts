@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ObservedNode, Point } from '@vostride/agent-qa-schema'
+import type { ObservedNode, Point, ScreenState } from '@vostride/agent-qa-schema'
 
 import type { ShotCapture, ShotCaptureRequest, WindowMeasurements } from '../../adapter/platform.js'
 import { buildScreenState } from '../../screen-builder.js'
@@ -331,6 +331,50 @@ describe('requests refused before capture', () => {
 
 describe('an adapter with only a viewport screenshot', () => {
   const android = makeScreenState({ platform: 'android' })
+
+  async function takeViewport(state: ScreenState, image: Buffer, maxSide?: number) {
+    const { adapter, calls } = makeFakeAdapter({
+      observeResults: [state],
+      screenshot: async () => image,
+    })
+    adapter.platform = state.platform
+    const session = createCtrlSession(adapter)
+    const { id } = await session.observe()
+    const result = await session.screenshot({ observationId: id, target: 'viewport', maxSide })
+    expect(calls).toStrictEqual(['observe', 'screenshot'])
+    return result
+  }
+
+  describe.each(['android', 'ios'] as const)('a %s image and its bound', (platform) => {
+    const state = makeScreenState({ platform })
+    const image = pngHeader(780, 844)
+
+    it('is not handed back when it is larger than the bound', async () => {
+      for (const maxSide of [100, 843]) {
+        expect(await takeViewport(state, image, maxSide)).toStrictEqual({
+          kind: 'not-taken',
+          reason: 'bound-unsupported',
+          size: { width: 780, height: 844 },
+          maxSide,
+        })
+      }
+    })
+
+    it('is returned at its native scale when it is within the bound', async () => {
+      const { viewportWidth, viewportHeight } = state.metadata
+      for (const maxSide of [844, undefined]) {
+        const result = await takeViewport(state, image, maxSide)
+        if (result.kind !== 'taken') throw new Error(result.reason)
+        expect(result.image).toBe(image)
+        expect(result.partial).toBe(false)
+        expect(result.transform).toStrictEqual({
+          ...unit,
+          scaleX: viewportWidth / 780,
+          scaleY: viewportHeight / 844,
+        })
+      }
+    })
+  })
 
   it('returns the same image in one call and scales each axis from the header', async () => {
     const image = pngHeader(780, 844)
