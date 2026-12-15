@@ -13,6 +13,7 @@ import {
 import {
   BORDERLESS_IFRAME_PAGE,
   GROWING_PAGE,
+  HALF_PIXEL_IFRAME_PAGE,
   MOVED_PAGE,
   PADDED_IFRAME_PAGE,
   SHOT_PAGE,
@@ -334,6 +335,28 @@ describe('screenshots of a real page', () => {
     expect(result.transform.frameOffsets).toEqual([offset])
     expect(result.transform.offsetX).toBe(offset.x + bounds.x)
     expect(result.transform.offsetY).toBe(offset.y + bounds.y)
+  })
+
+  it('clips an element under an iframe with a half-pixel inset in whole pixels', async () => {
+    const { page, element, shot } = await observe(HALF_PIXEL_IFRAME_PAGE)
+    const { ref } = element('Save')
+    const result = await shot({ ref }, 0)
+
+    expect(result.transform.frameOffsets).toEqual([{ x: 8.5, y: 8.5 }])
+    const whole = { width: 21, height: 21 }
+    expect.soft(imageSizeOf(result.image)).toEqual(whole)
+    expect.soft(result.covers).toEqual({ x: 8, y: 8, ...whole })
+    expect.soft(result.whole).toEqual(whole)
+    expect.soft(result.partial).toBe(false)
+    expect.soft(result.transform).toMatchObject({ offsetX: 8, offsetY: 8 })
+    expect(await centreColour(page, result.image)).toEqual([0, 128, 0, 255])
+
+    const cut = await shot({ ref }, 0, 10)
+    expect(imageSizeOf(cut.image)).toEqual({ width: 10, height: 10 })
+    expect.soft(cut.covers).toEqual({ x: 8, y: 8, width: 10, height: 10 })
+    expect.soft(cut.whole).toEqual(whole)
+    expect.soft(cut.transform).toMatchObject({ offsetX: 8, offsetY: 8 })
+    expect(cut.partial).toBe(true)
   })
 
   it('keeps the coloured top of an element taller than the requested bound', async () => {

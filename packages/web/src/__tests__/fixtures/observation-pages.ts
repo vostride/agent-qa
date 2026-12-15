@@ -88,6 +88,16 @@ export const PADDED_IFRAME_PAGE = html(`
     <button aria-label='Save' style='width:20px;height:20px;background:green'></button>
   "></iframe>`)
 
+// The border and padding place the button half a pixel past a whole-pixel edge on both axes.
+export const HALF_PIXEL_IFRAME_PAGE = html(`
+  ${countEvents}
+  <style>body { margin: 0 }</style>
+  <iframe style="display:block;border:2px solid;padding:6.5px" srcdoc="
+    <body style='margin:0'>
+    <button aria-label='Save' style='display:block;width:20px;height:20px;
+      border:0;padding:0;background:green'></button>
+  "></iframe>`)
+
 // The button's frame has neither a border nor padding.
 export const BORDERLESS_IFRAME_PAGE = html(`
   ${countEvents}

@@ -79,6 +79,48 @@ it('cuts a wide viewport from its top left at CSS scale', async () => {
   })
 })
 
+it(
+  'clips to the whole pixels of a bound with a fraction and sizes the page at that bound',
+  async () => {
+    const { adapter, page } = withPage(png(700, 600))
+    const result = await adapter.captureShot({ ...view, maxSide: 700.6 })
+    const clip = { x: 0, y: 0, width: 700, height: 600 }
+    expect.soft(page.screenshot).toHaveBeenCalledWith({ ...options, clip })
+    expect(result?.whole).toEqual(viewport)
+
+    page.screenshot.mockResolvedValue(png(600, 600))
+    page.evaluate.mockResolvedValue({ ...facts, contentWidth: 800, contentHeight: 1_400 })
+    const full = await adapter.captureShot({ target: 'full-page', maxSide: 600.4 })
+    expect(page.screenshot).toHaveBeenLastCalledWith({
+      ...options,
+      fullPage: true,
+      clip: { x: 0, y: 0, width: 600, height: 600 },
+    })
+    expect(full?.whole).toEqual({ width: 800, height: 1_400 })
+
+    page.screenshot.mockResolvedValue(png(30, 24))
+    const button = await adapter.captureShot({ ...element, maxSide: 30.8 })
+    expect(page.screenshot).toHaveBeenLastCalledWith({
+      ...options,
+      clip: { ...element.box, width: 30 },
+    })
+    expect(button?.whole).toEqual({ width: 90, height: 24 })
+  },
+)
+
+it.each([view, { target: 'full-page' } as const, element])(
+  'makes no page call for a bound below one pixel ($target)',
+  async (request) => {
+    const { adapter, page } = withPage()
+    const result = await adapter.captureShot({ ...request, maxSide: 0.75 })
+
+    expect.soft(page.viewportSize).not.toHaveBeenCalled()
+    expect.soft(page.screenshot).not.toHaveBeenCalled()
+    expect.soft(page.evaluate).not.toHaveBeenCalled()
+    expect(result).toBeUndefined()
+  },
+)
+
 it('bounds a native viewport and reads its whole size after the image', async () => {
   const { adapter, page } = withPage(png(420, 420))
   page.viewportSize.mockReturnValue(null)
@@ -106,6 +148,37 @@ it('clips an element through both iframe offsets in viewport coordinates', async
     resizeEventSent: false,
   })
 })
+
+it.each([
+  {
+    y: 60.25,
+    fullPage: false,
+    clip: { x: 48, y: 72, width: 91, height: 26 },
+    origin: { x: 78, y: 372 },
+  },
+  {
+    y: 570.25,
+    fullPage: true,
+    clip: { x: 78, y: 883, width: 92, height: 25 },
+    origin: { x: 78, y: 883 },
+  },
+])(
+  'clips an element in the whole pixels its box touches (fullPage $fullPage)',
+  async ({ y, fullPage, clip, origin }) => {
+    const { adapter, page } = withPage(png(clip.width, clip.height))
+    const result = await adapter.captureShot({
+      ...element,
+      box: { x: 40.5, y, width: 90.6, height: 24.4 },
+      frameOffsets: [{ x: 7.5, y: 12.5 }],
+      scroll: { x: 30.5, y: 300.5 },
+    })
+
+    const expected = fullPage ? { ...options, fullPage, clip } : { ...options, clip }
+    expect.soft(page.screenshot.mock.calls).toStrictEqual([[expected]])
+    expect.soft(result?.covers).toStrictEqual({ ...clip, ...origin })
+    expect(result?.whole).toStrictEqual({ width: clip.width, height: clip.height })
+  },
+)
 
 it('places a plain clip by the scroll read after the image', async () => {
   const { adapter, page } = withPage(png(90, 24))

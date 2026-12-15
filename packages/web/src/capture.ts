@@ -39,6 +39,15 @@ function bounded(size: Viewport | null, maxSide: number) {
   return { width: Math.min(size.width, maxSide), height: Math.min(size.height, maxSide) }
 }
 
+function pixelArea(x: number, y: number, { width, height }: Viewport) {
+  const origin = { x: Math.floor(x), y: Math.floor(y) }
+  const whole = {
+    width: Math.ceil(x + width) - origin.x,
+    height: Math.ceil(y + height) - origin.y,
+  }
+  return { origin, whole }
+}
+
 function captureArea(request: ShotCaptureRequest, pageViewport: Viewport | null) {
   const { maxSide } = request
   if (request.target === 'element') {
@@ -48,11 +57,14 @@ function captureArea(request: ShotCaptureRequest, pageViewport: Viewport | null)
       x += frame.x
       y += frame.y
     }
-    // Only a document clip needs the box's position at the time of the observation.
+    const placed = pixelArea(x, y, box)
     const fullPage =
-      x < 0 || y < 0 || x + box.width > viewport.width || y + box.height > viewport.height
-    const origin = fullPage ? { x: x + scroll.x, y: y + scroll.y } : { x, y }
-    const whole = { width: box.width, height: box.height }
+      placed.origin.x < 0 ||
+      placed.origin.y < 0 ||
+      placed.origin.x + placed.whole.width > viewport.width ||
+      placed.origin.y + placed.whole.height > viewport.height
+    // A document clip includes the observation's scroll before either edge is rounded.
+    const { origin, whole } = fullPage ? pixelArea(x + scroll.x, y + scroll.y, box) : placed
     const clip = { ...origin, ...bounded(whole, maxSide) }
     return { fullPage, origin, whole, clip }
   }
@@ -81,14 +93,12 @@ function measuredSize(size: Viewport, request: ShotCaptureRequest, after: ShotCa
 
 export async function captureWebShot(
   page: Page,
-  request: ShotCaptureRequest,
+  input: ShotCaptureRequest,
   timeout: number,
 ): Promise<ShotCapture> {
-  if (request.target === 'full-page') {
-    const maxSide = wholePixelBound(request.maxSide)
-    if (maxSide === undefined) throw new Error('A screenshot needs at least one whole pixel')
-    request = { ...request, maxSide }
-  }
+  const maxSide = wholePixelBound(input.maxSide)
+  if (maxSide === undefined) throw new Error('A screenshot needs at least one whole pixel')
+  const request = { ...input, maxSide }
   const area = captureArea(request, request.target === 'viewport' ? page.viewportSize() : null)
   const image = await page.screenshot({
     scale: 'css',
