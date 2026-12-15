@@ -59,6 +59,12 @@ export const BOXLESS_BUTTON_FAR_PAGE = toolsRegion(3_000)
 // A visible iframe with an empty document.
 export const EMPTY_IFRAME_PAGE = html('<iframe title="Empty" srcdoc=""></iframe>')
 
+// The main document and Billing each have a textbox. Shipping has only a button.
+export const TWO_FRAMES_PAGE = html(`
+  <input aria-label="Email">
+  <iframe title="Billing" srcdoc="<input aria-label='Card number'>"></iframe>
+  <iframe title="Shipping" srcdoc="<button>Ship</button>"></iframe>`)
+
 // This iframe has a child button but no area in which to show it.
 export const ZERO_SIZE_IFRAME_PAGE = html(`
   <iframe style="width:0;height:0;border:0" srcdoc="<button>Hidden</button>"></iframe>`)

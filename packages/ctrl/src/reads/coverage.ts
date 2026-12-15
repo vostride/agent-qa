@@ -74,7 +74,8 @@ export function loadedOf(
   const notLoaded: CtrlNotLoaded[] = []
   const whole = scope === undefined
   const main = frames[0].key
-  if (whole) framePlaces.set(main, { role: 'document' })
+  const documentPlace = { role: 'document' }
+  if (whole) framePlaces.set(main, documentPlace)
 
   function compare(
     node: ObservedNode,
@@ -92,15 +93,23 @@ export function loadedOf(
     })
   }
 
-  function visit(node: ObservedNode, frame: string, inside: boolean, underBusy: boolean): Counts {
+  function visit(
+    node: ObservedNode,
+    frame: string,
+    framePlace: CtrlPlace,
+    inside: boolean,
+    underBusy: boolean,
+  ): Counts {
     const atScope = !whole && node.elementIndex === scope
     const included = inside || atScope
     const declared = node.read?.declared
     const busy = declared?.busy === true
     // The iframe itself was read in the enclosing document. Only its children change frames.
     const childFrame = node.frameKey ?? frame
+    const childPlace = node.frameKey === undefined ? framePlace : placeOf(node, state)
     if (included) {
-      if (node.frameKey !== undefined) framePlaces.set(node.frameKey, placeOf(node, state))
+      if (atScope) framePlaces.set(frame, framePlace)
+      if (node.frameKey !== undefined) framePlaces.set(childFrame, childPlace)
       if (node.elementIndex !== undefined && !node.read && byKey.get(frame)?.read === 'read') {
         unread.push(placeOf(node, state))
       }
@@ -118,7 +127,7 @@ export function loadedOf(
     let size = 0
     for (const child of node.children ?? []) {
       if (typeof child === 'string') continue
-      const counts = visit(child, childFrame, included, underBusy || (included && busy))
+      const counts = visit(child, childFrame, childPlace, included, underBusy || (included && busy))
       if (!included) continue
       const setSize = child.read?.declared?.setSize
       if (setSize !== undefined) {
@@ -140,7 +149,7 @@ export function loadedOf(
       : { rows, columns, cells: cellCount }
   }
 
-  for (const root of fullTree) visit(root, main, whole, false)
+  for (const root of fullTree) visit(root, main, documentPlace, whole, false)
   for (const { key, read, busyRegions } of frames) {
     const place = framePlaces.get(key)
     if (!whole && !place) continue

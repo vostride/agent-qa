@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createCtrlSession } from '@vostride/agent-qa-ctrl'
+import { createCtrlSession, type CtrlSession } from '@vostride/agent-qa-ctrl'
 import { WebPlatformAdapter } from '../adapter.js'
+import { readFrame, type ReadFramePayload } from '../page/read-frame.js'
 import {
   BUSY_REGION_PAGE,
   EMPTY_IFRAME_PAGE,
   NO_POINTER_IFRAME_PAGE,
   ORDERS_GRID_PAGE,
   PLAIN_LIST_PAGE,
+  TWO_FRAMES_PAGE,
   ZERO_SIZE_IFRAME_PAGE,
 } from './fixtures/observation-pages.js'
 
@@ -30,6 +32,35 @@ async function openPage(html: string): Promise<WebPlatformAdapter> {
   adapter = created
   await created.getPage()!.setContent(html)
   return created
+}
+
+async function checkFailedFrame(session: CtrlSession, textbox: string, role: 'iframe' | 'document') {
+  const { id: observationId, state, loaded, notLoaded } = await session.observe()
+  const index = state.elements.findIndex((element) => element.name === textbox)
+  const ship = state.elements.findIndex((element) => element.name === 'Ship')
+  const ref = state.elements[index]?.ref
+  if (!ref) throw new Error(`expected a ref for ${textbox}`)
+  const coverage = {
+    loaded: 'partly-loaded',
+    notLoaded: [{ kind: 'frame-not-read', why: 'failed', at: { role } }],
+  }
+  expect({ loaded, notLoaded }).toMatchObject(coverage)
+
+  const miss = session.find({ observationId, within: { index }, text: 'Missing' })
+  const hit = session.find({ observationId, within: { index }, text: textbox })
+  const read = session.read({ observationId, ref })
+  const beside = session.find({ observationId, within: { index: ship }, text: 'Missing' })
+
+  expect(miss).toMatchObject({ kind: 'not-found', absent: false, coverage })
+  if (miss.kind !== 'not-found') throw new Error('expected a scoped miss')
+  expect(miss.report.at(-1)).toBe(`not loaded: ${role} could not be read`)
+  expect(hit).toMatchObject({ kind: 'found', coverage: miss.coverage })
+  expect(read).toMatchObject({ kind: 'read', coverage: miss.coverage })
+  expect(beside).toMatchObject({
+    kind: 'not-found',
+    absent: true,
+    coverage: { loaded: 'loaded', notLoaded: [] },
+  })
 }
 
 describe('what a find covered on a web page', () => {
@@ -153,6 +184,25 @@ describe('what a find covered on a web page', () => {
         'not loaded: iframe could not be read',
       ],
     })
+  })
+
+  it('cannot say absent in a scope inside an iframe whose read failed, and can in the iframe beside it', async () => {
+    const web = await openPage(TWO_FRAMES_PAGE)
+    const page = web.getPage()!
+    const byRef = page.getByRef.bind(page)
+    vi.spyOn(page, 'getByRef').mockImplementation((ref) => {
+      const locator = byRef(ref)
+      const evaluate = locator.evaluate.bind(locator)
+      vi.spyOn(locator, 'evaluate').mockImplementation((fn, arg, options) => {
+        if (fn === readFrame && (arg as ReadFramePayload).nodes.some((n) => n.role === 'textbox')) {
+          return Promise.reject(new Error('Frame was detached'))
+        }
+        return evaluate(fn as never, arg, options)
+      })
+      return locator
+    })
+
+    await checkFailedFrame(createCtrlSession(web), 'Card number', 'iframe')
   })
 
   it('answers from the named observation after another page has been observed', async () => {
