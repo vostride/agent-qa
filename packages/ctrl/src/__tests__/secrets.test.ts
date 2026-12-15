@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   SecretStore,
   SecretRedactor,
+  combineRedactors,
   MissingSecretError,
   findSecretTemplates,
   redactSecretValue,
@@ -16,6 +17,24 @@ describe('findSecretTemplates', () => {
       { pattern: '{{secret:password}}', name: 'password' },
       { pattern: '{{secret:token}}', name: 'token' },
     ])
+  })
+})
+
+describe('combineRedactors', () => {
+  it('combines redactors so each masks on its own, and withholds a string they mask differently', () => {
+    const first = 'first-declaration'
+    const second = 'second-declaration'
+    const a = new SecretRedactor(new SecretStore({ A: first }))
+    const b = new SecretRedactor(new SecretStore({ B: second }))
+    const same = new SecretRedactor(new SecretStore({ A: first }))
+
+    expect(combineRedactors(new Set())).toBeUndefined()
+    expect(combineRedactors(new Set([a, a])) === a).toBe(true)
+    const combined = combineRedactors(new Set([a, b, same]))
+    expect(combined?.redactString('unchanged')).toBe('unchanged')
+    expect(combined?.redactString(first) === '[secret:A]').toBe(true)
+    expect(combined?.redactString(second) === '[secret:B]').toBe(true)
+    expect(combined?.redactString(`${first} ${second}`) === '[withheld]').toBe(true)
   })
 })
 

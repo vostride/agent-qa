@@ -69,6 +69,26 @@ export interface SecretRedactorPort {
   redactString(value: string): string
 }
 
+const WITHHELD = '[withheld]'
+
+export function combineRedactors(
+  redactors: ReadonlySet<SecretRedactorPort>,
+): SecretRedactorPort | undefined {
+  if (redactors.size <= 1) return redactors.values().next().value
+  return {
+    redactString(value) {
+      // Mask the original each time. A prior substitution can hide part of a longer match.
+      let echo: string | undefined
+      for (const redactor of redactors) {
+        const masked = redactor.redactString(value)
+        if (masked === value) continue
+        echo = echo === undefined || echo === masked ? masked : WITHHELD
+      }
+      return echo ?? value
+    },
+  }
+}
+
 export class SecretStore implements SecretResolver {
   private storage = new Map<string, string>()
 
