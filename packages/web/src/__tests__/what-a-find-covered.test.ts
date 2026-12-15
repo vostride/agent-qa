@@ -34,7 +34,11 @@ async function openPage(html: string): Promise<WebPlatformAdapter> {
   return created
 }
 
-async function checkFailedFrame(session: CtrlSession, textbox: string, role: 'iframe' | 'document') {
+async function checkFailedFrame(
+  session: CtrlSession,
+  textbox: string,
+  role: 'iframe' | 'document',
+) {
   const { id: observationId, state, loaded, notLoaded } = await session.observe()
   const index = state.elements.findIndex((element) => element.name === textbox)
   const ship = state.elements.findIndex((element) => element.name === 'Ship')
@@ -203,6 +207,19 @@ describe('what a find covered on a web page', () => {
     })
 
     await checkFailedFrame(createCtrlSession(web), 'Card number', 'iframe')
+  })
+
+  it('cannot say absent in a scope of the main document when its read failed', async () => {
+    const web = await openPage(TWO_FRAMES_PAGE)
+    const page = web.getPage()!
+    const evaluate = page.evaluate.bind(page)
+    vi.spyOn(page, 'evaluate').mockImplementation((fn, arg) =>
+      Object.is(fn, readFrame)
+        ? Promise.reject(new Error('Execution context was destroyed'))
+        : evaluate(fn, arg),
+    )
+
+    await checkFailedFrame(createCtrlSession(web), 'Email', 'document')
   })
 
   it('answers from the named observation after another page has been observed', async () => {

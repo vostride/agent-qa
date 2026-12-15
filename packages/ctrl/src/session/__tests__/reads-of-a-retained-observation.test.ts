@@ -157,6 +157,41 @@ it('finds in the named observation and reports whether a newer one exists', asyn
   expect(fake.calls).toEqual(before)
 })
 
+it('cannot say absent, on a hit, a miss or a read, inside a frame whose read failed', async () => {
+  const fake = makeFakeAdapter({ observeResults: [earlier] })
+  fake.adapter.fullTreeOf = () => [
+    {
+      role: 'iframe',
+      name: 'Billing',
+      frameKey: 'billing',
+      children: [{ role: 'textbox', name: 'Code', elementIndex: 0 }],
+    },
+    { role: 'link', name: 'More', elementIndex: 1, read: {} },
+  ]
+  fake.adapter.observationFactsOf = () => ({
+    reader: 'aria-snapshot',
+    frames: [{ key: '', read: 'read' }, { key: 'billing', read: 'failed' }],
+  })
+  const session = createCtrlSession(fake.adapter)
+  const { id: observationId, state } = await session.observe()
+  const before = [...fake.calls]
+  const within = { index: 0 }
+  const miss = session.find({ observationId, within, text: 'More' })
+  const hit = session.find({ observationId, within, text: 'Code' })
+  const read = session.read({ observationId, ref: state.elements[0].ref })
+
+  const coverage = {
+    loaded: 'partly-loaded',
+    notLoaded: [
+      { kind: 'frame-not-read', why: 'failed', at: { role: 'iframe', name: 'Billing' } },
+    ],
+  }
+  expect(miss).toMatchObject({ kind: 'not-found', absent: false, coverage })
+  expect(hit).toMatchObject({ kind: 'found', coverage })
+  expect(read).toMatchObject({ kind: 'read', coverage })
+  expect(fake.calls).toStrictEqual(before)
+})
+
 it('searches a run left out of a bounded view without capturing it again', async () => {
   const fake = makeFakeAdapter({ observeResults: [earlier] })
   const session = createCtrlSession(fake.adapter)
