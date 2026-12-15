@@ -1761,7 +1761,9 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     const page = this.page
     if (!page) return undefined
     try {
-      return await this.holdingHeartbeat(() => captureWebShot(page, request, SCREENSHOT_TIMEOUT_MS))
+      return await this.holdingHeartbeat(() =>
+        captureWebShot(page, request, SCREENSHOT_TIMEOUT_MS, this.browserName),
+      )
     } catch {
       return undefined
     }

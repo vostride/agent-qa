@@ -105,12 +105,16 @@ export async function captureWebShot(
   page: Page,
   input: ShotCaptureRequest,
   timeout: number,
+  browserName: 'chromium' | 'firefox' | 'webkit',
 ): Promise<ShotCapture> {
   const maxSide = wholePixelBound(input.maxSide)
   if (maxSide === undefined) throw new Error('A screenshot needs at least one whole pixel')
   const request = { ...input, maxSide }
   const area = captureArea(request, request.target === 'viewport' ? page.viewportSize() : null)
-  const beyondBefore = area.fullPage
+  // Only Chromium's resize behaviour has been measured.
+  const chromium = browserName === 'chromium'
+  const checkSize = chromium && area.fullPage
+  const beyondBefore = checkSize
     ? largerThanViewport(await captureFacts(page), page.viewportSize())
     : false
   const image = await page.screenshot({
@@ -120,8 +124,8 @@ export async function captureWebShot(
     ...(area.clip ? { clip: area.clip } : {}),
   })
   const after = await captureFacts(page)
-  const beyondAfter = area.fullPage ? largerThanViewport(after, page.viewportSize()) : false
-  const resizeEventSent = beyondBefore === beyondAfter ? beyondBefore : undefined
+  const beyondAfter = checkSize ? largerThanViewport(after, page.viewportSize()) : false
+  const resizeEventSent = chromium && beyondBefore === beyondAfter ? beyondBefore : undefined
   const size = imageSizeOf(image)
   const whole = area.whole ?? measuredSize(size, request, after)
   const { width, height } = size.width && size.height ? size : area.clip ?? area.whole ?? size
