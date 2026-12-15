@@ -1,6 +1,7 @@
 import type { Page } from 'playwright-core'
 import {
   imageSizeOf,
+  wholePixelBound,
   type ShotCapture,
   type ShotCaptureRequest,
 } from '@vostride/agent-qa-ctrl/adapter'
@@ -83,6 +84,11 @@ export async function captureWebShot(
   request: ShotCaptureRequest,
   timeout: number,
 ): Promise<ShotCapture> {
+  if (request.target === 'full-page') {
+    const maxSide = wholePixelBound(request.maxSide)
+    if (maxSide === undefined) throw new Error('A screenshot needs at least one whole pixel')
+    request = { ...request, maxSide }
+  }
   const area = captureArea(request, request.target === 'viewport' ? page.viewportSize() : null)
   const image = await page.screenshot({
     scale: 'css',

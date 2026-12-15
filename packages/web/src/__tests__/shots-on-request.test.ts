@@ -145,6 +145,83 @@ describe('screenshots of a real page', () => {
     expect(result.whole).toEqual(size)
   })
 
+  it.each([100, 100.2, 100.8])(
+    'holds a full page to the whole pixels of its bound and says what it cut (%s)',
+    async (maxSide) => {
+      const { web, session, observationId } = await observe(GROWING_PAGE, 0, smallViewport, 1_400)
+      const capture = vi.spyOn(web, 'captureShot')
+      const result = await session.screenshot({ observationId, target: 'full-page', maxSide })
+      if (result.kind !== 'taken') throw new Error(result.reason)
+
+      expect.soft(imageSizeOf(result.image)).toEqual({ width: 100, height: 100 })
+      expect.soft(result.covers).toEqual({ x: 0, y: 0, width: 100, height: 100 })
+      expect.soft(result.whole).toEqual({ width: 500, height: 1_400 })
+      expect.soft(result.partial).toBe(true)
+      expect(result.transform).toMatchObject({ scaleX: 1, scaleY: 1, offsetX: 0, offsetY: 0 })
+      expect(capture.mock.lastCall?.[0].maxSide).toBe(100)
+    },
+  )
+
+  const targets = [
+    { name: 'viewport', x: 0, y: 300, whole: smallViewport, limit: 100 },
+    { name: 'full-page', x: 0, y: 0, whole: { width: 500, height: 3_000 }, limit: 100 },
+    { name: 'Near', x: 20, y: 360, whole: { width: 100, height: 40 }, limit: 30 },
+    { name: 'Far', x: 20, y: 900, whole: { width: 100, height: 40 }, limit: 30 },
+  ] as const
+
+  it.each(targets)(
+    'holds every target to the whole pixels of its bound ($name)',
+    async ({ name, x, y, whole, limit }) => {
+      const { web, element, session, observationId } = await observe(MOVED_PAGE, 300, smallViewport)
+      const target = name === 'Near' || name === 'Far' ? { ref: element(name).ref } : name
+      const capture = vi.spyOn(web, 'captureShot')
+      for (const maxSide of [limit, limit + 0.2, limit + 0.8, 8_000.5, 1]) {
+        capture.mockClear()
+        const result = await session.screenshot({ observationId, target, maxSide })
+        if (result.kind !== 'taken') throw new Error(result.reason)
+
+        const pixels = Math.floor(maxSide)
+        const partial = pixels < whole.width || pixels < whole.height
+        const size = partial ? { width: pixels, height: pixels } : whole
+        const label = `${name} at ${maxSide}`
+        expect.soft(imageSizeOf(result.image), label).toEqual(size)
+        expect.soft(result.covers, label).toEqual({ x, y, ...size })
+        expect.soft(result.whole, label).toEqual(whole)
+        expect.soft(result.partial, label).toBe(partial)
+        expect.soft(result.transform, label).toMatchObject({
+          scaleX: 1,
+          scaleY: 1,
+          offsetX: x,
+          offsetY: y - 300,
+        })
+        expect.soft(capture.mock.lastCall?.[0].maxSide, label).toBe(pixels)
+      }
+    },
+  )
+
+  it.each(targets)(
+    'refuses a bound below one pixel before any capture ($name)',
+    async ({ name }) => {
+      const { web, page, element, session, observationId } = await observe(
+        MOVED_PAGE,
+        0,
+        smallViewport,
+      )
+      const target = name === 'Near' || name === 'Far' ? { ref: element(name).ref } : name
+      const capture = vi.spyOn(web, 'captureShot')
+      const before = await page.evaluate(readShotPage)
+      const result = await session.screenshot({ observationId, target, maxSide: 0.75 })
+
+      expect.soft(result).toStrictEqual({
+        kind: 'refused',
+        reason: 'bound-invalid',
+        sentence: "A screenshot's bound holds at least one whole pixel. Nothing was captured.",
+      })
+      expect.soft(capture).not.toHaveBeenCalled()
+      expect(await page.evaluate(readShotPage)).toEqual(before)
+    },
+  )
+
   it('clips an element in the viewport without a resize', async () => {
     const { page, element, shot } = await observe(SHOT_PAGE, 300)
     const { ref, bounds } = element('Near')

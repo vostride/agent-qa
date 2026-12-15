@@ -2,6 +2,10 @@ const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const
 const PNG_IHDR = [0x49, 0x48, 0x44, 0x52] as const
 const UNKNOWN_SIZE = { width: 0, height: 0 } as const
 
+export function wholePixelBound(maxSide: number): number | undefined {
+  return Number.isFinite(maxSide) && maxSide >= 1 ? Math.floor(maxSide) : undefined
+}
+
 /**
  * Width and height from a PNG IHDR or a JPEG SOF header, so a snapshot frame has a size before
  * the viewer decodes it. Anything it cannot read — another format, a truncated header — answers
