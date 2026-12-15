@@ -4030,6 +4030,7 @@ export async function produceSuiteRunMembers(
         prepared.bootstrapRemoteRefusal = fresh.outcome.cause === 'remote-refused'
         return
       }
+      prepared.bound.session.forgetObservations()
       if (fresh.sessionReplaced) {
         const freshPlace = adapterPlaceEvidence(adapter)
         if (freshPlace !== undefined) emitSuitePlace(prepared, freshPlace)
@@ -5168,6 +5169,7 @@ export async function produceDirectRunMembers(
             },
           }
         }
+        bound?.session.forgetObservations()
         if (fresh.sessionReplaced) {
           const freshPlace = adapterPlaceEvidence(testAdapter)
           emitDirectSnapshot(freshPlace)

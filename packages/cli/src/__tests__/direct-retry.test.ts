@@ -5,7 +5,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { generateHookId, generateRunId, generateTestId } from '@vostride/agent-qa-ids'
 import { SecretRedactor, SecretStore } from '@vostride/agent-qa-runner'
 import type { HookDefinition, HookExecutorPort, PlatformAdapter, TestResult, WorkingMemoryPort } from '@vostride/agent-qa-runner'
-import { createRunInvocationCore } from '@vostride/agent-qa-agent-local'
+import {
+  bindAdapter,
+  createRunInvocationCore,
+  type CtrlSession,
+} from '@vostride/agent-qa-agent-local'
 import { TestDefinitionSchema } from '@vostride/agent-qa-core'
 import { produceDirectRunMembers } from '../commands/run.js'
 import type { RunInvocationInputs } from '../commands/run.js'
@@ -13,6 +17,7 @@ import { assembleCliRun } from '../composition/run-assembly.js'
 
 interface Handed {
   readonly name: string
+  readonly session: CtrlSession
   readonly memory: WorkingMemoryPort | undefined
   readonly memoryKeys: string[]
   readonly freshStart: unknown
@@ -32,6 +37,7 @@ const boundary = vi.hoisted(() => ({
   log: [] as string[],
   setups: vi.fn(async () => undefined),
   cleanup: vi.fn(async () => undefined),
+  withFresh: true,
   fresh: vi.fn(async (_hooks?: FreshAttemptHooks): Promise<FreshAttemptResult> => ({ ok: true, sessionReplaced: false })),
   lease: undefined as { end: (...args: unknown[]) => Promise<unknown> } | undefined,
   place: undefined as unknown,
@@ -44,6 +50,17 @@ vi.mock('../llm-utils.js', async importOriginal => ({
   ...await importOriginal<typeof import('../llm-utils.js')>(),
   resolveModelAuth: async () => ({ kind: 'unauthenticated', credentialKey: 'fixture', provider: 'openai-compatible', optional: true, message: 'fixture' }),
 }))
+vi.mock('@vostride/agent-qa-agent-local', async importOriginal => {
+  const original = await importOriginal<typeof import('@vostride/agent-qa-agent-local')>()
+  return {
+    ...original,
+    bindAdapter: vi.fn((adapter: PlatformAdapter) => {
+      const bound = original.bindAdapter(adapter)
+      vi.spyOn(bound.session, 'forgetObservations')
+      return bound
+    }),
+  }
+})
 vi.mock('@vostride/agent-qa-runner', async importOriginal => {
   const original = await importOriginal<typeof import('@vostride/agent-qa-runner')>()
   return {
@@ -54,6 +71,7 @@ vi.mock('@vostride/agent-qa-runner', async importOriginal => {
       boundary.memory = config.workingMemory
       boundary.handed.push({
         name: member.name,
+        session: config.bound.session,
         memory: config.workingMemory,
         memoryKeys: config.workingMemory?.entries().map(entry => entry.key) ?? [],
         freshStart: config.rerunFreshStart,
@@ -69,7 +87,7 @@ const FakeAdapter = vi.hoisted(() => (platform: 'web' | 'android') => class {
   recording = { start: async () => ({}), stop: async () => undefined }
   setup = boundary.setups
   cleanup = boundary.cleanup
-  startFreshAttempt = boundary.fresh
+  startFreshAttempt = boundary.withFresh ? boundary.fresh : undefined
   get remoteLease() { return boundary.lease }
   get placeEvidence() { return boundary.place }
   async navigate() {}
@@ -93,6 +111,7 @@ beforeEach(() => {
   boundary.memory = undefined
   boundary.current = ''
   boundary.onStep = undefined
+  boundary.withFresh = true
   boundary.log.length = 0
   boundary.lease = undefined
   boundary.place = undefined
@@ -308,6 +327,27 @@ it("starts a test's later attempt fresh, after its setup hooks and before its na
   expect(boundary.results[0]).toMatchObject({ status: 'passed', retryCount: 1 })
 })
 
+it('drops observations on the same session before each fresh test attempt', async () => {
+  const dropsAtStep: number[] = []
+  boundary.onStep = () => {
+    const { session } = boundary.handed[0]!
+    dropsAtStep.push(vi.mocked(session.forgetObservations).mock.calls.length)
+    return dropsAtStep.length < 3 ? { success: false, error: 'retry' } : { success: true }
+  }
+  await runFiles([{ name: 'Retried', use: { retries: 2 } }])
+  expect(boundary.results[0]).toMatchObject({ status: 'passed', retryCount: 2 })
+  expect(bindAdapter).toHaveBeenCalledOnce()
+  expect(dropsAtStep).toEqual([0, 1, 2])
+})
+
+it('keeps observations when a test retries on an adapter with no fresh attempt', async () => {
+  boundary.withFresh = false
+  failFirstStep()
+  await runFiles([{ name: 'Retried', use: { retries: 1 } }])
+  expect(boundary.results[0]).toMatchObject({ status: 'passed', retryCount: 1 })
+  expect(boundary.handed[0]!.session.forgetObservations).not.toHaveBeenCalled()
+})
+
 it("tells a test's later attempt that it starts on a fresh browser", async () => {
   failFirstStep()
   await runFiles([{ name: 'Retried', use: { retries: 1 } }])
@@ -331,6 +371,7 @@ it('ends a test with the infrastructure outcome, after its teardown hooks and wi
     retryCount: 1,
   })
   expect(boundary.log).toEqual(['setup', 'step', 'hook:clean', 'fresh', 'hook:clean', 'cleanup'])
+  expect(boundary.handed[0]!.session.forgetObservations).not.toHaveBeenCalled()
 })
 
 it("marks a remote session the fresh attempt replaces with the failed attempt's outcome, and records the new place", async () => {
