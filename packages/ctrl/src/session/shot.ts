@@ -155,7 +155,12 @@ export async function captureImage(
       ...readImage(image),
       ...(whole ? { whole } : {}),
       ...placementOf(request, capture, tree),
-      pageSaw: resizeEventSent ? 'resize-event' : 'nothing',
+      pageSaw:
+        resizeEventSent === undefined
+          ? 'not-reported'
+          : resizeEventSent
+            ? 'resize-event'
+            : 'nothing',
       ...(after ? { imageComparison: compareImage(tree, after) } : {}),
     }
   }

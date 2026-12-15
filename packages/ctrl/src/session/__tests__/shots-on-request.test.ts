@@ -162,6 +162,28 @@ describe('a screenshot of a retained observation', () => {
     expect(fake.calls).toStrictEqual(['observe', 'captureShot'])
   })
 
+  it(
+    'reports what the adapter says the page saw, and not-reported where it does not say',
+    async () => {
+      const { image, covers, whole, after } = viewportShot
+      for (const [capture, pageSaw] of [
+        [{ ...viewportShot, resizeEventSent: true }, 'resize-event'],
+        [viewportShot, 'nothing'],
+        [{ image, covers, whole, after }, 'not-reported'],
+      ] as const) {
+        const { session } = webSession(capture)
+        const { id } = await session.observe()
+        const result = await session.screenshot({ observationId: id, target: 'viewport' })
+        if (result.kind !== 'taken') throw new Error(result.reason)
+        expect(result.image).toBe(image)
+        expect(result.covers).toStrictEqual(covers)
+        expect(result.whole).toStrictEqual(whole)
+        expect(result.transform).toStrictEqual(unit)
+        expect(result.pageSaw).toBe(pageSaw)
+      }
+    },
+  )
+
   it('uses the current capture method and reports a viewport cut across its width', async () => {
     const { session, fake } = webSession()
     const { id } = await session.observe()
