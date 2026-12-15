@@ -129,7 +129,8 @@ export interface ShotCapture {
   covers?: BoundingBox
   // The size before clipping. Omitted when a side at the bound could not be measured.
   whole?: Viewport
-  resizeEventSent: boolean
+  // True for one or more resize events, false for none, omitted when the adapter cannot tell.
+  resizeEventSent?: boolean
   // A read can succeed while an individual page value is missing or not finite.
   after?: WindowMeasurements & {
     generation?: number
