@@ -1,8 +1,12 @@
 import { expect, it } from 'vitest'
-import { createCtrlSession, type CtrlObservation } from '@vostride/agent-qa-ctrl'
+import {
+  createCtrlSession,
+  createTimeoutAbortReason,
+  type CtrlObservation,
+} from '@vostride/agent-qa-ctrl'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import type { ScreenState } from '@vostride/agent-qa-schema'
-import { executeStep } from '../index.js'
+import { CANCELLED_MESSAGE, executeStep } from '../index.js'
 import type { VerifierStepRecord } from '../step-record.js'
 import {
   makeActionPlan,
@@ -21,12 +25,16 @@ async function run({
   rejectFirst = false,
   shots = [],
   failObserveAt,
+  abortSignal,
+  onFirstAnswer,
 }: {
   plans?: ReturnType<typeof makeActionPlan>[]
   stale?: boolean
   rejectFirst?: boolean
   shots?: ('match' | 'scroll' | 'unknown-document')[]
   failObserveAt?: number
+  abortSignal?: AbortSignal
+  onFirstAnswer?: () => void
 } = {}) {
   const adapter = makeAdapter({
     executeResults: stale
@@ -89,6 +97,7 @@ async function run({
     makeLoopPorts({
       adapter,
       session,
+      abortSignal,
       planner: makePlanner(plans),
       settlePolicy: { maxPolls: 0, planIntervalMs: 0, verifyIntervalMs: 0 },
       verifier: {
@@ -100,7 +109,10 @@ async function run({
             state: args[2],
             image: args[4],
           })
-          return verifier.verify(...args)
+          const answer = await verifier.verify(...args)
+          // Let the answer settle before the abort so the loop records the rejection.
+          if (judgments.length === 1 && onFirstAnswer) queueMicrotask(onFirstAnswer)
+          return answer
         },
       },
     }),
@@ -115,6 +127,7 @@ async function run({
   if (!result.evidence) throw new Error('The step recorded no evidence')
   return {
     status: result.status,
+    error: result.error,
     evidence: result.evidence,
     entries: judgments.at(-1)?.entries ?? [],
     observes,
@@ -188,6 +201,33 @@ it(
     expect(evidence.conditionVerdicts?.ending).toBe('give-up')
     expect(entries.map((entry) => entry.for)).toEqual(['plan', 'verify', 'plan', 'ending'])
     expect(evidence.verifiedObservation).toStrictEqual({ id: entries[3].id })
+  },
+)
+
+it.each([
+  { ending: 'cancelled', status: 'cancelled' },
+  { ending: 'timeout', status: 'failed' },
+])(
+  'names no verified observation when the step ends as $ending after a rejected completion',
+  async ({ ending, status }) => {
+    const controller = new AbortController()
+    const timeout = ending === 'timeout' ? createTimeoutAbortReason('step', 250) : undefined
+    const result = await run({
+      rejectFirst: true,
+      shots: ['match', 'scroll'],
+      abortSignal: controller.signal,
+      onFirstAnswer: () => controller.abort(timeout),
+    })
+    const { evidence, entries } = result
+    expect(result.status).toBe(status)
+    expect(result.error).toBe(timeout?.message ?? CANCELLED_MESSAGE)
+    expect(evidence.conditionVerdicts?.ending).toBe(ending)
+    expect(entries.map((entry) => entry.for)).toEqual(['plan', 'verify'])
+    expect(evidence.subActions).toMatchObject([
+      { observation: { id: entries[0].id }, result: { success: true } },
+    ])
+    const observed = JSON.stringify(evidence.verifiedObservation)
+    expect('verifiedObservation' in evidence, observed).toBe(false)
   },
 )
 
