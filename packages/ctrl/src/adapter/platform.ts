@@ -111,7 +111,7 @@ export interface ObservationFacts {
 
 export type ShotCaptureRequest =
   | { target: 'viewport'; maxSide: number }
-  | { target: 'full-page'; maxSide: number; content: Viewport }
+  | { target: 'full-page'; maxSide: number }
   | {
       target: 'element'
       maxSide: number
@@ -126,8 +126,8 @@ export interface ShotCapture {
   image: Buffer
   // Document CSS pixels. Omitted for a viewport clip if either scroll offset is unread after it.
   covers?: BoundingBox
-  // The size before applying the bound.
-  whole: Viewport
+  // The size before clipping. Omitted when a side at the bound could not be measured.
+  whole?: Viewport
   resizeEventSent: boolean
   // A read can succeed while an individual page value is missing or not finite.
   after?: WindowMeasurements & {

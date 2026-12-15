@@ -131,7 +131,7 @@ describe('a screenshot of a retained observation', () => {
       maxSide: 1_200,
     })
 
-    expect(requests).toStrictEqual([{ target: 'full-page', maxSide: 1_200, content: whole }])
+    expect(requests).toStrictEqual([{ target: 'full-page', maxSide: 1_200 }])
     expect(result).toMatchObject({
       kind: 'taken',
       target: 'full-page',
@@ -441,6 +441,22 @@ describe('a capture that cannot finish', () => {
         })
         expect(calls).toStrictEqual(['observe', 'captureShot'])
       }
+    },
+  )
+
+  it.each(['full-page', 'viewport'] as const)(
+    'does not hand back a shot whose whole size could not be read (%s)',
+    async (target) => {
+      const { session, fake } = webSession({
+        image: pngHeader(500, 600),
+        covers: { x: 0, y: 0, width: 500, height: 600 },
+        resizeEventSent: target === 'full-page',
+        after: { scrollX: 0, scrollY: 0 },
+      })
+      const { id } = await session.observe()
+      const shot = session.screenshot({ observationId: id, target, maxSide: 600 })
+      await expect(shot).resolves.toStrictEqual({ kind: 'not-taken', reason: 'place-unknown' })
+      expect(fake.calls).toStrictEqual(['observe', 'captureShot'])
     },
   )
 

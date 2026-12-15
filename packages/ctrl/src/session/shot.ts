@@ -31,7 +31,7 @@ interface CapturedImage {
   image: Buffer
   capturedAt: number
   covers?: BoundingBox
-  whole: Viewport
+  whole?: Viewport
   transform?: ShotTransform
   pageSaw: 'nothing' | 'resize-event' | 'not-reported'
   imageComparison?: ImageComparison
@@ -45,6 +45,7 @@ export type CtrlShotResult =
       target: CtrlShotRequest['target']
       partial: boolean
       covers: BoundingBox
+      whole: Viewport
       transform: ShotTransform
     })
   | {
@@ -143,7 +144,7 @@ export async function captureImage(
     return {
       image,
       capturedAt: Date.now(),
-      whole,
+      ...(whole ? { whole } : {}),
       ...placementOf(request, capture, tree),
       pageSaw: resizeEventSent ? 'resize-event' : 'nothing',
       ...(after ? { imageComparison: compareImage(tree, after) } : {}),
@@ -218,10 +219,7 @@ function prepareShot(
       sentence: 'This adapter takes viewport screenshots only. Nothing was captured.',
     }
   }
-  const { offsetX, offsetY, contentWidth, contentHeight } = state.metadata.scroll
-  if (target === 'full-page') {
-    return { target, maxSide, content: { width: contentWidth, height: contentHeight } }
-  }
+  if (target === 'full-page') return { target, maxSide }
   const index = state.elements.findIndex((element) => element.ref === target.ref)
   if (index === -1) {
     const ref = redactSecretValue(target.ref, secretRedactor)
@@ -234,6 +232,7 @@ function prepareShot(
   }
   const box = state.elements[index].bounds
   const frameOffsets = fullTree ? frameOffsetsFor(fullTree, index) : []
+  const { offsetX, offsetY } = state.metadata.scroll
   const { scrollX, scrollY } = measured ?? { scrollX: offsetX, scrollY: offsetY }
   if (!box || !frameOffsets || scrollX === undefined || scrollY === undefined) {
     const ref = redactSecretValue(target.ref, secretRedactor)
@@ -269,7 +268,7 @@ export async function takeShot(
     return { kind: 'not-taken', reason: request.signal?.aborted ? 'cancelled' : 'capture-failed' }
   }
   const { transform, covers, whole } = captured
-  if (!covers || !transform) {
+  if (!covers || !whole || !transform) {
     return { kind: 'not-taken', reason: adapter.captureShot ? 'place-unknown' : 'size-unknown' }
   }
   return {
@@ -279,6 +278,7 @@ export async function takeShot(
     target: request.target,
     ...captured,
     covers,
+    whole,
     transform,
     partial: covers.width < whole.width || covers.height < whole.height,
   }

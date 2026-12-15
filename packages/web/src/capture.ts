@@ -69,12 +69,13 @@ function captureArea(request: ShotCaptureRequest, pageViewport: Viewport | null)
 
 function measuredSize(size: Viewport, request: ShotCaptureRequest, after: ShotCapture['after']) {
   const fullPage = request.target === 'full-page'
-  const side = (pixels: number, measured?: number) =>
-    pixels < request.maxSide ? pixels : Math.max(pixels, measured ?? pixels)
-  return {
-    width: side(size.width, fullPage ? after?.contentWidth : after?.viewportWidth),
-    height: side(size.height, fullPage ? after?.contentHeight : after?.viewportHeight),
+  const side = (pixels: number, measured?: number) => {
+    if (pixels < request.maxSide) return pixels
+    return measured === undefined ? undefined : Math.max(pixels, measured)
   }
+  const width = side(size.width, fullPage ? after?.contentWidth : after?.viewportWidth)
+  const height = side(size.height, fullPage ? after?.contentHeight : after?.viewportHeight)
+  return width && height ? { width, height } : undefined
 }
 
 export async function captureWebShot(
@@ -92,7 +93,7 @@ export async function captureWebShot(
   const after = await factsAfterImage(page)
   const size = imageSizeOf(image)
   const whole = area.whole ?? measuredSize(size, request, after)
-  const { width, height } = size.width && size.height ? size : area.clip ?? whole
+  const { width, height } = size.width && size.height ? size : area.clip ?? area.whole ?? size
   const { x, y } = area.origin
   const origin = area.fullPage
     ? { x: Math.max(0, x), y: Math.max(0, y) }
@@ -102,7 +103,7 @@ export async function captureWebShot(
   return {
     image,
     ...(origin ? { covers: { ...origin, width, height } } : {}),
-    whole,
+    ...(whole ? { whole } : {}),
     resizeEventSent: area.fullPage,
     ...(after ? { after } : {}),
   }
