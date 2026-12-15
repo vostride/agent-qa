@@ -297,6 +297,37 @@ describe('requests refused before capture', () => {
     expect(fake.calls).toStrictEqual(['observe'])
   })
 
+  it('refuses a ref whose box has no area before any capture', async () => {
+    const empty = { x: 0, y: 0, width: 0, height: 0 }
+    const { state } = buildScreenState({
+      platform: 'web',
+      nodes: [
+        { role: 'group', bounds: box },
+        { role: 'button', parentIndex: 0, bounds: empty },
+        { role: 'button', parentIndex: 0, bounds: { ...empty, width: 100 } },
+        { role: 'button', parentIndex: 0, bounds: { ...empty, height: 30 } },
+      ],
+      viewport,
+      scroll: { offsetX: 0, offsetY: 0, contentWidth: 800, contentHeight: 600 },
+      coordSpace: 'viewport',
+      timestamp: 1,
+    })
+    const { session, fake } = webSession(viewportShot, [state])
+    const { id } = await session.observe()
+
+    for (const element of state.elements.slice(1)) {
+      const ref = element.ref!
+      expect(await session.screenshot({ observationId: id, target: { ref } })).toStrictEqual({
+        kind: 'refused',
+        reason: 'box-unknown',
+        sentence:
+          `Ref ${ref} has no box that can be clipped in observation ${id}. ` +
+          'Nothing was captured.',
+      })
+    }
+    expect(fake.calls).toStrictEqual(['observe'])
+  })
+
   it.each([{ scrollX: 0 }, { scrollY: 0 }])(
     'refuses an element of an observation whose scroll was not read (%o)',
     async (measured) => {
