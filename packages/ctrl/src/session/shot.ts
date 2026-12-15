@@ -37,6 +37,8 @@ interface CapturedImage {
   imageComparison?: ImageComparison
 }
 
+type ImageRead = CapturedImage & { nativeSize?: Viewport }
+
 export type CtrlShotResult =
   | (CapturedImage & {
       kind: 'taken'
@@ -59,6 +61,7 @@ export type CtrlShotResult =
       sentence: string
     }
   | { kind: 'not-taken'; reason: 'capture-failed' | 'cancelled' | 'size-unknown' | 'place-unknown' }
+  | { kind: 'not-taken'; reason: 'bound-unsupported'; size: Viewport; maxSide: number }
 
 type Tree = Pick<CtrlObservation, 'state' | 'frames' | 'measured'>
 
@@ -130,7 +133,7 @@ export async function captureImage(
   request: ShotCaptureRequest,
   tree: Tree,
   signal?: AbortSignal,
-): Promise<CapturedImage | undefined> {
+): Promise<ImageRead | undefined> {
   if (signal?.aborted) return undefined
   if (adapter.captureShot) {
     let capture: ShotCapture | undefined
@@ -161,19 +164,20 @@ export async function captureImage(
   if (!image) return undefined
   const { coordSpace, scroll, viewportWidth, viewportHeight } = tree.state.metadata
   const whole = { width: viewportWidth, height: viewportHeight }
-  const captured: CapturedImage = {
+  const captured: ImageRead = {
     image,
     capturedAt: Date.now(),
     covers: { x: scroll.offsetX, y: scroll.offsetY, ...whole },
     whole,
     pageSaw: 'not-reported',
   }
-  const { width, height } = imageSizeOf(image)
-  if (width && height) {
+  const size = imageSizeOf(image)
+  if (size.width && size.height) {
+    captured.nativeSize = size
     captured.transform = {
       coordSpace,
-      scaleX: viewportWidth / width,
-      scaleY: viewportHeight / height,
+      scaleX: viewportWidth / size.width,
+      scaleY: viewportHeight / size.height,
       offsetX: 0,
       offsetY: 0,
     }
@@ -267,16 +271,21 @@ export async function takeShot(
   if (!captured) {
     return { kind: 'not-taken', reason: request.signal?.aborted ? 'cancelled' : 'capture-failed' }
   }
-  const { transform, covers, whole } = captured
+  const { nativeSize: size, transform, covers, whole, ...details } = captured
   if (!covers || !whole || !transform) {
     return { kind: 'not-taken', reason: adapter.captureShot ? 'place-unknown' : 'size-unknown' }
+  }
+  const { maxSide } = prepared
+  // A viewport-only adapter returns the entire image and the core has no codec to crop it.
+  if (size && (size.width > maxSide || size.height > maxSide)) {
+    return { kind: 'not-taken', reason: 'bound-unsupported', size, maxSide }
   }
   return {
     kind: 'taken',
     observationId: observation.id,
     latest,
     target: request.target,
-    ...captured,
+    ...details,
     covers,
     whole,
     transform,

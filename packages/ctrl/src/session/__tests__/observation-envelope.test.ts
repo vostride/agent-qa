@@ -387,6 +387,28 @@ it('scales each axis of a device screenshot from the size in its header', async 
   expect(calls).toStrictEqual(['observe', 'screenshot'])
 })
 
+it('keeps a device image larger than the bound on an observe', async () => {
+  const image = Buffer.from('89504e470d0a1a0a0000000d494844520000000000000000', 'hex')
+  image.writeUInt32BE(9_000, 16)
+  image.writeUInt32BE(100, 20)
+  const { state } = buildScreenState({ ...buildInput, nodes, platform: 'android', viewport })
+  const { adapter, calls } = makeFakeAdapter({
+    observeResults: [state],
+    screenshot: async () => image,
+  })
+  adapter.platform = 'android'
+  const observation = await createCtrlSession(adapter).observe({ screenshot: true })
+
+  expect(observation.screenshot).toBe(image)
+  expect(observation.imageCapturedAt).toEqual(expect.any(Number))
+  expect(observation.transform).toStrictEqual({
+    ...unit,
+    scaleX: viewport.width / 9_000,
+    scaleY: viewport.height / 100,
+  })
+  expect(calls).toStrictEqual(['observe', 'screenshot'])
+})
+
 it('keeps the original screenshot and capture time when the header gives no size', async () => {
   const image = Buffer.from('unrecognised header')
   const { adapter } = makeFakeAdapter({ screenshot: async () => image })
