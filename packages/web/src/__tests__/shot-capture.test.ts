@@ -187,7 +187,28 @@ it.each(['non-object', 'rejection'])('keeps the image without facts on %s', asyn
 
   expect(result?.image).toBe(image)
   expect(result).not.toHaveProperty('after')
+  expect(result).not.toHaveProperty('covers')
 })
+
+it.each(['missing X', 'missing Y', 'rejection'])(
+  'gives no covered part for a clip in the viewport when the scroll after the image is unknown %s',
+  async (why) => {
+    const { adapter, page, image } = withPage(png(90, 24))
+    if (why === 'rejection') page.evaluate.mockRejectedValue(new Error('frame detached'))
+    else page.evaluate.mockResolvedValue(why === 'missing X' ? { scrollY: 0 } : { scrollX: 0 })
+
+    for (const request of [view, element]) {
+      const result = await adapter.captureShot(request)
+      expect(result?.image).toBe(image)
+      expect(result).not.toHaveProperty('covers')
+    }
+
+    const full = await adapter.captureShot({ target: 'full-page', content: viewport, maxSide: 90 })
+    expect(full?.covers).toEqual({ x: 0, y: 0, width: 90, height: 24 })
+    const far = await adapter.captureShot({ ...element, box: { ...element.box, y: 900 } })
+    expect(far?.covers).toEqual({ ...element.box, x: 70, y: 1_200 })
+  },
+)
 
 it('releases the heartbeat on a screenshot failure and skips the page read', async () => {
   const { adapter, page, heartbeat } = withPage()

@@ -124,8 +124,9 @@ export type ShotCaptureRequest =
 
 export interface ShotCapture {
   image: Buffer
-  // The part captured, in document CSS pixels, and the size before applying the bound.
-  covers: BoundingBox
+  // Document CSS pixels. Omitted for a viewport clip if either scroll offset is unread after it.
+  covers?: BoundingBox
+  // The size before applying the bound.
   whole: Viewport
   resizeEventSent: boolean
   // A read can succeed while an individual page value is missing or not finite.
