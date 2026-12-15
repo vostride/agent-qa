@@ -164,6 +164,29 @@ it.each([
   },
 )
 
+it.each(
+  (['firefox', 'webkit'] as const).flatMap((browserName) =>
+    [view, fullPage, { ...element, box: { ...element.box, y: 900 } }].map((request) => ({
+      browserName,
+      request,
+    })),
+  ),
+)(
+  'says nothing of the page on an engine other than Chromium ($browserName, $request.target)',
+  async ({ browserName, request }) => {
+    const { adapter, page, image } = withPage()
+    Object.assign(adapter, { browserName })
+    page.evaluate.mockResolvedValue(taller)
+
+    const result = await adapter.captureShot(request)
+
+    expect(result?.image).toBe(image)
+    expect(result).not.toHaveProperty('resizeEventSent')
+    expect(page.evaluate.mock.calls).toEqual([[readCaptureFacts, expect.any(Number)]])
+    expect(page.screenshot).toHaveBeenCalledBefore(page.evaluate)
+  },
+)
+
 it('cuts a wide viewport from its top left at CSS scale', async () => {
   const { adapter, page } = withPage(png(700, 600))
   const result = await adapter.captureShot({ ...view, maxSide: 700 })
