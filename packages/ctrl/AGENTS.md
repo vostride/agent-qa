@@ -230,12 +230,20 @@ adapters share.
 - `boundedTree`, `read` and `find` are pure reads in `src/reads/`. They call
   neither adapter nor model. They refuse an unknown or expired id with
   `observation-not-retained` and answer from an older retained observation
-  with `latest: false`. A refusal echoes a caller's id, ref or run handle
-  only through `redactSecretValue`. For a retained observation the session
-  uses that observation's redactor, falling back to the request's. For an
-  id it no longer holds or never issued, it uses the request's redactor or
-  the one last handed to the session by `observe`, `dispatch` or
-  `reportRefMiss`.
+  with `latest: false`. A caller's id, ref or run handle in a refusal and
+  the query on the first line of a `find` report pass through
+  `redactSecretValue` with every redactor the session holds. The session
+  keeps each redactor supplied to `observe`, `dispatch`, `reportRefMiss` or
+  a read request for its lifetime. Neither `releaseObservations()` nor
+  `forgetObservations()` drops one. Earlier masks still apply when a later
+  request supplies none. The set has no cap, so reuse a redactor or start
+  a new session.
+  `combineRedactors` in `src/secrets.ts` gives the session one redactor
+  for `boundedTree`, `read`, `find` and `screenshot`, or none for an empty
+  set. Each redactor sees the original words independently. If none changes
+  them, the echo keeps them. If all that change them agree, it uses that mask.
+  Two different masks give `[withheld]`. Lookups use the words as sent.
+  The observation's own content keeps the masking it received at capture.
 - `src/reads/in-view.ts` places a web box in the viewport through each
   enclosing iframe, adding its origin and inset and clipping to its box.
   The bounded view, `find` and element shots use the same `hasArea` test.
@@ -272,14 +280,26 @@ adapters share.
 - `screenshot(request)` takes a new image using a retained observation's id.
   The session asks the adapter's optional `captureShot` for the viewport,
   the full page or an element by ref. The default `maxSide` is 8,000 image
-  pixels per side, CSS pixels on web. A full page is always clipped to the
-  bound at capture. `covers` gives the document rectangle in the image,
+  pixels per side, CSS pixels on web. `wholePixelBound` in `src/image-size.ts`
+  rounds `maxSide` down to whole pixels. The `./adapter` entry exports it
+  alongside `imageSizeOf`. The session refuses a non-finite bound or one
+  below a pixel as `bound-invalid` before capture. It passes the whole
+  number to `captureShot`. A full page is always clipped to that bound.
+  Before returning a requested shot as `taken` on any adapter, the session
+  uses `imageSizeOf` to check the dimensions in the image's own header.
+  An unreadable size gives `not-taken`, `size-unknown`. If either side
+  exceeds the bound, the result is `not-taken`, `bound-unsupported` with
+  the image's `size` and the whole-pixel `maxSide`, without the image.
+  `covers` gives the document rectangle in the image,
   `whole` the size before clipping and `partial` whether any part was cut.
-  The transform maps image pixels to viewport coordinates by subtracting
-  the scroll read after capture from the origin of `covers`. The same read
-  supplies the full page's size for each side that reached the bound. If
-  the read cannot place or size the shot, the request returns `not-taken`,
-  `place-unknown`.
+  On web, the transform maps image pixels to viewport coordinates by
+  subtracting the scroll read after capture from the origin of `covers`.
+  That read supplies the full page's size for each side at the bound.
+  If it cannot place or size an in-bounds image, the request returns
+  `not-taken`, `place-unknown`.
+  The adapter's optional `resizeEventSent` sets `pageSaw` to `resize-event`
+  for true and `nothing` for false. If the adapter does not say or has
+  no `captureShot`, `pageSaw` is `not-reported`.
   An element shot needs the element's own box. The session refuses it as
   `box-unknown` before capture if the box is missing or has no area, an
   enclosing iframe lacks a box or inset, or `measured` lacks either scroll
@@ -287,14 +307,11 @@ adapters share.
   inset means the frame's own record was unread. The view then uses the
   origin alone.
 - Without `captureShot`, the session uses the adapter's `screenshot()` for
-  the viewport and refuses other targets as `unsupported`. `imageSizeOf` in
-  `src/image-size.ts` reads the image header for the transform and bound.
-  If either side exceeds `maxSide`, the request returns `not-taken`,
-  `bound-unsupported` with the native `size` and `maxSide`. The core omits
-  the image because it cannot crop it and never shrinks it. An unknown
-  size gives `not-taken`, `size-unknown`. In all cases `observe` keeps the
-  image it received and its capture time. It omits the transform when the
-  size is unknown.
+  the viewport and refuses other targets as `unsupported`. The transform
+  scales the native image size from the header to the viewport size.
+  The core cannot crop or shrink that image. `observe` keeps the image
+  and capture time even if the image exceeds the bound or its size is
+  unknown. In the latter case it omits the transform.
 
 ## Read First
 
