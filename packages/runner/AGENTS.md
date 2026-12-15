@@ -83,6 +83,25 @@ re-exports the names that moved, by name, as a temporary bridge: no new ctrl
 name joins it, and it goes once no package imports a moved name through the
 runner.
 
+`executeStep` in `src/loop/index.ts` keeps every observation available through
+verification. Its `finally` calls `session.releaseObservations()` even if the
+step throws, leaving the latest observation. The loop uses the whole tree.
+It never calls `boundedTree`, `read` or `find` on the session and ignores
+`unchanged`.
+
+`VerifierStepRecord.observations` in `src/loop/step-record.ts` lists each id
+in order with its purpose (`plan`, `stale-binding`, `verify` or `ending`).
+The renderers omit the list. A sub-action's `observation` in run evidence
+names the observation it acted on. The step's `verifiedObservation` names the
+one that supplied the last judgment's tree and any accompanying image. The
+loop records a `mismatch` beside either id only when the image comparison
+has entries in `differs` or `notCompared`. It never retries or changes the
+verdict because of a mismatch.
+
+`fullFrameSaver` in `src/loop/evidence.ts` supplies the callback that masks a
+bounded view's full tree and saves it as an `aria` document in the run's
+evidence store. The loop never calls it.
+
 ## Read First
 
 - `package.json`

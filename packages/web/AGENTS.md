@@ -65,10 +65,17 @@ no kept element is one run and strings that follow one another are one run; the
 runs an element owns, joined by one space, are its text. It emits none under a
 field.
 
-Inside the one read per frame, `readFrame` (`src/page/read-frame.ts`) also reads
-a native progress bar's value and maximum, and whether the element is a modal
-dialog by the two shapes the check before each action reads: a native modal
-dialog, or a shown `dialog` or `alertdialog` with `aria-modal="true"`.
+In its one read per frame, `readFrame` (`src/page/read-frame.ts`) also reads
+a native progress bar's value and maximum. Like the check before each action,
+it recognizes a native modal dialog or a shown `dialog` or `alertdialog` with
+`aria-modal="true"`.
+The same walk counts elements and busy regions. It reads `aria-setsize`,
+`aria-rowcount`, `aria-colcount`, whether an element is in or contains an
+`aria-busy="true"` region, and the content inset of every iframe it reads.
+The inset adds the left and top border and padding. The read records it even
+when both offsets are zero. The whole tree's nodes carry the declarations
+in `read.declared` and the inset in `read.inset`. Keep both out of the
+element attribute bag.
 `progressbar` is a value role, so one the read did not reach says
 `value: not read`. The read matches each node to its element by order, box and
 role: the next element after the last match with the node's box that
@@ -109,9 +116,10 @@ or declares its own `Performance`, the generation is a token agent-qa keeps on
 the document object under `Symbol.for('agent-qa.document-generation')`: a
 random negative integer minted in Node (`src/generation-candidate.ts`), handed
 to the page function as an argument and stored once, as a property that is not
-enumerable, and only on such a document. Each of the five page functions that
-read a generation (the overlay pair, `readGeneration`, `readFrame` and
-`readTargetState`) holds the whole read in its own body and never throws for it.
+enumerable, and only on such a document. Six page functions each hold the
+whole generation read in their own body and never throw for it. They are
+the overlay pair, `readGeneration`, `readFrame`, `readTargetState` and
+`readCaptureFacts` in `src/page/capture-facts.ts` after an image.
 
 Before any input `src/binding.ts` checks every ref an action names: the
 session's entry, its page and attempt, one re-capture, the frame's generation
@@ -281,6 +289,29 @@ will not open. It never closes a live remote session or a reused default
 context, which it resets in place, and never acquires a remote session before
 it has released the old one: it opens one new session at most. A failure it
 reports names a remote by name, protocol and origin only.
+
+Even a child frame with no snapshot nodes gets one read through its iframe's
+native ref. Chromium can supply that ref with `pointer-events: none`. A child
+with no ref to reach it stays unread. Its status is `not-shown` if the iframe
+has zero width or height and `unreachable` otherwise. A rejected read is
+`failed`.
+`observationFactsOf` on the adapter returns the `aria-snapshot` reader and
+each frame's key and read status, with its generation, element count and busy
+region count when available. On web, `state.visible` means the element has a
+box and is not hidden. It can be far outside the viewport.
+
+`captureShot` delegates to `src/capture.ts` for viewport, full-page and
+element images. All use `page.screenshot` at CSS scale with Playwright's
+default caret hiding. No shot scrolls the page or calls a locator's
+`screenshot`. An element clip uses the observed box plus each ancestor
+iframe's origin and inset. A box wholly inside the viewport uses a plain
+clip. In Chromium that clip and the viewport shot send no `resize` event.
+A full-page shot and a clip reaching outside the viewport each send one.
+
+One page read after the image reports the main document generation, scroll
+position and viewport size. Keep each finite number independently. The core
+lists missing facts and incomplete pairs in `notCompared` and still compares
+the other facts. A failed read leaves the image intact without a comparison.
 
 ## Read First
 

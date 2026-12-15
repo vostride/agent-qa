@@ -33,8 +33,9 @@ adapters share.
   map entry and prints no ref tag. The builder links structure by index
   (`hierarchy.parentIndex` and `childIndices`) on every platform, with ref
   links where both ends have a ref. A walk goes through
-  `src/grounding/structure.ts`, and an element is identified by its place. A
-  match whose only element has no ref is no match.
+  `src/grounding/structure.ts`, and an element is identified by its place.
+  Grounding returns `no-match` for a sole candidate without a ref. A search
+  with `find` can return that element.
 - The screen builder's module (`src/screen-builder.ts`) holds two grammars.
   `renderScreenTree(elements, metadata)` is the one an Android or iOS state
   prints. `renderStateTree(state)`, exported from the module and not from the
@@ -89,12 +90,18 @@ adapters share.
   live editor hold that value and read the adapter off it; a field that needs
   the adapter alone, as a suite member binding's does for the live stream, is
   set from the value where it is built. The session observes with the settle
-  a caller asks for, dispatches one action for a caller that hands in its
-  state, and offers the bare screenshot, download-bytes and capture-support
-  reads.
-  Every result `dispatch` returns carries a status, who decided it and its
-  verification; every observation carries an id from the session's counter,
-  and the session keeps the latest of every observation it returns.
+  its caller asks for, dispatches one action at a time and offers reads of
+  retained observations, screenshots on request, download bytes and capture
+  support.
+  Each `dispatch` result carries a status, who decided it and its verification.
+  Each observation gets an id from the session's counter. The session keeps
+  every observation it returns by reference until `releaseObservations()`
+  leaves only the latest (`KEPT_AFTER_RELEASE` in `src/session/retained.ts`).
+  `retained(id)` returns the original object or `undefined`.
+  `forgetObservations()` drops all of them without resetting the counter.
+  The loop is the only production caller of the session's `observe`.
+  Retention has no cap, so a caller that never releases or forgets keeps
+  everything.
   For a verb the catalog has, before its one debit, `dispatch` runs the gate
   (`groundActionPlan`), the stated-target check and the row decision
   (`src/session/grounding.ts`) on the screen its caller hands in, or else on
@@ -159,10 +166,11 @@ adapters share.
   adapter did not settle within the bound after an abort, or rejected after
   it. Android and iOS ignore the signal, so an aborted mobile action holds the
   step up to the bound.
-  The session never decides what to do next and never judges a step. Its files
-  are in `src/session/`: `session.ts`, `dispatch.ts`, `grounding.ts`,
-  `coordinates.ts`, `observe.ts`, `status.ts`, `stale-binding.ts`,
-  `verb-routes.ts`, `operation-evidence.ts` and `app-text.ts`.
+  The session never decides what to do next and never judges a step.
+  `src/session/` holds `session.ts`, `dispatch.ts`, `grounding.ts`,
+  `coordinates.ts`, `observe.ts`, `retained.ts`, `unchanged.ts`, `shot.ts`,
+  `status.ts`, `stale-binding.ts`, `verb-routes.ts`, `operation-evidence.ts`
+  and `app-text.ts`.
 - The `./adapter` entry holds what a platform adapter needs: the
   `PlatformAdapter` port with its action, result, config and capability types,
   the console, network and accessibility entry types, remote leases, the remote
@@ -186,6 +194,70 @@ adapters share.
   exports it; the main entry exports nothing from `adapter/` or `testing/`.
 - The run loop reaches a platform adapter only through a `CtrlSession`, and
   nothing in its import closure names `./adapter`.
+- The session calls the optional `fullTreeOf` and `observationFactsOf` with
+  the exact state that settle returned, before masking. The first gives the
+  whole snapshot tree and the second gives the reader and frame facts. Only
+  the returned observation gets an id. Settle's inner polls get none.
+- The envelope lives on `CtrlObservation`, outside `ScreenState`, both hashes
+  and every cache key. It gives the id, tree capture time (`capturedAt`),
+  `refMode` (`stable` on web, `per-observation` on Android and iOS), viewport,
+  `settled`, `unchanged` and `loaded`. It includes `reader` and `frames` when
+  supplied and `notLoaded` for a partly loaded tree. An image shares the
+  tree's id and adds `imageCapturedAt`, a `transform` when its size is known
+  and `imageComparison` when the adapter read the page after capture. Omit
+  unavailable fields. Of the envelope, only the id and any image mismatch
+  reach run evidence. The dispatch status, decider and verification stay out.
+- `src/session/unchanged.ts` compares the last observation the session returned
+  with the new one. The identity hashes, tree strings, each element's text,
+  value status and masked value strings, the text runs and the tabs must all
+  match. Even then the session returns the whole observation with a new id,
+  `unchanged: true` and the previous id in `sameAs`.
+- `boundedTree`, `read` and `find` are pure reads in `src/reads/`. They call
+  neither adapter nor model. They refuse an unknown or expired id with
+  `observation-not-retained` and answer from an older retained observation
+  with `latest: false`.
+- `src/reads/in-view.ts` places a web box in the viewport through each
+  enclosing iframe, adding its origin and inset and clipping to its box.
+  An element without a box uses its nearest ancestor with one. With no such
+  ancestor or a missing iframe box it stays in view. Android and iOS use
+  `state.visible` and place only `false` outside. No platform uses `regionOf`
+  for this test.
+- `src/reads/bounded-tree.ts` keeps page order and nesting. It prints the
+  whole tree's lines for in-view elements and their ancestors, with boxes
+  only on request. Each off-screen run becomes one summary in place with
+  the handle `r<first>-<last>` (inclusive element indices from zero). There
+  is no default cap. A requested character cap gives content priority over
+  summaries. Only a collapse or cut calls the supplied `save` function with
+  the full tree. `src/reads/read.ts` returns the original lines with boxes
+  for a subtree by ref or a run by handle.
+- `src/reads/find.ts` searches the whole observation or a subtree, including
+  content a view collapsed. A name uses the grounding matcher's ladder with
+  an optional role. A role alone filters directly. Text searches plain
+  names, text and masked values by `contains` (ignoring case and folding
+  whitespace) or `exact`. It compiles no pattern and computes no row text.
+  Each match includes its line, its containers' lines and viewport placement.
+- `CtrlCoverage` in `src/reads/coverage.ts` reports the scope, what a match
+  limit or cap left unsearched and what loaded. Failed or unreachable frames,
+  unread nodes and busy regions make a scope `partly-loaded`. So does a
+  declared item, row or column count that is unknown or exceeds the number
+  shown. A bounded view reports collapsed runs and cuts separately. Without
+  the whole tree or frame facts, including on Android and iOS, loading is
+  `not-reported`. Never guess from scrolling or spinners. Only a `loaded`
+  scope with an empty `notSearched` can support `absent: true`.
+- `screenshot(request)` takes a new image using a retained observation's id.
+  The session asks the adapter's optional `captureShot` for the viewport,
+  the full page or an element by ref. The default bound is 8,000 CSS pixels
+  per side. A shot clips at the bound without shrinking and reports
+  `covers`, `whole`, `partial` and the transform from image pixels to input
+  coordinates.
+  A borderless, unpadded iframe has a zero `read.inset`. A missing inset
+  means the frame's own record was unread. In that case the view uses the
+  origin alone and the session refuses a shot inside it as `box-unknown`.
+- Without `captureShot`, the session uses the adapter's `screenshot()` for
+  the viewport and refuses other targets as `unsupported`. `imageSizeOf` in
+  `src/image-size.ts` reads the image header for the transform. If the size
+  is unknown, `observe` keeps the image and its capture time without a
+  transform. A requested shot returns `size-unknown`.
 
 ## Read First
 
