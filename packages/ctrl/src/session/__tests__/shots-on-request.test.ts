@@ -376,6 +376,27 @@ describe('an adapter with only a viewport screenshot', () => {
     })
   })
 
+  it.each([
+    { width: 900, height: 100, fits: false },
+    { width: 100, height: 900, fits: false },
+    { width: 800, height: 800, fits: true },
+  ])('compares the width and the height each with the bound ($width × $height)', async (entry) => {
+    const { width, height, fits } = entry
+    const image = pngHeader(width, height)
+    const result = await takeViewport(android, image, 800)
+    if (fits) {
+      expect(result.kind).toBe('taken')
+      if (result.kind === 'taken') expect(result.image).toBe(image)
+    } else {
+      expect(result).toStrictEqual({
+        kind: 'not-taken',
+        reason: 'bound-unsupported',
+        size: { width, height },
+        maxSide: 800,
+      })
+    }
+  })
+
   it('returns the same image in one call and scales each axis from the header', async () => {
     const image = pngHeader(780, 844)
     const fake = makeFakeAdapter({ observeResults: [android], screenshot: async () => image })
