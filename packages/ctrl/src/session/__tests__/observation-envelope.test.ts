@@ -194,6 +194,37 @@ it('reports capture and frame facts on a stale binding and a reported ref miss',
 })
 
 const { state: web } = buildScreenState({ ...buildInput, nodes, platform: 'web', viewport })
+
+it('carries what the adapter measured of its window, and no key when it reports none', async () => {
+  const measured = { scrollX: 0, scrollY: 1, viewportWidth: 1024, viewportHeight: 720 }
+  const { adapter } = makeFakeAdapter({ observeResults: [web] })
+  const session = createCtrlSession(adapter)
+  expect('measured' in (await session.observe())).toBe(false)
+  adapter.observationFactsOf = () => facts
+  expect('measured' in (await session.observe())).toBe(false)
+  adapter.observationFactsOf = () => ({ ...facts, measured })
+  const observation = await session.observe()
+  expect(observation.measured).toStrictEqual(measured)
+  expect('measured' in observation.state).toBe(false)
+})
+
+it('keeps what was measured outside both screen hashes', async () => {
+  const { state } = buildScreenState({ ...buildInput, nodes, platform: 'web', viewport })
+  const { adapter } = makeFakeAdapter({ observeResults: [web, state] })
+  adapter.observationFactsOf = (screen) => ({
+    ...facts,
+    measured: { scrollX: 0, scrollY: screen === web ? 0 : 1 },
+  })
+  const session = createCtrlSession(adapter)
+  const first = await session.observe()
+  const second = await session.observe()
+
+  expect(second.measured).not.toEqual(first.measured)
+  expect(second.hash).toBe(first.hash)
+  expect(screenIdentityHash(second.state)).toBe(screenIdentityHash(first.state))
+  expect(screenStateHash(second.state)).toBe(screenStateHash(first.state))
+})
+
 const shot: ShotCapture = {
   image: Buffer.from('viewport'),
   covers: { x: 0, y: 0, ...viewport },

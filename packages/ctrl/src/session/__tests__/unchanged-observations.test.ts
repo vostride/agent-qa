@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { asRef, type Action, type ScreenState } from '@vostride/agent-qa-schema'
 
+import type { WindowMeasurements } from '../../adapter/platform.js'
 import {
   buildScreenState,
   type BuildScreenStateInput,
@@ -22,9 +23,20 @@ function screen(node: InterimNode, options: Partial<BuildScreenStateInput> = {})
   return buildScreenState({ ...buildInput, platform: 'web', nodes: [node], ...options }).state
 }
 
-async function observePair(before: ScreenState, after: ScreenState) {
+async function observePair(
+  before: ScreenState,
+  after: ScreenState,
+  measured?: [WindowMeasurements, WindowMeasurements],
+) {
   const { adapter } = makeFakeAdapter({ observeResults: [before, after] })
   adapter.platform = before.platform
+  if (measured) {
+    adapter.observationFactsOf = (state) => ({
+      reader: 'aria-snapshot',
+      frames: [],
+      measured: state === before ? measured[0] : measured[1],
+    })
+  }
   const session = createCtrlSession(adapter)
   return { first: await session.observe(), second: await session.observe() }
 }
@@ -120,6 +132,51 @@ it('detects a different identity region even when a fixed button prints the same
   expect(second.unchanged).toBe(false)
 })
 
+it('detects a one-pixel scroll when the region, the tree and the hash stay the same', async () => {
+  const { first, second } = await observePair(
+    screen(button, { scroll }),
+    screen(button, { scroll: { ...scroll, offsetY: 1 } }),
+  )
+  expect(second.hash).toBe(first.hash)
+  expect(second.state.tree).toBe(first.state.tree)
+  expect(second.unchanged).toBe(false)
+  expect('sameAs' in second).toBe(false)
+})
+
+const origin = { scrollX: 0, scrollY: 0 }
+
+it('marks equal measured scroll offsets unchanged', async () => {
+  const { first, second } = await observePair(screen(button), screen(button), [
+    origin,
+    { ...origin },
+  ])
+  expect(second.unchanged).toBe(true)
+  expect(second.sameAs).toBe(first.id)
+})
+
+it.each([
+  { side: 'previous', before: { scrollX: 0 }, after: origin },
+  { side: 'new', before: origin, after: { scrollY: 0 } },
+  { side: 'both', before: {}, after: {} },
+])(
+  'never marks unchanged an observation whose scroll was not read ($side)',
+  async ({ before, after }) => {
+    const { second } = await observePair(screen(button), screen(button), [before, after])
+    expect(second.unchanged).toBe(false)
+    expect('sameAs' in second).toBe(false)
+  },
+)
+
+it.each([
+  { scrollX: 0, scrollY: 1 },
+  { scrollX: 1, scrollY: 0 },
+])('compares the scroll the adapter measured ($scrollX, $scrollY)', async (measured) => {
+  const { first, second } = await observePair(screen(button), screen(button), [origin, measured])
+  expect(second.state.metadata.scroll).toStrictEqual(first.state.metadata.scroll)
+  expect(second.unchanged).toBe(false)
+  expect('sameAs' in second).toBe(false)
+})
+
 describe.each(['android', 'ios'] as const)('comparing two %s observations', (platform) => {
   it('marks equal states as unchanged', async () => {
     const node = { ...field, value: 'Paris', text: 'Billing' }
@@ -129,6 +186,17 @@ describe.each(['android', 'ios'] as const)('comparing two %s observations', (pla
     )
     expect(second.unchanged).toBe(true)
     expect(second.sameAs).toBe(first.id)
+  })
+
+  it('detects a different scroll offset that the tree omits', async () => {
+    const { first, second } = await observePair(
+      screen(button, { platform, scroll }),
+      screen(button, { platform, scroll: { ...scroll, offsetX: 1 } }),
+    )
+    expect(second.hash).toBe(first.hash)
+    expect(second.state.tree).toBe(first.state.tree)
+    expect(second.unchanged).toBe(false)
+    expect('sameAs' in second).toBe(false)
   })
 
   const pairs: [string, InterimNode, InterimNode][] = [
