@@ -121,7 +121,7 @@ it('masks a caller-supplied id in both refusals', () => {
 })
 
 it.each(['latest', 'older'])(
-  'masks an unknown ref and an unknown run with the redactor of the observation they name (%s)',
+  'masks an unknown ref and an unknown run that one redactor declares, and withholds them once a second names the value differently (%s)',
   async (age) => {
     const fake = makeFakeAdapter({ observeResults: [earlier, later] })
     const session = createCtrlSession(fake.adapter)
@@ -136,43 +136,48 @@ it.each(['latest', 'older'])(
       session.read({ observationId: id, ref: 'sample' }),
       session.read({ observationId: id, run: 'sample' }),
     ]
+    const mask = age === 'older' ? '[withheld]' : '[secret:CODE]'
+    expect(JSON.stringify(refusals).includes('sample')).toBe(false)
     expect(refusals).toStrictEqual([
       {
         kind: 'refused',
         reason: 'ref-not-found',
-        sentence: `Ref [secret:CODE] is not in observation ${id}. Nothing was read.`,
+        sentence: `Ref ${mask} is not in observation ${id}. Nothing was read.`,
       },
       {
         kind: 'refused',
         reason: 'run-not-found',
-        sentence: `Run [secret:CODE] is not a run of observation ${id}. Nothing was read.`,
+        sentence: `Run ${mask} is not a run of observation ${id}. Nothing was read.`,
       },
     ])
-    expect(JSON.stringify(refusals)).not.toContain('sample')
     expect(fake.calls).toStrictEqual(before)
   },
 )
 
-it("falls back to the request's redactor when the observation was taken without one", async () => {
-  const session = createCtrlSession(makeFakeAdapter({ observeResults: [earlier] }).adapter)
-  const { id: observationId } = await session.observe()
-  const secretRedactor = new SecretRedactor(new SecretStore({ CODE: 'sample' }))
-  const request = { observationId, ref: 'sample' }
+it(
+  'masks an unknown ref with a redactor only a request brings, on that read and on every read after it',
+  async () => {
+    const session = createCtrlSession(makeFakeAdapter({ observeResults: [earlier] }).adapter)
+    const { id: observationId } = await session.observe()
+    const secretRedactor = new SecretRedactor(new SecretStore({ CODE: 'sample' }))
+    const request = { observationId, ref: 'sample' }
 
-  const masked = session.read({ ...request, secretRedactor })
-
-  expect(masked).toStrictEqual({
-    kind: 'refused',
-    reason: 'ref-not-found',
-    sentence: `Ref [secret:CODE] is not in observation ${observationId}. Nothing was read.`,
-  })
-  expect(JSON.stringify(masked)).not.toContain('sample')
-  expect(session.read(request)).toStrictEqual({
-    kind: 'refused',
-    reason: 'ref-not-found',
-    sentence: `Ref sample is not in observation ${observationId}. Nothing was read.`,
-  })
-})
+    expect(session.read(request)).toStrictEqual({
+      kind: 'refused',
+      reason: 'ref-not-found',
+      sentence: `Ref ${request.ref} is not in observation ${observationId}. Nothing was read.`,
+    })
+    const masked = session.read({ ...request, secretRedactor })
+    const next = session.read(request)
+    expect(JSON.stringify([masked, next]).includes(request.ref)).toBe(false)
+    expect(masked).toStrictEqual({
+      kind: 'refused',
+      reason: 'ref-not-found',
+      sentence: `Ref [secret:CODE] is not in observation ${observationId}. Nothing was read.`,
+    })
+    expect(next).toStrictEqual(masked)
+  },
+)
 
 function unknownId(mask: string) {
   return {
@@ -184,49 +189,55 @@ function unknownId(mask: string) {
   }
 }
 
-it('masks an id the session does not hold with the redactor it was last handed', async () => {
-  const fake = makeFakeAdapter({ observeResults: [earlier, later] })
-  const session = createCtrlSession(fake.adapter)
-  const secretRedactor = new SecretRedactor(new SecretStore({ CODE: 'sample' }))
-  await session.observe({ secretRedactor })
-  await session.observe()
-  session.forgetObservations()
-  const before = [...fake.calls]
-  const observationId = 'sample'
-  const refusals = [
-    session.boundedTree({ observationId }),
-    session.read({ observationId, ref: 'e1' }),
-    session.find({ observationId, text: 'Code' }),
-    await session.screenshot({ observationId, target: 'viewport' }),
-  ]
-  const expected = unknownId('[secret:CODE]')
-  for (const refusal of refusals) expect(refusal).toStrictEqual(expected)
-  expect(JSON.stringify(refusals)).not.toContain('sample')
-  expect(fake.calls).toStrictEqual(before)
-})
+it(
+  'masks an id the session does not hold with a redactor it was handed before it forgot its observations',
+  async () => {
+    const fake = makeFakeAdapter({ observeResults: [earlier, later] })
+    const session = createCtrlSession(fake.adapter)
+    const secretRedactor = new SecretRedactor(new SecretStore({ CODE: 'sample' }))
+    await session.observe({ secretRedactor })
+    await session.observe()
+    session.forgetObservations()
+    const before = [...fake.calls]
+    const observationId = 'sample'
+    const refusals = [
+      session.boundedTree({ observationId }),
+      session.read({ observationId, ref: 'e1' }),
+      session.find({ observationId, text: 'Code' }),
+      await session.screenshot({ observationId, target: 'viewport' }),
+    ]
+    const expected = unknownId('[secret:CODE]')
+    for (const refusal of refusals) expect(refusal).toStrictEqual(expected)
+    expect(JSON.stringify(refusals)).not.toContain('sample')
+    expect(fake.calls).toStrictEqual(before)
+  },
+)
 
-it('uses a dispatch or ref miss redactor for an unknown id unless given one', async () => {
-  const session = createCtrlSession(makeFakeAdapter({ observeResults: [earlier] }).adapter)
-  const click = { type: 'click', ref: earlier.elements[1].ref! } as const
-  const observationId = 'sample'
-  const dispatch = new SecretRedactor(new SecretStore({ ACTION: observationId }))
-  const miss = new SecretRedactor(new SecretStore({ MISS: observationId }))
+it(
+  'masks an unknown id with a redactor a dispatch handed, and withholds it once a ref miss hands a second name for the value',
+  async () => {
+    const session = createCtrlSession(makeFakeAdapter({ observeResults: [earlier] }).adapter)
+    const click = { type: 'click', ref: earlier.elements[1].ref! } as const
+    const observationId = 'sample'
+    const dispatch = new SecretRedactor(new SecretStore({ ACTION: observationId }))
+    const miss = new SecretRedactor(new SecretStore({ MISS: observationId }))
 
-  await session.dispatch(click, { decidedBy: 'caller', secretRedactor: dispatch })
-  const afterDispatch = session.boundedTree({ observationId })
-  await session.reportRefMiss(
-    click,
-    { error: 'Unknown ref' },
-    { decidedBy: 'caller', secretRedactor: miss },
-  )
-  const afterMiss = session.boundedTree({ observationId })
-  const own = session.boundedTree({ observationId, secretRedactor: dispatch })
+    await session.dispatch(click, { decidedBy: 'caller', secretRedactor: dispatch })
+    const afterDispatch = session.boundedTree({ observationId })
+    await session.reportRefMiss(
+      click,
+      { error: 'Unknown ref' },
+      { decidedBy: 'caller', secretRedactor: miss },
+    )
+    const afterMiss = session.boundedTree({ observationId })
+    const own = session.boundedTree({ observationId, secretRedactor: dispatch })
 
-  expect(afterDispatch).toStrictEqual(unknownId('[secret:ACTION]'))
-  expect(afterMiss).toStrictEqual(unknownId('[secret:MISS]'))
-  expect(own).toStrictEqual(afterDispatch)
-  expect(JSON.stringify([afterDispatch, afterMiss, own])).not.toContain(observationId)
-})
+    expect(JSON.stringify([afterDispatch, afterMiss, own]).includes(observationId)).toBe(false)
+    expect(afterDispatch).toStrictEqual(unknownId('[secret:ACTION]'))
+    expect(afterMiss).toStrictEqual(unknownId('[withheld]'))
+    expect(own).toStrictEqual(afterMiss)
+  },
+)
 
 it('finds in the named observation and reports whether a newer one exists', async () => {
   const fake = makeFakeAdapter({

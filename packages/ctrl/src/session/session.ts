@@ -9,7 +9,7 @@ import {
 import { loadedOf } from '../reads/coverage.js'
 import { find, type CtrlFindQuery, type CtrlFindResult } from '../reads/find.js'
 import { read, type CtrlReadRequest, type CtrlReadResult } from '../reads/read.js'
-import { redactSecretValue, type SecretRedactorPort } from '../secrets.js'
+import { combineRedactors, redactSecretValue, type SecretRedactorPort } from '../secrets.js'
 import { dispatch } from './dispatch.js'
 import { observe, type IssueObservation } from './observe.js'
 import { createRetainedObservations } from './retained.js'
@@ -53,13 +53,17 @@ export interface CtrlSession {
 export function createCtrlSession(adapter: PlatformAdapter): CtrlSession {
   let observations = 0
   const retained = createRetainedObservations()
-  // Reports and refusals can echo caller input. Keep the redactor off the observation and
-  // remember the last one supplied for unknown ids, even after forgetting observations.
-  const reportRedactors = new WeakMap<CtrlObservation, SecretRedactorPort>()
-  let lastRedactor: SecretRedactorPort | undefined
+  // Reports and refusals can echo words declared on any earlier call. Keep each redactor
+  // for the life of the session, even after releasing or forgetting observations.
+  const redactors = new Set<SecretRedactorPort>()
+
+  function withRedactors<T extends { secretRedactor?: SecretRedactorPort }>(request: T) {
+    if (request.secretRedactor) redactors.add(request.secretRedactor)
+    return { ...request, secretRedactor: combineRedactors(redactors) }
+  }
 
   function notRetained(request: { observationId: string; secretRedactor?: SecretRedactorPort }) {
-    const id = redactSecretValue(request.observationId, request.secretRedactor ?? lastRedactor)
+    const id = redactSecretValue(request.observationId, request.secretRedactor)
     return {
       kind: 'refused',
       reason: 'observation-not-retained',
@@ -70,7 +74,7 @@ export function createCtrlSession(adapter: PlatformAdapter): CtrlSession {
   }
 
   function issueFor(redactor?: SecretRedactorPort): IssueObservation {
-    if (redactor) lastRedactor = redactor
+    if (redactor) redactors.add(redactor)
     return (observation) => {
       const previous = retained.latest()
       const unchanged = previous !== undefined && isUnchanged(previous, observation)
@@ -87,7 +91,6 @@ export function createCtrlSession(adapter: PlatformAdapter): CtrlSession {
         unchanged,
         ...(unchanged ? { sameAs: previous.id } : {}),
       }
-      if (redactor) reportRedactors.set(issued, redactor)
       retained.add(issued)
       return issued
     }
@@ -108,31 +111,31 @@ export function createCtrlSession(adapter: PlatformAdapter): CtrlSession {
       return await observe(adapter, options ?? {}, issueFor(options?.secretRedactor))
     },
     retained: retained.get,
-    boundedTree(request) {
+    boundedTree(input) {
+      const request = withRedactors(input)
       const observation = retained.get(request.observationId)
       if (!observation) return notRetained(request)
       return boundedTree(observation, request, observation === retained.latest())
     },
-    read(request) {
+    read(input) {
+      const request = withRedactors(input)
       const observation = retained.get(request.observationId)
       if (!observation) return notRetained(request)
-      const secretRedactor = reportRedactors.get(observation) ?? request.secretRedactor
-      return read(observation, { ...request, secretRedactor }, observation === retained.latest())
+      return read(observation, request, observation === retained.latest())
     },
-    find(query) {
+    find(input) {
+      const query = withRedactors(input)
       const observation = retained.get(query.observationId)
       if (!observation) return notRetained(query)
-      const secretRedactor = reportRedactors.get(observation) ?? query.secretRedactor
-      return find(observation, { ...query, secretRedactor }, observation === retained.latest())
+      return find(observation, query, observation === retained.latest())
     },
     releaseObservations: retained.release,
     forgetObservations: retained.forget,
-    async screenshot(request) {
+    async screenshot(input) {
+      const request = withRedactors(input)
       const observation = retained.get(request.observationId)
       if (!observation) return notRetained(request)
-      const secretRedactor = reportRedactors.get(observation) ?? request.secretRedactor
-      const latest = observation === retained.latest()
-      return takeShot(adapter, observation, { ...request, secretRedactor }, latest)
+      return takeShot(adapter, observation, request, observation === retained.latest())
     },
     readDownloadBytes(sha256) {
       return adapter.readDownloadBytes?.(sha256)

@@ -369,7 +369,7 @@ describe('requests refused before capture', () => {
     },
   )
 
-  it('masks an unknown ref with the redactor of the observation it names', async () => {
+  it('masks an unknown ref that a redactor handed with its observation declares', async () => {
     const { session, fake } = webSession()
     const { id } = await session.observe({ secretRedactor })
     const result = await session.screenshot({ observationId: id, target: { ref: 'private' } })
