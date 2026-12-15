@@ -74,6 +74,26 @@ it('returns every button on the first matching rung with its own row and viewpor
   ])
 })
 
+it('says a match whose box has no area is in view when its parent is', () => {
+  const button = { role: 'button', name: 'Pay', bounds: { x: 0, y: 0, width: 0, height: 0 } }
+  const observation = screen({
+    nodes: [
+      { role: 'group', bounds: { x: 0, y: 10, width: 90, height: 30 } },
+      { ...button, parentIndex: 0 },
+      { role: 'group', bounds: { x: 0, y: 120, width: 90, height: 30 } },
+      { ...button, parentIndex: 2 },
+    ],
+  })
+
+  expect(search(observation, { name: 'Pay' })).toMatchObject({
+    kind: 'found',
+    matches: [
+      { index: 1, inViewport: true },
+      { index: 3, inViewport: false },
+    ],
+  })
+})
+
 it('prefers exact names across roles and falls back to a substring in the requested scope', () => {
   expect(search(cart, { name: 'remove' })).toMatchObject({
     kind: 'found',

@@ -42,6 +42,20 @@ const boxlessButton = '<button style="display: contents"><span>Pay</span></butto
 // The span is visible, but the button has no layout box of its own.
 export const BOXLESS_BUTTON_PAGE = html(boxlessButton)
 
+function toolsRegion(top: number) {
+  return html(`
+    <section aria-label="Tools"
+      style="position:absolute;left:40px;top:${top}px;width:200px;height:60px">
+      ${boxlessButton}
+    </section>`)
+}
+
+// The Tools region places the button inside the viewport.
+export const BOXLESS_BUTTON_IN_REGION_PAGE = toolsRegion(40)
+
+// The same region sits below the fold.
+export const BOXLESS_BUTTON_FAR_PAGE = toolsRegion(3_000)
+
 // A visible iframe with an empty document.
 export const EMPTY_IFRAME_PAGE = html('<iframe title="Empty" srcdoc=""></iframe>')
 

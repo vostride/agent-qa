@@ -104,6 +104,18 @@ it('prints whole lines without boxes by default and saves nothing when all fit',
   expect(save).not.toHaveBeenCalled()
 })
 
+it('prints a control whose box has no area inside its parent in view', () => {
+  const state = screen([
+    { role: 'group', name: 'Tools', bounds: box(10) },
+    { role: 'button', name: 'Pay', parentIndex: 0, bounds: { x: 0, y: 0, width: 0, height: 0 } },
+  ])
+  const result = view(state)
+
+  expect(result.tree).toContain(`  - button "Pay" [ref=${state.elements[1].ref}]`)
+  expect(result.inView).toBe(2)
+  expect(result.collapsed).toEqual([])
+})
+
 it('prints every box on request', () => {
   expect(view(short, { boxes: true }).tree.split('\n').slice(1)).toEqual(
     short.tree.split('\n').slice(1),
