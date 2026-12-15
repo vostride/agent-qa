@@ -699,8 +699,10 @@ async function runStep(
         ending,
         ...(guards !== undefined ? { guards } : {}),
       })
-      recorder.recordConditionVerdicts(judged.evidence)
-      if (settled) recorder.recordVerifiedObservation(observationEvidence(settled))
+      recorder.recordConditionVerdicts(
+        judged.evidence,
+        settled ? observationEvidence(settled) : undefined,
+      )
       return judged.reason
     }
     try {
@@ -2054,8 +2056,7 @@ async function runStep(
           ...(needsSavedFile(verifyResult.verification) ? { files: savedFiles(record.actions) } : {}),
         },
       })
-      recorder.recordConditionVerdicts(judged.evidence)
-      recorder.recordVerifiedObservation(observationEvidence(settledAfter))
+      recorder.recordConditionVerdicts(judged.evidence, observationEvidence(settledAfter))
       verifierReasoning = judged.pass ? verifyResult.verification.reasoning : judged.reason
       if (!judged.pass) lastVerifierRejection = verifierReasoning
 
