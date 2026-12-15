@@ -119,7 +119,7 @@ to the page function as an argument and stored once, as a property that is not
 enumerable, and only on such a document. Six page functions each hold the
 whole generation read in their own body and never throw for it. They are
 the overlay pair, `readGeneration`, `readFrame`, `readTargetState` and
-`readCaptureFacts` in `src/page/capture-facts.ts` after an image.
+`readCaptureFacts` in `src/page/capture-facts.ts` around an image.
 
 Before any input `src/binding.ts` checks every ref an action names: the
 session's entry, its page and attempt, one re-capture, the frame's generation
@@ -306,25 +306,43 @@ box and is not hidden. It can be far outside the viewport.
 `captureShot` delegates to `src/capture.ts` for viewport, full-page and
 element images. All use `page.screenshot` at CSS scale with Playwright's
 default caret hiding. No shot scrolls the page or calls a locator's
-`screenshot`. A full-page shot is always clipped to `maxSide` on both axes
-from the document origin. The browser trims the clip to the live page.
-An element clip uses the observed box plus each ancestor iframe's origin
-and inset. A box wholly inside the viewport uses a plain clip. In Chromium
-that clip and the viewport shot send no `resize` event. A full-page shot
-and a clip reaching outside the viewport each send one.
+`screenshot`. The adapter uses ctrl's `wholePixelBound` to round `maxSide`
+down to whole pixels. It always clips a full page to that bound on both
+axes from the document origin. The browser trims the clip to the live page.
+An element clip covers the whole pixels its observed box touches. Add each
+ancestor iframe's origin and inset and, for a document clip, the observed
+scroll before rounding the near edges down and the far edges up. The size
+of that rectangle before clipping to the bound is `whole`.
+
+An element wholly inside the viewport uses a plain clip. In Chromium that
+clip and the viewport shot send no `resize` event. A full-page shot and an
+element clip reaching outside the viewport use `fullPage`. Playwright
+captures beyond the viewport only when the page is larger than its viewport
+in width or height. Only then does Chromium send a `resize` event. It can
+send one or two. The adapter reports whether any were sent. It dispatches
+no event and resizes nothing itself.
 
 One page read after the image reports the main document generation, scroll
 position, viewport size and the page's full size as the browser measures it
-for a full-page shot. Keep each finite number independently. For each side
-of a full page, `whole` uses the image size below the bound and the larger
-of the image size and the page reading at the bound. A missing reading at
-the bound leaves `whole` unknown.
+for a full-page shot. Keep each finite number independently. Only Chromium
+shots with `fullPage` also call `readCaptureFacts` once before capture.
+The adapter compares page and viewport sizes before and after the image.
+It uses the emulated viewport when set, otherwise the viewport from each
+read. If both reads show a larger page, `resizeEventSent` is true. If both
+show it fits, the flag is false. If the answers differ or a required size
+is missing, the adapter omits the flag. A failed first read still allows
+capture. On an engine other than Chromium the adapter omits the flag for
+every target.
+For each side of a full page, `whole` uses the image size below the bound
+and the larger of the image size and the page reading at the bound. A
+missing reading at the bound leaves `whole` unknown.
 For a viewport clip, `covers` starts at the clip's origin plus the scroll
 read after the image. A document clip keeps its document origin. The core
 lists missing facts and incomplete pairs in `notCompared` and still compares
-the other facts. A failed read leaves an observation's image intact without
-a comparison and leaves a viewport clip without `covers`. A requested shot
-then returns `not-taken`, `place-unknown`.
+the other facts. A failed read after capture leaves an observation's image
+intact without a comparison and leaves a viewport clip without `covers`.
+A requested shot then returns `not-taken`, `place-unknown` if the image
+passed the size check.
 
 ## Read First
 
