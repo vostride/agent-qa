@@ -11,8 +11,10 @@ export function readLabelAt({ x, y }: { x: number; y: number }) {
 }
 
 export async function readShotPage() {
-  // The browser delivers queued scroll and resize events before the next frame.
-  await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
+  // Allow two frames for scroll and resize events queued around the screenshot.
+  await new Promise<void>((resolve) =>
+    window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve())),
+  )
   const { scrollX, scrollY, resizeEvents, scrollEvents } = window as typeof window & {
     resizeEvents: number
     scrollEvents: number

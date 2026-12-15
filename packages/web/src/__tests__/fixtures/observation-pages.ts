@@ -129,6 +129,33 @@ export const GROWING_PAGE = html(`
   <style>body { margin: 0 }</style>
   <div id="fill" style="height:500px"></div>`)
 
+// The fixed button crosses the viewport's bottom edge without making the page taller.
+export const FITTING_PAGE = html(`
+  ${countEvents}
+  <style>
+    body { margin: 0 }
+    #fill { position: relative; height: 500px }
+    button { position: absolute; left: 20px; width: 100px; height: 40px }
+  </style>
+  <div id="fill">
+    <button style="top:20px">Inside</button>
+    <button style="bottom:0">Edge</button>
+    <button style="position:fixed;left:200px;bottom:-20px">Overhang</button>
+  </div>`)
+
+// Only the width exceeds the viewport, with one button beyond its right edge.
+export const WIDE_PAGE = html(`
+  ${countEvents}
+  <style>
+    body { margin: 0 }
+    #fill { width: 1400px; height: 500px }
+    button { position: absolute; top: 20px; width: 100px; height: 40px }
+  </style>
+  <div id="fill">
+    <button style="left:20px">Near</button>
+    <button style="left:1200px">Right</button>
+  </div>`)
+
 // A scroll swaps the red button for a blue block or brings the green button into view.
 export const MOVED_PAGE = html(`
   ${countEvents}

@@ -3,6 +3,8 @@ import type { Page } from 'playwright-core'
 import { createCtrlSession } from '@vostride/agent-qa-ctrl'
 import { imageSizeOf } from '@vostride/agent-qa-ctrl/adapter'
 import { WebPlatformAdapter } from '../adapter.js'
+import { generationCandidate } from '../generation-candidate.js'
+import { readCaptureFacts } from '../page/capture-facts.js'
 import {
   readCentreColour,
   readLabelAt,
@@ -12,11 +14,13 @@ import {
 } from '../page/__tests__/shot-page.js'
 import {
   BORDERLESS_IFRAME_PAGE,
+  FITTING_PAGE,
   GROWING_PAGE,
   HALF_PIXEL_IFRAME_PAGE,
   MOVED_PAGE,
   PADDED_IFRAME_PAGE,
   SHOT_PAGE,
+  WIDE_PAGE,
 } from './fixtures/observation-pages.js'
 
 const viewport = { width: 800, height: 600 }
@@ -36,6 +40,21 @@ async function centreColour(page: Page, image: Buffer) {
   } finally {
     await blank.close()
   }
+}
+
+async function expectPageEffect(
+  page: Page,
+  before: Awaited<ReturnType<typeof readShotPage>>,
+  resized: boolean,
+  pageSaw: string,
+) {
+  const after = await page.evaluate(readShotPage)
+  expect(after).toEqual({ ...before, resizeEvents: after.resizeEvents })
+  const count = after.resizeEvents - before.resizeEvents
+  if (resized) expect(count).toBeGreaterThan(0)
+  else expect(after.resizeEvents).toBe(before.resizeEvents)
+  const effect = count > 0 ? 'resize-event' : 'nothing'
+  expect(pageSaw, `page counted ${count} resize events`).toBe(effect)
 }
 
 async function observe(html: string, scrollY = 0, size = viewport, initialHeight?: number) {
@@ -66,18 +85,14 @@ async function observe(html: string, scrollY = 0, size = viewport, initialHeight
 
   async function shot(
     target: Parameters<typeof session.screenshot>[0]['target'],
-    resizeEvents: 0 | 1,
+    resized: boolean,
     maxSide?: number,
   ) {
     const before = await page.evaluate(readShotPage)
     expect(before).toMatchObject({ scrollX: 0, scrollY })
     const result = await session.screenshot({ observationId, target, maxSide })
     if (result.kind !== 'taken') throw new Error(result.reason)
-    expect(await page.evaluate(readShotPage)).toEqual({
-      ...before,
-      resizeEvents: before.resizeEvents + resizeEvents,
-    })
-    expect(result.pageSaw).toBe(resizeEvents ? 'resize-event' : 'nothing')
+    await expectPageEffect(page, before, resized, result.pageSaw)
     expect(result.observationId).toBe(observationId)
     expect(result.target).toEqual(target)
     expect(result.imageComparison).toEqual({ differs: [], notCompared: [] })
@@ -89,9 +104,106 @@ async function observe(html: string, scrollY = 0, size = viewport, initialHeight
 }
 
 describe('screenshots of a real page', () => {
+  const fits = { shape: 'fits its viewport', from: 500, to: 500, width: 500 }
+  const taller = { ...fits, shape: 'is taller', from: 1_400, to: 1_400 }
+  const wider = { ...fits, shape: 'is wider but no taller', width: 1_400 }
+  const shrank = { ...fits, shape: 'shrank to fit', from: 1_400 }
+  const grew = { ...fits, shape: 'grew past its viewport', to: 1_400 }
+  const fullPage = (maxSide: number) => ({ target: `full page at ${maxSide}`, maxSide })
+
+  it.each([
+    { ...fits, target: 'viewport', resized: false },
+    { ...fits, ...fullPage(8_000), resized: false },
+    { ...fits, ...fullPage(500), resized: false },
+    { ...fits, ...fullPage(100), resized: false },
+    { ...fits, target: 'Inside', resized: false },
+    { ...fits, target: 'Overhang', resized: false },
+    { ...taller, target: 'viewport', resized: false },
+    { ...taller, ...fullPage(100), resized: true },
+    { ...taller, target: 'Inside', resized: false },
+    { ...taller, target: 'Edge', resized: true },
+    { ...wider, target: 'viewport', resized: false },
+    { ...wider, ...fullPage(8_000), resized: true },
+    { ...wider, ...fullPage(100), resized: true },
+    { ...wider, target: 'Near', resized: false },
+    { ...wider, target: 'Right', resized: true },
+    { ...shrank, target: 'viewport', resized: false },
+    { ...shrank, ...fullPage(600), resized: false },
+    { ...shrank, target: 'Inside', resized: false },
+    { ...shrank, target: 'Overhang', resized: false },
+    { ...grew, target: 'viewport', resized: false },
+    { ...grew, ...fullPage(100), resized: true },
+    { ...grew, ...fullPage(8_000), resized: true },
+    { ...grew, target: 'Inside', resized: false },
+    { ...grew, target: 'Overhang', resized: true },
+  ])('reports what the page counted of a shot of a page that $shape ($target)', async (row) => {
+    const { width, from, to, resized } = row
+    const { page, element, shot, session, observationId } = await observe(
+      width > smallViewport.width ? WIDE_PAGE : FITTING_PAGE,
+      0,
+      smallViewport,
+      from,
+    )
+    if (from !== to) await page.evaluate(setShotPageHeight, to)
+    const size = await page.evaluate(readCaptureFacts, generationCandidate())
+    expect(size).toMatchObject({
+      viewportWidth: smallViewport.width,
+      viewportHeight: smallViewport.height,
+      contentWidth: width,
+      contentHeight: to,
+    })
+    if (row.target === 'Overhang') {
+      const { y, height } = element('Overhang').bounds
+      expect(y).toBeLessThan(smallViewport.height)
+      expect(y + height).toBeGreaterThan(smallViewport.height)
+    }
+    if (row.target === 'Right') {
+      expect(element('Right').bounds.x).toBeGreaterThan(smallViewport.width)
+    }
+
+    const maxSide = 'maxSide' in row ? row.maxSide : undefined
+    const target =
+      maxSide !== undefined
+        ? 'full-page'
+        : row.target === 'viewport'
+          ? 'viewport'
+          : { ref: element(row.target).ref }
+    if (from === to) {
+      await shot(target, resized, maxSide)
+      return
+    }
+    const before = await page.evaluate(readShotPage)
+    expect(before).toMatchObject({ scrollX: 0, scrollY: 0 })
+    const result = await session.screenshot({ observationId, target, maxSide })
+    if (result.kind !== 'taken') throw new Error(result.reason)
+    await expectPageEffect(page, before, resized, result.pageSaw)
+  })
+
+  it(
+    'takes no shot of an element whose observed place left the page, and says nothing of the page',
+    async () => {
+      const { page, element, session, observationId } = await observe(
+        FITTING_PAGE,
+        0,
+        smallViewport,
+        1_400,
+      )
+      const { ref, bounds } = element('Edge')
+      await page.evaluate(setShotPageHeight, 500)
+      const size = await page.evaluate(readCaptureFacts, generationCandidate())
+      expect(size).toMatchObject({ contentWidth: 500, contentHeight: 500 })
+      expect(bounds.y).toBeGreaterThan(smallViewport.height)
+      const before = await page.evaluate(readShotPage)
+      const result = await session.screenshot({ observationId, target: { ref } })
+
+      expect(result).toStrictEqual({ kind: 'not-taken', reason: 'capture-failed' })
+      expect(await page.evaluate(readShotPage)).toEqual(before)
+    },
+  )
+
   it('captures just the viewport without a resize or a scroll', async () => {
     const { shot } = await observe(SHOT_PAGE, 300)
-    const result = await shot('viewport', 0)
+    const result = await shot('viewport', false)
 
     expect(imageSizeOf(result.image)).toEqual(viewport)
     expect(result.covers).toEqual({ x: 0, y: 300, ...viewport })
@@ -99,9 +211,9 @@ describe('screenshots of a real page', () => {
     expect(result.partial).toBe(false)
   })
 
-  it('captures the full page with one resize and maps its origin to the viewport', async () => {
+  it('captures the full page with a resize and maps its origin to the viewport', async () => {
     const { shot } = await observe(SHOT_PAGE, 300)
-    const result = await shot('full-page', 1, 6_000)
+    const result = await shot('full-page', true, 6_000)
 
     expect(imageSizeOf(result.image)).toEqual({ width: 800, height: 5_600 })
     expect(result.covers).toEqual({ x: 0, y: 0, width: 800, height: 5_600 })
@@ -110,7 +222,7 @@ describe('screenshots of a real page', () => {
 
   it('keeps the first thousand pixels of a tall page at full scale', async () => {
     const { page, shot } = await observe(SHOT_PAGE, 300)
-    const result = await shot('full-page', 1, 1_000)
+    const result = await shot('full-page', true, 1_000)
 
     expect(imageSizeOf(result.image)).toEqual({ width: 800, height: 1_000 })
     expect(result.partial).toBe(true)
@@ -226,7 +338,7 @@ describe('screenshots of a real page', () => {
   it('clips an element in the viewport without a resize', async () => {
     const { page, element, shot } = await observe(SHOT_PAGE, 300)
     const { ref, bounds } = element('Near')
-    const result = await shot({ ref }, 0)
+    const result = await shot({ ref }, false)
 
     expect(imageSizeOf(result.image)).toEqual({ width: bounds.width, height: bounds.height })
     expect(result.covers).toEqual({ x: 310, y: 470, width: 180, height: 60 })
@@ -234,10 +346,10 @@ describe('screenshots of a real page', () => {
     expect(await centreColour(page, result.image)).toEqual([255, 0, 0, 255])
   })
 
-  it('clips a button far below the viewport with one resize and no scroll', async () => {
+  it('clips a button far below the viewport with a resize and no scroll', async () => {
     const { page, element, shot } = await observe(SHOT_PAGE, 300)
     const { ref, bounds } = element('Far')
-    const result = await shot({ ref }, 1)
+    const result = await shot({ ref }, true)
 
     expect(imageSizeOf(result.image)).toEqual({ width: bounds.width, height: bounds.height })
     expect(result.covers).toEqual({ x: 70, y: 5_000, width: 120, height: 40 })
@@ -327,7 +439,7 @@ describe('screenshots of a real page', () => {
     const host = await page.locator('iframe').boundingBox()
     if (!host) throw new Error('The iframe has no box')
     const { ref, bounds } = element(name)
-    const result = await shot({ ref }, 0)
+    const result = await shot({ ref }, false)
 
     expect(await centreColour(page, result.image)).toEqual(colour)
     expect(imageSizeOf(result.image)).toEqual({ width: bounds.width, height: bounds.height })
@@ -340,7 +452,7 @@ describe('screenshots of a real page', () => {
   it('clips an element under an iframe with a half-pixel inset in whole pixels', async () => {
     const { page, element, shot } = await observe(HALF_PIXEL_IFRAME_PAGE)
     const { ref } = element('Save')
-    const result = await shot({ ref }, 0)
+    const result = await shot({ ref }, false)
 
     expect(result.transform.frameOffsets).toEqual([{ x: 8.5, y: 8.5 }])
     const whole = { width: 21, height: 21 }
@@ -351,7 +463,7 @@ describe('screenshots of a real page', () => {
     expect.soft(result.transform).toMatchObject({ offsetX: 8, offsetY: 8 })
     expect(await centreColour(page, result.image)).toEqual([0, 128, 0, 255])
 
-    const cut = await shot({ ref }, 0, 10)
+    const cut = await shot({ ref }, false, 10)
     expect(imageSizeOf(cut.image)).toEqual({ width: 10, height: 10 })
     expect.soft(cut.covers).toEqual({ x: 8, y: 8, width: 10, height: 10 })
     expect.soft(cut.whole).toEqual(whole)
@@ -362,7 +474,7 @@ describe('screenshots of a real page', () => {
   it('keeps the coloured top of an element taller than the requested bound', async () => {
     const { page, element, shot } = await observe(SHOT_PAGE, 300)
     const { ref } = element('Tall')
-    const result = await shot({ ref }, 1, 400)
+    const result = await shot({ ref }, true, 400)
 
     expect(imageSizeOf(result.image)).toEqual({ width: 100, height: 400 })
     expect(result.partial).toBe(true)
@@ -375,7 +487,7 @@ describe('screenshots of a real page', () => {
   it('uses the default bound of eight thousand pixels and takes a shorter page whole', async () => {
     const { web, shot } = await observe(SHOT_PAGE)
     const capture = vi.spyOn(web, 'captureShot')
-    const result = await shot('full-page', 1)
+    const result = await shot('full-page', true)
 
     expect(capture).toHaveBeenCalledWith(expect.objectContaining({ maxSide: 8_000 }))
     expect(result.partial).toBe(false)

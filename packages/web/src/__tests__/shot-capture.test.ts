@@ -15,6 +15,11 @@ const facts = {
 }
 const options = { scale: 'css', timeout: SCREENSHOT_TIMEOUT_MS }
 const view = { target: 'viewport', maxSide: 8_000 } as const
+const fullPage = { target: 'full-page', maxSide: 8_000 } as const
+const fitting = { ...facts, contentWidth: viewport.width, contentHeight: viewport.height }
+const taller = { ...fitting, contentHeight: 2_000 }
+const wider = { ...fitting, contentWidth: 1_400 }
+const narrowWindow = { ...fitting, viewportWidth: 500 }
 const element: ShotCaptureRequest = {
   target: 'element',
   maxSide: 8_000,
@@ -65,6 +70,99 @@ it('holds the heartbeat across the viewport shot and the one page read that foll
   expect(page.screenshot).toHaveBeenCalledBefore(page.evaluate)
   expect(page.evaluate).toHaveBeenCalledBefore(heartbeat.leave)
 })
+
+it.each([
+  { shape: 'fits', before: fitting, after: fitting, resized: false },
+  { shape: 'taller', before: taller, after: taller, resized: true },
+  { shape: 'wider', before: wider, after: wider, resized: true },
+  { shape: 'wider then taller', before: wider, after: taller, resized: true },
+  { shape: 'fits emulation', before: narrowWindow, after: narrowWindow, resized: false },
+])(
+  'says a shot beyond the viewport sent a resize only when the page is larger than its viewport before and after the image ($shape)',
+  async ({ before, after, resized }) => {
+    const { adapter, page } = withPage()
+    page.evaluate.mockResolvedValueOnce(before).mockResolvedValueOnce(after)
+
+    const result = await adapter.captureShot(fullPage)
+
+    expect(result?.resizeEventSent).toBe(resized)
+    expect(result?.after).toStrictEqual(after)
+  },
+)
+
+it.each([
+  { why: 'grew', before: fitting, after: taller },
+  { why: 'shrank', before: wider, after: fitting },
+  { why: 'width before', before: { ...taller, contentWidth: NaN }, after: taller },
+  { why: 'height after', before: wider, after: { ...wider, contentHeight: undefined } },
+  { why: 'viewport before', before: { ...wider, viewportHeight: undefined }, after: wider },
+  { why: 'viewport after', before: taller, after: { ...taller, viewportWidth: Infinity } },
+  { why: 'viewport narrowed', before: fitting, after: narrowWindow },
+  { why: 'viewport widened', before: narrowWindow, after: fitting },
+  { why: 'failed before', before: null, after: taller },
+  { why: 'failed after', before: taller, after: null },
+])(
+  'does not say what the page saw when the two reads differ or lack a number ($why)',
+  async ({ before, after }) => {
+    const { adapter, page, image } = withPage()
+    page.viewportSize.mockReturnValue(null)
+    for (const reading of [before, after]) {
+      if (reading) page.evaluate.mockResolvedValueOnce(reading)
+      else page.evaluate.mockRejectedValueOnce(new Error('frame detached'))
+    }
+
+    const result = await adapter.captureShot(fullPage)
+
+    expect(result?.image).toBe(image)
+    expect(result).not.toHaveProperty('resizeEventSent')
+    if (!before) expect(result?.after).toStrictEqual(after)
+    if (!after) expect(result).not.toHaveProperty('after')
+  },
+)
+
+it.each([
+  { name: 'viewport', request: view, beyond: false },
+  { name: 'inside', request: element, beyond: false },
+  { name: 'full page', request: fullPage, beyond: true },
+  { name: 'outside', request: { ...element, box: { ...element.box, y: 900 } }, beyond: true },
+])(
+  'reads the page before the image only for a shot taken with the full-page option ($name)',
+  async ({ request, beyond }) => {
+    const { adapter, page } = withPage()
+    const order: string[] = []
+    page.evaluate.mockImplementation(async () => {
+      order.push('read')
+      return taller
+    })
+    page.screenshot.mockImplementation(async () => {
+      order.push('image')
+      return png(90, 24)
+    })
+
+    const result = await adapter.captureShot(request)
+
+    expect(order).toEqual(beyond ? ['read', 'image', 'read'] : ['image', 'read'])
+    for (const call of page.evaluate.mock.calls) {
+      expect(call).toEqual([readCaptureFacts, expect.any(Number)])
+    }
+    expect(result?.resizeEventSent).toBe(beyond)
+  },
+)
+
+it.each([
+  { name: 'fits', size: { ...wider, viewportWidth: wider.contentWidth }, resized: false },
+  { name: 'too wide', size: narrowWindow, resized: true },
+  { name: 'too tall', size: { ...fitting, viewportHeight: 500 }, resized: true },
+])(
+  'takes the viewport from the reads where none is emulated ($name)',
+  async ({ size, resized }) => {
+    const { adapter, page } = withPage()
+    page.viewportSize.mockReturnValue(null)
+    page.evaluate.mockResolvedValue(size)
+    const result = await adapter.captureShot(fullPage)
+    expect(result?.resizeEventSent).toBe(resized)
+  },
+)
 
 it('cuts a wide viewport from its top left at CSS scale', async () => {
   const { adapter, page } = withPage(png(700, 600))
@@ -192,6 +290,7 @@ it('places a plain clip by the scroll read after the image', async () => {
 
 it('uses a full-page clip in document coordinates for a box crossing the viewport', async () => {
   const { adapter, page } = withPage(png(90, 24))
+  page.evaluate.mockResolvedValue(taller)
   const box = { ...element.box, y: 570 }
   const result = await adapter.captureShot({ ...element, box, frameOffsets: [{ x: 7, y: 12 }] })
 
@@ -202,6 +301,7 @@ it('uses a full-page clip in document coordinates for a box crossing the viewpor
 
 it('keeps the top of a tall element and reports the part covered and the full size', async () => {
   const { adapter, page } = withPage(png(90, 400))
+  page.evaluate.mockResolvedValue(taller)
   const box = { ...element.box, height: 1_500 }
   const result = await adapter.captureShot({ ...element, box, maxSide: 400 })
 

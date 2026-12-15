@@ -10,11 +10,11 @@ import { finiteNumber } from './coerce.js'
 import { generationCandidate } from './generation-candidate.js'
 import { readCaptureFacts } from './page/capture-facts.js'
 
-async function factsAfterImage(page: Page): Promise<ShotCapture['after']> {
+async function captureFacts(page: Page): Promise<ShotCapture['after']> {
   try {
     const raw: unknown = await page.evaluate(readCaptureFacts, generationCandidate())
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
-    const after: NonNullable<ShotCapture['after']> = {}
+    const facts: NonNullable<ShotCapture['after']> = {}
     const keys = [
       'generation',
       'scrollX',
@@ -26,12 +26,22 @@ async function factsAfterImage(page: Page): Promise<ShotCapture['after']> {
     ] as const
     for (const key of keys) {
       const value = finiteNumber(Reflect.get(raw, key))
-      if (value !== undefined) after[key] = value
+      if (value !== undefined) facts[key] = value
     }
-    return after
+    return facts
   } catch {
     return undefined
   }
+}
+
+// Playwright compares the full document with the viewport before applying the clip.
+function largerThanViewport(facts: ShotCapture['after'], emulated: Viewport | null) {
+  const { contentWidth, contentHeight } = facts ?? {}
+  const width = emulated?.width ?? facts?.viewportWidth
+  const height = emulated?.height ?? facts?.viewportHeight
+  if (contentWidth === undefined || contentHeight === undefined) return undefined
+  if (width === undefined || height === undefined) return undefined
+  return contentWidth > width || contentHeight > height
 }
 
 function bounded(size: Viewport | null, maxSide: number) {
@@ -100,13 +110,18 @@ export async function captureWebShot(
   if (maxSide === undefined) throw new Error('A screenshot needs at least one whole pixel')
   const request = { ...input, maxSide }
   const area = captureArea(request, request.target === 'viewport' ? page.viewportSize() : null)
+  const beyondBefore = area.fullPage
+    ? largerThanViewport(await captureFacts(page), page.viewportSize())
+    : false
   const image = await page.screenshot({
     scale: 'css',
     timeout,
     ...(area.fullPage ? { fullPage: true } : {}),
     ...(area.clip ? { clip: area.clip } : {}),
   })
-  const after = await factsAfterImage(page)
+  const after = await captureFacts(page)
+  const beyondAfter = area.fullPage ? largerThanViewport(after, page.viewportSize()) : false
+  const resizeEventSent = beyondBefore === beyondAfter ? beyondBefore : undefined
   const size = imageSizeOf(image)
   const whole = area.whole ?? measuredSize(size, request, after)
   const { width, height } = size.width && size.height ? size : area.clip ?? area.whole ?? size
@@ -120,7 +135,7 @@ export async function captureWebShot(
     image,
     ...(origin ? { covers: { ...origin, width, height } } : {}),
     ...(whole ? { whole } : {}),
-    resizeEventSent: area.fullPage,
+    ...(resizeEventSent !== undefined ? { resizeEventSent } : {}),
     ...(after ? { after } : {}),
   }
 }
