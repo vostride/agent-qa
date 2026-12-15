@@ -78,16 +78,14 @@ export async function captureWebShot(
   }
   const { width, height } = size.width && size.height ? size : area.clip ?? whole
   const { x, y } = area.origin
-  const scroll =
-    request.target === 'element' && (after?.scrollX === undefined || after.scrollY === undefined)
-      ? request.scroll
-      : { x: after?.scrollX ?? 0, y: after?.scrollY ?? 0 }
   const origin = area.fullPage
     ? { x: Math.max(0, x), y: Math.max(0, y) }
-    : { x: x + scroll.x, y: y + scroll.y }
+    : after?.scrollX !== undefined && after.scrollY !== undefined
+      ? { x: x + after.scrollX, y: y + after.scrollY }
+      : undefined
   return {
     image,
-    covers: { ...origin, width, height },
+    ...(origin ? { covers: { ...origin, width, height } } : {}),
     whole,
     resizeEventSent: area.fullPage,
     ...(after ? { after } : {}),

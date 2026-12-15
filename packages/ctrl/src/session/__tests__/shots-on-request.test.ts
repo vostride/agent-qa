@@ -31,14 +31,21 @@ const { state: web } = buildScreenState({
 })
 const button = { ref: web.elements[0].ref! }
 const unit = { coordSpace: 'viewport', scaleX: 1, scaleY: 1, offsetX: 0, offsetY: 0 }
-const viewportShot: ShotCapture = {
+const windowFacts = {
+  scrollX: scroll.x,
+  scrollY: scroll.y,
+  viewportWidth: viewport.width,
+  viewportHeight: viewport.height,
+}
+const viewportShot = {
   image: pngHeader(viewport.width, viewport.height),
   covers: { ...scroll, ...viewport },
   whole: viewport,
   resizeEventSent: false,
+  after: windowFacts,
 }
 
-function webSession(shot = viewportShot, observeResults = [web]) {
+function webSession(shot: ShotCapture = viewportShot, observeResults = [web]) {
   const requests: ShotCaptureRequest[] = []
   const fake = makeFakeAdapter({
     observeResults,
@@ -79,6 +86,7 @@ describe('a screenshot of a retained observation', () => {
       partial: false,
       transform: unit,
       pageSaw: 'nothing',
+      imageComparison: { differs: [], notCompared: ['document', 'scroll', 'viewport'] },
     })
     if (result.kind === 'taken') expect(result.image).toBe(viewportShot.image)
     expect(requests).toStrictEqual([{ target: 'viewport', maxSide: 8_000 }])
@@ -114,6 +122,7 @@ describe('a screenshot of a retained observation', () => {
       covers,
       whole,
       resizeEventSent: true,
+      after: windowFacts,
     })
     const { id } = await session.observe()
     const result = await session.screenshot({
@@ -170,6 +179,7 @@ describe('a screenshot of a retained observation', () => {
         covers,
         whole: { width: box.width, height: box.height },
         resizeEventSent: false,
+        after: windowFacts,
       },
       [web, makeScreenState()],
     )
@@ -216,7 +226,7 @@ describe('a screenshot of a retained observation', () => {
       kind: 'refused',
       reason: 'box-unknown',
       sentence:
-        `Ref ${button.ref} has no box in observation ${id}, so it cannot be clipped. ` +
+        `Ref ${button.ref} has no box that can be clipped in observation ${id}. ` +
         'Nothing was captured.',
     })
     expect(fake.calls).toStrictEqual(['observe'])
@@ -274,12 +284,48 @@ describe('requests refused before capture', () => {
     const { session, fake } = webSession()
     const { id } = await session.observe()
     const target = { ref: web.elements[1].ref! }
+    const redactor = new SecretRedactor(new SecretStore({ REF: target.ref, ID: id }))
+    const result = await session.screenshot({ observationId: id, target, secretRedactor: redactor })
 
-    expect(await session.screenshot({ observationId: id, target })).toMatchObject({
+    expect(result).toStrictEqual({
       kind: 'refused',
       reason: 'box-unknown',
+      sentence:
+        'Ref [secret:REF] has no box that can be clipped in observation [secret:ID]. ' +
+        'Nothing was captured.',
     })
     expect(fake.calls).toStrictEqual(['observe'])
+  })
+
+  it.each([{ scrollX: 0 }, { scrollY: 0 }])(
+    'refuses an element of an observation whose scroll was not read (%o)',
+    async (measured) => {
+      const { session, fake } = webSession()
+      fake.adapter.observationFactsOf = () => ({ reader: 'aria-snapshot', frames: [], measured })
+      const { id } = await session.observe()
+
+      expect(await session.screenshot({ observationId: id, target: button })).toStrictEqual({
+        kind: 'refused',
+        reason: 'box-unknown',
+        sentence:
+          `Ref ${button.ref} has no box that can be clipped in observation ${id}. ` +
+          'Nothing was captured.',
+      })
+      expect(fake.calls).toStrictEqual(['observe'])
+    },
+  )
+
+  it('uses the measured scroll or the state if measurements are absent', async () => {
+    for (const measured of [{ scrollX: 0, scrollY: 0 }, undefined]) {
+      const { session, fake, requests } = webSession()
+      fake.adapter.observationFactsOf = () => ({ reader: 'aria-snapshot', frames: [], measured })
+      const { id } = await session.observe()
+      const result = await session.screenshot({ observationId: id, target: button })
+
+      expect(result.kind).toBe('taken')
+      const expected = measured ? { x: 0, y: 0 } : scroll
+      expect(requests).toMatchObject([{ target: 'element', scroll: expected }])
+    }
   })
 })
 
@@ -378,6 +424,37 @@ describe('a capture that cannot finish', () => {
     }
   })
 
+  it.each(['viewport', 'full-page', button] as const)(
+    'does not hand back a shot the read after its image did not place (%o)',
+    async (target) => {
+      for (const after of [undefined, { scrollX: 0 }, { scrollY: 0 }]) {
+        const { adapter, calls } = makeFakeAdapter({
+          observeResults: [web],
+          captureShot: async () => ({ ...viewportShot, after }),
+          screenshot: async () => viewportShot.image,
+        })
+        const session = createCtrlSession(adapter)
+        const { id } = await session.observe()
+        expect(await session.screenshot({ observationId: id, target })).toStrictEqual({
+          kind: 'not-taken',
+          reason: 'place-unknown',
+        })
+        expect(calls).toStrictEqual(['observe', 'captureShot'])
+      }
+    },
+  )
+
+  it('requires coverage even when the scroll after a viewport image is known', async () => {
+    const { image, whole, resizeEventSent, after } = viewportShot
+    const { session, fake } = webSession({ image, whole, resizeEventSent, after })
+    const { id } = await session.observe()
+    expect(await session.screenshot({ observationId: id, target: 'viewport' })).toStrictEqual({
+      kind: 'not-taken',
+      reason: 'place-unknown',
+    })
+    expect(fake.calls).toStrictEqual(['observe', 'captureShot'])
+  })
+
   it('does not start capture when the caller has already cancelled', async () => {
     const { session, fake } = webSession()
     const { id } = await session.observe()
@@ -407,7 +484,7 @@ describe('a capture that cannot finish', () => {
 
 describe('the page after the image compared with the named tree', () => {
   const dimensions = { viewportWidth: viewport.width, viewportHeight: viewport.height }
-  const measured = { scrollX: scroll.x, scrollY: scroll.y, ...dimensions }
+  const measured = windowFacts
   const same = { generation: 4, ...measured }
   const origin = { scrollX: 0, scrollY: 0, ...dimensions }
   const { state: atTop } = buildScreenState({

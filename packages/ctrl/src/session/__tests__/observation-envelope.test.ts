@@ -333,6 +333,23 @@ it('keeps the image with no comparison when the adapter read no facts after it',
   expect('imageComparison' in observation).toBe(false)
 })
 
+it("keeps an observe's image when the read after it gave no scroll", async () => {
+  const { adapter, calls } = makeFakeAdapter({
+    observeResults: [web],
+    captureShot: async () => ({ image: shot.image, whole: viewport, resizeEventSent: false }),
+    screenshot: async () => Buffer.from('fallback'),
+  })
+  adapter.observationFactsOf = () => measuredFacts
+
+  const observation = await createCtrlSession(adapter).observe({ screenshot: true })
+
+  expect(observation.screenshot).toBe(shot.image)
+  expect(observation.imageCapturedAt).toEqual(expect.any(Number))
+  expect(observation.transform).toStrictEqual(unit)
+  expect('imageComparison' in observation).toBe(false)
+  expect(calls).toStrictEqual(['observe', 'captureShot'])
+})
+
 it('reports incomplete scroll and viewport readings separately from a changed document', async () => {
   const { adapter } = makeFakeAdapter({
     observeResults: [web],

@@ -30,7 +30,7 @@ interface ShotTransform extends CtrlInputTransform {
 interface CapturedImage {
   image: Buffer
   capturedAt: number
-  covers: BoundingBox
+  covers?: BoundingBox
   whole: Viewport
   transform?: ShotTransform
   pageSaw: 'nothing' | 'resize-event' | 'not-reported'
@@ -44,6 +44,7 @@ export type CtrlShotResult =
       latest: boolean
       target: CtrlShotRequest['target']
       partial: boolean
+      covers: BoundingBox
       transform: ShotTransform
     })
   | {
@@ -56,7 +57,7 @@ export type CtrlShotResult =
         | 'bound-invalid'
       sentence: string
     }
-  | { kind: 'not-taken'; reason: 'capture-failed' | 'cancelled' | 'size-unknown' }
+  | { kind: 'not-taken'; reason: 'capture-failed' | 'cancelled' | 'size-unknown' | 'place-unknown' }
 
 type Tree = Pick<CtrlObservation, 'state' | 'frames' | 'measured'>
 
@@ -95,28 +96,34 @@ function compareImage(
   return comparison
 }
 
-function transformOf(
+function placementOf(
   request: ShotCaptureRequest,
   { covers, after }: ShotCapture,
   { state }: Tree,
-): ShotTransform {
-  const { coordSpace, scroll } = state.metadata
+): Pick<CapturedImage, 'covers' | 'transform'> {
+  const { coordSpace } = state.metadata
   const unit = { coordSpace, scaleX: 1, scaleY: 1, offsetX: 0, offsetY: 0 }
-  if (request.target === 'viewport') return unit
-  const { x, y } =
-    after?.scrollX !== undefined && after.scrollY !== undefined
-      ? { x: after.scrollX, y: after.scrollY }
-      : { x: scroll.offsetX, y: scroll.offsetY }
+  const { scrollX, scrollY } = after ?? {}
+  const scroll =
+    scrollX === undefined || scrollY === undefined ? undefined : { x: scrollX, y: scrollY }
+  if (request.target === 'viewport') {
+    return { transform: unit, ...(scroll && covers ? { covers } : {}) }
+  }
+  if (!covers) return {}
+  if (!scroll) return { covers }
   return {
-    ...unit,
-    offsetX: covers.x - x,
-    offsetY: covers.y - y,
-    scroll: { x, y },
-    ...(request.target === 'element' ? { frameOffsets: request.frameOffsets } : {}),
+    covers,
+    transform: {
+      ...unit,
+      offsetX: covers.x - scroll.x,
+      offsetY: covers.y - scroll.y,
+      scroll,
+      ...(request.target === 'element' ? { frameOffsets: request.frameOffsets } : {}),
+    },
   }
 }
 
-// An observe can keep an image of unknown size. A requested shot needs its transform.
+// An observe keeps the image even when its size or place is unknown.
 export async function captureImage(
   adapter: PlatformAdapter,
   request: ShotCaptureRequest,
@@ -132,13 +139,12 @@ export async function captureImage(
       return undefined
     }
     if (!capture) return undefined
-    const { image, covers, whole, resizeEventSent, after } = capture
+    const { image, whole, resizeEventSent, after } = capture
     return {
       image,
       capturedAt: Date.now(),
-      covers,
       whole,
-      transform: transformOf(request, capture, tree),
+      ...placementOf(request, capture, tree),
       pageSaw: resizeEventSent ? 'resize-event' : 'nothing',
       ...(after ? { imageComparison: compareImage(tree, after) } : {}),
     }
@@ -194,7 +200,7 @@ function frameOffsetsFor(
 
 function prepareShot(
   adapter: PlatformAdapter,
-  { id, state, fullTree, viewport }: CtrlObservation,
+  { id, state, fullTree, viewport, measured }: CtrlObservation,
   { target, maxSide = DEFAULT_SHOT_MAX_SIDE, secretRedactor }: CtrlShotRequest,
 ): ShotCaptureRequest | Extract<CtrlShotResult, { kind: 'refused' }> {
   if (!Number.isFinite(maxSide) || maxSide <= 0) {
@@ -228,14 +234,15 @@ function prepareShot(
   }
   const box = state.elements[index].bounds
   const frameOffsets = fullTree ? frameOffsetsFor(fullTree, index) : []
-  if (!box || !frameOffsets) {
+  const { scrollX, scrollY } = measured ?? { scrollX: offsetX, scrollY: offsetY }
+  if (!box || !frameOffsets || scrollX === undefined || scrollY === undefined) {
     const ref = redactSecretValue(target.ref, secretRedactor)
     const source = redactSecretValue(id, secretRedactor)
     return {
       kind: 'refused',
       reason: 'box-unknown',
       sentence:
-        `Ref ${ref} has no box in observation ${source}, so it cannot be clipped. ` +
+        `Ref ${ref} has no box that can be clipped in observation ${source}. ` +
         'Nothing was captured.',
     }
   }
@@ -244,7 +251,7 @@ function prepareShot(
     maxSide,
     box,
     frameOffsets,
-    scroll: { x: offsetX, y: offsetY },
+    scroll: { x: scrollX, y: scrollY },
     viewport,
   }
 }
@@ -262,13 +269,16 @@ export async function takeShot(
     return { kind: 'not-taken', reason: request.signal?.aborted ? 'cancelled' : 'capture-failed' }
   }
   const { transform, covers, whole } = captured
-  if (!transform) return { kind: 'not-taken', reason: 'size-unknown' }
+  if (!covers || !transform) {
+    return { kind: 'not-taken', reason: adapter.captureShot ? 'place-unknown' : 'size-unknown' }
+  }
   return {
     kind: 'taken',
     observationId: observation.id,
     latest,
     target: request.target,
     ...captured,
+    covers,
     transform,
     partial: covers.width < whole.width || covers.height < whole.height,
   }
