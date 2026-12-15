@@ -46,17 +46,6 @@ export interface CtrlSession {
   readonly operationCaptureSupport: OperationCaptureSupport | undefined
 }
 
-function notRetained(request: { observationId: string; secretRedactor?: SecretRedactorPort }) {
-  const id = redactSecretValue(request.observationId, request.secretRedactor)
-  return {
-    kind: 'refused',
-    reason: 'observation-not-retained',
-    sentence:
-      `Observation ${id} is not retained by this session: observe again and name the new one. ` +
-      'Nothing was read.',
-  } as const
-}
-
 // The adapter's methods are read off it at each call, never bound here, so a method replaced
 // on the adapter after the session was built is the one that runs.
 // The session keeps every observation it returns until release, then only the latest.
@@ -64,29 +53,46 @@ function notRetained(request: { observationId: string; secretRedactor?: SecretRe
 export function createCtrlSession(adapter: PlatformAdapter): CtrlSession {
   let observations = 0
   const retained = createRetainedObservations()
-  // A report can echo the caller's query. Use the named observation's redactor for that echo
-  // without putting it on the observation or keeping the observation alive.
+  // Reports and refusals can echo caller input. Keep the redactor off the observation and
+  // remember the last one supplied for unknown ids, even after forgetting observations.
   const reportRedactors = new WeakMap<CtrlObservation, SecretRedactorPort>()
-  const issueFor = (redactor?: SecretRedactorPort): IssueObservation => (observation) => {
-    const previous = retained.latest()
-    const unchanged = previous !== undefined && isUnchanged(previous, observation)
-    const { viewportWidth, viewportHeight } = observation.state.metadata
-    const { loaded, notLoaded } = loadedOf(observation)
-    const issued: CtrlObservation = {
-      id: `o${++observations}`,
-      ...observation,
-      capturedAt: observation.state.timestamp,
-      refMode: adapter.platform === 'web' ? 'stable' : 'per-observation',
-      viewport: { width: viewportWidth, height: viewportHeight },
-      loaded,
-      ...(loaded === 'partly-loaded' ? { notLoaded } : {}),
-      unchanged,
-      ...(unchanged ? { sameAs: previous.id } : {}),
-    }
-    if (redactor) reportRedactors.set(issued, redactor)
-    retained.add(issued)
-    return issued
+  let lastRedactor: SecretRedactorPort | undefined
+
+  function notRetained(request: { observationId: string; secretRedactor?: SecretRedactorPort }) {
+    const id = redactSecretValue(request.observationId, request.secretRedactor ?? lastRedactor)
+    return {
+      kind: 'refused',
+      reason: 'observation-not-retained',
+      sentence:
+        `Observation ${id} is not retained by this session: observe again and name the new one. ` +
+        'Nothing was read.',
+    } as const
   }
+
+  function issueFor(redactor?: SecretRedactorPort): IssueObservation {
+    if (redactor) lastRedactor = redactor
+    return (observation) => {
+      const previous = retained.latest()
+      const unchanged = previous !== undefined && isUnchanged(previous, observation)
+      const { viewportWidth, viewportHeight } = observation.state.metadata
+      const { loaded, notLoaded } = loadedOf(observation)
+      const issued: CtrlObservation = {
+        id: `o${++observations}`,
+        ...observation,
+        capturedAt: observation.state.timestamp,
+        refMode: adapter.platform === 'web' ? 'stable' : 'per-observation',
+        viewport: { width: viewportWidth, height: viewportHeight },
+        loaded,
+        ...(loaded === 'partly-loaded' ? { notLoaded } : {}),
+        unchanged,
+        ...(unchanged ? { sameAs: previous.id } : {}),
+      }
+      if (redactor) reportRedactors.set(issued, redactor)
+      retained.add(issued)
+      return issued
+    }
+  }
+
   return {
     async dispatch(action, context) {
       const issue = issueFor(context.secretRedactor)
@@ -110,7 +116,8 @@ export function createCtrlSession(adapter: PlatformAdapter): CtrlSession {
     read(request) {
       const observation = retained.get(request.observationId)
       if (!observation) return notRetained(request)
-      return read(observation, request, observation === retained.latest())
+      const secretRedactor = reportRedactors.get(observation) ?? request.secretRedactor
+      return read(observation, { ...request, secretRedactor }, observation === retained.latest())
     },
     find(query) {
       const observation = retained.get(query.observationId)
