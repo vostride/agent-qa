@@ -65,6 +65,31 @@ describe('web viewport placement', () => {
     ])
     expect(viewportPlacement({ state })).toEqual(['in', 'in', 'above', 'below', 'below', 'below'])
   })
+
+  it('gives a box with no area the answer of its nearest ancestor that has one, and keeps it in view when none has', () => {
+    const empty = { x: 0, y: 0, width: 0, height: 0 }
+    for (const bounds of [empty, { ...empty, width: 100 }, { ...empty, height: 30 }]) {
+      const control = { role: 'button', bounds }
+      const state = screen([
+        control,
+        { role: 'group', bounds: box(5, 5) },
+        { ...control, parentIndex: 1 },
+        { role: 'region', bounds: box(0, 300) },
+        { ...control, parentIndex: 3 },
+        { role: 'group', bounds, parentIndex: 3 },
+        { ...control, parentIndex: 5 },
+      ])
+      expect(viewportPlacement({ state })).toEqual([
+        'in',
+        'in',
+        'in',
+        'below',
+        'below',
+        'below',
+        'below',
+      ])
+    }
+  })
 })
 
 describe('web boxes in child frames', () => {

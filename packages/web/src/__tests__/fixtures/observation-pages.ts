@@ -37,6 +37,11 @@ export const EMPTY_BUSY_PAGE = html('<div aria-busy="true"></div>')
 // An ordinary list with no declared size or busy state.
 export const PLAIN_LIST_PAGE = html('<ul><li>Tea</li><li>Coffee</li></ul>')
 
+const boxlessButton = '<button style="display: contents"><span>Pay</span></button>'
+
+// The span is visible, but the button has no layout box of its own.
+export const BOXLESS_BUTTON_PAGE = html(boxlessButton)
+
 // A visible iframe with an empty document.
 export const EMPTY_IFRAME_PAGE = html('<iframe title="Empty" srcdoc=""></iframe>')
 

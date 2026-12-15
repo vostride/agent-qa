@@ -4,6 +4,11 @@ import type { CtrlObservation } from '../session/status.js'
 
 type Placement = 'in' | 'above' | 'below' | 'left' | 'right' | 'outside'
 
+// A display: contents control can have a ref even though only its children have layout boxes.
+export function hasArea(bounds: BoundingBox | undefined): bounds is BoundingBox {
+  return bounds !== undefined && bounds.width > 0 && bounds.height > 0
+}
+
 // A web box is relative to its own frame's viewport. Move it out through the innermost frame first.
 function framesByElement(roots: readonly ObservedNode[]) {
   const frames = new Map<number, readonly ObservedNode[]>()
@@ -58,9 +63,14 @@ export function viewportPlacement({
   const frames = framesByElement(fullTree ?? [])
   const structure = structureOf(elements)
   return elements.map((element, index) => {
-    if (element.bounds) return placeBox(element.bounds, frames.get(index) ?? [], state.metadata)
-    const ancestor = structure.ancestorsOf(element).find((parent) => parent.bounds)
-    if (!ancestor?.bounds) return 'in'
-    return placeBox(ancestor.bounds, frames.get(structure.indexOf(ancestor)) ?? [], state.metadata)
+    if (hasArea(element.bounds)) {
+      return placeBox(element.bounds, frames.get(index) ?? [], state.metadata)
+    }
+    for (const parent of structure.ancestorsOf(element)) {
+      if (hasArea(parent.bounds)) {
+        return placeBox(parent.bounds, frames.get(structure.indexOf(parent)) ?? [], state.metadata)
+      }
+    }
+    return 'in'
   })
 }

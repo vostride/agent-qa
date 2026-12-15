@@ -9,6 +9,7 @@ import type {
 import { withAbort } from '../abort.js'
 import type { PlatformAdapter, ShotCapture, ShotCaptureRequest } from '../adapter/platform.js'
 import { imageSizeOf } from '../image-size.js'
+import { hasArea } from '../reads/in-view.js'
 import { redactSecretValue, type SecretRedactorPort } from '../secrets.js'
 import type { CtrlInputTransform, CtrlObservation } from './status.js'
 
@@ -238,7 +239,7 @@ function prepareShot(
   const frameOffsets = fullTree ? frameOffsetsFor(fullTree, index) : []
   const { offsetX, offsetY } = state.metadata.scroll
   const { scrollX, scrollY } = measured ?? { scrollX: offsetX, scrollY: offsetY }
-  if (!box || !frameOffsets || scrollX === undefined || scrollY === undefined) {
+  if (!hasArea(box) || !frameOffsets || scrollX === undefined || scrollY === undefined) {
     const ref = redactSecretValue(target.ref, secretRedactor)
     const source = redactSecretValue(id, secretRedactor)
     return {
