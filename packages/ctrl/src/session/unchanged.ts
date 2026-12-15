@@ -21,14 +21,27 @@ function sameContent(a: ElementInfo, b: ElementInfo): boolean {
   )
 }
 
+function scrollOf({ state, measured }: Pick<CtrlObservation, 'state' | 'measured'>) {
+  // Only adapters that report no measurements use the state's possibly defaulted offsets.
+  if (measured === undefined) return state.metadata.scroll
+  if (measured.scrollX === undefined || measured.scrollY === undefined) return undefined
+  return { offsetX: measured.scrollX, offsetY: measured.scrollY }
+}
+
 export function isUnchanged(
   previous: CtrlObservation,
-  next: Pick<CtrlObservation, 'hash' | 'state'>,
+  next: Pick<CtrlObservation, 'hash' | 'state' | 'measured'>,
 ): boolean {
   const before = previous.state
   const after = next.state
+  const from = scrollOf(previous)
+  const to = scrollOf(next)
   return (
     previous.hash === next.hash &&
+    from !== undefined &&
+    to !== undefined &&
+    from.offsetX === to.offsetX &&
+    from.offsetY === to.offsetY &&
     before.tree === after.tree &&
     sameList(before.elements, after.elements, sameContent) &&
     sameList(

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createCtrlSession, type CtrlObservation, type CtrlSession } from '@vostride/agent-qa-ctrl'
 import { WebPlatformAdapter } from '../adapter.js'
-import { CHANGING_PAGE } from './fixtures/observation-pages.js'
+import { scrollShotPage } from '../page/__tests__/shot-page.js'
+import { CHANGING_PAGE, FIXED_BUTTON_PAGE } from './fixtures/observation-pages.js'
 
 let adapter: WebPlatformAdapter | undefined
 
@@ -10,17 +11,17 @@ afterEach(async () => {
   adapter = undefined
 }, 60_000)
 
-async function openPage() {
+async function openPage(html = CHANGING_PAGE, viewport?: { width: number; height: number }) {
   const web = new WebPlatformAdapter()
   try {
-    await web.setup({ platform: 'web', browser: { name: 'chromium', headless: true } })
+    await web.setup({ platform: 'web', browser: { name: 'chromium', headless: true, viewport } })
   } catch (error) {
     throw new Error('Real Chromium required: run `pnpm exec playwright install chromium`', {
       cause: error,
     })
   }
   adapter = web
-  await web.getPage()!.setContent(CHANGING_PAGE)
+  await web.getPage()!.setContent(html)
   return { web, session: createCtrlSession(web) }
 }
 
@@ -142,5 +143,25 @@ describe('the unchanged mark on a real page', () => {
     expect(after.state.tree).not.toBe(before.state.tree)
     expect(after.state.textRuns).toEqual(before.state.textRuns)
     await expectChangeThenRepeat(session, after)
+  })
+
+  it('detects a one-pixel scroll on a page whose only control is fixed', async () => {
+    const { web, session } = await openPage(FIXED_BUTTON_PAGE, { width: 500, height: 500 })
+    const before = await session.observe()
+    await web.getPage()!.evaluate(scrollShotPage, 1)
+    const after = await session.observe()
+
+    expect(before.state.tree).toContain('- button "Save"')
+    expect(before.state.metadata.scroll.offsetY).toBe(0)
+    expect(after.state.metadata.scroll.offsetY).toBe(1)
+    expect(after.hash).toBe(before.hash)
+    expect(after.state.tree).toBe(before.state.tree)
+    await expectChangeThenRepeat(session, after)
+    expect(after.measured?.scrollY).toBe(1)
+  })
+
+  it('marks a page with a fixed control unchanged when it has not moved', async () => {
+    const { session } = await openPage(FIXED_BUTTON_PAGE, { width: 500, height: 500 })
+    await expectRepeat(session, await session.observe())
   })
 })

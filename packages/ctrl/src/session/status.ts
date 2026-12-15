@@ -10,7 +10,7 @@ import type {
 } from '@vostride/agent-qa-schema'
 
 import type { ActionResult } from '../action-result.js'
-import type { ObservedFrameFacts } from '../adapter/platform.js'
+import type { ObservedFrameFacts, WindowMeasurements } from '../adapter/platform.js'
 import type { AssertValueResult } from '../compound/assert-value.js'
 import type { UniqueValueGenerator } from '../compound/dispatch-mint.js'
 import type { BindingProposal } from '../grounding/binding-proposal.js'
@@ -115,6 +115,7 @@ export interface CtrlObservation {
   viewport: { width: number; height: number }
   reader?: string
   frames?: readonly ObservedFrameFacts[]
+  measured?: WindowMeasurements
   loaded: CtrlLoaded
   notLoaded?: readonly CtrlNotLoaded[]
   settled: boolean

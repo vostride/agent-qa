@@ -22,6 +22,7 @@ export type {
   ShotCapture,
   ShotCaptureRequest,
   TimeoutConfig,
+  WindowMeasurements,
 } from './platform.js'
 export type { ActionResult } from '../action-result.js'
 export { imageSizeOf } from '../image-size.js'

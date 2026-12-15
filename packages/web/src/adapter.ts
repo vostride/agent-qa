@@ -1499,7 +1499,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     return this.fullTrees.get(state)
   }
 
-  // The reader and frame reads that produced this state's whole tree.
+  // The reader, frame reads and window measurements for this state.
   observationFactsOf(state: ScreenState): ObservationFacts | undefined {
     return this.observationFacts.get(state)
   }
@@ -1520,7 +1520,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
       generations,
       textRuns,
     } = await observeTree(page, OBSERVE_SNAPSHOT)
-    const [{ viewport, scroll }, tabs] = await Promise.all([
+    const [{ viewport, scroll, measured }, tabs] = await Promise.all([
       captureWebScroll(page),
       this.readTabs(),
     ])
@@ -1547,6 +1547,7 @@ export class WebPlatformAdapter implements PlatformAdapter<'web'> {
     this.fullTrees.set(state, fullTree)
     this.observationFacts.set(state, {
       reader: 'aria-snapshot',
+      measured,
       frames: frameHosts.map(({ key, iframeBox }, i) => {
         const { reached, failed, elementCount, busyRegions } = frames[i]
         const generation = generations.get(key)
