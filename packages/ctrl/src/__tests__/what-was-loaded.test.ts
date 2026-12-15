@@ -221,6 +221,75 @@ it('reports failed and unreachable frames in scope and accepts empty and hidden 
   ])
 })
 
+it.each(['failed', 'unreachable'] as const)(
+  'counts the frame that holds a scope once when its read failed, and no frame beside it (%s)',
+  (why) => {
+    const observation = page(
+      [
+        { role: 'region', elementIndex: 0, read: {} },
+        {
+          role: 'iframe',
+          frameKey: 'billing',
+          name: 'Billing',
+          children: [
+            { role: 'textbox', elementIndex: 1 },
+            { role: 'button', elementIndex: 2 },
+          ],
+        },
+        {
+          role: 'iframe',
+          frameKey: 'shipping',
+          children: [{ role: 'button', elementIndex: 3, read: {} }],
+        },
+      ],
+      [main, { key: 'billing', read: why }, { key: 'shipping', read: 'read' }],
+    )
+    const gap = { kind: 'frame-not-read', why, at: { role: 'iframe', name: 'Billing' } }
+    expect(loadedOf(observation, 1)).toStrictEqual({ loaded: 'partly-loaded', notLoaded: [gap] })
+    expect(loadedOf(observation, 3)).toStrictEqual(loaded)
+    expect(loadedOf(observation, 0)).toStrictEqual(loaded)
+  },
+)
+
+it('counts the main document for a scope inside it when its read failed', () => {
+  const observation = page(
+    [
+      { role: 'textbox', elementIndex: 0 },
+      {
+        role: 'iframe',
+        frameKey: 'shipping',
+        children: [{ role: 'button', elementIndex: 1, read: {} }],
+      },
+    ],
+    [{ ...main, read: 'failed' }, { key: 'shipping', read: 'read' }],
+  )
+  expect(loadedOf(observation, 0)).toStrictEqual({
+    loaded: 'partly-loaded',
+    notLoaded: [{ kind: 'frame-not-read', why: 'failed', at: { role: 'document' } }],
+  })
+  expect(loadedOf(observation, 1)).toStrictEqual(loaded)
+})
+
+it('leaves a scope inside a read frame loaded when a frame above it failed', () => {
+  const observation = page(
+    [
+      {
+        role: 'iframe',
+        frameKey: 'outer',
+        children: [
+          {
+            role: 'iframe',
+            frameKey: 'inner',
+            children: [{ role: 'button', elementIndex: 0, read: {} }],
+          },
+        ],
+      },
+    ],
+    [main, { key: 'outer', read: 'failed' }, { key: 'inner', read: 'read' }],
+  )
+  expect(loadedOf(observation, 0)).toStrictEqual(loaded)
+})
+
 it('groups only unread elements of frames that were read and keeps their places in scope', () => {
   const observation = page(
     [
