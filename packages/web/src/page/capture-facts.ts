@@ -22,11 +22,35 @@ export function readCaptureFacts(candidate: number) {
       // A document that takes no new property has no generation.
     }
   }
+  const read = (get: () => number | undefined) => {
+    try {
+      return get()
+    } catch {
+      // A page can replace a single getter without invalidating the other measurements.
+      return undefined
+    }
+  }
+  // Playwright measures a full page across both the body and the document element.
+  const contentSide = (side: 'Width' | 'Height') => {
+    let size: number | undefined
+    for (const element of [document.body, document.documentElement]) {
+      if (!element) continue
+      size = Math.max(
+        size ?? 0,
+        element[`scroll${side}`],
+        element[`offset${side}`],
+        element[`client${side}`],
+      )
+    }
+    return size
+  }
   return {
     generation,
-    scrollX: window.scrollX,
-    scrollY: window.scrollY,
-    viewportWidth: window.innerWidth,
-    viewportHeight: window.innerHeight,
+    scrollX: read(() => window.scrollX),
+    scrollY: read(() => window.scrollY),
+    viewportWidth: read(() => window.innerWidth),
+    viewportHeight: read(() => window.innerHeight),
+    contentWidth: read(() => contentSide('Width')),
+    contentHeight: read(() => contentSide('Height')),
   }
 }

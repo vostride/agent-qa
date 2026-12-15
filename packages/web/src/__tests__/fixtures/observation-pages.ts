@@ -88,6 +88,12 @@ export const SHOT_PAGE = html(`
   <section id="tall" aria-label="Tall"></section>
   <button aria-label="Far"></button>`)
 
+// One block sets the page height and can grow or shrink between observation and capture.
+export const GROWING_PAGE = html(`
+  ${countEvents}
+  <style>body { margin: 0 }</style>
+  <div id="fill" style="height:500px"></div>`)
+
 // A scroll swaps the red button for a blue block or brings the green button into view.
 export const MOVED_PAGE = html(`
   ${countEvents}
