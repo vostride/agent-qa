@@ -29,6 +29,7 @@ import type {
   LosslessServedBriefProofV1,
   ModelIdentity,
   ModelCallRecord,
+  ObservationEvidence,
   OperationCaptureAvailability,
   PlanningFailureEvidence,
   Point,
@@ -239,6 +240,7 @@ export interface RecordSubActionInput {
   plannedAction: Action
   // The full observed ScreenState, with elements and refMap, not only the tree string.
   stateBefore: ScreenState
+  observation?: ObservationEvidence
   stateAfter?: ScreenState
   // Screenshot bytes may be present here; `toRecordedActionResult` strips them before storage.
   result: SchemaActionResult
@@ -277,6 +279,7 @@ export class EvidenceRecorder {
   private termination?: TerminationEvidence
   private limitStop?: LimitStopEvidence
   private conditionVerdicts?: ConditionVerdictsEvidence
+  private verifiedObservation?: ObservationEvidence
   private limitUsage?: StepLimitUsage
   private operationCapture?: OperationCaptureAvailability
   private aiJudgment?: AiJudgmentEvidence
@@ -419,6 +422,7 @@ export class EvidenceRecorder {
       result,
     }
     if (input.stateAfter) evidence.stateAfter = input.stateAfter
+    if (input.observation) evidence.observation = input.observation
     if (input.exchanges !== undefined) evidence.exchanges = input.exchanges
     if (input.callRecord !== undefined) evidence.callRecord = input.callRecord
     if (input.grounding) evidence.grounding = input.grounding
@@ -534,6 +538,10 @@ export class EvidenceRecorder {
     this.conditionVerdicts = evidence
   }
 
+  recordVerifiedObservation(evidence: ObservationEvidence): void {
+    this.verifiedObservation = evidence
+  }
+
   /** Record whether the step's platform could capture each operation. */
   recordOperationCapture(availability: OperationCaptureAvailability): void {
     this.operationCapture = availability
@@ -647,6 +655,7 @@ export class EvidenceRecorder {
     if (this.termination) evidence.termination = this.termination
     if (this.limitStop) evidence.limitStop = this.limitStop
     if (this.conditionVerdicts) evidence.conditionVerdicts = this.conditionVerdicts
+    if (this.verifiedObservation) evidence.verifiedObservation = this.verifiedObservation
     if (this.limitUsage) evidence.limitUsage = this.limitUsage
     if (this.operationCapture) evidence.operationCapture = this.operationCapture
     if (this.aiJudgment) evidence.aiJudgment = this.aiJudgment
