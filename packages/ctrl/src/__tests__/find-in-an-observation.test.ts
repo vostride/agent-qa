@@ -106,6 +106,27 @@ it('prefers exact names across roles and falls back to a substring in the reques
   })
 })
 
+it('finds a path as the page shows it or as the tree prints it and echoes each query', () => {
+  const AS_THE_PAGE_SHOWS_IT = 'C:\\temp\\new'
+  const AS_THE_TREE_PRINTS_IT = JSON.stringify(AS_THE_PAGE_SHOWS_IT).slice(1, -1)
+  const observation = screen({
+    nodes: [
+      { role: 'button', name: AS_THE_PAGE_SHOWS_IT },
+      { role: 'button', name: 'C:\temp\new' },
+    ],
+  })
+
+  for (const name of [AS_THE_PAGE_SHOWS_IT, AS_THE_TREE_PRINTS_IT]) {
+    const result = search(observation, { role: 'button', name })
+    expect(result).toMatchObject({
+      kind: 'found',
+      matches: [{ index: 0, ref: 'e1', matchedIn: 'name' }],
+    })
+    if (result.kind !== 'found') throw new Error('Expected the path button')
+    expect(result.report[0]).toBe('find button ' + JSON.stringify(name))
+  }
+})
+
 it('filters by role alone while a descriptor still needs a name', () => {
   const descriptor = { role: 'button' }
   expect(matchDescriptor({ descriptor, elements: cart.state.elements })).toStrictEqual({

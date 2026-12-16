@@ -1,8 +1,10 @@
 // A refusal needs a clear contradiction and never picks a substitute; names are opaque data.
 
 import type { ElementInfo } from '@vostride/agent-qa-schema'
+import { webJson } from '../screen-builder.js'
 import { containsRedactedSecretMarker } from '../secrets.js'
 import { listWordTokens, rowContains, rowTextOf, wordTokens } from './row-text.js'
+import { decodedStatedName } from './stated-name.js'
 
 /** The element the planner meant beside its ref; `row` names a repeated label's row. */
 export interface StatedTarget {
@@ -101,11 +103,20 @@ export function judgeStatedTarget(
   }
 
   const hasObservedWords = observedWords(element, wordTokens, readValue).size > 0
-  if (hasObservedWords && wordTokens(stated.name).length > 0) {
-    if (!valueMasked && !sharesWord(stated.name, element, readValue)) {
-      reasons.push('name-no-shared-word')
+  function nameReasons(name: string): TargetMismatchReason[] {
+    if (!hasObservedWords || wordTokens(name).length === 0) return []
+    const mismatches: TargetMismatchReason[] = []
+    if (!valueMasked && !sharesWord(name, element, readValue)) {
+      mismatches.push('name-no-shared-word')
     }
-    if (numbersDiffer(stated.name, element.name)) reasons.push('name-number')
+    if (numbersDiffer(name, element.name)) mismatches.push('name-number')
+    return mismatches
+  }
+
+  const asStated = nameReasons(stated.name)
+  if (asStated.length > 0) {
+    const decoded = decodedStatedName(stated.name)
+    if (decoded === undefined || nameReasons(decoded).length > 0) reasons.push(...asStated)
   }
 
   const statedRow =
@@ -144,7 +155,7 @@ function quoted(text: string): string {
   const oneLine = text.replace(/\s*[\r\n]+\s*/g, ' ')
   const capped =
     oneLine.length > MESSAGE_TEXT_CAP ? `${oneLine.slice(0, MESSAGE_TEXT_CAP)}…` : oneLine
-  return JSON.stringify(capped)
+  return webJson(capped)
 }
 
 function renderIdentity(identity: TargetIdentity): string {

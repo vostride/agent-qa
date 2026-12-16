@@ -1,5 +1,5 @@
 import type { ElementInfo, NoRefReason, Ref } from '@vostride/agent-qa-schema'
-import { firstNonEmptyRung, resolveNameKey } from '../grounding/matcher.js'
+import { resolveNameKey, rungForStatedName } from '../grounding/matcher.js'
 import { structureOf } from '../grounding/structure.js'
 import { valueStrings } from '../mask-observation.js'
 import { stateTreeLines, webJson } from '../screen-builder.js'
@@ -98,7 +98,7 @@ function elementTest(
 ): (element: ElementInfo) => CtrlFindMatch['matchedIn'] | undefined {
   const key = resolveNameKey({ name })
   if (key !== undefined) {
-    const named = new Set(firstNonEmptyRung(role, key, elements))
+    const named = new Set(rungForStatedName({ role, name }, key, elements))
     return (element) => (named.has(element) ? 'name' : undefined)
   }
   if (!test) return (element) => (element.role === role ? 'name' : undefined)
