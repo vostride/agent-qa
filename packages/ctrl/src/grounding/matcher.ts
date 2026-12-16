@@ -1,7 +1,9 @@
 // Names are opaque match keys; two or more survivors stay ambiguous, never a pick.
+// Only when every rung misses a raw name as stated do we try its decoded spelling.
 
 import { normalizeAccessibleName } from '@vostride/agent-qa-schema'
 import type { ElementInfo, Ref } from '@vostride/agent-qa-schema'
+import { decodedStatedName } from './stated-name.js'
 import { structureOf, type ElementStructure } from './structure.js'
 
 // A pre-normalized `nameNormalized` passes untouched, so a legitimate trailing digit survives.
@@ -66,7 +68,7 @@ export function matchDescriptor(input: DescriptorMatchInput): MatchResult {
   if (nameNormalized === undefined) return { kind: 'rejected', reason: 'name-missing' }
   if (descriptor.near !== undefined) return { kind: 'rejected', reason: 'near-unsupported' }
 
-  const survivors = firstNonEmptyRung(descriptor.role, nameNormalized, elements)
+  const survivors = rungForStatedName(descriptor, nameNormalized, elements)
   if (survivors.length === 0) return { kind: 'no-match' }
 
   // No position selects; a sole survivor with no ref is no match.
@@ -99,6 +101,21 @@ export function resolveNameKey(descriptor: DescriptorInput): string | undefined 
   if (descriptor.nameNormalized !== undefined) return descriptor.nameNormalized
   if (descriptor.name !== undefined) return normalizeAccessibleName(descriptor.name)
   return undefined
+}
+
+export function rungForStatedName(
+  descriptor: DescriptorInput,
+  nameNormalized: string,
+  elements: readonly ElementInfo[],
+): ElementInfo[] {
+  const { role, name } = descriptor
+  const stated = firstNonEmptyRung(role, nameNormalized, elements)
+  if (stated.length > 0 || name === undefined || descriptor.nameNormalized !== undefined) {
+    return stated
+  }
+  const decoded = decodedStatedName(name)
+  if (decoded === undefined) return stated
+  return firstNonEmptyRung(role, normalizeAccessibleName(decoded), elements)
 }
 
 export function firstNonEmptyRung(

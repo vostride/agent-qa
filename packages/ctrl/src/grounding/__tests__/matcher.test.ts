@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { asRef } from '@vostride/agent-qa-schema'
+import { asRef, normalizeAccessibleName } from '@vostride/agent-qa-schema'
 import type { ElementInfo, Ref } from '@vostride/agent-qa-schema'
 
 import { matchDescriptor } from '../matcher.js'
@@ -157,6 +157,69 @@ describe('matchDescriptor — normalize exactly once', () => {
     ]
     expect(match({ descriptor: { role: 'link', nameNormalized: 'page 2' }, elements: pages }))
       .toEqual<MatchResult>({ kind: 'resolved', ref: pages[0].ref! })
+  })
+})
+
+describe('matchDescriptor — stated names', () => {
+  const AS_THE_PAGE_SHOWS_IT = 'C:\\temp\\new'
+  const AS_THE_TREE_PRINTS_IT = JSON.stringify(AS_THE_PAGE_SHOWS_IT).slice(1, -1)
+
+  function button(ref: string, name: string): ElementInfo {
+    return element(ref, 'button', normalizeAccessibleName(name), { name })
+  }
+
+  it('resolves a path as the page shows it and as the tree prints it', () => {
+    const elements = [button('e1', AS_THE_PAGE_SHOWS_IT)]
+    for (const name of [AS_THE_PAGE_SHOWS_IT, AS_THE_TREE_PRINTS_IT]) {
+      expect(match({ descriptor: { role: 'button', name }, elements })).toEqual<MatchResult>({
+        kind: 'resolved',
+        ref: asRef('e1'),
+      })
+    }
+  })
+
+  it('prefers the literal path when a second button has the name it decodes to', () => {
+    const elements = [button('e1', AS_THE_PAGE_SHOWS_IT), button('e2', 'C:\temp\new')]
+    const descriptor = { role: 'button', name: AS_THE_PAGE_SHOWS_IT }
+    expect(match({ descriptor, elements })).toEqual<MatchResult>({
+      kind: 'resolved',
+      ref: asRef('e1'),
+    })
+  })
+
+  it('resolves a name with a quote and a fake ref as the tree prints it', () => {
+    const name = 'Pay" [ref=e9] [disabled]'
+    const elements = [button('e1', name), button('e9', 'Cancel')]
+    const descriptor = { role: 'button', name: JSON.stringify(name).slice(1, -1) }
+    expect(match({ descriptor, elements })).toEqual<MatchResult>({
+      kind: 'resolved',
+      ref: asRef('e1'),
+    })
+  })
+
+  it('takes a pre-normalized key literally even with a raw name alongside it', () => {
+    const elements = [button('e1', AS_THE_PAGE_SHOWS_IT)]
+    const descriptor = {
+      name: AS_THE_TREE_PRINTS_IT,
+      nameNormalized: normalizeAccessibleName(AS_THE_TREE_PRINTS_IT),
+    }
+    expect(match({ descriptor, elements })).toEqual<MatchResult>({ kind: 'no-match' })
+  })
+
+  it('returns no match when the decoded name also misses', () => {
+    const descriptor = { name: AS_THE_TREE_PRINTS_IT }
+    const elements = [button('e1', 'Cancel')]
+    expect(match({ descriptor, elements })).toEqual<MatchResult>({ kind: 'no-match' })
+  })
+
+  it('keeps both candidates when a name as the tree prints it matches two buttons', () => {
+    const descriptor = { name: AS_THE_TREE_PRINTS_IT }
+    const elements = [button('e1', AS_THE_PAGE_SHOWS_IT), button('e2', AS_THE_PAGE_SHOWS_IT)]
+    expect(match({ descriptor, elements })).toEqual<MatchResult>({
+      kind: 'ambiguous',
+      candidates: [asRef('e1'), asRef('e2')],
+      count: 2,
+    })
   })
 })
 
