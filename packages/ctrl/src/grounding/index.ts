@@ -20,6 +20,8 @@ export type {
 export { groundActionPlan } from './gate.js'
 export type { GateOptions, GateResult, GateVisualRung, GroundActionPlanInput } from './gate.js'
 
+export { decodedStatedName } from './stated-name.js'
+
 export { judgeStatedTarget, renderTargetMismatch, ROLE_KIND } from './stated-target.js'
 export type {
   RoleKind,

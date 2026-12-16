@@ -27,6 +27,7 @@ export { createRefTable } from './ref-table.js'
 export type { RefTable } from './ref-table.js'
 export {
   groundActionPlan,
+  decodedStatedName,
   judgeStatedTarget,
   renderTargetMismatch,
   ROW_CONTAINER_ROLES,
