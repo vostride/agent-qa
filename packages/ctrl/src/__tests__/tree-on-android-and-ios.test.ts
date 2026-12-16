@@ -121,14 +121,14 @@ describe.each(MOBILE_PLATFORMS)('the line grammar an %s state prints', (platform
     expect(state.elements[0].value).toBe(name)
   })
 
-  it('renders a name without line breaks byte-identically, inner spacing included', () => {
+  it('renders a name with no line break with its inner spacing kept and its tab escaped', () => {
     const { state } = buildScreenState(
       makeInput(platform, [{ role: 'button', name: 'Save  draft\tnow' }], {
         viewport: { width: 200, height: 100 },
       }),
     )
     expect(state.tree).toBe(
-      ['[Viewport: 200x100] [1 elements]', '- button "Save  draft\tnow" [ref=e1]'].join('\n'),
+      ['[Viewport: 200x100] [1 elements]', '- button "Save  draft\\tnow" [ref=e1]'].join('\n'),
     )
   })
 

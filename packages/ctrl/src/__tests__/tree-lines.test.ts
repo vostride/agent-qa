@@ -77,15 +77,15 @@ describe.each(['web', 'android', 'ios'] as const)('tree lines on %s', (platform)
       platform === 'web'
         ? [
             [notice],
-            [],
+            ['Orders'],
             ['Shipped'],
             ['Blue mug'],
-            ['How many?', '2'],
+            ['Quantity', 'How many?', '2'],
             ['Thanks'],
             [],
             ['Orders', address],
           ]
-        : [[], ['Blue mug'], []],
+        : [['Orders'], ['Blue mug'], ['Quantity']],
     )
     expect(printed.flat()).toEqual(plainTreeStrings(state))
   })

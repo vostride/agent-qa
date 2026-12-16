@@ -292,9 +292,9 @@ function treeHeader(elements: readonly ElementInfo[], metadata: ScreenStateMetad
 }
 
 // Both grammars use the same head, with the box when requested.
-function lineHead(element: ElementInfo, depth: number, boxes: boolean): string {
+function lineHead(element: ElementInfo, depth: number, boxes: boolean, quote: Quote): string {
   let line = `${'  '.repeat(depth)}- ${element.role}`
-  if (element.name) line += ` "${element.name.replace(LINE_BREAKS, ' ')}"`
+  if (element.name) line += ` ${quote(element.name.replace(LINE_BREAKS, ' '))}`
   if (element.ref !== undefined) line += ` [ref=${element.ref}]`
   if (boxes && element.bounds) {
     const b = element.bounds
@@ -467,7 +467,7 @@ function renderSharedTree(
     const depth = structure.ancestorsOf(element).length
     const rowText = renderedRowText(element)
     const text =
-      lineHead(element, depth, boxes) +
+      lineHead(element, depth, boxes, quote) +
       lineMarks(element) +
       (rowText !== undefined ? ` text: ${quote(rowText)}` : '')
     return { kind: 'element', index, depth, text, printed }
@@ -512,7 +512,7 @@ function renderWebTree(state: ScreenState, boxes: boolean): StateTreeLines {
     const depth = depthOf(element)
     const ownText = webLineText(element, owning.has(element))
     const text =
-      lineHead(element, depth, boxes) +
+      lineHead(element, depth, boxes, quote) +
       webLineMarks(element) +
       webLineFacts(element, quote) +
       (ownText !== undefined ? ` text: ${quote(ownText)}` : '')
@@ -551,8 +551,8 @@ export function renderStateTree(state: ScreenState): string {
   return joinTree(stateTreeLines(state))
 }
 
-// The plain form of every string the state's tree prints as a JSON string, in print order. Names
-// print raw and agent-qa's own words bare, so neither is here.
+// The plain form of every JSON string in print order, starting each element's line with its
+// name when present. The tree prints agent-qa's own words bare.
 export function plainTreeStrings(state: ScreenState): string[] {
   const { lines, tabs } = stateTreeLines(state)
   return [...lines, ...tabs].flatMap((line) => line.printed)
