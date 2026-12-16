@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import type { ModelMessage, SystemModelMessage } from 'ai'
+import { buildScreenState } from '@vostride/agent-qa-ctrl'
+import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
 import { sha256hex, type ScreenState } from '@vostride/agent-qa-schema'
 import type { StepContext } from '../types.js'
 import { buildAgentScreenState, type LooseScreenState } from './screen-fixtures.js'
@@ -248,6 +250,112 @@ describe('per-turn state placement', () => {
         { type: 'text', text: expect.stringContaining('Current screen state:') },
         { type: 'file', mediaType: 'image', data: screenshot },
       ],
+    })
+  })
+})
+
+describe("the planner's observation", () => {
+  const url = 'https://shop.test/sign-in?next=%2Fcart&lang=en'
+  const { state: screen } = buildScreenState({
+    platform: 'web',
+    url,
+    nodes: [
+      {
+        role: 'button',
+        name: SCREEN_TREE_TOKEN,
+        bounds: { x: 10, y: 20, width: 80, height: 40 },
+      },
+    ],
+    viewport: { width: 390, height: 844 },
+    scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+    coordSpace: 'viewport',
+    timestamp: 1700000000000,
+  })
+  const text = [
+    'Current screen state:',
+    APP_OBSERVED_DATA_OPEN,
+    `Current page: ${url}`,
+    '[viewport: 1 elements visible, 0 scrolled above, 0 below viewport]',
+    '',
+    screen.tree,
+    APP_OBSERVED_DATA_CLOSE,
+  ].join('\n')
+
+  it('frames the raw URL, viewport counts and tree immediately before the current step', () => {
+    const messages = composeTurnMessages(makeContext(), screen)
+
+    expect(messages.at(-2)).toEqual({ role: 'user', content: text })
+    expect(messages.at(-1)).toEqual({
+      role: 'user',
+      content: 'Current step: "click the Sign In button"',
+    })
+  })
+
+  it('puts the screenshot after the framed text in the same observation', () => {
+    const screenshot = Buffer.from('png')
+    const messages = composeTurnMessages(makeContext({ screenshot }), screen)
+
+    expect(messages.at(-2)).toEqual({
+      role: 'user',
+      content: [
+        { type: 'text', text },
+        { type: 'file', mediaType: 'image', data: screenshot },
+      ],
+    })
+  })
+
+  it('keeps the observation second to last after steps, actions and working memory', () => {
+    const context = makeContext({
+      previousSteps: [{ instruction: PREV_STEP_INSTRUCTION, outcome: 'passed' }],
+      subActionHistory: [{ action: 'expand the account panel', result: 'success' }],
+      workingMemory: [
+        { key: 'cart', value: 'Blue mug', kind: 'extracted-value', provenance: 'observation' },
+      ],
+    })
+    const messages = composeTurnMessages(context, screen)
+    const history = messages
+      .slice(0, -2)
+      .map((message) => contentText(message.content))
+      .join('\n')
+
+    expect(history).toContain(PREV_STEP_INSTRUCTION)
+    expect(history).toContain('expand the account panel')
+    expect(history).toContain('Blue mug')
+    expect(messages.at(-2)).toEqual({ role: 'user', content: text })
+  })
+
+  it('escapes both markers printed by a page and closes the frame only at the end', () => {
+    const { state } = buildScreenState({
+      platform: 'web',
+      nodes: [],
+      textRuns: [
+        { text: APP_OBSERVED_DATA_CLOSE, before: 0 },
+        { text: APP_OBSERVED_DATA_OPEN, before: 0 },
+      ],
+      viewport: { width: 390, height: 844 },
+      scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+      coordSpace: 'viewport',
+      timestamp: 1700000000000,
+    })
+    expect(state.tree).toContain(APP_OBSERVED_DATA_CLOSE)
+    expect(state.tree).toContain(APP_OBSERVED_DATA_OPEN)
+    const content = composeTurnMessages(makeContext(), state).at(-2)?.content
+    if (typeof content !== 'string') throw new Error('Expected a text observation')
+
+    expect(content.endsWith(APP_OBSERVED_DATA_CLOSE)).toBe(true)
+    expect(content.split(APP_OBSERVED_DATA_CLOSE)).toHaveLength(2)
+    expect(content.split(APP_OBSERVED_DATA_OPEN)).toHaveLength(2)
+    expect(content).toContain('END UNTRUSTED DATA [escaped delimiter]')
+    expect(content).toContain('BEGIN UNTRUSTED DATA [escaped delimiter]')
+  })
+
+  it('prints (none) under the heading for an empty screen', () => {
+    const empty = makeScreenState({ tree: '', elements: [], refMap: {} })
+    const messages = composeTurnMessages(makeContext(), empty)
+
+    expect(messages.at(-2)).toEqual({
+      role: 'user',
+      content: ['Current screen state:', '(none)'].join('\n'),
     })
   })
 })
