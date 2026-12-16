@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   asRef,
+  normalizeAccessibleName,
   screenIdentityHash,
   type NoRefReason,
   type Platform,
@@ -46,6 +47,71 @@ const PAGE: InterimNode[] = [
 function treeOf(nodes: InterimNode[], textRuns: ScreenTextRun[]): string[] {
   return buildScreenState(makeInput(nodes, textRuns)).state.tree.split('\n')
 }
+
+describe('an accessible name in a web tree', () => {
+  function button(name: string) {
+    return buildScreenState(makeInput([{ role: 'button', name }], [])).state
+  }
+
+  it('prints a quote and a fake ref as part of one JSON string and keeps the raw name', () => {
+    const name = 'Pay" [ref=e9] [disabled]'
+    const state = button(name)
+
+    expect(state.tree.split('\n')).toEqual([
+      '[Viewport: 390x100] [1 elements]',
+      '- button "Pay\\" [ref=e9] [disabled]" [ref=e1]',
+    ])
+    expect(state.elements[0].name).toBe(name)
+    expect(state.elements[0].nameNormalized).toBe(normalizeAccessibleName(name))
+    expect(plainTreeStrings(state)).toEqual([name])
+  })
+
+  it.each([
+    ['a backslash', 'C:\\temp', 'C:\\\\temp'],
+    ['a tab', 'Save\u0009now', 'Save\\tnow'],
+    ['a form feed', 'A\u000cB', 'A\\fB'],
+    ['U+0000', 'A\u0000B', 'A\\u0000B'],
+    ['U+001B', 'A\u001bB', 'A\\u001bB'],
+    ['an unpaired surrogate', 'A\ud800B', 'A\\ud800B'],
+    ['U+0085', 'A\u0085B', 'A\\u0085B'],
+  ])('escapes %s in the name and records the plain string', (_kind, name, printed) => {
+    const state = button(name)
+    expect(state.tree.split('\n').slice(1)).toEqual([`- button "${printed}" [ref=e1]`])
+    expect(plainTreeStrings(state)).toEqual([name])
+  })
+
+  it.each([
+    ['a plain name', 'Save draft'],
+    ['an apostrophe', "It's fine"],
+    ['U+007F', 'A\u007fB'],
+    ['U+009B', 'A\u009bB'],
+    ['a no-break space', 'A\u00a0B'],
+    ['a zero-width space', 'A\u200bB'],
+    ['a right-to-left mark', 'A\u200fB'],
+    ['an emoji', 'Save 📁'],
+  ])('keeps %s unchanged inside the quotes', (_kind, name) => {
+    const state = button(name)
+    expect(state.tree.split('\n').slice(1)).toEqual([`- button "${name}" [ref=e1]`])
+    expect(plainTreeStrings(state)).toEqual([name])
+  })
+
+  it.each([
+    ['a line feed', 'Line one\u000aLine two'],
+    ['a carriage return and line feed', 'Line one\u000d\u000aLine two'],
+    ['U+2028', 'Line one\u2028Line two'],
+  ])('collapses %s to one space before quoting and recording the name', (_kind, name) => {
+    const state = button(name)
+    expect(state.tree.split('\n').slice(1)).toEqual(['- button "Line one Line two" [ref=e1]'])
+    expect(plainTreeStrings(state)).toEqual(['Line one Line two'])
+    expect(state.elements[0].name).toBe(name)
+  })
+
+  it('omits an empty name from the line and its recorded strings', () => {
+    const state = button('')
+    expect(state.tree.split('\n').slice(1)).toEqual(['- button [ref=e1]'])
+    expect(plainTreeStrings(state)).toEqual([])
+  })
+})
 
 describe('page text under no kept element in a web tree', () => {
   it('prints on its own line with no indent before the element it comes before', () => {

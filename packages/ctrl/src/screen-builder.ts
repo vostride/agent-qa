@@ -363,9 +363,11 @@ function webLineMarks(element: ElementInfo): string {
 
 type Quote = (text: string) => string
 
-// Every string a tree prints as JSON goes through one quoter, which records the plain string.
-function recordingQuoter(toJson: Quote): { quote: Quote; printed: string[] } {
-  const printed: string[] = []
+// Quoters on the same line record the plain strings in print order.
+function recordingQuoter(
+  toJson: Quote,
+  printed: string[] = [],
+): { quote: Quote; printed: string[] } {
   return {
     printed,
     quote: (text) => {
@@ -463,13 +465,14 @@ function renderSharedTree(
 ): StateTreeLines {
   const structure = structureOf(elements)
   const lines = elements.map((element, index): TreeLine => {
-    const { quote, printed } = recordingQuoter(JSON.stringify)
+    const { quote: quoteName, printed } = recordingQuoter(webJson)
+    const { quote: quoteRow } = recordingQuoter(JSON.stringify, printed)
     const depth = structure.ancestorsOf(element).length
     const rowText = renderedRowText(element)
     const text =
-      lineHead(element, depth, boxes, quote) +
+      lineHead(element, depth, boxes, quoteName) +
       lineMarks(element) +
-      (rowText !== undefined ? ` text: ${quote(rowText)}` : '')
+      (rowText !== undefined ? ` text: ${quoteRow(rowText)}` : '')
     return { kind: 'element', index, depth, text, printed }
   })
   return { header: treeHeader(elements, metadata), lines, tabs: [] }
