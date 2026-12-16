@@ -1096,14 +1096,19 @@ describe('the plain strings of a tree', () => {
     const state = stateOf(NODES, [{ text: 'Signed in as Alex.', before: 0 }], TABS)
     expect(plainTreeStrings(state)).toEqual([
       'Signed in as Alex.',
+      'Orders',
       'Your recent orders',
+      'Email',
       'you@example.com',
       'alex@example.com',
+      'Colour',
       'Green',
       'g',
+      'Volume',
       '40',
       '40 percent',
       '1e3 [max]',
+      'Help',
       'https://example.test/help',
       'Orders · Komazon',
       'https://komazon.example/orders',
@@ -1131,7 +1136,7 @@ describe('the plain strings of a tree', () => {
     for (const text of plain) expect(state.tree, text).toContain(JSON.stringify(text))
   })
 
-  it('returns no name, none of the words agent-qa writes and no limit that printed bare', () => {
+  it('returns each name, none of the words agent-qa writes and no limit that printed bare', () => {
     const state = stateOf(
       [
         { role: 'textbox', name: 'Code', valueStatus: 'not-read' },
@@ -1143,10 +1148,17 @@ describe('the plain strings of a tree', () => {
       [],
       [{ index: 0, url: 'about:blank', acting: true }],
     )
-    expect(plainTreeStrings(state)).toEqual(['about:blank'])
+    expect(plainTreeStrings(state)).toEqual([
+      'Code',
+      'Password',
+      'Sizes',
+      'Volume',
+      'Terms',
+      'about:blank',
+    ])
   })
 
-  it('returns the text of an android list item, which its tree prints as JSON', () => {
+  it('returns the names and the list item text an android tree prints as JSON', () => {
     const state = stateOf(
       [
         { role: 'list', name: 'Results' },
@@ -1157,7 +1169,7 @@ describe('the plain strings of a tree', () => {
       undefined,
       'android',
     )
-    expect(plainTreeStrings(state)).toEqual(['Green mug 9.00'])
+    expect(plainTreeStrings(state)).toEqual(['Results', 'Green mug 9.00', 'Email'])
     expect(state.tree).toContain(JSON.stringify('Green mug 9.00'))
   })
 
@@ -1177,15 +1189,15 @@ describe('the plain strings of a tree', () => {
       ],
     )
 
-    expect(plainTreeStrings(state)).toEqual(['Total', '$5'])
+    expect(plainTreeStrings(state)).toEqual(['Save draft', 'Disk', 'Total', 'Total', 'Pay', '$5'])
     expect(state.tree).toContain('- button "Save draft"')
   })
 
   it('returns an empty list for a tree that prints nothing as JSON', () => {
     const state = stateOf(
       [
-        { role: 'heading', name: 'Account', attributes: { level: '1' } },
-        { role: 'button', name: 'Save', state: { pressed: false } },
+        { role: 'heading', attributes: { level: '1' } },
+        { role: 'button', state: { pressed: false } },
       ],
       [],
     )

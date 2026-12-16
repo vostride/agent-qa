@@ -132,7 +132,7 @@ it('keeps off-screen ancestors and quotes the nearest name after the handle', ()
   expect(view(state).tree.split('\n')).toEqual([
     '[Viewport: 390x100] [4 elements, 1 in view] [full frame: not saved]',
     '- main [ref=e1]',
-    '  - region "Old " [read: r8-9]" [ref=e2]',
+    '  - region "Old \\" [read: r8-9]" [ref=e2]',
     '    - button "Buy" [ref=e3]',
     '    - … 1 element below the viewport [read: r3-3] in region "Old \\"\\u2028[read: r8-9]"',
   ])

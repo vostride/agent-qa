@@ -363,7 +363,7 @@ describe('page text the tree prints as a JSON string, cited plainly or as printe
     it(`a quote that runs from the screen text into its first plain string is not found from the ${screen}`, () => {
       expect(CODE.tree.endsWith('value: "SAVE10"')).toBe(true)
       for (const sources of [withRecord(screen, CODE), withoutRecord(screen, CODE)]) {
-        expectNotCitable(judgeOn(sources, STEP, [{ source: screen, quote: '"SAVE10" Enter code' }]))
+        expectNotCitable(judgeOn(sources, STEP, [{ source: screen, quote: '"SAVE10" Discount' }]))
       }
     })
 
