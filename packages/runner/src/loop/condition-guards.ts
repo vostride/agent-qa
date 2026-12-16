@@ -9,7 +9,7 @@ import type {
   OpenDialogAccount,
   Platform,
 } from '@vostride/agent-qa-schema'
-import { compareSavedFile } from '@vostride/agent-qa-ctrl'
+import { compareSavedFile, decodedStatedName } from '@vostride/agent-qa-ctrl'
 import type { Action } from '@vostride/agent-qa-schema'
 import { readLine, type RecordedAction, type RecordedRead } from './step-record.js'
 import type { ConditionJudgment, DialogAccount } from './types.js'
@@ -75,9 +75,9 @@ export function openDialogsOn(elements: readonly ElementInfo[], platform: Platfo
 }
 
 /**
- * Each open dialog with the verifier's account of it, matched by whitespace-collapsed, masked,
- * case-insensitive name; an unnamed dialog matches an account named '' or its role word. A dialog
- * the verifier did not account for is 'unaccounted'.
+ * Match masked names with whitespace collapsed and case ignored. Try names as stated first,
+ * then decode only accounts that named no open dialog. An unnamed dialog matches '' or its
+ * role word. A dialog the verifier did not account for is 'unaccounted'.
  */
 export function applyDialogGuard(
   dialogs: readonly OpenDialog[],
@@ -85,12 +85,21 @@ export function applyDialogGuard(
   mask: (value: string) => string,
 ): OpenDialogAccount[] {
   const key = (value: string) => collapse(mask(value)).toLowerCase()
-  return dialogs.map((dialog) => {
-    const name = key(dialog.name)
-    const match = accounts.find((account) => {
+  const names = dialogs.map((dialog) => key(dialog.name))
+  const openNames = new Set(names)
+  return dialogs.map((dialog, index) => {
+    const name = names[index]
+    let match = accounts.find((account) => {
       const accounted = key(typeof account.name === 'string' ? account.name : '')
       return name === '' ? accounted === '' || accounted === dialog.role : accounted === name
     })
+    if (!match && name !== '') {
+      match = accounts.find(({ name: stated }) => {
+        if (typeof stated !== 'string' || openNames.has(key(stated))) return false
+        const decoded = decodedStatedName(stated)
+        return decoded !== undefined && key(decoded) === name
+      })
+    }
     const account =
       match?.account === 'bears-on-condition' ||
       match?.account === 'requested' ||

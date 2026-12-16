@@ -90,6 +90,116 @@ function judgeProduct(answer: string, extraElements: ElementInfo[] = [], extraSc
   })
 }
 
+describe('a dialog named by the verifier', () => {
+  const AS_THE_PAGE_SHOWS_IT = 'Delete "draft"?'
+  const AS_THE_TREE_PRINTS_IT = JSON.stringify(AS_THE_PAGE_SHOWS_IT).slice(1, -1)
+
+  function judgeDialogs(
+    names: string[],
+    accounts: { name: string; account: string }[],
+  ) {
+    const step = 'Open the delete confirmation'
+    const click = '1. click on ref="e9" (button "Delete") → success'
+    return judgeConditions({
+      stepText: step,
+      output: verifierAnswer(
+        JSON.stringify({
+          conditions: [
+            {
+              quote: step,
+              verdict: 'met',
+              needs: 'none',
+              controlRef: '',
+              file: { name: '', match: 'none', text: '' },
+              citations: [{ source: 'action', quote: click }],
+              reasoning: 'Delete opened the confirmation dialog.',
+            },
+          ],
+          dialogs: accounts.map((dialog) => ({ ...dialog, reasoning: 'scripted' })),
+          isAppError: false,
+          reasoning: 'scripted',
+        }),
+      ),
+      sources: sources({ action: click }),
+      mask: identity,
+      imageAttached: false,
+      ending: 'completion',
+      guards: {
+        finalElements: names.map((name, i) => element(`e${i + 1}`, 'dialog', name)),
+        platform: 'web',
+        imageAttached: false,
+      },
+    })
+  }
+
+  function judgeDialog(stated: string, name = AS_THE_PAGE_SHOWS_IT) {
+    return judgeDialogs([name], [{ name: stated, account: 'requested' }])
+  }
+
+  it('accounts for a dialog when the verifier states its name as the tree prints it', () => {
+    const judged = judgeDialog(AS_THE_TREE_PRINTS_IT)
+    expect(judged.evidence.openDialogs).toEqual([
+      { name: AS_THE_PAGE_SHOWS_IT, account: 'requested' },
+    ])
+    expect(judged.reason).toBe('')
+    expect(judged.pass).toBe(true)
+  })
+
+  it('accounts for the same dialog by its name as the page shows it', () => {
+    const judged = judgeDialog(AS_THE_PAGE_SHOWS_IT)
+    expect(judged.evidence.openDialogs).toEqual([
+      { name: AS_THE_PAGE_SHOWS_IT, account: 'requested' },
+    ])
+    expect(judged.pass).toBe(true)
+  })
+
+  it('leaves a dialog unaccounted when the verifier names another as the tree prints it', () => {
+    const judged = judgeDialog('Delete \\"copy\\"?')
+    expect(judged.evidence.openDialogs).toEqual([
+      { name: AS_THE_PAGE_SHOWS_IT, account: 'unaccounted' },
+    ])
+    expect(judged.pass).toBe(false)
+    expect(judged.reason).toContain('was not accounted for')
+  })
+
+  it('ignores case and extra spaces after decoding a name stated as the tree prints it', () => {
+    const judged = judgeDialog('DELETE   \\"Draft\\"?')
+    expect(judged.evidence.openDialogs).toEqual([
+      { name: AS_THE_PAGE_SHOWS_IT, account: 'requested' },
+    ])
+    expect(judged.pass).toBe(true)
+  })
+
+  it('uses a literal account before an earlier account stated as the tree prints it', () => {
+    const judged = judgeDialogs([AS_THE_PAGE_SHOWS_IT], [
+      { name: AS_THE_TREE_PRINTS_IT, account: 'requested' },
+      { name: AS_THE_PAGE_SHOWS_IT, account: 'bears-on-condition' },
+    ])
+    expect(judged.evidence.openDialogs).toEqual([
+      { name: AS_THE_PAGE_SHOWS_IT, account: 'bears-on-condition' },
+    ])
+    expect(judged.pass).toBe(false)
+  })
+
+  it('keeps a literal path account from also covering a dialog named by its decoded text', () => {
+    const path = 'C:\\temp\\new'
+    const judged = judgeDialogs([path, 'C: emp ew'], [{ name: path, account: 'requested' }])
+    expect(judged.evidence.openDialogs).toEqual([
+      { name: path, account: 'requested' },
+      { name: 'C: emp ew', account: 'unaccounted' },
+    ])
+    expect(judged.pass).toBe(false)
+  })
+
+  it('accounts for an unnamed dialog with the empty string or the role word', () => {
+    for (const stated of ['', 'dialog']) {
+      const judged = judgeDialog(stated, '')
+      expect(judged.evidence.openDialogs).toEqual([{ name: '', account: 'requested' }])
+      expect(judged.pass).toBe(true)
+    }
+  })
+})
+
 describe('an open dialog the step requested', () => {
   it('the verifier may answer that an open dialog is the state the step asked to open or see', () => {
     const answer = productAnswer('met', [{ name: 'Everyday Ceramic Mug', account: 'requested' }])
