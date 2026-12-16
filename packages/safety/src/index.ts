@@ -7,6 +7,7 @@ export {
 } from './policy/execution-context'
 export {
   APP_OBSERVED_DATA_CLOSE,
+  APP_OBSERVED_DATA_MEANING,
   APP_OBSERVED_DATA_OPEN,
   wrapAppObservedData,
 } from './serving/data-delimiters'
