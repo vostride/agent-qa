@@ -13,8 +13,7 @@ const NUMBERED_PLACEHOLDER = /<[A-Z]+_[0-9]+>/
 function rule23(platform: (typeof PLATFORMS)[number]): string {
   const prompt = buildSystemPrompt(platform)
   const rules = prompt.slice(prompt.indexOf('Rules:\n'))
-  const block = rules.slice(0, rules.search(/\n\n(?:Reading the screen state:|Call the tool)/))
-  return block.slice(block.indexOf('\n23. ') + 1)
+  return rules.slice(rules.indexOf('\n23. ') + 1, rules.indexOf('\n24. '))
 }
 
 describe('secret placeholder prompt contract', () => {
