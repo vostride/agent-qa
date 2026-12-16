@@ -31,6 +31,37 @@ function reasons(stated: StatedTarget, observed: ElementInfo): TargetMismatchRea
 }
 
 describe('judgeStatedTarget', () => {
+  it('agrees with a name starting with a tab stated as the tree prints it', () => {
+    const observed = element('button', '\tOK')
+    expect(judgeStatedTarget({ name: '\\tOK' }, observed, [observed])).toEqual({
+      verdict: 'agrees',
+      rowStated: false,
+      rowKnown: false,
+    })
+  })
+
+  it('keeps the original name reasons when the decoded name still contradicts', () => {
+    expect(reasons({ name: '\\tCancel' }, element('button', 'OK'))).toEqual([
+      'name-no-shared-word',
+    ])
+    expect(reasons({ name: '\\tOrder 4' }, element('button', 'Order 3'))).toEqual([
+      'name-no-shared-word',
+      'name-number',
+    ])
+  })
+
+  it('keeps the role and row contradictions for a name stated as the tree prints it', () => {
+    const row = { ...element('row', 'Order 3'), ref: asRef('e2') }
+    const observed = { ...element('button', '\tOK'), hierarchy: { parentRef: row.ref } }
+    const stated = { role: 'textbox', name: '\\tOK', row: 'Order 4' }
+    expect(judgeStatedTarget(stated, observed, [row, observed])).toEqual({
+      verdict: 'contradicts',
+      reasons: ['role-kind', 'row'],
+      rowStated: true,
+      observedRow: 'Order 3 OK',
+    })
+  })
+
   it('button vs textbox is a role-kind contradiction', () => {
     expect(reasons({ role: 'button', name: 'Submit' }, element('textbox', ''))).toEqual([
       'role-kind',
@@ -230,6 +261,21 @@ describe('judgeStatedTarget', () => {
     expect(line).toContain('button')
     expect(line).toContain('textbox')
     expect(line).not.toContain('\n')
+  })
+
+  it('renderTargetMismatch escapes line separators and quotes after capping names and rows', () => {
+    const observed = 'A\u2028B\u2029C\u0085D"' + 'x'.repeat(73)
+    const line = renderTargetMismatch({
+      lane: 'ref',
+      ref: 'e4',
+      stated: { role: 'button', name: '\\tCancel' },
+      observed: { role: 'button', name: observed, row: observed },
+      reasons: ['name-no-shared-word'],
+    })
+
+    const quoted = '"A\\u2028B\\u2029C\\u0085D\\"' + 'x'.repeat(72) + '…"'
+    expect(line).toContain('button ' + quoted + ' in row ' + quoted)
+    expect(line).toContain('the stated target is button "\\\\tCancel"')
   })
 
   it('renderTargetMismatch caps each name at 80 characters', () => {

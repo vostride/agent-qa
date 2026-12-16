@@ -106,6 +106,22 @@ describe('the gate inside a dispatch', () => {
     expect(fake.executed.map(({ action }) => action)).toStrictEqual([{ type: 'click', ref: 'e2' }])
   })
 
+  it('sends the matching ref for a target alone named as the tree prints it', async () => {
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+    const name = 'Pay" [ref=e9] [disabled]'
+    const screen = screenWith(button('e1', 'Cancel'), button('e2', name))
+    const target = { role: 'button', name: JSON.stringify(name).slice(1, -1) }
+
+    const sent = await session.dispatch(act({ type: 'click', target }), {
+      decidedBy: 'agent-qa-loop',
+      screen,
+    })
+
+    expect(sent).toStrictEqual({ status: 'dispatched', ...loop, result: { success: true } })
+    expect(fake.executed.map(({ action }) => action)).toStrictEqual([{ type: 'click', ref: 'e2' }])
+  })
+
   it('refuses a target that names two elements as ambiguous, with the count', async () => {
     const fake = makeFakeAdapter()
     const meter = countingMeter()
@@ -434,6 +450,21 @@ describe('what the stated-target check judges', () => {
       },
       error: mismatch,
     })
+  })
+
+  it('sends a ref for a name with a leading tab stated as the tree prints it', async () => {
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+    const screen = screenWith(button('e1', '\tOK'))
+    const target = { role: 'button', name: '\\tOK' }
+
+    const sent = await session.dispatch(act({ type: 'click', ref: 'e1', target }), {
+      decidedBy: 'agent-qa-loop',
+      screen,
+    })
+
+    expect(sent).toStrictEqual({ status: 'dispatched', ...loop, result: { success: true } })
+    expect(fake.executed.map(({ action }) => action)).toStrictEqual([{ type: 'click', ref: 'e1' }])
   })
 
   it('sends a stated target that agrees with its ref, without the target', async () => {
