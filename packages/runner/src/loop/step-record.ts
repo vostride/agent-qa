@@ -1,6 +1,7 @@
 // The planner's reasoning is never part of the record; callers mask and redact what they add.
 import type { InputEvidence, OperationEvidence, ScreenState } from '@vostride/agent-qa-schema'
 import type { Action } from '@vostride/agent-qa-schema'
+import { quotedName } from '@vostride/agent-qa-ctrl'
 import { renderInputEvidence, renderOperationEvidence, verifierActionDescription } from './prompts.js'
 
 export type RecordedActionOutcome = 'success' | 'failure' | 'no-input' | 'refused'
@@ -145,7 +146,7 @@ const CITATION_VIEW: RecordView = {
 }
 
 function actionLine(entry: RecordedAction, view: RecordView): string {
-  const element = entry.element ? ` (${entry.element.role} "${entry.element.name}")` : ''
+  const element = entry.element ? ` (${entry.element.role} ${quotedName(entry.element.name)})` : ''
   const description = `${view.describe(entry.action)}${element}`
   if (entry.outcomeUnknown) {
     const outcome = 'outcome unknown (input may have reached the page)'

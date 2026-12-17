@@ -7,7 +7,7 @@ import {
   type ScreenState,
   type ServedPromptTurn,
 } from '@vostride/agent-qa-schema'
-import { plainTreeStrings } from '@vostride/agent-qa-ctrl'
+import { plainTreeStrings, quotedName } from '@vostride/agent-qa-ctrl'
 import { APP_OBSERVED_DATA_MEANING, wrapAppObservedData } from '@vostride/agent-qa-safety'
 import type { ModelMessage, SystemModelMessage } from 'ai'
 import type { Action } from '@vostride/agent-qa-schema'
@@ -848,13 +848,13 @@ export function verifierActionDescription(action: Action): string {
   return formatAction(action)
 }
 
-function verifierActionLine(action: Action, beforeState: ScreenState): string {
-  let actionDesc = verifierActionDescription(action)
-  if ('ref' in action && action.ref && beforeState.elements.length > 0) {
-    const el = beforeState.elements.find(e => e.ref === action.ref)
-    if (el) actionDesc += ` (${el.role} "${el.name}")`
-  }
-  return actionDesc
+function verifierActionLine(action: Action, beforeState: ScreenState) {
+  const element = 'ref' in action && action.ref
+    ? beforeState.elements.find((item) => item.ref === action.ref)
+    : undefined
+  const target = element ? ` (${element.role} ${quotedName(element.name)})` : ''
+  const line = `Action taken: ${verifierActionDescription(action)}${target}`
+  return { line, name: element?.name }
 }
 
 // The citation search collapses every run of whitespace, so a line break alone would let a quote run
@@ -869,8 +869,7 @@ function screenSource(state: ScreenState, ...shown: string[]): string {
     .join(SOURCE_PART_SEPARATOR)
 }
 
-// Rendered with the prompt's own helpers, so a quote copied from the request is found here, and each
-// screen also holds its page text and values as the page shows them, so a plain quote is found too.
+// Screens and actions also hold the plain strings the verifier may cite without their JSON escapes.
 export function buildVerifierCitationSources(
   beforeState: ScreenState,
   afterState: ScreenState,
@@ -880,21 +879,23 @@ export function buildVerifierCitationSources(
 ): CitationSources {
   if (record !== undefined) {
     const rendered = renderCitationRecord(record)
+    const shown = [rendered.actions, rendered.operationEvidence].filter(Boolean).join('\n')
+    const names = record.actions.map((entry) => entry.element?.name)
     return {
       'start-screen': screenSource(record.startScreen),
       'final-screen': screenSource(afterState, renderControlLimits(afterState.elements)),
-      action: [rendered.actions, rendered.operationEvidence].filter((part) => part.length > 0).join('\n'),
+      action: [shown, ...names].filter(Boolean).join(SOURCE_PART_SEPARATOR),
       read: rendered.reads,
       carried: rendered.carried,
     }
   }
   const evidence = operationEvidence ? renderOperationEvidence(operationEvidence) : ''
-  const actionPart = [`Action taken: ${verifierActionLine(action, beforeState)}`]
-  if (evidence.length > 0) actionPart.push(evidence)
+  const { line, name } = verifierActionLine(action, beforeState)
+  const shown = [line, evidence].filter(Boolean).join('\n')
   return {
     'start-screen': screenSource(beforeState),
     'final-screen': screenSource(afterState),
-    action: actionPart.join('\n'),
+    action: [shown, name].filter(Boolean).join(SOURCE_PART_SEPARATOR),
     read: '',
     carried: '',
   }
@@ -978,7 +979,7 @@ export function buildVerificationPrompt(
     appendPromptNote(parts, promptNote)
     return parts.join('\n')
   }
-  parts.push(`Action taken: ${verifierActionLine(action, beforeState)}`)
+  parts.push(verifierActionLine(action, beforeState).line)
   // A declared bulk predicate is per-call context, never the stable tier.
   if (bulkCompletionPredicate) parts.push(bulkPredicateLine(bulkCompletionPredicate))
   parts.push('')

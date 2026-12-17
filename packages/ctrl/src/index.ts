@@ -13,6 +13,7 @@ export type { AccessibilityViolation, ConsoleLogEntry, NetworkLogEntry } from '.
 export {
   buildScreenState,
   plainTreeStrings,
+  quotedName,
   renderScreenTree,
   stampCaptureMode,
 } from './screen-builder.js'

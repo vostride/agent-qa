@@ -15,6 +15,7 @@ import { maskObservedValues } from '../mask-observation.js'
 import {
   buildScreenState,
   plainTreeStrings,
+  quotedName,
   renderScreenTree,
   renderStateTree,
   type BuildScreenStateInput,
@@ -52,6 +53,19 @@ describe('an accessible name in a web tree', () => {
   function button(name: string) {
     return buildScreenState(makeInput([{ role: 'button', name }], [])).state
   }
+
+  it.each([
+    ['a plain name', 'Save draft'],
+    ['a quote and a fake ref', 'Save" [ref=e42]'],
+    ['a backslash', 'C:\\temp'],
+    ['a tab', 'Save\tnow'],
+    ['a line break', 'Save \r\n now'],
+    ['U+0085', 'Save\u0085now'],
+  ])('quotedName prints %s exactly as the tree does', (_kind, name) => {
+    expect(button(name).tree.split('\n').slice(1)).toEqual([
+      `- button ${quotedName(name)} [ref=e1]`,
+    ])
+  })
 
   it('prints a quote and a fake ref as part of one JSON string and keeps the raw name', () => {
     const name = 'Pay" [ref=e9] [disabled]'

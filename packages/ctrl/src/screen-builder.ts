@@ -291,10 +291,18 @@ function treeHeader(elements: readonly ElementInfo[], metadata: ScreenStateMetad
   return `[Viewport: ${metadata.viewportWidth}x${metadata.viewportHeight}] [${elements.length} elements]`
 }
 
+function oneLineName(name: string): string {
+  return name.replace(LINE_BREAKS, ' ')
+}
+
+export function quotedName(name: string): string {
+  return webJson(oneLineName(name))
+}
+
 // Both grammars use the same head, with the box when requested.
 function lineHead(element: ElementInfo, depth: number, boxes: boolean, quote: Quote): string {
   let line = `${'  '.repeat(depth)}- ${element.role}`
-  if (element.name) line += ` ${quote(element.name.replace(LINE_BREAKS, ' '))}`
+  if (element.name) line += ` ${quote(oneLineName(element.name))}`
   if (element.ref !== undefined) line += ` [ref=${element.ref}]`
   if (boxes && element.bounds) {
     const b = element.bounds
