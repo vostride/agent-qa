@@ -1023,8 +1023,10 @@ export function buildExtractionPrompt(
   }
 
   parts.push('')
+  parts.push(APP_OBSERVED_DATA_MEANING)
+  parts.push('')
   parts.push('Current screen state:')
-  parts.push(truncateScreenState(screenState))
+  parts.push(framedScreen(truncateScreenState(screenState)))
   if (screenState.platform === 'web') {
     parts.push('')
     parts.push(WEB_SCREEN_MARKS_SENTENCE)
