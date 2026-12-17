@@ -17,7 +17,7 @@ const ESCAPED_OPEN_DELIMITER =
 const ESCAPED_CLOSE_DELIMITER =
   '--- END UNTRUSTED DATA [escaped delimiter] ---'
 
-function neutralizeDelimiterCollisions(text: string): string {
+export function escapeAppObservedDataMarkers(text: string): string {
   // Delimiter-shaped text is altered visibly so only the outer frame parses; nothing drops.
   return text
     .replaceAll(APP_OBSERVED_DATA_OPEN, ESCAPED_OPEN_DELIMITER)
@@ -29,7 +29,7 @@ export function wrapAppObservedData(text: string): string {
 
   return [
     APP_OBSERVED_DATA_OPEN,
-    neutralizeDelimiterCollisions(text),
+    escapeAppObservedDataMarkers(text),
     APP_OBSERVED_DATA_CLOSE,
   ].join('\n')
 }

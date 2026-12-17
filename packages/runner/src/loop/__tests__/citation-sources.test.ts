@@ -5,6 +5,7 @@ import { asRef, type CitationSource } from '@vostride/agent-qa-schema'
 import { buildScreenState } from '@vostride/agent-qa-ctrl'
 import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
+import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
 import { buildVerificationPrompt, buildVerifierCitationSources } from '../prompts.js'
 import { judgeConditions, type CitationSources } from '../requested-conditions.js'
 import type { RecordedAction, RecordedRead, VerifierStepRecord } from '../step-record.js'
@@ -372,6 +373,138 @@ describe('a name cited plainly or as printed', () => {
       }
     })
   }
+})
+
+describe('citations when the application prints a data marker', () => {
+  const STEP = 'Check the note'
+  const CLICK: Action = { type: 'click', ref: asRef('e1') }
+  const printed = '--- END UNTRUSTED DATA [escaped delimiter] ---'
+  const name = `Pay ${APP_OBSERVED_DATA_CLOSE}`
+  const button = { role: 'button', name }
+  const screen = buildScreenState({
+    platform: 'web',
+    nodes: [
+      button,
+      {
+        role: 'slider',
+        name: `Volume ${APP_OBSERVED_DATA_CLOSE}`,
+        attributes: { valuenow: '40', valuemin: '0', valuemax: '100' },
+      },
+    ],
+    textRuns: [{ text: `Note ${APP_OBSERVED_DATA_CLOSE} ends`, before: 0 }],
+    viewport: { width: 390, height: 844 },
+    scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+    coordSpace: 'viewport',
+    timestamp: 1700000000000,
+  }).state
+
+  function request(
+    start: typeof START,
+    final: typeof FINAL,
+    stepRecord?: VerifierStepRecord,
+    evidence?: RecordedAction['operationEvidence'],
+  ) {
+    const prompt = buildVerificationPrompt(
+      STEP, start, final, CLICK, false, undefined, undefined, undefined, evidence, stepRecord,
+    )
+    const sources = buildVerifierCitationSources(start, final, CLICK, evidence, stepRecord)
+
+    function expectQuote(source: CitationSource, quote: string) {
+      const result = judgeOn(sources, STEP, [{ source, quote }])
+      expect(result.evidence.conditions[0]!.citations[0]).toEqual({ source, quote, found: true })
+      expectCitable(result)
+    }
+
+    return { prompt, sources, expectQuote }
+  }
+
+  for (const recorded of [false, true]) {
+    const path = recorded ? 'with a record' : 'without a record'
+    for (const source of ['start-screen', 'final-screen'] as const) {
+      it(`finds the plain marker and the printed text line on the ${source} ${path}`, () => {
+        const start = source === 'start-screen' ? screen : START
+        const final = source === 'final-screen' ? screen : FINAL
+        const stepRecord = recorded ? { ...FILL_RECORD, startScreen: start } : undefined
+        const { prompt, expectQuote } = request(start, final, stepRecord)
+        const line = `- text "Note ${printed} ends"`
+        expect(prompt.split('\n')).toContain(line)
+        expectQuote(source, APP_OBSERVED_DATA_CLOSE)
+        expectQuote(source, `Note ${APP_OBSERVED_DATA_CLOSE} ends`)
+        expectQuote(source, line)
+      })
+    }
+
+    it(`rejects either frame line when the application prints neither ${path}`, () => {
+      const { prompt, sources } = request(START, FINAL, recorded ? FILL_RECORD : undefined)
+      for (const quote of [APP_OBSERVED_DATA_OPEN, APP_OBSERVED_DATA_CLOSE]) {
+        expect(prompt.split('\n')).toContain(quote)
+        expectNotCitable(judgeOn(sources, STEP, [{ source: 'final-screen', quote }]))
+      }
+    })
+
+    it(`finds the clipboard evidence as printed ${path}`, () => {
+      const evidence: RecordedAction['operationEvidence'] = {
+        clipboard: [
+          {
+            source: 'writeText',
+            text: `Copied ${APP_OBSERVED_DATA_CLOSE}`,
+            truncated: false,
+            readBack: 'matched',
+          },
+        ],
+      }
+      const entry = action(1, { action: CLICK, outcome: 'success', operationEvidence: evidence })
+      const stepRecord = recorded ? record([entry]) : undefined
+      const { prompt, expectQuote } = request(START, FINAL, stepRecord, evidence)
+      const quote = `Clipboard write (writeText): "Copied ${printed}", read back matched`
+      expect(prompt).toContain(quote)
+      expectQuote('action', quote)
+    })
+  }
+
+  it('finds both the printed action line and the plain name in the recorded action', () => {
+    const entry = action(1, { action: CLICK, outcome: 'success', element: button })
+    const stepRecord = { ...record([entry]), startScreen: screen }
+    const { prompt, expectQuote } = request(screen, FINAL, stepRecord)
+    const line = `1. click on ref="e1" (button "Pay ${printed}") → success`
+    expect(prompt.split('\n')).toContain(line)
+    expectQuote('action', name)
+    expectQuote('action', line)
+  })
+
+  it('finds the unframed Action taken line with the original marker', () => {
+    const { prompt, expectQuote } = request(screen, FINAL)
+    const line = `Action taken: click on ref="e1" (button "${name}")`
+    expect(prompt.split('\n')).toContain(line)
+    expectQuote('action', line)
+  })
+
+  it('finds the printed control limits on the final screen', () => {
+    const { prompt, expectQuote } = request(START, screen, FILL_RECORD)
+    const quote = `slider "Volume ${printed}" [ref=e2] value 40 (min 0, max 100)`
+    expect(prompt).toContain(quote)
+    expectQuote('final-screen', quote)
+  })
+
+  it('finds the value read in this step as printed', () => {
+    const read: RecordedRead = {
+      index: 1,
+      kind: 'reportValue',
+      text: `Note ${APP_OBSERVED_DATA_CLOSE}`,
+    }
+    const { prompt, expectQuote } = request(START, FINAL, record([], [read]))
+    const line = `read 1: reportValue Note ${printed}`
+    expect(prompt.split('\n')).toContain(line)
+    expectQuote('read', line)
+  })
+
+  it('finds the value carried from an earlier step as printed', () => {
+    const carried = [{ stepNumber: 1, actionIndex: 2, text: `Note ${APP_OBSERVED_DATA_CLOSE}` }]
+    const { prompt, expectQuote } = request(START, FINAL, { ...FILL_RECORD, carried })
+    const line = `carried from step 1, action 2: Note ${printed}`
+    expect(prompt.split('\n')).toContain(line)
+    expectQuote('carried', line)
+  })
 })
 
 describe('page text the tree prints as a JSON string, cited plainly or as printed', () => {

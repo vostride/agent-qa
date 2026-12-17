@@ -8,7 +8,11 @@ import {
   type ServedPromptTurn,
 } from '@vostride/agent-qa-schema'
 import { plainTreeStrings, quotedName } from '@vostride/agent-qa-ctrl'
-import { APP_OBSERVED_DATA_MEANING, wrapAppObservedData } from '@vostride/agent-qa-safety'
+import {
+  APP_OBSERVED_DATA_MEANING,
+  escapeAppObservedDataMarkers,
+  wrapAppObservedData,
+} from '@vostride/agent-qa-safety'
 import type { ModelMessage, SystemModelMessage } from 'ai'
 import type { Action } from '@vostride/agent-qa-schema'
 import type {
@@ -861,15 +865,17 @@ function verifierActionLine(action: Action, beforeState: ScreenState) {
 // from one part into the next. The unit separator is no whitespace to it, and no quote holds it.
 const SOURCE_PART_SEPARATOR = '\n\u001f\n'
 
-// A screen's text as the prompt shows it, then the plain form of each string its tree prints as JSON,
-// each part kept apart from the next by the separator.
+// The screen and its limits read as printed inside the frame. The tree's plain strings
+// keep any markers the application itself showed.
 function screenSource(state: ScreenState, ...shown: string[]): string {
-  return [truncateScreenState(state), ...shown, ...plainTreeStrings(state)]
+  const printed = [truncateScreenState(state), ...shown].map(escapeAppObservedDataMarkers)
+  return [...printed, ...plainTreeStrings(state)]
     .filter((part) => part.length > 0)
     .join(SOURCE_PART_SEPARATOR)
 }
 
-// Screens and actions also hold the plain strings the verifier may cite without their JSON escapes.
+// Only framed parts take the marker rewrite, without the frame's own lines.
+// The unframed Action taken line and the plain element names keep their original markers.
 export function buildVerifierCitationSources(
   beforeState: ScreenState,
   afterState: ScreenState,
@@ -879,19 +885,22 @@ export function buildVerifierCitationSources(
 ): CitationSources {
   if (record !== undefined) {
     const rendered = renderCitationRecord(record)
-    const shown = [rendered.actions, rendered.operationEvidence].filter(Boolean).join('\n')
+    const shown = [rendered.actions, rendered.operationEvidence]
+      .filter(Boolean)
+      .map(escapeAppObservedDataMarkers)
+      .join('\n')
     const names = record.actions.map((entry) => entry.element?.name)
     return {
       'start-screen': screenSource(record.startScreen),
       'final-screen': screenSource(afterState, renderControlLimits(afterState.elements)),
       action: [shown, ...names].filter(Boolean).join(SOURCE_PART_SEPARATOR),
-      read: rendered.reads,
-      carried: rendered.carried,
+      read: escapeAppObservedDataMarkers(rendered.reads),
+      carried: escapeAppObservedDataMarkers(rendered.carried),
     }
   }
   const evidence = operationEvidence ? renderOperationEvidence(operationEvidence) : ''
   const { line, name } = verifierActionLine(action, beforeState)
-  const shown = [line, evidence].filter(Boolean).join('\n')
+  const shown = [line, escapeAppObservedDataMarkers(evidence)].filter(Boolean).join('\n')
   return {
     'start-screen': screenSource(beforeState),
     'final-screen': screenSource(afterState),
