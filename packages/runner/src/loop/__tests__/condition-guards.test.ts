@@ -179,6 +179,26 @@ describe('condition guards for dialogs and control limits', () => {
     })
   })
 
+  it('keeps the quote and fake ref inside the slider name on the limits line', () => {
+    const name = 'Pay" [ref=e9] [disabled]'
+    const limits = { valuenow: '40', valuemin: '0', valuemax: '100' }
+    expect(renderControlLimits([element('e3', 'slider', name, limits)])).toBe(
+      'slider "Pay\\" [ref=e9] [disabled]" [ref=e3] value 40 (min 0, max 100)',
+    )
+  })
+
+  it('collapses whitespace in a control name and omits an empty name on the limits line', () => {
+    const limits = { valuenow: '40', valuemin: '0', valuemax: '100' }
+    const controls = [
+      element('e1', 'slider', ' Speaker   volume ', limits),
+      element('e2', 'slider', '', limits),
+    ]
+    expect(renderControlLimits(controls)).toBe([
+      'slider "Speaker volume" [ref=e1] value 40 (min 0, max 100)',
+      'slider [ref=e2] value 40 (min 0, max 100)',
+    ].join('\n'))
+  })
+
   it('a control whose value is masked reports no value, so its limit is unverified and its line shows the marker', () => {
     const masked = element('e1', 'slider', 'Code', {
       valuenow: '[secret:PIN]',

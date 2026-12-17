@@ -312,7 +312,10 @@ describe('a name cited plainly or as printed', () => {
       expectCitedFrom(sources, 'action', printed)
     }
     const [first, second] = NAMES
-    expectNotCitable(judgeOn(sources, STEP, [{ source: 'action', quote: `success ${first.plain}` }]))
+    expectNotCitable(judgeOn(sources, STEP, [{
+      source: 'action',
+      quote: `success ${first.plain}`,
+    }]))
     expectNotCitable(judgeOn(sources, STEP, [{
       source: 'action',
       quote: `${first.plain} ${second.plain}`,
@@ -327,6 +330,28 @@ describe('a name cited plainly or as printed', () => {
     expectCitedFrom(sources, 'action', plain)
     expectCitedFrom(sources, 'action', printed)
     expectNotCitable(judgeOn(sources, STEP, [{ source: 'action', quote: `") ${plain}` }]))
+  })
+
+  it('finds a control name plainly and the printed limits line on the final screen', () => {
+    const { plain, printed } = NAMES[0]
+    const attributes = { valuenow: '40', valuemin: '0', valuemax: '100' }
+    const { state } = buildScreenState({
+      platform: 'web',
+      nodes: [{ role: 'slider', name: plain, attributes }],
+      refs: [asRef('e3')],
+      viewport: { width: 390, height: 844 },
+      scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+      coordSpace: 'viewport',
+      timestamp: 1700000000000,
+    })
+    const sources = buildVerifierCitationSources(START, state, FILL, undefined, FILL_RECORD)
+    expectCitedFrom(sources, 'final-screen', plain)
+    expectCitedFrom(sources, 'final-screen', printed)
+    expectCitedFrom(
+      sources,
+      'final-screen',
+      `slider "${printed}" [ref=e3] value 40 (min 0, max 100)`,
+    )
   })
 
   for (const source of ['start-screen', 'final-screen'] as const) {

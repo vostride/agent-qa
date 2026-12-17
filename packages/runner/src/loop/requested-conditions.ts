@@ -11,6 +11,7 @@ import type {
   OpenDialogAccount,
   Platform,
 } from '@vostride/agent-qa-schema'
+import { quotedName } from '@vostride/agent-qa-ctrl'
 import {
   applyDialogGuard,
   applyFileGuard,
@@ -412,7 +413,9 @@ export function formatUnprovenReason(
     .filter((c) => c.verdict === 'unverified')
     .map((c) => entry(c.quote, c.reason))
   for (const dialog of openDialogs ?? []) {
-    const named = dialog.name.length > 0 ? `open dialog "${dialog.name}"` : 'an unnamed open dialog'
+    const named = dialog.name.length > 0
+      ? `open dialog ${quotedName(dialog.name)}`
+      : 'an unnamed open dialog'
     if (dialog.account === 'bears-on-condition') notMet.push(`${named} bears on a condition`)
     if (dialog.account === 'unaccounted') unverified.push(`${named} was not accounted for`)
   }
