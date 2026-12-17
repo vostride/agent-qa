@@ -469,6 +469,29 @@ describe('what the stated-target check judges', () => {
     })
   })
 
+  it('refuses a valid ref when the conflicting name decodes to nothing', async () => {
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+    const screen = screenWith(button('e1', 'Continue'))
+    const target = { role: 'button', name: '\\t' }
+
+    const refused = await session.dispatch(act({ type: 'click', ref: 'e1', target }), {
+      decidedBy: 'agent-qa-loop',
+      screen,
+    })
+
+    expect(refused).toMatchObject({
+      status: 'refused',
+      reason: 'target-mismatch',
+      result: {
+        metadata: {
+          targetRefusal: { stated: target, reasons: ['name-no-shared-word'], inputSent: false },
+        },
+      },
+    })
+    expect(fake.calls).toStrictEqual([])
+  })
+
   it('sends a ref for a name with a leading tab stated as the tree prints it', async () => {
     const fake = makeFakeAdapter()
     const session = createCtrlSession(fake.adapter)

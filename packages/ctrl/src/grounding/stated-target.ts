@@ -116,7 +116,13 @@ export function judgeStatedTarget(
   const asStated = nameReasons(stated.name)
   if (asStated.length > 0) {
     const decoded = decodedStatedName(stated.name)
-    if (decoded === undefined || nameReasons(decoded).length > 0) reasons.push(...asStated)
+    if (
+      decoded === undefined
+      || wordTokens(decoded).length === 0
+      || nameReasons(decoded).length > 0
+    ) {
+      reasons.push(...asStated)
+    }
   }
 
   const statedRow =
