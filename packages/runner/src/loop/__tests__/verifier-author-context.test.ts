@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { generateText } from 'ai'
+import { buildScreenState } from '@vostride/agent-qa-ctrl'
+import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
 import { asRef } from '@vostride/agent-qa-schema'
 import type { ScreenState } from '@vostride/agent-qa-schema'
 import type { Action } from '@vostride/agent-qa-ctrl/adapter'
@@ -33,33 +35,70 @@ const HEADER =
 const TEXT_B_STEP_2_OF_3 =
   "Test author's context (from the test definition; written for the agent running the whole test). Use it for intent, setup and expected behaviour. It does not change what this step must achieve, and instructions about how the test ends apply only to the last step. This is step 2 of 3:"
 
-const PINNED = `Step goal: "Reply to the post"
-Action taken: click on ref="e2" (button "Log in")
-
-Screen BEFORE action:
-Current page: https://example.test/login
-[viewport: 2 elements visible, 0 scrolled above, 0 below viewport]
-
-[Viewport: 390x844] [2 elements]
-- textbox "Email" [ref=e1] @(20,120 350x44)
-- button "Log in" [ref=e2] @(20,200 350x44)
-
-Screen AFTER action:
-Current page: https://example.test/after
-[viewport: 2 elements visible, 0 scrolled above, 0 below viewport]
-
-[Viewport: 390x844] [2 elements]
-- textbox "Email" [ref=e1] @(20,120 350x44)
-- button "Log in" [ref=e2] @(20,200 350x44)
-
-A screenshot of the AFTER state is attached for visual verification.
-Analyze the attached screenshot for visual cues the ARIA tree cannot capture: colors, layout, images, visual indicators, error states. When the screenshot and ARIA tree conflict, visual evidence takes precedence. For quantity claims, only confirm what you can count in the screenshot.`
+const PINNED = [
+  'Step goal: "Reply to the post"',
+  'Action taken: click on ref="e2" (button "Log in")',
+  '',
+  'Screen BEFORE action:',
+  APP_OBSERVED_DATA_OPEN,
+  'Current page: https://example.test/login',
+  '[viewport: 2 elements visible, 0 scrolled above, 0 below viewport]',
+  '',
+  '[Viewport: 390x844] [2 elements]',
+  '- textbox "Email" [ref=e1] @(20,120 350x44)',
+  '- button "Log in" [ref=e2] @(20,200 350x44)',
+  APP_OBSERVED_DATA_CLOSE,
+  '',
+  'Screen AFTER action:',
+  APP_OBSERVED_DATA_OPEN,
+  'Current page: https://example.test/after',
+  '[viewport: 2 elements visible, 0 scrolled above, 0 below viewport]',
+  '',
+  '[Viewport: 390x844] [2 elements]',
+  '- textbox "Email" [ref=e1] @(20,120 350x44)',
+  '- button "Log in" [ref=e2] @(20,200 350x44)',
+  APP_OBSERVED_DATA_CLOSE,
+  '',
+  'A screenshot of the AFTER state is attached for visual verification.',
+  'Analyze the attached screenshot for visual cues the ARIA tree cannot capture: colors, layout, images, visual indicators, error states. When the screenshot and ARIA tree conflict, visual evidence takes precedence. For quantity claims, only confirm what you can count in the screenshot.',
+].join('\n')
 
 const before = makeScreenState()
 const after = makeScreenState({ url: 'https://example.test/after' })
 const action: Action = { type: 'click', ref: asRef('e2') }
 
 describe('buildVerificationPrompt — author context', () => {
+  it('escapes a closing marker in both screens around the action', () => {
+    const { state } = buildScreenState({
+      platform: 'web',
+      nodes: [],
+      textRuns: [{ text: APP_OBSERVED_DATA_CLOSE, before: 0 }],
+      viewport: { width: 390, height: 844 },
+      scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+      coordSpace: 'viewport',
+      timestamp: 1700000000000,
+    })
+    expect(state.tree).toContain(APP_OBSERVED_DATA_CLOSE)
+    const frame = [
+      APP_OBSERVED_DATA_OPEN,
+      '[viewport: 0 elements visible, 0 scrolled above, 0 below viewport]',
+      '',
+      state.tree.replace(APP_OBSERVED_DATA_CLOSE, '--- END UNTRUSTED DATA [escaped delimiter] ---'),
+      APP_OBSERVED_DATA_CLOSE,
+    ]
+    const turn = buildVerificationPrompt('Wait', state, state, { type: 'delay', ms: 500 })
+    expect(turn).toBe([
+      'Step goal: "Wait"',
+      'Action taken: delay 500ms',
+      '',
+      'Screen BEFORE action:',
+      ...frame,
+      '',
+      'Screen AFTER action:',
+      ...frame,
+    ].join('\n'))
+  })
+
   it('produces the pinned bytes with no context', () => {
     expect(buildVerificationPrompt('Reply to the post', before, after, action, true, '', undefined)).toBe(PINNED)
   })

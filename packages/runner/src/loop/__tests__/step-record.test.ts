@@ -1,11 +1,14 @@
 // The verifier judges from the step's record, never from planner reasoning or author context.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { buildScreenState } from '@vostride/agent-qa-ctrl'
+import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
 import { asRef } from '@vostride/agent-qa-schema'
 import type { DownloadEvidence, ElementInfo, ScreenState } from '@vostride/agent-qa-schema'
 import type { Action, ActionResult, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { scriptedVerification } from '../../testing/condition-verdicts.js'
 import { executeStep } from '../index.js'
+import { buildVerificationPrompt } from '../prompts.js'
 import { LLMVerifier } from '../verifier.js'
 import {
   RECORD_LINE_CHAR_CAP,
@@ -129,6 +132,50 @@ describe('the step record the verifier reads', () => {
     vi.clearAllMocks()
   })
 
+  it('escapes a closing marker inside the start and final screens of the step', () => {
+    const { state } = buildScreenState({
+      platform: 'web',
+      nodes: [],
+      textRuns: [{ text: APP_OBSERVED_DATA_CLOSE, before: 0 }],
+      viewport: { width: 390, height: 844 },
+      scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+      coordSpace: 'viewport',
+      timestamp: 1700000000000,
+    })
+    expect(state.tree).toContain(APP_OBSERVED_DATA_CLOSE)
+    const frame = [
+      APP_OBSERVED_DATA_OPEN,
+      '[viewport: 0 elements visible, 0 scrolled above, 0 below viewport]',
+      '',
+      state.tree.replace(APP_OBSERVED_DATA_CLOSE, '--- END UNTRUSTED DATA [escaped delimiter] ---'),
+      APP_OBSERVED_DATA_CLOSE,
+    ]
+    const turn = buildVerificationPrompt(
+      'Read the page',
+      FORM,
+      state,
+      { type: 'click', ref: asRef('e2') },
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { startScreen: state, actions: [], reads: [], carried: [] },
+    )
+    expect(turn).toBe([
+      'Step goal: "Read the page"',
+      '',
+      'Screen at the start of the step:',
+      ...frame,
+      '',
+      'Actions in this step:',
+      '(none)',
+      '',
+      'Screen now (settled, after the last action):',
+      ...frame,
+    ].join('\n'))
+  })
+
   it('the verifier sees every action and read of the step, and no planner reasoning', async () => {
     const step = 'Write a message and send it'
     const turns = await fakeVerifierModel({
@@ -174,8 +221,24 @@ describe('the step record the verifier reads', () => {
     expect(turn).toContain('2. assertValue url equals "https://shop.test/form" → success')
     expect(turn).toContain('3. click on ref="e2" (button "Send") → success')
     expect(turn).toContain('read 2: assertValue url equals "https://shop.test/form": passed (read "https://shop.test/form")')
-    expect(turn).toContain('Screen at the start of the step:')
-    expect(turn).toContain('Screen now (settled, after the last action):')
+    expect(turn).toContain([
+      'Screen at the start of the step:',
+      APP_OBSERVED_DATA_OPEN,
+      `Current page: ${FORM.url}`,
+      '[viewport: 2 elements visible, 0 scrolled above, 0 below viewport]',
+      '',
+      FORM.tree,
+      APP_OBSERVED_DATA_CLOSE,
+    ].join('\n'))
+    expect(turn).toContain([
+      'Screen now (settled, after the last action):',
+      APP_OBSERVED_DATA_OPEN,
+      `Current page: ${SENT.url}`,
+      '[viewport: 3 elements visible, 0 scrolled above, 0 below viewport]',
+      '',
+      SENT.tree,
+      APP_OBSERVED_DATA_CLOSE,
+    ].join('\n'))
     expect(turn).not.toContain('Action taken:')
     for (const marker of ['zz-reason-1', 'zz-reason-2', 'zz-reason-3']) expect(turn).not.toContain(marker)
   })
