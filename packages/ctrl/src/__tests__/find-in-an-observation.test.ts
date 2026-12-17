@@ -127,6 +127,22 @@ it('finds a path as the page shows it or as the tree prints it and echoes each q
   }
 })
 
+it.each([
+  ['the tab escape', '\\t'],
+  ['white space', '   '],
+])('finds no named button when %s leaves nothing to compare', (_, name) => {
+  const observation = screen({ nodes: [{ role: 'button', name: 'Continue' }] })
+  expect(search(observation, { role: 'button', name }).kind).toBe('not-found')
+})
+
+it('finds a button with a tab between words when the name states its escape', () => {
+  const observation = screen({ nodes: [{ role: 'button', name: 'Save\tchanges' }] })
+  expect(search(observation, { role: 'button', name: 'Save\\tchanges' })).toMatchObject({
+    kind: 'found',
+    matches: [{ ref: 'e1', matchedIn: 'name' }],
+  })
+})
+
 it('filters by role alone while a descriptor still needs a name', () => {
   const descriptor = { role: 'button' }
   expect(matchDescriptor({ descriptor, elements: cart.state.elements })).toStrictEqual({
