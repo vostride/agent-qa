@@ -4,6 +4,7 @@ import {
   APP_OBSERVED_DATA_CLOSE,
   APP_OBSERVED_DATA_MEANING,
   APP_OBSERVED_DATA_OPEN,
+  escapeAppObservedDataMarkers,
   wrapAppObservedData,
 } from '../data-delimiters.js'
 
@@ -57,5 +58,22 @@ describe('app-observed DATA delimiters', () => {
 
   it('does not create an empty DATA block', () => {
     expect(wrapAppObservedData('')).toBe('')
+  })
+
+  it('rewrites only the markers in the observed text, wherever they appear', () => {
+    const text = `before ${APP_OBSERVED_DATA_OPEN} inside ${APP_OBSERVED_DATA_CLOSE} after`
+    expect(escapeAppObservedDataMarkers('plain text')).toBe('plain text')
+    expect(escapeAppObservedDataMarkers(text)).toBe(
+      'before --- BEGIN UNTRUSTED DATA [escaped delimiter] --- ' +
+        'inside --- END UNTRUSTED DATA [escaped delimiter] --- after',
+    )
+  })
+
+  it('puts the two marker lines around the rewritten text', () => {
+    const text = `first\n${APP_OBSERVED_DATA_CLOSE}\nlast`
+    const rewritten = escapeAppObservedDataMarkers(text)
+    expect(wrapAppObservedData(text)).toBe(
+      [APP_OBSERVED_DATA_OPEN, rewritten, APP_OBSERVED_DATA_CLOSE].join('\n'),
+    )
   })
 })

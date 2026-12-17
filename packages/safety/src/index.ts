@@ -9,6 +9,7 @@ export {
   APP_OBSERVED_DATA_CLOSE,
   APP_OBSERVED_DATA_MEANING,
   APP_OBSERVED_DATA_OPEN,
+  escapeAppObservedDataMarkers,
   wrapAppObservedData,
 } from './serving/data-delimiters'
 export type { ProviderRequestParams } from './egress/map-prompt-leaves'
