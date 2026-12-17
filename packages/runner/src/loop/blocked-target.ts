@@ -1,4 +1,4 @@
-import { APP_TEXT_CAP, BLOCKER_ROLE_CAP } from '@vostride/agent-qa-ctrl'
+import { APP_TEXT_CAP, BLOCKER_ROLE_CAP, quotedName } from '@vostride/agent-qa-ctrl'
 import { wrapAppObservedData } from '@vostride/agent-qa-safety'
 import type { BlockedTargetMeta, BlockedTargetReason } from '@vostride/agent-qa-schema'
 
@@ -50,7 +50,7 @@ function blockerLine(
     ? oneLine(blocker.role, mask).slice(0, BLOCKER_ROLE_CAP)
     : ''
   const name = blocker.name !== undefined
-    ? `"${oneLine(blocker.name, mask).slice(0, APP_TEXT_CAP)}"`
+    ? quotedName(oneLine(blocker.name, mask).slice(0, APP_TEXT_CAP))
     : ''
   const line = [role, name].filter((part) => part.length > 0).join(' ')
   return line.length > 0 ? line : undefined
