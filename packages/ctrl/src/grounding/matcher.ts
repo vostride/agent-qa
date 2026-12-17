@@ -1,5 +1,6 @@
 // Names are opaque match keys; two or more survivors stay ambiguous, never a pick.
 // Only when every rung misses a raw name as stated do we try its decoded spelling.
+// An empty key can match only an exact name as stated, never a substring or a decoded spelling.
 
 import { normalizeAccessibleName } from '@vostride/agent-qa-schema'
 import type { ElementInfo, Ref } from '@vostride/agent-qa-schema'
@@ -115,7 +116,9 @@ export function rungForStatedName(
   }
   const decoded = decodedStatedName(name)
   if (decoded === undefined) return stated
-  return firstNonEmptyRung(role, normalizeAccessibleName(decoded), elements)
+  const decodedKey = normalizeAccessibleName(decoded)
+  if (decodedKey === '') return stated
+  return firstNonEmptyRung(role, decodedKey, elements)
 }
 
 function firstNonEmptyRung(
@@ -134,5 +137,6 @@ function firstNonEmptyRung(
   if (rung2.length > 0) return rung2
 
   // Rung 3: normalized-substring.
+  if (nameNormalized === '') return []
   return elements.filter((element) => element.nameNormalized.includes(nameNormalized))
 }

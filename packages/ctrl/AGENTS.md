@@ -281,6 +281,9 @@ adapters share.
   with the name read as the body of a JSON string. The main entry exports
   that decoder, `decodedStatedName` in `src/grounding/stated-name.ts`.
   A match as stated and a pre-normalized key never trigger decoding.
+  A name with nothing to compare skips the substring step, a decoded
+  spelling with an empty key is skipped entirely, and a name stated
+  empty can still match an unnamed element at either exact step.
   The decoded spelling is for comparison only. The core never echoes,
   records or logs it. A role alone filters directly. Text searches plain
   names, text and masked values by `contains` (ignoring case and folding

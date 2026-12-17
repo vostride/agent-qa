@@ -197,6 +197,23 @@ describe('the gate inside a dispatch', () => {
     expect(fake.calls).toStrictEqual([])
   })
 
+  it.each([
+    ['the tab escape', '\\t'],
+    ['white space', '   '],
+  ])('refuses a target alone when %s leaves nothing to compare', async (_, name) => {
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+    const screen = screenWith(button('e1', 'Continue'))
+
+    const refused = await session.dispatch(
+      act({ type: 'click', target: { role: 'button', name } }),
+      { decidedBy: 'agent-qa-loop', screen },
+    )
+
+    expect(refused).toMatchObject({ status: 'refused', reason: 'descriptor-unresolved' })
+    expect(fake.calls).toStrictEqual([])
+  })
+
   it('refuses an element action with neither a ref nor a target as invalid', async () => {
     const fake = makeFakeAdapter()
     const session = createCtrlSession(fake.adapter)

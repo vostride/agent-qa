@@ -212,6 +212,39 @@ describe('matchDescriptor — stated names', () => {
     expect(match({ descriptor, elements })).toEqual<MatchResult>({ kind: 'no-match' })
   })
 
+  it('matches neither a named nor an unnamed button when the name decodes to nothing', () => {
+    const descriptor = { role: 'button', name: '\\t' }
+    const named = button('e1', 'Continue')
+    for (const elements of [[named], [named, button('e2', '')]]) {
+      expect(match({ descriptor, elements })).toEqual<MatchResult>({ kind: 'no-match' })
+    }
+  })
+
+  it('matches no named button when white space leaves nothing to compare', () => {
+    const descriptor = { role: 'button', name: '   ' }
+    const elements = [button('e1', 'Continue'), button('e2', 'Cancel')]
+    expect(match({ descriptor, elements })).toEqual<MatchResult>({ kind: 'no-match' })
+  })
+
+  it('resolves a name stated empty to the unnamed button', () => {
+    const elements = [button('e1', 'Continue'), button('e2', '')]
+    for (const descriptor of [{ role: 'button', name: '' }, { name: '' }]) {
+      expect(match({ descriptor, elements })).toEqual<MatchResult>({
+        kind: 'resolved',
+        ref: asRef('e2'),
+      })
+    }
+  })
+
+  it('resolves a tab between words when the name states its escape', () => {
+    const descriptor = { role: 'button', name: 'Save\\tchanges' }
+    const elements = [button('e1', 'Save\tchanges')]
+    expect(match({ descriptor, elements })).toEqual<MatchResult>({
+      kind: 'resolved',
+      ref: asRef('e1'),
+    })
+  })
+
   it('keeps both candidates when a name as the tree prints it matches two buttons', () => {
     const descriptor = { name: AS_THE_TREE_PRINTS_IT }
     const elements = [button('e1', AS_THE_PAGE_SHOWS_IT), button('e2', AS_THE_PAGE_SHOWS_IT)]
