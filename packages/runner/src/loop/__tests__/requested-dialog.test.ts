@@ -162,6 +162,29 @@ describe('a dialog named by the verifier', () => {
     expect(judged.reason).toContain('was not accounted for')
   })
 
+  it('quotes the name in the reason for an unaccounted dialog', () => {
+    const judged = judgeDialogs([AS_THE_PAGE_SHOWS_IT], [])
+    expect(judged.reason).toBe(
+      'Unverified: open dialog "Delete \\"draft\\"?" was not accounted for',
+    )
+    expect(judged.evidence.openDialogs).toEqual([
+      { name: AS_THE_PAGE_SHOWS_IT, account: 'unaccounted' },
+    ])
+  })
+
+  it('quotes the name in the reason for a dialog that bears on a condition', () => {
+    const judged = judgeDialogs([AS_THE_PAGE_SHOWS_IT], [
+      { name: AS_THE_PAGE_SHOWS_IT, account: 'bears-on-condition' },
+    ])
+    expect(judged.reason).toBe('Not met: open dialog "Delete \\"draft\\"?" bears on a condition')
+  })
+
+  it('describes an unaccounted dialog with no name as unnamed', () => {
+    expect(judgeDialogs([''], []).reason).toBe(
+      'Unverified: an unnamed open dialog was not accounted for',
+    )
+  })
+
   it('ignores case and extra spaces after decoding a name stated as the tree prints it', () => {
     const judged = judgeDialog('DELETE   \\"Draft\\"?')
     expect(judged.evidence.openDialogs).toEqual([

@@ -9,7 +9,7 @@ import type {
   OpenDialogAccount,
   Platform,
 } from '@vostride/agent-qa-schema'
-import { compareSavedFile, decodedStatedName } from '@vostride/agent-qa-ctrl'
+import { compareSavedFile, decodedStatedName, quotedName } from '@vostride/agent-qa-ctrl'
 import type { Action } from '@vostride/agent-qa-schema'
 import { readLine, type RecordedAction, type RecordedRead } from './step-record.js'
 import type { ConditionJudgment, DialogAccount } from './types.js'
@@ -158,8 +158,8 @@ export function applyLimitGuard(
 }
 
 /**
- * The final screen's controls that report a minimum or maximum, one line each:
- * `<role> "<name>" [ref=…] value <now> (min <min>, max <max>)`.
+ * Each control on the final screen that reports a minimum or maximum gets one line.
+ * Its name, when present, prints as a JSON string between the role and the ref.
  */
 export function renderControlLimits(elements: readonly ElementInfo[]): string {
   const lines: string[] = []
@@ -170,7 +170,7 @@ export function renderControlLimits(elements: readonly ElementInfo[]): string {
       ...(valuemin !== undefined ? [`min ${valuemin}`] : []),
       ...(valuemax !== undefined ? [`max ${valuemax}`] : []),
     ].join(', ')
-    const name = element.name ? ` "${collapse(element.name)}"` : ''
+    const name = element.name ? ` ${quotedName(collapse(element.name))}` : ''
     lines.push(
       `${element.role}${name} [ref=${element.ref}] value ${valuenow ?? 'not reported'} (${limits})`,
     )
