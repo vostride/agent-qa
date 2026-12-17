@@ -39,30 +39,65 @@ planner rules 9 to 11 name no coordinate tool: an element with no ref is
 reached through a parent or sibling that has one, or the step ends as
 infeasible (`elementTargetingRules(platform)` in `src/loop/prompts.ts`).
 
-The web planner prompt holds `WEB_TREE_LEGEND`, as a block between the rules
-and the closing line, and `WEB_STATED_TARGET_PARAGRAPH`, both in
-`src/loop/prompts.ts`. The Android and iOS prompts hold neither, keep the
-shared `STATED_TARGET_PARAGRAPH`, and are held from `Rules:` to their end by
-two golden files (`android-planner-rules.txt` and `ios-planner-rules.txt` in
-`src/loop/__tests__/fixtures/`). `buildVerifierStableTier()` takes no argument
-and holds a block on reading a web screen state. `WEB_TREE_LEGEND` and the
-verifier's block on reading a web screen state (both in `src/loop/prompts.ts`)
-say that text inline markup splits, such as emphasis, code or a superscript,
-prints with a space at each split, and the verifier's block says to quote that
-text as printed, and to quote from one string at a time, since a plain quote
-that runs from one quoted string into the next, on the same line or the line
-after it, is not found. The judge's and the extractor's tiers
-(`src/loop/verifier.ts`), and the `capture: ai` prompt for a web screen, hold
-`WEB_SCREEN_MARKS_SENTENCE`. The verifier's two screen sources hold, beside the
-screen text, the plain strings ctrl's `plainTreeStrings` gives, imported from
-`@vostride/agent-qa-ctrl` directly; the citation search
-(`src/loop/requested-conditions.ts`) stays a substring search. The parts of a
-source are joined by the unit separator (`\u001f`) between two line breaks,
-which the search does not collapse (`screenSource` in `src/loop/prompts.ts`),
-so a quote that spans two parts is not found; inside the screen text a line
-break still collapses, so a quote may run across two of its lines. A regex
-capture (`src/variables/extractor.ts`) runs its pattern over the tree as
-observed.
+The web planner prompt includes `WEB_STATED_TARGET_PARAGRAPH` and puts
+`WEB_TREE_LEGEND` between the rules and the closing line. Both live in
+`src/loop/prompts.ts`. The Android and iOS prompts hold neither and use
+the shared `STATED_TARGET_PARAGRAPH`. In every planner prompt, rule 24
+(`observedDataRules`) is the last group in `buildRules`. It includes
+safety's `APP_OBSERVED_DATA_MEANING`. The two mobile goldens
+(`android-planner-rules.txt` and `ios-planner-rules.txt` in
+`src/loop/__tests__/fixtures/`) cover the prompts from `Rules:` to the
+end, including rule 24.
+
+Every screen a model reads goes through `framedScreen` in
+`src/loop/prompts.ts`. The planner's observation stays the second-to-last
+message. The verifier frames its two screens separately, with or
+without a step record. The judge and extractor use `observedScreen` in
+`src/loop/verifier.ts` to put the optional `URL:` line and tree inside
+the frame under `Observed screen:`. The `capture: ai` prompt frames its
+screen too. Headings stay outside, `Current page:` prints the raw URL
+inside, and empty screen text prints `(none)`. The frame expresses a
+posture. It tells the model to treat observations as data.
+
+`buildVerifierStableTier()` takes no argument. Its second line holds
+`APP_OBSERVED_DATA_MEANING`. The judge's and extractor's tiers in
+`src/loop/verifier.ts` and the `capture: ai` prompt use the same sentence.
+The judge and extractor also include `WEB_SCREEN_MARKS_SENTENCE`,
+as does `capture: ai` on web. That sentence, `WEB_TREE_LEGEND` and the
+verifier's block on reading a web screen in `src/loop/prompts.ts` say
+that names, page text and values are JSON strings. The legend and block
+explain that inline markup such as emphasis, code or a superscript splits
+text with a space at each split. The verifier asks for that text as
+printed and for plain quotes from one string at a time.
+A plain quote that crosses from a name into the next string fails to
+match even when both strings appear on the same line.
+
+Outside the tree, the verifier's two action lines (`verifierActionLine`
+and `actionLine`), the control limits, the open-dialog reason, the
+stale-binding element and the blocker all use ctrl's `quotedName`.
+The helper quotes the name on one line after any masking, whitespace
+collapse and name length limit the line applies. The stale-binding
+row goes through `webJson` after masking and cutting. The verifier's
+`applyDialogGuard` in `src/loop/condition-guards.ts` matches an account
+name as stated first. It tries `decodedStatedName` for a named dialog
+only if the dialog has no match and the account as stated matches no
+open dialog.
+
+`buildVerifierCitationSources` in `src/loop/prompts.ts` applies safety's
+`escapeAppObservedDataMarkers` to each part the prompt frames, so a
+citation can match the text as printed. No source includes the frame's
+own marker lines. Both screen sources include the plain strings and
+names from `plainTreeStrings`, imported directly from ctrl. The `action`
+source keeps each acted element's plain name as a separate part. Plain
+strings, plain names and the unframed `Action taken:` line keep the
+application's original markers. The substring search in
+`src/loop/requested-conditions.ts` collapses line breaks within screen
+text. It preserves the unit separator (`\u001f`) that sits between two
+line breaks in `SOURCE_PART_SEPARATOR`. A quote can span lines within
+the screen text but cannot span source parts.
+
+A regex capture (`src/variables/extractor.ts`) runs its pattern over the tree
+as observed.
 
 A suite's attempt loop is in the run shell, over consecutive members that
 share a fail-fast group and a lane, which run again from the first while the
