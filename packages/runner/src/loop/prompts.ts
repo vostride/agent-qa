@@ -622,7 +622,7 @@ export function captureServedPromptTurn(
   }
 }
 
-function framedScreen(text: string): string {
+export function framedScreen(text: string): string {
   return text.length > 0 ? wrapAppObservedData(text) : '(none)'
 }
 
