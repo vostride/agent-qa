@@ -129,7 +129,9 @@ adapters share.
   In `src/grounding/stated-target.ts`, `judgeStatedTarget` checks a name
   as stated. Only if it finds a mismatch does it retry the name with
   `decodedStatedName`. It drops the name reasons only if that spelling
-  agrees. The role and row checks stand. `renderTargetMismatch` quotes
+  agrees. A decoded spelling with no words leaves the mismatch standing
+  because it gives no second spelling to compare.
+  The role and row checks stand. `renderTargetMismatch` quotes
   names and rows with `webJson`.
   The session's `reportRefMiss` answers a ref miss a caller found by itself,
   naming the ref that missed. In agent-qa that is an Android or iOS adapter's

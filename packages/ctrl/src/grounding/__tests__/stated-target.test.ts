@@ -31,6 +31,14 @@ function reasons(stated: StatedTarget, observed: ElementInfo): TargetMismatchRea
 }
 
 describe('judgeStatedTarget', () => {
+  it.each([
+    ['the tab escape', '\\t'],
+    ['an escaped exclamation mark', '\\u0021'],
+  ])('keeps the mismatch when %s decodes to nothing comparable', (_, name) => {
+    const observed = element('button', 'Continue')
+    expect(reasons({ role: 'button', name }, observed)).toEqual(['name-no-shared-word'])
+  })
+
   it('agrees with a name starting with a tab stated as the tree prints it', () => {
     const observed = element('button', '\tOK')
     expect(judgeStatedTarget({ name: '\\tOK' }, observed, [observed])).toEqual({
