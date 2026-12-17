@@ -3,9 +3,13 @@
 import {
   SecretRedactor,
   SecretStore,
+  buildScreenState,
   buildSystemPrompt,
+  composeTurnMessages,
   literalSecretMarkerRefusal,
+  type StepContext,
 } from '@vostride/agent-qa-runner'
+import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
 import { createModel } from '@vostride/agent-qa-model'
 import type { ResolvedModelAuth } from '@vostride/agent-qa-model'
 import { describe, expect, it } from 'vitest'
@@ -106,6 +110,52 @@ describe('a run-shaped model masks declared values', () => {
     )
     expect(JSON.stringify(captured())).not.toContain(fileSecret)
   })
+})
+
+describe("a declared value inside a button's name", () => {
+  it.each(['web', 'android'] as const)(
+    'sends the %s observation to the provider with the value masked inside the frame',
+    async (platform) => {
+      const value = 'orchard"sample\\sprout'
+      const escaped = JSON.stringify(value).slice(1, -1)
+      const redactor = new SecretRedactor(new SecretStore({ LABEL: value }))
+      const { captured, model } = createCapturingModel((text) => redactor.redactString(text))
+      const context: StepContext = {
+        stepInstruction: 'Open the item',
+        testName: 'Item details',
+        previousSteps: [],
+        plannerModel: model,
+        verifierModel: model,
+      }
+      const { state } = buildScreenState({
+        platform,
+        nodes: [{ role: 'button', name: `Open ${value}` }],
+        viewport: { width: 390, height: 844 },
+        scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+        coordSpace: 'viewport',
+        timestamp: 1700000000000,
+      })
+      const observation = composeTurnMessages(context, state).at(-2)?.content
+      if (typeof observation !== 'string') throw new Error('Expected a text observation')
+      expect(observation.includes(escaped)).toBe(true)
+      expect(observation.includes(value)).toBe(false)
+
+      await model.doGenerate(promptRequest(observation))
+
+      const request = captured()
+      const lines = capturedUserText(request).split('\n')
+      const open = lines.indexOf(APP_OBSERVED_DATA_OPEN)
+      const button = lines.indexOf('- button "Open [secret:LABEL]" [ref=e1]')
+      expect(open).toBeGreaterThanOrEqual(0)
+      expect(button).toBeGreaterThan(open)
+      expect(lines.indexOf(APP_OBSERVED_DATA_CLOSE)).toBeGreaterThan(button)
+
+      const serialized = JSON.stringify(request)
+      expect(serialized.includes(value)).toBe(false)
+      expect(serialized.includes(escaped)).toBe(false)
+      expect(serialized.includes(JSON.stringify(escaped).slice(1, -1))).toBe(false)
+    },
+  )
 })
 
 type CapturedPrompt = CapturedCallOptions['prompt']
