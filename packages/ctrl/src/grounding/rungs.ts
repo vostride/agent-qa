@@ -1,7 +1,7 @@
 // Records one attempt per rung run and appends `visual:skipped` when no visual rung ran.
 
 import { matchDescriptor } from './matcher.js'
-import type { DescriptorInput, MatchResult, PriorContext } from './matcher.js'
+import type { DescriptorInput, MatchResult, NameAsShown, PriorContext } from './matcher.js'
 import type { ElementInfo, GroundingAttempt, Ref } from '@vostride/agent-qa-schema'
 
 // The ref rung validates `committedRef`; the tree-search and visual rungs resolve `descriptor`.
@@ -11,6 +11,7 @@ export interface RungRequest {
   elements: readonly ElementInfo[]
   refMap: Record<Ref, unknown>
   prior?: PriorContext
+  nameAsShown?: NameAsShown
 }
 
 /** A rung's outcome mirrors the matcher's discriminated result kinds. */
@@ -45,7 +46,12 @@ export const treeSearchRung: GroundingRung = {
   stage: 'tree-search',
   run(req) {
     if (req.descriptor === undefined) return { kind: 'no-match' }
-    return matchDescriptor({ descriptor: req.descriptor, elements: req.elements, prior: req.prior })
+    return matchDescriptor({
+      descriptor: req.descriptor,
+      elements: req.elements,
+      prior: req.prior,
+      nameAsShown: req.nameAsShown,
+    })
   },
 }
 

@@ -1,11 +1,15 @@
 // Names are opaque match keys; two or more survivors stay ambiguous, never a pick.
 // Only when every rung misses a raw name as stated do we try its decoded spelling.
+// If both miss, we try them in the same order against names as the caller showed them.
 // An empty key can match only an exact name as stated, never a substring or a decoded spelling.
 
 import { normalizeAccessibleName } from '@vostride/agent-qa-schema'
 import type { ElementInfo, Ref } from '@vostride/agent-qa-schema'
+import { oneLineName } from '../screen-builder.js'
 import { decodedStatedName } from './stated-name.js'
 import { structureOf, type ElementStructure } from './structure.js'
+
+export type NameAsShown = (name: string) => string
 
 // A pre-normalized `nameNormalized` passes untouched, so a legitimate trailing digit survives.
 export interface DescriptorInput {
@@ -30,6 +34,7 @@ export interface DescriptorMatchInput {
   descriptor: DescriptorInput
   elements: readonly ElementInfo[]
   prior?: PriorContext
+  nameAsShown?: NameAsShown
 }
 
 /**
@@ -69,7 +74,7 @@ export function matchDescriptor(input: DescriptorMatchInput): MatchResult {
   if (nameNormalized === undefined) return { kind: 'rejected', reason: 'name-missing' }
   if (descriptor.near !== undefined) return { kind: 'rejected', reason: 'near-unsupported' }
 
-  const survivors = rungForStatedName(descriptor, nameNormalized, elements)
+  const survivors = rungForStatedName(descriptor, nameNormalized, elements, input.nameAsShown)
   if (survivors.length === 0) return { kind: 'no-match' }
 
   // No position selects; a sole survivor with no ref is no match.
@@ -108,6 +113,7 @@ export function rungForStatedName(
   descriptor: DescriptorInput,
   nameNormalized: string,
   elements: readonly ElementInfo[],
+  nameAsShown?: NameAsShown,
 ): ElementInfo[] {
   const { role, name } = descriptor
   const stated = firstNonEmptyRung(role, nameNormalized, elements)
@@ -115,28 +121,38 @@ export function rungForStatedName(
     return stated
   }
   const decoded = decodedStatedName(name)
-  if (decoded === undefined) return stated
-  const decodedKey = normalizeAccessibleName(decoded)
-  if (decodedKey === '') return stated
-  return firstNonEmptyRung(role, decodedKey, elements)
+  const decodedKey = decoded === undefined ? undefined : normalizeAccessibleName(decoded)
+  const decodedMatches = decodedKey ? firstNonEmptyRung(role, decodedKey, elements) : stated
+  if (decodedMatches.length > 0 || nameAsShown === undefined) return decodedMatches
+
+  const shownKeys = elements.map((element) =>
+    normalizeAccessibleName(nameAsShown(oneLineName(element.name))),
+  )
+  const shown = firstNonEmptyRung(role, nameNormalized, elements, shownKeys)
+  if (shown.length > 0 || !decodedKey) return shown
+  return firstNonEmptyRung(role, decodedKey, elements, shownKeys)
 }
 
 function firstNonEmptyRung(
   role: string | undefined,
   nameNormalized: string,
   elements: readonly ElementInfo[],
+  shownKeys?: readonly string[],
 ): ElementInfo[] {
+  const keyOf = (element: ElementInfo, index: number) =>
+    shownKeys?.[index] ?? element.nameNormalized
+
   // Rung 1: role + nameNormalized exact.
   const rung1 = elements.filter(
-    (element) => element.role === role && element.nameNormalized === nameNormalized,
+    (element, index) => element.role === role && keyOf(element, index) === nameNormalized,
   )
   if (rung1.length > 0) return rung1
 
   // Rung 2: nameNormalized exact (role ignored).
-  const rung2 = elements.filter((element) => element.nameNormalized === nameNormalized)
+  const rung2 = elements.filter((element, index) => keyOf(element, index) === nameNormalized)
   if (rung2.length > 0) return rung2
 
   // Rung 3: normalized-substring.
   if (nameNormalized === '') return []
-  return elements.filter((element) => element.nameNormalized.includes(nameNormalized))
+  return elements.filter((element, index) => keyOf(element, index).includes(nameNormalized))
 }

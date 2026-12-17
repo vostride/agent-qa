@@ -291,7 +291,7 @@ function treeHeader(elements: readonly ElementInfo[], metadata: ScreenStateMetad
   return `[Viewport: ${metadata.viewportWidth}x${metadata.viewportHeight}] [${elements.length} elements]`
 }
 
-function oneLineName(name: string): string {
+export function oneLineName(name: string): string {
   return name.replace(LINE_BREAKS, ' ')
 }
 

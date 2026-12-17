@@ -62,6 +62,7 @@ export function groundBeforeDispatch(
     toolName: action.type,
     action: action as unknown as Record<string, unknown>,
     screenState: screen,
+    options: { nameAsShown: context.nameAsShown },
   })
   if (!gate.ok) {
     const error = mask(gate.error.message)
