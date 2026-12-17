@@ -1,5 +1,7 @@
 import {
   BINDING_LANES,
+  quotedName,
+  webJson,
   type BindingLane,
   type BindingProposal,
   type CtrlStaleRefCause,
@@ -94,11 +96,14 @@ function named(entries: readonly { lane: string; ref: string }[]): string {
   return entries.map(({ lane, ref }) => `${lane} ${ref}`).join(' and ')
 }
 
-function observedLine(lane: StaleBindingLane): string | undefined {
+function observedLine(
+  lane: StaleBindingLane,
+  mask: (value: string) => string,
+): string | undefined {
   if (lane.element === undefined) return undefined
   const { role, name, row } = lane.element
-  const inRow = row !== undefined ? `, in row "${row.slice(0, ROW_LIMIT)}"` : ''
-  return `${lane.lane} ${lane.ref}: ${role} "${name}"${inRow}`
+  const inRow = row !== undefined ? `, in row ${webJson(mask(row).slice(0, ROW_LIMIT))}` : ''
+  return `${lane.lane} ${lane.ref}: ${mask(role)} ${quotedName(mask(name))}${inRow}`
 }
 
 // Never under the failure heading: the same action on a proposed ref is a valid choice.
@@ -109,10 +114,12 @@ export function renderStaleBindingBlock(input: StaleBindingBlockInput): string {
     'THE TARGET CHANGED BEFORE THE ACTION WAS SENT. Nothing was sent.',
     `Sub-action ${subActionNumber} named ${named(lanes)}. ${whyRefused(cause, several)}`,
   ]
-  const observed = lanes.map(observedLine).filter((line): line is string => line !== undefined)
+  const observed = lanes
+    .map((lane) => observedLine(lane, mask))
+    .filter((line): line is string => line !== undefined)
   if (observed.length > 0) {
     lines.push(several ? 'The elements as they were observed:' : 'The element as it was observed:')
-    lines.push(wrapAppObservedData(mask(observed.join('\n'))))
+    lines.push(wrapAppObservedData(observed.join('\n')))
   }
   lines.push(`Planned action: ${JSON.stringify(action)}`)
 
