@@ -118,7 +118,7 @@ export function rungForStatedName(
   return firstNonEmptyRung(role, normalizeAccessibleName(decoded), elements)
 }
 
-export function firstNonEmptyRung(
+function firstNonEmptyRung(
   role: string | undefined,
   nameNormalized: string,
   elements: readonly ElementInfo[],
