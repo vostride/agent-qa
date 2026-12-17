@@ -1,7 +1,7 @@
 // The one chokepoint that turns a planned action into a ref; adapters never ground.
 
 import { matchDescriptor } from './matcher.js'
-import type { DescriptorInput, MatchResult } from './matcher.js'
+import type { DescriptorInput, MatchResult, NameAsShown } from './matcher.js'
 import { assembleLadder, runLadder } from './rungs.js'
 import type { GroundingRung, RungRequest } from './rungs.js'
 import { GroundingError, groundingError } from '../tools/errors.js'
@@ -26,6 +26,7 @@ export interface GateOptions {
   prior?: ElementInfo
   /** The observation the prior element belongs to (its parent chain is walked). */
   priorElements?: readonly ElementInfo[]
+  nameAsShown?: NameAsShown
 }
 
 /** The gate's input: the tool name, the emission-shape action, the fresh screen, options. */
@@ -240,7 +241,11 @@ export function groundActionPlan(input: GroundActionPlanInput): GateResult {
     // (2) descriptor lane: name/near pre-validation, then the tree-search(+visual) ladder.
     const target = draft[group.targetKey]
     const descriptor = toDescriptorInput(target)
-    const preflight = matchDescriptor({ descriptor, elements: screenState.elements })
+    const preflight = matchDescriptor({
+      descriptor,
+      elements: screenState.elements,
+      nameAsShown: options.nameAsShown,
+    })
     if (preflight.kind === 'rejected') {
       const problem = preflight.reason === 'name-missing' ? 'name-missing' : 'near-unsupported'
       return fail(groundingError.descriptorInvalid(toolName, problem), attempts)
@@ -255,6 +260,7 @@ export function groundActionPlan(input: GroundActionPlanInput): GateResult {
       elements: screenState.elements,
       refMap: screenState.refMap as Record<Ref, unknown>,
       prior,
+      nameAsShown: options.nameAsShown,
     }
     const outcome = runLadder(descriptorLadder(options), request)
     attempts.push(...outcome.attempts)

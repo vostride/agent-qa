@@ -14,6 +14,7 @@ import type { ObservedFrameFacts, WindowMeasurements } from '../adapter/platform
 import type { AssertValueResult } from '../compound/assert-value.js'
 import type { UniqueValueGenerator } from '../compound/dispatch-mint.js'
 import type { BindingProposal } from '../grounding/binding-proposal.js'
+import type { NameAsShown } from '../grounding/matcher.js'
 import type { StatedTargets } from '../grounding/stated-target.js'
 import type { CtrlLoaded, CtrlNotLoaded } from '../reads/coverage.js'
 import type { SecretRedactorPort, SecretResolver } from '../secrets.js'
@@ -169,6 +170,8 @@ export interface CtrlDispatchContext {
   // state is judged on; absent, the first three run on the session's latest observation and the
   // desired state is not judged.
   screen?: ScreenState
+  // Absent, a name is compared as stated and decoded only.
+  nameAsShown?: NameAsShown
   // Absent, only a target the action still carries is judged.
   statedTargets?: StatedTargets
   // Absent, nothing is debited.

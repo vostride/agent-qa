@@ -122,6 +122,56 @@ describe('the gate inside a dispatch', () => {
     expect(fake.executed.map(({ action }) => action)).toStrictEqual([{ type: 'click', ref: 'e2' }])
   })
 
+  describe('a target alone with a name the caller rewrites', () => {
+    const nameAsShown = (name: string) => name.replaceAll('<end>', '<end, shown>')
+    const screen = screenWith(button('e1', 'Cancel'), button('e2', 'Pay <end>'))
+    const target = { role: 'button', name: 'Pay <end, shown>' }
+
+    it('sends the matching ref for a name stated as the caller showed it', async () => {
+      const fake = makeFakeAdapter()
+      const session = createCtrlSession(fake.adapter)
+
+      const sent = await session.dispatch(act({ type: 'click', target }), {
+        decidedBy: 'agent-qa-loop',
+        screen,
+        nameAsShown,
+      })
+
+      expect(sent).toStrictEqual({ status: 'dispatched', ...loop, result: { success: true } })
+      expect(fake.executed.map(({ action }) => action)).toStrictEqual([
+        { type: 'click', ref: 'e2' },
+      ])
+    })
+
+    it('refuses the shown spelling when the caller supplies no rewrite', async () => {
+      const fake = makeFakeAdapter()
+      const session = createCtrlSession(fake.adapter)
+
+      const refused = await session.dispatch(act({ type: 'click', target }), {
+        decidedBy: 'agent-qa-loop',
+        screen,
+      })
+
+      expect(refused).toMatchObject({ status: 'refused', reason: 'descriptor-unresolved' })
+      expect(fake.calls).toStrictEqual([])
+    })
+
+    it('sends the same ref for the name as the app wrote it', async () => {
+      const fake = makeFakeAdapter()
+      const session = createCtrlSession(fake.adapter)
+
+      const sent = await session.dispatch(
+        act({ type: 'click', target: { role: 'button', name: 'Pay <end>' } }),
+        { decidedBy: 'agent-qa-loop', screen, nameAsShown },
+      )
+
+      expect(sent).toStrictEqual({ status: 'dispatched', ...loop, result: { success: true } })
+      expect(fake.executed.map(({ action }) => action)).toStrictEqual([
+        { type: 'click', ref: 'e2' },
+      ])
+    })
+  })
+
   it('refuses a target that names two elements as ambiguous, with the count', async () => {
     const fake = makeFakeAdapter()
     const meter = countingMeter()
