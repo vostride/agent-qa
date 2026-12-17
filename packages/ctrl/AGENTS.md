@@ -8,15 +8,17 @@ adapters share.
 
 - It imports no model package (`ai`, `@ai-sdk/*`, `@vostride/agent-qa-model`),
   in sources or tests, and never calls a model provider. Its dependencies are
-  `@vostride/agent-qa-schema` and `zod`.
+  `@vostride/agent-qa-schema` and `zod`. The core writes no frame or marker.
+  Safety owns both and the sentence that explains the frame's posture.
+  The core cannot import safety because safety imports `ai`.
 - The package has three entries: the main entry, `./adapter` and `./testing`.
 - The main entry holds key conversion, the tool registry with the bare action
   schemas and the grounding error, the storage-state port, the screen builder
-  (`buildScreenState`, `renderScreenTree`, `plainTreeStrings`,
-  `stampCaptureMode`), the observation mask (`maskObservedValues`,
-  `maskObservedTree`), deterministic
-  grounding (the matcher, the gate `groundActionPlan`, row text, strict match,
-  the stated-target check and the binding proposal), the pure compound helpers
+  (`buildScreenState`, `renderScreenTree`, `plainTreeStrings`, `quotedName`,
+  `webJson`, `stampCaptureMode`), the observation mask (`maskObservedValues`,
+  `maskObservedTree`), deterministic grounding (the matcher, the gate
+  `groundActionPlan`, `decodedStatedName`, row text, strict match, the
+  stated-target check and the binding proposal), the pure compound helpers
   in `src/compound/` (the action metadata readers, fill re-read, desired state,
   the scroll loops, app-name resolution, the value mints, value assertions and
   saved-file comparison), `settle`, the abort and timeout helpers
@@ -42,9 +44,10 @@ adapters share.
   barrel, picks by the state's platform: the web grammar for a web state, the
   other for any other. The web grammar is never chosen by which fields an
   element carries. `buildScreenState` sets a state's tree with it.
-  A web line keeps the head every platform has (role, name, ref tag and box)
-  and then prints, in one fixed order: `[disabled]` and `[offscreen]`; the
-  checked and selected marks; `[editable]`; why the element has no ref
+  A web line starts with the same fields as on every platform (role,
+  name as a JSON string, ref tag and box). It then prints, in order,
+  `[disabled]` and `[offscreen]`, the checked and selected marks,
+  `[editable]` and the reason the element has no ref
   (`[no ref: zero size]`, `[no ref: no pointer input]` or a bare `[no ref]`);
   the expanded and pressed marks; `[focused]`, `[invalid]`, a heading's
   `[level=N]` and `[modal]` for a modal dialog; a link's `url:`, a
@@ -56,11 +59,17 @@ adapters share.
   `[pressed=mixed]` stands in place of a mixed flag. A no-ref reason that
   `NoRefReason` does not name, as a state read back from a store can carry,
   prints the bare `[no ref]` (`webLineMarks` in `src/screen-builder.ts`).
-  In a web tree every string a page wrote prints as a JSON string through one
-  quoting helper, and agent-qa's own words print bare; a limit prints bare only
-  when it is a plain number. `plainTreeStrings(state)` returns the plain form
-  of each string a state's tree prints as a JSON string, in print order. Names
-  keep their raw form inside double quotes, with their line breaks collapsed.
+  On every platform `lineHead` in `src/screen-builder.ts` collapses line
+  breaks in a name to one space and prints the name as a JSON string.
+  After that collapse, `webJson` escapes only double quotes, backslashes,
+  C0 control characters, unpaired surrogates and U+0085. Android and iOS
+  use `webJson` for names and `JSON.stringify` for row text. Web uses
+  `webJson` for names and other page strings. The words agent-qa adds
+  print bare. A limit prints bare only when it is a plain number.
+  `quotedName(name)` prints a name outside the tree as the tree does.
+  `plainTreeStrings(state)` returns the plain strings in print order,
+  with the collapsed name first on its element's line. An empty name
+  contributes no string to the line or the list.
   Page text: a run with no owner prints as a `- text "…"` line in place,
   before the element it comes before; a run whose owner is neither a row
   container nor an element with no child elements prints as a text line one
@@ -114,10 +123,14 @@ adapters share.
   `descriptor-ambiguous`, `descriptor-unresolved`,
   `coordinates-out-of-bounds`), the stated-target check's `target-mismatch`
   and the coordinate rule's come back `refused` with no fresh observation,
-  and none of them is debited. On a web screen the stated-target check does
-  not read a field's value as its name, since the tree prints the value apart
-  from the name; on Android and iOS it does (`judgeStatedTargets` in
-  `src/session/grounding.ts`).
+  and none of them is debited. `judgeStatedTargets` in
+  `src/session/grounding.ts` reads a field's value as its name on Android
+  and iOS. On web the check keeps them separate, as the tree does.
+  In `src/grounding/stated-target.ts`, `judgeStatedTarget` checks a name
+  as stated. Only if it finds a mismatch does it retry the name with
+  `decodedStatedName`. It drops the name reasons only if that spelling
+  agrees. The role and row checks stand. `renderTargetMismatch` quotes
+  names and rows with `webJson`.
   The session's `reportRefMiss` answers a ref miss a caller found by itself,
   naming the ref that missed. In agent-qa that is an Android or iOS adapter's
   error text (`Unknown ref "…"`, `resolved to N elements`), which the loop
@@ -261,8 +274,15 @@ adapters share.
   the full tree. `src/reads/read.ts` returns the original lines with boxes
   for a subtree by ref or a run by handle.
 - `src/reads/find.ts` searches the whole observation or a subtree, including
-  content a view collapsed. A name uses the grounding matcher's ladder with
-  an optional role. A role alone filters directly. Text searches plain
+  content a view collapsed. A name with an optional role uses the same
+  ladder as descriptor grounding. `rungForStatedName` in
+  `src/grounding/matcher.ts` tries every rung with the name as stated
+  until one matches. Only if all miss for a raw name does it try again
+  with the name read as the body of a JSON string. The main entry exports
+  that decoder, `decodedStatedName` in `src/grounding/stated-name.ts`.
+  A match as stated and a pre-normalized key never trigger decoding.
+  The decoded spelling is for comparison only. The core never echoes,
+  records or logs it. A role alone filters directly. Text searches plain
   names, text and masked values by `contains` (ignoring case and folding
   whitespace) or `exact`. It compiles no pattern and computes no row text.
   Each match includes its line, its containers' lines and viewport placement.

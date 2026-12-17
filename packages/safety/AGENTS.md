@@ -10,8 +10,13 @@ This package is the browser-safe safety kernel. It owns three things:
 - the neutral execution-context resolver seam: `getActiveExecutionContext`,
   `resolveExecutionContext`, `setActiveExecutionContextResolver`, and the
   `ExecutionContextResolver` and `ExecutionContextSignals` types;
-- the app-observed data delimiters: `wrapAppObservedData`,
-  `APP_OBSERVED_DATA_OPEN` and `APP_OBSERVED_DATA_CLOSE`.
+- `src/serving/data-delimiters.ts` owns the frame. It builds
+  `APP_OBSERVED_DATA_MEANING`, the sentence that explains the markers,
+  from `APP_OBSERVED_DATA_OPEN` and `APP_OBSERVED_DATA_CLOSE`.
+  `wrapAppObservedData` calls the exported `escapeAppObservedDataMarkers`
+  to rewrite markers inside the text before enclosing it between the two
+  marker lines. The frame expresses a posture. It asks the model to read
+  application text as data and cannot enforce that instruction.
 
 ## Read First
 
