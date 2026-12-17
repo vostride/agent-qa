@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
 import { generateSuiteId, generateTestId } from '@vostride/agent-qa-ids'
+import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
 import { chromium } from 'playwright-core'
 import {
   RETRIEVAL_TRACE_SCHEMA_VERSION,
@@ -328,6 +329,7 @@ function finalScreenCitation(prompt: string): { source: string; quote: string } 
   const line = at < 0
     ? undefined
     : prompt.slice(at + header.length).split('\n')
+      .filter((text) => text !== APP_OBSERVED_DATA_OPEN && text !== APP_OBSERVED_DATA_CLOSE)
       .map((text) => text.trim().replace(/^- /, ''))
       .find((text) => text.replace(/\s/g, '').length >= 3)
   return line === undefined
