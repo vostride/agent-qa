@@ -105,8 +105,15 @@ a citation to a single action or evidence line.
 `applyVisualGuard` in `src/loop/condition-guards.ts` use that line to
 match a found citation to a read. The saved path's report marks in
 `src/loop/index.ts` use the same line to match the recorded quote, so a
-rerun reads a cited report live. The reason for a narrowed assertion keeps
-the earlier read's masked line from the request before framing.
+rerun reads a cited report live. When a met condition cites the `read`
+source and the runner cannot find the quote, the saved path ends before
+the first report of the step, so a rerun reads the reports live and the
+verdict stays as the judge decided it. A whole line copied from the request
+can miss because the `read` source omits the planner's expectation from an
+`assertValue` read unless it passed with `equals` or `contains`, and records
+an `assertAI` judged false as `judged false` without its claim.
+The reason for a narrowed assertion keeps the earlier read's masked line
+from the request before framing.
 Both screen sources include the plain strings and names from
 `plainTreeStrings`, imported directly from ctrl. For a step record the
 `action` source takes `actionNames` from `renderCitationRecord`, one plain
