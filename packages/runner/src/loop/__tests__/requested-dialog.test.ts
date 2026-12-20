@@ -3,7 +3,9 @@
 import { describe, expect, it } from 'vitest'
 import { asRef } from '@vostride/agent-qa-schema'
 import type { ElementInfo } from '@vostride/agent-qa-schema'
-import { buildVerifierStableTier } from '../prompts.js'
+import { buildScreenState } from '@vostride/agent-qa-ctrl'
+import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
+import { buildVerificationPrompt, buildVerifierStableTier } from '../prompts.js'
 import { judgeConditions } from '../requested-conditions.js'
 import type { CitationSources } from '../requested-conditions.js'
 import type { VerificationResult } from '../types.js'
@@ -135,6 +137,76 @@ describe('a dialog named by the verifier', () => {
   function judgeDialog(stated: string, name = AS_THE_PAGE_SHOWS_IT) {
     return judgeDialogs([name], [{ name: stated, account: 'requested' }])
   }
+
+  function dialogInPrompt(name: string) {
+    const screen = {
+      platform: 'web',
+      viewport: { width: 390, height: 844 },
+      scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+      coordSpace: 'viewport',
+      timestamp: 1700000000000,
+    } as const
+    const before = buildScreenState({ ...screen, nodes: [{ role: 'button', name: 'Delete' }] })
+    const after = buildScreenState({ ...screen, nodes: [{ role: 'dialog', name }] })
+    const prompt = buildVerificationPrompt(
+      'Open the delete confirmation',
+      before.state,
+      after.state,
+      { type: 'click', ref: asRef('e1') },
+    )
+    const finalScreen = prompt.split('Screen AFTER action:')[1]
+    const printed = finalScreen?.match(/- dialog "(.*)" \[ref=/)?.[1]
+    if (!printed) throw new Error('Missing dialog on the final screen')
+    expect(printed).not.toBe(name)
+    return printed
+  }
+
+  it.each([
+    { label: 'opening marker', name: `Delete ${APP_OBSERVED_DATA_OPEN}` },
+    { label: 'closing marker', name: `Delete ${APP_OBSERVED_DATA_CLOSE}` },
+    { label: 'quotes and a marker', name: `Delete "draft" ${APP_OBSERVED_DATA_CLOSE}` },
+  ])('accounts for a dialog named as the frame printed it ($label)', ({ name }) => {
+    const judged = judgeDialog(dialogInPrompt(name), name)
+    expect(judged.evidence.openDialogs).toEqual([{ name, account: 'requested' }])
+    expect(judged.reason).toBe('')
+    expect(judged.pass).toBe(true)
+  })
+
+  it('gives the account to the dialog literally named as the frame printed it', () => {
+    const name = `Delete ${APP_OBSERVED_DATA_CLOSE}`
+    const literal = dialogInPrompt(name)
+    const judged = judgeDialogs([name, literal], [{ name: literal, account: 'requested' }])
+    expect(judged.evidence.openDialogs).toEqual([
+      { name, account: 'unaccounted' },
+      { name: literal, account: 'requested' },
+    ])
+    expect(judged.pass).toBe(false)
+  })
+
+  it('prefers a decoded account over an earlier name as the frame printed it', () => {
+    const name = `Delete "draft" ${APP_OBSERVED_DATA_CLOSE}`
+    const judged = judgeDialogs([name], [
+      { name: dialogInPrompt(name), account: 'requested' },
+      { name: JSON.stringify(name).slice(1, -1), account: 'bears-on-condition' },
+    ])
+    expect(judged.evidence.openDialogs).toEqual([{ name, account: 'bears-on-condition' }])
+    expect(judged.pass).toBe(false)
+  })
+
+  it('accounts for a dialog named with the original marker', () => {
+    const name = `Delete ${APP_OBSERVED_DATA_OPEN}`
+    const judged = judgeDialog(name, name)
+    expect(judged.evidence.openDialogs).toEqual([{ name, account: 'requested' }])
+    expect(judged.pass).toBe(true)
+  })
+
+  it('leaves a dialog unaccounted when another is named as the frame printed it', () => {
+    const name = `Delete ${APP_OBSERVED_DATA_CLOSE}`
+    const judged = judgeDialog(dialogInPrompt(`Save ${APP_OBSERVED_DATA_CLOSE}`), name)
+    expect(judged.evidence.openDialogs).toEqual([{ name, account: 'unaccounted' }])
+    expect(judged.reason).toContain('was not accounted for')
+    expect(judged.pass).toBe(false)
+  })
 
   it('accounts for a dialog when the verifier states its name as the tree prints it', () => {
     const judged = judgeDialog(AS_THE_TREE_PRINTS_IT)
