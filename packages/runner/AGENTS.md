@@ -21,7 +21,11 @@ second time.
 
 The loop builds no gate or stated-target refusal of its own. It reads the pure
 gate for its own record on a cached replay and on an out-of-turn plan that
-carries a target. It hands the turn's dispatch the screen it planned on, its
+carries a target. The loop passes safety's `escapeAppObservedDataMarkers`
+as `nameAsShown` to every dispatch and to the gate it reads for its record.
+The planner's in-turn gate takes it too. If the name as stated and the
+decoded name both miss, a name stated as the frame printed it can still
+ground. The loop hands the turn's dispatch the screen it planned on, its
 stated targets, the id of the observation it planned on and a transform
 (`src/loop/input-transform.ts`), and records what `dispatch` returns. It calls
 `reportRefMiss` only for a failed result whose error holds one of the two
