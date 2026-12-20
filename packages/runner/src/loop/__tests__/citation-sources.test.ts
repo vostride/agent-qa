@@ -123,13 +123,13 @@ function judgeOn(
   })
 }
 
-function recordRequest(stepText: string, stepRecord: VerifierStepRecord) {
+function recordRequest(stepText: string, stepRecord: VerifierStepRecord, final = FINAL) {
   const { startScreen, actions } = stepRecord
   const last = actions.at(-1)!.action
   const prompt = buildVerificationPrompt(
     stepText,
     startScreen,
-    FINAL,
+    final,
     last,
     false,
     undefined,
@@ -138,10 +138,10 @@ function recordRequest(stepText: string, stepRecord: VerifierStepRecord) {
     undefined,
     stepRecord,
   )
-  const sources = buildVerifierCitationSources(startScreen, FINAL, last, undefined, stepRecord)
+  const sources = buildVerifierCitationSources(startScreen, final, last, undefined, stepRecord)
   const guards: ConditionGuardFacts = {
-    finalElements: FINAL.elements,
-    platform: FINAL.platform,
+    finalElements: final.elements,
+    platform: final.platform,
     imageAttached: false,
     record: stepRecord,
   }
@@ -172,6 +172,15 @@ function expectMissing(result: ReturnType<typeof judge>, source: CitationSource)
       ],
     },
   })
+}
+
+function expectFound(result: ReturnType<typeof judge>, source: CitationSource) {
+  expectCitable(result)
+  expect(result.evidence.conditions[0].citations).toMatchObject([{ source, found: true }])
+}
+
+function plainNameOn(line: string): string {
+  return JSON.parse(line.match(/"(?:\\.|[^"\\])*"/)![0]) as string
 }
 
 function expectNotCitable(result: ReturnType<typeof judge>): void {
@@ -384,6 +393,41 @@ describe('a name cited plainly or as printed', () => {
   function click(index: number, name: string) {
     return action(index, { action: CLICK, element: { role: 'button', name }, outcome: 'success' })
   }
+
+  it('finds the printed button line but rejects a plain name that holds the separator', () => {
+    const final = buttonScreen('Pay\u001fnow')
+    const { prompt, cite } = recordRequest(STEP, FILL_RECORD, final)
+    const line = prompt.split('\n').find((text) => text.startsWith('- button '))!
+    expect(line).toContain('\\u001f')
+    const plain = plainNameOn(line)
+    expectFound(cite('final-screen', line), 'final-screen')
+    expectMissing(cite('final-screen', plain), 'final-screen')
+  })
+
+  it('rejects a quote from the last action line into the first read in either source', () => {
+    const report = action(1, {
+      action: { type: 'reportValue', value: 'Ready' },
+      outcome: 'success',
+    })
+    const read: RecordedRead = { index: 1, kind: 'reportValue', text: '"Ready"' }
+    const { prompt, cite } = recordRequest(STEP, record([report, click(2, 'Open')], [read]))
+    const lines = prompt.split('\n')
+    const last = lines.find((line) => line.startsWith('2. '))!
+    const first = lines.find((line) => line.startsWith('read 1:'))!
+    expectFound(cite('action', last), 'action')
+    expectFound(cite('read', first), 'read')
+    for (const source of ['action', 'read'] as const) {
+      expectMissing(cite(source, `${last}\n${first}`), source)
+    }
+  })
+
+  it('finds two consecutive action lines in a single quote', () => {
+    const { prompt, cite } = recordRequest(STEP, record([click(1, 'Open'), click(2, 'Done')]))
+    const lines = prompt.split('\n').filter((line) => /^\d+\. click /.test(line))
+    expect(lines).toHaveLength(2)
+    expect(prompt).toContain(lines.join('\n'))
+    expectFound(cite('action', lines.join('\n')), 'action')
+  })
 
   function longStep() {
     const names = new Map([
@@ -858,6 +902,14 @@ describe('citations when the application prints a data marker', () => {
           expectMissing(cite('read', lines.join(joiner)), 'read')
         })
 
+        it.each([
+          ['line breaks', '\n\u001f\n'],
+          ['spaces', ' \u001f '],
+        ])('rejects a quote across two reads that holds the separator between %s', (_, joiner) => {
+          const { lines, cite } = pair()
+          expectMissing(cite('read', lines.join(joiner)), 'read')
+        })
+
         it('checks a whole line, its prefix and both reads cited separately', () => {
           const { lines, cite } = pair()
           const prefix = lines[0].split(' ').slice(0, 3).join(' ')
@@ -873,7 +925,54 @@ describe('citations when the application prints a data marker', () => {
         })
       })
     }
+
+    describe(`two carried values (${label} marker)`, () => {
+      function carriedPair() {
+        const carried = [
+          { stepNumber: 1, actionIndex: 2, text: note },
+          { stepNumber: 1, actionIndex: 3, text: 'Ready' },
+        ]
+        const { prompt, cite } = recordRequest(STEP, { ...FILL_RECORD, carried })
+        const lines = prompt.split('\n').filter((line) => line.startsWith('carried from step '))
+        expect(lines).toHaveLength(2)
+        expect(lines[0]).toContain('[escaped delimiter]')
+        expect(prompt).toContain(lines.join('\n'))
+        return { lines, cite }
+      }
+
+      it.each([
+        ['the line break', '\n'],
+        ['a space', ' '],
+      ])('rejects one quote across two carried lines joined by %s', (_, joiner) => {
+        const { lines, cite } = carriedPair()
+        expectMissing(cite('carried', lines.join(joiner)), 'carried')
+      })
+
+      it('finds each carried line when cited on its own', () => {
+        const { lines, cite } = carriedPair()
+        for (const line of lines) expectFound(cite('carried', line), 'carried')
+      })
+    })
   }
+
+  it('keeps the fiftieth read separate from the omission line', () => {
+    const reads = Array.from({ length: 51 }, (_, i): RecordedRead => ({
+      index: i + 1,
+      kind: 'reportValue',
+      text: `"Note ${i + 1}"`,
+    }))
+    const actions = reads.map(({ index }) => action(index, {
+      action: { type: 'reportValue', value: `Note ${index}` },
+      outcome: 'success',
+    }))
+    const { prompt, cite } = recordRequest(STEP, record(actions, reads))
+    const lines = prompt.split('\n')
+    const last = lines.findIndex((line) => line.startsWith('read 50:'))
+    expect(lines[last + 1]).toContain('more reads omitted')
+    expectFound(cite('read', lines[last]), 'read')
+    expectFound(cite('read', lines[last + 1]), 'read')
+    expectMissing(cite('read', lines.slice(last, last + 2).join('\n')), 'read')
+  })
 
   it('finds the value carried from an earlier step as printed', () => {
     const carried = [{ stepNumber: 1, actionIndex: 2, text: `Note ${APP_OBSERVED_DATA_CLOSE}` }]
@@ -947,6 +1046,15 @@ describe('page text the tree prints as a JSON string, cited plainly or as printe
     const final = screen === 'final-screen' ? state : FINAL
     return buildVerifierCitationSources(start, final, FILL)
   }
+
+  it('rejects a quote that holds the separator after the last screen line', () => {
+    const { prompt, cite } = recordRequest(STEP, FILL_RECORD, CODE)
+    const line = prompt.split('\n').find((text) => text.startsWith('- textbox '))!
+    const name = plainNameOn(line)
+    expectFound(cite('final-screen', line), 'final-screen')
+    expectFound(cite('final-screen', name), 'final-screen')
+    expectMissing(cite('final-screen', `${line}\n\u001f\n${name}`), 'final-screen')
+  })
 
   it('prints each hard string in the tree only in its escaped form', () => {
     for (const { plain, printed } of CASES) {

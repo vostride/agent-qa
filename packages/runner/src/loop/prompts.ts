@@ -23,6 +23,7 @@ import type {
 } from './types.js'
 import type { CitationSources } from './requested-conditions.js'
 import { renderControlLimits } from './condition-guards.js'
+import { SOURCE_PART_SEPARATOR } from './source-parts.js'
 import { renderCitationRecord, renderStepRecord, type VerifierStepRecord } from './step-record.js'
 import { defaultRegistry } from '../tools/index.js'
 
@@ -861,10 +862,6 @@ function verifierActionLine(action: Action, beforeState: ScreenState) {
   return { line, name: element?.name }
 }
 
-// Separate screen parts, plain action names and individual reads. The citation search folds
-// whitespace, so a line break alone would let a quote run from one part into the next.
-const SOURCE_PART_SEPARATOR = '\n\u001f\n'
-
 // The screen and its limits read as printed inside the frame. The tree's plain strings
 // keep any markers the application itself showed.
 function screenSource(state: ScreenState, ...shown: string[]): string {
@@ -894,7 +891,7 @@ export function buildVerifierCitationSources(
       'final-screen': screenSource(afterState, renderControlLimits(afterState.elements)),
       action: [shown, ...rendered.actionNames].filter(Boolean).join(SOURCE_PART_SEPARATOR),
       read: rendered.readLines.join(SOURCE_PART_SEPARATOR),
-      carried: escapeAppObservedDataMarkers(rendered.carried),
+      carried: rendered.carriedLines.join(SOURCE_PART_SEPARATOR),
     }
   }
   const evidence = operationEvidence ? renderOperationEvidence(operationEvidence) : ''

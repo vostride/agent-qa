@@ -94,11 +94,14 @@ bears that name keeps its account.
 `buildVerifierCitationSources` in `src/loop/prompts.ts` uses safety's
 `escapeAppObservedDataMarkers` for each part the prompt frames, so a
 citation can match the text as printed. No source includes the frame's
-own marker lines. Each read is its own part of the `read` source, divided
-by `SOURCE_PART_SEPARATOR`, so a quote is found inside one read and never
-across two. The request keeps its line breaks.
-`citedReadLine` in `src/loop/step-record.ts` returns
-a read's line as the `read` source holds it. `applyNarrowedGuard` and
+own marker lines. Each read is its own part of the `read` source, and
+each carried line is its own part of the `carried` source.
+`SOURCE_PART_SEPARATOR` divides those parts, so a quote is found inside
+one entry and never across two. The request keeps its line breaks.
+The `action` source joins its lines with line breaks because nothing ties
+a citation to a single action or evidence line.
+`citedReadLine` in `src/loop/step-record.ts` returns a read's line as the
+`read` source holds it. `applyNarrowedGuard` and
 `applyVisualGuard` in `src/loop/condition-guards.ts` use that line to
 match a found citation to a read. The saved path's report marks in
 `src/loop/index.ts` use the same line to match the recorded quote, so a
@@ -116,7 +119,11 @@ left gives no plain part. Plain strings, plain names and the unframed
 search in `src/loop/requested-conditions.ts` collapses line breaks within
 screen text. It preserves the unit separator (`\u001f`) that sits between two
 line breaks in `SOURCE_PART_SEPARATOR`. A quote can span lines within
-the screen text but cannot span source parts.
+the screen text but cannot span source parts. A quote that holds the unit
+separator, defined alongside `SOURCE_PART_SEPARATOR` in
+`src/loop/source-parts.ts`, is never found in any source, so a name that
+holds it is citable as printed with its escape, while a read, a carried
+line or an evidence line that holds it prints it raw and cannot be cited whole.
 
 A regex capture (`src/variables/extractor.ts`) runs its pattern over the tree
 as observed.

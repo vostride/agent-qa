@@ -23,6 +23,7 @@ import {
   type CheckedCitation,
   type SavedFile,
 } from './condition-guards.js'
+import { SOURCE_PART_MARK } from './source-parts.js'
 import type { VerifierStepRecord } from './step-record.js'
 import type { ConditionJudgment, VerificationResult } from './types.js'
 
@@ -133,7 +134,7 @@ function checkCitation(
   const raw = collapse(citation.quote ?? '')
   const quote = collapse(mask(raw))
   const recorded = bound(quote, QUOTE_MAX)
-  if (!citable(raw) || !citable(quote)) {
+  if (raw.includes(SOURCE_PART_MARK) || !citable(raw) || !citable(quote)) {
     return { source: citation.source, quote: recorded, found: false }
   }
   if (citation.source === 'screenshot' && imageAttached) {
