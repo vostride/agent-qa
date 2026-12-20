@@ -1,5 +1,5 @@
 import type { ElementInfo, NoRefReason, Ref } from '@vostride/agent-qa-schema'
-import { resolveNameKey, rungForStatedName } from '../grounding/matcher.js'
+import { resolveNameKey, rungForStatedName, type NameAsShown } from '../grounding/matcher.js'
 import { structureOf } from '../grounding/structure.js'
 import { valueStrings } from '../mask-observation.js'
 import { stateTreeLines, webJson } from '../screen-builder.js'
@@ -18,6 +18,7 @@ export interface CtrlFindQuery {
   observationId: string
   role?: string
   name?: string
+  nameAsShown?: NameAsShown
   text?: string
   match?: 'contains' | 'exact'
   within?: { ref: string } | { index: number }
@@ -92,13 +93,13 @@ function textTest(text: string, match: CtrlFindQuery['match']) {
 }
 
 function elementTest(
-  { role, name }: CtrlFindQuery,
+  { role, name, nameAsShown }: CtrlFindQuery,
   elements: readonly ElementInfo[],
   test?: (value?: string) => boolean,
 ): (element: ElementInfo) => CtrlFindMatch['matchedIn'] | undefined {
   const key = resolveNameKey({ name })
   if (key !== undefined) {
-    const named = new Set(rungForStatedName({ role, name }, key, elements))
+    const named = new Set(rungForStatedName({ role, name }, key, elements, nameAsShown))
     return (element) => (named.has(element) ? 'name' : undefined)
   }
   if (!test) return (element) => (element.role === role ? 'name' : undefined)
