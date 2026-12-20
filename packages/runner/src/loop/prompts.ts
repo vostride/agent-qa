@@ -894,7 +894,7 @@ export function buildVerifierCitationSources(
       'start-screen': screenSource(record.startScreen),
       'final-screen': screenSource(afterState, renderControlLimits(afterState.elements)),
       action: [shown, ...names].filter(Boolean).join(SOURCE_PART_SEPARATOR),
-      read: escapeAppObservedDataMarkers(rendered.reads),
+      read: rendered.reads,
       carried: escapeAppObservedDataMarkers(rendered.carried),
     }
   }

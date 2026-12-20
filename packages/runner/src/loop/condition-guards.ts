@@ -12,7 +12,7 @@ import type {
 import { compareSavedFile, decodedStatedName, quotedName } from '@vostride/agent-qa-ctrl'
 import { escapeAppObservedDataMarkers } from '@vostride/agent-qa-safety'
 import type { Action } from '@vostride/agent-qa-schema'
-import { readLine, type RecordedAction, type RecordedRead } from './step-record.js'
+import { citedReadLine, readLine, type RecordedAction, type RecordedRead } from './step-record.js'
 import type { ConditionJudgment, DialogAccount } from './types.js'
 
 const REASON_MAX = 200
@@ -281,7 +281,7 @@ export function applyNarrowedGuard(
 ): ConditionRecord {
   if (record.verdict !== 'met' || stepRecord === undefined) return record
   const reads = stepRecord.reads
-  const lines = reads.map(readLine)
+  const lines = reads.map(citedReadLine)
   for (const citation of cited) {
     if (citation.found !== true || citation.source !== 'read') continue
     for (let k = 0; k < reads.length; k++) {
@@ -289,7 +289,8 @@ export function applyNarrowedGuard(
       for (let j = 0; j < k; j++) {
         if (readPassed(reads[j]) !== false) continue
         if (!asksForLess(reads[j], reads[k], stepRecord.actions)) continue
-        const why = `an earlier check asking for more failed: ${collapse(mask(lines[j]))}`
+        const earlier = collapse(mask(readLine(reads[j])))
+        const why = `an earlier check asking for more failed: ${earlier}`
         return demote(record, 'not-met', 'narrowed', why)
       }
     }
@@ -388,7 +389,7 @@ export function applyVisualGuard(
         (read) =>
           read.kind === 'assertAI' &&
           read.mode === 'visual' &&
-          lineHolds(readLine(read), citation.quote, mask),
+          lineHolds(citedReadLine(read), citation.quote, mask),
       ),
   )
   if (judgment.needs !== 'visual' && !visualRead) return record

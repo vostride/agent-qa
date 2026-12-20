@@ -2,6 +2,7 @@
 import type { InputEvidence, OperationEvidence, ScreenState } from '@vostride/agent-qa-schema'
 import type { Action } from '@vostride/agent-qa-schema'
 import { quotedName } from '@vostride/agent-qa-ctrl'
+import { escapeAppObservedDataMarkers } from '@vostride/agent-qa-safety'
 import { renderInputEvidence, renderOperationEvidence, verifierActionDescription } from './prompts.js'
 
 export type RecordedActionOutcome = 'success' | 'failure' | 'no-input' | 'refused'
@@ -142,7 +143,7 @@ const PROMPT_VIEW: RecordView = {
 const CITATION_VIEW: RecordView = {
   describe: (action) => `${action.type}${fieldOf(action)}`,
   showsError: () => false,
-  read: citationReadLine,
+  read: citedReadLine,
 }
 
 function actionLine(entry: RecordedAction, view: RecordView): string {
@@ -200,7 +201,7 @@ function actionLines(actions: RecordedAction[], view: RecordView): string[] {
   ]
 }
 
-/** One read as the verifier turn and the 'read' citation source show it. */
+// The verifier's line before framing, also used in the reason for a narrowed assertion.
 export function readLine(read: RecordedRead): string {
   return capLine(`read ${read.index}: ${read.kind} ${read.text}`)
 }
@@ -208,7 +209,7 @@ export function readLine(read: RecordedRead): string {
 // Only an expected value the read itself shows (a passed equals or contains) is observed text.
 const OBSERVED_EXPECTED_OPS: ReadonlySet<string> = new Set(['equals', 'contains'])
 
-/** One read as the 'read' citation source holds it: the planner's expectation or claim removed. */
+// Remove the planner's expectation or claim before applying the frame's marker rewrite.
 function citationReadLine(read: RecordedRead): string {
   if (read.kind === 'assertValue' && read.assert?.expected !== undefined) {
     const { source, op, expected, passed } = read.assert
@@ -225,6 +226,10 @@ function citationReadLine(read: RecordedRead): string {
     return readLine({ ...read, text: 'judged false' })
   }
   return readLine(read)
+}
+
+export function citedReadLine(read: RecordedRead): string {
+  return escapeAppObservedDataMarkers(citationReadLine(read))
 }
 
 /** The record as the verifier turn shows it, one string per part. */
