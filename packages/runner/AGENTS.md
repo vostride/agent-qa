@@ -99,10 +99,12 @@ match a found citation to a read. The saved path's report marks in
 `src/loop/index.ts` use the same line to match the recorded quote, so a
 rerun reads a cited report live. The reason for a narrowed assertion keeps
 the earlier read's masked line from the request before framing.
-Both screen sources include the plain strings and
-names from `plainTreeStrings`, imported directly from ctrl. The `action`
-source keeps each acted element's plain name as a separate part. Plain
-strings, plain names and the unframed `Action taken:` line keep the
+Both screen sources include the plain strings and names from
+`plainTreeStrings`, imported directly from ctrl. For a step record the
+`action` source takes `actionNames` from `renderCitationRecord`, one plain
+name for each named element whose action the request lists. An omitted
+action supplies neither a line nor a name. Plain strings, plain names
+and the unframed `Action taken:` line keep the
 application's original markers. The substring search in
 `src/loop/requested-conditions.ts` collapses line breaks within screen
 text. It preserves the unit separator (`\u001f`) that sits between two
