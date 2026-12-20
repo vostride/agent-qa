@@ -7,7 +7,11 @@ import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
 import { buildVerificationPrompt, buildVerifierCitationSources } from '../prompts.js'
-import { judgeConditions, type CitationSources } from '../requested-conditions.js'
+import {
+  judgeConditions,
+  type CitationSources,
+  type ConditionGuardFacts,
+} from '../requested-conditions.js'
 import type { RecordedAction, RecordedRead, VerifierStepRecord } from '../step-record.js'
 import type { ConditionJudgment } from '../types.js'
 
@@ -97,6 +101,7 @@ function judgeOn(
   sources: CitationSources,
   stepText: string,
   citations: { source: CitationSource; quote: string }[],
+  guards?: ConditionGuardFacts,
 ) {
   const condition: ConditionJudgment = {
     quote: stepText,
@@ -114,7 +119,40 @@ function judgeOn(
     mask: identity,
     imageAttached: false,
     ending: 'completion',
+    guards,
   })
+}
+
+function judgeRead(stepText: string, stepRecord: VerifierStepRecord, whole: boolean) {
+  const { startScreen, actions, reads } = stepRecord
+  const last = actions.at(-1)!.action
+  const read = reads.at(-1)!
+  const prompt = buildVerificationPrompt(
+    stepText,
+    startScreen,
+    FINAL,
+    last,
+    false,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    stepRecord,
+  )
+  const prefix = `read ${read.index}: ${read.kind}`
+  const line = prompt.split('\n').find((line) => line.startsWith(prefix))
+  expect(line).toContain('[escaped delimiter]')
+  const quote = whole ? line! : prefix
+  const sources = buildVerifierCitationSources(startScreen, FINAL, last, undefined, stepRecord)
+  const guards: ConditionGuardFacts = {
+    finalElements: FINAL.elements,
+    platform: FINAL.platform,
+    imageAttached: false,
+    record: stepRecord,
+  }
+  const result = judgeOn(sources, stepText, [{ source: 'read', quote }], guards)
+  expect(result.evidence.conditions[0]!.citations).toEqual([{ source: 'read', quote, found: true }])
+  return result
 }
 
 function expectNotCitable(result: ReturnType<typeof judge>): void {
@@ -497,6 +535,71 @@ describe('citations when the application prints a data marker', () => {
     expect(prompt.split('\n')).toContain(line)
     expectQuote('read', line)
   })
+
+  for (const part of ['whole line', 'prefix']) {
+    it(`a narrowed read cited as the frame printed it stays not met (${part})`, () => {
+      const note = `Note ${APP_OBSERVED_DATA_CLOSE}`
+      const expected = `Payment ${note}`
+      const check = (expected: string): Action => ({
+        type: 'assertValue',
+        expr: 'document.title',
+        op: 'contains',
+        expected,
+      })
+      const failed = `expr contains "${expected}": failed (read "${note}")`
+      const stepRecord = record(
+        [
+          action(1, { action: check(expected), outcome: 'failure' }),
+          action(2, { action: check(note), outcome: 'success' }),
+        ],
+        [
+          {
+            index: 1,
+            kind: 'assertValue',
+            text: failed,
+            assert: { source: 'expr', op: 'contains', expected, passed: false },
+          },
+          {
+            index: 2,
+            kind: 'assertValue',
+            text: `expr contains "${note}": passed (read "${note}")`,
+            assert: { source: 'expr', op: 'contains', expected: note, passed: true },
+          },
+        ],
+      )
+
+      const result = judgeRead('Check the payment note', stepRecord, part === 'whole line')
+      expect(result.evidence.conditions[0]).toMatchObject({
+        verdict: 'not-met',
+        judged: 'met',
+        guard: 'narrowed',
+        reason: `an earlier check asking for more failed: read 1: assertValue ${failed}`,
+      })
+      expect(result.pass).toBe(false)
+    })
+
+    it(`a visual read cited as the frame printed it needs an image (${part})`, () => {
+      const claim = 'the note is green'
+      const visual: Action = { type: 'assertAI', claim, mode: 'visual' }
+      const read: RecordedRead = {
+        index: 1,
+        kind: 'assertAI',
+        text: `"${claim}" (visual): judged true: Note ${APP_OBSERVED_DATA_CLOSE} is green`,
+        claim,
+        judged: true,
+        mode: 'visual',
+      }
+      const stepRecord = record([action(1, { action: visual, outcome: 'success' })], [read])
+
+      const result = judgeRead('Check the note is green', stepRecord, part === 'whole line')
+      expect(result.evidence.conditions[0]).toMatchObject({
+        verdict: 'inconclusive',
+        judged: 'met',
+        guard: 'visual-text-only',
+      })
+      expect(result.pass).toBe(false)
+    })
+  }
 
   it('finds the value carried from an earlier step as printed', () => {
     const carried = [{ stepNumber: 1, actionIndex: 2, text: `Note ${APP_OBSERVED_DATA_CLOSE}` }]

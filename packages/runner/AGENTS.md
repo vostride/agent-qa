@@ -89,10 +89,15 @@ open dialog. Under the same conditions it then compares both spellings
 of the account with the dialog's name as the frame printed it. A dialog
 that literally bears that name keeps its account.
 
-`buildVerifierCitationSources` in `src/loop/prompts.ts` applies safety's
-`escapeAppObservedDataMarkers` to each part the prompt frames, so a
+`buildVerifierCitationSources` in `src/loop/prompts.ts` uses safety's
+`escapeAppObservedDataMarkers` for each part the prompt frames, so a
 citation can match the text as printed. No source includes the frame's
-own marker lines. Both screen sources include the plain strings and
+own marker lines. `citedReadLine` in `src/loop/step-record.ts` returns
+a read's line as the `read` source holds it. `applyNarrowedGuard` and
+`applyVisualGuard` in `src/loop/condition-guards.ts` use that line to
+match a found citation to a read. The reason for a narrowed assertion
+keeps the earlier read's masked line from the request before framing.
+Both screen sources include the plain strings and
 names from `plainTreeStrings`, imported directly from ctrl. The `action`
 source keeps each acted element's plain name as a separate part. Plain
 strings, plain names and the unframed `Action taken:` line keep the
