@@ -384,9 +384,10 @@ async function runStep(
     await cacheWrite('invalidate', () => ports.cache!.invalidate(key))
   }
 
-  // A report the passing verdict cites is read live on replay, so the path ends before it and
-  // claims no completion. A closing report it does not cite is dropped and the completion claim
-  // moves to the last saved action. A replayed turn is written again only when its flag changes.
+  // If a met condition cites a read we cannot find, end the path before the first report.
+  // Otherwise end it before the first report the verdict cites. Replay reads these reports live.
+  // An uncited closing report can pass its completion claim to the preceding saved action.
+  // A replayed turn is written again only when its flag changes.
   const flushSavedPath = async (
     completing: { turn: number; report: boolean },
     verdict?: ConditionVerdictsEvidence,
@@ -395,9 +396,14 @@ async function runStep(
     const citedReads = (verdict?.conditions ?? [])
       .filter((condition) => condition.verdict === 'met')
       .flatMap((condition) => condition.citations)
-      .filter((citation) => citation.source === 'read' && citation.found === true)
-    const needed = reportMarks.find((mark) =>
-      citedReads.some((citation) => lineHolds(mark.line, citation.quote, recordMask)))
+      .filter((citation) => citation.source === 'read')
+    const needed = citedReads.some((citation) => citation.found === false)
+      ? reportMarks[0]
+      : reportMarks.find((mark) =>
+          citedReads.some(
+            ({ found, quote }) => found === true && lineHolds(mark.line, quote, recordMask),
+          ),
+        )
     const path = needed !== undefined ? savedPath.slice(0, needed.held) : savedPath
     const last = path.at(-1)
     if (last === undefined) return

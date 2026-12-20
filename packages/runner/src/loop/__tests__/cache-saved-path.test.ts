@@ -6,7 +6,7 @@ import {
   escapeAppObservedDataMarkers,
 } from '@vostride/agent-qa-safety'
 import { buildVerificationPrompt } from '../prompts.js'
-import type { ActionPlan, Verifier } from '../types.js'
+import type { ActionPlan, ConditionJudgment, Verifier } from '../types.js'
 import { metVerification } from '../../testing/condition-verdicts.js'
 import { WorkingMemoryStore } from '../working-memory/store.js'
 import { makeActionPlan, makeVerifier } from './loop-harness.js'
@@ -15,6 +15,7 @@ import {
   adapterOver,
   FILL_EMAIL,
   FILL_NAME,
+  STEP,
   el,
   forgetCalls,
   formScreens,
@@ -215,23 +216,59 @@ function citingVerifier(quote: string): Verifier {
   }
 }
 
-function reportVerifier(count: number, joined: boolean): Verifier {
+type Citation = ConditionJudgment['citations'][number]
+
+function requestVerifier(cite: (prompt: string, screen: Citation) => Citation[]): Verifier {
   return {
     async verify(...args) {
       const [step, before, after, action, shot, , note, predicate, author, evidence, record] = args
       const prompt = buildVerificationPrompt(
         step, before, after, action, !!shot, note, predicate, author, evidence, record,
       )
-      const lines = prompt.split('\n').filter((line) => /^read \d+: reportValue /.test(line))
-      expect(lines).toHaveLength(count)
-      expect(lines[0]).toContain('[escaped delimiter]')
-      expect(prompt).toContain(lines.join('\n'))
-      const quotes = joined ? [lines.join('\n')] : lines
       const verification = metVerification({ step, after, action })
-      verification.conditions[0].citations = quotes.map((quote) => ({ source: 'read', quote }))
+      const [screen] = verification.conditions[0].citations
+      expect(screen.source).toBe('final-screen')
+      expect(prompt).toContain(screen.quote)
+      verification.conditions[0].citations = cite(prompt, screen)
       return { verification }
     },
   }
+}
+
+function reportLines(prompt: string, count: number): string[] {
+  const lines = prompt.split('\n').filter((line) => /^read \d+: reportValue /.test(line))
+  expect(lines).toHaveLength(count)
+  expect(prompt).toContain(lines.join('\n'))
+  return lines
+}
+
+function reportVerifier(count: number, joined: boolean): Verifier {
+  return requestVerifier((prompt) => {
+    const lines = reportLines(prompt, count)
+    expect(lines[0]).toContain('[escaped delimiter]')
+    const quotes = joined ? [lines.join('\n')] : lines
+    return quotes.map((quote) => ({ source: 'read', quote }))
+  })
+}
+
+async function expectFreshReport(cache: RecordingCache) {
+  const saved = cache.sets.map((key) => cache.store.get(key)!)
+  expect(saved.map((value) => value.plannedActions[0].type)).toEqual(['fill', 'click'])
+  expect(saved.map((value) => value.completesStep)).toEqual([false, false])
+
+  forgetCalls(cache)
+  const fresh = 'Ada appears once among the saved contacts'
+  const planner = scriptedPlanner([report(fresh, true)])
+  const second = await runStep({
+    cache,
+    screens: reportScreens(),
+    planner,
+    verifier: citingVerifier(fresh),
+  })
+  expect(second.status).toBe('passed')
+  expect(cache.gets.map((get) => get.hit)).toEqual([true, true, false])
+  expect(planner.calls).toBe(1)
+  expect(second.evidence!.reportedValue).toEqual({ value: fresh })
 }
 
 function storedText(cache: RecordingCache): string {
@@ -342,6 +379,33 @@ describe('a report is never saved or replayed', () => {
     const text = `Note ${marker}`
     const reports = [report(text, false), report('Ready', true)]
 
+    it(`one quote across two reads beside a final screen citation ends the saved path before the first report (${label} marker)`, async () => {
+      const cache = recordingCache()
+      const first = await runStep({
+        cache,
+        screens: reportScreens(),
+        planner: scriptedPlanner([FILL_NAME, OPEN_SAVE, ...reports]),
+        verifier: requestVerifier((prompt, screen) => {
+          const lines = reportLines(prompt, 2)
+          expect(lines[0]).toContain('[escaped delimiter]')
+          return [{ source: 'read', quote: lines.join('\n') }, screen]
+        }),
+      })
+
+      expect(first.status).toBe('passed')
+      expect(first.evidence!.conditionVerdicts!.conditions).toMatchObject([
+        {
+          quote: STEP,
+          verdict: 'met',
+          citations: [
+            { source: 'read', found: false },
+            { source: 'final-screen', found: true },
+          ],
+        },
+      ])
+      await expectFreshReport(cache)
+    })
+
     it(`one quote across two reads cannot complete the saved click (${label} marker)`, async () => {
       const cache = recordingCache()
       const stop = makeActionPlan({
@@ -409,6 +473,144 @@ describe('a report is never saved or replayed', () => {
       })
     }
   }
+
+  const missing = { source: 'read', quote: 'No other contacts were listed' } as const
+
+  it('a missing read beside a final screen citation ends the saved path before the first report', async () => {
+    const cache = recordingCache()
+    const first = await runStep({
+      cache,
+      screens: reportScreens(),
+      planner: scriptedPlanner([FILL_NAME, OPEN_SAVE, report(REPORT_TEXT, true)]),
+      verifier: requestVerifier((_, screen) => [missing, screen]),
+    })
+
+    expect(first.status).toBe('passed')
+    expect(first.evidence!.conditionVerdicts!.conditions[0].citations).toMatchObject([
+      { ...missing, found: false },
+      { source: 'final-screen', found: true },
+    ])
+    await expectFreshReport(cache)
+  })
+
+  it('a missing read beside a cited closing report ends the saved path before the first report', async () => {
+    const cache = recordingCache()
+    const first = await runStep({
+      cache,
+      screens: reportScreens(),
+      planner: scriptedPlanner([
+        FILL_NAME,
+        report('Ada is entered', false),
+        OPEN_SAVE,
+        report(REPORT_TEXT, true),
+      ]),
+      verifier: requestVerifier((prompt) => [
+        missing,
+        { source: 'read', quote: reportLines(prompt, 2)[1] },
+      ]),
+    })
+
+    expect(first.status).toBe('passed')
+    expect(first.evidence!.conditionVerdicts!.conditions[0].citations).toMatchObject([
+      { ...missing, found: false },
+      { source: 'read', found: true },
+    ])
+    const saved = cache.sets.map((key) => cache.store.get(key)!)
+    expect(saved.map((value) => value.plannedActions[0].type)).toEqual(['fill'])
+    expect(saved[0].completesStep).toBe(false)
+
+    forgetCalls(cache)
+    const fresh = 'The new contact is listed'
+    const planner = scriptedPlanner([report('Name entered', false), OPEN_SAVE, report(fresh, true)])
+    const second = await runStep({ cache, planner, screens: reportScreens() })
+    expect(second.status).toBe('passed')
+    expect(cache.gets.map((get) => get.hit)).toEqual([true, false, false, false])
+    expect(planner.calls).toBe(3)
+    expect(second.evidence!.reportedValue).toEqual({ value: fresh })
+  })
+
+  for (const [title, source, plans] of [
+    ['a missing read in a step without a report', 'read', [FILL_NAME, CLICK_SAVE]],
+    [
+      'a missing action beside a closing report',
+      'action',
+      [FILL_NAME, OPEN_SAVE, report(REPORT_TEXT, true)],
+    ],
+  ] as const) {
+    it(`${title} leaves the completion claim on the click`, async () => {
+      const cache = recordingCache()
+      const first = await runStep({
+        cache,
+        screens: reportScreens(),
+        planner: scriptedPlanner([...plans]),
+        verifier: requestVerifier((_, screen) => [{ source, quote: missing.quote }, screen]),
+      })
+
+      expect(first.status).toBe('passed')
+      expect(first.evidence!.conditionVerdicts!.conditions[0].citations).toMatchObject([
+        { source, found: false },
+        { source: 'final-screen', found: true },
+      ])
+      const saved = cache.sets.map((key) => cache.store.get(key)!)
+      expect(saved.map((value) => value.plannedActions[0].type)).toEqual(['fill', 'click'])
+      expect(saved.map((value) => value.completesStep)).toEqual([false, true])
+
+      forgetCalls(cache)
+      const planner = silentPlanner()
+      const second = await runStep({ cache, planner, screens: reportScreens() })
+      expect(second.status).toBe('passed')
+      expect(cache.gets.map((get) => get.hit)).toEqual([true, true])
+      expect(planner.calls).toBe(0)
+    })
+  }
+
+  it('citing a whole notEquals read with its expectation ends the saved path before the first report', async () => {
+    const cache = recordingCache()
+    const checkTitle = makeActionPlan({
+      action: { type: 'assertValue', expr: 'document.title', op: 'notEquals', expected: 'Draft' },
+      stepComplete: false,
+    })
+    const [blank, named, saved] = reportScreens()
+    const adapter = () =>
+      adapterOver(
+        [blank, named, named, saved],
+        [{ success: true }, { success: true, data: 'Contacts' }],
+      )
+    const first = await runStep({
+      cache,
+      adapter: adapter(),
+      planner: scriptedPlanner([FILL_NAME, checkTitle, OPEN_SAVE, report(REPORT_TEXT, true)]),
+      verifier: requestVerifier((prompt, screen) => {
+        const line = prompt.split('\n').find((line) => /^read \d+: assertValue /.test(line))
+        expect(line).toContain('expr notEquals "Draft": passed (read "Contacts")')
+        return [{ source: 'read', quote: line! }, screen]
+      }),
+    })
+
+    expect(first.status).toBe('passed')
+    expect(first.evidence!.conditionVerdicts!.conditions[0].citations).toMatchObject([
+      { source: 'read', found: false },
+      { source: 'final-screen', found: true },
+    ])
+    const held = cache.sets.map((key) => cache.store.get(key)!)
+    expect(held.map((value) => value.plannedActions[0].type)).toEqual([
+      'fill',
+      'assertValue',
+      'click',
+    ])
+    expect(held.map((value) => value.completesStep)).toEqual([false, false, false])
+
+    forgetCalls(cache)
+    const fresh = 'The saved list includes Ada'
+    const planner = scriptedPlanner([report(fresh, true)])
+    const rerun = adapter()
+    const second = await runStep({ cache, planner, adapter: rerun })
+    expect(second.status).toBe('passed')
+    expect(rerun.executed.map((action) => action.type)).toEqual(['fill', 'assertValue', 'click'])
+    expect(cache.gets.map((get) => get.hit)).toEqual([true, true, true, false])
+    expect(planner.calls).toBe(1)
+    expect(second.evidence!.reportedValue).toEqual({ value: fresh })
+  })
 
   it('a closing report after an action that cannot replay moves no completion claim', async () => {
     const cache = recordingCache()
