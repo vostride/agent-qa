@@ -310,6 +310,16 @@ describe('matchDescriptor — stated names', () => {
     })
   })
 
+  it('preserves extra spaces before matching a name as the caller showed it', () => {
+    const nameAsShown = (name: string) => name.replaceAll('<late fee>', '<surcharge>')
+    const elements = [button('e1', 'Pay <late  fee>'), button('e2', 'Pay <late fee>')]
+    const descriptor = { role: 'button', name: nameAsShown(elements[1].name) }
+    expect(match({ descriptor, elements, nameAsShown })).toEqual<MatchResult>({
+      kind: 'resolved',
+      ref: asRef('e2'),
+    })
+  })
+
   it('takes a pre-normalized key literally even for a name as the caller showed it', () => {
     const nameAsShown = (name: string) => name.replaceAll('<end>', '<end, shown>')
     const elements = [button('e1', 'Pay <end>')]
