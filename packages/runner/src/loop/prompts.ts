@@ -861,8 +861,8 @@ function verifierActionLine(action: Action, beforeState: ScreenState) {
   return { line, name: element?.name }
 }
 
-// The citation search collapses every run of whitespace, so a line break alone would let a quote run
-// from one part into the next. The unit separator is no whitespace to it, and no quote holds it.
+// Separate screen parts, plain action names and individual reads. The citation search folds
+// whitespace, so a line break alone would let a quote run from one part into the next.
 const SOURCE_PART_SEPARATOR = '\n\u001f\n'
 
 // The screen and its limits read as printed inside the frame. The tree's plain strings
@@ -893,7 +893,7 @@ export function buildVerifierCitationSources(
       'start-screen': screenSource(record.startScreen),
       'final-screen': screenSource(afterState, renderControlLimits(afterState.elements)),
       action: [shown, ...rendered.actionNames].filter(Boolean).join(SOURCE_PART_SEPARATOR),
-      read: rendered.reads,
+      read: rendered.readLines.join(SOURCE_PART_SEPARATOR),
       carried: escapeAppObservedDataMarkers(rendered.carried),
     }
   }

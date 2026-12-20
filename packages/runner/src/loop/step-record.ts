@@ -65,6 +65,7 @@ export interface RenderedStepRecord {
 
 export interface RenderedCitationRecord extends RenderedStepRecord {
   actionNames: string[]
+  readLines: string[]
 }
 
 export const RECORD_ACTION_LINE_CAP = 40
@@ -136,6 +137,7 @@ interface RecordView {
   showsError: (action: Action) => boolean
   read: (read: RecordedRead) => string
   actionNames?: string[]
+  readLines?: string[]
 }
 
 const PROMPT_VIEW: RecordView = {
@@ -280,19 +282,22 @@ export function renderStepRecord(record: VerifierStepRecord): RenderedStepRecord
 /** The record as the citation sources hold it: only what the app or the runner observed. */
 export function renderCitationRecord(record: VerifierStepRecord): RenderedCitationRecord {
   const actionNames: string[] = []
-  return { ...renderRecord(record, { ...CITATION_VIEW, actionNames }), actionNames }
+  const readLines: string[] = []
+  const rendered = renderRecord(record, { ...CITATION_VIEW, actionNames, readLines })
+  return { ...rendered, actionNames, readLines }
 }
 
 function renderRecord(record: VerifierStepRecord, view: RecordView): RenderedStepRecord {
   const evidence = record.actions.flatMap(evidenceLines)
-  const reads = record.reads.map(view.read)
+  const reads = capList(record.reads.map(view.read), 'reads')
+  view.readLines?.push(...reads)
   const carried = record.carried.map((line) =>
     capLine(`carried from step ${line.stepNumber}, action ${line.actionIndex}: ${line.text}`),
   )
   return {
     actions: actionLines(record.actions, view).join('\n'),
     operationEvidence: capList(evidence, 'operation evidence lines').join('\n'),
-    reads: capList(reads, 'reads').join('\n'),
+    reads: reads.join('\n'),
     carried: capList(carried, 'carried items').join('\n'),
   }
 }
