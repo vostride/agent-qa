@@ -113,11 +113,13 @@ describe('a run-shaped model masks declared values', () => {
 })
 
 describe("a declared value inside a button's name", () => {
-  it.each(['web', 'android'] as const)(
-    'sends the %s observation to the provider with the value masked inside the frame',
-    async (platform) => {
-      const value = 'orchard"sample\\sprout'
-      const escaped = JSON.stringify(value).slice(1, -1)
+  describe.each(['web', 'android', 'ios'] as const)('on %s', (platform) => {
+    const quoted = 'orchard"sample\\sprout'
+    it.each([
+      { kind: 'a quote and a backslash', value: quoted },
+      { kind: 'a quote, a backslash and U+0085', value: quoted + '\u0085leaf' },
+      { kind: 'a line break', value: 'orchard\nsprout' },
+    ])('sends the provider a masked name inside the frame for $kind', async ({ value }) => {
       const redactor = new SecretRedactor(new SecretStore({ LABEL: value }))
       const { captured, model } = createCapturingModel((text) => redactor.redactString(text))
       const context: StepContext = {
@@ -137,13 +139,17 @@ describe("a declared value inside a button's name", () => {
       })
       const observation = composeTurnMessages(context, state).at(-2)?.content
       if (typeof observation !== 'string') throw new Error('Expected a text observation')
-      expect(observation.includes(escaped)).toBe(true)
+      const printed = observation.match(/^- button "Open (.+)" \[ref=e1\]$/m)?.[1]
+      if (!printed) throw new Error('Expected a value inside the button name')
+      if (value === quoted) expect(printed === JSON.stringify(value).slice(1, -1)).toBe(true)
       expect(observation.includes(value)).toBe(false)
 
       await model.doGenerate(promptRequest(observation))
 
       const request = captured()
-      const lines = capturedUserText(request).split('\n')
+      const text = capturedUserText(request)
+      expect(text.includes(printed)).toBe(false)
+      const lines = text.split('\n')
       const open = lines.indexOf(APP_OBSERVED_DATA_OPEN)
       const button = lines.indexOf('- button "Open [secret:LABEL]" [ref=e1]')
       expect(open).toBeGreaterThanOrEqual(0)
@@ -152,10 +158,10 @@ describe("a declared value inside a button's name", () => {
 
       const serialized = JSON.stringify(request)
       expect(serialized.includes(value)).toBe(false)
-      expect(serialized.includes(escaped)).toBe(false)
-      expect(serialized.includes(JSON.stringify(escaped).slice(1, -1))).toBe(false)
-    },
-  )
+      expect(serialized.includes(printed)).toBe(false)
+      expect(serialized.includes(JSON.stringify(printed).slice(1, -1))).toBe(false)
+    })
+  })
 })
 
 type CapturedPrompt = CapturedCallOptions['prompt']

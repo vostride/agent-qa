@@ -1,5 +1,7 @@
 // The `[secret:*]` marker regex and template resolution guard against cache poisoning.
 
+import { quotedName, webJson } from './printed-string.js'
+
 export interface SecretTemplate {
   pattern: string
   name: string
@@ -296,10 +298,17 @@ function percentEncoded(value: string): string | undefined {
   }
 }
 
-// The forms agent-qa itself writes a value in: a url, a JSON string body, and a url holding JSON.
+// A percent-encoded value, a JSON body with and without percent-encoding, and the
+// two bodies a tree prints for page text and names.
 function encodedForms(value: string): string[] {
   const json = JSON.stringify(value).slice(1, -1)
-  const forms = [percentEncoded(value), json, percentEncoded(json)]
+  const forms = [
+    percentEncoded(value),
+    json,
+    percentEncoded(json),
+    webJson(value).slice(1, -1),
+    quotedName(value).slice(1, -1),
+  ]
   return [...new Set(forms)].filter((form): form is string => form !== undefined && form !== value)
 }
 

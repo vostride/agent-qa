@@ -24,7 +24,11 @@ adapters share.
   saved-file comparison), `settle`, the abort and timeout helpers
   (`withAbort`, which observe and screenshot are raced through), and secret
   templates and redaction (`SecretStore`, `SecretRedactor`,
-  `RunSecretRedactor`, `basicAuthorizationValue`).
+  `RunSecretRedactor`, `basicAuthorizationValue`). `SecretRedactor` masks a
+  declared value as a tree prints it, using the string bodies from `webJson`
+  for page text and `quotedName` for names. It also masks the value itself,
+  its percent-encoded form and its plain JSON string body with and without
+  percent-encoding.
 - The main entry also holds the session ref table (`src/ref-table.ts`,
   `createRefTable`). It issues a ref for a key its adapter composes, gives a
   key the same ref every time and never issues a number twice; it knows no
@@ -61,6 +65,8 @@ adapters share.
   prints the bare `[no ref]` (`webLineMarks` in `src/screen-builder.ts`).
   On every platform `lineHead` in `src/screen-builder.ts` collapses line
   breaks in a name to one space and prints the name as a JSON string.
+  `src/printed-string.ts` defines that collapse in `oneLineName`, along with
+  `webJson` and `quotedName`. It imports nothing.
   After that collapse, `webJson` escapes only double quotes, backslashes,
   C0 control characters, unpaired surrogates and U+0085. Android and iOS
   use `webJson` for names and `JSON.stringify` for row text. Web uses
