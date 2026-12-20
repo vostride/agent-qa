@@ -27,6 +27,9 @@ import {
 } from '@vostride/agent-qa-schema'
 import { ROW_CONTAINER_ROLES } from './grounding/row-text.js'
 import { structureOf } from './grounding/structure.js'
+import { oneLineName, webJson, type Quote } from './printed-string.js'
+
+export { oneLineName, quotedName, webJson } from './printed-string.js'
 
 // Structural links are indices, because the refs are known only once the builder has them all.
 export interface InterimNode {
@@ -251,13 +254,12 @@ export function buildScreenState(input: BuildScreenStateInput): BuildScreenState
   return { state, binding }
 }
 
-const LINE_BREAKS = /\s*[\r\n\u2028\u2029]+\s*/g
 function isRowContainer(element: ElementInfo): boolean {
   return ROW_CONTAINER_ROLES.includes(element.role)
 }
 
 function oneLineText(element: ElementInfo): string | undefined {
-  return element.text?.replace(LINE_BREAKS, ' ') || undefined
+  return element.text ? oneLineName(element.text) : undefined
 }
 
 function renderedRowText(element: ElementInfo): string | undefined {
@@ -289,14 +291,6 @@ function webLineText(element: ElementInfo, ownsRuns: boolean): string | undefine
 
 function treeHeader(elements: readonly ElementInfo[], metadata: ScreenStateMetadata): string {
   return `[Viewport: ${metadata.viewportWidth}x${metadata.viewportHeight}] [${elements.length} elements]`
-}
-
-export function oneLineName(name: string): string {
-  return name.replace(LINE_BREAKS, ' ')
-}
-
-export function quotedName(name: string): string {
-  return webJson(oneLineName(name))
 }
 
 // Both grammars use the same head, with the box when requested.
@@ -369,8 +363,6 @@ function webLineMarks(element: ElementInfo): string {
   return marks
 }
 
-type Quote = (text: string) => string
-
 // Quoters on the same line record the plain strings in print order.
 function recordingQuoter(
   toJson: Quote,
@@ -384,13 +376,6 @@ function recordingQuoter(
     },
   }
 }
-
-// Page text is a JSON string, so app text with a quote, a backslash or a line break cannot forge a
-// ref or a line. JSON leaves the other line terminators raw, so they are escaped too.
-export const webJson: Quote = (text) =>
-  JSON.stringify(text).replace(/[\u0085\u2028\u2029]/g, (c) =>
-    `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
-  )
 
 function webPlaceholder(element: ElementInfo): string | undefined {
   const placeholder = element.attributes.placeholder ?? element.labels.placeholder
