@@ -115,7 +115,9 @@ adapters share.
   (`groundActionPlan`), the stated-target check and the row decision
   (`src/session/grounding.ts`) on the screen its caller hands in, or else on
   the session's latest observation, then the coordinate rule
-  (`src/session/coordinates.ts`). A dispatch with neither screen grounds
+  (`src/session/coordinates.ts`). The dispatch context's optional
+  `nameAsShown` tells how the caller showed a name. `dispatch` hands
+  that function to the gate. A dispatch with neither screen grounds
   nothing and goes to the adapter, whose own half of the check still runs; no
   production caller dispatches without a screen. A ref not on that screen
   comes back as the stale-binding result,
@@ -277,17 +279,25 @@ adapters share.
   for a subtree by ref or a run by handle.
 - `src/reads/find.ts` searches the whole observation or a subtree, including
   content a view collapsed. A name with an optional role uses the same
-  ladder as descriptor grounding. `rungForStatedName` in
-  `src/grounding/matcher.ts` tries every rung with the name as stated
-  until one matches. Only if all miss for a raw name does it try again
-  with the name read as the body of a JSON string. The main entry exports
-  that decoder, `decodedStatedName` in `src/grounding/stated-name.ts`.
-  A match as stated and a pre-normalized key never trigger decoding.
+  ladder as descriptor grounding. The query takes the same optional
+  `nameAsShown` as the dispatch context. `rungForStatedName` in
+  `src/grounding/matcher.ts` tries a raw name as stated, then decoded,
+  then as the caller showed it. Each spelling gets every rung until
+  one matches. A pre-normalized key is compared literally only.
+  The main entry exports `decodedStatedName` in
+  `src/grounding/stated-name.ts`, which reads a JSON string body.
+  Only if both spellings of a raw name miss and the caller supplies
+  `nameAsShown` does the matcher collapse line breaks in each element's
+  name as a tree line does, then apply the function. It compares the
+  name as stated and then decoded with those names as shown. Two
+  buttons that fit stay ambiguous. The function is applied to names only.
+  The stated-target check compares a stated row with the row's own text.
+  ctrl names no marker and no frame.
   A name with nothing to compare skips the substring step, a decoded
   spelling with an empty key is skipped entirely, and a name stated
   empty can still match an unnamed element at either exact step.
-  The decoded spelling is for comparison only. The core never echoes,
-  records or logs it. A role alone filters directly. Text searches plain
+  The extra spellings serve only for comparison. The report echoes
+  the query as stated. A role alone filters directly. Text searches plain
   names, text and masked values by `contains` (ignoring case and folding
   whitespace) or `exact`. It compiles no pattern and computes no row text.
   Each match includes its line, its containers' lines and viewport placement.

@@ -127,6 +127,30 @@ it('finds a path as the page shows it or as the tree prints it and echoes each q
   }
 })
 
+it('finds each name as the caller showed it and echoes the stated query', () => {
+  const nameAsShown = (name: string) =>
+    name.replaceAll('<start>', '<start, shown>').replaceAll('<end>', '<end, shown>')
+  const observation = screen({
+    nodes: [
+      { role: 'button', name: 'Go <start>' },
+      { role: 'button', name: 'Go <end>' },
+    ],
+  })
+
+  for (const [name, ref] of [
+    ['Go <start, shown>', 'e1'],
+    ['Go <end, shown>', 'e2'],
+  ]) {
+    const query = { role: 'button', name }
+    const result = search(observation, { ...query, nameAsShown })
+    expect(result.kind).toBe('found')
+    if (result.kind !== 'found') throw new Error('Expected the named button')
+    expect(result.matches).toMatchObject([{ ref, matchedIn: 'name' }])
+    expect(result.report[0]).toBe('find button ' + JSON.stringify(name))
+    expect(search(observation, query).kind).toBe('not-found')
+  }
+})
+
 it.each([
   ['the tab escape', '\\t'],
   ['white space', '   '],

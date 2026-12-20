@@ -48,6 +48,17 @@ describe('judgeStatedTarget', () => {
     })
   })
 
+  it('agrees with a button name stated as the caller showed it', () => {
+    const nameAsShown = (name: string) => name.replaceAll('<end>', '<end, shown>')
+    const observed = element('button', '<end>')
+    const stated = { role: 'button', name: nameAsShown(observed.name) }
+    expect(judgeStatedTarget(stated, observed, [observed])).toEqual({
+      verdict: 'agrees',
+      rowStated: false,
+      rowKnown: false,
+    })
+  })
+
   it('keeps the original name reasons when the decoded name still contradicts', () => {
     expect(reasons({ name: '\\tCancel' }, element('button', 'OK'))).toEqual([
       'name-no-shared-word',

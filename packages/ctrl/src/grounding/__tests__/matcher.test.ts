@@ -254,6 +254,69 @@ describe('matchDescriptor — stated names', () => {
       count: 2,
     })
   })
+
+  it('prefers a literal name over another name as the caller showed it', () => {
+    const nameAsShown = (name: string) => name.replaceAll('<end>', '<end, shown>')
+    const elements = [button('e1', 'Pay <end>'), button('e2', 'Pay <end, shown>')]
+    const descriptor = { role: 'button', name: 'Pay <end, shown>' }
+    expect(match({ descriptor, elements, nameAsShown })).toEqual<MatchResult>({
+      kind: 'resolved',
+      ref: asRef('e2'),
+    })
+  })
+
+  it('keeps both refs when two buttons match a name as the caller showed it', () => {
+    const nameAsShown = (name: string) => name.replaceAll('<end>', '<end, shown>')
+    const elements = [button('e1', 'Pay <end>'), button('e2', 'Pay <end>')]
+    const descriptor = { role: 'button', name: 'Pay <end, shown>' }
+    expect(match({ descriptor, elements, nameAsShown })).toEqual<MatchResult>({
+      kind: 'ambiguous',
+      candidates: [asRef('e1'), asRef('e2')],
+      count: 2,
+    })
+  })
+
+  it('accepts plain and escaped quotes in a name as the caller showed it', () => {
+    const nameAsShown = (name: string) => name.replaceAll('<end>', '<end, shown>')
+    const elements = [button('e1', 'Pay "now" <end>')]
+    const shown = 'Pay "now" <end, shown>'
+    for (const name of [shown, JSON.stringify(shown).slice(1, -1)]) {
+      const descriptor = { role: 'button', name }
+      expect(match({ descriptor, elements, nameAsShown })).toEqual<MatchResult>({
+        kind: 'resolved',
+        ref: asRef('e1'),
+      })
+    }
+  })
+
+  it('collapses line breaks before comparing a name as the caller showed it', () => {
+    const nameAsShown = (name: string) => name.replaceAll('Save changes', 'Save edits')
+    const elements = [button('e1', 'Save\nchanges')]
+    const descriptor = { role: 'button', name: 'Save edits' }
+    expect(match({ descriptor, elements, nameAsShown })).toEqual<MatchResult>({
+      kind: 'resolved',
+      ref: asRef('e1'),
+    })
+  })
+
+  it('takes a pre-normalized key literally even for a name as the caller showed it', () => {
+    const nameAsShown = (name: string) => name.replaceAll('<end>', '<end, shown>')
+    const elements = [button('e1', 'Pay <end>')]
+    const name = 'Pay <end, shown>'
+    const nameNormalized = normalizeAccessibleName(name)
+    for (const descriptor of [{ nameNormalized }, { name, nameNormalized }]) {
+      expect(match({ descriptor, elements, nameAsShown })).toEqual<MatchResult>({
+        kind: 'no-match',
+      })
+    }
+  })
+
+  it('keeps white space alone from matching a name as the caller showed it', () => {
+    const nameAsShown = (name: string) => name.replaceAll('<end>', '<end, shown>')
+    const elements = [button('e1', 'Pay <end>')]
+    const descriptor = { role: 'button', name: '   ' }
+    expect(match({ descriptor, elements, nameAsShown })).toEqual<MatchResult>({ kind: 'no-match' })
+  })
 })
 
 describe('matchDescriptor — prior-ElementInfo hierarchy disambiguation', () => {
