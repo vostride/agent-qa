@@ -220,6 +220,17 @@ describe('matchDescriptor — stated names', () => {
     }
   })
 
+  it.each([
+    ['parentheses', '(\\t5)'],
+    ['square brackets', '[\\t5]'],
+  ])('matches no button for a number in %s when the decoded key is empty', (_, name) => {
+    const descriptor = { role: 'button', name }
+    const elements = [button('e1', 'Delete 5')]
+    const nameAsShown = (text: string) => text.replace('Delete 5', '(5)')
+    expect(match({ descriptor, elements })).toEqual<MatchResult>({ kind: 'no-match' })
+    expect(match({ descriptor, elements, nameAsShown })).toEqual<MatchResult>({ kind: 'no-match' })
+  })
+
   it('matches no named button when white space leaves nothing to compare', () => {
     const descriptor = { role: 'button', name: '   ' }
     const elements = [button('e1', 'Continue'), button('e2', 'Cancel')]

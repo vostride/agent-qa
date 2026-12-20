@@ -159,6 +159,14 @@ it.each([
   expect(search(observation, { role: 'button', name }).kind).toBe('not-found')
 })
 
+it.each([
+  ['parentheses', '(\\t5)'],
+  ['square brackets', '[\\t5]'],
+])('finds no button for a number in %s when the decoded key is empty', (_, name) => {
+  const observation = screen({ nodes: [{ role: 'button', name: 'Delete 5' }] })
+  expect(search(observation, { role: 'button', name }).kind).toBe('not-found')
+})
+
 it('finds a button with a tab between words when the name states its escape', () => {
   const observation = screen({ nodes: [{ role: 'button', name: 'Save\tchanges' }] })
   expect(search(observation, { role: 'button', name: 'Save\\tchanges' })).toMatchObject({
