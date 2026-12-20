@@ -116,7 +116,7 @@ import { judgeConditions, type CitationSources, type ConditionGuardFacts } from 
 import { lineHolds, type SavedFile } from './condition-guards.js'
 import {
   StepRecordAccumulator,
-  readLine,
+  citedReadLine,
   type RecordedAction,
   type RecordedActionOutcome,
 } from './step-record.js'
@@ -1466,7 +1466,7 @@ async function runStep(
       stepRecord.addRead(read)
       reportMarks.push({
         held: savedPath.length,
-        line: readLine({ index: stepRecord.recordedActions().length + 1, ...read }),
+        line: citedReadLine({ index: stepRecord.recordedActions().length + 1, ...read }),
       })
     } else if (dispatchVerb === 'uniqueValue') {
       // The core mints and writes the masked working-memory entry; the loop keeps the raw value.

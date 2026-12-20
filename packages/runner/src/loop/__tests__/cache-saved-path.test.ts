@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ScreenState } from '@vostride/agent-qa-schema'
+import { APP_OBSERVED_DATA_CLOSE, escapeAppObservedDataMarkers } from '@vostride/agent-qa-safety'
 import type { ActionPlan, Verifier } from '../types.js'
 import { metVerification } from '../../testing/condition-verdicts.js'
 import { WorkingMemoryStore } from '../working-memory/store.js'
@@ -272,6 +273,42 @@ describe('a report is never saved or replayed', () => {
     expect(second.evidence!.cacheStatus).toBe('miss')
     expect(second.evidence!.reportedValue).toEqual({ value: rerunText })
     expect(storedText(cache)).not.toContain(rerunText)
+  })
+
+  it('a report cited as the frame printed it is read live on a rerun', async () => {
+    const cache = recordingCache()
+    const text = `${REPORT_TEXT} ${APP_OBSERVED_DATA_CLOSE}`
+    const quote = escapeAppObservedDataMarkers(`read 3: reportValue "${text}"`)
+    const first = await runStep({
+      cache,
+      screens: reportScreens(),
+      planner: scriptedPlanner([FILL_NAME, OPEN_SAVE, report(text, true)]),
+      verifier: citingVerifier(quote),
+    })
+
+    expect(first.status).toBe('passed')
+    expect(first.evidence!.conditionVerdicts!.conditions[0]).toMatchObject({
+      verdict: 'met',
+      citations: [{ source: 'read', quote, found: true }],
+    })
+    const saved = cache.sets.map((key) => cache.store.get(key)!)
+    expect(saved.map((value) => value.plannedActions[0].type)).toEqual(['fill', 'click'])
+    expect(saved.map((value) => value.completesStep)).toEqual([false, false])
+
+    forgetCalls(cache)
+    const rerunText = 'Ada appears once among the saved contacts'
+    const planner = scriptedPlanner([report(rerunText, true)])
+    const second = await runStep({
+      cache,
+      screens: reportScreens(),
+      planner,
+      verifier: citingVerifier(rerunText),
+    })
+
+    expect(second.status).toBe('passed')
+    expect(cache.gets.map((get) => get.hit)).toEqual([true, true, false])
+    expect(planner.calls).toBe(1)
+    expect(second.evidence!.reportedValue).toEqual({ value: rerunText })
   })
 
   it('a closing report after an action that cannot replay moves no completion claim', async () => {
