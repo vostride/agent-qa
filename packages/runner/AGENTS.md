@@ -103,11 +103,13 @@ Both screen sources include the plain strings and names from
 `plainTreeStrings`, imported directly from ctrl. For a step record the
 `action` source takes `actionNames` from `renderCitationRecord`, one plain
 name for each named element whose action the request lists. An omitted
-action supplies neither a line nor a name. Plain strings, plain names
-and the unframed `Action taken:` line keep the
-application's original markers. The substring search in
-`src/loop/requested-conditions.ts` collapses line breaks within screen
-text. It preserves the unit separator (`\u001f`) that sits between two
+action supplies neither a line nor a name. Where the request cuts a name,
+the citation line and the plain name stop at the same place. The plain
+form drops a half escape and keeps a whole escape. A name with no text
+left gives no plain part. Plain strings, plain names and the unframed
+`Action taken:` line keep the application's original markers. The substring
+search in `src/loop/requested-conditions.ts` collapses line breaks within
+screen text. It preserves the unit separator (`\u001f`) that sits between two
 line breaks in `SOURCE_PART_SEPARATOR`. A quote can span lines within
 the screen text but cannot span source parts.
 
