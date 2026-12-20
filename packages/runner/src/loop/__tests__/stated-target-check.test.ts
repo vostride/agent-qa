@@ -163,6 +163,55 @@ describe('the stated-target check through the loop', () => {
     expect(refusal(result, 1)).toBeUndefined()
   })
 
+  async function clickDeleteByRef(name: string) {
+    const { state } = buildScreenState({
+      platform: 'web',
+      nodes: [
+        { role: 'button', name: 'Delete 5', bounds: { x: 8, y: 20, width: 180, height: 36 } },
+      ],
+      viewport: { width: 390, height: 844 },
+      scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+      coordSpace: 'viewport',
+      timestamp: 1,
+    })
+    const ref = state.elements[0].ref
+    if (!ref) throw new Error('Expected a ref for Delete 5')
+    await scriptModel([click(ref, { role: 'button', name })])
+    const a = adapter(state)
+    const result = await executeStep(
+      'Click Delete 5',
+      makeLoopPorts({ adapter: a, planner: llmPlanner(), plannerConfig: limits(1, 1) }),
+      makeStepContext(),
+    )
+    return { result, ref, executed: a.executed }
+  }
+
+  it.each([
+    ['parentheses', '(\\t5)'],
+    ['square brackets', '[\\t5]'],
+  ])('refuses a click for a number in %s when the decoded key is empty', async (_, name) => {
+    const { executed, result } = await clickDeleteByRef(name)
+    expect(executed).toStrictEqual([])
+    expect(refusal(result)).toMatchObject({
+      kind: 'target-mismatch',
+      lane: 'ref',
+      path: 'live',
+      stated: { role: 'button', name },
+      observed: { role: 'button', name: 'Delete 5' },
+      reasons: ['name-no-shared-word'],
+      inputSent: false,
+    })
+  })
+
+  it.each([
+    ['after an escaped tab', '\\t5'],
+    ['plainly', '5'],
+  ])('clicks the ref for a shared digit stated %s', async (_, name) => {
+    const { executed, ref, result } = await clickDeleteByRef(name)
+    expect(executed).toStrictEqual([{ type: 'click', ref }])
+    expect(refusal(result)).toBeUndefined()
+  })
+
   it('the descriptor lane is checked after a loose rung', async () => {
     const a = adapter()
     const result = await executeStep(
