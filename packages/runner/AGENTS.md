@@ -94,7 +94,10 @@ bears that name keeps its account.
 `buildVerifierCitationSources` in `src/loop/prompts.ts` uses safety's
 `escapeAppObservedDataMarkers` for each part the prompt frames, so a
 citation can match the text as printed. No source includes the frame's
-own marker lines. `citedReadLine` in `src/loop/step-record.ts` returns
+own marker lines. Each read is its own part of the `read` source, divided
+by `SOURCE_PART_SEPARATOR`, so a quote is found inside one read and never
+across two. The request keeps its line breaks.
+`citedReadLine` in `src/loop/step-record.ts` returns
 a read's line as the `read` source holds it. `applyNarrowedGuard` and
 `applyVisualGuard` in `src/loop/condition-guards.ts` use that line to
 match a found citation to a read. The saved path's report marks in

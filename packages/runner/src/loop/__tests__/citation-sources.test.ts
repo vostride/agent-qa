@@ -123,10 +123,9 @@ function judgeOn(
   })
 }
 
-function judgeRead(stepText: string, stepRecord: VerifierStepRecord, whole: boolean) {
-  const { startScreen, actions, reads } = stepRecord
+function recordRequest(stepText: string, stepRecord: VerifierStepRecord) {
+  const { startScreen, actions } = stepRecord
   const last = actions.at(-1)!.action
-  const read = reads.at(-1)!
   const prompt = buildVerificationPrompt(
     stepText,
     startScreen,
@@ -139,10 +138,6 @@ function judgeRead(stepText: string, stepRecord: VerifierStepRecord, whole: bool
     undefined,
     stepRecord,
   )
-  const prefix = `read ${read.index}: ${read.kind}`
-  const line = prompt.split('\n').find((line) => line.startsWith(prefix))
-  expect(line).toContain('[escaped delimiter]')
-  const quote = whole ? line! : prefix
   const sources = buildVerifierCitationSources(startScreen, FINAL, last, undefined, stepRecord)
   const guards: ConditionGuardFacts = {
     finalElements: FINAL.elements,
@@ -150,9 +145,33 @@ function judgeRead(stepText: string, stepRecord: VerifierStepRecord, whole: bool
     imageAttached: false,
     record: stepRecord,
   }
-  const result = judgeOn(sources, stepText, [{ source: 'read', quote }], guards)
+  function cite(source: CitationSource, ...quotes: string[]) {
+    return judgeOn(sources, stepText, quotes.map((quote) => ({ source, quote })), guards)
+  }
+  return { prompt, cite }
+}
+
+function judgeRead(stepText: string, stepRecord: VerifierStepRecord, whole: boolean) {
+  const { prompt, cite } = recordRequest(stepText, stepRecord)
+  const read = stepRecord.reads.at(-1)!
+  const prefix = `read ${read.index}: ${read.kind}`
+  const line = prompt.split('\n').find((line) => line.startsWith(prefix))
+  expect(line).toContain('[escaped delimiter]')
+  const quote = whole ? line! : prefix
+  const result = cite('read', quote)
   expect(result.evidence.conditions[0]!.citations).toEqual([{ source: 'read', quote, found: true }])
   return result
+}
+
+function expectMissing(result: ReturnType<typeof judge>, source: CitationSource) {
+  expect(result).toMatchObject({
+    pass: false,
+    evidence: {
+      conditions: [
+        { verdict: 'unverified', guard: 'citation-missing', citations: [{ source, found: false }] },
+      ],
+    },
+  })
 }
 
 function expectNotCitable(result: ReturnType<typeof judge>): void {
@@ -757,6 +776,103 @@ describe('citations when the application prints a data marker', () => {
       })
       expect(result.pass).toBe(false)
     })
+  }
+
+  for (const [label, marker] of [
+    ['opening', APP_OBSERVED_DATA_OPEN],
+    ['closing', APP_OBSERVED_DATA_CLOSE],
+  ]) {
+    const note = `Note ${marker}`
+    const expected = `Payment ${note}`
+    const check = (expected: string): Action => ({
+      type: 'assertValue',
+      expr: 'document.title',
+      op: 'contains',
+      expected,
+    })
+    const title = record(
+      [
+        action(1, { action: check(expected), outcome: 'failure' }),
+        action(2, { action: check(note), outcome: 'success' }),
+      ],
+      [
+        {
+          index: 1,
+          kind: 'assertValue',
+          text: `expr contains "${expected}": failed (read "${note}")`,
+          assert: { source: 'expr', op: 'contains', expected, passed: false },
+        },
+        {
+          index: 2,
+          kind: 'assertValue',
+          text: `expr contains "${note}": passed (read "${note}")`,
+          assert: { source: 'expr', op: 'contains', expected: note, passed: true },
+        },
+      ],
+    )
+    const claim = 'the note is green'
+    const visual = record(
+      [action(1, { action: { type: 'assertAI', claim, mode: 'visual' }, outcome: 'success' })],
+      [{
+        index: 1,
+        kind: 'assertAI',
+        text: `"${claim}" (visual): judged true: ${note} is green`,
+        claim,
+        judged: true,
+        mode: 'visual',
+      }],
+    )
+
+    for (const [kind, stepRecord, verdict, guard] of [
+      ['narrowed title check', title, 'not-met', 'narrowed'],
+      ['visual check without an image', visual, 'inconclusive', 'visual-text-only'],
+    ] as const) {
+      const index = stepRecord.actions.length + 1
+      stepRecord.actions.push(action(index, {
+        action: { type: 'reportValue', value: 'Ready' },
+        outcome: 'success',
+      }))
+      stepRecord.reads.push({ index, kind: 'reportValue', text: '"Ready"' })
+
+      function pair() {
+        const { prompt, cite } = recordRequest(STEP, stepRecord)
+        const lines = prompt.split('\n').filter((line) => line.startsWith('read ')).slice(-2)
+        expect(lines[0]).toContain('[escaped delimiter]')
+        expect(lines[1]).toContain('reportValue')
+        expect(prompt).toContain(lines.join('\n'))
+        return { lines, cite }
+      }
+
+      describe(`${kind} followed by a report (${label} marker)`, () => {
+        it('rejects one quote copied across two reads with the line break', () => {
+          const { lines, cite } = pair()
+          expectMissing(cite('read', lines.join('\n')), 'read')
+        })
+
+        it.each([
+          ['one space', ' '],
+          ['two spaces', '  '],
+          ['a tab', '\t'],
+        ])('rejects one quote across two reads joined by %s', (_label, joiner) => {
+          const { lines, cite } = pair()
+          expectMissing(cite('read', lines.join(joiner)), 'read')
+        })
+
+        it('checks a whole line, its prefix and both reads cited separately', () => {
+          const { lines, cite } = pair()
+          const prefix = lines[0].split(' ').slice(0, 3).join(' ')
+          for (const quotes of [[lines[0]], [prefix], lines]) {
+            const result = cite('read', ...quotes)
+            expect(result.pass).toBe(false)
+            expect(result.evidence.conditions[0]).toMatchObject({
+              verdict,
+              guard,
+              citations: quotes.map((quote) => ({ source: 'read', quote, found: true })),
+            })
+          }
+        })
+      })
+    }
   }
 
   it('finds the value carried from an earlier step as printed', () => {

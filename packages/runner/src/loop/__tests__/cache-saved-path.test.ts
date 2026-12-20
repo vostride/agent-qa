@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { ScreenState } from '@vostride/agent-qa-schema'
-import { APP_OBSERVED_DATA_CLOSE, escapeAppObservedDataMarkers } from '@vostride/agent-qa-safety'
+import {
+  APP_OBSERVED_DATA_CLOSE,
+  APP_OBSERVED_DATA_OPEN,
+  escapeAppObservedDataMarkers,
+} from '@vostride/agent-qa-safety'
+import { buildVerificationPrompt } from '../prompts.js'
 import type { ActionPlan, Verifier } from '../types.js'
 import { metVerification } from '../../testing/condition-verdicts.js'
 import { WorkingMemoryStore } from '../working-memory/store.js'
@@ -210,6 +215,25 @@ function citingVerifier(quote: string): Verifier {
   }
 }
 
+function reportVerifier(count: number, joined: boolean): Verifier {
+  return {
+    async verify(...args) {
+      const [step, before, after, action, shot, , note, predicate, author, evidence, record] = args
+      const prompt = buildVerificationPrompt(
+        step, before, after, action, !!shot, note, predicate, author, evidence, record,
+      )
+      const lines = prompt.split('\n').filter((line) => /^read \d+: reportValue /.test(line))
+      expect(lines).toHaveLength(count)
+      expect(lines[0]).toContain('[escaped delimiter]')
+      expect(prompt).toContain(lines.join('\n'))
+      const quotes = joined ? [lines.join('\n')] : lines
+      const verification = metVerification({ step, after, action })
+      verification.conditions[0].citations = quotes.map((quote) => ({ source: 'read', quote }))
+      return { verification }
+    },
+  }
+}
+
 function storedText(cache: RecordingCache): string {
   return JSON.stringify([...cache.store.values()])
 }
@@ -310,6 +334,81 @@ describe('a report is never saved or replayed', () => {
     expect(planner.calls).toBe(1)
     expect(second.evidence!.reportedValue).toEqual({ value: rerunText })
   })
+
+  for (const [label, marker] of [
+    ['opening', APP_OBSERVED_DATA_OPEN],
+    ['closing', APP_OBSERVED_DATA_CLOSE],
+  ]) {
+    const text = `Note ${marker}`
+    const reports = [report(text, false), report('Ready', true)]
+
+    it(`one quote across two reads cannot complete the saved click (${label} marker)`, async () => {
+      const cache = recordingCache()
+      const stop = makeActionPlan({
+        reasoning: 'No more reports',
+        action: { type: 'delay', ms: 0 },
+        stepComplete: false,
+        stepFailed: true,
+      })
+      const first = await runStep({
+        cache,
+        screens: reportScreens(),
+        planner: scriptedPlanner([FILL_NAME, OPEN_SAVE, ...reports, stop]),
+        verifier: reportVerifier(2, true),
+      })
+
+      expect({
+        status: first.status,
+        condition: first.evidence!.conditionVerdicts!.conditions[0],
+        completion: [...cache.store.values()].map((value) => value.completesStep),
+      }).toMatchObject({
+        status: 'failed',
+        condition: {
+          verdict: 'unverified',
+          guard: 'citation-missing',
+          citations: [{ source: 'read', found: false }],
+        },
+        completion: [],
+      })
+    })
+
+    for (const [kind, plans] of [
+      ['one report', [report(text, true)]],
+      ['two separately cited reports', reports],
+    ] as const) {
+      it(`a rerun reports live after ${kind} (${label} marker)`, async () => {
+        const cache = recordingCache()
+        const first = await runStep({
+          cache,
+          screens: reportScreens(),
+          planner: scriptedPlanner([FILL_NAME, OPEN_SAVE, ...plans]),
+          verifier: reportVerifier(plans.length, false),
+        })
+
+        expect(first.status).toBe('passed')
+        expect(first.evidence!.conditionVerdicts!.conditions[0].citations).toMatchObject(
+          plans.map(() => ({ source: 'read', found: true })),
+        )
+        const saved = cache.sets.map((key) => cache.store.get(key)!)
+        expect(saved.map((value) => value.plannedActions[0].type)).toEqual(['fill', 'click'])
+        expect(saved.map((value) => value.completesStep)).toEqual([false, false])
+
+        forgetCalls(cache)
+        const fresh = `Updated note ${marker}`
+        const planner = scriptedPlanner([report(fresh, true)])
+        const second = await runStep({
+          cache,
+          screens: reportScreens(),
+          planner,
+          verifier: reportVerifier(1, false),
+        })
+        expect(second.status).toBe('passed')
+        expect(cache.gets.map((get) => get.hit)).toEqual([true, true, false])
+        expect(planner.calls).toBe(1)
+        expect(second.evidence!.reportedValue).toEqual({ value: fresh })
+      })
+    }
+  }
 
   it('a closing report after an action that cannot replay moves no completion claim', async () => {
     const cache = recordingCache()
