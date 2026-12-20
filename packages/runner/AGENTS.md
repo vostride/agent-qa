@@ -95,8 +95,10 @@ citation can match the text as printed. No source includes the frame's
 own marker lines. `citedReadLine` in `src/loop/step-record.ts` returns
 a read's line as the `read` source holds it. `applyNarrowedGuard` and
 `applyVisualGuard` in `src/loop/condition-guards.ts` use that line to
-match a found citation to a read. The reason for a narrowed assertion
-keeps the earlier read's masked line from the request before framing.
+match a found citation to a read. The saved path's report marks in
+`src/loop/index.ts` use the same line to match the recorded quote, so a
+rerun reads a cited report live. The reason for a narrowed assertion keeps
+the earlier read's masked line from the request before framing.
 Both screen sources include the plain strings and
 names from `plainTreeStrings`, imported directly from ctrl. The `action`
 source keeps each acted element's plain name as a separate part. Plain
