@@ -28,7 +28,7 @@ adapters share.
   declared value as a tree prints it, using the string bodies from `webJson`
   for page text and `quotedName` for names. It also masks the value itself,
   its percent-encoded form and its plain JSON string body with and without
-  percent-encoding.
+  percent-encoding. It never registers an encoded form of white space alone.
 - The main entry also holds the session ref table (`src/ref-table.ts`,
   `createRefTable`). It issues a ref for a key its adapter composes, gives a
   key the same ref every time and never issues a number twice; it knows no

@@ -309,7 +309,9 @@ function encodedForms(value: string): string[] {
     webJson(value).slice(1, -1),
     quotedName(value).slice(1, -1),
   ]
-  return [...new Set(forms)].filter((form): form is string => form !== undefined && form !== value)
+  return [...new Set(forms)].filter(
+    (form): form is string => form !== undefined && form !== value && /\S/.test(form),
+  )
 }
 
 export class SecretRedactor implements SecretRedactorPort {
