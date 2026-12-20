@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { quotedName, webJson } from '../printed-string.js'
 import {
   basicAuthMaskEntries,
   basicAuthorizationValue,
@@ -10,6 +11,7 @@ import {
 const GRID_KEY = 'a/b+c d"e\\fé'
 const PASSWORD = 'pä ss/wörd'
 const USER = 'grid-üser'
+const QUOTED = 'mist"cloud\\dew\u0085rain'
 
 function jsonBody(value: string): string {
   return JSON.stringify(value).slice(1, -1)
@@ -30,6 +32,30 @@ describe('the redactor and encoded secret forms', () => {
   ])('masks the %s form of a declared value', (_form, written) => {
     const redactor = new SecretRedactor(store)
     expect(redactor.redactString(`sent <${written}> here`)).toBe('sent <[secret:GRID_KEY]> here')
+  })
+
+  it.each([
+    ['a quote, a backslash and U+0085', QUOTED],
+    ['a line break', 'mist\nrain'],
+  ])('masks a value with %s in a name as a tree prints it', (_kind, value) => {
+    const redactor = new SecretRedactor(new SecretStore({ LABEL: value }))
+    const masked = redactor.redactString(quotedName(`Open ${value}`))
+    expect(masked === '"Open [secret:LABEL]"').toBe(true)
+  })
+
+  it.each([
+    ['a quote, a backslash and U+0085', QUOTED],
+    ['U+0085 and a line break', QUOTED + '\nsun'],
+  ])('masks a value with %s in page text as a tree prints it', (_kind, value) => {
+    const redactor = new SecretRedactor(new SecretStore({ LABEL: value }))
+    const masked = redactor.redactString(webJson(`Read ${value}`))
+    expect(masked === '"Read [secret:LABEL]"').toBe(true)
+  })
+
+  it('keeps ordinary spaces when a line break prints as white space alone', () => {
+    const redactor = new SecretRedactor(new SecretStore({ LABEL: '\n' }))
+    const sentence = 'Open the next item'
+    expect(redactor.redactString(sentence) === sentence).toBe(true)
   })
 
   it('masks a url holding the query built for an object value', () => {
