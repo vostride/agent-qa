@@ -217,6 +217,26 @@ describe('a dialog named by the verifier', () => {
     expect(judged.pass).toBe(true)
   })
 
+  it('accounts for a dialog named by a bracketed number as the final screen prints it', () => {
+    const name = '(\t5)'
+    const printed = dialogInPrompt(name)
+    expect(printed).toBe('(\\t5)')
+    const judged = judgeDialog(printed, name)
+    expect(judged.evidence.openDialogs).toEqual([{ name: '( 5)', account: 'requested' }])
+    expect(judged.reason).toBe('')
+    expect(judged.pass).toBe(true)
+  })
+
+  it('leaves named and unnamed dialogs unaccounted when the decoded key is empty', () => {
+    const tab = '\\t'
+    const judged = judgeDialogs(['Confirm', ''], [{ name: tab, account: 'requested' }])
+    expect(judged.evidence.openDialogs).toEqual([
+      { name: 'Confirm', account: 'unaccounted' },
+      { name: '', account: 'unaccounted' },
+    ])
+    expect(judged.pass).toBe(false)
+  })
+
   it('accounts for the same dialog by its name as the page shows it', () => {
     const judged = judgeDialog(AS_THE_PAGE_SHOWS_IT)
     expect(judged.evidence.openDialogs).toEqual([
