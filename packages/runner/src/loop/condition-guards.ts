@@ -10,6 +10,7 @@ import type {
   Platform,
 } from '@vostride/agent-qa-schema'
 import { compareSavedFile, decodedStatedName, quotedName } from '@vostride/agent-qa-ctrl'
+import { escapeAppObservedDataMarkers } from '@vostride/agent-qa-safety'
 import type { Action } from '@vostride/agent-qa-schema'
 import { readLine, type RecordedAction, type RecordedRead } from './step-record.js'
 import type { ConditionJudgment, DialogAccount } from './types.js'
@@ -76,8 +77,9 @@ export function openDialogsOn(elements: readonly ElementInfo[], platform: Platfo
 
 /**
  * Match masked names with whitespace collapsed and case ignored. Try names as stated first,
- * then decode only accounts that named no open dialog. An unnamed dialog matches '' or its
- * role word. A dialog the verifier did not account for is 'unaccounted'.
+ * then decoded, then compare both spellings with the name as the frame printed it.
+ * Only accounts that named no open dialog as stated can match by a later spelling.
+ * An unnamed dialog matches '' or its role word. A missing account is 'unaccounted'.
  */
 export function applyDialogGuard(
   dialogs: readonly OpenDialog[],
@@ -87,18 +89,29 @@ export function applyDialogGuard(
   const key = (value: string) => collapse(mask(value)).toLowerCase()
   const names = dialogs.map((dialog) => key(dialog.name))
   const openNames = new Set(names)
+
+  function matchAlternative(candidate: string) {
+    return accounts.find(({ name: stated }) => {
+      if (typeof stated !== 'string') return false
+      const literal = key(stated)
+      if (openNames.has(literal)) return false
+      if (literal === candidate) return true
+      const decoded = decodedStatedName(stated)
+      return decoded !== undefined && key(decoded) === candidate
+    })
+  }
+
   return dialogs.map((dialog, index) => {
     const name = names[index]
     let match = accounts.find((account) => {
       const accounted = key(typeof account.name === 'string' ? account.name : '')
       return name === '' ? accounted === '' || accounted === dialog.role : accounted === name
     })
+    if (!match && name !== '') match = matchAlternative(name)
     if (!match && name !== '') {
-      match = accounts.find(({ name: stated }) => {
-        if (typeof stated !== 'string' || openNames.has(key(stated))) return false
-        const decoded = decodedStatedName(stated)
-        return decoded !== undefined && key(decoded) === name
-      })
+      const plain = collapse(dialog.name)
+      const shown = escapeAppObservedDataMarkers(plain)
+      if (shown !== plain) match = matchAlternative(key(shown))
     }
     const account =
       match?.account === 'bears-on-condition' ||

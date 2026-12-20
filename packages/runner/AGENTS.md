@@ -85,7 +85,9 @@ row goes through `webJson` after masking and cutting. The verifier's
 `applyDialogGuard` in `src/loop/condition-guards.ts` matches an account
 name as stated first. It tries `decodedStatedName` for a named dialog
 only if the dialog has no match and the account as stated matches no
-open dialog.
+open dialog. Under the same conditions it then compares both spellings
+of the account with the dialog's name as the frame printed it. A dialog
+that literally bears that name keeps its account.
 
 `buildVerifierCitationSources` in `src/loop/prompts.ts` applies safety's
 `escapeAppObservedDataMarkers` to each part the prompt frames, so a
