@@ -151,18 +151,52 @@ const CITATION_VIEW: RecordView = {
   read: citedReadLine,
 }
 
+// The prefix comes from quotedName. Walk whole escapes so an escaped backslash
+// never starts a second escape, and stop before any unfinished one.
+function plainNamePrefix(body: string): string {
+  let end = 0
+  while (end < body.length) {
+    const width = body[end] !== '\\' ? 1 : body[end + 1] === 'u' ? 6 : 2
+    if (end + width > body.length) break
+    end += width
+  }
+  return JSON.parse(`"${body.slice(0, end)}"`) as string
+}
+
+function actionPrefix(entry: RecordedAction, view: RecordView): string {
+  return `${entry.index}. ${view.describe(entry.action)}`
+}
+
 function actionLine(entry: RecordedAction, view: RecordView): string {
-  if (entry.element?.name) view.actionNames?.push(entry.element.name)
-  const element = entry.element ? ` (${entry.element.role} ${quotedName(entry.element.name)})` : ''
-  const description = `${view.describe(entry.action)}${element}`
+  const prefix = actionPrefix(entry, view)
+  let description = prefix
+  if (entry.element) {
+    const { role, name } = entry.element
+    const label = ` (${role} `
+    const target = `${label}${quotedName(name)})`
+    if (view.actionNames) {
+      // The request can describe a fill at greater length. The closing parenthesis
+      // reserves the cap's last character, so a cut here falls before the closing quote.
+      const request = actionPrefix(entry, PROMPT_VIEW)
+      const shown = capLine(request + target)
+      if (shown.endsWith('…')) {
+        const kept = shown.slice(request.length, -1)
+        const plain = plainNamePrefix(kept.slice(label.length + 1))
+        if (plain) view.actionNames.push(plain)
+        return capLine(`${prefix}${kept}…`)
+      }
+      if (name) view.actionNames.push(name)
+    }
+    description += target
+  }
   if (entry.outcomeUnknown) {
     const outcome = 'outcome unknown (input may have reached the page)'
-    return capLine(`${entry.index}. ${description} → ${outcome}`)
+    return capLine(`${description} → ${outcome}`)
   }
   const shown = entry.error !== undefined && entry.error.length > 0 && view.showsError(entry.action)
   const error = shown ? `: ${entry.error}` : ''
   const outcome = entry.coreRefused ? 'refused (nothing was sent)' : entry.outcome
-  return capLine(`${entry.index}. ${description} → ${outcome}${error}`)
+  return capLine(`${description} → ${outcome}${error}`)
 }
 
 function fieldOf(action: Action): string {

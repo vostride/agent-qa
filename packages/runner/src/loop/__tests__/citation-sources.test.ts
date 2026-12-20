@@ -393,6 +393,97 @@ describe('a name cited plainly or as printed', () => {
     }
   })
 
+  function middleAction(entry: RecordedAction) {
+    const { request, sources } = recordedActions([click(1, 'Open'), entry, click(3, 'Done')])
+    const line = request.split('\n').find((text) => text.startsWith('2. '))
+    if (!line) throw new Error('Missing second action in the request')
+    return { request, line, sources }
+  }
+
+  function fill(text: string, name: string) {
+    return action(2, {
+      action: { type: 'fill', ref: asRef('e1'), text, clearMode: 'replace', submit: false },
+      element: { role: 'textbox', name },
+      outcome: 'success',
+    })
+  }
+
+  it('accepts only the start of a long name that the request cuts', () => {
+    const name = `${'x'.repeat(320)}Archived`
+    const { request, line, sources } = middleAction(click(2, name))
+    expect(line).toMatch(/x…$/)
+    expect(request).not.toContain('Archived')
+    expectMissingAction(sources, 'Archived')
+    const prefix = name.slice(0, 40)
+    expectCitedFrom(sources, 'action', prefix)
+    expectCitedFrom(sources, 'action', `2. click on ref="e2" (button "${prefix}`)
+  })
+
+  it.each([
+    { form: 'plain', quote: 'x"Archived' },
+    { form: 'printed', quote: 'x\\"Archived' },
+  ])('rejects the $form suffix when the request cuts a fill name', ({ quote }) => {
+    const name = `Order${'x'.repeat(100)}"Archived`
+    const { request, line, sources } = middleAction(fill('a'.repeat(200), name))
+    expect(line).toMatch(/\(textbox "Orderx+…$/)
+    expect(request).not.toContain('Archived')
+    expectMissingAction(sources, quote)
+    const visible = line.slice(line.indexOf(' (textbox'))
+    expect(sources.action.split('\n')[1]).toBe(`2. fill on ref="e1"${visible}`)
+  })
+
+  it('omits the entire name when the request cuts the fill before the element', () => {
+    const { request, line, sources } = middleAction(fill('a'.repeat(320), 'Archived'))
+    expect(line).toMatch(/a…$/)
+    expect(request).not.toContain('Archived')
+    expectMissingAction(sources, 'Archived')
+    expect(sources.action.split('\n')[1]).toBe('2. fill on ref="e1"…')
+    expect(sources.action.split('\n\u001f\n').slice(1)).toEqual(['Open', 'Done'])
+  })
+
+  function cutAtEscape(character: string, ending: RegExp) {
+    for (let i = 0; i <= 320; i++) {
+      const before = `Item "${'x'.repeat(i)}Visible`
+      const { line, sources } = middleAction(click(2, `${before}${character}Archived`))
+      if (!ending.test(line)) continue
+      expect(line).toMatch(ending)
+      return { before, sources, parts: sources.action.split('\n\u001f\n') }
+    }
+    throw new Error(`No request line ended with ${ending}`)
+  }
+
+  it('drops a half escape when the request ends inside an escaped quote', () => {
+    const { before, sources, parts } = cutAtEscape('"', /Visible\\…$/)
+    expectCitedFrom(sources, 'action', before)
+    expectMissingAction(sources, `${before}"`)
+    expect(parts).toContain(before)
+    for (const part of parts) expect(part).not.toMatch(/\\$/)
+  })
+
+  it('keeps a whole escape when the request ends after an escaped backslash', () => {
+    const { before, sources, parts } = cutAtEscape('\\', /Visible\\\\…$/)
+    expectCitedFrom(sources, 'action', `${before}\\`)
+    expect(parts).toContain(`${before}\\`)
+  })
+
+  it('drops a half escape when the request ends inside a Unicode escape', () => {
+    const { before, sources, parts } = cutAtEscape('\u0085', /Visible\\u[0-9a-f]{0,3}…$/)
+    expectCitedFrom(sources, 'action', before)
+    expect(parts).toContain(before)
+    for (const part of parts) {
+      expect(part).not.toContain('\u0085')
+      expect(part).not.toMatch(/\\u[0-9a-f]{0,3}$/)
+    }
+  })
+
+  it('keeps both forms of a quoted name with a fake ref the request shows whole', () => {
+    const { plain, printed } = NAMES[0]
+    const { line, sources } = middleAction(click(2, plain))
+    expect(line).toBe(`2. click on ref="e2" (button "${printed}") → success`)
+    expectCitedFrom(sources, 'action', plain)
+    expectCitedFrom(sources, 'action', printed)
+  })
+
   it.each([
     ...NAMES,
     {
