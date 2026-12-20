@@ -96,7 +96,7 @@ export function applyDialogGuard(
       const literal = key(stated)
       if (openNames.has(literal)) return false
       if (literal === candidate) return true
-      const decoded = decodedStatedName(stated)
+      const decoded = decodedStatedName(stated, key)
       return decoded !== undefined && key(decoded) === candidate
     })
   }

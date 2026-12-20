@@ -120,7 +120,7 @@ export function rungForStatedName(
   if (stated.length > 0 || name === undefined || descriptor.nameNormalized !== undefined) {
     return stated
   }
-  const decoded = decodedStatedName(name)
+  const decoded = decodedStatedName(name, normalizeAccessibleName)
   const decodedKey = decoded === undefined ? undefined : normalizeAccessibleName(decoded)
   const decodedMatches = decodedKey ? firstNonEmptyRung(role, decodedKey, elements) : stated
   if (decodedMatches.length > 0 || nameAsShown === undefined) return decodedMatches

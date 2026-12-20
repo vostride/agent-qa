@@ -39,6 +39,28 @@ describe('judgeStatedTarget', () => {
     expect(reasons({ role: 'button', name }, observed)).toEqual(['name-no-shared-word'])
   })
 
+  it.each([
+    ['parentheses', '(\\t5)'],
+    ['square brackets', '[\\t5]'],
+  ])('keeps the mismatch for a number in %s when the decoded key is empty', (_, name) => {
+    const observed = element('button', 'Delete 5')
+    expect(reasons({ role: 'button', name }, observed)).toEqual(['name-no-shared-word'])
+  })
+
+  it.each([
+    ['another digit in the badge', '(\\t6)'],
+    ['a literal t before the digit', '(t5)'],
+    ['an escaped exclamation mark', '\\u0021'],
+  ])('keeps the mismatch with Delete 5 for %s', (_, name) => {
+    const observed = element('button', 'Delete 5')
+    expect(reasons({ role: 'button', name }, observed)).toEqual(['name-no-shared-word'])
+  })
+
+  it.each(['\\t5', '5'])('agrees with the shared digit in %s outside a badge', (name) => {
+    const observed = element('button', 'Delete 5')
+    expect(reasons({ role: 'button', name }, observed)).toEqual([])
+  })
+
   it('agrees with a name starting with a tab stated as the tree prints it', () => {
     const observed = element('button', '\tOK')
     expect(judgeStatedTarget({ name: '\\tOK' }, observed, [observed])).toEqual({

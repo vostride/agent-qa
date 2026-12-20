@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { asRef, screenIdentityHash } from '@vostride/agent-qa-schema'
 import type { Action, ElementInfo, ScreenState } from '@vostride/agent-qa-schema'
 
+import { buildScreenState } from '../../screen-builder.js'
 import { SecretRedactor, SecretStore } from '../../secrets.js'
 import { makeScreenState } from '../../testing/screen-fixtures.js'
 import { createCtrlSession } from '../session.js'
@@ -568,6 +569,67 @@ describe('what the stated-target check judges', () => {
 
     expect(sent).toStrictEqual({ status: 'dispatched', ...loop, result: { success: true } })
     expect(fake.executed.map(({ action }) => action)).toStrictEqual([{ type: 'click', ref: 'e2' }])
+  })
+})
+
+describe.each(['web', 'android', 'ios'] as const)('a name beside a ref on %s', (platform) => {
+  async function click(observed: string, stated: string, nameAsShown?: (name: string) => string) {
+    const bounds = { x: 10, y: 20, width: 100, height: 40 }
+    const { state: screen } = buildScreenState({
+      platform,
+      nodes: [{ role: 'button', name: observed, bounds }],
+      viewport: { width: 390, height: 844 },
+      scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+      coordSpace: 'viewport',
+      timestamp: 1,
+    })
+    const ref = screen.elements[0].ref
+    const target = { role: 'button', name: stated }
+    const fake = makeFakeAdapter()
+    fake.adapter.platform = platform
+    const session = createCtrlSession(fake.adapter)
+    const result = await session.dispatch(act({ type: 'click', ref, target }), {
+      decidedBy: 'agent-qa-loop',
+      screen,
+      nameAsShown,
+    })
+    return { result, fake, ref }
+  }
+
+  const rewrite = (name: string) => name.replaceAll('Delete', 'Remove')
+  const inParentheses = '(\\t5)'
+  const inSquareBrackets = '[\\t5]'
+
+  it.each([
+    ['parentheses', inParentheses, undefined],
+    ['square brackets', inSquareBrackets, undefined],
+    ['parentheses with a rewrite', inParentheses, rewrite],
+    ['square brackets with a rewrite', inSquareBrackets, rewrite],
+  ] as const)('refuses a number in %s when the decoded key is empty', async (_, stated, show) => {
+    const { result, fake } = await click('Delete 5', stated, show)
+    expect({ status: result.status, calls: fake.calls }).toStrictEqual({
+      status: 'refused',
+      calls: [],
+    })
+    expect(result).toMatchObject({ reason: 'target-mismatch' })
+  })
+
+  it.each([
+    ['another digit', '(\\t6)'],
+    ['a literal t', '(t5)'],
+  ])('refuses a conflicting badge with %s', async (_, stated) => {
+    const { result, fake } = await click('Delete 5', stated)
+    expect(result).toMatchObject({ status: 'refused', reason: 'target-mismatch' })
+    expect(fake.calls).toStrictEqual([])
+  })
+
+  it.each([
+    ['a tab before a shared digit', 'Delete 5', '\\t5'],
+    ['a tab between words', 'Save\tnow', 'Save\\tnow'],
+  ])('sends one click to the ref for %s stated with its escape', async (_, observed, stated) => {
+    const { result, fake, ref } = await click(observed, stated)
+    expect(result.status).toBe('dispatched')
+    expect(fake.executed.map(({ action }) => action)).toStrictEqual([{ type: 'click', ref }])
   })
 })
 
