@@ -6,7 +6,18 @@ import type { StepResult } from '../../result.js'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { executeStep } from '../index.js'
 import { LLMPlanner } from '../planner.js'
-import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
+import {
+  buildScreenState,
+  createCtrlSession,
+  SecretRedactor,
+  SecretStore,
+} from '@vostride/agent-qa-ctrl'
+import {
+  APP_OBSERVED_DATA_CLOSE,
+  APP_OBSERVED_DATA_OPEN,
+  escapeAppObservedDataMarkers,
+} from '@vostride/agent-qa-safety'
+import { composeTurnMessages } from '../prompts.js'
 import type { LoopPorts } from '../ports.js'
 import type { ActionPlan, Planner, StepContext } from '../types.js'
 import type { CachedPlanValue } from '../../cache/port.js'
@@ -33,12 +44,12 @@ vi.mock('ai', async (importActual) => {
 
 const LOG_IN = { role: 'button', name: 'Log in' }
 
-function click(ref: string, target: { role: string; name: string }) {
+function click(ref: string | undefined, target: { role: string; name: string }) {
   return {
     toolCalls: [{
       toolName: 'web_click',
       input: {
-        ref,
+        ...(ref !== undefined ? { ref } : {}),
         target,
         reasoning: 'Click Log in',
         confidence: 0.9,
@@ -430,6 +441,92 @@ describe('the stated-target check through the loop', () => {
 })
 
 describe('the gate through the loop', () => {
+  const buttons = [
+    { label: 'opening marker', name: `Log in ${APP_OBSERVED_DATA_OPEN}` },
+    { label: 'closing marker', name: `Log in ${APP_OBSERVED_DATA_CLOSE}` },
+    { label: 'quotes and a marker', name: `Log in "now" ${APP_OBSERVED_DATA_CLOSE}` },
+  ]
+
+  function buttonInPrompt(name: string) {
+    const { state } = buildScreenState({
+      platform: 'web',
+      nodes: [{ role: 'button', name, bounds: { x: 8, y: 20, width: 180, height: 36 } }],
+      viewport: { width: 390, height: 844 },
+      scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+      coordSpace: 'viewport',
+      timestamp: 1700000000000,
+    })
+    const observation = composeTurnMessages(makeStepContext(), state).at(-2)?.content
+    if (typeof observation !== 'string') throw new Error('Expected the screen as text')
+    const printed = observation.match(/- button "(.*)" \[ref=/)?.[1]
+    if (!printed) throw new Error('Missing button in the observation')
+    expect(printed).toBe(escapeAppObservedDataMarkers(JSON.stringify(name).slice(1, -1)))
+    return { state, target: { role: 'button', name: printed } }
+  }
+
+  it.each(buttons)(
+    'a planning turn clicks the button named as the frame printed it ($label)',
+    async ({ name }) => {
+      const { state, target } = buttonInPrompt(name)
+      await scriptModel([click(undefined, target)])
+      const a = adapter(state)
+      await executeStep(
+        'Click Log in',
+        makeLoopPorts({ adapter: a, planner: llmPlanner(), plannerConfig: limits(1, 2) }),
+        makeStepContext(),
+      )
+
+      expect(a.executed).toMatchObject([{ type: 'click', ref: 'e1' }])
+    },
+  )
+
+  it.each(buttons)(
+    'an out-of-turn plan clicks and records the button named as the frame printed it ($label)',
+    async ({ name }) => {
+      const { state, target } = buttonInPrompt(name)
+      const a = adapter(state)
+      const planner = scriptedPlanner([plan({ type: 'click', target }), GIVE_UP])
+      const result = await executeStep(
+        'Click Log in',
+        makeLoopPorts({ adapter: a, planner, plannerConfig: limits(1, 2) }),
+        makeStepContext(),
+      )
+
+      const action = { type: 'click', ref: 'e1' }
+      expect(a.executed).toEqual([action])
+      expect(result.evidence?.subActions[0]?.plannedAction).toEqual(action)
+    },
+  )
+
+  it.each(buttons)(
+    'find matches a name as the frame printed it only with the rewrite ($label)',
+    async ({ name }) => {
+      const { state, target } = buttonInPrompt(name)
+      const session = createCtrlSession(adapter(state))
+      const observation = await session.observe()
+      const query = { observationId: observation.id, ...target }
+      expect(session.find({ ...query, nameAsShown: escapeAppObservedDataMarkers })).toMatchObject({
+        kind: 'found',
+        matches: [{ ref: 'e1', matchedIn: 'name' }],
+      })
+      expect(session.find(query).kind).toBe('not-found')
+    },
+  )
+
+  it('a planning turn also clicks a button named with the original marker', async () => {
+    const name = `Log in ${APP_OBSERVED_DATA_OPEN}`
+    const { state } = buttonInPrompt(name)
+    await scriptModel([click(undefined, { role: 'button', name })])
+    const a = adapter(state)
+    await executeStep(
+      'Click Log in',
+      makeLoopPorts({ adapter: a, planner: llmPlanner(), plannerConfig: limits(1, 2) }),
+      makeStepContext(),
+    )
+
+    expect(a.executed).toMatchObject([{ type: 'click', ref: 'e1' }])
+  })
+
   it('an out-of-turn plan whose target names two elements is refused as ambiguous', async () => {
     const base = makeScreenState()
     const edit = { ...base.elements[1], name: 'Edit', nameNormalized: 'edit', labels: {} }

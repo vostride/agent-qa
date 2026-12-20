@@ -20,6 +20,7 @@ import {
 } from './planning-turn.js'
 import { executeClampedCall, type ClampedCallResult } from './clamp.js'
 import { groundActionPlan } from '@vostride/agent-qa-ctrl'
+import { escapeAppObservedDataMarkers } from '@vostride/agent-qa-safety'
 
 // Appended to the current instruction when the screenshot send fails, so the retried turn
 // falls back to the accessibility tree.
@@ -168,7 +169,12 @@ export class LLMPlanner implements Planner {
     // A gate failure returns the error text for one in-turn correction, never a throw.
     const groundability: GroundabilityCallback = (parsed) => {
       const toolName = typeof parsed.action.type === 'string' ? parsed.action.type : 'action'
-      const gate = groundActionPlan({ toolName, action: parsed.action, screenState })
+      const gate = groundActionPlan({
+        toolName,
+        action: parsed.action,
+        screenState,
+        options: { nameAsShown: escapeAppObservedDataMarkers },
+      })
       if (gate.ok) {
         return {
           ok: true,

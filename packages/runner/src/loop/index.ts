@@ -53,7 +53,7 @@ import type {
   Viewport,
   WorkingMemoryEntry,
 } from '@vostride/agent-qa-schema'
-import { wrapAppObservedData } from '@vostride/agent-qa-safety'
+import { escapeAppObservedDataMarkers, wrapAppObservedData } from '@vostride/agent-qa-safety'
 import type { Action } from '@vostride/agent-qa-schema'
 import type { ActionResult } from '@vostride/agent-qa-ctrl'
 import type { StepResult, StepTrace, SubActionTrace, TokenUsage } from '../result.js'
@@ -271,6 +271,7 @@ async function runStep(
   const recordMask = (value: string) => redactSecretValue(value, ports.secretRedactor)
   const dispatchContext: CtrlDispatchContext = {
     decidedBy: 'agent-qa-loop',
+    nameAsShown: escapeAppObservedDataMarkers,
     deadline,
     signal: ports.abortSignal,
     secretStore: ports.secretStore,
@@ -2978,6 +2979,7 @@ function groundForRecord(action: Action, screenState: ScreenState) {
     toolName: action.type,
     action: action as unknown as Record<string, unknown>,
     screenState,
+    options: { nameAsShown: escapeAppObservedDataMarkers },
   })
   return gate.ok ? gate : undefined
 }
