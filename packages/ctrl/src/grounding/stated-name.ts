@@ -1,11 +1,16 @@
-// A stated name has a second spelling only when it is a JSON string body with escapes.
+// A decoded JSON string body is a second spelling only if the caller's key is nonempty.
 
-export function decodedStatedName(stated: string): string | undefined {
+export function decodedStatedName(
+  stated: string,
+  keyOf: (name: string) => string,
+): string | undefined {
   if (!stated.includes('\\')) return undefined
+  let decoded: unknown
   try {
-    const decoded: unknown = JSON.parse(`"${stated}"`)
-    return typeof decoded === 'string' && decoded !== stated ? decoded : undefined
+    decoded = JSON.parse(`"${stated}"`)
   } catch {
     return undefined
   }
+  if (typeof decoded !== 'string' || decoded === stated || keyOf(decoded) === '') return undefined
+  return decoded
 }

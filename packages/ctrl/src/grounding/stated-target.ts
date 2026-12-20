@@ -1,6 +1,6 @@
 // A refusal needs a clear contradiction and never picks a substitute; names are opaque data.
 
-import type { ElementInfo } from '@vostride/agent-qa-schema'
+import { normalizeAccessibleName, type ElementInfo } from '@vostride/agent-qa-schema'
 import { webJson } from '../screen-builder.js'
 import { containsRedactedSecretMarker } from '../secrets.js'
 import { listWordTokens, rowContains, rowTextOf, wordTokens } from './row-text.js'
@@ -115,7 +115,7 @@ export function judgeStatedTarget(
 
   const asStated = nameReasons(stated.name)
   if (asStated.length > 0) {
-    const decoded = decodedStatedName(stated.name)
+    const decoded = decodedStatedName(stated.name, normalizeAccessibleName)
     if (
       decoded === undefined
       || wordTokens(decoded).length === 0

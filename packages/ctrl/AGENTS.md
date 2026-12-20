@@ -137,8 +137,11 @@ adapters share.
   In `src/grounding/stated-target.ts`, `judgeStatedTarget` checks a name
   as stated. Only if it finds a mismatch does it retry the name with
   `decodedStatedName`. It drops the name reasons only if that spelling
-  agrees. A decoded spelling with no words leaves the mismatch standing
-  because it gives no second spelling to compare.
+  agrees. A decoded spelling is a second spelling only when the key
+  the caller compares by is nonempty. `decodedStatedName` requires the
+  caller's key function. The matcher and the stated-target check pass
+  `normalizeAccessibleName`. The stated-target check also requires a
+  word in the decoded spelling.
   The role and row checks stand. `renderTargetMismatch` quotes
   names and rows with `webJson`.
   The session's `reportRefMiss` answers a ref miss a caller found by itself,
