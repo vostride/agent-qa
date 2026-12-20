@@ -12,6 +12,7 @@ export type { ActionResult } from './action-result.js'
 export type { AccessibilityViolation, ConsoleLogEntry, NetworkLogEntry } from './log-entries.js'
 export {
   buildScreenState,
+  oneLineName,
   plainTreeStrings,
   quotedName,
   renderScreenTree,

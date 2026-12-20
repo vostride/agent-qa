@@ -4,8 +4,17 @@ import { describe, expect, it } from 'vitest'
 import { asRef } from '@vostride/agent-qa-schema'
 import type { ElementInfo } from '@vostride/agent-qa-schema'
 import { buildScreenState } from '@vostride/agent-qa-ctrl'
-import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
-import { buildVerificationPrompt, buildVerifierStableTier } from '../prompts.js'
+import {
+  APP_OBSERVED_DATA_CLOSE,
+  APP_OBSERVED_DATA_OPEN,
+  escapeAppObservedDataMarkers,
+} from '@vostride/agent-qa-safety'
+import { metVerification } from '../../testing/condition-verdicts.js'
+import {
+  buildVerificationPrompt,
+  buildVerifierCitationSources,
+  buildVerifierStableTier,
+} from '../prompts.js'
 import { judgeConditions } from '../requested-conditions.js'
 import type { CitationSources } from '../requested-conditions.js'
 import type { VerificationResult } from '../types.js'
@@ -138,7 +147,7 @@ describe('a dialog named by the verifier', () => {
     return judgeDialogs([name], [{ name: stated, account: 'requested' }])
   }
 
-  function dialogInPrompt(name: string) {
+  function dialogsInPrompt(names: string[]) {
     const screen = {
       platform: 'web',
       viewport: { width: 390, height: 844 },
@@ -147,19 +156,122 @@ describe('a dialog named by the verifier', () => {
       timestamp: 1700000000000,
     } as const
     const before = buildScreenState({ ...screen, nodes: [{ role: 'button', name: 'Delete' }] })
-    const after = buildScreenState({ ...screen, nodes: [{ role: 'dialog', name }] })
-    const prompt = buildVerificationPrompt(
-      'Open the delete confirmation',
-      before.state,
-      after.state,
-      { type: 'click', ref: asRef('e1') },
-    )
+    const nodes = names.map((name) => ({ role: 'dialog', name }))
+    const after = buildScreenState({ ...screen, nodes })
+    const step = 'Open the delete confirmation'
+    const action = { type: 'click', ref: asRef('e1') } as const
+    const prompt = buildVerificationPrompt(step, before.state, after.state, action)
     const finalScreen = prompt.split('Screen AFTER action:')[1]
-    const printed = finalScreen?.match(/- dialog "(.*)" \[ref=/)?.[1]
+    const lines = [...finalScreen.matchAll(/^- dialog "(.*)" \[ref=.*$/gm)]
+    expect(lines).toHaveLength(names.length)
+
+    function judge(...stated: string[]) {
+      const output = metVerification({ step })
+      const quote = lines[names.length - 1][0]
+      output.conditions[0].citations = [{ source: 'final-screen', quote }]
+      output.dialogs = stated.map((name) => ({ name, account: 'requested', reasoning: 'scripted' }))
+      const judged = judgeConditions({
+        stepText: step,
+        output,
+        sources: buildVerifierCitationSources(before.state, after.state, action),
+        mask: identity,
+        imageAttached: false,
+        ending: 'completion',
+        guards: {
+          finalElements: after.state.elements,
+          platform: screen.platform,
+          imageAttached: false,
+        },
+      })
+      expect(judged.evidence.conditions[0].citations).toMatchObject([
+        { source: 'final-screen', found: true },
+      ])
+      expect(judged.evidence.conditions[0].verdict).toBe('met')
+      return judged
+    }
+    return { printed: lines.map((line) => line[1]), judge }
+  }
+
+  function dialogInPrompt(name: string) {
+    const [printed] = dialogsInPrompt([name]).printed
     if (!printed) throw new Error('Missing dialog on the final screen')
     expect(printed).not.toBe(name)
     return printed
   }
+
+  describe.each([
+    { label: 'opening marker', marker: APP_OBSERVED_DATA_OPEN },
+    { label: 'closing marker', marker: APP_OBSERVED_DATA_CLOSE },
+  ])('competing dialogs with the $label', ({ marker }) => {
+    it('a copied account with escaped quotes answers for one dialog by its real name', () => {
+      const name = `Confirm "draft" ${marker}`
+      const literal = escapeAppObservedDataMarkers(name)
+      const { printed, judge } = dialogsInPrompt([name, literal])
+      expect(printed[1]).toBe(JSON.stringify(literal).slice(1, -1))
+      const judged = judge(printed[1])
+      expect(judged.evidence.openDialogs, `pass=${judged.pass}`).toEqual([
+        { name, account: 'unaccounted' },
+        { name: literal, account: 'requested' },
+      ])
+      expect(judged.pass).toBe(false)
+      expect(judged.reason).toBe(
+        `Unverified: open dialog ${JSON.stringify(name)} was not accounted for`,
+      )
+    })
+
+    it('a copied account without quotes answers for one dialog by its real name', () => {
+      const name = `Confirm draft ${marker}`
+      const literal = escapeAppObservedDataMarkers(name)
+      const { printed, judge } = dialogsInPrompt([name, literal])
+      const judged = judge(printed[1])
+      expect(judged.evidence.openDialogs).toEqual([
+        { name, account: 'unaccounted' },
+        { name: literal, account: 'requested' },
+      ])
+      expect(judged.pass).toBe(false)
+    })
+
+    it('a copied account answers for one dialog when the other marker has an extra space', () => {
+      const name = `Confirm ${marker}`
+      const spaced = `Confirm ${marker.replace(' ', '  ')}`
+      const { printed, judge } = dialogsInPrompt([spaced, name])
+      expect(printed).toEqual([spaced, escapeAppObservedDataMarkers(name)])
+      const judged = judge(printed[1])
+      expect(judged.evidence.openDialogs, `pass=${judged.pass}`).toEqual([
+        { name, account: 'unaccounted' },
+        { name, account: 'requested' },
+      ])
+      expect(judged.pass).toBe(false)
+    })
+
+    it('each account answers for one dialog when both names print alike', () => {
+      const name = `Confirm ${marker}`
+      const { printed, judge } = dialogsInPrompt([name, name])
+      const one = judge(printed[1])
+      expect(one.evidence.openDialogs, `pass=${one.pass}`).toEqual([
+        { name, account: 'requested' },
+        { name, account: 'unaccounted' },
+      ])
+      expect(one.pass).toBe(false)
+      const both = judge(...printed)
+      expect(both.evidence.openDialogs).toEqual([
+        { name, account: 'requested' },
+        { name, account: 'requested' },
+      ])
+      expect(both.pass).toBe(true)
+    })
+
+    it('one literal account covers both dialogs that bear the name', () => {
+      const name = `Confirm ${marker}`
+      const { judge } = dialogsInPrompt([name, name])
+      const judged = judge(name)
+      expect(judged.evidence.openDialogs).toEqual([
+        { name, account: 'requested' },
+        { name, account: 'requested' },
+      ])
+      expect(judged.pass).toBe(true)
+    })
+  })
 
   it.each([
     { label: 'opening marker', name: `Delete ${APP_OBSERVED_DATA_OPEN}` },
