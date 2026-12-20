@@ -326,6 +326,73 @@ describe('a name cited plainly or as printed', () => {
     expect(result.evidence.conditions[0]!.citations[0]?.source).toBe(source)
   }
 
+  function recordedActions(actions: RecordedAction[]) {
+    const screen = buttonScreen('List')
+    const stepRecord = { ...record(actions), startScreen: screen }
+    const last = actions.at(-1)!.action
+    const request = buildVerificationPrompt(
+      STEP,
+      screen,
+      screen,
+      last,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      stepRecord,
+    )
+    const sources = buildVerifierCitationSources(screen, screen, last, undefined, stepRecord)
+    return { request, sources }
+  }
+
+  function expectMissingAction(sources: CitationSources, quote: string) {
+    const result = judgeOn(sources, STEP, [{ source: 'action', quote }])
+    expect(result).toMatchObject({
+      pass: false,
+      evidence: {
+        conditions: [
+          {
+            verdict: 'unverified',
+            guard: 'citation-missing',
+            citations: [{ source: 'action', quote, found: false }],
+          },
+        ],
+      },
+    })
+  }
+
+  function click(index: number, name: string) {
+    return action(index, { action: CLICK, element: { role: 'button', name }, outcome: 'success' })
+  }
+
+  function longStep() {
+    const names = new Map([
+      [3, NAMES[0].plain],
+      [6, 'Archived'],
+      [40, NAMES[1].plain],
+    ])
+    return recordedActions(
+      Array.from({ length: 41 }, (_, i) => click(i + 1, names.get(i + 1) ?? `Item ${i + 1}`)),
+    )
+  }
+
+  it('rejects a name on an action the request omits', () => {
+    const { request, sources } = longStep()
+    expect(request).toContain('… 1 actions omitted …')
+    expect(request).not.toContain('Archived')
+    expectMissingAction(sources, 'Archived')
+  })
+
+  it('accepts both forms of names at the start and end of the request', () => {
+    const { request, sources } = longStep()
+    for (const { plain, printed } of NAMES) {
+      expect(request).toContain(printed)
+      expectCitedFrom(sources, 'action', plain)
+      expectCitedFrom(sources, 'action', printed)
+    }
+  })
+
   it.each([
     ...NAMES,
     {

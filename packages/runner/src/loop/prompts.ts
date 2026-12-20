@@ -889,11 +889,10 @@ export function buildVerifierCitationSources(
       .filter(Boolean)
       .map(escapeAppObservedDataMarkers)
       .join('\n')
-    const names = record.actions.map((entry) => entry.element?.name)
     return {
       'start-screen': screenSource(record.startScreen),
       'final-screen': screenSource(afterState, renderControlLimits(afterState.elements)),
-      action: [shown, ...names].filter(Boolean).join(SOURCE_PART_SEPARATOR),
+      action: [shown, ...rendered.actionNames].filter(Boolean).join(SOURCE_PART_SEPARATOR),
       read: rendered.reads,
       carried: escapeAppObservedDataMarkers(rendered.carried),
     }

@@ -63,6 +63,10 @@ export interface RenderedStepRecord {
   carried: string
 }
 
+export interface RenderedCitationRecord extends RenderedStepRecord {
+  actionNames: string[]
+}
+
 export const RECORD_ACTION_LINE_CAP = 40
 export const RECORD_LINE_CHAR_CAP = 300
 export const RECORD_LIST_CAP = 50
@@ -131,6 +135,7 @@ interface RecordView {
   /** Whether an action's error text is shown (an error echoes the planner's arguments). */
   showsError: (action: Action) => boolean
   read: (read: RecordedRead) => string
+  actionNames?: string[]
 }
 
 const PROMPT_VIEW: RecordView = {
@@ -147,6 +152,7 @@ const CITATION_VIEW: RecordView = {
 }
 
 function actionLine(entry: RecordedAction, view: RecordView): string {
+  if (entry.element?.name) view.actionNames?.push(entry.element.name)
   const element = entry.element ? ` (${entry.element.role} ${quotedName(entry.element.name)})` : ''
   const description = `${view.describe(entry.action)}${element}`
   if (entry.outcomeUnknown) {
@@ -238,8 +244,9 @@ export function renderStepRecord(record: VerifierStepRecord): RenderedStepRecord
 }
 
 /** The record as the citation sources hold it: only what the app or the runner observed. */
-export function renderCitationRecord(record: VerifierStepRecord): RenderedStepRecord {
-  return renderRecord(record, CITATION_VIEW)
+export function renderCitationRecord(record: VerifierStepRecord): RenderedCitationRecord {
+  const actionNames: string[] = []
+  return { ...renderRecord(record, { ...CITATION_VIEW, actionNames }), actionNames }
 }
 
 function renderRecord(record: VerifierStepRecord, view: RecordView): RenderedStepRecord {
