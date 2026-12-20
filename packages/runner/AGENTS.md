@@ -82,14 +82,20 @@ stale-binding element and the blocker all use ctrl's `quotedName`.
 The helper quotes the name on one line after any masking, whitespace
 collapse and name length limit the line applies. The stale-binding
 row goes through `webJson` after masking and cutting. The verifier's
-`applyDialogGuard` in `src/loop/condition-guards.ts` matches an account
-name as stated first. It tries `decodedStatedName` for a named dialog
-only if the dialog has no match and the account as stated matches no
-open dialog. The guard passes its own folded key to the decoder, so a
-dialog named by a bracketed number still matches its name as printed.
-Under the same conditions it then compares both spellings of the account
-with the dialog's name as the frame printed it. A dialog that literally
-bears that name keeps its account.
+`applyDialogGuard` in `src/loop/condition-guards.ts` settles accounts
+in three steps over all open dialogs. First, one literal account covers
+every dialog that bears that name. An unnamed dialog takes an empty name
+or its role word only here. Next the guard tries accounts that name no
+dialog as stated, decoding them with `decodedStatedName` and comparing
+them with the remaining real names. It passes its own folded key to the
+decoder, so a dialog named by a bracketed number still matches its name
+as printed. Last, only an account that names no real dialog in either
+spelling can match a name as the frame printed it. The guard masks the
+name, collapses line breaks with ctrl's `oneLineName`, applies safety's
+exact marker rewrite and then folds case and whitespace. At the decoded
+and printed steps an account answers for one dialog. Dialogs take the
+first matching account in the order they are open. A dialog left
+unaccounted for blocks the step.
 
 `buildVerifierCitationSources` in `src/loop/prompts.ts` uses safety's
 `escapeAppObservedDataMarkers` for each part the prompt frames, so a

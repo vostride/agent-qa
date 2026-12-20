@@ -9,7 +9,12 @@ import type {
   OpenDialogAccount,
   Platform,
 } from '@vostride/agent-qa-schema'
-import { compareSavedFile, decodedStatedName, quotedName } from '@vostride/agent-qa-ctrl'
+import {
+  compareSavedFile,
+  decodedStatedName,
+  oneLineName,
+  quotedName,
+} from '@vostride/agent-qa-ctrl'
 import { escapeAppObservedDataMarkers } from '@vostride/agent-qa-safety'
 import type { Action } from '@vostride/agent-qa-schema'
 import { citedReadLine, readLine, type RecordedAction, type RecordedRead } from './step-record.js'
@@ -76,50 +81,74 @@ export function openDialogsOn(elements: readonly ElementInfo[], platform: Platfo
 }
 
 /**
- * Match masked names with whitespace collapsed and case ignored. Try names as stated first,
- * then decoded, then compare both spellings with the name as the frame printed it.
- * Only accounts that named no open dialog as stated can match by a later spelling.
- * An unnamed dialog matches '' or its role word. A missing account is 'unaccounted'.
+ * A literal account covers every dialog with that name. An unnamed dialog takes '' or its role.
+ * Next match decoded accounts against real names. Only accounts that name no dialog in either
+ * spelling can match a name as the frame printed it. In these last two passes dialogs take
+ * accounts in open order, one dialog per account.
  */
 export function applyDialogGuard(
   dialogs: readonly OpenDialog[],
   accounts: readonly DialogAccount[],
   mask: (value: string) => string,
 ): OpenDialogAccount[] {
-  const key = (value: string) => collapse(mask(value)).toLowerCase()
-  const names = dialogs.map((dialog) => key(dialog.name))
-  const openNames = new Set(names)
+  if (dialogs.length === 0) return []
+  const fold = (value: string) => collapse(value).toLowerCase()
+  const key = (value: string) => fold(mask(value))
+  const entries = accounts.map((account) => ({
+    account,
+    literal: key(typeof account.name === 'string' ? account.name : ''),
+  }))
+  const open = dialogs.map(({ name, role }) => {
+    const masked = mask(name)
+    const real = fold(masked)
+    const match = entries.find(({ literal }) =>
+      real === '' ? literal === '' || literal === role : literal === real,
+    )?.account
+    return { masked, real, match }
+  })
 
-  function matchAlternative(candidate: string) {
-    return accounts.find(({ name: stated }) => {
-      if (typeof stated !== 'string') return false
-      const literal = key(stated)
-      if (openNames.has(literal)) return false
-      if (literal === candidate) return true
-      const decoded = decodedStatedName(stated, key)
-      return decoded !== undefined && key(decoded) === candidate
+  const openNames = new Set(open.map((dialog) => dialog.real))
+  const alternatives = entries
+    .filter(({ account, literal }) => typeof account.name === 'string' && !openNames.has(literal))
+    .map(({ account, literal }) => {
+      const stated = account.name
+      const name = decodedStatedName(stated, key)
+      const decoded = name === undefined ? undefined : key(name)
+      return { account, literal, decoded, used: false }
     })
+  for (const dialog of open) {
+    if (dialog.match || !dialog.real) continue
+    const entry = alternatives.find(({ used, decoded }) => !used && decoded === dialog.real)
+    if (entry) {
+      dialog.match = entry.account
+      entry.used = true
+    }
   }
 
-  return dialogs.map((dialog, index) => {
-    const name = names[index]
-    let match = accounts.find((account) => {
-      const accounted = key(typeof account.name === 'string' ? account.name : '')
-      return name === '' ? accounted === '' || accounted === dialog.role : accounted === name
-    })
-    if (!match && name !== '') match = matchAlternative(name)
-    if (!match && name !== '') {
-      const plain = collapse(dialog.name)
-      const shown = escapeAppObservedDataMarkers(plain)
-      if (shown !== plain) match = matchAlternative(key(shown))
+  const remaining = alternatives.filter(({ decoded }) => !decoded || !openNames.has(decoded))
+  for (const dialog of open) {
+    if (dialog.match || !dialog.real) continue
+    const plain = oneLineName(dialog.masked)
+    const shown = escapeAppObservedDataMarkers(plain)
+    if (shown === plain) continue
+    const printed = fold(shown)
+    const entry = remaining.find(
+      ({ used, literal, decoded }) => !used && (literal === printed || decoded === printed),
+    )
+    if (entry) {
+      dialog.match = entry.account
+      entry.used = true
     }
+  }
+
+  return open.map(({ masked, match }) => {
     const account =
       match?.account === 'bears-on-condition' ||
       match?.account === 'requested' ||
       match?.account === 'unrelated'
         ? match.account
         : 'unaccounted'
-    return { name: bound(collapse(mask(dialog.name)), NAME_MAX), account }
+    return { name: bound(collapse(masked), NAME_MAX), account }
   })
 }
 

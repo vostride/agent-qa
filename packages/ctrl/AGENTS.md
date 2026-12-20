@@ -14,9 +14,9 @@ adapters share.
 - The package has three entries: the main entry, `./adapter` and `./testing`.
 - The main entry holds key conversion, the tool registry with the bare action
   schemas and the grounding error, the storage-state port, the screen builder
-  (`buildScreenState`, `renderScreenTree`, `plainTreeStrings`, `quotedName`,
-  `webJson`, `stampCaptureMode`), the observation mask (`maskObservedValues`,
-  `maskObservedTree`), deterministic grounding (the matcher, the gate
+  (`buildScreenState`, `renderScreenTree`, `plainTreeStrings`, `oneLineName`,
+  `quotedName`, `webJson`, `stampCaptureMode`), the observation mask
+  (`maskObservedValues`, `maskObservedTree`), deterministic grounding (the matcher, the gate
   `groundActionPlan`, `decodedStatedName`, row text, strict match, the
   stated-target check and the binding proposal), the pure compound helpers
   in `src/compound/` (the action metadata readers, fill re-read, desired state,
