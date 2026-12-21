@@ -1028,6 +1028,7 @@ export function buildVerificationPrompt(
 export function buildExtractionPrompt(
   input: ExtractorInput,
   screenState: ScreenState,
+  mask?: (value: string) => string,
 ): string {
   const parts: string[] = []
 
@@ -1049,7 +1050,7 @@ export function buildExtractionPrompt(
   parts.push(APP_OBSERVED_DATA_MEANING)
   parts.push('')
   parts.push('Current screen state:')
-  parts.push(framedScreen(truncateScreenState(screenState)))
+  parts.push(framedScreen(truncateScreenState(screenState), mask))
   if (screenState.platform === 'web') {
     parts.push('')
     parts.push(WEB_SCREEN_MARKS_SENTENCE)

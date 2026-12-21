@@ -1,12 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { asRef, normalizeAccessibleName } from '@vostride/agent-qa-schema'
 import type { ScreenState, ElementInfo } from '@vostride/agent-qa-schema'
-import { buildScreenState } from '@vostride/agent-qa-ctrl'
+import { buildScreenState, SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import { makeScreenState as makeBaseScreenState } from '@vostride/agent-qa-ctrl/testing'
 import {
   APP_OBSERVED_DATA_CLOSE,
   APP_OBSERVED_DATA_MEANING,
   APP_OBSERVED_DATA_OPEN,
+  escapeAppObservedDataMarkers,
 } from '@vostride/agent-qa-safety'
 import {
   VariableStore,
@@ -20,7 +21,7 @@ import {
 } from '../index.js'
 import { parseEnvFile, serializeEnvFile } from '../../hooks/env-file.js'
 import type { ExtractorInput } from '../../loop/types.js'
-import { WEB_SCREEN_MARKS_SENTENCE } from '../../loop/prompts.js'
+import { buildExtractionPrompt, WEB_SCREEN_MARKS_SENTENCE } from '../../loop/prompts.js'
 
 vi.mock('ai', () => ({
   generateText: vi.fn(),
@@ -784,13 +785,60 @@ describe('LLMVariableExtractor', () => {
       '- reasoning (string): why this is the correct value',
     ]
 
-    async function promptFor(screen: ScreenState): Promise<unknown> {
+    async function promptFor(screen: ScreenState, mask?: (value: string) => string) {
       const { generateText } = await import('ai')
       const mockGenerateText = vi.mocked(generateText)
       mockGenerateText.mockRejectedValueOnce(new Error('only the prompt is read'))
-      await new LLMVariableExtractor({} as any).extract(input, screen)
-      return (mockGenerateText.mock.calls[0]?.[0] as { prompt?: unknown }).prompt
+      await new LLMVariableExtractor({} as never).extract(input, screen, mask)
+      const prompt = mockGenerateText.mock.calls[0][0].prompt
+      if (typeof prompt !== 'string') throw new Error('Expected a text prompt')
+      return prompt
     }
+
+    function buttonCapture(platform: ScreenState['platform'], marker: string) {
+      const value = `orchard${marker}sprout`
+      const redactor = new SecretRedactor(new SecretStore({ LABEL: value }))
+      const { state } = buildScreenState({
+        platform,
+        nodes: [{ role: 'button', name: `Open ${value}` }],
+        viewport: { width: 390, height: 844 },
+        scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+        coordSpace: 'viewport',
+        timestamp: 1700000000000,
+      })
+      return { state, value, mask: (text: string) => redactor.redactString(text) }
+    }
+
+    function expectMaskedButton(prompt: string, state: ScreenState, value: string) {
+      const frame = [
+        APP_OBSERVED_DATA_OPEN,
+        '[viewport: 0 elements visible, 0 scrolled above, 0 below viewport]',
+        '',
+        state.tree.replace(value, '[secret:LABEL]'),
+        APP_OBSERVED_DATA_CLOSE,
+      ].join('\n')
+      expect(state.tree.includes(value)).toBe(true)
+      expect(prompt.includes(frame)).toBe(true)
+      expect(prompt.includes(state.tree)).toBe(false)
+      expect(prompt.includes(value)).toBe(false)
+      expect(prompt.includes(escapeAppObservedDataMarkers(value))).toBe(false)
+    }
+
+    describe.each([
+      ['opening', APP_OBSERVED_DATA_OPEN],
+      ['closing', APP_OBSERVED_DATA_CLOSE],
+    ])('a declared value spanning the %s marker', (_, marker) => {
+      const platforms = ['web', 'android', 'ios'] as const
+      it.each(platforms)('masks the %s button name before the frame', (platform) => {
+        const { state, value, mask } = buttonCapture(platform, marker)
+        expectMaskedButton(buildExtractionPrompt(input, state, mask), state, value)
+      })
+    })
+
+    it('passes the mask through the extractor before the frame reaches the model', async () => {
+      const { state, value, mask } = buttonCapture('web', APP_OBSERVED_DATA_CLOSE)
+      expectMaskedButton(await promptFor(state, mask), state, value)
+    })
 
     it('frames a web screen and explains its marks after the frame', async () => {
       const prompt = await promptFor(makeScreenState({ tree }))
