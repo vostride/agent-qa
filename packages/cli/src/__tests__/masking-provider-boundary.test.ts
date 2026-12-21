@@ -3,8 +3,10 @@
 import {
   SecretRedactor,
   SecretStore,
+  buildExtractionPrompt,
   buildScreenState,
   buildSystemPrompt,
+  buildVerificationPrompt,
   composeTurnMessages,
   literalSecretMarkerRefusal,
   type StepContext,
@@ -260,6 +262,125 @@ describe("a declared value inside a button's name", () => {
 
       it('a value the rewrite leaves alone stays masked before the frame and after', async () => {
         await checkName(`orchard${marker.slice(0, 1)}`, ['orchard'], { after: marker.slice(1) })
+      })
+    })
+  })
+})
+
+describe('the verifier and the model-read capture at the provider', () => {
+  describe.each(['web', 'android', 'ios'] as const)('on %s', (platform) => {
+    describe.each([
+      ['opening', APP_OBSERVED_DATA_OPEN],
+      ['closing', APP_OBSERVED_DATA_CLOSE],
+    ])('with the %s marker', (_, marker) => {
+      const half = Math.floor(marker.length / 2)
+      describe.each([
+        {
+          shape: 'a whole marker',
+          value: `orchard"\\\u0085${marker}sprout`,
+          words: ['orchard', 'sprout'],
+        },
+        {
+          shape: 'part of a marker up to its last character',
+          value: `orchard${marker.slice(0, -1)}`,
+          words: ['orchard'],
+          after: marker.slice(-1),
+        },
+        {
+          shape: 'part of a marker from its midpoint',
+          value: `${marker.slice(half)}sprout`,
+          words: ['sprout'],
+          before: marker.slice(0, half),
+        },
+      ])('$shape', ({ value, words, before = '', after = '' }) => {
+        const label = `${before}${value}${after}`
+        const replacement = `${before}[secret:LABEL]${after}`
+        const geometry = {
+          platform,
+          viewport: { width: 390, height: 844 },
+          scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+          coordSpace: 'viewport',
+          timestamp: 1700000000000,
+        } as const
+        const open = { role: 'button', name: `Open ${label}` }
+        const close = { role: 'button', name: `Close ${label}` }
+        const volume = {
+          role: 'slider',
+          name: `Volume ${label}`,
+          attributes: { valuenow: '40', valuemin: '0' },
+        }
+        const start = buildScreenState({ ...geometry, nodes: [open] }).state
+
+        async function checkRequest(
+          build: (mask?: (text: string) => string) => string,
+          frames: [heading: string, prefix: string][],
+        ) {
+          expect(escapeAppObservedDataMarkers(open.name).includes(value)).toBe(false)
+          const redactor = new SecretRedactor(new SecretStore({ LABEL: value }))
+          const mask = (text: string) => redactor.redactString(text)
+          const { captured, model } = createCapturingModel(mask)
+          const plain = build().split('\n')
+          await model.doGenerate(promptRequest(build(mask)))
+
+          const request = captured()
+          const text = capturedUserText(request)
+          const lines = text.split('\n')
+          for (const [heading, prefix] of frames) {
+            const printed = plain.find((line) => line.startsWith(prefix))
+            if (!printed) throw new Error('Expected an unmasked control line')
+            expect(text.includes(printed)).toBe(false)
+            const index = lines.indexOf(heading)
+            expect(index >= 0 && lines[index + 1] === APP_OBSERVED_DATA_OPEN).toBe(true)
+            const end = lines.indexOf(APP_OBSERVED_DATA_CLOSE, index + 2)
+            expect(end > index + 2).toBe(true)
+            const inside = lines.slice(index + 2, end)
+            expect(inside.some((line) => line.startsWith(`${prefix}${replacement}"`))).toBe(true)
+          }
+          const serialized = JSON.stringify(request)
+          expect(serialized.includes(value)).toBe(false)
+          for (const word of words) expect(serialized.includes(word)).toBe(false)
+        }
+
+        function verification(withRecord: boolean, mask?: (text: string) => string) {
+          const nodes = withRecord ? [close, volume] : [close]
+          const final = buildScreenState({ ...geometry, nodes }).state
+          return buildVerificationPrompt(
+            'Wait',
+            start,
+            final,
+            { type: 'delay', ms: 500 },
+            false,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            withRecord ? { startScreen: start, actions: [], reads: [], carried: [] } : undefined,
+            mask,
+          )
+        }
+
+        it('masks screens and limits before the frame for a verifier with a record', async () => {
+          await checkRequest((mask) => verification(true, mask), [
+            ['Screen at the start of the step:', '- button "Open '],
+            ['Screen now (settled, after the last action):', '- button "Close '],
+            ['Screen now (settled, after the last action):', '- slider "Volume '],
+            ['Controls with reported limits:', 'slider "Volume '],
+          ])
+        })
+
+        it('masks both screens before the frame for a verifier without a record', async () => {
+          await checkRequest((mask) => verification(false, mask), [
+            ['Screen BEFORE action:', '- button "Open '],
+            ['Screen AFTER action:', '- button "Close '],
+          ])
+        })
+
+        it('masks the screen before the frame in a capture prompt', async () => {
+          await checkRequest(
+            (mask) => buildExtractionPrompt({ method: 'ai', variableName: 'item' }, start, mask),
+            [['Current screen state:', '- button "Open ']],
+          )
+        })
       })
     })
   })
