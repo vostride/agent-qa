@@ -905,6 +905,7 @@ export function buildVerifierCitationSources(
       action: [shown, ...rendered.actionNames].filter(Boolean).map((text) => ({ text })),
       read: rendered.readParts,
       carried: rendered.carriedParts,
+      unshownReads: rendered.unshownReadParts,
     }
   }
   const evidence = operationEvidence ? renderOperationEvidence(operationEvidence) : ''

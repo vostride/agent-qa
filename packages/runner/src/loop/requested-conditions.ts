@@ -29,8 +29,12 @@ import { SOURCE_PART_MARK, type SourcePart } from './source-parts.js'
 import type { VerifierStepRecord } from './step-record.js'
 import type { ConditionJudgment, VerificationResult } from './types.js'
 
-/** The rendered parts of the verification request a citation can point at. */
-export type CitationSources = Record<Exclude<CitationSource, 'screenshot'>, readonly SourcePart[]>
+type TextSource = Exclude<CitationSource, 'screenshot'>
+
+export type CitationSources = Record<TextSource, readonly SourcePart[]> & {
+  // Only a quote already found in the read source can belong to one of these reads.
+  unshownReads?: readonly SourcePart[]
+}
 
 export interface JudgeConditionsInput {
   stepText: string
@@ -70,7 +74,7 @@ const QUOTE_MAX = 300
 const REASON_MAX = 200
 const RECORDED_CITATIONS_MAX = 10
 const MIN_QUOTE_CHARACTERS = 3
-const TEXT_SOURCES: readonly (keyof CitationSources)[] = [
+const TEXT_SOURCES: readonly TextSource[] = [
   'start-screen',
   'final-screen',
   'action',
@@ -187,6 +191,9 @@ function checkCitation(
     }
     const matches = haystacks.read.filter(holds)
     if (matches.length === 0) continue
+    for (const part of haystacks.unshownReads) {
+      if (holds(part)) matches.push(part)
+    }
     const reads = new Set<number>()
     for (const { read } of matches) {
       if (read !== undefined) reads.add(read)
@@ -404,12 +411,12 @@ export function judgeConditions(input: JudgeConditionsInput): ConditionJudgeResu
     const reason = `the verifier could not judge the step: ${error}`
     addCondition(guarded(stepQuote, 'verifier-error', reason))
   } else {
-    const haystacks = Object.fromEntries<Haystack>(
-      TEXT_SOURCES.map((source) => [
-        source,
-        input.sources[source].map(({ text, read }) => ({ forms: formsOf(text, input.mask), read })),
-      ]),
-    ) as Haystacks
+    const prepare = (parts: readonly SourcePart[]) =>
+      parts.map(({ text, read }) => ({ forms: formsOf(text, input.mask), read }))
+    const shown = Object.fromEntries<Haystack>(
+      TEXT_SOURCES.map((source) => [source, prepare(input.sources[source])]),
+    ) as Record<TextSource, Haystack>
+    const haystacks = { ...shown, unshownReads: prepare(input.sources.unshownReads ?? []) }
     const judgments = Array.isArray(output.conditions) ? output.conditions : []
     const stepTokens = tokenize(maskedStep)
     const coverage = coverConditions(

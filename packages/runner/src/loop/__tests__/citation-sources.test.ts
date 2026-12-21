@@ -1509,6 +1509,56 @@ describe('citations when the application prints a data marker', () => {
           { verdict: 'unverified', citations: [{ source: 'read', found: false, reads: [] }] },
         ])
       })
+
+      function cappedTitle() {
+        const all = numberedReports(55)
+        for (const [position, check] of [[2, 1], [53, 0], [54, 1]]) {
+          all.actions[position] = { ...title.actions[check], index: position + 1 }
+          all.reads[position] = { ...title.reads[check], index: position + 1 }
+        }
+        const tail = record(all.actions.slice(50), all.reads.slice(50))
+        return { ...readsOf(all), tail: readsOf(tail) }
+      }
+
+      it('names both the shown title check and the matching one past the cap', () => {
+        const { lines, cite, sources, tail } = cappedTitle()
+        const words = lines[2].slice(lines[2].indexOf('assertValue'))
+        expect(tail.lines[4]).toContain(words)
+        const result = cite('read', words)
+        expect(result.evidence.conditions[0]).toMatchObject({
+          verdict: 'not-met',
+          guard: 'narrowed',
+          citations: [{ source: 'read', found: true }],
+        })
+        expect(result.cited[0].citations[0].reads).toEqual([2, 54])
+        expect(sources.unshownReads).toEqual(
+          tail.sources.read.map(({ text }, i) => ({ text, read: i + 50 })),
+        )
+      })
+
+      it('rejects a quote held only by the stricter title check past the cap', () => {
+        const { cite, tail } = cappedTitle()
+        const result = cite('read', tail.lines[3], tail.sources.read[3].text)
+        expect(result.cited).toMatchObject([{
+          verdict: 'unverified',
+          citations: [
+            { source: 'read', found: false, reads: [] },
+            { source: 'read', found: false, reads: [] },
+          ],
+        }])
+      })
+
+      it('uses the given part when a source has no list of reads past the cap', () => {
+        const { lines, guards } = readsOf(title)
+        const bare = buildVerifierCitationSources(START, FINAL, FILL)
+        expect(bare.unshownReads).toBeUndefined()
+        const quote = lines[1]
+        const sources = { ...bare, read: [{ text: quote, read: 1 }] }
+        const result = judgeOn(sources, STEP, [{ source: 'read', quote }], guards)
+        expect(result.cited).toMatchObject([
+          { verdict: 'not-met', citations: [{ source: 'read', found: true, reads: [1] }] },
+        ])
+      })
     })
 
     describe(`two carried values (${label} marker)`, () => {

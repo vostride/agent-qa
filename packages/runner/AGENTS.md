@@ -139,6 +139,9 @@ and then masked, and masked and then folded, each against the quote taken
 the same way.
 `judgeConditions` returns, for every citation the verifier wrote, the
 source it was found in and the reads whose parts hold it.
+The builder also hands the search the line of each read the request does not
+show: once a quote is found in the `read` source, the same function is run
+over those lines, and each read whose line holds the quote is named as well.
 `citedReadLine` in `src/loop/step-record.ts` returns a read's line as the
 `read` source holds it. `applyNarrowedGuard` and
 `applyVisualGuard` in `src/loop/condition-guards.ts` use that line to
