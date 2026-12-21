@@ -177,7 +177,7 @@ function recordRequest(
   function cite(source: CitationSource, ...quotes: string[]) {
     return judgeOn(sources, stepText, quotes.map((quote) => ({ source, quote })), guards, mask)
   }
-  return { prompt, cite }
+  return { prompt, cite, sources, guards }
 }
 
 function judgeRead(stepText: string, stepRecord: VerifierStepRecord, whole: boolean) {
@@ -1368,6 +1368,148 @@ describe('citations when the application prints a data marker', () => {
         })
       })
     }
+
+    describe(`which reads a citation belongs to (${label} marker)`, () => {
+      function reports(...values: string[]) {
+        return record(
+          values.map((value, i) =>
+            action(i + 1, { action: { type: 'reportValue', value }, outcome: 'success' }),
+          ),
+          values.map((value, i) => ({ index: i + 1, kind: 'reportValue', text: `"${value}"` })),
+        )
+      }
+
+      function numberedReports(count: number) {
+        return reports(...Array.from({ length: count }, (_, i) => `Note ${i + 1} ${marker}`))
+      }
+
+      function readsOf(stepRecord: VerifierStepRecord) {
+        const request = recordRequest(STEP, stepRecord, FINAL, declare(SOURCE_PART_MARK).mask)
+        const lines = request.prompt.split('\n').filter((line) => /^read \d+:/.test(line))
+        return { ...request, lines }
+      }
+
+      function titleRequest() {
+        const stepText = 'Check the note and report it'
+        const { prompt, sources, guards } = recordRequest(stepText, title)
+        const lines = prompt.split('\n').filter((line) => /^read \d+:/.test(line))
+        const output = metVerification({ step: stepText })
+        function judgeTitle(conditions: ConditionJudgment[], imageAttached = false) {
+          return judgeConditions({
+            stepText,
+            output: { ...output, conditions },
+            sources,
+            mask: identity,
+            imageAttached,
+            ending: 'completion',
+            guards: { ...guards, imageAttached },
+          })
+        }
+        return { prompt, lines, judgeTitle, met: output.conditions[0] }
+      }
+
+      it('names the read for each condition in order with its final verdict', () => {
+        const { lines, judgeTitle, met } = titleRequest()
+        const result = judgeTitle([
+          { ...met, quote: 'Check the note', citations: [{ source: 'read', quote: lines[1] }] },
+          { ...met, quote: 'report it', citations: [{ source: 'read', quote: lines[2] }] },
+        ])
+        expect(result.evidence.conditions).toMatchObject([
+          { verdict: 'not-met', guard: 'narrowed' },
+          { verdict: 'met' },
+        ])
+        expect(result.cited).toMatchObject([
+          { verdict: 'not-met', citations: [{ source: 'read', found: true, reads: [1] }] },
+          { verdict: 'met', citations: [{ source: 'read', found: true, reads: [2] }] },
+        ])
+      })
+
+      it('names the reads of both reports for the words they share', () => {
+        const { lines, cite } = readsOf(reports(note, note))
+        const words = lines[0].slice(lines[0].indexOf('Note'))
+        expect(lines[1]).toContain(words)
+        expect(cite('read', words).cited).toMatchObject([
+          { citations: [{ source: 'read', found: true, reads: [0, 1] }] },
+        ])
+      })
+
+      it('names the read for every citation even when only ten are recorded', () => {
+        const { lines, cite } = readsOf(numberedReports(2))
+        const quotes = Array.from({ length: 12 }, (_, i) => lines[i % 2])
+        const result = cite('read', ...quotes)
+        expect(result.evidence.conditions[0].citations).toEqual(
+          quotes.slice(0, 10).map((quote) => ({ source: 'read', quote, found: true })),
+        )
+        expect(result.cited).toMatchObject([{
+          citations: quotes.map((_, i) => ({ source: 'read', found: true, reads: [i % 2] })),
+        }])
+      })
+
+      it('names the read only for a match in the read source', () => {
+        const { prompt, lines, judgeTitle, met } = titleRequest()
+        const final = prompt.split('\n').find((line) => line.includes('Your cart'))!
+        const result = judgeTitle([{
+          ...met,
+          citations: [
+            { source: 'read', quote: final },
+            { source: 'read', quote: lines.slice(-2).join('\n') },
+            { source: 'screenshot', quote: lines[2] },
+          ],
+        }], true)
+        expect(result.cited).toMatchObject([{
+          citations: [
+            { source: 'final-screen', found: true, reads: [] },
+            { source: 'read', found: false, reads: [] },
+            { source: 'screenshot', found: 'unchecked', reads: [] },
+          ],
+        }])
+      })
+
+      it('names the read for a verifier condition and none for a runner condition', () => {
+        const { judgeTitle, lines, met } = titleRequest()
+        const result = judgeTitle([])
+        expect(result.evidence.conditions).toMatchObject([
+          { verdict: 'unverified', guard: 'not-covered' },
+        ])
+        expect(result.cited).toEqual([{ verdict: 'unverified', citations: [] }])
+
+        const partial = judgeTitle([
+          { ...met, quote: 'report it', citations: [{ source: 'read', quote: lines[2] }] },
+        ])
+        expect(partial.cited).toMatchObject([
+          { verdict: 'met', citations: [{ source: 'read', found: true, reads: [2] }] },
+          { verdict: 'unverified', citations: [] },
+        ])
+      })
+
+      it('names the read on the fiftieth line and none on the omission line', () => {
+        const { prompt, lines, cite } = readsOf(numberedReports(51))
+        const omitted = prompt.split('\n').find((line) => line.includes('more reads omitted'))!
+        expect(cite('read', lines[49], omitted).cited).toMatchObject([{
+          citations: [
+            { source: 'read', found: true, reads: [49] },
+            { source: 'read', found: true, reads: [] },
+          ],
+        }])
+      })
+
+      it('names the read after a report containing a separator between line breaks', () => {
+        const { lines, cite } = readsOf(reports(`First\n${SOURCE_PART_MARK}\nline`, note))
+        expect(cite('read', lines[1]).cited).toMatchObject([
+          { citations: [{ source: 'read', found: true, reads: [1] }] },
+        ])
+      })
+
+      it('names the read only if the quote can be found in a shown line', () => {
+        const all = numberedReports(52)
+        const { cite } = readsOf(all)
+        const last = record(all.actions.slice(-1), all.reads.slice(-1))
+        const [line] = readsOf(last).lines
+        expect(cite('read', line).cited).toMatchObject([
+          { verdict: 'unverified', citations: [{ source: 'read', found: false, reads: [] }] },
+        ])
+      })
+    })
 
     describe(`two carried values (${label} marker)`, () => {
       function carriedPair(mask?: (text: string) => string) {

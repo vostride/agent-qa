@@ -227,6 +227,7 @@ export interface CheckedCitation {
   source: CitationSource
   quote: string
   found: boolean | 'unchecked'
+  reads: readonly number[]
 }
 
 export interface GuardRecord {

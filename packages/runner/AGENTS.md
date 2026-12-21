@@ -137,6 +137,8 @@ alone, so a quote is found only when a single part holds it.
 One function there compares a quote with a part: the text folded, folded
 and then masked, and masked and then folded, each against the quote taken
 the same way.
+`judgeConditions` returns, for every citation the verifier wrote, the
+source it was found in and the reads whose parts hold it.
 `citedReadLine` in `src/loop/step-record.ts` returns a read's line as the
 `read` source holds it. `applyNarrowedGuard` and
 `applyVisualGuard` in `src/loop/condition-guards.ts` use that line to

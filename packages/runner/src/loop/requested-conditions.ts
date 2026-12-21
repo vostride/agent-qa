@@ -6,6 +6,7 @@ import type {
   ConditionEnding,
   ConditionGuard,
   ConditionRecord,
+  ConditionVerdict,
   ConditionVerdictsEvidence,
   ElementInfo,
   OpenDialogAccount,
@@ -53,10 +54,16 @@ export interface ConditionGuardFacts {
   files?: readonly SavedFile[]
 }
 
+export interface CitedCondition {
+  verdict: ConditionVerdict
+  citations: readonly CheckedCitation[]
+}
+
 export interface ConditionJudgeResult {
   evidence: ConditionVerdictsEvidence
   pass: boolean
   reason: string
+  cited: readonly CitedCondition[]
 }
 
 const QUOTE_MAX = 300
@@ -148,30 +155,48 @@ function checkCitation(
   haystacks: Haystacks,
   mask: (value: string) => string,
   imageAttached: boolean,
-): ConditionCitation {
+): { recorded: ConditionCitation; reads: readonly number[] } {
   const text = citation.quote ?? ''
   const quote = formsOf(text, mask)
-  const recorded = bound(recordedText(text, mask), QUOTE_MAX)
+  const recorded: ConditionCitation = {
+    source: citation.source,
+    quote: bound(recordedText(text, mask), QUOTE_MAX),
+    found: false,
+  }
   if (
     quote.folded.includes(SOURCE_PART_MARK) ||
     !citable(quote.folded) ||
     !citable(quote.foldedMasked)
   ) {
-    return { source: citation.source, quote: recorded, found: false }
+    return { recorded, reads: [] }
   }
   if (citation.source === 'screenshot' && imageAttached) {
-    return { source: 'screenshot', quote: recorded, found: 'unchecked' }
+    return { recorded: { ...recorded, found: 'unchecked' }, reads: [] }
   }
   const order =
     citation.source === 'screenshot'
       ? TEXT_SOURCES
       : [citation.source, ...TEXT_SOURCES.filter((source) => source !== citation.source)]
+  const holds = (part: Haystack[number]) => partHolds(part.forms, quote)
   for (const source of order) {
-    if (haystacks[source].some((part) => partHolds(part.forms, quote))) {
-      return { source, quote: recorded, found: true }
+    if (source !== 'read') {
+      if (haystacks[source].some(holds)) {
+        return { recorded: { ...recorded, source, found: true }, reads: [] }
+      }
+      continue
+    }
+    const matches = haystacks.read.filter(holds)
+    if (matches.length === 0) continue
+    const reads = new Set<number>()
+    for (const { read } of matches) {
+      if (read !== undefined) reads.add(read)
+    }
+    return {
+      recorded: { ...recorded, source, found: true },
+      reads: [...reads].sort((a, b) => a - b),
     }
   }
-  return { source: citation.source, quote: recorded, found: false }
+  return { recorded, reads: [] }
 }
 
 function guarded(
@@ -292,34 +317,45 @@ function judgeOne(
   judgment: ConditionJudgment,
   inStep: boolean,
   context: JudgeContext,
-): ConditionRecord {
+): { record: ConditionRecord; cited: CheckedCitation[] } {
   const { input, haystacks } = context
   const maskedQuote = collapse(input.mask(judgment.quote ?? ''))
   const quote = bound(maskedQuote, QUOTE_MAX)
   const reasoning = collapse(input.mask(judgment.reasoning ?? ''))
   const reason = bound(reasoning, REASON_MAX)
-  const checked = (Array.isArray(judgment.citations) ? judgment.citations : []).map((citation) =>
-    checkCitation(citation, haystacks, input.mask, input.imageAttached),
-  )
-  const citations = checked.slice(0, RECORDED_CITATIONS_MAX)
+  const citations: ConditionCitation[] = []
+  const cited: CheckedCitation[] = []
+  for (const citation of Array.isArray(judgment.citations) ? judgment.citations : []) {
+    const { recorded, reads } = checkCitation(citation, haystacks, input.mask, input.imageAttached)
+    if (citations.length < RECORDED_CITATIONS_MAX) citations.push(recorded)
+    cited.push({
+      source: recorded.source,
+      quote: citation.quote ?? '',
+      found: recorded.found,
+      reads,
+    })
+  }
   const needs =
     judgment.needs !== undefined && judgment.needs !== 'none' ? { needs: judgment.needs } : {}
-  const changed = (verdict: ConditionRecord['verdict'], guard: ConditionGuard, why: string) => ({
-    quote,
-    verdict,
-    ...(judgment.verdict !== verdict ? { judged: judgment.verdict } : {}),
-    guard,
-    ...needs,
-    reason: bound(why, REASON_MAX),
-    citations,
+  const changed = (verdict: ConditionVerdict, guard: ConditionGuard, why: string) => ({
+    record: {
+      quote,
+      verdict,
+      ...(judgment.verdict !== verdict ? { judged: judgment.verdict } : {}),
+      guard,
+      ...needs,
+      reason: bound(why, REASON_MAX),
+      citations,
+    },
+    cited,
   })
   if (!inStep) {
     return changed('unverified', 'quote-not-in-step', GUARD_REASONS['quote-not-in-step']!)
   }
   if (judgment.verdict !== 'met') {
-    return { quote, verdict: judgment.verdict, ...needs, reason, citations }
+    return { record: { quote, verdict: judgment.verdict, ...needs, reason, citations }, cited }
   }
-  if (!checked.some((citation) => citation.found !== false)) {
+  if (!cited.some((citation) => citation.found !== false)) {
     return changed('unverified', 'citation-missing', GUARD_REASONS['citation-missing']!)
   }
   for (const source of [reasoning, context.plannerReasoning]) {
@@ -329,11 +365,6 @@ function judgeOne(
     }
   }
   const met: ConditionRecord = { quote, verdict: 'met', ...needs, reason, citations }
-  const cited: CheckedCitation[] = checked.map((citation, i) => ({
-    source: citation.source,
-    quote: judgment.citations[i]?.quote ?? '',
-    found: citation.found,
-  }))
   const { finalElements, record, imageAttached, files } = context.guards
   let guardedRecord = applyLimitGuard(met, judgment, finalElements, input.mask)
   guardedRecord = applyNarrowedGuard(guardedRecord, cited, record, input.mask)
@@ -346,7 +377,7 @@ function judgeOne(
     imageAttached,
     input.mask,
   )
-  return applyFileGuard(guardedRecord, judgment, files, input.mask)
+  return { record: applyFileGuard(guardedRecord, judgment, files, input.mask), cited }
 }
 
 /**
@@ -362,11 +393,16 @@ export function judgeConditions(input: JudgeConditionsInput): ConditionJudgeResu
   const maskedStep = collapse(input.mask(input.stepText))
   const stepQuote = bound(maskedStep, QUOTE_MAX)
   const output = input.output
-  let conditions: ConditionRecord[]
+  const conditions: ConditionRecord[] = []
+  const cited: CitedCondition[] = []
+  function addCondition(record: ConditionRecord, citations: readonly CheckedCitation[] = []) {
+    conditions.push(record)
+    cited.push({ verdict: record.verdict, citations })
+  }
   if (output.verifierError !== undefined) {
     const error = collapse(input.mask(output.verifierError))
     const reason = `the verifier could not judge the step: ${error}`
-    conditions = [guarded(stepQuote, 'verifier-error', reason)]
+    addCondition(guarded(stepQuote, 'verifier-error', reason))
   } else {
     const haystacks = Object.fromEntries<Haystack>(
       TEXT_SOURCES.map((source) => [
@@ -382,14 +418,15 @@ export function judgeConditions(input: JudgeConditionsInput): ConditionJudgeResu
     )
     const plannerReasoning = collapse(input.mask(input.plannerReasoning ?? ''))
     const context: JudgeContext = { input, haystacks, plannerReasoning, guards: guardFacts(input) }
-    conditions = judgments.map((judgment, i) =>
-      judgeOne(judgment, coverage.inStep[i] ?? false, context),
-    )
+    for (const [i, judgment] of judgments.entries()) {
+      const result = judgeOne(judgment, coverage.inStep[i] ?? false, context)
+      addCondition(result.record, result.cited)
+    }
     if (conditions.length === 0) {
-      conditions = [guarded(stepQuote, 'not-covered', GUARD_REASONS['not-covered']!)]
+      addCondition(guarded(stepQuote, 'not-covered', GUARD_REASONS['not-covered']!))
     } else if (coverage.uncovered.length > 0) {
       const words = coverage.uncovered.map((token) => token.text).join(' ')
-      conditions.push(guarded(bound(words, QUOTE_MAX), 'not-covered', UNCOVERED_REASON))
+      addCondition(guarded(bound(words, QUOTE_MAX), 'not-covered', UNCOVERED_REASON))
     }
   }
   const facts = guardFacts(input)
@@ -407,7 +444,8 @@ export function judgeConditions(input: JudgeConditionsInput): ConditionJudgeResu
     conditions.length > 0 &&
     conditions.every((condition) => condition.verdict === 'met') &&
     openDialogs.every((dialog) => dialog.account === 'unrelated' || dialog.account === 'requested')
-  return { evidence, pass, reason: pass ? '' : formatUnprovenReason(conditions, openDialogs) }
+  const reason = pass ? '' : formatUnprovenReason(conditions, openDialogs)
+  return { evidence, pass, reason, cited }
 }
 
 function guardFacts(input: JudgeConditionsInput): ConditionGuardFacts {
