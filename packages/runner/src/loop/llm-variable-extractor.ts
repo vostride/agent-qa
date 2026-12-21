@@ -19,9 +19,13 @@ export class LLMVariableExtractor implements VariableExtractor {
     this.model = model
   }
 
-  async extract(input: ExtractorInput, screenState: ScreenState): Promise<CaptureResult> {
+  async extract(
+    input: ExtractorInput,
+    screenState: ScreenState,
+    mask?: (value: string) => string,
+  ): Promise<CaptureResult> {
     try {
-      const prompt = buildExtractionPrompt(input, screenState)
+      const prompt = buildExtractionPrompt(input, screenState, mask)
 
       const { result } = await withStepModelCall(this.model, model => generateText({
         model,

@@ -242,5 +242,9 @@ export interface CaptureResult {
 }
 
 export interface VariableExtractor {
-  extract(input: ExtractorInput, screenState: ScreenState): Promise<CaptureResult>
+  extract(
+    input: ExtractorInput,
+    screenState: ScreenState,
+    mask?: (value: string) => string,
+  ): Promise<CaptureResult>
 }

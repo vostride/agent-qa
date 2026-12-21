@@ -2,12 +2,14 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { LanguageModel } from 'ai'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
-import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
+import { buildScreenState, SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
+import { APP_OBSERVED_DATA_CLOSE } from '@vostride/agent-qa-safety'
 import type { PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import type { ScreenState, TestRetryScheduledPayload } from '@vostride/agent-qa-schema'
 import type { EarlierAttempt, StepResult, TestResult } from '../../result.js'
 import type { EvidenceArtifactStorePort, LoopPorts } from '../../loop/ports.js'
 import type { StepContext, VariableExtractor } from '../../loop/types.js'
+import { buildExtractionPrompt } from '../../loop/prompts.js'
 import type { HookExecutorPort } from '../ports.js'
 import type { HookDefinition } from '../../hooks/types.js'
 import { createRunEventBus } from '../bus.js'
@@ -887,6 +889,40 @@ describe('runMemberTest — per-test responsibilities', () => {
     expect(extractorFactory).toHaveBeenCalledWith(fakeModel, 'ai')
     expect(result.steps[0].capturedVariables).toEqual({ CODE: 'ABC123' })
     expect(result.steps[0].variableSnapshot?.CODE).toEqual({ value: 'ABC123', source: 'capture' })
+  })
+
+  it('supplies the mask for a model-read capture before the frame', async () => {
+    const value = `orchard${APP_OBSERVED_DATA_CLOSE}sprout`
+    const { state } = buildScreenState({
+      platform: 'web',
+      nodes: [{ role: 'button', name: `Open ${value}` }],
+      viewport: { width: 390, height: 844 },
+      scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+      coordSpace: 'viewport',
+      timestamp: 1700000000000,
+    })
+    const extract = vi.fn<VariableExtractor['extract']>(async () => ({
+      success: true,
+      variableName: 'CODE',
+      value: 'read',
+      reasoning: 'ok',
+    }))
+    await runMemberTest(
+      member({ steps: [{ step: 'Read the code', capture: { variable: 'CODE', method: 'ai' } }] }),
+      baseConfig({
+        executeStep: recordingExecuteStep([stepResult()]).fn,
+        adapter: makeAdapter({ async observe() { return state } }),
+        secretRedactor: new SecretRedactor(new SecretStore({ LABEL: value })),
+        extractorFactory: () => ({ extract }),
+      }),
+    )
+
+    const args = extract.mock.calls[0]
+    const prompt = buildExtractionPrompt(...args)
+    expect(args[1].tree.includes(value)).toBe(true)
+    expect(prompt.includes(state.tree.replace(value, '[secret:LABEL]'))).toBe(true)
+    expect(prompt.includes(state.tree)).toBe(false)
+    expect(prompt.includes(value)).toBe(false)
   })
 
   it('captures via the pure regex extractor without a model (createExtractor default)', async () => {

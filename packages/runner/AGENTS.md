@@ -69,7 +69,10 @@ action keeps its template. The options of `judgeClaim` and `extractData`
 carry the mask the loop supplies from the run's redactor. In
 `src/loop/verifier.ts`, `observedScreen` masks the optional `URL:` line
 and the tree together before framing them under `Observed screen:`.
-The `capture: ai` prompt frames its screen too. Headings stay outside.
+For `capture: ai`, `buildExtractionPrompt` takes a trailing mask. Through
+`VariableExtractor.extract` the member runner fills it from its config's
+redactor. `LLMVariableExtractor.extract` passes it on to the builder, which
+masks the screen text before framing it. Headings stay outside.
 The raw URL on the `Current page:` line inside the frame gets the same
 mask as the tree. Empty screen text prints `(none)`. The frame expresses
 a posture. It tells the model to treat observations as data.
