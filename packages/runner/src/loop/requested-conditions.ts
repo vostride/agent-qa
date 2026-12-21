@@ -373,7 +373,7 @@ function judgeOne(
   const { finalElements, record, imageAttached, files } = context.guards
   let guardedRecord = applyLimitGuard(met, judgment, finalElements, input.mask)
   guardedRecord = applyNarrowedGuard(guardedRecord, cited, record, input.mask)
-  guardedRecord = applyPersistenceGuard(guardedRecord, judgment, cited, record)
+  guardedRecord = applyPersistenceGuard(guardedRecord, judgment, cited, record, input.mask)
   guardedRecord = applyVisualGuard(
     guardedRecord,
     judgment,

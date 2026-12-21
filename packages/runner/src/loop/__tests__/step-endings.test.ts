@@ -3,7 +3,7 @@ import type { ScreenState } from '@vostride/agent-qa-schema'
 import type { Action, ActionResult, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import { metVerification } from '../../testing/condition-verdicts.js'
-import { createTimeoutAbortReason } from '@vostride/agent-qa-ctrl'
+import { createTimeoutAbortReason, SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import { executeStep } from '../index.js'
 import type { LoopPorts } from '../ports.js'
 import type {
@@ -269,6 +269,30 @@ describe('how a step that ends without a pass is judged', () => {
     expect(result.evidence?.conditionVerdicts?.ending).toBe('give-up')
     expect(result.evidence?.conditionVerdicts?.conditions.map((c) => c.verdict)).toEqual(['met'])
     expect(result.evidence?.verifierVerdict?.pass).toBe(false)
+  })
+
+  it('masks a value the timed out step holds only once folded', async () => {
+    const value = 'juniper orchard'
+    const secretRedactor = new SecretRedactor(new SecretStore({ LABEL: value }))
+    const controller = new AbortController()
+    controller.abort(createTimeoutAbortReason('step', 250))
+    const result = await executeStep(
+      'Wait for the juniper  orchard report',
+      ports({
+        adapter: trackingAdapter(),
+        planner: scriptedPlanner([makeActionPlan()]),
+        abortSignal: controller.signal,
+        secretRedactor,
+      }),
+      makeStepContext(),
+    )
+    const evidence = result.evidence?.conditionVerdicts
+    expect(result.status).toBe('failed')
+    expect(evidence?.ending).toBe('timeout')
+    expect(evidence?.conditions[0].verdict).toBe('unverified')
+    const quote = evidence?.conditions[0].quote
+    expect.soft(quote?.includes(value)).toBe(false)
+    expect(quote?.includes(secretRedactor.redactString(value))).toBe(true)
   })
 
   it('timeout and abort make no verifier call', async () => {

@@ -155,6 +155,13 @@ the verifier wrote for the condition, and the verdict stays as the judge
 decided it. The quote the evidence records is masked before the fold and
 after it, by `recordedText` in `src/loop/recorded-text.ts`, and cut to 300
 characters. It is never compared.
+Every other text of a verdict that the evidence records goes through the
+same function: a condition's quote and reasoning, the step's words, a
+verifier's error, the phrase of an admission, an open dialog's name, a
+guard's reason, and an unverified ending's quote and reason.
+Every reason a guard writes passes `demote`, which puts the assembled
+reason through that function before it cuts it, so a join of pieces that
+were masked one by one cannot spell a declared value.
 The coverage check compares the step's words and a condition's quote as
 that function returns them.
 A whole line copied from the request can miss because the `read` source

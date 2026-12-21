@@ -17,6 +17,7 @@ import {
 } from '@vostride/agent-qa-ctrl'
 import { escapeAppObservedDataMarkers } from '@vostride/agent-qa-safety'
 import type { Action } from '@vostride/agent-qa-schema'
+import { recordedText } from './recorded-text.js'
 import { readLine, type RecordedAction, type RecordedRead } from './step-record.js'
 import type { ConditionJudgment, DialogAccount } from './types.js'
 
@@ -41,6 +42,7 @@ export function demote(
   verdict: ConditionVerdict,
   guard: ConditionGuard,
   reason: string,
+  mask: (value: string) => string,
 ): ConditionRecord {
   const judged = record.judged ?? record.verdict
   return {
@@ -48,7 +50,7 @@ export function demote(
     verdict,
     ...(judged !== verdict ? { judged } : {}),
     guard,
-    reason: bound(collapse(reason), REASON_MAX),
+    reason: bound(recordedText(reason, mask), REASON_MAX),
   }
 }
 
@@ -104,7 +106,7 @@ export function applyDialogGuard(
     const match = entries.find(({ literal }) =>
       real === '' ? literal === '' || literal === role : literal === real,
     )?.account
-    return { masked, real, match }
+    return { name, masked, real, match }
   })
 
   const openNames = new Set(open.map((dialog) => dialog.real))
@@ -141,14 +143,14 @@ export function applyDialogGuard(
     }
   }
 
-  return open.map(({ masked, match }) => {
+  return open.map(({ name, match }) => {
     const account =
       match?.account === 'bears-on-condition' ||
       match?.account === 'requested' ||
       match?.account === 'unrelated'
         ? match.account
         : 'unaccounted'
-    return { name: bound(collapse(masked), NAME_MAX), account }
+    return { name: bound(recordedText(name, mask), NAME_MAX), account }
   })
 }
 
@@ -158,8 +160,8 @@ function numeric(value: string | undefined): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined
 }
 
-function refOf(controlRef: string): string {
-  return collapse(controlRef).replace(/^\[?ref=/, '').replace(/\]$/, '')
+function stripRef(controlRef: string): string {
+  return controlRef.replace(/^\[?ref=/, '').replace(/\]$/, '')
 }
 
 /**
@@ -176,11 +178,16 @@ export function applyLimitGuard(
   if (record.verdict !== 'met') return record
   const need = judgment.needs
   if (need !== 'limit-max' && need !== 'limit-min') return record
-  const ref = refOf(typeof judgment.controlRef === 'string' ? judgment.controlRef : '')
-  if (ref === '') return demote(record, 'unverified', 'limit', 'no control was named for the limit')
+  const controlRef = typeof judgment.controlRef === 'string' ? judgment.controlRef : ''
+  const ref = stripRef(collapse(controlRef))
+  if (ref === '') {
+    return demote(record, 'unverified', 'limit', 'no control was named for the limit', mask)
+  }
   const control = finalElements.find((element) => element.ref === ref)
   if (control === undefined) {
-    return demote(record, 'unverified', 'limit', `no control ${mask(ref)} on the final screen`)
+    const shown = recordedText(stripRef(controlRef.trim()), mask)
+    const reason = `no control ${shown} on the final screen`
+    return demote(record, 'unverified', 'limit', reason, mask)
   }
   const limitKey = need === 'limit-max' ? 'valuemax' : 'valuemin'
   const nowText = control.attributes.valuenow
@@ -190,13 +197,14 @@ export function applyLimitGuard(
   const which = need === 'limit-max' ? 'maximum' : 'minimum'
   if (now === undefined || limit === undefined) {
     const missing = now === undefined ? 'value' : which
-    return demote(record, 'unverified', 'limit', `the control reports no ${missing}`)
+    return demote(record, 'unverified', 'limit', `the control reports no ${missing}`, mask)
   }
   if (now === limit) return record
-  const value = mask(nowText!.trim())
-  const reported = mask(limitText!.trim())
-  const reason = need === 'limit-max' ? `${value} of ${reported}` : `${value}, not its minimum ${reported}`
-  return demote(record, 'not-met', 'limit', reason)
+  const value = recordedText(nowText!, mask)
+  const reported = recordedText(limitText!, mask)
+  const reason =
+    need === 'limit-max' ? `${value} of ${reported}` : `${value}, not its minimum ${reported}`
+  return demote(record, 'not-met', 'limit', reason, mask)
 }
 
 /**
@@ -312,9 +320,9 @@ export function applyNarrowedGuard(
       for (let j = 0; j < k; j++) {
         if (readPassed(reads[j]) !== false) continue
         if (!asksForLess(reads[j], later, stepRecord.actions)) continue
-        const earlier = collapse(mask(readLine(reads[j])))
+        const earlier = recordedText(readLine(reads[j]), mask)
         const why = `an earlier check asking for more failed: ${earlier}`
-        return demote(record, 'not-met', 'narrowed', why)
+        return demote(record, 'not-met', 'narrowed', why, mask)
       }
     }
   }
@@ -374,10 +382,11 @@ export function applyPersistenceGuard(
   judgment: ConditionJudgment,
   cited: readonly CheckedCitation[],
   stepRecord: GuardRecord | undefined,
+  mask: (value: string) => string,
 ): ConditionRecord {
   if (record.verdict !== 'met' || judgment.needs !== 'persistence') return record
   if (!reopenedAfterLastChange(stepRecord)) {
-    return demote(record, 'unverified', 'no-reload', NO_REREAD_REASON)
+    return demote(record, 'unverified', 'no-reload', NO_REREAD_REASON, mask)
   }
   if (!cited.some((citation) => citation.found === true && citation.source === 'final-screen')) {
     return demote(
@@ -385,6 +394,7 @@ export function applyPersistenceGuard(
       'unverified',
       'no-reload',
       'the re-read after the reload is not cited from the final screen',
+      mask,
     )
   }
   return record
@@ -414,7 +424,7 @@ export function applyVisualGuard(
       }),
   )
   if (judgment.needs !== 'visual' && !visualRead) return record
-  return demote(record, 'inconclusive', 'visual-text-only', VISUAL_TEXT_ONLY_REASON)
+  return demote(record, 'inconclusive', 'visual-text-only', VISUAL_TEXT_ONLY_REASON, mask)
 }
 
 /** A completed download a file condition may name: its recorded (masked) name and held bytes. */
@@ -437,19 +447,23 @@ export function applyFileGuard(
   if (record.verdict !== 'met' || judgment.needs !== 'file') return record
   const expected = judgment.file
   if (files === undefined || files.length === 0) {
-    return demote(record, 'unverified', 'file', NO_SAVED_FILE_REASON)
+    return demote(record, 'unverified', 'file', NO_SAVED_FILE_REASON, mask)
   }
   if (expected === undefined || typeof expected.name !== 'string' || expected.name.trim() === '') {
-    return demote(record, 'unverified', 'file', 'no file name was stated')
+    return demote(record, 'unverified', 'file', 'no file name was stated', mask)
   }
   const wanted = mask(expected.name)
   const file = files.find(
     (candidate) => candidate.name === expected.name || candidate.name === wanted,
   )
   if (file === undefined) {
-    const found = [...new Set(files.map((candidate) => mask(candidate.name)))].join(', ')
+    // Distinct names can fold alike. Keep a trailing space before a comma or semicolon.
+    const names = new Set(files.map((candidate) => mask(candidate.name)))
+    const display = (name: string) => recordedText(name, mask) + (/\s$/.test(name) ? ' ' : '')
+    const found = [...names].map(display).join(', ')
+    const reason = `no download named ${display(expected.name)}; found ${found}`
     return {
-      ...demote(record, 'not-met', 'file', `no download named ${wanted}; found ${found}`),
+      ...demote(record, 'not-met', 'file', reason, mask),
       file: { name: 'differs', content: 'unverified' },
     }
   }
@@ -457,13 +471,14 @@ export function applyFileGuard(
   const { line, ...check } = compared
   if (expected.match === 'none' || check.content === 'match') return { ...record, file: check }
   if (check.content === 'differs') {
+    const reason = `file content differs at line ${String(line ?? 1)}`
     return {
-      ...demote(record, 'not-met', 'file', `file content differs at line ${String(line ?? 1)}`),
+      ...demote(record, 'not-met', 'file', reason, mask),
       file: check,
     }
   }
   const why = file.bytes === undefined
     ? 'the file\'s bytes are not held (over the hold cap or evicted)'
     : 'the file is not UTF-8 text'
-  return { ...demote(record, 'unverified', 'file', why), file: check }
+  return { ...demote(record, 'unverified', 'file', why, mask), file: check }
 }
