@@ -2,8 +2,10 @@ import { describe, it, expect } from 'vitest'
 import type { ScreenState } from '@vostride/agent-qa-schema'
 import type { PlatformAdapter, Action, ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import { SecretRedactor, SecretStore, buildScreenState } from '@vostride/agent-qa-ctrl'
+import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
 import { executeStep } from '../index.js'
-import type { Planner } from '../types.js'
+import { composeTurnMessages } from '../prompts.js'
+import type { Planner, StepContext } from '../types.js'
 import { buildAgentScreenState } from './screen-fixtures.js'
 import { makeActionPlan, makeLoopPorts, makeStepContext, makeVerifier } from './loop-harness.js'
 
@@ -11,8 +13,8 @@ const SECRET = 'opal-harbour-71'
 const MARKER = '[secret:VAULT_CODE]'
 const BOUNDS = { x: 0, y: 0, width: 300, height: 40 }
 
-function redactor(): SecretRedactor {
-  return new SecretRedactor(new SecretStore({ VAULT_CODE: SECRET }))
+function redactor(value = SECRET): SecretRedactor {
+  return new SecretRedactor(new SecretStore({ VAULT_CODE: value }))
 }
 
 function recordingAdapter(observation: ScreenState, calls: Action[]): PlatformAdapter {
@@ -32,31 +34,62 @@ function recordingAdapter(observation: ScreenState, calls: Action[]): PlatformAd
 
 function screenPlanner(
   screens: ScreenState[],
+  contexts: StepContext[],
   action: Record<string, unknown> & { type: string },
 ): Planner {
   return {
-    async plan(_step, screen) {
+    async plan(_step, screen, context) {
       screens.push(screen)
+      contexts.push({ ...context })
       return { plan: makeActionPlan({ action, stepComplete: true }) }
     },
   }
 }
 
-async function run(observation: ScreenState, action: Record<string, unknown> & { type: string }) {
+async function run(
+  observation: ScreenState,
+  action: Record<string, unknown> & { type: string },
+  value = SECRET,
+) {
   const calls: Action[] = []
   const screens: ScreenState[] = []
+  const contexts: StepContext[] = []
   const ports = makeLoopPorts({
     adapter: recordingAdapter(observation, calls),
-    planner: screenPlanner(screens, action),
+    planner: screenPlanner(screens, contexts, action),
     verifier: makeVerifier(),
     plannerConfig: { maxActions: 4, maxPlanningTurns: 4, previousStepCount: 0 },
-    secretRedactor: redactor(),
+    secretRedactor: redactor(value),
   })
   const result = await executeStep('Fill in the vault code', ports, makeStepContext())
-  return { calls, screens, result }
+  return { calls, screens, contexts, result }
 }
 
 describe('a declared secret inside an observed value', () => {
+  it.each([
+    ['opening', APP_OBSERVED_DATA_OPEN],
+    ['closing', APP_OBSERVED_DATA_CLOSE],
+  ])("masks the %s marker in the planner's observation before the frame", async (_, marker) => {
+    const value = `orchard${marker}sprout`
+    const { state } = buildScreenState({
+      platform: 'web',
+      nodes: [{ role: 'button', name: `Open ${value}`, bounds: BOUNDS }],
+      viewport: { width: 390, height: 844 },
+      scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+      coordSpace: 'viewport',
+      timestamp: 1700000000000,
+    })
+    const { screens, contexts } = await run(state, { type: 'click', ref: 'e1' }, value)
+    const printed = screens[0].tree.split('\n').find((line) => line.startsWith('- button '))
+    if (!printed) throw new Error('Expected a button line')
+    expect(printed.includes(value)).toBe(true)
+    const content = composeTurnMessages(contexts[0], screens[0]).at(-2)?.content
+    if (typeof content !== 'string') throw new Error('Expected a text observation')
+    expect(content.includes(`- button "Open ${MARKER}"`)).toBe(true)
+    expect(content.includes(printed)).toBe(false)
+    expect(content.includes(value)).toBe(false)
+  })
+
   it('the planner never reads a declared secret, nor does the recorded state', async () => {
     const { state: observation } = buildScreenState({
       platform: 'web',
