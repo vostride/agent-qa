@@ -1,7 +1,11 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import type { ModelMessage, SystemModelMessage } from 'ai'
-import { buildScreenState } from '@vostride/agent-qa-ctrl'
-import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
+import { buildScreenState, SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
+import {
+  APP_OBSERVED_DATA_CLOSE,
+  APP_OBSERVED_DATA_OPEN,
+  escapeAppObservedDataMarkers,
+} from '@vostride/agent-qa-safety'
 import { sha256hex, type ScreenState } from '@vostride/agent-qa-schema'
 import type { StepContext } from '../types.js'
 import { buildAgentScreenState, type LooseScreenState } from './screen-fixtures.js'
@@ -356,6 +360,124 @@ describe("the planner's observation", () => {
     expect(messages.at(-2)).toEqual({
       role: 'user',
       content: ['Current screen state:', '(none)'].join('\n'),
+    })
+  })
+
+  const geometry = {
+    viewport: { width: 390, height: 844 },
+    scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+    coordSpace: 'viewport',
+    timestamp: 1700000000000,
+  } as const
+
+  function insideFrame(text: string) {
+    const lines = text.split('\n')
+    expect(lines[0] === 'Current screen state:').toBe(true)
+    expect(lines[1] === APP_OBSERVED_DATA_OPEN).toBe(true)
+    expect(lines.at(-1) === APP_OBSERVED_DATA_CLOSE).toBe(true)
+    const body = lines.slice(2, -1).join('\n')
+    expect(body.includes(APP_OBSERVED_DATA_OPEN)).toBe(false)
+    expect(body.includes(APP_OBSERVED_DATA_CLOSE)).toBe(false)
+    return body
+  }
+
+  function observation(context: StepContext, state: ScreenState) {
+    const message = composeTurnMessages(context, state).at(-2)
+    if (message?.role !== 'user' || typeof message.content !== 'string') {
+      throw new Error('Expected a text observation')
+    }
+    return insideFrame(message.content)
+  }
+
+  describe.each([
+    ['opening', APP_OBSERVED_DATA_OPEN],
+    ['closing', APP_OBSERVED_DATA_CLOSE],
+  ])('with the %s marker', (_, marker) => {
+    const value = `orchard${marker}sprout`
+    const redactor = new SecretRedactor(new SecretStore({ LABEL: value }))
+    const observedTextMask = (text: string) => redactor.redactString(text)
+    const context = makeContext({ observedTextMask })
+
+    const platforms = ['web', 'android', 'ios'] as const
+    it.each(platforms)('masks the value in a %s button name before the frame', (platform) => {
+      const { state } = buildScreenState({
+        ...geometry,
+        platform,
+        nodes: [{ role: 'button', name: `Open ${value}` }],
+      })
+      const body = observation(context, state)
+      expect(body.includes('- button "Open [secret:LABEL]" [ref=e1]')).toBe(true)
+      expect(body.includes('[escaped delimiter]')).toBe(false)
+      expect(body.includes(value)).toBe(false)
+      expect(state.tree.includes(value)).toBe(true)
+    })
+
+    it('masks web page text inside its JSON string before the frame', () => {
+      const { state } = buildScreenState({
+        ...geometry,
+        platform: 'web',
+        nodes: [],
+        textRuns: [{ before: 0, text: `Order ${value} ready` }],
+      })
+      const body = observation(context, state)
+      expect(body.includes('- text "Order [secret:LABEL] ready"')).toBe(true)
+      expect(body.includes(value)).toBe(false)
+    })
+
+    it('masks the text of an Android row before the frame', () => {
+      const { state } = buildScreenState({
+        ...geometry,
+        platform: 'android',
+        nodes: [{ role: 'row', name: 'Orders', text: `Order ${value} ready` }],
+      })
+      const body = observation(context, state)
+      expect(body.includes('text: "Order [secret:LABEL] ready"')).toBe(true)
+      expect(body.includes(value)).toBe(false)
+    })
+
+    it('masks the current page address before the frame', () => {
+      const { state } = buildScreenState({
+        ...geometry,
+        platform: 'web',
+        url: `https://shop.test/?item=${value}&lang=en`,
+        nodes: [],
+      })
+      const body = observation(context, state)
+      const page = 'Current page: https://shop.test/?item=[secret:LABEL]&lang=en'
+      expect(body.includes(page)).toBe(true)
+      expect(body.includes(value)).toBe(false)
+    })
+
+    it('rewrites the marker in the tree when given no mask before the frame', () => {
+      const { state } = buildScreenState({
+        ...geometry,
+        platform: 'web',
+        nodes: [{ role: 'button', name: `Open ${value}` }],
+      })
+      const body = observation(makeContext(), state)
+      expect(body.includes(escapeAppObservedDataMarkers(state.tree))).toBe(true)
+      expect(body.includes('[escaped delimiter]')).toBe(true)
+    })
+
+    it('masks a template before the frame and keeps the screenshot after the text', () => {
+      const { state } = buildScreenState({
+        ...geometry,
+        platform: 'web',
+        nodes: [{ role: 'button', name: `Open {{secret:LABEL}} for ${value}` }],
+      })
+      const screenshot = Buffer.from('png')
+      const message = composeTurnMessages({ ...context, screenshot }, state).at(-2)
+      if (message?.role !== 'user' || typeof message.content === 'string') {
+        throw new Error('Expected a screenshot observation')
+      }
+      const [part, image] = message.content
+      if (part.type !== 'text') throw new Error('Expected the text first')
+      const body = insideFrame(part.text)
+      expect(body.includes('- button "Open [secret:LABEL] for [secret:LABEL]"')).toBe(true)
+      expect(body.includes(value)).toBe(false)
+      if (image.type !== 'file') throw new Error('Expected an image after the text')
+      expect(image.mediaType).toBe('image')
+      expect(image.data === screenshot).toBe(true)
     })
   })
 })

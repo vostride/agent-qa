@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { ScreenState } from '@vostride/agent-qa-schema'
+import { buildScreenState, SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
+import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
 import type { StepContext } from '../types.js'
 import type { LoopScopedLogger } from '../ports.js'
 import { LLMPlanner } from '../planner.js'
@@ -58,6 +60,64 @@ const CLICK_ENVELOPE = {
 describe('LLMPlanner', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  describe.each([
+    ['opening', APP_OBSERVED_DATA_OPEN],
+    ['closing', APP_OBSERVED_DATA_CLOSE],
+  ])('with the %s marker', (_, marker) => {
+    it.each([
+      { turn: 'a text turn', retry: false },
+      { turn: 'the screenshot turn and its text retry', retry: true },
+    ])('masks the button before the frame on $turn', async ({ retry }) => {
+      const { generateText } = await import('ai')
+      const mock = vi.mocked(generateText)
+      if (retry) mock.mockRejectedValueOnce(new Error('image payload too large'))
+      mock.mockResolvedValueOnce({
+        toolCalls: [{ toolName: 'web_click', input: { ref: 'e1', ...CLICK_ENVELOPE } }],
+        usage: { inputTokens: 100, outputTokens: 20 },
+      } as never)
+
+      const value = `orchard${marker}sprout`
+      const redactor = new SecretRedactor(new SecretStore({ LABEL: value }))
+      const context = makeContext({
+        observedTextMask: (text) => redactor.redactString(text),
+        screenshot: retry ? Buffer.from('png') : undefined,
+      })
+      const { state } = buildScreenState({
+        platform: 'web',
+        nodes: [
+          {
+            role: 'button',
+            name: `Open ${value}`,
+            bounds: { x: 20, y: 200, width: 120, height: 44 },
+          },
+        ],
+        viewport: { width: 390, height: 844 },
+        scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+        coordSpace: 'viewport',
+        timestamp: 1700000000000,
+      })
+      const printed = state.tree.split('\n').find((line) => line.startsWith('- button '))
+      if (!printed) throw new Error('Expected a button line')
+      const accounting = makeFakeTokenAccounting()
+      const planner = new LLMPlanner({} as never, 'web', undefined, undefined, accounting)
+      await planner.plan('Open the item', state, context)
+
+      expect(mock.mock.calls.length).toBe(retry ? 2 : 1)
+      for (const [request] of mock.mock.calls) {
+        const message = request.messages?.at(-2)
+        if (message?.role !== 'user') throw new Error('Expected a user observation')
+        const part = typeof message.content === 'string' ? message.content : message.content[0]
+        if (typeof part !== 'string' && part?.type !== 'text') {
+          throw new Error('Expected text at the start of the observation')
+        }
+        const text = typeof part === 'string' ? part : part.text
+        expect(text.includes('- button "Open [secret:LABEL]"')).toBe(true)
+        expect(text.includes(printed)).toBe(false)
+        expect(text.includes(value)).toBe(false)
+      }
+    })
   })
 
   it('projects a scripted tool call into a PlanResult with the plan envelope intact', async () => {
