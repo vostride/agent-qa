@@ -23,6 +23,7 @@ import {
   type CheckedCitation,
   type SavedFile,
 } from './condition-guards.js'
+import { recordedText } from './recorded-text.js'
 import { SOURCE_PART_MARK, type SourcePart } from './source-parts.js'
 import type { VerifierStepRecord } from './step-record.js'
 import type { ConditionJudgment, VerificationResult } from './types.js'
@@ -148,8 +149,9 @@ function checkCitation(
   mask: (value: string) => string,
   imageAttached: boolean,
 ): ConditionCitation {
-  const quote = formsOf(citation.quote ?? '', mask)
-  const recorded = bound(quote.foldedMasked, QUOTE_MAX)
+  const text = citation.quote ?? ''
+  const quote = formsOf(text, mask)
+  const recorded = bound(recordedText(text, mask), QUOTE_MAX)
   if (
     quote.folded.includes(SOURCE_PART_MARK) ||
     !citable(quote.folded) ||
