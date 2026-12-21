@@ -9,6 +9,7 @@ import {
 import { buildVerificationPrompt } from '../prompts.js'
 import * as conditions from '../requested-conditions.js'
 import { SOURCE_PART_MARK } from '../source-parts.js'
+import { readLine, type VerifierStepRecord } from '../step-record.js'
 import type { ActionPlan, ConditionJudgment, Verifier } from '../types.js'
 import { metVerification } from '../../testing/condition-verdicts.js'
 import { WorkingMemoryStore } from '../working-memory/store.js'
@@ -221,7 +222,9 @@ function citingVerifier(quote: string): Verifier {
 
 type Citation = ConditionJudgment['citations'][number]
 
-function requestVerifier(cite: (prompt: string, screen: Citation) => Citation[]): Verifier {
+function requestVerifier(
+  cite: (prompt: string, screen: Citation, record?: VerifierStepRecord) => Citation[],
+): Verifier {
   return {
     async verify(...args) {
       const [step, before, after, action, shot, , note, predicate, author, evidence, record, mask] =
@@ -233,7 +236,7 @@ function requestVerifier(cite: (prompt: string, screen: Citation) => Citation[])
       const [screen] = verification.conditions[0].citations
       expect(screen.source).toBe('final-screen')
       expect(prompt).toContain(screen.quote)
-      verification.conditions[0].citations = cite(prompt, screen)
+      verification.conditions[0].citations = cite(prompt, screen, record)
       return { verification }
     },
   }
@@ -686,6 +689,81 @@ describe('a report is never saved or replayed', () => {
       await checkEleventh(true)
     })
 
+    it(`a missing tenth citation requires a live report (${label} marker)`, async () => {
+      const verifier = requestVerifier((_, screen) => [...Array<Citation>(9).fill(screen), missing])
+      await replayAfterClick(
+        [`Note ${marker}`],
+        verifier,
+        [...Array(9).fill(foundScreen), { source: 'read', found: false }],
+      )
+    })
+
+    it(`citing the same value stops replay at the first report (${label} marker)`, async () => {
+      const value = `Saved contact ${marker}`
+      const cache = recordingCache()
+      const first = await runStep({
+        cache,
+        screens: reportScreens(),
+        planner: scriptedPlanner([FILL_NAME, report(value, false), OPEN_SAVE, report(value, true)]),
+        verifier: requestVerifier((prompt) => {
+          const [before, after] = reportLines(prompt, 2)
+          const quote = before.split('"')[1]
+          expect(quote).toBe(escapeAppObservedDataMarkers(value))
+          expect(after).toContain(quote)
+          return [{ source: 'read', quote }]
+        }),
+      })
+      expectMet(first, [foundRead])
+      const held = cache.sets.map((key) => cache.store.get(key)!)
+      expect(held.map((entry) => entry.plannedActions[0].type)).toEqual(['fill'])
+      expect(held.map((entry) => entry.completesStep)).toEqual([false])
+
+      forgetCalls(cache)
+      const fresh = 'The saved list includes Ada'
+      const planner = scriptedPlanner([
+        report('Name entered', false),
+        OPEN_SAVE,
+        report(fresh, true),
+      ])
+      const second = await runStep({
+        cache,
+        screens: reportScreens(),
+        planner,
+        verifier: requestVerifier((_, screen) => [screen]),
+      })
+      expectMet(second, [foundScreen])
+      expect(cache.gets.map((get) => get.hit)).toEqual([true, false, false, false])
+      expect(planner.calls).toBe(3)
+      expect(second.evidence!.reportedValue).toEqual({ value: fresh })
+    })
+
+    const notes = Array.from({ length: 52 }, (_, i) => `Note ${i + 1} ${marker}`)
+
+    it(`the fiftieth report can be cited and is read live (${label} marker)`, async () => {
+      const verifier = requestVerifier((prompt) => {
+        const quote = reportLines(prompt, 50)[49]
+        expect(quote).toContain(escapeAppObservedDataMarkers(notes[49]))
+        return [{ source: 'read', quote }]
+      })
+      await replayAfterClick(notes, verifier, [foundRead], raisedLimits)
+    })
+
+    it(`an omitted report cannot supply its own citation (${label} marker)`, async () => {
+      const verifier = requestVerifier((prompt, screen, record) => {
+        reportLines(prompt, 50)
+        const quote = escapeAppObservedDataMarkers(readLine(record!.reads[51]))
+        expect(quote).toContain(escapeAppObservedDataMarkers(notes[51]))
+        expect(prompt).not.toContain(quote)
+        return [{ source: 'read', quote }, screen]
+      })
+      await replayAfterClick(
+        notes,
+        verifier,
+        [{ source: 'read', found: false }, foundScreen],
+        raisedLimits,
+      )
+    })
+
     it(`a report past the cap shares a citation with a shown check (${label} marker)`, async () => {
       const title = `Contacts ${marker}`
       const check = makeActionPlan({
@@ -752,6 +830,22 @@ describe('a report is never saved or replayed', () => {
     )
     expect(recorded.quote).toHaveLength(300)
     expect(recorded.quote.endsWith('…')).toBe(true)
+  })
+
+  it('a report line shorter than the recorded length is kept whole and read live', async () => {
+    let line: string | undefined
+    const verifier = requestVerifier((prompt) => {
+      const [quote] = reportLines(prompt, 1)
+      expect(quote).toHaveLength(273)
+      line = quote
+      return [{ source: 'read', quote }]
+    })
+    const [recorded] = await replayAfterClick(
+      [APP_OBSERVED_DATA_OPEN + 'x'.repeat(320)],
+      verifier,
+      [foundRead],
+    )
+    expect(recorded.quote).toBe(line)
   })
 
   it(
