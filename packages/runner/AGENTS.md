@@ -54,10 +54,13 @@ safety's `APP_OBSERVED_DATA_MEANING`. The two mobile goldens
 end, including rule 24.
 
 Every screen a model reads goes through `framedScreen(text, mask)` in
-`src/loop/prompts.ts`. It applies the supplied mask first and frames the
-result. The loop sets `StepContext.observedTextMask` from the run's
-redactor once per step, so the planner's observation is masked before it
-is framed. The final middleware still masks every prompt leaf afterward.
+`src/loop/prompts.ts`. The mask is a required parameter, so every caller
+chooses one. A builder handed no mask passes `asObserved` from the same
+module, which returns the text unchanged. `framedScreen` applies the mask
+first and frames the result. The loop sets `StepContext.observedTextMask`
+from the run's redactor once per step, so the planner's observation is
+masked before it is framed. The final middleware still masks every
+prompt leaf afterward.
 The planner's observation stays the second-to-last message.
 The verifier frames its two screens separately, with or without a step
 record. The loop supplies the run's redactor through `Verifier.verify`.
