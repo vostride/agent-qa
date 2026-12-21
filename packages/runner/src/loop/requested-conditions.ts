@@ -322,14 +322,13 @@ interface JudgeContext {
 
 function judgeOne(
   judgment: ConditionJudgment,
+  recordedQuote: string,
   inStep: boolean,
   context: JudgeContext,
 ): { record: ConditionRecord; cited: CheckedCitation[] } {
   const { input, haystacks } = context
-  const maskedQuote = collapse(input.mask(judgment.quote ?? ''))
-  const quote = bound(maskedQuote, QUOTE_MAX)
-  const reasoning = collapse(input.mask(judgment.reasoning ?? ''))
-  const reason = bound(reasoning, REASON_MAX)
+  const quote = bound(recordedQuote, QUOTE_MAX)
+  const reason = bound(recordedText(judgment.reasoning ?? '', input.mask), REASON_MAX)
   const citations: ConditionCitation[] = []
   const cited: CheckedCitation[] = []
   for (const citation of Array.isArray(judgment.citations) ? judgment.citations : []) {
@@ -360,10 +359,14 @@ function judgeOne(
   if (!cited.some((citation) => citation.found !== false)) {
     return changed('unverified', 'citation-missing', GUARD_REASONS['citation-missing']!)
   }
+  // Masking again after the fold could hide the admission or the action it names.
+  const maskedQuote = collapse(input.mask(judgment.quote ?? ''))
+  const reasoning = collapse(input.mask(judgment.reasoning ?? ''))
   for (const source of [reasoning, context.plannerReasoning]) {
     const phrase = source === '' ? undefined : admitsNotDone(source, maskedQuote)
     if (phrase !== undefined) {
-      return changed('not-met', 'admits-not-done', `The reasoning says "${phrase}"`)
+      const why = recordedText(`The reasoning says "${phrase}"`, input.mask)
+      return changed('not-met', 'admits-not-done', why)
     }
   }
   const met: ConditionRecord = { quote, verdict: 'met', ...needs, reason, citations }
@@ -392,7 +395,7 @@ function judgeOne(
  * or the state the step asked to open or see (requested).
  */
 export function judgeConditions(input: JudgeConditionsInput): ConditionJudgeResult {
-  const maskedStep = collapse(input.mask(input.stepText))
+  const maskedStep = recordedText(input.stepText, input.mask)
   const stepQuote = bound(maskedStep, QUOTE_MAX)
   const output = input.output
   const conditions: ConditionRecord[] = []
@@ -402,8 +405,10 @@ export function judgeConditions(input: JudgeConditionsInput): ConditionJudgeResu
     cited.push({ verdict: record.verdict, citations })
   }
   if (output.verifierError !== undefined) {
-    const error = collapse(input.mask(output.verifierError))
-    const reason = `the verifier could not judge the step: ${error}`
+    const reason = recordedText(
+      `the verifier could not judge the step: ${output.verifierError}`,
+      input.mask,
+    )
     addCondition(guarded(stepQuote, 'verifier-error', reason))
   } else {
     const prepare = (parts: readonly SourcePart[]) =>
@@ -413,22 +418,20 @@ export function judgeConditions(input: JudgeConditionsInput): ConditionJudgeResu
     ) as Record<TextSource, Haystack>
     const haystacks = { ...shown, unshownReads: prepare(input.sources.unshownReads ?? []) }
     const judgments = Array.isArray(output.conditions) ? output.conditions : []
-    const stepTokens = tokenize(maskedStep)
-    const coverage = coverConditions(
-      stepTokens,
-      judgments.map((judgment) => tokenize(input.mask(judgment.quote ?? ''))),
-    )
+    const quotes = judgments.map((judgment) => recordedText(judgment.quote ?? '', input.mask))
+    const coverage = coverConditions(tokenize(maskedStep), quotes.map(tokenize))
     const plannerReasoning = collapse(input.mask(input.plannerReasoning ?? ''))
     const context: JudgeContext = { input, haystacks, plannerReasoning, guards: guardFacts(input) }
     for (const [i, judgment] of judgments.entries()) {
-      const result = judgeOne(judgment, coverage.inStep[i] ?? false, context)
+      const result = judgeOne(judgment, quotes[i], coverage.inStep[i] ?? false, context)
       addCondition(result.record, result.cited)
     }
     if (conditions.length === 0) {
       addCondition(guarded(stepQuote, 'not-covered', GUARD_REASONS['not-covered']!))
     } else if (coverage.uncovered.length > 0) {
       const words = coverage.uncovered.map((token) => token.text).join(' ')
-      addCondition(guarded(bound(words, QUOTE_MAX), 'not-covered', UNCOVERED_REASON))
+      const quote = bound(recordedText(words, input.mask), QUOTE_MAX)
+      addCondition(guarded(quote, 'not-covered', UNCOVERED_REASON))
     }
   }
   const facts = guardFacts(input)
