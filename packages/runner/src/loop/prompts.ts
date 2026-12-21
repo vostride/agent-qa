@@ -937,11 +937,16 @@ function appendWrappedSection(parts: string[], heading: string, text: string): v
 }
 
 // The whole step in place of the last action and the screens around it.
-function appendStepRecord(parts: string[], record: VerifierStepRecord, afterState: ScreenState): void {
+function appendStepRecord(
+  parts: string[],
+  record: VerifierStepRecord,
+  afterState: ScreenState,
+  mask?: (value: string) => string,
+): void {
   const rendered = renderStepRecord(record)
   parts.push('')
   parts.push('Screen at the start of the step:')
-  parts.push(framedScreen(truncateScreenState(record.startScreen)))
+  parts.push(framedScreen(truncateScreenState(record.startScreen), mask))
   parts.push('')
   parts.push('Actions in this step:')
   parts.push(rendered.actions.length > 0 ? wrapAppObservedData(rendered.actions) : '(none)')
@@ -950,8 +955,11 @@ function appendStepRecord(parts: string[], record: VerifierStepRecord, afterStat
   appendWrappedSection(parts, 'Carried from earlier steps in this test:', rendered.carried)
   parts.push('')
   parts.push('Screen now (settled, after the last action):')
-  parts.push(framedScreen(truncateScreenState(afterState)))
-  appendWrappedSection(parts, 'Controls with reported limits:', renderControlLimits(afterState.elements))
+  parts.push(framedScreen(truncateScreenState(afterState), mask))
+  const limits = renderControlLimits(afterState.elements)
+  appendWrappedSection(
+    parts, 'Controls with reported limits:', limits && mask ? mask(limits) : limits,
+  )
 }
 
 // Only the per-call bytes; the stable prose lives in `buildVerifierStableTier()`.
@@ -966,6 +974,7 @@ export function buildVerificationPrompt(
   authorContext?: VerifierAuthorContext,
   operationEvidence?: OperationEvidence,
   record?: VerifierStepRecord,
+  mask?: (value: string) => string,
 ): string {
   const parts: string[] = []
 
@@ -980,7 +989,7 @@ export function buildVerificationPrompt(
   parts.push(`Step goal: "${step}"`)
   if (record !== undefined) {
     if (bulkCompletionPredicate) parts.push(bulkPredicateLine(bulkCompletionPredicate))
-    appendStepRecord(parts, record, afterState)
+    appendStepRecord(parts, record, afterState, mask)
     if (hasScreenshot) appendScreenshotNote(parts)
     appendPromptNote(parts, promptNote)
     return parts.join('\n')
@@ -990,10 +999,10 @@ export function buildVerificationPrompt(
   if (bulkCompletionPredicate) parts.push(bulkPredicateLine(bulkCompletionPredicate))
   parts.push('')
   parts.push('Screen BEFORE action:')
-  parts.push(framedScreen(truncateScreenState(beforeState)))
+  parts.push(framedScreen(truncateScreenState(beforeState), mask))
   parts.push('')
   parts.push('Screen AFTER action:')
-  parts.push(framedScreen(truncateScreenState(afterState)))
+  parts.push(framedScreen(truncateScreenState(afterState), mask))
   if (hasScreenshot) appendScreenshotNote(parts)
 
   appendPromptNote(parts, promptNote)

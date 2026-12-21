@@ -1,7 +1,11 @@
 // The verifier judges from the step's record, never from planner reasoning or author context.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildScreenState } from '@vostride/agent-qa-ctrl'
-import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
+import { buildScreenState, SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
+import {
+  APP_OBSERVED_DATA_CLOSE,
+  APP_OBSERVED_DATA_OPEN,
+  escapeAppObservedDataMarkers,
+} from '@vostride/agent-qa-safety'
 import { asRef } from '@vostride/agent-qa-schema'
 import type { DownloadEvidence, ElementInfo, ScreenState } from '@vostride/agent-qa-schema'
 import type { Action, ActionResult, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
@@ -130,6 +134,104 @@ function download(name: string): DownloadEvidence {
 describe('the step record the verifier reads', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  describe.each([
+    ['opening', APP_OBSERVED_DATA_OPEN],
+    ['closing', APP_OBSERVED_DATA_CLOSE],
+  ])('a declared value spanning the %s marker', (_, marker) => {
+    const value = `orchard${marker}sprout`
+    const redactor = new SecretRedactor(new SecretStore({ LABEL: value }))
+    const mask = (text: string) => redactor.redactString(text)
+    const geometry = {
+      viewport: { width: 390, height: 844 },
+      scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+      coordSpace: 'viewport',
+      timestamp: 1700000000000,
+    } as const
+    const platforms = ['web', 'android', 'ios'] as const
+
+    function request(startScreen: ScreenState, final: ScreenState) {
+      return buildVerificationPrompt(
+        'Wait', FORM, final, { type: 'delay', ms: 500 }, false,
+        undefined, undefined, undefined, undefined,
+        { startScreen, actions: [], reads: [], carried: [] }, mask,
+      )
+    }
+
+    it.each(platforms)('masks both %s button names before the frame', (platform) => {
+      const screen = (label: string) => buildScreenState({
+        ...geometry,
+        platform,
+        nodes: [{
+          role: 'button',
+          name: `${label} ${value}`,
+          bounds: { x: 20, y: 120, width: 350, height: 44 },
+        }],
+      }).state
+      const start = screen('Open')
+      const final = screen('Close')
+      const turn = request(start, final)
+      for (const [heading, state] of [
+        ['Screen at the start of the step:', start],
+        ['Screen now (settled, after the last action):', final],
+      ] as const) {
+        expect(state.tree.includes(value)).toBe(true)
+        const frame = [
+          heading,
+          APP_OBSERVED_DATA_OPEN,
+          '[viewport: 1 elements visible, 0 scrolled above, 0 below viewport]',
+          '',
+          mask(state.tree),
+          APP_OBSERVED_DATA_CLOSE,
+        ].join('\n')
+        expect(turn.includes(frame)).toBe(true)
+      }
+      expect(turn.includes(escapeAppObservedDataMarkers(marker))).toBe(false)
+      expect(turn.includes(value)).toBe(false)
+    })
+
+    it.each(platforms)('masks the %s slider in the reported limits before the frame', platform => {
+      const { state } = buildScreenState({
+        ...geometry,
+        platform,
+        nodes: [{
+          role: 'slider',
+          name: `Volume ${value}`,
+          attributes: { valuenow: '40', valuemin: '0' },
+        }],
+      })
+      const turn = request(FORM, state)
+      const limits = [
+        'Controls with reported limits:',
+        APP_OBSERVED_DATA_OPEN,
+        `slider "Volume ${mask(value)}" [ref=e1] value 40 (min 0)`,
+        APP_OBSERVED_DATA_CLOSE,
+      ].join('\n')
+      expect(turn.includes(limits)).toBe(true)
+      expect(turn.includes(escapeAppObservedDataMarkers(marker))).toBe(false)
+      expect(turn.includes(value)).toBe(false)
+    })
+  })
+
+  it('keeps the fill template when it masks screens before the frame', () => {
+    const template = '{{secret:MESSAGE}}'
+    const redactor = new SecretRedactor(new SecretStore({ MESSAGE: 'orchard' }))
+    const action: Action = {
+      type: 'fill', ref: asRef('e1'), text: template, clearMode: 'replace', submit: false,
+    }
+    const turn = buildVerificationPrompt(
+      'Write a message', FORM, FORM, action, false, undefined, undefined, undefined, undefined,
+      {
+        startScreen: FORM,
+        actions: [{ index: 1, action, outcome: 'success' }],
+        reads: [],
+        carried: [],
+      },
+      (text) => redactor.redactString(text),
+    )
+    expect(redactor.redactString(template) === template).toBe(false)
+    expect(turn.includes(`1. fill ref="e1" with text="${template}"`)).toBe(true)
   })
 
   it('escapes a closing marker inside the start and final screens of the step', () => {

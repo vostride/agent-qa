@@ -210,7 +210,7 @@ describe('input evidence in the verifier and planner prompts', () => {
 
     const withMeta = await runVerified(FILL, ordinary)
     const without = await runVerified(FILL, bare)
-    expect(withMeta.captured[0]).toHaveLength(11)
+    expect(withMeta.captured[0].slice(11)).toEqual([expect.any(Function)])
     expect(withMeta.captured[0][9]).toBeUndefined()
     // The verifier's record names every fill verdict, an ordinary one included.
     expect(verifierPrompt(withMeta.captured[0])).toContain(

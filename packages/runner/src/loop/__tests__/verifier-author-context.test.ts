@@ -1,7 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { generateText } from 'ai'
-import { buildScreenState } from '@vostride/agent-qa-ctrl'
-import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
+import { buildScreenState, SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
+import {
+  APP_OBSERVED_DATA_CLOSE,
+  APP_OBSERVED_DATA_OPEN,
+  escapeAppObservedDataMarkers,
+} from '@vostride/agent-qa-safety'
 import { asRef } from '@vostride/agent-qa-schema'
 import type { ScreenState } from '@vostride/agent-qa-schema'
 import type { Action } from '@vostride/agent-qa-ctrl/adapter'
@@ -68,6 +72,53 @@ const after = makeScreenState({ url: 'https://example.test/after' })
 const action: Action = { type: 'click', ref: asRef('e2') }
 
 describe('buildVerificationPrompt — author context', () => {
+  describe.each([
+    ['opening', APP_OBSERVED_DATA_OPEN],
+    ['closing', APP_OBSERVED_DATA_CLOSE],
+  ])('a declared value spanning the %s marker', (_, marker) => {
+    const platforms = ['web', 'android', 'ios'] as const
+    it.each(platforms)('masks both %s screens around an action before the frame', (platform) => {
+      const value = `orchard${marker}sprout`
+      const redactor = new SecretRedactor(new SecretStore({ LABEL: value }))
+      const mask = (text: string) => redactor.redactString(text)
+      const screen = (label: string) => buildScreenState({
+        platform,
+        nodes: [{
+          role: 'button',
+          name: `${label} ${value}`,
+          bounds: { x: 20, y: 120, width: 350, height: 44 },
+        }],
+        viewport: { width: 390, height: 844 },
+        scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+        coordSpace: 'viewport',
+        timestamp: 1700000000000,
+      }).state
+      const start = screen('Open')
+      const final = screen('Close')
+      const turn = buildVerificationPrompt(
+        'Wait', start, final, { type: 'delay', ms: 500 }, false,
+        undefined, undefined, undefined, undefined, undefined, mask,
+      )
+      for (const [heading, state] of [
+        ['Screen BEFORE action:', start],
+        ['Screen AFTER action:', final],
+      ] as const) {
+        expect(state.tree.includes(value)).toBe(true)
+        const frame = [
+          heading,
+          APP_OBSERVED_DATA_OPEN,
+          '[viewport: 1 elements visible, 0 scrolled above, 0 below viewport]',
+          '',
+          mask(state.tree),
+          APP_OBSERVED_DATA_CLOSE,
+        ].join('\n')
+        expect(turn.includes(frame)).toBe(true)
+      }
+      expect(turn.includes(escapeAppObservedDataMarkers(marker))).toBe(false)
+      expect(turn.includes(value)).toBe(false)
+    })
+  })
+
   it('escapes a closing marker in both screens around the action', () => {
     const { state } = buildScreenState({
       platform: 'web',
@@ -220,7 +271,7 @@ describe('executeStep — verifier author context wiring', () => {
 
   it('passes suite and test context as the ninth argument', async () => {
     const args = await ninthArgFor({ testContext: 'T', suiteContext: 'S' })
-    expect(args).toHaveLength(11)
+    expect(args.slice(11)).toEqual([expect.any(Function)])
     expect(args[8]).toEqual({ suiteContext: 'S', testContext: 'T' })
   })
 

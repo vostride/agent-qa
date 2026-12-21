@@ -373,7 +373,7 @@ describe('a skipped tap reaches the verifier as input evidence', () => {
     const { calls, captured } = await runCaptured(off, SKIPPED_TAP)
     expect(calls).toHaveLength(1)
     expect(captured).toHaveLength(1)
-    expect(captured[0]).toHaveLength(11)
+    expect(captured[0].slice(11)).toEqual([expect.any(Function)])
     expect(captured[0][9]).toBeUndefined()
     const [step, before, after, action] = captured[0]
     const record = captured[0][10] as VerifierStepRecord

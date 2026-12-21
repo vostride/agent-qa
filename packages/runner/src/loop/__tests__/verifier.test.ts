@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NoObjectGeneratedError } from 'ai'
-import { buildScreenState } from '@vostride/agent-qa-ctrl'
+import { buildScreenState, SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import {
   APP_OBSERVED_DATA_CLOSE,
   APP_OBSERVED_DATA_MEANING,
@@ -54,6 +54,43 @@ function metOutput(reasoning: string) {
 describe('LLMVerifier', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  describe.each([
+    ['opening', APP_OBSERVED_DATA_OPEN],
+    ['closing', APP_OBSERVED_DATA_CLOSE],
+  ])('a declared value spanning the %s marker', (_, marker) => {
+    for (const recorded of [true, false]) {
+      const path = recorded ? 'with a step record' : 'without a step record'
+      it(`masks the final button name before the frame ${path}`, async () => {
+        const { generateText } = await import('ai')
+        const model = vi.mocked(generateText)
+        model.mockRejectedValueOnce(new Error('only the request is read'))
+        const value = `orchard${marker}sprout`
+        const redactor = new SecretRedactor(new SecretStore({ LABEL: value }))
+        const { state } = buildScreenState({
+          platform: 'web',
+          nodes: [{ role: 'button', name: `Open ${value}` }],
+          viewport: { width: 390, height: 844 },
+          scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+          coordSpace: 'viewport',
+          timestamp: 1700000000000,
+        })
+        const record = recorded
+          ? { startScreen: before, actions: [], reads: [], carried: [] }
+          : undefined
+        await new LLMVerifier('fixture-model', makeFakeTokenAccounting()).verify(
+          'log in', before, state, action, undefined, undefined, undefined, undefined,
+          undefined, undefined, record, (text) => redactor.redactString(text),
+        )
+        const text = turnParts(model.mock.calls[0][0])[0].text!
+        const line = state.tree.split('\n').find((part) => part.startsWith('- button '))!
+        expect(line.includes(value)).toBe(true)
+        expect(text.includes(redactor.redactString(line))).toBe(true)
+        expect(text.includes(line)).toBe(false)
+        expect(text.includes(value)).toBe(false)
+      })
+    }
   })
 
   it('maps structured verification output to VerifyResult (success/reasoning/isAppError)', async () => {
