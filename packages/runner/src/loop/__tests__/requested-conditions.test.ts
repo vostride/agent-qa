@@ -32,8 +32,15 @@ const identity = (value: string) => value
 const signInRedactor = new SecretRedactor(new SecretStore({ SIGNIN_EMAIL: 'sam.taylor@example.test' }))
 const maskSignIn = (value: string) => signInRedactor.redactString(value)
 
-function sources(parts: Partial<CitationSources> = {}): CitationSources {
-  return { 'start-screen': '', 'final-screen': '', action: '', read: '', carried: '', ...parts }
+function sources(parts: Partial<Record<keyof CitationSources, string>> = {}): CitationSources {
+  const part = (text?: string) => (text ? [{ text }] : [])
+  return {
+    'start-screen': part(parts['start-screen']),
+    'final-screen': part(parts['final-screen']),
+    action: part(parts.action),
+    read: part(parts.read),
+    carried: part(parts.carried),
+  }
 }
 
 function judgment(

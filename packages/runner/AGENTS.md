@@ -121,12 +121,19 @@ limits lines before rewriting markers, so the search finds a line with
 a replacement as the request printed it. The plain parts keep the
 application's own text and the search masks them when it compares.
 No source includes the frame's own marker lines.
-Each read is its own part of the `read` source, and
-each carried line is its own part of the `carried` source.
-`SOURCE_PART_SEPARATOR` divides those parts, so a quote is found inside
-one entry and never across two. The request keeps its line breaks.
-The `action` source joins its lines with line breaks because nothing ties
-a citation to a single action or evidence line.
+Each source is a list of parts (`SourcePart` in `src/loop/source-parts.ts`),
+and nothing joins the parts into one string. The `read` source has one part
+for each read the request shows, and each part names its read by its place
+in the record's reads. The line that says more reads were omitted is a part
+that names no read, and a read the request does not show has no part a
+quote can be found in. The `carried` source has one part for each carried
+line. The `action` source has the lines the request shows as one part,
+because nothing ties a citation to a single action or evidence line, and
+each plain name as a part of its own. A screen source has the screen text
+as one part, the limits lines as one part and each plain string as a part
+of its own. The request keeps its line breaks.
+The search in `src/loop/requested-conditions.ts` folds and masks each part
+alone, so a quote is found only when a single part holds it.
 `citedReadLine` in `src/loop/step-record.ts` returns a read's line as the
 `read` source holds it. `applyNarrowedGuard` and
 `applyVisualGuard` in `src/loop/condition-guards.ts` use that line to
@@ -149,15 +156,13 @@ action supplies neither a line nor a name. Where the request cuts a name,
 the citation line and the plain name stop at the same place. The plain
 form drops a half escape and keeps a whole escape. A name with no text
 left gives no plain part. Plain strings, plain names and the unframed
-`Action taken:` line keep the application's original markers. The substring
-search in `src/loop/requested-conditions.ts` collapses line breaks within
-screen text. It preserves the unit separator (`\u001f`) that sits between two
-line breaks in `SOURCE_PART_SEPARATOR`. A quote can span lines within
-the screen text but cannot span source parts. A quote that holds the unit
-separator, defined alongside `SOURCE_PART_SEPARATOR` in
-`src/loop/source-parts.ts`, is never found in any source, so a name that
-holds it is citable as printed with its escape, while a read, a carried
-line or an evidence line that holds it prints it raw and cannot be cited whole.
+`Action taken:` line keep the application's original markers. The search
+collapses line breaks within a part, so a quote can span lines within the
+screen text but cannot span parts. A quote that holds the unit separator
+(`\u001f`, `SOURCE_PART_MARK` in `src/loop/source-parts.ts`) is never found
+in any source, so a name that holds it is citable as printed with its
+escape, while a read, a carried line or an evidence line that holds it
+prints it raw and cannot be cited whole.
 
 A regex capture (`src/variables/extractor.ts`) runs its pattern over the tree
 as observed.

@@ -60,7 +60,13 @@ function met(): ConditionRecord {
 }
 
 function sources(finalScreen: string): CitationSources {
-  return { 'start-screen': '', 'final-screen': finalScreen, action: '', read: '', carried: '' }
+  return {
+    'start-screen': [],
+    'final-screen': finalScreen ? [{ text: finalScreen }] : [],
+    action: [],
+    read: [],
+    carried: [],
+  }
 }
 
 function output(conditions: ConditionJudgment[]): VerificationResult {

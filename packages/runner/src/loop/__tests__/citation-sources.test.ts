@@ -2,7 +2,12 @@
 
 import { describe, expect, it } from 'vitest'
 import { asRef, type CitationSource, type Platform } from '@vostride/agent-qa-schema'
-import { buildScreenState, SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
+import {
+  buildScreenState,
+  plainTreeStrings,
+  SecretRedactor,
+  SecretStore,
+} from '@vostride/agent-qa-ctrl'
 import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
 import {
@@ -18,6 +23,7 @@ import {
   type CitationSources,
   type ConditionGuardFacts,
 } from '../requested-conditions.js'
+import { SOURCE_PART_MARK } from '../source-parts.js'
 import type { RecordedAction, RecordedRead, VerifierStepRecord } from '../step-record.js'
 import type { ConditionJudgment } from '../types.js'
 import {
@@ -341,9 +347,11 @@ describe('which record lines a verdict may cite', () => {
     const prompt = buildVerificationPrompt('Place the order', START, FINAL, last, false, undefined, undefined, undefined, undefined, failed)
     expect(prompt).toContain(error)
     expect(prompt).toContain(`judged false: ${rationale}`)
-    const sources = Object.values(buildVerifierCitationSources(START, FINAL, last, undefined, failed)).join('\n')
-    expect(sources).not.toContain(error)
-    expect(sources).not.toContain(rationale)
+    const sources = buildVerifierCitationSources(START, FINAL, last, undefined, failed)
+    for (const { text } of Object.values(sources).flat()) {
+      expect(text).not.toContain(error)
+      expect(text).not.toContain(rationale)
+    }
   })
 })
 
@@ -514,7 +522,7 @@ describe('a name cited plainly or as printed', () => {
     expect(request).not.toContain('Archived')
     expectMissingAction(sources, quote)
     const visible = line.slice(line.indexOf(' (textbox'))
-    expect(sources.action.split('\n')[1]).toBe(`2. fill on ref="e1"${visible}`)
+    expect(sources.action[0].text.split('\n')[1]).toBe(`2. fill on ref="e1"${visible}`)
   })
 
   it('omits the entire name when the request cuts the fill before the element', () => {
@@ -522,8 +530,8 @@ describe('a name cited plainly or as printed', () => {
     expect(line).toMatch(/a…$/)
     expect(request).not.toContain('Archived')
     expectMissingAction(sources, 'Archived')
-    expect(sources.action.split('\n')[1]).toBe('2. fill on ref="e1"…')
-    expect(sources.action.split('\n\u001f\n').slice(1)).toEqual(['Open', 'Done'])
+    expect(sources.action[0].text.split('\n')[1]).toBe('2. fill on ref="e1"…')
+    expect(sources.action.slice(1).map((part) => part.text)).toEqual(['Open', 'Done'])
   })
 
   function cutAtEscape(character: string, ending: RegExp) {
@@ -532,7 +540,7 @@ describe('a name cited plainly or as printed', () => {
       const { line, sources } = middleAction(click(2, `${before}${character}Archived`))
       if (!ending.test(line)) continue
       expect(line).toMatch(ending)
-      return { before, sources, parts: sources.action.split('\n\u001f\n') }
+      return { before, sources, parts: sources.action.map((part) => part.text) }
     }
     throw new Error(`No request line ended with ${ending}`)
   }
@@ -588,7 +596,9 @@ describe('a name cited plainly or as printed', () => {
       outcome: 'success',
     }))
     const sources = buildVerifierCitationSources(START, FINAL, CLICK, undefined, record(actions))
-    expect(sources.action.split('\n\u001f\n').slice(1)).toEqual(NAMES.map(({ plain }) => plain))
+    expect(sources.action.slice(1).map((part) => part.text)).toEqual(
+      NAMES.map(({ plain }) => plain),
+    )
     for (const { plain, printed } of NAMES) {
       expectCitedFrom(sources, 'action', plain)
       expectCitedFrom(sources, 'action', printed)
@@ -608,7 +618,7 @@ describe('a name cited plainly or as printed', () => {
     plain, printed,
   }) => {
     const sources = buildVerifierCitationSources(buttonScreen(plain), FINAL, CLICK)
-    expect(sources.action.split('\n\u001f\n').slice(1)).toEqual([plain])
+    expect(sources.action.slice(1).map((part) => part.text)).toEqual([plain])
     expectCitedFrom(sources, 'action', plain)
     expectCitedFrom(sources, 'action', printed)
     expectNotCitable(judgeOn(sources, STEP, [{ source: 'action', quote: `") ${plain}` }]))
@@ -856,7 +866,8 @@ describe('citations when the application prints a data marker', () => {
             const line = lineStartingWith('- button "Close ')
             const plain = plainNameOn(line)
             expect(line.includes(plain)).toBe(false)
-            expect(sources['final-screen'].includes(`Close "note" ${label}`)).toBe(true)
+            const plainName = `Close "note" ${label}`
+            expect(sources['final-screen'].some((part) => part.text === plainName)).toBe(true)
             cite('final-screen', plain)
           },
         )
@@ -1024,6 +1035,34 @@ describe('citations when the application prints a data marker', () => {
     })
   }
 
+  function declare(value: string) {
+    const redactor = new SecretRedactor(SecretStore.fromEnvContent(`BOUNDARY="${value}"`))
+    const mask = (text: string) => redactor.redactString(text)
+    const replacement = mask(value)
+    expect(replacement !== value).toBe(true)
+    return { mask, replacement }
+  }
+
+  function expectJoinedMissing(result: ReturnType<typeof judge>, source: CitationSource) {
+    const { verdict, guard, citations } = result.evidence.conditions[0]
+    expect({
+      pass: result.pass,
+      verdict,
+      guard,
+      citations: citations.map(({ source, found }) => ({ source, found })),
+    }).toEqual({
+      pass: false,
+      verdict: 'unverified',
+      guard: 'citation-missing',
+      citations: [{ source, found: false }],
+    })
+  }
+
+  const declarations = [
+    ['the separator', SOURCE_PART_MARK, ' '],
+    ['the separator with spaces', ` ${SOURCE_PART_MARK} `, ''],
+  ] as const
+
   for (const [label, marker] of [
     ['opening', APP_OBSERVED_DATA_OPEN],
     ['closing', APP_OBSERVED_DATA_CLOSE],
@@ -1080,8 +1119,8 @@ describe('citations when the application prints a data marker', () => {
       }))
       stepRecord.reads.push({ index, kind: 'reportValue', text: '"Ready"' })
 
-      function pair() {
-        const { prompt, cite } = recordRequest(STEP, stepRecord)
+      function pair(mask?: (text: string) => string) {
+        const { prompt, cite } = recordRequest(STEP, stepRecord, FINAL, mask)
         const lines = prompt.split('\n').filter((line) => line.startsWith('read ')).slice(-2)
         expect(lines[0]).toContain('[escaped delimiter]')
         expect(lines[1]).toContain('reportValue')
@@ -1090,6 +1129,26 @@ describe('citations when the application prints a data marker', () => {
       }
 
       describe(`${kind} followed by a report (${label} marker)`, () => {
+        for (const [name, value, space] of declarations) {
+          it(`rejects two reads joined by the replacement for ${name}`, () => {
+            const { mask, replacement } = declare(value)
+            const { lines, cite } = pair(mask)
+            const quote = lines.join(space + replacement + space)
+            expectJoinedMissing(cite('read', quote), 'read')
+          })
+
+          it(`checks both reads cited separately with ${name} declared`, () => {
+            const { lines, cite } = pair(declare(value).mask)
+            const result = cite('read', ...lines)
+            expect(result.pass).toBe(false)
+            expect(result.evidence.conditions[0]).toMatchObject({
+              verdict,
+              guard,
+              citations: lines.map(() => ({ source: 'read', found: true })),
+            })
+          })
+        }
+
         it('rejects one quote copied across two reads with the line break', () => {
           const { lines, cite } = pair()
           expectMissing(cite('read', lines.join('\n')), 'read')
@@ -1129,17 +1188,31 @@ describe('citations when the application prints a data marker', () => {
     }
 
     describe(`two carried values (${label} marker)`, () => {
-      function carriedPair() {
+      function carriedPair(mask?: (text: string) => string) {
         const carried = [
           { stepNumber: 1, actionIndex: 2, text: note },
           { stepNumber: 1, actionIndex: 3, text: 'Ready' },
         ]
-        const { prompt, cite } = recordRequest(STEP, { ...FILL_RECORD, carried })
+        const { prompt, cite } = recordRequest(STEP, { ...FILL_RECORD, carried }, FINAL, mask)
         const lines = prompt.split('\n').filter((line) => line.startsWith('carried from step '))
         expect(lines).toHaveLength(2)
         expect(lines[0]).toContain('[escaped delimiter]')
         expect(prompt).toContain(lines.join('\n'))
         return { lines, cite }
+      }
+
+      for (const [name, value, space] of declarations) {
+        it(`rejects two carried lines joined by the replacement for ${name}`, () => {
+          const { mask, replacement } = declare(value)
+          const { lines, cite } = carriedPair(mask)
+          const quote = lines.join(space + replacement + space)
+          expectJoinedMissing(cite('carried', quote), 'carried')
+        })
+
+        it(`finds each carried line on its own with ${name} declared`, () => {
+          const { lines, cite } = carriedPair(declare(value).mask)
+          for (const line of lines) expectFound(cite('carried', line), 'carried')
+        })
       }
 
       it.each([
@@ -1155,6 +1228,68 @@ describe('citations when the application prints a data marker', () => {
         for (const line of lines) expectFound(cite('carried', line), 'carried')
       })
     })
+
+    for (const [name, value, space] of declarations) {
+      describe(`${name} declared (${label} marker)`, () => {
+        for (const pair of ['an action and a plain name', 'two plain names']) {
+          it(`rejects ${pair} joined by the replacement`, () => {
+            const { mask, replacement } = declare(value)
+            const open = { role: 'button', name: `Open ${marker}` }
+            const close = { role: 'button', name: 'Close "note"' }
+            const actions = [open, close].map((element, i) =>
+              action(i + 1, { action: CLICK, element, outcome: 'success' }),
+            )
+            const { prompt, cite } = recordRequest(STEP, record(actions), FINAL, mask)
+            const last = prompt.split('\n').find((line) => line.startsWith('2. click '))!
+            const parts = pair === 'two plain names' ? [open.name, close.name] : [last, open.name]
+            for (const part of parts) expectFound(cite('action', part), 'action')
+            const quote = parts.join(space + replacement + space)
+            expectJoinedMissing(cite('action', quote), 'action')
+          })
+        }
+
+        for (const [source, recorded, boundary] of [
+          ['start-screen', false, 'text and name'],
+          ['final-screen', false, 'text and name'],
+          ['start-screen', true, 'text and name'],
+          ['final-screen', true, 'text and limits'],
+          ['final-screen', true, 'limits and name'],
+        ] as const) {
+          const path = recorded ? 'with a record' : 'without a record'
+          it.each(['web', 'android', 'ios'] as const)(
+            `rejects %s ${source} ${boundary} joined by the replacement ${path}`,
+            (platform) => {
+              const { mask, replacement } = declare(value)
+              const state = controls(platform, `Open "note" ${marker}`)
+              const start = source === 'start-screen' ? state : START
+              const final = source === 'final-screen' ? state : FINAL
+              const stepRecord = recorded ? { ...FILL_RECORD, startScreen: start } : undefined
+              const prompt = buildVerificationPrompt(
+                STEP, start, final, FILL, false,
+                undefined, undefined, undefined, undefined, stepRecord, mask,
+              )
+              const sources = buildVerifierCitationSources(
+                start, final, FILL, undefined, stepRecord, mask,
+              )
+              const guards = {
+                finalElements: final.elements, platform, imageAttached: false, record: stepRecord,
+              }
+              const cite = (quote: string) =>
+                judgeOn(sources, STEP, [{ source, quote }], guards, mask)
+              const lines = prompt.split('\n')
+              const last = lines.find((line) => line.startsWith('- slider '))!
+              const limits = lines.find((line) => line.startsWith('slider '))!
+              const first = plainTreeStrings(state)[0]
+              const left = boundary === 'limits and name' ? limits : last
+              const right = boundary === 'text and limits' ? limits : first
+              expectFound(cite(left), source)
+              expectFound(cite(right), source)
+              expectJoinedMissing(cite(left + space + replacement + space + right), source)
+            },
+          )
+        }
+      })
+    }
   }
 
   it('keeps the fiftieth read separate from the omission line', () => {

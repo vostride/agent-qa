@@ -49,8 +49,15 @@ const PRODUCT_ELEMENTS = [
   element('e80', 'button', 'Add to bag'),
 ]
 
-function sources(parts: Partial<CitationSources>): CitationSources {
-  return { 'start-screen': '', 'final-screen': '', action: '', read: '', carried: '', ...parts }
+function sources(parts: Partial<Record<keyof CitationSources, string>>): CitationSources {
+  const part = (text?: string) => (text ? [{ text }] : [])
+  return {
+    'start-screen': part(parts['start-screen']),
+    'final-screen': part(parts['final-screen']),
+    action: part(parts.action),
+    read: part(parts.read),
+    carried: part(parts.carried),
+  }
 }
 
 function verifierAnswer(answer: string): VerificationResult {
