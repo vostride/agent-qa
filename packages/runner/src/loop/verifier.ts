@@ -237,10 +237,14 @@ export class LLMVerifier implements Verifier {
     authorContext?: VerifierAuthorContext,
     operationEvidence?: OperationEvidence,
     record?: VerifierStepRecord,
+    mask?: (value: string) => string,
   ): Promise<VerifyResult> {
     try {
       // The bulk predicate rides the per-call turn, so the stable tier stays byte-stable.
-      const promptText = buildVerificationPrompt(step, before, after, action, !!screenshot, promptNote, bulkCompletionPredicate, authorContext, operationEvidence, record)
+      const promptText = buildVerificationPrompt(
+        step, before, after, action, !!screenshot, promptNote, bulkCompletionPredicate,
+        authorContext, operationEvidence, record, mask,
+      )
 
       // Byte-stable per run, so the verifier gets its own cache entry apart from the planner's.
       const system: SystemModelMessage[] = [{

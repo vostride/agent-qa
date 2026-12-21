@@ -59,8 +59,13 @@ result. The loop sets `StepContext.observedTextMask` from the run's
 redactor once per step, so the planner's observation is masked before it
 is framed. The final middleware still masks every prompt leaf afterward.
 The planner's observation stays the second-to-last message.
-The verifier frames its two screens separately, with or
-without a step record. The judge and extractor use `observedScreen` in
+The verifier frames its two screens separately, with or without a step
+record. The loop supplies the run's redactor through `Verifier.verify`.
+`LLMVerifier.verify` passes it on as the trailing mask of
+`buildVerificationPrompt`, so both screens and the limits lines are masked
+before they are framed. The loop masks the record's other application
+text when recording it. The builder leaves those lines alone so a fill
+action keeps its template. The judge and extractor use `observedScreen` in
 `src/loop/verifier.ts` to put the optional `URL:` line and tree inside
 the frame under `Observed screen:`. The `capture: ai` prompt frames its
 screen too. Headings stay outside. The raw URL on the `Current page:`

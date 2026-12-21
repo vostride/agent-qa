@@ -174,7 +174,20 @@ export type AiExtraction =
   | { outcome: 'unresolved'; reason: string }
 
 export interface Verifier {
-  verify(step: string, before: ScreenState, after: ScreenState, action: Action, screenshot?: Buffer, abortSignal?: AbortSignal, promptNote?: string, bulkCompletionPredicate?: string, authorContext?: VerifierAuthorContext, operationEvidence?: OperationEvidence, record?: VerifierStepRecord): Promise<VerifyResult>
+  verify(
+    step: string,
+    before: ScreenState,
+    after: ScreenState,
+    action: Action,
+    screenshot?: Buffer,
+    abortSignal?: AbortSignal,
+    promptNote?: string,
+    bulkCompletionPredicate?: string,
+    authorContext?: VerifierAuthorContext,
+    operationEvidence?: OperationEvidence,
+    record?: VerifierStepRecord,
+    mask?: (value: string) => string,
+  ): Promise<VerifyResult>
   /**
    * One structured judgment of the claim over the current observation. Returns the verdict and
    * rationale, or unresolved with the reason when the model call failed or its answer was not a

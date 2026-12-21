@@ -247,7 +247,7 @@ describe('operation evidence in verifier input, and capture availability', () =>
   it('a step with no operation evidence passes no operation evidence to the verifier', async () => {
     const calls: unknown[][] = []
     await runWith(makeAdapter(), recordingVerifier(calls, true))
-    expect(calls[0]).toHaveLength(11)
+    expect(calls[0]!.slice(11)).toEqual([expect.any(Function)])
     expect(calls[0]![9]).toBeUndefined()
     expect((calls[0]![10] as VerifierStepRecord).actions).toHaveLength(2)
   })

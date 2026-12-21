@@ -743,7 +743,7 @@ async function runStep(
           stepInstruction, record.startScreen, finalState, action,
           gate.attachImage ? screenshot : undefined,
           ports.abortSignal, gate.promptNote, activePredicate, verifierAuthorContext,
-          accumulatedEvidence, record,
+          accumulatedEvidence, record, recordMask,
         ),
         ports.abortSignal,
       )
@@ -2029,7 +2029,7 @@ async function runStep(
             stepInstruction, record.startScreen, afterState, action,
             gate.attachImage ? verifyScreenshot : undefined,
             ports.abortSignal, gate.promptNote, activePredicate, verifierAuthorContext,
-            accumulatedEvidence, record,
+            accumulatedEvidence, record, recordMask,
           ),
           ports.abortSignal,
         )
