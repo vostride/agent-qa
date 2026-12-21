@@ -137,7 +137,12 @@ function judgeOn(
   })
 }
 
-function recordRequest(stepText: string, stepRecord: VerifierStepRecord, final = FINAL) {
+function recordRequest(
+  stepText: string,
+  stepRecord: VerifierStepRecord,
+  final = FINAL,
+  mask?: (value: string) => string,
+) {
   const { startScreen, actions } = stepRecord
   const last = actions.at(-1)!.action
   const prompt = buildVerificationPrompt(
@@ -151,8 +156,11 @@ function recordRequest(stepText: string, stepRecord: VerifierStepRecord, final =
     undefined,
     undefined,
     stepRecord,
+    mask,
   )
-  const sources = buildVerifierCitationSources(startScreen, final, last, undefined, stepRecord)
+  const sources = buildVerifierCitationSources(
+    startScreen, final, last, undefined, stepRecord, mask,
+  )
   const guards: ConditionGuardFacts = {
     finalElements: final.elements,
     platform: final.platform,
@@ -160,7 +168,7 @@ function recordRequest(stepText: string, stepRecord: VerifierStepRecord, final =
     record: stepRecord,
   }
   function cite(source: CitationSource, ...quotes: string[]) {
-    return judgeOn(sources, stepText, quotes.map((quote) => ({ source, quote })), guards)
+    return judgeOn(sources, stepText, quotes.map((quote) => ({ source, quote })), guards, mask)
   }
   return { prompt, cite }
 }
@@ -813,7 +821,7 @@ describe('citations when the application prints a data marker', () => {
           expectCitable(result)
           expect(result.evidence.conditions[0]!.citations[0]?.source).toBe(source)
         }
-        return { lineStartingWith, cite }
+        return { lineStartingWith, cite, sources }
       }
 
       describe(shape, () => {
@@ -840,8 +848,63 @@ describe('citations when the application prints a data marker', () => {
           const { lineStartingWith, cite } = maskedRequest(platform, true)
           cite('final-screen', lineStartingWith('slider "Close '))
         })
+
+        it.each(platforms)(
+          'finds the %s button name cited plainly with the replacement',
+          (platform) => {
+            const { lineStartingWith, cite, sources } = maskedRequest(platform, true)
+            const line = lineStartingWith('- button "Close ')
+            const plain = plainNameOn(line)
+            expect(line.includes(plain)).toBe(false)
+            expect(sources['final-screen'].includes(`Close "note" ${label}`)).toBe(true)
+            cite('final-screen', plain)
+          },
+        )
       })
     }
+
+    it('rejects a narrower read cited whole with a masked value beside the marker', () => {
+      const value = `orchard${marker}sprout`
+      const redactor = new SecretRedactor(new SecretStore({ LABEL: value }))
+      const mask = (text: string) => redactor.redactString(text)
+      const observed = mask(`Note ${value} ${marker}`)
+      const check = (expected: string): Action => ({
+        type: 'assertValue', expr: 'document.title', op: 'contains', expected,
+      })
+      const stepRecord: VerifierStepRecord = {
+        startScreen: controls('web', 'Open'),
+        actions: [
+          action(1, { action: check('Payment Note'), outcome: 'failure' }),
+          action(2, { action: check('Note'), outcome: 'success' }),
+        ],
+        reads: [
+          {
+            index: 1,
+            kind: 'assertValue',
+            text: `expr contains "Payment Note": failed (read "${observed}")`,
+            assert: { source: 'expr', op: 'contains', expected: 'Payment Note', passed: false },
+          },
+          {
+            index: 2,
+            kind: 'assertValue',
+            text: `expr contains "Note": passed (read "${observed}")`,
+            assert: { source: 'expr', op: 'contains', expected: 'Note', passed: true },
+          },
+        ],
+        carried: [],
+      }
+      const { prompt, cite } = recordRequest(STEP, stepRecord, controls('web', 'Close'), mask)
+      const line = prompt.split('\n').find((part) => part.startsWith('read 2: assertValue '))!
+      expect(line.includes(mask(value))).toBe(true)
+      expect(line.includes(escapeAppObservedDataMarkers(marker))).toBe(true)
+      const result = cite('read', line)
+      const condition = result.evidence.conditions[0]
+      expect(condition.citations[0]?.found).toBe(true)
+      expect(condition.citations[0]?.source).toBe('read')
+      expect(condition.verdict).toBe('not-met')
+      expect(condition.guard).toBe('narrowed')
+      expect(result.pass).toBe(false)
+    })
 
     for (const stepFailed of [false, true]) {
       const path = stepFailed ? 'when the planner gives up' : 'after a click'
