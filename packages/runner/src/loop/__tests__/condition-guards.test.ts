@@ -6,6 +6,7 @@ import {
   applyLimitGuard,
   applyNarrowedGuard,
   applyPersistenceGuard,
+  applyVisualGuard,
   isStateChangingAction,
   openDialogsOn,
   renderControlLimits,
@@ -280,14 +281,20 @@ function readRecord(reads: RecordedRead[]): GuardRecord {
   const expr = "document.getElementById('row').textContent"
   return {
     reads,
-    actions: reads.map((read) => recorded(read.index, read.kind === 'assertAI'
-      ? { type: 'assertAI', claim: read.claim ?? '', mode: 'text' }
-      : { type: 'assertValue', expr, op: 'contains' } as Action)),
+    actions: reads.map((read) => {
+      const mode = read.mode === 'visual' ? 'visual' : 'text'
+      return recorded(
+        read.index,
+        read.kind === 'assertAI'
+          ? { type: 'assertAI', claim: read.claim ?? '', mode }
+          : { type: 'assertValue', expr, op: 'contains' } as Action,
+      )
+    }),
   }
 }
 
-function citeRead(quote: string): CheckedCitation[] {
-  return [{ source: 'read', quote, found: true, reads: [] }]
+function citeRead(...reads: number[]): CheckedCitation[] {
+  return [{ source: 'read', found: true, reads }]
 }
 
 function metOn(quote: string): ConditionRecord {
@@ -348,7 +355,9 @@ describe('a passed re-read that narrows a failed assertion', () => {
 
   for (const entry of cases) {
     it(entry.title, () => {
-      const result = applyNarrowedGuard(metOn(entry.cite), citeRead(entry.cite), readRecord(entry.reads), identity)
+      const result = applyNarrowedGuard(
+        metOn(entry.cite), citeRead(1), readRecord(entry.reads), identity,
+      )
       if (entry.narrowed) {
         expect(result).toMatchObject({ verdict: 'not-met', judged: 'met', guard: 'narrowed' })
         expect(result.reason).toContain('an earlier check asking for more failed: read 1:')
@@ -357,6 +366,53 @@ describe('a passed re-read that narrows a failed assertion', () => {
       }
     })
   }
+
+  it('narrows through the second match when a citation names its read and carries no quote', () => {
+    const record = readRecord([
+      assertRead(1, 'contains', 'Payment Note', false),
+      assertRead(2, 'contains', 'Status', true),
+      assertRead(3, 'contains', 'Note', true),
+    ])
+    expect(applyNarrowedGuard(metOn('passed'), citeRead(1, 2), record, identity)).toMatchObject({
+      verdict: 'not-met',
+      judged: 'met',
+      guard: 'narrowed',
+    })
+  })
+
+  it('leaves the verdict alone when the cited place is missing from a narrowing pair', () => {
+    const record = readRecord([
+      assertRead(1, 'contains', 'Payment Note', false),
+      assertRead(2, 'contains', 'Note', true),
+    ])
+    const condition = metOn('passed')
+    expect(applyNarrowedGuard(condition, citeRead(2), record, identity)).toEqual(condition)
+  })
+})
+
+describe('a read cited without an image', () => {
+  const claim = 'the note is green'
+  const condition = metOn(claim)
+  const answer = judgment({ needs: 'none', citations: [{ source: 'read', quote: claim }] })
+
+  it('requires an image when a visual citation names its read and carries no quote', () => {
+    const record = readRecord([{ ...claimRead(1, claim, true), mode: 'visual' }])
+    const result = applyVisualGuard(condition, answer, citeRead(0), record, false, identity)
+    expect(result).toMatchObject({
+      verdict: 'inconclusive',
+      judged: 'met',
+      guard: 'visual-text-only',
+    })
+  })
+
+  it('accepts a cited text read beside a visual read with the same claim', () => {
+    const record = readRecord([
+      { ...claimRead(1, claim, true), mode: 'text' },
+      { ...claimRead(2, claim, true), mode: 'visual' },
+    ])
+    const result = applyVisualGuard(condition, answer, citeRead(0), record, false, identity)
+    expect(result).toEqual(condition)
+  })
 })
 
 describe('persistence proven by a re-read after a reload or reopen', () => {
@@ -387,7 +443,7 @@ describe('persistence proven by a re-read after a reload or reopen', () => {
   }
   const persistence = judgment({ quote: 'the setting is saved', needs: 'persistence', controlRef: '' })
   const finalCited: CheckedCitation[] = [
-    { source: 'final-screen', quote: 'heading "Deals emails: on"', found: true, reads: [] },
+    { source: 'final-screen', found: true, reads: [] },
   ]
   const click = (index: number) => recorded(index, { type: 'click', ref: asRef('e1') })
   const reload = (index: number) => recorded(index, { type: 'navigate', to: 'reload' })
@@ -413,7 +469,7 @@ describe('persistence proven by a re-read after a reload or reopen', () => {
   it('a re-read not cited from the final screen is unverified', () => {
     const record = { actions: [click(1), reload(2)], reads: [] }
     const fromAction: CheckedCitation[] = [
-      { source: 'action', quote: '→ success', found: true, reads: [] },
+      { source: 'action', found: true, reads: [] },
     ]
     expect(applyPersistenceGuard(persisted, persistence, fromAction, record)).toMatchObject({
       verdict: 'unverified',

@@ -17,7 +17,7 @@ import {
 } from '@vostride/agent-qa-ctrl'
 import { escapeAppObservedDataMarkers } from '@vostride/agent-qa-safety'
 import type { Action } from '@vostride/agent-qa-schema'
-import { citedReadLine, readLine, type RecordedAction, type RecordedRead } from './step-record.js'
+import { readLine, type RecordedAction, type RecordedRead } from './step-record.js'
 import type { ConditionJudgment, DialogAccount } from './types.js'
 
 const REASON_MAX = 200
@@ -222,10 +222,9 @@ export function renderControlLimits(elements: readonly ElementInfo[]): string {
   return [...lines.slice(0, LIMIT_LINES_MAX), `… ${omitted} more controls omitted …`].join('\n')
 }
 
-/** A model citation as written, with where the runner found it. */
+// The search identifies each matching read by its position in the step record.
 export interface CheckedCitation {
   source: CitationSource
-  quote: string
   found: boolean | 'unchecked'
   reads: readonly number[]
 }
@@ -296,12 +295,6 @@ function asksForLess(
   return properSubstring(asked, wanted) || fewerItems(asked, wanted)
 }
 
-export function lineHolds(line: string, quote: string, mask: (value: string) => string): boolean {
-  const raw = collapse(quote)
-  if (raw.length === 0) return false
-  return collapse(line).includes(raw) || collapse(mask(line)).includes(collapse(mask(raw)))
-}
-
 // A met condition citing a passing read is not met when an earlier failed read asked for more.
 export function applyNarrowedGuard(
   record: ConditionRecord,
@@ -311,14 +304,14 @@ export function applyNarrowedGuard(
 ): ConditionRecord {
   if (record.verdict !== 'met' || stepRecord === undefined) return record
   const reads = stepRecord.reads
-  const lines = reads.map(citedReadLine)
   for (const citation of cited) {
     if (citation.found !== true || citation.source !== 'read') continue
-    for (let k = 0; k < reads.length; k++) {
-      if (readPassed(reads[k]) !== true || !lineHolds(lines[k], citation.quote, mask)) continue
+    for (const k of citation.reads) {
+      const later = reads[k]
+      if (later === undefined || readPassed(later) !== true) continue
       for (let j = 0; j < k; j++) {
         if (readPassed(reads[j]) !== false) continue
-        if (!asksForLess(reads[j], reads[k], stepRecord.actions)) continue
+        if (!asksForLess(reads[j], later, stepRecord.actions)) continue
         const earlier = collapse(mask(readLine(reads[j])))
         const why = `an earlier check asking for more failed: ${earlier}`
         return demote(record, 'not-met', 'narrowed', why)
@@ -415,12 +408,10 @@ export function applyVisualGuard(
     (citation) =>
       citation.found === true &&
       citation.source === 'read' &&
-      reads.some(
-        (read) =>
-          read.kind === 'assertAI' &&
-          read.mode === 'visual' &&
-          lineHolds(citedReadLine(read), citation.quote, mask),
-      ),
+      citation.reads.some((position) => {
+        const read = reads[position]
+        return read?.kind === 'assertAI' && read.mode === 'visual'
+      }),
   )
   if (judgment.needs !== 'visual' && !visualRead) return record
   return demote(record, 'inconclusive', 'visual-text-only', VISUAL_TEXT_ONLY_REASON)
