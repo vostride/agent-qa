@@ -134,6 +134,8 @@ export interface StepContext {
   plannerConfig?: PlannerConfig
   // The step's planning-call meter, bound by the loop before each `plan()` call.
   planningCallGate?: PlanningCallGate
+  // The loop supplies the run's mask for screen text before the planner frames it.
+  observedTextMask?: (value: string) => string
   screenshot?: Buffer
   // Non-empty only for text-only models; injected into the planner prompt when present.
   promptNote?: string

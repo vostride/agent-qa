@@ -53,15 +53,20 @@ safety's `APP_OBSERVED_DATA_MEANING`. The two mobile goldens
 `src/loop/__tests__/fixtures/`) cover the prompts from `Rules:` to the
 end, including rule 24.
 
-Every screen a model reads goes through `framedScreen` in
-`src/loop/prompts.ts`. The planner's observation stays the second-to-last
-message. The verifier frames its two screens separately, with or
+Every screen a model reads goes through `framedScreen(text, mask)` in
+`src/loop/prompts.ts`. It applies the supplied mask first and frames the
+result. The loop sets `StepContext.observedTextMask` from the run's
+redactor once per step, so the planner's observation is masked before it
+is framed. The final middleware still masks every prompt leaf afterward.
+The planner's observation stays the second-to-last message.
+The verifier frames its two screens separately, with or
 without a step record. The judge and extractor use `observedScreen` in
 `src/loop/verifier.ts` to put the optional `URL:` line and tree inside
 the frame under `Observed screen:`. The `capture: ai` prompt frames its
-screen too. Headings stay outside, `Current page:` prints the raw URL
-inside, and empty screen text prints `(none)`. The frame expresses a
-posture. It tells the model to treat observations as data.
+screen too. Headings stay outside. The raw URL on the `Current page:`
+line inside the frame gets the same mask as the tree. Empty screen
+text prints `(none)`. The frame expresses a posture. It tells the model
+to treat observations as data.
 
 `buildVerifierStableTier()` takes no argument. Its second line holds
 `APP_OBSERVED_DATA_MEANING`. The judge's and extractor's tiers in
