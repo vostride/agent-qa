@@ -452,6 +452,14 @@ describe('a report is never saved or replayed', () => {
       it('accepts separately cited reports and reads a new report on replay', async () => {
         await checkReports()
       })
+
+      it('rejects reports joined by a line break and saves no completion', async () => {
+        await checkReports('\n')
+      })
+
+      it('rejects reports joined by the raw separator and saves no completion', async () => {
+        await checkReports(SOURCE_PART_MARK)
+      })
     })
 
     it(`one quote across two reads beside a final screen citation ends the saved path before the first report (${label} marker)`, async () => {

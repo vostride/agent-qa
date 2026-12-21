@@ -190,6 +190,29 @@ describe('judging requested conditions', () => {
     vi.clearAllMocks()
   })
 
+  it('masks a source part equally often however many citations refer to it', () => {
+    const redactor = new SecretRedactor(SecretStore.fromEnvContent('LABEL=outbox'))
+    const text = 'Message sent from the outbox'
+    const citation = { source: 'final-screen', quote: 'Message sent' } as const
+    function callsFor(count: number) {
+      let calls = 0
+      const result = judge({
+        output: output([judgment('met', Array.from({ length: count }, () => citation))]),
+        sources: sources({ 'final-screen': text }),
+        mask(value) {
+          if (value === text) calls++
+          return redactor.redactString(value)
+        },
+      })
+      expect(result.pass).toBe(true)
+      return calls
+    }
+
+    const once = callsFor(1)
+    expect(once).toBeGreaterThan(0)
+    expect(callsFor(20)).toBe(once)
+  })
+
   it('a quote differing only in whitespace and line breaks is found', () => {
     const result = judge({
       output: output([judgment('met', [{ source: 'final-screen', quote: 'heading  "Message\n sent"' }])]),
