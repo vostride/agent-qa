@@ -200,7 +200,12 @@ export interface Verifier {
   judgeClaim?(
     claim: string,
     screen: ScreenState,
-    opts: { mode: AssertAiMode; screenshot?: Buffer; abortSignal?: AbortSignal },
+    opts: {
+      mode: AssertAiMode
+      screenshot?: Buffer
+      abortSignal?: AbortSignal
+      mask?: (value: string) => string
+    },
   ): Promise<AiJudgment>
   /**
    * One structured extraction of the declared fields over the current observation. Returns the
@@ -210,7 +215,12 @@ export interface Verifier {
   extractData?(
     query: string,
     screen: ScreenState,
-    opts: { fields: readonly ExtractField[]; screenshot?: Buffer; abortSignal?: AbortSignal },
+    opts: {
+      fields: readonly ExtractField[]
+      screenshot?: Buffer
+      abortSignal?: AbortSignal
+      mask?: (value: string) => string
+    },
   ): Promise<AiExtraction>
 }
 
