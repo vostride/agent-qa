@@ -276,7 +276,7 @@ function citationReadLine(read: RecordedRead): string {
   return readLine(read)
 }
 
-export function citedReadLine(read: RecordedRead): string {
+function citedReadLine(read: RecordedRead): string {
   return escapeAppObservedDataMarkers(citationReadLine(read))
 }
 

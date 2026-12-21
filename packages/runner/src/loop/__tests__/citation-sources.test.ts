@@ -1520,6 +1520,102 @@ describe('citations when the application prints a data marker', () => {
         return { ...readsOf(all), tail: readsOf(tail) }
       }
 
+      function expectGuard(
+        result: ReturnType<typeof judge>,
+        guard: 'narrowed' | 'visual-text-only',
+        positions: number[],
+      ) {
+        const verdict = guard === 'narrowed' ? 'not-met' : 'inconclusive'
+        const condition = result.evidence.conditions[0]
+        const { source, found, reads } = result.cited[0].citations[0]
+        expect(result.pass).toBe(false)
+        expect(condition.verdict).toBe(verdict)
+        expect(condition.guard).toBe(guard)
+        expect(condition.citations[0].source).toBe('read')
+        expect(condition.citations[0].found).toBe(true)
+        expect({ source, found, reads }).toEqual({ source: 'read', found: true, reads: positions })
+      }
+
+      it('narrows through two title checks the request does not show', () => {
+        const { lines, cite } = cappedTitle()
+        const words = lines[2].slice(lines[2].indexOf('assertValue'))
+        const result = cite('read', words)
+        expectGuard(result, 'narrowed', [2, 54])
+        expect(result.evidence.conditions[0].reason).toContain('read 54: assertValue')
+      })
+
+      function citedClaim(first: number, last: number) {
+        const all = numberedReports(last)
+        for (const [index, mode] of [[first, 'text'], [last, 'visual']] as const) {
+          all.actions[index - 1] = action(index, {
+            action: { type: 'assertAI', claim, mode },
+            outcome: 'success',
+          })
+          all.reads[index - 1] = {
+            index,
+            kind: 'assertAI',
+            text: `"${claim}" (${mode}): judged true: ${note} is green`,
+            claim,
+            judged: true,
+            mode,
+          }
+        }
+        const { lines, cite } = readsOf(all)
+        const line = lines[first - 1]
+        return cite('read', line.slice(line.indexOf('Note')))
+      }
+
+      it('requires an image for a matching visual read the request does not show', () => {
+        expectGuard(citedClaim(2, 52), 'visual-text-only', [1, 51])
+      })
+
+      it('requires an image when a text read and a visual read hold the same quote', () => {
+        expectGuard(citedClaim(1, 2), 'visual-text-only', [0, 1])
+      })
+
+      function titleChecks(count: number, ...positions: number[]) {
+        const all = numberedReports(count)
+        for (const [i, index] of positions.entries()) {
+          const check = i === 0 ? 0 : 1
+          all.actions[index - 1] = { ...title.actions[check], index }
+          all.reads[index - 1] = { ...title.reads[check], index }
+        }
+        return all
+      }
+
+      it('narrows when two passing title checks hold the same quote', () => {
+        const { lines, cite } = readsOf(titleChecks(3, 1, 2, 3))
+        const words = lines[1].slice(lines[1].indexOf('assertValue'))
+        expect(lines[2]).toContain(words)
+        expectGuard(cite('read', words), 'narrowed', [1, 2])
+      })
+
+      it('narrows through the whole line of the fiftieth read', () => {
+        const { lines, cite } = readsOf(titleChecks(51, 1, 50))
+        expectGuard(cite('read', lines[49]), 'narrowed', [49])
+      })
+
+      it('rejects the whole line of a passing title check past the cap', () => {
+        const all = titleChecks(52, 51, 52)
+        const { cite } = readsOf(all)
+        const tail = readsOf(record(all.actions.slice(50), all.reads.slice(50)))
+        const result = cite('read', tail.lines[1])
+        expectMissing(result, 'read')
+        expect(result.cited[0].citations[0].reads).toEqual([])
+      })
+
+      it('narrows through a whole read whose spaces fold into a declared value', () => {
+        const { mask } = declare('juniper orchard')
+        const spaced = 'juniper  orchard'
+        const pair = titleChecks(2, 1, 2)
+        pair.reads[1].text = `expr contains "${note}": passed (read "${note} ${spaced}")`
+        const { prompt, cite } = recordRequest(STEP, pair, FINAL, mask)
+        const line = prompt.split('\n').find((part) => part.startsWith('read 2: assertValue '))!
+        expect(line.includes(spaced)).toBe(true)
+        expect(line.includes(escapeAppObservedDataMarkers(marker))).toBe(true)
+        expectGuard(cite('read', line), 'narrowed', [1])
+      })
+
       it('names both the shown title check and the matching one past the cap', () => {
         const { lines, cite, sources, tail } = cappedTitle()
         const words = lines[2].slice(lines[2].indexOf('assertValue'))

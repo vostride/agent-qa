@@ -335,12 +335,7 @@ function judgeOne(
   for (const citation of Array.isArray(judgment.citations) ? judgment.citations : []) {
     const { recorded, reads } = checkCitation(citation, haystacks, input.mask, input.imageAttached)
     if (citations.length < RECORDED_CITATIONS_MAX) citations.push(recorded)
-    cited.push({
-      source: recorded.source,
-      quote: citation.quote ?? '',
-      found: recorded.found,
-      reads,
-    })
+    cited.push({ source: recorded.source, found: recorded.found, reads })
   }
   const needs =
     judgment.needs !== undefined && judgment.needs !== 'none' ? { needs: judgment.needs } : {}

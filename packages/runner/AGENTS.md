@@ -144,10 +144,8 @@ show: once a quote is found in the `read` source, the same function is run
 over those lines, and each read whose line holds the quote is named as well.
 The saved path's report marks in `src/loop/index.ts` name their read,
 and the saved path reads that answer.
-`citedReadLine` in `src/loop/step-record.ts` returns a read's line as the
-`read` source holds it. `applyNarrowedGuard` and
-`applyVisualGuard` in `src/loop/condition-guards.ts` use that line to
-match a found citation to a read.
+`applyNarrowedGuard` and `applyVisualGuard` in `src/loop/condition-guards.ts`
+read the same reads, so nothing compares a quote with a line a second time.
 When a met condition's found citation belongs to a report, the saved
 path ends before the first such report, so a rerun reads it live.
 When a met condition cites the `read` source and the runner cannot find
