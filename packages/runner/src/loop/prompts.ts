@@ -627,9 +627,14 @@ export function captureServedPromptTurn(
   }
 }
 
-export function framedScreen(text: string, mask?: (value: string) => string): string {
+// A builder passes asObserved when its caller supplied no mask.
+export function asObserved(text: string): string {
+  return text
+}
+
+export function framedScreen(text: string, mask: (value: string) => string): string {
   if (text.length === 0) return '(none)'
-  return wrapAppObservedData(mask ? mask(text) : text)
+  return wrapAppObservedData(mask(text))
 }
 
 // The observation and the final instruction are the pinned pair; earlier messages may be trimmed.
@@ -663,7 +668,9 @@ export function composeTurnMessages(
   // Pinned pair: the latest observation, then the current instruction as the final message.
   const obsParts: string[] = []
   obsParts.push('Current screen state:')
-  obsParts.push(framedScreen(truncateScreenState(screenState), context.observedTextMask))
+  obsParts.push(
+    framedScreen(truncateScreenState(screenState), context.observedTextMask ?? asObserved),
+  )
   const obsText = obsParts.join('\n')
   if (context.screenshot) {
     messages.push({
@@ -948,7 +955,7 @@ function appendStepRecord(
   parts: string[],
   record: VerifierStepRecord,
   afterState: ScreenState,
-  mask?: (value: string) => string,
+  mask: (value: string) => string,
 ): void {
   const rendered = renderStepRecord(record)
   parts.push('')
@@ -964,9 +971,7 @@ function appendStepRecord(
   parts.push('Screen now (settled, after the last action):')
   parts.push(framedScreen(truncateScreenState(afterState), mask))
   const limits = renderControlLimits(afterState.elements)
-  appendWrappedSection(
-    parts, 'Controls with reported limits:', limits && mask ? mask(limits) : limits,
-  )
+  appendWrappedSection(parts, 'Controls with reported limits:', limits && mask(limits))
 }
 
 // Only the per-call bytes; the stable prose lives in `buildVerifierStableTier()`.
@@ -984,6 +989,7 @@ export function buildVerificationPrompt(
   mask?: (value: string) => string,
 ): string {
   const parts: string[] = []
+  const screenMask = mask ?? asObserved
 
   // Author context rides the per-call turn so buildVerifierStableTier stays byte-stable.
   const author = formatAuthorContext(authorContext?.suiteContext, authorContext?.testContext)
@@ -996,7 +1002,7 @@ export function buildVerificationPrompt(
   parts.push(`Step goal: "${step}"`)
   if (record !== undefined) {
     if (bulkCompletionPredicate) parts.push(bulkPredicateLine(bulkCompletionPredicate))
-    appendStepRecord(parts, record, afterState, mask)
+    appendStepRecord(parts, record, afterState, screenMask)
     if (hasScreenshot) appendScreenshotNote(parts)
     appendPromptNote(parts, promptNote)
     return parts.join('\n')
@@ -1006,10 +1012,10 @@ export function buildVerificationPrompt(
   if (bulkCompletionPredicate) parts.push(bulkPredicateLine(bulkCompletionPredicate))
   parts.push('')
   parts.push('Screen BEFORE action:')
-  parts.push(framedScreen(truncateScreenState(beforeState), mask))
+  parts.push(framedScreen(truncateScreenState(beforeState), screenMask))
   parts.push('')
   parts.push('Screen AFTER action:')
-  parts.push(framedScreen(truncateScreenState(afterState), mask))
+  parts.push(framedScreen(truncateScreenState(afterState), screenMask))
   if (hasScreenshot) appendScreenshotNote(parts)
 
   appendPromptNote(parts, promptNote)
@@ -1050,7 +1056,7 @@ export function buildExtractionPrompt(
   parts.push(APP_OBSERVED_DATA_MEANING)
   parts.push('')
   parts.push('Current screen state:')
-  parts.push(framedScreen(truncateScreenState(screenState), mask))
+  parts.push(framedScreen(truncateScreenState(screenState), mask ?? asObserved))
   if (screenState.platform === 'web') {
     parts.push('')
     parts.push(WEB_SCREEN_MARKS_SENTENCE)
