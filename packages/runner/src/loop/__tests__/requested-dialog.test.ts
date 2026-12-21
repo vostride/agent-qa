@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import { asRef } from '@vostride/agent-qa-schema'
 import type { ElementInfo, Platform } from '@vostride/agent-qa-schema'
-import { buildScreenState } from '@vostride/agent-qa-ctrl'
+import { buildScreenState, SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import {
   APP_OBSERVED_DATA_CLOSE,
   APP_OBSERVED_DATA_OPEN,
@@ -147,7 +147,11 @@ describe('a dialog named by the verifier', () => {
     return judgeDialogs([name], [{ name: stated, account: 'requested' }])
   }
 
-  function dialogsInPrompt(names: string[], platform: Platform = 'web') {
+  function dialogsInPrompt(
+    names: string[],
+    platform: Platform = 'web',
+    mask?: (value: string) => string,
+  ) {
     const screen = {
       platform,
       viewport: { width: 390, height: 844 },
@@ -165,10 +169,13 @@ describe('a dialog named by the verifier', () => {
     const after = buildScreenState({ ...screen, nodes })
     const step = 'Open the delete confirmation'
     const action = { type: 'click', ref: asRef('e1') } as const
-    const prompt = buildVerificationPrompt(step, before.state, after.state, action)
+    const prompt = buildVerificationPrompt(
+      step, before.state, after.state, action, false,
+      undefined, undefined, undefined, undefined, undefined, mask,
+    )
     const finalScreen = prompt.split('Screen AFTER action:')[1]
     const lines = [...finalScreen.matchAll(/^- (?:dialog|alert|text) "(.*)" \[ref=.*$/gm)]
-    expect(lines).toHaveLength(names.length)
+    expect(lines.length).toBe(names.length)
 
     function judge(...stated: string[]) {
       const output = metVerification({ step })
@@ -178,8 +185,10 @@ describe('a dialog named by the verifier', () => {
       const judged = judgeConditions({
         stepText: step,
         output,
-        sources: buildVerifierCitationSources(before.state, after.state, action),
-        mask: identity,
+        sources: buildVerifierCitationSources(
+          before.state, after.state, action, undefined, undefined, mask,
+        ),
+        mask: mask ?? identity,
         imageAttached: false,
         ending: 'completion',
         guards: {
@@ -188,7 +197,8 @@ describe('a dialog named by the verifier', () => {
           imageAttached: false,
         },
       })
-      expect(judged.evidence.conditions[0].citations).toMatchObject([
+      const { citations } = judged.evidence.conditions[0]
+      expect(citations.map(({ source, found }) => ({ source, found }))).toEqual([
         { source: 'final-screen', found: true },
       ])
       expect(judged.evidence.conditions[0].verdict).toBe('met')
@@ -208,6 +218,22 @@ describe('a dialog named by the verifier', () => {
     { label: 'opening marker', marker: APP_OBSERVED_DATA_OPEN },
     { label: 'closing marker', marker: APP_OBSERVED_DATA_CLOSE },
   ])('competing dialogs with the $label', ({ marker }) => {
+    it.each(['web', 'android', 'ios'] as const)(
+      'accepts the requested %s dialog by the name masked before the frame',
+      (platform) => {
+        const value = `orchard${marker}sprout`
+        const redactor = new SecretRedactor(new SecretStore({ LABEL: value }))
+        const mask = (text: string) => redactor.redactString(text)
+        const name = `Confirm ${value}`
+        const { printed, judge } = dialogsInPrompt([name], platform, mask)
+        expect(printed[0] === mask(name)).toBe(true)
+        expect(printed[0].includes(value)).toBe(false)
+        const judged = judge(printed[0])
+        expect(judged.evidence.openDialogs?.[0]?.account).toBe('requested')
+        expect(judged.pass).toBe(true)
+      },
+    )
+
     it.each(['web', 'android', 'ios'] as const)(
       'a copied account with escaped quotes answers for one dialog by its real name on %s',
       (platform) => {
