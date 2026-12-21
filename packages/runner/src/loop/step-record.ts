@@ -68,6 +68,7 @@ export interface RenderedCitationRecord extends RenderedStepRecord {
   actionNames: string[]
   readParts: SourcePart[]
   carriedParts: SourcePart[]
+  unshownReadParts: SourcePart[]
 }
 
 export const RECORD_ACTION_LINE_CAP = 40
@@ -141,6 +142,7 @@ interface RecordView {
   actionNames?: string[]
   readParts?: SourcePart[]
   carriedParts?: SourcePart[]
+  unshownReadParts?: SourcePart[]
 }
 
 const PROMPT_VIEW: RecordView = {
@@ -287,13 +289,16 @@ export function renderCitationRecord(record: VerifierStepRecord): RenderedCitati
   const actionNames: string[] = []
   const readParts: SourcePart[] = []
   const carriedParts: SourcePart[] = []
-  const rendered = renderRecord(record, { ...CITATION_VIEW, actionNames, readParts, carriedParts })
-  return { ...rendered, actionNames, readParts, carriedParts }
+  const unshownReadParts: SourcePart[] = []
+  const parts = { actionNames, readParts, carriedParts, unshownReadParts }
+  const rendered = renderRecord(record, { ...CITATION_VIEW, ...parts })
+  return { ...rendered, ...parts }
 }
 
 function renderRecord(record: VerifierStepRecord, view: RecordView): RenderedStepRecord {
   const evidence = record.actions.flatMap(evidenceLines)
-  const reads = capList(record.reads.map(view.read), 'reads')
+  const allReads = record.reads.map(view.read)
+  const reads = capList(allReads, 'reads')
   const carried = capList(
     record.carried.map((line) =>
       capLine(`carried from step ${line.stepNumber}, action ${line.actionIndex}: ${line.text}`),
@@ -303,6 +308,11 @@ function renderRecord(record: VerifierStepRecord, view: RecordView): RenderedSte
   view.readParts?.push(
     ...reads.map((text, read) => (read < RECORD_LIST_CAP ? { text, read } : { text })),
   )
+  if (view.unshownReadParts) {
+    for (let read = RECORD_LIST_CAP; read < allReads.length; read++) {
+      view.unshownReadParts.push({ text: allReads[read], read })
+    }
+  }
   view.carriedParts?.push(...carried.map((line) => ({ text: escapeAppObservedDataMarkers(line) })))
   return {
     actions: actionLines(record.actions, view).join('\n'),
