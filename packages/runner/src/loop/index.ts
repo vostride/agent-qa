@@ -1520,6 +1520,7 @@ async function runStep(
         judgment = await withAbort(
           ports.verifier.judgeClaim(claim, screenState, {
             mode,
+            mask: recordMask,
             abortSignal: ports.abortSignal,
             ...(screenshot !== undefined ? { screenshot } : {}),
           }),
@@ -1564,7 +1565,12 @@ async function runStep(
       const fields: readonly ExtractField[] = Array.isArray(schema) ? schema : []
       meter.recordJudgeCall()
       const extraction = await withAbort(
-        ports.verifier.extractData(query, screenState, { fields, abortSignal: ports.abortSignal, screenshot: context.screenshot }),
+        ports.verifier.extractData(query, screenState, {
+          fields,
+          mask: recordMask,
+          abortSignal: ports.abortSignal,
+          screenshot: context.screenshot,
+        }),
         ports.abortSignal,
       )
       if (extraction.outcome === 'unresolved') {

@@ -65,13 +65,14 @@ record. The loop supplies the run's redactor through `Verifier.verify`.
 `buildVerificationPrompt`, so both screens and the limits lines are masked
 before they are framed. The loop masks the record's other application
 text when recording it. The builder leaves those lines alone so a fill
-action keeps its template. The judge and extractor use `observedScreen` in
-`src/loop/verifier.ts` to put the optional `URL:` line and tree inside
-the frame under `Observed screen:`. The `capture: ai` prompt frames its
-screen too. Headings stay outside. The raw URL on the `Current page:`
-line inside the frame gets the same mask as the tree. Empty screen
-text prints `(none)`. The frame expresses a posture. It tells the model
-to treat observations as data.
+action keeps its template. The options of `judgeClaim` and `extractData`
+carry the mask the loop supplies from the run's redactor. In
+`src/loop/verifier.ts`, `observedScreen` masks the optional `URL:` line
+and the tree together before framing them under `Observed screen:`.
+The `capture: ai` prompt frames its screen too. Headings stay outside.
+The raw URL on the `Current page:` line inside the frame gets the same
+mask as the tree. Empty screen text prints `(none)`. The frame expresses
+a posture. It tells the model to treat observations as data.
 
 `buildVerifierStableTier()` takes no argument. Its second line holds
 `APP_OBSERVED_DATA_MEANING`. The judge's and extractor's tiers in
