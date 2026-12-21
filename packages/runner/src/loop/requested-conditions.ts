@@ -123,6 +123,7 @@ function citable(quote: string): boolean {
 interface TextForms {
   folded: string
   foldedMasked: string
+  maskedFolded: string
 }
 
 type Haystack = readonly { forms: TextForms; read?: number }[]
@@ -130,11 +131,15 @@ type Haystacks = Record<keyof CitationSources, Haystack>
 
 function formsOf(text: string, mask: (value: string) => string): TextForms {
   const folded = collapse(text)
-  return { folded, foldedMasked: collapse(mask(folded)) }
+  return { folded, foldedMasked: collapse(mask(folded)), maskedFolded: collapse(mask(text)) }
 }
 
 function partHolds(part: TextForms, quote: TextForms): boolean {
-  return part.folded.includes(quote.folded) || part.foldedMasked.includes(quote.foldedMasked)
+  return (
+    part.folded.includes(quote.folded) ||
+    part.foldedMasked.includes(quote.foldedMasked) ||
+    (citable(quote.maskedFolded) && part.maskedFolded.includes(quote.maskedFolded))
+  )
 }
 
 function checkCitation(

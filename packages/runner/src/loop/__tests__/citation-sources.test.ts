@@ -26,6 +26,7 @@ import {
 import { SOURCE_PART_MARK } from '../source-parts.js'
 import type { RecordedAction, RecordedRead, VerifierStepRecord } from '../step-record.js'
 import type { ConditionJudgment } from '../types.js'
+import { adapterOver, recordingCache, silentPlanner } from './fixtures/saved-path.js'
 import {
   makeActionPlan,
   makeAdapter,
@@ -874,6 +875,111 @@ describe('citations when the application prints a data marker', () => {
       })
     }
 
+    const spaced = 'juniper  orchard'
+    const folded = 'juniper orchard'
+    const rewritten = escapeAppObservedDataMarkers(marker)
+
+    function buttonLine(prompt: string, verb: string) {
+      const line = prompt.split('\n').find((line) => line.startsWith(`- button "${verb} `))!
+      expect(line.includes(rewritten)).toBe(true)
+      return line
+    }
+
+    function plainPrefix(line: string, verb: string, replacement: string) {
+      expect(line.includes(replacement)).toBe(true)
+      expect(line.includes(spaced)).toBe(false)
+      const plain = plainNameOn(line)
+      const prefix = plain.slice(0, plain.indexOf(replacement) + replacement.length)
+      expect(prefix === `${verb} "note" ${replacement}`).toBe(true)
+      expect(line.includes(prefix)).toBe(false)
+      return prefix
+    }
+
+    function noteRequest(platform: Platform, recorded: boolean, value = spaced) {
+      const { mask, replacement } = declare(value)
+      const start = controls(platform, `Open "note" ${spaced} ${marker}`)
+      const final = controls(platform, `Close "note" ${spaced} ${marker}`)
+      const stepRecord = recorded ? { ...record([]), startScreen: start } : undefined
+      const prompt = buildVerificationPrompt(
+        STEP, start, final, CLICK, false,
+        undefined, undefined, undefined, undefined, stepRecord, mask,
+      )
+      const sources = buildVerifierCitationSources(start, final, CLICK, undefined, stepRecord, mask)
+      const guards = {
+        finalElements: final.elements, platform, imageAttached: false, record: stepRecord,
+      }
+      function cite(source: CitationSource, quote: string) {
+        const result = judgeOn(sources, STEP, [{ source, quote }], guards, mask)
+        const { verdict, guard, citations } = result.evidence.conditions[0]
+        expect({
+          pass: result.pass,
+          verdict,
+          guard,
+          citations: citations.map(({ source, found }) => ({ source, found })),
+        }).toEqual({
+          pass: true,
+          verdict: 'met',
+          guard: undefined,
+          citations: [{ source, found: true }],
+        })
+      }
+      return { prompt, replacement, cite }
+    }
+
+    for (const recorded of [true, false]) {
+      const path = recorded ? 'with a record' : 'without a record'
+      for (const source of ['start-screen', 'final-screen'] as const) {
+        const verb = source === 'start-screen' ? 'Open' : 'Close'
+        it.each(platforms)(
+          `finds the plain %s ${source} name ${path} when the value holds a run of spaces`,
+          (platform) => {
+            const { prompt, replacement, cite } = noteRequest(platform, recorded)
+            cite(source, plainPrefix(buttonLine(prompt, verb), verb, replacement))
+          },
+        )
+
+        it.each(platforms)(
+          `finds the whole %s ${source} line ${path} when the value holds a run of spaces`,
+          (platform) => {
+            const { prompt, replacement, cite } = noteRequest(platform, recorded)
+            const line = buttonLine(prompt, verb)
+            expect(line.includes(replacement)).toBe(true)
+            expect(line.includes(spaced)).toBe(false)
+            cite(source, line)
+          },
+        )
+      }
+    }
+
+    it('finds the plain action name without a record when the value holds a run of spaces', () => {
+      const { prompt, replacement, cite } = noteRequest('web', false)
+      cite('action', plainPrefix(buttonLine(prompt, 'Open'), 'Open', replacement))
+    })
+
+    it.each(platforms)(
+      'finds a plain %s name whose spaces fold into a declared value',
+      (platform) => {
+        const { prompt, cite } = noteRequest(platform, true, folded)
+        const line = buttonLine(prompt, 'Close')
+        expect(line.includes(spaced)).toBe(true)
+        cite('final-screen', plainNameOn(line).split(` ${rewritten}`)[0])
+      },
+    )
+
+    it('finds a whole read whose spaces fold into a declared value', () => {
+      const { mask } = declare(folded)
+      const text = `${spaced} ${marker}`
+      const stepRecord = record(
+        [action(1, { action: { type: 'reportValue', value: text }, outcome: 'success' })],
+        [{ index: 1, kind: 'reportValue', text }],
+      )
+      const { prompt, cite } = recordRequest(STEP, stepRecord, FINAL, mask)
+      const line = prompt.split('\n').find((line) => line.startsWith('read 1: reportValue '))!
+      expect(line.includes(spaced)).toBe(true)
+      expect(line.includes(rewritten)).toBe(true)
+      expectFound(cite('read', line), 'read')
+    })
+
     it('rejects a narrower read cited whole with a masked value beside the marker', () => {
       const value = `orchard${marker}sprout`
       const redactor = new SecretRedactor(new SecretStore({ LABEL: value }))
@@ -915,6 +1021,60 @@ describe('citations when the application prints a data marker', () => {
       expect(condition.verdict).toBe('not-met')
       expect(condition.guard).toBe('narrowed')
       expect(result.pass).toBe(false)
+    })
+
+    it('the loop finds the plain final name when the value holds a run of spaces', async () => {
+      const secretRedactor = new SecretRedactor(SecretStore.fromEnvContent(`LABEL="${spaced}"`))
+      const replacement = secretRedactor.redactString(spaced)
+      const start = controls('web', 'Open')
+      const final = controls('web', `Close "note" ${spaced} ${marker}`)
+      const cache = recordingCache()
+      const click = makeActionPlan({ action: { ...CLICK } })
+      const stop = makeActionPlan({ stepComplete: false, stepFailed: true })
+      function run(planner: ReturnType<typeof makePlanner>) {
+        const ports = makeLoopPorts({
+          adapter: adapterOver([start, final]),
+          planner,
+          cache,
+          secretRedactor,
+          verifier: {
+            async verify(...args) {
+              const [
+                step, before, after, action, shot, , note, bulk, author, evidence, record, mask,
+              ] = args
+              const prompt = buildVerificationPrompt(
+                step, before, after, action, !!shot, note, bulk, author, evidence, record, mask,
+              )
+              const quote = plainPrefix(buttonLine(prompt, 'Close'), 'Close', replacement)
+              const verification = metVerification({ step, after })
+              verification.conditions[0].citations = [{ source: 'final-screen', quote }]
+              return { verification }
+            },
+          },
+        })
+        return executeStep(STEP, ports, makeStepContext({ stepInstruction: STEP }))
+      }
+
+      const result = await run(makePlanner([click, stop]))
+      const { verdict, guard, citations } = result.evidence!.conditionVerdicts!.conditions[0]
+      expect({
+        status: result.status,
+        verdict,
+        guard,
+        citations: citations.map(({ source, found }) => ({ source, found })),
+        completion: [...cache.store.values()].map((value) => value.completesStep),
+      }).toEqual({
+        status: 'passed',
+        verdict: 'met',
+        guard: undefined,
+        citations: [{ source: 'final-screen', found: true }],
+        completion: [true],
+      })
+      const planner = silentPlanner()
+      const rerun = await run(planner)
+      expect(rerun.status).toBe('passed')
+      expect(planner.calls).toBe(0)
+      expect(rerun.evidence!.reportedValue).toBeUndefined()
     })
 
     for (const stepFailed of [false, true]) {

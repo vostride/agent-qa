@@ -134,6 +134,9 @@ as one part, the limits lines as one part and each plain string as a part
 of its own. The request keeps its line breaks.
 The search in `src/loop/requested-conditions.ts` folds and masks each part
 alone, so a quote is found only when a single part holds it.
+One function there compares a quote with a part: the text folded, folded
+and then masked, and masked and then folded, each against the quote taken
+the same way.
 `citedReadLine` in `src/loop/step-record.ts` returns a read's line as the
 `read` source holds it. `applyNarrowedGuard` and
 `applyVisualGuard` in `src/loop/condition-guards.ts` use that line to
