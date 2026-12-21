@@ -762,7 +762,9 @@ async function runStep(
     const imageAttached = gate.attachImage && screenshot !== undefined
     return judge(
       verification,
-      buildVerifierCitationSources(record.startScreen, finalState, action, accumulatedEvidence, record),
+      buildVerifierCitationSources(
+        record.startScreen, finalState, action, accumulatedEvidence, record, recordMask,
+      ),
       imageAttached,
       {
         finalElements: finalState.elements,
@@ -2051,6 +2053,7 @@ async function runStep(
           action,
           accumulatedEvidence,
           record,
+          recordMask,
         ),
         mask: recordMask,
         imageAttached: gate.attachImage && verifyScreenshot !== undefined,
