@@ -232,7 +232,8 @@ export async function runCassetteReplay(
         nonActionTools,
       )
       return {
-        plan: (stepText, screenState, context) => planner.plan(stepText, screenState, context),
+        plan: (stepText, screenState, context) =>
+          planner.plan(stepText, screenState, { ...context, observedTextMask: input.mask }),
         model,
         replayedModel,
       }

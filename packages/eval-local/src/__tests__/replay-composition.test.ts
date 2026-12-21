@@ -13,8 +13,14 @@ import {
   sha256hex,
   SERVED_BRIEF_PROOF_SCHEMA_VERSION,
 } from '@vostride/agent-qa-schema'
-import type { CompletedRunHandoff } from '@vostride/agent-qa-schema'
-import { SecretRedactor, SecretStore } from '@vostride/agent-qa-runner'
+import type { CompletedRunHandoff, ScreenState } from '@vostride/agent-qa-schema'
+import {
+  SecretRedactor,
+  SecretStore,
+  buildScreenState,
+  composeTurnMessages,
+  makeScreenState,
+} from '@vostride/agent-qa-runner'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { FsCassetteStore } from '../cassette-store.js'
@@ -30,6 +36,7 @@ import {
   makeLocalV2Handoff,
 } from './fixtures/local-handoff-fixture.js'
 import {
+  allContentParts,
   capturingStub as keyedCapturingStub,
   familyStubProfile,
   judgeGenerateResult,
@@ -52,13 +59,13 @@ function stubProfile(): ModelProfile {
   }
 }
 
-function actionGenerateResult(ref = 'e-continue'): StubGenerateResult {
+function actionGenerateResult(ref = 'e-continue', toolName = 'web_click'): StubGenerateResult {
   return {
     content: [
       {
         type: 'tool-call',
         toolCallId: 'replay-action',
-        toolName: 'web_click',
+        toolName,
         input: JSON.stringify({
           ref,
           reasoning: 'Click the recorded Continue button',
@@ -883,6 +890,113 @@ describe('runCassetteReplay — tier-4 judge leg', () => {
 const FAKE_REPLAY_SECRET = 'raw-fake-replay-secret-9001'
 
 describe('runCassetteReplay — declared mask', () => {
+  function observationWithoutMask(state: ScreenState) {
+    const turn = composeTurnMessages(
+      {
+        stepInstruction: 'Click Continue',
+        testName: 'Checkout',
+        previousSteps: [],
+        plannerModel: STUB_MODEL_ID,
+        verifierModel: STUB_MODEL_ID,
+      },
+      state,
+    )
+    const text = turn.at(-2)?.content
+    if (typeof text !== 'string') throw new Error('Expected a text observation')
+    return text
+  }
+
+  // Read the planner's own marker lines. The replay judge uses a different frame.
+  const frame = observationWithoutMask(makeScreenState()).split('\n')
+  describe.each([
+    ['opening', frame[1]!],
+    ['closing', frame.at(-1)!],
+  ])('with the %s marker', (_, marker) => {
+    const half = Math.floor(marker.length / 2)
+    const shapes = [
+      {
+        shape: 'a value spanning a marker',
+        value: `orchard"\\\u0085${marker}sprout`,
+        before: '',
+        after: '',
+      },
+      {
+        shape: 'part of a marker up to its last character',
+        value: `orchard${marker.slice(0, -1)}`,
+        before: '',
+        after: marker.slice(-1),
+      },
+      {
+        shape: 'part of a marker from its midpoint',
+        value: `${marker.slice(half)}sprout`,
+        before: marker.slice(0, half),
+        after: '',
+      },
+    ]
+    describe.each(['web', 'android', 'ios'] as const)('on %s', (platform) => {
+      it.each(shapes)('masks $shape before the frame in replay', async (shape) => {
+        const { value, before, after } = shape
+        const handoff = makeLocalV2Handoff({}, null)
+        const action = handoff.tests[0]!.steps[0]!.subActions[0]!
+        const ref = asRef('e-continue')
+        const name = `Continue ${before}${value}${after}`
+        const { state } = buildScreenState({
+          platform,
+          nodes: [{ role: 'button', name, bounds: { x: 24, y: 32, width: 160, height: 44 } }],
+          refs: [ref],
+          viewport: { width: 1280, height: 720 },
+          scroll: { offsetX: 0, offsetY: 0, contentWidth: 1280, contentHeight: 720 },
+          coordSpace: 'viewport',
+          timestamp: action.stateBefore.timestamp,
+        })
+        action.stateBefore = state
+        if (platform !== 'web') action.plannedAction = { type: 'tap', ref }
+        const { cassette, artifacts } = extractLeaf(handoff)
+        const redactor = new SecretRedactor(new SecretStore({ LABEL: value }))
+        const mask = (text: string) => redactor.redactString(text)
+        const tree = state.tree
+        const plain = observationWithoutMask(state)
+          .split('\n')
+          .find((line) => line.startsWith('- button '))
+        if (!plain) throw new Error('Expected a button in the observation')
+        expect(mask(plain).includes('[secret:LABEL]')).toBe(false)
+        expect(mask(tree).includes('[secret:LABEL]')).toBe(true)
+
+        const tool = platform === 'web' ? 'web_click' : 'mobile_tap'
+        const stub = capturingStub(() => actionGenerateResult(ref, tool))
+        const outcome = await runCassetteReplay({
+          cassette,
+          artifacts,
+          profile: stubProfile(),
+          auth: noneAuth,
+          modelOverrides: { languageModels: stub.languageModels },
+          mask,
+        })
+        if (!('granularity' in outcome) || outcome.granularity !== 'leaf') {
+          throw new Error('Expected a replayed leaf')
+        }
+        expect(outcome.samples[0]?.outcome.kind === 'decision').toBe(true)
+        const request = stub.captured[0]!
+        const text = allContentParts(request).find(
+          (part) => typeof part.text === 'string' && part.text.includes('Current screen state:'),
+        )?.text
+        if (typeof text !== 'string') throw new Error('Expected a replay observation')
+        expect(text.includes(plain)).toBe(false)
+        const lines = text.split('\n')
+        const open = lines.indexOf(frame[1]!)
+        const close = lines.indexOf(frame.at(-1)!)
+        expect(open >= 0 && close > open).toBe(true)
+        expect(lines.slice(open + 1, close).join('\n').includes(mask(tree))).toBe(true)
+        const serialized = JSON.stringify(request)
+        expect(serialized.includes(value)).toBe(false)
+        expect(serialized.includes('orchard')).toBe(false)
+        expect(serialized.includes('sprout')).toBe(false)
+        if (cassette.granularity !== 'leaf') throw new Error('Expected a leaf cassette')
+        expect(cassette.input.stateBefore.tree === tree).toBe(true)
+      })
+    })
+  })
+
   function secretHandoff(): CompletedRunHandoff {
     const handoff = makeLocalV2Handoff()
     handoff.tests[0]!.steps[0]!.stepText =
