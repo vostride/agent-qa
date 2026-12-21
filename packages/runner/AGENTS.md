@@ -145,10 +145,13 @@ match a found citation to a read. The saved path's report marks in
 rerun reads a cited report live. When a met condition cites the `read`
 source and the runner cannot find the quote, the saved path ends before
 the first report of the step, so a rerun reads the reports live and the
-verdict stays as the judge decided it. A whole line copied from the request
-can miss because the `read` source omits the planner's expectation from an
-`assertValue` read unless it passed with `equals` or `contains`, and records
-an `assertAI` judged false as `judged false` without its claim.
+verdict stays as the judge decided it. The quote the evidence records is
+masked before the fold and after it, by `recordedText` in
+`src/loop/recorded-text.ts`, and cut to 300 characters.
+A whole line copied from the request can miss because the `read` source
+omits the planner's expectation from an `assertValue` read unless it passed
+with `equals` or `contains`, and records an `assertAI` judged false as
+`judged false` without its claim.
 The reason for a narrowed assertion keeps the earlier read's masked line
 from the request before framing.
 Both screen sources include the plain strings and names from

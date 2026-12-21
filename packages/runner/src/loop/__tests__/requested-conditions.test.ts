@@ -245,6 +245,29 @@ describe('judging requested conditions', () => {
     })
   })
 
+  function expectRecordedReplacement(value: string) {
+    const redactor = new SecretRedactor(SecretStore.fromEnvContent(`LABEL="${value}"`))
+    const replacement = redactor.redactString(value)
+    expect(replacement !== value).toBe(true)
+    const quote = 'Sent to juniper  orchard'
+    const result = judge({
+      output: output([judgment('met', [{ source: 'final-screen', quote }])]),
+      mask: (text) => redactor.redactString(text),
+    })
+    const citation = result.evidence.conditions[0].citations[0]
+    expect(citation.found).toBe(false)
+    expect.soft(citation.quote.includes('juniper orchard')).toBe(false)
+    expect(citation.quote === `Sent to ${replacement}`).toBe(true)
+  }
+
+  it('records the replacement when a quoted value holds a run of spaces', () => {
+    expectRecordedReplacement('juniper  orchard')
+  })
+
+  it('records the replacement when the quote folds into a declared value', () => {
+    expectRecordedReplacement('juniper orchard')
+  })
+
   it('a quote under three non-space characters never counts', () => {
     const result = judge({
       output: output([judgment('met', [{ source: 'final-screen', quote: 'OK' }])]),
