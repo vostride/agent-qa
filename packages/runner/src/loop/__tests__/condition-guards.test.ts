@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import { asRef } from '@vostride/agent-qa-schema'
 import type { ConditionRecord, ElementInfo } from '@vostride/agent-qa-schema'
 import {
   applyDialogGuard,
+  applyFileGuard,
   applyLimitGuard,
   applyNarrowedGuard,
   applyPersistenceGuard,
@@ -301,6 +303,120 @@ function metOn(quote: string): ConditionRecord {
   return { quote: 'the order row', verdict: 'met', reason: 'r', citations: [{ source: 'read', quote, found: true }] }
 }
 
+describe('declared values in guard reasons', () => {
+  const words = 'juniper orchard'
+  const spaced = 'juniper  orchard'
+
+  function declared(value: string) {
+    const redactor = new SecretRedactor(new SecretStore({ LABEL: value }))
+    const mask = (text: string) => redactor.redactString(text)
+    function expectMasked(reason: string) {
+      expect.soft(reason.includes(value.replace(/\s+/g, ' '))).toBe(false)
+      expect.soft(reason.includes(mask(value))).toBe(true)
+    }
+    return { mask, expectMasked }
+  }
+
+  it('masks a value an earlier failed read holds only once folded', () => {
+    const { mask, expectMasked } = declared(words)
+    const record = readRecord([
+      assertRead(1, 'contains', `Order for ${spaced}`, false),
+      assertRead(2, 'contains', 'Order', true),
+    ])
+    const result = applyNarrowedGuard(metOn('passed'), citeRead(1), record, mask)
+    expect(result.verdict).toBe('not-met')
+    expect(result.guard).toBe('narrowed')
+    expectMasked(result.reason)
+  })
+
+  it('masks a declared number the control reports below its maximum', () => {
+    const { mask, expectMasked } = declared('321')
+    const slider = element('e1', 'slider', 'Brightness', { valuenow: '321', valuemax: '500' })
+    const result = applyLimitGuard(met(), judgment(), [slider], mask)
+    expect(result.verdict).toBe('not-met')
+    expect(result.guard).toBe('limit')
+    expectMasked(result.reason)
+  })
+
+  it('keeps the fixed reason for a missing reload', () => {
+    const { mask } = declared(words)
+    const answer = judgment({ needs: 'persistence' })
+    const result = applyPersistenceGuard(met(), answer, [], undefined, mask)
+    expect(result.verdict).toBe('unverified')
+    expect(result.guard).toBe('no-reload')
+    const reason =
+      'no re-read after a reload or reopen following the last change; ' +
+      'a "Saved" message is the app\'s claim'
+    expect(result.reason === reason).toBe(true)
+  })
+
+  it('keeps the fixed reason for a visual condition without an image', () => {
+    const { mask } = declared(words)
+    const answer = judgment({ needs: 'visual' })
+    const result = applyVisualGuard(met(), answer, [], undefined, false, mask)
+    expect(result.verdict).toBe('inconclusive')
+    expect(result.guard).toBe('visual-text-only')
+    const reason = 'only a picture can settle this condition and the verifier was given no image'
+    expect(result.reason === reason).toBe(true)
+  })
+
+  it('masks a missing control ref that would lose its declared value only once folded', () => {
+    const { mask, expectMasked } = declared(spaced)
+    const answer = judgment({ controlRef: `[ref=${spaced}]` })
+    const result = applyLimitGuard(met(), answer, [], mask)
+    expect(result.verdict).toBe('unverified')
+    expect(result.guard).toBe('limit')
+    expectMasked(result.reason)
+    expect(result.reason === `no control ${mask(spaced)} on the final screen`).toBe(true)
+  })
+
+  const download: ConditionRecord = { ...met(), quote: 'Save the report', needs: 'file' }
+  function file(name: string) {
+    return judgment({ needs: 'file', file: { name, match: 'none', text: '' } })
+  }
+
+  it('masks a value the stated and downloaded names hold only once folded', () => {
+    const { mask, expectMasked } = declared(words)
+    const answer = file(`${spaced}.csv`)
+    const files = [{ name: `${spaced}.txt`, bytes: undefined }]
+    const result = applyFileGuard(download, answer, files, mask)
+    expect(result.verdict).toBe('not-met')
+    expect(result.file?.name).toBe('differs')
+    expectMasked(result.reason)
+    const replacement = mask(words)
+    const expected = `no download named ${replacement}.csv; found ${replacement}.txt`
+    expect(result.reason === expected).toBe(true)
+  })
+
+  it('matches the stated download before folding spaces in a reason', () => {
+    const { mask } = declared(words)
+    const answer = file(`${spaced}.csv`)
+    const folded = { name: `${mask(words)}.csv`, bytes: undefined }
+    const exact = { name: answer.file.name, bytes: undefined }
+    expect(applyFileGuard(download, answer, [folded], mask).file?.name).toBe('differs')
+    expect(applyFileGuard(download, answer, [folded, exact], mask).file?.name).toBe('match')
+  })
+
+  it('masks a value two download names spell only once joined', () => {
+    const { mask, expectMasked } = declared('first.csv, second.csv')
+    const files = ['first.csv', 'second.csv'].map((name) => ({ name, bytes: undefined }))
+    const result = applyFileGuard(download, file('report.csv'), files, mask)
+    expect(result.verdict).toBe('not-met')
+    expect(result.guard).toBe('file')
+    expectMasked(result.reason)
+  })
+
+  it('keeps distinct download names and spaces before punctuation in the reason', () => {
+    const { mask } = declared(words)
+    const files = ['two  words ', 'two words', 'two words'].map((name) => ({
+      name,
+      bytes: undefined,
+    }))
+    const result = applyFileGuard(download, file('other '), files, mask)
+    expect(result.reason === 'no download named other ; found two words , two words').toBe(true)
+  })
+})
+
 describe('a passed re-read that narrows a failed assertion', () => {
   const cases: { title: string; reads: RecordedRead[]; cite: string; narrowed: boolean }[] = [
     {
@@ -450,14 +566,20 @@ describe('persistence proven by a re-read after a reload or reopen', () => {
 
   it('a reopen after the last change and a final-screen citation is met', () => {
     const record = { actions: [click(1), click(2), reload(3)], reads: [] }
-    expect(applyPersistenceGuard(persisted, persistence, finalCited, record)).toEqual(persisted)
+    expect(applyPersistenceGuard(persisted, persistence, finalCited, record, identity)).toEqual(
+      persisted,
+    )
     const reopened = { actions: [click(1), recorded(2, { type: 'openApp', appName: 'Shop' })], reads: [] }
-    expect(applyPersistenceGuard(persisted, persistence, finalCited, reopened)).toEqual(persisted)
+    expect(applyPersistenceGuard(persisted, persistence, finalCited, reopened, identity)).toEqual(
+      persisted,
+    )
   })
 
   it('a reload before the change, or none, is unverified', () => {
     for (const actions of [[reload(1), click(2), click(3)], [click(1)], []]) {
-      expect(applyPersistenceGuard(persisted, persistence, finalCited, { actions, reads: [] })).toMatchObject({
+      expect(
+        applyPersistenceGuard(persisted, persistence, finalCited, { actions, reads: [] }, identity),
+      ).toMatchObject({
         verdict: 'unverified',
         judged: 'met',
         guard: 'no-reload',
@@ -471,7 +593,9 @@ describe('persistence proven by a re-read after a reload or reopen', () => {
     const fromAction: CheckedCitation[] = [
       { source: 'action', found: true, reads: [] },
     ]
-    expect(applyPersistenceGuard(persisted, persistence, fromAction, record)).toMatchObject({
+    expect(
+      applyPersistenceGuard(persisted, persistence, fromAction, record, identity),
+    ).toMatchObject({
       verdict: 'unverified',
       guard: 'no-reload',
     })

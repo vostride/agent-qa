@@ -257,6 +257,43 @@ describe('assertAI executes through the verifier model lane — one judgment, ne
   })
 })
 
+it.each(['assertAI', 'extractAI'] as const)(
+  'masks a value an unresolved %s sentence holds only once folded',
+  async (type) => {
+    const value = 'juniper orchard'
+    const secretRedactor = new SecretRedactor(new SecretStore({ LABEL: value }))
+    const action = type === 'assertAI'
+      ? { type, claim: 'the juniper  orchard banner is visible', mode: 'text' }
+      : {
+          type,
+          query: 'read the juniper  orchard banner',
+          schema: [{ name: 'banner', type: 'string', description: 'the banner text' }],
+        }
+    const verifier = realJudgeVerifier(syntheticModel({ error: new Error('Overloaded') }))
+    const result = await executeStep(
+      'Check the banner',
+      ports({
+        adapter: recordingAdapter(makeScreenState(), []),
+        planner: countingPlanner([makeActionPlan({ action, stepComplete: true })]),
+        verifier,
+        secretRedactor,
+        plannerConfig: cfg,
+      }),
+      makeStepContext(),
+    )
+    const ending = result.evidence?.conditionVerdicts
+    const judgment = result.evidence?.aiJudgment
+    expect(result.status).toBe('failed')
+    expect(ending?.ending).toBe('unresolved')
+    expect(ending?.conditions[0].verdict).toBe('unverified')
+    expect(judgment?.verb).toBe(type)
+    for (const text of [ending?.conditions[0].reason, judgment?.unresolved]) {
+      expect.soft(text?.includes(value)).toBe(false)
+      expect.soft(text?.includes(secretRedactor.redactString(value))).toBe(true)
+    }
+  },
+)
+
 describe('an assertAI judgment the model could not make ends the step', () => {
   const step = 'Assert the welcome banner'
   const claimPlan = () =>

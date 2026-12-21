@@ -214,6 +214,26 @@ describe('a dialog named by the verifier', () => {
     return { printed: lines.map((line) => line[1]), judge }
   }
 
+  it('masks a value the open dialog name holds only once folded', () => {
+    const value = 'juniper orchard'
+    const redactor = new SecretRedactor(new SecretStore({ LABEL: value }))
+    const mask = (text: string) => redactor.redactString(text)
+    const name = 'Delete juniper  orchard'
+    const { judge } = dialogsInPrompt([name], 'web', mask)
+    const requested = judge(name)
+    expect(requested.evidence.openDialogs?.[0]?.account).toBe('requested')
+    expect(requested.pass).toBe(true)
+
+    const result = judge(`Delete ${mask(value)}`)
+    const dialog = result.evidence.openDialogs?.[0]
+    expect(dialog?.account).toBe('unaccounted')
+    expect(result.pass).toBe(false)
+    for (const text of [dialog?.name, result.reason]) {
+      expect.soft(text?.includes(value)).toBe(false)
+      expect.soft(text?.includes(mask(value))).toBe(true)
+    }
+  })
+
   function dialogInPrompt(name: string) {
     const [printed] = dialogsInPrompt([name]).printed
     if (!printed) throw new Error('Missing dialog on the final screen')

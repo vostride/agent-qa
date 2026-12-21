@@ -118,6 +118,7 @@ import {
   type ConditionGuardFacts,
 } from './requested-conditions.js'
 import type { SavedFile } from './condition-guards.js'
+import { recordedText } from './recorded-text.js'
 import {
   StepRecordAccumulator,
   type RecordedAction,
@@ -284,7 +285,6 @@ async function runStep(
     resolveUploadPath: ports.resolveUploadPath,
     recorder,
   }
-  const collapse = (value: string) => value.replace(/\s+/g, ' ').trim()
   // What earlier steps of this test downloaded or copied, labelled by its producer.
   for (const item of carriedItems(ports.carriedArtifacts)) {
     stepRecord.addCarried({ stepNumber: item.stepNumber, actionIndex: item.actionIndex, text: recordMask(item.text) })
@@ -676,9 +676,9 @@ async function runStep(
     recorder.recordConditionVerdicts({
       ending,
       conditions: [{
-        quote: collapse(recordMask(stepInstruction)).slice(0, 300),
+        quote: recordedText(stepInstruction, recordMask).slice(0, 300),
         verdict: 'unverified',
-        reason: collapse(recordMask(reason)).slice(0, 200),
+        reason: recordedText(reason, recordMask).slice(0, 200),
         citations: [],
       }],
     })
@@ -1525,7 +1525,10 @@ async function runStep(
       }
       if (judgment.outcome === 'unresolved') {
         const sentence = `assertAI could not judge "${recordMask(claim)}": ${recordMask(judgment.reason)}`
-        recorder.recordAiJudgment({ verb: 'assertAI', unresolved: collapse(sentence).slice(0, 200) })
+        recorder.recordAiJudgment({
+          verb: 'assertAI',
+          unresolved: recordedText(sentence, recordMask).slice(0, 200),
+        })
         execResult = { success: false, error: sentence, metadata: { aiJudgment: { verb: 'assertAI', unresolved: true } } }
         execError = sentence
         unresolvedEnding = sentence
@@ -1571,7 +1574,10 @@ async function runStep(
       )
       if (extraction.outcome === 'unresolved') {
         const sentence = `extractAI could not extract "${recordMask(query)}": ${recordMask(extraction.reason)}`
-        recorder.recordAiJudgment({ verb: 'extractAI', unresolved: collapse(sentence).slice(0, 200) })
+        recorder.recordAiJudgment({
+          verb: 'extractAI',
+          unresolved: recordedText(sentence, recordMask).slice(0, 200),
+        })
         execResult = { success: false, error: sentence, metadata: { aiJudgment: { verb: 'extractAI', unresolved: true } } }
         execError = sentence
         unresolvedEnding = sentence
