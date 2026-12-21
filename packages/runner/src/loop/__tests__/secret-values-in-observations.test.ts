@@ -2,8 +2,13 @@ import { describe, it, expect, vi } from 'vitest'
 import type { ScreenState } from '@vostride/agent-qa-schema'
 import type { PlatformAdapter, Action, ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import { SecretRedactor, SecretStore, buildScreenState } from '@vostride/agent-qa-ctrl'
-import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
+import {
+  APP_OBSERVED_DATA_CLOSE,
+  APP_OBSERVED_DATA_OPEN,
+  escapeAppObservedDataMarkers,
+} from '@vostride/agent-qa-safety'
 import { executeStep } from '../index.js'
+import type { CarriedArtifacts } from '../ports.js'
 import { buildVerificationPrompt, composeTurnMessages } from '../prompts.js'
 import type { Planner, StepContext, Verifier } from '../types.js'
 import { buildAgentScreenState } from './screen-fixtures.js'
@@ -23,7 +28,11 @@ function redactor(value = SECRET): SecretRedactor {
   return new SecretRedactor(new SecretStore({ VAULT_CODE: value }))
 }
 
-function recordingAdapter(observation: ScreenState, calls: Action[]): PlatformAdapter {
+function recordingAdapter(
+  observation: ScreenState,
+  calls: Action[],
+  firstResult?: ActionResult,
+): PlatformAdapter {
   return {
     platform: 'web',
     async setup() {},
@@ -33,6 +42,7 @@ function recordingAdapter(observation: ScreenState, calls: Action[]): PlatformAd
     },
     async execute(action: Action): Promise<ActionResult> {
       calls.push(action)
+      if (calls.length === 1 && firstResult) return firstResult
       return { success: true }
     },
   }
@@ -42,12 +52,14 @@ function screenPlanner(
   screens: ScreenState[],
   contexts: StepContext[],
   action: Record<string, unknown> & { type: string },
+  planAgain = false,
 ): Planner {
   return {
     async plan(_step, screen, context) {
       screens.push(screen)
-      contexts.push({ ...context })
-      return { plan: makeActionPlan({ action, stepComplete: true }) }
+      contexts.push({ ...context, subActionHistory: [...(context.subActionHistory ?? [])] })
+      const stepComplete = !planAgain || contexts.length > 1
+      return { plan: makeActionPlan({ action, stepComplete }) }
     },
   }
 }
@@ -56,19 +68,38 @@ async function run(
   observation: ScreenState,
   action: Record<string, unknown> & { type: string },
   value = SECRET,
+  options: {
+    firstResult?: ActionResult
+    carriedArtifacts?: CarriedArtifacts
+    planAgain?: boolean
+  } = {},
 ) {
   const calls: Action[] = []
   const screens: ScreenState[] = []
   const contexts: StepContext[] = []
+  const verify = vi.fn(makeVerifier().verify)
   const ports = makeLoopPorts({
-    adapter: recordingAdapter(observation, calls),
-    planner: screenPlanner(screens, contexts, action),
-    verifier: makeVerifier(),
+    adapter: recordingAdapter(observation, calls, options.firstResult),
+    planner: screenPlanner(screens, contexts, action, options.planAgain),
+    verifier: { verify },
+    carriedArtifacts: options.carriedArtifacts,
     plannerConfig: { maxActions: 4, maxPlanningTurns: 4, previousStepCount: 0 },
     secretRedactor: redactor(value),
   })
   const result = await executeStep('Fill in the vault code', ports, makeStepContext())
-  return { calls, screens, contexts, result }
+  const request = (withRecord = true) => verifierRequest(verify.mock.calls[0], withRecord).text
+  return { calls, screens, contexts, result, request }
+}
+
+function verifierRequest(args: Parameters<Verifier['verify']>, withRecord = true) {
+  const [
+    step, before, after, action, shot, , note, predicate, author, evidence, record, mask,
+  ] = args
+  const text = buildVerificationPrompt(
+    step, before, after, action, !!shot, note, predicate, author, evidence,
+    withRecord ? record : undefined, mask,
+  )
+  return { text, after, record }
 }
 
 describe('a declared secret inside an observed value', () => {
@@ -127,10 +158,128 @@ describe('a declared secret inside an observed value', () => {
     ['opening', APP_OBSERVED_DATA_OPEN],
     ['closing', APP_OBSERVED_DATA_CLOSE],
   ])('a declared value spanning the %s marker', (_, marker) => {
+    const value = `orchard${marker}sprout`
+    const click = { type: 'click', ref: 'e1' }
+    const button = (name: string) => buildAgentScreenState({
+      platform: 'web',
+      elements: [{ role: 'button', name, bounds: BOUNDS }],
+    })
+    const download = {
+      suggestedFilename: `report-${value}.csv`,
+      extension: '.csv',
+      size: 18,
+      sha256: 'a'.repeat(64),
+      state: 'completed',
+    } as const
+    const downloadResult = { success: true, metadata: { download: [download] } }
+    const downloadLine =
+      `Download "report-${value}.csv" (.csv): completed, 18 bytes, sha256 ${download.sha256}`
+
+    function checkLine(text: string, heading: string, line: string) {
+      const start = [heading, APP_OBSERVED_DATA_OPEN, ''].join('\n')
+      const section = text.split(start)[1] ?? ''
+      const end = section.indexOf(`\n${APP_OBSERVED_DATA_CLOSE}`)
+      expect(end > 0).toBe(true)
+      const lines = section.slice(0, end).split('\n')
+      expect(lines.includes(line.replace(value, MARKER))).toBe(true)
+      expect(text.includes(escapeAppObservedDataMarkers(line))).toBe(false)
+      expect(text.includes(value)).toBe(false)
+    }
+
+    it('masks an acted element name in the step record before the frame', async () => {
+      const { request } = await run(button(`Open ${value}`), click, value)
+      checkLine(
+        request(),
+        'Actions in this step:',
+        `1. click on ref="e1" (button "Open ${value}") → success`,
+      )
+    })
+
+    it('masks action error text in the step record before the frame', async () => {
+      const { request } = await run(button('Open'), click, value, {
+        firstResult: { success: false, error: `Cannot open ${value}` },
+        planAgain: true,
+      })
+      checkLine(
+        request(),
+        'Actions in this step:',
+        `1. click on ref="e1" (button "Open") → failure: Cannot open ${value}`,
+      )
+    })
+
+    it('masks a carried line in the step record before the frame', async () => {
+      const { request } = await run(button('Open'), click, value, {
+        carriedArtifacts: {
+          downloads: [{ stepNumber: 1, actionIndex: 2, evidence: download }],
+        },
+      })
+      checkLine(
+        request(),
+        'Carried from earlier steps in this test:',
+        `carried from step 1, action 2: ${downloadLine}`,
+      )
+    })
+
+    it('masks operation evidence in the step record before the frame', async () => {
+      const { request } = await run(button('Export'), click, value, { firstResult: downloadResult })
+      checkLine(
+        request(),
+        'Operation evidence (by action):',
+        `action 1: ${downloadLine}`,
+      )
+      checkLine(
+        request(false),
+        'Operation evidence from the actions taken in this step:',
+        downloadLine,
+      )
+    })
+
+    it('masks a value read by assertValue in the step record before the frame', async () => {
+      const action = {
+        type: 'assertValue', expr: 'document.title', op: 'contains', expected: 'Item',
+      }
+      const { request } = await run(button('Open'), action, value, {
+        firstResult: { success: true, data: `Item ${value}` },
+      })
+      checkLine(
+        request(),
+        'Values read in this step:',
+        `read 1: assertValue expr contains "Item": passed (read "Item ${value}")`,
+      )
+    })
+
+    it('masks a reportValue read in the step record before the frame', async () => {
+      const { request } = await run(button('Open'), { type: 'reportValue', value }, value)
+      checkLine(
+        request(),
+        'Values read in this step:',
+        `read 1: reportValue "${value}"`,
+      )
+    })
+
+    it('masks download evidence in the history before the frame', async () => {
+      const { contexts, screens } = await run(button('Export'), click, value, {
+        firstResult: downloadResult,
+        planAgain: true,
+      })
+      const evidence = contexts[1].subActionHistory?.[0]?.evidence
+      const frame = [
+        APP_OBSERVED_DATA_OPEN,
+        downloadLine.replace(value, MARKER),
+        APP_OBSERVED_DATA_CLOSE,
+      ].join('\n')
+      expect(evidence === frame).toBe(true)
+      const turn = composeTurnMessages(contexts[1], screens[1])
+        .map((message) => String(message.content))
+        .join('\n')
+      expect(turn.includes(`Operation evidence: ${frame}`)).toBe(true)
+      expect(turn.includes(escapeAppObservedDataMarkers(downloadLine))).toBe(false)
+      expect(turn.includes(value)).toBe(false)
+    })
+
     for (const stepFailed of [false, true]) {
       const path = stepFailed ? 'when the planner gives up' : 'after a click'
       it(`masks the verifier's request before the frame ${path}`, async () => {
-        const value = `orchard${marker}sprout`
         const secretRedactor = redactor(value)
         const { state } = buildScreenState({
           platform: 'web',
@@ -153,13 +302,8 @@ describe('a declared secret inside an observed value', () => {
           secretRedactor,
         })
         await executeStep('Open the vault', ports, makeStepContext())
-        const [
-          step, before, after, action, shot, , note, predicate, author, evidence, record, mask,
-        ] = verify.mock.calls[0]
+        const { after, record, text: request } = verifierRequest(verify.mock.calls[0])
         expect(record?.observations?.at(-1)?.for).toBe(stepFailed ? 'ending' : 'verify')
-        const request = buildVerificationPrompt(
-          step, before, after, action, !!shot, note, predicate, author, evidence, record, mask,
-        )
         const line = after.tree.split('\n').find((part) => part.startsWith('- button '))!
         expect(line.includes(value)).toBe(true)
         const final = request.split('Screen now (settled, after the last action):\n')[1]

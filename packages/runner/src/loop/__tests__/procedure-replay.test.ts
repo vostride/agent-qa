@@ -5,6 +5,7 @@ import {
   PROCEDURE_BODY_SCHEMA_VERSION,
   asRecordId,
   asRef,
+  normalizeAccessibleName,
   parseProcedureBody,
   serializeProcedureBody,
 } from '@vostride/agent-qa-schema'
@@ -18,7 +19,11 @@ import type {
   ScreenState,
   ServingRecordMetadata,
 } from '@vostride/agent-qa-schema'
-import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
+import {
+  APP_OBSERVED_DATA_CLOSE,
+  APP_OBSERVED_DATA_OPEN,
+  escapeAppObservedDataMarkers,
+} from '@vostride/agent-qa-safety'
 import type { KnowledgeHintReader } from '../../knowledge-hint-reader.js'
 import type { Action, PlatformAdapter } from '@vostride/agent-qa-ctrl/adapter'
 import type {
@@ -2036,6 +2041,73 @@ function makeLedgerSpy(admitted: boolean): LedgerSpy {
 }
 
 describe('planSource evidence + ledger-metered hint rendering', () => {
+  describe.each([
+    ['opening', APP_OBSERVED_DATA_OPEN],
+    ['closing', APP_OBSERVED_DATA_CLOSE],
+  ])('a declared value spanning the %s marker', (_, marker) => {
+    const value = `orchard${marker}sprout`
+    const secretRedactor = new SecretRedactor(new SecretStore({ LABEL: value }))
+
+    function checkBlock(planner: PlannerSpy, line: string) {
+      const block = planner.calls[0].l2 ?? ''
+      const lines = block.split('\n')
+      const open = lines.indexOf(APP_OBSERVED_DATA_OPEN)
+      const close = lines.indexOf(APP_OBSERVED_DATA_CLOSE)
+      const shown = lines.indexOf(line.replace(value, '[secret:LABEL]'))
+      expect(open >= 0 && shown > open && shown < close).toBe(true)
+      expect(block.includes(escapeAppObservedDataMarkers(line))).toBe(false)
+      expect(block.includes(value)).toBe(false)
+    }
+
+    it('masks the stored instruction in a procedure hint before the frame', async () => {
+      const payload = loginPayload()
+      payload.steps[0].instruction = `Fill the field for ${value}`
+      const match = makeMatch({ replayRecommendation: 'hint' })
+      const { reader } = makeReader({ match, payload })
+      const planner = capturingPlanner([makeActionPlan()])
+      const result = await executeStep(
+        'Log in as the saved user',
+        ports({
+          adapter: makeAdapter(),
+          planner: planner.planner,
+          knowledgeReader: reader,
+          recordLedger: makeLedgerSpy(true).ledger,
+          secretRedactor,
+        }),
+        context(),
+      )
+      expect(result.evidence?.planSource?.kind).toBe('procedure-hint')
+      checkBlock(planner, `1. Fill the field for ${value}`)
+    })
+
+    it('masks the stored target in guard-miss recovery before the frame', async () => {
+      const payload = loginPayload()
+      const name = `Log in ${value}`
+      const target = { role: 'button', name, nameNormalized: normalizeAccessibleName(name) }
+      payload.steps[1].action.targets.ref = target
+      payload.steps[1].guard.target = target
+      const { reader } = makeReader({ match: makeMatch(), payload })
+      const stable = makeScreenState()
+      const { adapter } = capturingAdapter([stable, stable, duplicateButtonScreen()])
+      const planner = capturingPlanner([makeActionPlan()])
+      const shared = ports({
+        adapter,
+        planner: planner.planner,
+        knowledgeReader: reader,
+        procedureFlow: {},
+        secretRedactor,
+      })
+      const first = await executeStep('Fill the email field', shared, context())
+      expect(first.status).toBe('passed')
+      expect(shared.procedureFlow?.carry?.nextIndex).toBe(1)
+      const second = await executeStep('Click the Log in button', shared, context())
+      expect(second.status).toBe('passed')
+      expect(second.evidence?.planSource?.kind).toBe('procedure-replay')
+      checkBlock(planner, `- ref: role=button; name=${name}`)
+      checkBlock(planner, `declared guard target: role=button; name=${name}`)
+    })
+  })
+
   it('Test 1: replay planSource and cache-hit provenance never coexist on one step', async () => {
     // A replayed step: the cache is bound but never consulted; evidence carries the
     // procedure-replay planSource and no cache-hit fold.
