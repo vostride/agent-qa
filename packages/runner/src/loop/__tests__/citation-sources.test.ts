@@ -1062,6 +1062,10 @@ describe('citations when the application prints a data marker', () => {
     ['the separator', SOURCE_PART_MARK, ' '],
     ['the separator with spaces', ` ${SOURCE_PART_MARK} `, ''],
   ] as const
+  const otherDeclarations = [
+    ['the separator among other characters', `left${SOURCE_PART_MARK}right`],
+    ['an unrelated value', 'juniper orchard'],
+  ] as const
 
   for (const [label, marker] of [
     ['opening', APP_OBSERVED_DATA_OPEN],
@@ -1149,6 +1153,24 @@ describe('citations when the application prints a data marker', () => {
           })
         }
 
+        for (const [name, value] of otherDeclarations) {
+          it(`rejects two reads joined with a replacement for ${name}`, () => {
+            const { mask, replacement } = declare(value)
+            const { lines, cite } = pair(mask)
+            for (const joiner of [replacement, ` ${replacement} `]) {
+              expectJoinedMissing(cite('read', lines.join(joiner)), 'read')
+            }
+          })
+        }
+
+        it.each([
+          ['a line break', '\n'],
+          ['the raw separator', SOURCE_PART_MARK],
+        ])('rejects reads joined by %s with the separator declared', (_, joiner) => {
+          const { lines, cite } = pair(declare(SOURCE_PART_MARK).mask)
+          expectJoinedMissing(cite('read', lines.join(joiner)), 'read')
+        })
+
         it('rejects one quote copied across two reads with the line break', () => {
           const { lines, cite } = pair()
           expectMissing(cite('read', lines.join('\n')), 'read')
@@ -1212,6 +1234,16 @@ describe('citations when the application prints a data marker', () => {
         it(`finds each carried line on its own with ${name} declared`, () => {
           const { lines, cite } = carriedPair(declare(value).mask)
           for (const line of lines) expectFound(cite('carried', line), 'carried')
+        })
+      }
+
+      for (const [name, value] of otherDeclarations) {
+        it(`rejects two carried lines joined with a replacement for ${name}`, () => {
+          const { mask, replacement } = declare(value)
+          const { lines, cite } = carriedPair(mask)
+          for (const joiner of [replacement, ` ${replacement} `]) {
+            expectJoinedMissing(cite('carried', lines.join(joiner)), 'carried')
+          }
         })
       }
 
