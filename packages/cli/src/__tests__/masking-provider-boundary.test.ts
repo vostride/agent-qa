@@ -9,7 +9,11 @@ import {
   literalSecretMarkerRefusal,
   type StepContext,
 } from '@vostride/agent-qa-runner'
-import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
+import {
+  APP_OBSERVED_DATA_CLOSE,
+  APP_OBSERVED_DATA_OPEN,
+  escapeAppObservedDataMarkers,
+} from '@vostride/agent-qa-safety'
 import { createModel } from '@vostride/agent-qa-model'
 import type { ResolvedModelAuth } from '@vostride/agent-qa-model'
 import { describe, expect, it } from 'vitest'
@@ -160,6 +164,103 @@ describe("a declared value inside a button's name", () => {
       expect(serialized.includes(value)).toBe(false)
       expect(serialized.includes(printed)).toBe(false)
       expect(serialized.includes(JSON.stringify(printed).slice(1, -1))).toBe(false)
+    })
+
+    async function checkName(
+      value: string,
+      words: string[],
+      { before = '', after = '', rewritten = false } = {},
+    ) {
+      const name = `Open ${before}${value}${after}`
+      const escaped = escapeAppObservedDataMarkers(name)
+      if (rewritten) expect(escaped.includes(value)).toBe(false)
+      else expect(escaped.includes(value)).toBe(true)
+
+      const redactor = new SecretRedactor(new SecretStore({ LABEL: value }))
+      const mask = (text: string) => redactor.redactString(text)
+      const { captured, model } = createCapturingModel(mask)
+      const context: StepContext = {
+        stepInstruction: 'Open the item',
+        testName: 'Item details',
+        previousSteps: [],
+        plannerModel: model,
+        verifierModel: model,
+      }
+      const { state } = buildScreenState({
+        platform,
+        nodes: [{ role: 'button', name }],
+        viewport: { width: 390, height: 844 },
+        scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+        coordSpace: 'viewport',
+        timestamp: 1700000000000,
+      })
+      function observation(input: StepContext) {
+        const text = composeTurnMessages(input, state).at(-2)?.content
+        if (typeof text !== 'string') throw new Error('Expected a text observation')
+        return text
+      }
+
+      const plain = observation(context)
+      const printed = plain.split('\n').find((line) => line.startsWith('- button "Open '))
+      if (!printed) throw new Error('Expected a button line')
+      const masked = observation({ ...context, observedTextMask: mask })
+      const replacement = `- button "Open ${before}[secret:LABEL]`
+      for (const prompt of rewritten ? [masked] : [masked, plain]) {
+        await model.doGenerate(promptRequest(prompt))
+        const request = captured()
+        const text = capturedUserText(request)
+        expect(text.includes(printed)).toBe(false)
+        const lines = text.split('\n')
+        expect(lines.includes(APP_OBSERVED_DATA_OPEN)).toBe(true)
+        expect(lines.includes(APP_OBSERVED_DATA_CLOSE)).toBe(true)
+        const inside = lines.slice(
+          lines.indexOf(APP_OBSERVED_DATA_OPEN) + 1,
+          lines.indexOf(APP_OBSERVED_DATA_CLOSE),
+        )
+        expect(inside.join('\n').includes(replacement)).toBe(true)
+        const serialized = JSON.stringify(request)
+        expect(serialized.includes(value)).toBe(false)
+        for (const word of words) expect(serialized.includes(word)).toBe(false)
+      }
+      if (rewritten) expect(masked.includes(`${replacement}${after}"`)).toBe(true)
+    }
+
+    it.each([
+      { kind: 'a quote and a backslash', value: quoted },
+      { kind: 'a quote, a backslash and U+0085', value: quoted + '\u0085leaf' },
+      { kind: 'a line break', value: 'orchard\nsprout' },
+    ])('masks $kind before the frame', async ({ value }) => {
+      await checkName(value, ['orchard', 'sprout'])
+    })
+
+    describe.each([
+      ['opening', APP_OBSERVED_DATA_OPEN],
+      ['closing', APP_OBSERVED_DATA_CLOSE],
+    ])('with the %s marker', (_, marker) => {
+      it('masks a value spanning the marker before the frame', async () => {
+        await checkName(`orchard"\\\u0085${marker}sprout`, ['orchard', 'sprout'], {
+          rewritten: true,
+        })
+      })
+
+      it('masks part of a marker up to its last character before the frame', async () => {
+        await checkName(`orchard${marker.slice(0, -1)}`, ['orchard'], {
+          after: marker.slice(-1),
+          rewritten: true,
+        })
+      })
+
+      it('masks part of a marker from its midpoint before the frame', async () => {
+        const half = Math.floor(marker.length / 2)
+        await checkName(`${marker.slice(half)}sprout`, ['sprout'], {
+          before: marker.slice(0, half),
+          rewritten: true,
+        })
+      })
+
+      it('a value the rewrite leaves alone stays masked before the frame and after', async () => {
+        await checkName(`orchard${marker.slice(0, 1)}`, ['orchard'], { after: marker.slice(1) })
+      })
     })
   })
 })

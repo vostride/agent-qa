@@ -627,8 +627,9 @@ export function captureServedPromptTurn(
   }
 }
 
-export function framedScreen(text: string): string {
-  return text.length > 0 ? wrapAppObservedData(text) : '(none)'
+export function framedScreen(text: string, mask?: (value: string) => string): string {
+  if (text.length === 0) return '(none)'
+  return wrapAppObservedData(mask ? mask(text) : text)
 }
 
 // The observation and the final instruction are the pinned pair; earlier messages may be trimmed.
@@ -662,7 +663,7 @@ export function composeTurnMessages(
   // Pinned pair: the latest observation, then the current instruction as the final message.
   const obsParts: string[] = []
   obsParts.push('Current screen state:')
-  obsParts.push(framedScreen(truncateScreenState(screenState)))
+  obsParts.push(framedScreen(truncateScreenState(screenState), context.observedTextMask))
   const obsText = obsParts.join('\n')
   if (context.screenshot) {
     messages.push({

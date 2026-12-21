@@ -269,6 +269,7 @@ async function runStep(
   // Everything the step did and read, for the verifier; never the planner's reasoning.
   const stepRecord = new StepRecordAccumulator()
   const recordMask = (value: string) => redactSecretValue(value, ports.secretRedactor)
+  context.observedTextMask = recordMask
   const dispatchContext: CtrlDispatchContext = {
     decidedBy: 'agent-qa-loop',
     nameAsShown: escapeAppObservedDataMarkers,

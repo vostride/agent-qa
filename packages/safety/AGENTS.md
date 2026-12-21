@@ -17,6 +17,9 @@ This package is the browser-safe safety kernel. It owns three things:
   to rewrite markers inside the text before enclosing it between the two
   marker lines. The frame expresses a posture. It asks the model to read
   application text as data and cannot enforce that instruction.
+  A caller masks text before it frames it because rewriting a marker
+  inside a declared value would keep the masking middleware that runs
+  afterward from finding the value.
 
 ## Read First
 
