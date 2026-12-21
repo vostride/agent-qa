@@ -99,8 +99,9 @@ export class StepRecordAccumulator {
   }
 
   /** A read belongs to the action about to be recorded. */
-  addRead(entry: Omit<RecordedRead, 'index'>): void {
+  addRead(entry: Omit<RecordedRead, 'index'>): number {
     this.reads.push({ index: this.actions.length + 1, ...entry })
+    return this.reads.length - 1
   }
 
   addCarried(line: CarriedLine): void {

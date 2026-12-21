@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import type { ScreenState } from '@vostride/agent-qa-schema'
+import { describe, expect, it, vi } from 'vitest'
+import type { ConditionCitation, ScreenState } from '@vostride/agent-qa-schema'
 import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import {
   APP_OBSERVED_DATA_CLOSE,
@@ -7,6 +7,7 @@ import {
   escapeAppObservedDataMarkers,
 } from '@vostride/agent-qa-safety'
 import { buildVerificationPrompt } from '../prompts.js'
+import * as conditions from '../requested-conditions.js'
 import { SOURCE_PART_MARK } from '../source-parts.js'
 import type { ActionPlan, ConditionJudgment, Verifier } from '../types.js'
 import { metVerification } from '../../testing/condition-verdicts.js'
@@ -558,6 +559,214 @@ describe('a report is never saved or replayed', () => {
   }
 
   const missing = { source: 'read', quote: 'No other contacts were listed' } as const
+  const foundRead = { source: 'read', found: true } as const
+  const foundScreen = { source: 'final-screen', found: true } as const
+  const raisedLimits = {
+    plannerConfig: { maxActions: 80, maxPlanningTurns: 80, previousStepCount: 0 },
+  }
+
+  function expectMet(
+    step: Awaited<ReturnType<typeof runStep>>,
+    expected: Pick<ConditionCitation, 'source' | 'found'>[],
+  ) {
+    const { verdict, guard, citations } = step.evidence!.conditionVerdicts!.conditions[0]
+    expect(step.status).toBe('passed')
+    expect(verdict).toBe('met')
+    expect(guard).toBeUndefined()
+    expect(citations.map(({ source, found }) => ({ source, found }))).toEqual(expected)
+    return citations
+  }
+
+  async function replayAfterClick(
+    values: string[],
+    verifier: Verifier,
+    expected: Pick<ConditionCitation, 'source' | 'found'>[],
+    extraPorts?: Parameters<typeof runStep>[0]['extraPorts'],
+  ) {
+    const cache = recordingCache()
+    const reports = values.map((value, i) => report(value, i === values.length - 1))
+    const first = await runStep({
+      cache,
+      screens: reportScreens(),
+      planner: scriptedPlanner([FILL_NAME, OPEN_SAVE, ...reports]),
+      verifier,
+      extraPorts,
+    })
+    const citations = expectMet(first, expected)
+    const saved = cache.sets.map((key) => cache.store.get(key)!)
+    expect(saved.map((value) => value.plannedActions[0].type)).toEqual(['fill', 'click'])
+    expect.soft(saved.map((value) => value.completesStep)).toEqual([false, false])
+
+    forgetCalls(cache)
+    const fresh = 'Ada appears once among the saved contacts'
+    const planner = scriptedPlanner([report(fresh, true)])
+    const second = await runStep({
+      cache,
+      screens: reportScreens(),
+      planner,
+      verifier: requestVerifier((_, screen) => [screen]),
+      extraPorts,
+    })
+    expectMet(second, [foundScreen])
+    expect.soft(planner.calls).toBe(1)
+    expect.soft(second.evidence!.reportedValue?.value === fresh).toBe(true)
+    expect.soft(cache.gets.map((get) => get.hit)).toEqual([true, true, false])
+    return citations
+  }
+
+  for (const [label, marker] of [
+    ['opening', APP_OBSERVED_DATA_OPEN],
+    ['closing', APP_OBSERVED_DATA_CLOSE],
+  ]) {
+    describe(`when spaces in a report fold into a declared value (${label} marker)`, () => {
+      const declaration = 'orchid lagoon'
+      const text = `orchid  lagoon ${marker}`
+      const redactorFor = (value: string) =>
+        new SecretRedactor(SecretStore.fromEnvContent(`NOTE=${value}`))
+      const secretRedactor = redactorFor(declaration)
+
+      function citeFirst(count: number, prefix = false) {
+        return requestVerifier((prompt) => {
+          const [line] = reportLines(prompt, count)
+          expect(line.includes(escapeAppObservedDataMarkers(text))).toBe(true)
+          return [{ source: 'read', quote: prefix ? line.split(' ').slice(0, 3).join(' ') : line }]
+        })
+      }
+
+      it('reads the report live when the declaration is unrelated', async () => {
+        await replayAfterClick([text], citeFirst(1), [foundRead], {
+          secretRedactor: redactorFor('peony meadow'),
+        })
+      })
+
+      it('reads the report live when the first three words of its line are cited', async () => {
+        await replayAfterClick([text], citeFirst(1, true), [foundRead], { secretRedactor })
+      })
+
+      it('reads the only report live when its whole line is cited', async () => {
+        await replayAfterClick([text], citeFirst(1), [foundRead], { secretRedactor })
+      })
+
+      it('reads the first of two reports live when its whole line is cited', async () => {
+        await replayAfterClick([text, 'Ready'], citeFirst(2), [foundRead], { secretRedactor })
+      })
+
+      it('reads both reports live when each holds the replacement and is cited', async () => {
+        const replacement = secretRedactor.redactString(declaration)
+        expect(replacement !== declaration).toBe(true)
+        const values = [`First ${replacement} ${marker}`, `Last ${replacement} ${marker}`]
+        await replayAfterClick(values, reportVerifier(2, false), [foundRead, foundRead], {
+          secretRedactor,
+        })
+      })
+    })
+
+    async function checkEleventh(found: boolean) {
+      const verifier = requestVerifier((prompt, screen) => {
+        const [quote] = reportLines(prompt, 1)
+        return [...Array<Citation>(10).fill(screen), found ? { source: 'read', quote } : missing]
+      })
+      // The eleventh citation is available only on the judge's in-memory answer.
+      const judge = vi.spyOn(conditions, 'judgeConditions')
+      try {
+        await replayAfterClick([`Note ${marker}`], verifier, Array(10).fill(foundScreen))
+        const { citations } = judge.mock.results[0].value.cited[0]
+        expect(citations[10]).toMatchObject({ source: 'read', found })
+      } finally {
+        judge.mockRestore()
+      }
+    }
+
+    it(
+      `a missing read past the tenth citation requires a live report (${label} marker)`,
+      () => checkEleventh(false),
+    )
+
+    it(`a report past the tenth citation is read live (${label} marker)`, async () => {
+      await checkEleventh(true)
+    })
+
+    it(`a report past the cap shares a citation with a shown check (${label} marker)`, async () => {
+      const title = `Contacts ${marker}`
+      const check = makeActionPlan({
+        action: { type: 'assertValue', expr: 'document.title', op: 'equals', expected: title },
+        stepComplete: false,
+      })
+      const [blank, named, saved] = reportScreens()
+      const adapter = () =>
+        adapterOver(
+          [blank, named, named, saved],
+          [{ success: true }, { success: true, data: title }],
+        )
+      const cache = recordingCache()
+      const reports = Array.from({ length: 51 }, (_, i) => report(`Note ${i}`, false))
+      const first = await runStep({
+        cache,
+        adapter: adapter(),
+        extraPorts: raisedLimits,
+        planner: scriptedPlanner([FILL_NAME, check, ...reports, OPEN_SAVE, report(title, true)]),
+        verifier: requestVerifier((prompt) => {
+          const line = prompt.split('\n').find((line) => /^read \d+: assertValue /.test(line))!
+          const quote = line.split('"')[1]
+          expect(quote).toBe(escapeAppObservedDataMarkers(title))
+          expect(line).toContain(': passed')
+          expect(prompt).toContain('… 3 more reads omitted …')
+          return [{ source: 'read', quote }]
+        }),
+      })
+      expectMet(first, [foundRead])
+      const held = cache.sets.map((key) => cache.store.get(key)!)
+      const actions = ['fill', 'assertValue', 'click']
+      expect(held.map((value) => value.plannedActions[0].type)).toEqual(actions)
+      expect(held.map((value) => value.completesStep)).toEqual([false, false, false])
+
+      forgetCalls(cache)
+      const fresh = 'The saved list includes Ada'
+      const planner = scriptedPlanner([report(fresh, true)])
+      const rerun = adapter()
+      const second = await runStep({
+        cache,
+        adapter: rerun,
+        extraPorts: raisedLimits,
+        planner,
+        verifier: requestVerifier((_, screen) => [screen]),
+      })
+      expectMet(second, [foundScreen])
+      expect(rerun.executed.map((action) => action.type)).toEqual(actions)
+      expect(cache.gets.map((get) => get.hit)).toEqual([true, true, true, false])
+      expect(planner.calls).toBe(1)
+      expect(second.evidence!.reportedValue).toEqual({ value: fresh })
+    })
+  }
+
+  it('a report line longer than the recorded length is cited whole and read live', async () => {
+    const verifier = requestVerifier((prompt) => {
+      const [quote] = reportLines(prompt, 1)
+      expect(quote).toHaveLength(320)
+      return [{ source: 'read', quote }]
+    })
+    const [recorded] = await replayAfterClick(
+      [APP_OBSERVED_DATA_CLOSE + 'x'.repeat(320)],
+      verifier,
+      [foundRead],
+    )
+    expect(recorded.quote).toHaveLength(300)
+    expect(recorded.quote.endsWith('…')).toBe(true)
+  })
+
+  it(
+    'with more reads than the request shows, citing the omission line requires a live report',
+    async () => {
+      const verifier = requestVerifier((prompt) => {
+        reportLines(prompt, 50)
+        const quote = prompt.split('\n').find((line) => line.includes('more reads omitted'))!
+        expect(quote).toBe('… 2 more reads omitted …')
+        return [{ source: 'read', quote }]
+      })
+      const values = Array.from({ length: 52 }, (_, i) => `Note ${i + 1}`)
+      await replayAfterClick(values, verifier, [foundRead], raisedLimits)
+    },
+  )
 
   it('a missing read beside a final screen citation ends the saved path before the first report', async () => {
     const cache = recordingCache()

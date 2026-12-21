@@ -32,7 +32,6 @@ import type {
   CacheKey,
   CautionBlock,
   CautionLine,
-  ConditionVerdictsEvidence,
   Decision,
   ElementInfo,
   GroundingAttempt,
@@ -112,11 +111,15 @@ import {
   renderInputEvidence,
   renderOperationEvidence,
 } from './prompts.js'
-import { judgeConditions, type CitationSources, type ConditionGuardFacts } from './requested-conditions.js'
-import { lineHolds, type SavedFile } from './condition-guards.js'
+import {
+  judgeConditions,
+  type CitationSources,
+  type CitedCondition,
+  type ConditionGuardFacts,
+} from './requested-conditions.js'
+import type { SavedFile } from './condition-guards.js'
 import {
   StepRecordAccumulator,
-  citedReadLine,
   type RecordedAction,
   type RecordedActionOutcome,
 } from './step-record.js'
@@ -344,8 +347,8 @@ async function runStep(
 
   // The step's saved path: each successful saveable turn is held until the verifier passes the
   // step, then written under a key whose step index is the turn's place among the step's
-  // successful turns. A report is never saved and takes no place; each one marks where it fell in
-  // the path and the read line it added.
+  // successful turns. A report is never saved. Its mark pairs the number of turns held before
+  // it with the position of its read in the step record.
   let pathOrdinal = 0
   let pathEndsAtLastHeld = false
   const savedPath: {
@@ -356,7 +359,7 @@ async function runStep(
     turn: number
     storedCompletesStep: boolean | undefined
   }[] = []
-  const reportMarks: { held: number; line: string }[] = []
+  const reportMarks: { held: number; read: number }[] = []
   // Values minted or reported in this step. A turn that types one, or a working-memory value,
   // is not saved, because its replay would type the value of the run that saved it.
   const stepRunValues = new Set<string>()
@@ -385,26 +388,23 @@ async function runStep(
     await cacheWrite('invalidate', () => ports.cache!.invalidate(key))
   }
 
-  // If a met condition cites a read we cannot find, end the path before the first report.
-  // Otherwise end it before the first report the verdict cites. Replay reads these reports live.
+  // Replay needs the first report named by any read citation of a met condition. If the
+  // search could not find a citation or it names no read, replay needs the first report.
   // An uncited closing report can pass its completion claim to the preceding saved action.
   // A replayed turn is written again only when its flag changes.
   const flushSavedPath = async (
     completing: { turn: number; report: boolean },
-    verdict?: ConditionVerdictsEvidence,
+    cited?: readonly CitedCondition[],
   ): Promise<void> => {
     if (!ports.cache || cacheBypass) return
-    const citedReads = (verdict?.conditions ?? [])
+    const citedReads = (cited ?? [])
       .filter((condition) => condition.verdict === 'met')
       .flatMap((condition) => condition.citations)
       .filter((citation) => citation.source === 'read')
-    const needed = citedReads.some((citation) => citation.found === false)
+    const positions = new Set(citedReads.flatMap(({ reads }) => reads))
+    const needed = citedReads.some(({ found, reads }) => found === false || reads.length === 0)
       ? reportMarks[0]
-      : reportMarks.find((mark) =>
-          citedReads.some(
-            ({ found, quote }) => found === true && lineHolds(mark.line, quote, recordMask),
-          ),
-        )
+      : reportMarks.find(({ read }) => positions.has(read))
     const path = needed !== undefined ? savedPath.slice(0, needed.held) : savedPath
     const last = path.at(-1)
     if (last === undefined) return
@@ -1471,12 +1471,8 @@ async function runStep(
       execResult = mintReportedValue({ value: reportedValue })
       execError = undefined
       recorder.recordReportedValue({ value: reportedValue })
-      const read = { kind: 'reportValue' as const, text: `"${reportedValue}"` }
-      stepRecord.addRead(read)
-      reportMarks.push({
-        held: savedPath.length,
-        line: citedReadLine({ index: stepRecord.recordedActions().length + 1, ...read }),
-      })
+      const read = stepRecord.addRead({ kind: 'reportValue', text: `"${reportedValue}"` })
+      reportMarks.push({ held: savedPath.length, read })
     } else if (dispatchVerb === 'uniqueValue') {
       // The core mints and writes the masked working-memory entry; the loop keeps the raw value.
       const workingMemory = ports.workingMemory
@@ -2102,7 +2098,7 @@ async function runStep(
         )
         pendingBoundary = undefined
         pendingSelfHeal = undefined
-        await flushSavedPath({ turn: actionIndex, report: isReport }, judged.evidence)
+        await flushSavedPath({ turn: actionIndex, report: isReport }, judged.cited)
         // The verifier accepted a replayed step, so re-arm the carry when body steps remain.
         if (procedureReplayed || standsForProcedure || resolvedProcedureStepIndex !== undefined) {
           rearmProcedureFlowCarry()
