@@ -1,11 +1,17 @@
 // Citations come only from text the app or runner observed, never from the planner's own words.
 
 import { describe, expect, it } from 'vitest'
-import { asRef, type CitationSource } from '@vostride/agent-qa-schema'
-import { buildScreenState } from '@vostride/agent-qa-ctrl'
+import { asRef, type CitationSource, type Platform } from '@vostride/agent-qa-schema'
+import { buildScreenState, SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import type { Action } from '@vostride/agent-qa-ctrl/adapter'
 import { makeScreenState } from '@vostride/agent-qa-ctrl/testing'
-import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
+import {
+  APP_OBSERVED_DATA_CLOSE,
+  APP_OBSERVED_DATA_OPEN,
+  escapeAppObservedDataMarkers,
+} from '@vostride/agent-qa-safety'
+import { metVerification } from '../../testing/condition-verdicts.js'
+import { executeStep } from '../index.js'
 import { buildVerificationPrompt, buildVerifierCitationSources } from '../prompts.js'
 import {
   judgeConditions,
@@ -14,6 +20,13 @@ import {
 } from '../requested-conditions.js'
 import type { RecordedAction, RecordedRead, VerifierStepRecord } from '../step-record.js'
 import type { ConditionJudgment } from '../types.js'
+import {
+  makeActionPlan,
+  makeAdapter,
+  makeLoopPorts,
+  makePlanner,
+  makeStepContext,
+} from './loop-harness.js'
 
 const identity = (value: string) => value
 const START = makeScreenState({ url: 'https://x/cart', tree: '- heading "Cart" [ref=e9]' })
@@ -102,6 +115,7 @@ function judgeOn(
   stepText: string,
   citations: { source: CitationSource; quote: string }[],
   guards?: ConditionGuardFacts,
+  mask = identity,
 ) {
   const condition: ConditionJudgment = {
     quote: stepText,
@@ -116,7 +130,7 @@ function judgeOn(
     stepText,
     output: { conditions: [condition], dialogs: [], isAppError: false, reasoning: 'overall' },
     sources,
-    mask: identity,
+    mask,
     imageAttached: false,
     ending: 'completion',
     guards,
@@ -743,6 +757,131 @@ describe('citations when the application prints a data marker', () => {
     const quote = `slider "Volume ${printed}" [ref=e2] value 40 (min 0, max 100)`
     expect(prompt).toContain(quote)
     expectQuote('final-screen', quote)
+  })
+
+  function controls(platform: Platform, label: string) {
+    return buildScreenState({
+      platform,
+      nodes: [
+        { role: 'button', name: label, bounds: { x: 20, y: 120, width: 350, height: 44 } },
+        { role: 'slider', name: label, attributes: { valuenow: '40', valuemin: '0' } },
+      ],
+      viewport: { width: 390, height: 844 },
+      scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+      coordSpace: 'viewport',
+      timestamp: 1700000000000,
+    }).state
+  }
+
+  describe.each([
+    ['opening', APP_OBSERVED_DATA_OPEN],
+    ['closing', APP_OBSERVED_DATA_CLOSE],
+  ])('masking before the frame with the %s marker', (_, marker) => {
+    const platforms = ['web', 'android', 'ios'] as const
+
+    for (const partial of [false, true]) {
+      const shape = partial ? 'part of a marker' : 'a whole marker'
+      const value = partial ? `orchard${marker.slice(0, -1)}` : `orchard${marker}sprout`
+      const label = partial ? value + marker.slice(-1) : value
+      const redactor = new SecretRedactor(new SecretStore({ LABEL: value }))
+      const mask = (text: string) => redactor.redactString(text)
+
+      function maskedRequest(platform: Platform, recorded: boolean) {
+        expect(escapeAppObservedDataMarkers(label).includes(value)).toBe(false)
+        const start = controls(platform, `Open ${label}`)
+        const final = controls(platform, `Close "note" ${label}`)
+        const stepRecord = recorded ? { ...record([]), startScreen: start } : undefined
+        const wait: Action = { type: 'delay', ms: 500 }
+        const prompt = buildVerificationPrompt(
+          STEP, start, final, wait, false,
+          undefined, undefined, undefined, undefined, stepRecord, mask,
+        )
+        const sources = buildVerifierCitationSources(
+          start, final, wait, undefined, stepRecord, mask,
+        )
+        const guards = {
+          finalElements: final.elements, platform, imageAttached: false, record: stepRecord,
+        }
+        function lineStartingWith(prefix: string) {
+          const line = prompt.split('\n').find((line) => line.startsWith(prefix))
+          expect(line?.includes(mask(label))).toBe(true)
+          expect(line?.includes(value)).toBe(false)
+          return line!
+        }
+        function cite(source: CitationSource, quote: string) {
+          const result = judgeOn(sources, STEP, [{ source, quote }], guards, mask)
+          expectCitable(result)
+          expect(result.evidence.conditions[0]!.citations[0]?.source).toBe(source)
+        }
+        return { lineStartingWith, cite }
+      }
+
+      describe(shape, () => {
+        for (const recorded of [true, false]) {
+          const path = recorded ? 'with a record' : 'without a record'
+          it.each(platforms)(
+            `finds the %s start line as the request printed it ${path}`,
+            (platform) => {
+              const { lineStartingWith, cite } = maskedRequest(platform, recorded)
+              cite('start-screen', lineStartingWith('- button "Open '))
+            },
+          )
+
+          it.each(platforms)(
+            `finds the %s final line as the request printed it ${path}`,
+            (platform) => {
+              const { lineStartingWith, cite } = maskedRequest(platform, recorded)
+              cite('final-screen', lineStartingWith('- button "Close '))
+            },
+          )
+        }
+
+        it.each(platforms)('finds the %s limits line as the request printed it', (platform) => {
+          const { lineStartingWith, cite } = maskedRequest(platform, true)
+          cite('final-screen', lineStartingWith('slider "Close '))
+        })
+      })
+    }
+
+    for (const stepFailed of [false, true]) {
+      const path = stepFailed ? 'when the planner gives up' : 'after a click'
+      it(`the loop finds the final line as the request printed it ${path}`, async () => {
+        const value = `orchard${marker}sprout`
+        const secretRedactor = new SecretRedactor(new SecretStore({ LABEL: value }))
+        const state = controls('web', `Open ${value}`)
+        const plan = makeActionPlan({ action: { ...CLICK }, stepComplete: !stepFailed, stepFailed })
+        let sawReplacement = false
+        const ports = makeLoopPorts({
+          adapter: makeAdapter({ observeResults: [state] }),
+          planner: makePlanner([plan]),
+          secretRedactor,
+          verifier: {
+            async verify(...args) {
+              const [
+                step, before, after, action, shot, , note, bulk, author, evidence, record, mask,
+              ] = args
+              const prompt = buildVerificationPrompt(
+                step, before, after, action, !!shot, note, bulk, author, evidence, record, mask,
+              )
+              const final = prompt.split('Screen now (settled, after the last action):\n')[1]
+              const quote = final.split('\n').find((line) => line.startsWith('- button '))!
+              sawReplacement = quote.includes(secretRedactor.redactString(value))
+              const verification = metVerification({ step, after })
+              verification.conditions[0].citations = [{ source: 'final-screen', quote }]
+              return { verification }
+            },
+          },
+        })
+        const result = await executeStep(STEP, ports, makeStepContext())
+        expect(sawReplacement).toBe(true)
+        const verdicts = result.evidence!.conditionVerdicts!
+        const condition = verdicts.conditions[0]
+        expect(condition.citations[0]?.found).toBe(true)
+        expect(condition.citations[0]?.source).toBe('final-screen')
+        expect(condition.verdict).toBe('met')
+        expect(verdicts.ending).toBe(stepFailed ? 'give-up' : 'completion')
+      })
+    }
   })
 
   it('finds the value read in this step as printed', () => {

@@ -109,8 +109,12 @@ unaccounted for blocks the step.
 
 `buildVerifierCitationSources` in `src/loop/prompts.ts` uses safety's
 `escapeAppObservedDataMarkers` for each part the prompt frames, so a
-citation can match the text as printed. No source includes the frame's
-own marker lines. Each read is its own part of the `read` source, and
+citation can match the text as printed. It masks the screen text and
+limits lines before rewriting markers, so the search finds a line with
+a replacement as the request printed it. The plain parts keep the
+application's own text and the search masks them when it compares.
+No source includes the frame's own marker lines.
+Each read is its own part of the `read` source, and
 each carried line is its own part of the `carried` source.
 `SOURCE_PART_SEPARATOR` divides those parts, so a quote is found inside
 one entry and never across two. The request keeps its line breaks.

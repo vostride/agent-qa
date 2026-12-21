@@ -863,10 +863,16 @@ function verifierActionLine(action: Action, beforeState: ScreenState) {
   return { line, name: element?.name }
 }
 
-// The screen and its limits read as printed inside the frame. The tree's plain strings
-// keep any markers the application itself showed.
-function screenSource(state: ScreenState, ...shown: string[]): string {
-  const printed = [truncateScreenState(state), ...shown].map(escapeAppObservedDataMarkers)
+// The request masks the screen and its limits before the frame rewrites markers.
+// The plain strings keep the application's own text for the search to mask.
+function screenSource(
+  state: ScreenState,
+  mask?: (value: string) => string,
+  ...shown: string[]
+): string {
+  const printed = [truncateScreenState(state), ...shown].map((text) =>
+    escapeAppObservedDataMarkers(text && mask ? mask(text) : text),
+  )
   return [...printed, ...plainTreeStrings(state)]
     .filter((part) => part.length > 0)
     .join(SOURCE_PART_SEPARATOR)
@@ -880,6 +886,7 @@ export function buildVerifierCitationSources(
   action: Action,
   operationEvidence?: OperationEvidence,
   record?: VerifierStepRecord,
+  mask?: (value: string) => string,
 ): CitationSources {
   if (record !== undefined) {
     const rendered = renderCitationRecord(record)
@@ -888,8 +895,8 @@ export function buildVerifierCitationSources(
       .map(escapeAppObservedDataMarkers)
       .join('\n')
     return {
-      'start-screen': screenSource(record.startScreen),
-      'final-screen': screenSource(afterState, renderControlLimits(afterState.elements)),
+      'start-screen': screenSource(record.startScreen, mask),
+      'final-screen': screenSource(afterState, mask, renderControlLimits(afterState.elements)),
       action: [shown, ...rendered.actionNames].filter(Boolean).join(SOURCE_PART_SEPARATOR),
       read: rendered.readLines.join(SOURCE_PART_SEPARATOR),
       carried: rendered.carriedLines.join(SOURCE_PART_SEPARATOR),
@@ -899,8 +906,8 @@ export function buildVerifierCitationSources(
   const { line, name } = verifierActionLine(action, beforeState)
   const shown = [line, escapeAppObservedDataMarkers(evidence)].filter(Boolean).join('\n')
   return {
-    'start-screen': screenSource(beforeState),
-    'final-screen': screenSource(afterState),
+    'start-screen': screenSource(beforeState, mask),
+    'final-screen': screenSource(afterState, mask),
     action: [shown, name].filter(Boolean).join(SOURCE_PART_SEPARATOR),
     read: '',
     carried: '',
