@@ -5,7 +5,7 @@ import { SecretRedactor, SecretStore, buildScreenState } from '@vostride/agent-q
 import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
 import { executeStep } from '../index.js'
 import { buildVerificationPrompt, composeTurnMessages } from '../prompts.js'
-import type { Planner, StepContext } from '../types.js'
+import type { Planner, StepContext, Verifier } from '../types.js'
 import { buildAgentScreenState } from './screen-fixtures.js'
 import {
   makeActionPlan,
@@ -72,6 +72,57 @@ async function run(
 }
 
 describe('a declared secret inside an observed value', () => {
+  it.each([
+    {
+      reader: 'the judge',
+      method: 'judgeClaim',
+      action: { type: 'assertAI', claim: 'the vault button is visible', mode: 'text' },
+    },
+    {
+      reader: 'the extractor',
+      method: 'extractData',
+      action: {
+        type: 'extractAI',
+        query: 'read the button label',
+        schema: [{ name: 'label', type: 'string', description: 'the button label' }],
+      },
+    },
+  ] as const)("hands $reader the run's mask before the frame", async ({ method, action }) => {
+    const { state } = buildScreenState({
+      platform: 'web',
+      nodes: [{ role: 'button', name: `Vault ${SECRET}`, bounds: BOUNDS }],
+      viewport: { width: 390, height: 844 },
+      scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+      coordSpace: 'viewport',
+      timestamp: 1700000000000,
+    })
+    const verifier = {
+      ...makeVerifier(),
+      judgeClaim: vi.fn<NonNullable<Verifier['judgeClaim']>>().mockResolvedValue({
+        outcome: 'judged',
+        verdict: true,
+        rationale: 'the button is visible',
+      }),
+      extractData: vi.fn<NonNullable<Verifier['extractData']>>().mockResolvedValue({
+        outcome: 'extracted',
+        fields: { label: 'Vault' },
+      }),
+    }
+    const ports = makeLoopPorts({
+      adapter: recordingAdapter(state, []),
+      planner: makePlanner([makeActionPlan({ action, stepComplete: true })]),
+      verifier,
+      secretRedactor: redactor(),
+    })
+    await executeStep('Read the vault button', ports, makeStepContext())
+    const [, screen, options] = verifier[method].mock.calls[0]
+    expect(screen.tree.includes(SECRET)).toBe(true)
+    expect(typeof options.mask === 'function').toBe(true)
+    const masked = options.mask?.(screen.tree)
+    expect(masked === screen.tree.replace(SECRET, MARKER)).toBe(true)
+    expect(masked?.includes(SECRET)).toBe(false)
+  })
+
   describe.each([
     ['opening', APP_OBSERVED_DATA_OPEN],
     ['closing', APP_OBSERVED_DATA_CLOSE],
