@@ -142,17 +142,21 @@ source it was found in and the reads whose parts hold it.
 The builder also hands the search the line of each read the request does not
 show: once a quote is found in the `read` source, the same function is run
 over those lines, and each read whose line holds the quote is named as well.
+The saved path's report marks in `src/loop/index.ts` name their read,
+and the saved path reads that answer.
 `citedReadLine` in `src/loop/step-record.ts` returns a read's line as the
 `read` source holds it. `applyNarrowedGuard` and
 `applyVisualGuard` in `src/loop/condition-guards.ts` use that line to
-match a found citation to a read. The saved path's report marks in
-`src/loop/index.ts` use the same line to match the recorded quote, so a
-rerun reads a cited report live. When a met condition cites the `read`
-source and the runner cannot find the quote, the saved path ends before
-the first report of the step, so a rerun reads the reports live and the
-verdict stays as the judge decided it. The quote the evidence records is
-masked before the fold and after it, by `recordedText` in
-`src/loop/recorded-text.ts`, and cut to 300 characters.
+match a found citation to a read.
+When a met condition's found citation belongs to a report, the saved
+path ends before the first such report, so a rerun reads it live.
+When a met condition cites the `read` source and the runner cannot find
+the quote, or only the line on omitted reads holds it, the saved path
+ends before the first report of the step. Both rules read every citation
+the verifier wrote for the condition, and the verdict stays as the judge
+decided it. The quote the evidence records is masked before the fold and
+after it, by `recordedText` in `src/loop/recorded-text.ts`, and cut to 300
+characters. It is never compared.
 A whole line copied from the request can miss because the `read` source
 omits the planner's expectation from an `assertValue` read unless it passed
 with `equals` or `contains`, and records an `assertAI` judged false as
