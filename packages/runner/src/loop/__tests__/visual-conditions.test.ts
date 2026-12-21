@@ -110,7 +110,13 @@ describe('visual conditions under a text-only gate', () => {
     const judged = judgeConditions({
       stepText: STEP,
       output: result,
-      sources: { 'start-screen': '', 'final-screen': 'button "Log in"', action: '', read: '', carried: '' },
+      sources: {
+        'start-screen': [],
+        'final-screen': [{ text: 'button "Log in"' }],
+        action: [],
+        read: [],
+        carried: [],
+      },
       mask: (value) => value,
       imageAttached: false,
       ending: 'completion',
@@ -151,7 +157,13 @@ describe('visual conditions under a text-only gate', () => {
     const judged = judgeConditions({
       stepText: STEP,
       output: verification([condition([{ source: 'read', quote: line }], 'none')]),
-      sources: { 'start-screen': '', 'final-screen': '', action: '', read: `read 1: assertAI ${line}`, carried: '' },
+      sources: {
+        'start-screen': [],
+        'final-screen': [],
+        action: [],
+        read: [{ text: `read 1: assertAI ${line}`, read: 0 }],
+        carried: [],
+      },
       mask: (value) => value,
       imageAttached: false,
       ending: 'completion',

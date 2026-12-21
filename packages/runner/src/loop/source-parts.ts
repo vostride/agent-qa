@@ -1,6 +1,9 @@
-// The citation builder and search share the boundary between parts of one source.
+// The citation builder and search share the parts of a source and the mark a quote cannot hold.
 
 export const SOURCE_PART_MARK = '\u001f'
 
-// The search folds whitespace, including the line breaks, but preserves the unit separator.
-export const SOURCE_PART_SEPARATOR = `\n${SOURCE_PART_MARK}\n`
+export interface SourcePart {
+  text: string
+  // Zero-based place in the record's reads, independent of the action's index.
+  read?: number
+}

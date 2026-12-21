@@ -3118,11 +3118,11 @@ function carryForward(cell: CarriedArtifacts, stepNumber: number, actions: reado
 }
 
 const NO_CITATION_SOURCES: CitationSources = {
-  'start-screen': '',
-  'final-screen': '',
-  action: '',
-  read: '',
-  carried: '',
+  'start-screen': [],
+  'final-screen': [],
+  action: [],
+  read: [],
+  carried: [],
 }
 
 function endingVerifierError(error: unknown): VerificationResult {

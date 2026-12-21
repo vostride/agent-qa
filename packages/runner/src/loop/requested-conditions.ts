@@ -23,12 +23,12 @@ import {
   type CheckedCitation,
   type SavedFile,
 } from './condition-guards.js'
-import { SOURCE_PART_MARK } from './source-parts.js'
+import { SOURCE_PART_MARK, type SourcePart } from './source-parts.js'
 import type { VerifierStepRecord } from './step-record.js'
 import type { ConditionJudgment, VerificationResult } from './types.js'
 
 /** The rendered parts of the verification request a citation can point at. */
-export type CitationSources = Record<Exclude<CitationSource, 'screenshot'>, string>
+export type CitationSources = Record<Exclude<CitationSource, 'screenshot'>, readonly SourcePart[]>
 
 export interface JudgeConditionsInput {
   stepText: string
@@ -120,21 +120,36 @@ function citable(quote: string): boolean {
   return quote.replace(/\s/g, '').length >= MIN_QUOTE_CHARACTERS
 }
 
-interface Haystack {
-  raw: string
-  masked: string
+interface TextForms {
+  folded: string
+  foldedMasked: string
+}
+
+type Haystack = readonly { forms: TextForms; read?: number }[]
+type Haystacks = Record<keyof CitationSources, Haystack>
+
+function formsOf(text: string, mask: (value: string) => string): TextForms {
+  const folded = collapse(text)
+  return { folded, foldedMasked: collapse(mask(folded)) }
+}
+
+function partHolds(part: TextForms, quote: TextForms): boolean {
+  return part.folded.includes(quote.folded) || part.foldedMasked.includes(quote.foldedMasked)
 }
 
 function checkCitation(
   citation: { source: CitationSource; quote: string },
-  haystacks: Record<keyof CitationSources, Haystack>,
+  haystacks: Haystacks,
   mask: (value: string) => string,
   imageAttached: boolean,
 ): ConditionCitation {
-  const raw = collapse(citation.quote ?? '')
-  const quote = collapse(mask(raw))
-  const recorded = bound(quote, QUOTE_MAX)
-  if (raw.includes(SOURCE_PART_MARK) || !citable(raw) || !citable(quote)) {
+  const quote = formsOf(citation.quote ?? '', mask)
+  const recorded = bound(quote.foldedMasked, QUOTE_MAX)
+  if (
+    quote.folded.includes(SOURCE_PART_MARK) ||
+    !citable(quote.folded) ||
+    !citable(quote.foldedMasked)
+  ) {
     return { source: citation.source, quote: recorded, found: false }
   }
   if (citation.source === 'screenshot' && imageAttached) {
@@ -145,8 +160,7 @@ function checkCitation(
       ? TEXT_SOURCES
       : [citation.source, ...TEXT_SOURCES.filter((source) => source !== citation.source)]
   for (const source of order) {
-    const haystack = haystacks[source]
-    if (haystack.masked.includes(quote) || haystack.raw.includes(raw)) {
+    if (haystacks[source].some((part) => partHolds(part.forms, quote))) {
       return { source, quote: recorded, found: true }
     }
   }
@@ -262,7 +276,7 @@ export function admitsNotDone(reasoning: string, quote: string): string | undefi
 
 interface JudgeContext {
   input: JudgeConditionsInput
-  haystacks: Record<keyof CitationSources, Haystack>
+  haystacks: Haystacks
   plannerReasoning: string
   guards: ConditionGuardFacts
 }
@@ -347,12 +361,12 @@ export function judgeConditions(input: JudgeConditionsInput): ConditionJudgeResu
     const reason = `the verifier could not judge the step: ${error}`
     conditions = [guarded(stepQuote, 'verifier-error', reason)]
   } else {
-    const haystacks = Object.fromEntries(
-      TEXT_SOURCES.map((source) => {
-        const raw = collapse(input.sources[source] ?? '')
-        return [source, { raw, masked: collapse(input.mask(raw)) }]
-      }),
-    ) as Record<keyof CitationSources, Haystack>
+    const haystacks = Object.fromEntries<Haystack>(
+      TEXT_SOURCES.map((source) => [
+        source,
+        input.sources[source].map(({ text, read }) => ({ forms: formsOf(text, input.mask), read })),
+      ]),
+    ) as Haystacks
     const judgments = Array.isArray(output.conditions) ? output.conditions : []
     const stepTokens = tokenize(maskedStep)
     const coverage = coverConditions(

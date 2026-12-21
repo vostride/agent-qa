@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { ScreenState } from '@vostride/agent-qa-schema'
+import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
 import {
   APP_OBSERVED_DATA_CLOSE,
   APP_OBSERVED_DATA_OPEN,
   escapeAppObservedDataMarkers,
 } from '@vostride/agent-qa-safety'
 import { buildVerificationPrompt } from '../prompts.js'
+import { SOURCE_PART_MARK } from '../source-parts.js'
 import type { ActionPlan, ConditionJudgment, Verifier } from '../types.js'
 import { metVerification } from '../../testing/condition-verdicts.js'
 import { WorkingMemoryStore } from '../working-memory/store.js'
@@ -221,9 +223,10 @@ type Citation = ConditionJudgment['citations'][number]
 function requestVerifier(cite: (prompt: string, screen: Citation) => Citation[]): Verifier {
   return {
     async verify(...args) {
-      const [step, before, after, action, shot, , note, predicate, author, evidence, record] = args
+      const [step, before, after, action, shot, , note, predicate, author, evidence, record, mask] =
+        args
       const prompt = buildVerificationPrompt(
-        step, before, after, action, !!shot, note, predicate, author, evidence, record,
+        step, before, after, action, !!shot, note, predicate, author, evidence, record, mask,
       )
       const verification = metVerification({ step, after, action })
       const [screen] = verification.conditions[0].citations
@@ -378,6 +381,78 @@ describe('a report is never saved or replayed', () => {
   ]) {
     const text = `Note ${marker}`
     const reports = [report(text, false), report('Ready', true)]
+
+    describe(`the separator is declared (${label} marker)`, () => {
+      const secretRedactor = new SecretRedactor(
+        SecretStore.fromEnvContent(`BOUNDARY=${SOURCE_PART_MARK}`),
+      )
+
+      async function checkReports(joiner?: string) {
+        const cache = recordingCache()
+        const stop = makeActionPlan({
+          reasoning: 'No more reports',
+          action: { type: 'delay', ms: 0 },
+          stepComplete: false,
+          stepFailed: true,
+        })
+        const separate = joiner === undefined
+        const first = await runStep({
+          cache,
+          screens: reportScreens(),
+          extraPorts: { secretRedactor },
+          planner: scriptedPlanner([FILL_NAME, OPEN_SAVE, ...reports, stop]),
+          verifier: requestVerifier((prompt) => {
+            const lines = reportLines(prompt, 2)
+            expect(lines[0]).toContain('[escaped delimiter]')
+            const quotes = separate ? lines : [lines.join(joiner)]
+            return quotes.map((quote) => ({ source: 'read', quote }))
+          }),
+        })
+
+        const { verdict, guard, citations } = first.evidence!.conditionVerdicts!.conditions[0]
+        expect({
+          status: first.status,
+          verdict,
+          guard,
+          citations: citations.map(({ source, found }) => ({ source, found })),
+          completion: [...cache.store.values()].map((value) => value.completesStep),
+        }).toEqual({
+          status: separate ? 'passed' : 'failed',
+          verdict: separate ? 'met' : 'unverified',
+          guard: separate ? undefined : 'citation-missing',
+          citations: separate
+            ? reports.map(() => ({ source: 'read', found: true }))
+            : [{ source: 'read', found: false }],
+          completion: separate ? [false, false] : [],
+        })
+
+        forgetCalls(cache)
+        const fresh = `Updated note ${marker}`
+        const live = separate ? [] : [FILL_NAME, OPEN_SAVE]
+        const planner = scriptedPlanner([...live, report(fresh, true)])
+        const second = await runStep({
+          cache,
+          screens: reportScreens(),
+          extraPorts: { secretRedactor },
+          planner,
+          verifier: reportVerifier(1, false),
+        })
+        expect(second.status).toBe('passed')
+        expect(planner.calls).toBe(separate ? 1 : 3)
+        expect(cache.gets.map((get) => get.hit)).toEqual([separate, separate, false])
+        expect(second.evidence!.reportedValue).toEqual({ value: fresh })
+      }
+
+      it('rejects reports joined by the replacement and saves no completion', async () => {
+        const replacement = secretRedactor.redactString(SOURCE_PART_MARK)
+        expect(replacement !== SOURCE_PART_MARK).toBe(true)
+        await checkReports(` ${replacement} `)
+      })
+
+      it('accepts separately cited reports and reads a new report on replay', async () => {
+        await checkReports()
+      })
+    })
 
     it(`one quote across two reads beside a final screen citation ends the saved path before the first report (${label} marker)`, async () => {
       const cache = recordingCache()

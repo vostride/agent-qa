@@ -23,7 +23,7 @@ import type {
 } from './types.js'
 import type { CitationSources } from './requested-conditions.js'
 import { renderControlLimits } from './condition-guards.js'
-import { SOURCE_PART_SEPARATOR } from './source-parts.js'
+import type { SourcePart } from './source-parts.js'
 import { renderCitationRecord, renderStepRecord, type VerifierStepRecord } from './step-record.js'
 import { defaultRegistry } from '../tools/index.js'
 
@@ -876,13 +876,11 @@ function screenSource(
   state: ScreenState,
   mask?: (value: string) => string,
   ...shown: string[]
-): string {
+): SourcePart[] {
   const printed = [truncateScreenState(state), ...shown].map((text) =>
     escapeAppObservedDataMarkers(text && mask ? mask(text) : text),
   )
-  return [...printed, ...plainTreeStrings(state)]
-    .filter((part) => part.length > 0)
-    .join(SOURCE_PART_SEPARATOR)
+  return [...printed, ...plainTreeStrings(state)].filter(Boolean).map((text) => ({ text }))
 }
 
 // Only framed parts take the marker rewrite, without the frame's own lines.
@@ -904,9 +902,9 @@ export function buildVerifierCitationSources(
     return {
       'start-screen': screenSource(record.startScreen, mask),
       'final-screen': screenSource(afterState, mask, renderControlLimits(afterState.elements)),
-      action: [shown, ...rendered.actionNames].filter(Boolean).join(SOURCE_PART_SEPARATOR),
-      read: rendered.readLines.join(SOURCE_PART_SEPARATOR),
-      carried: rendered.carriedLines.join(SOURCE_PART_SEPARATOR),
+      action: [shown, ...rendered.actionNames].filter(Boolean).map((text) => ({ text })),
+      read: rendered.readParts,
+      carried: rendered.carriedParts,
     }
   }
   const evidence = operationEvidence ? renderOperationEvidence(operationEvidence) : ''
@@ -915,9 +913,9 @@ export function buildVerifierCitationSources(
   return {
     'start-screen': screenSource(beforeState, mask),
     'final-screen': screenSource(afterState, mask),
-    action: [shown, name].filter(Boolean).join(SOURCE_PART_SEPARATOR),
-    read: '',
-    carried: '',
+    action: name ? [{ text: shown }, { text: name }] : [{ text: shown }],
+    read: [],
+    carried: [],
   }
 }
 

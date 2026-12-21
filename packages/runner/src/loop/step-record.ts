@@ -4,6 +4,7 @@ import type { Action } from '@vostride/agent-qa-schema'
 import { quotedName } from '@vostride/agent-qa-ctrl'
 import { escapeAppObservedDataMarkers } from '@vostride/agent-qa-safety'
 import { renderInputEvidence, renderOperationEvidence, verifierActionDescription } from './prompts.js'
+import type { SourcePart } from './source-parts.js'
 
 export type RecordedActionOutcome = 'success' | 'failure' | 'no-input' | 'refused'
 
@@ -65,8 +66,8 @@ export interface RenderedStepRecord {
 
 export interface RenderedCitationRecord extends RenderedStepRecord {
   actionNames: string[]
-  readLines: string[]
-  carriedLines: string[]
+  readParts: SourcePart[]
+  carriedParts: SourcePart[]
 }
 
 export const RECORD_ACTION_LINE_CAP = 40
@@ -138,8 +139,8 @@ interface RecordView {
   showsError: (action: Action) => boolean
   read: (read: RecordedRead) => string
   actionNames?: string[]
-  readLines?: string[]
-  carriedLines?: string[]
+  readParts?: SourcePart[]
+  carriedParts?: SourcePart[]
 }
 
 const PROMPT_VIEW: RecordView = {
@@ -284,10 +285,10 @@ export function renderStepRecord(record: VerifierStepRecord): RenderedStepRecord
 /** The record as the citation sources hold it: only what the app or the runner observed. */
 export function renderCitationRecord(record: VerifierStepRecord): RenderedCitationRecord {
   const actionNames: string[] = []
-  const readLines: string[] = []
-  const carriedLines: string[] = []
-  const rendered = renderRecord(record, { ...CITATION_VIEW, actionNames, readLines, carriedLines })
-  return { ...rendered, actionNames, readLines, carriedLines }
+  const readParts: SourcePart[] = []
+  const carriedParts: SourcePart[] = []
+  const rendered = renderRecord(record, { ...CITATION_VIEW, actionNames, readParts, carriedParts })
+  return { ...rendered, actionNames, readParts, carriedParts }
 }
 
 function renderRecord(record: VerifierStepRecord, view: RecordView): RenderedStepRecord {
@@ -299,8 +300,10 @@ function renderRecord(record: VerifierStepRecord, view: RecordView): RenderedSte
     ),
     'carried items',
   )
-  view.readLines?.push(...reads)
-  view.carriedLines?.push(...carried.map(escapeAppObservedDataMarkers))
+  view.readParts?.push(
+    ...reads.map((text, read) => (read < RECORD_LIST_CAP ? { text, read } : { text })),
+  )
+  view.carriedParts?.push(...carried.map((line) => ({ text: escapeAppObservedDataMarkers(line) })))
   return {
     actions: actionLines(record.actions, view).join('\n'),
     operationEvidence: capList(evidence, 'operation evidence lines').join('\n'),
