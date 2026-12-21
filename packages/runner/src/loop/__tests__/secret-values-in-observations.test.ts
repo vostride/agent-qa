@@ -1,13 +1,19 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import type { ScreenState } from '@vostride/agent-qa-schema'
 import type { PlatformAdapter, Action, ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import { SecretRedactor, SecretStore, buildScreenState } from '@vostride/agent-qa-ctrl'
 import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
 import { executeStep } from '../index.js'
-import { composeTurnMessages } from '../prompts.js'
+import { buildVerificationPrompt, composeTurnMessages } from '../prompts.js'
 import type { Planner, StepContext } from '../types.js'
 import { buildAgentScreenState } from './screen-fixtures.js'
-import { makeActionPlan, makeLoopPorts, makeStepContext, makeVerifier } from './loop-harness.js'
+import {
+  makeActionPlan,
+  makeLoopPorts,
+  makePlanner,
+  makeStepContext,
+  makeVerifier,
+} from './loop-harness.js'
 
 const SECRET = 'opal-harbour-71'
 const MARKER = '[secret:VAULT_CODE]'
@@ -66,6 +72,53 @@ async function run(
 }
 
 describe('a declared secret inside an observed value', () => {
+  describe.each([
+    ['opening', APP_OBSERVED_DATA_OPEN],
+    ['closing', APP_OBSERVED_DATA_CLOSE],
+  ])('a declared value spanning the %s marker', (_, marker) => {
+    for (const stepFailed of [false, true]) {
+      const path = stepFailed ? 'when the planner gives up' : 'after a click'
+      it(`masks the verifier's request before the frame ${path}`, async () => {
+        const value = `orchard${marker}sprout`
+        const secretRedactor = redactor(value)
+        const { state } = buildScreenState({
+          platform: 'web',
+          nodes: [{ role: 'button', name: `Open ${value}`, bounds: BOUNDS }],
+          viewport: { width: 390, height: 844 },
+          scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+          coordSpace: 'viewport',
+          timestamp: 1700000000000,
+        })
+        const verify = vi.fn(makeVerifier().verify)
+        const plan = makeActionPlan({
+          action: { type: 'click', ref: 'e1' },
+          stepComplete: !stepFailed,
+          stepFailed,
+        })
+        const ports = makeLoopPorts({
+          adapter: recordingAdapter(state, []),
+          planner: makePlanner([plan]),
+          verifier: { verify },
+          secretRedactor,
+        })
+        await executeStep('Open the vault', ports, makeStepContext())
+        const [
+          step, before, after, action, shot, , note, predicate, author, evidence, record, mask,
+        ] = verify.mock.calls[0]
+        expect(record?.observations?.at(-1)?.for).toBe(stepFailed ? 'ending' : 'verify')
+        const request = buildVerificationPrompt(
+          step, before, after, action, !!shot, note, predicate, author, evidence, record, mask,
+        )
+        const line = after.tree.split('\n').find((part) => part.startsWith('- button '))!
+        expect(line.includes(value)).toBe(true)
+        const final = request.split('Screen now (settled, after the last action):\n')[1]
+        expect(final.includes(secretRedactor.redactString(line))).toBe(true)
+        expect(request.includes(line)).toBe(false)
+        expect(request.includes(value)).toBe(false)
+      })
+    }
+  })
+
   it.each([
     ['opening', APP_OBSERVED_DATA_OPEN],
     ['closing', APP_OBSERVED_DATA_CLOSE],
