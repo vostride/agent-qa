@@ -103,6 +103,27 @@ function verifierRequest(args: Parameters<Verifier['verify']>, withRecord = true
 }
 
 describe('a declared secret inside an observed value', () => {
+  it('masks a value the verifier reasoning holds only once folded in step evidence', async () => {
+    const value = 'juniper orchard'
+    const secretRedactor = redactor(value)
+    const state = buildAgentScreenState({
+      platform: 'web',
+      elements: [{ role: 'button', name: 'Open vault', bounds: BOUNDS }],
+    })
+    const action = { type: 'click', ref: 'e1' }
+    const ports = makeLoopPorts({
+      adapter: recordingAdapter(state, []),
+      planner: makePlanner([makeActionPlan({ action, stepComplete: true })]),
+      verifier: makeVerifier([{ success: true, reasoning: 'Opened the juniper  orchard vault' }]),
+      secretRedactor,
+    })
+    const result = await executeStep('Open the vault', ports, makeStepContext())
+    const condition = result.evidence?.conditionVerdicts?.conditions[0]
+    expect(condition?.verdict).toBe('met')
+    expect.soft(condition?.reason.includes(value)).toBe(false)
+    expect(condition?.reason.includes(secretRedactor.redactString(value))).toBe(true)
+  })
+
   it.each([
     {
       reader: 'the judge',

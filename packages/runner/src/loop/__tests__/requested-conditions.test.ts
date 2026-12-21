@@ -185,6 +185,119 @@ function judgeRecord(
   })
 }
 
+describe('declared values in recorded conditions', () => {
+  const words = 'juniper orchard'
+  const spaced = 'juniper  orchard'
+  const sent = { source: 'final-screen', quote: 'Message sent' } as const
+  const screen = sources({ 'final-screen': sent.quote })
+
+  function declared(value = words) {
+    const redactor = new SecretRedactor(SecretStore.fromEnvContent(`LABEL="${value}"`))
+    const mask = (text: string) => redactor.redactString(text)
+    function expectMasked(text: string) {
+      expect.soft(text.includes(value)).toBe(false)
+      expect.soft(text.includes(mask(value))).toBe(true)
+    }
+    return { mask, expectMasked }
+  }
+
+  it('masks a value the condition quote holds only once folded', () => {
+    const { mask, expectMasked } = declared()
+    const quote = `${STEP} to ${spaced}`
+    const result = judge({
+      stepText: quote,
+      output: output([judgment('met', [sent], { quote })]),
+      sources: screen,
+      mask,
+    })
+    expect(result.pass).toBe(true)
+    expectMasked(result.evidence.conditions[0].quote)
+  })
+
+  it('masks a value the condition reasoning holds only once folded', () => {
+    const { mask, expectMasked } = declared()
+    const result = judge({
+      output: output([judgment('met', [sent], { reasoning: `Sent to ${spaced}` })]),
+      sources: screen,
+      mask,
+    })
+    expect(result.pass).toBe(true)
+    expectMasked(result.evidence.conditions[0].reason)
+  })
+
+  it('masks a value the step and verifier error hold only once folded', () => {
+    const { mask, expectMasked } = declared()
+    const result = judge({
+      stepText: `${STEP} to ${spaced}`,
+      output: output([], { verifierError: `Cannot reach ${spaced}` }),
+      mask,
+    })
+    const condition = result.evidence.conditions[0]
+    expect(condition.guard).toBe('verifier-error')
+    expectMasked(condition.quote)
+    expectMasked(condition.reason)
+  })
+
+  function checkUncovered(text: string) {
+    const { mask, expectMasked } = declared()
+    const result = judge({
+      stepText: `${STEP} to ${text}`,
+      output: output([judgment('met', [sent])]),
+      sources: screen,
+      mask,
+    })
+    const uncovered = result.evidence.conditions.at(-1)!
+    expect(uncovered.guard).toBe('not-covered')
+    expectMasked(uncovered.quote)
+  }
+
+  it('masks a value the uncovered words hold only once folded', () => {
+    checkUncovered(spaced)
+  })
+
+  it('masks a value formed when uncovered words are joined without the comma', () => {
+    checkUncovered('juniper, orchard')
+  })
+
+  it.each(['planner', 'verifier'])(
+    'keeps the refusal and masks an admission the %s makes only once folded',
+    (source) => {
+      const { mask, expectMasked } = declared('never sent')
+      const admission = 'The message was never  sent'
+      const reasoning = source === 'verifier' ? admission : 'The message appeared'
+      const result = judge({
+        output: output([judgment('met', [sent], { reasoning })]),
+        plannerReasoning: source === 'planner' ? admission : '',
+        sources: screen,
+        mask,
+      })
+      const condition = result.evidence.conditions[0]
+      expect(condition.verdict).toBe('not-met')
+      expect(condition.guard).toBe('admits-not-done')
+      expectMasked(condition.reason)
+    },
+  )
+
+  it.each(['step', 'quote'])(
+    'covers the condition when the %s matches the declared value only once folded',
+    (side) => {
+      const { mask, expectMasked } = declared()
+      const quote = `${STEP} to ${side === 'quote' ? spaced : words}`
+      const result = judge({
+        stepText: `${STEP} to ${side === 'step' ? spaced : words}`,
+        output: output([judgment('met', [sent], { quote })]),
+        sources: screen,
+        mask,
+      })
+      const condition = result.evidence.conditions[0]
+      expect.soft(condition.guard).toBeUndefined()
+      expect.soft(condition.verdict).toBe('met')
+      expect.soft(result.pass).toBe(true)
+      expectMasked(condition.quote)
+    },
+  )
+})
+
 describe('judging requested conditions', () => {
   beforeEach(() => {
     vi.clearAllMocks()
