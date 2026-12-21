@@ -287,7 +287,7 @@ function readRecord(reads: RecordedRead[]): GuardRecord {
 }
 
 function citeRead(quote: string): CheckedCitation[] {
-  return [{ source: 'read', quote, found: true }]
+  return [{ source: 'read', quote, found: true, reads: [] }]
 }
 
 function metOn(quote: string): ConditionRecord {
@@ -386,7 +386,9 @@ describe('persistence proven by a re-read after a reload or reopen', () => {
     citations: [{ source: 'final-screen', quote: 'heading "Deals emails: on"', found: true }],
   }
   const persistence = judgment({ quote: 'the setting is saved', needs: 'persistence', controlRef: '' })
-  const finalCited: CheckedCitation[] = [{ source: 'final-screen', quote: 'heading "Deals emails: on"', found: true }]
+  const finalCited: CheckedCitation[] = [
+    { source: 'final-screen', quote: 'heading "Deals emails: on"', found: true, reads: [] },
+  ]
   const click = (index: number) => recorded(index, { type: 'click', ref: asRef('e1') })
   const reload = (index: number) => recorded(index, { type: 'navigate', to: 'reload' })
 
@@ -410,7 +412,9 @@ describe('persistence proven by a re-read after a reload or reopen', () => {
 
   it('a re-read not cited from the final screen is unverified', () => {
     const record = { actions: [click(1), reload(2)], reads: [] }
-    const fromAction: CheckedCitation[] = [{ source: 'action', quote: '→ success', found: true }]
+    const fromAction: CheckedCitation[] = [
+      { source: 'action', quote: '→ success', found: true, reads: [] },
+    ]
     expect(applyPersistenceGuard(persisted, persistence, fromAction, record)).toMatchObject({
       verdict: 'unverified',
       guard: 'no-reload',
