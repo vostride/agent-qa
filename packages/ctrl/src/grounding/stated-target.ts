@@ -1,10 +1,12 @@
 // A refusal needs a clear contradiction and never picks a substitute; names are opaque data.
 
 import { normalizeAccessibleName, type ElementInfo } from '@vostride/agent-qa-schema'
-import { webJson } from '../screen-builder.js'
+import { oneLineName, webJson } from '../screen-builder.js'
 import { containsRedactedSecretMarker } from '../secrets.js'
+import type { NameAsShown } from './matcher.js'
 import { listWordTokens, rowContains, rowTextOf, wordTokens } from './row-text.js'
 import { decodedStatedName } from './stated-name.js'
+import { tidyName } from './strict-match.js'
 
 /** The element the planner meant beside its ref; `row` names a repeated label's row. */
 export interface StatedTarget {
@@ -84,13 +86,27 @@ function sharesWord(statedName: string, element: ElementInfo, readValue: boolean
   })
 }
 
+function matchesWholeName(
+  stated: string,
+  decoded: string | undefined,
+  observed: string,
+  nameAsShown?: NameAsShown,
+): boolean {
+  if (!nameAsShown) return false
+  const shown = tidyName(nameAsShown(oneLineName(observed))).toLowerCase()
+  // A key must exist, but comparing keys alone would discard a trailing number.
+  if (!normalizeAccessibleName(shown)) return false
+  return tidyName(stated).toLowerCase() === shown
+    || (decoded !== undefined && tidyName(decoded).toLowerCase() === shown)
+}
+
 // `elements` is the observation the element belongs to; its row is read from there. A masked
 // value's words are not known, so it proves no name mismatch.
 export function judgeStatedTarget(
   stated: StatedTarget,
   element: ElementInfo,
   elements: readonly ElementInfo[],
-  options: { readValue?: boolean } = {},
+  options: { readValue?: boolean; nameAsShown?: NameAsShown } = {},
 ): StatedTargetJudgement {
   const reasons: TargetMismatchReason[] = []
   const readValue = options.readValue ?? true
@@ -115,11 +131,11 @@ export function judgeStatedTarget(
 
   const asStated = nameReasons(stated.name)
   if (asStated.length > 0) {
-    const decoded = decodedStatedName(stated.name, normalizeAccessibleName)
+    const spelling = decodedStatedName(stated.name, normalizeAccessibleName)
+    const decoded = spelling !== undefined && wordTokens(spelling).length > 0 ? spelling : undefined
     if (
-      decoded === undefined
-      || wordTokens(decoded).length === 0
-      || nameReasons(decoded).length > 0
+      (decoded === undefined || nameReasons(decoded).length > 0)
+      && !matchesWholeName(stated.name, decoded, element.name, options.nameAsShown)
     ) {
       reasons.push(...asStated)
     }

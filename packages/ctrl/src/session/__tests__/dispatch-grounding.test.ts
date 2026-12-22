@@ -288,6 +288,44 @@ describe('the gate inside a dispatch', () => {
   })
 })
 
+describe('a dispatch with the spelling supplied by the caller', () => {
+  const values = { PIN_1: 'coral stone', USER: 'fern', USER_2: 'raven' }
+  const secretRedactor = new SecretRedactor(new SecretStore(values))
+  const nameAsShown = (name: string) => secretRedactor.redactString(name)
+  const order = `Order 55 ${values.PIN_1}`
+
+  async function choose(observed: string, name: string, ref?: string) {
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+    const target = { role: 'button', name }
+    const result = await session.dispatch(act({ type: 'click', ref, target }), {
+      decidedBy: 'agent-qa-loop',
+      screen: screenWith(button('e1', observed)),
+      secretRedactor,
+      nameAsShown,
+    })
+    return { result, fake }
+  }
+
+  it('refuses a ref beside a digit borrowed from the whole name as shown', async () => {
+    const { result, fake } = await choose(order, 'Order 1', 'e1')
+    expect(result.status === 'refused' && result.reason).toBe('target-mismatch')
+    expect(fake.calls).toEqual([])
+  })
+
+  it('refuses a ref beside another replacement instead of the whole name as shown', async () => {
+    const { result, fake } = await choose(values.USER_2, nameAsShown(values.USER), 'e1')
+    expect(result.status === 'refused' && result.reason).toBe('target-mismatch')
+    expect(fake.calls).toEqual([])
+  })
+
+  it('sends one click for the whole name as shown with no ref', async () => {
+    const { result, fake } = await choose(values.USER_2, nameAsShown(values.USER_2))
+    expect.soft(result.status === 'refused' ? result.reason : result.status).toBe('dispatched')
+    expect(fake.executed.map(({ action }) => action)).toEqual([{ type: 'click', ref: 'e1' }])
+  })
+})
+
 describe('the stated-target check inside a dispatch', () => {
   it('refuses a stated target that contradicts its ref, with the stored block', async () => {
     const fake = makeFakeAdapter()

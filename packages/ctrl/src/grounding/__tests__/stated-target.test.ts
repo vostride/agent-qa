@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { asRef } from '@vostride/agent-qa-schema'
 import type { ElementInfo, ElementLabels } from '@vostride/agent-qa-schema'
 
+import { quotedName } from '../../screen-builder.js'
+import { SecretRedactor, SecretStore } from '../../secrets.js'
 import { judgeStatedTarget, renderTargetMismatch } from '../stated-target.js'
 import { strictMatch } from '../strict-match.js'
 import type { StatedTarget, TargetMismatchReason } from '../stated-target.js'
@@ -29,6 +31,71 @@ function reasons(stated: StatedTarget, observed: ElementInfo): TargetMismatchRea
   const judgement = judgeStatedTarget(stated, observed, [observed])
   return judgement.verdict === 'contradicts' ? judgement.reasons : []
 }
+
+describe('a stated name from the screen', () => {
+  const values = { PIN_1: 'coral stone', USER: 'fern', USER_2: 'raven' }
+  const redactor = new SecretRedactor(new SecretStore(values))
+  const nameAsShown = (name: string) => redactor.redactString(name)
+  const order = element('button', `Order 55 ${values.PIN_1}`)
+  const user = element('button', values.USER_2)
+  const quoted = element('button', `Order "items" 55 ${values.PIN_1}`)
+
+  function check(observed: ElementInfo, name: string) {
+    const result = judgeStatedTarget({ name }, observed, [observed], { nameAsShown })
+    return result.verdict === 'contradicts' ? result.reasons : []
+  }
+
+  it('refuses a digit borrowed from the whole name as shown', () => {
+    expect(check(order, 'Order 1')).toEqual(['name-number'])
+  })
+
+  it('refuses another replacement sharing words with the whole name as shown', () => {
+    expect(check(user, nameAsShown(values.USER))).toEqual(['name-no-shared-word'])
+  })
+
+  it('refuses a replacement that is only part of the whole name as shown', () => {
+    expect(check(order, nameAsShown(values.PIN_1))).toEqual(['name-no-shared-word', 'name-number'])
+  })
+
+  it('keeps the trailing number when comparing the whole name as shown', () => {
+    expect(check(element('button', 'Order 55'), 'Order 1')).toEqual(['name-number'])
+  })
+
+  it('checks role and row even for the whole name as shown', () => {
+    const row = { ...element('row', 'Order 3'), ref: asRef('e2') }
+    const observed = { ...user, hierarchy: { parentRef: row.ref } }
+    const stated = { role: 'textbox', name: nameAsShown(user.name), row: 'Order 4' }
+    const result = judgeStatedTarget(stated, observed, [row, observed], { nameAsShown })
+    expect(result.verdict === 'contradicts' && result.reasons).toEqual(
+      expect.arrayContaining(['role-kind', 'row']),
+    )
+  })
+
+  it('needs a display function to recognise the whole name as shown', () => {
+    expect(reasons({ name: nameAsShown(order.name) }, order)).toEqual(['name-number'])
+    expect(reasons({ name: nameAsShown(user.name) }, user)).toEqual(['name-no-shared-word'])
+    const escaped = quotedName(nameAsShown(quoted.name)).slice(1, -1)
+    expect(reasons({ name: escaped }, quoted)).toEqual(['name-number'])
+  })
+
+  it('accepts the whole name as shown when the replacement adds a digit', () => {
+    expect(check(order, nameAsShown(order.name))).toEqual([])
+  })
+
+  it('accepts the whole name as shown when it is just a replacement', () => {
+    expect(check(user, nameAsShown(user.name))).toEqual([])
+  })
+
+  it('decodes the whole name as shown with escaped quotes in the tree', () => {
+    expect(check(quoted, quotedName(nameAsShown(quoted.name)).slice(1, -1))).toEqual([])
+  })
+
+  it('collapses line breaks before showing the name and folds the whole name as shown', () => {
+    const split = element('button', `Order 55 ${values.PIN_1.replace(' ', '\n')}`)
+    const stated = nameAsShown(order.name).toUpperCase().replace(' ', '  ')
+    expect(check(split, stated)).toEqual([])
+  })
+})
 
 describe('judgeStatedTarget', () => {
   it.each([
