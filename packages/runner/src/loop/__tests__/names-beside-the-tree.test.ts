@@ -45,7 +45,7 @@ async function recordRetry(
   buttons: ScreenState,
   toolName: string,
   refs: { ref: string } | { fromRef: string; toRef: string },
-  failure: ActionResult,
+  failure: ActionResult | 'target-mismatch',
 ) {
   const secretRedactor = new SecretRedactor(SecretStore.fromEnvContent(`LABEL=${declared}`))
   const mask = (text: string) => secretRedactor.redactString(text)
@@ -63,6 +63,9 @@ async function recordRetry(
       toolName,
       input: JSON.stringify({
         ...refs,
+        ...(turns === 1 && failure === 'target-mismatch'
+          ? { target: { role: 'button', name: 'Cancel' } }
+          : {}),
         reasoning: 'Select the item',
         confidence: 0.95,
         stepComplete: true,
@@ -76,7 +79,7 @@ async function recordRetry(
   })
   const adapter = makeAdapter({
     observeResults: [buttons, fresh, done],
-    executeResults: [failure, { success: true }],
+    executeResults: failure === 'target-mismatch' ? undefined : [failure, { success: true }],
   })
   const ports = makeLoopPorts({
     adapter: { ...adapter, platform },
@@ -86,10 +89,37 @@ async function recordRetry(
     plannerConfig: { maxActions: 3, maxPlanningTurns: 3, previousStepCount: 0 },
     settlePolicy: { maxPolls: 0, planIntervalMs: 0, verifyIntervalMs: 0 },
   })
-  await executeStep(step, ports, makeStepContext({ stepInstruction: step }))
+  const result = await executeStep(step, ports, makeStepContext({ stepInstruction: step }))
   expect(retry.length > 0 && verification.length > 0).toBe(true)
-  return { retry, verification, replacement: mask(declared) }
+  return { retry, verification, replacement: mask(declared), result }
 }
+
+describe.each([
+  ['opening', APP_OBSERVED_DATA_OPEN],
+  ['closing', APP_OBSERVED_DATA_CLOSE],
+])('a target refusal with the %s marker', (_, marker) => {
+  const { name, declared } = nameExamples(marker).LF
+  for (const platform of ['web', 'android', 'ios'] as const) {
+    it(`masks the cut refusal beside the tree on ${platform}`, async () => {
+      const button = screen(platform, 'button', `${'x'.repeat(66)} ${name}`)
+      const ref = button.elements[0].ref!
+      const tool = platform === 'web' ? 'web_click' : 'mobile_tap'
+      const { retry, verification, result } = await recordRetry(
+        platform, declared, button, tool, { ref }, 'target-mismatch',
+      )
+      const action = verification.match(/^1\. (?:click|tap) .*target-mismatch: .*$/m)?.[0]
+      const error = result.evidence?.subActions[0]?.result.error
+      expect(result.status === 'passed').toBe(true)
+      expect(retry.includes('Sub-action 1 failed: target-mismatch: ')).toBe(true)
+      expect(action !== undefined && error?.startsWith('target-mismatch: ')).toBe(true)
+      for (const word of ['pebble', 'violet']) {
+        expect.soft(retry.includes(word), 'next planner request').toBe(false)
+        expect.soft(action?.includes(word), 'first verifier action').toBe(false)
+        expect.soft(error?.includes(word), 'recorded refusal').toBe(false)
+      }
+    })
+  }
+})
 
 function staleBinding(platform: Platform, ref: string): ActionResult {
   return platform === 'web'

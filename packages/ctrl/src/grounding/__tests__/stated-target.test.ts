@@ -7,7 +7,7 @@ import { quotedName } from '../../screen-builder.js'
 import { SecretRedactor, SecretStore } from '../../secrets.js'
 import { judgeStatedTarget, renderTargetMismatch } from '../stated-target.js'
 import { strictMatch } from '../strict-match.js'
-import type { StatedTarget, TargetMismatchReason } from '../stated-target.js'
+import type { StatedTarget, TargetMismatchInput, TargetMismatchReason } from '../stated-target.js'
 
 interface ElementOverrides {
   value?: string
@@ -353,6 +353,26 @@ describe('judgeStatedTarget', () => {
       verdict: 'agrees',
       rowStated: true,
     })
+  })
+
+  it('scrubs each name and row after collapsing it and before it is cut', () => {
+    const value = 'pebble violet'
+    const redactor = new SecretRedactor(new SecretStore({ LABEL: value }))
+    const scrub = (text: string) => redactor.redactString(text)
+    const name = `${'x'.repeat(71)} pebble\nviolet`
+    const input: TargetMismatchInput = {
+      lane: 'ref',
+      ref: 'e1',
+      stated: { role: 'textbox', name, row: name },
+      observed: { role: 'button', name, row: name },
+      reasons: ['role-kind'],
+    }
+    expect(renderTargetMismatch(input).includes('pebble')).toBe(true)
+    const line = renderTargetMismatch(input, scrub)
+    expect(line.includes('pebble')).toBe(false)
+    const quoted = quotedName(`${scrub(name.replace('\n', ' ')).slice(0, 80)}…`)
+    expect(line.includes(`button ${quoted} in row ${quoted}`)).toBe(true)
+    expect(line.includes(`textbox ${quoted} in row ${quoted}`)).toBe(true)
   })
 
   it('renderTargetMismatch names both identities on one line', () => {

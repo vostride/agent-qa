@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { asRef, screenIdentityHash } from '@vostride/agent-qa-schema'
+import { asRef, readTargetRefusalMeta, screenIdentityHash } from '@vostride/agent-qa-schema'
 import type { Action, ElementInfo, ScreenState } from '@vostride/agent-qa-schema'
 
 import { buildScreenState } from '../../screen-builder.js'
@@ -327,6 +327,42 @@ describe('a dispatch with the spelling supplied by the caller', () => {
 })
 
 describe('the stated-target check inside a dispatch', () => {
+  it('scrubs the refusal text before it is cut and keeps the observed name', async () => {
+    const name = `${'x'.repeat(71)} pebble\nviolet`
+    const secretRedactor = new SecretRedactor(new SecretStore({ LABEL: 'pebble violet' }))
+    const fake = makeFakeAdapter()
+    const session = createCtrlSession(fake.adapter)
+    const target = { role: 'button', name: 'Cancel' }
+    const refused = await session.dispatch(act({ type: 'click', ref: 'e1', target }), {
+      decidedBy: 'agent-qa-loop',
+      screen: screenWith(button('e1', name)),
+      secretRedactor,
+    })
+
+    expect(refused.status === 'refused' && refused.reason === 'target-mismatch').toBe(true)
+    expect(fake.calls.length === 0).toBe(true)
+    expect(readTargetRefusalMeta(refused.result)?.observed.name === name).toBe(true)
+    expect(refused.result.error?.includes('pebble')).toBe(false)
+    expect(refused.error === refused.result.error).toBe(true)
+  })
+
+  it('scrubs a value formed by quoting a name in the finished refusal', async () => {
+    const name = 'marigold'
+    const value = JSON.stringify(name)
+    const secretRedactor = new SecretRedactor(new SecretStore({ LABEL: value }))
+    const session = createCtrlSession(makeFakeAdapter().adapter)
+    const target = { role: 'button', name: 'Cancel' }
+    const refused = await session.dispatch(act({ type: 'click', ref: 'e1', target }), {
+      decidedBy: 'agent-qa-loop',
+      screen: screenWith(button('e1', name)),
+      secretRedactor,
+    })
+
+    expect(refused.status === 'refused' && refused.reason === 'target-mismatch').toBe(true)
+    expect(refused.result.error?.includes(value)).toBe(false)
+    expect(refused.result.error?.includes(secretRedactor.redactString(value))).toBe(true)
+  })
+
   it('refuses a stated target that contradicts its ref, with the stored block', async () => {
     const fake = makeFakeAdapter()
     const meter = countingMeter()

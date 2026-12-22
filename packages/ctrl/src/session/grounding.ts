@@ -196,10 +196,9 @@ function judgeLane(
     rowStated: judgement.rowStated,
     inputSent: false,
   }
-  return {
-    message: renderTargetMismatch({
-      lane, ref, stated: statedIdentity, observed: observedIdentity, reasons,
-    }),
-    block,
-  }
+  const message = renderTargetMismatch(
+    { lane, ref, stated: statedIdentity, observed: observedIdentity, reasons },
+    scrub,
+  )
+  return { message: scrub(message), block }
 }

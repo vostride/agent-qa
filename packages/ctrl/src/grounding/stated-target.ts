@@ -173,28 +173,35 @@ export interface TargetMismatchInput {
 
 const MESSAGE_TEXT_CAP = 80
 
-function quoted(text: string): string {
-  const oneLine = text.replace(/\s*[\r\n]+\s*/g, ' ')
+type AfterCollapse = (text: string) => string
+
+function quoted(text: string, afterCollapse?: AfterCollapse): string {
+  const collapsed = text.replace(/\s*[\r\n]+\s*/g, ' ')
+  const oneLine = afterCollapse ? afterCollapse(collapsed) : collapsed
   const capped =
     oneLine.length > MESSAGE_TEXT_CAP ? `${oneLine.slice(0, MESSAGE_TEXT_CAP)}…` : oneLine
   return webJson(capped)
 }
 
-function renderIdentity(identity: TargetIdentity): string {
+function renderIdentity(identity: TargetIdentity, afterCollapse?: AfterCollapse): string {
   const role = identity.role !== undefined && identity.role.length > 0 ? identity.role : 'element'
-  const row =
-    identity.row !== undefined && identity.row.length > 0 ? ` in row ${quoted(identity.row)}` : ''
-  return `${role} ${quoted(identity.name)}${row}`
+  const row = identity.row ? ` in row ${quoted(identity.row, afterCollapse)}` : ''
+  return `${role} ${quoted(identity.name, afterCollapse)}${row}`
 }
 
 /**
  * The self-correcting refusal line the planner reads (§7.1 form). Names are quoted, collapsed to
  * one line and capped, so app text cannot break the message's shape.
  */
-export function renderTargetMismatch(input: TargetMismatchInput): string {
+export function renderTargetMismatch(
+  input: TargetMismatchInput,
+  afterCollapse?: AfterCollapse,
+): string {
+  const observed = renderIdentity(input.observed, afterCollapse)
+  const stated = renderIdentity(input.stated, afterCollapse)
   return (
-    `target-mismatch: ${input.lane} ${input.ref} is ${renderIdentity(input.observed)}, `
-    + `but the stated target is ${renderIdentity(input.stated)} (${input.reasons.join(', ')}). `
+    `target-mismatch: ${input.lane} ${input.ref} is ${observed}, `
+    + `but the stated target is ${stated} (${input.reasons.join(', ')}). `
     + 'No input was sent. Re-observe the screen and use the ref of the element you mean, '
     + 'or state the element this ref really is.'
   )
