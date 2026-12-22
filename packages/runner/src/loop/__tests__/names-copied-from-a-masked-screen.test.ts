@@ -22,11 +22,15 @@ import { makeFakeTokenAccounting, makeLoopPorts, makeStepContext } from './loop-
 import { nameExamples, recordingModel } from './recording-model.js'
 
 function screen(platform: Platform, role: string, names: string[]) {
+  const attributes = platform === 'android' && role === 'text'
+    ? { 'resource-id': 'android:id/alertTitle' }
+    : undefined
   return buildScreenState({
     platform,
     nodes: names.map((name, index) => ({
       role,
       name,
+      attributes,
       bounds: { x: 12, y: 12 + index * 50, width: 190, height: 38 },
     })),
     viewport: { width: 390, height: 840 },
@@ -50,11 +54,17 @@ async function chooseButton(
   platform: Platform,
   names: string[],
   secretRedactor: SecretRedactor,
-  cache?: RecordingCache,
+  options: {
+    cache?: RecordingCache
+    openDialogByRef?: boolean
+  } = {},
 ) {
   const step = 'Open the details'
   const buttons = screen(platform, 'button', names)
-  const done = screen(platform, 'heading', ['Details'])
+  const role = platform === 'android' ? 'text' : platform === 'ios' ? 'alert' : 'dialog'
+  const done = options.openDialogByRef
+    ? screen(platform, role, names)
+    : screen(platform, 'heading', ['Details'])
   const adapter = { ...adapterOver([buttons, done]), platform }
   const mask = (text: string) => secretRedactor.redactString(text)
   let plans = 0
@@ -64,17 +74,25 @@ async function chooseButton(
     toolCallId: `open-${++plans}`,
     toolName: platform === 'web' ? 'web_click' : 'mobile_tap',
     input: JSON.stringify({
-      target: copiedButton(text),
+      ...(options.openDialogByRef
+        ? { ref: buttons.elements[0].ref }
+        : { target: copiedButton(text) }),
       reasoning: 'Select the item',
       confidence: 0.95,
       stepComplete: true,
       doesActionAdvanceUsTowardsGoal: true,
     }),
   }))
-  const verify = recordingModel(mask, () => ({
-    type: 'text',
-    text: JSON.stringify(metVerification({ step, after: done })),
-  }))
+  const verify = recordingModel(mask, (text) => {
+    const reply = metVerification({ step, after: done })
+    if (options.openDialogByRef) {
+      const line = text.match(/^- (?:dialog|alert|text) "(.*)" \[ref=.*$/m)
+      if (!line) throw new Error('Missing dialog on the final screen')
+      reply.conditions[0].citations = [{ source: 'final-screen', quote: line[0] }]
+      reply.dialogs = [{ name: line[1], account: 'requested', reasoning: 'Requested' }]
+    }
+    return { type: 'text', text: JSON.stringify(reply) }
+  })
   const logger = {
     debug() {},
     info() {},
@@ -84,7 +102,7 @@ async function chooseButton(
   }
   const ports = makeLoopPorts({
     adapter,
-    cache,
+    cache: options.cache,
     planner: new LLMPlanner(plan, platform, logger, undefined, makeFakeTokenAccounting()),
     verifier: new LLMVerifier(verify, makeFakeTokenAccounting()),
     secretRedactor,
@@ -136,7 +154,7 @@ describe.each([
 
     it(`replays a button copied from a masked screen on ${platform}`, async () => {
       const cache = recordingCache()
-      const run = () => chooseButton(platform, [space.name], redactorFor(space.declared), cache)
+      const run = () => chooseButton(platform, [space.name], redactorFor(space.declared), { cache })
       const live = await run()
       expect(live.executed).toMatchObject([live.first])
       expect(live.result.status).toBe('passed')
@@ -162,6 +180,38 @@ describe.each([
       if (found.kind === 'found') {
         expect(found.matches.map(({ ref }) => ref)).toEqual([button.elements[0].ref])
       }
+    })
+  }
+})
+
+describe.each([
+  ['opening', APP_OBSERVED_DATA_OPEN],
+  ['closing', APP_OBSERVED_DATA_CLOSE],
+])('a requested dialog with the %s marker', (_, marker) => {
+  const { 'only once quoted': _quoted, ...matching } = nameExamples(marker)
+  const unrelated = { name: matching.space.name, declared: 'other words' }
+  const cases = { ...matching, unrelated }
+  for (const platform of ['web', 'android', 'ios'] as const) {
+    async function checkDialog(name: string, redactor: SecretRedactor) {
+      const run = await chooseButton(platform, [name], redactor, { openDialogByRef: true })
+      const verdict = run.result.evidence?.conditionVerdicts
+      expect(verdict?.conditions[0].citations[0]?.found).toBe(true)
+      expect(verdict?.conditions[0].verdict).toBe('met')
+      expect.soft(verdict?.openDialogs?.[0]?.account).toBe('requested')
+      expect.soft(run.result.status).toBe('passed')
+      expect(run.executed).toMatchObject([run.first])
+    }
+
+    for (const [input, { name, declared }] of Object.entries(cases)) {
+      it(`accepts a dialog copied from a masked screen on ${platform} with ${input}`, async () => {
+        await checkDialog(name, redactorFor(declared))
+      })
+    }
+
+    it(`accepts a dialog copied from a masked screen on ${platform} with two values`, async () => {
+      const { name, declared } = matching.LF
+      const store = SecretStore.fromEnvContent(`LABEL=${declared}\nOTHER=other words`)
+      await checkDialog(name, new SecretRedactor(store))
     })
   }
 })
