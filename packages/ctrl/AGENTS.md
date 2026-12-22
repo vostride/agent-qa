@@ -123,7 +123,8 @@ adapters share.
   the session's latest observation, then the coordinate rule
   (`src/session/coordinates.ts`). The dispatch context's optional
   `nameAsShown` tells how the caller showed a name. `dispatch` hands
-  that function to the gate. A dispatch with neither screen grounds
+  that function to the gate and to the stated-target check.
+  A dispatch with neither screen grounds
   nothing and goes to the adapter, whose own half of the check still runs; no
   production caller dispatches without a screen. A ref not on that screen
   comes back as the stale-binding result,
@@ -137,7 +138,13 @@ adapters share.
   In `src/grounding/stated-target.ts`, `judgeStatedTarget` checks a name
   as stated. Only if it finds a mismatch does it retry the name with
   `decodedStatedName`. It drops the name reasons only if that spelling
-  agrees. A decoded spelling is a second spelling only when the key
+  agrees. Where name reasons remain and the caller handed `nameAsShown`,
+  the check reads the element's name as shown, with its line breaks
+  collapsed first, and drops the name reasons only when the name, as
+  stated or decoded, is that whole name as shown: the same text once
+  white space and case are folded, with nothing stripped. A name that
+  is part of it, or differs by a word or a number, is judged against the
+  element's own name. A decoded spelling is a second spelling only when the key
   the caller compares by is nonempty. `decodedStatedName` requires the
   caller's key function. The matcher and the stated-target check pass
   `normalizeAccessibleName`. The stated-target check also requires a

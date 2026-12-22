@@ -3,6 +3,7 @@ import type { Action, ElementInfo, ScreenState, TargetRefusalMeta } from '@vostr
 import type { ExecuteOptions } from '../adapter/platform.js'
 import { BINDING_LANES } from '../grounding/binding-proposal.js'
 import { groundActionPlan } from '../grounding/gate.js'
+import type { NameAsShown } from '../grounding/matcher.js'
 import { statedRowWordsFor } from '../grounding/row-text.js'
 import {
   judgeStatedTarget,
@@ -91,6 +92,7 @@ export function groundBeforeDispatch(
       screen.elements,
       mask,
       screen.platform !== 'web',
+      context.nameAsShown,
     )
     if (refusal !== undefined) {
       const { message, block } = refusal
@@ -145,6 +147,7 @@ function judgeStatedTargets(
   elements: readonly ElementInfo[],
   scrub: (value: string) => string,
   readValue: boolean,
+  nameAsShown?: NameAsShown,
 ): TargetRefusal | undefined {
   for (const lane of BINDING_LANES) {
     const stated = statedTargets[lane]
@@ -152,7 +155,7 @@ function judgeStatedTargets(
     if (stated === undefined || typeof ref !== 'string') continue
     const element = elements.find((candidate) => candidate.ref === ref)
     if (element === undefined) continue
-    const refusal = judgeLane(lane, ref, stated, element, elements, scrub, readValue)
+    const refusal = judgeLane(lane, ref, stated, element, elements, scrub, readValue, nameAsShown)
     if (refusal !== undefined) return refusal
   }
   return undefined
@@ -166,8 +169,9 @@ function judgeLane(
   elements: readonly ElementInfo[],
   scrub: (value: string) => string,
   readValue: boolean,
+  nameAsShown?: NameAsShown,
 ): TargetRefusal | undefined {
-  const judgement = judgeStatedTarget(stated, element, elements, { readValue })
+  const judgement = judgeStatedTarget(stated, element, elements, { readValue, nameAsShown })
   if (judgement.verdict === 'agrees') return undefined
   const statedIdentity: TargetIdentity = {
     ...(stated.role !== undefined ? { role: scrub(stated.role) } : {}),

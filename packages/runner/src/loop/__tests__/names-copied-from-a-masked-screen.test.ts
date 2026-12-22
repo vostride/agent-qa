@@ -10,7 +10,7 @@ import {
   APP_OBSERVED_DATA_OPEN,
   escapeAppObservedDataMarkers,
 } from '@vostride/agent-qa-safety'
-import type { Platform } from '@vostride/agent-qa-schema'
+import { readTargetRefusalMeta, type Platform } from '@vostride/agent-qa-schema'
 import { metVerification } from '../../testing/condition-verdicts.js'
 import { nameShownWith } from '../displayed-name.js'
 import { executeStep } from '../index.js'
@@ -57,6 +57,7 @@ async function chooseButton(
   options: {
     cache?: RecordingCache
     openDialogByRef?: boolean
+    stated?: { name: string; byRef: boolean }
   } = {},
 ) {
   const step = 'Open the details'
@@ -74,9 +75,10 @@ async function chooseButton(
     toolCallId: `open-${++plans}`,
     toolName: platform === 'web' ? 'web_click' : 'mobile_tap',
     input: JSON.stringify({
-      ...(options.openDialogByRef
-        ? { ref: buttons.elements[0].ref }
-        : { target: copiedButton(text) }),
+      ...(options.openDialogByRef || options.stated?.byRef ? { ref: buttons.elements[0].ref } : {}),
+      ...(!options.openDialogByRef && {
+        target: options.stated ? { role: 'button', name: options.stated.name } : copiedButton(text),
+      }),
       reasoning: 'Select the item',
       confidence: 0.95,
       stepComplete: true,
@@ -121,7 +123,54 @@ describe.each([
   const { 'only once quoted': _quoted, ...matching } = nameExamples(marker)
   const { space, LF } = matching
   const unrelated = { name: space.name, declared: 'other words' }
+  const values = { PIN_1: space.declared, USER: 'fern', USER_2: `raven ${marker} moss` }
+  const redactor = new SecretRedactor(new SecretStore(values))
+  const order = `Order 55 ${values.PIN_1}`
   for (const platform of ['web', 'android', 'ios'] as const) {
+    async function refused(name: string, stated: string, byRef: boolean) {
+      const run = await chooseButton(platform, [name], redactor, {
+        stated: { name: stated, byRef },
+      })
+      const block = readTargetRefusalMeta(run.result.evidence?.subActions[0]?.result)
+      expect(run.executed).toEqual([])
+      expect(block?.kind).toBe('target-mismatch')
+      return block?.reasons
+    }
+
+    it(`refuses a borrowed digit copied from a masked screen on ${platform}`, async () => {
+      expect(await refused(order, 'Order 1', true)).toEqual(['name-number'])
+    })
+
+    it(`refuses a different replacement copied from a masked screen on ${platform}`, async () => {
+      const other = redactor.redactString(values.USER)
+      expect(await refused(values.USER_2, other, true)).toEqual(['name-no-shared-word'])
+    })
+
+    it(`refuses a partial name copied from a masked screen on ${platform}`, async () => {
+      const part = redactor.redactString(values.PIN_1)
+      expect(await refused(order, part, false)).toEqual(['name-no-shared-word', 'name-number'])
+    })
+
+    it(`checks the trailing number copied from a masked screen on ${platform}`, async () => {
+      expect(await refused('Order 55', 'Order 1', true)).toEqual(['name-number'])
+    })
+
+    async function sent(name: string) {
+      const run = await chooseButton(platform, [name], redactor)
+      const block = readTargetRefusalMeta(run.result.evidence?.subActions[0]?.result)
+      expect.soft(block?.kind).toBeUndefined()
+      expect(run.executed).toMatchObject([run.first])
+      expect(run.result.status).toBe('passed')
+    }
+
+    it(`acts on a lone replacement copied from a masked screen on ${platform}`, async () => {
+      await sent(values.USER_2)
+    })
+
+    it(`acts on a name with an extra digit copied from a masked screen on ${platform}`, () =>
+      sent(order),
+    )
+
     for (const [input, { name, declared }] of Object.entries({ ...matching, unrelated })) {
       it(`acts on a name copied from a masked screen on ${platform} with ${input}`, async () => {
         const run = await chooseButton(platform, [name], redactorFor(declared))
