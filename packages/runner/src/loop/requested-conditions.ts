@@ -449,7 +449,7 @@ export function judgeConditions(input: JudgeConditionsInput): ConditionJudgeResu
     conditions.length > 0 &&
     conditions.every((condition) => condition.verdict === 'met') &&
     openDialogs.every((dialog) => dialog.account === 'unrelated' || dialog.account === 'requested')
-  const reason = pass ? '' : formatUnprovenReason(conditions, openDialogs)
+  const reason = pass ? '' : input.mask(formatUnprovenReason(conditions, openDialogs))
   return { evidence, pass, reason, cited }
 }
 

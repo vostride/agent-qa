@@ -1554,9 +1554,8 @@ async function runStep(
         }
       }
     } else if (dispatchVerb === 'extractAI' && ports.verifier?.extractData) {
-      // One extraction per attempt through the verifier's model lane. Every key and value is masked,
-      // then written to run-scoped working memory and the read line as JSON text, which is masked
-      // again; an extraction the model could not make ends the step unresolved and writes nothing.
+      // One extraction per attempt through the verifier's model lane. Working memory keeps the
+      // masked fields. The read gets another mask because the join can spell a declared value.
       cacheBypass = true
       const av = action as { query?: unknown }
       const query = String(av.query ?? '')
@@ -1592,10 +1591,8 @@ async function runStep(
         }))
         if (entries.length > 0) ports.workingMemory?.capture(entries, { step: actionIndex })
         const values = entries.map((entry) => `${entry.key} = ${entry.value}`)
-        stepRecord.addRead({
-          kind: 'extractAI',
-          text: `"${recordMask(query)}": ${values.length > 0 ? values.join(', ') : 'no fields'}`,
-        })
+        const text = `"${recordMask(query)}": ${values.length > 0 ? values.join(', ') : 'no fields'}`
+        stepRecord.addRead({ kind: 'extractAI', text: recordMask(text) })
         recorder.recordAiJudgment({ verb: 'extractAI' })
         execResult = { success: true, metadata: { aiJudgment: { verb: 'extractAI' }, extracted: fields } }
         execError = undefined

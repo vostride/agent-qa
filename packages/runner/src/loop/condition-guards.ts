@@ -151,7 +151,7 @@ export function applyDialogGuard(
       match?.account === 'unrelated'
         ? match.account
         : 'unaccounted'
-    return { name: bound(recordedText(name, mask), NAME_MAX), account }
+    return { name: bound(recordedText(displayedName(name, mask), mask), NAME_MAX), account }
   })
 }
 

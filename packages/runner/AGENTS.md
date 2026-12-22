@@ -69,7 +69,8 @@ record. The loop supplies the run's redactor through `Verifier.verify`.
 before they are framed. The loop masks the record's other application
 text when recording it. The builder masks an action line's target alone,
 so a fill action keeps its template, and leaves the record's other lines
-as they were recorded. The options of `judgeClaim` and `extractData`
+as they were recorded. The text of an `extractAI` read is masked once
+more after its values are joined. The options of `judgeClaim` and `extractData`
 carry the mask the loop supplies from the run's redactor. In
 `src/loop/verifier.ts`, `observedScreen` masks the optional `URL:` line
 and the tree together before framing them under `Observed screen:`.
@@ -103,10 +104,13 @@ spelling it prints in.
 The step record's action line (`actionLine`), the `Action taken:` line
 (`verifierActionLine`) and the stale-binding element print `printedName`.
 The control limits and the blocker fold the displayed name as before,
-then quote it and mask it again. A framed text that holds none of the
-planner's arguments is masked whole just before its frame, whether it
-holds the stale-binding element lines, the blocker line or the limits
-lines. A cut is made on text already masked in the spelling it is cut in.
+and the open-dialog reason prints the recorded name, each quoted and
+then masked again. A framed text that holds none of the planner's
+arguments is masked whole just before its frame, whether it holds the
+stale-binding element lines, the blocker line or the limits lines.
+An action line holds the planner's arguments, so only its target, the
+role and the printed name, is masked as one piece.
+A cut is made on text already masked in the spelling it is cut in.
 The 300-character limit applies to the whole action line. A blocker's
 name and a stale-binding row are cut at 200 characters before the quote.
 The stale-binding row goes through `webJson` after masking and cutting,

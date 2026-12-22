@@ -183,6 +183,100 @@ describe.each([
   })
 })
 
+describe.each([
+  ['opening', APP_OBSERVED_DATA_OPEN],
+  ['closing', APP_OBSERVED_DATA_CLOSE],
+])('a read with the %s marker', (_, marker) => {
+  const fields = { first: `pebble ${marker}`, second: 'violet' }
+  const declared = `${fields.first}, second = ${fields.second}`
+  const secretRedactor = new SecretRedactor(new SecretStore({ LABEL: declared }))
+  const mask = (text: string) => secretRedactor.redactString(text)
+  const replacement = mask(declared)
+  const extract: Extract<Action, { type: 'extractAI' }> = {
+    type: 'extractAI',
+    query: 'read the labels',
+    schema: [
+      { name: 'first', type: 'string', description: 'first label' },
+      { name: 'second', type: 'string', description: 'second label' },
+    ],
+  }
+
+  async function recordRead(
+    { type, ...args }: Extract<Action, { type: 'extractAI' | 'reportValue' | 'assertAI' }>,
+    labels = fields,
+  ) {
+    const step = 'Read the labels'
+    const state = screen('web', 'text', 'Labels')
+    const plan = recordingModel(mask, () => ({
+      type: 'tool-call',
+      toolCallId: 'read',
+      toolName: `common_${type}`,
+      input: JSON.stringify({
+        ...args,
+        reasoning: 'Read the labels',
+        confidence: 0.95,
+        stepComplete: true,
+        doesActionAdvanceUsTowardsGoal: true,
+      }),
+    }))
+    let request = ''
+    const model = recordingModel(mask, (text) => {
+      request = text
+      return { type: 'text', text: JSON.stringify(metVerification({ step, after: state })) }
+    })
+    const verifier = new LLMVerifier(model, makeFakeTokenAccounting())
+    const ports = makeLoopPorts({
+      adapter: makeAdapter({ observeResults: [state] }),
+      planner: new LLMPlanner(plan, 'web', undefined, undefined, makeFakeTokenAccounting()),
+      verifier: {
+        verify: verifier.verify.bind(verifier),
+        async extractData() {
+          return { outcome: 'extracted', fields: labels }
+        },
+        async judgeClaim() {
+          return { outcome: 'judged', verdict: true, rationale: declared }
+        },
+      },
+      secretRedactor,
+      plannerConfig: { maxActions: 3, maxPlanningTurns: 3, previousStepCount: 0 },
+      settlePolicy: { maxPolls: 0, planIntervalMs: 0, verifyIntervalMs: 0 },
+    })
+    await executeStep(step, ports, makeStepContext({ stepInstruction: step }))
+    const lines = request.split('\n')
+    const heading = lines.indexOf('Values read in this step:')
+    expect(heading >= 0 && lines[heading + 1] === APP_OBSERVED_DATA_OPEN).toBe(true)
+    const line = lines[heading + 2]
+    expect(line.startsWith(`read 1: ${type} `)).toBe(true)
+    return line
+  }
+
+  it('masks an extractAI read beside the tree after joining its values', async () => {
+    const rewritten = escapeAppObservedDataMarkers(declared)
+    expect(rewritten.includes(declared)).toBe(false)
+    const line = await recordRead(extract)
+    expect.soft(line === `read 1: extractAI "read the labels": first = ${replacement}`).toBe(true)
+    expect.soft(line.includes(rewritten)).toBe(false)
+  })
+
+  it('keeps the extractAI read beside the tree when the joined values differ', async () => {
+    const line = await recordRead(extract, { ...fields, second: 'yellow' })
+    const first = escapeAppObservedDataMarkers(fields.first)
+    const expected = `read 1: extractAI "read the labels": first = ${first}, second = yellow`
+    expect(line === expected).toBe(true)
+  })
+
+  it('masks a reportValue read beside the tree before the frame', async () => {
+    const line = await recordRead({ type: 'reportValue', value: declared })
+    expect(line === `read 1: reportValue "${replacement}"`).toBe(true)
+  })
+
+  it('masks the claim and rationale of an assertAI read beside the tree', async () => {
+    const line = await recordRead({ type: 'assertAI', claim: declared, mode: 'text' })
+    const expected = `read 1: assertAI "${replacement}" (text): judged true: ${replacement}`
+    expect(line === expected).toBe(true)
+  })
+})
+
 async function checkAction(
   platform: Platform,
   { name, declared }: { name: string; declared: string },
