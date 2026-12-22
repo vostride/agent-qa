@@ -107,6 +107,7 @@ import {
   buildVerifierCitationSources,
   captureServedPromptTurn,
   estimateTokens,
+  framedText,
   hasValidStepPosition,
   renderInputEvidence,
   renderOperationEvidence,
@@ -1775,7 +1776,7 @@ async function runStep(
       ? renderOperationEvidence(operationEvidence)
       : ''
     const historyEvidence = renderedEvidence.length > 0
-      ? { evidence: wrapAppObservedData(renderedEvidence) }
+      ? { evidence: framedText(renderedEvidence, recordMask) }
       : {}
     if (operationEvidence?.downloads) {
       stepOperationEvidence.downloads = [...(stepOperationEvidence.downloads ?? []), ...operationEvidence.downloads]

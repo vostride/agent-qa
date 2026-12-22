@@ -238,7 +238,7 @@ function inputLines(entry: InputEvidence, action: Action): string[] {
   return [`${entry.verb}${fieldOf(action)}: ${parts.join(', ')}`]
 }
 
-function evidenceLines(entry: RecordedAction): string[] {
+function evidenceLines(entry: RecordedAction, mask: (value: string) => string): string[] {
   const evidence = entry.operationEvidence
   if (evidence === undefined) return []
   const lines: string[] = []
@@ -249,7 +249,7 @@ function evidenceLines(entry: RecordedAction): string[] {
     lines.push(renderOperationEvidence({ clipboard: [write] }))
   }
   for (const input of evidence.input ?? []) lines.push(...inputLines(input, entry.action))
-  return lines.map((line) => capLine(`action ${entry.index}: ${line}`))
+  return lines.map((line) => capLine(mask(`action ${entry.index}: ${line}`)))
 }
 
 function actionLines(
@@ -326,7 +326,7 @@ function renderRecord(
   view: RecordView,
   mask: (value: string) => string,
 ): RenderedStepRecord {
-  const evidence = record.actions.flatMap(evidenceLines)
+  const evidence = record.actions.flatMap((entry) => evidenceLines(entry, mask))
   const allReads = record.reads.map(view.read)
   const reads = capList(allReads, 'reads')
   const carried = capList(
