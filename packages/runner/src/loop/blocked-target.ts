@@ -1,7 +1,7 @@
 import { APP_TEXT_CAP, BLOCKER_ROLE_CAP, quotedName } from '@vostride/agent-qa-ctrl'
-import { wrapAppObservedData } from '@vostride/agent-qa-safety'
 import type { BlockedTargetMeta, BlockedTargetReason } from '@vostride/agent-qa-schema'
 import { displayedName } from './displayed-name.js'
+import { framedText } from './prompts.js'
 
 export interface BlockedTargetBlockInput {
   subActionNumber: number
@@ -69,7 +69,7 @@ export function renderBlockedTargetBlock(input: BlockedTargetBlockInput): string
   const line = blocker !== undefined ? blockerLine(blocker, mask) : undefined
   if (heading !== undefined && line !== undefined) {
     lines.push(heading)
-    lines.push(wrapAppObservedData(mask(line)))
+    lines.push(framedText(line, mask))
   }
   if (scrolled === true) lines.push('The page was scrolled to bring the element into view.')
   return lines.join('\n')

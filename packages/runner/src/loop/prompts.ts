@@ -896,8 +896,8 @@ function screenSource(
   mask?: (value: string) => string,
   ...shown: string[]
 ): SourcePart[] {
-  const printed = [truncateScreenState(state), ...shown].map((text) =>
-    escapeAppObservedDataMarkers(text && mask ? mask(text) : text),
+  const printed = [truncateScreenState(state), ...shown].map(
+    (text) => text && textAsFramed(text, mask ?? asObserved),
   )
   return [...printed, ...plainTreeStrings(state)].filter(Boolean).map((text) => ({ text }))
 }
@@ -916,7 +916,8 @@ export function buildVerifierCitationSources(
   if (record !== undefined) {
     const rendered = renderCitationRecord(record, recordMask)
     const shown = [
-      escapeAppObservedDataMarkers(rendered.actions),
+      // Each target is masked as one piece. Masking the whole line would rewrite a fill's template.
+      textAsFramed(rendered.actions, asObserved),
       rendered.operationEvidence && textAsFramed(rendered.operationEvidence, recordMask),
     ].filter(Boolean).join('\n')
     return {
@@ -989,7 +990,8 @@ function appendStepRecord(
   parts.push(framedScreen(truncateScreenState(record.startScreen), mask))
   parts.push('')
   parts.push('Actions in this step:')
-  parts.push(rendered.actions.length > 0 ? wrapAppObservedData(rendered.actions) : '(none)')
+  // Each target is masked as one piece. Masking the whole line would rewrite a fill's template.
+  parts.push(rendered.actions.length > 0 ? framedText(rendered.actions, asObserved) : '(none)')
   appendWrappedSection(parts, 'Operation evidence (by action):', rendered.operationEvidence, mask)
   appendWrappedSection(parts, 'Values read in this step:', rendered.reads, asObserved)
   appendWrappedSection(

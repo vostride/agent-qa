@@ -5,9 +5,9 @@ import {
   type BindingProposal,
   type CtrlStaleRefCause,
 } from '@vostride/agent-qa-ctrl'
-import { wrapAppObservedData } from '@vostride/agent-qa-safety'
 import { canonicalJson, type Action, type Ref } from '@vostride/agent-qa-schema'
 import { printedName } from './displayed-name.js'
+import { framedText } from './prompts.js'
 
 const ROW_LIMIT = 200
 
@@ -119,7 +119,7 @@ export function renderStaleBindingBlock(input: StaleBindingBlockInput): string {
     .filter((line): line is string => line !== undefined)
   if (observed.length > 0) {
     lines.push(several ? 'The elements as they were observed:' : 'The element as it was observed:')
-    lines.push(wrapAppObservedData(mask(observed.join('\n'))))
+    lines.push(framedText(observed.join('\n'), mask))
   }
   lines.push(`Planned action: ${JSON.stringify(action)}`)
 
