@@ -23,6 +23,7 @@ import type {
 } from './types.js'
 import type { CitationSources } from './requested-conditions.js'
 import { renderControlLimits } from './condition-guards.js'
+import { displayedName, printedName } from './displayed-name.js'
 import type { SourcePart } from './source-parts.js'
 import { renderCitationRecord, renderStepRecord, type VerifierStepRecord } from './step-record.js'
 import { defaultRegistry } from '../tools/index.js'
@@ -861,13 +862,23 @@ export function verifierActionDescription(action: Action): string {
   return formatAction(action)
 }
 
-function verifierActionLine(action: Action, beforeState: ScreenState) {
+function verifierActionLine(
+  action: Action,
+  beforeState: ScreenState,
+  mask: (value: string) => string,
+) {
   const element = 'ref' in action && action.ref
     ? beforeState.elements.find((item) => item.ref === action.ref)
     : undefined
-  const target = element ? ` (${element.role} ${quotedName(element.name)})` : ''
-  const line = `Action taken: ${verifierActionDescription(action)}${target}`
-  return { line, name: element?.name }
+  const prefix = `Action taken: ${verifierActionDescription(action)}`
+  if (!element) return { line: prefix }
+  const { role, name } = element
+  const target = mask(` (${role} ${printedName(name, mask)})`)
+  const plain = displayedName(name, mask)
+  return {
+    line: prefix + target,
+    name: target === ` (${role} ${quotedName(plain)})` ? plain : undefined,
+  }
 }
 
 // The request masks the screen and its limits before the frame rewrites markers.
@@ -909,7 +920,7 @@ export function buildVerifierCitationSources(
     }
   }
   const evidence = operationEvidence ? renderOperationEvidence(operationEvidence) : ''
-  const { line, name } = verifierActionLine(action, beforeState)
+  const { line, name } = verifierActionLine(action, beforeState, mask ?? asObserved)
   const shown = [line, escapeAppObservedDataMarkers(evidence)].filter(Boolean).join('\n')
   return {
     'start-screen': screenSource(beforeState, mask),
@@ -1006,7 +1017,7 @@ export function buildVerificationPrompt(
     appendPromptNote(parts, promptNote)
     return parts.join('\n')
   }
-  parts.push(verifierActionLine(action, beforeState).line)
+  parts.push(verifierActionLine(action, beforeState, screenMask).line)
   // A declared bulk predicate is per-call context, never the stable tier.
   if (bulkCompletionPredicate) parts.push(bulkPredicateLine(bulkCompletionPredicate))
   parts.push('')
