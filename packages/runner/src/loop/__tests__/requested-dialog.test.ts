@@ -246,6 +246,45 @@ describe('a dialog named by the verifier', () => {
     { label: 'opening marker', marker: APP_OBSERVED_DATA_OPEN },
     { label: 'closing marker', marker: APP_OBSERVED_DATA_CLOSE },
   ])('competing dialogs with the $label', ({ marker }) => {
+    const { space, LF, CRLF } = nameExamples(marker)
+    const redactor = new SecretRedactor(SecretStore.fromEnvContent(`LABEL=${space.declared}`))
+    const mask = (value: string) => redactor.redactString(value)
+
+    for (const platform of ['web', 'android', 'ios'] as const) {
+      function shownAlike(first: string) {
+        const pair = dialogsInPrompt([first, CRLF.name], platform, mask)
+        expect(pair.printed.every((name) => name === mask(space.name))).toBe(true)
+        return pair
+      }
+
+      it(`one copied account covers the first of two masked dialogs on ${platform}`, () => {
+        const { printed, judge } = shownAlike(LF.name)
+        const result = judge(printed[0])
+        expect(result.evidence.openDialogs?.map(({ account }) => account)).toEqual([
+          'requested', 'unaccounted',
+        ])
+        expect(result.pass).toBe(false)
+      })
+
+      it(`two copied accounts cover two masked dialogs on ${platform}`, () => {
+        const { printed, judge } = shownAlike(LF.name)
+        const result = judge(...printed)
+        expect(result.evidence.openDialogs?.map(({ account }) => account)).toEqual([
+          'requested', 'requested',
+        ])
+        expect(result.pass).toBe(true)
+      })
+
+      it(`reserves a copied account for the dialog with a literal space on ${platform}`, () => {
+        const { printed, judge } = shownAlike(space.name)
+        const result = judge(printed[0])
+        expect(result.evidence.openDialogs?.map(({ account }) => account)).toEqual([
+          'requested', 'unaccounted',
+        ])
+        expect(result.pass).toBe(false)
+      })
+    }
+
     it('masks the open-dialog reason in the spelling it prints in after quoting', () => {
       const { name, declared } = nameExamples(marker)['only once quoted']
       const redactor = new SecretRedactor(new SecretStore({ LABEL: declared }))

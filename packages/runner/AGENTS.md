@@ -129,9 +129,11 @@ dialog as stated, decoding them with `decodedStatedName` and comparing
 them with the remaining real names. It passes its own folded key to the
 decoder, so a dialog named by a bracketed number still matches its name
 as printed. Last, only an account that names no real dialog in either
-spelling can match a name as the frame printed it. The guard masks the
-name, collapses line breaks with ctrl's `oneLineName`, applies safety's
-exact marker rewrite and then folds case and whitespace. At the decoded
+spelling can match a name as shown. The guard takes that name from
+`nameShownWith(mask)` in `src/loop/displayed-name.ts`, called on the name
+with its line breaks collapsed, as ctrl's matcher calls it, and then
+folds case and whitespace. It tries this for every named dialog the first
+two steps left without an account. At the decoded
 and printed steps an account answers for one dialog. Dialogs take the
 first matching account in the order they are open. A dialog left
 unaccounted for blocks the step.

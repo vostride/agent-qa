@@ -15,9 +15,8 @@ import {
   oneLineName,
   quotedName,
 } from '@vostride/agent-qa-ctrl'
-import { escapeAppObservedDataMarkers } from '@vostride/agent-qa-safety'
 import type { Action } from '@vostride/agent-qa-schema'
-import { displayedName } from './displayed-name.js'
+import { displayedName, nameShownWith } from './displayed-name.js'
 import { recordedText } from './recorded-text.js'
 import { readLine, type RecordedAction, type RecordedRead } from './step-record.js'
 import type { ConditionJudgment, DialogAccount } from './types.js'
@@ -102,12 +101,11 @@ export function applyDialogGuard(
     literal: key(typeof account.name === 'string' ? account.name : ''),
   }))
   const open = dialogs.map(({ name, role }) => {
-    const masked = mask(name)
-    const real = fold(masked)
+    const real = key(name)
     const match = entries.find(({ literal }) =>
       real === '' ? literal === '' || literal === role : literal === real,
     )?.account
-    return { name, masked, real, match }
+    return { name, real, match }
   })
 
   const openNames = new Set(open.map((dialog) => dialog.real))
@@ -129,12 +127,10 @@ export function applyDialogGuard(
   }
 
   const remaining = alternatives.filter(({ decoded }) => !decoded || !openNames.has(decoded))
+  const nameAsShown = nameShownWith(mask)
   for (const dialog of open) {
     if (dialog.match || !dialog.real) continue
-    const plain = oneLineName(dialog.masked)
-    const shown = escapeAppObservedDataMarkers(plain)
-    if (shown === plain) continue
-    const printed = fold(shown)
+    const printed = fold(nameAsShown(oneLineName(dialog.name)))
     const entry = remaining.find(
       ({ used, literal, decoded }) => !used && (literal === printed || decoded === printed),
     )
