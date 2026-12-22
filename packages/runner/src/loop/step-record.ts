@@ -3,7 +3,13 @@ import type { InputEvidence, OperationEvidence, ScreenState } from '@vostride/ag
 import type { Action } from '@vostride/agent-qa-schema'
 import { quotedName } from '@vostride/agent-qa-ctrl'
 import { escapeAppObservedDataMarkers } from '@vostride/agent-qa-safety'
-import { renderInputEvidence, renderOperationEvidence, verifierActionDescription } from './prompts.js'
+import { displayedName, printedName } from './displayed-name.js'
+import {
+  asObserved,
+  renderInputEvidence,
+  renderOperationEvidence,
+  verifierActionDescription,
+} from './prompts.js'
 import type { SourcePart } from './source-parts.js'
 
 export type RecordedActionOutcome = 'success' | 'failure' | 'no-input' | 'refused'
@@ -175,25 +181,34 @@ function actionPrefix(entry: RecordedAction, view: RecordView): string {
   return `${entry.index}. ${view.describe(entry.action)}`
 }
 
-function actionLine(entry: RecordedAction, view: RecordView): string {
+function actionLine(
+  entry: RecordedAction,
+  view: RecordView,
+  mask: (value: string) => string,
+): string {
   const prefix = actionPrefix(entry, view)
   let description = prefix
   if (entry.element) {
     const { role, name } = entry.element
     const label = ` (${role} `
-    const target = `${label}${quotedName(name)})`
+    const target = mask(`${label}${printedName(name, mask)})`)
     if (view.actionNames) {
+      const plain = displayedName(name, mask)
+      // A mask over the quote or the joined target can replace part of the JSON body.
+      const intact = target === `${label}${quotedName(plain)})`
       // The request can describe a fill at greater length. The closing parenthesis
       // reserves the cap's last character, so a cut here falls before the closing quote.
       const request = actionPrefix(entry, PROMPT_VIEW)
       const shown = capLine(request + target)
       if (shown.endsWith('…')) {
         const kept = shown.slice(request.length, -1)
-        const plain = plainNamePrefix(kept.slice(label.length + 1))
-        if (plain) view.actionNames.push(plain)
+        if (intact) {
+          const part = plainNamePrefix(kept.slice(label.length + 1))
+          if (part) view.actionNames.push(part)
+        }
         return capLine(`${prefix}${kept}…`)
       }
-      if (name) view.actionNames.push(name)
+      if (intact && plain) view.actionNames.push(plain)
     }
     description += target
   }
@@ -237,8 +252,12 @@ function evidenceLines(entry: RecordedAction): string[] {
   return lines.map((line) => capLine(`action ${entry.index}: ${line}`))
 }
 
-function actionLines(actions: RecordedAction[], view: RecordView): string[] {
-  const line = (entry: RecordedAction) => actionLine(entry, view)
+function actionLines(
+  actions: RecordedAction[],
+  view: RecordView,
+  mask: (value: string) => string,
+): string[] {
+  const line = (entry: RecordedAction) => actionLine(entry, view, mask)
   if (actions.length <= RECORD_ACTION_LINE_CAP) return actions.map(line)
   const tail = RECORD_ACTION_LINE_CAP - RECORD_HEAD_ACTIONS
   const omitted = actions.length - RECORD_ACTION_LINE_CAP
@@ -281,22 +300,32 @@ function citedReadLine(read: RecordedRead): string {
 }
 
 /** The record as the verifier turn shows it, one string per part. */
-export function renderStepRecord(record: VerifierStepRecord): RenderedStepRecord {
-  return renderRecord(record, PROMPT_VIEW)
+export function renderStepRecord(
+  record: VerifierStepRecord,
+  mask: (value: string) => string = asObserved,
+): RenderedStepRecord {
+  return renderRecord(record, PROMPT_VIEW, mask)
 }
 
 /** The record as the citation sources hold it: only what the app or the runner observed. */
-export function renderCitationRecord(record: VerifierStepRecord): RenderedCitationRecord {
+export function renderCitationRecord(
+  record: VerifierStepRecord,
+  mask: (value: string) => string = asObserved,
+): RenderedCitationRecord {
   const actionNames: string[] = []
   const readParts: SourcePart[] = []
   const carriedParts: SourcePart[] = []
   const unshownReadParts: SourcePart[] = []
   const parts = { actionNames, readParts, carriedParts, unshownReadParts }
-  const rendered = renderRecord(record, { ...CITATION_VIEW, ...parts })
+  const rendered = renderRecord(record, { ...CITATION_VIEW, ...parts }, mask)
   return { ...rendered, ...parts }
 }
 
-function renderRecord(record: VerifierStepRecord, view: RecordView): RenderedStepRecord {
+function renderRecord(
+  record: VerifierStepRecord,
+  view: RecordView,
+  mask: (value: string) => string,
+): RenderedStepRecord {
   const evidence = record.actions.flatMap(evidenceLines)
   const allReads = record.reads.map(view.read)
   const reads = capList(allReads, 'reads')
@@ -316,7 +345,7 @@ function renderRecord(record: VerifierStepRecord, view: RecordView): RenderedSte
   }
   view.carriedParts?.push(...carried.map((line) => ({ text: escapeAppObservedDataMarkers(line) })))
   return {
-    actions: actionLines(record.actions, view).join('\n'),
+    actions: actionLines(record.actions, view, mask).join('\n'),
     operationEvidence: capList(evidence, 'operation evidence lines').join('\n'),
     reads: reads.join('\n'),
     carried: carried.join('\n'),
