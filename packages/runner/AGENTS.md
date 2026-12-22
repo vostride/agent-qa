@@ -63,7 +63,13 @@ Every screen a model reads goes through `framedScreen(text, mask)` in
 `src/loop/prompts.ts`. The mask is a required parameter, so every caller
 chooses one. A builder handed no mask passes `asObserved` from the same
 module, which returns the text unchanged. `framedScreen` applies the mask
-first and frames the result. The loop sets `StepContext.observedTextMask`
+first and frames the result. Every other frame the loop writes goes
+through `framedText(text, mask)` in the same module, which masks the
+whole text and then frames it, and `framedScreen` calls it. The action
+lines are framed with `asObserved`, since each line's target is already
+masked as one piece. `textAsFramed(text, mask)` gives a citation part
+the same mask and the frame's marker rewrite, without the frame's two
+lines. The loop sets `StepContext.observedTextMask`
 from the run's redactor once per step, so the planner's observation is
 masked before it is framed. The final middleware still masks every
 prompt leaf afterward.

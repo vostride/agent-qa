@@ -52,7 +52,6 @@ import type {
   Viewport,
   WorkingMemoryEntry,
 } from '@vostride/agent-qa-schema'
-import { wrapAppObservedData } from '@vostride/agent-qa-safety'
 import type { Action } from '@vostride/agent-qa-schema'
 import type { ActionResult } from '@vostride/agent-qa-ctrl'
 import type { StepResult, StepTrace, SubActionTrace, TokenUsage } from '../result.js'
@@ -2862,7 +2861,7 @@ function renderProcedureGuardMissRecoveryBlock(
     }
   }
 
-  return wrapAppObservedData(mask(lines.join('\n')))
+  return framedText(lines.join('\n'), mask)
 }
 
 function describeFlowAnchor(anchor: Anchor): string {
@@ -2902,7 +2901,7 @@ function renderProcedureHintBlock(
   if (divergence !== undefined) {
     lines.push(`Divergence: ${divergence}`)
   }
-  return wrapAppObservedData(mask(lines.join('\n')))
+  return framedText(lines.join('\n'), mask)
 }
 
 // The ref-field lanes an action may carry — checked in a stable order for evidence
