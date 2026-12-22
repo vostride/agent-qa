@@ -21,11 +21,17 @@ second time.
 
 The loop builds no gate or stated-target refusal of its own. It reads the pure
 gate for its own record on a cached replay and on an out-of-turn plan that
-carries a target. The loop passes safety's `escapeAppObservedDataMarkers`
-as `nameAsShown` to every dispatch and to the gate it reads for its record.
-The planner's in-turn gate takes it too. If the name as stated and the
-decoded name both miss, a name stated as the frame printed it can still
-ground. The loop hands the turn's dispatch the screen it planned on, its
+carries a target. A name as shown is the name as the model read it.
+`nameShownWith(mask)` in `src/loop/displayed-name.ts` returns the function
+ctrl takes as `nameAsShown`: `displayedName` with the run's mask, then
+safety's `escapeAppObservedDataMarkers`. The loop builds it once a step from
+the run's redactor and hands it to every dispatch and to the gate it reads
+for its record. The planner's in-turn gate builds it from
+`StepContext.observedTextMask`, the mask its observation was framed with,
+and a planner handed no mask gets the rewrite alone. If the name as stated
+and the decoded name both miss, a name copied from a masked screen can
+still ground. Two elements shown alike stay ambiguous and nothing is sent.
+The loop hands the turn's dispatch the screen it planned on, its
 stated targets, the id of the observation it planned on and a transform
 (`src/loop/input-transform.ts`), and records what `dispatch` returns. It calls
 `reportRefMiss` only for a failed result whose error holds one of the two
