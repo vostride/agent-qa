@@ -19,6 +19,7 @@ import { judgeConditions } from '../requested-conditions.js'
 import type { CitationSources } from '../requested-conditions.js'
 import type { VerificationResult } from '../types.js'
 import { VerificationResultSchema } from '../verifier.js'
+import { nameExamples } from './recording-model.js'
 
 const identity = (value: string) => value
 
@@ -245,6 +246,20 @@ describe('a dialog named by the verifier', () => {
     { label: 'opening marker', marker: APP_OBSERVED_DATA_OPEN },
     { label: 'closing marker', marker: APP_OBSERVED_DATA_CLOSE },
   ])('competing dialogs with the $label', ({ marker }) => {
+    it('masks the open-dialog reason in the spelling it prints in after quoting', () => {
+      const { name, declared } = nameExamples(marker)['only once quoted']
+      const redactor = new SecretRedactor(new SecretStore({ LABEL: declared }))
+      const mask = (text: string) => redactor.redactString(text)
+      const { judge } = dialogsInPrompt([name], 'web', mask)
+      const result = judge()
+      const dialog = result.evidence.openDialogs?.[0]
+      expect(dialog?.name === name).toBe(true)
+      expect(dialog?.account).toBe('unaccounted')
+      expect(result.pass).toBe(false)
+      expect.soft(result.reason.includes(mask(declared))).toBe(true)
+      expect.soft(result.reason.includes(declared)).toBe(false)
+    })
+
     it.each(['web', 'android', 'ios'] as const)(
       'accepts the requested %s dialog by the name masked before the frame',
       (platform) => {
