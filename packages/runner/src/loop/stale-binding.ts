@@ -1,6 +1,5 @@
 import {
   BINDING_LANES,
-  quotedName,
   webJson,
   type BindingLane,
   type BindingProposal,
@@ -8,6 +7,7 @@ import {
 } from '@vostride/agent-qa-ctrl'
 import { wrapAppObservedData } from '@vostride/agent-qa-safety'
 import { canonicalJson, type Action, type Ref } from '@vostride/agent-qa-schema'
+import { printedName } from './displayed-name.js'
 
 const ROW_LIMIT = 200
 
@@ -103,7 +103,7 @@ function observedLine(
   if (lane.element === undefined) return undefined
   const { role, name, row } = lane.element
   const inRow = row !== undefined ? `, in row ${webJson(mask(row).slice(0, ROW_LIMIT))}` : ''
-  return `${lane.lane} ${lane.ref}: ${mask(role)} ${quotedName(mask(name))}${inRow}`
+  return `${lane.lane} ${lane.ref}: ${mask(role)} ${printedName(name, mask)}${inRow}`
 }
 
 // Never under the failure heading: the same action on a proposed ref is a valid choice.
@@ -119,7 +119,7 @@ export function renderStaleBindingBlock(input: StaleBindingBlockInput): string {
     .filter((line): line is string => line !== undefined)
   if (observed.length > 0) {
     lines.push(several ? 'The elements as they were observed:' : 'The element as it was observed:')
-    lines.push(wrapAppObservedData(observed.join('\n')))
+    lines.push(wrapAppObservedData(mask(observed.join('\n'))))
   }
   lines.push(`Planned action: ${JSON.stringify(action)}`)
 

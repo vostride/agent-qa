@@ -100,9 +100,10 @@ as observed, collapses its line breaks with ctrl's `oneLineName` and
 masks it again. `printedName(name, mask)` quotes that with ctrl's
 `quotedName` and masks the result once more, so a name is masked in the
 spelling it prints in.
-The helper quotes the name on one line after any masking, whitespace
-collapse and name length limit the line applies. The stale-binding
-row goes through `webJson` after masking and cutting. The verifier's
+The step record's action line (`actionLine`), the `Action taken:` line
+(`verifierActionLine`) and the stale-binding element print `printedName`.
+The stale-binding row goes through `webJson` after masking and cutting,
+and the block's last mask follows. The verifier's
 `applyDialogGuard` in `src/loop/condition-guards.ts` settles accounts
 in three steps over all open dialogs. First, one literal account covers
 every dialog that bears that name. An unnamed dialog takes an empty name
