@@ -67,8 +67,9 @@ record. The loop supplies the run's redactor through `Verifier.verify`.
 `LLMVerifier.verify` passes it on as the trailing mask of
 `buildVerificationPrompt`, so both screens and the limits lines are masked
 before they are framed. The loop masks the record's other application
-text when recording it. The builder leaves those lines alone so a fill
-action keeps its template. The options of `judgeClaim` and `extractData`
+text when recording it. The builder masks an action line's target alone,
+so a fill action keeps its template, and leaves the record's other lines
+as they were recorded. The options of `judgeClaim` and `extractData`
 carry the mask the loop supplies from the run's redactor. In
 `src/loop/verifier.ts`, `observedScreen` masks the optional `URL:` line
 and the tree together before framing them under `Observed screen:`.
@@ -93,9 +94,12 @@ printed and for plain quotes from one string at a time.
 A plain quote that crosses from a name into the next string fails to
 match even when both strings appear on the same line.
 
-Outside the tree, the verifier's two action lines (`verifierActionLine`
-and `actionLine`), the control limits, the open-dialog reason, the
-stale-binding element and the blocker all use ctrl's `quotedName`.
+Outside the tree, an observed element's name comes from
+`src/loop/displayed-name.ts`. `displayedName(name, mask)` masks the name
+as observed, collapses its line breaks with ctrl's `oneLineName` and
+masks it again. `printedName(name, mask)` quotes that with ctrl's
+`quotedName` and masks the result once more, so a name is masked in the
+spelling it prints in.
 The helper quotes the name on one line after any masking, whitespace
 collapse and name length limit the line applies. The stale-binding
 row goes through `webJson` after masking and cutting. The verifier's

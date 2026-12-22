@@ -894,7 +894,7 @@ export function buildVerifierCitationSources(
   mask?: (value: string) => string,
 ): CitationSources {
   if (record !== undefined) {
-    const rendered = renderCitationRecord(record)
+    const rendered = renderCitationRecord(record, mask ?? asObserved)
     const shown = [rendered.actions, rendered.operationEvidence]
       .filter(Boolean)
       .map(escapeAppObservedDataMarkers)
@@ -956,7 +956,7 @@ function appendStepRecord(
   afterState: ScreenState,
   mask: (value: string) => string,
 ): void {
-  const rendered = renderStepRecord(record)
+  const rendered = renderStepRecord(record, mask)
   parts.push('')
   parts.push('Screen at the start of the step:')
   parts.push(framedScreen(truncateScreenState(record.startScreen), mask))
