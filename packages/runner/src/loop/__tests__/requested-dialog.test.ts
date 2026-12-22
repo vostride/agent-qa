@@ -159,6 +159,7 @@ describe('a dialog named by the verifier', () => {
     names: string[],
     platform: Platform = 'web',
     mask?: (value: string) => string,
+    earlierAccounts: VerificationResult['dialogs'] = [],
   ) {
     const screen = {
       platform,
@@ -190,6 +191,7 @@ describe('a dialog named by the verifier', () => {
       const quote = lines[names.length - 1][0]
       output.conditions[0].citations = [{ source: 'final-screen', quote }]
       output.dialogs = stated.map((name) => ({ name, account: 'requested', reasoning: 'scripted' }))
+      output.dialogs.unshift(...earlierAccounts)
       const judged = judgeConditions({
         stepText: step,
         output,
@@ -249,6 +251,62 @@ describe('a dialog named by the verifier', () => {
     const { space, LF, CRLF } = nameExamples(marker)
     const redactor = new SecretRedactor(SecretStore.fromEnvContent(`LABEL=${space.declared}`))
     const mask = (value: string) => redactor.redactString(value)
+    const literal = mask(space.name)
+    const encoded = `Open ${encodeURIComponent(space.declared)}`
+
+    it.each([
+      { count: 1, expected: ['unaccounted', 'requested', 'unaccounted'] },
+      { count: 2, expected: ['requested', 'requested', 'unaccounted'] },
+      { count: 3, expected: ['requested', 'requested', 'requested'] },
+    ])('assigns copied accounts among three names that mask alike (count $count)', (row) => {
+      const { count, expected } = row
+      const { printed, judge } = dialogsInPrompt([space.name, literal, encoded], 'web', mask)
+      expect(printed.every((name) => name === literal)).toBe(true)
+      const result = judge(...printed.slice(0, count))
+      expect(result.evidence.openDialogs?.map(({ account }) => account)).toEqual(expected)
+      expect(result.pass).toBe(count === 3)
+    })
+
+    it('folds case and spaces to find the stated name when two names mask alike', () => {
+      const { printed, judge } = dialogsInPrompt([space.name, literal], 'web', mask)
+      const result = judge(printed[0].toUpperCase().replaceAll(' ', '  '))
+      expect(result.evidence.openDialogs?.map(({ account }) => account)).toEqual([
+        'unaccounted', 'requested',
+      ])
+      expect(result.pass).toBe(false)
+    })
+
+    it('reserves an encoded name stated exactly when two names mask alike', () => {
+      const { judge } = dialogsInPrompt([space.name, encoded], 'web', mask)
+      const result = judge(encoded)
+      expect(result.evidence.openDialogs?.map(({ account }) => account)).toEqual([
+        'unaccounted', 'requested',
+      ])
+      expect(result.pass).toBe(false)
+    })
+
+    it('settles an exact name before an earlier fallback when two names mask alike', () => {
+      const { judge } = dialogsInPrompt([space.name, encoded], 'web', mask, [
+        { name: literal, account: 'unrelated', reasoning: 'Unrelated' },
+      ])
+      const result = judge(encoded)
+      expect(result.evidence.openDialogs?.map(({ account }) => account)).toEqual([
+        'unrelated', 'requested',
+      ])
+      expect(result.pass).toBe(true)
+    })
+
+    it('shares one account when two names mask alike and are equal once folded', () => {
+      const empty = new SecretRedactor(SecretStore.fromEnvContent(''))
+      const { judge } = dialogsInPrompt(['Open Help', 'OPEN   help'], 'web', (name) =>
+        empty.redactString(name),
+      )
+      const result = judge('Open Help')
+      expect(result.evidence.openDialogs?.map(({ account }) => account)).toEqual([
+        'requested', 'requested',
+      ])
+      expect(result.pass).toBe(true)
+    })
 
     for (const platform of ['web', 'android', 'ios'] as const) {
       function shownAlike(first: string) {

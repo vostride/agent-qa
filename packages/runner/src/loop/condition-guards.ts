@@ -83,7 +83,9 @@ export function openDialogsOn(elements: readonly ElementInfo[], platform: Platfo
 }
 
 /**
- * A literal account covers every dialog with that name. An unnamed dialog takes '' or its role.
+ * Compare under the mask, but share an account only among names equal before masking, with
+ * case and whitespace folded. Reserve exact names first, then give the remaining accounts
+ * to uncovered names in open order. An unnamed dialog takes '' or its role.
  * Next match decoded accounts against real names. Only accounts that name no dialog in either
  * spelling can match a name as the frame printed it. In these last two passes dialogs take
  * accounts in open order, one dialog per account.
@@ -96,15 +98,40 @@ export function applyDialogGuard(
   if (dialogs.length === 0) return []
   const fold = (value: string) => collapse(value).toLowerCase()
   const key = (value: string) => fold(mask(value))
-  const entries = accounts.map((account) => ({
-    account,
-    literal: key(typeof account.name === 'string' ? account.name : ''),
-  }))
-  const open = dialogs.map(({ name, role }) => {
+  const entries = accounts.map((account) => {
+    const stated = typeof account.name === 'string' ? account.name : ''
+    return { account, literal: key(stated), own: fold(stated) }
+  })
+  const groups = new Map<string, Map<string, DialogAccount | undefined>>()
+  const titles = dialogs.map(({ name, role }) => {
     const real = key(name)
-    const match = entries.find(({ literal }) =>
-      real === '' ? literal === '' || literal === role : literal === real,
-    )?.account
+    const own = fold(name)
+    if (real) {
+      let names = groups.get(real)
+      if (!names) {
+        names = new Map()
+        groups.set(real, names)
+      }
+      names.set(own, undefined)
+    }
+    return { name, role, real, own }
+  })
+  for (const [real, names] of groups) {
+    const fallbacks: DialogAccount[] = []
+    for (const { account, literal, own } of entries) {
+      if (literal !== real) continue
+      if (names.has(own) && !names.get(own)) names.set(own, account)
+      else fallbacks.push(account)
+    }
+    let next = 0
+    for (const [own, match] of names) {
+      if (!match) names.set(own, fallbacks[next++])
+    }
+  }
+  const open = titles.map(({ name, role, real, own }) => {
+    const match = real
+      ? groups.get(real)?.get(own)
+      : entries.find(({ literal }) => literal === '' || literal === role)?.account
     return { name, real, match }
   })
 

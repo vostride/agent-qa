@@ -122,8 +122,15 @@ name and a stale-binding row are cut at 200 characters before the quote.
 The stale-binding row goes through `webJson` after masking and cutting,
 and the block's last mask follows. The verifier's
 `applyDialogGuard` in `src/loop/condition-guards.ts` settles accounts
-in three steps over all open dialogs. First, one literal account covers
-every dialog that bears that name. An unnamed dialog takes an empty name
+in three steps over all open dialogs. First, each account is compared
+with each dialog's name, both masked and folded. Dialogs whose own names
+are equal once white space and case are folded share one account. Where
+one account fits several different names under the mask, it answers for
+the name it states as the application has it, folded and with no mask,
+and otherwise for the first of those names, in the order the dialogs are
+open, that has no account yet. Each other name needs an account of its
+own, and a second account with the same words can take the next name in
+this step. An unnamed dialog takes an empty name
 or its role word only here. Next the guard tries accounts that name no
 dialog as stated, decoding them with `decodedStatedName` and comparing
 them with the remaining real names. It passes its own folded key to the
