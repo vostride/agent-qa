@@ -633,9 +633,17 @@ export function asObserved(text: string): string {
   return text
 }
 
+export function framedText(text: string, mask: (value: string) => string): string {
+  return wrapAppObservedData(mask(text))
+}
+
+export function textAsFramed(text: string, mask: (value: string) => string): string {
+  return escapeAppObservedDataMarkers(mask(text))
+}
+
 export function framedScreen(text: string, mask: (value: string) => string): string {
   if (text.length === 0) return '(none)'
-  return wrapAppObservedData(mask(text))
+  return framedText(text, mask)
 }
 
 // The observation and the final instruction are the pinned pair; earlier messages may be trimmed.
@@ -904,16 +912,17 @@ export function buildVerifierCitationSources(
   record?: VerifierStepRecord,
   mask?: (value: string) => string,
 ): CitationSources {
+  const recordMask = mask ?? asObserved
   if (record !== undefined) {
-    const rendered = renderCitationRecord(record, mask ?? asObserved)
-    const shown = [rendered.actions, rendered.operationEvidence]
-      .filter(Boolean)
-      .map(escapeAppObservedDataMarkers)
-      .join('\n')
+    const rendered = renderCitationRecord(record, recordMask)
+    const shown = [
+      escapeAppObservedDataMarkers(rendered.actions),
+      rendered.operationEvidence && textAsFramed(rendered.operationEvidence, recordMask),
+    ].filter(Boolean).join('\n')
     return {
       'start-screen': screenSource(record.startScreen, mask),
       'final-screen': screenSource(
-        afterState, mask, renderControlLimits(afterState.elements, mask ?? asObserved),
+        afterState, mask, renderControlLimits(afterState.elements, recordMask),
       ),
       action: [shown, ...rendered.actionNames].filter(Boolean).map((text) => ({ text })),
       read: rendered.readParts,
@@ -922,8 +931,8 @@ export function buildVerifierCitationSources(
     }
   }
   const evidence = operationEvidence ? renderOperationEvidence(operationEvidence) : ''
-  const { line, name } = verifierActionLine(action, beforeState, mask ?? asObserved)
-  const shown = [line, escapeAppObservedDataMarkers(evidence)].filter(Boolean).join('\n')
+  const { line, name } = verifierActionLine(action, beforeState, recordMask)
+  const shown = [line, evidence && textAsFramed(evidence, recordMask)].filter(Boolean).join('\n')
   return {
     'start-screen': screenSource(beforeState, mask),
     'final-screen': screenSource(afterState, mask),
@@ -955,11 +964,16 @@ function bulkPredicateLine(predicate: string): string {
   return `Declared bulk-completion predicate: "${predicate}". Confirm this predicate holds against the AFTER state before agreeing the step is complete.`
 }
 
-function appendWrappedSection(parts: string[], heading: string, text: string): void {
+function appendWrappedSection(
+  parts: string[],
+  heading: string,
+  text: string,
+  mask: (value: string) => string,
+): void {
   if (text.length === 0) return
   parts.push('')
   parts.push(heading)
-  parts.push(wrapAppObservedData(text))
+  parts.push(framedText(text, mask))
 }
 
 // The whole step in place of the last action and the screens around it.
@@ -976,14 +990,16 @@ function appendStepRecord(
   parts.push('')
   parts.push('Actions in this step:')
   parts.push(rendered.actions.length > 0 ? wrapAppObservedData(rendered.actions) : '(none)')
-  appendWrappedSection(parts, 'Operation evidence (by action):', rendered.operationEvidence)
-  appendWrappedSection(parts, 'Values read in this step:', rendered.reads)
-  appendWrappedSection(parts, 'Carried from earlier steps in this test:', rendered.carried)
+  appendWrappedSection(parts, 'Operation evidence (by action):', rendered.operationEvidence, mask)
+  appendWrappedSection(parts, 'Values read in this step:', rendered.reads, asObserved)
+  appendWrappedSection(
+    parts, 'Carried from earlier steps in this test:', rendered.carried, asObserved,
+  )
   parts.push('')
   parts.push('Screen now (settled, after the last action):')
   parts.push(framedScreen(truncateScreenState(afterState), mask))
   const limits = renderControlLimits(afterState.elements, mask)
-  appendWrappedSection(parts, 'Controls with reported limits:', limits && mask(limits))
+  appendWrappedSection(parts, 'Controls with reported limits:', limits, mask)
 }
 
 // Only the per-call bytes; the stable prose lives in `buildVerifierStableTier()`.
@@ -1037,7 +1053,7 @@ export function buildVerificationPrompt(
   if (evidence.length > 0) {
     parts.push('')
     parts.push('Operation evidence from the actions taken in this step:')
-    parts.push(wrapAppObservedData(evidence))
+    parts.push(framedText(evidence, screenMask))
   }
 
   return parts.join('\n')

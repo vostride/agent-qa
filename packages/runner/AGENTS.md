@@ -74,9 +74,15 @@ record. The loop supplies the run's redactor through `Verifier.verify`.
 `buildVerificationPrompt`, so both screens and the limits lines are masked
 before they are framed. The loop masks the record's other application
 text when recording it. The builder masks an action line's target alone,
-so a fill action keeps its template, and leaves the record's other lines
-as they were recorded. The text of an `extractAI` read is masked once
-more after its values are joined. The options of `judgeClaim` and `extractData`
+so a fill action keeps its template. Every line of the record's operation
+evidence is masked whole, with the runner's own prefix, before its
+300-character cut, for the request and for its citation part alike, and
+the evidence section is masked once more as it is framed. The operation
+evidence in the planner's history is masked whole after it is rendered.
+So is the operation evidence of a request built without a record, and its
+citation part. The reads and the carried lines stay as they were recorded.
+The text of an `extractAI` read is masked once more after its values are
+joined. The options of `judgeClaim` and `extractData`
 carry the mask the loop supplies from the run's redactor. In
 `src/loop/verifier.ts`, `observedScreen` masks the optional `URL:` line
 and the tree together before framing them under `Observed screen:`.
