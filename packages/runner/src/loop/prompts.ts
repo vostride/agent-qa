@@ -912,7 +912,9 @@ export function buildVerifierCitationSources(
       .join('\n')
     return {
       'start-screen': screenSource(record.startScreen, mask),
-      'final-screen': screenSource(afterState, mask, renderControlLimits(afterState.elements)),
+      'final-screen': screenSource(
+        afterState, mask, renderControlLimits(afterState.elements, mask ?? asObserved),
+      ),
       action: [shown, ...rendered.actionNames].filter(Boolean).map((text) => ({ text })),
       read: rendered.readParts,
       carried: rendered.carriedParts,
@@ -980,7 +982,7 @@ function appendStepRecord(
   parts.push('')
   parts.push('Screen now (settled, after the last action):')
   parts.push(framedScreen(truncateScreenState(afterState), mask))
-  const limits = renderControlLimits(afterState.elements)
+  const limits = renderControlLimits(afterState.elements, mask)
   appendWrappedSection(parts, 'Controls with reported limits:', limits && mask(limits))
 }
 

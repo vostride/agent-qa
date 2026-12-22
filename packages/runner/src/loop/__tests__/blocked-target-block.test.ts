@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
+import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
+import {
+  APP_OBSERVED_DATA_CLOSE,
+  APP_OBSERVED_DATA_OPEN,
+  escapeAppObservedDataMarkers,
+} from '@vostride/agent-qa-safety'
 import type { BlockedTargetMeta, BlockedTargetReason, ScreenState } from '@vostride/agent-qa-schema'
 
 import { renderBlockedTargetBlock, renderOutcomeUnknownBlock } from '../blocked-target.js'
@@ -38,6 +43,29 @@ function makeScreen(): ScreenState {
     metadata: { coordSpace: 'viewport', viewportWidth: 390, viewportHeight: 844 },
   })
 }
+
+describe.each([
+  ['opening', APP_OBSERVED_DATA_OPEN],
+  ['closing', APP_OBSERVED_DATA_CLOSE],
+])('a blocker with the %s marker', (_, marker) => {
+  function checkLine(role: string, name: string, declared: string) {
+    const redactor = new SecretRedactor(new SecretStore({ LABEL: declared }))
+    const mask = (text: string) => redactor.redactString(text)
+    const lines = block('covered', { blocker: { role, name } }, mask).split('\n')
+    const line = lines[lines.indexOf(APP_OBSERVED_DATA_OPEN) + 1]
+    expect.soft(line.includes(mask(declared))).toBe(true)
+    expect.soft(line.includes(escapeAppObservedDataMarkers(declared))).toBe(false)
+  }
+
+  it('masks the folded role in the spelling it prints in', () => {
+    checkLine('covering\tdialog', `Confirm ${marker}`, 'covering dialog')
+  })
+
+  it('masks the joined role and name in the spelling it prints in', () => {
+    const name = `Confirm ${marker}`
+    checkLine('dialog', name, `dialog "${name}"`)
+  })
+})
 
 describe('what the planner is told after a blocked target', () => {
   it('says a hidden element is hidden and nothing else', () => {

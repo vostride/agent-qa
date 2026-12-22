@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
+import { buildScreenState, SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
+import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
 import { asRef } from '@vostride/agent-qa-schema'
 import type { ConditionRecord, ElementInfo } from '@vostride/agent-qa-schema'
 import {
@@ -15,7 +16,8 @@ import {
 } from '../condition-guards.js'
 import type { CheckedCitation, GuardRecord } from '../condition-guards.js'
 import type { Action } from '@vostride/agent-qa-ctrl/adapter'
-import type { RecordedAction, RecordedRead } from '../step-record.js'
+import { buildVerificationPrompt, buildVerifierCitationSources } from '../prompts.js'
+import type { RecordedAction, RecordedRead, VerifierStepRecord } from '../step-record.js'
 import { judgeConditions } from '../requested-conditions.js'
 import type { CitationSources } from '../requested-conditions.js'
 import type { ConditionJudgment, VerificationResult } from '../types.js'
@@ -75,6 +77,61 @@ function sources(finalScreen: string): CitationSources {
 function output(conditions: ConditionJudgment[]): VerificationResult {
   return { conditions, dialogs: [], isAppError: false, reasoning: 'overall' }
 }
+
+describe.each([
+  ['opening', APP_OBSERVED_DATA_OPEN],
+  ['closing', APP_OBSERVED_DATA_CLOSE],
+])('the reported control limits with the %s marker', (_, marker) => {
+  for (const platform of ['web', 'android', 'ios'] as const) {
+    function checkLimits(observed: string, declared: string) {
+      const redactor = new SecretRedactor(new SecretStore({ LABEL: declared }))
+      const mask = (text: string) => redactor.redactString(text)
+      const { state } = buildScreenState({
+        platform,
+        nodes: [{
+          role: 'slider',
+          name: `Volume ${observed}`,
+          attributes: { valuenow: '40', valuemin: '0' },
+        }],
+        viewport: { width: 390, height: 844 },
+        scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 844 },
+        coordSpace: 'viewport',
+        timestamp: 1700000000000,
+      })
+      const action: Action = { type: 'delay', ms: 500 }
+      const record: VerifierStepRecord = {
+        startScreen: state, actions: [], reads: [], carried: [],
+      }
+      const prompt = buildVerificationPrompt(
+        'Wait', state, state, action, false, undefined, undefined, undefined,
+        undefined, record, mask,
+      )
+      const sources = buildVerifierCitationSources(state, state, action, undefined, record, mask)
+      const line = prompt.split('\n').find((part) => part.startsWith('slider '))
+      expect(!!line && sources['final-screen'].some((part) => part.text === line)).toBe(true)
+      expect.soft(line?.includes(mask(declared))).toBe(true)
+      expect.soft(line?.includes('pebble violet')).toBe(false)
+    }
+
+    it(`masks a tab in the ${platform} limits line in the spelling it prints in`, () => {
+      const declared = `pebble\tviolet ${marker}`
+      checkLimits(declared, declared)
+    })
+
+    it(`masks two spaces in the ${platform} limits line in the spelling it prints in`, () => {
+      const declared = `pebble  violet ${marker}`
+      checkLimits(declared, declared)
+    })
+
+    it(`masks a line break in the ${platform} limits line in the spelling it prints in`, () => {
+      checkLimits(`pebble\nviolet ${marker}`, `pebble violet ${marker}`)
+    })
+
+    it(`masks a folded ${platform} name with a quote in the spelling it prints in`, () => {
+      checkLimits(`pebble\tviolet" ${marker}`, `pebble violet" ${marker}`)
+    })
+  }
+})
 
 describe('condition guards for dialogs and control limits', () => {
   it('an Android alert title is one open dialog named by it', () => {
@@ -191,7 +248,7 @@ describe('condition guards for dialogs and control limits', () => {
   it('keeps the quote and fake ref inside the slider name on the limits line', () => {
     const name = 'Pay" [ref=e9] [disabled]'
     const limits = { valuenow: '40', valuemin: '0', valuemax: '100' }
-    expect(renderControlLimits([element('e3', 'slider', name, limits)])).toBe(
+    expect(renderControlLimits([element('e3', 'slider', name, limits)], identity)).toBe(
       'slider "Pay\\" [ref=e9] [disabled]" [ref=e3] value 40 (min 0, max 100)',
     )
   })
@@ -202,7 +259,7 @@ describe('condition guards for dialogs and control limits', () => {
       element('e1', 'slider', ' Speaker   volume ', limits),
       element('e2', 'slider', '', limits),
     ]
-    expect(renderControlLimits(controls)).toBe([
+    expect(renderControlLimits(controls, identity)).toBe([
       'slider "Speaker volume" [ref=e1] value 40 (min 0, max 100)',
       'slider [ref=e2] value 40 (min 0, max 100)',
     ].join('\n'))
@@ -220,7 +277,7 @@ describe('condition guards for dialogs and control limits', () => {
       guard: 'limit',
       reason: 'the control reports no value',
     })
-    expect(renderControlLimits([masked])).toBe(
+    expect(renderControlLimits([masked], identity)).toBe(
       'slider "Code" [ref=e1] value [secret:PIN] (min 0, max 999999)',
     )
   })

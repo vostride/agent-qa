@@ -102,6 +102,13 @@ masks it again. `printedName(name, mask)` quotes that with ctrl's
 spelling it prints in.
 The step record's action line (`actionLine`), the `Action taken:` line
 (`verifierActionLine`) and the stale-binding element print `printedName`.
+The control limits and the blocker fold the displayed name as before,
+then quote it and mask it again. A framed text that holds none of the
+planner's arguments is masked whole just before its frame, whether it
+holds the stale-binding element lines, the blocker line or the limits
+lines. A cut is made on text already masked in the spelling it is cut in.
+The 300-character limit applies to the whole action line. A blocker's
+name and a stale-binding row are cut at 200 characters before the quote.
 The stale-binding row goes through `webJson` after masking and cutting,
 and the block's last mask follows. The verifier's
 `applyDialogGuard` in `src/loop/condition-guards.ts` settles accounts

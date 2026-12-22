@@ -17,6 +17,7 @@ import {
 } from '@vostride/agent-qa-ctrl'
 import { escapeAppObservedDataMarkers } from '@vostride/agent-qa-safety'
 import type { Action } from '@vostride/agent-qa-schema'
+import { displayedName } from './displayed-name.js'
 import { recordedText } from './recorded-text.js'
 import { readLine, type RecordedAction, type RecordedRead } from './step-record.js'
 import type { ConditionJudgment, DialogAccount } from './types.js'
@@ -211,7 +212,10 @@ export function applyLimitGuard(
  * Each control on the final screen that reports a minimum or maximum gets one line.
  * Its name, when present, prints as a JSON string between the role and the ref.
  */
-export function renderControlLimits(elements: readonly ElementInfo[]): string {
+export function renderControlLimits(
+  elements: readonly ElementInfo[],
+  mask: (value: string) => string,
+): string {
   const lines: string[] = []
   for (const element of elements) {
     const { valuenow, valuemin, valuemax } = element.attributes
@@ -220,7 +224,7 @@ export function renderControlLimits(elements: readonly ElementInfo[]): string {
       ...(valuemin !== undefined ? [`min ${valuemin}`] : []),
       ...(valuemax !== undefined ? [`max ${valuemax}`] : []),
     ].join(', ')
-    const name = element.name ? ` ${quotedName(collapse(element.name))}` : ''
+    const name = element.name ? ` ${quotedName(collapse(displayedName(element.name, mask)))}` : ''
     lines.push(
       `${element.role}${name} [ref=${element.ref}] value ${valuenow ?? 'not reported'} (${limits})`,
     )

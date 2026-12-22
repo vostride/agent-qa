@@ -1,6 +1,7 @@
 import { APP_TEXT_CAP, BLOCKER_ROLE_CAP, quotedName } from '@vostride/agent-qa-ctrl'
 import { wrapAppObservedData } from '@vostride/agent-qa-safety'
 import type { BlockedTargetMeta, BlockedTargetReason } from '@vostride/agent-qa-schema'
+import { displayedName } from './displayed-name.js'
 
 export interface BlockedTargetBlockInput {
   subActionNumber: number
@@ -38,8 +39,8 @@ function blockerHeading(reason: BlockedTargetReason): string | undefined {
   return undefined
 }
 
-function oneLine(text: string, mask: (value: string) => string): string {
-  return mask(text).replace(/\s+/g, ' ').trim()
+function oneLine(text: string): string {
+  return text.replace(/\s+/g, ' ').trim()
 }
 
 function blockerLine(
@@ -47,10 +48,10 @@ function blockerLine(
   mask: (value: string) => string,
 ): string | undefined {
   const role = blocker.role !== undefined
-    ? oneLine(blocker.role, mask).slice(0, BLOCKER_ROLE_CAP)
+    ? mask(oneLine(mask(blocker.role))).slice(0, BLOCKER_ROLE_CAP)
     : ''
   const name = blocker.name !== undefined
-    ? quotedName(oneLine(blocker.name, mask).slice(0, APP_TEXT_CAP))
+    ? quotedName(mask(oneLine(displayedName(blocker.name, mask))).slice(0, APP_TEXT_CAP))
     : ''
   const line = [role, name].filter((part) => part.length > 0).join(' ')
   return line.length > 0 ? line : undefined
@@ -68,7 +69,7 @@ export function renderBlockedTargetBlock(input: BlockedTargetBlockInput): string
   const line = blocker !== undefined ? blockerLine(blocker, mask) : undefined
   if (heading !== undefined && line !== undefined) {
     lines.push(heading)
-    lines.push(wrapAppObservedData(line))
+    lines.push(wrapAppObservedData(mask(line)))
   }
   if (scrolled === true) lines.push('The page was scrolled to bring the element into view.')
   return lines.join('\n')
