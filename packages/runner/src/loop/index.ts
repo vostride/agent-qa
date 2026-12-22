@@ -52,7 +52,7 @@ import type {
   Viewport,
   WorkingMemoryEntry,
 } from '@vostride/agent-qa-schema'
-import { escapeAppObservedDataMarkers, wrapAppObservedData } from '@vostride/agent-qa-safety'
+import { wrapAppObservedData } from '@vostride/agent-qa-safety'
 import type { Action } from '@vostride/agent-qa-schema'
 import type { ActionResult } from '@vostride/agent-qa-ctrl'
 import type { StepResult, StepTrace, SubActionTrace, TokenUsage } from '../result.js'
@@ -118,6 +118,7 @@ import {
   type ConditionGuardFacts,
 } from './requested-conditions.js'
 import type { SavedFile } from './condition-guards.js'
+import { nameShownWith } from './displayed-name.js'
 import { recordedText } from './recorded-text.js'
 import {
   StepRecordAccumulator,
@@ -273,10 +274,11 @@ async function runStep(
   // Everything the step did and read, for the verifier; never the planner's reasoning.
   const stepRecord = new StepRecordAccumulator()
   const recordMask = (value: string) => redactSecretValue(value, ports.secretRedactor)
+  const nameAsShown = nameShownWith(recordMask)
   context.observedTextMask = recordMask
   const dispatchContext: CtrlDispatchContext = {
     decidedBy: 'agent-qa-loop',
-    nameAsShown: escapeAppObservedDataMarkers,
+    nameAsShown,
     deadline,
     signal: ports.abortSignal,
     secretStore: ports.secretStore,
@@ -1333,7 +1335,7 @@ async function runStep(
     let gateAttempts: GroundingAttempt[] | undefined = rawPlan.groundingAttempts
     let residualStatedTargets: StatedTargets | undefined
     if (cached) {
-      const read = groundForRecord(normalizedAction, screenState)
+      const read = groundForRecord(normalizedAction, screenState, nameAsShown)
       if (read !== undefined) gateAttempts = read.attempts
     } else if (
       !procedureReplayed
@@ -1341,7 +1343,7 @@ async function runStep(
       && carriesStatedTarget(normalizedAction)
     ) {
       // An out-of-turn plan with a target is recorded as the action it grounds to.
-      const read = groundForRecord(normalizedAction, screenState)
+      const read = groundForRecord(normalizedAction, screenState, nameAsShown)
       if (read !== undefined) {
         normalizedAction = read.action as unknown as Action
         action = redactSecretValue(normalizedAction, ports.secretRedactor)
@@ -2989,12 +2991,16 @@ function carriesStatedTarget(action: Action): boolean {
 }
 
 // Builds the loop's record and decides nothing: dispatch runs the gate that refuses.
-function groundForRecord(action: Action, screenState: ScreenState) {
+function groundForRecord(
+  action: Action,
+  screenState: ScreenState,
+  nameAsShown: (name: string) => string,
+) {
   const gate = groundActionPlan({
     toolName: action.type,
     action: action as unknown as Record<string, unknown>,
     screenState,
-    options: { nameAsShown: escapeAppObservedDataMarkers },
+    options: { nameAsShown },
   })
   return gate.ok ? gate : undefined
 }

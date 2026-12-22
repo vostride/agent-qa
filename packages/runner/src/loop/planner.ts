@@ -9,7 +9,14 @@ import type {
 } from '@vostride/agent-qa-schema'
 import type { Planner, PlanResult, StepContext } from './types.js'
 import type { LoopScopedLogger, TokenAccounting } from './ports.js'
-import { buildSystemPrompt, buildContextTier, buildVolatileTier, composeTurnMessages } from './prompts.js'
+import { nameShownWith } from './displayed-name.js'
+import {
+  asObserved,
+  buildSystemPrompt,
+  buildContextTier,
+  buildVolatileTier,
+  composeTurnMessages,
+} from './prompts.js'
 import { buildTools, defaultRegistry } from '../tools/index.js'
 import {
   executePlanningTurn,
@@ -20,7 +27,6 @@ import {
 } from './planning-turn.js'
 import { executeClampedCall, type ClampedCallResult } from './clamp.js'
 import { groundActionPlan } from '@vostride/agent-qa-ctrl'
-import { escapeAppObservedDataMarkers } from '@vostride/agent-qa-safety'
 
 // Appended to the current instruction when the screenshot send fails, so the retried turn
 // falls back to the accessibility tree.
@@ -173,7 +179,7 @@ export class LLMPlanner implements Planner {
         toolName,
         action: parsed.action,
         screenState,
-        options: { nameAsShown: escapeAppObservedDataMarkers },
+        options: { nameAsShown: nameShownWith(turnContext.observedTextMask ?? asObserved) },
       })
       if (gate.ok) {
         return {
