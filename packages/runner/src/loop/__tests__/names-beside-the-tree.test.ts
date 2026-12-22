@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { buildScreenState, quotedName, SecretRedactor, SecretStore } from '@vostride/agent-qa-ctrl'
+import type { ActionResult } from '@vostride/agent-qa-ctrl/adapter'
 import {
   APP_OBSERVED_DATA_CLOSE,
   APP_OBSERVED_DATA_OPEN,
   escapeAppObservedDataMarkers,
 } from '@vostride/agent-qa-safety'
-import type { Action, Platform } from '@vostride/agent-qa-schema'
+import type { Action, Platform, ScreenState } from '@vostride/agent-qa-schema'
 import { metVerification } from '../../testing/condition-verdicts.js'
+import { defaultRegistry } from '../../tools/index.js'
 import { displayedName } from '../displayed-name.js'
 import { executeStep } from '../index.js'
 import { LLMPlanner } from '../planner.js'
@@ -21,19 +23,133 @@ import {
 } from './loop-harness.js'
 import { nameExamples, recordingModel } from './recording-model.js'
 
-function screen(platform: Platform, role: string, name: string) {
+function screen(platform: Platform, role: string, ...names: string[]) {
   const attributes = platform === 'android' && role === 'text'
     ? { 'resource-id': 'android:id/alertTitle' }
     : undefined
   return buildScreenState({
     platform,
-    nodes: [{ role, name, attributes, bounds: { x: 12, y: 12, width: 190, height: 38 } }],
+    nodes: names.map((name, index) => ({
+      role, name, attributes, bounds: { x: 12, y: 12 + index * 50, width: 190, height: 38 },
+    })),
     viewport: { width: 390, height: 840 },
     coordSpace: 'viewport',
     timestamp: 1700000000000,
     scroll: { offsetX: 0, offsetY: 0, contentWidth: 390, contentHeight: 840 },
   }).state
 }
+
+async function recordRetry(
+  platform: Platform,
+  declared: string,
+  buttons: ScreenState,
+  toolName: string,
+  refs: { ref: string } | { fromRef: string; toRef: string },
+  failure: ActionResult,
+) {
+  const secretRedactor = new SecretRedactor(SecretStore.fromEnvContent(`LABEL=${declared}`))
+  const mask = (text: string) => secretRedactor.redactString(text)
+  const step = 'Select the details'
+  const fresh = screen(platform, 'button', ...buttons.elements.map(({ name }) => name))
+  const done = screen(platform, 'button', 'Done')
+  let turns = 0
+  let retry = ''
+  let verification = ''
+  const plan = recordingModel(mask, (text) => {
+    if (++turns === 2) retry = text
+    return {
+      type: 'tool-call',
+      toolCallId: `select-${turns}`,
+      toolName,
+      input: JSON.stringify({
+        ...refs,
+        reasoning: 'Select the item',
+        confidence: 0.95,
+        stepComplete: true,
+        doesActionAdvanceUsTowardsGoal: true,
+      }),
+    }
+  })
+  const verify = recordingModel(mask, (text) => {
+    verification = text
+    return { type: 'text', text: JSON.stringify(metVerification({ step, after: done })) }
+  })
+  const adapter = makeAdapter({
+    observeResults: [buttons, fresh, done],
+    executeResults: [failure, { success: true }],
+  })
+  const ports = makeLoopPorts({
+    adapter: { ...adapter, platform },
+    planner: new LLMPlanner(plan, platform, undefined, undefined, makeFakeTokenAccounting()),
+    verifier: new LLMVerifier(verify, makeFakeTokenAccounting()),
+    secretRedactor,
+    plannerConfig: { maxActions: 3, maxPlanningTurns: 3, previousStepCount: 0 },
+    settlePolicy: { maxPolls: 0, planIntervalMs: 0, verifyIntervalMs: 0 },
+  })
+  await executeStep(step, ports, makeStepContext({ stepInstruction: step }))
+  expect(retry.length > 0 && verification.length > 0).toBe(true)
+  return { retry, verification, replacement: mask(declared) }
+}
+
+function staleBinding(platform: Platform, ref: string): ActionResult {
+  return platform === 'web'
+    ? {
+        success: false,
+        error: 'Binding lost',
+        metadata: { binding: { outcome: 'binding-lost', ref, inputSent: false } },
+      }
+    : { success: false, error: `Unknown ref "${ref}"` }
+}
+
+describe.each([
+  ['opening', APP_OBSERVED_DATA_OPEN],
+  ['closing', APP_OBSERVED_DATA_CLOSE],
+])('a stale ref with the %s marker', (_, marker) => {
+  const examples = nameExamples(marker)
+  const unrelated = { name: examples.space.name, declared: 'other words' }
+  for (const platform of ['web', 'android', 'ios'] as const) {
+    for (const [input, { name, declared }] of Object.entries({ ...examples, unrelated })) {
+      it(`shows the stale name beside the tree on ${platform} with ${input}`, async () => {
+        const button = screen(platform, 'button', name)
+        const ref = button.elements[0].ref!
+        const tool = platform === 'web' ? 'web_click' : 'mobile_tap'
+        const { retry, verification, replacement } = await recordRetry(
+          platform, declared, button, tool, { ref }, staleBinding(platform, ref),
+        )
+        const prefix = `ref ${ref}: button `
+        const line = retry.split('\n').find((part) => part.startsWith(prefix))
+        const tree = retry.match(/^- button (".*") \[ref=/m)?.[1]
+        const start = verification.match(/^- button (".*") \[ref=/m)?.[1]
+        const action = verification.match(/^1\. (?:tap|click) .* \(button (".*")\) →/m)?.[1]
+        expect(!!start && start === action).toBe(true)
+        expect.soft(!!tree && line === prefix + tree).toBe(true)
+        if (input === 'unrelated') {
+          expect(line === prefix + escapeAppObservedDataMarkers(quotedName(name))).toBe(true)
+        } else {
+          expect.soft(line?.includes(replacement)).toBe(true)
+          expect.soft(line?.includes(escapeAppObservedDataMarkers(declared))).toBe(false)
+        }
+      })
+    }
+
+    const drag = defaultRegistry.getForPlatform(platform).find((tool) => tool.type === 'drag')
+    if (!drag) continue
+    it(`masks both stale drag names beside the tree on ${platform}`, async () => {
+      const { name, declared } = examples.LF
+      const buttons = screen(platform, 'button', name, `Drop ${name}`)
+      const fromRef = buttons.elements[0].ref!
+      const toRef = buttons.elements[1].ref!
+      const { retry, replacement } = await recordRetry(
+        platform, declared, buttons, drag.id, { fromRef, toRef }, staleBinding(platform, toRef),
+      )
+      for (const [lane, ref] of Object.entries({ fromRef, toRef })) {
+        const line = retry.split('\n').find((part) => part.startsWith(`${lane} ${ref}: button `))
+        expect.soft(line?.includes(replacement)).toBe(true)
+        expect.soft(line?.includes(escapeAppObservedDataMarkers(declared))).toBe(false)
+      }
+    })
+  }
+})
 
 async function checkAction(
   platform: Platform,

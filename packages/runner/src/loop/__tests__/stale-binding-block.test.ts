@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import type { ModelMessage } from 'ai'
 
-import type { BindingProposal, CtrlStaleRefCause } from '@vostride/agent-qa-ctrl'
-import { APP_OBSERVED_DATA_CLOSE, APP_OBSERVED_DATA_OPEN } from '@vostride/agent-qa-safety'
+import {
+  SecretRedactor,
+  SecretStore,
+  type BindingProposal,
+  type CtrlStaleRefCause,
+} from '@vostride/agent-qa-ctrl'
+import {
+  APP_OBSERVED_DATA_CLOSE,
+  APP_OBSERVED_DATA_OPEN,
+  escapeAppObservedDataMarkers,
+} from '@vostride/agent-qa-safety'
 import { asRef, type Action, type ScreenState } from '@vostride/agent-qa-schema'
 
 import { composeTurnMessages } from '../prompts.js'
@@ -49,6 +58,28 @@ function observedButton(name: string, row: string, mask = unmasked): string[] {
   const open = lines.indexOf(APP_OBSERVED_DATA_OPEN)
   return lines.slice(open, lines.indexOf(APP_OBSERVED_DATA_CLOSE) + 1)
 }
+
+describe.each([
+  ['opening', APP_OBSERVED_DATA_OPEN],
+  ['closing', APP_OBSERVED_DATA_CLOSE],
+])('a stale element with the %s marker', (_, marker) => {
+  function checkLine(name: string, row: string, declared: string) {
+    const redactor = new SecretRedactor(SecretStore.fromEnvContent(`LABEL=${declared}`))
+    const mask = (text: string) => redactor.redactString(text)
+    const line = observedButton(name, row, mask)[1]
+    expect.soft(line.includes(mask(declared))).toBe(true)
+    expect.soft(line.includes(escapeAppObservedDataMarkers(declared))).toBe(false)
+  }
+
+  it('masks the joined role and name in the spelling it prints in', () => {
+    const name = `Open ${marker} details`
+    checkLine(name, 'Order', `button "${name}"`)
+  })
+
+  it('masks a quoted row in the spelling it prints in', () => {
+    checkLine('Open', `Order" ${marker} details`, `Order\\" ${marker} details`)
+  })
+})
 
 const head = [
   'THE TARGET CHANGED BEFORE THE ACTION WAS SENT. Nothing was sent.',
