@@ -347,7 +347,7 @@ export function applyNarrowedGuard(
       for (let j = 0; j < k; j++) {
         if (readPassed(reads[j]) !== false) continue
         if (!asksForLess(reads[j], later, stepRecord.actions)) continue
-        const earlier = recordedText(readLine(reads[j]), mask)
+        const earlier = recordedText(readLine(reads[j], mask), mask)
         const why = `an earlier check asking for more failed: ${earlier}`
         return demote(record, 'not-met', 'narrowed', why, mask)
       }

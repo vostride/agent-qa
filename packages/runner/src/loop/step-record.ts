@@ -2,12 +2,12 @@
 import type { InputEvidence, OperationEvidence, ScreenState } from '@vostride/agent-qa-schema'
 import type { Action } from '@vostride/agent-qa-schema'
 import { quotedName } from '@vostride/agent-qa-ctrl'
-import { escapeAppObservedDataMarkers } from '@vostride/agent-qa-safety'
 import { displayedName, printedName } from './displayed-name.js'
 import {
   asObserved,
   renderInputEvidence,
   renderOperationEvidence,
+  textAsFramed,
   verifierActionDescription,
 } from './prompts.js'
 import type { SourcePart } from './source-parts.js'
@@ -145,7 +145,7 @@ interface RecordView {
   describe: (action: Action) => string
   /** Whether an action's error text is shown (an error echoes the planner's arguments). */
   showsError: (action: Action) => boolean
-  read: (read: RecordedRead) => string
+  read: (read: RecordedRead, mask: (value: string) => string) => string
   actionNames?: string[]
   readParts?: SourcePart[]
   carriedParts?: SourcePart[]
@@ -269,15 +269,15 @@ function actionLines(
 }
 
 // The verifier's line before framing, also used in the reason for a narrowed assertion.
-export function readLine(read: RecordedRead): string {
-  return capLine(`read ${read.index}: ${read.kind} ${read.text}`)
+export function readLine(read: RecordedRead, mask: (value: string) => string = asObserved): string {
+  return capLine(mask(`read ${read.index}: ${read.kind} ${read.text}`))
 }
 
 // Only an expected value the read itself shows (a passed equals or contains) is observed text.
 const OBSERVED_EXPECTED_OPS: ReadonlySet<string> = new Set(['equals', 'contains'])
 
 // Remove the planner's expectation or claim before applying the frame's marker rewrite.
-function citationReadLine(read: RecordedRead): string {
+function citationReadLine(read: RecordedRead, mask: (value: string) => string): string {
   if (read.kind === 'assertValue' && read.assert?.expected !== undefined) {
     const { source, op, expected, passed } = read.assert
     if (!(passed && OBSERVED_EXPECTED_OPS.has(op))) {
@@ -285,18 +285,18 @@ function citationReadLine(read: RecordedRead): string {
       const text = read.text.startsWith(asked)
         ? `${source} ${op}${read.text.slice(asked.length)}`
         : `${source} ${op}: ${passed ? 'passed' : 'failed'}`
-      return readLine({ ...read, text })
+      return readLine({ ...read, text }, mask)
     }
   }
   // The judge's rationale is model prose that often restates the claim, not observed text.
   if (read.kind === 'assertAI' && read.judged === false) {
-    return readLine({ ...read, text: 'judged false' })
+    return readLine({ ...read, text: 'judged false' }, mask)
   }
-  return readLine(read)
+  return readLine(read, mask)
 }
 
-function citedReadLine(read: RecordedRead): string {
-  return escapeAppObservedDataMarkers(citationReadLine(read))
+function citedReadLine(read: RecordedRead, mask: (value: string) => string): string {
+  return textAsFramed(citationReadLine(read, mask), mask)
 }
 
 /** The record as the verifier turn shows it, one string per part. */
@@ -327,11 +327,11 @@ function renderRecord(
   mask: (value: string) => string,
 ): RenderedStepRecord {
   const evidence = record.actions.flatMap((entry) => evidenceLines(entry, mask))
-  const allReads = record.reads.map(view.read)
+  const allReads = record.reads.map((read) => view.read(read, mask))
   const reads = capList(allReads, 'reads')
   const carried = capList(
-    record.carried.map((line) =>
-      capLine(`carried from step ${line.stepNumber}, action ${line.actionIndex}: ${line.text}`),
+    record.carried.map(({ stepNumber, actionIndex, text }) =>
+      capLine(mask(`carried from step ${stepNumber}, action ${actionIndex}: ${text}`)),
     ),
     'carried items',
   )
@@ -343,7 +343,7 @@ function renderRecord(
       view.unshownReadParts.push({ text: allReads[read], read })
     }
   }
-  view.carriedParts?.push(...carried.map((line) => ({ text: escapeAppObservedDataMarkers(line) })))
+  view.carriedParts?.push(...carried.map((line) => ({ text: textAsFramed(line, mask) })))
   return {
     actions: actionLines(record.actions, view, mask).join('\n'),
     operationEvidence: capList(evidence, 'operation evidence lines').join('\n'),

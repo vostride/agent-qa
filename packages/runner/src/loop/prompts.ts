@@ -993,10 +993,8 @@ function appendStepRecord(
   // Each target is masked as one piece. Masking the whole line would rewrite a fill's template.
   parts.push(rendered.actions.length > 0 ? framedText(rendered.actions, asObserved) : '(none)')
   appendWrappedSection(parts, 'Operation evidence (by action):', rendered.operationEvidence, mask)
-  appendWrappedSection(parts, 'Values read in this step:', rendered.reads, asObserved)
-  appendWrappedSection(
-    parts, 'Carried from earlier steps in this test:', rendered.carried, asObserved,
-  )
+  appendWrappedSection(parts, 'Values read in this step:', rendered.reads, mask)
+  appendWrappedSection(parts, 'Carried from earlier steps in this test:', rendered.carried, mask)
   parts.push('')
   parts.push('Screen now (settled, after the last action):')
   parts.push(framedScreen(truncateScreenState(afterState), mask))
