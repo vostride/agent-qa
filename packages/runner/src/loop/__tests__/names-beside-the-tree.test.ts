@@ -5,10 +5,13 @@ import {
   APP_OBSERVED_DATA_OPEN,
   escapeAppObservedDataMarkers,
 } from '@vostride/agent-qa-safety'
-import type { Platform } from '@vostride/agent-qa-schema'
+import type { Action, Platform } from '@vostride/agent-qa-schema'
 import { metVerification } from '../../testing/condition-verdicts.js'
+import { displayedName } from '../displayed-name.js'
 import { executeStep } from '../index.js'
 import { LLMPlanner } from '../planner.js'
+import { buildVerificationPrompt, buildVerifierCitationSources } from '../prompts.js'
+import { RECORD_LINE_CHAR_CAP, type VerifierStepRecord } from '../step-record.js'
 import { LLMVerifier } from '../verifier.js'
 import {
   makeAdapter,
@@ -126,4 +129,114 @@ describe.each([
       await checkAction(platform, { name: space.name, declared: 'other words' }, true)
     })
   }
+})
+
+describe.each([
+  ['opening', APP_OBSERVED_DATA_OPEN],
+  ['closing', APP_OBSERVED_DATA_CLOSE],
+])('the verifier builders with the %s marker', (_, marker) => {
+  const { space, LF, 'only once quoted': quoted } = nameExamples(marker)
+
+  function build(
+    { name, declared }: { name: string; declared: string },
+    options: { fill?: string; record?: boolean; noMask?: boolean } = {},
+  ) {
+    const redactor = new SecretRedactor(SecretStore.fromEnvContent(`LABEL=${declared}`))
+    const mask = (text: string) => redactor.redactString(text)
+    const role = options.fill === undefined ? 'button' : 'textbox'
+    const state = screen('web', role, name)
+    const ref = state.elements[0].ref!
+    const action: Action = options.fill === undefined
+      ? { type: 'click', ref }
+      : { type: 'fill', ref, text: options.fill, clearMode: 'replace', submit: false }
+    const element = { role, name: mask(name) }
+    const record: VerifierStepRecord | undefined = options.record
+      ? {
+          startScreen: state,
+          actions: [{ index: 1, action, element, outcome: 'success' }],
+          reads: [],
+          carried: [],
+        }
+      : undefined
+    const supplied = options.noMask ? undefined : mask
+    const prompt = buildVerificationPrompt(
+      'Open the details', state, state, action, false, undefined, undefined, undefined,
+      undefined, record, supplied,
+    )
+    const sources = buildVerifierCitationSources(state, state, action, undefined, record, supplied)
+    const prefix = record ? `1. ${action.type} ` : 'Action taken: '
+    const line = prompt.split('\n').find((part) => part.startsWith(prefix))!
+    const [shown, plain] = sources.action
+    return { line, cited: shown.text, plain: plain?.text, replacement: mask(declared), mask, ref }
+  }
+
+  it('masks the Action taken line beside the tree and its plain name without a record', () => {
+    const { line, cited, plain, replacement } = build(LF)
+    expect(cited === line).toBe(true)
+    expect.soft(line.includes(replacement)).toBe(true)
+    expect.soft(line.includes(LF.declared)).toBe(false)
+    expect.soft(plain === `Open ${replacement}`).toBe(true)
+  })
+
+  it('keeps the original marker beside the tree without a record or a mask', () => {
+    const { line, cited, plain, ref } = build(space, { noMask: true })
+    const expected = `Action taken: click on ref="${ref}" (button ${quotedName(space.name)})`
+    expect(line === expected).toBe(true)
+    expect(cited === line).toBe(true)
+    expect(plain === space.name).toBe(true)
+  })
+
+  it('cuts the name beside the tree and its plain citation at the same character', () => {
+    const name = `${LF.name} ${'details '.repeat(35)}`
+    const { line, cited, plain, mask, replacement } = build(
+      { ...LF, name },
+      { record: true, fill: 'x'.repeat(130) },
+    )
+    const target = ' (textbox "'
+    expect(line.length === RECORD_LINE_CHAR_CAP && line.endsWith('…')).toBe(true)
+    expect(cited.endsWith('…') && cited.includes(target)).toBe(true)
+    const kept = line.slice(line.indexOf(target))
+    expect(kept === cited.slice(cited.indexOf(target))).toBe(true)
+    expect.soft(plain === kept.slice(target.length, -1)).toBe(true)
+    expect.soft(plain?.includes(replacement)).toBe(true)
+    expect.soft(!!plain && displayedName(name, mask).startsWith(plain)).toBe(true)
+  })
+
+  it('keeps a fill template beside the tree while masking the field name', () => {
+    const fill = '{{secret:LABEL}}'
+    const { line, mask, replacement } = build(LF, { record: true, fill })
+    expect(mask(fill) === fill).toBe(false)
+    expect(line.includes(`text="${fill}"`)).toBe(true)
+    expect(line.includes(`(textbox "Open ${replacement}")`)).toBe(true)
+  })
+
+  for (const record of [true, false]) {
+    const path = record ? 'with a record' : 'without a record'
+
+    it(`cites only the line beside the tree for a name masked once quoted ${path}`, () => {
+      const { line, cited, plain, replacement } = build(quoted, { record })
+      expect(cited === line).toBe(true)
+      expect.soft(line.includes(replacement)).toBe(true)
+      expect.soft(plain === undefined).toBe(true)
+    })
+
+    it(`masks the role and name beside the tree together ${path}`, () => {
+      const example = { name: space.name, declared: `(button ${quotedName(space.name)})` }
+      const { line, cited, plain, replacement } = build(example, { record })
+      expect(cited === line).toBe(true)
+      expect.soft(line.includes(replacement)).toBe(true)
+      expect.soft(plain === undefined).toBe(true)
+    })
+  }
+
+  it('keeps only the cut line beside the tree when the mask changes the quote', () => {
+    const name = `${quoted.name} ${'details '.repeat(35)}`
+    const { line, cited, plain, replacement } = build(
+      { ...quoted, name },
+      { record: true, fill: 'x'.repeat(130) },
+    )
+    expect(line.endsWith('…') && cited.endsWith('…')).toBe(true)
+    expect(line.includes(replacement) && cited.includes(replacement)).toBe(true)
+    expect(plain === undefined).toBe(true)
+  })
 })
