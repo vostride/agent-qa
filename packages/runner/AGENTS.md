@@ -69,7 +69,10 @@ whole text and then frames it, and `framedScreen` calls it. The action
 lines are framed with `asObserved`, since each line's target is already
 masked as one piece. `textAsFramed(text, mask)` gives a citation part
 the same mask and the frame's marker rewrite, without the frame's two
-lines. The loop sets `StepContext.observedTextMask`
+lines. No other source under `src/loop` calls safety's
+`wrapAppObservedData` or `escapeAppObservedDataMarkers`, except
+`src/loop/displayed-name.ts`, which builds a name as shown.
+The loop sets `StepContext.observedTextMask`
 from the run's redactor once per step, so the planner's observation is
 masked before it is framed. The final middleware still masks every
 prompt leaf afterward.
@@ -81,12 +84,13 @@ record. The loop supplies the run's redactor through `Verifier.verify`.
 before they are framed. The loop masks the record's other application
 text when recording it. The builder masks an action line's target alone,
 so a fill action keeps its template. Every line of the record's operation
-evidence is masked whole, with the runner's own prefix, before its
-300-character cut, for the request and for its citation part alike, and
-the evidence section is masked once more as it is framed. The operation
+evidence, reads and carried sections is masked whole, with the runner's
+own prefix, before its 300-character cut, for the request and for its
+citation part alike, the lines of reads the request does not show among
+them, and each section is masked once more as it is framed. The operation
 evidence in the planner's history is masked whole after it is rendered.
 So is the operation evidence of a request built without a record, and its
-citation part. The reads and the carried lines stay as they were recorded.
+citation part.
 The text of an `extractAI` read is masked once more after its values are
 joined. The options of `judgeClaim` and `extractData`
 carry the mask the loop supplies from the run's redactor. In
@@ -157,12 +161,15 @@ and printed steps an account answers for one dialog. Dialogs take the
 first matching account in the order they are open. A dialog left
 unaccounted for blocks the step.
 
-`buildVerifierCitationSources` in `src/loop/prompts.ts` uses safety's
-`escapeAppObservedDataMarkers` for each part the prompt frames, so a
-citation can match the text as printed. It masks the screen text and
-limits lines before rewriting markers, so the search finds a line with
-a replacement as the request printed it. The plain parts keep the
-application's own text and the search masks them when it compares.
+`buildVerifierCitationSources` in `src/loop/prompts.ts` takes each part
+the prompt frames through `textAsFramed`, so a citation can match the
+text as printed. The screen text, the limits lines, the operation
+evidence, each read's line and each carried line are masked with the
+request's mask before their markers are rewritten, and the action lines
+keep their target's own mask and take the rewrite alone. So the search
+finds a line with a replacement as the request printed it.
+The plain parts keep the application's own text and the search masks
+them when it compares.
 No source includes the frame's own marker lines.
 Each source is a list of parts (`SourcePart` in `src/loop/source-parts.ts`),
 and nothing joins the parts into one string. The `read` source has one part
