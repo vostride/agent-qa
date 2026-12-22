@@ -151,6 +151,38 @@ describe.each([
   }
 })
 
+describe.each([
+  ['opening', APP_OBSERVED_DATA_OPEN],
+  ['closing', APP_OBSERVED_DATA_CLOSE],
+])('a covered web button with the %s marker', (_, marker) => {
+  it('masks the blocker name beside the tree on the next turn', async () => {
+    const { name, declared } = nameExamples(marker).LF
+    const button = screen('web', 'button', 'Continue')
+    const ref = button.elements[0].ref!
+    const covered = {
+      success: false,
+      error: 'Target covered',
+      metadata: {
+        blockedTarget: {
+          reason: 'covered',
+          ref,
+          inputSent: false,
+          blocker: { role: 'dialog', name },
+        },
+      },
+    }
+    const { retry, replacement } = await recordRetry(
+      'web', declared, button, 'web_click', { ref }, covered,
+    )
+    const lines = retry.split('\n')
+    const heading = lines.indexOf('What covers it:')
+    expect(heading >= 0 && lines[heading + 1] === APP_OBSERVED_DATA_OPEN).toBe(true)
+    const line = lines[heading + 2]
+    expect.soft(line === `dialog "Open ${replacement}"`).toBe(true)
+    expect.soft(line.includes(escapeAppObservedDataMarkers(declared))).toBe(false)
+  })
+})
+
 async function checkAction(
   platform: Platform,
   { name, declared }: { name: string; declared: string },
