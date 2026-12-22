@@ -150,7 +150,11 @@ adapters share.
   `normalizeAccessibleName`. The stated-target check also requires a
   word in the decoded spelling.
   The role and row checks stand. `renderTargetMismatch` quotes
-  names and rows with `webJson`.
+  names and rows with `webJson`. It takes a function its caller applies
+  to each name and row after the line breaks are collapsed and before
+  the cut. The session hands it its redactor's and masks the finished
+  sentence once more, so a refusal's text is masked in the spelling it
+  prints in.
   The session's `reportRefMiss` answers a ref miss a caller found by itself,
   naming the ref that missed. In agent-qa that is an Android or iOS adapter's
   error text (`Unknown ref "…"`, `resolved to N elements`), which the loop
