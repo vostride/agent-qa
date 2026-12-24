@@ -102,14 +102,31 @@ describe('the CI matrix tests every package once on each Node line and its aggre
         'ps-hosts: runs on .nvmrc only and must not have a node axis',
       ],
       [
-        'macOS drops its second agent-qa shard',
-        (ci) => drop(ci, 'ps-hosts', 'cli-2'),
+        'a sharded macOS matrix skips the middle agent-qa shard',
+        (ci) => {
+          ci.jobs['ps-hosts']!.strategy.matrix.leg = [
+            { group: 'knowledge-local', filter: '--filter=@vostride/agent-qa-knowledge-local' },
+            { group: 'cli-1', filter: '--filter=agent-qa', vitest: '-- --shard=1/3' },
+            { group: 'cli-3', filter: '--filter=agent-qa', vitest: '-- --shard=3/3' },
+          ]
+        },
         'ps-hosts: shards of "--filter=agent-qa" are ["-- --shard=1/3","-- --shard=3/3"], expected ["-- --shard=1/2","-- --shard=2/2"]',
       ],
       [
         'macOS drops knowledge-local',
-        (ci) => drop(ci, 'ps-hosts', 'knowledge-local'),
+        (ci) => {
+          ci.jobs['ps-hosts']!.strategy.matrix.leg = [{ group: 'cli', filter: '--filter=agent-qa' }]
+        },
         'ps-hosts: no leg tests @vostride/agent-qa-knowledge-local',
+      ],
+      [
+        'macOS drops agent-qa',
+        (ci) => {
+          ci.jobs['ps-hosts']!.strategy.matrix.leg = [
+            { group: 'knowledge-local', filter: '--filter=@vostride/agent-qa-knowledge-local' },
+          ]
+        },
+        'ps-hosts: no leg tests agent-qa',
       ],
       [
         'the workspace legs stop downloading the build',
