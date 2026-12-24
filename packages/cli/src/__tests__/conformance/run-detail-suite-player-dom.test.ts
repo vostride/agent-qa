@@ -777,12 +777,16 @@ it("playing the recording keeps the playhead's action in view in the step list, 
       await mediaReady(page)
       expect(await rowInView(page, lastId), `${lastId} starts out of view`).toBe(false)
       await seek(page, last.recordingOffsetMs! / 1000 + 0.02)
+      // Hold the final action's timestamp while Play selects its row. Otherwise the recording can
+      // advance to the next member between observing the row and clicking Pause.
+      await page.locator('video').evaluate(video => { (video as HTMLVideoElement).playbackRate = 0 })
       await page.getByRole('button', { name: 'Play recording', exact: true }).click()
       await expect.poll(() => playheadRow(page), { timeout: 5000 }).toBe(lastId)
       await page.getByRole('button', { name: 'Pause recording', exact: true }).click()
       expect(await playheadRow(page)).toBe(lastId)
       await expect.poll(() => rowInView(page, lastId), { timeout: 3000, message: `${lastId} in view at ${viewport.width}x${viewport.height}` }).toBe(true)
 
+      await page.locator('video').evaluate(video => { (video as HTMLVideoElement).playbackRate = 1 })
       await scrollListToTop(page)
       expect(await rowInView(page, firstOfNextId), `${firstOfNextId} starts out of view`).toBe(false)
       const duration = await page.locator('video').evaluate(video => (video as HTMLVideoElement).duration)
