@@ -319,27 +319,19 @@ jobs:
 
   ps-hosts:
     name: ps-host legs (macos, ${{ matrix.leg.group }})
-    # Keep the macOS ps tests on the Intel pool while hosted Arm runners are capacity constrained.
-    runs-on: macos-26-intel
+    # Both suites load onnxruntime-node, which ships macOS binaries only for Apple silicon.
+    # Run them on one host so the gate needs a single allocation from the Arm pool.
+    runs-on: macos-26
     needs: build
-    timeout-minutes: 40
+    timeout-minutes: 90
 
     # macOS legs for suites that skip on Linux, where `resolveProcessIncarnation` reads /proc.
     strategy:
       fail-fast: false
       matrix:
         leg:
-          - group: knowledge-local
-            filter: --filter=@vostride/agent-qa-knowledge-local
-          - group: cli-1
-            filter: --filter=agent-qa
-            vitest: -- --shard=1/3
-          - group: cli-2
-            filter: --filter=agent-qa
-            vitest: -- --shard=2/3
-          - group: cli-3
-            filter: --filter=agent-qa
-            vitest: -- --shard=3/3
+          - group: knowledge-local-and-cli
+            filter: --filter=@vostride/agent-qa-knowledge-local --filter=agent-qa
 
     steps:
       - name: Checkout
@@ -387,7 +379,6 @@ jobs:
         run: pnpm exec turbo test ${{ matrix.leg.filter }} --only --continue ${{ matrix.leg.vitest }}
 
       - name: Typecheck daemon and lease packages
-        if: matrix.leg.group == 'knowledge-local'
         run: >-
           pnpm exec turbo typecheck
           --filter=@vostride/agent-qa-knowledge-local
