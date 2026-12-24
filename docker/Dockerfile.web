@@ -14,6 +14,7 @@ WORKDIR /build
 # Copy dependency manifests first for layer caching
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml turbo.json NOTICE.md ./
 RUN npm install -g "pnpm@$(node -p "require('./package.json').packageManager.replace(/^pnpm@/, '').split('+')[0]")"
+COPY patches/ patches/
 COPY packages/agent/package.json packages/agent/
 COPY packages/agent-local/package.json packages/agent-local/
 COPY packages/analytics/package.json packages/analytics/

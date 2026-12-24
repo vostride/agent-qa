@@ -24,3 +24,12 @@ overrides:
   readdir-glob>minimatch: 11.0.10
   # appium pins ws exactly, and that version has a high advisory
   appium>ws: 8.23.1
+  # Appium pins axios exactly. Its support and base-driver packages also use this version.
+  "axios@<1.21.0": 1.23.0
+  # WebdriverIO's Cheerio stack requests older major versions of these HTML dependencies.
+  "domutils@<4.1.0": 4.1.2
+  "parse5@<8.1.1": 8.1.1
+
+patchedDependencies:
+  # css-select 5 and cheerio-select 2 read isTag from domutils. In v4 it lives in domhandler.
+  domutils@4.1.2: patches/domutils@4.1.2.patch
