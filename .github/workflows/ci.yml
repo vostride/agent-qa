@@ -319,7 +319,8 @@ jobs:
 
   ps-hosts:
     name: ps-host legs (macos, ${{ matrix.leg.group }})
-    runs-on: macos-latest
+    # Keep the macOS ps tests on the Intel pool while hosted Arm runners are capacity constrained.
+    runs-on: macos-26-intel
     needs: build
     timeout-minutes: 40
 
