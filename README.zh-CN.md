@@ -15,6 +15,7 @@
   <a href="https://github.com/vostride/agent-qa/actions/workflows/ci.yml"><img src="https://github.com/vostride/agent-qa/actions/workflows/ci.yml/badge.svg?branch=main" alt="持续集成"></a>
   <a href="https://vostride.com/docs/agent-qa"><img src="https://img.shields.io/badge/docs-agent--qa-196872" alt="文档"></a>
   <a href="https://github.com/vostride/agent-qa/blob/main/LICENSE.md"><img src="https://img.shields.io/badge/license-FSL--1.1--ALv2-196872" alt="许可证：FSL-1.1-ALv2"></a>
+  <a href="https://www.tensorblock.co/mcp/servers/github-vostride-agent-qa-d9ee8202"><img src="https://mcp-index.tensorblock.co/v1/servers/github-vostride-agent-qa-d9ee8202/badge.svg" alt="Indexed on TensorBlock MCP Index" /></a>
 </p>
 
 <p align="center">
