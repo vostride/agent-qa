@@ -1,7 +1,0 @@
-interface:
-  display_name: "agent-qa Result Triage"
-  short_description: "Classify failures from run artifacts"
-  default_prompt: "Use $agent-qa-result-triage to classify this failed agent-qa run with evidence."
-
-policy:
-  allow_implicit_invocation: true

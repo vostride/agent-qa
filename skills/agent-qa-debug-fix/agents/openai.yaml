@@ -1,7 +1,0 @@
-interface:
-  display_name: "agent-qa Debug Fix"
-  short_description: "Patch failed runs from evidence"
-  default_prompt: "Use $agent-qa-debug-fix to debug this failed agent-qa run, patch the root cause, and verify it."
-
-policy:
-  allow_implicit_invocation: true

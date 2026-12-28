@@ -1,7 +1,0 @@
-interface:
-  display_name: "agent-qa Authoring"
-  short_description: "Author tests with real agent-qa contracts"
-  default_prompt: "Use $agent-qa-authoring to create and validate an agent-qa test with canonical IDs."
-
-policy:
-  allow_implicit_invocation: true

@@ -1,9 +1,0 @@
-# The id stays unregistered, so `invokeFunction` names an unknown op before touching anything.
-id: fn-unknown-op
-class: deterministic
-lane: hermetic
-utterance: '/fn write_test {"name":"2fa"}'
-expect:
-  kind: fail_closed
-  executed: 0
-  namesClause: '/fn write_test {"name":"2fa"}'

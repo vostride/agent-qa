@@ -1,2 +1,0 @@
-# A stage-2 intent: one line of speech, the shape `dedupBeforeAuthor` receives as `input.intent`.
-intent: "Type the username and the password into the fields on the local account form then click submit and verify the page says Received"

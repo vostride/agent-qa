@@ -1,9 +1,0 @@
-# A misspelled alias does not resolve at stage 1; with no planner bound the turn refuses by name.
-id: near-miss-alias
-class: deterministic
-lane: hermetic
-utterance: propsals
-expect:
-  kind: fail_closed
-  executed: 0
-  namesClause: propsals

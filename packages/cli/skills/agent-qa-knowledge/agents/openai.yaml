@@ -1,7 +1,0 @@
-interface:
-  display_name: "agent-qa Knowledge"
-  short_description: "Read runs, evidence and knowledge"
-  default_prompt: "Use $agent-qa-knowledge to find out what this agent-qa run did and what knowledge it used, with provenance."
-
-policy:
-  allow_implicit_invocation: true
