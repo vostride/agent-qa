@@ -22,10 +22,17 @@ jobs:
     name: Build (ubuntu)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      macos_sha: ${{ steps.macos.outputs.sha }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Install pnpm
         uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
@@ -35,6 +42,12 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
+
+      - name: Resolve macOS coverage for this commit
+        id: macos
+        env:
+          GH_TOKEN: ${{ github.event_name == 'workflow_dispatch' && github.token || '' }}
+        run: node scripts/ci-macos-coverage.mjs
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -60,7 +73,8 @@ jobs:
         with:
           path: ${{ runner.temp }}/build.tgz
           archive: false
-          retention-days: 3
+          # Keep the release build for the full Actions retry window.
+          retention-days: ${{ github.event_name == 'workflow_dispatch' && 30 || 3 }}
           if-no-files-found: error
 
   workspace:
@@ -319,6 +333,8 @@ jobs:
 
   ps-hosts:
     name: ps-host legs (macos, ${{ matrix.leg.group }})
+    # Pushes and PRs always run on a Mac. A dispatch can reuse this branch's exact push.
+    if: github.event_name != 'workflow_dispatch' || github.ref_type != 'branch' || needs.build.outputs.macos_sha != github.sha
     # Both suites load onnxruntime-node, which ships macOS binaries only for Apple silicon.
     # Run them on one host so the gate needs a single allocation from the Arm pool.
     runs-on: macos-26
@@ -332,6 +348,7 @@ jobs:
         leg:
           - group: knowledge-local-and-cli
             filter: --filter=@vostride/agent-qa-knowledge-local --filter=agent-qa
+            vitest: ''
 
     steps:
       - name: Checkout
@@ -458,7 +475,14 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: |
           node -e '
-            const needs = Object.entries(JSON.parse(process.env.RESULTS))
-            for (const [job, need] of needs) console.log(`${job}: ${need.result}`)
-            if (needs.length === 0 || needs.some(([, need]) => need.result !== "success")) process.exit(1)
+            const needs = JSON.parse(process.env.RESULTS)
+            const { GITHUB_EVENT_NAME, GITHUB_REF_TYPE, GITHUB_SHA } = process.env
+            const covered = GITHUB_EVENT_NAME === "workflow_dispatch" && GITHUB_REF_TYPE === "branch" &&
+              GITHUB_SHA && needs.build?.outputs?.macos_sha === GITHUB_SHA
+            if (!needs["ps-hosts"]) process.exit(1)
+            for (const [job, need] of Object.entries(needs)) {
+              const reused = job === "ps-hosts" && need.result === "skipped" && covered
+              console.log(`${job}: ${reused ? "passed on push at " + GITHUB_SHA : need.result}`)
+              if (!reused && need.result !== "success") process.exitCode = 1
+            }
           '

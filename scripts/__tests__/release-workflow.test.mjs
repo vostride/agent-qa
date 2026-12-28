@@ -537,12 +537,12 @@ test('release npm and GitHub release jobs take Node from .nvmrc and pnpm from a 
   assert.doesNotMatch(workflow, /corepack/i)
 })
 
-test('a release calls CI with read-only contents and no secrets, and publishes npm only after CI succeeded', () => {
+test('a release calls read-only CI with no secrets and publishes npm only after CI succeeded', () => {
   const release = loadWorkflow('release.yml')
   const ci = loadWorkflow('ci.yml')
 
   assert.equal(release.jobs.ci.uses, './.github/workflows/ci.yml')
-  assert.deepEqual(release.jobs.ci.permissions, { contents: 'read' })
+  assert.deepEqual(release.jobs.ci.permissions, { contents: 'read', actions: 'read' })
   assert.equal(release.jobs.ci.secrets, undefined)
   assert.ok('workflow_call' in ci.on)
   assert.deepEqual(ci.permissions, { contents: 'read' })
@@ -551,6 +551,24 @@ test('a release calls CI with read-only contents and no secrets, and publishes n
   }
   assert.ok([release.jobs.npm.needs].flat().includes('ci'))
   assert.match(release.jobs.npm.if, /needs\.ci\.result == 'success'/)
+})
+
+test('the Mac is scheduled unless a branch dispatch found coverage for its own commit', () => {
+  const { build, 'ps-hosts': hosts } = loadWorkflow('ci.yml').jobs
+  const lookup = build.steps.find((step) => step.run === 'node scripts/ci-macos-coverage.mjs')
+  assert.equal(build.outputs.macos_sha, '${{ steps.' + lookup.id + '.outputs.sha }}')
+  function scheduled(event, proof, refType = 'branch') {
+    return evaluate(hosts.if, {
+      github: { event_name: event, ref_type: refType, sha: 'current' },
+      needs: { build: { outputs: { macos_sha: proof } } },
+    })
+  }
+  assert.equal(scheduled('workflow_dispatch', 'current'), false)
+  assert.equal(scheduled('workflow_dispatch', 'current', 'tag'), true)
+  assert.equal(scheduled('workflow_dispatch', 'other'), true)
+  assert.equal(scheduled('workflow_dispatch', ''), true)
+  assert.equal(scheduled('push', 'current'), true)
+  assert.equal(scheduled('pull_request', 'current'), true)
 })
 
 const sentryCredential = /\bsecrets\.SENTRY_(?:DSN|AUTH_TOKEN)\b/

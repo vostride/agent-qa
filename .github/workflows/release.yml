@@ -39,6 +39,7 @@ jobs:
     if: ${{ inputs.npm_target_version == '' && inputs.subscription_auth_target_version == '' && inputs.github_release_target_version == '' }}
     permissions:
       contents: read
+      actions: read
     uses: ./.github/workflows/ci.yml
 
   npm:

@@ -191,7 +191,12 @@ test('the audit job reports production advisories without failing, and CI result
   assert.ok([ci.jobs['ci-result'].needs].flat().includes('audit'), 'CI result needs the audit job')
 })
 
-test('CI never grants an OIDC token: it reads contents only and no job widens that', () => {
+test('CI is read-only and only the build can look up the previous macOS run', () => {
   assert.deepEqual(ci.permissions, { contents: 'read' })
-  for (const [id, job] of jobs) assert.equal(job.permissions, undefined, `${id} sets its own permissions`)
+  assert.deepEqual(ci.jobs.build.permissions, { contents: 'read', actions: 'read' })
+  for (const [id, job] of jobs) {
+    if (id !== 'build') assert.equal(job.permissions, undefined, `${id} sets its own permissions`)
+  }
+  const checkout = ci.jobs.build.steps.find((step) => usesOf(step).startsWith('actions/checkout@'))
+  assert.equal(checkout.with['persist-credentials'], false)
 })
