@@ -1,0 +1,203 @@
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { pageFor, person, start, type Look } from '@vostride/engine/context'
+import type { Read } from '@vostride/protocol/cases'
+import { Reading } from '@vostride/protocol/worker'
+import { expect, test } from 'vitest'
+import { select, targets, type SavedResult, type Selection } from './readings.ts'
+
+const as = 'Lee'
+const value = (data: unknown) => ({ state: 'read', value: JSON.stringify(data) })
+const more = { state: 'more than one' }
+const incomplete = { state: 'not read' }
+
+async function site(html: string) {
+  const server = createServer((request, response) => {
+    if (request.method === 'POST') return response.writeHead(409).end('This seat was taken.')
+    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(html)
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('No HTTP listener')
+  const url = 'http://127.0.0.1:' + address.port
+  return Object.assign(server, { url })
+}
+
+test('a live tab keeps a temporary message, exact controls, values and the lines under a heading', async () => {
+  await using app = await site(`<!doctype html><main>
+    <nav><a href="#area">Details</a></nav>
+    <h1>Harbour</h1>
+    <dl><dt>Price</dt><dd>6 <strong>euros</strong></dd><dt>Note</dt><dd></dd></dl>
+    <h2>First trip</h2><button>Reserve</button>
+    <h2 id="area">Details</h2>
+    <p>All <b>seats</b> taken<br>Try tomorrow</p>
+    <button onclick="document.querySelector('[role=status]').textContent='Wait list full.'">Reserve</button>
+    <button>Reserve two</button><p role="status"></p>
+    <h2>Feedback</h2><label>Notes<textarea></textarea></label>
+    <label>Route<select><option selected value="W">West</option></select></label>
+    <label>Notify<input type="checkbox"></label>
+    <ul><li><p>Revised at noon</p><p>West pier.</p></li></ul>
+  </main>`)
+  const { signal } = new AbortController()
+  await using browser = await start(signal)
+  await using client = await person(browser, { address: app.url, proxy: app.url, signal })
+  const first = await client.open('/offer')
+  const reserve = { as, role: 'button', name: 'Reserve' }
+  const here = { heading: 'Details', record: 'Harbour' }
+  expect(select(reserve, first)).toEqual(more)
+  expect(select({ ...reserve, all: true }, first)).toEqual(value(['Reserve', 'Reserve']))
+  expect(select({ ...reserve, in: here }, first)).toEqual(value('Reserve'))
+  expect(select({ as, role: 'button', in: here, all: true }, first)).toEqual(value(['Reserve', 'Reserve two']))
+  expect(select({ as, role: 'button', in: { heading: 'Feedback' }, all: true }, first)).toEqual(value([]))
+  expect(select({ ...reserve, name: 'Res', in: here }, first)).toEqual({ state: 'not there', anchor: 'Harbour' })
+  expect(select({ ...reserve, in: { ...here, record: 'Other port' } }, first)).toMatchObject(incomplete)
+  expect(select({ ...reserve, name: 'Return' }, first)).toEqual({ state: 'not there' })
+  expect(select({ as, term: 'Price' }, first)).toEqual(value('6 euros'))
+  expect(select({ as, term: 'Note' }, first)).toEqual(value(''))
+  expect(select({ as, term: 'Fee' }, first)).toEqual({ state: 'not there' })
+  expect(select({ as, role: 'combobox', name: 'Route' }, first)).toEqual(value('West'))
+  expect(select({ as, role: 'checkbox', name: 'Notify' }, first)).toEqual(value(false))
+  const note = { as, role: 'textbox', name: 'Notes' }
+  expect(select(note, first)).toEqual(value(''))
+  const entry = { as, role: 'listitem', in: { heading: 'Feedback', record: 'West pier.' } }
+  expect(select(entry, first)).toEqual(value('Revised at noon West pier.'))
+  expect(select({ ...entry, in: { heading: 'Feedback', record: 'West pier' } }, first))
+    .toEqual({ state: 'not there', anchor: 'Feedback' })
+
+  const matched = targets(first, { ...reserve, in: here, field: 'clickable' })
+  expect(Array.isArray(matched) && matched[0]).toBe(first.tree[0]!.children.find(node =>
+    node.role === 'button' && node.headings.at(-1) === 'Details'))
+  const tab = await pageFor(client)
+  await tab.getByRole('textbox').fill('  My\n  seats  ')
+  await tab.getByRole('button', { name: 'Reserve', exact: true }).last().click()
+  const current = await client.look()
+  expect(select(note, current)).toEqual(value('  My\n  seats  '))
+  const message = { as, role: 'status' }
+  expect(select(message, current)).toEqual(value('Wait list full.'))
+  expect(select({ ...message, name: '' }, current)).toEqual(value('Wait list full.'))
+  expect(select({ as, lines: true }, current)).toEqual(value(current.lines))
+  expect(select({ as, lines: true, in: { heading: 'Details' } }, current))
+    .toEqual(value(['All seats taken', 'Try tomorrow', 'Reserve Reserve two', 'Wait list full.']))
+  expect(select(message, await client.open('/offer'))).toEqual(value(''))
+})
+
+test('a refused request leaves an actual message but cannot prove a control is absent', async () => {
+  await using app = await site(`<h1>Reservations</h1><p role="status"></p>
+    <button onclick="fetch('/book', {method:'POST'}).then(r=>r.text()).then(t=>document.querySelector('p').textContent=t)">Book</button>`)
+  const { signal } = new AbortController()
+  await using browser = await start(signal)
+  await using client = await person(browser, { address: app.url, proxy: app.url, signal })
+  await client.open('/offer')
+  const tab = await pageFor(client)
+  await tab.getByRole('button').click()
+  await tab.getByText('This seat was taken.').waitFor()
+  const view = await client.look()
+  expect(view.notLoaded).toContainEqual({ kind: 'response', path: '/book', status: 409 })
+  expect(select({ as, role: 'status' }, view)).toEqual(value('This seat was taken.'))
+  expect(select({ as, role: 'button', name: 'Refund', in: { heading: 'Reservations' } }, view)).toMatchObject(incomplete)
+})
+
+const page: Look = {
+  path: '/offers', status: 200, empty: false, scriptErrors: [], notLoaded: [],
+  lines: ['Tours', '0 trips available'], text: 'heading "Tours"\nparagraph "0 trips available"',
+  tree: [
+    { role: 'heading', name: 'Tours', text: 'Tours', children: [], headings: [] },
+    { role: 'paragraph', name: '', text: '0 trips available', children: [], headings: ['Tours'] },
+  ],
+}
+
+test('a named empty result is visible in the lines even when the table is missing', () => {
+  const scope = { as, path: page.path, in: { heading: 'Tours' } }
+  expect(select({ ...scope, lines: true }, page)).toEqual(value(['0 trips available']))
+  expect(select({ ...scope, column: 'Time' }, page)).toMatchObject(incomplete)
+  const target = { ...scope, role: 'button', name: 'Join' }
+  expect(select(target, page)).toEqual({ state: 'not there', anchor: 'Tours' })
+  expect(select({ ...target, in: { heading: 'Cruises' } }, page)).toMatchObject(incomplete)
+  for (const change of [
+    { empty: true }, { tree: [] }, { path: '/elsewhere' }, { status: 404 }, { status: 502 },
+    { scriptErrors: ['TypeError'] }, { notLoaded: [{ kind: 'request', path: '/schedule' }] },
+    { tree: [...page.tree, { role: 'iframe', name: '', text: '', headings: [], children: [] }] },
+  ] satisfies Partial<Look>[]) {
+    const partial = { ...page, ...change }
+    expect(select(target, partial)).toMatchObject(incomplete)
+    expect(select({ ...target, all: true }, partial)).toMatchObject(incomplete)
+    expect(select({ ...scope, lines: true }, partial)).toMatchObject(incomplete)
+  }
+})
+
+test('duplicate or incomplete terms and headings cannot supply a single value', () => {
+  const heading = page.tree[0]!
+  const term = { ...heading, role: 'term', text: 'Price', headings: ['Tours'] }
+  const definition = { ...term, role: 'definition', text: '14' }
+  const price = { as, term: 'Price' }
+  expect(select(price, { ...page, tree: [term, definition, term, definition] })).toEqual(more)
+  expect(select(price, { ...page, tree: [term, definition, definition] })).toEqual(more)
+  expect(select(price, { ...page, tree: [term, heading, definition] })).toMatchObject(incomplete)
+  expect(select({ as, lines: true, in: { heading: 'Tours' } }, { ...page, tree: [heading, heading] })).toEqual(more)
+})
+
+test('an empty section under the requested parent anchors absence even without a child node', () => {
+  const parent = page.tree[0]!
+  const heading = { ...parent, name: 'Evening', text: 'Evening', headings: ['Tours'] }
+  const target = { as, role: 'link', in: { heading: 'Evening', record: 'Tours' } }
+  expect(select(target, { ...page, tree: [parent, heading] })).toEqual({ state: 'not there', anchor: 'Tours' })
+  expect(select(target, { ...page, tree: [parent, { ...heading, headings: ['Other'] }] })).toMatchObject(incomplete)
+})
+
+test('scoped lines exclude an inline navigation label and stop at the next heading', () => {
+  const heading = page.tree[0]!
+  const nav = { ...heading, role: 'link' }
+  const next = { ...heading, name: 'More', text: 'More' }
+  const view = { ...page, tree: [nav, ...page.tree, next], lines: ['Home Tours More', ...page.lines, 'More', 'Open'] }
+  expect(select({ as, lines: true, in: { heading: 'Tours' } }, view)).toEqual(value(['0 trips available']))
+})
+
+function onWire(selected: Selection) {
+  const visit = {
+    id: 'test', attempt: { id: 'trip', purpose: 'look' }, build: 'after',
+    person: as, place: '/cost', record: 'offer', field: ['price'],
+  }
+  expect(Reading.parse({ ...visit, ...selected })).toEqual({ ...visit, ...selected })
+  return selected
+}
+
+test('only the named result in the right tab supplies a field, including false, zero and an answered dialog', () => {
+  const dialog = { text: 'Book now?', answer: 'dismiss' } as const
+  const results = new Map<string, SavedResult>([
+    ['press', { as, tab: 'shortlist', result: { outcome: 'done', loaded: false, scrollBefore: 10.5, scrollAfter: 0, dialog } }],
+    ['other', { as, result: { outcome: 'done', loaded: true } }],
+    ['failed', { as, result: { outcome: 'unknown', because: 'The tab closed.' } }],
+  ])
+  const reading = { as, result: 'press', tab: 'shortlist' }
+  for (const [field, expected] of [['loaded', false], ['scrollBefore', 10.5], ['scrollAfter', 0], ['dialog', dialog]] as const) {
+    expect(onWire(select({ ...reading, field }, results))).toEqual(value(expected))
+  }
+  expect(select({ ...reading, as: 'Pete', field: 'loaded' }, results)).toMatchObject(incomplete)
+  expect(select({ ...reading, tab: 'main', field: 'loaded' }, results)).toMatchObject(incomplete)
+  expect(select({ as, result: 'other', field: 'dialog' }, results)).toEqual({ state: 'not there' })
+  for (const result of ['failed', 'absent']) expect(select({ as, result, field: 'loaded' }, results)).toMatchObject(incomplete)
+})
+
+test('reply projections retain numeric tokens, nested types, escaped keys and a single carriage return', () => {
+  const text = '{"costs": [9007199254740993,{"x/y~":1.23000e+400,"":null,"note":"one\\rtwo"}]}'
+  const result = 'offers'
+  const body = { as, result, field: 'body' } satisfies Read
+  const saved: SavedResult = { as, result: { outcome: 'done', status: 200 }, body: Buffer.from(text) }
+  const results = new Map([[result, saved]])
+  const project = (pointer: string) => onWire(select({ ...body, pointer }, results))
+  expect(select({ ...body, field: 'status' }, results)).toEqual(value(200))
+  expect(select(body, results)).toEqual({ state: 'read', value: text })
+  expect(project('')).toEqual({ state: 'read', value: text })
+  expect(project('/costs/0')).toEqual({ state: 'read', value: '9007199254740993' })
+  expect(project('/costs/1/x~1y~0')).toEqual({ state: 'read', value: '1.23000e+400' })
+  expect(project('/costs/1/')).toEqual(value(null))
+  expect(project('/costs/1/note')).toEqual(value('one\rtwo'))
+  expect(project('/costs')).toEqual({ state: 'read', value: '[9007199254740993,{"x/y~":1.23000e+400,"":null,"note":"one\\rtwo"}]' })
+  for (const part of ['2', '01', 'length', '0/rawJSON', '1/constructor']) {
+    expect(project('/costs/' + part)).toEqual({ state: 'not there' })
+  }
+  for (const bytes of [Buffer.of(0xff), Buffer.from('{"x":1,"x":2}'), Buffer.from('{"x":'), undefined]) {
+    expect(select({ ...body, pointer: '/x' }, new Map([[result, { ...saved, body: bytes }]]))).toMatchObject(incomplete)
+  }
+})

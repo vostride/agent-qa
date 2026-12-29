@@ -1,0 +1,151 @@
+import type { Look, PageNode } from '@vostride/engine/context'
+import { parseData, type Read } from '@vostride/protocol/cases'
+import type { StepResult } from '@vostride/protocol/worker'
+import { inScope, many, missing, nodes, pageProblem, read, unread, type Problem, type Selection } from './readings/common.ts'
+import { tableColumns } from './readings/rows.ts'
+
+export type { Selection } from './readings/common.ts'
+export { cellFor, columns, created, linkFor, type Creation } from './readings/rows.ts'
+
+type Role = Extract<Read, { role: string }>
+type Term = Extract<Read, { term: string }>
+type Result = Extract<Read, { result: string }>
+export type SavedResult = { as: string; tab?: string; result: StepResult; body?: Uint8Array }
+
+function fromResult(reading: Result, saved?: SavedResult): Selection {
+  if (!saved || reading.as !== saved.as || (reading.tab ?? 'main') !== (saved.tab ?? 'main')) {
+    return unread('There is no such step result for this person and tab.')
+  }
+  const { result, body } = saved
+  if (result.outcome !== 'done') return unread(result.because)
+  if (reading.field !== 'body') {
+    const value = result[reading.field]
+    if (value !== undefined) return read(value)
+    return reading.field === 'dialog' ? missing() : unread('The step did not record this field.')
+  }
+  if (!body) return unread('The reply body was not saved.')
+  let text: string
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(body)
+  } catch {
+    return unread('The reply is not UTF-8.')
+  }
+
+  let value: unknown
+  try {
+    // Reject repeated keys before selecting one of them. Preserve the original numeric tokens.
+    parseData(text)
+    if (!reading.pointer) return { state: 'read', value: text }
+    value = JSON.parse(text, (_, part, context) => typeof part === 'number' ? JSON.rawJSON(context.source!) : part)
+  } catch {
+    return unread('The reply is not unambiguous JSON.')
+  }
+  for (const part of reading.pointer.slice(1).split('/')) {
+    const key = part.replaceAll('~1', '/').replaceAll('~0', '~')
+    if (!value || typeof value !== 'object' || JSON.isRawJSON(value)
+      || (Array.isArray(value) && !/^(0|[1-9]\d*)$/.test(key)) || !Object.hasOwn(value, key)) {
+      return result.status && result.status >= 400 ? unread('The error reply lacks this field.') : missing()
+    }
+    value = (value as Record<string, unknown>)[key]
+  }
+  return read(value)
+}
+
+const entries = new Set(['listitem', 'row', 'article', 'treeitem'])
+
+function absent(page: Look, reading: Role | Term): Problem {
+  const { heading, record } = reading.in ?? {}
+  if (!reading.in) return missing()
+  const all = nodes(page.tree).toArray()
+  const entry = 'role' in reading && entries.has(reading.role)
+  if (heading) {
+    const anchors = all.filter(node => node.role === 'heading' && node.name === heading)
+    if (!anchors.length) return unread('The requested heading was not found.')
+    if (record && anchors.some(node => node.headings.includes(record))) return missing(record)
+    if (anchors.length > 1 && (!record || entry)) return many
+  }
+  // An entry is itself the target. A control inside an entry requires that entry to be present.
+  if (entry) return missing(heading)
+  if (record && !all.some(node => inScope(node, heading, record))) {
+    return unread('The surrounding record was not found.')
+  }
+  return missing(record ?? heading)
+}
+
+// The worker can check clickability on these same nodes, including their row, URL and headings.
+export function targets(page: Look, reading: Role): PageNode[] | Problem {
+  const { heading, record } = reading.in ?? {}
+  const found = nodes(page.tree).filter(node => {
+    if (node.role !== reading.role || (reading.name !== undefined && node.name !== reading.name)) return false
+    // A list entry can have a heading or timestamp beside the paragraph identifying the entry.
+    if (node.role === 'listitem' && record && node.children.some(child => child.text === record)) return inScope(node, heading)
+    return inScope(node, heading, record)
+  }).toArray()
+  const message = !reading.all && !reading.field && found.length === 1 && !!found[0]!.text
+    && (reading.role === 'status' || reading.role === 'alert')
+  const problem = pageProblem(page, reading.path, message)
+  if (problem) return problem
+  if (!found.length) {
+    const result = absent(page, reading)
+    if (result.state !== 'not there' || !reading.all) return result
+  }
+  if (!reading.all && found.length > 1) return many
+  return found
+}
+
+function term(page: Look, reading: Term): Selection {
+  const { heading, record } = reading.in ?? {}
+  const definitions: string[] = []
+  for (const siblings of Iterator.concat([page.tree], nodes(page.tree).map(node => node.children))) {
+    for (const [i, node] of siblings.entries()) {
+      if (node.role !== 'term' || node.text !== reading.term || !inScope(node, heading, record)) continue
+      const next = siblings[i + 1]
+      if (next?.role !== 'definition') return unread('The term has no definition beside it.')
+      if (siblings[i + 2]?.role === 'definition') return many
+      definitions.push(next.text)
+    }
+  }
+  if (!definitions.length) return absent(page, reading)
+  return definitions.length === 1 ? read(definitions[0]) : many
+}
+
+function lines(page: Look, heading?: string): Selection {
+  if (!heading) return read(page.lines)
+  const all = nodes(page.tree).toArray()
+  const anchors = all.filter(node => node.role === 'heading' && node.name === heading)
+  if (!anchors.length) return unread('The requested heading was not found.')
+  if (anchors.length > 1) return many
+  const start = anchors[0]!
+  const end = all.slice(all.indexOf(start) + 1).find(node => !node.headings.includes(heading)
+    && (node.role === 'heading' || (!node.children.length && node.text)))
+  // Find the boundaries in rendered text, keeping line breaks, spaces and table cells as seen.
+  const normalized = page.lines.map(line => line.trim().replaceAll(/\s+/g, ' '))
+  function position(target: PageNode) {
+    const text = target.text || target.name
+    const places = normalized.keys().filter(i => normalized[i] === text).toArray()
+    if (places.length === 1) return places[0]!
+    const earlier = all.slice(0, all.indexOf(target)).filter(node => !node.children.length && node.text === text)
+    return places[earlier.length] ?? -1
+  }
+  const first = position(start)
+  const last = end ? position(end) : page.lines.length
+  if (first < 0 || last <= first) return unread('Could not locate the heading boundaries in the rendered text.')
+  return read(page.lines.slice(first + 1, last))
+}
+
+export function select(reading: Read, source: Look | ReadonlyMap<string, SavedResult>): Selection {
+  if ('result' in reading) return fromResult(reading, 'get' in source ? source.get(reading.result) : undefined)
+  if (!('tree' in source)) return unread('No page was supplied.')
+  if ('file' in reading) return unread('Read the columns of the downloaded file.')
+  if ('column' in reading) return tableColumns(source, reading)
+  if ('role' in reading) {
+    const found = targets(source, reading)
+    if (!Array.isArray(found)) return found
+    if (reading.field === 'clickable') return unread('Clickability must be checked in the live tab.')
+    const values = found.map(node => node.value ?? node.checked ?? node.text)
+    return read(reading.all ? values : values[0])
+  }
+  const problem = pageProblem(source, reading.path)
+  if (problem) return problem
+  return 'term' in reading ? term(source, reading) : lines(source, reading.in?.heading)
+}

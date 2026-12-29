@@ -1,0 +1,156 @@
+import type { Look, PageNode } from '@vostride/engine/context'
+import type { Read, Step } from '@vostride/protocol/cases'
+import { CsvError, parse } from 'csv-parse/sync'
+import { inScope, many, missing, nodes, pageProblem, read, unread, type Problem, type Selection } from './common.ts'
+
+type Columns = Extract<Read, { column: unknown }>
+type FileRead = Extract<Read, { file: string }>
+type Click = Extract<Step, { do: 'click' }>
+type Table = { headings: string[]; headers: string[]; rows: PageNode[][] }
+
+function names({ column }: Columns) {
+  return typeof column === 'string' ? [column] : column
+}
+
+function headerProblem(headers: string[], wanted: string[]) {
+  for (const name of wanted) {
+    if (!headers.includes(name)) return unread('The column “' + name + '” is missing.')
+    if (headers.indexOf(name) !== headers.lastIndexOf(name)) return unread('The header “' + name + '” appears twice.')
+  }
+}
+
+function project(headers: string[], rows: string[][], reading: Columns): Selection {
+  const fields = names(reading).map(name => headers.indexOf(name))
+  const record = reading.in?.record
+  const found = record === undefined ? rows : rows.filter(row => row.includes(record))
+  if (record !== undefined) {
+    if (!found.length) return missing(reading.in?.heading ?? names(reading).join(', '))
+    if (found.length > 1) return many
+  }
+  const values = found.map(row => fields.length === 1 ? row[fields[0]!] : fields.map(i => row[i]))
+  return read(record === undefined ? values : values[0])
+}
+
+export function columns(bytes: Uint8Array, reading: FileRead): Selection {
+  let text: string
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return unread('The downloaded file is not UTF-8.')
+  }
+  if (!text || text.includes('\0')) return unread('Expected a CSV file with a header row.')
+  let records: string[][]
+  try {
+    records = parse(text)
+  } catch (error) {
+    if (error instanceof CsvError) {
+      if (error.code === 'CSV_QUOTE_NOT_CLOSED') return unread('The CSV file ends inside a quoted field.')
+      if (error.code === 'CSV_RECORD_INCONSISTENT_FIELDS_LENGTH') return unread('A CSV row has a different number of cells from its headers.')
+    }
+    return unread('The downloaded file is not valid CSV.')
+  }
+  const [headers, ...rows] = records
+  if (!headers) return unread('The CSV file has no header row.')
+  return headerProblem(headers, names(reading)) ?? project(headers, rows, reading)
+}
+
+function table(page: Look, wanted: string[], scope?: Columns['in'], path?: string): Table | Problem {
+  const problem = pageProblem(page, path)
+  if (problem) return problem
+  const matches: Table[] = []
+  let reason = unread('No table was found in this part of the page.')
+  for (const node of nodes(page.tree)) {
+    if (node.role !== 'table' || !inScope(node, scope?.heading, scope?.record)) continue
+    const records = node.children.flatMap(child => child.role === 'rowgroup' ? child.children : [child])
+      .filter(child => child.role === 'row')
+    const first = records[0]
+    if (!first?.children.length || first.children.some(cell => cell.role !== 'columnheader')) {
+      reason = unread('The table has no complete header row.')
+      continue
+    }
+    const headers = first.children.map(cell => cell.name || cell.text)
+    const invalid = headerProblem(headers, wanted)
+    if (invalid) {
+      reason = invalid
+      continue
+    }
+    const rows = records.slice(1).map(row => row.children)
+    if (rows.some(row => row.length !== headers.length || row.some(cell => cell.role !== 'cell' && cell.role !== 'rowheader'))) {
+      return unread('A table row does not match its headers.')
+    }
+    matches.push({ headings: node.headings, headers, rows })
+  }
+  if (matches.length > 1) return many
+  return matches[0] ?? reason
+}
+
+export function tableColumns(page: Look, reading: Columns): Selection {
+  const found = table(page, names(reading), { heading: reading.in?.heading }, reading.path)
+  if ('state' in found) return found
+  return project(found.headers, found.rows.map(row => row.map(cell => cell.text)), reading)
+}
+
+export type Creation = { name: string; key: string; value: string; path: string; headings: string[]; record?: string }
+
+function keyed(page: Look, key: string, fields: string[], scope?: Columns['in'], path?: string) {
+  const found = table(page, [key, ...fields], scope, path)
+  if ('state' in found) return found
+  const index = found.headers.indexOf(key)
+  const rows = new Map<string, PageNode[]>()
+  for (const row of found.rows) {
+    const value = row[index]!.text
+    if (!value.trim()) return unread('A row has no key in “' + key + '”.')
+    if (rows.has(value)) return many
+    rows.set(value, row)
+  }
+  return { ...found, rows }
+}
+
+function sameHeadings(left: string[], right: string[]) {
+  return left.length === right.length && left.every((heading, i) => heading === right[i])
+}
+
+export function created(before: Look, after: Look, click: Click): Creation | Problem {
+  if (!click.makes) return unread('The click did not specify a key.')
+  const { name, key, where } = click.makes
+  const fields = Object.keys(where)
+  const old = keyed(before, key, fields, click.in)
+  if ('state' in old) return old
+  const current = keyed(after, key, fields, click.in, before.path)
+  if ('state' in current) return current
+  if (!sameHeadings(current.headings, old.headings)) return unread('The table is under a different heading.')
+
+  // Compare every key first. An old row can change to match the filter during the click.
+  const filters = Object.entries(where).map(([field, value]) => ({ index: current.headers.indexOf(field), value }))
+  const added = current.rows.keys().filter(id => !old.rows.has(id)
+    && filters.every(({ index, value }) => current.rows.get(id)![index]!.text === value)).toArray()
+  if (added.length > 1) return many
+  if (!added.length) return missing(key)
+  return { name, key, value: added[0]!, path: after.path, headings: current.headings, record: click.in?.record }
+}
+
+function cell(page: Look, creation: Creation, column: string): PageNode | Problem {
+  const { key, value, headings, path, record } = creation
+  const found = keyed(page, key, [column], { heading: headings.at(-1), record }, path)
+  if ('state' in found) return found
+  if (!sameHeadings(headings, found.headings)) return unread('The table is under a different heading.')
+  const row = found.rows.get(value)
+  return row?.[found.headers.indexOf(column)] ?? missing(key)
+}
+
+export function cellFor(page: Look, creation: Creation, column: string): Selection {
+  const found = cell(page, creation, column)
+  return 'state' in found ? found : read(found.text)
+}
+
+export function linkFor(page: Look, creation: Creation, reading: FileRead): PageNode | Problem {
+  if (creation.value !== reading.file) return unread('The file key does not match the created row.')
+  if (reading.in?.heading && reading.in.heading !== creation.headings.at(-1)) return unread('The file is under a different heading.')
+  const problem = pageProblem(page, reading.path)
+  if (problem) return problem
+  const found = cell(page, creation, reading.link)
+  if ('state' in found) return found
+  const links = nodes(found.children).filter(node => node.role === 'link').toArray()
+  if (links.length > 1) return many
+  return links[0] ?? missing(found.record ?? creation.value)
+}

@@ -1,0 +1,158 @@
+import type { Look, PageNode } from '@vostride/engine/context'
+import type { Read, Step } from '@vostride/protocol/cases'
+import { expect, test } from 'vitest'
+import { cellFor, columns, created, linkFor, select } from '../readings.ts'
+
+const as = 'Fern'
+const heading = 'Print jobs'
+const path = '/studio/5/jobs'
+const click = {
+  as, do: 'click', role: 'button', name: 'Print', in: { heading },
+  makes: { name: 'batch', key: 'Ticket', where: { Artist: as } },
+} satisfies Step
+const file = { as: 'Kit', file: 'T8', link: 'Proof', column: ['Ink', 'Copies'] } satisfies Read
+const value = (data: unknown) => ({ state: 'read', value: JSON.stringify(data) })
+const more = { state: 'more than one' }
+const incomplete = { state: 'not read' }
+
+function node(role: string, text: string, children: PageNode[] = []): PageNode {
+  return { role, name: text, text, children, headings: ['Studio', heading] }
+}
+
+const labels = ['Artist', 'Ticket', 'Status', 'Proof', 'Bill']
+
+function job(key: string, artist = as, status = 'sent', linkCount = 1) {
+  const record = [artist, key, status, 'Download', 'Download'].join(' ')
+  const links = Array.from({ length: linkCount }, () => ({
+    ...node('link', 'Download'), record, url: 'http://localhost/prints/' + key,
+  }))
+  return node('row', record, [
+    node('cell', artist), node('rowheader', key), node('cell', status),
+    { ...node('cell', links.map(link => link.name).join(' '), links), record },
+    node('cell', 'Download', [node('link', 'Download')]),
+  ])
+}
+
+function page(rows: PageNode[], headers = labels): Look {
+  const head = node('row', headers.join(' '), headers.map(name => node('columnheader', name)))
+  return {
+    path, lines: [], text: '', status: 200, empty: false, notLoaded: [], scriptErrors: [],
+    tree: [{ ...node('heading', heading), headings: ['Studio'] },
+      node('table', '', [node('rowgroup', '', [head]), node('rowgroup', '', rows)])],
+  }
+}
+
+test('page columns keep their order and duplicates, with exact cells for a single record', () => {
+  const view = page([job('T7'), job('T8', 'Kit'), job('T9')])
+  const list = { as, in: { heading }, column: 'Artist' }
+  expect(select(list, view)).toEqual(value([as, 'Kit', as]))
+  expect(select({ ...list, column: ['Ticket', 'Artist'] }, view)).toEqual(value([['T7', as], ['T8', 'Kit'], ['T9', as]]))
+  const row = { ...list, in: { heading, record: 'T8' } }
+  expect(select(row, view)).toEqual(value('Kit'))
+  expect(select({ ...row, column: ['Status', 'Artist'] }, view)).toEqual(value(['sent', 'Kit']))
+  expect(select({ ...list, in: { record: 'Kit' } }, view)).toEqual(value('Kit'))
+  expect(select({ ...list, in: { heading, record: as } }, view)).toEqual(more)
+  expect(select({ ...list, in: { heading, record: 'T' } }, view)).toEqual({ state: 'not there', anchor: heading })
+  expect(select(list, page([]))).toEqual(value([]))
+  expect(select(row, page([]))).toEqual({ state: 'not there', anchor: heading })
+  expect(select(list, { ...view, tree: [...view.tree, ...view.tree] })).toEqual(more)
+  expect(select(list, page([], ['Artist', 'Artist']))).toMatchObject(incomplete)
+  expect(select(list, page([], ['Ticket']))).toMatchObject(incomplete)
+  expect(select(list, page([node('row', '', [node('cell', 'Kit')])]))).toMatchObject(incomplete)
+})
+
+test('a new key belongs to one matching row, even when an old row changes to match the filter', () => {
+  const before = page([job('T7', 'Kit')])
+  const next = page([job('T9', 'Kit'), job('T8', as, 'queued', 0), job('T7')])
+  const made = created(before, next, click)
+  expect(made).toMatchObject({ name: 'batch', value: 'T8', key: 'Ticket' })
+  if ('state' in made) throw new Error('No creation')
+  expect(cellFor(next, made, 'Status')).toEqual(value('queued'))
+  expect(linkFor(next, made, file)).toMatchObject({ state: 'not there' })
+
+  const middle = job('T8')
+  const ready = page([job('T9', 'T8'), middle, job('T7')])
+  const link = linkFor(ready, made, file)
+  expect(link).toBe(middle.children[3]!.children[0])
+  expect(link).toMatchObject({ name: 'Download', url: 'http://localhost/prints/T8', record: middle.text, headings: ['Studio', heading] })
+  expect(cellFor(ready, made, 'Status')).toEqual(value('sent'))
+  expect(linkFor(page([job('T8', as, 'sent', 2)]), made, file)).toEqual(more)
+  expect(linkFor(page([job('T9', 'T8')]), made, file)).toMatchObject({ state: 'not there' })
+  expect(linkFor(ready, made, { ...file, file: 'T7' })).toMatchObject(incomplete)
+  expect(linkFor({ ...ready, path: '/studio/2/jobs' }, made, file)).toMatchObject(incomplete)
+  expect(linkFor(ready, made, { ...file, link: 'Other' })).toMatchObject(incomplete)
+})
+
+test('creation needs two complete tables, a stable scope and exactly one new matching key', () => {
+  const empty = page([])
+  const one = page([job('T8')])
+  expect(created(empty, one, click)).toMatchObject({ value: 'T8' })
+  expect(created(one, one, click)).toMatchObject({ state: 'not there' })
+  expect(created(empty, page([job('T8', 'Kit')]), click)).toMatchObject({ state: 'not there' })
+  expect(created(empty, page([job('T7'), job('T8')]), click)).toEqual(more)
+  expect(created(empty, page([job('T7'), job('T7', 'Kit')]), click)).toEqual(more)
+  expect(created(empty, { ...one, path: '/studio/9/jobs' }, click)).toMatchObject(incomplete)
+  const changed = page([job('T8')])
+  changed.tree[1]!.headings = ['Warehouse', heading]
+  expect(created(empty, changed, click)).toMatchObject(incomplete)
+  for (const partial of [
+    page([job('')]), page([], ['Ticket']), page([], ['Ticket', 'Artist', 'Ticket']),
+    { ...empty, tree: [] }, { ...empty, scriptErrors: ['Error'] },
+  ]) {
+    expect(created(partial, one, click)).toMatchObject(incomplete)
+    expect(created(empty, partial, click)).toMatchObject(incomplete)
+  }
+})
+
+test('tables with the same heading under different parents stay separate when waiting or getting the file', () => {
+  const other = page([job('T8', 'Kit')])
+  for (const node of other.tree) node.headings[0] = 'Warehouse'
+  function both(rows: PageNode[]) {
+    const view = page(rows)
+    return { ...view, tree: [...other.tree, ...view.tree] }
+  }
+  const mine = job('T8')
+  const ready = both([mine])
+  const made = created(both([]), ready, { ...click, in: { heading, record: 'Studio' } })
+  if ('state' in made) throw new Error('No creation')
+  expect(cellFor(ready, made, 'Artist')).toEqual(value(as))
+  expect(linkFor(ready, made, file)).toBe(mine.children[3]!.children[0])
+})
+
+test('CSV projections retain line breaks, quotes, blank cells, duplicate rows and separators in the data', () => {
+  const bytes = Buffer.from('\uFEFFOrder,Copies,Ink,Note\r\n'
+    + 'F1,7,"Black, ""blue""",plain\r\n'
+    + 'F2,,"Two\nlines","a\rb"\r\n'
+    + 'F3,4,A | B,plain\r\n'
+    + 'F4,B | 4,A,plain\r\n'
+    + 'F5,0,,plain\r\n'
+    + 'F6,0,,plain\r\n'
+    + 'F7,1,Yellow,plain\r\n'
+    + 'F8,2,青,plain\r\n'
+    + 'F9,2,Rose,plain')
+  expect(columns(bytes, file)).toEqual(value([
+    ['Black, "blue"', '7'], ['Two\nlines', ''], ['A | B', '4'], ['A', 'B | 4'], ['', '0'],
+    ['', '0'], ['Yellow', '1'], ['青', '2'], ['Rose', '2'],
+  ]))
+  expect(columns(bytes, { ...file, column: 'Note', in: { record: 'F2' } })).toEqual(value('a\rb'))
+  expect(columns(bytes, { ...file, in: { record: 'F2' } })).toEqual(value(['Two\nlines', '']))
+  expect(columns(bytes, { ...file, in: { record: 'plain' } })).toEqual(more)
+  expect(columns(bytes, { ...file, in: { record: 'F' } })).toMatchObject({ state: 'not there' })
+  expect(columns(Buffer.from('Ink,Copies\n'), file)).toEqual(value([]))
+  expect(columns(Buffer.from('Ink,Copies\nOchre,1\n'), { ...file, column: 'Ink' })).toEqual(value(['Ochre']))
+})
+
+test('a wrong, incomplete or unreadable download explains why it cannot supply values', () => {
+  for (const [bytes, reason] of [
+    [Buffer.from('Ink,Copies\n"unfinished,1'), /quoted/],
+    [Buffer.from('Ink,Copies\nYellow,1\nGreen'), /number of cells/],
+    [Buffer.from('Ink,Copies\nGreen,1,no'), /number of cells/],
+    [Buffer.from('Ink,Ink,Copies\nGreen,Yellow,4'), /twice/],
+    [Buffer.from('<html>Sign in</html>'), /missing/],
+    [Buffer.of(0xff, 0xfe), /UTF-8/],
+    [Buffer.alloc(0), /header/],
+    [Buffer.from('Ink,Copies\nBlack,\0'), /CSV/],
+  ] as const) {
+    expect(columns(bytes, file)).toEqual({ state: 'not read', reason: expect.stringMatching(reason) })
+  }
+})
