@@ -1,7 +1,7 @@
 import type { Step } from '@vostride/protocol/cases'
 import type { StepResult } from '@vostride/protocol/worker'
 import type { Dialog, Download, ElementHandle, Page } from 'playwright-core'
-import { activity } from './activity.ts'
+import { activity, isWrite } from './activity.ts'
 import { tabFor, type Look, type PageNode, type Person } from './context.ts'
 import { all, control, covered } from './controls.ts'
 import { boxes } from './look.ts'
@@ -66,7 +66,7 @@ async function submission(tab: Tab, view: Look, element: ElementHandle<Element>,
     if (!native && !tab.javaScript) return
     const replies = network.requests.keys().filter(request => !request.redirectedFrom() &&
       (native ? request.isNavigationRequest()
-        : !request.isNavigationRequest() && request.method() !== 'GET' && !earlier.includes(request.url()))).toArray()
+        : !request.isNavigationRequest() && isWrite(request) && !earlier.includes(request.url()))).toArray()
     if (replies.length !== 1) return
     let request = replies[0]!
     for (let next = request.redirectedTo(); next && next.method() === request.method(); next = request.redirectedTo()) {
@@ -146,8 +146,8 @@ async function perform(person: Person, step: BrowserStep | FileStep): Promise<Ob
       return { outcome: 'not sent', because: 'There is no earlier page in this tab.' }
     }
     if (network.requests.entries().some(([request, reply]) =>
-      (request.method() !== 'GET' || request.isNavigationRequest()) && reply.failed)) {
-      return { outcome: 'unknown', because: 'The connection was lost before the app finished answering.' }
+      (isWrite(request) || request.isNavigationRequest()) && reply.failed)) {
+      return { outcome: 'unknown', because: 'The browser did not receive a complete reply.' }
     }
     if (step.do === 'file' && !seen.unexpected) {
       if (!seen.download && tab.documentId() !== initial) {

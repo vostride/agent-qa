@@ -404,6 +404,64 @@ test('a lost answer after a submission is uncertain and is never sent again', as
   expect(sent).toBe(1)
 })
 
+test('checking availability alone does not confirm a reservation', async () => {
+  const calls: string[] = []
+  await using app = await site((path, response, request) => {
+    if (path === '/room') {
+      calls.push(request.method!)
+      response.end()
+    } else response.end(`
+      <form><button>Reserve</button></form><output></output>
+      <script>
+        document.onsubmit = async event => {
+          event.preventDefault()
+          const reply = await fetch('/room', { method: 'HEAD' })
+          if (reply.ok) document.querySelector('output').textContent = 'Already booked'
+          else await fetch('/room', { method: 'POST' })
+        }
+      </script>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const { result, view } = await done(client, button)
+  expect(view.lines).toContain('Already booked')
+  expect(calls).toEqual(['HEAD'])
+  expect(result).not.toHaveProperty('form')
+})
+
+test.each(['GET', 'HEAD', 'POST'])('aborting an unanswered %s leaves only a write uncertain', async method => {
+  const received = Promise.withResolvers<void>()
+  const calls: string[] = []
+  await using app = await site(async (path, response, request) => {
+    if (path === '/reserve') {
+      calls.push(request.method!)
+      received.resolve()
+    } else if (path === '/progress') {
+      await received.promise
+      response.end('Still pending')
+    } else response.end(`
+      <form><button>Reserve</button></form><output></output>
+      <script>
+        document.onsubmit = async event => {
+          event.preventDefault()
+          const controller = new AbortController()
+          fetch('/reserve', { method: '${method}', signal: controller.signal }).catch(() => {
+            document.querySelector('output').textContent = 'Stopped waiting'
+          })
+          await fetch('/progress')
+          controller.abort()
+        }
+      </script>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const { result, view } = await act(client, button)
+  expect(view?.lines).toContain('Stopped waiting')
+  expect(calls).toEqual([method])
+  expect(result.outcome).toBe(method === 'POST' ? 'unknown' : 'done')
+  expect(result).not.toHaveProperty('form')
+})
+
 test.each([true, false])('a slow new tab is reported on the original page with scripts %s', async javaScript => {
   await using app = await site(async (path, response) => {
     if (path === '/print') {

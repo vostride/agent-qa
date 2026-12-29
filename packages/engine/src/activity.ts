@@ -1,6 +1,10 @@
 import type { Page, Request, Response } from 'playwright-core'
 import { paints } from './page/settled.ts'
 
+export function isWrite(request: Request) {
+  return !['GET', 'HEAD', 'OPTIONS'].includes(request.method())
+}
+
 export function activity(page: Page, javaScript: boolean, signal: AbortSignal) {
   const requests = new Map<Request, { status?: number, failed?: boolean }>()
   const pending = new Set<Request>()
@@ -22,7 +26,9 @@ export function activity(page: Page, javaScript: boolean, signal: AbortSignal) {
   }
   function failed(request: Request) {
     const entry = requests.get(request)
-    if (entry && request.failure()?.errorText !== 'net::ERR_ABORTED') entry.failed = true
+    // Aborting a fetch cannot undo a write that has already reached the app.
+    const unansweredWrite = isWrite(request) && !entry?.status
+    if (entry && (unansweredWrite || request.failure()?.errorText !== 'net::ERR_ABORTED')) entry.failed = true
     finished(request)
   }
   function waiting(request: Request) {
