@@ -455,22 +455,37 @@ test('a heading that changes while the final snapshot is being read prevents dis
   expect(view?.text).toContain('Lakes')
 })
 
-test('the last pointer move cannot send an action under a different heading', async () => {
+test.each([
+  ['<h1>Summer</h1>', "document.querySelector('h1').textContent = 'Autumn'"],
+  [`<style>body:not(.later) h1:last-of-type, .later h1:first-of-type { display: none }</style>
+    <h1>Summer</h1><h1>Autumn</h1>`, "document.body.classList.add('later')"],
+  ['<span hidden id="season">Summer</span><h1 aria-labelledby="season">Dates</h1>', "season.textContent = 'Autumn'"],
+])('the last pointer move cannot send an action under a different heading (%#)', async (heading, change) => {
   await using app = await site((_path, response) => {
-    response.end(`<h1>Summer</h1><button onclick="this.textContent='Sent'">Reserve</button>
+    response.end(`${heading}<button onclick="this.textContent='Sent'">Reserve</button>
       <script>
         let moves = 0
         document.onmousemove = () => {
-          if (++moves === 2) document.querySelector('h1').textContent = 'Autumn'
+          if (++moves === 2) ${change}
         }
       </script>`)
   })
   await using client = await person(browser, app.settings)
   await client.open('/')
   const { result, view } = await act(client, { ...button, in: { heading: 'Summer' } })
-  expect(view?.text).toContain('Autumn')
+  expect(view?.text).toContain('heading "Autumn"')
   expect(view?.text).not.toContain('Sent')
   expect(result.outcome).toBe('not sent')
+})
+
+test('a heading changed by the action itself is an effect with scripts off', async () => {
+  await using app = await site((_path, response) => response.end(`
+    <style>body:has(:checked) h1 { display: none }</style>
+    <h1>Next visit</h1><label><input type="checkbox">Hide visits</label>`))
+  await using client = await person(browser, { ...app.settings, javaScript: false })
+  await client.open('/')
+  const { view } = await done(client, { as, do: 'check', role: 'checkbox', name: 'Hide visits' })
+  expect(view.lines).not.toContain('Next visit')
 })
 
 test.each([false, true])('Enter records the actual submitter when a script chooses it, with fetch %s', async background => {

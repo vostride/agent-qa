@@ -27,6 +27,18 @@ export function saveScroll(element: Element) {
 export function guardBinding(element: Element, coveredBy: ReturnType<typeof obstruction>) {
   const entry = element.closest('li, tr, article, [role="listitem"], [role="row"], [role="article"], [role="treeitem"]') ?? element
   const heading = 'h1, h2, h3, h4, h5, h6, [role="heading"]'
+  const root = element.getRootNode() as Document | ShadowRoot
+  // A class can switch visible headings without touching either one. A label may live outside the row.
+  const scope = [element, entry, ...document.querySelectorAll(heading)]
+  if (root !== document) scope.push(...root.querySelectorAll(heading))
+  function names() {
+    return JSON.stringify(scope.map(node => [
+      node.checkVisibility({ visibilityProperty: true }),
+      node instanceof HTMLElement ? node.innerText : node.textContent,
+      node.ariaLabelledByElements?.map(label => label.textContent),
+    ]))
+  }
+  const original = names()
   let changed = false
   const { promise, resolve } = Promise.withResolvers<string | undefined>()
   function checkCover() {
@@ -37,7 +49,9 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
     }
   }
   function check(records: MutationRecord[]) {
-    if (records.length) checkCover()
+    if (!records.length) return
+    checkCover()
+    if (names() !== original) changed = true
     for (const { target, addedNodes, removedNodes, attributeName } of records) {
       if (attributeName === 'style' || attributeName === 'class') continue
       const parent = target instanceof Element ? target : target.parentElement
@@ -52,7 +66,6 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
     attributeFilter: ['aria-label', 'aria-labelledby', 'aria-level', 'role', 'href', 'action', 'formaction', 'disabled', 'hidden',
       'style', 'class'] }
   watcher.observe(document, options)
-  const root = element.getRootNode()
   if (root !== document) watcher.observe(root, options)
   const events = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']
   function stop() {
