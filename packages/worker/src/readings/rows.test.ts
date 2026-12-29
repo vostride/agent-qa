@@ -142,6 +142,13 @@ test('CSV projections retain line breaks, quotes, blank cells, duplicate rows an
   expect(columns(Buffer.from('Ink,Copies\nOchre,1\n'), { ...file, column: 'Ink' })).toEqual(value(['Ochre']))
 })
 
+test('a different line ending on the CSV header does not change cells or combine rows', () => {
+  const bytes = Buffer.from('Ink,Copies\n"Red\rBlue",2\r\nGold,1\r\n')
+  expect(columns(bytes, file)).toEqual(value([['Red\rBlue', '2'], ['Gold', '1']]))
+  const inks = Buffer.from('Ink\r\nRed\nBlue\n')
+  expect(columns(inks, { ...file, column: 'Ink' })).toEqual(value(['Red', 'Blue']))
+})
+
 test('a wrong, incomplete or unreadable download explains why it cannot supply values', () => {
   for (const [bytes, reason] of [
     [Buffer.from('Ink,Copies\n"unfinished,1'), /quoted/],

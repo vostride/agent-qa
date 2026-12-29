@@ -105,6 +105,8 @@ test('visible table contents without readable rows never look like an empty list
     <h2>Noon</h2><div role="table"><div role="row"><div role="columnheader">Trip</div></div>
       <div role="rowgroup"><p>Loading routes</p></div></div>
     <h2>Afternoon</h2><p>Finding trips</p>
+    <h2>Evening</h2><table>${headers}<tbody><tr><td colspan="2">Loading trips</td></tr></tbody></table>
+    <h2>Late</h2><table>${headers}<tbody><tr><td role="presentation">Beach</td><td>7</td></tr></tbody></table>
     <h2>Night</h2><table><caption>Late trips</caption>${headers}<tbody></tbody></table>
     <h1>East</h1><h2>Bookings</h2><p>Loading</p>
     <h1>West</h1><h2>Bookings</h2><table>${headers}<tbody><tr><td>Beach</td><td>8</td></tr></tbody></table>
@@ -114,12 +116,13 @@ test('visible table contents without readable rows never look like an empty list
   await using client = await person(browser, { address: app.url, proxy: app.url, signal })
   const view = await client.open('/trips')
   const trips = (heading: string) => select({ as, in: { heading }, column: 'Trip' }, view)
-  expect(trips('Morning')).toMatchObject(incomplete)
-  expect(trips('Noon')).toMatchObject(incomplete)
   expect(trips('Night')).toEqual(value([]))
   const row = { as, role: 'row', name: 'Beach 8' }
-  for (const heading of ['Morning', 'Noon', 'Afternoon']) {
+  expect(select({ ...row, name: 'Beach 7', in: { heading: 'Late' } }, view)).toEqual(value('Beach 7'))
+  for (const heading of ['Morning', 'Noon', 'Afternoon', 'Evening', 'Late']) {
+    expect(trips(heading)).toMatchObject(incomplete)
     expect(select({ as, role: 'cell', name: 'Beach', in: { heading } }, view)).toMatchObject(incomplete)
+    expect(select({ as, role: 'cell', in: { heading }, all: true }, view)).toMatchObject(incomplete)
     expect(select({ ...row, in: { heading } }, view)).toMatchObject(incomplete)
     expect(select({ ...row, in: { heading }, all: true }, view)).toMatchObject(incomplete)
     expect(select({ as, role: 'row', in: { heading }, all: true }, view)).toMatchObject(incomplete)

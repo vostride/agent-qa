@@ -41,7 +41,7 @@ export function columns(bytes: Uint8Array, reading: FileRead): Selection {
   if (!text || text.includes('\0')) return unread('Expected a CSV file with a header row.')
   let records: string[][]
   try {
-    records = parse(text)
+    records = parse(text, { record_delimiter: ['\r\n', '\n', '\r'] })
   } catch (error) {
     if (error instanceof CsvError) {
       if (error.code === 'CSV_QUOTE_NOT_CLOSED') return unread('The CSV file ends inside a quoted field.')
@@ -57,14 +57,25 @@ export function columns(bytes: Uint8Array, reading: FileRead): Selection {
 function tableRows(node: PageNode) {
   const parts = node.children.filter(child => child.role !== 'caption')
   const records = parts.flatMap(child => child.role === 'rowgroup' ? child.children : [child])
+  const first = records[0]
+  const headers = first?.role === 'row' && first.children.length && first.children.every(cell => cell.role === 'columnheader')
+    ? first.children.map(cell => cell.name || cell.text) : undefined
+  const rows = records.slice(1).map(row => row.children)
+  let problem: Problem | undefined
   // A presentational row can leave only its text in the browser's row group.
-  const incomplete = parts.some(part => part.role === 'rowgroup' && !part.children.length && part.text)
-    || records.some(row => row.role !== 'row')
-  return { records, incomplete }
+  if (!first || parts.some(part => part.role === 'rowgroup' && !part.children.length && part.text)
+    || records.some(row => row.role !== 'row')) {
+    problem = unread('Some table contents could not be read as rows.')
+  } else if (headers) {
+    const dataCell = node.role === 'table' ? 'cell' : 'gridcell'
+    if (rows.some(row => row.length !== headers.length || row.some(cell => cell.role !== dataCell && cell.role !== 'rowheader'))) {
+      problem = unread('A table row does not match its headers.')
+    }
+  }
+  return { headers, rows, problem }
 }
 
 const noTable = unread('No table was found in this part of the page.')
-const partialRows = unread('Some table contents could not be read as rows.')
 
 // A role search may span several tables and does not require a particular set of columns.
 export function rowProblem(page: Look, scope?: Columns['in']) {
@@ -74,8 +85,8 @@ export function rowProblem(page: Look, scope?: Columns['in']) {
   let found = false
   for (const node of nodes(page.tree)) {
     if (!['table', 'grid', 'treegrid'].includes(node.role) || !inScope(node, heading, parent ? record : undefined)) continue
-    const { records, incomplete } = tableRows(node)
-    if (incomplete || !records.length) return partialRows
+    const { problem } = tableRows(node)
+    if (problem) return problem
     found = true
   }
   if (!found) return noTable
@@ -88,23 +99,17 @@ function table(page: Look, wanted: string[], scope?: Columns['in'], path?: strin
   let reason = noTable
   for (const node of nodes(page.tree)) {
     if (node.role !== 'table' || !inScope(node, scope?.heading, scope?.record)) continue
-    const { records, incomplete } = tableRows(node)
-    const first = records[0]
-    if (first?.role !== 'row' || !first.children.length || first.children.some(cell => cell.role !== 'columnheader')) {
+    const { headers, rows, problem: rowIssue } = tableRows(node)
+    if (!headers) {
       reason = unread('The table has no complete header row.')
       continue
     }
-    const headers = first.children.map(cell => cell.name || cell.text)
     const invalid = headerProblem(headers, wanted)
     if (invalid) {
       reason = invalid
       continue
     }
-    if (incomplete) return partialRows
-    const rows = records.slice(1).map(row => row.children)
-    if (rows.some(row => row.length !== headers.length || row.some(cell => cell.role !== 'cell' && cell.role !== 'rowheader'))) {
-      return unread('A table row does not match its headers.')
-    }
+    if (rowIssue) return rowIssue
     matches.push({ headings: node.headings, headers, rows })
   }
   if (matches.length > 1) return many
