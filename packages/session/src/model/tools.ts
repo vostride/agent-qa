@@ -6,16 +6,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { toNodeHandler } from '@modelcontextprotocol/node'
 import { createMcpHandler, McpServer, type CallToolResult, type ServerContext } from '@modelcontextprotocol/server'
+import { Picture, type ToolResult } from '@vostride/protocol/session'
 import type { z } from 'zod'
+
+export type { Picture, ToolResult } from '@vostride/protocol/session'
 
 // This much reaches Claude whole. Beyond it Claude Code cuts the text, puts it into a file or drops the answer
 const most = { answer: 16_000_000, description: 4096, refusal: 10_000, text: 25_000 }
 
-// How each kind of picture begins in base64
-const beginnings = { 'image/jpeg': '/9j/', 'image/png': 'iVBORw0KGgo' }
-
-export type Picture = { mimeType: keyof typeof beginnings; data: string }
-export type ToolResult = { text: string; pictures?: Picture[] } | { refused: string }
 export type Tool = {
   name: string
   description: string
@@ -33,7 +31,7 @@ function fit(text: string, length: number) {
 function contentOf(result: ToolResult): CallToolResult {
   if ('refused' in result) return { content: [{ type: 'text', text: fit(result.refused, most.refusal) }], isError: true }
   const { text, pictures = [] } = result
-  const wrong = pictures.find(({ mimeType, data }) => !data.startsWith(beginnings[mimeType]))
+  const wrong = pictures.find(picture => !Picture.safeParse(picture).success)
   if (wrong) throw new Error(`The picture is not ${wrong.mimeType}`)
   const content = [{ type: 'text' as const, text: fit(text, most.text) }, ...pictures.map((picture) => ({ type: 'image' as const, ...picture }))]
   if (JSON.stringify(content).length > most.answer) throw new Error('The pictures are too large for one answer')

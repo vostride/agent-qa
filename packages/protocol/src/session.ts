@@ -1,0 +1,134 @@
+import { z } from 'zod'
+import { Build, Id } from './base.ts'
+import { Proposal, Read, Recording, recordingFor, Source, Step } from './cases.ts'
+import {
+  Coverage, Exclusion, Gap, Observation, PlayedStep, Proof, Reading, Replacement, Run,
+  SavedExpectation, SecondLook, StepResult,
+} from './facts.ts'
+import { end, look, Trial } from './worker.ts'
+
+const text = z.string().regex(/\S/)
+const side = Build.exclude(['failing'])
+const diff = z.string().max(60_000)
+const people = z.array(Id).nonempty()
+const seconds = z.number().positive().max(600)
+const words = {
+  request: Run.shape.request,
+  messages: z.array(Run.shape.messages.unwrap().element.omit({ run: true })).nonempty(),
+  readme: z.array(z.strictObject({ build: side, text: z.string().max(25_000) })).max(2),
+  diff,
+}
+
+export const Brief = z.strictObject({
+  related: z.array(text), working: z.array(text), untried: z.array(text), diff,
+})
+export type Brief = z.infer<typeof Brief>
+
+export const Picture = z.strictObject({
+  mimeType: z.enum(['image/png', 'image/jpeg']), data: z.base64(),
+}).refine(({ mimeType, data }) => data.startsWith(mimeType === 'image/png' ? 'iVBORw0KGgo' : '/9j/'), 'Expected image bytes')
+export type Picture = z.infer<typeof Picture>
+
+// A reader sees what people did and what the app returned, without the first reader's judgments or files.
+const privateEvidence = { kept: true, scan: true } as const
+const [done, stopped] = StepResult.options
+const result = z.discriminatedUnion('outcome', [done.omit(privateEvidence), stopped.omit(privateEvidence)])
+const privateReading = {
+  ...privateEvidence, attempt: true, build: true, expectation: true, check: true,
+} as const
+const [read, absent, many, unread] = Reading.options
+const reading = z.discriminatedUnion('state', [
+  read.omit(privateReading), absent.omit(privateReading), many.omit(privateReading), unread.omit(privateReading),
+])
+const attempt = z.strictObject({
+  id: Id, build: Build, expectation: Id.optional(),
+  steps: z.array(PlayedStep.extend({ step: Step, result })),
+  readings: z.array(reading),
+  looks: z.array(Observation.extend({ result: look.result.omit(privateEvidence) })).optional(),
+})
+const expectation = SavedExpectation.omit({ writtenBy: true, basis: true, loss: true })
+const recording = z.strictObject(Recording.shape).omit({ ifBroken: true, madeWith: true })
+
+export const Job = z.discriminatedUnion('mode', [
+  z.strictObject({ mode: z.literal('discover'), seconds: seconds.max(480), people, ...words, brief: Brief.optional() }),
+  z.strictObject({
+    mode: z.literal('challenge'), seconds, people, ...words, expectation, recording, check: Id,
+    attempts: z.array(attempt.extend({
+      purpose: Trial.shape.purpose, control: Trial.shape.control, pictures: z.array(Picture).optional(),
+    })).nonempty(),
+  }).refine(j => j.recording.expectation === j.expectation.id && j.recording.checks.some(c => c.id === j.check) &&
+    j.attempts.every(a => !a.expectation || a.expectation === j.expectation.id), 'Show only the case being challenged'),
+  z.strictObject({ mode: z.literal('replacement'), seconds, people, expectation, original: recording, replacement: recording })
+    .refine(j => j.original.expectation === j.expectation.id && j.replacement.expectation === j.expectation.id,
+      'Both recordings must check the same promise'),
+  z.strictObject({ mode: z.literal('coverage'), seconds, people, ...words, attempts: z.array(attempt) }),
+])
+export type Job = z.infer<typeof Job>
+
+const report = {
+  accepted: z.array(Id).refine(ids => new Set(ids).size === ids.length, 'Duplicate call ID'),
+  version: text.optional(), rounds: z.int().nonnegative().optional(),
+  usage: z.record(Id, z.number().nonnegative()).optional(),
+}
+export const SessionResult = z.union([
+  z.strictObject({ ...report, answer: Replacement.optional() }),
+  z.strictObject({
+    ...report, reason: z.enum(['limit', 'refused', 'too long', 'not reachable', 'unusable']), detail: text,
+  }),
+])
+export type SessionResult = z.infer<typeof SessionResult>
+export const job = { method: 'job', params: Job, result: SessionResult } as const
+
+const offset = z.int().nonnegative().optional()
+const { file, line } = Source.options[2].shape
+const nonempty = (items: object) => Object.keys(items).length > 0
+const seen = z.strictObject({ attempt: Id, readings: z.record(Id, Id).refine(nonempty, 'Name the readings from that visit') })
+const sources = z.array(Source)
+const exclusion = Exclusion.pick({ says: true, reason: true }).extend({ sources })
+const proof = Proof.safeExtend({ sources: sources.optional() })
+const { old, because } = SecondLook.options[0].shape
+
+function call<const Name extends string, Input extends z.ZodObject>(name: Name, input: Input) {
+  return z.strictObject({ id: Id, name: z.literal(name), input })
+}
+
+// The outer JSON-RPC id is local to the pipe. This id identifies a model call across deliveries.
+export const ToolCall = z.discriminatedUnion('name', [
+  call('act', z.strictObject({ steps: z.array(Step).nonempty() })),
+  call('begin', z.strictObject({ build: side })),
+  call('cannot', Gap.pick({ reason: true, details: true, remedy: true }).extend({ expectation: Id, proof: proof.optional() })),
+  call('diff', z.strictObject({ since: z.enum(['before', 'previous']).optional(), file: file.optional(), offset })),
+  call('end', end.params),
+  call('expect', z.strictObject({ recording: recordingFor(), seen: seen.optional() })),
+  call('files', z.strictObject({ build: side, offset })),
+  call('look', look.params.omit({ attempt: true }).extend({ search: text.optional() })),
+  call('promises', z.strictObject({
+    entries: z.array(Proposal), exclusions: z.array(exclusion), irrelevant: z.literal(true).optional(),
+  })),
+  call('read', z.strictObject({ readings: z.record(Id, Read).refine(nonempty, 'Give at least one reading') })),
+  call('review', Coverage.extend({ gaps: sources })),
+  call('source', z.strictObject({
+    build: side, file: file.optional(), search: text.optional(), line: line.optional(), through: line.optional(), offset,
+  }).refine(s => !!s.file || !!s.search, 'Give a file or text to search for')),
+  call('validate', z.strictObject({
+    word: z.enum(['real', 'explained', 'open', 'unsure']), old, because, proof: proof.optional(), question: text.optional(),
+  }).refine(v => v.word === 'unsure' || v.proof, 'Give the proof')
+    .refine(v => (v.word === 'open') === !!v.question, 'Give a question only for an open answer')),
+])
+export type ToolCall = z.infer<typeof ToolCall>
+
+export const ToolResult = z.union([
+  z.strictObject({ text: z.string(), pictures: z.array(Picture).optional() }),
+  z.strictObject({ refused: text }),
+])
+export type ToolResult = z.infer<typeof ToolResult>
+export const tool = { method: 'tool', params: ToolCall, result: ToolResult } as const
+
+const inspect = ['diff', 'files', 'source'] as const
+const visit = ['act', 'begin', 'end', 'look', 'read'] as const
+export const allowed: Record<Job['mode'], readonly ToolCall['name'][]> = {
+  challenge: [...inspect, ...visit, 'validate'],
+  coverage: [...inspect, 'review'],
+  discover: [...inspect, ...visit, 'cannot', 'expect', 'promises'],
+  replacement: [],
+}

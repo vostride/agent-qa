@@ -338,7 +338,7 @@ function checkReferences(recipe?: Recipe) {
 export const Recording = recording.superRefine(checkReferences())
 
 // A session can propose a replacement check. The runner supplies the browser versions.
-export function recordingFor(recipe: Recipe) {
+export function recordingFor(recipe?: Recipe) {
   return recording.omit({ madeWith: true }).superRefine(checkReferences(recipe))
 }
 
