@@ -61,7 +61,7 @@ export async function verify({ file, root, clock, say }: { file: string; root: s
   const image = await findImage(asked.recipe.image, signal, say)
   const beside = (folder: string) => resolve(dirname(file), folder)
   const run = await startRun(root, text, { before: beside(asked.before), after: beside(asked.after) }, signal)
-  const title = asked.message.trim().split('\n')[0] || 'A change without a message'
+  const title = asked.message.trim().split(/\r?\n/)[0] || 'A change without a message'
   say(literal(title))
 
   const probes: Probe[] = []

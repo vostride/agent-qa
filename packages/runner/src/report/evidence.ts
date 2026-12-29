@@ -1,3 +1,4 @@
+import { compare } from '@vostride/answers/compare'
 import type { Check } from '@vostride/protocol/cases'
 import type { Accessibility, Case, Failure, Observation, Reading, Run, SavedExpectation, SavedSource, Scan, Trace } from '@vostride/protocol/facts'
 import { steps } from './steps.ts'
@@ -6,11 +7,13 @@ export type Detail = [string, string | string[]]
 type Proof = { trace: Trace, reading?: Reading, failure?: Failure, look?: Observation }
 
 function source(item: SavedSource, run: Run) {
-  const revision = item.run && item.run !== run.id ? `run ${item.run}, ` : ''
+  // Every repair keeps a copy of the original build, and the run before can be gone.
+  const owner = item.from === 'before' ? run.id : item.run ?? run.id
+  const revision = owner === run.id ? '' : `run ${owner}, `
   let where: string = item.from
   if ('file' in item) {
     const lines = item.line === item.through ? item.line : `${item.line}-${item.through}`
-    where = `runs/${item.run ?? run.id}/builds/${item.from}/${item.file}:${lines}`
+    where = `runs/${owner}/builds/${item.from}/${item.file}:${lines}`
   } else if (item.from === 'page') {
     where = item.build + ' page'
     if (!revision) {
@@ -31,7 +34,16 @@ function expected(check: Check, countRows: boolean) {
   return JSON.stringify(check.equals)
 }
 
-function actual(reading: Reading, countRows: boolean) {
+// An exact comparison needs the whole value. Anything else can be the text of a whole page.
+function shown(value: string, check?: Check) {
+  const length = 300
+  if (value.length <= length || (check && 'equals' in check)) return value
+  const words = check && 'says' in check ? JSON.stringify(check.says).slice(1, -1) : ''
+  const from = Math.max(0, value.indexOf(words) - 100)
+  return (from ? '…' : '') + value.slice(from, from + length) + (from + length < value.length ? '…' : '')
+}
+
+function actual(reading: Reading, check: Check | undefined, countRows: boolean) {
   if (reading.state === 'not read') return reading.reason
   if (reading.state !== 'read') return reading.state
   if (countRows) {
@@ -39,7 +51,7 @@ function actual(reading: Reading, countRows: boolean) {
     if (Array.isArray(value)) return rows(value.length)
   }
   // Keep the spelling of numbers, even ones too long for a JS number.
-  return reading.value
+  return shown(reading.value, check)
 }
 
 function problem(failure: Failure) {
@@ -50,8 +62,8 @@ function problem(failure: Failure) {
   }
 }
 
-function observed({ reading, failure, look, trace }: Proof, countRows: boolean): string[] {
-  if (reading) return [actual(reading, countRows)]
+function observed({ reading, failure, look, trace }: Proof, check: Check | undefined, countRows: boolean): string[] {
+  if (reading) return [actual(reading, check, countRows)]
   if (failure) return [problem(failure)]
   if (look) return [look.result.path]
   return trace.stop?.lastLines.length ? trace.stop.lastLines : ['The build did not start.']
@@ -59,19 +71,25 @@ function observed({ reading, failure, look, trace }: Proof, countRows: boolean):
 
 function repair(item: Case, trial: Proof | undefined, check: Check | undefined, table: boolean): Detail[] {
   const prior = item.previous
-  if (!prior || prior.actual === undefined) return []
-  const label = prior.answer === 'broken' ? 'With the bug' : `In run ${prior.run}`
-  let then = JSON.stringify(prior.actual)
-  let now = trial ? observed(trial, false).join(' ') : 'not read'
+  if (!prior || (prior.answer === 'works' && item.answer === 'works')) return []
+  const fixed = prior.answer === 'broken' && item.answer === 'works'
+  if (prior.actual === undefined) return fixed ? [['', `In run ${prior.run} it was broken, now it works`]] : []
+  let then = shown(JSON.stringify(prior.actual), check)
+  let now = trial ? observed(trial, check, false).join(' ') : 'not read'
   const reading = trial?.reading
   if (table && check && 'equals' in check && Array.isArray(check.equals) && Array.isArray(prior.actual) && reading?.state === 'read') {
     const current: unknown = JSON.parse(reading.value)
-    if (Array.isArray(current) && prior.actual.length !== current.length) {
-      then = `${prior.actual.length} of ${check.equals.length}`
-      now = `${current.length} of ${check.equals.length}`
+    const all = check.equals.length
+    const [before, after] = [then, reading.value].map(value => all - compare(check, { ...reading, value }).missing.length)
+    if (before !== after) {
+      then = `${before} of ${all}`
+      now = `${after} of ${all}`
+    } else if (Array.isArray(current) && prior.actual.length !== current.length) {
+      then = rows(prior.actual.length)
+      now = rows(current.length)
     }
   }
-  return [['', `${label} ${then}, now ${now}`]]
+  return [['', `${fixed ? 'With the bug' : `In run ${prior.run} it was`} ${then}, now ${now}`]]
 }
 
 // References, rather than array positions, tie the report to the attempt that produced each file.
@@ -116,7 +134,9 @@ export function evidence(run: Run) {
     const cited = item.restsOn.map(id => proofs.get(id)!)
     const candidates = cited.filter(({ trace }) => trace.purpose === 'first' || trace.purpose === 'again')
     const pictured = item.picture?.split('/')[1]
-    const trial = candidates.find(({ trace }) => trace.id === pictured) ?? candidates[0]
+    const own = run.recordings.flatMap(r => r.checks).find(c => c.id === item.check)
+    const trial = candidates.find(({ trace }) => trace.id === pictured) ??
+      candidates.find(({ reading }) => own && compare(own, reading).result === 'fail') ?? candidates[0]
     const { trace, failure, reading } = trial ?? {}
     const id = item.check ?? reading?.check ?? trace?.check
     const recording = run.recordings.find(r => r.expectation === item.expectation && (!id || r.checks.some(c => c.id === id)))
@@ -131,7 +151,7 @@ export function evidence(run: Run) {
     const countRows = table && !!(item.missing?.length || item.tooMuch?.length)
     if (trial) {
       lines.push(['Expected', check && reading ? expected(check, countRows) : promise.says])
-      lines.push(['Found', observed(trial, countRows)])
+      lines.push(['Found', observed(trial, check, countRows)])
       if (failure?.kind === 'exit' && failure.lastLines.length) lines.push(['Last lines', failure.lastLines])
       if (failure?.kind === 'empty page') lines.push(['Errors', failure.scriptErrors])
       if (reading?.blockedBy) lines.push(['Blocked by', reading.blockedBy])
@@ -145,7 +165,13 @@ export function evidence(run: Run) {
     }
     if (item.tried) lines.push(['Seen', `${item.failed} of ${item.tried} times`])
     const baseline = [...cited.filter(p => p.trace.purpose === 'before'), ...(item.before ?? []).map(id => proofs.get(id)!)]
-    const old = new Set(baseline.flatMap(p => observed(p, countRows)))
+    const old = new Set(baseline.flatMap(p => observed(p, check, countRows)))
+    if (!old.size) {
+      // The old build lacks what the change adds, so its attempt ended without a reading.
+      const attempts = run.attempts.filter(t => t.purpose === 'before' && t.expectation === item.expectation &&
+        (!t.check || recording?.checks.some(c => c.id === t.check)))
+      for (const { result } of attempts.flatMap(t => t.steps)) if (result.outcome === 'not sent') old.add(result.because)
+    }
     if (old.size) lines.push(['Old build', [...old]])
     if (item.picture) lines.push(['Picture', `runs/${run.id}/${item.picture}`])
     for (const name of reading?.kept ?? []) {

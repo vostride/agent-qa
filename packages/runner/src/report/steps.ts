@@ -1,5 +1,6 @@
 import { bindings, type Read, type Recording, type Step } from '@vostride/protocol/cases'
 import type { Trace } from '@vostride/protocol/facts'
+import { literal } from '../plain.ts'
 
 const quote = (text: string) => `“${text}”`
 const who = ({ as, tab }: { as: string, tab?: string }) => tab && tab !== 'main' ? `${as} in tab ${quote(tab)}` : as
@@ -70,5 +71,5 @@ export function steps(recording: Recording, attempt: Trace, read?: Read, through
   for (const [key, value] of Object.entries(recording.values ?? {})) {
     if (lines.some(line => line.includes('{' + key + '}'))) lines.unshift(`Use ${quote(value.startData)} for {${key}}`)
   }
-  return lines.map((line, index) => `${index + 1}. ${line}`)
+  return lines.map((line, index) => `${index + 1}. ${literal(line)}`)
 }

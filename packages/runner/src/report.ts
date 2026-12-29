@@ -31,7 +31,8 @@ export function progress(event: Progress) {
 
 function duration(elapsedMs: number) {
   const seconds = Math.ceil(elapsedMs / 1000)
-  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`
+  if (seconds < 60) return `${seconds} s`
+  return `${Math.floor(seconds / 60)} min` + (seconds % 60 ? ` ${seconds % 60} s` : '')
 }
 
 const typed = (command: string[]) => command.map((word) => (/^[\w./:=@%+,-]+$/.test(word) ? word : `'${word.replaceAll("'", String.raw`'\''`)}'`)).join(' ')
@@ -39,14 +40,21 @@ const typed = (command: string[]) => command.map((word) => (/^[\w./:=@%+,-]+$/.t
 type Label = keyof typeof colours
 const coloured = (answer: Label, text: string) => styleText(['bold', colours[answer]], text)
 
-function entry(answer: Exclude<Label, 'nothing to check'>, title: string, lines: Detail[] = []) {
-  const label = answer === 'could not check' ? 'open' : answer
-  const width = Math.max(8, label.length + 1)
-  return [
+type Entry = { answer: Label, label: string, title: string, lines: Detail[] }
+
+function entry(answer: Exclude<Label, 'nothing to check'>, title: string, lines: Detail[] = []): Entry[] {
+  return [{ answer, label: answer === 'could not check' ? 'open' : answer, title, lines }]
+}
+
+const split = (text: string) => text.split(/\r?\n/)
+
+// Words and logs keep their lines. Indented, none of them can pass for a verdict.
+function print(entries: Entry[], width: number) {
+  return entries.flatMap(({ answer, label, title, lines }) => [
     coloured(answer, label) + ' '.repeat(width - label.length) + literal(title),
-    ...lines.flatMap(([name, text]) => [text].flat().map((line, i) =>
+    ...lines.flatMap(([name, text]) => [text].flat().flatMap(split).map((line, i) =>
       ' '.repeat(width) + (name ? (i ? '' : name).padEnd(11) : '') + literal(line))),
-  ]
+  ])
 }
 
 function printed(stops: Stop[], label = 'Last lines') {
@@ -99,9 +107,9 @@ function outstanding(title: string, pending: Extract<Case, { answer: 'could not 
 export function render(run: Run) {
   const { accessibility, details } = evidence(run)
   const promises = new Map(run.expectations.map(e => [e.id, e]))
-  const broken: string[] = []
-  const open: string[] = []
-  const works: string[] = []
+  const broken: Entry[] = []
+  const open: Entry[] = []
+  const works: Entry[] = []
   if (run.startup?.answer === 'broken') broken.push(...whatStarted(run))
   const cases = Map.groupBy(run.cases, item => item.expectation)
   const gaps = Map.groupBy(run.gaps, gap => gap.expectation)
@@ -150,17 +158,18 @@ export function render(run: Run) {
     omissions.add(`${says} (${reason})`)
   }
   omissions.add('how it looks')
-  const body = [...broken, ...warnings, ...questions, ...open, ...works]
+  const checked = [...broken, ...warnings, ...questions, ...open, ...works]
+  const width = Math.max(8, ...[...checked, ...old, ...decisions].map(({ label }) => label.length + 1))
+  const body = print(checked, width)
   if (run.answer === 'nothing to check' && run.coverage?.because) body.push(literal(run.coverage.because))
-  const request = run.request?.trim() && `“${literal(run.request)}”`
+  const request = run.request?.trim() && `“${split(run.request.trim()).map(literal).join('\n' + ' '.repeat(8))}”`
   if (body.length) body.push('')
   if (request && !body.some(line => line.includes(request))) body.push(`Request ${request}`)
   return [
     `${coloured(run.answer, run.answer.toUpperCase())}  ${literal(run.title)}`,
     '',
     ...body,
-    ...old,
-    ...decisions,
+    ...print([...old, ...decisions], width),
     `Not checked: ${[...omissions].map(literal).join(', ')}`,
     `Everything it did: runs/${run.id} · ${duration(run.elapsedMs)}`,
   ].join('\n')

@@ -111,9 +111,10 @@ describe.concurrent('pnpm verify', () => {
   })
 
   test('when both builds end the report names whose lines they are', async () => {
-    await using folder = await notes("console.log('No ink')", "console.log('No paper')")
+    await using folder = await notes("console.log('No ink')", "console.log('No paper')", { ...asked, message: asked.message.replaceAll('\n', '\r\n') })
     const { output, exitCode } = await command(folder.path).ended
     expect(exitCode).toBe(2)
+    expect(output).toMatch(/^COULD NOT CHECK {2}Keep the notes in a file\n/)
     expect(output).toContain('Old build  No ink\n')
     expect(output).toContain('New build  No paper\n')
     expect(output).not.toContain('2nd time')
@@ -244,7 +245,7 @@ describe.concurrent('pnpm verify', () => {
       say: () => clock.abort(new DOMException('', 'TimeoutError')),
     })
     expect(run).toMatchObject({ answer: 'could not check', stop: 'out of time', elapsedMs: 600_000, gaps: [{ reason: 'out of time' }] })
-    expect(render(run)).toContain('Everything it did: runs/1 · 10 min 0 s')
+    expect(render(run)).toContain('Everything it did: runs/1 · 10 min')
     expect(containers(folder.path)).toBe('')
   })
 

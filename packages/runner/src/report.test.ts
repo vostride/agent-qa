@@ -136,13 +136,43 @@ test('the successful replay is compared with the failing build, not with its con
   run.omissions.push('taxes', 'how it looks')
   expect(facts(run)).toBe(`WORKS  Print seed orders
 
-works   The list includes every packet
-        With the bug 1 of 3, now 3 of 3
+works    The list includes every packet
+         With the bug 1 of 3, now 3 of 3
 
 intended The printer skips a blank page
          “I want the first page to say “Seeds”.”
 Not checked: taxes, how it looks
 Everything it did: runs/8 · 1 min 20 s`)
+})
+
+test.each([
+  ['a missing row', 'broken', packets.slice(0, 1), 'With the bug 1 of 3, now 3 of 3'],
+  ['a wrong cell in as many rows', 'broken', packets.with(2, ['Basil', '7']), 'With the bug 2 of 3, now 3 of 3'],
+  ['a row too many', 'broken', [...packets, ['Dill', '1']], 'With the bug 4 rows, now 3 rows'],
+  ['a crash, which has no value', 'broken', undefined, 'In run 7 it was broken, now it works'],
+  ['a failure that was not settled', 'could not check', packets.slice(0, 1), 'In run 7 it was 1 of 3, now 3 of 3'],
+  ['nothing, because it worked before too', 'works', packets, ''],
+] satisfies [string, Run['answer'], string[][] | undefined, string][])('a fix is compared with %s', (_name, answer, actual, line) => {
+  const run = fixed()
+  run.cases[0]!.previous = { run: '7', answer, actual }
+  expect(facts(run)).toContain('works   The list includes every packet\n' + (line && ' '.repeat(8) + line + '\n') + '\nNot checked')
+})
+
+test('a bug that the fix has left is not shown as gone', () => {
+  const run = packing()
+  run.id = '8'
+  run.earlier = 'runs/7'
+  run.cases[0]!.previous = { run: '7', answer: 'broken', actual: [] }
+  expect(facts(run)).toContain('        In run 7 it was 0 of 3, now 1 of 3\n')
+})
+
+test('a quote from the original build leads to the copy in this run, also when the run before is gone', () => {
+  const run = fixed()
+  run.answer = 'could not check'
+  run.cases = [{ ...subject, answer: 'could not check', reason: 'not settled', details: 'It passed once.', restsOn: ['r1'] }]
+  const source = { file: 'README.md', words, line: 8, through: 9, run: '7' }
+  run.expectations[0]!.sources = [{ ...source, from: 'before' }, { ...source, from: 'after' }]
+  expect(facts(run)).toContain(`“${words}” (runs/8/builds/before/README.md:8-9)\n                   “${words}” (run 7, runs/7/builds/after/README.md:8-9)`)
 })
 
 test('a page quoted from the run before is not mistaken for one of this run', () => {
@@ -210,6 +240,19 @@ test('one failure in five stays open, even with a picture and a confirmed failur
   expect(two).not.toContain('runs/41/')
 })
 
+test('of several trials the report shows one that failed, whichever is cited first', () => {
+  const run = packing()
+  run.answer = 'could not check'
+  run.readings[1] = { ...run.readings[1]!, state: 'read', value: JSON.stringify(packets) }
+  run.cases = [{
+    ...subject, answer: 'could not check', failed: 1, tried: 2, restsOn: ['r1', 'r2'], before: ['r0', 'r3'],
+    missing: packets.slice(1), tooMuch: [], reason: 'not settled', details: 'Only one list was short.',
+  }]
+  const output = facts(run)
+  expect(output).toContain('        Expected   3 rows\n        Found      1 row\n')
+  expect(output).toContain('        File       runs/7/files/t2/packing.csv\n')
+})
+
 test.each([true, false])('Ctrl+C keeps outstanding work and the saved verdict with a confirmed bug = %s', confirmed => {
   const run = confirmed ? packing() : empty()
   run.stop = 'stopped'
@@ -254,6 +297,34 @@ test('a comparison that stopped on the old build keeps its diagnostic instead of
     restsOn: ['r1'], before: ['failed'],
   }]
   expect(facts(run)).toContain('Old build  Invalid shipment date')
+})
+
+test('without such a button on the old build, the report says so in its place', () => {
+  const run = packing()
+  for (const trace of run.attempts.filter(t => t.build === 'before')) {
+    trace.readings = []
+    trace.steps.length = 2
+    trace.steps[1]!.result = { outcome: 'not sent', because: 'There is no button “Add samples”.' }
+  }
+  run.readings = run.readings.filter(r => r.build === 'after')
+  run.cases[0]!.before = []
+  expect(facts(run)).toContain('Seen       2 of 2 times\n        Old build  There is no button “Add samples”.\n        Picture ')
+})
+
+test('of a whole page only an excerpt is shown, with the words where they are', () => {
+  const run = packing()
+  const recording = run.recordings[0]!
+  recording.readings = { csv: { as: 'Bo', lines: true } }
+  recording.checks = [{ id: 'packets', reading: 'csv', says: 'No “Dill” here' }]
+  const herbs = Array.from({ length: 400 }, (_, i) => 'Herb ' + i)
+  for (const reading of run.readings) {
+    if (reading.state === 'read') reading.value = JSON.stringify(reading.build === 'after' ? herbs : herbs.with(200, 'No “Dill” here'))
+  }
+  delete run.cases[0]!.missing
+  const output = facts(run)
+  expect(output).toMatch(/Expected +Text containing "No “Dill” here"\n +Found +\["Herb 0","Herb 1",.{250,300}…\n/)
+  expect(output).toMatch(/Old build +….+"Herb 199","No “Dill” here","Herb 201".+…\n/)
+  expect(output.split('\n').every(line => line.length < 400)).toBe(true)
 })
 
 test('an interrupted sequence never suggests that an uncreated file was downloaded', () => {
@@ -341,9 +412,9 @@ test('an old bug, a decision and an omission follow the checks in that order', (
   run.decisions.push({ title: 'One copy only', words: 'The second copy was a mistake.' })
   run.exclusions = [{ says: 'Mail orders', sources: [], reason: 'No mailing address' }]
   run.omissions.push('Mail orders', 'how it looks')
-  expect(facts(run)).toContain(`works   Both builds start
+  expect(facts(run)).toContain(`works    Both builds start
 
-old bug The packing list skips two packets
+old bug  The packing list skips two packets
 intended One copy only
          “The second copy was a mistake.”
 Not checked: how it looks, Mail orders (No mailing address)`)
@@ -356,6 +427,46 @@ test('no empty sections when nothing is in scope, and the appearance limit is al
   run.elapsedMs = 950
   expect(facts(run)).toBe('NOTHING TO CHECK  Correct a comment\n\nNot checked: how it looks\nEverything it did: runs/7 · 1 s')
   expect([exitCode('works'), exitCode(run.answer), exitCode('broken'), exitCode('could not check'), exitCode()]).toEqual([0, 0, 1, 2, 3])
+})
+
+test('words and errors of several lines are printed as such', () => {
+  const run = packing()
+  run.id = '8'
+  run.earlier = 'runs/7'
+  run.request = 'Print the orders.\r\n\r\n- With free samples\n- Sorted by herb\n'
+  run.expectations[0]!.sources = [{ from: 'request', words: '- With free samples\n- Sorted by herb' }]
+  run.decisions = [{ title: 'No cover', words: 'It saves paper.\nKeep it.' }]
+  run.recordings[0]!.steps[0] = { do: 'type', as: 'Ivy', role: 'textbox', name: 'Note', text: 'one\ntwo' }
+  run.recordings[0]!.steps.unshift({ do: 'open', as: 'Ivy', path: '/orders' })
+  for (const trace of run.attempts) {
+    trace.steps = trace.steps.map(s => ({ ...s, number: s.number + 1 }))
+    trace.steps.unshift({ number: 1, result: { outcome: 'done' } })
+  }
+  const output = facts(run)
+  expect(output).toMatch(/^ +Promised +“- With free samples\n +- Sorted by herb” \(request\)\n/m)
+  expect(output).toContain('2. Ivy types “one\\ntwo” into textbox “Note”\n')
+  expect(output).toMatch(/^Request “Print the orders\.\n +\n {8}- With free samples\n {8}- Sorted by herb”\n/m)
+  expect(output).toMatch(/^intended +No cover\n +“It saves paper\.\n +Keep it\.”\n/m)
+})
+
+test('the titles stand in one column, whatever their labels are', () => {
+  const run = fixed()
+  run.elapsedMs = 120_000
+  run.expectations.push({ version: 1, id: 'copies', says: 'A reprint gets a new number', writtenBy: 'session', basis: 'idea', sources: [] })
+  run.attempts.push({
+    id: 'visit', purpose: 'look', build: 'after', steps: [], readings: [],
+    looks: [{ as: 'Bo', id: 'copy', result: { path: '/lists', text: 'No. 27', notLoaded: [] } }],
+  })
+  run.questions.push({ expectation: 'copies', restsOn: ['copy'], question: 'Should it?' })
+  expect(facts(run)).toBe(`WORKS  Print seed orders
+
+nobody said A reprint gets a new number
+            Should it?
+works       The list includes every packet
+            With the bug 1 of 3, now 3 of 3
+
+Not checked: how it looks
+Everything it did: runs/8 · 2 min`)
 })
 
 test('elapsed progress distinguishes a candidate from a bug and continues afterwards', () => {
@@ -378,10 +489,12 @@ test('saved text cannot add a verdict line or direct the terminal', () => {
   const run = packing()
   run.title = 'Print\r\nWORKS\u001B[2J'
   run.omissions.push('left\u202Eright\u009B2J')
-  run.expectations[0]!.sources[0]!.words = 'one\nmore\tline\u0000'
+  run.expectations[0]!.sources[0]!.words = run.request = 'one\nWORKS  two\t\u0000\rthree'
   const output = facts(run)
   expect(output).toContain('Print\\r\\nWORKS\\u001b[2J')
   expect(output).toContain('left\\u202eright\\u009b2J')
-  expect(output).toContain('“one\\nmore\\tline\\u0000”')
+  expect(output).toMatch(/^ +Promised +“one\n +WORKS {2}two\\t\\u0000\\rthree”/m)
+  expect(output).toMatch(/^Request “one\n +WORKS {2}two\\t\\u0000\\rthree”/m)
+  expect(output).not.toMatch(/^WORKS/m)
   expect(progress({ kind: 'checking', title: run.title, elapsedMs: 0 })).toBe('0:00  Being checked: Print\\r\\nWORKS\\u001b[2J')
 })
