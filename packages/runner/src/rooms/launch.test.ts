@@ -79,7 +79,7 @@ describe.concurrent('an app that does not start', () => {
     ['lacks one of its own files', "import './paper.mjs'", { stage: 'start', cause: 'app', exitCode: 1 }],
     ['ends when somebody opens it', page("{ throw new Error('No paper') }"), { stage: 'page', cause: 'app', exitCode: 1 }],
     ['ends halfway through the start page', page("{ answer.write('Notes'); setTimeout(() => { throw new Error('No paper') }, 50) }"), { stage: 'page', cause: 'app', exitCode: 1 }],
-    ['ends right after the start page', page("{ answer.end('Notes'); setTimeout(() => { throw new Error('No paper') }, 50) }"), { stage: 'page', cause: 'app', exitCode: 1 }],
+    ['ends right after the start page', page("answer.end('Notes', () => { throw new Error('No paper') })"), { stage: 'page', cause: 'app', exitCode: 1 }],
     ['sends only the beginning of the page', page("{ answer.write('Notes'); setTimeout(() => answer.destroy(), 50) }"), { stage: 'page', cause: 'app', status: undefined }],
     ['answers with an error', page('{ answer.statusCode = 500; answer.end() }'), { stage: 'page', cause: 'app', status: 500 }],
     ['cuts the line', page('answer.socket.destroy()'), { stage: 'page', cause: 'app', status: undefined }],
