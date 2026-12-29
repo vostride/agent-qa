@@ -57,7 +57,7 @@ Each build runs in a container of its own, without internet and without access t
 
 ## Read the result
 
-The result begins with the verdict. The exit code says the same:
+Progress goes to stderr. The final report goes to stdout and starts with the verdict. The exit code gives the same result.
 
 | Exit code | Verdict |
 |---|---|

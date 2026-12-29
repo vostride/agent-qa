@@ -1,0 +1,74 @@
+import { bindings, type Read, type Recording, type Step } from '@vostride/protocol/cases'
+import type { Trace } from '@vostride/protocol/facts'
+
+const quote = (text: string) => `“${text}”`
+const who = ({ as, tab }: { as: string, tab?: string }) => tab && tab !== 'main' ? `${as} in tab ${quote(tab)}` : as
+
+function scope(place?: { heading?: string, record?: string }) {
+  return (place?.heading ? ' under ' + quote(place.heading) : '') + (place?.record ? ' in ' + quote(place.record) : '')
+}
+
+function target(read: Read) {
+  if ('result' in read) return `${read.field}${'pointer' in read ? read.pointer ?? '' : ''} from ${quote(read.result)}`
+  const where = scope(read.in) + (read.path ? ' on ' + read.path : '')
+  if ('term' in read) return quote(read.term) + where
+  if ('lines' in read) return 'the text' + where
+  if ('column' in read) return [read.column].flat().map(quote).join(', ') + where
+  const name = read.name === undefined ? '' : ' ' + quote(read.name)
+  const element = read.role + name + where
+  return read.field === 'clickable' ? `whether ${element} is clickable` : element
+}
+
+function action(step: Step, path?: string) {
+  if (!('as' in step)) return step.do === 'restart' ? 'Restart the app' : 'Update the app with its data'
+  const person = who(step)
+  switch (step.do) {
+    case 'open': return `${person} opens ${step.path.includes('{') && path ? path : step.path}`
+    case 'back': return `${person} goes back`
+    case 'reload': return `${person} reloads the page`
+    case 'scroll': return `${person} scrolls to ${step.y} px`
+    case 'press': return `${person} presses ${quote(step.key)}`
+    case 'request': {
+      const body = step.body === undefined ? '' : ' ' + JSON.stringify(step.body)
+      return `${person} sends ${step.method} ${step.path}${body}`
+    }
+    case 'wait': {
+      const subject = step.reading ? target(step.reading) : `${quote(step.column!)} in row ${quote(step.row!)}`
+      return `${person} waits for ${subject} to be ${quote(step.is)}`
+    }
+    default: {
+      const element = `${step.role} ${quote(step.name)}${scope(step.in)}`
+      if (step.do === 'type') return `${person} types ${quote(step.text)} into ${element}`
+      if (step.do === 'choose') return `${person} chooses ${quote(step.option)} in ${element}`
+      return `${person} ${step.do}s ${element}`
+    }
+  }
+}
+
+export function steps(recording: Recording, attempt: Trace, read?: Read, through?: number) {
+  // The run keeps the names of seed values. The actual destination and newly made keys belong to this attempt.
+  const seeds = Object.fromEntries(Object.entries(recording.values ?? {}).map(([key, value]) => [value.startData, '{' + key + '}']))
+  const values = bindings(recording, seeds)
+  const lines: string[] = []
+  if (recording.data === 'empty') lines.push('Start with an empty data folder')
+  for (const [person, settings] of Object.entries(recording.people ?? {})) {
+    if (!settings.javaScript) lines.push(`Turn off JavaScript for ${person}`)
+  }
+  for (const { number, result } of attempt.steps) {
+    if (through && number > through) break
+    const step = values.step(recording.steps[number - 1]!)
+    const dialog = result.dialog ? ` and ${result.dialog.answer === 'accept' ? 'accepts' : 'dismisses'} the dialog` : ''
+    const name = 'result' in step && step.result ? ` (result ${quote(step.result)})` : ''
+    lines.push(action(step, result.after?.path) + dialog + name)
+    values.record(step, result)
+  }
+  if (read && attempt.steps.length === recording.steps.length && attempt.steps.every(s => s.result.outcome === 'done')) {
+    const item = values.read(read)
+    const verb = 'file' in item ? `downloads ${quote(item.link)} from row ${quote(item.file)} and reads` : 'reads'
+    lines.push(`${who(item)} ${verb} ${target(item)}`)
+  }
+  for (const [key, value] of Object.entries(recording.values ?? {})) {
+    if (lines.some(line => line.includes('{' + key + '}'))) lines.unshift(`Use ${quote(value.startData)} for {${key}}`)
+  }
+  return lines.map((line, index) => `${index + 1}. ${line}`)
+}

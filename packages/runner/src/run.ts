@@ -4,6 +4,7 @@ import { startup } from '@vostride/answers/startup'
 import { explain, Input, type Build, type Probe } from '@vostride/protocol/base'
 import { CannotBegin } from './cannot-begin.ts'
 import type { Clock } from './clock.ts'
+import { literal } from './plain.ts'
 import { progress } from './report.ts'
 import { checkDocker, findImage } from './rooms/docker.ts'
 import { launch } from './rooms/launch.ts'
@@ -61,7 +62,7 @@ export async function verify({ file, root, clock, say }: { file: string; root: s
   const beside = (folder: string) => resolve(dirname(file), folder)
   const run = await startRun(root, text, { before: beside(asked.before), after: beside(asked.after) }, signal)
   const title = asked.message.trim().split('\n')[0] || 'A change without a message'
-  say(title)
+  say(literal(title))
 
   const probes: Probe[] = []
   async function start(builds: Build[]) {
@@ -90,6 +91,7 @@ export async function verify({ file, root, clock, say }: { file: string; root: s
   const { result } = found
   const running = result?.answer === 'works'
   if (running) say(progress({ kind: 'ready', elapsedMs: clock.elapsedMs() }))
+  if (result?.answer === 'broken') say(progress({ kind: 'broken', title: result.title, elapsedMs: clock.elapsedMs() }))
 
   const saved: Run = {
     version: 1,

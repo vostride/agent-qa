@@ -1,0 +1,156 @@
+import type { Check } from '@vostride/protocol/cases'
+import type { Accessibility, Case, Failure, Observation, Reading, Run, SavedExpectation, SavedSource, Scan, Trace } from '@vostride/protocol/facts'
+import { steps } from './steps.ts'
+
+export type Detail = [string, string | string[]]
+type Proof = { trace: Trace, reading?: Reading, failure?: Failure, look?: Observation }
+
+function source(item: SavedSource, run: Run) {
+  const revision = item.run && item.run !== run.id ? `run ${item.run}, ` : ''
+  let where: string = item.from
+  if ('file' in item) {
+    const lines = item.line === item.through ? item.line : `${item.line}-${item.through}`
+    where = `runs/${item.run ?? run.id}/builds/${item.from}/${item.file}:${lines}`
+  } else if (item.from === 'page') {
+    const page = run.readings.find(r => r.id === item.observation)?.place ??
+      run.attempts.values().flatMap(t => t.looks ?? []).find(o => o.id === item.observation)?.result.path
+    where = `${item.build} page ${page}`
+  }
+  return `“${item.words}” (${revision}${where})`
+}
+
+const rows = (length: number) => `${length} ${length === 1 ? 'row' : 'rows'}`
+
+function expected(check: Check, countRows: boolean) {
+  if ('gone' in check) return 'Not there'
+  if ('says' in check) return `Text containing ${JSON.stringify(check.says)}`
+  if (countRows && Array.isArray(check.equals)) return rows(check.equals.length)
+  if (check.kind && check.kind !== 'text' && typeof check.equals === 'string') return `${check.kind} ${check.equals}`
+  return JSON.stringify(check.equals)
+}
+
+function actual(reading: Reading, countRows: boolean) {
+  if (reading.state === 'not read') return reading.reason
+  if (reading.state !== 'read') return reading.state
+  if (countRows) {
+    const value: unknown = JSON.parse(reading.value)
+    if (Array.isArray(value)) return rows(value.length)
+  }
+  // Keep the spelling of numbers, even ones too long for a JS number.
+  return reading.value
+}
+
+function problem(failure: Failure) {
+  switch (failure.kind) {
+    case 'response': return `HTTP ${failure.status} at ${failure.place}. ${failure.details}`
+    case 'exit': return failure.exitCode === undefined ? failure.details : `Exit code ${failure.exitCode}. ${failure.details}`
+    default: return failure.place ? `${failure.place} — ${failure.details}` : failure.details
+  }
+}
+
+function observed({ reading, failure, look, trace }: Proof, countRows: boolean): string[] {
+  if (reading) return [actual(reading, countRows)]
+  if (failure) return [problem(failure)]
+  if (look) return [look.result.path]
+  return trace.stop?.lastLines.length ? trace.stop.lastLines : ['The build did not start.']
+}
+
+function repair(item: Case, trial: Proof | undefined, check: Check | undefined, table: boolean): Detail[] {
+  const prior = item.previous
+  if (!prior || prior.actual === undefined) return []
+  const label = prior.answer === 'broken' ? 'With the bug' : `In run ${prior.run}`
+  let then = JSON.stringify(prior.actual)
+  let now = trial ? observed(trial, false).join(' ') : 'not read'
+  const reading = trial?.reading
+  if (table && check && 'equals' in check && Array.isArray(check.equals) && Array.isArray(prior.actual) && reading?.state === 'read') {
+    const current: unknown = JSON.parse(reading.value)
+    if (Array.isArray(current) && prior.actual.length !== current.length) {
+      then = `${prior.actual.length} of ${check.equals.length}`
+      now = `${current.length} of ${check.equals.length}`
+    }
+  }
+  return [['', `${label} ${then}, now ${now}`]]
+}
+
+// References, rather than array positions, tie the report to the attempt that produced each file.
+export function evidence(run: Run) {
+  const readings = new Map(run.readings.map(r => [r.id, r]))
+  const proofs = new Map<string, Proof>()
+  const scans = new Map<string, Scan>()
+  function keep(scan?: Scan) {
+    if (scan?.id) scans.set(scan.id, scan)
+  }
+  for (const trace of run.attempts) {
+    for (const { result } of trace.steps) keep(result.scan)
+    for (const look of trace.looks ?? []) {
+      keep(look.result.scan)
+      proofs.set(look.id, { trace, look })
+    }
+    for (const id of trace.readings) proofs.set(id, { trace, reading: readings.get(id) })
+    for (const failure of trace.failures ?? []) proofs.set(failure.id, { trace, failure })
+    if (trace.stop) proofs.set(trace.stop.id, { trace })
+  }
+  for (const reading of run.readings) keep(reading.scan)
+
+  function accessibility(item: Accessibility) {
+    const scan = scans.get(item.scan)!
+    if (scan.state !== 'complete') throw new Error('Expected a completed scan')
+    const node = scan.violations[item.violation]!
+    const contrast = node.rule === 'color-contrast' || node.rule === 'contrast'
+    const title = (contrast ? 'Text is too pale' : node.rule) + ' — ' + (node.text ? `“${node.text}”` : node.target.join(' '))
+    const lines: Detail[] = []
+    if (node.actual !== undefined && node.required !== undefined) {
+      lines.push([contrast ? 'Contrast' : 'Found', `${node.actual}, it should be ${node.required}`])
+    }
+    if (node.reason) lines.push(['Reason', node.reason])
+    lines.push(['Page', `${scan.path}, as ${scan.as}`])
+    if (node.record) lines.push(['Record', node.record])
+    if (item.picture) lines.push(['Picture', `runs/${run.id}/${item.picture}`])
+    return { title, lines }
+  }
+
+  function details(item: Case, promise: SavedExpectation): Detail[] {
+    if (item.answer === 'works' && !item.previous) return []
+    const cited = item.restsOn.map(id => proofs.get(id)!)
+    const candidates = cited.filter(({ trace }) => trace.purpose === 'first' || trace.purpose === 'again')
+    const pictured = item.picture?.split('/')[1]
+    const trial = candidates.find(({ trace }) => trace.id === pictured) ?? candidates[0]
+    const { trace, failure, reading } = trial ?? {}
+    const id = item.check ?? reading?.check ?? trace?.check
+    const recording = run.recordings.find(r => r.expectation === item.expectation && (!id || r.checks.some(c => c.id === id)))
+    const check = recording?.checks.find(c => c.id === id)
+    const read = recording && check && recording.readings[check.reading]
+    const table = !!read && 'column' in read && !read.in?.record
+    const comparison = repair(item, trial, check, table)
+    if (item.answer === 'works') return comparison
+
+    const lines: Detail[] = []
+    // A difference in order alone needs both lists, even when their lengths agree.
+    const countRows = table && !!(item.missing?.length || item.tooMuch?.length)
+    if (trial) {
+      lines.push(['Expected', check && reading ? expected(check, countRows) : promise.says])
+      lines.push(['Found', observed(trial, countRows)])
+      if (failure?.kind === 'exit' && failure.lastLines.length) lines.push(['Last lines', failure.lastLines])
+      if (failure?.kind === 'empty page') lines.push(['Errors', failure.scriptErrors])
+      if (reading?.blockedBy) lines.push(['Blocked by', reading.blockedBy])
+    }
+    if (item.missing?.length) lines.push(['Missing', item.missing.map(value => JSON.stringify(value))])
+    if (item.tooMuch?.length) lines.push(['Extra', item.tooMuch.map(value => JSON.stringify(value))])
+    if (promise.sources.length) lines.push(['Promised', promise.sources.map(value => source(value, run))])
+    if (trace && recording) {
+      const finalRead = reading && reading.state !== 'not read' ? read : undefined
+      lines.push(['Steps', steps(recording, trace, finalRead, failure?.step)])
+    }
+    if (item.tried) lines.push(['Seen', `${item.failed} of ${item.tried} times`])
+    const baseline = [...cited.filter(p => p.trace.purpose === 'before'), ...(item.before ?? []).map(id => proofs.get(id)!)]
+    const old = new Set(baseline.flatMap(p => observed(p, countRows)))
+    if (old.size) lines.push(['Old build', [...old]])
+    if (item.picture) lines.push(['Picture', `runs/${run.id}/${item.picture}`])
+    for (const name of reading?.kept ?? []) {
+      if (!/\.(?:png|jpe?g|webp)$/i.test(name)) lines.push(['File', `runs/${run.id}/files/${reading!.attempt.id}/${name}`])
+    }
+    return [...lines, ...comparison]
+  }
+
+  return { accessibility, details }
+}

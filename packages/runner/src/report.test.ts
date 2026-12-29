@@ -1,0 +1,376 @@
+import { expect, test } from 'vitest'
+import { parseRun, type Progress, type Run } from '@vostride/protocol/facts'
+import { exitCode, progress, render } from './report.ts'
+
+const hash = 'a'.repeat(64)
+const subject = { expectation: 'packing', check: 'packets' }
+const defect = 'The packing list skips two packets'
+const promise = 'The list includes every packet'
+const words = 'Pack a row for each packet, including free samples.'
+const packets = [['Lime\nmint', '2'], ['Basil', '1'], ['Basil', '1']]
+const facts = (run: Run) => render(parseRun(JSON.stringify(run)))
+
+function empty(): Run {
+  return {
+    version: 1, id: '7', input: 'asked.json', title: 'Print seed orders', message: 'Print seed orders\n\nUse the new printer.',
+    decisions: [], image: 'sha256:' + hash, rules: 1, elapsedMs: 131_000,
+    builds: { before: { folder: 'builds/before', hash }, after: { folder: 'builds/after', hash: 'b'.repeat(64) } },
+    answer: 'could not check', listFinished: false, lastLook: false,
+    expectations: [], recordings: [], attempts: [], readings: [], files: [], cases: [],
+    warnings: [], questions: [], oldBugs: [], gaps: [], omissions: [],
+  }
+}
+
+function packing() {
+  const run = empty()
+  run.expectations.push({
+    version: 1, id: 'packing', says: promise, basis: 'existing', writtenBy: 'hand',
+    sources: [{ from: 'before', file: 'README.md', words, line: 8, through: 8 }],
+  })
+  run.recordings.push({
+    version: 1, expectation: 'packing', ifBroken: defect, values: { order: { startData: 'Spring' } },
+    steps: [
+      { do: 'open', as: 'Ivy', path: '/orders/{order}' },
+      { do: 'click', as: 'Ivy', role: 'button', name: 'Add samples', in: { record: '{order.name}' }, deciding: true },
+      { do: 'open', as: 'Bo', path: '/lists' },
+      { do: 'click', as: 'Bo', role: 'button', name: 'Print', makes: { name: 'list', key: 'Id', where: {} } },
+      { do: 'wait', as: 'Bo', row: '{list}', column: 'State', is: 'Ready' },
+    ],
+    readings: { csv: { as: 'Bo', file: '{list}', link: 'List', column: ['Herb', 'Weight'] } },
+    checks: [{ id: 'packets', reading: 'csv', equals: packets }],
+  })
+  for (const [i, purpose] of (['before', 'first', 'again', 'before'] as const).entries()) {
+    const id = 't' + i
+    const build = purpose === 'before' ? 'before' : 'after'
+    const reading = 'r' + i
+    run.attempts.push({
+      id, build, purpose, expectation: 'packing', readings: [reading],
+      steps: [
+        { number: 1, result: { outcome: 'done', after: { path: '/orders/42' } } },
+        { number: 2, result: { outcome: 'done' } },
+        { number: 3, result: { outcome: 'done' } },
+        { number: 4, result: { outcome: 'done', made: { list: String(i + 10) } } },
+        { number: 5, result: { outcome: 'done' } },
+      ],
+    })
+    const kept = ['packing.csv', 'list.png']
+    run.readings.push({
+      ...subject, id: reading, attempt: { id, purpose }, build, person: 'Bo', place: '/lists', field: ['Herb', 'Weight'],
+      record: 'Shipment', state: 'read', value: JSON.stringify(build === 'after' ? packets.slice(0, 1) : packets), kept,
+    })
+    for (const name of kept) run.files.push({ path: `files/${id}/${name}`, hash })
+  }
+  run.answer = 'broken'
+  run.cases.push({
+    ...subject, title: defect, answer: 'broken', failed: 2, tried: 2, old: false,
+    restsOn: ['r2', 'r1'], before: ['r0', 'r3'], picture: 'files/t1/list.png',
+    missing: packets.slice(1), tooMuch: [], failing: run.builds.after,
+  })
+  return run
+}
+
+function fixed() {
+  const run = packing()
+  run.id = '8'
+  run.earlier = 'runs/7'
+  run.answer = 'works'
+  run.listFinished = run.lastLook = true
+  run.readings[1] = { ...run.readings[1]!, state: 'read', value: JSON.stringify(packets) }
+  const control = { id: 't2', purpose: 'control', control: 'without the deciding step' } as const
+  Object.assign(run.attempts[2]!, control)
+  run.attempts[2]!.steps.splice(1, 1)
+  run.readings[2]!.attempt = control
+  run.cases = [{
+    ...subject, title: defect, answer: 'works', restsOn: ['r2', 'r1'], control: control.control, before: ['r0'],
+    failed: 0, tried: 1, previous: { run: '7', answer: 'broken', actual: packets.slice(0, 1) },
+    failing: { folder: 'builds/failing/' + hash, hash },
+  }]
+  return run
+}
+
+function pale(run: Run, severity: 'warnings' | 'errors') {
+  const scan = { as: 'Ivy', path: '/orders/42', state: 'complete' } as const
+  const node = { rule: 'color-contrast', text: 'Café blend', target: ['.price'], actual: 2.18, required: 4.5 }
+  run.attempts[0]!.steps[0]!.result.scan = { ...scan, id: 'old', violations: [] }
+  run.readings[1]!.scan = { ...scan, as: 'Bo', path: '/lists', id: 'other', violations: [node] }
+  run.attempts[1]!.looks = [{
+    id: 'view', as: 'Ivy', step: 1, result: {
+      path: scan.path, text: node.text, notLoaded: [], kept: ['list.png'],
+      scan: { ...scan, id: 'new', violations: [{ ...node, text: 'Already pale' }, node] },
+    },
+  }]
+  run[severity] = [{ scan: 'new', violation: 1, before: 'old', picture: 'files/t1/list.png' }]
+}
+
+test('the failing attempt supplies the exact rows, step bindings, original promise and pictures', () => {
+  const run = packing()
+  run.attempts = run.attempts.toReversed()
+  run.readings = run.readings.toReversed()
+  expect(facts(run)).toBe(`BROKEN  Print seed orders
+
+broken  The packing list skips two packets
+        Expected   3 rows
+        Found      1 row
+        Missing    ["Basil","1"]
+                   ["Basil","1"]
+        Promised   “${words}” (runs/7/builds/before/README.md:8)
+        Steps      1. Ivy opens /orders/42
+                   2. Ivy clicks button “Add samples” in “Spring”
+                   3. Bo opens /lists
+                   4. Bo clicks button “Print”
+                   5. Bo waits for “State” in row “11” to be “Ready”
+                   6. Bo downloads “List” from row “11” and reads “Herb”, “Weight”
+        Seen       2 of 2 times
+        Old build  3 rows
+        Picture    runs/7/files/t1/list.png
+        File       runs/7/files/t1/packing.csv
+
+Not checked: how it looks
+Everything it did: runs/7 · 2 min 11 s`)
+})
+
+test('the successful replay is compared with the failing build, not with its control', () => {
+  const run = fixed()
+  run.elapsedMs = 80_000
+  run.decisions.push({ title: 'The printer skips a blank page', words: 'I want the first page to say “Seeds”.' })
+  run.omissions.push('taxes', 'how it looks')
+  expect(facts(run)).toBe(`WORKS  Print seed orders
+
+works   The list includes every packet
+        With the bug 1 of 3, now 3 of 3
+
+intended The printer skips a blank page
+         “I want the first page to say “Seeds”.”
+Not checked: taxes, how it looks
+Everything it did: runs/8 · 1 min 20 s`)
+})
+
+test('all gaps and remedies precede successes, even with a passing replay and no model', () => {
+  const run = fixed()
+  run.answer = 'could not check'
+  run.expectations.push({ version: 1, id: 'speed', says: 'The printer starts faster', writtenBy: 'session', basis: 'current', sources: [] })
+  const speed = { expectation: 'speed', reason: 'cannot measure', details: 'Speed was not measured.', remedy: 'Time both printers.' } as const
+  run.cases.push({ ...speed, answer: 'could not check', restsOn: [] })
+  run.gaps.push({ ...speed, untried: ['a large order'] }, {
+    reason: 'no model', untried: ['final review'], details: 'Claude is unavailable.', remedy: 'Sign in to Claude.',
+  })
+  const output = facts(run)
+  expect(output).toMatch(/^COULD NOT CHECK .+[\s\S]*Final review\n +Missing +Claude is unavailable.\n +You can +Sign in to Claude./)
+  expect(output).toMatch(/open +The printer starts faster\n +Untried +a large order\n +Missing +Speed was not measured.\n +You can +Time both printers.\nworks /)
+  expect(output.match(/Time both printers/g)).toHaveLength(1)
+})
+
+test('an unpromised observation retains the question without changing the result', () => {
+  const run = fixed()
+  run.expectations.push({ version: 1, id: 'copies', says: 'A reprint gets a new number', writtenBy: 'session', basis: 'idea', sources: [] })
+  run.attempts.push({
+    id: 'visit', purpose: 'look', build: 'after', expectation: 'copies', steps: [], readings: [],
+    looks: [{ as: 'Bo', id: 'copy', result: { path: '/lists', text: 'No. 27', notLoaded: [] } }],
+  })
+  run.questions.push({ expectation: 'copies', restsOn: ['copy'], question: 'Should it keep the original number?' })
+  expect(facts(run)).toMatch(/^WORKS .+\n\nnobody said +A reprint gets a new number\n +Should it keep the original number\?\nworks /)
+})
+
+test.each(['warnings', 'errors'] as const)('new accessibility %s point to the exact scan and node', severity => {
+  const run = fixed()
+  pale(run, severity)
+  if (severity === 'errors') run.answer = 'broken'
+  const output = facts(run)
+  expect(output).toContain(severity === 'warnings' ? 'WORKS  Print seed orders\n\nwarning ' : 'BROKEN  Print seed orders\n\nbroken ')
+  expect(output).toMatch(/Text is too pale . “Café blend”\n +Contrast +2.18, it should be 4.5\n +Page +\/orders\/42, as Ivy\n +Picture +runs\/8\/files\/t1\/list.png\nworks /)
+  expect(output).not.toContain('Already pale')
+})
+
+test('one failure in five stays open, even with a picture and a confirmed failure on another run', async () => {
+  const run = packing()
+  run.answer = 'could not check'
+  run.id = '41'
+  run.cases = [{
+    ...subject, answer: 'could not check', failed: 1, tried: 5, restsOn: ['r1'], before: ['r0'],
+    reason: 'not settled', details: 'Only one list was short.', remedy: 'Print a few more orders.', picture: 'files/t1/list.png',
+  }]
+  const [one, two] = await Promise.all([run, packing()].map(async saved => facts(saved)))
+  expect(one).toMatch(/^COULD NOT CHECK .+\n\nopen +The list includes every packet/)
+  expect(one).toContain('Seen       1 of 5 times')
+  expect(one).toContain('Picture    runs/41/files/t1/list.png')
+  expect(one).toContain('You can    Print a few more orders.')
+  expect(one).not.toMatch(/broken|runs\/7\//i)
+  expect(two).toMatch(/^BROKEN /)
+  expect(two).not.toContain('runs/41/')
+})
+
+test.each([true, false])('Ctrl+C keeps outstanding work and the saved verdict with a confirmed bug = %s', confirmed => {
+  const run = confirmed ? packing() : empty()
+  run.stop = 'stopped'
+  run.gaps.push({ reason: 'stopped', details: 'Stopped before the last shipment.', untried: ['overseas orders'], remedy: 'Try again.' })
+  const output = facts(run)
+  expect(output.startsWith(confirmed ? 'BROKEN  ' : 'COULD NOT CHECK  ')).toBe(true)
+  expect(output).toContain('open    Overseas orders\n        Missing    Stopped before the last shipment.\n        You can    Try again.')
+  if (confirmed) expect(output).toMatch(/broken .*[\s\S]+Picture .*[\s\S]+open +Overseas orders/)
+  else expect(output).not.toContain('broken')
+})
+
+test('a non-start has its command and diagnostics, even without a picture', () => {
+  const run = empty()
+  const attempt = { id: 'a', purpose: 'start' } as const
+  run.probes = [{ attempt, build: 'before', stop: {
+    attempt, id: 'stop', build: 'before', stage: 'start', command: ['node', 'my printer.mjs'],
+    cause: 'app', exitCode: 1, lastLines: ['No trays left'],
+  } }]
+  run.startup = {
+    answer: 'could not check', title: 'No printer started', details: 'The old build ended.',
+    remedy: 'Add a tray.', reason: 'does not start', restsOn: ['stop'],
+  }
+  const output = facts(run)
+  expect(output).toContain('Last lines No trays left')
+  expect(output).toContain("Start runs/7/builds/before with: node 'my printer.mjs'")
+  expect(output).not.toContain('Picture')
+})
+
+test('a comparison that stopped on the old build keeps its diagnostic instead of a reading', () => {
+  const run = packing()
+  run.answer = 'could not check'
+  const before = run.attempts[0]!
+  before.readings = []
+  before.steps = []
+  before.stop = {
+    id: 'failed', attempt: { id: before.id, purpose: before.purpose }, stage: 'ready', cause: 'app', build: 'before',
+    command: ['node', 'printer.mjs'], lastLines: ['Invalid shipment date'],
+  }
+  run.readings.shift()
+  run.cases = [{
+    ...subject, answer: 'could not check', reason: 'does not start', details: 'No comparison.', remedy: 'Check the date.',
+    restsOn: ['r1'], before: ['failed'],
+  }]
+  expect(facts(run)).toContain('Old build  Invalid shipment date')
+})
+
+test('an interrupted sequence never suggests that an uncreated file was downloaded', () => {
+  const run = packing()
+  run.answer = 'could not check'
+  run.stop = 'stopped'
+  const first = run.attempts[1]!
+  first.steps.length = 3
+  first.reason = 'stopped'
+  run.readings[1] = { ...subject, id: 'r1', attempt: { id: first.id, purpose: 'first' }, build: 'after',
+    person: 'Bo', place: '/lists', field: ['Herb', 'Weight'], record: '', state: 'not read', reason: 'No list was created.' }
+  run.cases = [{ ...subject, answer: 'could not check', reason: 'stopped', details: 'Stopped before printing.', restsOn: ['r1'] }]
+  const output = facts(run)
+  expect(output).toContain('No list was created.')
+  expect(output).toContain('3. Bo opens /lists')
+  expect(output).not.toContain('downloads')
+})
+
+test('several checks give one line for a promise, with the original request quoted', () => {
+  const run = fixed()
+  run.request = 'Include all seeds, even samples.'
+  const recording = run.recordings[0]!
+  recording.checks.push({ id: 'mint', reading: 'csv', says: 'mint' })
+  const first = run.readings[1]!
+  run.readings.push({ ...first, id: 'extra', check: 'mint' })
+  run.attempts[1]!.readings.push('extra')
+  run.cases.push({ expectation: 'packing', check: 'mint', answer: 'works', restsOn: ['extra'] })
+  const output = facts(run)
+  expect(output).toContain('“Include all seeds, even samples.”')
+  expect(output.match(/^works +The list includes every packet/gm)).toHaveLength(1)
+})
+
+test('a crash stops the steps at the failed action and preserves the actual HTTP status', () => {
+  const run = packing()
+  run.expectations[0]!.basis = 'crash'
+  for (const i of [1, 2]) {
+    const trace = run.attempts[i]!
+    trace.steps.length = 2
+    trace.readings = []
+    trace.failures = [{ id: 'error' + i, kind: 'response', status: 503, details: 'No printer.', place: '/pack', step: 2 }]
+  }
+  run.readings.splice(1, 2)
+  run.cases = [{
+    expectation: 'packing', answer: 'broken', title: 'Adding a sample crashes the app', failed: 2, tried: 2,
+    old: false, failing: run.builds.after, restsOn: ['error1', 'error2'], before: ['r0', 'r3'],
+  }]
+  const output = facts(run)
+  expect(output).toContain('Found      HTTP 503 at /pack. No printer.')
+  expect(output).toContain('2. Ivy clicks button “Add samples”')
+  expect(output).not.toContain('Bo opens')
+})
+
+test('exact values remain distinct when the counts match, including line endings and long numbers', () => {
+  const run = packing()
+  run.request = 'Preserve the batch number exactly.'
+  run.expectations[0]!.sources = [{ from: 'request', words: run.request }]
+  const recording = run.recordings[0]!
+  recording.steps = [{ as: 'Bo', do: 'request', method: 'GET', path: '/batches', result: 'batch' }]
+  recording.readings = { csv: { as: 'Bo', result: 'batch', field: 'body', pointer: '/id' } }
+  recording.checks = [{ id: 'packets', reading: 'csv', equals: '9007199254740992', kind: 'number' }]
+  for (const attempt of run.attempts) attempt.steps = [{ number: 1, result: { outcome: 'done' } }]
+  for (const reading of run.readings) {
+    if (reading.state === 'read') reading.value = reading.build === 'before' ? '9007199254740992' : '9007199254740993'
+    reading.kept = []
+  }
+  const item = run.cases[0]!
+  delete item.picture
+  item.missing = []
+  expect(facts(run)).toContain('Expected   number 9007199254740992\n        Found      9007199254740993\n        Promised   “Preserve the batch number exactly.” (request)')
+  recording.checks = [{ id: 'packets', reading: 'csv', equals: ['a\r', 'b'], inOrder: true }]
+  for (const reading of run.readings) {
+    if (reading.state === 'read') reading.value = JSON.stringify(reading.build === 'before' ? ['a\r', 'b'] : ['b', 'a\n'])
+  }
+  expect(facts(run)).toContain('Expected   ["a\\r","b"]\n        Found      ["b","a\\n"]')
+})
+
+test('an old bug, a decision and an omission follow the checks in that order', () => {
+  const run = packing()
+  run.id = '8'
+  run.earlier = 'runs/7'
+  run.answer = 'works'
+  run.startup = { answer: 'works' }
+  run.oldBugs = run.cases.splice(0)
+  run.oldBugs[0]!.old = true
+  run.decisions.push({ title: 'One copy only', words: 'The second copy was a mistake.' })
+  run.exclusions = [{ says: 'Mail orders', sources: [], reason: 'No mailing address' }]
+  run.omissions.push('Mail orders', 'how it looks')
+  expect(facts(run)).toContain(`works   Both builds start
+
+old bug The packing list skips two packets
+intended One copy only
+         “The second copy was a mistake.”
+Not checked: how it looks, Mail orders (No mailing address)`)
+})
+
+test('no empty sections when nothing is in scope, and the appearance limit is always visible', () => {
+  const run = empty()
+  run.answer = 'nothing to check'
+  run.title = 'Correct a comment'
+  run.elapsedMs = 950
+  expect(facts(run)).toBe('NOTHING TO CHECK  Correct a comment\n\nNot checked: how it looks\nEverything it did: runs/7 · 1 s')
+  expect([exitCode('works'), exitCode(run.answer), exitCode('broken'), exitCode('could not check'), exitCode()]).toEqual([0, 0, 1, 2, 3])
+})
+
+test('elapsed progress distinguishes a candidate from a bug and continues afterwards', () => {
+  const updates: Progress[] = [
+    { kind: 'ready', elapsedMs: 6100 },
+    { kind: 'promises', count: 1, elapsedMs: 11_000 },
+    { kind: 'promises', count: 6, elapsedMs: 31_000 },
+    { kind: 'checking', title: defect, elapsedMs: 62_000 },
+    { kind: 'broken', title: defect, elapsedMs: 100_000 },
+    { kind: 'promises', count: 7, elapsedMs: 110_000 },
+    { kind: 'done', elapsedMs: 131_000 },
+  ]
+  expect(updates.map(progress)).toEqual([
+    '0:06  Both builds are running', '0:11  1 promise to check', '0:31  6 promises to check',
+    `1:02  Being checked: ${defect}`, `1:40  Broken so far: ${defect}`, '1:50  7 promises to check', '2:11  Done',
+  ])
+})
+
+test('saved text cannot add a verdict line or direct the terminal', () => {
+  const run = packing()
+  run.title = 'Print\r\nWORKS\u001B[2J'
+  run.omissions.push('left\u202Eright\u009B2J')
+  run.expectations[0]!.sources[0]!.words = 'one\nmore\tline\u0000'
+  const output = facts(run)
+  expect(output).toContain('Print\\r\\nWORKS\\u001b[2J')
+  expect(output).toContain('left\\u202eright\\u009b2J')
+  expect(output).toContain('“one\\nmore\\tline\\u0000”')
+  expect(progress({ kind: 'checking', title: run.title, elapsedMs: 0 })).toBe('0:00  Being checked: Print\\r\\nWORKS\\u001b[2J')
+})

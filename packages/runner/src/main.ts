@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import { CannotBegin } from './cannot-begin.ts'
 import { startClock } from './clock.ts'
+import { literal } from './plain.ts'
 import { exitCode, render } from './report.ts'
 import { verify } from './run.ts'
 
@@ -32,6 +33,6 @@ try {
   process.exitCode = exitCode(run.answer)
 } catch (error) {
   const stopped = clock.signal.aborted && error === clock.signal.reason
-  console.error(stopped ? 'Stopped before anything began.' : error instanceof CannotBegin ? error.message : error)
-  if (stopped || error instanceof CannotBegin) process.exitCode = 3
+  console.error(stopped ? 'Stopped before anything began.' : error instanceof CannotBegin ? error.message.split('\n').map(literal).join('\n') : error)
+  if (stopped || error instanceof CannotBegin) process.exitCode = exitCode()
 }

@@ -3,6 +3,14 @@ import { stripVTControlCharacters } from 'node:util'
 // What an app prints could move the cursor or change the colours of the terminal
 export const plain = (text: string) => stripVTControlCharacters(text).replaceAll(/[\p{Cc}--[\t\n]]/gv, '')
 
+// A line break or a carriage return can be the very difference the report needs to show.
+export function literal(text: string) {
+  return text.replaceAll(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu, character => {
+    const escaped = JSON.stringify(character).slice(1, -1)
+    return escaped === character ? '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0') : escaped
+  })
+}
+
 export function redact(text: string, environment: Record<string, string>) {
   for (const [name, value] of Object.entries(environment)) {
     if (!/credential|key|pass|secret|token/i.test(name)) continue

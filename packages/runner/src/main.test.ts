@@ -76,8 +76,10 @@ describe.concurrent('pnpm verify', () => {
 
   test('a new build that ends twice is broken, also at different lines, and everything stays to be seen again', async () => {
     await using folder = await notes(starts, "throw new Error(process.env.ROUND === '1' ? 'No paper' : 'No ink')")
-    const { output, exitCode } = await command(folder.path, await dockerThat(folder.path, tellsTheRound)).ended
+    const { output, problems, exitCode } = await command(folder.path, await dockerThat(folder.path, tellsTheRound)).ended
     expect(exitCode).toBe(1)
+    expect(problems).toMatch(/started once more\n\d+:\d\d  Broken so far: The new build does not start\n\d+:\d\d  Done\n/)
+    expect(problems).not.toMatch(/No paper|No ink/)
     expect(output).toMatch(/^BROKEN {2}Keep the notes in a file\n\nbroken {2}The new build does not start\n/)
     expect(output).toContain('Found      It ended with exit code 1.\n')
     expect(output).toMatch(/Last lines file:.*Error: No paper\n.*2nd time {3}file:.*Error: No ink\n/s)
@@ -133,6 +135,7 @@ describe.concurrent('pnpm verify', () => {
     const { output, problems, exitCode } = await command(folder.path, await dockerThat(folder.path, tellsTheRound)).ended
     expect(exitCode).toBe(2)
     expect(problems).toContain('The new build did not start. Both are started once more\n')
+    expect(problems).not.toContain('Broken so far')
     expect(output).toContain('open    The new build does not always start\n        Found      It failed 1 of 2 times.')
     expect(await saved(folder.path)).toMatchObject({ answer: 'could not check', startup: { reason: 'not settled', restsOn: ['s2'] } })
   })

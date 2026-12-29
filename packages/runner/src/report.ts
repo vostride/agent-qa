@@ -1,12 +1,16 @@
 import { styleText } from 'node:util'
 import type { Answer, Stop } from '@vostride/protocol/base'
-import { plain } from './plain.ts'
-import type { Run } from './store.ts'
+import type { Case, Gap, Progress, Run } from '@vostride/protocol/facts'
+import { literal } from './plain.ts'
+import { evidence, type Detail } from './report/evidence.ts'
 
-const colours = { broken: 'red', works: 'green', 'could not check': 'yellow', 'nothing to check': 'green' } as const
+const colours = {
+  broken: 'red', works: 'green', 'could not check': 'yellow', 'nothing to check': 'green',
+  warning: 'yellow', 'nobody said': 'yellow', 'old bug': 'gray', intended: 'gray',
+} as const
 const codes = { works: 0, 'nothing to check': 0, broken: 1, 'could not check': 2 }
 
-export const exitCode = (answer: Answer) => codes[answer]
+export const exitCode = (answer?: Answer) => answer === undefined ? 3 : codes[answer]
 
 const steps = {
   ready: 'Both builds are running',
@@ -14,9 +18,15 @@ const steps = {
   done: 'Done',
 }
 
-export function progress({ kind, elapsedMs }: { kind: keyof typeof steps; elapsedMs: number }) {
-  const seconds = Math.floor(elapsedMs / 1000)
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}  ${steps[kind]}`
+export function progress(event: Progress) {
+  const seconds = Math.floor(event.elapsedMs / 1000)
+  const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}  `
+  switch (event.kind) {
+    case 'promises': return time + `${event.count} ${event.count === 1 ? 'promise' : 'promises'} to check`
+    case 'checking': return time + 'Being checked: ' + literal(event.title)
+    case 'broken': return time + 'Broken so far: ' + literal(event.title)
+    default: return time + steps[event.kind]
+  }
 }
 
 function duration(elapsedMs: number) {
@@ -26,13 +36,16 @@ function duration(elapsedMs: number) {
 
 const typed = (command: string[]) => command.map((word) => (/^[\w./:=@%+,-]+$/.test(word) ? word : `'${word.replaceAll("'", String.raw`'\''`)}'`)).join(' ')
 
-const coloured = (answer: Answer, text: string) => styleText(['bold', colours[answer]], text)
+type Label = keyof typeof colours
+const coloured = (answer: Label, text: string) => styleText(['bold', colours[answer]], text)
 
-function entry(answer: Answer, title: string, lines: [string, string][]) {
+function entry(answer: Exclude<Label, 'nothing to check'>, title: string, lines: Detail[] = []) {
   const label = answer === 'could not check' ? 'open' : answer
+  const width = Math.max(8, label.length + 1)
   return [
-    `${coloured(answer, label)}${' '.repeat(8 - label.length)}${plain(title)}`,
-    ...lines.map(([name, text]) => `        ${name.padEnd(11)}${plain(text).replaceAll(/\n(?=.)/g, `\n${' '.repeat(19)}`)}`),
+    coloured(answer, label) + ' '.repeat(width - label.length) + literal(title),
+    ...lines.flatMap(([name, text]) => [text].flat().map((line, i) =>
+      ' '.repeat(width) + (name ? (i ? '' : name).padEnd(11) : '') + literal(line))),
   ]
 }
 
@@ -41,18 +54,19 @@ function printed(stops: Stop[], label = 'Last lines') {
   const different = Map.groupBy(stops, ({ lastLines }) => lastLines.toSorted().join('\n'))
   return different
     .values()
-    .map(([stop], index): [string, string] => [index ? '2nd time' : label, stop!.lastLines.join('\n') || 'It printed nothing.'])
+    .map(([stop], index): Detail => [index ? '2nd time' : label, stop!.lastLines.length ? stop!.lastLines : 'It printed nothing.'])
     .toArray()
 }
 
 function whatStarted({ startup, probes = [], id }: Run) {
   if (!startup) return []
-  if (startup.answer === 'works') return entry('works', 'Both builds start', [])
+  if (startup.answer === 'works') return entry('works', 'Both builds start')
   const stops = probes.flatMap(({ stop }) => (stop && startup.restsOn.includes(stop.id) ? stop : []))
   const { before, after } = Object.groupBy(stops, ({ build }) => build)
   const first = before?.[0] ?? stops[0]!
-  const open = first.stage === 'page' ? '\n2. Open http://127.0.0.1:8080/' : ''
-  const step: [string, string] = ['Steps', `1. Start runs/${id}/builds/${first.build} with: ${typed(first.command)}${open}`]
+  const actions = [`1. Start runs/${id}/builds/${first.build} with: ${typed(first.command)}`]
+  if (first.stage === 'page') actions.push('2. Open http://127.0.0.1:8080/')
+  const step: Detail = ['Steps', actions]
   if (startup.answer === 'could not check') {
     const lines = before && after ? [...printed(before, 'Old build'), ...printed(after, 'New build')] : printed(stops)
     return entry(startup.answer, startup.title, [['Found', startup.details], ...lines, step, ['You can', startup.remedy]])
@@ -66,18 +80,88 @@ function whatStarted({ startup, probes = [], id }: Run) {
   ])
 }
 
+function gapTitle(gap: Gap) {
+  const title = gap.untried.join(', ') || gap.reason
+  return title.charAt(0).toUpperCase() + title.slice(1)
+}
+
+function outstanding(title: string, pending: Extract<Case, { answer: 'could not check' }>[], gaps: Gap[]) {
+  const lines: Detail[] = []
+  const reasons = new Set([...pending, ...gaps].map(item => item.details))
+  const remedies = new Set([...pending, ...gaps].flatMap(item => item.remedy ?? []))
+  const untried = new Set(gaps.flatMap(item => item.untried))
+  untried.delete(title)
+  if (untried.size) lines.push(['Untried', [...untried]])
+  lines.push(['Missing', [...reasons]], ['You can', remedies.size ? [...remedies] : 'Try this check by hand.'])
+  return lines
+}
+
 export function render(run: Run) {
-  const gaps = run.gaps.flatMap(({ untried, details, remedy }) => {
-    const title = untried.join(', ')
-    return entry('could not check', title.charAt(0).toUpperCase() + title.slice(1), [['Missing', details], ['You can', remedy]])
+  const { accessibility, details } = evidence(run)
+  const promises = new Map(run.expectations.map(e => [e.id, e]))
+  const broken: string[] = []
+  const open: string[] = []
+  const works: string[] = []
+  if (run.startup?.answer === 'broken') broken.push(...whatStarted(run))
+  const cases = Map.groupBy(run.cases, item => item.expectation)
+  const gaps = Map.groupBy(run.gaps, gap => gap.expectation)
+  for (const gap of gaps.get(undefined) ?? []) {
+    open.push(...entry('could not check', gapTitle(gap), [['Missing', gap.details], ['You can', gap.remedy]]))
+  }
+  for (const promise of run.expectations) {
+    const results = cases.get(promise.id) ?? []
+    const missing = gaps.get(promise.id) ?? []
+    const bugs = results.filter(item => item.answer === 'broken')
+    const pending = results.filter(item => item.answer === 'could not check')
+    const passed = results.filter(item => item.answer === 'works')
+    const comparisons = passed.flatMap(item => details(item, promise))
+    for (const bug of bugs) broken.push(...entry('broken', bug.title, details(bug, promise)))
+    if (missing.length || pending.length) {
+      const lines = pending.flatMap(item => details(item, promise))
+      open.push(...entry('could not check', promise.says, [...lines, ...outstanding(promise.says, pending, missing), ...comparisons]))
+    } else if (passed.length && !bugs.length) {
+      works.push(...entry('works', promise.says, comparisons))
+    }
+  }
+  for (const item of run.errors ?? []) {
+    const { title, lines } = accessibility(item)
+    broken.push(...entry('broken', title, lines))
+  }
+  const warnings = run.warnings.flatMap(item => {
+    const { title, lines } = accessibility(item)
+    return entry('warning', title, lines)
   })
+  const questions = run.questions.flatMap(({ expectation, question }) => {
+    const recording = run.recordings.find(r => r.expectation === expectation)
+    return entry('nobody said', recording?.ifBroken ?? promises.get(expectation)!.says, [['', question]])
+  })
+  if (run.stop && !run.gaps.some(gap => gap.reason === run.stop) &&
+    !run.cases.some(item => item.answer === 'could not check' && item.reason === run.stop)) {
+    open.push(...entry('could not check', run.stop === 'stopped' ? 'Verification stopped' : 'Time ran out', [['You can', 'Run the verification again.']]))
+  }
+  if (run.startup?.answer === 'could not check') open.push(...whatStarted(run))
+  if (run.startup?.answer === 'works') works.push(...whatStarted(run))
+
+  const old = run.oldBugs.flatMap(item => entry('old bug', item.title ?? promises.get(item.expectation)!.says))
+  const decisions = run.decisions.flatMap(item => entry('intended', item.title, [['', `“${item.words}”`]]))
+  const omissions = new Set(run.omissions)
+  for (const { says, reason } of run.exclusions ?? []) {
+    omissions.delete(says)
+    omissions.add(`${says} (${reason})`)
+  }
+  omissions.add('how it looks')
+  const body = [...broken, ...warnings, ...questions, ...open, ...works]
+  if (run.answer === 'nothing to check' && run.coverage?.because) body.push(literal(run.coverage.because))
+  const request = run.request?.trim() && `“${literal(run.request)}”`
+  if (body.length) body.push('')
+  if (request && !body.some(line => line.includes(request))) body.push(`Request ${request}`)
   return [
-    `${coloured(run.answer, run.answer.toUpperCase())}  ${plain(run.title)}`,
+    `${coloured(run.answer, run.answer.toUpperCase())}  ${literal(run.title)}`,
     '',
-    ...gaps,
-    ...whatStarted(run),
-    '',
-    `Not checked: ${run.omissions.join(', ')}`,
+    ...body,
+    ...old,
+    ...decisions,
+    `Not checked: ${[...omissions].map(literal).join(', ')}`,
     `Everything it did: runs/${run.id} · ${duration(run.elapsedMs)}`,
   ].join('\n')
 }
