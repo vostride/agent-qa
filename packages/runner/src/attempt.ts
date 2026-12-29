@@ -60,12 +60,13 @@ export async function openAttempt(options: Options) {
     else interrupt('stopped', 'The attempt was stopped.')
   }
 
-  async function problem(error: unknown) {
+  async function problem(error: unknown, action?: Step | Read) {
     if (signal.aborted) return cancelled()
     if (error instanceof ReferenceError) return interrupt('does not fit', error.message)
-    // Opening a page can throw in a healthy worker when the server exits.
+    // Navigation can throw in a healthy worker when the app exits or stops answering.
     if (error instanceof TalkError && error.code === codes.failed) {
-      await inspect({ final: true })
+      const place = action && 'path' in action ? action.path : undefined
+      await inspect({ final: true, uncertain: !!action, place })
       if (trace.failures?.length) return
     }
     const child = error instanceof TalkError || error instanceof WrongReply
@@ -171,7 +172,6 @@ export async function openAttempt(options: Options) {
       if (stop?.aborted) cancel.abort(stop.reason)
       signal.throwIfAborted()
       using _ = stop && addAbortListener(stop, () => cancel.abort(stop.reason))
-      app.beginAction()
       return await work()
     } catch (error) {
       await problem(error)
@@ -214,7 +214,10 @@ export async function openAttempt(options: Options) {
     }
     let result: StepResult | undefined
     try {
-      result = 'as' in action ? await worker.call(step, { attempt: id, step: action }, signal) : await replace(action)
+      if ('as' in action) {
+        app.beginAction()
+        result = await worker.call(step, { attempt: id, step: action }, signal)
+      } else result = await replace(action)
       try {
         plan.record(action, result, number)
       } catch {
@@ -224,7 +227,7 @@ export async function openAttempt(options: Options) {
     } catch (error) {
       const played = await save(result && !(error instanceof WrongReply)
         ? result : { outcome: 'unknown', because: 'The step ended without a confirmed result.' })
-      await problem(error)
+      await problem(error, action)
       return played
     }
     const played = await save(result)
@@ -253,6 +256,7 @@ export async function openAttempt(options: Options) {
     look: (input: Omit<LookParams, 'attempt'>, stop?: AbortSignal) => order(stop, async () => {
       const { as, tab } = input
       if (as !== 'visitor' && !Object.hasOwn(recipe.people, as)) throw new ReferenceError('Unknown person “' + as + '”')
+      app.beginAction()
       const result = await worker.call(look, { ...input, attempt: id }, signal)
       await keep(result, as, lastStep())
       const observation: Observation = { id: crypto.randomUUID(), as, tab, step: lastStep(), result }
@@ -273,7 +277,14 @@ export async function openAttempt(options: Options) {
       const prior = check && measured.get(check.reading)
       if (prior) return save({ ...prior, ...identity, scan: undefined })
       const { reading, step } = plan.read(input)
-      const reply = await worker.call(read, { ...identity, reading, attempt: id }, signal)
+      app.beginAction()
+      let reply: Reading
+      try {
+        reply = await worker.call(read, { ...identity, reading, attempt: id }, signal)
+      } catch (error) {
+        await problem(error, reading)
+        return
+      }
       if (reply.build !== build || !matches(reply, reading, attempt, identity.id, identity.expectation, identity.check)) {
         throw new WrongReply('The worker returned a different reading.')
       }

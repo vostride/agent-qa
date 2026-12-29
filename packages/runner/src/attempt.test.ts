@@ -40,6 +40,7 @@ createServer((request, response) => {
   if (url === '/exit') { console.error('Lost the basket'); process.exit(4) }
   if (url === '/full') { console.error('ENOSPC'); process.exit(2) }
   if (url === '/rates') { console.error('ENOTFOUND'); return response.end('Cached rate') }
+  if (url === '/reserve') process.once('SIGTERM', () => { console.error('Reservation lost'); process.exit(4) })
   if (url === '/offline') { console.error('ENOTFOUND'); return response.writeHead(503).end('Rate unavailable') }
   if (url === '/down') answering = false
   if (!answering || url === '/cut') return socket.destroy()
@@ -214,21 +215,33 @@ test('the app must fail a separate probe before a lost connection counts as no r
   }
 })
 
-test('a server exit during a page visit still counts when the worker call fails', async () => {
+test('a failed page visit distinguishes an exit, a silent app and a single lost reply', async () => {
   await using shared = await setup()
-  const { trace } = await play({ ...shared, ...first, recording: check([{ ...open, path: '/exit' }, open]) })
-  expect(trace.steps).toMatchObject([{ result: { outcome: 'unknown' } }])
-  expect(trace.failures).toMatchObject([{ kind: 'exit', step: 1, exitCode: 4 }])
+  const visitPage = (path: string) => play({ ...shared, ...first, recording: check([{ ...open, path }, open]) })
+  const recording = check([])
+  recording.readings.notice = { as: 'Quinn', path: '/down', lines: true }
+  const [exit, down, cut, read] = await Promise.all([
+    visitPage('/exit'), visitPage('/down'), visitPage('/cut'), play({ ...shared, ...first, recording }),
+  ])
+  for (const { trace } of [exit, down, cut]) expect(trace.steps).toMatchObject([{ result: { outcome: 'unknown' } }])
+  expect(exit.trace.failures).toMatchObject([{ kind: 'exit', step: 1, exitCode: 4 }])
+  expect(down.trace.failures).toMatchObject([{ kind: 'no response', step: 1, place: '/down' }])
+  expect(read.trace.failures).toMatchObject([{ kind: 'no response', place: '/down' }])
+  expect(cut.trace.failures).toMatchObject([{ kind: 'worker', step: 1 }])
 })
 
-test('a network warning on a successful request does not explain a later server error', async () => {
+test('a network warning on a successful request does not explain a later server or shutdown error', async () => {
   await using shared = await setup()
-  const [unrelated, offline] = await Promise.all([
+  const [unrelated, offline, restart] = await Promise.all([
     play({ ...shared, ...first, recording: check([request('/rates'), request('/fail')]) }),
     play({ ...shared, ...first, recording: check([request('/offline')]) }),
+    play({ ...shared, ...first, recording: check([request('/rates'), request('/reserve'), { do: 'restart' }]) }),
   ])
   expect(offline.trace.failures).toMatchObject([{ kind: 'network', step: 1 }])
   expect(unrelated.trace.failures).toMatchObject([{ kind: 'response', step: 2, status: 503, place: '/fail' }])
+  expect(restart.trace.stop).toMatchObject({
+    cause: 'app', stage: 'data', exitCode: 4, lastLines: expect.arrayContaining(['ENOTFOUND', 'Reservation lost']),
+  })
 })
 
 test('a polling tab can stay open across an update while another person reads the new build', async () => {

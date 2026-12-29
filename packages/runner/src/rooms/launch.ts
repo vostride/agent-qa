@@ -155,6 +155,8 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
   const lastLines: string[] = []
   let actionLines = 0
   const beginAction = () => { actionLines = 0 }
+  // Keep the full log for an exit, but only this action's diagnostics can explain its failure.
+  const actionCause = (state: State) => causeOf(state, actionLines ? lastLines.slice(-actionLines) : [])
   let diskFull = false
   const keep = (line: string) => {
     const text = redact(plain(line), environment)
@@ -183,8 +185,7 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
     if (status instanceof DockerError) await Promise.race([ended, setTimeout(2000, undefined, { signal, ref: false })])
     const state = await inspect()
     if (!state.Running) await ended
-    // Keep the full log for an exit, but only this action's diagnostics can explain its failure.
-    const cause = causeOf(state, actionLines ? lastLines.slice(-actionLines) : [])
+    const cause = actionCause(state)
     if (!state.Running) return { cause, exitCode: state.ExitCode, lastLines: [...lastLines] }
     if (status instanceof DockerError) return { cause: 'docker', lastLines: [] }
     return { cause, status, lastLines: [] }
@@ -194,9 +195,10 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
       const before = await inspect()
       if (!before.Running) {
         await ended
-        return await stopped('page', causeOf(before, lastLines), { exitCode: before.ExitCode })
+        return await stopped('page', actionCause(before), { exitCode: before.ExitCode })
       }
       // A quick shutdown can take the helper with it. Check the container and the server's output during shutdown.
+      beginAction()
       diskFull = false
       const [sent] = await Promise.allSettled([docker(['exec', '--env', 'NODE_OPTIONS=', id, 'node', '--eval', stopServer], { signal })])
       signal.throwIfAborted()
@@ -212,7 +214,7 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
       if (state.Running) throw new DockerError('The app is still running. Its data cannot be copied.')
       await ended
       if (state.OOMKilled || (state.ExitCode !== 0 && state.ExitCode !== 143)) {
-        return await stopped('data', causeOf(state, lastLines), { exitCode: state.ExitCode })
+        return await stopped('data', actionCause(state), { exitCode: state.ExitCode })
       }
       // A logging pipeline can exit successfully even when the server ran out of space.
       if (diskFull) return await stopped('data', 'disk', { exitCode: state.ExitCode })

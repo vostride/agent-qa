@@ -227,13 +227,16 @@ test('a full disk during shutdown cannot turn an incomplete seed into a broken u
   expect(render(result)).toContain('The disk was full.')
 })
 
-test('an app that ended by itself is not blamed on Docker when it should be restarted', async () => {
-  const torn = library('East').replace("if (request.url === '/move')", "if (request.url === '/tear') { console.error('A page is torn'); process.exit(5) }\n  if (request.url === '/move')")
+test('an app that ended by itself is not blamed on Docker or an earlier warning when restarted', async () => {
+  const torn = library('East', "console.log('Cached after ENOTFOUND')").replace("if (request.url === '/move')",
+    "if (request.url === '/tear') { console.error('A page is torn'); process.exit(5) }\n  if (request.url === '/move')")
   await using input = await books(torn)
   const setup = await input.setup()
   await using app = await opened({ ...setup, seed: undefined, build: 'before', attempt: { id: 'a1', purpose: 'look' } })
   await expect(request(app, '/tear')).rejects.toThrow()
-  expect(await app.restart()).toMatchObject({ stop: { stage: 'page', cause: 'app', exitCode: 5, lastLines: ['Library open', 'A page is torn'] } })
+  expect(await app.restart()).toMatchObject({
+    stop: { stage: 'page', cause: 'app', exitCode: 5, lastLines: ['Cached after ENOTFOUND', 'Library open', 'A page is torn'] },
+  })
   expect(await containers(setup.run.folder)).toBe('')
 })
 
