@@ -123,15 +123,22 @@ export type Recording = z.infer<typeof recording>
 type Place = { as: string, tab?: string }
 const sameTab = (a: Place, b: Place) => a.as === b.as && (a.tab ?? 'main') === (b.tab ?? 'main')
 
-// Preflight keeps placeholders for values that only a running app can supply.
-function variables({ values, steps }: Pick<Recording, 'values' | 'steps'>, startData?: Recipe['startData']) {
-  const available = new Map<string, string>()
-  const created = new Map<string, Place>()
-  const declared = new Set(Object.keys(values ?? {}))
+const placeholder = /\{([a-z_][\w-]*)(\.[\w.-]+)?\}/gi
+
+function declaredNames({ values, steps }: Pick<Recording, 'values' | 'steps'>) {
+  const names = new Set(Object.keys(values ?? {}))
   for (const step of steps) {
-    if (step.do === 'click' && step.makes) declared.add(step.makes.name)
+    if (step.do === 'click' && step.makes) names.add(step.makes.name)
   }
-  for (const [key, { startData: label }] of Object.entries(values ?? {})) {
+  return names
+}
+
+// Preflight keeps placeholders for values that only a running app can supply.
+function variables(recording: Pick<Recording, 'values' | 'steps'>, startData?: Recipe['startData']) {
+  const available = new Map<string, string>()
+  const created = new Set<string>()
+  const declared = declaredNames(recording)
+  for (const [key, { startData: label }] of Object.entries(recording.values ?? {})) {
     if (startData && !Object.hasOwn(startData, label)) throw new ReferenceError('Unknown startData entry “' + label + '”')
     available.set(key, startData ? startData[label]! : '{' + key + '}')
     available.set(key + '.name', label)
@@ -139,12 +146,12 @@ function variables({ values, steps }: Pick<Recording, 'values' | 'steps'>, start
 
   function expand(value: unknown, literal = false): unknown {
     if (typeof value === 'string') {
-      return value.replaceAll(/\{([a-z_][\w-]*)(\.[\w.-]+)?\}/gi, (token, key, field = '') => {
+      return value.replaceAll(placeholder, (token, key, field = '') => {
+        const bound = available.get(key + field)
+        if (bound !== undefined) return bound
         // Text supplied to the app can itself be a template. Only its declared names are ours.
         if (literal && !declared.has(key)) return token
-        const bound = available.get(key + field)
-        if (bound === undefined) throw new ReferenceError('No value for ' + token + ' at this step')
-        return bound
+        throw new ReferenceError('No value for ' + token + ' at this step')
       })
     }
     if (Array.isArray(value)) return value.map((part) => expand(part, literal))
@@ -154,9 +161,9 @@ function variables({ values, steps }: Pick<Recording, 'values' | 'steps'>, start
   }
 
   function checkFile(read: Read) {
-    if (!('file' in read)) return
-    const click = created.get(read.file)
-    if (!click || !sameTab(click, read)) throw new ReferenceError('Use the key of a row created in this tab for file “' + read.file + '”')
+    if ('file' in read && !created.has(read.file)) {
+      throw new ReferenceError('Use the key of a row that a click created for file “' + read.file + '”')
+    }
   }
 
   return {
@@ -168,10 +175,10 @@ function variables({ values, steps }: Pick<Recording, 'values' | 'steps'>, start
       checkFile(read)
       return Read.parse(expand(read))
     },
-    bind(key: string, value: string, click: Place) {
+    bind(key: string, value: string) {
       if (available.has(key)) throw new ReferenceError('Duplicate binding “' + key + '”')
       available.set(key, value)
-      created.set('{' + key + '}', click)
+      created.add('{' + key + '}')
     },
   }
 }
@@ -189,7 +196,7 @@ export function bindings(recording: Pick<Recording, 'values' | 'steps'>, startDa
       if (!made || Object.keys(made).length !== 1 || !Object.hasOwn(made, key) || !name.safeParse(made[key]).success) {
         throw new Error('Expected one new key for “' + key + '”')
       }
-      bind(key, made[key]!, action)
+      bind(key, made[key]!)
     },
   }
 }
@@ -254,7 +261,7 @@ function validateSequence(recording: Recording, report: Report, recipe?: Recipe)
       }
       if (step.do === 'click' && step.makes) {
         path = [...path, 'makes', 'name']
-        params.bind(step.makes.name, '{' + step.makes.name + '}', step)
+        params.bind(step.makes.name, '{' + step.makes.name + '}')
       }
     }
     for (const [key, read] of Object.entries(readings)) {
@@ -291,11 +298,16 @@ function validateSequence(recording: Recording, report: Report, recipe?: Recipe)
 function validateRecording(recording: Recording, report: Report, recipe?: Recipe, ids = new Set<string>()) {
   validateSequence(recording, report, recipe)
   const { checks, readings } = recording
+  const names = declaredNames(recording)
   if (checks.every((c) => c.given)) report(['checks'], 'Check an effect as well as the setup')
   for (const [i, check] of checks.entries()) {
     const path = ['checks', i]
     if (ids.has(check.id)) report([...path, 'id'], 'Duplicate check “' + check.id + '”')
     ids.add(check.id)
+    const text = 'says' in check ? check.says : 'equals' in check ? JSON.stringify(check.equals) : ''
+    for (const [token, key] of text.matchAll(placeholder)) {
+      if (names.has(key!)) report(path, 'Only steps and readings fill in ' + token + '. Write the expected text itself')
+    }
     if (!Object.hasOwn(readings, check.reading)) {
       report([...path, 'reading'], 'Unknown reading “' + check.reading + '”')
       continue
@@ -331,8 +343,6 @@ export const Decision = z.strictObject({ title: name, words: name })
 export type Decision = z.infer<typeof Decision>
 
 export const Asked = Input.extend({
-  before: relative,
-  after: relative,
   request: z.string().optional(),
   earlier: folder.optional(),
   accessibility: z.enum(['warning', 'error']).default('warning'),

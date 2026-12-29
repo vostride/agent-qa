@@ -41,6 +41,12 @@ test('without cases the whole startup recipe still applies', () => {
   expect(Asked.safeParse({ ...repair, decisions: [...repair.decisions, ...repair.decisions] }).success).toBe(false)
 })
 
+test('the builds can lie anywhere, given from the folder of this file', () => {
+  const elsewhere = { ...input, before: '../darkroom-old', after: '../../darkroom' }
+  expect(parseAsked(JSON.stringify(elsewhere))).toMatchObject(elsewhere)
+  expect(Asked.safeParse({ ...input, before: '/srv/darkroom' }).success).toBe(false)
+})
+
 test('duplicate JSON keys are caught before the second spelling can replace the first', () => {
   const text = JSON.stringify({ ...asked, request: '{"a":1,"a":2}' })
   expect(parseAsked(text).request).toBe('{"a":1,"a":2}')
@@ -83,6 +89,26 @@ test('only the created row in this attempt supplies the key, regardless of the c
   expect(() => a.record(click, { outcome: 'done', made: { print: '24' } })).toThrow('Duplicate binding')
   expect(a.read(file)).toEqual({ ...file, file: '22' })
   expect(sequence).toEqual(recording)
+})
+
+test('somebody else, or the same person in a new tab, can open the list and download the created file', () => {
+  for (const reader of [{ as: 'Len' }, { as: 'Kai', tab: 'fresh' }]) {
+    const read = { ...file, ...reader, path: '/photos/{photo}/prints' }
+    const sequence = recordingFor(Asked.parse(input).recipe).parse({ ...recording, readings: { batch: read } })
+    const attempt = bindings(sequence, input.recipe.startData)
+    expect(() => attempt.read(read)).toThrow('{print}')
+    attempt.record(click, { outcome: 'done', made: { print: '22' } })
+    expect(attempt.read(read)).toEqual({ ...read, path: '/photos/17/prints', file: '22' })
+  }
+  expect(() => Recording.parse({ ...recording, readings: { batch: { ...file, as: 'Len' } } })).toThrow('as Len first')
+})
+
+test('a visit that learns its steps one by one also types the key it created', () => {
+  const visit = bindings({ steps: [] }, input.recipe.startData)
+  const search = { as: 'Kai', do: 'type', role: 'searchbox', name: 'Batch', text: '{print} of {total}' } satisfies Step
+  expect(visit.step(search)).toEqual(search)
+  visit.record(click, { outcome: 'done', made: { print: '22' } })
+  expect(visit.step(search)).toEqual({ ...search, text: '22 of {total}' })
 })
 
 test('two creations with the same filter leave both rows addressable by key', () => {
@@ -223,6 +249,8 @@ test.each([
   ['a repeated ID', { checks: [inks, inks] }, 'Duplicate check'],
   ['only setup', { checks: [{ ...inks, given: true }] }, 'effect'],
   ['merged cells', { checks: [{ ...inks, equals: ['Red | Blue | B', 'Purple | P'] }] }, 'cell'],
+  ['a created key in a check', { checks: [{ ...inks, equals: [['Red', '{print}']] }] }, '{print}'],
+  ['a misspelled value in a check', { checks: [{ id: 'inks', reading: 'batch', says: 'of {photo.nmae}' }] }, '{photo.nmae}'],
   ['a title with no words', { ifBroken: ' ' }, 'ifBroken'],
 ])('rejects %s', (_name, changes, error) => {
   expect(() => Recording.parse({ ...recording, ...changes })).toThrow(error)
