@@ -87,6 +87,12 @@ test.each([
   ['diff', { file: '/tmp/settings' }],
   ['files', { build: 'failing' }],
   ['validate', { ...validation, proof: {} }],
+  ['validate', { ...validation, proof: { sources: expectation.sources } }],
+  ['validate', { ...validation, old: true }],
+  ['validate', { ...validation, word: 'open', question: 'Should it stay?', proof: { sources: expectation.sources } }],
+  ['validate', { ...validation, word: 'explained', proof: { sources: [
+    { from: 'after', file: 'README.md', line: 1, through: 1, words: 'Old notes disappear.' },
+  ] } }],
   ['validate', { ...validation, shown: ['r'] }],
   ['validate', { ...validation, word: 'open' }],
   ['review', { diffRead: true, gaps: [{ ...expectation.sources[0], run: '4' }], irrelevant: false }],

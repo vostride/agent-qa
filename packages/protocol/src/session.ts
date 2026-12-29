@@ -112,7 +112,10 @@ export const ToolCall = z.discriminatedUnion('name', [
   }).refine(s => !!s.file || !!s.search, 'Give a file or text to search for')),
   call('validate', z.strictObject({
     word: z.enum(['real', 'explained', 'open', 'unsure']), old, because, proof: proof.optional(), question: text.optional(),
-  }).refine(v => v.word === 'unsure' || v.proof, 'Give the proof')
+  }).refine(v => v.word === 'unsure' || v.proof?.readings?.length ||
+      (v.word === 'explained' && v.proof?.sources?.some(s => s.from === 'request' || s.from === 'message' || s.from === 'fix')),
+    'Give readings from your visit, or for an announced change quote the request or message')
+    .refine(v => !v.old || (v.proof?.readings?.length ?? 0) >= 2, 'An old failure needs readings on both builds')
     .refine(v => (v.word === 'open') === !!v.question, 'Give a question only for an open answer')),
 ])
 export type ToolCall = z.infer<typeof ToolCall>

@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { Id } from '@vostride/protocol/base'
-import type { SessionResult } from '@vostride/protocol/session'
+import type { Picture, SessionResult, ToolCall } from '@vostride/protocol/session'
 import { z } from 'zod'
 import { claude, ClaudeError } from './claude.ts'
 import { serveTools, type Tool } from './tools.ts'
@@ -34,7 +34,9 @@ const end = z.object({
 type Question<Answer> = {
   system: string
   request: string
+  pictures?: Picture[]
   tools: Tool[]
+  submission?: ToolCall['name']
   shape?: z.ZodType<Answer>
   rounds: number
   seconds: number
@@ -67,7 +69,7 @@ function unusable(detail: string): never {
 const wrongModel = 'Claude Code did not use Claude Opus 5.6.'
 const lost = 'Claude Code did not receive a tool result. The call may have taken effect.'
 
-export async function ask<Answer = never>({ system, request, tools, shape, rounds, seconds, signal }: Question<Answer>) {
+export async function ask<Answer = never>({ system, request, pictures, tools, submission, shape, rounds, seconds, signal }: Question<Answer>) {
   signal.throwIfAborted()
   const granted = new Map(tools.map((tool) => [prefix + tool.name, tool]))
   const pending = new Map<string, { name: string; input: unknown }>()
@@ -78,6 +80,7 @@ export async function ask<Answer = never>({ system, request, tools, shape, round
   let available: Set<string> | undefined
   let error: string | undefined
   let apiError: string | undefined
+  let acceptedSubmission = false
   let submitted: unknown
   let last: z.infer<typeof end> | undefined
 
@@ -93,7 +96,10 @@ export async function ask<Answer = never>({ system, request, tools, shape, round
       about.signal.throwIfAborted()
       const refused = 'refused' in reply
       called.set(id, { ...call, refused })
-      if (!refused) accepted.push(id)
+      if (!refused) {
+        accepted.push(id)
+        if (tool.name === submission) acceptedSubmission = true
+      }
       return reply
     },
   }))
@@ -177,6 +183,14 @@ export async function ask<Answer = never>({ system, request, tools, shape, round
       '--strict-mcp-config', '--mcp-config', 'mcp.json', '--allowedTools', 'mcp__vostride', '--setting-sources', 'project',
       '--no-session-persistence', '--output-format', 'stream-json', '--verbose', '--max-turns', String(rounds),
     ]
+    if (pictures?.length) {
+      args.push('--input-format', 'stream-json')
+      const content = [
+        { type: 'text', text: request },
+        ...pictures.map(({ mimeType, data }) => ({ type: 'image', source: { type: 'base64', media_type: mimeType, data } })),
+      ]
+      request = JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n'
+    }
     if (shape) args.push('--json-schema', JSON.stringify(z.toJSONSchema(shape, { target: 'draft-7' })))
     await using served = await serveTools(observed, { seconds, signal: over })
     const code = await claude(served.folder, args, request, over, receive)
@@ -185,6 +199,7 @@ export async function ask<Answer = never>({ system, request, tools, shape, round
     if (served.lost.length || pending.size || called.size) unusable(lost)
     if (code !== 0) unusable('Claude Code ended unsuccessfully.')
     if (!available || !last) unusable('Claude Code gave no complete answer.')
+    if (submission && !acceptedSubmission) unusable(`Claude Code finished without an accepted ${submission} call.`)
     if (tools.length && !accepted.length) unusable('No tool call was accepted.')
     if (!shape) return { ...report }
     const answer = shape.safeParse(last.structured_output)
