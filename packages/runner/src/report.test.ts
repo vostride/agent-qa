@@ -166,6 +166,16 @@ test('a bug that the fix has left is not shown as gone', () => {
   expect(facts(run)).toContain('        In run 7 it was 0 of 3, now 1 of 3\n')
 })
 
+test('a new regression has no repair summary for the earlier success', () => {
+  const run = packing()
+  run.id = '8'
+  run.earlier = 'runs/7'
+  run.cases[0]!.previous = { run: '7', answer: 'works', actual: packets }
+  const output = facts(run)
+  expect(output).toContain('Old build  3 rows')
+  expect(output).not.toContain('In run 7')
+})
+
 test('a quote from the original build leads to the copy in this run, also when the run before is gone', () => {
   const run = fixed()
   run.answer = 'could not check'
@@ -240,17 +250,52 @@ test('one failure in five stays open, even with a picture and a confirmed failur
   expect(two).not.toContain('runs/41/')
 })
 
-test('of several trials the report shows one that failed, whichever is cited first', () => {
+function intermittent() {
   const run = packing()
   run.answer = 'could not check'
   run.readings[1] = { ...run.readings[1]!, state: 'read', value: JSON.stringify(packets) }
   run.cases = [{
     ...subject, answer: 'could not check', failed: 1, tried: 2, restsOn: ['r1', 'r2'], before: ['r0', 'r3'],
-    missing: packets.slice(1), tooMuch: [], reason: 'not settled', details: 'Only one list was short.',
+    reason: 'not settled', details: 'Only the second attempt failed.',
   }]
+  return run
+}
+
+test.each([true, false])('the short file is shown after a passing trial (case names the check = %s)', named => {
+  const run = intermittent()
+  if (!named) delete run.cases[0]!.check
+  run.cases[0]!.missing = packets.slice(1)
   const output = facts(run)
   expect(output).toContain('        Expected   3 rows\n        Found      1 row\n')
   expect(output).toContain('        File       runs/7/files/t2/packing.csv\n')
+})
+
+test('a crash after a passing trial shows the error and stops at its step', () => {
+  const run = intermittent()
+  const retry = run.attempts[2]!
+  retry.steps.length = 3
+  retry.readings = []
+  retry.failures = [{ id: 'down', kind: 'response', status: 503, place: '/lists', details: 'No printer.', step: 3 }]
+  run.readings.splice(2, 1)
+  run.cases[0]!.restsOn = ['r1', 'down']
+  const output = facts(run)
+  expect(output).toContain('Found      HTTP 503 at /lists. No printer.')
+  expect(output).not.toContain('downloads')
+})
+
+test('the old value distinguishes a numeric result from a retry returning text', () => {
+  const run = intermittent()
+  const recording = run.recordings[0]!
+  recording.steps = [{ as: 'Bo', do: 'request', method: 'GET', path: '/orders', result: 'order' }]
+  recording.readings = { count: { as: 'Bo', result: 'order', field: 'body', pointer: '/count' } }
+  recording.checks = [{ id: 'packets', reading: 'count', equals: '3' }]
+  for (const trace of run.attempts) trace.steps = [{ number: 1, result: { outcome: 'done' } }]
+  for (const reading of run.readings) {
+    reading.field = ['count']
+    reading.kept = []
+    if (reading.state === 'read') reading.value = reading.id === 'r2' ? '"3"' : '3'
+  }
+  expect(facts(run)).toContain('Expected   3\n        Found      "3"\n')
 })
 
 test.each([true, false])('Ctrl+C keeps outstanding work and the saved verdict with a confirmed bug = %s', confirmed => {
