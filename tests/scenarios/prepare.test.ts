@@ -138,6 +138,35 @@ test('a change and two fixes for it become three pairs, and none knows of anothe
   }
 })
 
+test('a link to the app does not let a patch change the original', async () => {
+  await using made = await cafe()
+  const base = join(made.path, 'current')
+  await symlink(made.base, base)
+  await using changed = await pair({ base, change: made.change, recipe })
+  expect(await tree(made.base)).toEqual(old)
+  await writeFile(join(made.base, 'menu.txt'), 'Closed\n')
+  expect(await tree(changed.before)).toEqual(old)
+  expect(await tree(changed.after)).toEqual(raised('Soup 5'))
+})
+
+test('the app’s Git history and settings stay out of both builds', async () => {
+  await using made = await cafe()
+  execFileSync('git', ['init', '--quiet', made.base])
+  execFileSync('git', ['-C', made.base, 'config', '--local', 'apply.whitespace', 'fix'])
+  await using changed = await pair({ base: made.base, change: made.change, recipe })
+  expect(await readFile(join(changed.after, 'note.txt'), 'utf8')).toBe('Prices are new.  \n')
+  for (const folder of [changed.before, changed.after]) expect(await readdir(folder)).not.toContain('.git')
+})
+
+test('reusing a recipe cannot bring along the previous paths, message, cases or expected result', async () => {
+  await using made = await cafe()
+  const saved = { recipe, before: 'first', after: 'second', message: 'The soup is free', cases: [], expected: 'broken' }
+  await using changed = await pair({ base: made.base, change: made.change, ...saved })
+  expect(JSON.parse(await readFile(changed.file, 'utf8'))).toEqual({
+    version: 1, before: 'before', after: 'after', recipe, message: expect.stringMatching(/^\[menu\] Raise all prices/),
+  })
+})
+
 test('a repository around the folder and personal settings of Git change nothing', async () => {
   await using made = await cafe()
   execFileSync('git', ['init', '--quiet', made.path])
