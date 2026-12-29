@@ -76,7 +76,8 @@ async function submission(tab: Tab, view: Look, element: ElementHandle<Element>,
   }
 }
 
-async function send(page: Page, signal: AbortSignal, step: BrowserStep | FileStep, element?: ElementHandle<Element>, option?: number) {
+async function send(page: Page, signal: AbortSignal, step: BrowserStep | FileStep,
+  element?: ElementHandle<Element>, option?: { label: string, value: string }) {
   signal.throwIfAborted()
   switch (step.do) {
     case 'back': return page.goBack({ signal })
@@ -87,7 +88,7 @@ async function send(page: Page, signal: AbortSignal, step: BrowserStep | FileSte
     case 'click':
     case 'file': return element!.click({ signal })
     case 'type': return element!.fill(step.text, { signal })
-    case 'choose': return element!.selectOption({ index: option! }, { signal })
+    case 'choose': return element!.selectOption(option!, { signal })
     case 'check':
     case 'uncheck': return element!.setChecked(step.do === 'check', { signal })
   }

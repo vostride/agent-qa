@@ -130,9 +130,9 @@ export async function control(person: Person, tab: string | undefined, before: L
   if (await guard.evaluate(state => state.stale())) return changed
   if ('do' in target) {
     if (target.do === 'choose') {
-      const option = await element.evaluate(optionFor, target.option)
-      if (option.because) return { because: option.because }
-      return { element, option: option.index }
+      const choice = await element.evaluate(optionFor, target.option)
+      if (choice.because) return { because: choice.because }
+      return { element, option: choice.option }
     }
     if (target.do === 'type') {
       if (!(await element.isEditable())) return { because: 'The field is not editable.' }

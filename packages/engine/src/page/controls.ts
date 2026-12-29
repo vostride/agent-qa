@@ -111,5 +111,5 @@ export function optionFor(element: Element, option: string) {
   const choice = choices[0]!
   if (choice.matches(':disabled')) return { because: 'The option is disabled.' }
   if (choice.selected && element.selectedOptions.length === 1) return { because: 'That option is already selected.' }
-  return { index: choice.index }
+  return { option: { label: choice.label, value: choice.value } }
 }

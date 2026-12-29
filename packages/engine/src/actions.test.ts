@@ -544,3 +544,33 @@ test.each([false, true])('a cover on the last mouse move prevents dispatch even 
   expect(view?.lines).toContain('Reserve')
   expect(result).toMatchObject({ outcome: 'not sent', blockedBy: 'alert “Loading”' })
 })
+
+test('an option inserted before dispatch cannot take the place of the requested option', async () => {
+  await using app = await site((_path, response) => response.end(`
+    <label>Edition<select>
+      <option value="one">First</option>
+      <option disabled value="edition">Unavailable</option>
+      <option value="three">Third</option>
+      <option value="First">Special</option>
+    </select></label><p></p>
+    <script>document.onchange = event => document.querySelector('p').textContent = event.target.value</script>`))
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const choose = { as, do: 'choose', role: 'combobox', name: 'Edition' } as const
+  for (const option of ['First', 'edition', 'Third printing']) {
+    expect((await act(client, { ...choose, option })).result.outcome).toBe('not sent')
+  }
+
+  const page = await pageFor(client)
+  await using field = await page.getByRole('combobox').elementHandle()
+  const prototype = Object.getPrototypeOf(field) as typeof field
+  const select = prototype.selectOption
+  using spy = vi.spyOn(prototype, 'selectOption')
+  spy.mockImplementationOnce(async function (this: typeof field, ...args) {
+    await field.evaluate(node => (node as HTMLSelectElement).add(new globalThis.Option('Second', 'two'), 2))
+    return select.apply(this, args)
+  })
+  const { view } = await done(client, { ...choose, option: 'Third' })
+  expect(view.lines).toContain('three')
+  expect(await field.inputValue()).toBe('three')
+})
