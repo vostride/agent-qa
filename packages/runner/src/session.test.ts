@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { mkdtempDisposable, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -162,6 +163,7 @@ describe.concurrent('a private session process', () => {
 
   test('a cancelled call waiting for the visit never acts, even if delivered again', async () => {
     await using child = await script(`
+      import { writeFile } from 'node:fs/promises'
       await run(async (_, call) => {
         const stop = new AbortController()
         const first = call('begin', 'first', { build: 'after' })
@@ -169,18 +171,22 @@ describe.concurrent('a private session process', () => {
         const cancelled = call('act', 'cancelled', action, stop.signal)
         stop.abort()
         await assert.rejects(cancelled, { code: ${codes.cancelled} })
-        await first
+        // Duplicates skip the queue. This reply proves the runner read the cancellation ahead of it.
         assert.ok((await call('act', 'cancelled', action)).refused)
+        await writeFile(new URL('cancelled', import.meta.url), '')
+        await first
         await call('end', 'last', { attempt: 'a' })
+        assert.ok((await call('act', 'cancelled', action)).refused)
         return { accepted: ['first', 'last'] }
       })
     `)
+    const cancelled = new URL('cancelled', child.entry)
     const calls: string[] = []
     await startSession({
       job: discovery, entry: child.entry, signal,
-      async handleTool({ id }) {
+      async handleTool({ id, signal }) {
         calls.push(id)
-        if (id === 'first') await setTimeout(40)
+        while (id === 'first' && !existsSync(cancelled)) await setTimeout(10, undefined, { signal })
         return { text: 'Done' }
       },
     })
