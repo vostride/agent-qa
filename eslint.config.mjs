@@ -158,8 +158,8 @@ export default [
     },
   },
   {
-    // Engine code runs in the worker process, and talk.ts in the worker and the session
-    files: ['packages/{engine,session,worker}/src/**', talk],
+    // Engine code runs in the worker process
+    files: ['packages/{engine,session,worker}/src/**'],
     rules: {
       'no-restricted-globals': restrict(outsidePage, outsideClock, [['console'], output]),
       'no-restricted-syntax': ['error', ...clockSyntax, stdout],
