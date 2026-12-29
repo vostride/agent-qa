@@ -88,18 +88,19 @@ export async function startSession({ job: input, signal, handleTool, entry }: Op
     result = await peer.call(job, request, active)
   } catch (error) {
     active.throwIfAborted()
-    // EOF can arrive before the child's exit status. Keep the pipe error if the child exits cleanly.
     if (!(error instanceof TalkError) || error.code !== codes.closed) throw error
     result = error
   } finally {
     child.off('exit', unexpectedExit)
     // First let EOF stop the model cleanly, even when a tool was still waiting.
     await Promise.race([Promise.all([peer.close(), closed.promise]), setTimeout(3500, undefined, { ref: false })])
+    // EOF can precede the exit status. Only replace the pipe error before we send any signals.
+    if (result instanceof TalkError && (child.signalCode || child.exitCode)) result = ended()
     if (child.pid) await stopGroup(child.pid)
   }
 
-  if (child.exitCode !== 0) throw ended()
   if (result instanceof TalkError) throw result
+  if (child.exitCode !== 0) throw ended()
   if (result.accepted.some(id => !accepted.has(id))) throw new Error('The session reported a call the runner did not accept')
   if (!('reason' in result)) {
     if (accepted.size !== result.accepted.length) throw new Error('The session missed a tool answer')

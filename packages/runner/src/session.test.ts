@@ -241,6 +241,15 @@ describe.concurrent('a private session process', () => {
     await expect(session).rejects.toMatchObject({ code: codes.closed, message: `Session ended with ${status}` })
   })
 
+  test('stopping a child that closed its pipe does not hide the lost reply', async () => {
+    await using child = await script(`
+      process.stdout.end()
+      setInterval(() => {}, 1000)
+    `)
+    const session = startSession({ job: discovery, entry: child.entry, signal })
+    await expect(session).rejects.toMatchObject({ code: codes.closed, message: 'job: The other side has ended' })
+  })
+
   test('child death stops the pending tool even when its model keeps stdout open', async () => {
     await using child = await script(`
       await run(async (_, call) => {
