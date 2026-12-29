@@ -61,10 +61,10 @@ function table(page: Look, wanted: string[], scope?: Columns['in'], path?: strin
   let reason = unread('No table was found in this part of the page.')
   for (const node of nodes(page.tree)) {
     if (node.role !== 'table' || !inScope(node, scope?.heading, scope?.record)) continue
-    const records = node.children.flatMap(child => child.role === 'rowgroup' ? child.children : [child])
-      .filter(child => child.role === 'row')
+    const parts = node.children.filter(child => child.role !== 'caption')
+    const records = parts.flatMap(child => child.role === 'rowgroup' ? child.children : [child])
     const first = records[0]
-    if (!first?.children.length || first.children.some(cell => cell.role !== 'columnheader')) {
+    if (first?.role !== 'row' || !first.children.length || first.children.some(cell => cell.role !== 'columnheader')) {
       reason = unread('The table has no complete header row.')
       continue
     }
@@ -74,6 +74,9 @@ function table(page: Look, wanted: string[], scope?: Columns['in'], path?: strin
       reason = invalid
       continue
     }
+    // A presentational row can leave only its text in the browser's row group.
+    if (parts.some(part => part.role === 'rowgroup' && !part.children.length && part.text)
+      || records.some(row => row.role !== 'row')) return unread('Some table contents could not be read as rows.')
     const rows = records.slice(1).map(row => row.children)
     if (rows.some(row => row.length !== headers.length || row.some(cell => cell.role !== 'cell' && cell.role !== 'rowheader'))) {
       return unread('A table row does not match its headers.')

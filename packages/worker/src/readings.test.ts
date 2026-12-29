@@ -98,6 +98,24 @@ test('a refused request leaves an actual message but cannot prove a control is a
   expect(select({ as, role: 'button', name: 'Refund', in: { heading: 'Reservations' } }, view)).toMatchObject(incomplete)
 })
 
+test('visible table contents without readable rows never look like an empty list', async () => {
+  const headers = '<thead><tr><th>Trip</th><th>Seats</th></tr></thead>'
+  await using app = await site(`<main>
+    <h2>Morning</h2><table>${headers}<tbody><tr role="presentation"><td>Beach</td><td>8</td></tr></tbody></table>
+    <h2>Noon</h2><div role="table"><div role="row"><div role="columnheader">Trip</div></div>
+      <div role="rowgroup"><p>Loading routes</p></div></div>
+    <h2>Night</h2><table><caption>Late trips</caption>${headers}<tbody></tbody></table>
+  </main>`)
+  const { signal } = new AbortController()
+  await using browser = await start(signal)
+  await using client = await person(browser, { address: app.url, proxy: app.url, signal })
+  const view = await client.open('/trips')
+  const trips = (heading: string) => select({ as, in: { heading }, column: 'Trip' }, view)
+  expect(trips('Morning')).toMatchObject(incomplete)
+  expect(trips('Noon')).toMatchObject(incomplete)
+  expect(trips('Night')).toEqual(value([]))
+})
+
 const page: Look = {
   path: '/offers', status: 200, empty: false, scriptErrors: [], notLoaded: [],
   lines: ['Tours', '0 trips available'], text: 'heading "Tours"\nparagraph "0 trips available"',
