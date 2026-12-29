@@ -178,6 +178,9 @@ function variables(recording: Pick<Recording, 'values' | 'steps'>, startData?: R
 
   return {
     step(step: Step) {
+      if (step.do === 'click' && step.makes && available.has(step.makes.name)) {
+        throw new ReferenceError('Duplicate binding “' + step.makes.name + '”')
+      }
       if (step.do === 'wait' && step.reading) checkFile(step.reading)
       if (step.do === 'click' && step.name.startsWith(literalButton)) {
         const { name, ...rest } = step

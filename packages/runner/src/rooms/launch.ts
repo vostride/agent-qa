@@ -115,7 +115,8 @@ async function startPage(container: string, patienceMs: number, signal: AbortSig
   }
 }
 
-export type App = { id: string; address: string; close(): Promise<void> }
+type Health = { cause: Cause; status?: number; exitCode?: number; lastLines: string[] }
+export type App = { id: string; address: string; health(probe: boolean): Promise<Health>; close(): Promise<void> }
 type Failure = { stop: Stop }
 type Running = App & AsyncDisposable & {
   stopForCopy(): Promise<{ from: string } | Failure>
@@ -167,6 +168,18 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
   }
   const inspect = async (): Promise<State> => JSON.parse(await docker(['inspect', '--format', '{{json .State}}', id], { signal }))
   let ended: Promise<'ended'> | undefined
+  const health = async (probe: boolean): Promise<Health> => {
+    // A broken browser connection alone says nothing about whether the app still answers.
+    const status = probe ? await startPage(id, 0, signal) : undefined
+    if (status instanceof DockerError) await Promise.race([ended, setTimeout(2000, undefined, { signal, ref: false })])
+    const state = await inspect()
+    if (!state.Running) {
+      await ended
+      return { cause: causeOf(state, lastLines), exitCode: state.ExitCode, lastLines: [...lastLines] }
+    }
+    if (status instanceof DockerError) return { cause: 'docker', lastLines: [] }
+    return { cause: causeOf(state, lastLines), status, lastLines: [] }
+  }
   const stopForCopy = async () => {
     try {
       const before = await inspect()
@@ -239,7 +252,7 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
     if (first === 'ready' && answers) {
       signal.throwIfAborted()
       signal.addEventListener('abort', close, { once: true })
-      return { id, address: 'http://127.0.0.1:8080', close, [Symbol.asyncDispose]: close, stopForCopy, saveSeed: capture }
+      return { id, address: 'http://127.0.0.1:8080', health, close, [Symbol.asyncDispose]: close, stopForCopy, saveSeed: capture }
     }
 
     // Docker can still say that the app runs when it has already ended and taken the probe along

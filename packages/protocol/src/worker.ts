@@ -111,7 +111,7 @@ const linked = (r: { expectation?: string, check?: string }) => !!r.expectation 
 const both = { path: ['check'], error: 'Give both the expectation and the check for a case' }
 const observation = {
   ...identity, ...onBuild, ...evidence, person: Id, place: text, record: z.string(), field: z.array(text).nonempty(),
-  step: index.optional(), blockedBy: text.optional(),
+  step: index.optional(), blockedBy: text.optional(), after: pageState.optional(),
 }
 export const Reading = z.discriminatedUnion('state', [
   z.strictObject({ ...observation, state: z.literal('read'), value: jsonText }),

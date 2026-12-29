@@ -1,0 +1,296 @@
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtempDisposable, readFile, readdir, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { Recipe } from '@vostride/protocol/base'
+import { Recording, type Step } from '@vostride/protocol/cases'
+import { talk } from '@vostride/protocol/talk'
+import { expect, test } from 'vitest'
+import { openAttempt, play } from './attempt.ts'
+import { prepareBuilds } from './rooms/builds.ts'
+import { docker, findImage } from './rooms/docker.ts'
+import { loadRun, startRun } from './store.ts'
+
+const recipe = Recipe.parse({
+  image: 'node:24', start: ['node', 'shop.mjs', '{data}'], ready: 'Shop open',
+  people: { Ria: '/enter/Ria', Quinn: '/enter/Quinn' }, startData: { Canvas: '12' },
+})
+const shop = (edition: string) => `
+import { createServer } from 'node:http'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+const data = process.argv[2]
+const file = data + '/stock'
+const edition = '${edition}'
+mkdirSync(data, { recursive: true })
+if (!existsSync(file)) writeFileSync(file, edition)
+if (edition === 'after' && readFileSync(file, 'utf8') === 'Pending') { console.error('Sale still pending'); process.exit(3) }
+let answering = true
+createServer((request, response) => {
+  const { url, socket } = request
+  const buyer = request.headers.cookie ?? 'guest'
+  if (url.startsWith('/enter/')) response.setHeader('Set-Cookie', 'buyer=' + url.slice(7) + '; Path=/')
+  if (url === '/sell/12' && request.method === 'POST' && buyer === 'buyer=Ria') writeFileSync(file, 'Sold')
+  if (url === '/hold') writeFileSync(file, 'Pending')
+  if (url === '/stock') return response.end(JSON.stringify([edition, readFileSync(file, 'utf8'), buyer]))
+  if (url.startsWith('/receipt/')) return response.end(edition + ',' + url.slice(9))
+  if (url === '/exit') { console.error('Lost the basket'); process.exit(4) }
+  if (url === '/full') { console.error('ENOSPC'); process.exit(2) }
+  if (url === '/down') answering = false
+  if (!answering || url === '/cut') return socket.destroy()
+  if (url === '/fail') return response.writeHead(503).end('Out of order')
+  response.setHeader('Content-Type', 'text/html')
+  if (url === '/blank') return response.end('<script>throw Error()</script>')
+  if (url === '/external') return response.end('<script src="https://assets.invalid/file.js"></script><script>throw Error()</script>')
+  response.end('<p>' + edition + ' ' + buyer + '</p><script>document.querySelector("p").textContent = "Changed"</script>')
+}).listen(8080, '127.0.0.1', () => console.log('Shop open'))`
+
+async function setup(prepare = false) {
+  await using resources = new AsyncDisposableStack()
+  const { path } = resources.use(await mkdtempDisposable(join(tmpdir(), 'shop-')))
+  const folders = { before: join(path, 'old'), after: join(path, 'new') }
+  for (const [edition, folder] of Object.entries(folders)) {
+    await mkdir(folder)
+    await writeFile(join(folder, 'shop.mjs'), shop(edition))
+  }
+  const { signal } = new AbortController()
+  const message = 'Keep sales after updating'
+  const input = JSON.stringify({ version: 1, before: 'old', after: 'new', recipe, message })
+  const run = await startRun(path, input, folders, signal)
+  const image = await findImage(recipe.image, signal, () => {})
+  const seed = prepare ? (await prepareBuilds({ run, recipe, image, signal })).seed : undefined
+  const script = new URL('../../../tests/attempt-worker.ts', import.meta.url)
+  const child = spawn(process.execPath, [fileURLToPath(script)], { stdio: ['pipe', 'pipe', 'inherit'], detached: true })
+  const ended = once(child, 'close')
+  const worker = talk({ input: child.stdout, output: child.stdin })
+  resources.defer(async () => {
+    await worker.close()
+    await ended
+    expect(await docker(['ps', '--all', '--filter', 'label=vostride.run=' + run.folder, '--format', '{{.Names}}'])).toBe('')
+  })
+  const saved = resources.move()
+  return {
+    run, signal, image, seed, worker, message, [Symbol.asyncDispose]: () => saved.disposeAsync(),
+    pending: (id: string, name: string) => join(run.folder, 'pending', id, name),
+  }
+}
+
+const open = { do: 'open', as: 'Quinn', path: '/' } as const
+const create = {
+  as: 'Quinn', do: 'click', name: 'Print', role: 'button', makes: { name: 'copy', key: 'Number', where: {} },
+} as const
+const receipt = { as: 'Quinn', file: '{copy}', link: 'Receipt', column: 'Number' }
+const sale = Recording.parse({
+  version: 1, expectation: 'stock', ifBroken: 'Sales disappear', values: { item: { startData: 'Canvas' } },
+  people: { Quinn: { javaScript: false } },
+  steps: [
+    open, { as: 'Ria', do: 'request', method: 'POST', path: '/sell/{item}', deciding: true },
+    { do: 'restart' }, { do: 'update' },
+    { as: 'Quinn', do: 'request', method: 'GET', path: '/stock', result: 'remaining' },
+    create, { as: 'Quinn', do: 'wait', row: '{copy}', column: 'Printed', is: 'yes' },
+  ],
+  readings: { stock: { as: 'Quinn', result: 'remaining', field: 'body' }, tab: { as: 'Quinn', lines: true }, receipt },
+  checks: [
+    { id: 'amount', reading: 'stock', says: 'Sold' }, { id: 'page', reading: 'tab', says: 'Quinn' },
+    { id: 'download', reading: 'receipt', says: 'copy' },
+  ],
+})
+const first = { purpose: 'first', build: 'after' } as const
+const visit = { purpose: 'look', build: 'after' } as const
+
+test('an update keeps sales, sign-in and the old tab while the control starts on an independent copy', async () => {
+  await using setupRun = await setup(true)
+  const { run, image, seed, message, pending } = setupRun
+  expect(seed).toBeDefined()
+  const shared = { ...setupRun, recording: sale }
+  const results = await Promise.all([
+    play({ ...shared, ...first }),
+    play({ ...shared, purpose: 'before', build: 'before' }),
+    play({ ...shared, purpose: 'control', build: 'after', control: 'without the deciding step' }),
+  ])
+  for (const [i, { trace, readings }] of results.entries()) {
+    expect(trace.reason, JSON.stringify(trace)).toBeUndefined()
+    expect(trace.eligible).toBe(true)
+    expect(trace.check).toBe('amount')
+    expect(trace.steps.map(s => s.number)).toEqual(i === 2 ? [1, 3, 4, 5, 6, 7] : [1, 2, 3, 4, 5, 6, 7])
+    expect(trace.steps[0]!.result.scan).toMatchObject({ step: 1, id: expect.not.stringMatching(/^local$/) })
+    expect(trace.readings).toEqual(readings.map(r => r.id))
+    expect(readings[0]).toMatchObject({ step: 5, value: JSON.stringify([trace.build, i === 2 ? 'before' : 'Sold', 'buyer=Quinn']) })
+    expect(readings[1]).toMatchObject({ value: '["before buyer=Quinn"]' })
+    expect(readings[2]).toMatchObject({ value: JSON.stringify([trace.id]), kept: ['receipt.csv'] })
+    const sent = await readFile(pending(trace.id, 'actions'), 'utf8')
+    expect(sent).toContain('"row":"' + trace.id + '"')
+    expect(sent.includes('/sell/12')).toBe(i !== 2)
+    expect(await readFile(pending(trace.id, 'ended'), 'utf8')).toBe('once')
+    const people = JSON.parse(await readFile(pending(trace.id, 'people'), 'utf8'))
+    expect(people.visitor).toEqual({ proxy: expect.stringMatching(/^socks5:/), javaScript: true })
+  }
+  const saved = await run.finish({
+    version: 1, id: run.id, input: 'asked.json', message, title: message, decisions: [], builds: run.builds, image, seed,
+    rules: 1, elapsedMs: 1, answer: 'could not check', listFinished: false, lastLook: false,
+    expectations: [{ version: 1, id: 'stock', says: message, sources: [], basis: 'existing', writtenBy: 'hand' }],
+    recordings: [sale], attempts: results.map(r => r.trace), readings: results.flatMap(r => r.readings),
+    files: [], cases: [], warnings: [], questions: [], oldBugs: [], gaps: [], omissions: [],
+  })
+  expect(await loadRun(run.folder)).toEqual(saved)
+  expect(saved.files).toHaveLength(3)
+  for (const { trace } of results) {
+    expect(await readFile(join(run.folder, 'files', trace.id, 'receipt.csv'), 'utf8')).toBe(trace.build + ',' + trace.id)
+  }
+})
+
+function check(steps: Step[], term = 'notice'): Recording {
+  return {
+    version: 1, expectation: 'payment', ifBroken: 'The payment is missing', steps,
+    readings: { notice: { as: 'Quinn', path: '/', term } }, checks: [{ id: 'paid', reading: 'notice', says: 'Paid' }],
+  }
+}
+
+const request = (path: string): Step => ({ do: 'request', as: 'visitor', method: 'GET', path })
+const click = (name: string): Step => ({ do: 'click', as: 'Quinn', role: 'button', name })
+
+test('five attempts keep refusals, stop at ambiguous or unknown effects and reject mismatched replies', async () => {
+  await using shared = await setup()
+  const tryCase = (recording: Recording) => play({ ...shared, ...first, recording })
+  const [refused, missing, unknown, wrongKey, wrongReading] = await Promise.all([
+    tryCase(check([open, click('Reserve')])),
+    tryCase(check([open, click('Remove'), click('Reserve')])),
+    tryCase(check([open, click('Pay'), click('Pay')])),
+    tryCase(check([open, { ...create, name: 'Wrong key' }, click('Pay')])),
+    tryCase(check([], 'other')),
+  ])
+  expect(refused.trace).toMatchObject({ eligible: true, steps: [
+    { number: 1 }, { number: 2, result: { form: { outcome: 'refused' }, status: 409 } },
+  ] })
+  expect(refused.readings[0]).toMatchObject({ value: '"Already reserved"' })
+  expect(missing.trace).toMatchObject({ eligible: false, reason: 'does not fit' })
+  expect(unknown.trace).toMatchObject({ eligible: false, reason: 'effect unknown' })
+  for (const { trace } of [missing, unknown, wrongKey]) {
+    expect(trace.steps).toHaveLength(2)
+    expect((await readFile(shared.pending(trace.id, 'actions'), 'utf8')).trim().split('\n')).toHaveLength(2)
+  }
+  for (const { trace } of [wrongKey, wrongReading]) expect(trace.failures).toMatchObject([{ kind: 'worker' }])
+  for (const { trace, readings } of [missing, unknown, wrongKey, wrongReading]) {
+    expect(readings).toEqual([])
+    expect(await readFile(shared.pending(trace.id, 'ended'), 'utf8')).toBe('once')
+  }
+})
+
+test('person and replacement controls change only what the case specified', async () => {
+  await using shared = await setup()
+  const control = { ...shared, purpose: 'control', build: 'after' } as const
+  const original = check([
+    open, { ...create, deciding: true },
+    { do: 'wait', as: 'Quinn', reading: { as: 'Quinn', term: 'Printed' }, is: 'yes' },
+  ])
+  const [person, step] = await Promise.all([
+    play({ ...control, control: 'as another person', recording: { ...original, control: { as: { Quinn: 'visitor' } } } }),
+    play({ ...control, control: 'with another step', recording: { ...original, control: { number: 2, step: click('Reserve') } } }),
+  ])
+  expect(person.readings[0]).toMatchObject({ person: 'visitor', step: 3 })
+  expect(await readFile(shared.pending(person.trace.id, 'actions'), 'utf8')).not.toContain('Quinn')
+  expect(step.trace.steps[1]).toMatchObject({ number: 2, result: { status: 409 } })
+  expect(step.readings[0]).toMatchObject({ person: 'Quinn', step: 3 })
+})
+
+test('the app must fail a separate probe before a lost connection counts as no response', async () => {
+  await using shared = await setup()
+  const run = (path: string) => play({ ...shared, ...first, recording: check([request(path), open]) })
+  const [exit, full, lost, cut, error] = await Promise.all(['/exit', '/full', '/down', '/cut', '/fail'].map(run))
+  expect(exit!.trace.failures).toMatchObject([{ kind: 'exit', step: 1, exitCode: 4, lastLines: expect.arrayContaining(['Lost the basket']) }])
+  expect(full!.trace.failures).toMatchObject([{ kind: 'host', step: 1 }])
+  expect(lost!.trace.failures).toMatchObject([{ kind: 'no response', step: 1 }])
+  expect(cut!.trace.failures).toBeUndefined()
+  expect(error!.trace.failures).toMatchObject([{ kind: 'response', step: 1, status: 503, place: '/fail' }])
+  for (const result of [exit, full, lost, cut, error]) {
+    expect(result!.trace.steps).toHaveLength(1)
+    expect(result!.trace.eligible).toBe(false)
+  }
+})
+
+test('a crash before the update keeps its step, and a page opened by a reading can fail too', async () => {
+  await using shared = await setup()
+  const [blank, read, blocked, stop] = await Promise.all([
+    play({ ...shared, ...first, recording: check([{ ...open, path: '/blank' }, { do: 'update' }]) }),
+    play({ ...shared, ...first, recording: check([], 'unavailable') }),
+    play({ ...shared, ...first, recording: check([{ ...open, path: '/external' }]) }),
+    play({ ...shared, ...first, recording: check([request('/hold'), { do: 'update' }, open]) }),
+  ])
+  expect(blank.trace.steps).toHaveLength(1)
+  expect(blank.trace.failures).toMatchObject([{ kind: 'empty page', step: 1, place: '/blank', scriptErrors: ['Error'] }])
+  expect(read.trace.failures).toMatchObject([{ kind: 'response', place: '/stock', status: 502 }])
+  expect(read.trace.eligible).toBe(false)
+  expect(read.readings).toHaveLength(1)
+  expect(blocked.trace).toMatchObject({ reason: 'needs internet', failures: [{ kind: 'network', step: 1 }] })
+  expect(stop.trace).toMatchObject({
+    stop: { build: 'after', cause: 'app', exitCode: 3, lastLines: ['Sale still pending'] },
+    steps: [{ number: 1 }, { number: 2, result: { outcome: 'unknown' } }],
+  })
+  expect(await readFile(shared.pending(stop.trace.id, 'ended'), 'utf8')).toBe('once')
+})
+
+test('two checks share one download and preserve separate evidence IDs in a follow-up', async () => {
+  await using shared = await setup()
+  const recording = check([open, create])
+  recording.readings = { receipt }
+  recording.checks = [{ id: 'first', reading: 'receipt', says: 'a' }, { id: 'second', reading: 'receipt', says: '-' }]
+  const { trace, readings } = await play({ ...shared, ...visit, recording })
+  expect(trace.reason).toBeUndefined()
+  expect(trace.steps.map(s => s.step)).toEqual(recording.steps)
+  expect(trace.eligible).toBe(false)
+  expect(new Set(trace.readings).size).toBe(2)
+  expect(readings.map(r => r.check)).toEqual(['first', 'second'])
+  expect(await readFile(shared.pending(trace.id, 'downloads'), 'utf8')).toBe('one')
+})
+
+test('a worker that dies after receiving a request leaves one unknown effect and no app crash', async () => {
+  await using shared = await setup()
+  const { trace } = await play({ ...shared, ...first, recording: check([request('/worker'), request('/worker')]) })
+  expect(trace).toMatchObject({
+    eligible: false, reason: 'effect unknown', failures: [{ kind: 'worker', step: 1 }],
+    steps: [{ number: 1, result: { outcome: 'unknown' } }],
+  })
+  expect((await readFile(shared.pending(trace.id, 'actions'), 'utf8')).trim().split('\n')).toHaveLength(1)
+})
+
+test('an exploratory visit keeps the first binding and its picture, even after a refused creation', async () => {
+  await using setupRun = await setup()
+  await using attempt = await openAttempt({ ...setupRun, ...visit })
+  const { trace } = attempt
+  await attempt.step(open)
+  const observed = await attempt.look({ as: 'Quinn', picture: true })
+  expect(observed).toMatchObject({ as: 'Quinn', step: 1, result: { kept: ['preview.png'] } })
+  const [one, two] = await Promise.all([attempt.step(create), attempt.step(create)])
+  expect(one).toMatchObject({ step: create, result: { outcome: 'done', made: { copy: trace.id } } })
+  expect(two).toMatchObject({ number: 3, result: { outcome: 'not sent', because: expect.stringMatching(/Duplicate binding/) } })
+  expect(await attempt.read(receipt)).toMatchObject({ step: 3, value: JSON.stringify([trace.id]) })
+  expect(trace.eligible).toBe(false)
+  expect(trace.looks).toEqual([observed])
+  await attempt.close()
+  expect((await readFile(setupRun.pending(trace.id, 'actions'), 'utf8')).trim().split('\n')).toHaveLength(2)
+  expect(await readFile(setupRun.pending(trace.id, 'ended'), 'utf8')).toBe('once')
+})
+
+test('a cancelled download, including its late reply, belongs to no other attempt', async () => {
+  await using setupRun = await setup()
+  const abort = new AbortController()
+  await using slow = await openAttempt({ ...setupRun, ...visit, signal: abort.signal })
+  await using other = await openAttempt({ ...setupRun, ...visit })
+  const { id } = slow.trace
+  await slow.step(open)
+  await slow.step(create)
+  const late = slow.read({ ...receipt, link: 'Slow' })
+  await expect.poll(() => existsSync(setupRun.pending(id, 'receipt.csv'))).toBe(true)
+  abort.abort()
+  expect(await late).toBeUndefined()
+  await slow.close()
+  expect(slow.trace).toMatchObject({ reason: 'stopped', readings: [], eligible: false })
+  expect(await readdir(join(setupRun.run.folder, 'files', id))).toEqual([])
+  await expect.poll(() => existsSync(setupRun.pending(id, 'late'))).toBe(true)
+  await other.step(open)
+  await other.step(create)
+  expect(await other.read(receipt)).toMatchObject({ value: JSON.stringify([other.trace.id]) })
+  expect(await readFile(join(setupRun.run.folder, 'files', other.trace.id, 'receipt.csv'), 'utf8')).toBe('after,' + other.trace.id)
+})

@@ -39,6 +39,7 @@ export function clean(data: Run | Event, environment: Record<string, string>) {
     if (result.outcome !== 'done') result.because = line(result.because)
   }
   function reading(item: Reading) {
+    page(item.after)
     if (item.state === 'not read') item.reason = line(item.reason)
   }
   function outcome(item: Case) {

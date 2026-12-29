@@ -1,0 +1,295 @@
+import type { Build, Stop } from '@vostride/protocol/base'
+import { recordingFor, type Check, type Read, type Recording, type Step } from '@vostride/protocol/cases'
+import type { Failure, Observation, PlayedStep, Reading, Reason, Scan, Seed, StepResult, Trace } from '@vostride/protocol/facts'
+import { TalkError, type Peer } from '@vostride/protocol/talk'
+import { begin, end, look, read, step, type LookParams, type Trial } from '@vostride/protocol/worker'
+import { diagnose } from './attempt/failures.ts'
+import { matches, sequence } from './attempt/sequence.ts'
+import { openBuild, type ActiveBuild } from './rooms/builds.ts'
+import { connectPeople } from './rooms/proxy.ts'
+import type { startRun } from './store.ts'
+
+type Options = {
+  run: Awaited<ReturnType<typeof startRun>>
+  image: string
+  seed: Seed | undefined
+  worker: Peer
+  signal: AbortSignal
+  build: Build
+  failing?: string
+} & Omit<Trial, 'id'> & ({ recording: Recording } | { purpose: 'look', recording?: undefined })
+
+class WrongReply extends Error {}
+
+export async function openAttempt(options: Options) {
+  const { run, image, seed, worker, signal, build, purpose, control, failing, recording } = options
+  const { recipe } = run.asked
+  const id = 'a' + crypto.randomUUID()
+  const attempt: Trial = { id, purpose, control }
+  const trace: Trace = {
+    ...attempt, build, failing, expectation: recording?.expectation, check: recording?.checks[0]?.id,
+    steps: [], readings: [], eligible: false,
+  }
+  const readings: Reading[] = []
+  const measured = new Map<string, Reading>()
+  const resources = new AsyncDisposableStack()
+  let app: ActiveBuild
+  let connections: Awaited<ReturnType<typeof connectPeople>>
+  let plan: ReturnType<typeof sequence>
+  let pending = Promise.resolve()
+  let closing: Promise<void> | undefined
+  const lastStep = () => trace.steps.at(-1)?.number
+
+  function interrupt(reason: Reason, details: string) {
+    trace.eligible = false
+    trace.reason = reason
+    trace.details = details
+  }
+
+  async function failure(item: Failure) {
+    interrupt(item.kind === 'network' ? 'needs internet' : 'effect unknown', item.details)
+    ;(trace.failures ??= []).push(item)
+    await run.add({ kind: 'failure', attempt: id, failure: item })
+  }
+
+  function cancelled(active: AbortSignal) {
+    if (active.reason?.name === 'TimeoutError') interrupt('out of time', 'Time ran out during the attempt.')
+    else interrupt('stopped', 'The attempt was stopped.')
+  }
+
+  async function problem(error: unknown, active: AbortSignal) {
+    if (active.aborted) return cancelled(active)
+    if (error instanceof ReferenceError) return interrupt('does not fit', error.message)
+    const child = error instanceof TalkError || error instanceof WrongReply
+    await failure({
+      id: crypto.randomUUID(), step: lastStep(), kind: child ? 'worker' : 'host',
+      details: error instanceof WrongReply ? error.message : child
+        ? 'The browser worker did not complete the call.' : 'Could not run the app or keep its evidence.',
+    })
+  }
+
+  async function stop(item: Stop) {
+    // A visit has no saved recording linking a stop on the old build to the requested update.
+    if (item.build === build || purpose !== 'look' && recording?.steps.some(s => s.do === 'update')) trace.stop = item
+    interrupt(item.cause === 'network' ? 'needs internet' : 'does not start', 'The ' + item.build + ' build stopped during ' + item.stage + ' (' + item.cause + ').')
+    await run.add({ kind: 'stop', stop: item })
+  }
+
+  async function inspect(evidence: Parameters<typeof diagnose>[2]) {
+    const issue = await diagnose(app, connections.refused.splice(0), { step: lastStep(), ...evidence })
+    if (issue) await failure(issue)
+  }
+
+  async function keep(item: { kept?: string[], scan?: Scan }, as: string, number?: number) {
+    const { scan } = item
+    if (scan) {
+      if (scan.as !== as) throw new WrongReply('The page scan belongs to someone else.')
+      scan.id = crypto.randomUUID()
+      scan.step = number
+    }
+    const saved = new Set<string>()
+    try {
+      for (const name of Iterator.concat(item.kept ?? [], scan?.kept ?? [])) {
+        if (saved.has(name)) continue
+        await run.keep(id, name)
+        saved.add(name)
+      }
+    } catch (error) {
+      // Losing a picture must not erase a completed step or leave a dangling reference.
+      if (item.kept) item.kept = item.kept.filter(name => saved.has(name))
+      if (scan?.kept) scan.kept = scan.kept.filter(name => saved.has(name))
+      throw error
+    }
+  }
+
+  async function start() {
+    await run.add({ kind: 'attempt', attempt, build })
+    signal.throwIfAborted()
+    if (recording) {
+      const { madeWith, ...input } = recording
+      const checked = recordingFor(recipe).safeParse(input)
+      if (!checked.success) return interrupt('does not fit', checked.error.issues[0]!.message)
+    }
+    plan = sequence(recipe, recording, control)
+    const saved = failing ? run.failing.get(failing) : undefined
+    if (build === 'failing' && !saved) return interrupt('does not fit', 'The failing build was not saved.')
+    const opened = await openBuild({
+      run: { folder: run.folder, builds: { ...run.builds, failing: saved } },
+      image, recipe, signal, seed, data: recording?.data, attempt, build: plan.startsBefore ? 'before' : build,
+    })
+    if ('stop' in opened) return stop(opened.stop)
+    app = resources.use(opened)
+    const names = [...Object.keys(recipe.people), 'visitor']
+    connections = resources.use(await connectPeople({ id: app.id, address: app.address, people: names, signal }))
+    const people = Object.fromEntries(names.map(as => [as, {
+      proxy: connections.proxies[as]!, signIn: recipe.people[as], javaScript: recording?.people?.[as]?.javaScript ?? true,
+    }]))
+    const folder = await run.attemptFolder(id)
+    resources.defer(async () => {
+      // Even a cancelled begin may have opened contexts. The peer belongs to the whole run.
+      try {
+        await worker.call(end, { attempt: id }, AbortSignal.timeout(5000))
+      } catch (error) {
+        if (!trace.reason) await problem(error, signal)
+      }
+    })
+    await worker.call(begin, { attempt, build, address: app.address, folder, people }, signal)
+  }
+
+  async function finish() {
+    signal.removeEventListener('abort', onAbort)
+    try {
+      await pending
+      if (!trace.reason && signal.aborted) cancelled(signal)
+      if (!trace.reason) await inspect({ final: true })
+    } catch (error) {
+      await problem(error, signal)
+    } finally {
+      await resources.disposeAsync()
+    }
+  }
+  const close = () => closing ??= finish()
+  const onAbort = () => { void close() }
+
+  // Serialize only this attempt. A stopped or cancelled call never hands a later action to the worker.
+  async function order<T>(stop: AbortSignal | undefined, work: (active: AbortSignal) => Promise<T>) {
+    if (closing || trace.reason) return
+    const previous = pending
+    const next = Promise.withResolvers<void>()
+    pending = next.promise
+    const active = stop ? AbortSignal.any([signal, stop]) : signal
+    try {
+      await previous
+      if (trace.reason) return
+      active.throwIfAborted()
+      return await work(active)
+    } catch (error) {
+      await problem(error, active)
+    } finally {
+      next.resolve()
+    }
+  }
+
+  async function replace(action: Step): Promise<StepResult> {
+    await connections.disconnect()
+    const next = await (action.do === 'restart' ? app.restart() : app.update(build))
+    if ('stop' in next) {
+      await stop(next.stop)
+      return { outcome: 'unknown', because: trace.details! }
+    }
+    await connections.switchTo(next.id)
+    return { outcome: 'done' }
+  }
+
+  async function act(input: Step, active: AbortSignal) {
+    const number = plan.number(lastStep() ?? 0)
+    let action: Step
+    try {
+      action = plan.step(input)
+    } catch (error) {
+      const because = error instanceof ReferenceError ? error.message : 'The expanded action does not fit.'
+      return save({ outcome: 'not sent', because })
+    }
+    async function save(result: StepResult) {
+      const played: PlayedStep = { number, ...(purpose === 'look' && { step: input }), result }
+      trace.steps.push(played)
+      await run.add({ kind: 'step', attempt: id, step: played })
+      if (!trace.reason && result.outcome !== 'done' && (recording || result.outcome === 'unknown')) {
+        interrupt(result.outcome === 'unknown' ? 'effect unknown' : 'does not fit', result.because)
+      }
+      return played
+    }
+    let result: StepResult | undefined
+    try {
+      result = 'as' in action ? await worker.call(step, { attempt: id, step: action }, active) : await replace(action)
+      try {
+        plan.record(action, result, number)
+      } catch {
+        throw new WrongReply('The worker did not return the declared creation key.')
+      }
+      if ('as' in action) await keep(result, action.as, number)
+    } catch (error) {
+      const played = await save(result && !(error instanceof WrongReply)
+        ? result : { outcome: 'unknown', because: 'The step ended without a confirmed result.' })
+      await problem(error, active)
+      return played
+    }
+    const played = await save(result)
+    if ('as' in action) await inspect({
+      after: result.after, status: result.status, kept: result.kept,
+      place: 'path' in action ? action.path : undefined, uncertain: result.outcome === 'unknown', incomplete: result.outcome !== 'done',
+    })
+    return played
+  }
+
+  try {
+    await start()
+  } catch (error) {
+    try {
+      await problem(error, signal)
+    } finally {
+      await close()
+    }
+  }
+  if (trace.reason || signal.aborted) await close()
+  else signal.addEventListener('abort', onAbort, { once: true })
+
+  return {
+    trace, readings, close, [Symbol.asyncDispose]: close,
+    step: (input: Step, stop?: AbortSignal) => order(stop, active => act(input, active)),
+    look: (input: Omit<LookParams, 'attempt'>, stop?: AbortSignal) => order(stop, async active => {
+      const { as, tab } = input
+      if (as !== 'visitor' && !Object.hasOwn(recipe.people, as)) throw new ReferenceError('Unknown person “' + as + '”')
+      const result = await worker.call(look, { ...input, attempt: id }, active)
+      await keep(result, as, lastStep())
+      const observation: Observation = { id: crypto.randomUUID(), as, tab, step: lastStep(), result }
+      ;(trace.looks ??= []).push(observation)
+      await run.add({ kind: 'look', attempt: id, look: observation })
+      await inspect({ after: result, kept: result.kept })
+      return observation
+    }),
+    read: (input: Read, stop?: AbortSignal, check?: Check) => order(stop, async active => {
+      const identity = { id: crypto.randomUUID(), expectation: recording?.expectation, check: check?.id }
+      async function save(reply: Reading) {
+        readings.push(reply)
+        trace.readings.push(reply.id)
+        await run.add({ kind: 'reading', reading: reply })
+        return reply
+      }
+      // Two checks of one reading must see the same value, even if the page changes.
+      const prior = check && measured.get(check.reading)
+      if (prior) return save({ ...prior, ...identity, scan: undefined })
+      const { reading, step } = plan.read(input)
+      const reply = await worker.call(read, { ...identity, reading, attempt: id }, active)
+      if (reply.build !== build || !matches(reply, reading, attempt, identity.id, identity.expectation, identity.check)) {
+        throw new WrongReply('The worker returned a different reading.')
+      }
+      reply.step = step ?? lastStep()
+      await keep(reply, reading.as, reply.step)
+      await save(reply)
+      if (check) measured.set(check.reading, reply)
+      await inspect({
+        after: reply.after, place: reply.place, kept: reply.kept, uncertain: reply.state === 'not read', incomplete: reply.state !== 'read',
+      })
+      return reply
+    }),
+    actions: () => plan.actions(),
+  }
+}
+
+export async function play(options: Options & { recording: Recording }) {
+  await using attempt = await openAttempt(options)
+  const { trace, readings } = attempt
+  const result = { trace, readings }
+  if (trace.reason) return result
+  for (const action of attempt.actions()) {
+    const played = await attempt.step(action)
+    if (trace.reason || played?.result.outcome !== 'done') return result
+  }
+  for (const check of options.recording.checks) {
+    const reading = await attempt.read(options.recording.readings[check.reading]!, undefined, check)
+    if (trace.reason || !reading) return result
+  }
+  trace.eligible = trace.purpose !== 'look'
+  return result
+}
