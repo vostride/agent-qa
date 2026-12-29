@@ -1,0 +1,253 @@
+import { setTimeout } from 'node:timers/promises'
+import { AppPath, type Step } from '@vostride/protocol/cases'
+import { chromium, type Browser, type BrowserContext } from 'playwright-core'
+import { readPage } from './look.ts'
+import { privateFields } from './page/fields.ts'
+
+export type { PageNode } from './look.ts'
+
+type Settings = {
+  address: string
+  proxy: string
+  signIn?: string
+  javaScript?: boolean
+  signal: AbortSignal
+}
+type Request = Pick<Extract<Step, { do: 'request' }>, 'method' | 'path' | 'body'>
+type Failure =
+  | { kind: 'response'; path: string; status: number }
+  | { kind: 'request'; path: string }
+  | { kind: 'blocked'; origin: string }
+
+export type Look = Awaited<ReturnType<typeof readPage>> & {
+  path: string
+  status?: number
+  notLoaded: Failure[]
+  scriptErrors: string[]
+}
+
+export async function start(signal: AbortSignal) {
+  signal.throwIfAborted()
+  const browser = await chromium.launch({ headless: true, args: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] })
+  if (signal.aborted) {
+    await browser.close()
+    signal.throwIfAborted()
+  }
+  const stop = () => void browser.close()
+  signal.addEventListener('abort', stop, { once: true })
+  browser.once('disconnected', () => signal.removeEventListener('abort', stop))
+  return browser
+}
+
+function allowed(url: URL, origin: string) {
+  return url.protocol === 'http:' && url.origin === origin && !url.username && !url.password
+}
+
+function appURL(path: string, origin: string) {
+  const url = URL.parse(path, origin)
+  if (!AppPath.safeParse(path).success || !url || !allowed(url, origin)) {
+    throw new Error('Expected a path in this app')
+  }
+  return url.href
+}
+
+function pathOf(url: URL) {
+  return url.pathname + url.search + url.hash
+}
+
+const errorNames = new Set(['AggregateError', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError'])
+
+async function newTab(context: BrowserContext, origin: string) {
+  const page = await context.newPage()
+  const failures = new Map<string, Failure>()
+  const errors = new Set<string>()
+  const failed = (failure: Failure) => failures.set(JSON.stringify(failure), failure)
+  let visits = 0
+  let failing = false
+  let status: number | undefined
+  let navigation: { url: string; status: number } | undefined
+
+  // Playwright routes only the first request of a redirect chain, and any route switches off the
+  // cache that Back uses. Let Chromium perform the redirect, preserving its history, cookies and
+  // method, but check every hop.
+  const session = await context.newCDPSession(page)
+  session.on('Fetch.requestPaused', ({ requestId, request }) => {
+    const url = new URL(request.url)
+    const resume = allowed(url, origin)
+      ? session.send('Fetch.continueRequest', { requestId })
+      : session.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' })
+    // The tab or request can disappear while paused.
+    void resume.catch(() => {})
+  })
+  await session.send('Fetch.enable')
+  const live = origin.replace('http', 'ws')
+  await page.routeWebSocket(url => url.origin !== live, socket => {
+    failed({ kind: 'blocked', origin: new URL(socket.url()).origin })
+    return socket.close()
+  })
+  page.on('response', response => {
+    const request = response.request()
+    const code = response.status()
+    const url = new URL(response.url())
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+      navigation = { url: response.url(), status: code }
+    } else if (code >= 400 && allowed(url, origin)) {
+      failed({ kind: 'response', path: pathOf(url), status: code })
+    }
+  })
+  // A download or a 204 gets a navigation response but leaves the current document in place.
+  page.on('framenavigated', frame => {
+    if (frame !== page.mainFrame()) return
+    visits++
+    failing = false
+    if (!navigation || navigation.url !== frame.url().split('#')[0]) return
+    status = navigation.status
+    navigation = undefined
+    failures.clear()
+    errors.clear()
+    if (status >= 400) failed({ kind: 'response', path: pathOf(new URL(frame.url())), status })
+  })
+  page.on('requestfailed', request => {
+    const url = new URL(request.url())
+    const aborted = request.failure()?.errorText === 'net::ERR_ABORTED'
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) failing = !aborted
+    if (request.isNavigationRequest() && navigation?.url === request.url()) navigation = undefined
+    if (!allowed(url, origin)) failed({ kind: 'blocked', origin: url.origin })
+    else if (!aborted) failed({ kind: 'request', path: pathOf(url) })
+  })
+  // Error messages and stacks are app-controlled and may contain credentials.
+  page.on('pageerror', error => {
+    const name = error.name || error.message
+    errors.add(errorNames.has(name) ? name : 'Error')
+  })
+
+  return {
+    page,
+    visits: () => visits,
+    // Chromium shows its error page a moment after a visit has failed, and that interrupts the next visit.
+    settled: async () => {
+      if (failing) await page.waitForEvent('framenavigated', frame => frame === page.mainFrame())
+    },
+    state: () => ({ status, notLoaded: failures.values().toArray(), scriptErrors: [...errors] }),
+  }
+}
+
+type Tab = Awaited<ReturnType<typeof newTab>>
+export type Person = Awaited<ReturnType<typeof person>>
+const pages = new WeakMap<Person, (tab: string) => Promise<Tab>>()
+
+// Actions and accessibility use the live tab. Neither a reading nor a recording carries a handle.
+export async function pageFor(person: Person, tab = 'main') {
+  const current = pages.get(person)
+  if (!current) throw new Error('The browser context is closed')
+  return (await current(tab)).page
+}
+
+export async function person(browser: Browser, { address, proxy, signIn, javaScript = true, signal }: Settings) {
+  signal.throwIfAborted()
+  const { origin } = new URL(address)
+  const context = await browser.newContext({
+    proxy: { server: proxy },
+    timezoneId: 'UTC',
+    javaScriptEnabled: javaScript,
+    serviceWorkers: 'block',
+  })
+  const tabs = new Map<string, Promise<Tab>>()
+  const current = async (name: string) => {
+    signal.throwIfAborted()
+    const tab = tabs.get(name)
+    if (!tab) throw new Error('This tab has not been opened')
+    const ready = await tab
+    await ready.settled()
+    if (!allowed(new URL(ready.page.url()), origin)) throw new Error('The page is outside this app')
+    return ready
+  }
+  // A page can redirect, reload or still be filling itself while it is read. Then read it again.
+  async function look(name = 'main'): Promise<Look> {
+    const limit = AbortSignal.timeout(5000)
+    let problem: unknown = new Error('The page kept changing while reading it')
+    while (!limit.aborted) {
+      const tab = await current(name)
+      const visits = tab.visits()
+      try {
+        const view = await readPage(tab.page, signal)
+        if (view && tab.visits() === visits) {
+          const path = pathOf(new URL(tab.page.url()))
+          const state = tab.state()
+          const lines = ['path ' + JSON.stringify(path), view.text]
+          for (const failure of state.notLoaded) lines.push('not loaded ' + JSON.stringify(failure))
+          for (const error of state.scriptErrors) lines.push('script error ' + error)
+          return { path, ...view, ...state, text: lines.join('\n') }
+        }
+      } catch (error) {
+        problem = error
+      }
+      await setTimeout(50, undefined, { signal })
+    }
+    throw problem
+  }
+  async function navigate(path: string, name: string) {
+    signal.throwIfAborted()
+    const url = appURL(path, origin)
+    const { page, settled } = await tabs.getOrInsertComputed(name, () => newTab(context, origin))
+    await settled()
+    const response = await page.goto(url, { waitUntil: 'load', signal })
+    if (!allowed(new URL(page.url()), origin)) throw new Error('The page is outside this app')
+    return response?.status()
+  }
+  async function open(path: string, name = 'main') {
+    await navigate(path, name)
+    return look(name)
+  }
+  async function request({ method, path, body }: Request) {
+    signal.throwIfAborted()
+    const url = appURL(path, origin)
+    try {
+      await using response = await context.request.fetch(url, {
+        method, signal, maxRedirects: 0,
+        ...(body === undefined ? {} : { data: Buffer.from(JSON.stringify(body)), headers: { 'Content-Type': 'application/json' } }),
+      })
+      return { status: response.status(), body: await response.body() }
+    } catch {
+      signal.throwIfAborted()
+      // The request client's error includes its headers.
+      throw new Error('The app did not finish answering the request')
+    }
+  }
+  async function picture(name = 'main') {
+    const { page } = await current(name)
+    return page.screenshot({ fullPage: true, mask: [page.locator(privateFields)], signal })
+  }
+
+  async function end() {
+    try {
+      await context.close()
+    } catch {
+      // At the end of a run the browser closes at the same time and can have removed the context first.
+    }
+  }
+  let closing: Promise<void> | undefined
+  const close = () => (closing ??= end())
+  const stop = () => void close()
+  signal.addEventListener('abort', stop, { once: true })
+  context.once('close', () => signal.removeEventListener('abort', stop))
+  try {
+    signal.throwIfAborted()
+    context.setDefaultTimeout(15_000)
+    if (signIn !== undefined) {
+      const status = await navigate(signIn, 'main')
+      if (status === undefined || status >= 400) throw new Error('Sign-in failed with HTTP status ' + status)
+    }
+    const result = { open, look, request, picture, close, [Symbol.asyncDispose]: close }
+    pages.set(result, current)
+    context.once('close', () => {
+      pages.delete(result)
+      tabs.clear()
+    })
+    return result
+  } catch (error) {
+    await close()
+    signal.throwIfAborted()
+    throw error
+  }
+}

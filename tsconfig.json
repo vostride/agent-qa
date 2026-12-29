@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
     "target": "esnext",
-    "lib": ["esnext", "esnext.temporal"],
+    "lib": ["esnext", "esnext.temporal", "dom"],
     "types": ["node"],
     "module": "nodenext",
     "strict": true,
