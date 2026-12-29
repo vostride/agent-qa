@@ -104,7 +104,10 @@ test('visible table contents without readable rows never look like an empty list
     <h2>Morning</h2><table>${headers}<tbody><tr role="presentation"><td>Beach</td><td>8</td></tr></tbody></table>
     <h2>Noon</h2><div role="table"><div role="row"><div role="columnheader">Trip</div></div>
       <div role="rowgroup"><p>Loading routes</p></div></div>
+    <h2>Afternoon</h2><p>Finding trips</p>
     <h2>Night</h2><table><caption>Late trips</caption>${headers}<tbody></tbody></table>
+    <h1>East</h1><h2>Bookings</h2><p>Loading</p>
+    <h1>West</h1><h2>Bookings</h2><table>${headers}<tbody><tr><td>Beach</td><td>8</td></tr></tbody></table>
   </main>`)
   const { signal } = new AbortController()
   await using browser = await start(signal)
@@ -114,6 +117,18 @@ test('visible table contents without readable rows never look like an empty list
   expect(trips('Morning')).toMatchObject(incomplete)
   expect(trips('Noon')).toMatchObject(incomplete)
   expect(trips('Night')).toEqual(value([]))
+  const row = { as, role: 'row', name: 'Beach 8' }
+  for (const heading of ['Morning', 'Noon', 'Afternoon']) {
+    expect(select({ as, role: 'cell', name: 'Beach', in: { heading } }, view)).toMatchObject(incomplete)
+    expect(select({ ...row, in: { heading } }, view)).toMatchObject(incomplete)
+    expect(select({ ...row, in: { heading }, all: true }, view)).toMatchObject(incomplete)
+    expect(select({ as, role: 'row', in: { heading }, all: true }, view)).toMatchObject(incomplete)
+  }
+  expect(select({ ...row, in: { heading: 'Night' } }, view)).toEqual({ state: 'not there', anchor: 'Night' })
+  expect(select({ ...row, in: { heading: 'Night' }, all: true }, view)).toEqual(value([]))
+  const bookings = (record: string) => select({ ...row, in: { heading: 'Bookings', record }, all: true }, view)
+  expect(bookings('East')).toMatchObject(incomplete)
+  expect(bookings('West')).toEqual(value(['Beach 8']))
 })
 
 const page: Look = {

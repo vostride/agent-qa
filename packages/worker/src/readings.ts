@@ -2,7 +2,7 @@ import type { Look, PageNode } from '@vostride/engine/context'
 import { parseData, type Read } from '@vostride/protocol/cases'
 import type { StepResult } from '@vostride/protocol/worker'
 import { inScope, many, missing, nodes, pageProblem, read, unread, type Problem, type Selection } from './readings/common.ts'
-import { tableColumns } from './readings/rows.ts'
+import { rowProblem, tableColumns } from './readings/rows.ts'
 
 export type { Selection } from './readings/common.ts'
 export { cellFor, columns, created, linkFor, type Creation } from './readings/rows.ts'
@@ -85,6 +85,10 @@ export function targets(page: Look, reading: Role): PageNode[] | Problem {
     && (reading.role === 'status' || reading.role === 'alert')
   const problem = pageProblem(page, reading.path, message)
   if (problem) return problem
+  if ((!found.length || reading.all) && ['row', 'cell', 'rowheader', 'gridcell'].includes(reading.role)) {
+    const issue = rowProblem(page, reading.in)
+    if (issue) return issue
+  }
   if (!found.length) {
     const result = absent(page, reading)
     if (result.state !== 'not there' || !reading.all) return result
