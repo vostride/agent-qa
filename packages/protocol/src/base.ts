@@ -8,6 +8,9 @@ export type Answer = z.infer<typeof Answer>
 export const Build = z.enum(['before', 'after', 'failing'])
 export type Build = z.infer<typeof Build>
 
+export const Id = z.string().regex(/\S/, 'Expected nonempty text')
+  .regex(/^[^/\\{}\x00-\x1f]+$/).refine((s) => s !== '.' && s !== '..')
+
 export const Recipe = z.strictObject({
   image: z.string().regex(/^[a-z0-9][\w./:@-]*$/i, 'Write the name of an image, such as node:24'),
   start: z.array(z.string()).nonempty(),
@@ -29,9 +32,15 @@ export const Input = z.strictObject({
 })
 export type Input = z.infer<typeof Input>
 
+export const Control = z.enum([
+  'without the deciding step', 'on the failing build', 'as another person', 'with another step', 'on an empty reading',
+])
+export type Control = z.infer<typeof Control>
+
 export const Attempt = z.strictObject({
-  id: z.string(),
+  id: Id,
   purpose: z.enum(['again', 'before', 'control', 'first', 'look', 'start']),
+  control: Control.exclude(['on an empty reading']).optional(),
 })
 export type Attempt = z.infer<typeof Attempt>
 
@@ -40,7 +49,7 @@ export const Cause = z.enum(['app', 'dependency', 'disk', 'docker', 'memory', 'n
 export type Cause = z.infer<typeof Cause>
 
 export const Stop = z.strictObject({
-  id: z.string(),
+  id: Id,
   attempt: Attempt,
   build: Build,
   stage: z.enum(['create', 'start', 'ready', 'page']),

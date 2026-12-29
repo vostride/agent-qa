@@ -1,8 +1,7 @@
 import { z } from 'zod'
-import { Build, Input, type Recipe } from './base.ts'
+import { Build, Id as id, Input, type Recipe } from './base.ts'
 
 const name = z.string().regex(/\S/, 'Expected nonempty text')
-const id = name.regex(/^[^/\\{}\x00-\x1f]+$/).refine((s) => s !== '.' && s !== '..')
 const variable = z.string().regex(/^[a-z_][\w-]*$/i, 'Use a name like item or new-item')
 const version = Input.shape.version
 

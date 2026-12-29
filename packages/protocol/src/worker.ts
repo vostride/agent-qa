@@ -1,0 +1,143 @@
+import { z } from 'zod'
+import { Attempt, Build, Id } from './base.ts'
+import { AppPath, Read, Step } from './cases.ts'
+
+const text = z.string().regex(/\S/)
+const status = z.int().min(100).max(599)
+const index = z.int().positive()
+const origin = z.string().regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/).refine(s => URL.canParse(s))
+const person = z.strictObject({ proxy: origin, signIn: AppPath.optional(), javaScript: z.boolean().optional() })
+const folder = z.string().regex(/^\/[^\\\x00-\x1f]+$/)
+  .refine(path => path.slice(1).split('/').every(part => part && part !== '.' && part !== '..'))
+
+export const Trial = Attempt.extend({ purpose: Attempt.shape.purpose.exclude(['start']) })
+  .refine(a => (a.purpose === 'control') === !!a.control, { path: ['control'], error: 'Only a control needs its kind' })
+export type Trial = z.infer<typeof Trial>
+
+export function matchesBuild({ purpose, control }: Omit<Trial, 'id'>, build: Build) {
+  if (purpose === 'look') return true
+  if (purpose === 'before') return build === 'before'
+  return build === (control === 'on the failing build' ? 'failing' : 'after')
+}
+
+const onBuild = { attempt: Trial, build: Build }
+const matching = ({ attempt, build }: { attempt: Trial, build: Build }) => matchesBuild(attempt, build)
+const wrongBuild = { path: ['build'], error: 'This build does not match the purpose of the attempt' }
+
+export const begin = {
+  method: 'begin',
+  params: z.strictObject({ ...onBuild, address: origin, people: z.record(Id, person), folder })
+    .refine(matching, wrongBuild)
+    .superRefine(({ people }, ctx) => {
+      const proxies = new Set<string>()
+      for (const [as, { signIn, proxy }] of Object.entries(people)) {
+        if (as === 'visitor' ? signIn : !signIn) {
+          ctx.addIssue({ code: 'custom', path: ['people', as, 'signIn'], message: 'Everyone except the visitor signs in' })
+        }
+        if (proxies.has(proxy)) ctx.addIssue({ code: 'custom', path: ['people', as, 'proxy'], message: 'Use a separate proxy for each person' })
+        proxies.add(proxy)
+      }
+    }),
+  result: z.strictObject({}),
+} as const
+export type Begin = z.infer<typeof begin.params>
+
+export const Violation = z.strictObject({
+  rule: text, target: z.array(text).nonempty(), text: z.string(), record: text.optional(),
+  reason: text.optional(), actual: z.number().optional(), required: z.number().optional(),
+})
+export type Violation = z.infer<typeof Violation>
+
+// The attempt supplies the folder. A worker can return only names within it.
+export const FileName = text.regex(/^[^/\\\x00-\x1f]+$/).refine(s => s !== '.' && s !== '..')
+const kept = z.array(FileName).refine(names => new Set(names).size === names.length, 'Duplicate file name').optional()
+const page = { as: Id, path: AppPath, id: Id.optional(), step: index.optional(), kept }
+export const Scan = z.discriminatedUnion('state', [
+  z.strictObject({ ...page, state: z.literal('complete'), violations: z.array(Violation) }),
+  z.strictObject({ ...page, state: z.enum(['absent', 'failed']), reason: text }),
+])
+export type Scan = z.infer<typeof Scan>
+
+const loadFailure = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('response'), path: AppPath, status }),
+  z.strictObject({ kind: z.literal('request'), path: AppPath }),
+  z.strictObject({ kind: z.literal('blocked'), origin: text }),
+])
+const pageState = z.strictObject({
+  path: AppPath, status: status.optional(), empty: z.boolean().optional(),
+  scriptErrors: z.array(text).optional(), notLoaded: z.array(loadFailure).optional(),
+})
+const evidence = { kept, scan: Scan.optional() }
+const effect = {
+  ...evidence, after: pageState.optional(), changed: z.boolean().optional(),
+  status: status.optional(), observed: z.string().optional(), loaded: z.boolean().optional(),
+  scrollBefore: z.number().optional(), scrollAfter: z.number().optional(),
+  dialog: z.strictObject({ text: z.string(), answer: z.enum(['accept', 'dismiss']) }).optional(),
+  blockedBy: text.optional(),
+}
+const made = z.record(Id, text).refine(values => Object.keys(values).length === 1, 'Expected exactly one new key')
+
+export const StepResult = z.discriminatedUnion('outcome', [
+  z.strictObject({ ...effect, outcome: z.literal('done'), made: made.optional() }),
+  z.strictObject({ ...effect, outcome: z.enum(['not sent', 'unknown']), because: text }),
+])
+export type StepResult = z.infer<typeof StepResult>
+
+export const step = {
+  method: 'step',
+  params: z.strictObject({
+    attempt: Id,
+    step: Step.refine(action => 'as' in action, 'The runner changes or restarts the build'),
+  }),
+  result: StepResult,
+} as const
+export type StepParams = z.infer<typeof step.params>
+
+// Validate the syntax without replacing a number with its nearest JavaScript value.
+const jsonText = z.string().refine(value => {
+  try {
+    JSON.parse(value)
+    return true
+  } catch {
+    return false
+  }
+}, 'Expected a value encoded as JSON text')
+
+// A visit may precede the case it suggests.
+const identity = { id: Id, expectation: Id.optional(), check: Id.optional() }
+const linked = (r: { expectation?: string, check?: string }) => !!r.expectation === !!r.check
+const both = { path: ['check'], error: 'Give both the expectation and the check for a case' }
+const observation = {
+  ...identity, ...onBuild, ...evidence, person: Id, place: text, record: z.string(), field: z.array(text).nonempty(),
+  step: index.optional(), blockedBy: text.optional(),
+}
+export const Reading = z.discriminatedUnion('state', [
+  z.strictObject({ ...observation, state: z.literal('read'), value: jsonText }),
+  z.strictObject({ ...observation, state: z.literal('not there'), anchor: text.optional() }),
+  z.strictObject({ ...observation, state: z.literal('more than one') }),
+  z.strictObject({ ...observation, state: z.literal('not read'), reason: text }),
+]).refine(matching, wrongBuild)
+  .refine(r => linked(r) && (!!r.check || r.attempt.purpose === 'look'), both)
+export type Reading = z.infer<typeof Reading>
+
+export const read = {
+  method: 'read',
+  params: z.strictObject({ attempt: Id, ...identity, reading: Read }).refine(linked, both),
+  result: Reading,
+} as const
+export type ReadParams = z.infer<typeof read.params>
+
+export const look = {
+  method: 'look',
+  params: z.strictObject({ attempt: Id, as: Id, tab: Id.optional(), picture: z.boolean().optional() }),
+  result: pageState.extend({ text: z.string(), notLoaded: z.array(loadFailure), ...evidence }),
+} as const
+export type LookParams = z.infer<typeof look.params>
+export type LookResult = z.infer<typeof look.result>
+
+export const end = {
+  method: 'end',
+  params: z.strictObject({ attempt: Id }),
+  result: z.strictObject({}),
+} as const
+export type End = z.infer<typeof end.params>
