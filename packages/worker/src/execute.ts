@@ -1,0 +1,256 @@
+import { readFile, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { setTimeout } from 'node:timers/promises'
+import { act, clickable, file } from '@vostride/engine/actions'
+import { person, tabFor, type Look, type Person } from '@vostride/engine/context'
+import type { Read, Step } from '@vostride/protocol/cases'
+import type { Begin, LookParams, LookResult, Reading, ReadParams, StepResult } from '@vostride/protocol/worker'
+import { cellFor, columns, created, linkFor, select, targets, type Creation, type SavedResult, type Selection } from './readings.ts'
+import { many, read, unread } from './readings/common.ts'
+
+type Wait = Extract<Step, { do: 'wait' }>
+type PageRead = Exclude<Read, { result: string }>
+type Observation = {
+  selection: Selection
+  view?: Look
+  kept?: string[]
+  blockedBy?: string
+  interrupted?: boolean
+  place: string
+  record: string
+}
+
+function pageState({ path, status, empty, scriptErrors, notLoaded }: Look) {
+  return { path, status, empty, scriptErrors, notLoaded }
+}
+
+function failed(after: NonNullable<StepResult['after']>) {
+  return (after.status ?? 0) >= 400 || !!after.scriptErrors?.length || !!after.notLoaded?.length
+}
+
+function recordOf({ in: scope }: { in?: { heading?: string; record?: string } }) {
+  return scope?.record ?? scope?.heading ?? ''
+}
+
+function fields(reading: Read) {
+  if ('column' in reading) return [reading.column].flat()
+  if ('term' in reading) return [reading.term]
+  if ('lines' in reading) return ['lines']
+  if ('result' in reading) return [reading.field]
+  return [reading.field ?? (reading.name?.trim() ? reading.name : reading.role)]
+}
+
+function describe(selection: Selection) {
+  if (selection.state === 'not read') return selection.reason
+  if (selection.state !== 'read') return selection.state
+  const value = selection.value.trim()
+  // A string is compared as displayed. Numbers keep their original digits.
+  return value.startsWith('"') ? JSON.parse(value) as string : value
+}
+
+export function execute(browser: Parameters<typeof person>[0], settings: Begin, signal: AbortSignal) {
+  const { attempt, build, address, folder } = settings
+  const people = new Map<string, Promise<Person>>()
+  const results = new Map<string, SavedResult & { place: string }>()
+  const creations = new Map<string, Creation>()
+  let files = 0
+
+  function client(as: string) {
+    if (!Object.hasOwn(settings.people, as)) throw new Error('Unknown person')
+    return people.getOrInsertComputed(as, () => person(browser, { ...settings.people[as]!, address, signal }))
+  }
+
+  async function save(name: string, bytes: Uint8Array) {
+    await writeFile(join(folder, name), bytes, { flag: 'wx', signal })
+    return name
+  }
+
+  async function picture(who: Person, tab: string | undefined, kind: string) {
+    const bytes = await who.picture(tab)
+    return save(kind + '-' + ++files + '.png', bytes)
+  }
+
+  function creation(value: string) {
+    const matches = creations.values().filter(item => item.value === value).toArray()
+    return matches.length > 1 ? many : matches[0]
+  }
+
+  async function download(who: Person, view: Look, reading: Extract<Read, { file: string }>): Promise<Observation> {
+    const made = creation(reading.file)
+    const page = { view, place: view.path }
+    if (!made || 'state' in made) {
+      return { ...page, record: reading.file, selection: made ?? unread('No created row has this key.') }
+    }
+    const record = made.name + ' ' + made.value
+    const link = linkFor(view, made, reading)
+    if ('state' in link) return { ...page, record, selection: link }
+
+    // Only the worker chooses a name. A cancelled save must not leave a partial CSV behind.
+    const name = 'download-' + ++files + '.csv'
+    const path = join(folder, name)
+    let complete = false
+    try {
+      const reply = await file(who, link, path, reading.tab)
+      if (reply.result.outcome !== 'done') {
+        return { ...page, record, view: reply.view ?? view, selection: unread(reply.result.because),
+          blockedBy: reply.result.blockedBy, interrupted: reply.result.outcome === 'unknown' }
+      }
+      complete = true
+      const selection = columns(await readFile(path, { signal }), reading)
+      return { ...page, record, selection, kept: [name], view: reply.view ?? view }
+    } finally {
+      if (!complete) await rm(path, { force: true })
+    }
+  }
+
+  async function onPage(who: Person, view: Look, reading: PageRead): Promise<Observation> {
+    if ('file' in reading) return download(who, view, reading)
+    const page = { view, place: view.path, record: recordOf(reading) }
+    if (!('role' in reading) || reading.field !== 'clickable') return { ...page, selection: select(reading, view) }
+    const nodes = targets(view, reading)
+    if (!Array.isArray(nodes)) return { ...page, selection: nodes }
+    try {
+      // Each check scrolls to its control and restores the tab before the next one.
+      const checks = await Array.fromAsync(nodes, node => clickable(who, node, reading.tab))
+      const values = checks.map(item => item.clickable)
+      return { ...page, selection: read(reading.all ? values : values[0]), blockedBy: checks.find(item => item.blockedBy)?.blockedBy }
+    } catch {
+      signal.throwIfAborted()
+      return { ...page, selection: unread('The control changed while checking it.') }
+    }
+  }
+
+  async function observe(who: Person, reading: Read, open: boolean): Promise<Observation> {
+    if ('result' in reading) {
+      const saved = results.get(reading.result)
+      if (!saved || saved.as !== reading.as || (saved.tab ?? 'main') !== (reading.tab ?? 'main') ||
+          (saved.body !== undefined) !== (reading.field === 'body' || reading.field === 'status')) {
+        throw new Error('No matching result for this person and tab')
+      }
+      return { selection: select(reading, results), place: saved.place, record: 'result ' + reading.result, kept: saved.result.kept }
+    }
+    if (open && reading.path) {
+      const { result, view } = await act(who, { do: 'open', as: reading.as, tab: reading.tab, path: reading.path })
+      if (result.outcome !== 'done' || !view) {
+        return { view, place: reading.path, record: recordOf(reading), interrupted: true,
+          selection: unread(result.outcome === 'done' ? 'The page could not be read.' : result.because) }
+      }
+      return onPage(who, view, reading)
+    }
+    return onPage(who, await who.look(reading.tab), reading)
+  }
+
+  async function wait(who: Person, action: Wait): Promise<StepResult> {
+    const { as, tab } = action
+    const reading = action.reading ?? { as, tab, in: { record: action.row! }, column: action.column! }
+    if (reading.as !== as || (reading.tab ?? 'main') !== (tab ?? 'main')) {
+      throw new Error('Wait for a reading in the same tab')
+    }
+    // A created row must match its original key column, table and page. Other rows use exact record text.
+    const row = action.row ? creation(action.row) : undefined
+    const until = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+    let first: string | undefined
+    for (;;) {
+      let item: Observation
+      if (!row) item = await observe(who, reading, first === undefined)
+      else {
+        const view = await who.look(tab)
+        const selection = 'state' in row ? row : cellFor(view, row, action.column!)
+        item = { view, selection, place: view.path, record: action.row! }
+      }
+      const { view, selection, kept, blockedBy } = item
+      first ??= view?.text
+      const observed = describe(selection)
+      const changed = ('path' in reading && !!reading.path) || first !== view?.text
+      const evidence = { observed, after: view && pageState(view), changed, kept, blockedBy }
+      if (item.interrupted) return { ...evidence, outcome: 'unknown', because: observed }
+      if (selection.state === 'read') {
+        if (observed === action.is) return { ...evidence, outcome: 'done' }
+        if (observed === action.fail) return { ...evidence, outcome: 'not sent', because: 'The wait reached “' + observed + '”.' }
+      }
+      // A named result or a finished download cannot change. Never send an action again to poll it.
+      if (!view || kept || selection.state === 'more than one' ||
+          (selection.state === 'not read' && (failed(view) || 'file' in reading))) {
+        return { ...evidence, outcome: 'not sent', because: 'Could not wait for “' + action.is + '”. Observed ' + observed + '.' }
+      }
+      try {
+        await setTimeout(100, undefined, { signal: until })
+      } catch {
+        signal.throwIfAborted()
+        return { ...evidence, outcome: 'unknown', because: 'Timed out after 15 seconds waiting for “' + action.is + '”.' }
+      }
+    }
+  }
+
+  async function step(action: Step): Promise<StepResult> {
+    if (!('as' in action)) throw new Error('Only the runner can change builds')
+    const { as, tab } = action
+    if ('result' in action && action.result && results.has(action.result)) throw new Error('Duplicate result')
+    const makes = action.do === 'click' && action.makes
+    if (makes && creations.has(makes.name)) throw new Error('Duplicate binding')
+    const who = await client(as)
+    if (action.do === 'request') {
+      if (tab && tab !== 'main') await tabFor(who, tab)
+      let reply
+      try {
+        reply = await who.request(action)
+      } catch {
+        signal.throwIfAborted()
+        return { outcome: 'unknown', changed: false, because: 'The app did not finish answering the request.' }
+      }
+      const name = await save('response-' + ++files + '.body', reply.body)
+      const result: StepResult = { outcome: 'done', changed: false, status: reply.status, kept: [name] }
+      if (action.result) results.set(action.result, { as, tab, result, body: reply.body, place: action.method + ' ' + action.path })
+      return result
+    }
+
+    let result: StepResult
+    if (action.do === 'wait') result = await wait(who, action)
+    else {
+      const before = makes && await who.look(tab)
+      const reply = await act(who, action)
+      result = reply.result
+      if (before && action.do === 'click' && result.outcome === 'done') {
+        const made = reply.view ? created(before, reply.view, action) : unread('The table could not be read after the click.')
+        if ('state' in made) {
+          const { form, ...details } = result
+          result = { ...details, outcome: 'unknown', because: 'Could not identify one new row. The result was ' + describe(made) + '.' }
+        } else {
+          creations.set(made.name, made)
+          result.made = { [made.name]: made.value }
+        }
+      }
+    }
+    if (result.after && (result.outcome !== 'done' || result.form?.outcome === 'refused' ||
+        ('deciding' in action && action.deciding) || failed(result.after))) {
+      result.kept = [...result.kept ?? [], await picture(who, tab, 'step')]
+    }
+    if ('result' in action && action.result && result.outcome === 'done') {
+      results.set(action.result, { as, tab, result, place: action.do + ' ' + result.after!.path })
+    }
+    return result
+  }
+
+  return {
+    step,
+    async look({ as, tab, picture: requested }: LookParams): Promise<LookResult> {
+      const who = await client(as)
+      const view = await who.look(tab)
+      const kept = requested || failed(view) ? [await picture(who, tab, 'look')] : undefined
+      return { ...pageState(view), text: view.text, kept }
+    },
+    async read({ reading, id, expectation, check }: ReadParams): Promise<Reading> {
+      if (!check && attempt.purpose !== 'look') throw new Error('A replay needs a check')
+      const who = await client(reading.as)
+      const { selection, view, place, record, blockedBy, kept } = await observe(who, reading, true)
+      return {
+        id, attempt, build, expectation, check, person: reading.as, place, record, field: fields(reading),
+        ...selection, blockedBy, after: view && pageState(view),
+        kept: view ? [...kept ?? [], await picture(who, reading.tab, 'reading')] : kept,
+      }
+    },
+    async close() {
+      await Promise.allSettled(people.values().map(async who => (await who).close()))
+    },
+  }
+}

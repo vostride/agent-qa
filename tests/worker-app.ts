@@ -1,0 +1,84 @@
+import { mkdtempDisposable, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { launch } from '../packages/runner/src/rooms/launch.ts'
+import { connectPeople } from '../packages/runner/src/rooms/proxy.ts'
+
+const app = String.raw`
+import { createServer } from 'node:http'
+import { text } from 'node:stream/consumers'
+import { setTimeout } from 'node:timers/promises'
+
+const visits = []
+let title = ''
+function row(key, stage = 'Ready') {
+  return '<tr><td>' + key + '</td><td>' + stage + '</td><td><a href="/print/' + key + '">Save</a></td></tr>'
+}
+createServer({ keepAliveTimeout: 0 }, async (request, response) => {
+  const path = request.url
+  const reader = request.headers.cookie?.slice(7) ?? 'Guest'
+  visits.push(path)
+  response.setHeader('Content-Type', 'text/html; charset=utf-8')
+  if (path.startsWith('/enter/')) {
+    response.setHeader('Set-Cookie', 'reader=' + path.slice(7) + '; Path=/; HttpOnly')
+    return response.end('<h1>Welcome</h1>')
+  }
+  if (path === '/visits') return response.end(JSON.stringify(visits))
+  if (path === '/books') {
+    if (request.method === 'PATCH' && reader === 'Lou') title = JSON.parse(await text(request)).title
+    return response.end('{"id":99999999999999999,"title":' + JSON.stringify(title) + ',"reader":"' + reader + '"}')
+  }
+  if (path === '/lost') return request.socket.destroy()
+  if (path === '/print-list') {
+    return response.end('<h1>Prints</h1><button onclick="add(2)">Order</button>' +
+      '<button onclick="add(3)">Another</button><button onclick="add(4);add(5)">Two</button>' +
+      '<button onclick="add(6)">Slow</button><button onclick="add(7)">Malformed</button>' +
+      '<button onclick="rows.removeChild(rows.children[1])">Remove</button>' +
+      '<table><thead><tr><th>Job</th><th>Stage</th><th>Copy</th></tr></thead><tbody id="rows">' + row(1) +
+      '</tbody></table><script>' + row + '; function add(key) { ' +
+      'rows.insertAdjacentHTML("beforeend", row(key, key === 2 ? "Printing" : "Ready"));' +
+      'if (key === 3) setTimeout(() => rows.children[1].children[1].textContent="Ready", 600)' +
+      '}</script>')
+  }
+  if (path.startsWith('/print/')) {
+    response.writeHead(200, { 'Content-Type': 'text/csv', 'Content-Disposition': 'attachment; filename="../receipt.csv"' })
+    response.write('Job,Title\r\n')
+    if (path === '/print/6') return
+    await setTimeout(150)
+    return response.end(path === '/print/7' ? '7,"' : path.slice(7) + ',"Rocks\nby the sea"\r\n')
+  }
+  if (path === '/reserve') return response.writeHead(409).end('All taken')
+  if (path === '/desk') return response.end('<h1>' + reader + '</h1><p role="status"></p>' +
+    '<form onsubmit="event.preventDefault();if(confirm(\'Continue?\'))fetch(\'/reserve\',{method:\'POST\'}).then(r=>r.text()).then(t=>document.querySelector(\'p\').textContent=t)">' +
+    '<button>Reserve</button></form>')
+  if (path === '/cover') return response.end('<button>Return</button><aside style="position:fixed;inset:0">Closed</aside>')
+  if (path === '/noise') return response.end('<h1>Desk</h1><script>throw TypeError("detail")</script>')
+  if (path === '/blank') return response.end('<script>throw Error()</script>')
+  if (path === '/broken') return response.writeHead(503).end('<h1>Later</h1>')
+  if (path === '/busy') response.setHeader('Set-Cookie', 'reader=Busy; Path=/; HttpOnly')
+  if (path === '/later') return response.end('<main>Loading</main><script>setTimeout(()=>' +
+    'document.querySelector("main").innerHTML=\'<h1>Orders</h1><p role="status">Ready</p>\',600)</script>')
+  response.end('<h1>' + reader + '</h1><p role="status">Queued</p><script>document.querySelector("p").textContent="Running"</script>')
+}).listen(8080, '127.0.0.1', () => console.log('Library open'))`
+
+export async function library() {
+  await using folder = await mkdtempDisposable(join(tmpdir(), 'library-'))
+  await writeFile(join(folder.path, 'library.mjs'), app)
+  const { signal } = new AbortController()
+  const server = await launch({
+    folder: folder.path, run: folder.path, image: 'node:24', signal, build: 'after', attempt: { id: 'a1', purpose: 'first' },
+    recipe: { image: 'node:24', start: ['node', 'library.mjs'], ready: 'Library open', environment: {}, people: {}, startData: {} },
+  })
+  if ('stop' in server) throw new Error(server.stop.lastLines.join('\n'))
+  await using resources = new AsyncDisposableStack()
+  resources.use(server)
+  const { id, address } = server
+  const { proxies } = resources.use(await connectPeople({ id, address, people: ['Lou', 'Jae', 'visitor'], signal }))
+  const people = {
+    Lou: { proxy: proxies.Lou!, signIn: '/enter/Lou' },
+    Jae: { proxy: proxies.Jae!, signIn: '/enter/Jae', javaScript: false },
+    visitor: { proxy: proxies.visitor! },
+  }
+  const saved = resources.move()
+  return { address, people, close: () => saved.disposeAsync() }
+}
