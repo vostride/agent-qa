@@ -70,9 +70,21 @@ export function talk({ input, output, handlers = [], signal }: Ends) {
     asked.delete(id)
   }
 
+  // A call in the stream's write buffer can no longer be cancelled before it runs.
+  function sendCalls() {
+    if (!ready) return
+    for (const [id, line] of unsent) {
+      if (output.writableNeedDrain) break
+      unsent.delete(id)
+      output.write(line)
+    }
+  }
+
   function end(reason: Failure) {
     if (over) return
     over = reason
+    output.off('drain', sendCalls)
+    unsent.clear()
     for (const id of asked.keys()) settle(id, { error: reason })
     for (const { stop } of working.values()) stop.abort()
     input.destroy()
@@ -92,8 +104,8 @@ export function talk({ input, output, handlers = [], signal }: Ends) {
     const line = encode({ id, method, params })
     const { promise, resolve } = Promise.withResolvers<Answer>()
     asked.set(id, resolve)
-    if (ready) output.write(line)
-    else unsent.set(id, line)
+    unsent.set(id, line)
+    sendCalls()
     using _ = signal && addAbortListener(signal, () => {
       if (!asked.has(id)) return
       if (!unsent.delete(id)) output.write(encode({ method: 'cancel', params: { id } }))
@@ -141,12 +153,12 @@ export function talk({ input, output, handlers = [], signal }: Ends) {
     }
     if (message.method === 'cancel') return working.get(message.params.id)?.stop.abort()
     ready = true
-    for (const line of unsent.values()) output.write(line)
-    unsent.clear()
+    sendCalls()
   }
 
   async function listen() {
     using _ = signal && addAbortListener(signal, () => end(cancelled))
+    output.on('drain', sendCalls)
     // If nobody reads it any more, the input ends too, and what still comes in until then counts
     const written = Promise.allSettled([finished(output, { readable: false })])
     let rest = ''

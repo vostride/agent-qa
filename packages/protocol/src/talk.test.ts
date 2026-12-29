@@ -81,6 +81,33 @@ describe.concurrent('a runner and its child', () => {
     expect(answersTo(sent, '1')).toHaveLength(1)
   })
 
+  test('a call cancelled while the pipe is full never runs, and the next one runs once', async () => {
+    const { child, peer, ended } = start(`
+      let calls = 0
+      talk({ ...pipes, handlers: [
+        handle(method('count'), () => ++calls),
+        handle(method('echo', { text: z.string() }), ({ text }) => text),
+      ] })`)
+    expect(await peer.call(count, {})).toBe(1)
+    const stop = new AbortController()
+    const text = 'x'.repeat(child.stdin.writableHighWaterMark)
+    child.stdin.cork()
+    const first = peer.call(echo, { text })
+    const cancelled = peer.call(count, {}, stop.signal)
+    const next = peer.call(count, {})
+    stop.abort()
+    child.stdin.uncork()
+    await expect(cancelled).rejects.toMatchObject({ code: codes.cancelled })
+    expect(await first).toBe(text)
+    const result = await next
+    await peer.close()
+    const { sent, exit } = await ended
+    expect(exit).toEqual(clean)
+    expect(result).toBe(2)
+    expect(answersTo(sent, '3')).toHaveLength(0)
+    expect(answersTo(sent, '4')).toHaveLength(1)
+  })
+
   test('text comes back as it was', async () => {
     const { peer, ended } = start(`talk({ ...pipes, handlers: [handle(method('echo', { text: z.string() }), ({ text }) => text)] })`)
     const strange = 'one\u2028two\u2029three\r\nfour\u0085\u0000 Übergröße 👩‍👩‍👧 \uD800 \\n {"jsonrpc":"2.0"}\n'
