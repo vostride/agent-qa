@@ -1,0 +1,181 @@
+import type { Check, Recording } from '@vostride/protocol/cases'
+import type { Case, Next, SavedExpectation } from '@vostride/protocol/facts'
+import { controlFor, retry, type Pending } from './attempts/controls.ts'
+import { picture, problem, trials, unreadable, type Facts, type Seen, type Trial } from './attempts/trials.ts'
+import { sameReading } from './compare.ts'
+
+export type RecordedCase = {
+  expectation: SavedExpectation
+  recording: Recording
+  previous?: ReadonlyMap<string, NonNullable<Case['previous']>>
+  seen?: Seen
+}
+
+function matched(check: Check, failed: Trial, old: Trial) {
+  if (old.absent || old.problem || old.refused.length !== failed.refused.length ||
+    old.refused.some((step, i) => step !== failed.refused[i])) return false
+  if (failed.crash) return old.crash?.kind === failed.crash.kind && old.crash.step === failed.crash.step
+  return !old.crash && old.results.get(check.id)!.result === 'fail' &&
+    sameReading(check, failed.readings.get(check.id)!, old.readings.get(check.id)!)
+}
+
+function pairs(after: number, before: number, count: number) {
+  const next: Next = []
+  for (let i = 0; i < count; i++) {
+    if (i >= after) next.push({ purpose: i ? 'again' : 'first', build: 'after' })
+    if (i >= before) next.push({ purpose: 'before', build: 'before' })
+  }
+  return next
+}
+
+function unsettled(details: string, next: Next, remedy = 'Repeat the case on fresh data.'): Pending {
+  return { reason: 'not settled', details, remedy, next }
+}
+
+function evidence(check: Check, t: Trial) {
+  return t.crash?.id ?? t.readings.get(check.id)?.id ?? t.trace.stop?.id ?? t.trace.failures?.[0]?.id
+}
+
+function study(check: Check, data: ReturnType<typeof trials>, subject: RecordedCase, crash: boolean) {
+  const { fresh, before, visit } = data
+  function obstacle(t: Trial) {
+    // A completed search can show the app responded even if the value is ambiguous.
+    const reading = t.readings.get(check.id)
+    return crash && reading && reading.state !== 'not read' ? t.problem : problem(t, check)
+  }
+  const eligible = (t: Trial) => t.crash ? crash : !obstacle(t)
+  const valid = fresh.filter(eligible)
+  const failures = valid.filter(t => crash ? t.crash : t.results.get(check.id)!.result === 'fail')
+  const seen = !crash && subject.seen?.readings[check.reading] && visit && !problem(visit, check) &&
+    visit.results.get(check.id)!.result === 'fail' ? visit.readings.get(check.id) : undefined
+  const original = before.filter(eligible)
+    .toSorted((a, b) => Number(!!a.absent) - Number(!!b.absent))
+  const old = failures.some(f => original.some(t => matched(check, f, t)))
+  const first = failures.length ? failures : valid
+  const example = first.find(t => picture(t, check)) ?? first[0]
+  const image = example && picture(example, check)
+  const comparison = !crash && example?.results.get(check.id)
+  const previous = subject.previous?.get(check.id)
+  const hash = previous?.failing
+  const source = {
+    expectation: subject.expectation.id, check: check.id, title: subject.recording.ifBroken,
+    restsOn: first.map(t => evidence(check, t)!), before: original.flatMap(t => evidence(check, t) ?? []),
+    failed: failures.length, tried: valid.length, old,
+    ...(image && { picture: image }),
+    ...(comparison && { missing: comparison.missing, tooMuch: comparison.tooMuch }),
+    ...(comparison && comparison.limitation && { limitation: comparison.limitation }),
+    ...(previous && { previous }), ...(hash && { failing: { folder: 'builds/failing/' + hash, hash } }),
+  }
+  const inconsistent = (items: Trial[]) => {
+    const failed = (t: Trial) => crash ? !!t.crash : !t.crash && !t.absent && t.results.get(check.id)!.result === 'fail'
+    return items.some(failed) && items.some(t => !failed(t))
+  }
+  const full = seen && subject.seen?.full
+  const intermittentCrash = !crash && original.length > 0 && before.some(t => t.crash)
+  const need = full || intermittentCrash || inconsistent(valid) || inconsistent(original) ? 5 : failures.length ? 2 : 1
+  const incomplete = fresh.find(obstacle)
+  const issue = incomplete ? obstacle(incomplete) : before.values().map(obstacle).find(Boolean)
+  return { source, check, crash, issue, incomplete, seen, need, original, failures }
+}
+
+type Study = ReturnType<typeof study>
+
+function nextPairs(studies: Study[], data: ReturnType<typeof trials>): Next {
+  const eligible = studies.filter(s => !s.issue)
+  if (!eligible.length) return []
+  const { fresh, before } = data
+  const size = Math.max(fresh.length, before.length, ...eligible.map(s => s.need))
+  return pairs(fresh.length, before.length, Math.min(5, size))
+}
+
+// Each trial exercises all checks. Share its request, including when two checks
+// need five copies of the same saved build.
+function requests(cases: Case[]): Next {
+  const next = new Map<string, Next>()
+  for (const item of cases) {
+    for (const [key, list] of Map.groupBy(item.next ?? [], n => JSON.stringify(n))) {
+      if (list.length > (next.get(key)?.length ?? 0)) next.set(key, list)
+    }
+  }
+  const all = Array.from(next.values()).flat()
+  const playable = all.filter(n => 'purpose' in n)
+  return playable.length ? playable : all
+}
+
+export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], next: Next } {
+  const { recording, expectation, seen } = subject
+  const data = trials(recording, facts, seen)
+  const { fresh, controls } = data
+  const effects = recording.checks.filter(c => !c.given)
+  const studies = effects.map(check => study(check, data, subject, false))
+  const hasFailure = studies.some(s => s.failures.length)
+  if (fresh.some(t => t.crash)) {
+    const crash = study(effects[0]!, data, subject, true)
+    if (!hasFailure) studies.length = 0
+    studies.push(crash)
+  }
+  const pairs = nextPairs(studies, data)
+
+  function result({ source, check, crash, issue, incomplete, seen: discrepancy, original, failures }: Study): Case {
+    const { previous, failed, tried, restsOn } = source
+    const proof = crash && hasFailure ? { ...source, check: undefined, previous: undefined, failing: undefined } : source
+    function pending(action: Pending, ids = restsOn): Case {
+      const plan = facts.stop ? {
+        reason: facts.stop, details: facts.stop === 'stopped' ? 'The case was stopped.' : 'Time ran out during this case.',
+        remedy: 'Repeat the verification.', next: [],
+      } : action
+      return { ...proof, answer: 'could not check', ...plan, restsOn: ids }
+    }
+
+    const paired = tried > 0 && original.length >= tried
+    if (pairs.length && !facts.stop) {
+      return pending(unsettled(failed ? 'The failure needs another comparison.' : 'The comparison is unfinished.', pairs))
+    }
+    if (original.some(t => t.crash && !failures.some(f => matched(check, f, t))) ||
+      (!paired && data.before.some(t => t.crash))) {
+      return pending(unsettled('The original build stopped before a comparable result.', []))
+    }
+    if (failed >= 2 && paired) {
+      if (!crash && !source.picture && !('result' in recording.readings[check.reading]!)) {
+        return pending(retry(unreadable('No picture of the failure was kept.')))
+      }
+      const known = (previous?.answer === 'broken' || previous?.failing) && !check.replaces
+      const review = !crash && !known && (expectation.writtenBy === 'session' || expectation.basis === 'idea' || check.replaces)
+      return {
+        ...proof, answer: 'broken', failing: facts.builds.after,
+        ...(review && { next: [{ ask: 'second look' as const }] }),
+      }
+    }
+    if (issue) {
+      const id = incomplete && evidence(check, incomplete)
+      return pending(retry(issue), id ? [...restsOn, id] : restsOn)
+    }
+    if (!paired) return pending(unsettled('The case still needs matched attempts on both builds.', []))
+    if (failed) return pending(unsettled('The failure happened only once.', [{ ask: 'another recording' }],
+      'Record all the conditions needed to reproduce it.'))
+    if (discrepancy) {
+      const full = seen?.full
+      return pending(unsettled(
+        full ? 'The visit failed but all five complete replays passed.' : 'The visit failed but the shorter recording passed.',
+        [{ ask: full ? 'second look' : 'full recording' }],
+        full ? 'Have an independent reader explain the difference.' : 'Repeat the complete sequence from the visit.',
+      ), [discrepancy.id, ...restsOn])
+    }
+    if (hasFailure && !previous?.failing) return { ...source, answer: 'works' }
+    const control = controlFor(recording, controls, check, previous)
+    if ('reason' in control) return pending(control)
+    return { ...source, answer: 'works', control: control.control, restsOn: [...restsOn, ...control.readings] }
+  }
+
+  const cases = studies.map(result)
+  // A reproduced failure tests the whole recording. Only the check that failed
+  // owns the saved build and can cite its control.
+  if (cases.some(c => c.control === 'on the failing build')) {
+    for (const [i, item] of cases.entries()) {
+      if (item.answer === 'could not check' && item.reason === 'never failed' && !item.failing && !item.previous?.failed) {
+        cases[i] = { ...studies[i]!.source, answer: 'works' }
+      }
+    }
+  }
+  return { cases, next: facts.stop ? [] : pairs.length ? pairs : requests(cases) }
+}

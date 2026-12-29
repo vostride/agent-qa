@@ -55,6 +55,19 @@ function key(value: Value, scalar: (v: Scalar) => Scalar | undefined = exact) {
   })
 }
 
+// Two different wrong values can both fail a check. Only the same observation
+// on the original build can show that the failure was already there.
+export function sameReading(check: Check, left: Reading, right: Reading) {
+  if (left.state !== 'read' || right.state !== 'read') return left.state === 'not there' && right.state === 'not there'
+  const a = parse(left.value)
+  const b = parse(right.value)
+  if ('equals' in check && !check.inOrder && Array.isArray(a) && Array.isArray(b)) {
+    const sorted = (values: Value[]) => values.map(v => key(v)).toSorted()
+    return JSON.stringify(sorted(a)) === JSON.stringify(sorted(b))
+  }
+  return key(a) === key(b)
+}
+
 // Group possible matches without assuming the types of the check's strings.
 function hint(value: Value) {
   return key(value, v => number.test(text(v)) ? decimal(text(v)) : text(v))

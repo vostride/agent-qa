@@ -492,12 +492,15 @@ test('next lists parallel work and questions, with no attempt for an empty readi
     { purpose: 'control', build: 'after', control: 'as another person' },
     { purpose: 'control', build: 'after', control: 'with another step' },
     { purpose: 'control', build: 'failing', control: 'on the failing build' },
+    { purpose: 'control', build: 'failing', control: 'on the failing build', failing: hash('a') },
     { ask: 'second look' }, { ask: 'another recording' }, { ask: 'full recording' },
   ]
   expect(Next.parse(next)).toEqual(next)
   for (const invalid of [
     { purpose: 'control', build: 'after' }, { purpose: 'first', build: 'before' },
     { purpose: 'control', build: 'after', control: 'on the failing build' },
+    { purpose: 'control', build: 'after', control: 'as another person', failing: hash('a') },
+    { purpose: 'control', build: 'failing', control: 'on the failing build', failing: 'unknown' },
     { purpose: 'control', build: 'after', control: 'on an empty reading' }, { ask: 'works' },
   ]) expect(Next.safeParse([invalid]).success).toBe(false)
 })

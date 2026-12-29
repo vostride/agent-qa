@@ -1,0 +1,73 @@
+import { Recording, type Check } from '@vostride/protocol/cases'
+import type { Case, Control, Next } from '@vostride/protocol/facts'
+import { problem, unreadable, type Problem, type Trial } from './trials.ts'
+
+export type Pending = Problem & { next: Next }
+type Proof = { control: Control, readings: string[] }
+
+export function retry(issue: Problem): Pending {
+  const record = issue.reason === 'does not fit' || issue.reason === 'effect unknown' || issue.reason === 'cannot be read'
+  return { ...issue, next: record ? [{ ask: 'another recording' }] : [] }
+}
+
+function weak(details: string): Pending {
+  return {
+    reason: 'never failed', details, remedy: 'Record a check that distinguishes the expected effect from its absence.',
+    next: [{ ask: 'another recording' }],
+  }
+}
+
+function alternative(recording: Recording) {
+  const { steps, control } = recording
+  if (control) return 'as' in control ? 'as another person' : 'with another step'
+  const index = steps.findIndex(s => 'deciding' in s && s.deciding)
+  if (index < 0) {
+    // Absence and an empty list each have to fail at least one effect.
+    if (recording.checks.some(c => !c.given && !('gone' in c) &&
+      !('equals' in c && Array.isArray(c.equals) && c.equals.length === 0))) return 'on an empty reading'
+    return
+  }
+  // Removing the action may also remove the result or key that the check reads.
+  if (Recording.safeParse({ ...recording, steps: steps.toSpliced(index, 1) }).success) return 'without the deciding step'
+}
+
+function invalid(trial: Trial, effects: Check[]) {
+  if (trial.crash) return unreadable('The control stopped before the result could be checked.')
+  return effects.values().map(c => problem(trial, c)).find(Boolean)
+}
+
+export function controlFor(recording: Recording, controls: Trial[], check: Check, previous?: Case['previous']): Proof | Pending {
+  const intermittent = !!previous?.failed && previous.failed < previous.tried!
+  const kind = intermittent ? undefined : alternative(recording)
+  if (kind === 'on an empty reading') return { control: kind, readings: [] }
+  const effects = recording.checks.filter(c => !c.given)
+  if (kind) {
+    const trial = controls.find(t => t.trace.control === kind)
+    if (!trial) return {
+      reason: 'not settled', details: 'The passing case still needs a control.',
+      remedy: 'Check whether the result changes ' + kind + '.', next: [{ purpose: 'control', build: 'after', control: kind }],
+    }
+    const issue = invalid(trial, effects)
+    if (issue) return retry(issue)
+    if (effects.some(c => trial.results.get(c.id)!.result === 'fail')) {
+      return { control: kind, readings: [trial.readings.get(check.id)!.id] }
+    }
+  }
+
+  const failing = previous?.failing
+  if (!failing) return weak(kind ? 'Every effect held in the control too.' : 'There is no way to show that this check can fail.')
+  const control = 'on the failing build'
+  const saved = controls.filter(t => t.trace.control === control && t.trace.failing === failing)
+  const required = intermittent ? 5 : 1
+  for (const trial of saved) {
+    const issue = invalid(trial, effects)
+    if (issue) return retry(issue)
+    if (trial.results.get(check.id)!.result !== 'fail') return weak('The check also passed on the build that had the bug.')
+  }
+  if (saved.length < required) return {
+    reason: 'not settled', details: 'The test must reproduce the saved failure' + (intermittent ? ' five times.' : '.'),
+    remedy: 'Run this case on fresh copies of the failing build.',
+    next: Array.from({ length: required - saved.length }, () => ({ purpose: 'control', build: 'failing', control, failing })),
+  }
+  return { control, readings: saved.map(t => t.readings.get(check.id)!.id) }
+}

@@ -69,8 +69,10 @@ export type Startup = z.infer<typeof Startup>
 const nextAttempt = z.discriminatedUnion('purpose', [
   z.strictObject({ purpose: z.enum(['first', 'again']), build: z.literal('after') }),
   z.strictObject({ purpose: z.literal('before'), build: z.literal('before') }),
-  z.strictObject({ purpose: z.literal('control'), build: Build, control: Control.exclude(['on an empty reading']) })
-    .refine(t => matchesBuild(t, t.build), { path: ['build'], error: 'Wrong build for this control' }),
+  z.strictObject({
+    purpose: z.literal('control'), build: Build, control: Control.exclude(['on an empty reading']), failing: hash.optional(),
+  }).refine(t => matchesBuild(t, t.build), { path: ['build'], error: 'Wrong build for this control' })
+    .refine(t => !t.failing || t.build === 'failing', { path: ['failing'], error: 'Only a saved build needs its hash' }),
 ])
 export const Next = z.array(z.union([
   nextAttempt, z.strictObject({ ask: z.enum(['second look', 'another recording', 'full recording']) }),
@@ -147,7 +149,7 @@ const previous = z.strictObject({
 const result = {
   expectation: Id, check: Id.optional(), restsOn: ids, before: ids.optional(), control: Control.optional(),
   title: text.optional(), old: z.boolean().optional(), picture: file.optional(), failed: count.optional(), tried: count.optional(),
-  missing: z.array(z.json()).optional(), tooMuch: z.array(z.json()).optional(),
+  missing: z.array(z.json()).optional(), tooMuch: z.array(z.json()).optional(), limitation: text.optional(),
   failing: Snapshot.optional(), previous: previous.optional(), next: Next.optional(),
 }
 export const Case = z.discriminatedUnion('answer', [
