@@ -7,9 +7,10 @@ import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
 import { setTimeout } from 'node:timers/promises'
 import { describe, expect, test } from 'vitest'
-import { parseRun } from '@vostride/protocol/facts'
+import { Event } from '@vostride/protocol/facts'
 import { render } from './report.ts'
 import { verify } from './run.ts'
+import { loadRun } from './store.ts'
 
 const starts = `
 import { createServer } from 'node:http'
@@ -58,7 +59,7 @@ function command(folder: string, env = process.env) {
   return { child, ended: end() }
 }
 
-const saved = async (folder: string, id = 1) => parseRun(await readFile(join(folder, `runs/${id}/run.json`), 'utf8'))
+const saved = (folder: string, id = 1) => loadRun(join(folder, `runs/${id}`))
 const containers = (folder: string, id = 1) => execFileSync('docker', ['ps', '--all', '--quiet', '--filter', `label=vostride.run=${folder}/runs/${id}`], { encoding: 'utf8' })
 
 describe.concurrent('pnpm verify', () => {
@@ -89,6 +90,10 @@ describe.concurrent('pnpm verify', () => {
     await Promise.all(['old', 'new', 'check.json'].map((name) => rm(join(folder.path, name), { recursive: true })))
     const run = await saved(folder.path)
     expect(run).toMatchObject({ answer: 'broken', startup: { failed: 2, tried: 2, restsOn: ['s2', 's4'], before: ['a1', 'a3'] } })
+    const log = await readFile(join(folder.path, 'runs/1/events.jsonl'), 'utf8')
+    const events = log.trimEnd().split('\n').map(line => Event.parse(JSON.parse(line)))
+    expect(events.filter(event => event.kind === 'probe').map(e => e.probe)).toEqual(expect.arrayContaining(run.probes!))
+    expect(events.filter(event => event.kind === 'progress').map(e => e.progress.kind)).toEqual(['again', 'broken', 'done'])
     expect(`${render(run)}\n`).toBe(output)
     expect(JSON.parse(await readFile(join(folder.path, 'runs/1/asked.json'), 'utf8'))).toEqual(asked)
     expect(await readFile(join(folder.path, 'runs/1', run.builds.before.folder, 'server.mjs'), 'utf8')).toBe(starts)
@@ -259,6 +264,7 @@ describe.concurrent('pnpm verify', () => {
 
   test.each([
     ['no JSON', '{', 'Cannot read '],
+    ['a duplicate field', JSON.stringify(asked).replace('"old"', '"old", "before":"new"'), 'Duplicate key'],
     ['a field that nobody knows', { ...asked, recipe: { ...asked.recipe, strat: ['node'] } }, 'Unrecognized key: "strat"\n  → at recipe'],
     ['a field that is missing', { ...asked, message: undefined }, 'at message'],
     ['a folder that is not there', { ...asked, after: 'newer' }, 'There is no folder '],

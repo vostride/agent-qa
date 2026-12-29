@@ -1,10 +1,35 @@
-import { chmod, mkdir, mkdtempDisposable, readdir, readFile, readlink, stat, symlink, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { hash } from 'node:crypto'
+import { chmod, mkdir, mkdtempDisposable, readdir, readFile, readlink, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { expect, test } from 'vitest'
-import { startRun } from './store.ts'
+import { Event, type Run } from '@vostride/protocol/facts'
+import { CannotBegin } from './cannot-begin.ts'
+import { loadRun, startRun } from './store.ts'
 
 const never = new AbortController().signal
+const asked = {
+  version: 1, before: 'old', after: 'new', message: 'List the notes',
+  recipe: { image: 'node:24', start: ['node', 'server.mjs'], ready: 'Ready' },
+}
+const input = JSON.stringify(asked, null, 2) + '\n'
+
+function result({ id, builds }: Awaited<ReturnType<typeof startRun>>): Run {
+  return {
+    version: 1, id, input: 'asked.json', title: asked.message, message: asked.message, decisions: [],
+    builds, image: 'sha256:' + 'a'.repeat(64), rules: 1, answer: 'could not check', elapsedMs: 400,
+    listFinished: false, lastLook: false, expectations: [], recordings: [], attempts: [], readings: [],
+    files: [], cases: [], warnings: [], questions: [], oldBugs: [], gaps: [], omissions: ['how it looks'],
+  }
+}
+
+async function events(folder: string) {
+  const text = await readFile(join(folder, 'events.jsonl'), 'utf8')
+  expect(text.endsWith('\n')).toBe(true)
+  return text.trimEnd().split('\n').map(line => Event.parse(JSON.parse(line)))
+}
 
 async function builds() {
   const { path, remove } = await mkdtempDisposable(join(tmpdir(), 'vostride-'))
@@ -22,7 +47,7 @@ test('a run keeps both builds as they were, and the container can read them', as
   await mkdir(join(made.before, 'empty'), { mode: 0o700 })
   await chmod(join(made.before, 'pages/start.html'), 0o600)
   await chmod(join(made.before, 'open.sh'), 0o700)
-  const run = await startRun(made.path, '{}', made, never)
+  const run = await startRun(made.path, input, made, never)
   await writeFile(join(made.before, 'open.sh'), 'echo changed\n')
 
   const kept = join(run.folder, run.builds.before.folder)
@@ -37,15 +62,15 @@ test('the project itself can be a build, without its history and without earlier
   await using made = await builds()
   await mkdir(join(made.path, '.git'))
   await writeFile(join(made.path, '.git/config'), 'url = https://ada:hunter2@example.com')
-  await startRun(made.path, '{}', made, never)
-  const second = await startRun(made.path, '{}', { before: made.path, after: made.after }, never)
+  await startRun(made.path, input, made, never)
+  const second = await startRun(made.path, JSON.stringify({ ...asked, before: '.' }), { before: made.path, after: made.after }, never)
   expect(second.id).toBe('2')
   expect((await readdir(join(second.folder, 'builds/before'))).toSorted()).toEqual(['new', 'old'])
 })
 
 test('many at the same moment get a folder each', async () => {
   await using made = await builds()
-  const runs = await Promise.all(Array.from({ length: 8 }, () => startRun(made.path, '{}', made, never)))
+  const runs = await Promise.all(Array.from({ length: 8 }, () => startRun(made.path, input, made, never)))
   expect(runs.map(({ id }) => Number(id)).toSorted((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
 })
 
@@ -55,11 +80,11 @@ test('links between the packages of an app stay links', async () => {
   await symlink('../../server.mjs', join(made.after, 'node_modules/.bin/notes'))
   await symlink('.bin', join(made.after, 'node_modules/tools'))
   await symlink('..', join(made.after, 'node_modules/notes'))
-  const run = await startRun(made.path, '{}', made, never)
+  const run = await startRun(made.path, input, made, never)
   const packages = join(run.folder, run.builds.after.folder, 'node_modules')
   expect(await Promise.all(['.bin/notes', 'tools', 'notes'].map((name) => readlink(join(packages, name))))).toEqual(['../../server.mjs', '.bin', '..'])
 
-  const again = await startRun(made.path, '{}', { before: join(run.folder, run.builds.after.folder), after: made.before }, never)
+  const again = await startRun(made.path, input, { before: join(run.folder, run.builds.after.folder), after: made.before }, never)
   expect(again.builds.before.hash).toBe(run.builds.after.hash)
   expect(run.builds.after.hash).not.toBe(run.builds.before.hash)
 })
@@ -74,22 +99,331 @@ test.each([
   await mkdir(join(made.after, 'pages'))
   await symlink('..', join(made.after, 'pages/up'))
   await symlink(target, join(made.after, 'odd'))
-  await expect(startRun(made.path, '{}', made, never)).rejects.toThrow(/link.*new\/odd$/)
+  await expect(startRun(made.path, input, made, never)).rejects.toThrow(/link.*new\/odd$/)
   expect(await readdir(made.path)).not.toContain('runs')
+})
+
+test('a build can be given through a link, but a run only under its own number', async () => {
+  await using made = await builds()
+  const current = join(made.path, 'current')
+  await symlink('new', current)
+  const run = await startRun(made.path, input, { before: made.before, after: current }, never)
+  expect(await readdir(join(run.folder, run.builds.after.folder))).toEqual(['server.mjs'])
+  await run.finish(result(run))
+  const other = join(made.path, 'runs/7')
+  await symlink(run.id, other)
+  await expect(loadRun(other)).rejects.toThrow(/number does not match/)
 })
 
 test('what cannot be copied leaves no half a run behind', async () => {
   await using made = await builds()
   await chmod(join(made.before, 'open.sh'), 0o000)
-  await expect(startRun(made.path, '{}', made, never)).rejects.toThrow(/^Cannot copy the builds.*\n.*permission denied/)
+  await expect(startRun(made.path, input, made, never)).rejects.toThrow(/^Cannot copy the builds.*\n.*permission denied/)
   expect(await readdir(join(made.path, 'runs'))).toEqual([])
 })
 
 test('stopped while it copies, it leaves nothing behind either', async () => {
   await using made = await builds()
+  await mkdir(join(made.path, 'runs'))
   const stop = new AbortController()
-  const copying = startRun(made.path, '{}', made, stop.signal)
+  const copying = startRun(made.path, input, made, stop.signal)
   stop.abort()
   await expect(copying).rejects.toBe(stop.signal.reason)
   expect(await readdir(join(made.path, 'runs'))).toEqual([])
+})
+
+test('two runs keep the same download names independently after the workers exit', async () => {
+  await using made = await builds()
+  const writes = ['east', 'west'].map(async side => {
+    const run = await startRun(made.path, input, made, never)
+    const saved = result(run)
+    const attempts = ['one', 'two'].map(id => ({ id, purpose: 'look' as const }))
+    await Promise.all(attempts.map(async attempt => {
+      const { id } = attempt
+      const folder = await run.attemptFolder(id)
+      await run.add({ kind: 'attempt', attempt, build: 'after' })
+      const file = 'notes.csv'
+      await promisify(execFile)(process.execPath, ['--eval', "require('node:fs').writeFileSync('notes.csv', process.argv[1])", side + id], { cwd: folder })
+      const kept = await run.keep(id, file)
+      expect(kept).toEqual({ path: 'files/' + id + '/' + file, hash: hash('sha256', side + id) })
+      expect(await run.keep(id, file)).toEqual(kept)
+      const reading = {
+        id: 'read-' + id, attempt, build: 'after' as const, person: 'visitor', place: '/notes',
+        field: ['name'], record: 'today', state: 'read' as const, value: JSON.stringify(side + id), kept: [file],
+      }
+      await run.add({ kind: 'reading', reading })
+      saved.attempts.push({ ...attempt, build: 'after', steps: [], readings: [reading.id] })
+      saved.readings.push(reading)
+    }))
+    const complete = await run.finish(saved)
+    return { folder: run.folder, side, complete }
+  })
+  const both = await Promise.all(writes)
+  await rm(made.before, { recursive: true })
+  await rm(made.after, { recursive: true })
+  expect(new Set(both.map(r => r.complete.id)).size).toBe(2)
+  for (const { folder, side, complete } of both) {
+    const saved = await loadRun(folder)
+    expect(saved).toEqual(complete)
+    expect(await readFile(join(folder, saved.input), 'utf8')).toBe(input)
+    expect(saved.files).toHaveLength(2)
+    for (const { path } of saved.files) expect(await readFile(join(folder, path), 'utf8')).toBe(side + path.split('/')[1])
+    const log = await events(folder)
+    expect(log.map(e => e.sequence)).toEqual([1, 2, 3, 4, 5, 6, 7])
+    expect(log.filter(e => e.kind === 'file').map(e => e.file)).toEqual(saved.files)
+  }
+})
+
+test('the log is ordered while live and only the first finish publishes, including on interruption', async () => {
+  await using made = await builds()
+  const stop = new AbortController()
+  const run = await startRun(made.path, input, made, stop.signal)
+  const saved = result(run)
+  const progress = Array.from({ length: 30 }, (_, elapsedMs) => ({ kind: 'promises' as const, elapsedMs, count: elapsedMs }))
+  await Promise.all(progress.map(p => run.add({ kind: 'progress', progress: p })))
+  expect((await events(run.folder)).map(e => e.kind === 'progress' && e.progress)).toEqual(progress)
+  expect(await readdir(run.folder)).not.toContain('run.json')
+  const worker = await run.attemptFolder('partial')
+  await writeFile(join(worker, 'page.png'), 'last page')
+  await run.keep('partial', 'page.png')
+  await writeFile(join(worker, 'download.csv'), 'half a row')
+  stop.abort()
+  await expect(run.keep('partial', 'download.csv')).rejects.toBe(stop.signal.reason)
+  saved.attempts.push({
+    id: 'partial', purpose: 'look', build: 'before', steps: [
+      { number: 1, step: { as: 'visitor', do: 'open', path: '/' }, result: { outcome: 'done', kept: ['page.png'] } },
+    ], readings: [], eligible: false, reason: 'stopped',
+  })
+  saved.stop = 'stopped'
+  const gap = { reason: 'stopped' as const, details: 'The file was still downloading.', remedy: 'Run again.', untried: ['rows'] }
+  saved.gaps.push(gap)
+  const last = run.add({ kind: 'gap', gap })
+  const original = run.finish(saved)
+  const repeat = run.finish({ ...saved, title: 'Too late' })
+  await Promise.all([last, original, repeat])
+  const reopened = await loadRun(run.folder)
+  expect(reopened).toMatchObject({ title: asked.message, stop: 'stopped', attempts: saved.attempts, gaps: [gap] })
+  expect(reopened.files.map(f => f.path)).toEqual(['files/partial/page.png'])
+  expect(await readdir(run.folder, { recursive: true })).not.toContain('run.json.part')
+  expect((await readdir(run.folder, { recursive: true })).some(path => path.endsWith('download.csv'))).toBe(false)
+  expect((await events(run.folder)).slice(-3)).toMatchObject([
+    { kind: 'gap', gap }, { kind: 'interrupted', reason: 'stopped' }, { kind: 'progress', progress: { kind: 'done' } },
+  ])
+  await expect(run.add({ kind: 'gap', gap })).rejects.toThrow(/finished/)
+})
+
+test('a repair carries its failing build through a later interruption without opening the originals', async () => {
+  await using made = await builds()
+  await writeFile(join(made.after, 'server.mjs'), 'first revision')
+  const initial = await startRun(made.path, input, made, never)
+  const broken = result(initial)
+  const expectation = 'notes'
+  const check = 'count'
+  broken.expectations.push({ version: 1, id: expectation, says: 'Show both notes.', sources: [], basis: 'existing', writtenBy: 'hand' })
+  broken.recordings.push({
+    version: 1, expectation, ifBroken: 'A note is missing',
+    steps: [{ as: 'visitor', do: 'request', method: 'GET', path: '/notes', result: 'list' }],
+    readings: { count: { as: 'visitor', result: 'list', field: 'body' } }, checks: [{ id: check, reading: 'count', equals: '2' }],
+  })
+  for (const purpose of ['before', 'first', 'again'] as const) {
+    const attempt = { id: 'trial-' + purpose, purpose }
+    const build = purpose === 'before' ? 'before' : 'after'
+    broken.attempts.push({ ...attempt, build, expectation, steps: [{ number: 1, result: { outcome: 'done' } }], readings: [purpose] })
+    broken.readings.push({
+      id: purpose, attempt, build, expectation, check, person: 'visitor', place: '/notes', field: ['body'],
+      record: '', step: 1, state: 'read', value: purpose === 'before' ? '"2"' : '"1"',
+    })
+  }
+  broken.cases.push({
+    expectation, check, answer: 'broken', title: 'A note is missing', old: false, restsOn: ['first', 'again'],
+    before: ['before'], failing: broken.builds.after, failed: 2, tried: 2,
+  })
+  broken.answer = 'broken'
+  await initial.finish(broken)
+  await writeFile(join(made.after, 'server.mjs'), 'a repair')
+  const first = await loadRun(initial.folder)
+  expect(first.answer).toBe('broken')
+  const digest = first.builds.after.hash
+  const failing = { folder: 'builds/failing/' + digest, hash: digest }
+  let earlier = initial.folder
+  for (const message of ['First repair', 'Second repair']) {
+    const fix = JSON.stringify({ ...asked, message, earlier: '../runs/' + earlier.split('/').at(-1) })
+    const current = await startRun(made.path, fix, { ...made, earlier }, never)
+    const prior = current.earlier!
+    expect(current.failing.get(digest)).toEqual(failing)
+    expect(await loadRun(earlier)).toEqual(prior)
+    await rm(earlier, { recursive: true })
+    const saved = result(current)
+    saved.earlier = 'runs/' + prior.id
+    saved.fix = message
+    saved.stop = 'out of time'
+    saved.recordings = prior.recordings
+    saved.expectations = prior.expectations
+    saved.cases.push({
+      expectation, check, answer: 'could not check', reason: 'out of time', details: 'The check did not finish.', restsOn: [],
+      previous: { run: prior.id, answer: prior.cases[0]!.answer, failing: digest }, failing,
+    })
+    await current.finish(saved)
+    earlier = current.folder
+    expect((await loadRun(earlier)).cases[0]!.failing).toEqual(failing)
+    expect(await readFile(join(earlier, failing.folder, 'server.mjs'), 'utf8')).toBe('first revision')
+  }
+  await writeFile(join(earlier, failing.folder, 'server.mjs'), 'different')
+  await expect(loadRun(earlier)).rejects.toThrow(/builds\/failing\//)
+})
+
+test('a changed, missing or redirected piece of evidence names the material to restore', async () => {
+  await using made = await builds()
+  const run = await startRun(made.path, input, made, never)
+  const saved = result(run)
+  const temp = await run.attemptFolder('try')
+  await writeFile(join(temp, 'report.csv'), 'one')
+  const file = await run.keep('try', 'report.csv')
+  saved.attempts.push({ id: 'try', purpose: 'look', build: 'before', steps: [], readings: [] })
+  saved.seed = { path: 'seed.tar', hash: hash('sha256', 'seed') }
+  await writeFile(join(run.folder, 'seed.tar'), 'seed')
+  await run.finish(saved)
+  expect((await loadRun(run.folder)).seed).toEqual(saved.seed)
+  for (const path of [file.path, 'seed.tar', 'builds/after/server.mjs', 'asked.json', 'run.json', 'events.jsonl']) {
+    const whole = join(run.folder, path)
+    const what = path.startsWith('builds/') ? 'builds/after' : path
+    const outside = join(made.path, 'outside')
+    await rename(whole, outside)
+    await expect(loadRun(run.folder)).rejects.toThrow(what)
+    await symlink(outside, whole)
+    await expect(loadRun(run.folder)).rejects.toThrow(path)
+    await rm(whole)
+    await writeFile(whole, 'changed')
+    await expect(loadRun(run.folder)).rejects.toThrow(what)
+    await rename(outside, whole)
+  }
+  const files = join(run.folder, 'files')
+  await rename(files, join(made.path, 'other'))
+  await symlink(join(made.path, 'other'), files)
+  await expect(loadRun(run.folder)).rejects.toThrow(/files/)
+})
+
+test('a changed recipe, an edited reference and a missing event are rejected by name', async () => {
+  await using made = await builds()
+  const run = await startRun(made.path, input, made, never)
+  const saved = result(run)
+  await run.add({ kind: 'progress', progress: { kind: 'ready', elapsedMs: 10 } })
+  const complete = await run.finish(saved)
+  const path = join(run.folder, 'asked.json')
+  await writeFile(path, input.replace('server.mjs', 'edited.mjs'))
+  await expect(loadRun(run.folder)).rejects.toThrow(/asked\.json/)
+  await writeFile(path, input)
+  const record = join(run.folder, 'run.json')
+  await writeFile(record, JSON.stringify({ ...complete, files: [{ path: 'files/unknown/page.png', hash: 'a'.repeat(64) }] }))
+  await expect(loadRun(run.folder)).rejects.toThrow(/run\.json.*files/s)
+  await writeFile(record, JSON.stringify(complete))
+  const log = await events(run.folder)
+  await writeFile(join(run.folder, 'events.jsonl'), JSON.stringify(log.at(-1)) + '\n')
+  await expect(loadRun(run.folder)).rejects.toThrow(/events\.jsonl/)
+})
+
+test('a different original cannot replace the baseline when a repair starts', async () => {
+  await using made = await builds()
+  const run = await startRun(made.path, input, made, never)
+  const saved = await run.finish(result(run))
+  const fix = JSON.stringify({ ...asked, earlier: 'runs/1' })
+  await writeFile(join(made.before, 'open.sh'), 'echo later')
+  await expect(startRun(made.path, fix, { ...made, earlier: run.folder }, never)).rejects.toThrow(/original build has changed/)
+  expect(await readdir(join(made.path, 'runs'))).toEqual([run.id])
+  expect(await loadRun(run.folder)).toEqual(saved)
+})
+
+test('looking at the builds in Finder changes neither the run nor the baseline of its repair', async () => {
+  await using made = await builds()
+  const run = await startRun(made.path, input, made, never)
+  await run.finish(result(run))
+  for (const folder of [made.before, join(run.folder, 'builds/before/pages'), join(run.folder, 'builds/after')]) {
+    await writeFile(join(folder, '.DS_Store'), 'icons')
+  }
+  const fix = JSON.stringify({ ...asked, earlier: 'runs/1' })
+  const repair = await startRun(made.path, fix, { ...made, earlier: run.folder }, never)
+  expect(repair.builds).toEqual(run.builds)
+  expect(await readdir(join(repair.folder, 'builds/before'))).not.toContain('.DS_Store')
+})
+
+test('worker names cannot escape the attempt or replace a completed file', async () => {
+  await using made = await builds()
+  const run = await startRun(made.path, input, made, never)
+  const worker = await run.attemptFolder('one')
+  for (const name of ['.', '..', '../two/other', '/tmp/file', 'a\\b', 'line\nbreak']) {
+    await expect(run.attemptFolder(name)).rejects.toThrow()
+    await expect(run.keep('one', name)).rejects.toThrow()
+  }
+  await symlink(join(made.before, 'open.sh'), join(worker, 'link'))
+  await expect(run.keep('one', 'link')).rejects.toThrow(/link/)
+  await writeFile(join(worker, 'first.csv'), 'first')
+  const file = await run.keep('one', 'first.csv')
+  await writeFile(join(worker, 'first.csv'), 'overwrite')
+  await expect(run.keep('one', 'first.csv')).rejects.toThrow(/first\.csv/)
+  expect(await readFile(join(run.folder, file.path), 'utf8')).toBe('first')
+})
+
+test('an invalid input and an output link are refused before writing to any run', async () => {
+  await using made = await builds()
+  await expect(startRun(made.path, input.replace('"old"', '"file:///old"'), made, never)).rejects.toThrow(/before/)
+  await expect(startRun(made.path, input.replace('"old"', '"old", "before":"other"'), made, never)).rejects.toThrow(/Duplicate/)
+  await symlink(made.after, join(made.path, 'runs'))
+  await expect(startRun(made.path, input, made, never)).rejects.toBeInstanceOf(CannotBegin)
+  expect(await readdir(made.after)).toEqual(['server.mjs'])
+})
+
+test('only the redacted diagnostic reaches the result and its event', async () => {
+  await using made = await builds()
+  const environment = { SESSION_SECRET: 'only-for-this-test' }
+  const request = JSON.stringify({ ...asked, recipe: { ...asked.recipe, environment } })
+  const run = await startRun(made.path, request, made, never)
+  const saved = result(run)
+  const attempt = { id: 'boot', purpose: 'start' as const }
+  const stop = {
+    id: 'halt', attempt, build: 'before' as const, stage: 'start' as const, cause: 'app' as const, command: ['node', 'server.mjs'],
+    lastLines: [
+      '\u001B[31mCould not read ' + environment.SESSION_SECRET, 'Set-Cookie: session=example', 'Authorization: Bearer example',
+      '{"headers":{"cookie":"theme=\\"dark\\"; session=example","authorization":"Bearer example"},"error":"No paper"}',
+      '{"token":"example","access_token":"example","error":"No paper"}', 'Error: unrecognized token: "3f2a"',
+      'unrecognized access_token: "example"', 'Unrecognized refreshToken: "example"',
+      'Unrecognized token: "example"', 'unrecognized token: [', '  "example"', ']',
+      '{ "set-cookie": [', '  "theme=dark",', '  "session=example; HttpOnly"', '], "error": "No ink" }',
+      "{ headers: { 'set-cookie': [ 'session=example; Path=/' ], accept: '*/*' } }", '{"authorization":"Bearer exam',
+    ],
+  }
+  saved.probes = [{ attempt, build: 'before', stop }]
+  await run.add({ kind: 'probe', probe: saved.probes[0]! })
+  const look = {
+    id: 'notice', as: 'visitor',
+    result: { path: '/', text: 'Notes', notLoaded: [], scriptErrors: ['Request failed. Cookie: visitor=example'] },
+  }
+  saved.attempts.push({ id: 'visit', purpose: 'look', build: 'after', steps: [], readings: [], looks: [look] })
+  await run.add({ kind: 'look', attempt: 'visit', look })
+  saved.expectations.push({ version: 1, id: 'notes', says: 'Show both notes.', sources: [], basis: 'existing', writtenBy: 'hand' })
+  saved.cases.push({
+    expectation: 'notes', answer: 'could not check', reason: 'does not start', restsOn: [],
+    details: "The old build stopped. { refreshToken: 'example' } Could not read " + environment.SESSION_SECRET,
+  })
+  await run.add({ kind: 'case', case: saved.cases[0]! })
+  await run.finish(saved)
+  const lastLines = [
+    'Could not read [SESSION_SECRET]', 'Set-Cookie: [redacted]', 'Authorization: [redacted]',
+    '{"headers":{"cookie":"[redacted]","authorization":"[redacted]"},"error":"No paper"}',
+    '{"token":"[redacted]","access_token":"[redacted]","error":"No paper"}', 'Error: unrecognized token: "3f2a"',
+    'unrecognized access_token: [redacted]', 'Unrecognized refreshToken: [redacted]',
+    'Unrecognized token: [redacted]', 'unrecognized token: [redacted]',
+    '{ "set-cookie": "[redacted]", "error": "No ink" }',
+    "{ headers: { 'set-cookie': '[redacted]', accept: '*/*' } }", '{"authorization":"[redacted]"',
+  ]
+  const log = await events(run.folder)
+  const reopened = await loadRun(run.folder)
+  expect(log[0]).toMatchObject({ kind: 'probe', probe: { stop: { lastLines } } })
+  expect(reopened.probes?.[0]?.stop?.lastLines).toEqual(lastLines)
+  const scriptErrors = ['Request failed. Cookie: [redacted]']
+  expect(log[1]).toMatchObject({ kind: 'look', look: { result: { scriptErrors } } })
+  expect(reopened.attempts[0]?.looks?.[0]?.result.scriptErrors).toEqual(scriptErrors)
+  const details = 'The old build stopped. { refreshToken: [redacted] } Could not read [SESSION_SECRET]'
+  expect(log[2]).toMatchObject({ kind: 'case', case: { details } })
+  expect(reopened.cases).toMatchObject([{ details }])
+  expect(await readFile(join(run.folder, 'asked.json'), 'utf8')).toBe(request)
 })

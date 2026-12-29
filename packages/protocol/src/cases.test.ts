@@ -45,6 +45,8 @@ test('the builds can lie anywhere, given from the folder of this file', () => {
   const elsewhere = { ...input, before: '../darkroom-old', after: '../../darkroom' }
   expect(parseAsked(JSON.stringify(elsewhere))).toMatchObject(elsewhere)
   expect(Asked.safeParse({ ...input, before: '/srv/darkroom' }).success).toBe(false)
+  expect(Asked.safeParse({ ...input, before: 'file:///srv/darkroom' }).success).toBe(false)
+  expect(Asked.safeParse({ ...input, after: 'new\0folder' }).success).toBe(false)
 })
 
 test('duplicate JSON keys are caught before the second spelling can replace the first', () => {

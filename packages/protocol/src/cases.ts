@@ -346,6 +346,8 @@ export const Decision = z.strictObject({ title: name, words: name })
 export type Decision = z.infer<typeof Decision>
 
 export const Asked = Input.extend({
+  before: folder,
+  after: folder,
   request: z.string().optional(),
   earlier: folder.optional(),
   accessibility: z.enum(['warning', 'error']).default('warning'),

@@ -1,77 +1,27 @@
 import { hash } from 'node:crypto'
-import { chmod, constants, copyFile, mkdir, readdir, readFile, readlink, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
-import { basename, isAbsolute, join, sep } from 'node:path'
-import { Run } from '@vostride/protocol/facts'
+import { link, mkdir, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { basename, join, resolve } from 'node:path'
+import { Id } from '@vostride/protocol/base'
+import { parseAsked, type Asked } from '@vostride/protocol/cases'
+import { parseRun, type Artifact, type Run, type Snapshot } from '@vostride/protocol/facts'
+import { FileName } from '@vostride/protocol/worker'
 import { CannotBegin } from './cannot-begin.ts'
+import { checkEvents, clean, journal, type Fact } from './store/events.ts'
+import { checkBuild, digest, directory, failingBuilds, list, regular, snapshot } from './store/files.ts'
 
 export type { Gap, Run } from '@vostride/protocol/facts'
 
-type Tree = { folders: string[]; files: string[]; links: string[] }
-
-async function staysInside(folder: string, link: string) {
-  if (isAbsolute(await readlink(link))) return false
-  try {
-    return `${await realpath(link)}${sep}`.startsWith(`${folder}${sep}`)
-  } catch {
-    return false
-  }
-}
-
-async function list(folder: string, runs: string) {
-  const tree: Tree = { folders: [''], files: [], links: [] }
-  // The list grows while it is read. With `recursive`, readdir follows links, also in circles
-  for (const inside of tree.folders) {
-    for (const entry of await readdir(join(folder, inside), { withFileTypes: true })) {
-      const path = join(inside, entry.name)
-      const whole = join(folder, path)
-      if (entry.name === '.git' || whole === runs) continue
-      if (entry.isDirectory()) tree.folders.push(path)
-      else if (entry.isFile()) tree.files.push(path)
-      else if (!entry.isSymbolicLink()) throw new CannotBegin(`vostride copies only files, folders and links, and this is something else: ${whole}`)
-      else if (await staysInside(folder, whole)) tree.links.push(path)
-      else throw new CannotBegin(`This link leads out of its build or to nothing, so it cannot be copied: ${whole}`)
-    }
-  }
-  return tree
-}
-
-async function copy(from: string, to: string, { folders, files, links }: Tree, signal: AbortSignal) {
-  // In the container somebody else than the owner reads the files, whatever the umask is here
-  for (const path of folders) {
-    await mkdir(join(to, path), { recursive: true })
-    await chmod(join(to, path), 0o755)
-  }
-  const hashes: [string, string][] = []
-  for (const path of links) {
-    const target = await readlink(join(from, path))
-    await symlink(target, join(to, path))
-    hashes.push([path, hash('sha256', target)])
-  }
-  // The packages of an app can be tens of thousands of files, so several go at once
-  const rest = files.values()
-  const copies = await Promise.allSettled(
-    Array.from({ length: 8 }, async () => {
-      for (const path of rest) {
-        signal.throwIfAborted()
-        const target = join(to, path)
-        await copyFile(join(from, path), target, constants.COPYFILE_FICLONE)
-        await chmod(target, (await stat(target)).mode & 0o111 ? 0o755 : 0o644)
-        hashes.push([path, hash('sha256', await readFile(target))])
-      }
-    }),
-  )
-  const problem = copies.find((one) => one.status === 'rejected')
-  if (problem) throw problem.reason
-  return hash('sha256', JSON.stringify(hashes.toSorted(([a], [b]) => (a < b ? -1 : 1))))
-}
-
 async function reserve(runs: string) {
   await mkdir(runs, { recursive: true })
-  const taken = (await readdir(runs)).filter((name) => /^[1-9]\d*$/.test(name)).map(Number)
-  for (let number = Math.max(0, ...taken) + 1; ; number++) {
-    const folder = join(runs, String(number))
+  await directory(runs)
+  let last = 0n
+  for (const name of await readdir(runs)) {
+    if (/^[1-9]\d*$/.test(name) && BigInt(name) > last) last = BigInt(name)
+  }
+  for (;;) {
+    const folder = join(runs, String(++last))
     try {
-      await mkdir(folder)
+      await mkdir(folder, { mode: 0o700 })
       return folder
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
@@ -81,39 +31,199 @@ async function reserve(runs: string) {
 
 async function find(folder: string) {
   try {
-    const path = await realpath(folder)
-    await readdir(path)
-    return path
+    return await directory(await realpath(folder))
   } catch (error) {
-    throw new CannotBegin(`There is no folder ${folder}`, { cause: error })
+    throw new CannotBegin('There is no folder ' + folder, { cause: error })
   }
 }
 
-export async function startRun(root: string, input: string, builds: { before: string; after: string }, signal: AbortSignal) {
-  const runs = join(await realpath(root), 'runs')
-  const [before, after] = [await find(builds.before), await find(builds.after)]
-  const trees = { before: await list(before, runs), after: await list(after, runs) }
+async function read(path: string, signal?: AbortSignal) {
+  await using file = await regular(path)
+  return await file.readFile({ signal })
+}
 
-  const folder = await reserve(runs)
-  const snapshot = async <Name extends 'before' | 'after'>(from: string, name: Name) => ({
-    folder: `builds/${name}` as const,
-    hash: await copy(from, join(folder, 'builds', name), trees[name], signal),
-  })
+function checkInput(run: Run, asked: Asked) {
+  if (!!asked.earlier !== !!run.earlier || (asked.earlier ? run.fix : run.message) !== asked.message ||
+      (!asked.earlier && run.request !== asked.request)) {
+    throw new Error('asked.json does not match this result')
+  }
+}
+
+async function checkFiles(folder: string, run: Run, signal?: AbortSignal) {
+  const files = run.seed ? [run.seed, ...run.files] : run.files
+  for (const file of files) {
+    signal?.throwIfAborted()
+    if (await digest(join(folder, file.path), signal) !== file.hash) throw new Error('The saved file has changed: ' + file.path)
+  }
+}
+
+export async function loadRun(path: string, signal?: AbortSignal): Promise<Run> {
+  const folder = await find(path)
+  let part = 'run.json'
   try {
-    await writeFile(join(folder, 'asked.json'), input)
-    return {
-      id: basename(folder),
-      folder,
-      builds: { before: await snapshot(before, 'before'), after: await snapshot(after, 'after') },
-      async finish(run: Run) {
-        const part = join(folder, 'run.json.part')
-        await writeFile(part, `${JSON.stringify(Run.parse(run), null, 2)}\n`)
-        await rename(part, join(folder, 'run.json'))
-      },
+    const run = parseRun((await read(join(folder, part), signal)).toString('utf8'))
+    if (run.id !== basename(resolve(path))) throw new Error('The run number does not match its folder')
+    part = run.input
+    const input = await read(join(folder, part), signal)
+    if (hash('sha256', input) !== run.inputHash) throw new Error('The saved input has changed')
+    checkInput(run, parseAsked(input.toString('utf8')))
+    part = 'events.jsonl'
+    await checkEvents(folder, run, signal)
+    part = 'builds'
+    const builds = failingBuilds(run)
+    for (const build of Object.values(run.builds)) builds.set(build.folder, build)
+    for (const build of builds.values()) await checkBuild(folder, build, signal)
+    part = 'evidence'
+    await checkFiles(folder, run, signal)
+    return run
+  } catch (error) {
+    signal?.throwIfAborted()
+    throw new CannotBegin('Cannot reopen ' + folder + ' (' + part + ').\n' + (error as Error).message, { cause: error })
+  }
+}
+
+type Sources = { before: string; after: string; earlier?: string }
+
+export async function startRun(root: string, input: string, sources: Sources, signal: AbortSignal) {
+  let asked: Asked
+  try {
+    asked = parseAsked(input)
+  } catch (error) {
+    throw new CannotBegin('Invalid input.\n' + (error as Error).message, { cause: error })
+  }
+  if (!!asked.earlier !== !!sources.earlier) throw new CannotBegin('Supply the earlier run named in the input.')
+  const earlier = sources.earlier ? await loadRun(sources.earlier, signal) : undefined
+  const runs = join(await realpath(root), 'runs')
+  const before = await find(sources.before)
+  const after = await find(sources.after)
+  if (before === runs || after === runs) throw new CannotBegin('The runs folder cannot be a build.')
+  const trees = { before: await list(before, runs, signal), after: await list(after, runs, signal) }
+  let folder: string
+  try {
+    folder = await reserve(runs)
+  } catch (error) {
+    throw new CannotBegin('Cannot create a run in ' + runs + '.\n' + (error as Error).message, { cause: error })
+  }
+  const id = basename(folder)
+  const failing = new Map<string, Snapshot>()
+  let builds: Run['builds']
+  try {
+    await writeFile(join(folder, 'asked.json'), input, { flag: 'wx' })
+    await writeFile(join(folder, 'events.jsonl'), '', { flag: 'wx' })
+    for (const name of ['builds', 'pending', 'files']) await mkdir(join(folder, name))
+    const original = await snapshot(before, trees.before, signal, join(folder, 'builds/before'))
+    if (earlier && earlier.builds.before.hash !== original) throw new Error('The original build has changed')
+    const changed = await snapshot(after, trees.after, signal, join(folder, 'builds/after'))
+    builds = { before: { folder: 'builds/before', hash: original }, after: { folder: 'builds/after', hash: changed } }
+    if (earlier && sources.earlier) {
+      const prior = await realpath(sources.earlier)
+      await mkdir(join(folder, 'builds/failing'))
+      for (const build of failingBuilds(earlier).values()) {
+        if (failing.has(build.hash)) continue
+        const path = 'builds/failing/' + build.hash
+        await checkBuild(prior, build, signal, join(folder, path))
+        failing.set(build.hash, { folder: path, hash: build.hash })
+      }
     }
+    signal.throwIfAborted()
   } catch (error) {
     await rm(folder, { recursive: true })
     signal.throwIfAborted()
-    throw new CannotBegin(`Cannot copy the builds into ${folder}.\n${(error as Error).message}`, { cause: error })
+    throw new CannotBegin('Cannot copy the builds into ' + folder + '.\n' + (error as Error).message, { cause: error })
+  }
+
+  const files = new Map<string, Artifact>()
+  const append = journal(folder, asked.recipe.environment)
+  let pending = Promise.resolve()
+  let finished: Promise<Run> | undefined
+
+  // Queue files and facts together. A rejected download must not prevent saving the reason it failed.
+  async function order<T>(write: () => Promise<T>) {
+    if (finished) throw new Error('This run is finished.')
+    const previous = pending
+    const { promise, resolve } = Promise.withResolvers<void>()
+    pending = promise
+    await previous
+    try {
+      return await write()
+    } finally {
+      resolve()
+    }
+  }
+
+  async function publish(saved: Run) {
+    const data = structuredClone(saved)
+    data.inputHash = hash('sha256', input)
+    await pending
+    const included = new Set<string>()
+    for (const file of data.files) {
+      if (files.get(file.path)?.hash !== file.hash) throw new Error('This file was not kept: ' + file.path)
+      included.add(file.path)
+    }
+    for (const file of files.values()) if (!included.has(file.path)) data.files.push(file)
+    clean(data, asked.recipe.environment)
+    const run = parseRun(JSON.stringify(data), earlier)
+    if (run.id !== id || run.builds.before.hash !== builds.before.hash || run.builds.after.hash !== builds.after.hash) {
+      throw new Error('This result belongs to a different run or build')
+    }
+    for (const build of failingBuilds(run).values()) {
+      if (build.folder !== builds.after.folder && !failing.has(build.hash)) throw new Error('Missing build: ' + build.folder)
+    }
+    checkInput(run, asked)
+    if (await digest(join(folder, run.input)) !== run.inputHash) throw new Error('The saved input has changed: ' + run.input)
+    await checkFiles(folder, run)
+    await rm(join(folder, 'pending'), { recursive: true })
+    if (run.stop) await append({ kind: 'interrupted', reason: run.stop })
+    await append({ kind: 'progress', progress: { kind: 'done', elapsedMs: run.elapsedMs } })
+    await checkEvents(folder, run)
+    const part = join(folder, 'run.json.part')
+    await writeFile(part, JSON.stringify(run, null, 2) + '\n', { flag: 'wx' })
+    try {
+      // A closed file appears in one operation, and even a second publisher cannot overwrite it.
+      await link(part, join(folder, 'run.json'))
+    } finally {
+      await rm(part)
+    }
+    return run
+  }
+
+  return {
+    id, folder, builds: structuredClone(builds), earlier, failing,
+    add(fact: Exclude<Fact, { kind: 'file' }>) {
+      const saved = structuredClone(fact)
+      return order(() => append(saved))
+    },
+    attemptFolder(attempt: string) {
+      return order(async () => {
+        signal.throwIfAborted()
+        Id.parse(attempt)
+        const path = join(await directory(join(folder, 'pending')), attempt)
+        await mkdir(path)
+        await mkdir(join(await directory(join(folder, 'files')), attempt))
+        return path
+      })
+    },
+    keep(attempt: string, name: string) {
+      return order(async () => {
+        signal.throwIfAborted()
+        Id.parse(attempt)
+        FileName.parse(name)
+        const from = join(folder, 'pending', attempt, name)
+        const path = 'files/' + attempt + '/' + name
+        const kept = files.get(path)
+        if (kept) {
+          if (await digest(from, signal) !== kept.hash) throw new Error('Another file already has this name: ' + path)
+          return kept
+        }
+        const to = await directory(join(folder, 'files', attempt))
+        const file = { path, hash: await digest(from, signal, join(to, name)) }
+        await append({ kind: 'file', file })
+        files.set(path, file)
+        return file
+      })
+    },
+    finish(saved: Run) {
+      return finished ??= publish(saved)
+    },
   }
 }

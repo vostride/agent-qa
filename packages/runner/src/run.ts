@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { startup } from '@vostride/answers/startup'
-import { explain, Input, type Build, type Probe } from '@vostride/protocol/base'
+import { explain, type Build, type Probe } from '@vostride/protocol/base'
+import { Asked, parseData } from '@vostride/protocol/cases'
 import { CannotBegin } from './cannot-begin.ts'
 import type { Clock } from './clock.ts'
 import { literal } from './plain.ts'
@@ -16,8 +17,8 @@ async function readInput(file: string) {
   let text: string
   let value: unknown
   try {
-    text = await readFile(file, 'utf8')
-    value = JSON.parse(text)
+    text = new TextDecoder('utf8', { fatal: true, ignoreBOM: true }).decode(await readFile(file))
+    value = parseData(text)
   } catch (error) {
     throw new CannotBegin(`Cannot read ${file}.\n${(error as Error).message}`, { cause: error })
   }
@@ -26,7 +27,7 @@ async function readInput(file: string) {
     const names = new Intl.ListFormat('en').format(early.map((name) => `“${name}”`))
     throw new CannotBegin(`${file} has ${names}, and vostride cannot do that yet. Without it, vostride finds out whether both builds start.`)
   }
-  const { data, error } = Input.safeParse(value)
+  const { data, error } = Asked.safeParse(value)
   if (!data) throw new CannotBegin(`${file} does not fit.\n${explain(error)}`)
   return { text, asked: data }
 }
@@ -65,6 +66,12 @@ export async function verify({ file, root, clock, say }: { file: string; root: s
   say(literal(title))
 
   const probes: Probe[] = []
+  async function show(what: { kind: 'again' | 'ready' } | { kind: 'broken'; title: string }) {
+    const update = { ...what, elapsedMs: clock.elapsedMs() }
+    await run.add({ kind: 'progress', progress: update })
+    say(progress(update))
+  }
+
   async function start(builds: Build[]) {
     await using apps = new AsyncDisposableStack()
     const tries = await Promise.allSettled(
@@ -72,9 +79,10 @@ export async function verify({ file, root, clock, say }: { file: string; root: s
         const attempt = { id: `a${probes.length + index + 1}`, purpose: 'start' as const }
         const folder = join(run.folder, run.builds[build as 'before' | 'after'].folder)
         const app = await launch({ folder, recipe: asked.recipe, image, run: run.folder, build, attempt, signal })
-        if ('stop' in app) return { attempt, build, stop: app.stop }
-        apps.defer(app.close)
-        return { attempt, build }
+        if ('close' in app) apps.defer(app.close)
+        const probe = 'stop' in app ? { attempt, build, stop: app.stop } : { attempt, build }
+        await run.add({ kind: 'probe', probe })
+        return probe
       }),
     )
     const problem = tries.find((one) => one.status === 'rejected')
@@ -84,14 +92,14 @@ export async function verify({ file, root, clock, say }: { file: string; root: s
 
   let found = startup(probes)
   while (found.next.length && !signal.aborted) {
-    if (probes.length) say(progress({ kind: 'again', elapsedMs: clock.elapsedMs() }))
+    if (probes.length) await show({ kind: 'again' })
     await start(found.next)
     found = startup(probes)
   }
   const { result } = found
   const running = result?.answer === 'works'
-  if (running) say(progress({ kind: 'ready', elapsedMs: clock.elapsedMs() }))
-  if (result?.answer === 'broken') say(progress({ kind: 'broken', title: result.title, elapsedMs: clock.elapsedMs() }))
+  if (running) await show({ kind: 'ready' })
+  if (result?.answer === 'broken') await show({ kind: 'broken', title: result.title })
 
   const saved: Run = {
     version: 1,
@@ -122,7 +130,8 @@ export async function verify({ file, root, clock, say }: { file: string; root: s
     gaps: whatIsLeft(found, signal),
     omissions: [...(running ? [] : ['everything else that the change does']), 'how it looks'],
   }
-  await run.finish(saved)
+  for (const gap of saved.gaps) await run.add({ kind: 'gap', gap })
+  const resultOnDisk = await run.finish(saved)
   say(progress({ kind: 'done', elapsedMs: saved.elapsedMs }))
-  return saved
+  return resultOnDisk
 }

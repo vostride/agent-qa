@@ -66,7 +66,7 @@ Progress goes to stderr. The final report goes to stdout and starts with the ver
 | 2 | **Could not check**. The result says what is missing and what you can do. You also get this when both builds start |
 | 3 | Nothing began, because the file is wrong or Docker isn't running |
 
-`runs/<number>/` keeps everything until you delete it: the result as data in `run.json`, your file in `asked.json` and a copy of both builds in `builds/`.
+`runs/<number>/` keeps everything until you delete it. Open `run.json` for the result or follow `events.jsonl` while the check runs. The folder also holds your original input in `asked.json` and the two builds in `builds/`. Use only test data in the input and builds.
 
 Ctrl+C ends a run, and so do ten minutes. It then reports what it knows so far.
 
