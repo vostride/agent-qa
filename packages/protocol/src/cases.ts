@@ -321,6 +321,8 @@ function validateRecording(recording: Recording, report: Report, recipe?: Recipe
         : Array.isArray(value) && value.length === width && value.every((cell) => typeof cell === 'string')
       if (!(read.in?.record ? row(check.equals) : Array.isArray(check.equals) && check.equals.every(row))) {
         report([...path, 'equals'], 'Give one cell per column and keep the cells of each row together')
+      } else if (read.in?.record && width > 1 && !check.inOrder) {
+        report([...path, 'inOrder'], 'Set inOrder to true, because each cell of a row belongs to its column')
       }
     }
   }

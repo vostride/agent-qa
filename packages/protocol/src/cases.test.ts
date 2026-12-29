@@ -259,6 +259,16 @@ test.each([
   expect(() => Recording.parse({ ...recording, ...changes })).toThrow(error)
 })
 
+test('the cells of one row are compared in the order of their columns', () => {
+  const readings = { batch: { ...file, in: { record: 'Purple' } } }
+  const row = { ...inks, equals: ['Purple', 'P'] }
+  const checks = [{ ...row, inOrder: true }]
+  expect(() => Recording.parse({ ...recording, readings, checks: [row] })).toThrow('Set inOrder')
+  expect(Recording.parse({ ...recording, readings, checks }).checks).toEqual(checks)
+  const single = { ...recording, readings: { batch: { ...readings.batch, column: 'Code' } }, checks: [{ ...inks, equals: 'P' }] }
+  expect(Recording.parse(single)).toEqual(single)
+})
+
 test('an action cannot see another tab’s result or one that has yet to happen', () => {
   const done = { as: 'Kai', result: 'pressed', field: 'loaded' }
   const until = { as: 'Kai', do: 'wait', reading: done, is: 'true' }
