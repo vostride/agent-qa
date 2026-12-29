@@ -1,0 +1,274 @@
+import { expect, test } from 'vitest'
+import { z } from 'zod'
+import { explain, Input } from './base.ts'
+import {
+  Asked, bindings, Check, Expectation, parseAsked, Proposal, Read, Recording, recordingFor, Source, Step,
+} from './cases.ts'
+
+const input = {
+  version: 1, before: 'first', after: 'second', message: '',
+  recipe: {
+    image: 'node:24', start: ['node', 'photos.mjs', '{port}', '{data}'], ready: 'Listening',
+    people: { Kai: '/login/k', Len: '/login/l' },
+    startData: { 'Dunes {raw}': '17' },
+  },
+}
+const source = { from: 'before', file: 'guide/use.md', line: 8, through: 10, words: 'A print lists its colours.' }
+const expectation = { version: 1, id: 'colours', says: 'The list includes both inks.', sources: [source] }
+const open = { as: 'Kai', do: 'open', path: '/photos/{photo}' } satisfies Step
+const click = {
+  as: 'Kai', do: 'click', role: 'button', name: 'Print {photo.name}', in: { heading: 'Prints', record: '{photo.name}' },
+  deciding: true, makes: { name: 'print', key: 'Batch', where: { Printer: 'Studio', Photo: '{photo.name}' } },
+} satisfies Step
+const wait = { as: 'Kai', do: 'wait', row: '{print}', column: 'State', is: 'Sent', fail: 'Cancelled' } satisfies Step
+const file = { as: 'Kai', file: '{print}', link: 'Ink list', column: ['Ink', 'Code'] } satisfies Read
+const inks = { id: 'inks', reading: 'batch', equals: [['Red | Blue', 'B'], ['Purple', 'P']] }
+const recording = {
+  version: 1, expectation: 'colours', ifBroken: 'The print omits an ink',
+  values: { photo: { startData: 'Dunes {raw}' } },
+  steps: [open, click, wait], readings: { batch: file }, checks: [inks],
+} satisfies Recording
+const asked = { ...input, cases: [{ expectation, recording }] }
+
+test('without cases the whole startup recipe still applies', () => {
+  expect(Asked.parse(input)).toEqual({ ...Input.parse(input), cases: [], accessibility: 'warning', decisions: [] })
+  const repair = {
+    ...input, earlier: '../../runs/18', request: '  Keep {notes}.\r\n', accessibility: 'error',
+    decisions: [{ title: 'A pale print', words: '\nWe chose a lighter blue. ' }],
+  }
+  expect(parseAsked(JSON.stringify(repair))).toMatchObject(repair)
+  expect(Asked.safeParse({ ...input, decisions: repair.decisions }).success).toBe(false)
+  expect(Asked.safeParse({ ...repair, decisions: [...repair.decisions, ...repair.decisions] }).success).toBe(false)
+})
+
+test('duplicate JSON keys are caught before the second spelling can replace the first', () => {
+  const text = JSON.stringify({ ...asked, request: '{"a":1,"a":2}' })
+  expect(parseAsked(text).request).toBe('{"a":1,"a":2}')
+  const duplicate = text.replace('"Kai":', '"K\\u0061i":"/other","Kai":')
+  expect(() => parseAsked(duplicate)).toThrow('Duplicate key “Kai”')
+})
+
+test('a nested typo names the field and the exact step', () => {
+  const value = structuredClone(asked)
+  Object.assign(value.cases[0]!.recording.steps[1]!, { in: { heading: 'Prints', recrod: 'Photo' } })
+  const result = Asked.safeParse(value)
+  expect(explain(result.error!)).toContain('recrod')
+  expect(explain(result.error!)).toContain('cases[0].recording.steps[1].in')
+  expect(() => Read.parse({ ...file, label: '2 inks' })).toThrow('label')
+  expect(() => Check.parse({ ...inks, says: 'Red' })).toThrow('one comparison')
+})
+
+test('only the created row in this attempt supplies the key, regardless of the current link label', () => {
+  const { cases, recipe } = parseAsked(JSON.stringify(asked))
+  const sequence = cases[0]!.recording
+  const a = bindings(sequence, recipe.startData)
+  const b = bindings(sequence, recipe.startData)
+  expect(a.step(open)).toEqual({ ...open, path: '/photos/17' })
+  expect(a.step(click)).toMatchObject({
+    name: 'Print Dunes {raw}', in: { record: 'Dunes {raw}' }, makes: { where: { Photo: 'Dunes {raw}' } },
+  })
+  expect(() => a.step(wait)).toThrow('{print}')
+  a.record(click, { outcome: 'unknown', made: { print: '21' } })
+  a.record(click, { outcome: 'not sent' })
+  expect(() => a.read(file)).toThrow('{print}')
+  expect(() => a.record(click, { outcome: 'done' })).toThrow('one new key')
+  expect(() => a.record(click, { outcome: 'done', made: { print: '21', other: '22' } })).toThrow('one new key')
+  expect(() => a.record(click, { outcome: 'done', made: { other: '21' } })).toThrow('one new key')
+  a.record(click, { outcome: 'done', made: { print: '22' } })
+  expect(a.step(wait)).toEqual({ ...wait, row: '22' })
+  expect(a.read(file)).toEqual({ ...file, file: '22' })
+  expect(() => b.read(file)).toThrow('{print}')
+  b.record(click, { outcome: 'done', made: { print: '23' } })
+  expect(b.read(file)).toEqual({ ...file, file: '23' })
+  expect(() => a.record(click, { outcome: 'done', made: { print: '24' } })).toThrow('Duplicate binding')
+  expect(a.read(file)).toEqual({ ...file, file: '22' })
+  expect(sequence).toEqual(recording)
+})
+
+test('two creations with the same filter leave both rows addressable by key', () => {
+  const later = { ...click, deciding: undefined, makes: { ...click.makes, name: 'proof' } }
+  const sequence = Recording.parse({ ...recording, steps: [open, click, later, wait] })
+  const attempt = bindings(sequence, input.recipe.startData)
+  attempt.record(click, { outcome: 'done', made: { print: '16' } })
+  attempt.record(later, { outcome: 'done', made: { proof: '17' } })
+  expect(attempt.step(wait)).toEqual({ ...wait, row: '16' })
+  expect(attempt.read(file)).toEqual({ ...file, file: '16' })
+  expect(attempt.read({ ...file, file: '{proof}' })).toEqual({ ...file, file: '17' })
+})
+
+test('request values keep their types and only declared names in the submitted text are expanded', () => {
+  const body = { title: 'Photo {photo}', note: '{greeting}\r\n{a + b}', copies: 2, options: [true, null, { label: '{photo.name}' }] }
+  const request = { as: 'Len', do: 'request', method: 'PATCH', path: '/api/{photo}', body, result: 'saved' } satisfies Step
+  const data = {
+    ...recording, steps: [request],
+    readings: {
+      status: { as: 'Len', result: 'saved', field: 'status' },
+      copy: { as: 'Len', result: 'saved', field: 'body', pointer: '/sheets/0/a~1b~0' },
+      note: { as: 'Kai', path: '/photos/{photo}', term: 'Note' },
+    },
+    checks: [
+      { id: 'sent', reading: 'status', equals: '200', kind: 'number', given: true },
+      { id: 'stored', reading: 'copy', equals: { ink: null, supply: ['9007199254740993'] } },
+      { id: 'note', reading: 'note', says: body.note },
+    ],
+  }
+  const proposal = recordingFor(Asked.parse(input).recipe)
+  expect(proposal.parse(data)).toEqual(data)
+  const attempt = bindings(data, input.recipe.startData)
+  expect(attempt.step(request)).toEqual({
+    ...request, path: '/api/17', body: { ...body, title: 'Photo 17', options: [true, null, { label: 'Dunes {raw}' }] },
+  })
+  expect(attempt.step({ as: 'Len', do: 'type', role: 'textbox', name: 'Note', text: body.note })).toMatchObject({ text: body.note })
+  expect(() => proposal.parse({ ...data, steps: [] })).toThrow('saved')
+  expect(() => proposal.parse({ ...data, steps: [request, request] })).toThrow('Duplicate result')
+  expect(() => proposal.parse({ ...data, steps: [{ ...request, as: 'Kai' }] })).toThrow('No earlier result')
+  expect(() => proposal.parse({ ...data, steps: [{ ...open, as: 'Len', result: 'saved' }] })).toThrow('no status')
+})
+
+test('a scoped absence uses the same tab, a positive setup check and a different person as the control', () => {
+  const who = { as: 'visitor', tab: 'preview' }
+  const status = { ...who, role: 'status' }
+  const page = {
+    ...recording, data: 'empty', people: { Len: { javaScript: false } },
+    steps: [
+      { ...who, do: 'open', path: '/prints' }, { do: 'restart' }, { do: 'update' },
+      { ...who, do: 'wait', reading: status, is: 'Available' },
+    ],
+    readings: {
+      current: status,
+      tools: { ...who, role: 'button', in: { heading: 'Changes' }, all: true },
+      cancel: { ...who, role: 'button', name: 'Cancel', in: { heading: 'Changes' } },
+    },
+    checks: [
+      { id: 'shown', reading: 'current', equals: 'Available', given: true },
+      { id: 'missing', reading: 'cancel', gone: true },
+      { id: 'all', reading: 'tools', equals: [], inOrder: true },
+    ],
+    control: { as: { visitor: 'Len' } },
+  }
+  const schema = recordingFor(Asked.parse(input).recipe)
+  expect(schema.parse(page)).toEqual(page)
+  for (const as of [{ visitor: 'visitor' }, { visitor: 'Pat' }, { Kai: 'Len' }, { Kai: 'visitor', Len: 'Kai' }]) {
+    expect(schema.safeParse({ ...page, control: { as } }).success).toBe(false)
+  }
+  expect(() => schema.parse({ ...page, people: { Pat: { javaScript: false } } })).toThrow('Unknown person')
+  expect(() => schema.parse({ ...page, steps: page.steps.slice(1) })).toThrow('preview')
+})
+
+test('replacing a step must leave the whole recording playable', () => {
+  const alternate = { ...click, name: 'Proof {photo.name}', deciding: undefined }
+  const control = { number: 2, step: alternate }
+  expect(Recording.parse({ ...recording, control }).control).toEqual(control)
+  expect(() => Recording.parse({ ...recording, control: { ...control, number: 1 } })).toThrow('deciding')
+  expect(() => Recording.parse({ ...recording, control: { ...control, number: 7 } })).toThrow('deciding')
+  expect(Recording.safeParse({ ...recording, steps: [open], control: { number: -2, step: open } }).success).toBe(false)
+  expect(() => Recording.parse({ ...recording, control: { number: 2, step: open } })).toThrow('{print}')
+  expect(() => Recording.parse({ ...recording, control: { number: 2, step: { ...alternate, as: 'Len' } } })).toThrow('Len')
+})
+
+test('only the runner assigns authority and verifies human decisions', () => {
+  const claim = { ...expectation, sources: [], loss: true, surface: 'api', as: 'Len', setup: '', action: 'Save an image' }
+  expect(Proposal.parse(claim)).toEqual(claim)
+  for (const extra of [{ basis: 'current' }, { writtenBy: 'hand' }, { answer: 'works' }, { decisions: [] }]) {
+    expect(Proposal.safeParse({ ...claim, ...extra }).success).toBe(false)
+    expect(Expectation.safeParse({ ...expectation, ...extra }).success).toBe(false)
+    expect(Recording.safeParse({ ...recording, ...extra }).success).toBe(false)
+  }
+  const madeWith = { 'playwright-core': '1.4', chromium: '86' }
+  expect(Recording.parse({ ...recording, madeWith }).madeWith).toEqual(madeWith)
+  const session = recordingFor(Asked.parse(input).recipe)
+  expect(session.safeParse({ ...recording, madeWith }).success).toBe(false)
+  const replacement = { ...recording, checks: [{ ...inks, replaces: 'prior' }] }
+  expect(session.parse(replacement)).toEqual(replacement)
+  expect(Asked.safeParse({ ...input, cases: [{ expectation, recording: replacement }] }).success).toBe(false)
+  expect(z.toJSONSchema(session, { io: 'input', target: 'draft-7' })).toMatchObject({ additionalProperties: false })
+})
+
+test('sources keep their location and only name available inputs', () => {
+  const request = 'Always retain the last copy.'
+  const from = (from: string) => ({
+    ...input, cases: [{ expectation: { ...expectation, sources: [{ from, words: request }] }, recording }],
+  })
+  expect(Asked.parse({ ...from('request'), request }).request).toBe(request)
+  expect(() => Asked.parse(from('request'))).toThrow('No request')
+  expect(() => Asked.parse(from('fix'))).toThrow('No fix')
+  expect(() => Asked.parse(from('message'))).toThrow('No message')
+  expect(Source.parse({ from: 'page', build: 'before', observation: 'visit', words: request })).toMatchObject({ observation: 'visit' })
+  expect(Source.safeParse({ from: 'page', build: 'before', words: request }).success).toBe(false)
+  for (const changed of [{ line: 0 }, { through: 2 }, { file: '/index' }, { file: 'docs/../other' }, { words: '' }]) {
+    expect(Source.safeParse({ ...source, ...changed }).success).toBe(false)
+  }
+})
+
+test('IDs and references belong to this input', () => {
+  const first = { expectation, recording }
+  const second = { expectation: { ...expectation, id: 'more' }, recording: { ...recording, expectation: 'more' } }
+  expect(() => Asked.parse({ ...input, cases: [first, first] })).toThrow('Duplicate expectation')
+  expect(() => Asked.parse({ ...input, cases: [first, second] })).toThrow('Duplicate check')
+  expect(() => Asked.parse({ ...input, cases: [{ expectation, recording: second.recording }] })).toThrow('colours')
+  expect(() => Asked.parse({ ...input, recipe: { ...input.recipe, people: { visitor: '/login' } } })).toThrow('visitor')
+  expect(() => Asked.parse({ ...asked, recipe: { ...input.recipe, people: {} } })).toThrow('Kai')
+  expect(() => Asked.parse({ ...asked, recipe: { ...input.recipe, startData: {} } })).toThrow('Dunes')
+})
+
+test.each([
+  ['a late binding', { steps: [open, wait, click] }, '{print}'],
+  ['a misspelled value', { steps: [{ ...open, path: '/{foto}' }, click, wait] }, '{foto}'],
+  ['a guess at a row number', { readings: { batch: { ...file, file: '44' } } }, '44'],
+  ['a different tab', { readings: { batch: { ...file, tab: 'other' } } }, 'other'],
+  ['a second creation with the same key', { steps: [open, click, { ...click, deciding: undefined }] }, 'Duplicate binding'],
+  ['two deciding steps', { steps: [{ ...open, deciding: true }, click] }, 'deciding'],
+  ['a second update', { steps: [...recording.steps, { do: 'update' }, { do: 'update' }] }, 'once'],
+  ['an invented read', { checks: [{ ...inks, reading: 'toString' }] }, 'toString'],
+  ['a repeated ID', { checks: [inks, inks] }, 'Duplicate check'],
+  ['only setup', { checks: [{ ...inks, given: true }] }, 'effect'],
+  ['merged cells', { checks: [{ ...inks, equals: ['Red | Blue | B', 'Purple | P'] }] }, 'cell'],
+  ['a title with no words', { ifBroken: ' ' }, 'ifBroken'],
+])('rejects %s', (_name, changes, error) => {
+  expect(() => Recording.parse({ ...recording, ...changes })).toThrow(error)
+})
+
+test('an action cannot see another tab’s result or one that has yet to happen', () => {
+  const done = { as: 'Kai', result: 'pressed', field: 'loaded' }
+  const until = { as: 'Kai', do: 'wait', reading: done, is: 'true' }
+  const press = { as: 'Kai', do: 'press', key: 'Enter', result: 'pressed' }
+  const play = (steps: unknown[]) => Recording.parse({ ...recording, steps: [open, ...steps, click, wait] })
+  expect(() => play([until, press])).toThrow('pressed')
+  expect(() => play([{ ...open, tab: 'next' }, { ...press, tab: 'next' }, until])).toThrow('pressed')
+  expect(play([press, until]).steps).toContainEqual(until)
+})
+
+test.each(['https://elsewhere.test/', '//elsewhere.test/', '/\\outside', '/a/../other', '/%2E./x', '/\n/b'])(
+  'rejects %j as an app path', (path) => {
+    expect(Step.safeParse({ ...open, path }).success).toBe(false)
+    expect(Step.safeParse({ as: 'Kai', do: 'request', method: 'POST', path }).success).toBe(false)
+    expect(Read.safeParse({ as: 'Kai', path, lines: true }).success).toBe(false)
+    expect(Asked.safeParse({ ...input, recipe: { ...input.recipe, people: { Kai: path } } }).success).toBe(false)
+  },
+)
+
+test('check the path again after binding seed data and newly created keys', () => {
+  const recipe = { ...input.recipe, startData: { 'Dunes {raw}': '../bad' } }
+  expect(Asked.safeParse({ ...asked, recipe }).success).toBe(false)
+  const attempt = bindings(recording, input.recipe.startData)
+  attempt.record(click, { outcome: 'done', made: { print: '/outside' } })
+  expect(() => attempt.step({ ...open, path: '/{print}' })).toThrow('single /')
+  expect(() => attempt.read({ as: 'Kai', path: '/{print}', lines: true })).toThrow('single /')
+})
+
+test('each reading or check asks for one thing', () => {
+  for (const change of [{ name: undefined }, { role: '' }, { in: {} }, { makes: { ...click.makes, test: 'yes' } }]) {
+    expect(Step.safeParse({ ...click, ...change }).success).toBe(false)
+  }
+  const status = { as: 'Kai', role: 'status' }
+  expect(Step.safeParse({ ...wait, reading: status }).success).toBe(false)
+  expect(Step.safeParse({ as: 'Kai', do: 'restart' }).success).toBe(false)
+  expect(Read.safeParse({ ...status, lines: true }).success).toBe(false)
+  expect(Read.safeParse({ ...file, column: ['Ink', 'Ink'] }).success).toBe(false)
+  expect(Read.safeParse({ as: 'Kai', result: 'moved', field: 'status', pointer: '/a' }).success).toBe(false)
+  expect(Read.safeParse({ as: 'Kai', result: 'moved', field: 'body', pointer: 'a.b()' }).success).toBe(false)
+  expect(Read.parse({ ...status, field: 'clickable' })).toHaveProperty('field', 'clickable')
+  for (const change of [{ equals: undefined }, { equals: 3 }, { equals: [true] }, { says: 'Red' }, { gone: true }]) {
+    expect(Check.safeParse({ ...inks, ...change }).success).toBe(false)
+  }
+})

@@ -1,0 +1,395 @@
+import { z } from 'zod'
+import { Build, Input, type Recipe } from './base.ts'
+
+const name = z.string().regex(/\S/, 'Expected nonempty text')
+const id = name.regex(/^[^/\\{}\x00-\x1f]+$/).refine((s) => s !== '.' && s !== '..')
+const variable = z.string().regex(/^[a-z_][\w-]*$/i, 'Use a name like item or new-item')
+const version = Input.shape.version
+
+export const AppPath = z.string()
+  .regex(/^\/(?!\/)[^\\\x00-\x1f\x7f]*$/, 'Give a path on the app, starting with a single /')
+  .refine((s) => !/\/(?:\.|%2e){1,2}(?:\/|$)/i.test(s.split(/[?#]/, 1)[0]!), 'Leave out . and .. path segments')
+export const Method = z.enum(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])
+export type Method = z.infer<typeof Method>
+
+const folder = Input.shape.before.regex(/^(?![a-z][a-z\d+.-]*:)[^\\\x00-\x1f]+$/i, 'Give a relative folder')
+const relative = folder.refine((s) => !s.split('/').includes('..'), 'Give a relative path without ..')
+const line = z.int().positive()
+export const Source = z.discriminatedUnion('from', [
+  z.strictObject({ from: z.enum(['message', 'fix', 'request']), words: name }),
+  z.strictObject({ from: z.literal('page'), build: Build, observation: id, words: name }),
+  z.strictObject({
+    from: z.enum(['before', 'after']), file: relative, under: name.optional(), line, through: line, words: name,
+  }).refine((s) => s.line <= s.through, { path: ['through'], error: 'The last line precedes the first' }),
+])
+export type Source = z.infer<typeof Source>
+
+export const Expectation = z.strictObject({
+  version, id, says: name, sources: z.array(Source), loss: z.literal(true).optional(),
+})
+export type Expectation = z.infer<typeof Expectation>
+
+export const Proposal = Expectation.extend({
+  as: id, surface: z.enum(['page', 'api', 'file']), setup: z.string(), action: name,
+})
+export type Proposal = z.infer<typeof Proposal>
+
+const person = { as: id, tab: id.optional() }
+const scope = z.strictObject({ heading: name.optional(), record: name.optional() })
+  .refine((s) => s.heading !== undefined || s.record !== undefined, 'Give a heading or a record')
+const page = { ...person, path: AppPath.optional(), in: scope.optional() }
+const column = z.union([
+  name,
+  z.array(name).nonempty().refine((columns) => new Set(columns).size === columns.length, 'A column is named twice'),
+])
+const pointer = z.string().regex(/^(?:\/(?:[^~]|~[01])*)?$/, 'Give a JSON pointer such as /items/0/name')
+
+function choice(message: string) {
+  return {
+    error({ input }: { input?: unknown }) {
+      const fields = input && typeof input === 'object' ? Object.keys(input) : []
+      return fields.length ? message + '. Received ' + fields.join(', ') : message
+    },
+  }
+}
+
+export const Read = z.union([
+  z.strictObject({ ...page, term: name }),
+  z.strictObject({ ...page, role: id, name: z.string().optional(), all: z.literal(true).optional(), field: z.literal('clickable').optional() }),
+  z.strictObject({ ...page, lines: z.literal(true), in: z.strictObject({ heading: name }).optional() }),
+  z.strictObject({ ...page, column }),
+  z.strictObject({ ...page, column, file: name, link: name }),
+  z.strictObject({ ...person, result: id, field: z.enum(['status', 'loaded', 'scrollBefore', 'scrollAfter', 'dialog']) }),
+  z.strictObject({ ...person, result: id, field: z.literal('body'), pointer: pointer.optional() }),
+], choice('Select one term, role, set of lines, table, file or step result'))
+export type Read = z.infer<typeof Read>
+
+const deciding = z.literal(true).optional()
+const action = { ...person, deciding, result: id.optional() }
+const dialog = z.enum(['accept', 'dismiss']).optional()
+const browser = { ...action, dialog }
+const target = { ...browser, role: id, name, in: scope.optional() }
+const makes = z.strictObject({ name: variable, key: name, where: z.record(name, z.string()) })
+
+export const Step = z.discriminatedUnion('do', [
+  z.strictObject({ ...browser, do: z.literal('open'), path: AppPath }),
+  z.strictObject({ ...browser, do: z.enum(['back', 'reload']) }),
+  z.strictObject({ ...browser, do: z.literal('scroll'), y: z.int().nonnegative() }),
+  z.strictObject({ ...browser, do: z.literal('press'), key: name }),
+  z.strictObject({ ...target, do: z.literal('click'), makes: makes.optional() }),
+  z.strictObject({ ...target, do: z.literal('type'), text: z.string() }),
+  z.strictObject({ ...target, do: z.literal('choose'), option: z.string() }),
+  z.strictObject({ ...target, do: z.enum(['check', 'uncheck']) }),
+  z.strictObject({ ...action, do: z.literal('request'), method: Method, path: AppPath, body: z.json().optional() }),
+  z.strictObject({
+    ...person, do: z.literal('wait'), is: z.string(), fail: z.string().optional(),
+    reading: Read.optional(), row: name.optional(), column: name.optional(),
+  }).refine(({ reading, row, column }) => reading ? !row && !column : !!row && !!column,
+    'Wait for a reading or for a row and column')
+    .refine(({ is, fail }) => is !== fail, 'Wait for different success and failure values'),
+  z.strictObject({ do: z.enum(['restart', 'update']), deciding }),
+])
+export type Step = z.infer<typeof Step>
+
+// The writer supplies numbers as text so even a long decimal survives a JSON round trip.
+type Expected = string | null | Expected[] | { [key: string]: Expected }
+const expected: z.ZodType<Expected> = z.lazy(() => z.union([
+  z.string(), z.null(), z.array(expected), z.record(z.string(), expected),
+]))
+const check = { id, reading: id, given: z.literal(true).optional(), replaces: id.optional() }
+export const Check = z.union([
+  z.strictObject({
+    ...check, equals: expected, kind: z.enum(['text', 'number', 'boolean']).optional(), inOrder: z.boolean().optional(),
+  }),
+  z.strictObject({ ...check, says: z.string().min(1) }),
+  z.strictObject({ ...check, gone: z.literal(true) }),
+], choice('Use one comparison, equals, says or gone. Write numbers and booleans as strings'))
+export type Check = z.infer<typeof Check>
+
+const recording = z.strictObject({
+  version, expectation: id, ifBroken: name, data: z.literal('empty').optional(),
+  people: z.record(id, z.strictObject({ javaScript: z.boolean() })).optional(),
+  values: z.record(variable, z.strictObject({ startData: name })).optional(),
+  steps: z.array(Step),
+  readings: z.record(id, Read),
+  checks: z.array(Check).nonempty(),
+  control: z.union([
+    z.strictObject({ as: z.record(id, id).refine((as) => Object.keys(as).length === 1, 'Replace one person') }),
+    z.strictObject({ number: z.int().positive(), step: Step }),
+  ], choice('Replace a person with as, or give a step and its number')).optional(),
+  madeWith: z.strictObject({ 'playwright-core': name, chromium: name }).optional(),
+})
+export type Recording = z.infer<typeof recording>
+
+type Place = { as: string, tab?: string }
+const sameTab = (a: Place, b: Place) => a.as === b.as && (a.tab ?? 'main') === (b.tab ?? 'main')
+
+// Preflight keeps placeholders for values that only a running app can supply.
+function variables({ values, steps }: Pick<Recording, 'values' | 'steps'>, startData?: Recipe['startData']) {
+  const available = new Map<string, string>()
+  const created = new Map<string, Place>()
+  const declared = new Set(Object.keys(values ?? {}))
+  for (const step of steps) {
+    if (step.do === 'click' && step.makes) declared.add(step.makes.name)
+  }
+  for (const [key, { startData: label }] of Object.entries(values ?? {})) {
+    if (startData && !Object.hasOwn(startData, label)) throw new ReferenceError('Unknown startData entry “' + label + '”')
+    available.set(key, startData ? startData[label]! : '{' + key + '}')
+    available.set(key + '.name', label)
+  }
+
+  function expand(value: unknown, literal = false): unknown {
+    if (typeof value === 'string') {
+      return value.replaceAll(/\{([a-z_][\w-]*)(\.[\w.-]+)?\}/gi, (token, key, field = '') => {
+        // Text supplied to the app can itself be a template. Only its declared names are ours.
+        if (literal && !declared.has(key)) return token
+        const bound = available.get(key + field)
+        if (bound === undefined) throw new ReferenceError('No value for ' + token + ' at this step')
+        return bound
+      })
+    }
+    if (Array.isArray(value)) return value.map((part) => expand(part, literal))
+    if (!value || typeof value !== 'object') return value
+    return Object.fromEntries(Object.entries(value).map(([key, part]) =>
+      [key, expand(part, literal || key === 'text' || key === 'body')]))
+  }
+
+  function checkFile(read: Read) {
+    if (!('file' in read)) return
+    const click = created.get(read.file)
+    if (!click || !sameTab(click, read)) throw new ReferenceError('Use the key of a row created in this tab for file “' + read.file + '”')
+  }
+
+  return {
+    step(step: Step) {
+      if (step.do === 'wait' && step.reading) checkFile(step.reading)
+      return Step.parse(expand(step))
+    },
+    read(read: Read) {
+      checkFile(read)
+      return Read.parse(expand(read))
+    },
+    bind(key: string, value: string, click: Place) {
+      if (available.has(key)) throw new ReferenceError('Duplicate binding “' + key + '”')
+      available.set(key, value)
+      created.set('{' + key + '}', click)
+    },
+  }
+}
+
+type Outcome = { outcome: 'done' | 'not sent' | 'unknown', made?: Record<string, string> }
+
+export function bindings(recording: Pick<Recording, 'values' | 'steps'>, startData: Recipe['startData']) {
+  const { step, read, bind } = variables(recording, startData)
+  return {
+    step, read,
+    record(action: Step, result: Outcome) {
+      if (action.do !== 'click' || !action.makes || result.outcome !== 'done') return
+      const key = action.makes.name
+      const made = result.made
+      if (!made || Object.keys(made).length !== 1 || !Object.hasOwn(made, key) || !name.safeParse(made[key]).success) {
+        throw new Error('Expected one new key for “' + key + '”')
+      }
+      bind(key, made[key]!, action)
+    },
+  }
+}
+
+type Path = (string | number)[]
+type Report = (path: Path, message: string) => void
+
+function validateSequence(recording: Recording, report: Report, recipe?: Recipe) {
+  const { steps, readings, people } = recording
+  const tabs = new Map<string, Set<string>>()
+  const results = new Map<string, Place & { do: string }>()
+  const actors = new Set<string>()
+  function person(as: string, path: Path) {
+    if (recipe && as !== 'visitor' && !Object.hasOwn(recipe.people, as)) report(path, 'Unknown person “' + as + '”')
+  }
+  for (const as of Object.keys(people ?? {})) person(as, ['people', as])
+
+  function place({ as, tab = 'main' }: Place, path: Path, needsPage: boolean) {
+    person(as, [...path, 'as'])
+    actors.add(as)
+    if (needsPage && !tabs.get(as)?.has(tab)) report([...path, 'tab'], 'Open tab “' + tab + '” as ' + as + ' first')
+  }
+
+  function reading(read: Read, path: Path) {
+    place(read, path, !('result' in read) && !read.path)
+    if (!('result' in read)) return
+    const source = results.get(read.result)
+    if (!source || !sameTab(source, read)) {
+      report([...path, 'result'], 'No earlier result “' + read.result + '” in this tab')
+    } else if ((source.do === 'request') !== (read.field === 'status' || read.field === 'body')) {
+      report([...path, 'field'], 'A ' + source.do + ' step has no ' + read.field + ' result')
+    }
+  }
+
+  let path: Path = ['values']
+  try {
+    const params = variables(recording, recipe?.startData)
+    let decision = 0
+    let updated = false
+    for (const [i, step] of steps.entries()) {
+      path = ['steps', i]
+      if ('deciding' in step && step.deciding) {
+        if (decision) report([...path, 'deciding'], 'Only one step can be deciding')
+        decision = i + 1
+      }
+      if (step.do === 'update') {
+        if (updated) report(path, 'A recording can switch builds only once')
+        updated = true
+      }
+      if (!('as' in step)) continue
+      if (step.do === 'open') tabs.getOrInsertComputed(step.as, () => new Set()).add(step.tab ?? 'main')
+      if (step.do === 'wait' && step.reading) {
+        if (!sameTab(step, step.reading)) report([...path, 'reading'], 'Wait in the same tab as the reading')
+        reading(step.reading, [...path, 'reading'])
+      } else {
+        place(step, path, step.do !== 'request' || (step.tab ?? 'main') !== 'main')
+      }
+      params.step(step)
+      if ('result' in step && step.result) {
+        if (results.has(step.result)) report([...path, 'result'], 'Duplicate result “' + step.result + '”')
+        results.set(step.result, step)
+      }
+      if (step.do === 'click' && step.makes) {
+        path = [...path, 'makes', 'name']
+        params.bind(step.makes.name, '{' + step.makes.name + '}', step)
+      }
+    }
+    for (const [key, read] of Object.entries(readings)) {
+      path = ['readings', key]
+      reading(read, path)
+      params.read(read)
+    }
+
+    const { control } = recording
+    if (control && 'as' in control) {
+      for (const [from, to] of Object.entries(control.as)) {
+        path = ['control', 'as', from]
+        if (!actors.has(from)) report(path, 'Nobody acted or read as “' + from + '”')
+        if (from === to) report(path, 'Choose another person')
+        person(to, path)
+      }
+    } else if (control) {
+      if (control.number < 1 || control.number > steps.length || (decision && decision !== control.number)) {
+        report(['control', 'number'], 'Replace the deciding step, counting from 1')
+      } else {
+        const stepsForControl = steps.with(control.number - 1, control.step)
+        validateSequence({ ...recording, steps: stepsForControl, control: undefined },
+          (at, message) => report(['control', 'step'], message + ' (' + at.join('.') + ')'), recipe)
+      }
+    }
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      for (const issue of error.issues) report([...path, ...issue.path.map(String)], issue.message)
+    } else if (error instanceof ReferenceError) report(path, error.message)
+    else throw error
+  }
+}
+
+function validateRecording(recording: Recording, report: Report, recipe?: Recipe, ids = new Set<string>()) {
+  validateSequence(recording, report, recipe)
+  const { checks, readings } = recording
+  if (checks.every((c) => c.given)) report(['checks'], 'Check an effect as well as the setup')
+  for (const [i, check] of checks.entries()) {
+    const path = ['checks', i]
+    if (ids.has(check.id)) report([...path, 'id'], 'Duplicate check “' + check.id + '”')
+    ids.add(check.id)
+    if (!Object.hasOwn(readings, check.reading)) {
+      report([...path, 'reading'], 'Unknown reading “' + check.reading + '”')
+      continue
+    }
+    const read = readings[check.reading]!
+    if ('gone' in check && 'result' in read) report([...path, 'gone'], 'A step result has no surrounding page')
+    if ('equals' in check && 'column' in read) {
+      const width = typeof read.column === 'string' ? 1 : read.column.length
+      const row = (value: Expected) => width === 1 ? typeof value === 'string'
+        : Array.isArray(value) && value.length === width && value.every((cell) => typeof cell === 'string')
+      if (!(read.in?.record ? row(check.equals) : Array.isArray(check.equals) && check.equals.every(row))) {
+        report([...path, 'equals'], 'Give one cell per column and keep the cells of each row together')
+      }
+    }
+  }
+}
+
+function checkReferences(recipe?: Recipe) {
+  return (value: Recording, ctx: z.RefinementCtx) => {
+    if (ctx.issues.length) return
+    validateRecording(value, (path, message) => ctx.addIssue({ code: 'custom', path, message }), recipe)
+  }
+}
+
+export const Recording = recording.superRefine(checkReferences())
+
+// A session can propose a replacement check. The runner supplies the browser versions.
+export function recordingFor(recipe: Recipe) {
+  return recording.omit({ madeWith: true }).superRefine(checkReferences(recipe))
+}
+
+export const Decision = z.strictObject({ title: name, words: name })
+export type Decision = z.infer<typeof Decision>
+
+export const Asked = Input.extend({
+  before: relative,
+  after: relative,
+  request: z.string().optional(),
+  earlier: folder.optional(),
+  accessibility: z.enum(['warning', 'error']).default('warning'),
+  decisions: z.array(Decision).default([]),
+  cases: z.array(z.strictObject({ expectation: Expectation, recording })).default([]),
+}).superRefine(({ cases, recipe, request, message, earlier, decisions }, ctx) => {
+  if (ctx.issues.length) return
+  const report: Report = (path, message) => ctx.addIssue({ code: 'custom', path, message })
+  for (const [as, signIn] of Object.entries(recipe.people)) {
+    const path = ['recipe', 'people', as]
+    if (as === 'visitor') report(path, 'A visitor cannot sign in')
+    if (!id.safeParse(as).success) report(path, 'Invalid person name')
+    if (!AppPath.safeParse(signIn).success) report(path, 'Give a sign-in path on the app')
+  }
+  if (!earlier && decisions.length) report(['decisions'], 'A decision needs an earlier run')
+  const titles = new Set<string>()
+  for (const [i, { title }] of decisions.entries()) {
+    if (titles.has(title)) report(['decisions', i, 'title'], 'Duplicate decision for “' + title + '”')
+    titles.add(title)
+  }
+
+  const ids = new Set<string>()
+  const checks = new Set<string>()
+  for (const [i, { expectation, recording }] of cases.entries()) {
+    const path = ['cases', i, 'expectation']
+    if (ids.has(expectation.id)) report([...path, 'id'], 'Duplicate expectation “' + expectation.id + '”')
+    ids.add(expectation.id)
+    for (const [j, { from }] of expectation.sources.entries()) {
+      if (!earlier && (from === 'fix' || from === 'page' || (from === 'request' && !request?.trim()) || (from === 'message' && !message.trim()))) {
+        report([...path, 'sources', j, 'from'], 'No ' + from + ' to quote')
+      }
+    }
+    const at: Report = (at, message) => report(['cases', i, 'recording', ...at], message)
+    if (recording.expectation !== expectation.id) at(['expectation'], 'Expected “' + expectation.id + '”')
+    validateRecording(recording, at, recipe, checks)
+    for (const [j, check] of recording.checks.entries()) {
+      if (check.replaces) at(['checks', j, 'replaces'], 'Only a session can propose a replacement')
+    }
+  }
+})
+export type Asked = z.infer<typeof Asked>
+
+// JSON.parse keeps only the last occurrence. Check the keys in the original, valid JSON.
+export function parseAsked(text: string): Asked {
+  const input: unknown = JSON.parse(text)
+  const objects: Set<string>[] = []
+  for (const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"(?:\s*:)?|[{}]/g)) {
+    if (token === '{') objects.push(new Set())
+    else if (token === '}') objects.pop()
+    else if (token.endsWith(':')) {
+      const key: string = JSON.parse(token.slice(0, -1))
+      const seen = objects.at(-1)!
+      if (seen.has(key)) throw new SyntaxError('Duplicate key “' + key + '”')
+      if (key === '__proto__') throw new SyntaxError('Unsupported key “' + key + '”')
+      seen.add(key)
+    }
+  }
+  return Asked.parse(input)
+}
