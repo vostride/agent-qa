@@ -44,7 +44,7 @@ export const begin = {
 export type Begin = z.infer<typeof begin.params>
 
 export const Violation = z.strictObject({
-  rule: text, target: z.array(text).nonempty(), text: z.string(), record: text.optional(),
+  rule: text, target: z.array(text).nonempty(), ancestry: text.optional(), text: z.string(), record: text.optional(),
   reason: text.optional(), actual: z.number().optional(), required: z.number().optional(),
 })
 export type Violation = z.infer<typeof Violation>
@@ -54,7 +54,7 @@ export const FileName = text.regex(/^[^/\\\x00-\x1f]+$/).refine(s => s !== '.' &
 const kept = z.array(FileName).refine(names => new Set(names).size === names.length, 'Duplicate file name').optional()
 const page = { as: Id, path: AppPath, id: Id.optional(), step: index.optional(), kept }
 export const Scan = z.discriminatedUnion('state', [
-  z.strictObject({ ...page, state: z.literal('complete'), violations: z.array(Violation) }),
+  z.strictObject({ ...page, state: z.literal('complete'), status: status.max(499).optional(), violations: z.array(Violation) }),
   z.strictObject({ ...page, state: z.enum(['absent', 'failed']), reason: text }),
 ])
 export type Scan = z.infer<typeof Scan>

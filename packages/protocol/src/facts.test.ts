@@ -129,6 +129,25 @@ test('a new accessibility warning points to the measured node, the image and the
   rejects(run, 'attempts[0].steps[1].result.scan.step')
 })
 
+test('a new address needs the matching created key at the same point on both builds', () => {
+  const run = replay()
+  const page = { as: 'Rae', state: 'complete' } as const
+  const old = run.attempts[0]!.steps[2]!
+  old.result = { outcome: 'done', made: { job: '7' }, scan: { ...page, id: 'old', path: '/proof/7', violations: [] } }
+  const current = run.attempts[1]!.steps[2]!
+  current.result.scan = {
+    ...page, id: 'new', path: '/proof/9', violations: [{ rule: 'button-name', target: ['#print'], text: '' }],
+  }
+  run.errors = [{ scan: 'new', violation: 0, before: 'old' }]
+  roundTrip(run)
+  old.result.scan!.path = '/proof/8'
+  rejects(run, 'errors[0].before')
+  old.result.scan!.path = '/proof/9'
+  run.attempts[0]!.steps[0]!.result.scan = old.result.scan
+  delete old.result.scan
+  rejects(run, 'errors[0].before')
+})
+
 test('an interrupted repair retains a partial prefix and the actual failing revision of this check', () => {
   const original = replay()
   const run = replay()

@@ -138,7 +138,7 @@ async function newTab(context: BrowserContext, origin: string, javaScript: boole
   })
 
   return {
-    page, signal, javaScript,
+    page, signal, javaScript, session,
     documentId: () => documentId,
     submissions: () => submissions,
     popups: () => popups,

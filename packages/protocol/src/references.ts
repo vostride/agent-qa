@@ -2,6 +2,7 @@ import type { z } from 'zod'
 import type { Attempt, Build, Stop } from './base.ts'
 import type { Check, Recording } from './cases.ts'
 import type { Case, Reading, Run, SavedSource, Scan, Trace } from './facts.ts'
+import { samePage, scans } from './scans.ts'
 
 type Path = (string | number)[]
 type Evidence = {
@@ -11,7 +12,6 @@ type Evidence = {
   reading?: Reading
   kept?: string[]
 }
-type ScanAt = { scan: Scan, trace: Trace, kept?: string[] }
 const image = /\.(?:png|jpe?g|webp)$/i
 
 function actor(person: string, trace: Trace, control: Recording['control']) {
@@ -54,7 +54,6 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
   const files = new Set<string>()
   const observations = new Set<string>()
   const evidence = new Map<string, Evidence>()
-  const scans = new Map<string, ScanAt>()
   const starts = new Map<string, Build>()
   const probes = new Set<string>()
   const startupStops = new Map<string, Stop>()
@@ -138,10 +137,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     if (scan.step && (step ? scan.step !== step : !trace.steps.some(s => s.number === scan.step))) {
       fail([...path, 'step'], 'The scan belongs to another step')
     }
-    if (scan.id) {
-      unique(observations, scan.id, [...path, 'id'])
-      scans.set(scan.id, { scan, trace, kept: item.kept })
-    }
+    if (scan.id) unique(observations, scan.id, [...path, 'id'])
   }
 
   const readingIds = new Set(run.readings.map(r => r.id))
@@ -321,21 +317,21 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
   function picture(path: string, trace: Trace, names?: string[]) {
     return files.has(path) && image.test(path) && names?.some(name => path === 'files/' + trace.id + '/' + name)
   }
+  const pages = new Map(scans(run).map(page => [page.scan.id, page] as const))
   for (const key of ['warnings', 'errors'] as const) {
     for (const [i, item] of (run[key] ?? []).entries()) {
       const at = [key, i]
-      const current = scans.get(item.scan)
-      const old = scans.get(item.before)
+      const current = pages.get(item.scan)
+      const old = pages.get(item.before)
       if (!current || current.trace.build !== 'after' || current.scan.state !== 'complete') {
         fail([...at, 'scan'], 'Expected a completed scan on the new build')
         continue
       }
       if (!current.scan.violations[item.violation]) fail([...at, 'violation'], 'No such node in this scan')
-      if (!old || old.trace.build !== 'before' || old.scan.state === 'failed' || old.scan.as !== current.scan.as ||
-        old.scan.path !== current.scan.path || old.trace.expectation !== current.trace.expectation) {
-        fail([...at, 'before'], 'Expected the same page and person on the old build')
+      if (!old || old.trace.build !== 'before' || old.scan.state === 'failed' || !samePage(old, current)) {
+        fail([...at, 'before'], 'Expected the same page, person and step on the old build')
       }
-      if (item.picture && !picture(item.picture, current.trace, current.scan.kept ?? current.kept)) {
+      if (item.picture && !picture(item.picture, current.trace, current.kept)) {
         fail([...at, 'picture'], 'Expected a picture of this scan')
       }
     }
