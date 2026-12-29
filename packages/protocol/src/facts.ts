@@ -226,9 +226,9 @@ export function parseRun(text: string, earlier?: Run): Run {
       let check = item.check
       let source = find(check)
       // A revised check continues the case of the one that it replaces.
-      while (previous && !source && check) {
+      while (!source && check) {
         check = replaced.get(check)
-        source = find(check)
+        if (check) source = find(check)
       }
       if (!previous && !source?.failing) continue
       if (!source || !previous || previous.run !== earlier.id || previous.answer !== source.answer) {

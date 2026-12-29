@@ -30,6 +30,15 @@ function observedOn(run: Run, id: string) {
   return (reading ?? run.attempts.find(t => t.looks?.some(l => l.id === id)))?.build
 }
 
+function* sourceLists(run: Run): Generator<[SavedSource[], Path]> {
+  for (const [i, e] of run.expectations.entries()) yield [e.sources, ['expectations', i, 'sources']]
+  for (const [i, e] of (run.exclusions ?? []).entries()) yield [e.sources, ['exclusions', i, 'sources']]
+  if (run.coverage) yield [run.coverage.gaps, ['coverage', 'gaps']]
+  for (const [i, v] of (run.validations ?? []).entries()) {
+    if (v.proof?.sources) yield [v.proof.sources, ['validations', i, 'proof', 'sources']]
+  }
+}
+
 export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
   if (ctx.issues.length) return
   const fail = (path: Path, message: string) => ctx.addIssue({ code: 'custom', path, message })
@@ -156,10 +165,11 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
       || (trace.control === 'with another step' && !(control && 'step' in control))) {
       fail([...path, 'control'], 'This recording does not have that control')
     }
+    // An attempt with an update begins on the old build.
+    const update = (recording?.steps.findIndex(s => s.do === 'update') ?? -1) + 1
     if (trace.stop) {
       const { id, build, cause } = trace.stop
-      // An attempt with an update begins on the old build.
-      const begins = recording?.steps.some(s => s.do === 'update') ? 'before' : trace.build
+      const begins = update ? 'before' : trace.build
       stopOf(trace.stop, trace, [begins, trace.build], [...path, 'stop'])
       evidence.set(id, { trace, kind: cause === 'app' && build === trace.build ? 'crash' : 'trouble' })
     }
@@ -181,7 +191,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
         if (key ? !result.made || !Object.hasOwn(result.made, key) : result.made) {
           fail([...at, 'result', 'made'], 'Expected only the key declared by this action')
         }
-      }
+      } else if (!visit && j + 1 < trace.steps.length) fail(at, 'The replay stopped here')
       inspect(trace, result, [...at, 'result'], as, number)
     }
     if (visit || trace.reason || trace.stop || trace.steps.some(s => s.result.outcome !== 'done')
@@ -203,7 +213,8 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
           evidence.set(item.id, { trace, kind: 'look', kept: item.result.kept })
         } else {
           kept(trace.id, item.kept, at)
-          const trouble = item.kind === 'host' || item.kind === 'network' || item.kind === 'worker'
+          const beforeUpdate = trace.build !== 'before' && (item.step ?? number) < update
+          const trouble = beforeUpdate || item.kind === 'host' || item.kind === 'network' || item.kind === 'worker'
           evidence.set(item.id, { trace, kind: trouble ? 'trouble' : 'crash', kept: item.kept })
         }
       }
@@ -253,20 +264,22 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
   // A visit has no expectation of its own, but a reading in it can have one.
   const expectationOf = ({ trace, reading }: Evidence) => reading?.expectation ?? trace.expectation
 
-  function sources(list: SavedSource[], path: Path) {
+  for (const [list, path] of sourceLists(run)) {
     for (const [i, source] of list.entries()) {
       const here = !source.run || source.run === run.id
       if (!here && !run.earlier) fail([...path, i, 'run'], 'Only a repair can quote another run')
+      if (source.from !== 'page') continue
       const from = here ? run : source.run === earlier?.id ? earlier : undefined
-      if (from && source.from === 'page' && observedOn(from, source.observation) !== source.build) {
+      if (from && observedOn(from, source.observation) !== source.build) {
         fail([...path, i, 'observation'], 'Expected an observation on this build')
+      }
+      if (!from && earlier && !sourceLists(earlier).some(([quotes]) => quotes.some(q => q.from === 'page' &&
+        q.run === source.run && q.build === source.build && q.observation === source.observation))) {
+        fail([...path, i, 'observation'], 'Expected a page cited in the preceding run')
       }
     }
   }
-  for (const [i, e] of run.expectations.entries()) sources(e.sources, ['expectations', i, 'sources'])
-  for (const [i, e] of (run.exclusions ?? []).entries()) sources(e.sources, ['exclusions', i, 'sources'])
   for (const [i, gap] of run.gaps.entries()) if (gap.expectation) expectation(gap.expectation, ['gaps', i])
-  if (run.coverage) sources(run.coverage.gaps, ['coverage', 'gaps'])
   function proof(list: { expectation: string, restsOn: string[] }[], at: Path) {
     for (const [i, item] of list.entries()) {
       expectation(item.expectation, [...at, i])
@@ -298,7 +311,6 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
         fail([...path, 'proof', 'readings', j], 'Expected a reading shown during independent validation of this check')
       }
     }
-    sources(validation.proof?.sources ?? [], [...path, 'proof', 'sources'])
   }
   for (const [i, replacement] of (run.replacements ?? []).entries()) {
     subject(replacement, ['replacements', i])
@@ -338,10 +350,12 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     }
     if (previous && run.earlier !== 'runs/' + previous.run) fail([...path, 'previous', 'run'], 'Expected the preceding run')
     const entry = check && checks.get(check)
+    const first = evidence.get(item.restsOn[0] ?? '')
+    const recording = entry ? entry.recording : first && recordingOf(first.trace)
     if (answer === 'broken') {
       // The old build may lack the control that a new ability needs, and then its attempt ends without a reading.
       const absent = run.attempts.some(t => t.purpose === 'before' && t.expectation === item.expectation &&
-        (!entry || recordingOf(t) === entry.recording) && t.steps.some(s => s.result.outcome === 'not sent'))
+        recordingOf(t) === recording && t.steps.some(s => s.result.outcome === 'not sent'))
       if (!item.before?.length && !absent) fail([...path, 'before'], 'Missing the old build comparison')
       if (entry && !crash && !item.picture && !('result' in entry.recording.readings[entry.check.reading]!)) {
         fail([...path, 'picture'], 'Missing the picture for this failure')
@@ -378,6 +392,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
         if (side === 'before' ? !baseline : baseline && complete) fail(at, 'Evidence is on the wrong side of the comparison')
         if (trace.build === 'failing' && trace.failing !== failing?.hash) fail(at, 'Wrong failing build for this case')
         if (complete) {
+          if (recordingOf(trace) !== recording) fail(at, 'Evidence belongs to another recording')
           const crashed = answer === 'broken' && found.kind === 'crash' && trace.purpose !== 'look'
           if (!crashed && !compared(found)) fail(at, 'Ineligible evidence for a completed case')
           // On the old build a page can be missing altogether.
@@ -393,9 +408,9 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     }
     if (complete && (!trials || trials < (item.failed ?? 0))) fail([...path, 'restsOn'], 'Missing fresh candidate evidence')
     if (complete && !foundControl) fail([...path, 'control'], 'Missing evidence of this control')
-    if (complete && entry && item.tried !== undefined) {
-      const tries = evidence.values().filter(e => fresh(e) &&
-        (e.kind === 'crash' ? recordingOf(e.trace) === entry.recording : compared(e) && e.reading?.check === check))
+    if (complete && item.tried !== undefined) {
+      const tries = evidence.values().filter(e => fresh(e) && recordingOf(e.trace) === recording &&
+        (e.kind === 'crash' || (compared(e) && (!check || e.reading?.check === check))))
       if (item.tried < trials || item.tried > new Set(tries.map(e => e.trace.id)).size) {
         fail([...path, 'tried'], 'The number of trials does not match the recorded attempts')
       }

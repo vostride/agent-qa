@@ -230,6 +230,55 @@ test('a crash proves a failure of any promise, without a final reading', () => {
   rejects(run, 'cases[0].restsOn[0]')
 })
 
+test('a crash has to come from the same recording, even when the promise has two', () => {
+  const run = replay()
+  crash(run, [1, 2])
+  const recording = run.recordings[0]!
+  run.recordings.push({ ...recording, checks: [{ ...recording.checks[0]!, id: 'other' }],
+    steps: [{ as: 'Rae', do: 'open', path: '/archive' }, ...recording.steps.slice(1)] })
+  for (const attempt of run.attempts) attempt.check = check
+  run.attempts.push({
+    id: 'archive', purpose: 'again', build: 'after', expectation, check: 'other', readings: [],
+    steps: [{ number: 1, result: { outcome: 'unknown', because: 'The app stopped.' } }],
+    failures: [{ id: 'exit', kind: 'exit', step: 1, details: 'The app stopped.', lastLines: [] }],
+  })
+  const bug = run.cases[0]!
+  delete bug.picture
+  bug.restsOn = ['crash1', 'crash2']
+  roundTrip(run)
+  bug.restsOn[1] = 'exit'
+  rejects(run, 'cases[0].restsOn[1]')
+})
+
+test('the frequency of a crash without a check still needs that many trials', () => {
+  const run = replay()
+  crash(run, [1, 2])
+  const bug = run.cases[0]!
+  delete bug.check
+  delete bug.picture
+  bug.restsOn = ['crash1', 'crash2']
+  roundTrip(run)
+  bug.tried = 3
+  rejects(run, 'cases[0].tried')
+})
+
+test('a crash before the update happened on the original build', () => {
+  const run = replay()
+  run.recordings[0]!.steps[1] = { do: 'update' }
+  crash(run, [1, 2])
+  const bug = run.cases[0]!
+  delete bug.picture
+  bug.restsOn = ['crash1', 'crash2']
+  roundTrip(run)
+  const first = run.attempts[1]!
+  first.steps.pop()
+  first.failures![0]!.step = 1
+  rejects(run, 'cases[0].restsOn[0]')
+  run.answer = 'could not check'
+  run.cases = [{ ...promise, answer: 'could not check', reason: 'does not fit', details: 'The original app stopped.', restsOn: ['crash1'] }]
+  roundTrip(run)
+})
+
 test('a crash that the old build has too is an old bug, and a repaired one works', () => {
   const run = replay()
   run.expectations[0]!.basis = 'crash'
@@ -323,6 +372,15 @@ test('a visit goes on after a step that did not fit', () => {
   roundTrip(run)
 })
 
+test('a replay cannot record a later crash after a step that stopped the sequence', () => {
+  const run = replay()
+  crash(run, [1, 2])
+  run.cases[0]!.restsOn = ['crash1', 'crash2']
+  delete run.cases[0]!.picture
+  run.attempts[1]!.steps[0]!.result = { outcome: 'unknown', because: 'The page closed.' }
+  rejects(run, 'attempts[1].steps[0]')
+})
+
 test('a repair can quote a page that was read in the run before it', () => {
   const original = replay()
   original.attempts[0]!.looks = [{ id: 'poster', as: 'Rae', result: { path: '/studio', text: 'Every ink is listed.', notLoaded: [] } }]
@@ -336,6 +394,15 @@ test('a repair can quote a page that was read in the run before it', () => {
     previous: { run: '12', answer: 'broken' }, failing: { hash: hash('b'), folder: 'builds/failing/' + hash('b') } }]
   roundTrip(run, original)
   roundTrip(run)
+  const next = structuredClone(run)
+  next.id = '14'
+  next.earlier = 'runs/13'
+  next.cases[0]!.previous = { run: '13', answer: 'could not check' }
+  roundTrip(next, run)
+  next.expectations[0]!.sources = [{ ...source, observation: 'invented' }]
+  expect(() => parseRun(JSON.stringify(next), run)).toThrow('observation')
+  run.expectations[0]!.sources = [{ ...source, run: '99' }]
+  expect(() => parseRun(JSON.stringify(run), original)).toThrow('run')
   for (const wrong of [{ observation: 'invented' }, { build: 'after' }] as const) {
     run.expectations[0]!.sources = [{ ...source, ...wrong }]
     expect(() => parseRun(JSON.stringify(run), original)).toThrow('observation')
@@ -358,6 +425,10 @@ test('a revised check continues the case of the check that it replaces', () => {
     previous: { run: '12', answer: 'broken' }, failing: { hash: hash('b'), folder: 'builds/failing/' + hash('b') } }]
   run.answer = 'could not check'
   roundTrip(run, original)
+  const lost = structuredClone(run)
+  delete lost.cases[0]!.previous
+  delete lost.cases[0]!.failing
+  expect(() => parseRun(JSON.stringify(lost), original)).toThrow('previous')
   delete run.recordings[1]!.checks[0]!.replaces
   expect(() => parseRun(JSON.stringify(run), original)).toThrow('previous')
 })
