@@ -52,10 +52,16 @@ test('a delayed sign-in finishes before the next visit, which reads the page fil
   let logins = 0
   await using app = await site(async (path, response, request) => {
     if (path === '/enter') {
-      response.end(`<script>onload = () => setTimeout(() => fetch('/ticket'), 30)</script>`)
+      response.end(`<script>onload = () => {
+        setTimeout(() => fetch('/ticket'), 30)
+        fetch('/news')
+        setTimeout(() => fetch('/news'), 60)
+      }</script>`)
+    } else if (path === '/news') {
+      response.writeHead(200).write('Updates')
     } else if (path === '/ticket') {
       logins++
-      await setTimeout(80)
+      await setTimeout(1050)
       response.writeHead(200, { 'Set-Cookie': 'reader=here; Path=/; HttpOnly' }).end()
     } else if (path === '/book') {
       await setTimeout(80)
