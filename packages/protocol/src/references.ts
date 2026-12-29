@@ -436,20 +436,23 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
       result(item, [key, i])
     }
   }
-  const titles = new Set<string>()
-  for (const [i, decision] of run.decisions.entries()) {
-    if (!run.earlier) fail(['decisions', i], 'A decision refers to an earlier run')
-    unique(titles, decision.title, ['decisions', i, 'title'])
-  }
+  if (!run.earlier && run.decisions.length) fail(['decisions'], 'A decision refers to an earlier run')
+  // A later repair can give a different check the same title. Each link needs its own decision.
+  const decisions = Map.groupBy(run.decisions, d => d.title)
   const accepted = new Set<string>()
   for (const [i, item] of (run.accepted ?? []).entries()) {
     const path = ['accepted', i]
     subject(item, path)
     unique(accepted, item.check, [...path, 'check'])
-    if (!titles.delete(item.title) || checks.get(item.check)?.check.given) fail(path, 'Expected a decision for this effect')
+    if (!decisions.get(item.title)?.pop() || checks.get(item.check)?.check.given) fail(path, 'Expected a decision for this effect')
     if (earlier && ![...earlier.accepted ?? [], ...earlier.cases.filter(c => c.answer === 'broken')].some(c =>
       c.expectation === item.expectation && c.check === item.check && c.title === item.title)) {
       fail(path, 'The decision belongs to a different finding')
+    }
+  }
+  for (const [title, unlinked] of decisions) {
+    if (unlinked.length && (unlinked.length > 1 || run.accepted?.some(a => a.title === title))) {
+      fail(['decisions'], 'Expected a distinct check for each decision about “' + title + '”')
     }
   }
   if (run.answer === 'broken' && startup?.answer !== 'broken' && !run.errors?.length && !run.cases.some(c => c.answer === 'broken')) {

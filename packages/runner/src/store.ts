@@ -57,10 +57,9 @@ function matchDecisions(asked: Asked, earlier: Run) {
   }
   const accepted = [...earlier.accepted ?? []]
   for (const { title } of asked.decisions) {
-    if (earlier.decisions.some(d => d.title === title)) throw new CannotBegin(`There is already a decision for “${title}”.`)
     const found = earlier.cases.filter(c => c.answer === 'broken' && c.title === title)
     const [item] = found
-    if (found.length !== 1 || !item?.check) {
+    if (found.length !== 1 || !item?.check || accepted.some(a => a.check === item.check)) {
       throw new CannotBegin(`“${title}” must name exactly one broken check in run ${earlier.id}.`)
     }
     accepted.push({ expectation: item.expectation, check: item.check, title })

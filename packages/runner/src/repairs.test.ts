@@ -174,6 +174,37 @@ test('two repairs use three separate comparisons and only the accepted check sta
   }
 })
 
+test('different checks can receive separate decisions with the same title on successive repairs', async () => {
+  await using app = await panel()
+  const first = await app.start()
+  const initial = result(first)
+  for (const room of ['hall', 'attic', 'office']) {
+    const r = lamp(room)
+    record(initial, r)
+    initial.cases.push(play(initial, r, room !== 'hall'))
+  }
+  await first.finish({ ...initial, answer: 'broken' })
+
+  const second = await app.start({ earlier: 'runs/1', decisions: [decision] })
+  const fix = await restore(second, signal)
+  const partial = result(second)
+  await replaySaved(fix, async ({ recording }) => [play(partial, recording, recording.expectation !== 'attic')])
+  await second.finish({ ...partial, ...fix.saved, answer: 'broken' })
+
+  const attic = { title: decision.title, words: 'The attic light stays off while the door is shut.' }
+  const third = await app.start({ earlier: 'runs/2', decisions: [attic] })
+  const next = await restore(third, signal)
+  const last = result(third)
+  await replaySaved(next, async ({ recording }) => [play(last, recording, false)])
+  await third.finish({ ...last, ...next.saved, answer: 'broken' })
+  const saved = await loadRun(third.folder)
+  expect(saved.decisions).toEqual([decision, attic])
+  expect(saved.accepted?.map(a => a.check)).toEqual(['hall', 'attic'])
+  expect(saved.cases).toMatchObject([{ check: 'office', answer: 'broken' }])
+  expect(render(saved)).toContain(attic.words)
+  expect(render(saved)).toContain(decision.words.trim())
+})
+
 test('a decision needs one exact earlier finding, and the repair needs the original request and build', async () => {
   await using app = await panel()
   const first = await app.start()
