@@ -34,10 +34,12 @@ function* variants({ recording, trace, tried }: Options) {
     if (tried.has(key)) continue
     tried.add(key)
 
-    // Keep the named result, new key and deciding step bound to the first submission.
-    const { deciding, result, ...submit } = step
-    if (submit.do === 'click') delete submit.makes
-    const { as, tab } = submit
+    // Back can restore the fields without restoring keyboard focus.
+    const { as, tab, dialog } = step
+    const target = step.do === 'click'
+      ? { role: step.role, name: step.name, in: step.in }
+      : { role: 'button', name: button }
+    const submit: Step = { as, tab, do: 'click', ...target, dialog }
     const choices: Step[][] = [[{ as, tab, do: 'back' }, submit], [{ as, tab, do: 'reload' }], [submit]]
     for (const added of choices) {
       const steps = original.steps.toSpliced(number, 0, ...added)

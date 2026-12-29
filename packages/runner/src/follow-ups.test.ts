@@ -144,7 +144,7 @@ test('a second deliberate creation is a lead and keeps the original receipt and 
 })
 
 test('one run tries each source page, button and outcome once across concurrent cases', async () => {
-  const enter = { ...editor, do: 'press', key: 'Enter', result: 'sent' } satisfies Step
+  const enter = { ...editor, do: 'press', key: 'Enter', result: 'sent', dialog: 'accept' } satisfies Step
   const other = { ...send, name: 'Send' }
   const recording = Recording.parse({
     ...schedule, control: undefined,
@@ -167,8 +167,9 @@ test('one run tries each source page, button and outcome once across concurrent 
   const [leads, sameRun] = await Promise.all([followUps(options), followUps({ ...options, trace: { ...trace, id: 'another' } })])
   expect(sameRun).toEqual([])
   expect(leads.map(l => l.afterStep)).toEqual([2, 2, 2, 4, 4, 4, 5, 5, 5, 7, 7, 7])
-  expect(played[3]).toEqual(recording.steps.toSpliced(4, 0,
-    { ...editor, do: 'back' }, { ...editor, do: 'press', key: 'Enter' }))
+  const submit = { ...editor, do: 'click', role: 'button', name: 'Save', dialog: 'accept' } satisfies Step
+  expect(played[3]).toEqual(recording.steps.toSpliced(4, 0, { ...editor, do: 'back' }, submit))
+  expect(played[5]).toEqual(recording.steps.toSpliced(4, 0, submit))
   expect(played).toHaveLength(12)
   await followUps({ ...options, tried: new Set() })
   expect(played).toHaveLength(24)
