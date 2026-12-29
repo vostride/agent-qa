@@ -72,10 +72,10 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
     return save(kind + '-' + ++files + '.png', bytes)
   }
 
-  async function accessibility(who: Person, { as, tab }: { as: string, tab?: string }, path: string, reading = false) {
+  async function accessibility(who: Person, { as, tab }: { as: string, tab?: string }, path: string, onlyOnNavigation = false) {
     const page = await tabFor(who, tab)
     const visits = page.visits()
-    if (reading && scanned.get(page) === visits) return
+    if (onlyOnNavigation && scanned.get(page) === visits) return
     const { scan: result, picture } = await scan(who, { as, tab, path, signal })
     scanned.set(page, visits)
     if (picture) result.kept = [await save('accessibility-' + ++files + '.png', picture)]
@@ -277,7 +277,8 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
         id, attempt, build, expectation, check, person: reading.as, place, record, field: fields(reading),
         ...selection, blockedBy, after: view && pageState(view),
         kept: view ? [...kept ?? [], await picture(who, reading.tab, 'reading')] : kept,
-        scan: view && await accessibility(who, reading, view.path, true),
+        // Reading a file clicks a link, which can update the page without navigating.
+        scan: view && await accessibility(who, reading, view.path, !('file' in reading)),
       }
     },
     async close() {

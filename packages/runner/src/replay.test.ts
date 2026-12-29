@@ -27,7 +27,8 @@ createServer((request, reply) => {
   if (path === '/delivery') return reply.end(JSON.stringify(changed ? 'Pickup' : 'Courier'))
 
   const cover = changed && path === '/locked' ? '<aside style="position:fixed;inset:0">Closed</aside>' : ''
-  const link = changed && path === '/missing' ? '' : '<a href="/receipt">Get</a>'
+  const fade = changed && path === '/copies' ? ' onclick="this.style.color=\'#bbb\'"' : ''
+  const link = changed && path === '/missing' ? '' : '<a href="/receipt"' + fade + '>Get</a>'
   const colour = changed && path === '/hours' ? '#bbb' : '#111'
   if (!changed && path === '/unavailable') reply.statusCode = 404
   const label = changed ? '<button onclick="document.getElementById(\'label\').textContent=\'Printing\'">Label</button>' : ''
@@ -161,6 +162,22 @@ test('simultaneous page readings keep independent scans and apply the requested 
     expect(finding.before).toBe(run.readings.find(r => r.build === 'before')!.scan!.id)
     expect(finding.picture).toBe('files/' + after.attempt.id + '/' + after.scan!.kept![0])
   }
+})
+
+test('downloading a receipt can change the contrast without opening a new page', async () => {
+  await using app = await parcels()
+  const copies = example('items', {
+    ifBroken: 'The coat is missing', steps: [open('/copies'), print],
+    readings: receipt.recording.readings, checks: [{ id: 'coat', reading: 'receipt', says: 'Coat' }],
+  })
+  const { run, report } = await app.check({ cases: [copies], accessibility: 'error' })
+  expect(run.cases).toMatchObject([{ answer: 'works' }])
+  expect(run.answer).toBe('broken')
+  expect(run.errors).toMatchObject([{
+    scan: run.readings.find(r => r.build === 'after')!.scan!.id,
+    before: run.readings.find(r => r.build === 'before')!.scan!.id,
+  }])
+  expect(report).toContain('Text is too pale — “Get”')
 })
 
 function api(id: 'retry' | 'total' | 'rate' | 'delivery', field: 'body' | 'status', equals: string) {
