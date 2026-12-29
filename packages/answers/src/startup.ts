@@ -1,11 +1,9 @@
 import type { Build, Cause, Probe, Stop } from '@vostride/protocol/base'
+import type { Startup } from '@vostride/protocol/facts'
 
-type Open = { reason: 'does not fit' | 'does not start' | 'needs internet' | 'not settled'; details: string; remedy: string }
+export type { Startup }
 
-export type Startup =
-  | { answer: 'works' }
-  | { answer: 'broken'; title: string; details: string; restsOn: string[]; before: string[]; failed: number; tried: number }
-  | ({ answer: 'could not check'; title: string; restsOn: string[] } & Open)
+type Open = Pick<Extract<Startup, { answer: 'could not check' }>, 'reason' | 'details' | 'remedy'>
 
 const trouble: Partial<Record<Cause, Open>> = {
   dependency: {

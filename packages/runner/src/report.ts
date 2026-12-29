@@ -45,7 +45,7 @@ function printed(stops: Stop[], label = 'Last lines') {
     .toArray()
 }
 
-function whatStarted({ startup, probes, id }: Run) {
+function whatStarted({ startup, probes = [], id }: Run) {
   if (!startup) return []
   if (startup.answer === 'works') return entry('works', 'Both builds start', [])
   const stops = probes.flatMap(({ stop }) => (stop && startup.restsOn.includes(stop.id) ? stop : []))

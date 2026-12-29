@@ -7,9 +7,9 @@ import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
 import { setTimeout } from 'node:timers/promises'
 import { describe, expect, test } from 'vitest'
+import { parseRun } from '@vostride/protocol/facts'
 import { render } from './report.ts'
 import { verify } from './run.ts'
-import type { Run } from './store.ts'
 
 const starts = `
 import { createServer } from 'node:http'
@@ -58,7 +58,7 @@ function command(folder: string, env = process.env) {
   return { child, ended: end() }
 }
 
-const saved = async (folder: string, id = 1): Promise<Run> => JSON.parse(await readFile(join(folder, `runs/${id}/run.json`), 'utf8'))
+const saved = async (folder: string, id = 1) => parseRun(await readFile(join(folder, `runs/${id}/run.json`), 'utf8'))
 const containers = (folder: string, id = 1) => execFileSync('docker', ['ps', '--all', '--quiet', '--filter', `label=vostride.run=${folder}/runs/${id}`], { encoding: 'utf8' })
 
 describe.concurrent('pnpm verify', () => {
@@ -143,7 +143,7 @@ describe.concurrent('pnpm verify', () => {
     const { output, exitCode } = await command(folder.path, env).ended
     expect(exitCode).toBe(2)
     expect(output).toContain('works   Both builds start\n')
-    const { probes } = await saved(folder.path)
+    const { probes = [] } = await saved(folder.path)
     expect(probes.map(({ stop }) => stop?.cause)).toEqual([undefined, 'docker', undefined, undefined])
     expect(probes[1]!.stop!.lastLines).toEqual(['Error response from daemon: too busy'])
   })
@@ -158,7 +158,7 @@ describe.concurrent('pnpm verify', () => {
     expect(exitCode).toBe(2)
     expect(output).toContain('Docker could not run it.')
     expect(output).toContain('Error response from daemon: too busy')
-    const { probes } = await saved(folder.path)
+    const { probes = [] } = await saved(folder.path)
     expect(probes.map(({ stop }) => stop?.cause)).toEqual([undefined, 'docker', undefined, 'docker'])
     expect(containers(folder.path)).toBe('')
   })
@@ -211,7 +211,7 @@ describe.concurrent('pnpm verify', () => {
     const { output, exitCode } = await ended
     expect(exitCode).toBe(2)
     expect(output).toMatch(/^COULD NOT CHECK .*\n\nopen {4}Whether both builds start\n/)
-    expect(await saved(folder.path)).toMatchObject({ answer: 'could not check', gaps: [{ reason: 'stopped' }] })
+    expect(await saved(folder.path)).toMatchObject({ answer: 'could not check', stop: 'stopped', gaps: [{ reason: 'stopped' }] })
     expect(containers(folder.path)).toBe('')
     return output
   }
@@ -240,7 +240,7 @@ describe.concurrent('pnpm verify', () => {
       clock: { elapsedMs: () => 600_000, signal: clock.signal },
       say: () => clock.abort(new DOMException('', 'TimeoutError')),
     })
-    expect(run).toMatchObject({ answer: 'could not check', elapsedMs: 600_000, gaps: [{ reason: 'out of time' }] })
+    expect(run).toMatchObject({ answer: 'could not check', stop: 'out of time', elapsedMs: 600_000, gaps: [{ reason: 'out of time' }] })
     expect(render(run)).toContain('Everything it did: runs/1 · 10 min 0 s')
     expect(containers(folder.path)).toBe('')
   })

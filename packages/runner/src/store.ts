@@ -1,28 +1,10 @@
 import { hash } from 'node:crypto'
 import { chmod, constants, copyFile, mkdir, readdir, readFile, readlink, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { basename, isAbsolute, join, sep } from 'node:path'
-import type { Startup } from '@vostride/answers/startup'
-import type { Answer, Probe } from '@vostride/protocol/base'
+import { Run } from '@vostride/protocol/facts'
 import { CannotBegin } from './cannot-begin.ts'
 
-export type Gap = { reason: string; details: string; untried: string[]; remedy: string }
-type Snapshot = { folder: string; hash: string }
-
-export type Run = {
-  version: 1
-  id: string
-  input: string
-  title: string
-  message: string
-  builds: { before: Snapshot; after: Snapshot }
-  image: string
-  answer: Answer
-  elapsedMs: number
-  probes: Probe[]
-  startup?: Startup
-  gaps: Gap[]
-  omissions: string[]
-}
+export type { Gap, Run } from '@vostride/protocol/facts'
 
 type Tree = { folders: string[]; files: string[]; links: string[] }
 
@@ -113,8 +95,8 @@ export async function startRun(root: string, input: string, builds: { before: st
   const trees = { before: await list(before, runs), after: await list(after, runs) }
 
   const folder = await reserve(runs)
-  const snapshot = async (from: string, name: 'before' | 'after') => ({
-    folder: `builds/${name}`,
+  const snapshot = async <Name extends 'before' | 'after'>(from: string, name: Name) => ({
+    folder: `builds/${name}` as const,
     hash: await copy(from, join(folder, 'builds', name), trees[name], signal),
   })
   try {
@@ -125,7 +107,7 @@ export async function startRun(root: string, input: string, builds: { before: st
       builds: { before: await snapshot(before, 'before'), after: await snapshot(after, 'after') },
       async finish(run: Run) {
         const part = join(folder, 'run.json.part')
-        await writeFile(part, `${JSON.stringify(run, null, 2)}\n`)
+        await writeFile(part, `${JSON.stringify(Run.parse(run), null, 2)}\n`)
         await rename(part, join(folder, 'run.json'))
       },
     }
