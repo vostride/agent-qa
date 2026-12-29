@@ -13,45 +13,33 @@ export function focused() {
 }
 
 // A click can fail validation. A key handler can submit a different button than the default.
-export function watchForm(origin: Element, javaScript: boolean) {
-  type Submission = { box?: string, earlier: string[] }
+export function watchForm(origin: Element, submitted?: (box?: string) => void) {
   function box(button?: Element | null) {
     if (!button) return
     const { x, y, width, height } = button.getBoundingClientRect()
     return [x, y, width, height].map(Math.round).join()
   }
   const root = origin.getRootNode() as Document | ShadowRoot
-  if (!javaScript) {
+  if (!submitted) {
     // Page listeners do not run. Only use this button if Chromium observes a form navigation.
     if (!(origin instanceof HTMLButtonElement || origin instanceof HTMLInputElement) || !origin.form) return
     const button = origin.type === 'submit' || origin.type === 'image' ? origin
       : Array.from(root.querySelectorAll('button:default, input:default')).find(b =>
         (b instanceof HTMLButtonElement || b instanceof HTMLInputElement) && b.form === origin.form &&
         (b.type === 'submit' || b.type === 'image'))
-    return { submitted: { box: box(button), earlier: [] } }
+    return { box: box(button) }
   }
-  const { promise, resolve } = Promise.withResolvers<Submission | undefined>()
-  let latest: { box?: string, time: number } | undefined
-  const resources: PerformanceEntry[] = []
-  const requests = new PerformanceObserver(list => resources.push(...list.getEntries()))
-  requests.observe({ type: 'resource' })
-  function submit(event: Event) {
-    if (event instanceof SubmitEvent) latest = { box: box(event.submitter), time: event.timeStamp }
+  // Listen before document handlers can send the request. A shadow form's
+  // submit event stays inside its own root.
+  const target = root instanceof ShadowRoot ? root : globalThis
+  const submit = (event: Event) => {
+    if (event instanceof SubmitEvent) submitted(box(event.submitter))
   }
-  // A handler can cancel one submission and submit a different button. Keep the last one
-  // before navigation and exclude requests started earlier, such as an autosave on blur.
   function stop() {
-    root.removeEventListener('submit', submit, true)
+    target.removeEventListener('submit', submit, true)
     globalThis.removeEventListener('beforeunload', stop, true)
-    resources.push(...requests.takeRecords())
-    requests.disconnect()
-    if (!latest) return resolve(undefined)
-    const { box, time } = latest
-    const earlier = resources.filter(entry => entry.startTime < time && entry instanceof PerformanceResourceTiming &&
-      (entry.initiatorType === 'fetch' || entry.initiatorType === 'xmlhttprequest')).map(entry => entry.name)
-    resolve({ box, earlier })
   }
-  root.addEventListener('submit', submit, true)
+  target.addEventListener('submit', submit, true)
   globalThis.addEventListener('beforeunload', stop, true)
-  return { submitted: promise, stop }
+  return { stop }
 }

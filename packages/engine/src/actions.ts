@@ -50,31 +50,27 @@ function events(page: Page, declared?: 'accept' | 'dismiss') {
 async function submission(tab: Tab, view: Look, element: ElementHandle<Element>,
   handles: AsyncDisposableStack, network: ReturnType<typeof activity>) {
   const prior = tab.submissions()
-  const observer = handles.use(await element.evaluateHandle(watchForm, tab.javaScript))
-  // Start reading the submitter now. A native form can replace the document before the input returns.
-  const submitted = ifPresent(observer.evaluate(state => state?.submitted))
-  async function stop() { await ifPresent(observer.evaluate(state => state?.stop?.())) }
-  handles.defer(stop)
+  let box: string | undefined
+  let earlier = 0
+  // Count requests at the last submit event. A draft saved on blur can use the
+  // same URL and never appear in resource timings if the page ignores the body.
+  function submitted(button?: string) {
+    box = button
+    earlier = network.requests.size
+  }
+  const observer = handles.use(await element.evaluateHandle(watchForm,
+    tab.javaScript ? submitted : undefined, { exposeFunctions: true }))
+  if (!tab.javaScript) box = await observer.evaluate(state => state?.box)
+  else handles.defer(async () => { await ifPresent(observer.evaluate(state => state?.stop?.())) })
   return async (): Promise<Form> => {
-    await stop()
-    const submission = await submitted
-    if (!submission?.box) return
-    const { box, earlier } = submission
+    if (!box) return
     const buttons = all(view.tree).filter(n => n.role === 'button' && boxes.get(n) === box).toArray()
     const button = buttons.length === 1 ? buttons[0]!.name : ''
     if (!button.trim()) return
     const native = tab.submissions() === prior + 1
     if (!native && !tab.javaScript) return
-    const replies = network.requests.keys().filter(request => {
-      if (request.redirectedFrom() || request.isNavigationRequest() !== native) return false
-      if (native) return true
-      // A check or autosave can use the same URL as the submission. Match each earlier
-      // resource once, in request order, before discarding reads.
-      const index = earlier.indexOf(request.url())
-      if (index === -1) return isWrite(request)
-      earlier.splice(index, 1)
-      return false
-    }).toArray()
+    const replies = network.requests.keys().drop(native ? 0 : earlier).filter(request => !request.redirectedFrom() &&
+      (native ? request.isNavigationRequest() : !request.isNavigationRequest() && isWrite(request))).toArray()
     if (replies.length !== 1) return
     let request = replies[0]!
     for (let next = request.redirectedTo(); next && next.method() === request.method(); next = request.redirectedTo()) {

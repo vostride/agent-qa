@@ -429,28 +429,38 @@ test('checking availability alone does not confirm a reservation', async () => {
   expect(result).not.toHaveProperty('form')
 })
 
-test.each(['HEAD', 'PATCH'])('a %s on blur cannot hide a submission to the same address', async method => {
+test.each([
+  { method: 'HEAD', submit: true },
+  { method: 'PATCH', submit: true },
+  { method: 'PATCH', submit: false },
+])('a $method on blur is separate from a form at the same address (submitted: $submit)', async ({ method, submit }) => {
   const calls: string[] = []
   await using app = await site((path, response, request) => {
     if (path === '/room') {
       calls.push(request.method!)
-      response.writeHead(request.method === 'POST' ? 409 : 200).end()
+      if (request.method === 'POST') response.writeHead(409).end()
+      else response.writeHead(200, { 'Cache-Control': 'no-store' }).end('Draft saved')
     } else response.end(`<form>
-      <input aria-label="Name" onblur="fetch('/room', { method: '${method}' })">
+      <input aria-label="Name" onblur="window.draft = fetch('/room', { method: '${method}' })">
       <button>Reserve</button></form>
       <script>
-        document.onsubmit = event => {
+        document.addEventListener('submit', event => {
           event.preventDefault()
-          fetch('/room', { method: 'POST' })
-        }
+          if (${submit}) fetch('/room', { method: 'POST' })
+        }, true)
       </script>`)
   })
   await using client = await person(browser, app.settings)
   await client.open('/edit')
   await done(client, { as, do: 'type', role: 'textbox', name: 'Name', text: 'Kim' })
   const { result } = await done(client, button)
-  expect(calls.toSorted()).toEqual([method, 'POST'])
-  expect(result).toMatchObject({ form: { path: '/edit', button: 'Reserve', outcome: 'refused' } })
+  if (submit) {
+    expect(calls.toSorted()).toEqual([method, 'POST'])
+    expect(result).toMatchObject({ form: { path: '/edit', button: 'Reserve', outcome: 'refused' } })
+  } else {
+    expect(calls).toEqual([method])
+    expect(result).not.toHaveProperty('form')
+  }
 })
 
 test.each(['GET', 'HEAD', 'POST'])('aborting an unanswered %s leaves only a write uncertain', async method => {
