@@ -43,7 +43,7 @@ const time = 'packages/runner/src/clock.ts'
 const talk = 'packages/protocol/src/talk.ts'
 const pageFolder = 'packages/engine/src/page/'
 const clock = 'Read the time in runner/src/clock.ts and pass it in.'
-const output = 'Send results through the protocol. Direct console output can interrupt messages on stdout.'
+const output = 'Return the result or send it through the protocol. Direct console output can interrupt messages on stdout.'
 const pure = 'Pass the data in. Comparisons and protocol data must work without a clock, I/O or Node.'
 const inBrowser = 'Page code runs in the browser without Node.'
 
@@ -53,8 +53,9 @@ function importProblem(file, source) {
   const test = /\.test\.[^.]+$/.test(file)
   if (source.startsWith('./') || source.startsWith('../')) {
     const target = join(dirname(file), source)
-    if (pkg && !target.startsWith(`packages/${pkg}/src/`)) return 'Import other packages by name, such as @vostride/protocol/base.'
-    if (!source.endsWith('.ts')) return 'Include the .ts extension of the source file. Node runs it directly.'
+    const near = target.startsWith(`packages/${pkg}/src/`) || (test && target.startsWith('tests/'))
+    if (pkg && !near) return 'Import other packages by name, such as @vostride/protocol/base.'
+    if (!/\.(ts|json)$/.test(source)) return 'Include the .ts extension of the source file. Node runs it directly.'
     if (pkg === 'protocol' && !test && target === talk) return pure
     return
   }
@@ -63,7 +64,7 @@ function importProblem(file, source) {
     if (file === talk && /^node:(stream|events|string_decoder)(\/|$)/.test(source)) return
     if (pkg === 'answers' || (pkg === 'protocol' && !test)) return `${pkg} cannot import ${source}. ${pure}`
     if (file.startsWith(pageFolder) && !test) return inBrowser
-    if (['worker', 'session'].includes(pkg) && source === 'node:console') return output
+    if (['engine', 'session', 'worker'].includes(pkg) && source === 'node:console') return output
     if (file !== time && source === 'node:perf_hooks') return clock
     return
   }
@@ -157,7 +158,8 @@ export default [
     },
   },
   {
-    files: ['packages/{worker,session}/src/**'],
+    // Engine code runs in the worker process, and talk.ts in the worker and the session
+    files: ['packages/{engine,session,worker}/src/**', talk],
     rules: {
       'no-restricted-globals': restrict(outsidePage, outsideClock, [['console'], output]),
       'no-restricted-syntax': ['error', ...clockSyntax, stdout],
