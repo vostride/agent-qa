@@ -323,6 +323,64 @@ test('a stop keeps the intermittent failure, the unmeasured promise and the miss
   await third.finish({ ...last, ...next.saved })
 })
 
+test('one failure in five supplies a control build but cannot confirm a later failure', async () => {
+  await using app = await panel()
+  const stopped = await app.start()
+  const start = result(stopped)
+  const recording = lamp('desk')
+  record(start, recording)
+  const expectation = start.expectations[0]!
+  expectation.writtenBy = 'session'
+  observe(start, recording, 'desk', 'first', null)
+  start.stop = 'stopped'
+  start.cases = assess({ expectation, recording }, start).cases
+  expect(start.cases).toMatchObject([{ answer: 'could not check', failed: 1, tried: 1 }])
+  await stopped.finish(start)
+
+  const first = await app.start({ earlier: 'runs/1' })
+  const resumed = await restore(first, signal)
+  const initial = result(first)
+  for (let i = 0; i < 5; i++) {
+    observe(initial, recording, 'desk', i ? 'again' : 'first', i !== 1)
+    observe(initial, recording, 'desk', 'before', true)
+  }
+  await replaySaved(resumed, async input => assess(input, initial).cases)
+  expect(resumed.saved.cases).toMatchObject([{ answer: 'could not check', failed: 1, tried: 5 }])
+  await first.finish({ ...initial, ...resumed.saved })
+
+  await writeFile(join(app.after, 'app.js'), 'fixed\n')
+  const second = await app.start({ earlier: 'runs/2' })
+  const fix = await restore(second, signal)
+  const current = result(second)
+  const controls: string[] = []
+  await replaySaved(fix, async input => {
+    play(current, input.recording, true)
+    for (const trial of assess(input, current).next) {
+      if ('purpose' in trial && trial.purpose === 'control' && trial.failing) {
+        controls.push(trial.failing)
+        observe(current, input.recording, 'desk', 'control', false, trial.failing)
+      }
+    }
+    return assess(input, current).cases
+  })
+  const hash = first.builds.after.hash
+  expect(controls).toEqual(Array.from({ length: 5 }, () => hash))
+  await second.finish({ ...current, ...fix.saved })
+  await rm(first.folder, { recursive: true })
+  expect((await loadRun(second.folder)).cases).toMatchObject([{
+    answer: 'works', previous: { answer: 'could not check', actual: false, failed: 1, tried: 5, failing: hash },
+  }])
+
+  const third = await app.start({ earlier: 'runs/3' })
+  const next = await restore(third, signal)
+  const last = result(third)
+  await replaySaved(next, async input => {
+    play(last, input.recording, false)
+    return assess(input, last).cases
+  })
+  expect(next.saved.cases[0]?.next).toEqual([{ ask: 'second look' }])
+})
+
 test('a crash never confirms a different failure on the same recording', async () => {
   await using app = await panel()
   const first = await app.start()

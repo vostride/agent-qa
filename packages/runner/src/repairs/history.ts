@@ -1,5 +1,5 @@
 import type { Expectation, Recording } from '@vostride/protocol/cases'
-import type { Case, Reading, Run, SavedSource } from '@vostride/protocol/facts'
+import { failingBuild, type Case, type Reading, type Run, type SavedSource } from '@vostride/protocol/facts'
 import { pageText } from '../sources.ts'
 
 type Previous = NonNullable<Case['previous']>
@@ -57,8 +57,8 @@ export function citedPages(earlier: Run, entries: Expectation[]) {
 // to the new run's trials could confirm a different failure or count towards coverage.
 function history(run: Run, readings: Map<string, Reading>, item: Case, check: string): Previous {
   const { answer, previous, failing } = item
-  const prior: Previous = { run: run.id, answer, failing: failing?.hash }
-  if (answer !== 'broken' && previous && (failing || previous.failed)) {
+  const prior: Previous = { run: run.id, answer, failing: failingBuild(run, item)?.hash }
+  if (answer !== 'broken' && previous && (failing || (!item.failed && previous.failed))) {
     return { ...previous, ...prior }
   }
   if (!item.failed) return prior

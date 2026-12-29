@@ -213,6 +213,13 @@ const run = z.strictObject({
 export type Run = z.infer<typeof run>
 export const Run = run.superRefine(checkReferences)
 
+// A single failure among passes is not a verdict. A repair still needs
+// the build that showed it to test whether the recording is reliable.
+export function failingBuild(run: Run, item: Case) {
+  if (item.failing) return item.failing
+  if (item.answer === 'could not check' && item.failed === 1 && item.tried! > 1) return run.builds.after
+}
+
 // When copying a case forward, compare with the actual prior case. Once copied,
 // the stored run and its files stand on their own.
 export function parseRun(text: string, earlier?: Run): Run {
@@ -237,11 +244,12 @@ export function parseRun(text: string, earlier?: Run): Run {
         check = replaced.get(check)
         if (check || previous) source = find(check)
       }
-      if (!previous && !source?.failing) continue
+      const hash = source && failingBuild(earlier, source)?.hash
+      if (!previous && !hash) continue
       if (!source || !previous || previous.run !== earlier.id || previous.answer !== source.answer) {
         ctx.addIssue({ code: 'custom', path: ['cases', i, 'previous'], message: 'Expected the same check from the preceding run' })
-      } else if ((item.answer !== 'broken' && item.failing?.hash !== source.failing?.hash) ||
-        (previous.failing && previous.failing !== source.failing?.hash)) {
+      } else if ((item.answer !== 'broken' && item.failing?.hash !== hash) ||
+        (previous.failing && previous.failing !== hash)) {
         ctx.addIssue({ code: 'custom', path: ['cases', i, 'failing'], message: 'This case failed on a different build' })
       }
     }

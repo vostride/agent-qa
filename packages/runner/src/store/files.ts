@@ -1,7 +1,7 @@
 import { createHash, hash } from 'node:crypto'
 import { chmod, constants, lstat, mkdir, open, readdir, readlink, realpath, rm, symlink } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import type { Run, Snapshot } from '@vostride/protocol/facts'
+import { failingBuild, type Run, type Snapshot } from '@vostride/protocol/facts'
 import { CannotBegin } from '../cannot-begin.ts'
 
 export async function directory(path: string) {
@@ -112,7 +112,9 @@ export async function snapshot(from: string, tree: Awaited<ReturnType<typeof lis
 
 export function failingBuilds(run: Run) {
   const snapshots = new Map<string, Snapshot>()
-  for (const { failing, previous } of Iterator.concat(run.cases, run.oldBugs)) {
+  for (const item of Iterator.concat(run.cases, run.oldBugs)) {
+    const failing = failingBuild(run, item)
+    const { previous } = item
     if (failing) snapshots.set(failing.folder, failing)
     if (previous?.failing) {
       const folder = 'builds/failing/' + previous.failing
