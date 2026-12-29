@@ -232,6 +232,15 @@ describe.concurrent('a private session process', () => {
     await expect(session).rejects.toMatchObject({ name: 'TimeoutError' })
   })
 
+  test.each([
+    ['23', 'process.exit(23)'],
+    ['SIGTERM', "process.kill(process.pid, 'SIGTERM')"],
+  ])('reports %s when the child exits without answering', async (status, exit) => {
+    await using child = await script(`await run(async () => { ${exit} })`)
+    const session = startSession({ job: discovery, entry: child.entry, signal })
+    await expect(session).rejects.toMatchObject({ code: codes.closed, message: `Session ended with ${status}` })
+  })
+
   test('child death stops the pending tool even when its model keeps stdout open', async () => {
     await using child = await script(`
       await run(async (_, call) => {
@@ -257,7 +266,7 @@ describe.concurrent('a private session process', () => {
         }
       },
     })
-    await expect(session).rejects.toMatchObject({ code: codes.closed })
+    await expect(session).rejects.toMatchObject({ code: codes.closed, message: 'Session ended with SIGKILL' })
     expect(stopped).toBe(true)
     expect(model).toBeGreaterThan(0)
     expect(() => process.kill(model, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
