@@ -429,6 +429,30 @@ test('checking availability alone does not confirm a reservation', async () => {
   expect(result).not.toHaveProperty('form')
 })
 
+test.each(['HEAD', 'PATCH'])('a %s on blur cannot hide a submission to the same address', async method => {
+  const calls: string[] = []
+  await using app = await site((path, response, request) => {
+    if (path === '/room') {
+      calls.push(request.method!)
+      response.writeHead(request.method === 'POST' ? 409 : 200).end()
+    } else response.end(`<form>
+      <input aria-label="Name" onblur="fetch('/room', { method: '${method}' })">
+      <button>Reserve</button></form>
+      <script>
+        document.onsubmit = event => {
+          event.preventDefault()
+          fetch('/room', { method: 'POST' })
+        }
+      </script>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/edit')
+  await done(client, { as, do: 'type', role: 'textbox', name: 'Name', text: 'Kim' })
+  const { result } = await done(client, button)
+  expect(calls.toSorted()).toEqual([method, 'POST'])
+  expect(result).toMatchObject({ form: { path: '/edit', button: 'Reserve', outcome: 'refused' } })
+})
+
 test.each(['GET', 'HEAD', 'POST'])('aborting an unanswered %s leaves only a write uncertain', async method => {
   const received = Promise.withResolvers<void>()
   const calls: string[] = []

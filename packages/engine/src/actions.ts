@@ -64,9 +64,16 @@ async function submission(tab: Tab, view: Look, element: ElementHandle<Element>,
     if (!button.trim()) return
     const native = tab.submissions() === prior + 1
     if (!native && !tab.javaScript) return
-    const replies = network.requests.keys().filter(request => !request.redirectedFrom() &&
-      (native ? request.isNavigationRequest()
-        : !request.isNavigationRequest() && isWrite(request) && !earlier.includes(request.url()))).toArray()
+    const replies = network.requests.keys().filter(request => {
+      if (request.redirectedFrom() || request.isNavigationRequest() !== native) return false
+      if (native) return true
+      // A check or autosave can use the same URL as the submission. Match each earlier
+      // resource once, in request order, before discarding reads.
+      const index = earlier.indexOf(request.url())
+      if (index === -1) return isWrite(request)
+      earlier.splice(index, 1)
+      return false
+    }).toArray()
     if (replies.length !== 1) return
     let request = replies[0]!
     for (let next = request.redirectedTo(); next && next.method() === request.method(); next = request.redirectedTo()) {
