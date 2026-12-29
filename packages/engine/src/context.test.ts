@@ -204,9 +204,13 @@ test('no direct, background or redirected request can reach another origin', asy
 })
 
 test('polling does not delay a view and failures belong to the document that saw them', async () => {
+  let pendingPoll: ServerResponse | undefined
   await using site = await listen((url, response) => {
     switch (url.pathname) {
       case '/pulse':
+        // Keep the network busy while leaving connections free for the next page.
+        pendingPoll?.end()
+        pendingPoll = response
         response.writeHead(200).write('still loading')
         break
       case '/broken.js':
