@@ -175,6 +175,31 @@ test('one run tries each source page, button and outcome once across concurrent 
   expect(played).toHaveLength(24)
 })
 
+test('after Enter, a name read from the page is never expanded a second time', async () => {
+  const recording = Recording.parse({
+    ...schedule, control: undefined, values: { room: { startData: 'Studio' } },
+    steps: [open, { ...editor, do: 'press', key: 'Enter' }, schedule.steps.at(-1)],
+  })
+  for (const button of ['Save {room}', 'Save {guest.name}', '{button.literal} {room}']) {
+    const trace = replay(recording)
+    trace.steps[1]!.result = { outcome: 'done', form: { ...refused, button } }
+    const clicked: string[] = []
+    await followUps({
+      ...held(), recording, trace,
+      async play(look) {
+        const variant = Recording.parse(look.recording)
+        const params = bindings(variant, { Studio: '17' })
+        for (const step of variant.steps) {
+          const action = params.step(step)
+          if (action.do === 'click') clicked.push(action.name)
+        }
+        return observed(look, crypto.randomUUID())
+      },
+    })
+    expect(clicked).toEqual([button, button])
+  }
+})
+
 test('only completed submissions in a held candidate can trigger follow-ups', async () => {
   const options = held()
   const seen = options.trace

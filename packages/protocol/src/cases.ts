@@ -124,6 +124,12 @@ type Place = { as: string, tab?: string }
 const sameTab = (a: Place, b: Place) => a.as === b.as && (a.tab ?? 'main') === (b.tab ?? 'main')
 
 const placeholder = /\{([a-z_][\w-]*)(\.[\w.-]+)?\}/gi
+const literalButton = '{button.literal}'
+
+// Page text can contain placeholders. The prefix cannot be a binding because its only field would be .name.
+export function literalButtonName(text: string) {
+  return text.search(placeholder) < 0 ? text : literalButton + text
+}
 
 function declaredNames({ values, steps }: Pick<Recording, 'values' | 'steps'>) {
   const names = new Set(Object.keys(values ?? {}))
@@ -156,6 +162,10 @@ function variables(recording: Pick<Recording, 'values' | 'steps'>, startData?: R
     }
     if (Array.isArray(value)) return value.map((part) => expand(part, literal))
     if (!value || typeof value !== 'object') return value
+    return expandFields(value, literal)
+  }
+
+  function expandFields(value: object, literal = false) {
     return Object.fromEntries(Object.entries(value).map(([key, part]) =>
       [key, expand(part, literal || key === 'text' || key === 'body')]))
   }
@@ -169,6 +179,10 @@ function variables(recording: Pick<Recording, 'values' | 'steps'>, startData?: R
   return {
     step(step: Step) {
       if (step.do === 'wait' && step.reading) checkFile(step.reading)
+      if (step.do === 'click' && step.name.startsWith(literalButton)) {
+        const { name, ...rest } = step
+        return Step.parse({ ...expandFields(rest), name: name.slice(literalButton.length) })
+      }
       return Step.parse(expand(step))
     },
     read(read: Read) {

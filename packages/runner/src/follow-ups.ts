@@ -1,4 +1,4 @@
-import type { Check, Recording, Step } from '@vostride/protocol/cases'
+import { type Check, literalButtonName, type Recording, type Step } from '@vostride/protocol/cases'
 import type { Reading, Trace } from '@vostride/protocol/facts'
 
 type Look = { recording: Recording, purpose: 'look', build: 'after', signal: AbortSignal }
@@ -38,7 +38,7 @@ function* variants({ recording, trace, tried }: Options) {
     const { as, tab, dialog } = step
     const target = step.do === 'click'
       ? { role: step.role, name: step.name, in: step.in }
-      : { role: 'button', name: button }
+      : { role: 'button', name: literalButtonName(button) }
     const submit: Step = { as, tab, do: 'click', ...target, dialog }
     const choices: Step[][] = [[{ as, tab, do: 'back' }, submit], [{ as, tab, do: 'reload' }], [submit]]
     for (const added of choices) {
