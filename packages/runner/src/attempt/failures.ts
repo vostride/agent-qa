@@ -43,5 +43,6 @@ export async function diagnose(app: App, refused: Refused[], evidence: Evidence)
   }
   if (blocked) return { ...where, kind: 'network', place, details: 'A request outside the app was blocked.' }
   if (blank) return { ...where, kind: 'empty page', place, scriptErrors: blank, details: 'The page was empty after a script failed.' }
-  if (unreachable) return { ...where, kind: 'host', place, details: 'The connection failed but the app still answered.' }
+  // An open tab remembers a missed poll even after a restart. Keep it on the page without discarding a completed action.
+  if (unreachable && evidence.incomplete) return { ...where, kind: 'host', place, details: 'The connection failed but the app still answered.' }
 }

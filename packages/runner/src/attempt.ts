@@ -1,7 +1,8 @@
+import { addAbortListener } from 'node:events'
 import type { Build, Stop } from '@vostride/protocol/base'
 import { recordingFor, type Check, type Read, type Recording, type Step } from '@vostride/protocol/cases'
 import type { Failure, Observation, PlayedStep, Reading, Reason, Scan, Seed, StepResult, Trace } from '@vostride/protocol/facts'
-import { TalkError, type Peer } from '@vostride/protocol/talk'
+import { codes, TalkError, type Peer } from '@vostride/protocol/talk'
 import { begin, end, look, read, step, type LookParams, type Trial } from '@vostride/protocol/worker'
 import { diagnose } from './attempt/failures.ts'
 import { matches, sequence } from './attempt/sequence.ts'
@@ -22,7 +23,9 @@ type Options = {
 class WrongReply extends Error {}
 
 export async function openAttempt(options: Options) {
-  const { run, image, seed, worker, signal, build, purpose, control, failing, recording } = options
+  const { run, image, seed, worker, build, purpose, control, failing, recording } = options
+  const cancel = new AbortController()
+  const signal = AbortSignal.any([options.signal, cancel.signal])
   const { recipe } = run.asked
   const id = 'a' + crypto.randomUUID()
   const attempt: Trial = { id, purpose, control }
@@ -52,14 +55,19 @@ export async function openAttempt(options: Options) {
     await run.add({ kind: 'failure', attempt: id, failure: item })
   }
 
-  function cancelled(active: AbortSignal) {
-    if (active.reason?.name === 'TimeoutError') interrupt('out of time', 'Time ran out during the attempt.')
+  function cancelled() {
+    if (signal.reason?.name === 'TimeoutError') interrupt('out of time', 'Time ran out during the attempt.')
     else interrupt('stopped', 'The attempt was stopped.')
   }
 
-  async function problem(error: unknown, active: AbortSignal) {
-    if (active.aborted) return cancelled(active)
+  async function problem(error: unknown) {
+    if (signal.aborted) return cancelled()
     if (error instanceof ReferenceError) return interrupt('does not fit', error.message)
+    // Opening a page can throw in a healthy worker when the server exits.
+    if (error instanceof TalkError && error.code === codes.failed) {
+      await inspect({ final: true })
+      if (trace.failures?.length) return
+    }
     const child = error instanceof TalkError || error instanceof WrongReply
     await failure({
       id: crypto.randomUUID(), step: lastStep(), kind: child ? 'worker' : 'host',
@@ -130,7 +138,7 @@ export async function openAttempt(options: Options) {
       try {
         await worker.call(end, { attempt: id }, AbortSignal.timeout(5000))
       } catch (error) {
-        if (!trace.reason) await problem(error, signal)
+        if (!trace.reason) await problem(error)
       }
     })
     await worker.call(begin, { attempt, build, address: app.address, folder, people }, signal)
@@ -140,10 +148,10 @@ export async function openAttempt(options: Options) {
     signal.removeEventListener('abort', onAbort)
     try {
       await pending
-      if (!trace.reason && signal.aborted) cancelled(signal)
+      if (!trace.reason && signal.aborted) cancelled()
       if (!trace.reason) await inspect({ final: true })
     } catch (error) {
-      await problem(error, signal)
+      await problem(error)
     } finally {
       await resources.disposeAsync()
     }
@@ -152,19 +160,21 @@ export async function openAttempt(options: Options) {
   const onAbort = () => { void close() }
 
   // Serialize only this attempt. A stopped or cancelled call never hands a later action to the worker.
-  async function order<T>(stop: AbortSignal | undefined, work: (active: AbortSignal) => Promise<T>) {
+  async function order<T>(stop: AbortSignal | undefined, work: () => Promise<T>) {
     if (closing || trace.reason) return
     const previous = pending
     const next = Promise.withResolvers<void>()
     pending = next.promise
-    const active = stop ? AbortSignal.any([signal, stop]) : signal
     try {
       await previous
       if (trace.reason) return
-      active.throwIfAborted()
-      return await work(active)
+      if (stop?.aborted) cancel.abort(stop.reason)
+      signal.throwIfAborted()
+      using _ = stop && addAbortListener(stop, () => cancel.abort(stop.reason))
+      app.beginAction()
+      return await work()
     } catch (error) {
-      await problem(error, active)
+      await problem(error)
     } finally {
       next.resolve()
     }
@@ -172,16 +182,19 @@ export async function openAttempt(options: Options) {
 
   async function replace(action: Step): Promise<StepResult> {
     await connections.disconnect()
+    signal.throwIfAborted()
     const next = await (action.do === 'restart' ? app.restart() : app.update(build))
     if ('stop' in next) {
       await stop(next.stop)
       return { outcome: 'unknown', because: trace.details! }
     }
     await connections.switchTo(next.id)
+    // A tab can keep polling while we deliberately disconnect the app.
+    connections.refused.length = 0
     return { outcome: 'done' }
   }
 
-  async function act(input: Step, active: AbortSignal) {
+  async function act(input: Step) {
     const number = plan.number(lastStep() ?? 0)
     let action: Step
     try {
@@ -201,7 +214,7 @@ export async function openAttempt(options: Options) {
     }
     let result: StepResult | undefined
     try {
-      result = 'as' in action ? await worker.call(step, { attempt: id, step: action }, active) : await replace(action)
+      result = 'as' in action ? await worker.call(step, { attempt: id, step: action }, signal) : await replace(action)
       try {
         plan.record(action, result, number)
       } catch {
@@ -211,7 +224,7 @@ export async function openAttempt(options: Options) {
     } catch (error) {
       const played = await save(result && !(error instanceof WrongReply)
         ? result : { outcome: 'unknown', because: 'The step ended without a confirmed result.' })
-      await problem(error, active)
+      await problem(error)
       return played
     }
     const played = await save(result)
@@ -226,7 +239,7 @@ export async function openAttempt(options: Options) {
     await start()
   } catch (error) {
     try {
-      await problem(error, signal)
+      await problem(error)
     } finally {
       await close()
     }
@@ -236,11 +249,11 @@ export async function openAttempt(options: Options) {
 
   return {
     trace, readings, close, [Symbol.asyncDispose]: close,
-    step: (input: Step, stop?: AbortSignal) => order(stop, active => act(input, active)),
-    look: (input: Omit<LookParams, 'attempt'>, stop?: AbortSignal) => order(stop, async active => {
+    step: (input: Step, stop?: AbortSignal) => order(stop, () => act(input)),
+    look: (input: Omit<LookParams, 'attempt'>, stop?: AbortSignal) => order(stop, async () => {
       const { as, tab } = input
       if (as !== 'visitor' && !Object.hasOwn(recipe.people, as)) throw new ReferenceError('Unknown person “' + as + '”')
-      const result = await worker.call(look, { ...input, attempt: id }, active)
+      const result = await worker.call(look, { ...input, attempt: id }, signal)
       await keep(result, as, lastStep())
       const observation: Observation = { id: crypto.randomUUID(), as, tab, step: lastStep(), result }
       ;(trace.looks ??= []).push(observation)
@@ -248,7 +261,7 @@ export async function openAttempt(options: Options) {
       await inspect({ after: result, kept: result.kept })
       return observation
     }),
-    read: (input: Read, stop?: AbortSignal, check?: Check) => order(stop, async active => {
+    read: (input: Read, stop?: AbortSignal, check?: Check) => order(stop, async () => {
       const identity = { id: crypto.randomUUID(), expectation: recording?.expectation, check: check?.id }
       async function save(reply: Reading) {
         readings.push(reply)
@@ -260,7 +273,7 @@ export async function openAttempt(options: Options) {
       const prior = check && measured.get(check.reading)
       if (prior) return save({ ...prior, ...identity, scan: undefined })
       const { reading, step } = plan.read(input)
-      const reply = await worker.call(read, { ...identity, reading, attempt: id }, active)
+      const reply = await worker.call(read, { ...identity, reading, attempt: id }, signal)
       if (reply.build !== build || !matches(reply, reading, attempt, identity.id, identity.expectation, identity.check)) {
         throw new WrongReply('The worker returned a different reading.')
       }

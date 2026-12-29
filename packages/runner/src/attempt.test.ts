@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtempDisposable, readFile, readdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { scheduler } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { Recipe } from '@vostride/protocol/base'
 import { Recording, type Step } from '@vostride/protocol/cases'
@@ -38,11 +39,14 @@ createServer((request, response) => {
   if (url.startsWith('/receipt/')) return response.end(edition + ',' + url.slice(9))
   if (url === '/exit') { console.error('Lost the basket'); process.exit(4) }
   if (url === '/full') { console.error('ENOSPC'); process.exit(2) }
+  if (url === '/rates') { console.error('ENOTFOUND'); return response.end('Cached rate') }
+  if (url === '/offline') { console.error('ENOTFOUND'); return response.writeHead(503).end('Rate unavailable') }
   if (url === '/down') answering = false
   if (!answering || url === '/cut') return socket.destroy()
   if (url === '/fail') return response.writeHead(503).end('Out of order')
   response.setHeader('Content-Type', 'text/html')
   if (url === '/blank') return response.end('<script>throw Error()</script>')
+  if (url === '/live') return response.end('<p>Sales</p><script>setInterval(() => fetch("/stock").catch(() => {}), 100)</script>')
   if (url === '/external') return response.end('<script src="https://assets.invalid/file.js"></script><script>throw Error()</script>')
   response.end('<p>' + edition + ' ' + buyer + '</p><script>document.querySelector("p").textContent = "Changed"</script>')
 }).listen(8080, '127.0.0.1', () => console.log('Shop open'))`
@@ -208,6 +212,58 @@ test('the app must fail a separate probe before a lost connection counts as no r
     expect(result!.trace.steps).toHaveLength(1)
     expect(result!.trace.eligible).toBe(false)
   }
+})
+
+test('a server exit during a page visit still counts when the worker call fails', async () => {
+  await using shared = await setup()
+  const { trace } = await play({ ...shared, ...first, recording: check([{ ...open, path: '/exit' }, open]) })
+  expect(trace.steps).toMatchObject([{ result: { outcome: 'unknown' } }])
+  expect(trace.failures).toMatchObject([{ kind: 'exit', step: 1, exitCode: 4 }])
+})
+
+test('a network warning on a successful request does not explain a later server error', async () => {
+  await using shared = await setup()
+  const [unrelated, offline] = await Promise.all([
+    play({ ...shared, ...first, recording: check([request('/rates'), request('/fail')]) }),
+    play({ ...shared, ...first, recording: check([request('/offline')]) }),
+  ])
+  expect(offline.trace.failures).toMatchObject([{ kind: 'network', step: 1 }])
+  expect(unrelated.trace.failures).toMatchObject([{ kind: 'response', step: 2, status: 503, place: '/fail' }])
+})
+
+test('a polling tab can stay open across an update while another person reads the new build', async () => {
+  await using shared = await setup()
+  const recording = check([{ ...open, path: '/live' }, { do: 'update' },
+    { as: 'Ria', do: 'request', method: 'GET', path: '/stock', result: 'stock' }])
+  recording.readings.notice = { as: 'Ria', result: 'stock', field: 'body' }
+  const { trace, readings } = await play({ ...shared, ...first, recording })
+  expect(trace.reason, trace.details).toBeUndefined()
+  expect(readings[0]).toMatchObject({ value: '["after","before","buyer=Ria"]' })
+})
+
+test('looking at a tab that missed a poll during restart still allows the next action', async () => {
+  await using shared = await setup()
+  await using attempt = await openAttempt({ ...shared, ...visit })
+  await attempt.step({ ...open, path: '/live' })
+  await attempt.step({ do: 'restart' })
+  const page = await attempt.look({ as: 'Quinn' })
+  expect(page?.result.notLoaded).toContainEqual({ kind: 'request', path: '/stock' })
+  expect(attempt.trace.reason, attempt.trace.details).toBeUndefined()
+  expect(await attempt.step(open)).toMatchObject({ result: { outcome: 'done' } })
+})
+
+test('cancelling a restart stops the visit before the next write', async () => {
+  await using shared = await setup()
+  await using attempt = await openAttempt({ ...shared, ...visit })
+  const abort = new AbortController()
+  const restart = attempt.step({ do: 'restart' }, abort.signal)
+  await scheduler.yield()
+  abort.abort()
+  await restart
+  const next = await attempt.step({ as: 'Ria', do: 'request', method: 'POST', path: '/sell/12' })
+  expect(attempt.trace.reason).toBe('stopped')
+  expect(next).toBeUndefined()
+  expect(attempt.trace.steps).toMatchObject([{ result: { outcome: 'unknown' } }])
 })
 
 test('a crash before the update keeps its step, and a page opened by a reading can fail too', async () => {

@@ -116,7 +116,13 @@ async function startPage(container: string, patienceMs: number, signal: AbortSig
 }
 
 type Health = { cause: Cause; status?: number; exitCode?: number; lastLines: string[] }
-export type App = { id: string; address: string; health(probe: boolean): Promise<Health>; close(): Promise<void> }
+export type App = {
+  id: string
+  address: string
+  beginAction(): void
+  health(probe: boolean): Promise<Health>
+  close(): Promise<void>
+}
 type Failure = { stop: Stop }
 type Running = App & AsyncDisposable & {
   stopForCopy(): Promise<{ from: string } | Failure>
@@ -147,11 +153,14 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
   const command = recipe.start.map(fill)
   const environment = Object.fromEntries(Object.entries(recipe.environment).map(([name, value]) => [name, fill(value)]))
   const lastLines: string[] = []
+  let actionLines = 0
+  const beginAction = () => { actionLines = 0 }
   let diskFull = false
   const keep = (line: string) => {
     const text = redact(plain(line), environment)
     diskFull ||= outOfSpace.test(text)
     lastLines.push(text.slice(0, longestLine))
+    actionLines++
     if (lastLines.length > keptLines) lastLines.shift()
   }
   const stopped = async (stage: Stop['stage'], cause: Cause, more: Pick<Stop, 'exitCode' | 'status'> = {}) => {
@@ -173,12 +182,12 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
     const status = probe ? await startPage(id, 0, signal) : undefined
     if (status instanceof DockerError) await Promise.race([ended, setTimeout(2000, undefined, { signal, ref: false })])
     const state = await inspect()
-    if (!state.Running) {
-      await ended
-      return { cause: causeOf(state, lastLines), exitCode: state.ExitCode, lastLines: [...lastLines] }
-    }
+    if (!state.Running) await ended
+    // Keep the full log for an exit, but only this action's diagnostics can explain its failure.
+    const cause = causeOf(state, actionLines ? lastLines.slice(-actionLines) : [])
+    if (!state.Running) return { cause, exitCode: state.ExitCode, lastLines: [...lastLines] }
     if (status instanceof DockerError) return { cause: 'docker', lastLines: [] }
-    return { cause: causeOf(state, lastLines), status, lastLines: [] }
+    return { cause, status, lastLines: [] }
   }
   const stopForCopy = async () => {
     try {
@@ -252,7 +261,8 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
     if (first === 'ready' && answers) {
       signal.throwIfAborted()
       signal.addEventListener('abort', close, { once: true })
-      return { id, address: 'http://127.0.0.1:8080', health, close, [Symbol.asyncDispose]: close, stopForCopy, saveSeed: capture }
+      beginAction()
+      return { id, address: 'http://127.0.0.1:8080', beginAction, health, close, [Symbol.asyncDispose]: close, stopForCopy, saveSeed: capture }
     }
 
     // Docker can still say that the app runs when it has already ended and taken the probe along

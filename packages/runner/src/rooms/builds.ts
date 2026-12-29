@@ -103,6 +103,7 @@ export async function openBuild(setup: Setup & { build: Build; attempt: Attempt;
     get id() { return app.id },
     get build() { return build },
     address: app.address,
+    beginAction: () => app.beginAction(),
     health: probe => app.health(probe),
     restart: () => update(build),
     update,
