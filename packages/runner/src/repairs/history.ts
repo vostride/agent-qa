@@ -64,7 +64,8 @@ function history(run: Run, readings: Map<string, Reading>, item: Case, check: st
   if (!item.failed) return prior
   prior.failed = item.failed
   prior.tried = item.tried
-  const reading = item.restsOn.values().map(id => readings.get(id)).find(r => r?.check === check &&
+  // An incomplete retry can add a reading after the counted failures.
+  const reading = item.restsOn.values().take(item.failed).map(id => readings.get(id)).find(r => r?.check === check &&
     (r.attempt.purpose === 'first' || r.attempt.purpose === 'again'))
   if (reading?.state === 'read') prior.actual = JSON.parse(reading.value)
   // A counted failure without a reading is a crash, even when it happened only once.

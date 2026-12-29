@@ -67,7 +67,8 @@ function observe(run: Run, recording: Recording, check: string, purpose: Trace['
   const { expectation } = recording
   const reading: Reading = {
     id, attempt, expectation, check, build, person: 'visitor', place: '/lamps', record: '', field: ['body'],
-    state: 'read', value: JSON.stringify(value),
+    ...value === undefined ? { state: 'not read', reason: 'The response was incomplete.' }
+      : { state: 'read', value: JSON.stringify(value) },
   }
   run.readings.push(reading)
   run.attempts.push({
@@ -381,7 +382,7 @@ test('one failure in five supplies a control build but cannot confirm a later fa
   expect(next.saved.cases[0]?.next).toEqual([{ ask: 'second look' }])
 })
 
-test('a single crash remains visible if the next replay cannot start', async () => {
+test.each(['read', 'not read'])('a single crash survives a blocked replay when the final retry was %s', async state => {
   await using app = await panel()
   const first = await app.start()
   const initial = result(first)
@@ -394,17 +395,20 @@ test('a single crash remains visible if the next replay cannot start', async () 
     id: 'first', purpose: 'first', build: 'after', expectation: 'desk', check: 'desk', steps: [], readings: [],
     failures: [{ id: 'crash', kind: 'exit', details: 'The app exited.', lastLines: [] }],
   })
+  const restsOn = ['crash']
   for (let i = 0; i < 5; i++) {
-    if (i) observe(initial, recording, 'desk', 'again', true)
+    if (i === 4 && state === 'not read') restsOn.push(observe(initial, recording, 'desk', 'again', undefined))
+    else if (i) observe(initial, recording, 'desk', 'again', true)
     observe(initial, recording, 'desk', 'before', true)
   }
+  const tried = state === 'read' ? 5 : 4
   initial.cases = assess({ expectation, recording }, initial).cases
-  expect(initial.cases).toMatchObject([{ answer: 'could not check', restsOn: ['crash'], failed: 1, tried: 5 }])
+  expect(initial.cases).toMatchObject([{ answer: 'could not check', restsOn, failed: 1, tried }])
   await first.finish(initial)
   const second = await app.start({ earlier: 'runs/1' })
   const fix = await restore(second, signal)
   const saved = await second.finish({ ...result(second), ...fix.saved, stop: 'out of time' })
-  expect(saved.cases[0]?.previous).toMatchObject({ crash: true, failed: 1, tried: 5, failing: first.builds.after.hash })
+  expect(saved.cases[0]?.previous).toMatchObject({ crash: true, failed: 1, tried, failing: first.builds.after.hash })
 })
 
 test('a crash never confirms a different failure on the same recording', async () => {
