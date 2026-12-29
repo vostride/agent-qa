@@ -66,8 +66,8 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
     return name
   }
 
-  async function picture(who: Person, tab: string | undefined, kind: string) {
-    const bytes = await who.picture(tab)
+  async function picture(who: Person, tab: string | undefined, kind: string, until?: AbortSignal) {
+    const bytes = await who.picture(tab, until)
     return save(kind + '-' + ++files + '.png', bytes)
   }
 
@@ -151,7 +151,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
     return onPage(who, await who.look(reading.tab, until), reading, until)
   }
 
-  async function wait(who: Person, action: Wait): Promise<StepResult> {
+  async function wait(who: Person, action: Wait, until: AbortSignal): Promise<StepResult> {
     const { as, tab } = action
     const reading = action.reading ?? { as, tab, in: { record: action.row! }, column: action.column! }
     if (reading.as !== as || (reading.tab ?? 'main') !== (tab ?? 'main')) {
@@ -159,7 +159,6 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
     }
     // A created row must match its original key column, table and page. Other rows use exact record text.
     const row = action.row ? creation(action.row) : undefined
-    const until = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
     const timeout = { outcome: 'unknown', because: 'Timed out after 15 seconds waiting for “' + action.is + '”.' } as const
     let first: string | undefined
     for (;;) {
@@ -219,8 +218,11 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
     }
 
     let result: StepResult
-    if (action.do === 'wait') result = await wait(who, action)
-    else {
+    let until: AbortSignal | undefined
+    if (action.do === 'wait') {
+      until = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+      result = await wait(who, action, until)
+    } else {
       const before = makes && await who.look(tab)
       const reply = await act(who, action)
       result = reply.result
@@ -237,7 +239,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
     }
     if (result.after && (result.outcome !== 'done' || result.form?.outcome === 'refused' ||
         ('deciding' in action && action.deciding) || failed(result.after))) {
-      result.kept = [...result.kept ?? [], await picture(who, tab, 'step')]
+      result.kept = [...result.kept ?? [], await picture(who, tab, 'step', until)]
     }
     // Changing a colour can leave the text and document identity unchanged.
     if (result.after && (result.changed || result.outcome === 'done')) {

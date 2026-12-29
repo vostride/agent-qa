@@ -195,10 +195,6 @@ export async function person(browser: Browser, { address, proxy, signIn, javaScr
       const visits = tab.visits()
       try {
         const view = await readPage(tab.page, signal, until)
-        // Playwright waits for fonts again before taking the picture.
-        if (until.aborted && await tab.page.evaluate(fontsLoading)) {
-          await tab.session.send('Page.stopLoading')
-        }
         if (view && tab.visits() === visits) {
           const path = pathOf(new URL(tab.page.url()))
           const state = tab.state()
@@ -243,8 +239,10 @@ export async function person(browser: Browser, { address, proxy, signIn, javaScr
       throw new Error('The app did not finish answering the request')
     }
   }
-  async function picture(name = 'main') {
-    const { page } = await current(name)
+  async function picture(name = 'main', until?: AbortSignal) {
+    const { page, session } = await current(name)
+    // The deadline can expire between polls. Playwright still waits for fonts before a screenshot.
+    if (until?.aborted && await page.evaluate(fontsLoading)) await session.send('Page.stopLoading')
     return page.screenshot({ fullPage: true, mask: [page.locator(privateFields)], signal })
   }
 
