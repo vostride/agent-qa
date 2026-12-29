@@ -177,6 +177,7 @@ function variables(recording: Pick<Recording, 'values' | 'steps'>, startData?: R
     },
     bind(key: string, value: string) {
       if (available.has(key)) throw new ReferenceError('Duplicate binding “' + key + '”')
+      declared.add(key)
       available.set(key, value)
       created.add('{' + key + '}')
     },

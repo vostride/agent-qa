@@ -109,6 +109,9 @@ test('a visit that learns its steps one by one also types the key it created', (
   expect(visit.step(search)).toEqual(search)
   visit.record(click, { outcome: 'done', made: { print: '22' } })
   expect(visit.step(search)).toEqual({ ...search, text: '22 of {total}' })
+  expect(() => visit.step({ ...search, text: '{print.name}' })).toThrow('{print.name}')
+  const request = { as: 'Kai', do: 'request', method: 'POST', path: '/orders', body: { batch: '{print.name}' } } satisfies Step
+  expect(() => visit.step(request)).toThrow('{print.name}')
 })
 
 test('two creations with the same filter leave both rows addressable by key', () => {
