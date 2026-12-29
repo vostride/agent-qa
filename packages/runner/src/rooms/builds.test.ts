@@ -83,7 +83,8 @@ async function opened(options: Parameters<typeof openBuild>[0]) {
   return result
 }
 
-test('four builds on one port keep separate databases, files and original data across restarts and updates', async () => {
+// Starting 17 containers, including three replacements in sequence, can take over a minute on a busy Docker host.
+test('four builds on one port keep separate databases, files and original data across restarts and updates', { timeout: 120_000 }, async () => {
   await using input = await books()
   const [one, two] = await Promise.all([input.setup(), input.setup()])
   const [first, second] = await Promise.all([prepareBuilds(one), prepareBuilds(two)])
