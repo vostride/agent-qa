@@ -1,6 +1,7 @@
 import { setTimeout } from 'node:timers/promises'
 import { AppPath, type Step } from '@vostride/protocol/cases'
 import { chromium, type Browser, type BrowserContext } from 'playwright-core'
+import { activity } from './activity.ts'
 import { readPage } from './look.ts'
 import { privateFields } from './page/fields.ts'
 
@@ -191,7 +192,9 @@ export async function person(browser: Browser, { address, proxy, signIn, javaScr
     const url = appURL(path, origin)
     const { page, settled } = await tabs.getOrInsertComputed(name, () => newTab(context, origin))
     await settled()
+    using visit = activity(page, javaScript, signal)
     const response = await page.goto(url, { waitUntil: 'load', signal })
+    await visit.settle()
     if (!allowed(new URL(page.url()), origin)) throw new Error('The page is outside this app')
     return response?.status()
   }
