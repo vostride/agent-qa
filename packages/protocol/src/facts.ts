@@ -226,10 +226,10 @@ export function parseRun(text: string, earlier?: Run): Run {
       const previous = item.previous
       let check = item.check
       let source = find(check)
-      // A revised check continues the case of the one that it replaces.
+      // A revised check continues the case of the one that it replaces. The earlier case may also name no check.
       while (!source && check) {
         check = replaced.get(check)
-        if (check) source = find(check)
+        if (check || previous) source = find(check)
       }
       if (!previous && !source?.failing) continue
       if (!source || !previous || previous.run !== earlier.id || previous.answer !== source.answer) {
