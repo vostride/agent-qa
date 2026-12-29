@@ -1,0 +1,26 @@
+{
+  "name": "vostride",
+  "version": "0.4.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "test": "PLAYWRIGHT_SKIP_BROWSER_GC=1 pnpm --filter @vostride/engine exec playwright-core install --only-shell chromium && tsc && eslint . && vitest run",
+    "verify": "node packages/runner/src/main.ts"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "eslint": "10.17.0",
+    "eslint-plugin-unicorn": "81.0.2",
+    "espree": "11.2.0",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "26.15.1",
+      "onFail": "download"
+    }
+  }
+}

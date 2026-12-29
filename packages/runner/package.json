@@ -1,0 +1,16 @@
+{
+  "name": "@vostride/runner",
+  "version": "0.4.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@vostride/answers": "workspace:*",
+    "@vostride/protocol": "workspace:*",
+    "@vostride/session": "workspace:*",
+    "@vostride/worker": "workspace:*"
+  }
+}

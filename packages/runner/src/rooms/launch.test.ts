@@ -1,0 +1,110 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtempDisposable, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, test } from 'vitest'
+import { launch } from './launch.ts'
+
+const starts = `
+import { createServer } from 'node:http'
+createServer((_, answer) => answer.end('Notes')).listen(8080, '127.0.0.1', () => console.log('Notes are open'))`
+
+async function start(code: string, { environment = {}, seconds = 60 }: { environment?: Record<string, string>; seconds?: number } = {}) {
+  await using folder = await mkdtempDisposable(join(tmpdir(), 'vostride-'))
+  await writeFile(join(folder.path, 'server.mjs'), code)
+  return await launch({
+    folder: folder.path,
+    recipe: { image: 'node:24', start: ['node', 'server.mjs'], environment, ready: 'Notes are open', people: {}, startData: {} },
+    image: 'node:24',
+    run: folder.path,
+    build: 'after',
+    attempt: { id: 'a1', purpose: 'start' },
+    signal: new AbortController().signal,
+    seconds,
+  })
+}
+
+async function open(...how: Parameters<typeof start>) {
+  const app = await start(...how)
+  if ('stop' in app) throw new Error(app.stop.lastLines.join('\n'))
+  const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8', stdio: 'pipe' })
+  return { ...app, docker, inside: (code: string) => docker('exec', app.id, 'node', '--eval', code).trim(), [Symbol.asyncDispose]: app.close }
+}
+
+const stopOf = async (...how: Parameters<typeof start>) => {
+  const app = await start(...how)
+  if (!('stop' in app)) await app.close()
+  return 'stop' in app ? app.stop : undefined
+}
+
+test('an app gets the variables of its recipe and no others, whatever the settings of Docker say', async () => {
+  await using settings = await mkdtempDisposable(join(tmpdir(), 'vostride-'))
+  const proxy = 'http://ada:hunter2@proxy.example.com:3128'
+  await writeFile(join(settings.path, 'config.json'), JSON.stringify({ proxies: { default: { httpProxy: proxy, httpsProxy: proxy, ftpProxy: proxy, allProxy: proxy, noProxy: 'example.com' } } }))
+  const host = execFileSync('docker', ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'], { encoding: 'utf8' }).trim()
+  const mine = { DOCKER_CONFIG: process.env.DOCKER_CONFIG, DOCKER_HOST: process.env.DOCKER_HOST }
+  Object.assign(process.env, { DOCKER_CONFIG: settings.path, DOCKER_HOST: host, NOTES_SECRET: 'only on this computer' })
+  try {
+    await using app = await open(starts, { environment: { NOTES_PLACE: '{data}/notes', NOTES_PORT: '{port}' } })
+    const names = JSON.parse(app.inside('console.log(JSON.stringify(process.env))'))
+    expect(names).toEqual({
+      ...{ HOME: '/home/node', HOSTNAME: expect.any(String), NODE_VERSION: expect.any(String), PATH: expect.any(String), YARN_VERSION: expect.any(String) },
+      ...{ NOTES_PLACE: '/tmp/data/notes', NOTES_PORT: '8080' },
+    })
+  } finally {
+    for (const [name, value] of Object.entries(mine)) value === undefined ? delete process.env[name] : (process.env[name] = value)
+  }
+})
+
+describe.concurrent('an app in its container', () => {
+  test('is shut off from this computer and from everybody else', async () => {
+    await using app = await open(starts)
+    const [{ HostConfig: limits, Config: config, Mounts: mounts }] = JSON.parse(app.docker('inspect', app.id))
+    expect(limits).toMatchObject({ NetworkMode: 'none', Privileged: false, CapDrop: ['ALL'], SecurityOpt: ['no-new-privileges'], Memory: 512 * 1024 ** 2, NanoCpus: 1e9, PortBindings: {} })
+    expect({ mounts, user: config.User }).toEqual({ mounts: [], user: 'node' })
+    expect(app.inside('fetch("https://example.com").catch(({ cause }) => console.log(cause.code))')).toBe('EAI_AGAIN')
+    expect(app.inside('try { fs.writeFileSync("/app/server.mjs", "") } catch ({ code }) { console.log(code) }')).toBe('EACCES')
+  })
+
+  test('is asked for its start page, also when it listens only after it says so', async () => {
+    await using app = await open(`console.log('Notes are open'); setTimeout(async () => { ${starts.replace("import { createServer } from 'node:http'", "const { createServer } = await import('node:http')")} }, 500)`)
+    expect(app.address).toBe('http://127.0.0.1:8080')
+  })
+})
+
+describe.concurrent('an app that does not start', () => {
+  const page = (answer: string) => starts.replace("answer.end('Notes')", answer)
+  test.each([
+    ['ends', "console.error('No paper'); process.exit(3)", { stage: 'start', cause: 'app', exitCode: 3, lastLines: ['No paper'] }],
+    ['lacks one of its own files', "import './paper.mjs'", { stage: 'start', cause: 'app', exitCode: 1 }],
+    ['ends when somebody opens it', page("{ throw new Error('No paper') }"), { stage: 'page', cause: 'app', exitCode: 1 }],
+    ['ends halfway through the start page', page("{ answer.write('Notes'); setTimeout(() => { throw new Error('No paper') }, 50) }"), { stage: 'page', cause: 'app', exitCode: 1 }],
+    ['ends right after the start page', page("{ answer.end('Notes'); setTimeout(() => { throw new Error('No paper') }, 50) }"), { stage: 'page', cause: 'app', exitCode: 1 }],
+    ['sends only the beginning of the page', page("{ answer.write('Notes'); setTimeout(() => answer.destroy(), 50) }"), { stage: 'page', cause: 'app', status: undefined }],
+    ['answers with an error', page('{ answer.statusCode = 500; answer.end() }'), { stage: 'page', cause: 'app', status: 500 }],
+    ['cuts the line', page('answer.socket.destroy()'), { stage: 'page', cause: 'app', status: undefined }],
+    ['lacks a package', "import 'note-paper'", { cause: 'dependency' }],
+    ['wants the internet', "await fetch('https://paper.example.com')", { cause: 'network' }],
+    ['wants a database', "(await import('node:net')).connect(5432)", { cause: 'network' }],
+    ['writes into its own folder', "(await import('node:fs')).writeFileSync('paper', '')", { cause: 'permission' }],
+    ['meets a full disk', "throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })", { cause: 'disk' }],
+    ['takes all the memory', 'const all = []; for (;;) all.push(Buffer.alloc(5e7, 1))', { cause: 'memory', exitCode: 137 }],
+  ])('%s', async (_name, code, stop) => {
+    expect(await stopOf(code)).toMatchObject({ id: 's1', build: 'after', command: ['node', 'server.mjs'], ...stop })
+  })
+
+  test.each([
+    ['says nothing', 'setInterval(() => {}, 1000)', { stage: 'ready', cause: 'app', lastLines: [] }],
+    ['says it in other words, which is no bug', starts.replace('Notes are open', 'Notes can be read'), { stage: 'ready', cause: 'recipe', lastLines: ['Notes can be read'] }],
+    ['never stops talking', "for (;;) await new Promise((done) => process.stdout.write('paper '.repeat(20_000), done))", { stage: 'ready', cause: 'app' }],
+  ])('%s', async (_name, code, stop) => {
+    expect(await stopOf(code, { seconds: 5 })).toMatchObject(stop)
+  })
+
+  test('prints no secrets and no control characters, and only the end counts', async () => {
+    const code = "for (let line = 1; line < 100; line++) console.log(line)\nconsole.log('\\u001B[31mCannot open ' + process.env.NOTES_KEY); process.exit(1)"
+    const stop = await stopOf(code, { environment: { NOTES_KEY: 'oak-and-pine' } })
+    expect(stop!.lastLines).toHaveLength(20)
+    expect(stop!.lastLines.slice(-2)).toEqual(['99', 'Cannot open [NOTES_KEY]'])
+  })
+})
