@@ -400,8 +400,12 @@ test('a new case can quote a page seen on the prior build without importing the 
   initial.attempts.push({
     ...attempt, build: 'after', steps: [], readings: ['notice', 'response'],
     looks: [{ as: 'visitor', id: 'view', result: {
-      path: '/desk', text: 'path "/desk"\n  heading "Desk" [level=2]\n  text "' + words +
-        '"\n  textbox [value="A draft."]\nscript error "A problem."', notLoaded: [],
+      path: '/desk', text: [
+        'path "/desk"', 'heading "Desk" [level=2]', 'paragraph', '  text "The night light stays on"',
+        '  strong "until dawn."', 'paragraph', '  text "The timer works"', '  link "only at night" [url="/hours"]',
+        '    text "only"', '    emphasis "at night"', '  text "."', 'link "Home"', 'link "Settings"',
+        'textbox [value="A draft."]', 'script error "A problem."',
+      ].join('\n'), notLoaded: [],
     } }],
   })
   initial.readings.push({
@@ -426,7 +430,13 @@ test('a new case can quote a page seen on the prior build without importing the 
     expect(saved.expectations[0]?.sources).toMatchObject([{ from: 'page', run: '1', observation, words }])
     expect(saved.attempts).toEqual([])
   }
-  for (const quote of ['The night light stays on', '/desk', 'A draft.', 'A problem.']) {
+  for (const quote of ['The timer works only at night.', 'Home', 'Settings']) {
+    await expect(restore(await citing('view', quote), signal)).resolves.toBeDefined()
+  }
+  for (const quote of [
+    'The night light stays on', 'The timer works', 'Desk The night light stays on until dawn.',
+    'Home Settings', '/desk', '/hours', 'A draft.', 'A problem.',
+  ]) {
     await expect(restore(await citing('view', quote), signal)).rejects.toThrow(/complete sentence/)
   }
   await expect(restore(await citing('response'), signal)).rejects.toThrow(/observation/)

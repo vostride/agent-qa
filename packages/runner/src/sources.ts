@@ -15,17 +15,41 @@ export type Observations = ReadonlyMap<string, Page>
 type Verified = { source: SavedSource; basis: Basis }
 type Reader = { observations?: Observations; as?: string; part?: boolean }
 
-// The tree quotes names and leaf text as JSON. Paths, control values and
-// browser diagnostics are not statements made by the page.
+const inline = new Set(['text', 'strong', 'emphasis', 'code', 'link', 'mark', 'time', 'subscript', 'superscript'])
+
+// The tree quotes names and leaf text as JSON. A condition in a link or in
+// bold is still part of the sentence. Keep headings and controls separate.
 export function pageText(tree: string) {
   const words: string[] = []
+  let phrase = ''
+  let depth = Infinity
+  let link = Infinity
   for (const line of tree.split('\n')) {
     if (line.startsWith('path ')) continue
     if (line.startsWith('not loaded ') || line.startsWith('script error ')) break
+    const node = line.trimStart()
+    const indent = line.length - node.length
+    if (indent > link) continue // The link name already includes its children.
+    const role = node.split(' ', 1)[0]!
+    const prose = inline.has(role)
+    if (!prose || indent < depth || (role === 'link' && indent === link)) {
+      if (phrase) words.push(phrase)
+      phrase = ''
+      depth = prose ? indent : Infinity
+    }
+    link = Infinity
     for (const token of line.matchAll(/"(?:\\.|[^"\\])*"/g)) {
-      if (line[token.index - 1] === ' ') words.push(JSON.parse(token[0]))
+      if (line[token.index - 1] !== ' ') continue
+      const value: string = JSON.parse(token[0])
+      if (!prose) words.push(value)
+      else {
+        if (role === 'link') link = indent
+        if (phrase && !/^[.,!?:;…\p{Pe}\p{Pf}]/u.test(value)) phrase += ' '
+        phrase += value
+      }
     }
   }
+  if (phrase) words.push(phrase)
   return words.join('\n\n')
 }
 
