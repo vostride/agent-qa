@@ -1,0 +1,265 @@
+import { mkdir, mkdtempDisposable, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { Asked, Recording } from '@vostride/protocol/cases'
+import { Event } from '@vostride/protocol/facts'
+import { expect, test } from 'vitest'
+import { render } from './report.ts'
+import { docker } from './rooms/docker.ts'
+import { verify } from './run.ts'
+import { loadRun } from './store.ts'
+
+const site = (changed: boolean) => String.raw`
+import { createServer } from 'node:http'
+const changed = ${changed}
+let packed = false
+createServer((request, reply) => {
+  const path = request.url
+  if (path === '/pack') packed = true
+  if (path === '/receipt') {
+    reply.writeHead(200, { 'Content-Type': 'text/csv', 'Content-Disposition': 'attachment; filename="items.csv"' })
+    const coat = changed && packed ? '' : 'Coat,' + (packed ? 'Packed' : 'Open') + '\r\n'
+    return reply.end('Item,State\r\nScarf,Open\r\n' + coat)
+  }
+  if (path === '/retry') return reply.writeHead(409).end('Already packed')
+  if (path === '/rate' && changed) return reply.writeHead(503).end('Offline')
+  if (path === '/total') return reply.end('0')
+  if (path === '/delivery') return reply.end(JSON.stringify(changed ? 'Pickup' : 'Courier'))
+
+  const cover = changed && path === '/locked' ? '<aside style="position:fixed;inset:0">Closed</aside>' : ''
+  const link = changed && path === '/missing' ? '' : '<a href="/receipt">Get</a>'
+  const colour = changed && path === '/hours' ? '#bbb' : '#111'
+  if (!changed && path === '/unavailable') reply.statusCode = 404
+  const label = changed ? '<button onclick="document.getElementById(\'label\').textContent=\'Printing\'">Label</button>' : ''
+  reply.setHeader('Content-Type', 'text/html')
+  reply.end('<!doctype html><html lang="en"><title>Parcels</title><main><h1>Parcels</h1>' +
+    '<p style="color:#bbb">Address</p><p style="color:' + colour + '">Opening hours</p>' +
+    label + '<p id="label" role="status" style="color:#bbb"></p>' +
+    '<form method="post" action="/pack"><button>Pack coat</button></form>' +
+    '<button onclick="copies.insertRow().innerHTML=document.querySelector(\'template\').innerHTML">Print</button>' +
+    '<table><thead><tr><th>Job</th><th>Receipt</th></tr></thead><tbody id="copies"><tr><td>1</td><td>Sent</td></tr></tbody></table>' +
+    '<template><td>2</td><td>' + link + '</td></template>' + cover + '</main></html>')
+}).listen(8080, '127.0.0.1', () => console.log('Ready'))`
+
+const as = 'visitor'
+const promises = {
+  items: 'Receipts show the packing state of both items.',
+  hours: 'The opening hours are on the page.',
+  rate: 'The rate page opens.',
+  retry: 'Packing twice returns 409.',
+  total: 'The total is one at the start.',
+  delivery: 'The default delivery is by courier.',
+  locked: 'The coat can be packed.',
+  missing: 'Each print job offers a receipt.',
+}
+const open = (path: string) => ({ as, do: 'open' as const, path })
+const print = { as, do: 'click', role: 'button', name: 'Print', makes: { name: 'copy', key: 'Job', where: {} } } as const
+const pack = { as, do: 'click', role: 'button', name: 'Pack coat', deciding: true } as const
+function example(expectation: keyof typeof promises, recording: Omit<Recording, 'version' | 'expectation'>): Asked['cases'][number] {
+  const says = promises[expectation]
+  const line = Object.keys(promises).indexOf(expectation) + 1
+  return {
+    expectation: { version: 1, id: expectation, says, sources: [{ from: 'before', file: 'README.md', line, through: line, words: says }] },
+    recording: { ...recording, version: 1, expectation },
+  }
+}
+
+const receipt = example('items', {
+  ifBroken: 'The packed coat is missing', steps: [open('/'), pack, print],
+  readings: { receipt: { as, file: '{copy}', column: ['Item', 'State'], link: 'Receipt' } },
+  checks: [{ id: 'contents', reading: 'receipt', equals: [['Scarf', 'Open'], ['Coat', 'Packed']] }],
+})
+
+async function parcels() {
+  await using resources = new AsyncDisposableStack()
+  const { path: root } = resources.use(await mkdtempDisposable(join(await realpath(tmpdir()), 'parcels-')))
+  for (const build of ['old', 'new']) {
+    await mkdir(join(root, build))
+    await writeFile(join(root, build, 'app.mjs'), site(build === 'new'))
+    await writeFile(join(root, build, 'README.md'), Object.values(promises).join('\n'))
+  }
+  async function check(options: Partial<Asked> = {}, expire?: string) {
+    const file = join(root, crypto.randomUUID() + '.json')
+    await writeFile(file, JSON.stringify({
+      version: 1, before: 'old', after: 'new', message: 'Update dispatch',
+      recipe: { image: 'node:24', start: ['node', 'app.mjs'], ready: 'Ready' },
+      ...options,
+    }))
+    const timer = new AbortController()
+    const lines: string[] = []
+    const run = await verify({
+      root, file, clock: { signal: timer.signal, elapsedMs: () => timer.signal.aborted ? 600_000 : 500 },
+      say(line) {
+        lines.push(line)
+        if (expire && line.includes(expire)) timer.abort(new DOMException('', 'TimeoutError'))
+      },
+    })
+    const folder = join(root, 'runs', run.id)
+    expect(await loadRun(folder)).toEqual(run)
+    expect(await readdir(folder)).not.toContain('pending')
+    expect(await docker(['ps', '--all', '--filter', 'label=vostride.run=' + folder, '--quiet'])).toBe('')
+    const events = (await readFile(join(folder, 'events.jsonl'), 'utf8')).trim().split('\n').map(line => Event.parse(JSON.parse(line)))
+    expect(events.filter(e => e.kind === 'progress' && e.progress.kind === 'done')).toHaveLength(1)
+    return { run, folder, events, lines, report: render(run) }
+  }
+  const saved = resources.move()
+  return { root, check, [Symbol.asyncDispose]: () => saved.disposeAsync() }
+}
+
+test('two failures, their files and the original promise survive replay on a repair', async () => {
+  await using app = await parcels()
+  const { run, folder, report, lines, events } = await app.check({ cases: [receipt] })
+  expect(run.answer).toBe('broken')
+  expect(run.attempts.map(t => t.purpose)).toEqual(['first', 'before', 'again', 'before'])
+  expect(run.cases).toMatchObject([{
+    answer: 'broken', failed: 2, tried: 2, missing: [['Coat', 'Packed']], before: expect.any(Array), picture: expect.any(String),
+  }])
+  expect(run.cases[0]!.before).toHaveLength(2)
+  expect(run.cases[0]!.restsOn).toHaveLength(2)
+  expect(run.files.filter(f => f.path.endsWith('.csv'))).toHaveLength(4)
+  expect((await readFile(join(folder, run.cases[0]!.picture!))).subarray(1, 4).toString()).toBe('PNG')
+  expect(report).toContain('["Coat","Packed"]')
+  expect(report).toContain(promises.items)
+  expect(lines.filter(line => line.includes('Broken so far'))).toHaveLength(1)
+  expect(events.filter(e => e.kind === 'case').map(e => e.case)).toEqual(run.cases)
+  expect(events.filter(e => e.kind === 'expectation').map(e => e.expectation)).toEqual(run.expectations)
+  expect(events.filter(e => e.kind === 'recording').map(e => e.recording)).toEqual(run.recordings)
+
+  const fixed = await app.check({ earlier: 'runs/' + run.id, after: 'old', message: 'Print both items' })
+  expect(fixed.run.answer).toBe('could not check')
+  expect(fixed.run.cases).toMatchObject([{
+    answer: 'works', control: 'without the deciding step',
+    previous: { actual: [['Scarf', 'Open']], failing: run.builds.after.hash },
+  }])
+  expect(fixed.run.attempts.map(t => t.purpose)).toEqual(['first', 'before', 'control'])
+  expect(fixed.run.attempts[2]!.steps.map(s => s.number)).toEqual([1, 3])
+  expect(fixed.run.readings[2]).toMatchObject({ state: 'read', value: '[["Scarf","Open"],["Coat","Open"]]' })
+  expect(fixed.report).toContain('With the bug 1 of 2, now 2 of 2')
+  expect(fixed.run.gaps).toMatchObject([{ reason: 'list not finished' }])
+})
+
+test('simultaneous page readings keep independent scans and apply the requested severity', async () => {
+  await using app = await parcels()
+  const hours = example('hours', {
+    ifBroken: 'The opening hours are missing', steps: [], people: { visitor: { javaScript: false } },
+    readings: { hours: { as, path: '/hours', lines: true } },
+    checks: [{ id: 'hours', reading: 'hours', says: 'Opening hours' }],
+  })
+  const [warn, fail] = await Promise.all([app.check({ cases: [hours] }), app.check({ cases: [hours], accessibility: 'error' })])
+  expect(warn.run.id).not.toBe(fail.run.id)
+  expect(warn.run.answer).toBe('could not check')
+  expect(warn.run.warnings).toHaveLength(1)
+  expect(fail.run.answer).toBe('broken')
+  expect(fail.run.errors).toHaveLength(1)
+  for (const { run, report } of [warn, fail]) {
+    expect(run.cases).toMatchObject([{ answer: 'works', control: 'on an empty reading' }])
+    expect(report).toContain('Text is too pale — “Opening hours”')
+    expect(report).not.toContain('“Address”')
+    const finding = [...run.warnings, ...run.errors!][0]!
+    const after = run.readings.find(r => r.build === 'after')!
+    expect(finding.scan).toBe(after.scan!.id)
+    expect(finding.before).toBe(run.readings.find(r => r.build === 'before')!.scan!.id)
+    expect(finding.picture).toBe('files/' + after.attempt.id + '/' + after.scan!.kept![0])
+  }
+})
+
+function api(id: 'retry' | 'total' | 'rate' | 'delivery', field: 'body' | 'status', equals: string) {
+  return example(id, {
+    ifBroken: 'Unexpected answer for ' + id,
+    steps: [{ as, do: 'request', method: 'GET', path: '/' + id, result: 'reply', deciding: id === 'delivery' ? true : undefined }],
+    readings: { reply: { as, result: 'reply', field } },
+    checks: [{ id, reading: 'reply', equals }],
+  })
+}
+
+test('a 409 can be right, an inherited failure is old and a repeated 503 is a new crash', async () => {
+  await using app = await parcels()
+  const { run, report, lines } = await app.check({
+    cases: [api('retry', 'status', '409'), api('total', 'body', '1'), api('rate', 'status', '200')],
+  })
+  expect(run.answer).toBe('broken')
+  expect(run.oldBugs).toMatchObject([{ check: 'total', failed: 2, old: true }])
+  expect(run.cases).toMatchObject([
+    { check: 'retry', answer: 'works', tried: 1, failed: 0 },
+    { check: 'rate', answer: 'broken', failed: 2, tried: 2 },
+  ])
+  expect(report).toContain('/rate answered with status 503')
+  expect(lines.filter(line => line.includes('Broken so far'))).toHaveLength(1)
+})
+
+test('a covered action stops there, while an absent download is a repeatable failed check', async () => {
+  await using app = await parcels()
+  const locked = example('locked', {
+    ifBroken: 'The coat is still open', steps: [open('/locked'), pack, print],
+    readings: { list: { as, lines: true } }, checks: [{ id: 'pack', reading: 'list', says: 'Coat' }],
+  })
+  const missing = example('missing', {
+    ifBroken: 'There is no receipt', steps: [open('/missing'), print],
+    readings: receipt.recording.readings, checks: [{ id: 'file', reading: 'receipt', says: 'Coat' }],
+  })
+  const { run } = await app.check({ cases: [locked, missing] })
+  expect(run.cases).toMatchObject([
+    { answer: 'could not check', reason: 'does not fit' }, { answer: 'broken', tried: 2, failed: 2 },
+  ])
+  const first = run.attempts[0]!
+  expect(first.steps).toHaveLength(2)
+  expect(first.steps[1]!.result).toMatchObject({ outcome: 'not sent', blockedBy: expect.any(String) })
+  expect(run.readings.filter(r => r.build === 'after')).toMatchObject([{ state: 'not there' }, { state: 'not there' }])
+})
+
+test('the failing snapshot supplies a control when the deciding request produces the value', async () => {
+  await using app = await parcels()
+  const { run } = await app.check({ cases: [api('delivery', 'body', 'Courier')] })
+  expect(run.answer).toBe('broken')
+  const { run: fixed } = await app.check({ earlier: 'runs/' + run.id, after: 'old', message: 'Use a courier again' })
+  expect(fixed.cases).toMatchObject([{ answer: 'works', control: 'on the failing build', previous: { actual: 'Pickup' } }])
+  expect(fixed.attempts.at(-1)).toMatchObject({ purpose: 'control', build: 'failing', failing: run.builds.after.hash })
+  expect(fixed.readings.at(-1)).toMatchObject({ build: 'failing', state: 'read', value: '"Pickup"' })
+})
+
+test('expiry preserves a confirmed failure and marks the remaining case untried', async () => {
+  await using app = await parcels()
+  const { run, events, report } = await app.check({ cases: [api('delivery', 'body', 'Courier'), receipt] }, 'Broken so far')
+  expect(run).toMatchObject({ answer: 'broken', stop: 'out of time', elapsedMs: 600_000 })
+  expect(run.cases).toMatchObject([{ answer: 'broken' }, { answer: 'could not check', reason: 'out of time' }])
+  expect(run.attempts).toHaveLength(4)
+  expect(events.at(-2)).toMatchObject({ kind: 'interrupted', reason: 'out of time' })
+  expect(report).toContain(promises.items)
+})
+
+test('a bad quotation leaves no reserved run or attempt', async () => {
+  await using app = await parcels()
+  const bad = structuredClone(receipt)
+  bad.expectation.sources[0]!.words = 'The receipt is orange.'
+  await expect(app.check({ cases: [bad] })).rejects.toThrow('Cannot verify the supplied expectations')
+  expect(await readdir(join(app.root, 'runs'))).toEqual([])
+})
+
+test('a missing old control needs a readable surrounding section to establish that it is new', async () => {
+  await using app = await parcels()
+  const request = 'Label shows the tracking number.'
+  function label(id: string, path: string): Asked['cases'][number] {
+    return {
+      expectation: { version: 1, id, says: request, sources: [{ from: 'request', words: request }] },
+      recording: {
+        version: 1, expectation: id, ifBroken: 'The tracking number never appears',
+        steps: [open(path), { as, do: 'click', role: 'button', name: 'Label', in: { heading: 'Parcels' } }],
+        readings: { status: { as, role: 'status' } }, checks: [{ id, reading: 'status', says: '1234' }],
+      },
+    }
+  }
+  const { run, report } = await app.check({ request, cases: [label('number', '/'), label('other', '/unavailable')] })
+  expect(run.cases).toMatchObject([
+    { answer: 'broken', failed: 2, old: false },
+    { answer: 'could not check', reason: 'does not fit' },
+  ])
+  const originals = run.attempts.filter(t => t.purpose === 'before')
+  expect(originals[0]!.steps.at(-1)?.result).toMatchObject({ outcome: 'not sent', absentUnder: 'Parcels' })
+  expect(originals.at(-1)!.steps.at(-1)?.result).not.toHaveProperty('absentUnder')
+  expect(report).toContain('There is no matching button “Label”')
+  expect(run.warnings).toHaveLength(1)
+  expect(report).toContain('Text is too pale — “Printing”')
+  expect(report).not.toContain('“Address”')
+  const gaps = run.gaps.filter(g => g.reason === 'cannot be read')
+  expect(new Set(gaps.flatMap(g => g.untried))).toEqual(new Set(['Accessibility on /unavailable as visitor']))
+})

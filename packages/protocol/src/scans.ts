@@ -49,7 +49,8 @@ export function* scans({ attempts, readings, recordings }: Pick<Run, 'attempts' 
       if (step < update) return // Both attempts are still using the original build.
       // A blocked action can leave a perfectly readable but unrelated page behind.
       const result = trace.steps[step - 1]?.result
-      if (result?.outcome === 'unknown' || (result?.outcome === 'not sent' && scan.state !== 'absent')) return
+      if (result?.outcome === 'unknown') return
+      if (result?.outcome === 'not sent' && scan.state !== 'absent' && !(trace.build === 'before' && result.absentUnder)) return
       const journey = visit ? trace.steps.slice(0, step).map(s => s.step) : recording?.checks[0]?.id ?? trace.check
       const point = JSON.stringify([trace.expectation, journey, step, scan.as, tab, reading])
       const path = scan.path.split(/([/?#&=])/)

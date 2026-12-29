@@ -54,6 +54,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
   const people = new Map<string, Promise<Person>>()
   const results = new Map<string, SavedResult & { place: string }>()
   const creations = new Map<string, Creation>()
+  const scanned = new WeakMap<Awaited<ReturnType<typeof tabFor>>, number>()
   let files = 0
 
   function client(as: string) {
@@ -71,8 +72,12 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
     return save(kind + '-' + ++files + '.png', bytes)
   }
 
-  async function accessibility(who: Person, { as, tab }: { as: string, tab?: string }, path: string) {
+  async function accessibility(who: Person, { as, tab }: { as: string, tab?: string }, path: string, reading = false) {
+    const page = await tabFor(who, tab)
+    const visits = page.visits()
+    if (reading && scanned.get(page) === visits) return
     const { scan: result, picture } = await scan(who, { as, tab, path, signal })
+    scanned.set(page, visits)
     if (picture) result.kept = [await save('accessibility-' + ++files + '.png', picture)]
     return result
   }
@@ -226,6 +231,11 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
       const before = makes && await who.look(tab)
       const reply = await act(who, action)
       result = reply.result
+      // A missing control can be new. A missing heading, a cover or an incomplete page proves nothing.
+      if (build === 'before' && result.outcome === 'not sent' && !result.changed && reply.view && 'role' in action && action.in) {
+        const found = targets(reply.view, action)
+        if (!Array.isArray(found) && found.state === 'not there') result.absentUnder = found.anchor
+      }
       if (before && action.do === 'click' && result.outcome === 'done') {
         const made = reply.view ? created(before, reply.view, action) : unread('The table could not be read after the click.')
         if ('state' in made) {
@@ -242,7 +252,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
       result.kept = [...result.kept ?? [], await picture(who, tab, 'step', until)]
     }
     // Changing a colour can leave the text and document identity unchanged.
-    if (result.after && (result.changed || result.outcome === 'done')) {
+    if (result.after && (result.changed || result.outcome === 'done' || (result.outcome === 'not sent' && result.absentUnder))) {
       result.scan = await accessibility(who, action, result.after.path)
     }
     if ('result' in action && action.result && result.outcome === 'done') {
@@ -267,7 +277,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
         id, attempt, build, expectation, check, person: reading.as, place, record, field: fields(reading),
         ...selection, blockedBy, after: view && pageState(view),
         kept: view ? [...kept ?? [], await picture(who, reading.tab, 'reading')] : kept,
-        scan: view && await accessibility(who, reading, view.path),
+        scan: view && await accessibility(who, reading, view.path, true),
       }
     },
     async close() {

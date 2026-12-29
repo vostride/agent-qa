@@ -1,17 +1,21 @@
-import { readFile } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
+import { introduced } from '@vostride/answers/accessibility'
+import { decide } from '@vostride/answers/verdict'
 import { explain } from '@vostride/protocol/base'
 import { Asked, parseData } from '@vostride/protocol/cases'
+import type { Progress, Reading, Trace } from '@vostride/protocol/facts'
 import { CannotBegin } from './cannot-begin.ts'
-import type { Clock } from './clock.ts'
+import { interruption, type Clock } from './clock.ts'
 import { literal } from './plain.ts'
+import { replaySaved, restore } from './repairs.ts'
+import { replay } from './replay.ts'
 import { progress } from './report.ts'
 import { prepareBuilds } from './rooms/builds.ts'
 import { checkDocker, findImage } from './rooms/docker.ts'
 import { reap } from './rooms/owner.ts'
-import { startRun, type Gap, type Run } from './store.ts'
-
-const notYet = new Set(['accessibility', 'cases', 'decisions', 'earlier', 'request'])
+import { startRun, type Run } from './store.ts'
+import { startWorker } from './worker.ts'
 
 async function readInput(file: string) {
   let text: string
@@ -22,37 +26,9 @@ async function readInput(file: string) {
   } catch (error) {
     throw new CannotBegin(`Cannot read ${file}.\n${(error as Error).message}`, { cause: error })
   }
-  const early = Object.keys(Object(value)).filter((name) => notYet.has(name))
-  if (early.length) {
-    const names = new Intl.ListFormat('en').format(early.map((name) => `“${name}”`))
-    throw new CannotBegin(`${file} has ${names}, and vostride cannot do that yet. Without it, vostride finds out whether both builds start.`)
-  }
   const { data, error } = Asked.safeParse(value)
   if (!data) throw new CannotBegin(`${file} does not fit.\n${explain(error)}`)
   return { text, asked: data }
-}
-
-function whatIsLeft({ next, result }: Awaited<ReturnType<typeof prepareBuilds>>, signal: AbortSignal): Gap[] {
-  if (next.length) {
-    const late = signal.reason?.name === 'TimeoutError'
-    return [
-      {
-        reason: late ? 'out of time' : 'stopped',
-        details: late ? 'The ten minutes were over.' : 'It was stopped before that.',
-        untried: ['whether both builds start'],
-        remedy: 'run this again',
-      },
-    ]
-  }
-  if (result?.answer !== 'works') return []
-  return [
-    {
-      reason: 'list not finished',
-      details: 'So far vostride only finds out whether both builds start.',
-      untried: ['whether the change does what it says, and breaks nothing else'],
-      remedy: 'try the change by hand',
-    },
-  ]
 }
 
 export async function verify({ file, root, clock, say }: { file: string; root: string; clock: Clock; say: (line: string) => void }) {
@@ -62,56 +38,77 @@ export async function verify({ file, root, clock, say }: { file: string; root: s
   await reap(signal)
   const image = await findImage(asked.recipe.image, signal, say)
   const beside = (folder: string) => resolve(dirname(file), folder)
-  const run = await startRun(root, text, { before: beside(asked.before), after: beside(asked.after) }, signal)
-  const title = asked.message.trim().split(/\r?\n/)[0] || 'A change without a message'
-  say(literal(title))
-
-  async function show(what: { kind: 'again' | 'ready' } | { kind: 'broken'; title: string }) {
+  const run = await startRun(root, text, {
+    before: beside(asked.before), after: beside(asked.after), earlier: asked.earlier && beside(asked.earlier),
+  }, signal)
+  // A quotation can only be checked against the snapshots. No app has run yet.
+  let restored
+  try {
+    restored = await restore(run, signal)
+  } catch (error) {
+    await rm(run.folder, { recursive: true })
+    throw error
+  }
+  const { saved } = restored
+  say(literal(saved.title))
+  const reported: Progress[] = []
+  async function show(what: { kind: 'again' | 'ready' } | ReturnType<typeof decide>['progress'][number]) {
     const update = { ...what, elapsedMs: clock.elapsedMs() }
     await run.add({ kind: 'progress', progress: update })
+    reported.push(update)
     say(progress(update))
   }
-
-  const found = await prepareBuilds({ run, recipe: asked.recipe, image, signal, again: () => show({ kind: 'again' }) })
-  const { result, probes, seed } = found
-  const running = result?.answer === 'works'
-  if (running) await show({ kind: 'ready' })
-  if (result?.answer === 'broken') await show({ kind: 'broken', title: result.title })
-
-  const saved: Run = {
-    version: 1,
-    id: run.id,
-    input: 'asked.json',
-    title,
-    message: asked.message,
-    builds: run.builds,
-    image,
-    seed,
-    rules: 1,
-    decisions: [],
-    answer: result?.answer === 'broken' ? 'broken' : 'could not check',
-    elapsedMs: clock.elapsedMs(),
-    probes,
-    startup: result,
-    stop: signal.aborted ? (signal.reason?.name === 'TimeoutError' ? 'out of time' : 'stopped') : undefined,
-    listFinished: false,
-    lastLook: false,
-    expectations: [],
-    recordings: [],
-    attempts: [],
-    readings: [],
-    files: [],
-    cases: [],
-    warnings: [],
-    questions: [],
-    oldBugs: [],
-    gaps: whatIsLeft(found, signal),
-    omissions: [...(running ? [] : ['everything else that the change does']), 'how it looks'],
+  for (const expectation of saved.expectations) await run.add({ kind: 'expectation', expectation })
+  for (const recording of saved.recordings) await run.add({ kind: 'recording', recording })
+  const { result: startup, probes, seed, next } = await prepareBuilds({
+    run, recipe: asked.recipe, image, signal, again: () => show({ kind: 'again' }),
+  })
+  const running = startup?.answer === 'works'
+  const attempts: Trace[] = []
+  const readings: Reading[] = []
+  const evidence = { attempts, readings }
+  function outcome() {
+    const scans = introduced({ ...evidence, recordings: saved.recordings })
+    const stop = interruption(signal)
+    const gaps = [...saved.gaps, ...scans.gaps]
+    if (next.length && stop) {
+      gaps.push({
+        reason: stop, details: stop === 'out of time' ? 'The ten minutes were over.' : 'Verification was stopped.',
+        untried: ['whether both builds start'], remedy: 'Run the verification again.',
+      })
+    }
+    return decide({
+      ...saved, ...evidence, startup, stop, gaps, reported,
+      introduced: scans.introduced, accessibility: asked.accessibility,
+      omissions: running ? [] : ['everything else that the change does'],
+    })
   }
-  for (const gap of saved.gaps) await run.add({ kind: 'gap', gap })
-  const resultOnDisk = await run.finish(saved)
+  async function announce() {
+    for (const change of outcome().progress) await show(change)
+  }
+
+  if (running) await show({ kind: 'ready' })
+  await announce()
+  if (running && restored.pending.length && !signal.aborted) {
+    await using worker = startWorker(signal)
+    const setup = { run, image, seed, worker }
+    await replaySaved(restored, input => {
+      if (!worker.available) throw new Error('The browser worker closed before this case could run.')
+      return replay(setup, evidence, input)
+    }, announce)
+  }
+
+  const { progress: changes, ...verdict } = outcome()
+  for (const change of changes) await show(change)
+  for (const item of Iterator.concat(verdict.cases, verdict.oldBugs)) await run.add({ kind: 'case', case: item })
+  for (const gap of verdict.gaps) await run.add({ kind: 'gap', gap })
+  const result: Run = {
+    version: 1, id: run.id, input: 'asked.json', rules: 1, builds: run.builds, image, seed, probes, startup,
+    ...saved, ...evidence, ...verdict, files: [], stop: interruption(signal), elapsedMs: clock.elapsedMs(),
+  }
+  const resultOnDisk = await run.finish(result)
   // A killed runner's last docker create may have finished after our first check.
   await reap(signal)
-  say(progress({ kind: 'done', elapsedMs: saved.elapsedMs }))
+  say(progress({ kind: 'done', elapsedMs: result.elapsedMs }))
   return resultOnDisk
 }

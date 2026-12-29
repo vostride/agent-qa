@@ -81,7 +81,8 @@ const form = z.strictObject({ path: AppPath, button: text, outcome: z.enum(['acc
 
 export const StepResult = z.discriminatedUnion('outcome', [
   z.strictObject({ ...effect, outcome: z.literal('done'), made: made.optional(), form: form.optional() }),
-  z.strictObject({ ...effect, outcome: z.enum(['not sent', 'unknown']), because: text }),
+  z.strictObject({ ...effect, outcome: z.literal('not sent'), because: text, absentUnder: text.optional() }),
+  z.strictObject({ ...effect, outcome: z.literal('unknown'), because: text }),
 ])
 export type StepResult = z.infer<typeof StepResult>
 

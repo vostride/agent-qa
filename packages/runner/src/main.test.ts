@@ -68,7 +68,7 @@ describe.concurrent('pnpm verify', () => {
     const { output, exitCode } = await command(folder.path).ended
     expect(exitCode).toBe(2)
     expect(output).toMatch(/^COULD NOT CHECK {2}Keep the notes in a file\n/)
-    expect(output).toContain('open    Whether the change does what it says, and breaks nothing else\n')
+    expect(output).toContain('open    The search for other promises, the independent final review\n')
     expect(output).toContain('works   Both builds start\n')
     expect(output).toContain('Not checked: how it looks\nEverything it did: runs/1 · ')
     expect(await saved(folder.path)).toMatchObject({ answer: 'could not check', startup: { answer: 'works' }, gaps: [{ reason: 'list not finished' }] })
@@ -340,7 +340,8 @@ describe.concurrent('pnpm verify', () => {
     ['a field that is missing', { ...asked, message: undefined }, 'at message'],
     ['a folder that is not there', { ...asked, after: 'newer' }, 'There is no folder '],
     ['a folder that does not stand beside the file', { ...asked, after: '/new' }, 'Write a folder relative to this file'],
-    ['cases', { ...asked, cases: [], earlier: 'runs/1' }, 'has “cases” and “earlier”, and vostride cannot do that yet'],
+    ['a missing earlier run', { ...asked, cases: [], earlier: 'runs/1' }, 'There is no folder '],
+    ['a malformed recording', { ...asked, cases: [{ expectation: {}, recording: {} }] }, 'at cases[0].recording'],
     ['an option of Docker as the image', { ...asked, recipe: { ...asked.recipe, image: '--privileged' } }, 'Write the name of an image'],
   ])('with %s nothing begins', async (_name, file, problem) => {
     await using folder = await notes(starts, starts, file)
@@ -368,4 +369,64 @@ describe.concurrent('pnpm verify', () => {
     expect(problems).toMatch(/^Cannot read .*nothing\.json/m)
     expect(exitCode).toBe(3)
   })
+})
+
+const count = 'The number of notes appears on opening the page.'
+const noteCount = {
+  ...asked, request: count,
+  cases: [{
+    expectation: { version: 1, id: 'total', says: count, sources: [{ from: 'request', words: count }] },
+    recording: {
+      version: 1, expectation: 'total', ifBroken: 'The number of notes is missing',
+      steps: [
+        { as: 'visitor', do: 'open', path: '/' },
+        { as: 'visitor', do: 'wait', reading: { as: 'visitor', role: 'status' }, is: '3 notes' },
+      ],
+      readings: { count: { as: 'visitor', role: 'status' } },
+      checks: [{ id: 'shown', reading: 'count', equals: '3 notes' }],
+    },
+  }],
+}
+
+test('a worker that cannot launch the browser leaves a reason and never proves an app crash', async () => {
+  const another = structuredClone(noteCount.cases[0]!)
+  another.expectation.id = another.recording.expectation = 'next'
+  another.recording.checks[0]!.id = 'still-shown'
+  await using folder = await notes(starts, starts, { ...noteCount, cases: [...noteCount.cases, another] })
+  const { output, problems, exitCode } = await command(folder.path, {
+    ...process.env, PLAYWRIGHT_BROWSERS_PATH: join(folder.path, 'empty'),
+  }).ended
+  expect(exitCode).toBe(2)
+  expect(output).toContain('The browser worker did not complete the call.')
+  expect(problems).not.toContain('Broken so far')
+  const run = await saved(folder.path)
+  expect(run.attempts).toHaveLength(2)
+  for (const trace of run.attempts) expect(trace).toMatchObject({ eligible: false, failures: [{ kind: 'worker' }] })
+  expect(run.cases[1]).toMatchObject({ answer: 'could not check', details: 'The browser worker closed before this case could run.' })
+  expect(containers(folder.path)).toBe('')
+})
+
+test('Ctrl+C during replay keeps the observed prefix and ends the run once', async () => {
+  const waiting = starts.replace("answer.end('Notes')", "answer.end('<h1>Notes</h1><p role=\"status\">Counting</p>')")
+  await using folder = await notes(waiting, waiting, noteCount)
+  const { child, ended } = command(folder.path)
+  const log = join(folder.path, 'runs/1/events.jsonl')
+  try {
+    await expect.poll(async () => existsSync(log) && (await readFile(log, 'utf8')).includes('"kind":"step"'),
+      { timeout: 30_000 }).toBe(true)
+  } finally {
+    if (child.exitCode === null) process.kill(-child.pid!, 'SIGINT')
+  }
+  const { exitCode, output } = await ended
+  expect(exitCode).toBe(2)
+  const run = await saved(folder.path)
+  expect(run.stop).toBe('stopped')
+  expect(run.attempts).toHaveLength(2)
+  expect(run.attempts.some(t => t.steps[0]?.result.outcome === 'done')).toBe(true)
+  expect(run.cases).toMatchObject([{ answer: 'could not check', reason: 'stopped' }])
+  expect(output).toContain(count)
+  const events = (await readFile(log, 'utf8')).trim().split('\n').map(line => Event.parse(JSON.parse(line)))
+  expect(events.filter(e => e.kind === 'interrupted')).toHaveLength(1)
+  expect(events.filter(e => e.kind === 'progress' && e.progress.kind === 'done')).toHaveLength(1)
+  expect(containers(folder.path)).toBe('')
 })

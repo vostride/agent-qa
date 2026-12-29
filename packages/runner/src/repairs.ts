@@ -3,6 +3,7 @@ import type { Recording } from '@vostride/protocol/cases'
 import type { Case, Run, SavedExpectation, Snapshot } from '@vostride/protocol/facts'
 import type { Brief } from '@vostride/protocol/session'
 import { CannotBegin } from './cannot-begin.ts'
+import { interruption } from './clock.ts'
 import { citedPages, messages, origins, previousChecks, previousFor } from './repairs/history.ts'
 import { acceptPromises, sources } from './sources.ts'
 import type { startRun } from './store.ts'
@@ -127,7 +128,7 @@ function brief(earlier: Run, saved: Saved, diff: string): Brief {
 
 // Replay never calls a reader. Leave every request for a second look with the
 // result until all prior and supplied recordings have had their turn.
-export async function replaySaved(restored: Restored, replay: Replay) {
+export async function replaySaved(restored: Restored, replay: Replay, changed?: () => Promise<void>) {
   const { registry, saved, pending, earlier, failing } = restored
   const { signal } = registry
   const positions = new Map(saved.cases.map((item, i) => [item.check, i]))
@@ -156,9 +157,16 @@ export async function replaySaved(restored: Restored, replay: Replay) {
       const item = saved.cases[positions.get(id)!]!
       if (item.answer === 'could not check') {
         item.details = details
-        if (signal.aborted) item.reason = signal.reason?.name === 'TimeoutError' ? 'out of time' : 'stopped'
+        item.reason = interruption(signal) ?? item.reason
       }
     }
+    if (!signal.aborted) await changed?.()
   }
-  if (earlier && !signal.aborted) return brief(earlier, saved, await registry.diff({ since: 'previous' }))
+  if (earlier && !signal.aborted) {
+    try {
+      return brief(earlier, saved, await registry.diff({ since: 'previous' }))
+    } catch (error) {
+      if (!signal.aborted) throw error
+    }
+  }
 }
