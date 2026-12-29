@@ -381,6 +381,32 @@ test('one failure in five supplies a control build but cannot confirm a later fa
   expect(next.saved.cases[0]?.next).toEqual([{ ask: 'second look' }])
 })
 
+test('a single crash remains visible if the next replay cannot start', async () => {
+  await using app = await panel()
+  const first = await app.start()
+  const initial = result(first)
+  const recording = lamp('desk')
+  record(initial, recording)
+  const expectation = initial.expectations[0]!
+  expectation.basis = 'idea'
+  expectation.sources = []
+  initial.attempts.push({
+    id: 'first', purpose: 'first', build: 'after', expectation: 'desk', check: 'desk', steps: [], readings: [],
+    failures: [{ id: 'crash', kind: 'exit', details: 'The app exited.', lastLines: [] }],
+  })
+  for (let i = 0; i < 5; i++) {
+    if (i) observe(initial, recording, 'desk', 'again', true)
+    observe(initial, recording, 'desk', 'before', true)
+  }
+  initial.cases = assess({ expectation, recording }, initial).cases
+  expect(initial.cases).toMatchObject([{ answer: 'could not check', restsOn: ['crash'], failed: 1, tried: 5 }])
+  await first.finish(initial)
+  const second = await app.start({ earlier: 'runs/1' })
+  const fix = await restore(second, signal)
+  const saved = await second.finish({ ...result(second), ...fix.saved, stop: 'out of time' })
+  expect(saved.cases[0]?.previous).toMatchObject({ crash: true, failed: 1, tried: 5, failing: first.builds.after.hash })
+})
+
 test('a crash never confirms a different failure on the same recording', async () => {
   await using app = await panel()
   const first = await app.start()

@@ -67,8 +67,9 @@ function history(run: Run, readings: Map<string, Reading>, item: Case, check: st
   const reading = item.restsOn.values().map(id => readings.get(id)).find(r => r?.check === check &&
     (r.attempt.purpose === 'first' || r.attempt.purpose === 'again'))
   if (reading?.state === 'read') prior.actual = JSON.parse(reading.value)
+  // A counted failure without a reading is a crash, even when it happened only once.
+  if (!reading && item.restsOn.length) return { ...prior, crash: true }
   if (answer !== 'broken') return prior
-  if (!reading) return { ...prior, crash: true }
   const proof = run.validations?.find(v => v.word === 'real' && v.build === 'after' &&
     v.expectation === item.expectation && v.check === check)
   if (proof?.word === 'real') {
