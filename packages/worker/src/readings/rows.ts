@@ -60,16 +60,17 @@ function tableRows(node: PageNode) {
   const first = records[0]
   const headers = first?.role === 'row' && first.children.length && first.children.every(cell => cell.role === 'columnheader')
     ? first.children.map(cell => cell.name || cell.text) : undefined
-  const rows = records.slice(1).map(row => row.children)
+  const rows = (headers ? records.slice(1) : records).map(row => row.children)
   let problem: Problem | undefined
   // A presentational row can leave only its text in the browser's row group.
-  if (!first || parts.some(part => part.role === 'rowgroup' && !part.children.length && part.text)
+  if (!first?.children.length || parts.some(part => part.role === 'rowgroup' && !part.children.length && part.text)
     || records.some(row => row.role !== 'row')) {
     problem = unread('Some table contents could not be read as rows.')
-  } else if (headers) {
-    const dataCell = node.role === 'table' ? 'cell' : 'gridcell'
-    if (rows.some(row => row.length !== headers.length || row.some(cell => cell.role !== dataCell && cell.role !== 'rowheader'))) {
-      problem = unread('A table row does not match its headers.')
+  } else {
+    const roles = [node.role === 'table' ? 'cell' : 'gridcell', 'rowheader']
+    if (!headers) roles.push('columnheader')
+    if (rows.some(row => row.length !== first.children.length || row.some(cell => !roles.includes(cell.role)))) {
+      problem = unread(headers ? 'A table row does not match its headers.' : 'Some table cells could not be read.')
     }
   }
   return { headers, rows, problem }

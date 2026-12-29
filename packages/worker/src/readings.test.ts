@@ -121,6 +121,7 @@ test('visible table contents without readable rows never look like an empty list
   expect(select({ ...row, name: 'Beach 7', in: { heading: 'Late' } }, view)).toEqual(value('Beach 7'))
   for (const heading of ['Morning', 'Noon', 'Afternoon', 'Evening', 'Late']) {
     expect(trips(heading)).toMatchObject(incomplete)
+    expect(select({ as, role: 'columnheader', name: 'Fare', in: { heading } }, view)).toMatchObject(incomplete)
     expect(select({ as, role: 'cell', name: 'Beach', in: { heading } }, view)).toMatchObject(incomplete)
     expect(select({ as, role: 'cell', in: { heading }, all: true }, view)).toMatchObject(incomplete)
     expect(select({ ...row, in: { heading } }, view)).toMatchObject(incomplete)
@@ -132,6 +133,26 @@ test('visible table contents without readable rows never look like an empty list
   const bookings = (record: string) => select({ ...row, in: { heading: 'Bookings', record }, all: true }, view)
   expect(bookings('East')).toMatchObject(incomplete)
   expect(bookings('West')).toEqual(value(['Beach 8']))
+})
+
+test('a table without column headers still needs readable cells to prove absence', async () => {
+  await using app = await site(`
+    <h2>Orders</h2><table><tr><th scope="row">Desk</th><td role="presentation">Ready</td></tr></table>
+    <h2>Returns</h2><div role="table"><div role="row">Loading returns</div></div>
+    <h2>Pickups</h2><table><tr><th scope="row">Desk</th><td>Waiting</td></tr><tr><th scope="row">Chair</th></tr></table>
+    <h2>Deliveries</h2><table><tr><th scope="row">Desk</th><td>Ready</td></tr></table>`)
+  const { signal } = new AbortController()
+  await using browser = await start(signal)
+  await using client = await person(browser, { address: app.url, proxy: app.url, signal })
+  const view = await client.open('/orders')
+  const cell = { as, role: 'cell' }
+  for (const heading of ['Orders', 'Returns', 'Pickups']) {
+    expect(select({ ...cell, in: { heading }, name: 'Ready' }, view)).toMatchObject(incomplete)
+    expect(select({ ...cell, in: { heading }, all: true }, view)).toMatchObject(incomplete)
+  }
+  const delivery = { ...cell, in: { heading: 'Deliveries' } }
+  expect(select({ ...delivery, all: true }, view)).toEqual(value(['Ready']))
+  expect(select({ ...delivery, name: 'Sent' }, view)).toEqual({ state: 'not there', anchor: 'Deliveries' })
 })
 
 const page: Look = {

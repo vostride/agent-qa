@@ -85,7 +85,7 @@ export function targets(page: Look, reading: Role): PageNode[] | Problem {
     && (reading.role === 'status' || reading.role === 'alert')
   const problem = pageProblem(page, reading.path, message)
   if (problem) return problem
-  if ((!found.length || reading.all) && ['row', 'cell', 'rowheader', 'gridcell'].includes(reading.role)) {
+  if ((!found.length || reading.all) && ['row', 'cell', 'rowheader', 'columnheader', 'gridcell'].includes(reading.role)) {
     const issue = rowProblem(page, reading.in)
     if (issue) return issue
   }
