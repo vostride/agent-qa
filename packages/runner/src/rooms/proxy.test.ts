@@ -18,7 +18,8 @@ import { createServer } from 'node:http'
 const photo = Buffer.alloc(20_000_000, 'A photo of the notes. ')
 let sending = 0
 let cancelled = 0
-const app = createServer(async (request, answer) => {
+// A busy test worker can reuse an idle connection before it hears that the app closed it
+const app = createServer({ keepAliveTimeout: 0 }, async (request, answer) => {
   const { pathname, searchParams } = new URL(request.url, 'http://127.0.0.1')
   if (pathname === '/away') return answer.writeHead(302, { location: searchParams.get('to') }).end()
   if (pathname === '/cancelled') return answer.end(String(cancelled))
