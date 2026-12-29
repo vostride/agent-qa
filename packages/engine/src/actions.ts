@@ -46,26 +46,31 @@ function events(page: Page, declared?: 'accept' | 'dismiss') {
   }
 }
 
-async function submission(tab: Tab, view: Look, element: ElementHandle<Element> | undefined, clicked: string | undefined,
+async function submission(tab: Tab, view: Look, element: ElementHandle<Element>,
   handles: AsyncDisposableStack, network: ReturnType<typeof activity>) {
   const prior = tab.submissions()
-  const observer = handles.use(await tab.page.evaluateHandle(watchForm, element))
-  const box = await observer.evaluate(state => state?.box)
-  if (!box) return
-  handles.defer(async () => { await ifPresent(observer.evaluate(state => state?.stop())) })
-  const buttons = all(view.tree).filter(n => n.role === 'button' && boxes.get(n) === box).toArray()
-  // A click already has the exact name. Its box may have moved when it scrolled into view.
-  const button = clicked ?? (buttons.length === 1 ? buttons[0]!.name : '')
-  if (!button.trim()) return
+  const observer = handles.use(await element.evaluateHandle(watchForm, tab.javaScript))
+  // Start reading the submitter now. A native form can replace the document before the input returns.
+  const submitted = ifPresent(observer.evaluate(state => state?.submitted))
+  async function stop() { await ifPresent(observer.evaluate(state => state?.stop?.())) }
+  handles.defer(stop)
   return async (): Promise<Form> => {
-    // A native submission may already have destroyed the document. With scripts off only the
-    // browser's form navigation event is available. An in-page submission also needs its reply.
+    await stop()
+    const box = await submitted
+    if (!box) return
+    const buttons = all(view.tree).filter(n => n.role === 'button' && boxes.get(n) === box).toArray()
+    const button = buttons.length === 1 ? buttons[0]!.name : ''
+    if (!button.trim()) return
     const native = tab.submissions() === prior + 1
-    if (!native && !(await ifPresent(observer.evaluate(state => state?.stop())))) return
-    const replies = network.requests.entries().filter(([request]) => !request.redirectedFrom() &&
+    if (!native && !tab.javaScript) return
+    const replies = network.requests.keys().filter(request => !request.redirectedFrom() &&
       (native ? request.isNavigationRequest() : !request.isNavigationRequest() && request.method() !== 'GET')).toArray()
     if (replies.length !== 1) return
-    const { status, failed } = replies[0]![1]
+    let request = replies[0]!
+    for (let next = request.redirectedTo(); next && next.method() === request.method(); next = request.redirectedTo()) {
+      request = next
+    }
+    const { status, failed } = network.requests.get(request) ?? {}
     if (failed || !status || status >= 500) return
     return { path: view.path, button, outcome: status >= 400 ? 'refused' : 'accepted' }
   }
@@ -78,11 +83,8 @@ async function send(tab: Tab, step: BrowserStep | FileStep, element?: ElementHan
     case 'back': return page.goBack({ signal })
     case 'reload': return page.reload({ signal })
     case 'scroll': return page.evaluate(scrollPage, step.y)
-    case 'press': {
-      // Unlike keyboard.press, pressing on the focused element waits for native navigation.
-      await using active = await page.evaluateHandle(focused)
-      return await active.press(step.key, { signal })
-    }
+    // Unlike keyboard.press, pressing on the focused element waits for native navigation.
+    case 'press': return element!.press(step.key, { signal })
     case 'click':
     case 'file': return element!.click({ signal })
     case 'type': return element!.fill(step.text, { signal })
@@ -117,15 +119,16 @@ async function perform(person: Person, step: BrowserStep | FileStep): Promise<Ob
     const target = step.do === 'file' ? step.link : 'role' in step ? step : undefined
     const binding = target && await control(person, step.tab, before, target, handles)
     if (binding && 'because' in binding) return { outcome: 'not sent', ...binding }
+    const element = step.do === 'press' ? handles.use(await page.evaluateHandle(focused)) : binding?.element
     using network = activity(page, tab.javaScript, signal)
     const form = step.do === 'click' || step.do === 'press' && step.key === 'Enter'
-      ? await submission(tab, before, binding?.element, step.do === 'click' ? step.name : undefined, handles, network) : undefined
+      ? await submission(tab, binding?.view ?? before, element!, handles, network) : undefined
     if (tab.visits() !== visits || seen.unexpected || seen.download) {
       return { outcome: 'not sent', because: 'The page changed before the action.' }
     }
 
     sent = true
-    await send(tab, step, binding?.element, binding?.option)
+    await send(tab, step, element, binding?.option)
     const guard = binding?.guard
     if (guard && step.do !== 'type' && await ifPresent(guard.evaluate(state => state.stale()))) {
       return { outcome: 'not sent', because: 'The control or its record changed before the action.' }

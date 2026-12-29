@@ -334,7 +334,6 @@ test('a changed link is refused and cancellation does not leave a partial downlo
     else {
       requested.push(path)
       response.writeHead(200, { 'Content-Disposition': 'attachment; filename="copy.txt"' }).write('First bytes')
-      started.resolve()
     }
   })
   await using folder = await mkdtempDisposable(join(tmpdir(), 'collection-'))
@@ -344,6 +343,14 @@ test('a changed link is refused and cancellation does not leave a partial downlo
   const page = await pageFor(client)
   await page.getByRole('link').evaluate(node => node.setAttribute('href', '/two'))
   expect((await file(client, link, destination)).result.outcome).toBe('not sent')
+  page.once('download', download => {
+    const save = download.saveAs.bind(download)
+    vi.spyOn(download, 'saveAs').mockImplementation(path => {
+      const saving = save(path)
+      started.resolve()
+      return saving
+    })
+  })
   const receiving = file(client, find(await client.look(), 'link', 'Fetch'), destination)
   await started.promise
   attempt.abort()
@@ -464,4 +471,53 @@ test('the last pointer move cannot send an action under a different heading', as
   expect(view?.text).toContain('Autumn')
   expect(view?.text).not.toContain('Sent')
   expect(result.outcome).toBe('not sent')
+})
+
+test.each([false, true])('Enter records the actual submitter when a script chooses it, with fetch %s', async background => {
+  const actions: string[] = []
+  await using app = await site(async (_path, response, request) => {
+    if (request.method === 'POST') {
+      actions.push(await text(request))
+      response.writeHead(409).end('No seats')
+    } else response.end(`
+      <form method="post"><input aria-label="Topic">
+        <button name="intent" value="draft">Save</button>
+        <button name="intent" value="book" aria-label="Save and reserve">Post</button>
+      </form><output></output>
+      <script>
+        document.onkeydown = event => {
+          if (event.key !== 'Enter') return
+          event.preventDefault()
+          document.forms[0].requestSubmit(document.querySelector('[value=book]'))
+        }
+        if (${background}) document.onsubmit = async event => {
+          event.preventDefault()
+          const data = new FormData(event.target, event.submitter)
+          const reply = await fetch('/book', {method: 'POST', body: new URLSearchParams(data)})
+          document.querySelector('output').textContent = await reply.text()
+        }
+      </script>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/edit')
+  await done(client, { as, do: 'type', role: 'textbox', name: 'Topic', text: 'History' })
+  const { result } = await done(client, { as, do: 'press', key: 'Enter' })
+  expect(actions).toEqual(['intent=book'])
+  expect(result).toMatchObject({
+    loaded: !background, form: { path: '/edit', button: 'Save and reserve', outcome: 'refused' },
+  })
+})
+
+test.each([true, false])('a redirect preserving the POST can still end in refusal with scripts %s', async javaScript => {
+  await using app = await site((path, response, request) => {
+    if (request.method === 'GET') response.end('<form action="/reserve" method="post"><button>Reserve</button></form>')
+    else if (path === '/reserve') response.writeHead(307, { location: '/seats' }).end()
+    else response.writeHead(409).end('Full')
+  })
+  await using client = await person(browser, { ...app.settings, javaScript })
+  await client.open('/book')
+  const { result } = await done(client, button)
+  expect(result).toMatchObject({
+    after: { path: '/seats', status: 409 }, form: { path: '/book', button: 'Reserve', outcome: 'refused' },
+  })
 })

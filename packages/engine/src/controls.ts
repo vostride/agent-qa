@@ -133,5 +133,5 @@ export async function control(person: Person, tab: string | undefined, before: L
       return { because: 'The control cannot be checked.' }
     }
   }
-  return { element, guard }
+  return { element, guard, view }
 }

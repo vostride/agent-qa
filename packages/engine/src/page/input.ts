@@ -12,34 +12,33 @@ export function focused() {
   return active ?? document.body
 }
 
-// Keep a submit listener only for this input. A click can fail validation or open a dialog instead.
-export function watchForm(control?: Element) {
-  let active = document.activeElement
-  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement
-  const origin = control ?? active
-  if (!(origin instanceof HTMLButtonElement || origin instanceof HTMLInputElement)) return
-  const form = origin.form
-  if (!form) return
-  let button: Element | undefined
-  if (origin.type === 'submit' || origin.type === 'image') button = origin
-  else if (!control) {
-    const root = form.getRootNode() as Document | ShadowRoot
-    button = Array.from(root.querySelectorAll('button:default, input:default')).find(b =>
-      b instanceof HTMLButtonElement || b instanceof HTMLInputElement
-        ? b.form === form && (b.type === 'submit' || b.type === 'image') : false)
+// A click can fail validation. A key handler can submit a different button than the default.
+export function watchForm(origin: Element, javaScript: boolean) {
+  function box(button?: Element | null) {
+    if (!button) return
+    const { x, y, width, height } = button.getBoundingClientRect()
+    return [x, y, width, height].map(Math.round).join()
   }
-  if (!button) return
-  const { x, y, width, height } = button.getBoundingClientRect()
-  let submitted = false
-  function submit(event: SubmitEvent) {
-    if (event.target === form && event.submitter === button) submitted = true
+  const root = origin.getRootNode() as Document | ShadowRoot
+  if (!javaScript) {
+    // Page listeners do not run. Only use this button if Chromium observes a form navigation.
+    if (!(origin instanceof HTMLButtonElement || origin instanceof HTMLInputElement) || !origin.form) return
+    const button = origin.type === 'submit' || origin.type === 'image' ? origin
+      : Array.from(root.querySelectorAll('button:default, input:default')).find(b =>
+        (b instanceof HTMLButtonElement || b instanceof HTMLInputElement) && b.form === origin.form &&
+        (b.type === 'submit' || b.type === 'image'))
+    return { submitted: box(button) }
   }
-  globalThis.addEventListener('submit', submit, true)
+  const { promise, resolve } = Promise.withResolvers<string | undefined>()
+  function submit(event: Event) {
+    if (event instanceof SubmitEvent) resolve(box(event.submitter))
+  }
+  root.addEventListener('submit', submit, true)
   return {
-    box: [x, y, width, height].map(Math.round).join(),
+    submitted: promise,
     stop() {
-      globalThis.removeEventListener('submit', submit, true)
-      return submitted
+      root.removeEventListener('submit', submit, true)
+      resolve(undefined)
     },
   }
 }
