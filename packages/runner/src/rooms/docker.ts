@@ -9,14 +9,16 @@ export class DockerError extends Error {}
 const proxies = ['ALL_PROXY', 'FTP_PROXY', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY'].flatMap((name) => [name, name.toLowerCase()])
 export const withoutProxies = proxies.flatMap((name) => ['--env', name])
 
-export function spawnDocker(args: string[], signal?: AbortSignal) {
-  return spawn('docker', args, {
-    stdio: ['ignore', 'pipe', 'pipe'],
+export function spawnDocker(args: string[], signal?: AbortSignal, pipe = false) {
+  const child = spawn('docker', args, {
+    stdio: 'pipe',
     env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !proxies.includes(name))),
     // In a group of its own, or Ctrl+C would end it in the middle of cleaning up
     detached: true,
     signal,
   })
+  if (!pipe) child.stdin.end()
+  return child
 }
 
 export async function docker(args: string[], { signal, seconds = 60 }: { signal?: AbortSignal; seconds?: number } = {}) {
