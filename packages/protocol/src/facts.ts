@@ -89,7 +89,7 @@ export const SavedExpectation = Proposal.partial({ as: true, surface: true, setu
   sources, writtenBy: z.enum(['hand', 'session']), basis: z.enum(['current', 'existing', 'idea', 'loss', 'crash']),
 })
 export type SavedExpectation = z.infer<typeof SavedExpectation>
-export const Exclusion = z.strictObject({ says: text, sources, reason: text })
+export const Exclusion = z.strictObject({ expectation: Id.optional(), says: text, sources, reason: text })
 export type Exclusion = z.infer<typeof Exclusion>
 
 const failure = { id: Id, step: index.optional(), details: text, kept: z.array(FileName).optional() }

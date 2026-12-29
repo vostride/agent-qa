@@ -1,0 +1,189 @@
+import { Expectation, Proposal, Source } from '@vostride/protocol/cases'
+import { Gap, Run, type Exclusion, type PlayedStep, type SavedExpectation, type SavedSource } from '@vostride/protocol/facts'
+import { documentation, snapshots } from './sources/files.ts'
+import { contextOnly, quoted, sentences } from './sources/quotes.ts'
+
+type Origin = Parameters<typeof snapshots>[0] & { request?: string; messages: Readonly<NonNullable<Run['messages']>> }
+type Basis = 'idea' | 'existing' | 'current'
+
+// Indexed by the runner's look or reading ID. A visible label alone does not prove
+// that the person could perform the action in the original build.
+type Page = { as: string; run?: string } & (
+  { build: 'before' | 'after'; text: string } | { build: 'before'; action: PlayedStep }
+)
+export type Observations = ReadonlyMap<string, Page>
+type Verified = { source: SavedSource; basis: Basis }
+type Reader = { observations?: Observations; as?: string; part?: boolean }
+
+function observed(page: Page, source: Source, part?: boolean) {
+  if ('text' in page) return quoted(page.text, source, { part })
+  const { step, result } = page.action
+  if (page.build === 'before' && result.outcome === 'done' && step && 'name' in step &&
+      step.as === page.as && step.name === source.words) return [step.name]
+}
+
+export async function sources(input: Origin) {
+  const { request, signal } = input
+  const messages = Run.shape.messages.unwrap().parse(input.messages)
+  const original = messages[0]
+  const latest = messages.at(-1)
+  if (!original || original.from !== 'message' || !latest || messages.slice(1).some(m => m.from !== 'fix')) {
+    throw new Error('Give the original change followed by its fixes, including empty messages.')
+  }
+  const { select, initial, ...tools } = await snapshots(input)
+
+  let known: Promise<Set<string>> | undefined
+  async function oldSentences() {
+    const old = select('before')
+    let all = new Set<string>()
+    for (const name of old.names) {
+      if (documentation(name)) all = all.union(sentences((await old.read(name)).text ?? ''))
+    }
+    return all
+  }
+
+  const verify = async (input: Source, { observations, as, part }: Reader = {}): Promise<Verified> => {
+    signal.throwIfAborted()
+    const source = Source.parse(input)
+    const { from } = source
+    function verified(run: string, said: string[], basis: Basis): Verified {
+      return { source: { ...source, run }, basis: contextOnly(said) ? 'idea' : basis }
+    }
+
+    if (from === 'page') {
+      const page = observations?.get(source.observation)
+      if (!page || page.build !== source.build || (as && page.as !== as)) {
+        throw new Error('Use an observation from this person on the quoted build.')
+      }
+      const said = observed(page, source, part)
+      if (!said) throw new Error('Quote a complete sentence on that page or the observed action exactly.')
+      return verified(page.run ?? latest.run, said, 'existing')
+    }
+
+    if ('file' in source) {
+      const tree = select(source.from)
+      const { text = '' } = await tree.read(source.file)
+      const readme = documentation(source.file)
+      const said = quoted(text, source, { format: readme ? 'document' : 'code', part })
+      if (!said) {
+        throw new Error(`Check ${from} ${source.file} lines ${source.line}–${source.through}. Give the exact first and last lines, heading and complete sentence, including conditions.`)
+      }
+      if (!readme) return verified(from === 'before' ? original.run : latest.run, said, 'idea')
+      if (from === 'before') return verified(original.run, said, 'existing')
+      const old = await (known ??= oldSentences())
+      return verified(latest.run, said, new Set(said).isSubsetOf(old) ? 'existing' : 'current')
+    }
+
+    const texts = from === 'request' ? [{ run: original.run, words: request, from }] : messages
+    for (const { run, words, from: kind } of texts.toReversed()) {
+      const said = kind === from && words && quoted(words, source, { part })
+      if (said) return verified(run, said, 'current')
+    }
+    throw new Error(`Quote the complete sentence from the ${from} exactly, including conditions. Only line wrapping may change.`)
+  }
+
+  return {
+    ...tools,
+    request,
+    signal,
+    verify,
+    async initial() {
+      return { request, messages: messages.map(({ from, words }) => ({ from, words })), ...await initial() }
+    },
+  }
+}
+
+export type Sources = Awaited<ReturnType<typeof sources>>
+type ProposalList = {
+  observations?: Observations
+  exclusions?: { says: string; sources: Source[]; reason: string }[]
+} & (
+  { writtenBy: 'hand'; entries: Expectation[] } | { writtenBy: 'session'; entries: Proposal[] }
+)
+type Accepted = { expectations: SavedExpectation[]; exclusions: Exclusion[] }
+
+function strongest(verified: Verified[]): Basis {
+  if (verified.some(v => v.basis === 'current')) return 'current'
+  return verified.some(v => v.basis === 'existing') ? 'existing' : 'idea'
+}
+
+// The challenge checks what the announcement applies to. Even an exact quotation
+// cannot withdraw an established finding, a request or another current promise.
+export async function announcement(registry: Sources, expectation: SavedExpectation, source: Source, known: boolean) {
+  if (known || expectation.basis === 'current') throw new Error('This obligation cannot be withdrawn by an announcement.')
+  const proof = await registry.verify(source)
+  if (proof.basis !== 'current' || !['request', 'message', 'fix'].includes(source.from)) {
+    throw new Error('Quote the change in the request or a message that announces it.')
+  }
+  return proof.source
+}
+
+// A guess holds nothing back, and neither does an old condition that was out of reach before. A new commitment
+// needs an explicit gap even when the missing measurement is the only thing left.
+export function unavailable(entry: SavedExpectation, why: Pick<Gap, 'reason' | 'details' | 'remedy'>): Exclusion | Gap {
+  const { id: expectation, says, sources, basis, loss } = entry
+  const gap = Gap.parse({ ...why, expectation, untried: [says] })
+  const unreachable = gap.reason === 'no way to try it' || gap.reason === 'cannot measure'
+  if (!loss && (basis === 'idea' || (basis === 'existing' && unreachable))) {
+    return { expectation, says, sources, reason: gap.details }
+  }
+  return gap
+}
+
+// Validate the entire submission before publishing anything. Proposal IDs last one call.
+export async function acceptPromises(registry: Sources, list: ProposalList, prior?: Accepted) {
+  const expectations = prior?.expectations.slice() ?? []
+  const exclusions = prior?.exclusions.slice() ?? []
+  const ids = new Map<string, string>()
+  const used = new Set(expectations.map(e => e.id))
+  let number = 0
+
+  // A list can hold a hundred quotes. All that is wrong with it goes into one answer.
+  const wrong: string[] = []
+  async function check(name: string, sources: Source[], reader: Reader) {
+    const verified: Verified[] = []
+    for (const source of sources) {
+      try {
+        verified.push(await registry.verify(source, { ...reader, observations: list.observations }))
+      } catch (error) {
+        registry.signal.throwIfAborted()
+        wrong.push(`${name}, “${source.words}”: ${(error as Error).message}`)
+      }
+    }
+    return { sources: verified.map(v => v.source), basis: strongest(verified) }
+  }
+
+  for (const input of list.entries) {
+    const entry: Expectation & Partial<Proposal> = list.writtenBy === 'hand' ? Expectation.parse(input) : Proposal.parse(input)
+    if (ids.has(entry.id)) throw new Error(`Duplicate expectation “${entry.id}”. Give each entry a different ID.`)
+    const checked = await check(entry.id, entry.sources, { as: entry.as })
+    const existing = entry.surface ? expectations.findIndex(e => e.as === entry.as && e.surface === entry.surface &&
+      e.setup === entry.setup && e.action === entry.action && e.says === entry.says) : -1
+    const earlier = expectations[existing]
+    if (earlier) {
+      const basis = checked.basis === 'current' || earlier.basis === 'idea' ? checked.basis : earlier.basis
+      const evidence = new Map([...earlier.sources, ...checked.sources].map(s => [JSON.stringify(s), s]))
+      expectations[existing] = { ...entry, ...earlier, basis, sources: evidence.values().toArray() }
+      ids.set(entry.id, earlier.id)
+    } else {
+      let id = 'e' + ++number
+      while (used.has(id)) id = 'e' + ++number
+      used.add(id)
+      ids.set(entry.id, id)
+      expectations.push({ ...entry, ...checked, id, writtenBy: list.writtenBy })
+    }
+  }
+
+  // What the change cannot reach can be a part of a sentence, and also new words about code or tests.
+  for (const { says, reason, sources } of list.exclusions ?? []) {
+    if (!says.trim() || !reason.trim()) throw new Error('Name what was left out and why.')
+    const checked = await check(says, sources, { part: true })
+    exclusions.push({ says, reason, sources: checked.sources })
+  }
+  if (wrong.length) throw new Error(wrong.join('\n'))
+  if (list.writtenBy === 'session' && registry.request?.trim() &&
+      ![...expectations, ...exclusions].some(e => e.sources.some(s => s.from === 'request'))) {
+    throw new Error('Include the request in the list. A message cannot defer part of what was asked for.')
+  }
+  return { ids, expectations, exclusions }
+}

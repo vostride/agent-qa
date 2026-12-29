@@ -411,6 +411,15 @@ test('a repair can quote a page that was read in the run before it', () => {
   rejects(original, 'expectations[0].sources[0].run')
 })
 
+test('what was left out can name the promise that nobody could try', () => {
+  const run = replay()
+  const exclusion = { expectation, says: 'The ink dries overnight.', sources: [], reason: 'Nobody can wait for a night.' }
+  run.exclusions = [exclusion, { says: 'The code has one list of inks.', sources: [], reason: 'Nobody meets that.' }]
+  roundTrip(run)
+  exclusion.expectation = 'dry'
+  rejects(run, 'exclusions[0].expectation')
+})
+
 test('a revised check continues the case of the check that it replaces', () => {
   const original = replay()
   const run = replay()

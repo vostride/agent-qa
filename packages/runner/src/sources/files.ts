@@ -1,0 +1,209 @@
+import { createHash } from 'node:crypto'
+import { constants, open, readdir, readFile, readlink, realpath } from 'node:fs/promises'
+import { join } from 'node:path'
+import { isUtf8 } from 'node:buffer'
+import { changes } from './diff.ts'
+
+type Side = 'before' | 'after'
+type Range = { line?: number; through?: number }
+type FileQuery = { build: Side; file?: string; search?: string; offset?: number } & Range
+type Comparison = { since?: 'before' | 'previous'; file?: string; offset?: number }
+type Folders = { before: string; after: string; previous?: string; signal: AbortSignal }
+
+const limit = 25_000
+const maxBytes = 2 ** 21
+const readme = /^readme(?:\.(?:md|markdown|txt|rst))?$/i
+
+export function documentation(file: string) {
+  return readme.test(file.split('/').at(-1)!) && !/(?:^|\/)(?:tests?|__tests__|node_modules)\//i.test(file)
+}
+
+// Packages come last, because the update of a single one can fill a whole answer.
+function ordered(files: Iterable<string>) {
+  const packages = Map.groupBy([...files].toSorted(), file => /(?:^|\/)node_modules\//.test(file))
+  return [...packages.get(false) ?? [], ...packages.get(true) ?? []]
+}
+
+async function snapshot(folder: string, signal: AbortSignal) {
+  signal.throwIfAborted()
+  const root = await realpath(folder)
+  const paths: string[] = []
+  const unseen = new Map<string, { file: string; link: boolean }[]>()
+  const folders = ['']
+  for (const folder of folders) {
+    signal.throwIfAborted()
+    const entries = await readdir(join(root, folder), { withFileTypes: true })
+    // An earlier check that somebody kept inside the app is evidence and no part of it.
+    if (folder && ['asked.json', 'builds'].every(name => entries.some(entry => entry.name === name))) continue
+    for (const entry of entries) {
+      const name = entry.name
+      if (name === '.git' || name === '.DS_Store' || /[\\\x00-\x1f\x7f]/.test(name)) continue
+      const file = join(folder, name)
+      const hidden = /^.*?(?:^|\/)\.[^/]+/.exec(file)?.[0]
+      const link = entry.isSymbolicLink()
+      if (entry.isDirectory()) folders.push(file)
+      else if (!link && !entry.isFile()) continue
+      else if (link || hidden) unseen.getOrInsertComputed(hidden ?? file, () => []).push({ file, link })
+      else paths.push(file)
+    }
+  }
+  // Only a name from this snapshot can ever reach open. In particular, no aliases or links.
+  const names = new Set(ordered(paths))
+  const prints = new Map<string, Promise<string>>()
+  // Hidden files can hold secrets, so nothing but this hash of them gets out.
+  function fingerprint(name: string) {
+    return prints.getOrInsertComputed(name, async () => {
+      const hash = createHash('sha256')
+      for (const { file, link } of unseen.get(name)?.toSorted((a, b) => a.file < b.file ? -1 : 1) ?? []) {
+        signal.throwIfAborted()
+        const path = join(root, file)
+        const content = link ? await readlink(path) : await readFile(path)
+        hash.update(JSON.stringify([file, link, content.length])).update(content)
+      }
+      return hash.digest('hex')
+    })
+  }
+  async function read(file: string) {
+    signal.throwIfAborted()
+    if (!names.has(file)) throw new Error('Choose a file listed for this build.')
+    try {
+      const path = join(root, file)
+      if (await realpath(path) !== path) throw new Error()
+      await using handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+      const info = await handle.stat()
+      if (!info.isFile()) throw new Error()
+      const mode = info.mode & 0o111 ? '100755' : '100644'
+      if (info.size <= maxBytes) {
+        const bytes = await handle.readFile({ signal })
+        if (!bytes.includes(0) && isUtf8(bytes)) return { mode, text: bytes.toString() }
+        return { mode, hash: createHash('sha256').update(bytes).digest('hex') }
+      }
+      const hash = createHash('sha256')
+      for await (const chunk of handle.createReadStream({ signal })) hash.update(chunk)
+      return { mode, hash: hash.digest('hex') }
+    } catch (cause) {
+      signal.throwIfAborted()
+      throw new Error('Could not read this file from the saved build.', { cause })
+    }
+  }
+  return { names, unseen, fingerprint, read }
+}
+
+function bounded(max: number, offset = 0) {
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('Give a nonnegative offset.')
+  let skip = offset
+  let text = ''
+  return {
+    add(part: string) {
+      if (skip) {
+        const count = Math.min(skip, part.length)
+        skip -= count
+        part = part.slice(count)
+      }
+      if (text.length + part.length <= max) {
+        text += part
+        return true
+      }
+      text = (text + part.slice(0, max)).slice(0, max - 64)
+      if (!text.isWellFormed()) text = text.slice(0, -1)
+      text += `\n… Result shortened. Continue with offset ${offset + text.length}.\n`
+      return false
+    },
+    text: () => text,
+  }
+}
+
+function numbered(out: ReturnType<typeof bounded>, text: string, { line = 1, through = Infinity, search }: Range & { search?: string }, prefix = '') {
+  const lines = text.split(/\r\n?|\n/)
+  if (!lines.at(-1)) lines.pop()
+  for (let i = line - 1; i < Math.min(through, lines.length); i++) {
+    const row = lines[i]!
+    if (search && !row.includes(search)) continue
+    if (!out.add(`${prefix}${i + 1}\t${row}\n`)) return false
+  }
+  return true
+}
+
+export async function snapshots({ before, after, previous, signal }: Folders) {
+  const [old, next, prior] = await Promise.all([
+    snapshot(before, signal), snapshot(after, signal), previous && snapshot(previous, signal),
+  ])
+  function select(build: Side) {
+    signal.throwIfAborted()
+    if (build === 'before') return old
+    if (build === 'after') return next
+    throw new Error('Choose before or after.')
+  }
+
+  function files({ build, offset }: { build: Side; offset?: number }) {
+    const out = bounded(limit, offset)
+    for (const file of select(build).names) {
+      if (!out.add(file + '\n')) break
+    }
+    return out.text()
+  }
+
+  async function source(query: FileQuery) {
+    const { build, file, line = 1, through, search } = query
+    const tree = select(build)
+    if (!Number.isSafeInteger(line) || line < 1 || (through !== undefined && (!Number.isSafeInteger(through) || through < line))) {
+      throw new Error('Choose a range of lines starting at 1 or later.')
+    }
+    if (file === undefined && !search) throw new Error('Give a file or text to search for.')
+    const out = bounded(limit, query.offset)
+    for (const name of file === undefined ? tree.names : [file]) {
+      const { text } = await tree.read(name)
+      if (text === undefined) {
+        if (file !== undefined) throw new Error('Choose a UTF-8 text file of at most 2 MiB.')
+        continue
+      }
+      if (!numbered(out, text, query, file === undefined ? name + ':' : '')) break
+    }
+    return out.text()
+  }
+
+  async function compare({ since = 'before', file, offset }: Comparison, max: number) {
+    signal.throwIfAborted()
+    const from = since === 'before' ? old : since === 'previous' && prior
+    if (!from) throw new Error('Choose before, or previous for a fix.')
+    const names = from.names.union(next.names)
+    if (file !== undefined && !names.has(file)) throw new Error('Choose a file listed in the comparison.')
+    const out = bounded(max, offset)
+    for (const name of file === undefined ? ordered(names.union(from.unseen).union(next.unseen)) : [file]) {
+      if (!names.has(name)) {
+        if (await from.fingerprint(name) === await next.fingerprint(name)) continue
+        if (!out.add(`diff --git a/${name} b/${name}\nHidden files or links differ. Their contents are not shown.\n`)) break
+        continue
+      }
+      const a = from.names.has(name) ? await from.read(name) : undefined
+      const b = next.names.has(name) ? await next.read(name) : undefined
+      if (a?.text === b?.text && a?.hash === b?.hash && a?.mode === b?.mode) continue
+      if (!out.add(`diff --git a/${name} b/${name}\n`)) break
+      if (a?.mode !== b?.mode) {
+        if (!a || !b) {
+          if (!out.add(a ? `deleted file mode ${a.mode}\n` : `new file mode ${b!.mode}\n`)) break
+        } else if (!out.add(`old mode ${a.mode}\nnew mode ${b.mode}\n`)) break
+      }
+      if (a?.hash || b?.hash) {
+        if (!out.add('Binary or large files differ.\n')) break
+        continue
+      }
+      if (!out.add(`--- ${a ? 'a/' + name : '/dev/null'}\n+++ ${b ? 'b/' + name : '/dev/null'}\n`)) break
+      for (const part of changes(a?.text ?? '', b?.text ?? '')) {
+        if (!out.add(part)) return out.text()
+      }
+    }
+    return out.text()
+  }
+
+  async function initial() {
+    const readmes = []
+    for (const build of ['before', 'after'] as const) {
+      const file = select(build).names.values().find(name => readme.test(name))
+      if (file) readmes.push({ build, text: await source({ build, file }) })
+    }
+    return { readme: readmes, diff: await compare({}, 60_000) }
+  }
+
+  return { files, source, diff: (query: Comparison = {}) => compare(query, limit), initial, select }
+}

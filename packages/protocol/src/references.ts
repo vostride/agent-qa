@@ -280,6 +280,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     }
   }
   for (const [i, gap] of run.gaps.entries()) if (gap.expectation) expectation(gap.expectation, ['gaps', i])
+  for (const [i, e] of (run.exclusions ?? []).entries()) if (e.expectation) expectation(e.expectation, ['exclusions', i])
   function proof(list: { expectation: string, restsOn: string[] }[], at: Path) {
     for (const [i, item] of list.entries()) {
       expectation(item.expectation, [...at, i])
