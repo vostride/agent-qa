@@ -29,6 +29,9 @@ export type PageNode = Attributes & {
   record?: string
 }
 
+// Geometry is only for matching this snapshot to a live element. It doesn't travel with the tree.
+export const boxes = new WeakMap<PageNode, string>()
+
 const fields = ['textbox', 'searchbox', 'combobox', 'listbox', 'spinbutton', 'slider', 'progressbar']
 const entries = new Set(['row', 'listitem', 'article', 'treeitem'])
 // The heading in one of these also names what follows it, such as a card whose title is a link.
@@ -42,9 +45,11 @@ async function readTree(page: Page, snapshot: Snapshot[], { base, privateRoles }
   function read(item: Snapshot): PageNode {
     const { name = '', text, children = [], url, box, ...attributes } = typeof item === 'string' ? { role: 'text', text: item } : item
     const node: PageNode = { ...attributes, name, text: text ?? '', children: [], headings: [] }
-    if (box && roles.has(node.role)) {
+    if (box) {
       const { x, y, width, height } = box
-      controls.getOrInsertComputed(node.role as Role, () => []).push({ node, box: [x, y, width, height].join() })
+      const key = [x, y, width, height].join()
+      boxes.set(node, key)
+      if (roles.has(node.role)) controls.getOrInsertComputed(node.role as Role, () => []).push({ node, box: key })
     }
     if (node.role === 'checkbox' || node.role === 'radio' || node.role === 'switch') node.checked ??= false
     if (url !== undefined) {

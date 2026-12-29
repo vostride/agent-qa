@@ -27,7 +27,8 @@ export function activity(page: Page, javaScript: boolean, signal: AbortSignal) {
   return {
     requests,
     async settle() {
-      // Wait for writes and navigations, but don't keep waiting for a page that polls.
+      // A script may use a write's status without ever reading the body. Chromium need not
+      // report requestfinished then, even after the page has shown the answer.
       const polling = AbortSignal.timeout(750)
       const limit = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
       do {
@@ -36,7 +37,8 @@ export function activity(page: Page, javaScript: boolean, signal: AbortSignal) {
         const count = requests.size
         await (await page.waitForFunction(paints, undefined, { signal: limit })).dispose()
         if (!pending.size && count === requests.size) return
-      } while ((!repeated && !polling.aborted) || pending.values().some(r => r.isNavigationRequest() || r.method() !== 'GET'))
+      } while ((!repeated && !polling.aborted) || pending.values().some(r =>
+        r.isNavigationRequest() || (r.method() !== 'GET' && !requests.get(r)?.status)))
     },
     [Symbol.dispose]() {
       page.off('request', started).off('response', answered).off('requestfinished', finished).off('requestfailed', failed)

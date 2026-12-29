@@ -1,0 +1,137 @@
+import { isDeepStrictEqual } from 'node:util'
+import type { Step } from '@vostride/protocol/cases'
+import type { ElementHandle, Page } from 'playwright-core'
+import { tabFor, type Look, type PageNode, type Person } from './context.ts'
+import { boxes } from './look.ts'
+import { atBox, coveredBy, guardBinding, optionFor, saveScroll } from './page/controls.ts'
+
+type Action = Extract<Step, { role: string }>
+type Role = Parameters<Page['getByRole']>[0]
+type ElementRef = ElementHandle<Element>
+
+export function* all(tree: PageNode[]): Generator<PageNode> {
+  for (const node of tree) {
+    yield node
+    yield* all(node.children)
+  }
+}
+
+// Adapted from agent-qa 0.3.16's strict-match and binding checks. A row or heading must match in full.
+function matches(node: PageNode, target: Action) {
+  const { heading, record } = target.in ?? {}
+  return node.role === target.role && node.name === target.name &&
+    (heading === undefined || node.headings.at(-1) === heading) &&
+    (record === undefined || node.record === record || node.headings.slice(0, -1).includes(record))
+}
+
+function same(a: PageNode, b: PageNode) {
+  return a.role === b.role && a.name === b.name && a.record === b.record && a.url === b.url &&
+    isDeepStrictEqual(a.headings, b.headings)
+}
+
+function select(view: Look, target: Action | PageNode) {
+  return all(view.tree).filter(n => 'do' in target ? matches(n, target) : same(n, target)).take(2).toArray()
+}
+
+// Reading order can differ from DOM order. Pin the actual element, never an index for later lookup.
+async function pin(page: Page, node: PageNode, handles: AsyncDisposableStack) {
+  const elements = await page.getByRole(node.role as Role, { name: node.name, exact: true }).elementHandles() as ElementRef[]
+  handles.defer(async () => { await Promise.all(elements.map(element => element.dispose())) })
+  const index = await page.evaluate(atBox, { elements, box: boxes.get(node) })
+  return elements[index]
+}
+
+function already(node: PageNode, step: Action | PageNode) {
+  if (!('do' in step)) return
+  if (step.do === 'type' && node.value === step.text) return 'The field already has that value.'
+  if (step.do === 'check' && node.checked === true) return 'The control is already checked.'
+  if (step.do === 'uncheck' && node.checked === false) return 'The control is already unchecked.'
+}
+
+async function reachable(element: ElementRef, signal: AbortSignal, trial: boolean) {
+  if (!(await element.isEnabled())) return { because: 'The control is disabled.' }
+  const cover = await element.evaluate(coveredBy)
+  if (cover) return { because: 'The control is covered by ' + cover + '.', blockedBy: cover }
+  try {
+    // Even a trial click moves the pointer and can fire the app's hover handlers.
+    if (trial) await element.scrollIntoViewIfNeeded({ timeout: 700, signal })
+    else await element.hover({ timeout: 700, signal })
+  } catch {
+    signal.throwIfAborted()
+    const blockedBy = await element.evaluate(coveredBy)
+    if (blockedBy) return { because: 'The control is covered by ' + blockedBy + '.', blockedBy }
+    return { because: 'The control could not be reached.' }
+  }
+}
+
+// A reading may ask for each of several buttons. Each node comes straight from that reading's tree.
+export async function clickable(person: Person, node: PageNode, tab?: string) {
+  const { page, signal } = await tabFor(person, tab)
+  await using handles = new AsyncDisposableStack()
+  const element = await pin(page, node, handles)
+  if (!element) throw new Error('The control changed while reading it.')
+  const saved = handles.use(await element.evaluateHandle(saveScroll))
+  handles.defer(async () => { await saved.evaluate(restore => restore()) })
+  const problem = await reachable(element, signal, true)
+  const view = await person.look(tab)
+  const box = await element.evaluate(node => {
+    const { x, y, width, height } = node.getBoundingClientRect()
+    return [x, y, width, height].map(Math.round).join()
+  })
+  if (!all(view.tree).some(current => same(current, node) && boxes.get(current) === box)) {
+    throw new Error('The control changed while reading it.')
+  }
+  const blockedBy = problem?.blockedBy ?? await element.evaluate(coveredBy)
+  if (problem || blockedBy || !(await element.isVisible())) return { clickable: false, blockedBy }
+  return { clickable: true }
+}
+
+export async function control(person: Person, tab: string | undefined, before: Look, target: Action | PageNode,
+  handles: AsyncDisposableStack) {
+  const found = select(before, target)
+  const what = target.role + ' “' + target.name + '”'
+  if (!found.length) return { because: 'There is no matching ' + what + '.' }
+  if (found.length > 1) return { because: 'More than one ' + what + ' matches.' }
+  const node = found[0]!
+  const reason = already(node, target)
+  if (reason) return { because: reason }
+  const changed = { because: 'The control or its record changed before the action.' }
+  const { page, signal } = await tabFor(person, tab)
+  const element = await pin(page, node, handles)
+  if (!element) return changed
+  const problem = await reachable(element, signal, false)
+  if (problem) return problem
+
+  // Scrolling and hovering can reveal a cover, change a heading or put another row in this one's place.
+  const guard = handles.use(await element.evaluateHandle(guardBinding))
+  handles.defer(async () => {
+    try {
+      await guard.evaluate(state => state.stop())
+    } catch {
+      // Navigation already removed the listener.
+    }
+  })
+  const view = await person.look(tab)
+  const fresh = select(view, target)
+  if (before.path !== view.path || fresh.length !== 1 || !same(node, fresh[0]!)) return changed
+  const current = await pin(page, fresh[0]!, handles)
+  if (!current || !(await current.evaluate((now, first) => now === first && now.isConnected, element))) return changed
+  const blockedBy = await element.evaluate(coveredBy)
+  if (blockedBy) return { because: 'The control is covered by ' + blockedBy + '.', blockedBy }
+  const achieved = already(fresh[0]!, target)
+  if (achieved) return { because: achieved }
+  if (fresh[0]!.disabled) return { because: 'The control is disabled.' }
+  if (await guard.evaluate(state => state.stale())) return changed
+  if ('do' in target) {
+    if (target.do === 'choose') {
+      const option = await element.evaluate(optionFor, target.option)
+      if (option.because) return { because: option.because }
+      return { element, option: option.index }
+    }
+    if (target.do === 'type' && !(await element.isEditable())) return { because: 'The field is not editable.' }
+    if ((target.do === 'check' || target.do === 'uncheck') && node.checked === undefined) {
+      return { because: 'The control cannot be checked.' }
+    }
+  }
+  return { element, guard }
+}

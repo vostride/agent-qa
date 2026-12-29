@@ -58,7 +58,7 @@ function pathOf(url: URL) {
 
 const errorNames = new Set(['AggregateError', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError'])
 
-async function newTab(context: BrowserContext, origin: string) {
+async function newTab(context: BrowserContext, origin: string, javaScript: boolean, signal: AbortSignal) {
   const page = await context.newPage()
   const failures = new Map<string, Failure>()
   const errors = new Set<string>()
@@ -72,6 +72,21 @@ async function newTab(context: BrowserContext, origin: string) {
   // cache that Back uses. Let Chromium perform the redirect, preserving its history, cookies and
   // method, but check every hop.
   const session = await context.newCDPSession(page)
+  let documentId = ''
+  let main = ''
+  let submissions = 0
+  let popups = 0
+  // Playwright's popup event can arrive only after the new tab's first response.
+  session.on('Page.windowOpen', () => popups++)
+  session.on('Page.frameNavigated', ({ frame }) => {
+    if (frame.parentId) return
+    main = frame.id
+    documentId = frame.loaderId
+  })
+  session.on('Page.frameRequestedNavigation', ({ frameId, reason }) => {
+    if (frameId === main && (reason === 'formSubmissionGet' || reason === 'formSubmissionPost')) submissions++
+  })
+  await session.send('Page.enable')
   session.on('Fetch.requestPaused', ({ requestId, request }) => {
     const url = new URL(request.url)
     const resume = allowed(url, origin)
@@ -123,7 +138,10 @@ async function newTab(context: BrowserContext, origin: string) {
   })
 
   return {
-    page,
+    page, signal, javaScript,
+    documentId: () => documentId,
+    submissions: () => submissions,
+    popups: () => popups,
     visits: () => visits,
     // Chromium shows its error page a moment after a visit has failed, and that interrupts the next visit.
     settled: async () => {
@@ -135,13 +153,17 @@ async function newTab(context: BrowserContext, origin: string) {
 
 type Tab = Awaited<ReturnType<typeof newTab>>
 export type Person = Awaited<ReturnType<typeof person>>
-const pages = new WeakMap<Person, (tab: string) => Promise<Tab>>()
+const pages = new WeakMap<Person, (tab: string, opening?: boolean) => Promise<Tab>>()
 
 // Actions and accessibility use the live tab. Neither a reading nor a recording carries a handle.
-export async function pageFor(person: Person, tab = 'main') {
+export async function tabFor(person: Person, tab = 'main', opening = false) {
   const current = pages.get(person)
   if (!current) throw new Error('The browser context is closed')
-  return (await current(tab)).page
+  return current(tab, opening)
+}
+
+export async function pageFor(person: Person, tab = 'main') {
+  return (await tabFor(person, tab)).page
 }
 
 export async function person(browser: Browser, { address, proxy, signIn, javaScript = true, signal }: Settings) {
@@ -154,13 +176,13 @@ export async function person(browser: Browser, { address, proxy, signIn, javaScr
     serviceWorkers: 'block',
   })
   const tabs = new Map<string, Promise<Tab>>()
-  const current = async (name: string) => {
+  const current = async (name: string, opening = false) => {
     signal.throwIfAborted()
-    const tab = tabs.get(name)
+    const tab = opening ? tabs.getOrInsertComputed(name, () => newTab(context, origin, javaScript, signal)) : tabs.get(name)
     if (!tab) throw new Error('This tab has not been opened')
     const ready = await tab
     await ready.settled()
-    if (!allowed(new URL(ready.page.url()), origin)) throw new Error('The page is outside this app')
+    if (!opening && !allowed(new URL(ready.page.url()), origin)) throw new Error('The page is outside this app')
     return ready
   }
   // A page can redirect, reload or still be filling itself while it is read. Then read it again.
@@ -190,8 +212,7 @@ export async function person(browser: Browser, { address, proxy, signIn, javaScr
   async function navigate(path: string, name: string) {
     signal.throwIfAborted()
     const url = appURL(path, origin)
-    const { page, settled } = await tabs.getOrInsertComputed(name, () => newTab(context, origin))
-    await settled()
+    const { page } = await current(name, true)
     using visit = activity(page, javaScript, signal)
     const response = await page.goto(url, { waitUntil: 'load', signal })
     await visit.settle()

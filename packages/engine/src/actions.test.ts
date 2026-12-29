@@ -1,11 +1,32 @@
 import { once } from 'node:events'
+import { mkdtempDisposable, readFile, readdir } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { text } from 'node:stream/consumers'
 import { setTimeout } from 'node:timers/promises'
-import { afterAll, beforeAll, expect, test } from 'vitest'
-import { person, start } from './context.ts'
+import { StepResult } from '@vostride/protocol/worker'
+import { afterAll, beforeAll, expect, test, vi } from 'vitest'
+import { act, clickable, file } from './actions.ts'
+import { pageFor, person, start, type Look, type PageNode, type Person } from './context.ts'
+import { all } from './controls.ts'
 
 const { signal } = new AbortController()
 let browser: Awaited<ReturnType<typeof start>>
+
+const as = 'reader'
+const button = { as, do: 'click', role: 'button', name: 'Reserve' } as const
+
+function find(view: Look, role: string, name: string): PageNode {
+  return all(view.tree).find(node => node.role === role && node.name === name)!
+}
+
+async function done(client: Person, step: Parameters<typeof act>[1]) {
+  const { result, view } = await act(client, step)
+  expect(StepResult.parse(result)).toMatchObject({ outcome: 'done' })
+  expect(view).toBeDefined()
+  return { result, view: view! }
+}
 
 beforeAll(async () => {
   browser = await start(signal)
@@ -48,4 +69,393 @@ test('a delayed sign-in finishes before the next visit, which reads the page fil
   await using reader = await person(browser, { ...app.settings, signIn: '/enter' })
   expect((await reader.open('/')).lines).toEqual(['Wildflowers'])
   expect(logins).toBe(1)
+})
+
+// Based on agent-qa's strict-match and skipped web click tests, with exact entries and headings.
+test.each([true, false])('only the exact button under both headings acts with scripts %s', async javaScript => {
+  const sent: string[] = []
+  await using app = await site((path, response) => {
+    if (path !== '/') {
+      sent.push(path)
+      response.end('Reserved')
+      return
+    }
+    response.end(['Birch', 'Pine'].map(title => `
+      <h1 style="margin-top: 1100px">${title}</h1><h2>Circulation</h2>
+      <form action="/${title}" method="post">
+        <button>Reserve</button><button formaction="/all">Reserve everything</button>
+      </form>`).join(''))
+  })
+  await using client = await person(browser, { ...app.settings, javaScript })
+  await done(client, { as, do: 'open', path: '/' })
+  for (const target of [button, { ...button, in: { heading: 'Circulation' } }, { ...button, name: 'reserve' },
+    { ...button, role: 'link' }, { ...button, in: { heading: 'Birch' } }, { ...button, in: { record: 'Pin' } }]) {
+    const { result, view } = await act(client, target)
+    expect(StepResult.parse(result)).toMatchObject({ outcome: 'not sent', after: { path: '/' } })
+    expect(view?.lines).toContain('Birch')
+  }
+  expect(sent).toEqual([])
+  const { result } = await done(client, { ...button, in: { heading: 'Circulation', record: 'Pine' } })
+  expect(result).toMatchObject({ loaded: true, changed: true, after: { path: '/Pine' },
+    form: { path: '/', button: 'Reserve', outcome: 'accepted' } })
+  expect(sent).toEqual(['/Pine'])
+})
+
+test.each([true, false])('edit, submit with Enter, go Back and resubmit without retyping with scripts %s', async javaScript => {
+  const sent: string[] = []
+  await using app = await site(async (path, response, request) => {
+    if (path === '/update') {
+      sent.push(await text(request))
+      await setTimeout(125)
+      if (sent.length === 1) response.writeHead(409).end('<p>Try a newer copy</p>')
+      else response.writeHead(303, { location: '/saved' }).end()
+    } else if (path === '/saved') response.end('<h1>Changed</h1>')
+    else response.end(`
+      <form action="/update" method="post">
+        <label>Edition <select name="volume"><option value="i">One</option><option value="ii">Two</option></select></label>
+        <label><input name="notes" type="checkbox">With notes</label>
+        <label>Copies <input name="count" type="number" value="4"></label>
+        <button aria-labelledby="title">Confirm</button><button>Save with notes</button>
+      </form><span id="title">Save {edition}</span>`)
+  })
+  await using client = await person(browser, { ...app.settings, javaScript })
+  await client.open('/home')
+  const tab = 'shelf'
+  await done(client, { as, tab, do: 'open', path: '/edit?set=1' })
+  const choose = { as, tab, do: 'choose', role: 'combobox', name: 'Edition', option: 'Two' } as const
+  const check = { as, tab, do: 'check', role: 'checkbox', name: 'With notes' } as const
+  const type = { as, tab, do: 'type', role: 'spinbutton', name: 'Copies', text: '6' } as const
+  for (const step of [choose, check, { ...check, do: 'uncheck' } as const, type]) {
+    await done(client, step)
+    expect((await act(client, step)).result).toMatchObject({ outcome: 'not sent', because: expect.stringMatching(/already/) })
+  }
+  const first = await done(client, { as, tab, do: 'press', key: 'Enter' })
+  const source = { path: '/edit?set=1', button: 'Save {edition}' }
+  expect(first.result).toMatchObject({
+    form: { ...source, outcome: 'refused' }, loaded: true, after: { path: '/update', status: 409 },
+  })
+  expect(first.view.lines).toEqual(['Try a newer copy'])
+  const { view } = await done(client, { as, tab, do: 'back' })
+  expect(find(view, 'spinbutton', 'Copies').value).toBe('6')
+  const second = await done(client, { ...button, tab, name: source.button })
+  expect(second.result).toMatchObject({ form: { ...source, outcome: 'accepted' }, after: { path: '/saved' } })
+  expect(sent).toEqual(['volume=ii&count=6', 'volume=ii&count=6'])
+  expect((await client.look()).path).toBe('/home')
+})
+
+test.each([true, false])('a cover and a disabled button are reported without clicking with scripts %s', async javaScript => {
+  const visits: string[] = []
+  await using app = await site((path, response) => {
+    visits.push(path)
+    response.end(`<form action="/reserve">
+      <button>Reserve</button><button disabled>Postpone</button><button>Leave</button>
+      <div role="alert" style="position:fixed;inset:0;background:white">Printing in progress</div>
+    </form>`)
+  })
+  await using client = await person(browser, { ...app.settings, javaScript })
+  const view = await client.open('/')
+  expect(await clickable(client, find(view, 'button', 'Reserve'))).toEqual({
+    clickable: false, blockedBy: 'alert “Printing in progress”',
+  })
+  expect(await clickable(client, find(view, 'button', 'Postpone'))).toMatchObject({ clickable: false })
+  expect((await act(client, button)).result).toMatchObject({
+    outcome: 'not sent', blockedBy: 'alert “Printing in progress”',
+  })
+  const page = await pageFor(client)
+  await page.getByRole('alert').evaluate(node => node.remove())
+  expect(await clickable(client, find(await client.look(), 'button', 'Leave'))).toMatchObject({ clickable: true })
+  expect(visits).toEqual(['/'])
+})
+
+test('a different heading, a different row, a replacement or a late cover prevents the click', async () => {
+  const sent: string[] = []
+  const pages = {
+    heading: `document.querySelector('h1').textContent = 'Maple'`,
+    row: `document.querySelector('span').textContent = 'West'`,
+    replaced: 'this.replaceWith(this.cloneNode(true))',
+    duplicate: 'this.after(this.cloneNode(true))',
+    overlay: 'document.querySelector("aside").hidden = false',
+  }
+  await using app = await site((path, response) => {
+    if (path === '/reserve') sent.push(path)
+    const change = pages[path.slice(1) as keyof typeof pages]
+    response.end(`<h1>Spruce</h1><h2>Circulation</h2>
+      <ul><li><span>East</span><form action="/reserve">
+        <button onpointerenter='${change.replaceAll("'", '&apos;')}'>Reserve</button>
+      </form></li></ul>
+      <aside hidden style="position: fixed; inset: 0">Closed today</aside>`)
+  })
+  await using client = await person(browser, app.settings)
+  for (const name of Object.keys(pages)) {
+    await client.open('/' + name)
+    const { result, view } = await act(client, { ...button, in: { heading: 'Circulation', record: 'Spruce' } })
+    expect([name, result.outcome]).toEqual([name, 'not sent'])
+    if (name === 'heading') expect(view?.text).toContain('Maple')
+    if (name === 'row') expect(view?.text).toContain('West')
+    if (name === 'overlay') expect(result.blockedBy).toContain('Closed today')
+  }
+  expect(sent).toEqual([])
+})
+
+test('an exact entry identifies a repeated action even when reading order differs from DOM order', async () => {
+  await using app = await site((path, response) => {
+    if (path !== '/') return response.end('Reserved')
+    response.end(`<ul aria-owns="west east"></ul>
+      <li id="east">East<form action="/east"><button>Reserve</button></form></li>
+      <li id="west">West<form action="/west"><button>Reserve</button></form></li>`)
+  })
+  await using client = await person(browser, app.settings)
+  const view = await client.open('/')
+  const names = all(view.tree).filter(n => n.role === 'button').map(n => n.record).toArray()
+  expect(names).toEqual(['West Reserve', 'East Reserve'])
+  expect((await act(client, { ...button, in: { record: 'West' } })).result.outcome).toBe('not sent')
+  const reserved = await done(client, { ...button, in: { record: 'West Reserve' } })
+  expect(reserved.view.path).toBe('/west')
+})
+
+test('a script can submit, be refused and update the same document before a reload at the same URL', async () => {
+  let submissions = 0
+  await using app = await site(async (path, response, request) => {
+    if (request.method === 'POST') {
+      submissions++
+      await setTimeout(100)
+      response.writeHead(422).end('No seats left')
+    } else response.end(`<!doctype html><main style="height: 2200px; padding-top: 320px">
+      <form method="post"><button>Reserve</button><button type="button" onclick="location.reload()">Refresh</button></form>
+      <p role="status"></p>
+      <script>
+        document.addEventListener('submit', async event => {
+          event.preventDefault()
+          const reply = await fetch('${path}', { method: 'POST' })
+          const message = await reply.text()
+          await fetch('/stock')
+          document.querySelector('[role=status]').textContent = message
+        })
+      </script></main>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/shop')
+  const scroll = await done(client, { do: 'scroll', as, y: 230 })
+  expect(scroll.result).toMatchObject({ scrollBefore: 0, scrollAfter: 230 })
+  const update = await done(client, button)
+  expect(update.result).toMatchObject({ loaded: false, changed: true, scrollBefore: 230, scrollAfter: 230,
+    form: { button: 'Reserve', path: '/shop', outcome: 'refused' } })
+  expect(update.view.lines).toContain('No seats left')
+  for (const step of [{ ...button, name: 'Refresh' }, { do: 'reload', as } as const]) {
+    const next = await done(client, step)
+    expect(next.result).toMatchObject({ loaded: true, changed: true, after: { path: '/shop' } })
+    expect(next.view.lines).not.toContain('No seats left')
+    expect(next.result).not.toHaveProperty('form.button')
+  }
+  expect(submissions).toBe(1)
+})
+
+test('declared dialogs keep the real answer and text, an unexpected prompt stops the step', async () => {
+  await using app = await site((_path, response) => response.end(`
+    <button onclick="reply.textContent = confirm('Are you sure?') ? 'Yes' : 'No'">Reserve</button>
+    <button onclick="prompt('Enter a date')">Schedule</button>
+    <button onclick="confirm('First') && confirm('Second')">Twice</button><p id="reply"></p>
+    <script>alert('Welcome')</script>`))
+  await using client = await person(browser, app.settings)
+  const first = await done(client, { as, do: 'open', path: '/', dialog: 'accept' })
+  expect(first.result.dialog).toEqual({ text: 'Welcome', answer: 'accept' })
+  for (const dialog of ['accept', 'dismiss'] as const) {
+    const { result, view } = await done(client, { ...button, dialog })
+    expect(result.dialog).toEqual({ text: 'Are you sure?', answer: dialog })
+    expect(view.lines).toContain(dialog === 'accept' ? 'Yes' : 'No')
+  }
+  const stopped = await act(client, { ...button, name: 'Schedule' })
+  expect(stopped.result).toMatchObject({
+    outcome: 'unknown', dialog: { text: 'Enter a date', answer: 'dismiss' }, because: expect.stringMatching(/unexpected/),
+  })
+  expect((await act(client, { ...button, name: 'Twice', dialog: 'accept' })).result)
+    .toMatchObject({ outcome: 'unknown', dialog: { text: 'Second', answer: 'dismiss' } })
+})
+
+test('a click is distinct from a key, a prevented submission and a newly opened tab', async () => {
+  const posts: string[] = []
+  await using app = await site((path, response, request) => {
+    if (request.method === 'POST') posts.push(path)
+    response.end(`<form method="post"><input aria-label="Topic" required><button>Reserve</button></form>
+      <button onclick="reply.textContent='Clicked'" onkeydown="event.preventDefault(); reply.textContent=event.key">Test</button>
+      <p id="reply"></p><a href="/print" target="_blank">Print</a>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  expect((await act(client, button)).result).not.toHaveProperty('form.button')
+  const click = await done(client, { ...button, name: 'Test' })
+  expect(click.view.lines).toContain('Clicked')
+  const key = await done(client, { as, do: 'press', key: 'Enter' })
+  expect(key.view.lines).toContain('Enter')
+  const tab = await done(client, { as, do: 'click', role: 'link', name: 'Print' })
+  expect(tab.result).toMatchObject({ loaded: false, observed: expect.stringMatching(/new tab/) })
+  expect(tab.view.path).toBe('/')
+  expect(posts).toEqual([])
+})
+
+test.each([true, false])('save the complete delayed file from one exact row with scripts %s', async javaScript => {
+  const requested: string[] = []
+  await using app = await site(async (path, response) => {
+    if (path === '/') {
+      response.end(`<h1>Issues</h1><table>${[1, 2, 3].map(number => `
+        <tr><th scope="row">${number}</th><td><a href="/${number}">Fetch</a></td></tr>`).join('')}</table>`)
+    } else {
+      requested.push(path)
+      await setTimeout(80)
+      response.writeHead(200, { 'Content-Disposition': 'attachment; filename="copy.txt"' }).write('Issue ')
+      await setTimeout(150)
+      response.end(path)
+    }
+  })
+  await using folder = await mkdtempDisposable(join(tmpdir(), 'collection-'))
+  const destination = join(folder.path, 'issue.txt')
+  await using client = await person(browser, { ...app.settings, javaScript })
+  const view = await client.open('/', 'side')
+  const link = all(view.tree).find(n => n.role === 'link' && n.record === '2 Fetch')!
+  const saved = await file(client, link, destination, 'side')
+  await client.close()
+  expect(StepResult.parse(saved.result)).toMatchObject({ outcome: 'done', loaded: false, after: { path: '/' } })
+  expect(await readFile(destination, 'utf8')).toBe('Issue /2')
+  expect(requested).toEqual(['/2'])
+})
+
+test('a changed link is refused and cancellation does not leave a partial download', async () => {
+  const attempt = new AbortController()
+  const started = Promise.withResolvers<void>()
+  const requested: string[] = []
+  await using app = await site((path, response) => {
+    if (path === '/') response.end('<a href="/one">Fetch</a>')
+    else {
+      requested.push(path)
+      response.writeHead(200, { 'Content-Disposition': 'attachment; filename="copy.txt"' }).write('First bytes')
+      started.resolve()
+    }
+  })
+  await using folder = await mkdtempDisposable(join(tmpdir(), 'collection-'))
+  const destination = join(folder.path, 'issue.txt')
+  await using client = await person(browser, { ...app.settings, signal: attempt.signal })
+  const link = find(await client.open('/'), 'link', 'Fetch')
+  const page = await pageFor(client)
+  await page.getByRole('link').evaluate(node => node.setAttribute('href', '/two'))
+  expect((await file(client, link, destination)).result.outcome).toBe('not sent')
+  const receiving = file(client, find(await client.look(), 'link', 'Fetch'), destination)
+  await started.promise
+  attempt.abort()
+  await expect(receiving).rejects.toMatchObject({ name: 'AbortError' })
+  await client.close()
+  expect(requested).toEqual(['/two'])
+  expect(await readdir(folder.path)).toEqual([])
+})
+
+test('a refused write whose body the page ignores is still a response', async () => {
+  await using app = await site((path, response, request) => {
+    if (request.method === 'POST') response.writeHead(409, { 'Content-Type': 'application/json' }).write('{"full":true}')
+    else if (path === '/left') response.end('No seats left')
+    else response.end(`
+      <form method="post"><button>Reserve</button></form><p role="status"></p>
+      <script>
+        document.addEventListener('submit', async event => {
+          event.preventDefault()
+          window.last = await fetch('/reserve', { method: 'POST' })
+          const seats = await fetch('/left')
+          document.querySelector('p').textContent = await seats.text()
+        })
+      </script>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const { result, view } = await done(client, button)
+  expect(result).toMatchObject({ loaded: false, form: { button: 'Reserve', outcome: 'refused' } })
+  expect(view.lines).toContain('No seats left')
+})
+
+test('a lost answer after a submission is uncertain and is never sent again', async () => {
+  let sent = 0
+  await using app = await site((_path, response, request) => {
+    if (request.method === 'POST') {
+      sent++
+      response.destroy()
+    } else response.writeHead(200, { Connection: 'close' }).end(`
+      <form method="post"><button>Reserve</button></form>
+      <script>document.onsubmit = event => {
+        event.preventDefault()
+        fetch('/reserve', { method: 'POST' }).catch(() => {})
+      }</script>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const { result, view } = await act(client, button)
+  expect(StepResult.parse(result)).toMatchObject({ outcome: 'unknown', after: { path: '/' } })
+  expect(result).not.toHaveProperty('form')
+  expect(view?.notLoaded).toContainEqual({ kind: 'request', path: '/reserve' })
+  expect(sent).toBe(1)
+})
+
+test.each([true, false])('a slow new tab is reported on the original page with scripts %s', async javaScript => {
+  await using app = await site(async (path, response) => {
+    if (path === '/print') {
+      await setTimeout(350)
+      response.end('Page for printing')
+    } else response.end('<a target="_blank" href="/print">Print</a>')
+  })
+  await using client = await person(browser, { ...app.settings, javaScript })
+  await client.open('/')
+  const { result, view } = await done(client, { as, do: 'click', role: 'link', name: 'Print' })
+  expect(result).toMatchObject({ loaded: false, observed: expect.stringMatching(/new tab/) })
+  expect(view.path).toBe('/')
+})
+
+test('clickability reads leave the scroll position and refuse a changed record', async () => {
+  await using app = await site((_path, response) => response.end(`
+    <h1>Winter</h1><div style="height: 1800px"></div>
+    <button onpointerenter="this.textContent = 'Changed'">Reserve</button>`))
+  await using client = await person(browser, app.settings)
+  const page = await client.open('/')
+  const reserve = find(page, 'button', 'Reserve')
+  expect(await clickable(client, reserve)).toMatchObject({ clickable: true })
+  const live = await pageFor(client)
+  expect(await live.evaluate(() => globalThis.scrollY)).toBe(0)
+  await live.getByRole('heading').evaluate(node => { node.textContent = 'Spring' })
+  await expect(clickable(client, reserve)).rejects.toThrow(/changed/)
+})
+
+test('a heading that changes while the final snapshot is being read prevents dispatch', async () => {
+  const writes: string[] = []
+  await using app = await site((path, response) => {
+    if (path === '/reserve') writes.push(path)
+    response.end('<h1>Hills</h1><form action="/reserve"><button>Reserve</button></form>')
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const page = await pageFor(client)
+  const snapshot = page.ariaSnapshotJSON.bind(page)
+  let count = 0
+  using spy = vi.spyOn(page, 'ariaSnapshotJSON')
+  spy.mockImplementation(async options => {
+    const tree = await snapshot(options)
+    if (++count === 2) await page.getByRole('heading').evaluate(node => { node.textContent = 'Lakes' })
+    return tree
+  })
+  const { result, view } = await act(client, { ...button, in: { heading: 'Hills' } })
+  expect(writes).toEqual([])
+  expect(result.outcome).toBe('not sent')
+  expect(view?.text).toContain('Lakes')
+})
+
+test('the last pointer move cannot send an action under a different heading', async () => {
+  await using app = await site((_path, response) => {
+    response.end(`<h1>Summer</h1><button onclick="this.textContent='Sent'">Reserve</button>
+      <script>
+        let moves = 0
+        document.onmousemove = () => {
+          if (++moves === 2) document.querySelector('h1').textContent = 'Autumn'
+        }
+      </script>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const { result, view } = await act(client, { ...button, in: { heading: 'Summer' } })
+  expect(view?.text).toContain('Autumn')
+  expect(view?.text).not.toContain('Sent')
+  expect(result.outcome).toBe('not sent')
 })
