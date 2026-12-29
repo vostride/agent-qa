@@ -3,7 +3,7 @@ import type { Recording } from '@vostride/protocol/cases'
 import type { Case, Run, SavedExpectation, Snapshot } from '@vostride/protocol/facts'
 import type { Brief } from '@vostride/protocol/session'
 import { CannotBegin } from './cannot-begin.ts'
-import { messages, origins, previousChecks, previousFor } from './repairs/history.ts'
+import { citedPages, messages, origins, previousChecks, previousFor } from './repairs/history.ts'
 import { acceptPromises, sources } from './sources.ts'
 import type { startRun } from './store.ts'
 
@@ -49,7 +49,8 @@ export async function restore(run: Store, signal: AbortSignal) {
   const entries = asked.cases.map(c => c.expectation)
   let additions
   try {
-    additions = await acceptPromises(registry, { entries, writtenBy: 'hand' }, prior)
+    const observations = earlier && citedPages(earlier, entries)
+    additions = await acceptPromises(registry, { entries, writtenBy: 'hand', observations }, prior)
   } catch (cause) {
     signal.throwIfAborted()
     throw new CannotBegin('Cannot verify the supplied expectations.\n' + (cause as Error).message, { cause })

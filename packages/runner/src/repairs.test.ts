@@ -359,3 +359,44 @@ test('even if startup blocks replay, a later attempt can still find the failure'
   const saved = await second.finish({ ...result(second), ...fix.saved, stop: 'out of time' })
   expect(saved.cases[0]).toMatchObject({ answer: 'could not check', failing: { hash: first.builds.after.hash } })
 })
+
+test('a new case can quote a page seen on the prior build without importing the visit as a trial', async () => {
+  await using app = await panel()
+  const first = await app.start()
+  const initial = result(first)
+  const words = 'The night light stays on until dawn.'
+  const attempt = { id: 'visit', purpose: 'look' as const }
+  initial.attempts.push({
+    ...attempt, build: 'after', steps: [], readings: ['notice', 'response'],
+    looks: [{ as: 'visitor', id: 'view', result: {
+      path: '/desk', text: 'path "/desk"\n  heading "Desk" [level=2]\n  text "' + words +
+        '"\n  textbox [value="A draft."]\nscript error "A problem."', notLoaded: [],
+    } }],
+  })
+  initial.readings.push({
+    id: 'notice', build: 'after', attempt, person: 'visitor', place: '/desk', field: ['text'], record: '',
+    state: 'read', value: JSON.stringify(words),
+  })
+  initial.readings.push({ ...initial.readings[0]!, id: 'response', place: 'GET /desk', field: ['body'] })
+  await first.finish(initial)
+  function citing(observation: string, quote = words) {
+    return app.start({ earlier: 'runs/1', cases: [{
+      expectation: {
+        version: 1, id: 'desk', says: words,
+        sources: [{ from: 'page', build: 'after', observation, words: quote }],
+      },
+      recording: lamp('desk'),
+    }] })
+  }
+  for (const observation of ['view', 'notice']) {
+    const second = await citing(observation)
+    const fix = await restore(second, signal)
+    const saved = await second.finish({ ...result(second), ...fix.saved })
+    expect(saved.expectations[0]?.sources).toMatchObject([{ from: 'page', run: '1', observation, words }])
+    expect(saved.attempts).toEqual([])
+  }
+  for (const quote of ['The night light stays on', '/desk', 'A draft.', 'A problem.']) {
+    await expect(restore(await citing('view', quote), signal)).rejects.toThrow(/complete sentence/)
+  }
+  await expect(restore(await citing('response'), signal)).rejects.toThrow(/observation/)
+})

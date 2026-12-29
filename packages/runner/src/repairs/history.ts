@@ -1,5 +1,6 @@
-import type { Recording } from '@vostride/protocol/cases'
+import type { Expectation, Recording } from '@vostride/protocol/cases'
 import type { Case, Reading, Run, SavedSource } from '@vostride/protocol/facts'
+import { pageText } from '../sources.ts'
 
 type Previous = NonNullable<Case['previous']>
 
@@ -22,6 +23,34 @@ export function origins(earlier: Run, original: string) {
     exclusions: (earlier.exclusions ?? []).map(e => ({ ...e, sources: e.sources.map(quote) })),
     missed: earlier.coverage?.gaps.map(quote) ?? [],
   }
+}
+
+export function citedPages(earlier: Run, entries: Expectation[]) {
+  const cited = new Set(entries.flatMap(e => e.sources.flatMap(s => s.from === 'page' ? [s.observation] : [])))
+  if (!cited.size) return
+  const run = earlier.id
+  const pages = new Map<string, { run: string, build: 'before' | 'after', as: string, text: string }>()
+  for (const { build, looks } of earlier.attempts) {
+    if (build === 'failing') continue
+    for (const { id, as, result } of looks ?? []) {
+      if (cited.has(id)) pages.set(id, { run, build, as, text: pageText(result.text) })
+    }
+  }
+  for (const r of earlier.readings) {
+    if (!cited.has(r.id) || r.build === 'failing' || r.state !== 'read') continue
+    // A download can share a page's path and column names. A visit has no recording.
+    const recording = earlier.recordings.find(entry => entry.checks.some(c => c.id === r.check))
+    const check = recording?.checks.find(c => c.id === r.check)
+    const read = check && recording?.readings[check.reading]
+    if (read ? 'file' in read || 'result' in read :
+      !r.place.startsWith('/') || r.kept?.some(name => !/\.(?:png|jpe?g|webp)$/i.test(name))) continue
+    const value: unknown = JSON.parse(r.value)
+    const lines = Array.isArray(value) ? value : [value]
+    if (lines.every(line => typeof line === 'string')) {
+      pages.set(r.id, { run, build: r.build, as: r.person, text: lines.join('\n') })
+    }
+  }
+  return pages
 }
 
 // A visit supporting the earlier reader stays with that reader. Adding its readings

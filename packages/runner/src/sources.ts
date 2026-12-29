@@ -15,6 +15,20 @@ export type Observations = ReadonlyMap<string, Page>
 type Verified = { source: SavedSource; basis: Basis }
 type Reader = { observations?: Observations; as?: string; part?: boolean }
 
+// The tree quotes names and leaf text as JSON. Paths, control values and
+// browser diagnostics are not statements made by the page.
+export function pageText(tree: string) {
+  const words: string[] = []
+  for (const line of tree.split('\n')) {
+    if (line.startsWith('path ')) continue
+    if (line.startsWith('not loaded ') || line.startsWith('script error ')) break
+    for (const token of line.matchAll(/"(?:\\.|[^"\\])*"/g)) {
+      if (line[token.index - 1] === ' ') words.push(JSON.parse(token[0]))
+    }
+  }
+  return words.join('\n\n')
+}
+
 function observed(page: Page, source: Source, part?: boolean) {
   if ('text' in page) return quoted(page.text, source, { part })
   const { step, result } = page.action
