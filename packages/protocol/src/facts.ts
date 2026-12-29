@@ -211,8 +211,9 @@ export const Run = run.superRefine(checkReferences)
 export function parseRun(text: string, earlier?: Run): Run {
   const data = parseData(text)
   if (!earlier) return Run.parse(data)
-  return Run.superRefine((value, ctx) => {
+  return run.superRefine((value, ctx) => checkReferences(value, ctx, earlier)).superRefine((value, ctx) => {
     if (ctx.issues.length) return
+    const replaced = new Map(value.recordings.flatMap(r => r.checks).map(c => [c.id, c.replaces]))
     if (value.earlier !== 'runs/' + earlier.id) {
       ctx.addIssue({ code: 'custom', path: ['earlier'], message: 'Expected the preceding run' })
     }
@@ -220,8 +221,15 @@ export function parseRun(text: string, earlier?: Run): Run {
       ctx.addIssue({ code: 'custom', path: ['builds', 'before', 'hash'], message: 'The original build has changed' })
     }
     for (const [i, item] of value.cases.entries()) {
-      const source = earlier.cases.find(c => c.expectation === item.expectation && c.check === item.check)
+      const find = (check?: string) => earlier.cases.find(c => c.expectation === item.expectation && c.check === check)
       const previous = item.previous
+      let check = item.check
+      let source = find(check)
+      // A revised check continues the case of the one that it replaces.
+      while (previous && !source && check) {
+        check = replaced.get(check)
+        source = find(check)
+      }
       if (!previous && !source?.failing) continue
       if (!source || !previous || previous.run !== earlier.id || previous.answer !== source.answer) {
         ctx.addIssue({ code: 'custom', path: ['cases', i, 'previous'], message: 'Expected the same check from the preceding run' })

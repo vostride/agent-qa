@@ -145,6 +145,17 @@ Not checked: taxes, how it looks
 Everything it did: runs/8 · 1 min 20 s`)
 })
 
+test('a page quoted from the run before is not mistaken for one of this run', () => {
+  const run = packing()
+  run.id = '8'
+  run.earlier = 'runs/7'
+  const source = { from: 'page', build: 'before', observation: 'r0', words: 'Every packet is on the list.' } as const
+  run.expectations[0]!.sources = [source, { ...source, run: '7' }]
+  const output = facts(run)
+  expect(output).toContain('list.” (before page /lists)')
+  expect(output).toContain('list.” (run 7, before page)')
+})
+
 test('all gaps and remedies precede successes, even with a passing replay and no model', () => {
   const run = fixed()
   run.answer = 'could not check'

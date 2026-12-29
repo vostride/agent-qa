@@ -79,12 +79,10 @@ test('a start probe or a different control cannot stand in for the requested att
 
 test('the worker uses distinct local proxies and only takes actions for a person', () => {
   const { Rae, visitor } = start.people
-  const local = { ...start, people: { visitor: { proxy: 'http://127.0.0.1:4402' } } }
-  expect(begin.params.parse(local)).toEqual(local)
   for (const people of [
     { Rae, visitor: { ...visitor, proxy: Rae.proxy } }, { visitor: Rae }, { Rae: visitor },
-    { Rae, visitor: { proxy: 'http://127.0.0.1:4401' } }, { visitor: { proxy: 'socks5://127.0.0.1:65536' } },
-    { Rae: { ...Rae, signIn: '//elsewhere.test' } }, { Rae: { ...Rae, proxy: 'http://example.test:80' } },
+    { visitor: { proxy: 'http://127.0.0.1:4402' } }, { visitor: { proxy: 'socks5://127.0.0.1:65536' } },
+    { Rae: { ...Rae, signIn: '//elsewhere.test' } }, { Rae: { ...Rae, proxy: 'socks5://example.test:80' } },
   ]) expect(begin.params.safeParse({ ...start, people }).success).toBe(false)
   expect(() => begin.params.parse({ ...start, folder: '/tmp/../t3' })).toThrow('folder')
   expect(() => step.params.parse({ attempt: 't3', step: { do: 'restart' } })).toThrow('runner')

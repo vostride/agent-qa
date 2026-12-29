@@ -12,9 +12,11 @@ function source(item: SavedSource, run: Run) {
     const lines = item.line === item.through ? item.line : `${item.line}-${item.through}`
     where = `runs/${item.run ?? run.id}/builds/${item.from}/${item.file}:${lines}`
   } else if (item.from === 'page') {
-    const page = run.readings.find(r => r.id === item.observation)?.place ??
-      run.attempts.values().flatMap(t => t.looks ?? []).find(o => o.id === item.observation)?.result.path
-    where = `${item.build} page ${page}`
+    where = item.build + ' page'
+    if (!revision) {
+      where += ' ' + (run.readings.find(r => r.id === item.observation)?.place ??
+        run.attempts.values().flatMap(t => t.looks ?? []).find(o => o.id === item.observation)?.result.path)
+    }
   }
   return `“${item.words}” (${revision}${where})`
 }

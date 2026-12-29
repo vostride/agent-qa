@@ -6,7 +6,7 @@ const text = z.string().regex(/\S/)
 const status = z.int().min(100).max(599)
 const index = z.int().positive()
 const origin = z.string().regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/).refine(s => URL.canParse(s))
-const proxy = z.string().regex(/^(?:http|socks5):\/\/127\.0\.0\.1:[1-9]\d{0,4}$/).refine(s => URL.canParse(s))
+const proxy = z.string().regex(/^socks5:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/).refine(s => URL.canParse(s))
 const person = z.strictObject({ proxy, signIn: AppPath.optional(), javaScript: z.boolean().optional() })
 const folder = z.string().regex(/^\/[^\\\x00-\x1f]+$/)
   .refine(path => path.slice(1).split('/').every(part => part && part !== '.' && part !== '..'))
@@ -35,9 +35,8 @@ export const begin = {
         if (as === 'visitor' ? signIn : !signIn) {
           ctx.addIssue({ code: 'custom', path: ['people', as, 'signIn'], message: 'Everyone except the visitor signs in' })
         }
-        const port = proxy.slice(proxy.lastIndexOf(':') + 1)
-        if (proxies.has(port)) ctx.addIssue({ code: 'custom', path: ['people', as, 'proxy'], message: 'Use a separate proxy for each person' })
-        proxies.add(port)
+        if (proxies.has(proxy)) ctx.addIssue({ code: 'custom', path: ['people', as, 'proxy'], message: 'Use a separate proxy for each person' })
+        proxies.add(proxy)
       }
     }),
   result: z.strictObject({}),

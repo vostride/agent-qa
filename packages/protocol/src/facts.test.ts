@@ -115,6 +115,12 @@ test('a new accessibility warning points to the measured node, the image and the
   run.attempts[1]!.steps[1]!.result.scan = { ...scan, id: 'pale', violations: [node] }
   run.warnings = [{ scan: 'pale', violation: 0, before: 'light', picture: 'files/trial1/button.png' }]
   roundTrip(run)
+  run.attempts[1]!.steps[1]!.result.scan.path = '/press'
+  rejects(run, 'warnings[0].before')
+  // A page can move on by itself before it is scanned
+  run.attempts[1]!.steps[1]!.result.scan.path = '/studio'
+  run.attempts[1]!.steps[1]!.result.after = { path: '/loading' }
+  roundTrip(run)
   run.warnings[0]!.violation = 1
   rejects(run, 'warnings[0].violation')
   run.warnings[0]!.before = 'pale'
@@ -197,23 +203,163 @@ test('validation and coverage can cite a visit without converting it to a retry'
   rejects(run, 'cases[0].restsOn[1]')
 })
 
-test('a runtime failure can stop a trace before the final reading', () => {
-  const run = replay()
-  run.expectations[0]!.basis = 'crash'
-  for (const i of [1, 2]) {
+function crash(run: Run, indexes: number[]) {
+  for (const i of indexes) {
     const trace = run.attempts[i]!
     trace.steps.pop()
     trace.failures = [{ id: 'crash' + i, step: 2, kind: 'response', status: 503, place: '/print', details: 'Service unavailable' }]
     trace.readings = []
+    trace.eligible = false
+    trace.reason = 'effect unknown'
   }
-  run.readings.splice(1, 2)
+  run.readings = run.readings.filter(r => !indexes.some(i => r.id === 'sheet' + i))
+}
+
+test('a crash proves a failure of any promise, without a final reading', () => {
+  const run = replay()
+  crash(run, [1, 2])
   run.cases[0]!.restsOn = ['crash1', 'crash2']
   run.cases[0]!.picture = 'files/trial2/button.png'
   roundTrip(run)
+  run.cases[0]!.tried = 3
+  rejects(run, 'cases[0].tried')
+  run.cases[0]!.tried = 2
   const failure = run.attempts[1]!.failures![0]!
   expect(Failure.safeParse({ ...failure, status: 409 }).success).toBe(false)
   run.attempts[1]!.failures = [{ id: failure.id, step: 2, kind: 'network', details: 'Offline.' }]
   rejects(run, 'cases[0].restsOn[0]')
+})
+
+test('a crash that the old build has too is an old bug, and a repaired one works', () => {
+  const run = replay()
+  run.expectations[0]!.basis = 'crash'
+  crash(run, [0, 1, 2, 3])
+  const [bug] = run.cases
+  run.oldBugs = [{ ...bug!, old: true, restsOn: ['crash1', 'crash2'], before: ['crash0', 'crash3'], picture: 'files/trial1/button.png' }]
+  run.cases = []
+  run.answer = 'could not check'
+  roundTrip(run)
+
+  const repaired = replay()
+  repaired.expectations[0]!.basis = 'crash'
+  repaired.cases = [{ ...promise, answer: 'works', restsOn: ['sheet1'], before: ['sheet0'], failed: 0, tried: 1 }]
+  repaired.answer = 'could not check'
+  roundTrip(repaired)
+  crash(repaired, [1])
+  repaired.cases[0]!.restsOn = ['crash1']
+  rejects(repaired, 'cases[0].restsOn[0]')
+})
+
+test('an app that cannot start after an update counts, trouble around it does not', () => {
+  const run = replay()
+  run.recordings[0]!.steps.push({ do: 'update' })
+  for (const trace of run.attempts) trace.steps.push({ number: 4, result: { outcome: 'done' } })
+  for (const i of [1, 2]) {
+    const { id, purpose } = run.attempts[i]!
+    run.attempts[i]!.steps.pop()
+    run.attempts[i]!.readings = []
+    run.attempts[i]!.stop = {
+      id: 'halt' + i, attempt: { id, purpose }, build: 'after', stage: 'start', command: ['node', 'studio.js'],
+      exitCode: 1, cause: 'app', lastLines: ['no such column: ink'],
+    }
+  }
+  run.readings.splice(1, 2)
+  run.cases[0]!.restsOn = ['halt1', 'halt2']
+  delete run.cases[0]!.picture
+  roundTrip(run)
+  // An attempt with an update begins on the old build
+  Object.assign(run.attempts[1]!.stop!, { build: 'before' })
+  rejects(run, 'cases[0].restsOn[0]')
+  run.cases = [{ ...promise, answer: 'could not check', reason: 'does not start', details: 'Docker stopped.', restsOn: ['halt1'] }]
+  run.answer = 'could not check'
+  roundTrip(run)
+  run.recordings[0]!.steps.pop()
+  for (const i of [0, 3]) run.attempts[i]!.steps.pop()
+  rejects(run, 'attempts[1].stop.build')
+})
+
+test('a new ability can be broken although the old build has no such control or page', () => {
+  const run = replay()
+  for (const i of [0, 3]) {
+    run.attempts[i]!.steps.splice(1, 2, { number: 2, result: { outcome: 'not sent', because: 'There is no button “Add violet”.' } })
+    run.attempts[i]!.readings = []
+  }
+  run.readings = run.readings.filter(r => r.build === 'after')
+  run.cases[0]!.before = []
+  roundTrip(run)
+  run.attempts = run.attempts.filter(t => t.build === 'after')
+  run.files = run.files.filter(f => /trial[12]/.test(f.path))
+  rejects(run, 'cases[0].before')
+
+  const page = replay()
+  const missing = ({ value, ...reading }: Reading & { value?: string }): Reading =>
+    ({ ...reading, state: 'not read', reason: 'The page answered with 404.' } as Reading)
+  page.readings = page.readings.map(r => r.build === 'before' ? missing(r) : r)
+  roundTrip(page)
+  page.readings[1] = missing(page.readings[1]!)
+  rejects(page, 'cases[0].restsOn[0]')
+})
+
+test('an open case can cite what was read in a visit', () => {
+  const run = replay()
+  const attempt = { id: 'visit', purpose: 'look' } as const
+  run.readings.push({ ...run.readings[1]!, id: 'looked', attempt, kept: [] })
+  run.attempts.push({ ...attempt, build: 'after', steps: [], readings: ['looked'] })
+  run.cases = [{ ...promise, answer: 'could not check', reason: 'not settled', details: 'Only seen once.', restsOn: ['looked', 'sheet1'] }]
+  run.answer = 'could not check'
+  roundTrip(run)
+  run.expectations.push({ ...run.expectations[0]!, id: 'other' })
+  run.cases = [{ expectation: 'other', answer: 'could not check', reason: 'not settled', details: 'Only seen once.', restsOn: ['looked'] }]
+  rejects(run, 'cases[0].restsOn[0]')
+})
+
+test('a visit goes on after a step that did not fit', () => {
+  const run = empty()
+  const press = (name: string) => ({ as: 'Rae', do: 'click', role: 'button', name }) as const
+  run.attempts = [{ id: 'visit', purpose: 'look', build: 'after', readings: [], steps: [
+    { number: 1, step: press('Print it'), result: { outcome: 'not sent', because: 'There is no button “Print it”. There is “Print”.' } },
+    { number: 2, step: press('Print'), result: { outcome: 'done' } },
+  ] }]
+  roundTrip(run)
+})
+
+test('a repair can quote a page that was read in the run before it', () => {
+  const original = replay()
+  original.attempts[0]!.looks = [{ id: 'poster', as: 'Rae', result: { path: '/studio', text: 'Every ink is listed.', notLoaded: [] } }]
+  const run = replay()
+  run.id = '13'
+  run.earlier = 'runs/12'
+  run.answer = 'could not check'
+  const source = { from: 'page', build: 'before', observation: 'poster', words: 'Every ink is listed.', run: '12' } as const
+  run.expectations[0]!.sources = [source]
+  run.cases = [{ ...promise, answer: 'could not check', reason: 'not settled', details: 'Not tried yet.', restsOn: [],
+    previous: { run: '12', answer: 'broken' }, failing: { hash: hash('b'), folder: 'builds/failing/' + hash('b') } }]
+  roundTrip(run, original)
+  roundTrip(run)
+  for (const wrong of [{ observation: 'invented' }, { build: 'after' }] as const) {
+    run.expectations[0]!.sources = [{ ...source, ...wrong }]
+    expect(() => parseRun(JSON.stringify(run), original)).toThrow('observation')
+  }
+  original.expectations[0]!.sources = [{ ...source, run: '7' }]
+  rejects(original, 'expectations[0].sources[0].run')
+})
+
+test('a revised check continues the case of the check that it replaces', () => {
+  const original = replay()
+  const run = replay()
+  run.id = '13'
+  run.earlier = 'runs/12'
+  run.builds.after.hash = hash('c')
+  const [recording] = run.recordings
+  run.recordings.push({ ...recording!, checks: [{ ...recording!.checks[0]!, id: 'revised', replaces: check }] })
+  for (const trace of run.attempts) trace.check = 'revised'
+  for (const reading of run.readings) reading.check = 'revised'
+  run.cases = [{ expectation, check: 'revised', answer: 'works', restsOn: ['sheet1'], before: ['sheet0'],
+    previous: { run: '12', answer: 'broken' }, failing: { hash: hash('b'), folder: 'builds/failing/' + hash('b') } }]
+  run.answer = 'could not check'
+  roundTrip(run, original)
+  delete run.recordings[1]!.checks[0]!.replaces
+  expect(() => parseRun(JSON.stringify(run), original)).toThrow('previous')
 })
 
 test('progress and versioned events preserve the exact payload and identify unknown fields', () => {
@@ -298,8 +444,8 @@ const corruptions: [string, (run: Run) => void][] = [
   ['builds.after.folder', r => Object.assign(r.builds.after, { folder: '../other' })],
   ['seed.path', r => Object.assign(r.seed!, { path: 'builds/seed.tar' })],
   ['attempts[0].steps[0].result.after', r => Object.assign(r.attempts[0]!.steps[0]!.result.after!, { stauts: 200 })],
-  ['attempts[1].steps[0].result.scan.path', r => {
-    r.attempts[1]!.steps[0]!.result.scan = { state: 'complete', as: 'Rae', path: '/other', violations: [] }
+  ['attempts[1].steps[0].result.scan.as', r => {
+    r.attempts[1]!.steps[0]!.result.scan = { state: 'complete', as: 'visitor', path: '/other', violations: [] }
   }],
 ]
 

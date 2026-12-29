@@ -6,7 +6,8 @@ import type { Case, Reading, Run, SavedSource, Scan, Trace } from './facts.ts'
 type Path = (string | number)[]
 type Evidence = {
   trace: Trace
-  kind: 'reading' | 'look' | 'failure' | 'stop' | 'crash'
+  // Only a crash of the app itself can stand in for a reading.
+  kind: 'reading' | 'look' | 'crash' | 'trouble'
   reading?: Reading
   kept?: string[]
 }
@@ -24,7 +25,12 @@ function sameAttempt(a: Attempt, b: Attempt) {
   return a.id === b.id && a.purpose === b.purpose && a.control === b.control
 }
 
-export function checkReferences(run: Run, ctx: z.RefinementCtx) {
+function observedOn(run: Run, id: string) {
+  const reading = run.readings.find(r => r.id === id)
+  return (reading ?? run.attempts.find(t => t.looks?.some(l => l.id === id)))?.build
+}
+
+export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
   if (ctx.issues.length) return
   const fail = (path: Path, message: string) => ctx.addIssue({ code: 'custom', path, message })
   function unique(set: Set<string>, key: string, path: Path) {
@@ -68,17 +74,22 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx) {
     }
   }
 
-  function stopOf(stop: Stop, attempt: Attempt, build: Build, at: Path) {
+  function recordingOf(trace: Trace) {
+    if (trace.purpose === 'look') return
+    return trace.check ? checks.get(trace.check)?.recording : recordings.get(trace.expectation ?? '')?.[0]
+  }
+
+  function stopOf(stop: Stop, attempt: Attempt, builds: Build[], at: Path) {
     unique(observations, stop.id, [...at, 'id'])
     if (!sameAttempt(stop.attempt, attempt)) fail([...at, 'attempt'], 'The stop belongs to another attempt')
-    if (stop.build !== build) fail([...at, 'build'], 'The stop belongs to another build')
+    if (!builds.includes(stop.build)) fail([...at, 'build'], 'The stop belongs to another build')
   }
   for (const [i, { attempt, build, stop }] of (run.probes ?? []).entries()) {
     const path = ['probes', i]
     unique(probes, attempt.id, [...path, 'attempt', 'id'])
     if (attempt.purpose !== 'start' || attempt.control || build === 'failing') fail(path, 'Expected a startup probe')
     if (stop) {
-      stopOf(stop, attempt, build, [...path, 'stop'])
+      stopOf(stop, attempt, [build], [...path, 'stop'])
       startupStops.set(stop.id, stop)
     } else starts.set(attempt.id, build)
   }
@@ -108,15 +119,12 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx) {
     }
   }
 
-  function inspect(trace: Trace, item: { kept?: string[], scan?: Scan, after?: { path: string }, path?: string },
-    at: Path, as?: string, step?: number) {
+  function inspect(trace: Trace, item: { kept?: string[], scan?: Scan }, at: Path, as?: string, step?: number) {
     kept(trace.id, item.kept, at)
     const { scan } = item
     if (!scan) return
     const path = [...at, 'scan']
     kept(trace.id, scan.kept, path)
-    const page = item.after?.path ?? item.path
-    if (page && scan.path !== page) fail([...path, 'path'], 'Expected a scan of this page')
     if (as && scan.as !== as) fail([...path, 'as'], 'The scan belongs to another person')
     if (scan.step && (step ? scan.step !== step : !trace.steps.some(s => s.number === scan.step))) {
       fail([...path, 'step'], 'The scan belongs to another step')
@@ -137,9 +145,8 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx) {
     const visit = trace.purpose === 'look'
     if (trace.expectation) subject({ expectation: trace.expectation, check: trace.check }, path)
     else if (trace.check) fail([...path, 'check'], 'A check needs its expectation')
-    const choices = recordings.get(trace.expectation ?? '') ?? []
-    const recording = trace.check ? checks.get(trace.check)?.recording : choices[0]
-    if (!visit && (!recording || (choices.length > 1 && !trace.check))) {
+    const recording = recordingOf(trace)
+    if (!visit && (!recording || (!trace.check && recordings.get(recording.expectation)!.length > 1))) {
       fail([...path, 'check'], 'Identify one recording for this attempt')
     }
     const control = recording?.control
@@ -150,8 +157,11 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx) {
       fail([...path, 'control'], 'This recording does not have that control')
     }
     if (trace.stop) {
-      stopOf(trace.stop, trace, trace.build, [...path, 'stop'])
-      evidence.set(trace.stop.id, { trace, kind: 'stop' })
+      const { id, build, cause } = trace.stop
+      // An attempt with an update begins on the old build.
+      const begins = recording?.steps.some(s => s.do === 'update') ? 'before' : trace.build
+      stopOf(trace.stop, trace, [begins, trace.build], [...path, 'stop'])
+      evidence.set(id, { trace, kind: cause === 'app' && build === trace.build ? 'crash' : 'trouble' })
     }
     let number = 0
     for (const [j, played] of trace.steps.entries()) {
@@ -172,8 +182,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx) {
           fail([...at, 'result', 'made'], 'Expected only the key declared by this action')
         }
       }
-      inspect(trace, played.result, [...at, 'result'], as, number)
-      if (played.result.outcome !== 'done' && j + 1 < trace.steps.length) fail(at, 'The sequence stopped here')
+      inspect(trace, result, [...at, 'result'], as, number)
     }
     if (visit || trace.reason || trace.stop || trace.steps.some(s => s.result.outcome !== 'done')
       || trace.steps.length !== (recording?.steps.length ?? 0) - Number(omit)) {
@@ -194,14 +203,13 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx) {
           evidence.set(item.id, { trace, kind: 'look', kept: item.result.kept })
         } else {
           kept(trace.id, item.kept, at)
-          const unavailable = item.kind === 'host' || item.kind === 'network' || item.kind === 'worker'
-          evidence.set(item.id, { trace, kind: unavailable ? 'failure' : 'crash', kept: item.kept })
+          const trouble = item.kind === 'host' || item.kind === 'network' || item.kind === 'worker'
+          evidence.set(item.id, { trace, kind: trouble ? 'trouble' : 'crash', kept: item.kept })
         }
       }
     }
   }
 
-  const candidates = new Map<string, Set<string>>()
   for (const [i, r] of run.readings.entries()) {
     const path = ['readings', i]
     unique(observations, r.id, [...path, 'id'])
@@ -235,19 +243,22 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx) {
           fail([...path, 'step'], 'The action that supplied this result was not played here')
         }
       }
-      if ((trace.purpose === 'first' || trace.purpose === 'again') && !unfinished.has(trace.id) && trace.eligible !== false) {
-        candidates.getOrInsertComputed(check.id, () => new Set()).add(trace.id)
-      }
     }
     inspect(trace, r, path, r.person, r.step)
     evidence.set(r.id, { trace, kind: 'reading', reading: r, kept: r.kept })
   }
 
+  const fresh = ({ trace }: Evidence) => trace.purpose === 'first' || trace.purpose === 'again'
+  const compared = ({ trace, reading }: Evidence) => !!reading && !unfinished.has(trace.id) && trace.eligible !== false
+  // A visit has no expectation of its own, but a reading in it can have one.
+  const expectationOf = ({ trace, reading }: Evidence) => reading?.expectation ?? trace.expectation
+
   function sources(list: SavedSource[], path: Path) {
     for (const [i, source] of list.entries()) {
-      if (source.from !== 'page') continue
-      const item = evidence.get(source.observation)
-      if (!item || item.trace.build !== source.build || (item.kind !== 'reading' && item.kind !== 'look')) {
+      const here = !source.run || source.run === run.id
+      if (!here && !run.earlier) fail([...path, i, 'run'], 'Only a repair can quote another run')
+      const from = here ? run : source.run === earlier?.id ? earlier : undefined
+      if (from && source.from === 'page' && observedOn(from, source.observation) !== source.build) {
         fail([...path, i, 'observation'], 'Expected an observation on this build')
       }
     }
@@ -321,14 +332,17 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx) {
     subject(item, path)
     const { previous, failing, answer, check } = item
     const complete = answer !== 'could not check'
-    const crash = expectations.get(item.expectation)?.basis === 'crash'
-    if (complete && !check && !crash) {
+    const crash = answer === 'broken' && item.restsOn.every(id => evidence.get(id)?.kind === 'crash')
+    if (complete && !check && !crash && expectations.get(item.expectation)?.basis !== 'crash') {
       fail([...path, 'check'], 'A completed case needs its check')
     }
     if (previous && run.earlier !== 'runs/' + previous.run) fail([...path, 'previous', 'run'], 'Expected the preceding run')
     const entry = check && checks.get(check)
     if (answer === 'broken') {
-      if (!item.before?.length) fail([...path, 'before'], 'Missing the old build comparison')
+      // The old build may lack the control that a new ability needs, and then its attempt ends without a reading.
+      const absent = run.attempts.some(t => t.purpose === 'before' && t.expectation === item.expectation &&
+        (!entry || recordingOf(t) === entry.recording) && t.steps.some(s => s.result.outcome === 'not sent'))
+      if (!item.before?.length && !absent) fail([...path, 'before'], 'Missing the old build comparison')
       if (entry && !crash && !item.picture && !('result' in entry.recording.readings[entry.check.reading]!)) {
         fail([...path, 'picture'], 'Missing the picture for this failure')
       }
@@ -357,22 +371,21 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx) {
         }
         const { trace, reading } = found
         if (trace.control === item.control) foundControl = true
-        if (trace.expectation !== item.expectation || (reading && check && reading.check !== check)) {
+        if ((expectationOf(found) ?? item.expectation) !== item.expectation || (reading?.check && check && reading.check !== check)) {
           fail(at, 'Evidence belongs to another case or check')
         }
         const baseline = trace.purpose === 'before'
         if (side === 'before' ? !baseline : baseline && complete) fail(at, 'Evidence is on the wrong side of the comparison')
         if (trace.build === 'failing' && trace.failing !== failing?.hash) fail(at, 'Wrong failing build for this case')
         if (complete) {
-          const evidenceFits = crash && !baseline ? found.kind === 'crash' : reading && !unfinished.has(trace.id)
-          if (!evidenceFits || trace.purpose === 'look' || trace.eligible === false || trace.reason || trace.stop) {
-            fail(at, 'Ineligible evidence for a completed case')
-          }
-          if (reading && (reading.state === 'not read' || reading.state === 'more than one')) fail(at, 'This reading was inconclusive')
+          const crashed = answer === 'broken' && found.kind === 'crash' && trace.purpose !== 'look'
+          if (!crashed && !compared(found)) fail(at, 'Ineligible evidence for a completed case')
+          // On the old build a page can be missing altogether.
+          if (!baseline && (reading?.state === 'not read' || reading?.state === 'more than one')) fail(at, 'This reading was inconclusive')
           unique(used, trace.id, at)
         }
-        if (trace.purpose !== 'first' && trace.purpose !== 'again') continue
-        trials++
+        if (fresh(found)) trials++
+        else if (complete) continue
         const shown = item.picture
         if (shown && (picture(shown, trace, found.kept) ||
           trace.steps.some(s => picture(shown, trace, s.result.kept)))) foundPicture = true
@@ -380,9 +393,12 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx) {
     }
     if (complete && (!trials || trials < (item.failed ?? 0))) fail([...path, 'restsOn'], 'Missing fresh candidate evidence')
     if (complete && !foundControl) fail([...path, 'control'], 'Missing evidence of this control')
-    if (complete && !crash && check && item.tried !== undefined &&
-      (item.tried < trials || item.tried > (candidates.get(check)?.size ?? 0))) {
-      fail([...path, 'tried'], 'The number of trials does not match the recorded attempts')
+    if (complete && entry && item.tried !== undefined) {
+      const tries = evidence.values().filter(e => fresh(e) &&
+        (e.kind === 'crash' ? recordingOf(e.trace) === entry.recording : compared(e) && e.reading?.check === check))
+      if (item.tried < trials || item.tried > new Set(tries.map(e => e.trace.id)).size) {
+        fail([...path, 'tried'], 'The number of trials does not match the recorded attempts')
+      }
     }
     if (item.picture && !foundPicture) fail([...path, 'picture'], 'Expected a picture kept by a supporting candidate attempt')
   }
