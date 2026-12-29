@@ -500,7 +500,9 @@ test('a new case can quote a page seen on the prior build without importing the 
       path: '/desk', text: [
         'path "/desk"', 'heading "Desk" [level=2]', 'paragraph', '  text "The night light stays on"',
         '  strong "until dawn."', 'paragraph', '  text "The timer works"', '  link "only at night" [url="/hours"]',
-        '    text "only"', '    emphasis "at night"', '  text "."', 'link "Home"', 'link "Settings"',
+        '    text "only"', '    emphasis "at night"', '  text "."',
+        'paragraph', '  text "You can set"', '  link "timers"', '  link "only at home"', '  text "."',
+        'link "Home"', 'link "Settings"',
         'textbox [value="A draft."]', 'script error "A problem."',
       ].join('\n'), notLoaded: [],
     } }],
@@ -527,12 +529,12 @@ test('a new case can quote a page seen on the prior build without importing the 
     expect(saved.expectations[0]?.sources).toMatchObject([{ from: 'page', run: '1', observation, words }])
     expect(saved.attempts).toEqual([])
   }
-  for (const quote of ['The timer works only at night.', 'Home', 'Settings']) {
+  for (const quote of ['The timer works only at night.', 'You can set timers only at home.', 'Home', 'Settings']) {
     await expect(restore(await citing('view', quote), signal)).resolves.toBeDefined()
   }
   for (const quote of [
     'The night light stays on', 'The timer works', 'Desk The night light stays on until dawn.',
-    'Home Settings', '/desk', '/hours', 'A draft.', 'A problem.',
+    'You can set timers', 'Home Settings', '/desk', '/hours', 'A draft.', 'A problem.',
   ]) {
     await expect(restore(await citing('view', quote), signal)).rejects.toThrow(/complete sentence/)
   }

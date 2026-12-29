@@ -24,6 +24,7 @@ export function pageText(tree: string) {
   let phrase = ''
   let depth = Infinity
   let link = Infinity
+  let paragraph = -1
   for (const line of tree.split('\n')) {
     if (line.startsWith('path ')) continue
     if (line.startsWith('not loaded ') || line.startsWith('script error ')) break
@@ -32,7 +33,10 @@ export function pageText(tree: string) {
     if (indent > link) continue // The link name already includes its children.
     const role = node.split(' ', 1)[0]!
     const prose = inline.has(role)
-    if (!prose || indent < depth || (role === 'link' && indent === link)) {
+    if (role === 'paragraph') paragraph = indent
+    else if (indent <= paragraph) paragraph = -1
+    const separateLinks = role === 'link' && indent === link && paragraph < 0
+    if (!prose || indent < depth || separateLinks) {
       if (phrase) words.push(phrase)
       phrase = ''
       depth = prose ? indent : Infinity
