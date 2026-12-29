@@ -149,7 +149,7 @@ describe.concurrent('a runner and its child', () => {
     await expect(peer.call(add, { a: 1, b: 2 })).rejects.toMatchObject({ code: codes.failed, message: 'add: Internal error' })
     await peer.close()
     const { sent, exit } = await ended
-    expect(exit).toEqual({ ...clean, problems: expect.stringContaining('Error: cookie: session=apple-pie\n    at ') })
+    expect(exit).toEqual(clean)
     expect(['1', '2', '3', '4', '5'].map((id) => answersTo(sent, id).length)).toEqual([1, 1, 1, 1, 1])
   })
 

@@ -120,11 +120,9 @@ export function talk({ input, output, handlers = [], signal }: Ends) {
       const { data, error } = handler.params.safeParse(params)
       if (error) return respond({ error: { code: codes.wrongParams, message: `Invalid params\n${explain(error)}` } })
       respond({ result: (await handler.run(data, { id, signal: stop.signal })) ?? null })
-    } catch (error) {
-      if (stop.signal.aborted) return respond({ error: cancelled })
-      // The other side only hears that it failed. What a browser throws can quote somebody's cookies
-      console.error(error)
-      respond({ error: { code: codes.failed, message: 'Internal error' } })
+    } catch {
+      // Browser errors can include cookies, even in the stack trace.
+      respond({ error: stop.signal.aborted ? cancelled : { code: codes.failed, message: 'Internal error' } })
     } finally {
       working.delete(id)
       resolve()
