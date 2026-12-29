@@ -1,0 +1,179 @@
+import { addAbortListener } from 'node:events'
+import type { Readable, Writable } from 'node:stream'
+import { finished } from 'node:stream/promises'
+import { z, type ZodType } from 'zod'
+import { explain } from './base.ts'
+
+const jsonrpc = z.literal('2.0')
+const id = z.string()
+const Failure = z.strictObject({ code: z.int(), message: z.string() })
+type Failure = z.infer<typeof Failure>
+const Call = z.strictObject({ jsonrpc, id, method: z.string(), params: z.unknown().optional() })
+
+// JSON-RPC 2.0, one message on each line
+export const Message = z.union([
+  Call,
+  z.strictObject({ jsonrpc, id, result: z.unknown() }),
+  z.strictObject({ jsonrpc, id, error: Failure }),
+  z.strictObject({ jsonrpc, method: z.literal('ready') }),
+  z.strictObject({ jsonrpc, method: z.literal('cancel'), params: z.strictObject({ id }) }),
+])
+
+export const codes = { cancelled: -32800, closed: -32000, failed: -32603, unknownMethod: -32601, wrongParams: -32602 }
+const cancelled = { code: codes.cancelled, message: 'Cancelled' }
+
+export class TalkError extends Error {
+  code: number
+  constructor({ code, message }: Failure) {
+    super(message)
+    this.code = code
+  }
+}
+
+type Method<Params extends ZodType, Result extends ZodType> = { method: string; params: Params; result: Result }
+type Context = { id: string; signal: AbortSignal }
+export type Handler = { method: string; params: ZodType; run(params: any, context: Context): unknown }
+type Answer = { result: unknown } | { error: Failure }
+
+export function handle<Params extends ZodType, Result extends ZodType>(
+  { method, params }: Method<Params, Result>,
+  run: (params: z.output<Params>, context: Context) => z.input<Result> | Promise<z.input<Result>>,
+): Handler {
+  return { method, params, run }
+}
+
+const encode = (message: object) => `${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`
+
+function decode(line: string) {
+  try {
+    return Message.parse(JSON.parse(line))
+  } catch {
+    // Its error would quote the line, and that can hold anything
+  }
+}
+
+type Ends = { input: Readable; output: Writable; handlers?: Handler[]; signal?: AbortSignal }
+
+// Runs at both ends. A call is sent at most once and settles exactly once, whatever becomes of the other side
+export function talk({ input, output, handlers = [], signal }: Ends) {
+  const methods = new Map(handlers.map((handler) => [handler.method, handler]))
+  const asked = new Map<string, (answer: Answer) => void>()
+  const unsent = new Map<string, string>()
+  const seen = new Set<string>()
+  const working = new Map<string, { stop: AbortController; done: Promise<void> }>()
+  let calls = 0
+  let ready = false
+  let over: Failure | undefined
+
+  function settle(id: string, answer: Answer) {
+    asked.get(id)?.(answer)
+    asked.delete(id)
+  }
+
+  function end(reason: Failure) {
+    if (over) return
+    over = reason
+    for (const id of asked.keys()) settle(id, { error: reason })
+    for (const { stop } of working.values()) stop.abort()
+    input.destroy()
+    output.end()
+  }
+
+  async function call<Params extends ZodType, Result extends ZodType>(
+    { method, result }: Method<Params, Result>,
+    params: z.input<Params>,
+    signal?: AbortSignal,
+  ): Promise<z.output<Result>> {
+    const failed = ({ code, message }: Failure) => new TalkError({ code, message: `${method}: ${message}` })
+    if (signal?.aborted) throw failed(cancelled)
+    if (over) throw failed(over)
+
+    const id = String(++calls)
+    const line = encode({ id, method, params })
+    const { promise, resolve } = Promise.withResolvers<Answer>()
+    asked.set(id, resolve)
+    if (ready) output.write(line)
+    else unsent.set(id, line)
+    using _ = signal && addAbortListener(signal, () => {
+      if (!asked.has(id)) return
+      if (!unsent.delete(id)) output.write(encode({ method: 'cancel', params: { id } }))
+      settle(id, { error: cancelled })
+    })
+
+    const answer = await promise
+    if ('error' in answer) throw failed(answer.error)
+    const { data, error } = result.safeParse(answer.result)
+    if (error) throw failed({ code: codes.failed, message: `Invalid result\n${explain(error)}` })
+    return data
+  }
+
+  async function work({ id, method, params }: z.infer<typeof Call>) {
+    const respond = (answer: Answer) => {
+      if (!over) output.write(encode({ id, ...answer }))
+    }
+    const stop = new AbortController()
+    const { promise: done, resolve } = Promise.withResolvers<void>()
+    working.set(id, { stop, done })
+    try {
+      const handler = methods.get(method)
+      if (!handler) return respond({ error: { code: codes.unknownMethod, message: 'Method not found' } })
+      const { data, error } = handler.params.safeParse(params)
+      if (error) return respond({ error: { code: codes.wrongParams, message: `Invalid params\n${explain(error)}` } })
+      respond({ result: (await handler.run(data, { id, signal: stop.signal })) ?? null })
+    } catch (error) {
+      if (stop.signal.aborted) return respond({ error: cancelled })
+      // The other side only hears that it failed. What a browser throws can quote somebody's cookies
+      console.error(error)
+      respond({ error: { code: codes.failed, message: 'Internal error' } })
+    } finally {
+      working.delete(id)
+      resolve()
+    }
+  }
+
+  function receive(line: string) {
+    if (over) return
+    const message = decode(line)
+    if (!message) return end({ code: codes.closed, message: 'The other side sent a line that is no message' })
+    if (!('method' in message)) return settle(message.id, message)
+    if ('id' in message) {
+      if (seen.has(message.id)) return end({ code: codes.closed, message: 'The other side sent a call twice' })
+      seen.add(message.id)
+      return void work(message)
+    }
+    if (message.method === 'cancel') return working.get(message.params.id)?.stop.abort()
+    ready = true
+    for (const line of unsent.values()) output.write(line)
+    unsent.clear()
+  }
+
+  async function listen() {
+    using _ = signal && addAbortListener(signal, () => end(cancelled))
+    // If nobody reads it any more, the input ends too, and what still comes in until then counts
+    const written = Promise.allSettled([finished(output, { readable: false })])
+    let rest = ''
+    input.setEncoding('utf8').on('data', (chunk: string) => {
+      const [first, ...more] = chunk.split('\n')
+      rest += first
+      for (const next of more) {
+        receive(rest)
+        rest = next
+      }
+    })
+    await Promise.allSettled([finished(input, { writable: false })])
+    end({ code: codes.closed, message: 'The other side has ended' })
+    await Promise.all([written, ...working.values().map(({ done }) => done)])
+  }
+
+  // Everything is written and every handler has ended
+  const closed = listen()
+  output.write(encode({ method: 'ready' }))
+
+  function close() {
+    end({ code: codes.closed, message: 'The connection is closed' })
+    return closed
+  }
+
+  return { call, close, closed }
+}
+export type Peer = ReturnType<typeof talk>
