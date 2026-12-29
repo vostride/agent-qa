@@ -127,6 +127,7 @@ test('a form refusal, dialog, scroll and transient message stay attached to the 
   const status = { ...desk, role: 'status' }
   const opening = await measure({ ...desk, path: '/desk', role: 'heading' })
   expect(opening).toMatchObject({ value: '"Lou"', after: { path: '/desk', status: 200 } })
+  expect(opening.scan).toMatchObject({ state: 'complete', as: 'Lou', path: '/desk' })
   const result = await act({ ...click('Reserve'), ...desk, dialog: 'accept', result: 'request' })
   expect(result).toMatchObject({
     outcome: 'done', changed: true, loaded: false, form: { outcome: 'refused', button: 'Reserve', path: '/desk' },
@@ -135,7 +136,7 @@ test('a form refusal, dialog, scroll and transient message stay attached to the 
   expect(await act({ ...desk, do: 'wait', reading: status, is: 'Saved', fail: 'All taken' }))
     .toMatchObject({ outcome: 'not sent', observed: 'All taken' })
   expect(await measure(status)).toMatchObject({ value: '"All taken"' })
-  expect((await look('Lou')).path).toBe('/enter/Lou')
+  expect(await look('Lou')).toMatchObject({ path: '/enter/Lou', scan: { state: 'complete', as: 'Lou', path: '/enter/Lou' } })
   expect((await look('Lou', 'desk')).text).toContain('All taken')
   await act({ do: 'reload', ...desk })
   expect(await measure(status)).toMatchObject({ value: '""' })
@@ -157,6 +158,7 @@ test('people share changes through the app but never cookies, named results or t
   const edit = { as: 'Lou', do: 'request', method: 'PATCH', path: '/books', result: 'change', body: { title: 'Waves' } } as const
   const result = await act(edit)
   expect(result).toMatchObject({ outcome: 'done', status: 200, changed: false })
+  expect(result.scan).toBeUndefined()
   expect(await readFile(join(folder, result.kept![0]!), 'utf8')).toBe('{"id":99999999999999999,"title":"Waves","reader":"Lou"}')
   await expect(act(edit)).rejects.toMatchObject({ code: codes.failed })
   const status = { as: 'Lou', result: 'change', field: 'status' } as const
@@ -177,7 +179,11 @@ test('a blocked control is observed without input and script failures preserve w
   await using root = await temp()
   await using worker = start()
   const { act, measure, folder, look } = await beginVisit(worker, root.path)
-  await act(open('/cover'))
+  const opened = await act(open('/cover'))
+  expect(opened.scan).toMatchObject({
+    state: 'complete', as, path: '/cover', violations: expect.arrayContaining([expect.objectContaining({ rule: 'document-title' })]),
+  })
+  await png(join(folder, opened.scan!.kept![0]!))
   const button = { as, role: 'button', field: 'clickable' } as const
   const reading = await measure(button)
   expect(reading).toMatchObject({ state: 'read', value: 'false', blockedBy: expect.any(String) })
@@ -193,7 +199,7 @@ test('a blocked control is observed without input and script failures preserve w
     state: 'not read', after: { empty: true, path: '/blank', scriptErrors: ['Error'] },
   })
   expect(await measure({ as, path: '/broken', lines: true })).toMatchObject({
-    state: 'not read', after: { path: '/broken', status: 503 },
+    state: 'not read', after: { path: '/broken', status: 503 }, scan: { state: 'failed', path: '/broken' },
   })
 })
 
@@ -219,7 +225,7 @@ test('cancelling a wait stops its queue, leaving four other attempts live and th
   const fresh = await beginVisit(worker, root.path, 'fresh')
   expect(await fresh.measure({ as, path: '/', role: 'heading' })).toMatchObject({ value: '"Guest"' })
   expect(await fresh.act({ as, do: 'wait', reading: { as, path: '/later', in: { heading: 'Orders' }, role: 'status' }, is: 'Ready' }))
-    .toMatchObject({ outcome: 'done', observed: 'Ready', changed: true })
+    .toMatchObject({ outcome: 'done', observed: 'Ready', changed: true, scan: { state: 'complete', as, path: '/later' } })
   const paths = await others[0]!.visits()
   expect(paths).not.toContain('/never')
   expect(paths.filter(path => path === '/later')).toHaveLength(1)
@@ -243,12 +249,14 @@ test.concurrent('the wait deadline interrupts a streaming file and keeps the pag
   const { act, folder } = await beginVisit(worker, root.path)
   await act(open('/print-list'))
   await act(print('Slow'))
+  const pictures = await readdir(folder)
+  expect(pictures.every(name => name.endsWith('.png'))).toBe(true)
   const reading = { ...receipt('6'), in: { record: '6' }, column: 'Title' }
   const result = await act({ as, do: 'wait', reading, is: 'Rocks\nby the sea' }, AbortSignal.timeout(25_000))
   expect(result).toMatchObject({
     outcome: 'unknown', because: expect.stringMatching(/Timed out after 15 seconds/), after: { path: '/print-list' },
   })
-  expect(await readdir(folder)).toEqual(result.kept)
+  expect(new Set(await readdir(folder))).toEqual(new Set(Iterator.concat(pictures, result.kept!)))
   expect(result.kept).toHaveLength(1)
   await png(join(folder, result.kept![0]!))
 })
@@ -261,6 +269,8 @@ test.each(['cancel', 'end', 'EOF'])('%s interrupts a streaming download without 
   const before = (await other.visits()).filter(path => path === '/print/6').length
   await slow.act(open('/print-list'))
   expect(await slow.act(print('Slow'))).toMatchObject({ made: { Slow: '6' } })
+  const pictures = await readdir(slow.folder)
+  expect(pictures.every(name => name.endsWith('.png'))).toBe(true)
   const cancel = new AbortController()
   const reading = slow.measure(receipt('6'), cancel.signal)
   const stopped = expect(reading).rejects.toMatchObject({
@@ -275,5 +285,5 @@ test.each(['cancel', 'end', 'EOF'])('%s interrupts a streaming download without 
     expect(await other.act(open('/'))).toMatchObject({ outcome: 'done' })
   }
   await stopped
-  expect(await readdir(slow.folder)).toEqual([])
+  expect(new Set(await readdir(slow.folder))).toEqual(new Set(pictures))
 })

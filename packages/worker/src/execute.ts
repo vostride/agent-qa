@@ -1,6 +1,7 @@
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
+import { scan } from '@vostride/engine/accessibility'
 import { act, clickable, file } from '@vostride/engine/actions'
 import { person, tabFor, type Look, type Person } from '@vostride/engine/context'
 import type { Read, Step } from '@vostride/protocol/cases'
@@ -68,6 +69,12 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
   async function picture(who: Person, tab: string | undefined, kind: string) {
     const bytes = await who.picture(tab)
     return save(kind + '-' + ++files + '.png', bytes)
+  }
+
+  async function accessibility(who: Person, { as, tab }: { as: string, tab?: string }, path: string) {
+    const { scan: result, picture } = await scan(who, { as, tab, path, signal })
+    if (picture) result.kept = [await save('accessibility-' + ++files + '.png', picture)]
+    return result
   }
 
   function creation(value: string) {
@@ -232,6 +239,10 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
         ('deciding' in action && action.deciding) || failed(result.after))) {
       result.kept = [...result.kept ?? [], await picture(who, tab, 'step')]
     }
+    // Changing a colour can leave the text and document identity unchanged.
+    if (result.after && (result.changed || result.outcome === 'done')) {
+      result.scan = await accessibility(who, action, result.after.path)
+    }
     if ('result' in action && action.result && result.outcome === 'done') {
       results.set(action.result, { as, tab, result, place: action.do + ' ' + result.after!.path })
     }
@@ -244,7 +255,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
       const who = await client(as)
       const view = await who.look(tab)
       const kept = requested || failed(view) ? [await picture(who, tab, 'look')] : undefined
-      return { ...pageState(view), text: view.text, kept }
+      return { ...pageState(view), text: view.text, kept, scan: await accessibility(who, { as, tab }, view.path) }
     },
     async read({ reading, id, expectation, check }: ReadParams): Promise<Reading> {
       if (!check && attempt.purpose !== 'look') throw new Error('A replay needs a check')
@@ -254,6 +265,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
         id, attempt, build, expectation, check, person: reading.as, place, record, field: fields(reading),
         ...selection, blockedBy, after: view && pageState(view),
         kept: view ? [...kept ?? [], await picture(who, reading.tab, 'reading')] : kept,
+        scan: view && await accessibility(who, reading, view.path),
       }
     },
     async close() {
