@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
 
 type Fields = Record<string, unknown>
+type Call = { name: string; input: Fields; id: string }
 type Reply = { content: { type: string; text?: string; data?: string; mimeType?: string }[]; isError?: boolean }
 type Script<Data> = (session: {
   system: string
@@ -13,6 +14,7 @@ type Script<Data> = (session: {
   tools: string[]
   init(fields?: Fields): void
   call(name: string, input: Fields, id?: string, result?: Fields): Promise<Reply>
+  batch(calls: Call[]): Promise<void>
   finish(answer?: unknown, fields?: Fields): void
   send(event: Fields): void
 }, data: Data) => unknown
@@ -58,11 +60,20 @@ export async function run<Data>(script: Script<Data>, data: Data) {
   function result(id: string, fields: Fields) {
     send({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, ...fields }] } })
   }
-  async function call(name: string, input: Fields, id = `toolu_${turns + 1}`, fields?: Fields): Promise<Reply> {
-    use(id, `mcp__vostride__${name}`, input)
+  async function execute({ name, input, id }: Call, fields?: Fields): Promise<Reply> {
     const reply: Reply = await client.callTool({ name, arguments: input, _meta: { 'claudecode/toolUseId': id } }, { timeout })
     result(id, { content: reply.content, is_error: reply.isError, ...fields })
     return reply
+  }
+  function call(name: string, input: Fields, id = `toolu_${turns + 1}`, fields?: Fields) {
+    use(id, `mcp__vostride__${name}`, input)
+    return execute({ name, input, id }, fields)
+  }
+  async function batch(calls: Call[]) {
+    turns++
+    const content = calls.map(({ name, input, id }) => ({ type: 'tool_use', name: `mcp__vostride__${name}`, input, id }))
+    send({ type: 'assistant', message: { model, content } })
+    for (const request of calls) await execute(request)
   }
   function finish(answer?: unknown, fields?: Fields) {
     if (structured && answer !== undefined) {
@@ -76,5 +87,5 @@ export async function run<Data>(script: Script<Data>, data: Data) {
       num_turns: turns + 1, usage: { input_tokens: 20, output_tokens: 8 }, structured_output: answer, ...fields,
     })
   }
-  await script({ system, request, args, tools, init, call, finish, send }, data)
+  await script({ system, request, args, tools, init, call, batch, finish, send }, data)
 }

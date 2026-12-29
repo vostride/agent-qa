@@ -37,6 +37,7 @@ type Question<Answer> = {
   pictures?: Picture[]
   tools: Tool[]
   submission?: ToolCall['name']
+  requiredResults?: ReadonlySet<string>
   shape?: z.ZodType<Answer>
   rounds: number
   seconds: number
@@ -69,10 +70,10 @@ function unusable(detail: string): never {
 const wrongModel = 'Claude Code did not use Claude Opus 5.6.'
 const lost = 'Claude Code did not receive a tool result. The call may have taken effect.'
 
-export async function ask<Answer = never>({ system, request, pictures, tools, submission, shape, rounds, seconds, signal }: Question<Answer>) {
+export async function ask<Answer = never>({ system, request, pictures, tools, submission, requiredResults, shape, rounds, seconds, signal }: Question<Answer>) {
   signal.throwIfAborted()
   const granted = new Map(tools.map((tool) => [prefix + tool.name, tool]))
-  const pending = new Map<string, { name: string; input: unknown }>()
+  const pending = new Map<string, { name: string; input: unknown; received?: Set<string> }>()
   const finished = new Set<string>()
   const called = new Map<string, { name: string; refused?: boolean }>()
   const accepted: string[] = []
@@ -84,6 +85,11 @@ export async function ask<Answer = never>({ system, request, pictures, tools, su
   let submitted: unknown
   let last: z.infer<typeof end> | undefined
 
+  // The client can run a whole batch in sequence even though Claude wrote all the calls at once.
+  function premature(received?: Set<string>) {
+    return received && requiredResults && !requiredResults.isSubsetOf(received)
+  }
+
   // Check both sides. The tool may have run even if the answer never reached Claude.
   const observed: Tool[] = tools.map((tool) => ({
     ...tool,
@@ -92,7 +98,9 @@ export async function ask<Answer = never>({ system, request, pictures, tools, su
       if (!available || last || called.has(id) || finished.has(id)) unusable('Claude Code sent an unexpected tool call.')
       const call = { name: prefix + tool.name }
       called.set(id, call)
-      const reply = await tool.call(input, about)
+      const reply = premature(pending.get(id)?.received)
+        ? { refused: 'Read the earlier tool results before submitting. Submit again after checking them.' }
+        : await tool.call(input, about)
       about.signal.throwIfAborted()
       const refused = 'refused' in reply
       called.set(id, { ...call, refused })
@@ -149,7 +157,8 @@ export async function ask<Answer = never>({ system, request, pictures, tools, su
       if (block.type === 'tool_use') {
         const { id, name, input } = use.parse(block)
         if (line.type !== 'assistant' || pending.has(id) || finished.has(id) || !available.has(name)) unusable('Claude Code sent an unexpected tool call.')
-        pending.set(id, { name, input })
+        const received = requiredResults && name === prefix + submission ? new Set(finished) : undefined
+        pending.set(id, { name, input, received })
       }
       if (block.type === 'tool_result') {
         const { tool_use_id: id, is_error: failed } = result.parse(block)
@@ -170,6 +179,8 @@ export async function ask<Answer = never>({ system, request, pictures, tools, su
         // Bad input is refused by the server before it calls the tool.
         if (!reply && failed && !tool.input.safeParse(request.input).success) continue
         if (!reply || reply.name !== request.name || reply.refused !== failed) unusable(lost)
+        // The server call can arrive before its event on stdout.
+        if (!failed && premature(request.received)) unusable('Claude submitted before receiving the required tool results.')
         called.delete(id)
       }
     }
