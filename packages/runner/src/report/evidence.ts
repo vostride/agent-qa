@@ -1,4 +1,5 @@
 import { compare } from '@vostride/answers/compare'
+import { violationTitle } from '@vostride/answers/verdict'
 import type { Check } from '@vostride/protocol/cases'
 import type { Accessibility, Case, Failure, Observation, Reading, Run, SavedExpectation, SavedSource, Scan, Trace } from '@vostride/protocol/facts'
 import { steps } from './steps.ts'
@@ -118,7 +119,7 @@ export function evidence(run: Run) {
     if (scan.state !== 'complete') throw new Error('Expected a completed scan')
     const node = scan.violations[item.violation]!
     const contrast = node.rule === 'color-contrast' || node.rule === 'contrast'
-    const title = (contrast ? 'Text is too pale' : node.rule) + ' — ' + (node.text ? `“${node.text}”` : node.target.join(' '))
+    const title = violationTitle(node)
     const lines: Detail[] = []
     if (node.actual !== undefined && node.required !== undefined) {
       lines.push([contrast ? 'Contrast' : 'Found', `${node.actual}, it should be ${node.required}`])
