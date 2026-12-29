@@ -120,6 +120,43 @@ function imports(context) {
   }
 }
 
+// A child hands stdout to the transport. Only the transport writes messages to it.
+function stdout(context) {
+  const { sourceCode } = context
+  function member(object) {
+    const access = object.parent
+    if (access.object === object) return access.computed ? access.property.value : access.property.name
+  }
+  function checkStream(stream) {
+    if (['write', 'end'].includes(member(stream))) context.report({ node: stream.parent, message: output })
+  }
+  function checkBindings(node, check) {
+    for (const variable of sourceCode.getDeclaredVariables(node)) {
+      if (node.id?.type === 'ObjectPattern' && variable.identifiers[0].parent.key?.name !== 'stdout') continue
+      for (const { identifier } of variable.references) check(identifier)
+    }
+  }
+  function checkProcess(object) {
+    const access = object.parent
+    if (access.type === 'VariableDeclarator' && access.id.type === 'ObjectPattern') checkBindings(access, checkStream)
+    if (member(object) !== 'stdout') return
+    checkStream(access)
+    const binding = access.parent
+    if (binding.type === 'VariableDeclarator' && binding.id.type === 'Identifier') checkBindings(binding, checkStream)
+  }
+  return {
+    'Identifier[name="process"]'(node) {
+      if (sourceCode.isGlobalReference(node)) checkProcess(node)
+    },
+    'ImportDeclaration[source.value="node:process"]'({ specifiers }) {
+      for (const specifier of specifiers) {
+        if (specifier.type !== 'ImportSpecifier') checkBindings(specifier, checkProcess)
+        else if (specifier.imported.name === 'stdout') checkBindings(specifier, checkStream)
+      }
+    },
+  }
+}
+
 const browser = 'Use browser globals only in engine/src/page/.'
 const pageGlobals = ['window', 'document', 'navigator', 'location', 'localStorage', 'sessionStorage', 'history']
 // Give common page globals a more useful message than "is not defined".
@@ -138,7 +175,6 @@ const clockSyntax = [
   { selector: 'MemberExpression[object.object.name="globalThis"][object.property.name="Temporal"][property.name="Now"]', message: clock },
   { selector: 'ImportDeclaration[source.value="node:process"] > ImportSpecifier[imported.name=/^(hrtime|uptime)$/]', message: clock },
 ]
-const stdout = { selector: 'MemberExpression[object.object.name="process"][object.property.name="stdout"][property.name=/^(write|end)$/]', message: output }
 const onPage = [`${pageFolder}**`, `!${pageFolder}**/*.test.*`]
 const source = ['**/*.{js,mjs,ts}']
 
@@ -146,7 +182,7 @@ export default [
   { ignores: ['**/runs/', '**/coverage/', '**/dist/', '**/build/'] },
   {
     files: source,
-    plugins: { unicorn, workspace: { rules: { imports: { create: imports } } } },
+    plugins: { unicorn, workspace: { rules: { imports: { create: imports }, stdout: { create: stdout } } } },
     rules: { 'preserve-caught-error': 'error', 'prefer-object-has-own': 'error', 'workspace/imports': 'error', ...rules },
   },
   { files: ['**/*.ts'], languageOptions: { parser } },
@@ -177,8 +213,9 @@ export default [
   {
     files: [talk],
     rules: {
+      'workspace/stdout': 'error',
       'no-console': ['error', { allow: ['error'] }],
-      'no-restricted-syntax': ['error', ...clockSyntax, stdout,
+      'no-restricted-syntax': ['error', ...clockSyntax,
         { selector: 'MemberExpression[object.object.name="globalThis"][object.property.name="console"][property.name!="error"]', message: output },
       ],
     },
@@ -187,8 +224,8 @@ export default [
     // Engine code runs in the worker process
     files: ['packages/{engine,session,worker}/src/**'],
     rules: {
+      'workspace/stdout': 'error',
       'no-restricted-globals': restrict(outsidePage, outsideClock, [['console'], output]),
-      'no-restricted-syntax': ['error', ...clockSyntax, stdout],
     },
   },
   {
