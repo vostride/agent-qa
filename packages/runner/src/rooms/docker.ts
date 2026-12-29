@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import type { Readable } from 'node:stream'
 import { text } from 'node:stream/consumers'
 import { pipeline } from 'node:stream/promises'
+import { setTimeout } from 'node:timers/promises'
 import { CannotBegin } from '../cannot-begin.ts'
 
 export class DockerError extends Error {}
@@ -51,11 +52,18 @@ export async function docker(args: string[], { signal, seconds = 60, input, rece
 }
 
 export async function remove(container: string) {
-  try {
-    await docker(['rm', '--force', '--volumes', container], { seconds: 30 })
-  } catch {
-    console.error(`Docker did not remove a container. Do it with: docker rm --force --volumes ${container}`)
+  const signal = AbortSignal.timeout(30_000)
+  while (!signal.aborted) {
+    try {
+      await docker(['rm', '--force', '--volumes', container], { signal })
+      return
+    } catch (error) {
+      // Two runs can find the same abandoned container. With --force, removal succeeds once it is gone.
+      if (!(error instanceof DockerError) || !error.message.endsWith(`removal of container ${container} is already in progress`)) break
+      await setTimeout(100)
+    }
   }
+  console.error(`Docker did not remove a container. Do it with: docker rm --force --volumes ${container}`)
 }
 
 export async function checkDocker(signal: AbortSignal) {

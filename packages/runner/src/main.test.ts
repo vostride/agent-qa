@@ -157,6 +157,20 @@ describe.concurrent('pnpm verify', () => {
     expect(probes[1]!.stop!.lastLines).toEqual(['Error response from daemon: too busy'])
   })
 
+  test('cleanup waits for a container removal already in progress', async () => {
+    await using folder = await notes(ends, ends)
+    const env = await dockerThat(folder.path, `case "$1 $4" in
+      "rm vostride-"*) if mkdir "$0.$4" 2> /dev/null; then
+        echo "Error response from daemon: removal of container $4 is already in progress" >&2
+        exit 1
+      fi;;
+    esac`)
+    const { problems, exitCode } = await command(folder.path, env).ended
+    expect(exitCode).toBe(2)
+    expect(problems).not.toContain('Docker did not remove a container')
+    expect(containers(folder.path)).toBe('')
+  })
+
   test.each([
     ['saved', '*:/tmp/data', 'The data of the old build could not be saved'],
     ['copied into the next app', '-a', 'The old build does not start with the old data, so there is nothing to compare the new one with'],
