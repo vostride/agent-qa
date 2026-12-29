@@ -350,6 +350,17 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
       fail([...path, 'check'], 'A completed case needs its check')
     }
     if (previous && run.earlier !== 'runs/' + previous.run) fail([...path, 'previous', 'run'], 'Expected the preceding run')
+    const confirmation = previous?.confirmation
+    if (confirmation) {
+      const proof = new Set(confirmation.proof.readings)
+      if (confirmation.expectation !== item.expectation || confirmation.check !== check || !previous.failing ||
+        confirmation.build !== 'after' || !proof.size || proof.size !== confirmation.readings.length ||
+        confirmation.readings.some(r => !proof.delete(r.id) || !confirmation.shown.includes(r.id) ||
+          r.attempt.purpose !== 'look' || (r.expectation && (r.expectation !== item.expectation || r.check !== check)) ||
+          (r.build !== 'after' && !(confirmation.old && r.build === 'before')))) {
+        fail([...path, 'previous', 'confirmation'], 'Expected independent evidence of this earlier failure')
+      }
+    }
     const entry = check && checks.get(check)
     const first = evidence.get(item.restsOn[0] ?? '')
     const recording = entry ? entry.recording : first && recordingOf(first.trace)
@@ -429,6 +440,17 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
   for (const [i, decision] of run.decisions.entries()) {
     if (!run.earlier) fail(['decisions', i], 'A decision refers to an earlier run')
     unique(titles, decision.title, ['decisions', i, 'title'])
+  }
+  const accepted = new Set<string>()
+  for (const [i, item] of (run.accepted ?? []).entries()) {
+    const path = ['accepted', i]
+    subject(item, path)
+    unique(accepted, item.check, [...path, 'check'])
+    if (!titles.delete(item.title) || checks.get(item.check)?.check.given) fail(path, 'Expected a decision for this effect')
+    if (earlier && ![...earlier.accepted ?? [], ...earlier.cases.filter(c => c.answer === 'broken')].some(c =>
+      c.expectation === item.expectation && c.check === item.check && c.title === item.title)) {
+      fail(path, 'The decision belongs to a different finding')
+    }
   }
   if (run.answer === 'broken' && startup?.answer !== 'broken' && !run.errors?.length && !run.cases.some(c => c.answer === 'broken')) {
     fail(['answer'], 'Missing evidence of a failure')

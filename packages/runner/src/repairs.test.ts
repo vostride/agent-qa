@@ -1,0 +1,361 @@
+import { mkdir, mkdtempDisposable, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, test, vi } from 'vitest'
+import { assess } from '@vostride/answers/attempts'
+import type { Asked, Recording } from '@vostride/protocol/cases'
+import type { Case, Next, Reading, Run, Trace } from '@vostride/protocol/facts'
+import { Job } from '@vostride/protocol/session'
+import { replaySaved, restore, type Replay } from './repairs.ts'
+import { render } from './report.ts'
+import { loadRun, startRun } from './store.ts'
+
+const signal = new AbortController().signal
+const request = '  Show all the lamps.\r\n'
+const message = 'Keep the control panel up to date.'
+const decision = { title: 'A lamp is off', words: '  The hall light stays off during the day.\n' }
+
+async function panel() {
+  const { path, remove } = await mkdtempDisposable(join(tmpdir(), 'lights-'))
+  const before = join(path, 'before')
+  const after = join(path, 'after')
+  for (const name of [before, after]) await mkdir(name)
+  await writeFile(join(before, 'app.js'), 'original\n')
+  await writeFile(join(after, 'app.js'), 'change\n')
+  function start(options: Partial<Asked> = {}, stop = signal) {
+    const input = {
+      version: 1, before: 'before', after: 'after', message, request: options.earlier ? undefined : request,
+      recipe: { image: 'node:24', start: ['node', 'app.js'], ready: 'On' }, ...options,
+    }
+    return startRun(path, JSON.stringify(input), { before, after, earlier: options.earlier && join(path, options.earlier) }, stop)
+  }
+  return { start, path, before, after, [Symbol.asyncDispose]: remove }
+}
+
+type Store = Awaited<ReturnType<typeof startRun>>
+function result({ id, builds }: Store): Run {
+  return {
+    version: 1, id, builds, input: 'asked.json', rules: 1, title: message, message, request,
+    image: 'sha256:' + '1'.repeat(64), answer: 'could not check', elapsedMs: 5, listFinished: true, lastLook: true,
+    decisions: [], expectations: [], recordings: [], attempts: [], readings: [], files: [], cases: [], warnings: [],
+    questions: [], oldBugs: [], gaps: [], omissions: ['how it looks'],
+  }
+}
+
+function lamp(id: string, ifBroken = decision.title): Recording {
+  return {
+    version: 1, expectation: id, ifBroken, people: { visitor: { javaScript: false } },
+    steps: [{ as: 'visitor', do: 'request', method: 'GET', path: '/lamps/' + id, result: 'status' }],
+    readings: { light: { as: 'visitor', result: 'status', field: 'body' } },
+    checks: [{ id, reading: 'light', equals: 'true', kind: 'boolean' }],
+  }
+}
+
+function record(run: Run, recording: Recording) {
+  const id = recording.expectation
+  run.expectations.push({
+    version: 1, id, says: 'The light is on in the ' + id, writtenBy: 'hand', basis: 'current',
+    sources: [{ from: 'request', words: 'Show all the lamps.' }],
+  })
+  run.recordings.push(recording)
+}
+
+function observe(run: Run, recording: Recording, check: string, purpose: Trace['purpose'], value: unknown, failing?: string) {
+  const id = 'r' + run.readings.length
+  const attempt = { id: 'a' + id, purpose, ...(failing && { control: 'on the failing build' as const }) }
+  const build = failing ? 'failing' : purpose === 'before' ? 'before' : 'after'
+  const { expectation } = recording
+  const reading: Reading = {
+    id, attempt, expectation, check, build, person: 'visitor', place: '/lamps', record: '', field: ['body'],
+    state: 'read', value: JSON.stringify(value),
+  }
+  run.readings.push(reading)
+  run.attempts.push({
+    ...attempt, build, expectation, check, failing, readings: [id],
+    steps: purpose === 'look' ? [] : [{ number: 1, result: { outcome: 'done' } }],
+  })
+  return id
+}
+
+function play(run: Run, recording: Recording, value: unknown, tried = 2): Case {
+  const check = recording.checks.find(c => !c.given)!.id
+  const subject = { expectation: recording.expectation, check }
+  const read = (purpose: Trace['purpose'], actual: unknown) => observe(run, recording, check, purpose, actual)
+  const first = read('first', value)
+  const original = read('before', true)
+  if (value === true) return {
+    ...subject, answer: 'works', restsOn: [first], before: [original], control: 'on an empty reading', failed: 0, tried: 1,
+  }
+  const again = read('again', value)
+  const before = [original, read('before', true)]
+  while (before.length < tried) {
+    read('again', true)
+    before.push(read('before', true))
+  }
+  return {
+    ...subject, answer: 'broken', title: recording.ifBroken, old: false, restsOn: [first, again], before,
+    failed: 2, tried, failing: run.builds.after,
+  }
+}
+
+function confirm(run: Run, recording: Recording) {
+  const expectation = recording.expectation
+  const check = recording.checks[0]!.id
+  run.expectations.find(e => e.id === expectation)!.writtenBy = 'session'
+  const id = observe(run, recording, check, 'look', false)
+  run.validations = [{
+    version: 1, expectation, check, build: 'after', old: false, because: 'The lamp stayed off.',
+    shown: [id], proof: { readings: [id] }, word: 'real',
+  }]
+}
+
+test('two repairs use three separate comparisons and only the accepted check stays out', async () => {
+  await using app = await panel()
+  const first = await app.start()
+  const initial = result(first)
+  const kitchen = lamp('kitchen', 'The switch has no effect')
+  const hall = lamp('hall')
+  const attic = lamp('attic')
+  for (const r of [kitchen, hall, attic]) {
+    record(initial, r)
+    initial.cases.push(play(initial, r, r === attic))
+  }
+  confirm(initial, kitchen)
+  initial.answer = 'broken'
+  await first.finish(initial)
+  await writeFile(join(app.after, 'app.js'), 'partial\n')
+  const fix = 'The kitchen switch is meant to do nothing.'
+  const second = await app.start({ message: fix, earlier: 'runs/1', decisions: [decision] })
+  const restored = await restore(second, signal)
+  const partial = result(second)
+  const calls: string[] = []
+  const replay: Replay = async ({ recording, previous }) => {
+    calls.push(recording.expectation)
+    return [play(partial, recording, previous.get(recording.expectation)?.answer === 'broken')]
+  }
+  const brief = await replaySaved(restored, replay)
+  expect(calls).toEqual(['kitchen', 'attic'])
+  expect(brief?.working).toContain('The light is on in the attic')
+  expect(brief?.related.join(' ')).toContain('The switch has no effect')
+  expect(brief?.diff).toContain('-change\n+partial')
+  const words = await restored.registry.initial()
+  expect(words.diff).toContain('-original\n+partial')
+  Job.parse({ ...words, mode: 'discover', people: ['visitor'], seconds: 120, brief })
+  const repaired = await second.finish({ ...partial, ...restored.saved, answer: 'broken' })
+  expect(repaired.cases[0]?.previous).toMatchObject({
+    run: '1', answer: 'broken', actual: false, failed: 2, tried: 2, failing: first.builds.after.hash,
+    confirmation: { run: '1', check: 'kitchen', word: 'real', readings: [initial.readings.at(-1)] },
+  })
+  expect(repaired.cases[1]?.previous).toEqual({ run: '1', answer: 'works' })
+  expect(repaired.accepted).toEqual([{ expectation: 'hall', check: 'hall', title: decision.title }])
+  expect(repaired.readings.every(r => r.attempt.purpose !== 'look')).toBe(true)
+  expect(render(repaired)).toContain('The hall light stays off')
+  await rm(first.folder, { recursive: true })
+  await writeFile(join(app.after, 'app.js'), 'complete\n')
+  const third = await app.start({ earlier: 'runs/2', message: '' })
+  const again = await restore(third, signal)
+  const complete = result(third)
+  const last = await replaySaved(again, async ({ recording }) => [play(complete, recording, true)])
+  expect(last?.diff).toContain('-partial\n+complete')
+  expect((await again.registry.initial()).diff).toContain('-original\n+complete')
+  expect(again.saved.messages?.map(m => m.words)).toEqual([message, fix, ''])
+  expect(again.saved.request).toBe(request)
+  expect(again.saved.expectations[0]?.sources[0]?.run).toBe('1')
+  expect(again.saved.decisions).toEqual([decision])
+  expect(again.saved.cases.map(c => [c.check, c.previous?.failing])).toEqual([
+    ['kitchen', first.builds.after.hash], ['attic', second.builds.after.hash],
+  ])
+  await rm(second.folder, { recursive: true })
+  const saved = await third.finish({ ...complete, ...again.saved })
+  expect(saved.cases[0]?.previous?.confirmation?.run).toBe('1')
+  expect(await loadRun(third.folder)).toEqual(saved)
+  for (const [i, source] of ['change\n', 'partial\n'].entries()) {
+    expect(await readFile(join(third.folder, saved.cases[i]!.failing!.folder, 'app.js'), 'utf8')).toBe(source)
+  }
+})
+
+test('a decision needs one exact earlier finding, and the repair needs the original request and build', async () => {
+  await using app = await panel()
+  const first = await app.start()
+  const initial = result(first)
+  for (const name of ['office', 'hall']) {
+    const r = lamp(name)
+    record(initial, r)
+    initial.cases.push(play(initial, r, false))
+  }
+  initial.answer = 'broken'
+  await first.finish(initial)
+  const earlier = 'runs/1'
+  for (const title of [decision.title, decision.title.toLowerCase(), 'Other']) {
+    await expect(app.start({ earlier, decisions: [{ ...decision, title }] })).rejects.toThrow(/exactly one/)
+  }
+  await expect(app.start({ earlier, decisions: [decision, decision] })).rejects.toThrow(/Duplicate decision/)
+  await expect(app.start({ earlier, request: request.trim() })).rejects.toThrow(/original request/)
+  await writeFile(join(app.before, 'app.js'), 'edited')
+  await expect(app.start({ earlier })).rejects.toThrow(/original build has changed/)
+  expect(await readdir(join(app.path, 'runs'))).toEqual(['1'])
+})
+
+test('keep setup and siblings, then play a supplied case of the same name before the search', async () => {
+  await using app = await panel()
+  const first = await app.start()
+  const initial = result(first)
+  const r = lamp('hall')
+  r.checks.unshift({ id: 'present', reading: 'light', given: true, equals: 'true' })
+  r.checks.push({ id: 'timer', reading: 'light', equals: 'on' })
+  record(initial, r)
+  initial.cases.push(play(initial, r, false))
+  await first.finish({ ...initial, answer: 'broken' })
+  const second = await app.start({
+    earlier: 'runs/1', decisions: [decision], message: '',
+    cases: [{
+      expectation: { id: 'hall', version: 1, says: 'Check the basement.', sources: [{ from: 'request', words: request.trim() }] },
+      recording: lamp('hall'),
+    }],
+  })
+  const fix = await restore(second, signal)
+  const search = vi.fn()
+  const seen: string[][] = []
+  const brief = await replaySaved(fix, async ({ recording }) => {
+    expect(search).not.toHaveBeenCalled()
+    seen.push(recording.checks.map(c => c.id))
+    if (seen.length === 1) throw new Error('The browser closed.')
+    return []
+  })
+  search(brief)
+  expect(search).toHaveBeenCalledOnce()
+  expect(seen).toEqual([['present', 'timer'], ['c1']])
+  expect(fix.saved.recordings[0]).toEqual(r)
+  expect(fix.saved.cases).toMatchObject([
+    { check: 'timer', answer: 'could not check', details: 'The browser closed.' },
+    { check: 'c1', answer: 'could not check' },
+  ])
+  expect(fix.saved.cases[1]?.expectation).not.toBe('hall')
+  expect(fix.saved.listFinished).toBe(false)
+  expect(fix.saved.lastLook).toBe(false)
+  await second.finish({ ...result(second), ...fix.saved })
+})
+
+test('a stop keeps the intermittent failure, the unmeasured promise and the missing coverage for the next repair', async () => {
+  await using app = await panel()
+  const first = await app.start()
+  const initial = result(first)
+  const lamp1 = lamp('deck')
+  const lamp2 = lamp('porch')
+  for (const r of [lamp1, lamp2]) record(initial, r)
+  initial.cases.push(play(initial, lamp1, null, 5), play(initial, lamp2, ''))
+  confirm(initial, lamp1)
+  const speed = 'The lights respond faster.'
+  initial.expectations.push({ ...initial.expectations[0]!, id: 'speed', says: speed })
+  initial.gaps.push({ expectation: 'speed', reason: 'cannot measure', details: speed, remedy: 'Time the switch.', untried: [speed] })
+  const missed = { from: 'message' as const, words: message }
+  initial.coverage = { diffRead: true, irrelevant: false, gaps: [missed] }
+  await first.finish({ ...initial, answer: 'broken' })
+
+  const stop = new AbortController()
+  const second = await app.start({ earlier: 'runs/1', message: '' }, stop.signal)
+  const partial = await restore(second, stop.signal)
+  const replay = vi.fn(async () => {
+    stop.abort()
+    throw stop.signal.reason
+  })
+  expect(await replaySaved(partial, replay)).toBeUndefined()
+  expect(replay).toHaveBeenCalledOnce()
+  expect(partial.saved.cases.map(c => c.previous?.actual)).toEqual([null, ''])
+  expect(partial.saved.cases.every(c => c.answer === 'could not check' && c.reason === 'stopped')).toBe(true)
+  expect(partial.saved.gaps).toEqual(initial.gaps)
+  expect(partial.saved.coverage).toEqual({ diffRead: false, irrelevant: false, gaps: [{ ...missed, run: '1' }] })
+  await second.finish({ ...result(second), ...partial.saved, stop: 'stopped' })
+  await rm(first.folder, { recursive: true })
+
+  const third = await app.start({ earlier: 'runs/2', message: '' })
+  const next = await restore(third, signal)
+  const last = result(third)
+  const controls: string[] = []
+  const brief = await replaySaved(next, async input => {
+    play(last, input.recording, true)
+    for (const attempt of assess(input, last).next) {
+      if ('purpose' in attempt && attempt.purpose === 'control' && attempt.failing) {
+        controls.push(attempt.failing)
+        observe(last, input.recording, 'deck', 'control', controls.length === 5, attempt.failing)
+      }
+    }
+    return assess(input, last).cases
+  })
+  expect(controls).toEqual(Array.from({ length: 5 }, () => first.builds.after.hash))
+  expect(next.saved.cases[0]?.previous).toMatchObject({
+    run: '2', answer: 'could not check', failing: first.builds.after.hash, failed: 2, tried: 5, actual: null,
+    confirmation: { run: '1', check: 'deck' },
+  })
+  expect(brief?.untried).toEqual(expect.arrayContaining([message, speed]))
+  expect(next.saved.cases[0]).toMatchObject({ answer: 'could not check', reason: 'never failed', failing: { hash: first.builds.after.hash } })
+  await third.finish({ ...last, ...next.saved })
+})
+
+test('a crash never confirms a different failure on the same recording', async () => {
+  await using app = await panel()
+  const first = await app.start()
+  const initial = result(first)
+  const r = lamp('desk')
+  record(initial, r)
+  initial.expectations[0]!.writtenBy = 'session'
+  const before = observe(initial, r, 'desk', 'before', true)
+  for (const purpose of ['first', 'again'] as const) {
+    initial.attempts.push({
+      id: purpose, purpose, build: 'after', expectation: 'desk', check: 'desk', readings: [], steps: [],
+      failures: [{ id: 'crash-' + purpose, kind: 'exit', details: 'The app exited.', lastLines: [] }],
+    })
+  }
+  initial.cases.push({
+    expectation: 'desk', answer: 'broken', old: false, title: 'The app stopped', before: [before],
+    restsOn: ['crash-first', 'crash-again'], failed: 2, tried: 2, failing: first.builds.after,
+  })
+  await first.finish({ ...initial, answer: 'broken' })
+  const second = await app.start({ earlier: 'runs/1', message: '' })
+  const repair = await restore(second, signal)
+  const current = result(second)
+  const requests: Next = []
+  await replaySaved(repair, async input => {
+    play(current, input.recording, false)
+    const { cases, next } = assess(input, current)
+    requests.push(...next)
+    return cases
+  })
+  expect(requests).toEqual([{ ask: 'second look' }])
+  expect(repair.saved.cases[0]).toMatchObject({
+    previous: { crash: true, failing: first.builds.after.hash }, next: [{ ask: 'second look' }],
+  })
+})
+
+test('a replacement can use the failing build but cannot borrow a confirmation from another check', async () => {
+  await using app = await panel()
+  const first = await app.start()
+  const initial = result(first)
+  const r = lamp('yard')
+  record(initial, r)
+  initial.cases.push(play(initial, r, false))
+  confirm(initial, r)
+  await first.finish({ ...initial, answer: 'broken' })
+  const second = await app.start({ earlier: 'runs/1', message: '' })
+  const fix = await restore(second, signal)
+  const replacement = { ...r, checks: [{ id: 'other', reading: 'light', equals: 'on', replaces: 'yard' }] }
+  const prior = fix.previousFor(replacement).get('other')
+  expect(prior?.failing).toBe(first.builds.after.hash)
+  expect(prior?.confirmation).toBeUndefined()
+  expect(fix.previousFor({ ...replacement, expectation: 'loft' }).size).toBe(0)
+  expect(fix.previousFor(lamp('loft')).size).toBe(0)
+})
+
+test('even if startup blocks replay, a later attempt can still find the failure', async () => {
+  await using app = await panel()
+  const first = await app.start()
+  const initial = result(first)
+  const r = lamp('garage')
+  record(initial, r)
+  initial.cases.push(play(initial, r, false))
+  await first.finish({ ...initial, answer: 'broken' })
+  const second = await app.start({ earlier: 'runs/1' })
+  const fix = await restore(second, signal)
+  const saved = await second.finish({ ...result(second), ...fix.saved, stop: 'out of time' })
+  expect(saved.cases[0]).toMatchObject({ answer: 'could not check', failing: { hash: first.builds.after.hash } })
+})

@@ -139,7 +139,8 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
       if (!crash && !source.picture && !('result' in recording.readings[check.reading]!)) {
         return pending(retry(unreadable('No picture of the failure was kept.')))
       }
-      const known = (previous?.answer === 'broken' || previous?.failing) && !check.replaces
+      // An earlier crash did not validate the effect that was never read.
+      const known = (previous?.answer === 'broken' || previous?.failing) && !previous.crash && !check.replaces
       const review = !crash && !known && (expectation.writtenBy === 'session' || expectation.basis === 'idea' || check.replaces)
       return {
         ...proof, answer: 'broken', failing: facts.builds.after,

@@ -145,6 +145,9 @@ export type Coverage = z.infer<typeof Coverage>
 
 const previous = z.strictObject({
   run: runId, answer: Answer, actual: z.json().optional(), failing: hash.optional(), failed: count.optional(), tried: count.optional(),
+  // Keep the independent evidence with its original run. It is never a trial or a visit on the repair.
+  confirmation: SecondLook.options[0].extend({ run: runId, readings: z.array(Reading).nonempty() }).optional(),
+  crash: z.literal(true).optional(),
 })
 const result = {
   expectation: Id, check: Id.optional(), restsOn: ids, before: ids.optional(), control: Control.optional(),
@@ -196,6 +199,7 @@ const run = z.strictObject({
   title: text, message: z.string(), request: z.string().optional(),
   earlier: z.string().regex(/^runs\/[1-9]\d*$/).optional(), fix: z.string().optional(),
   messages: z.array(z.strictObject({ run: runId, from: z.enum(['message', 'fix']), words: z.string() })).optional(),
+  accepted: z.array(z.strictObject({ ...subject, title: text })).optional(),
   decisions: z.array(Decision), builds, image: z.string().regex(/^sha256:[a-f0-9]{64}$/), seed: Seed.optional(),
   rules: version, answer: Answer, elapsedMs: count, stop: interrupted.optional(),
   probes: z.array(Probe).optional(), startup: Startup.optional(),

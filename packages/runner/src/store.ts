@@ -44,9 +44,28 @@ async function read(path: string, signal?: AbortSignal) {
 
 function checkInput(run: Run, asked: Asked) {
   if (!!asked.earlier !== !!run.earlier || (asked.earlier ? run.fix : run.message) !== asked.message ||
-      (!asked.earlier && run.request !== asked.request)) {
+      ((!asked.earlier || asked.request !== undefined) && run.request !== asked.request) ||
+      asked.decisions.some(d => !run.decisions.some(s => d.title === s.title && d.words === s.words))) {
     throw new Error('asked.json does not match this result')
   }
+}
+
+// Resolve titles before reserving a folder. From here on each decision names one effect.
+function matchDecisions(asked: Asked, earlier: Run) {
+  if (asked.request !== undefined && asked.request !== earlier.request) {
+    throw new CannotBegin('Keep the original request unchanged or leave it out of the repair.')
+  }
+  const accepted = [...earlier.accepted ?? []]
+  for (const { title } of asked.decisions) {
+    if (earlier.decisions.some(d => d.title === title)) throw new CannotBegin(`There is already a decision for “${title}”.`)
+    const found = earlier.cases.filter(c => c.answer === 'broken' && c.title === title)
+    const [item] = found
+    if (found.length !== 1 || !item?.check) {
+      throw new CannotBegin(`“${title}” must name exactly one broken check in run ${earlier.id}.`)
+    }
+    accepted.push({ expectation: item.expectation, check: item.check, title })
+  }
+  return accepted
 }
 
 async function checkFiles(folder: string, run: Run, signal?: AbortSignal) {
@@ -93,6 +112,8 @@ export async function startRun(root: string, input: string, sources: Sources, si
   }
   if (!!asked.earlier !== !!sources.earlier) throw new CannotBegin('Supply the earlier run named in the input.')
   const earlier = sources.earlier ? await loadRun(sources.earlier, signal) : undefined
+  const accepted = earlier ? matchDecisions(asked, earlier) : []
+  const prior = sources.earlier && await realpath(sources.earlier)
   const runs = join(await realpath(root), 'runs')
   const before = await find(sources.before)
   const after = await find(sources.after)
@@ -115,8 +136,7 @@ export async function startRun(root: string, input: string, sources: Sources, si
     if (earlier && earlier.builds.before.hash !== original) throw new Error('The original build has changed')
     const changed = await snapshot(after, trees.after, signal, join(folder, 'builds/after'))
     builds = { before: { folder: 'builds/before', hash: original }, after: { folder: 'builds/after', hash: changed } }
-    if (earlier && sources.earlier) {
-      const prior = await realpath(sources.earlier)
+    if (earlier && prior) {
       await mkdir(join(folder, 'builds/failing'))
       for (const build of failingBuilds(earlier).values()) {
         if (failing.has(build.hash)) continue
@@ -188,7 +208,8 @@ export async function startRun(root: string, input: string, sources: Sources, si
   }
 
   return {
-    id, folder, builds: structuredClone(builds), earlier, failing,
+    id, folder, builds: structuredClone(builds), earlier, failing, accepted, asked: structuredClone(asked),
+    previous: prior && join(prior, 'builds/after'),
     add(fact: Exclude<Fact, { kind: 'file' }>) {
       const saved = structuredClone(fact)
       return order(() => append(saved))
