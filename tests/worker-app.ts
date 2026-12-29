@@ -55,6 +55,10 @@ createServer({ keepAliveTimeout: 0 }, async (request, response) => {
   if (path === '/noise') return response.end('<h1>Desk</h1><script>throw TypeError("detail")</script>')
   if (path === '/blank') return response.end('<script>throw Error()</script>')
   if (path === '/broken') return response.writeHead(503).end('<h1>Later</h1>')
+  if (path === '/unfinished') return response.write('<p role="status">Loading</p>')
+  if (path === '/redirect') return response.end('<p role="status">Starting</p><script>setTimeout(() => location.href="/unfinished", 1500)</script>')
+  if (path === '/font') return response.end('<style>@font-face{font-family:Book;src:url(/book.woff)}p{font-family:Book}</style><p role="status">Loading</p>')
+  if (path === '/book.woff') return
   if (path === '/summary') {
     await setTimeout(6000)
     return response.end('<p role="status">Loading</p><script>fetch("/total").then(r=>r.text()).then(t=>document.querySelector("p").textContent=t)</script>')

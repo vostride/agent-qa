@@ -325,6 +325,27 @@ test.each([true, false])('save the complete delayed file from one exact row with
   expect(requested).toEqual(['/2'])
 })
 
+test('a file deadline cancels the transfer even while another request is pending', async () => {
+  let closed = false
+  await using app = await site((path, response) => {
+    if (path === '/') response.end(`<a href="/copy" onclick="fetch('/updates')">Fetch</a>`)
+    if (path === '/copy') {
+      response.once('close', () => { closed = true })
+      response.writeHead(200, { 'Content-Disposition': 'attachment; filename="copy.txt"' }).write('First bytes')
+    }
+  })
+  await using folder = await mkdtempDisposable(join(tmpdir(), 'collection-'))
+  await using client = await person(browser, app.settings)
+  const link = find(await client.open('/'), 'link', 'Fetch')
+  const deadline = new AbortController()
+  const page = await pageFor(client)
+  page.once('download', () => deadline.abort())
+  const { result } = await file(client, link, join(folder.path, 'issue.txt'), 'main', deadline.signal)
+  expect(result).toMatchObject({ outcome: 'unknown', after: { path: '/' } })
+  await expect.poll(() => closed).toBe(true)
+  expect(await readdir(folder.path)).toEqual([])
+})
+
 test('a changed link is refused and cancellation does not leave a partial download', async () => {
   const attempt = new AbortController()
   const started = Promise.withResolvers<void>()

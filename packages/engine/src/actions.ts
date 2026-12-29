@@ -25,7 +25,8 @@ async function ifPresent<T>(read: Promise<T>) {
   }
 }
 
-function events(page: Page, declared?: 'accept' | 'dismiss') {
+function events(page: Page, step: BrowserStep | FileStep, signal: AbortSignal, handles: AsyncDisposableStack) {
+  const declared = 'dialog' in step ? step.dialog : undefined
   let dialog: StepResult['dialog']
   let unexpected = false
   let download: Download | undefined
@@ -35,7 +36,11 @@ function events(page: Page, declared?: 'accept' | 'dismiss') {
     dialog = { text: prompt.message(), answer }
     void (answer === 'accept' ? prompt.accept() : prompt.dismiss()).catch(() => { unexpected = true })
   }
-  function received(file: Download) { download = file }
+  function received(file: Download) {
+    download = file
+    // The transfer can start while the click is still settling. saveAs has no signal.
+    if (step.do === 'file') handles.use(addAbortListener(signal, () => { void file.cancel().catch(() => {}) }))
+  }
   page.on('dialog', answer).on('download', received)
   return {
     get dialog() { return dialog },
@@ -108,8 +113,8 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
   const visits = tab.visits()
   const popups = tab.popups()
   const scrollBefore = await page.evaluate(scrollPosition)
-  using seen = events(page, 'dialog' in step ? step.dialog : undefined)
   await using handles = new AsyncDisposableStack()
+  using seen = events(page, step, signal, handles)
   let before: Look | undefined
   let view: Look | undefined
   let sent = false
@@ -159,8 +164,6 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
         return { outcome: 'unknown', because: 'The link opened a page instead of a file.' }
       }
       const download = seen.download ?? await page.waitForEvent('download', { signal })
-      // saveAs has no signal. Stop the transfer while leaving the tab open for evidence.
-      using _ = addAbortListener(signal, () => { void download.cancel().catch(() => {}) })
       await download.saveAs(step.destination)
     }
     const observed = await form?.()
@@ -176,7 +179,7 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
       ? { outcome: 'unknown', because: page.isClosed() ? 'The page closed during the action.' : 'The browser could not confirm the action.' }
       : { outcome: 'not sent', because: 'The page or control changed before the action.' }
   }
-  view ??= await ifPresent(person.look(step.tab))
+  view ??= await ifPresent(person.look(step.tab, signal))
   const scrollAfter = await ifPresent(page.evaluate(scrollPosition))
   tab.signal.throwIfAborted()
   const loaded = initial !== tab.documentId()

@@ -1,3 +1,7 @@
+export function fontsLoading() {
+  return document.fonts.status === 'loading'
+}
+
 // Give a script started on load a chance to run. A clock or spinner need not stop.
 export function paints() {
   return new Promise<boolean>(resolve => {

@@ -4,6 +4,7 @@ import { chromium, type Browser, type BrowserContext } from 'playwright-core'
 import { activity } from './activity.ts'
 import { readPage } from './look.ts'
 import { privateFields } from './page/fields.ts'
+import { fontsLoading } from './page/settled.ts'
 
 export type { PageNode } from './look.ts'
 
@@ -186,14 +187,18 @@ export async function person(browser: Browser, { address, proxy, signIn, javaScr
     return ready
   }
   // A page can redirect, reload or still be filling itself while it is read. Then read it again.
-  async function look(name = 'main'): Promise<Look> {
+  async function look(name = 'main', until = signal): Promise<Look> {
     const limit = AbortSignal.timeout(5000)
     let problem: unknown = new Error('The page kept changing while reading it')
     while (!limit.aborted) {
       const tab = await current(name)
       const visits = tab.visits()
       try {
-        const view = await readPage(tab.page, signal)
+        const view = await readPage(tab.page, signal, until)
+        // Playwright waits for fonts again before taking the picture.
+        if (until.aborted && await tab.page.evaluate(fontsLoading)) {
+          await tab.session.send('Page.stopLoading')
+        }
         if (view && tab.visits() === visits) {
           const path = pathOf(new URL(tab.page.url()))
           const state = tab.state()
@@ -221,7 +226,7 @@ export async function person(browser: Browser, { address, proxy, signIn, javaScr
   }
   async function open(path: string, name = 'main', until = signal) {
     await navigate(path, name, until)
-    return look(name)
+    return look(name, until)
   }
   async function request({ method, path, body }: Request) {
     signal.throwIfAborted()

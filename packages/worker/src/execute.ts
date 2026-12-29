@@ -148,7 +148,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
       }
       return onPage(who, view, reading, until)
     }
-    return onPage(who, await who.look(reading.tab), reading, until)
+    return onPage(who, await who.look(reading.tab, until), reading, until)
   }
 
   async function wait(who: Person, action: Wait): Promise<StepResult> {
@@ -166,7 +166,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
       let item: Observation
       if (!row) item = await observe(who, reading, first === undefined, until)
       else {
-        const view = await who.look(tab)
+        const view = await who.look(tab, until)
         const selection = 'state' in row ? row : cellFor(view, row, action.column!)
         item = { view, selection, place: view.path, record: action.row! }
       }

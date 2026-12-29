@@ -232,13 +232,17 @@ test('cancelling a wait stops its queue, leaving four other attempts live and th
   for (const visit of others) expect((await visit.look()).path).toBe('/')
 })
 
-test.concurrent('a page load and its update share one wait deadline', async () => {
+test.concurrent.each(['/summary', '/unfinished', '/font', '/redirect'])('a wait on %s keeps the visible status at the page deadline', async path => {
   await using root = await temp()
   await using worker = start()
   const { act, folder } = await beginVisit(worker, root.path)
-  const result = await act({ as, do: 'wait', reading: { as, path: '/summary', role: 'status' }, is: 'Ready' })
+  const redirect = path === '/redirect'
+  if (redirect) await act(open(path))
+  const reading = { as, path: redirect ? undefined : path, role: 'status' }
+  const result = await act({ as, do: 'wait', reading, is: 'Ready' }, AbortSignal.timeout(25_000))
   expect(result).toMatchObject({
-    outcome: 'unknown', because: expect.stringMatching(/Timed out after 15 seconds/), after: { path: '/summary' }, observed: 'Loading',
+    outcome: 'unknown', because: expect.stringMatching(/Timed out after 15 seconds/),
+    after: { path: redirect ? '/unfinished' : path }, observed: 'Loading',
   })
   await png(join(folder, result.kept![0]!))
 })

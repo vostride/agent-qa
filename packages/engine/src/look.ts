@@ -154,8 +154,14 @@ function describe(nodes: PageNode[], headings: PageNode[], record?: string, inde
 }
 
 // Returns nothing if the page has changed between the snapshot and the reading of its fields.
-export async function readPage(page: Page, signal: AbortSignal) {
-  await page.waitForLoadState('domcontentloaded', { signal })
+export async function readPage(page: Page, signal: AbortSignal, until = signal) {
+  try {
+    await page.waitForLoadState('domcontentloaded', { signal: until })
+  } catch (error) {
+    // At the wait deadline read what's visible, even if the HTML never finished.
+    if (!until.aborted) throw error
+    signal.throwIfAborted()
+  }
   const [snapshot, details] = await Promise.all([
     page.ariaSnapshotJSON({ signal, boxes: true }),
     page.locator(privateFields).evaluateAll(pageDetails),
