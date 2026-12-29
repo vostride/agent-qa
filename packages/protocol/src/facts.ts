@@ -148,6 +148,8 @@ const previous = z.strictObject({
   // Keep the independent evidence with its original run. It is never a trial or a visit on the repair.
   confirmation: SecondLook.options[0].extend({ run: runId, readings: z.array(Reading).nonempty() }).optional(),
   crash: z.literal(true).optional(),
+  // The same failure was confirmed before the latest build showed it only once.
+  established: z.literal(true).optional(),
 })
 const result = {
   expectation: Id, check: Id.optional(), restsOn: ids, before: ids.optional(), control: Control.optional(),
@@ -216,8 +218,12 @@ export const Run = run.superRefine(checkReferences)
 // A single failure among passes is not a verdict. A repair still needs
 // the build that showed it to test whether the recording is reliable.
 export function failingBuild(run: Run, item: Case) {
-  if (item.failing) return item.failing
   if (item.answer === 'could not check' && item.failed === 1 && item.tried! > 1) return run.builds.after
+  return item.failing
+}
+
+export function knownFailure(previous: Case['previous']) {
+  return (previous?.answer === 'broken' || !!previous?.failing) && (previous.failed !== 1 || !!previous.established)
 }
 
 // When copying a case forward, compare with the actual prior case. Once copied,

@@ -324,25 +324,32 @@ test('a stop keeps the intermittent failure, the unmeasured promise and the miss
   await third.finish({ ...last, ...next.saved })
 })
 
-test('one failure in five supplies a control build but cannot confirm a later failure', async () => {
+test.each(['stopped', 'broken'])('one failure in five needs five controls after a %s run', async answer => {
   await using app = await panel()
-  const stopped = await app.start()
-  const start = result(stopped)
+  const original = await app.start()
+  const start = result(original)
   const recording = lamp('desk')
   record(start, recording)
   const expectation = start.expectations[0]!
   expectation.writtenBy = 'session'
-  observe(start, recording, 'desk', 'first', null)
-  start.stop = 'stopped'
-  start.cases = assess({ expectation, recording }, start).cases
-  expect(start.cases).toMatchObject([{ answer: 'could not check', failed: 1, tried: 1 }])
-  await stopped.finish(start)
+  if (answer === 'broken') {
+    start.cases.push(play(start, recording, false))
+    confirm(start, recording)
+    start.answer = 'broken'
+  } else {
+    observe(start, recording, 'desk', 'first', null)
+    start.stop = 'stopped'
+    start.cases = assess({ expectation, recording }, start).cases
+    expect(start.cases).toMatchObject([{ answer: 'could not check', failed: 1, tried: 1 }])
+  }
+  await original.finish(start)
 
+  await writeFile(join(app.after, 'app.js'), 'partial\n')
   const first = await app.start({ earlier: 'runs/1' })
   const resumed = await restore(first, signal)
   const initial = result(first)
   for (let i = 0; i < 5; i++) {
-    observe(initial, recording, 'desk', i ? 'again' : 'first', i !== 1)
+    observe(initial, recording, 'desk', i ? 'again' : 'first', i !== 0)
     observe(initial, recording, 'desk', 'before', true)
   }
   await replaySaved(resumed, async input => assess(input, initial).cases)
@@ -379,7 +386,9 @@ test('one failure in five supplies a control build but cannot confirm a later fa
     play(last, input.recording, false)
     return assess(input, last).cases
   })
-  expect(next.saved.cases[0]?.next).toEqual([{ ask: 'second look' }])
+  const [item] = next.saved.cases
+  expect(item?.previous?.confirmation?.run).toBe(answer === 'broken' ? '1' : undefined)
+  expect(item?.next ?? []).toEqual(answer === 'broken' ? [] : [{ ask: 'second look' }])
 })
 
 test.each(['read', 'not read'])('a single crash survives a blocked replay when the final retry was %s', async state => {

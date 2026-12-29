@@ -1,5 +1,5 @@
 import type { Expectation, Recording } from '@vostride/protocol/cases'
-import { failingBuild, type Case, type Reading, type Run, type SavedSource } from '@vostride/protocol/facts'
+import { failingBuild, knownFailure, type Case, type Reading, type Run, type SavedSource } from '@vostride/protocol/facts'
 import { pageText } from '../sources.ts'
 
 type Previous = NonNullable<Case['previous']>
@@ -56,9 +56,10 @@ export function citedPages(earlier: Run, entries: Expectation[]) {
 // A visit supporting the earlier reader stays with that reader. Adding its readings
 // to the new run's trials could confirm a different failure or count towards coverage.
 function history(run: Run, readings: Map<string, Reading>, item: Case, check: string): Previous {
-  const { answer, previous, failing } = item
-  const prior: Previous = { run: run.id, answer, failing: failingBuild(run, item)?.hash }
-  if (answer !== 'broken' && previous && (failing || (!item.failed && previous.failed))) {
+  const { answer, previous } = item
+  const build = failingBuild(run, item)
+  const prior: Previous = { run: run.id, answer, failing: build?.hash }
+  if (previous && build?.folder !== run.builds.after.folder && (build || !item.failed)) {
     return { ...previous, ...prior }
   }
   if (!item.failed) return prior
@@ -69,8 +70,14 @@ function history(run: Run, readings: Map<string, Reading>, item: Case, check: st
     (r.attempt.purpose === 'first' || r.attempt.purpose === 'again'))
   if (reading?.state === 'read') prior.actual = JSON.parse(reading.value)
   // A counted failure without a reading is a crash, even when it happened only once.
-  if (!reading && item.restsOn.length) return { ...prior, crash: true }
-  if (answer !== 'broken') return prior
+  if (!reading && item.restsOn.length) prior.crash = true
+  if (answer !== 'broken') {
+    if (previous && previous.crash === prior.crash && knownFailure(previous)) {
+      return { ...prior, established: true, confirmation: previous.confirmation }
+    }
+    return prior
+  }
+  if (prior.crash) return prior
   const proof = run.validations?.find(v => v.word === 'real' && v.build === 'after' &&
     v.expectation === item.expectation && v.check === check)
   if (proof?.word === 'real') {
@@ -111,7 +118,7 @@ export function previousFor(recording: Recording, all: ReturnType<typeof previou
       const prior = history.get(replaces)
       if (!prior) continue
       // A revised check must prove itself again, on the same saved build.
-      const { confirmation, ...comparison } = prior
+      const { confirmation, established, ...comparison } = prior
       previous.set(id, comparison)
     }
   }

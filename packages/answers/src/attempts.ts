@@ -1,5 +1,5 @@
 import type { Check, Recording } from '@vostride/protocol/cases'
-import type { Case, Next, SavedExpectation } from '@vostride/protocol/facts'
+import { knownFailure, type Case, type Next, type SavedExpectation } from '@vostride/protocol/facts'
 import { controlFor, retry, type Pending } from './attempts/controls.ts'
 import { picture, problem, trials, unreadable, type Facts, type Seen, type Trial } from './attempts/trials.ts'
 import { sameReading } from './compare.ts'
@@ -140,8 +140,7 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
         return pending(retry(unreadable('No picture of the failure was kept.')))
       }
       // Neither a lone failure nor a crash that prevented this reading confirmed the effect.
-      const known = (previous?.answer === 'broken' || previous?.failing) &&
-        previous.failed !== 1 && !previous.crash && !check.replaces
+      const known = knownFailure(previous) && !previous?.crash && !check.replaces
       const review = !crash && !known && (expectation.writtenBy === 'session' || expectation.basis === 'idea' || check.replaces)
       return {
         ...proof, answer: 'broken', failing: facts.builds.after,
