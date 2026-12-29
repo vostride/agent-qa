@@ -1,6 +1,9 @@
-import { stripTypeScriptTypes } from 'node:module'
+import { isBuiltin, stripTypeScriptTypes } from 'node:module'
+import { dirname, join, relative } from 'node:path'
 import unicorn from 'eslint-plugin-unicorn'
 import * as espree from 'espree'
+import { isCallExpression } from 'typescript/ast'
+import { API } from 'typescript/sync'
 
 // Every Node from 24 on has these
 const always = [
@@ -27,12 +30,141 @@ const rules = Object.fromEntries([...always, ...node26, ...page].map((name) => [
 // typescript-eslint can't read TypeScript 7 yet. Never use --fix with this: the rules don't see the types and would cut them out
 const parser = { parseForESLint: (code, options) => ({ ast: espree.parse(stripTypeScriptTypes(code), options) }) }
 
+const dependencies = {
+  answers: ['@vostride/protocol'],
+  engine: ['@vostride/protocol', '@axe-core/playwright', 'playwright-core'],
+  protocol: ['zod'],
+  runner: ['@vostride/answers', '@vostride/protocol'],
+  session: ['@vostride/protocol', '@modelcontextprotocol/node', '@modelcontextprotocol/server', 'zod'],
+  worker: ['@vostride/engine', '@vostride/protocol', 'csv-parse'],
+}
+
+const time = 'packages/runner/src/clock.ts'
+const talk = 'packages/protocol/src/talk.ts'
+const pageFolder = 'packages/engine/src/page/'
+const clock = 'Read the time in runner/src/clock.ts and pass it in.'
+const output = 'Send results through the protocol. Direct console output can interrupt messages on stdout.'
+const pure = 'Pass the data in. Comparisons and protocol data must work without a clock, I/O or Node.'
+const inBrowser = 'Page code runs in the browser without Node.'
+
+function importProblem(file, source) {
+  const [folder, name] = file.split('/')
+  const pkg = folder === 'packages' ? name : undefined
+  const test = /\.test\.[^.]+$/.test(file)
+  if (source.startsWith('./') || source.startsWith('../')) {
+    const target = join(dirname(file), source)
+    if (pkg && !target.startsWith(`packages/${pkg}/src/`)) return 'Import other packages by name, such as @vostride/protocol/base.'
+    if (!source.endsWith('.ts')) return 'Include the .ts extension of the source file. Node runs it directly.'
+    if (pkg === 'protocol' && !test && target === talk) return pure
+    return
+  }
+  if (!pkg) return
+  if (isBuiltin(source)) {
+    if (file === talk && /^node:(stream|events|string_decoder)(\/|$)/.test(source)) return
+    if (pkg === 'answers' || (pkg === 'protocol' && !test)) return `${pkg} cannot import ${source}. ${pure}`
+    if (file.startsWith(pageFolder) && !test) return inBrowser
+    if (['worker', 'session'].includes(pkg) && source === 'node:console') return output
+    if (file !== time && source === 'node:perf_hooks') return clock
+    return
+  }
+  if (source.startsWith('@vostride/')) {
+    if (!/^@vostride\/[\w-]+(?:\/[\w-]+)+$/.test(source)) return 'Use the exported subpath without an extension, such as @vostride/protocol/base.'
+    if (pkg === 'runner' && /^@vostride\/(worker|session)\//.test(source)) return 'Use import.meta.resolve for the child entry point and start it in a separate process.'
+    if (pkg === 'answers' && source === '@vostride/protocol/talk') return pure
+  }
+  const allowed = [...(dependencies[pkg] ?? [])]
+  if (test) allowed.push('vitest')
+  if (test && pkg === 'session') allowed.push('@modelcontextprotocol/client')
+  if (!allowed.some((dep) => source === dep || source.startsWith(`${dep}/`))) {
+    return `${pkg} cannot import ${source}. Its dependencies are ${allowed.join(', ')}.`
+  }
+}
+
+// Read the original imports, including type-only imports and re-exports that Node strips away.
+const typescript = new API()
+function imports(context) {
+  const file = relative(import.meta.dirname, context.filename)
+  const { sourceCode } = context
+  return {
+    Program() {
+      using parsed = typescript.createSourceFile(context.filename, sourceCode.text)
+      for (const specifier of parsed.sourceFile.imports) {
+        if (isCallExpression(specifier.parent)) continue
+        const message = importProblem(file, specifier.text)
+        if (message) context.report({ loc: sourceCode.getLocFromIndex(specifier.getStart()), message })
+      }
+    },
+    ImportExpression({ source }) {
+      const name = source.type === 'TemplateLiteral' && !source.expressions.length ? source.quasis[0].value.cooked : source.value
+      const message = typeof name === 'string' ? importProblem(file, name) : 'Use a string literal so the package dependency can be checked.'
+      if (message) context.report({ node: source, message })
+    },
+  }
+}
+
+const browser = 'Use browser globals only in engine/src/page/.'
+const pageGlobals = ['window', 'document', 'navigator', 'location', 'localStorage', 'sessionStorage', 'history']
+// Give common page globals a more useful message than "is not defined".
+const knownGlobals = Object.fromEntries([...Object.getOwnPropertyNames(globalThis), ...pageGlobals].map((name) => [name, 'readonly']))
+const nodeOnly = ['process', 'Buffer', 'global', 'setImmediate', 'clearImmediate']
+const io = [...nodeOnly, 'console', 'fetch', 'WebSocket', 'crypto', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval']
+
+function restrict(...groups) {
+  const globals = groups.flatMap(([names, message]) => names.map((name) => ({ name, message })))
+  return ['error', { globals, checkGlobalObject: true }]
+}
+
+const outsidePage = [pageGlobals, browser]
+const outsideClock = [['Date', 'performance'], clock]
+const clockSyntax = [
+  { selector: 'MemberExpression[object.object.name="globalThis"][object.property.name="Temporal"][property.name="Now"]', message: clock },
+  { selector: 'ImportDeclaration[source.value="node:process"] > ImportSpecifier[imported.name=/^(hrtime|uptime)$/]', message: clock },
+]
+const stdout = { selector: 'MemberExpression[object.object.name="process"][object.property.name="stdout"][property.name="write"]', message: output }
+const onPage = [`${pageFolder}**`, `!${pageFolder}**/*.test.*`]
+const source = ['**/*.{js,mjs,ts}']
+
 export default [
-  { ignores: ['runs/'] },
+  { ignores: ['**/runs/', '**/coverage/', '**/dist/', '**/build/'] },
   {
-    files: ['**/*.mjs', '**/*.ts'],
-    plugins: { unicorn },
-    rules: { 'preserve-caught-error': 'error', 'prefer-object-has-own': 'error', ...rules },
+    files: source,
+    plugins: { unicorn, workspace: { rules: { imports: { create: imports } } } },
+    rules: { 'preserve-caught-error': 'error', 'prefer-object-has-own': 'error', 'workspace/imports': 'error', ...rules },
   },
   { files: ['**/*.ts'], languageOptions: { parser } },
+  {
+    files: source, ignores: onPage,
+    languageOptions: { globals: knownGlobals },
+    rules: { 'no-undef': ['error', { typeof: true }], 'no-restricted-globals': restrict(outsidePage) },
+  },
+  {
+    files: ['packages/*/src/**'], ignores: [time],
+    rules: {
+      'no-restricted-globals': restrict(outsidePage, outsideClock),
+      'no-restricted-syntax': ['error', ...clockSyntax],
+      'no-restricted-properties': ['error',
+        { object: 'Temporal', property: 'Now', message: clock },
+        { object: 'process', property: 'hrtime', message: clock },
+        { object: 'process', property: 'uptime', message: clock },
+      ],
+    },
+  },
+  {
+    files: ['packages/{answers,protocol}/src/**'], ignores: [talk, 'packages/protocol/src/**/*.test.*'],
+    rules: {
+      'no-restricted-globals': restrict(outsidePage, outsideClock, [io, pure]),
+      'no-restricted-syntax': ['error', ...clockSyntax, { selector: 'MemberExpression[object.name="AbortSignal"][property.name="timeout"]', message: pure }],
+    },
+  },
+  {
+    files: ['packages/{worker,session}/src/**'],
+    rules: {
+      'no-restricted-globals': restrict(outsidePage, outsideClock, [['console'], output]),
+      'no-restricted-syntax': ['error', ...clockSyntax, stdout],
+    },
+  },
+  {
+    files: [`${pageFolder}**`], ignores: ['**/*.test.*'],
+    rules: { 'no-restricted-globals': restrict(outsideClock, [nodeOnly, inBrowser]) },
+  },
 ]
