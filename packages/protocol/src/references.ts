@@ -11,6 +11,7 @@ type Evidence = {
   kept?: string[]
 }
 type ScanAt = { scan: Scan, trace: Trace, kept?: string[] }
+const image = /\.(?:png|jpe?g|webp)$/i
 
 function actor(person: string, trace: Trace, control: Recording['control']) {
   if (trace.control === 'as another person' && control && 'as' in control && Object.hasOwn(control.as, person)) {
@@ -107,12 +108,15 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx) {
     }
   }
 
-  function inspect(trace: Trace, item: { kept?: string[], scan?: Scan }, at: Path, as?: string, step?: number) {
+  function inspect(trace: Trace, item: { kept?: string[], scan?: Scan, after?: { path: string }, path?: string },
+    at: Path, as?: string, step?: number) {
     kept(trace.id, item.kept, at)
     const { scan } = item
     if (!scan) return
     const path = [...at, 'scan']
     kept(trace.id, scan.kept, path)
+    const page = item.after?.path ?? item.path
+    if (page && scan.path !== page) fail([...path, 'path'], 'Expected a scan of this page')
     if (as && scan.as !== as) fail([...path, 'as'], 'The scan belongs to another person')
     if (scan.step && (step ? scan.step !== step : !trace.steps.some(s => s.number === scan.step))) {
       fail([...path, 'step'], 'The scan belongs to another step')
@@ -197,6 +201,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx) {
     }
   }
 
+  const candidates = new Map<string, Set<string>>()
   for (const [i, r] of run.readings.entries()) {
     const path = ['readings', i]
     unique(observations, r.id, [...path, 'id'])
@@ -215,11 +220,23 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx) {
       if (trace.check && checks.get(trace.check)?.recording !== recording) fail([...path, 'check'], 'Wrong recording for this attempt')
       const selector = recording.readings[check.reading]!
       if (r.person !== actor(selector.as, trace, recording.control)) fail([...path, 'person'], 'Wrong person for this reading')
+      if ('column' in selector) {
+        const columns = [selector.column].flat()
+        if (columns.length !== r.field.length || columns.some((name, j) => !name.includes('{') && name !== r.field[j])) {
+          fail([...path, 'field'], 'Expected the recorded columns in order')
+        }
+        if ('file' in selector && r.state === 'read' && !r.kept?.some(name => !image.test(name))) {
+          fail([...path, 'kept'], 'Missing the downloaded file')
+        }
+      }
       if ('result' in selector) {
         const number = recording.steps.findIndex(s => 'result' in s && s.result === selector.result) + 1
         if ((r.step && r.step !== number) || !trace.steps.some(s => s.number === number)) {
           fail([...path, 'step'], 'The action that supplied this result was not played here')
         }
+      }
+      if ((trace.purpose === 'first' || trace.purpose === 'again') && !unfinished.has(trace.id) && trace.eligible !== false) {
+        candidates.getOrInsertComputed(check.id, () => new Set()).add(trace.id)
       }
     }
     inspect(trace, r, path, r.person, r.step)
@@ -278,7 +295,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx) {
   }
 
   function picture(path: string, trace: Trace, names?: string[]) {
-    return files.has(path) && /\.(?:png|jpe?g|webp)$/i.test(path) && names?.some(name => path === 'files/' + trace.id + '/' + name)
+    return files.has(path) && image.test(path) && names?.some(name => path === 'files/' + trace.id + '/' + name)
   }
   for (const key of ['warnings', 'errors'] as const) {
     for (const [i, item] of (run[key] ?? []).entries()) {
@@ -308,8 +325,13 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx) {
     if (complete && !check && !crash) {
       fail([...path, 'check'], 'A completed case needs its check')
     }
-    if (previous && (!run.earlier || previous.run === run.id)) fail([...path, 'previous', 'run'], 'Expected an earlier run')
+    if (previous && run.earlier !== 'runs/' + previous.run) fail([...path, 'previous', 'run'], 'Expected the preceding run')
+    const entry = check && checks.get(check)
     if (answer === 'broken') {
+      if (!item.before?.length) fail([...path, 'before'], 'Missing the old build comparison')
+      if (entry && !crash && !item.picture && !('result' in entry.recording.readings[entry.check.reading]!)) {
+        fail([...path, 'picture'], 'Missing the picture for this failure')
+      }
       if (failing?.folder !== run.builds.after.folder || failing.hash !== run.builds.after.hash) {
         fail([...path, 'failing'], 'The failure must point to the tested build')
       }
@@ -323,6 +345,8 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx) {
     const used = new Set<string>()
     let trials = 0
     let foundPicture = false
+    let foundControl = !item.control || (item.control === 'on an empty reading' && entry &&
+      !entry.recording.steps.some(s => 'deciding' in s && s.deciding))
     for (const side of ['restsOn', 'before'] as const) {
       for (const [j, id] of (item[side] ?? []).entries()) {
         const at = [...path, side, j]
@@ -332,6 +356,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx) {
           continue
         }
         const { trace, reading } = found
+        if (trace.control === item.control) foundControl = true
         if (trace.expectation !== item.expectation || (reading && check && reading.check !== check)) {
           fail(at, 'Evidence belongs to another case or check')
         }
@@ -354,10 +379,19 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx) {
       }
     }
     if (complete && (!trials || trials < (item.failed ?? 0))) fail([...path, 'restsOn'], 'Missing fresh candidate evidence')
+    if (complete && !foundControl) fail([...path, 'control'], 'Missing evidence of this control')
+    if (complete && !crash && check && item.tried !== undefined &&
+      (item.tried < trials || item.tried > (candidates.get(check)?.size ?? 0))) {
+      fail([...path, 'tried'], 'The number of trials does not match the recorded attempts')
+    }
     if (item.picture && !foundPicture) fail([...path, 'picture'], 'Expected a picture kept by a supporting candidate attempt')
   }
   for (const key of ['cases', 'oldBugs'] as const) {
-    for (const [i, item] of run[key].entries()) result(item, [key, i])
+    const reported = new Set<string>()
+    for (const [i, item] of run[key].entries()) {
+      if (item.check) unique(reported, item.check, [key, i, 'check'])
+      result(item, [key, i])
+    }
   }
   const titles = new Set<string>()
   for (const [i, decision] of run.decisions.entries()) {

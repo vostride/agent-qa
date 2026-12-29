@@ -265,28 +265,42 @@ const corruptions: [string, (run: Run) => void][] = [
   ['readings[1].attempt', r => r.attempts[1]!.readings = []],
   ['readings[1].build', r => r.readings[1]!.build = 'before'],
   ['readings[1].person', r => r.readings[1]!.person = 'visitor'],
+  ['readings[1].field', r => r.readings[1]!.field = ['Quantity']],
   ['readings[1].check', r => r.readings[1]!.check = 'invented'],
   ['readings[1].step', r => r.readings[1]!.step = 5],
   ['readings[1].kept[0]', r => r.files.splice(3, 1)],
   ['readings[1].kept[0]', r => r.readings[1]!.kept = ['../trial2/sheet.csv']],
+  ['readings[1].kept', r => r.readings[1]!.kept = ['proof.png']],
   ['files[1].path', r => r.files[1]!.path = '/tmp/proof.png'],
   ['files[1].path', r => r.files[1]!.path = 'files/../proof.png'],
   ['files[1].path', r => r.files[1]!.path = r.files[0]!.path],
   ['files[1].hash', r => r.files[1]!.hash = '50'],
   ['cases[0].picture', r => r.cases[0]!.picture = 'files/trial0/proof.png'],
   ['cases[0].picture', r => r.cases[0]!.picture = 'files/trial1/sheet.csv'],
+  ['cases[0].picture', r => delete r.cases[0]!.picture],
+  ['cases[0].before', r => r.cases[0]!.before = []],
   ['cases[0].before[0]', r => r.cases[0]!.before = ['sheet1']],
   ['cases[0].restsOn[1]', r => r.cases[0]!.restsOn[1] = 'unknown'],
   ['cases[0].restsOn[1]', r => r.attempts[2]!.eligible = false],
   ['cases[0].restsOn[1]', r => r.attempts[2]!.steps.pop()],
   ['cases[0].restsOn[1]', r => r.attempts[2]!.steps[2]!.result = { outcome: 'not sent', because: 'Covered' }],
   ['cases[0].failed', r => r.cases[0]!.failed = 3],
+  ['cases[0].tried', r => r.cases[0]!.tried = 5],
+  ['cases[0].control', r => r.cases[0]!.control = 'as another person'],
+  ['cases[1].check', r => r.cases.push(r.cases[0]!)],
+  ['cases[0].previous.run', r => {
+    r.earlier = 'runs/7'
+    r.cases[0]!.previous = { run: '8', answer: 'works' }
+  }],
   ['cases[0].failing', r => r.cases[0]!.failing = r.builds.before],
   ['cases[0].failing', r => r.cases[0]!.failing!.hash = hash('e')],
   ['answer', r => r.cases = []],
   ['builds.after.folder', r => Object.assign(r.builds.after, { folder: '../other' })],
   ['seed.path', r => Object.assign(r.seed!, { path: 'builds/seed.tar' })],
   ['attempts[0].steps[0].result.after', r => Object.assign(r.attempts[0]!.steps[0]!.result.after!, { stauts: 200 })],
+  ['attempts[1].steps[0].result.scan.path', r => {
+    r.attempts[1]!.steps[0]!.result.scan = { state: 'complete', as: 'Rae', path: '/other', violations: [] }
+  }],
 ]
 
 test.each(corruptions)('a broken reference names %s', (path, corrupt) => {
