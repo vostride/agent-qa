@@ -171,6 +171,19 @@ test('scoped lines exclude an inline navigation label and stop at the next headi
   expect(select({ as, lines: true, in: { heading: 'Tours' } }, view)).toEqual(value(['0 trips available']))
 })
 
+test('a link in the navigation and a button with the same label do not move a section boundary', async () => {
+  await using app = await site(`<nav><a href="/">Home</a> <a href="#reviews">Reviews</a></nav>
+    <h2>Trips</h2><p>5 trips available</p><button>List Trips</button> <button>Book Trips</button>
+    <h2 id="reviews">Reviews</h2><p>0 reviews yet</p><button>Reviews</button>`)
+  const { signal } = new AbortController()
+  await using browser = await start(signal)
+  await using client = await person(browser, { address: app.url, proxy: app.url, signal })
+  const view = await client.open('/trips')
+  const lines = (heading: string) => select({ as, lines: true, in: { heading } }, view)
+  expect(lines('Trips')).toEqual(value(['5 trips available', 'List Trips Book Trips']))
+  expect(lines('Reviews')).toEqual(value(['0 reviews yet', 'Reviews']))
+})
+
 function onWire(selected: Selection) {
   const visit = {
     id: 'test', attempt: { id: 'trip', purpose: 'look' }, build: 'after',

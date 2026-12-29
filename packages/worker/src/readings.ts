@@ -122,10 +122,17 @@ function lines(page: Look, heading?: string): Selection {
   const normalized = page.lines.map(line => line.trim().replaceAll(/\s+/g, ' '))
   function position(target: PageNode) {
     const text = target.text || target.name
-    const places = normalized.keys().filter(i => normalized[i] === text).toArray()
-    if (places.length === 1) return places[0]!
-    const earlier = all.slice(0, all.indexOf(target)).filter(node => !node.children.length && node.text === text)
-    return places[earlier.length] ?? -1
+    const exact = normalized.keys().filter(i => normalized[i] === text).toArray()
+    if (!exact.length) return -1
+    if (exact.length === 1 && !all.some(node => node !== target && !node.children.length && node.text === text)) return exact[0]!
+    // Earlier links can share a line. Count inline occurrences in both the tree and the rendered text.
+    const hasText = (node: PageNode) => !node.children.length && node.text.includes(text)
+    const labels = all.filter(hasText)
+    const places = normalized.keys().filter(i => normalized[i]!.includes(text)).toArray()
+    if (places.length !== labels.length) return -1
+    const before = all.slice(0, all.indexOf(target)).filter(hasText)
+    const i = places[before.length]
+    return i !== undefined && normalized[i] === text ? i : -1
   }
   const first = position(start)
   const last = end ? position(end) : page.lines.length
