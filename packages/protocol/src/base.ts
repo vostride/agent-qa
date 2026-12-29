@@ -52,7 +52,7 @@ export const Stop = z.strictObject({
   id: Id,
   attempt: Attempt,
   build: Build,
-  stage: z.enum(['create', 'start', 'ready', 'page']),
+  stage: z.enum(['create', 'data', 'start', 'ready', 'page']),
   command: z.array(z.string()),
   cause: Cause,
   exitCode: z.int().optional(),
@@ -61,5 +61,5 @@ export const Stop = z.strictObject({
 })
 export type Stop = z.infer<typeof Stop>
 
-export const Probe = z.strictObject({ attempt: Attempt, build: Build, stop: Stop.optional() })
+export const Probe = z.strictObject({ attempt: Attempt, build: Build, data: z.literal('seed').optional(), stop: Stop.optional() })
 export type Probe = z.infer<typeof Probe>

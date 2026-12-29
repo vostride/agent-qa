@@ -1,10 +1,14 @@
 import { once } from 'node:events'
 import { setTimeout } from 'node:timers/promises'
 import type { Attempt, Build, Cause, Recipe, Stop } from '@vostride/protocol/base'
+import type { Seed } from '@vostride/protocol/facts'
 import { plain, redact } from '../plain.ts'
+import { restore, saveSeed, type Data } from './data.ts'
 import { docker, DockerError, remove, spawnDocker, withoutProxies } from './docker.ts'
+import { ownership } from './owner.ts'
 
 const isolation = [
+  ['--init'],
   ['--network', 'none'],
   ['--user', 'node'],
   ['--cap-drop', 'ALL'],
@@ -15,6 +19,31 @@ const isolation = [
 
 const longestLine = 2000
 const keptLines = 20
+
+// Stop the server itself. If Docker stops npm or a shell first, it can cut short the last write or hide its failure.
+// In the container, match the listening socket on port 8080 to its process, even when that process has children.
+const stopServer = String.raw`
+  const { existsSync, readFileSync, readdirSync, statSync } = require('node:fs')
+  const sockets = new Set()
+  for (const table of ['/proc/net/tcp', '/proc/net/tcp6']) {
+    if (!existsSync(table)) continue
+    for (const row of readFileSync(table, 'utf8').split('\n')) {
+      const [, local, , state, , , , , , inode] = row.trim().split(/\s+/)
+      if (state === '0A' && local.endsWith(':1F90')) sockets.add(Number(inode))
+    }
+  }
+  for (const pid of readdirSync('/proc')) {
+    if (!/^\d+$/.test(pid) || Number(pid) === process.pid) continue
+    const folder = '/proc/' + pid + '/fd/'
+    for (const fd of readdirSync(folder)) {
+      const file = statSync(folder + fd, { throwIfNoEntry: false })
+      if (file?.isSocket() && sockets.has(file.ino)) {
+        process.kill(Number(pid), 'SIGTERM')
+        process.exit()
+      }
+    }
+  }
+  throw Error('The app was no longer listening on port 8080.')`
 
 // Runs in the container, because nothing from outside reaches the app. It stays a moment after the page: an app that ends right then takes it along
 const askStartPage = `
@@ -34,9 +63,10 @@ const askStartPage = `
     .on('error', ({ code }) => code === 'ECONNREFUSED' && performance.now() < until ? setTimeout(ask, 50) : noAnswer())
   ask()`
 
+const outOfSpace = /\bENOSPC\b|no space left on device|database or disk is full/i
 const signs: [Cause, RegExp][] = [
   ['memory', /JavaScript heap out of memory/],
-  ['disk', /\bENOSPC\b|no space left on device|database or disk is full/i],
+  ['disk', outOfSpace],
   ['network', /\b(EAI_AGAIN|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|ENOTFOUND)\b/],
   ['dependency', /Cannot find package '|Cannot find module '[^./]|\bERR_DLOPEN_FAILED\b/],
   ['permission', /\b(EACCES|EPERM|EROFS)\b/],
@@ -86,6 +116,11 @@ async function startPage(container: string, patienceMs: number, signal: AbortSig
 }
 
 export type App = { id: string; address: string; close(): Promise<void> }
+type Failure = { stop: Stop }
+type Running = App & AsyncDisposable & {
+  stopForCopy(): Promise<{ from: string } | Failure>
+  saveSeed(): Promise<Seed | Failure | undefined>
+}
 type Launch = {
   folder: string
   recipe: Recipe
@@ -93,22 +128,29 @@ type Launch = {
   run: string
   build: Build
   attempt: Attempt
+  data?: Data
   signal: AbortSignal
   seconds?: number
 }
 
-export async function launch({ folder, recipe, image, run, build, attempt, signal, seconds = 60 }: Launch): Promise<App | { stop: Stop }> {
+export async function launch({ folder, recipe, image, run, build, attempt, data, signal, seconds = 60 }: Launch): Promise<Running | Failure> {
   signal.throwIfAborted()
   const id = `vostride-${crypto.randomUUID()}`
   let closing: Promise<void> | undefined
-  const close = () => (closing ??= remove(id))
+  const close = () => {
+    signal.removeEventListener('abort', close)
+    return (closing ??= remove(id))
+  }
 
   const fill = (text: string) => text.replaceAll('{port}', '8080').replaceAll('{data}', '/tmp/data')
   const command = recipe.start.map(fill)
   const environment = Object.fromEntries(Object.entries(recipe.environment).map(([name, value]) => [name, fill(value)]))
   const lastLines: string[] = []
+  let diskFull = false
   const keep = (line: string) => {
-    lastLines.push(redact(plain(line), environment).slice(0, longestLine))
+    const text = redact(plain(line), environment)
+    diskFull ||= outOfSpace.test(text)
+    lastLines.push(text.slice(0, longestLine))
     if (lastLines.length > keptLines) lastLines.shift()
   }
   const stopped = async (stage: Stop['stage'], cause: Cause, more: Pick<Stop, 'exitCode' | 'status'> = {}) => {
@@ -116,28 +158,93 @@ export async function launch({ folder, recipe, image, run, build, attempt, signa
     const text = lastLines.join('\n').trimEnd().replace(/^\n+/, '')
     return { stop: { id: attempt.id.replace('a', 's'), attempt, build, stage, command, cause, ...more, lastLines: text ? text.split('\n') : [] } }
   }
+  const failed = async (error: unknown, stage: 'create' | 'data') => {
+    await close()
+    signal.throwIfAborted()
+    if (!(error instanceof DockerError)) throw error
+    error.message.split('\n').forEach(keep)
+    return await stopped(stage, outOfSpace.test(error.message) ? 'disk' : 'docker')
+  }
+  const inspect = async (): Promise<State> => JSON.parse(await docker(['inspect', '--format', '{{json .State}}', id], { signal }))
+  let ended: Promise<'ended'> | undefined
+  const stopForCopy = async () => {
+    try {
+      const before = await inspect()
+      if (!before.Running) {
+        await ended
+        return await stopped('page', causeOf(before, lastLines), { exitCode: before.ExitCode })
+      }
+      // A quick shutdown can take the helper with it. Check the container and the server's output during shutdown.
+      diskFull = false
+      const [sent] = await Promise.allSettled([docker(['exec', '--env', 'NODE_OPTIONS=', id, 'node', '--eval', stopServer], { signal })])
+      signal.throwIfAborted()
+      const limit = AbortSignal.timeout(10_000)
+      try {
+        await docker(['wait', id], { signal: AbortSignal.any([signal, limit]) })
+      } catch (error) {
+        if (sent.status === 'rejected') throw sent.reason
+        if (!limit.aborted) throw error
+        await docker(['kill', id], { signal })
+      }
+      const state = await inspect()
+      if (state.Running) throw new DockerError('The app is still running. Its data cannot be copied.')
+      await ended
+      if (state.OOMKilled || (state.ExitCode !== 0 && state.ExitCode !== 143)) {
+        return await stopped('data', causeOf(state, lastLines), { exitCode: state.ExitCode })
+      }
+      // A logging pipeline can exit successfully even when the server ran out of space.
+      if (diskFull) return await stopped('data', 'disk', { exitCode: state.ExitCode })
+      return { from: id }
+    } catch (error) {
+      return await failed(error, 'data')
+    }
+  }
+  const capture = async () => {
+    const source = await stopForCopy()
+    if ('stop' in source) return source
+    try {
+      return await saveSeed(source.from, run, signal)
+    } catch (error) {
+      return await failed(error, 'data')
+    }
+  }
 
   try {
+    const labels = await ownership(signal)
+    signal.throwIfAborted()
     // Without the signal: Docker would still create it, and nobody would be left to remove it
     await docker([
       ['create', '--name', id, '--label', `vostride.run=${run}`, '--label', `vostride.attempt=${attempt.id}`, '--pull', 'never'],
-      [...isolation, '--workdir', '/app', '--entrypoint', '', ...withoutProxies],
+      [...labels, ...isolation, '--workdir', '/app', '--entrypoint', '', ...withoutProxies],
       Object.entries(environment).flatMap(([name, value]) => ['--env', `${name}=${value}`]),
       [image, ...command],
     ].flat())
     signal.throwIfAborted()
     await docker(['cp', '--quiet', `${folder}/.`, `${id}:/app`], { signal, seconds: 300 })
+    if (data) {
+      try {
+        await restore(data, id, run, signal)
+      } catch (error) {
+        return await failed(error, 'data')
+      }
+    }
 
-    const { ready, ended } = follow(id, fill(recipe.ready), keep)
-    const first = await Promise.race([ready, ended, setTimeout(seconds * 1000, 'late' as const, { signal, ref: false })])
+    signal.throwIfAborted()
+    const output = follow(id, fill(recipe.ready), keep)
+    ended = output.ended
+    const first = await Promise.race([output.ready, ended, setTimeout(seconds * 1000, 'late' as const, { signal, ref: false })])
     // Some say that they are ready a moment before they listen
     const status = first === 'ended' ? undefined : await startPage(id, first === 'ready' ? 10_000 : 0, signal)
     const answers = typeof status === 'number' && status < 500
-    if (first === 'ready' && answers) return { id, address: 'http://127.0.0.1:8080', close }
+    if (first === 'ready' && answers) {
+      signal.throwIfAborted()
+      signal.addEventListener('abort', close, { once: true })
+      return { id, address: 'http://127.0.0.1:8080', close, [Symbol.asyncDispose]: close, stopForCopy, saveSeed: capture }
+    }
 
     // Docker can still say that the app runs when it has already ended and taken the probe along
     if (status instanceof DockerError) await Promise.race([ended, setTimeout(2000, undefined, { signal, ref: false })])
-    const state: State = JSON.parse(await docker(['inspect', '--format', '{{json .State}}', id], { signal }))
+    const state = await inspect()
     if (state.Running) {
       if (first === 'ended') return await stopped('start', 'docker')
       if (status instanceof DockerError) {
@@ -149,10 +256,6 @@ export async function launch({ folder, recipe, image, run, build, attempt, signa
     await ended
     return await stopped(first === 'ready' ? 'page' : 'start', causeOf(state, lastLines), { exitCode: state.ExitCode })
   } catch (error) {
-    await close()
-    signal.throwIfAborted()
-    if (!(error instanceof DockerError)) throw error
-    error.message.split('\n').forEach(keep)
-    return await stopped('create', 'docker')
+    return await failed(error, 'create')
   }
 }

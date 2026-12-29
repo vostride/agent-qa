@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import type { Readable } from 'node:stream'
 import { text } from 'node:stream/consumers'
+import { pipeline } from 'node:stream/promises'
 import { CannotBegin } from '../cannot-begin.ts'
 
 export class DockerError extends Error {}
@@ -21,18 +23,30 @@ export function spawnDocker(args: string[], signal?: AbortSignal, pipe = false) 
   return child
 }
 
-export async function docker(args: string[], { signal, seconds = 60 }: { signal?: AbortSignal; seconds?: number } = {}) {
+type Options = { signal?: AbortSignal; seconds?: number; input?: Readable; receive?: (output: Readable) => Promise<void> }
+
+export async function docker(args: string[], { signal, seconds = 60, input, receive }: Options = {}) {
   const limit = AbortSignal.timeout(seconds * 1000)
-  const child = spawnDocker(args, signal ? AbortSignal.any([signal, limit]) : limit)
+  const until = signal ? AbortSignal.any([signal, limit]) : limit
+  const child = spawnDocker(args, until, !!input)
   try {
-    const [output, problem, [exitCode]] = await Promise.all([text(child.stdout), text(child.stderr), once(child, 'close')])
-    if (exitCode === 0) return output.trim()
-    throw new DockerError(problem.trim() || `docker ${args[0]} ended with exit code ${exitCode}`)
+    const [output, problem, [exitCode], [sent]] = await Promise.all([
+      receive ? receive(child.stdout) : text(child.stdout),
+      text(child.stderr),
+      once(child, 'close'),
+      Promise.allSettled([input && pipeline(input, child.stdin, { signal: until })]),
+    ])
+    // If Docker stopped reading, only Docker says why
+    if (exitCode !== 0) throw new DockerError(problem.trim() || `docker ${args[0]} ended with exit code ${exitCode}`)
+    if (sent.status === 'rejected') throw sent.reason
+    return output ? output.trim() : ''
   } catch (error) {
+    if (child.exitCode === null) child.kill()
     signal?.throwIfAborted()
     if (error instanceof DockerError) throw error
     if (limit.aborted) throw new DockerError(`docker ${args[0]} did not answer within ${seconds} seconds`)
-    throw new DockerError((error as NodeJS.ErrnoException).code === 'ENOENT' ? 'There is no command docker' : String(error))
+    const { code, path } = error as NodeJS.ErrnoException
+    throw new DockerError(code === 'ENOENT' && path === 'docker' ? 'There is no command docker' : String(error), { cause: error })
   }
 }
 

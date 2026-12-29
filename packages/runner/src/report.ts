@@ -68,13 +68,16 @@ function printed(stops: Stop[], label = 'Last lines') {
 
 function whatStarted({ startup, probes = [], id }: Run) {
   if (!startup) return []
-  if (startup.answer === 'works') return entry('works', 'Both builds start')
+  if (startup.answer === 'works') return entry('works', probes.some(({ data }) => data) ? 'Both builds start empty and with the old data' : 'Both builds start')
   const stops = probes.flatMap(({ stop }) => (stop && startup.restsOn.includes(stop.id) ? stop : []))
   const { before, after } = Object.groupBy(stops, ({ build }) => build)
   const first = before?.[0] ?? stops[0]!
-  const actions = [`1. Start runs/${id}/builds/${first.build} with: ${typed(first.command)}`]
-  if (first.stage === 'page') actions.push('2. Open http://127.0.0.1:8080/')
-  const step: Detail = ['Steps', actions]
+  const seeded = probes.some(({ stop, data }) => stop?.id === first.id && data === 'seed')
+  const actions = [`Start runs/${id}/builds/${first.build} with: ${typed(first.command)}`]
+  if (seeded) actions.unshift(`Restore runs/${id}/seed.tar into /tmp in the container.`)
+  if (!seeded && first.stage === 'data') actions.push('Stop the app and save /tmp/data.')
+  if (first.stage === 'page') actions.push('Open http://127.0.0.1:8080/')
+  const step: Detail = ['Steps', actions.map((text, index) => `${index + 1}. ${text}`)]
   if (startup.answer === 'could not check') {
     const lines = before && after ? [...printed(before, 'Old build'), ...printed(after, 'New build')] : printed(stops)
     return entry(startup.answer, startup.title, [['Found', startup.details], ...lines, step, ['You can', startup.remedy]])

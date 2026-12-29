@@ -43,19 +43,30 @@ function toStart(before: number, after: number, failed: boolean): Build[] {
   return before === 0 || (before === 1 && failed) ? ['before', 'after'] : []
 }
 
-// `next` are the builds to start now, side by side and without any data. As long as there are any, `result` is only what can be said if that never happens
+// Compare one set of starts, all empty or all with the same data. While `next` has work, `result` is what can be said if that never happens
 export function startup(probes: Probe[]): { next: Build[]; result?: Startup } {
   const { before = [], after = [] } = Object.groupBy(probes, ({ build }) => build)
   const [oldStops, newStops] = [before, after].map((tries) => tries.flatMap(({ stop }) => stop ?? [])) as [Stop[], Stop[]]
   const open = { answer: 'could not check' as const, restsOn: [...oldStops, ...newStops].map(({ id }) => id) }
+  const seeded = probes.some(({ data }) => data) ? ' with the old data' : ''
 
   if (oldStops[0]) {
-    const found = trouble[oldStops[0].cause] ?? {
+    const { stage, cause, exitCode } = oldStops[0]
+    if (stage === 'data' && !seeded) {
+      const failed: Open = {
+        reason: 'does not start',
+        details: exitCode === 137 ? 'It was killed before it finished saving.' : describe(oldStops[0]),
+        remedy: 'let it finish saving and exit within ten seconds of SIGTERM, and run this again',
+      }
+      const found = cause === 'docker' && exitCode === 137 ? failed : trouble[cause] ?? failed
+      return { next: [], result: { ...open, title: 'The data of the old build could not be saved', ...found } }
+    }
+    const found = trouble[cause] ?? {
       reason: 'does not start',
       details: describe(oldStops[0]),
       remedy: 'take an older build that starts, and run this again',
     }
-    return { next: [], result: { ...open, title: 'The old build does not start, so there is nothing to compare the new one with', ...found } }
+    return { next: [], result: { ...open, title: `The old build does not start${seeded}, so there is nothing to compare the new one with`, ...found } }
   }
 
   const next = toStart(before.length, after.length, newStops.length > 0)
@@ -70,7 +81,7 @@ export function startup(probes: Probe[]): { next: Build[]; result?: Startup } {
       next,
       result: {
         answer: 'broken',
-        title: 'The new build does not start',
+        title: `The new build does not start${seeded}`,
         details: describe(failures[0]),
         restsOn: failures.map(({ id }) => id),
         before: before.map(({ attempt }) => attempt.id),
@@ -86,7 +97,7 @@ export function startup(probes: Probe[]): { next: Build[]; result?: Startup } {
     next,
     result: {
       ...open,
-      title: started ? 'The new build does not always start' : 'The new build did not start',
+      title: (started ? 'The new build does not always start' : 'The new build did not start') + seeded,
       reason: 'not settled',
       details: `It failed ${newStops.length} of ${after.length} times. ${describe(newStops[0])}`,
       remedy: 'run this again to see whether it happens once more',

@@ -49,7 +49,11 @@ pnpm verify ../notes/check.json
 | `environment` | Variables for the app, which gets none from your computer. Use test values, because each run keeps a copy of this file |
 | `ready` | What both builds print once they are ready |
 
-In `start`, `environment` and `ready`, `{port}` becomes `8080` and `{data}` becomes `/tmp/data`, a folder that doesn't exist yet.
+In `start`, `environment` and `ready`, `{port}` becomes `8080` and `{data}` becomes `/tmp/data`. Keep the database and any files that need to survive an update together in that folder.
+
+Both builds first start without a data folder. If the old build creates one, vostride stops it, saves that folder and starts both builds again with separate copies of the saved data. A successful update can't hide a broken first install.
+
+Before copying data, vostride sends SIGTERM to the server and gives it ten seconds to finish saving. If the command fails, takes longer or reports a full disk during shutdown, vostride skips the copy and reports why. If a script starts the server, have it return the server's exit code.
 
 A build has one minute to print the `ready` text. Then vostride requests `/` and waits up to 40 seconds for the complete response. A status below 500 counts as a start, unless the app ends right after it.
 
@@ -66,9 +70,9 @@ Progress goes to stderr. The final report goes to stdout and starts with the ver
 | 2 | **Could not check**. The result says what is missing and what you can do. You also get this when both builds start |
 | 3 | Nothing began, because the file is wrong or Docker isn't running |
 
-`runs/<number>/` keeps everything until you delete it. Open `run.json` for the result or follow `events.jsonl` while the check runs. The folder also holds your original input in `asked.json` and the two builds in `builds/`. Use only test data in the input and builds.
+`runs/<number>/` keeps everything until you delete it. Open `run.json` for the result or follow `events.jsonl` while the check runs. The folder also holds your original input in `asked.json`, the two builds in `builds/` and the old build's data in `seed.tar` if it created any. Use only test data in the input and builds.
 
-Ctrl+C ends a run, and so do ten minutes. It then reports what it knows so far.
+Ctrl+C ends a run, and so do ten minutes. It then reports what it knows so far. If the process was killed before it could clean up, the next verification removes its abandoned containers.
 
 ## What to verify
 

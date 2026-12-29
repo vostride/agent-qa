@@ -157,6 +157,63 @@ describe.concurrent('pnpm verify', () => {
     expect(probes[1]!.stop!.lastLines).toEqual(['Error response from daemon: too busy'])
   })
 
+  test.each([
+    ['saved', '*:/tmp/data', 'The data of the old build could not be saved'],
+    ['copied into the next app', '-a', 'The old build does not start with the old data, so there is nothing to compare the new one with'],
+  ])('a disk that is full when the old data is %s is named', async (_when, third, title) => {
+    const keeps = `import { mkdirSync, writeFileSync } from 'node:fs'\nmkdirSync('/tmp/data', { recursive: true })\nwriteFileSync('/tmp/data/notes', Buffer.alloc(3e6))\n${starts}`
+    await using folder = await notes(keeps, keeps)
+    const env = await dockerThat(folder.path, `case "$1 $3" in "cp "${third}) echo "Error response from daemon: write /tmp/data/notes: no space left on device" >&2; exit 1;; esac`)
+    const { output, exitCode } = await command(folder.path, env).ended
+    expect(exitCode).toBe(2)
+    expect(output).toContain(`open    ${title}\n        Found      The disk was full.\n`)
+    expect(output).toContain('no space left on device\n')
+    expect(containers(folder.path)).toBe('')
+  })
+
+  test('a logging pipeline cannot hide a full disk while the old app saves', async () => {
+    const before = `import { mkdirSync } from 'node:fs'
+      mkdirSync('/tmp/data', { recursive: true })
+      process.on('SIGTERM', () => { console.error('ENOSPC: cannot save notes'); process.exit(1) })
+      ${starts}`
+    const after = `import { existsSync } from 'node:fs'
+      if (existsSync('/tmp/data') && !existsSync('/tmp/data/notes')) throw new Error('Missing notes')
+      ${starts}`
+    const start = ['sh', '-c', 'node server.mjs {port} {data} | tee /tmp/notes.log']
+    await using folder = await notes(before, after, { ...asked, recipe: { ...asked.recipe, start } })
+    const { output, exitCode } = await command(folder.path).ended
+    expect(exitCode).toBe(2)
+    expect(output).toContain('The disk was full.')
+    const run = await saved(folder.path)
+    expect(run.probes?.[0]?.stop).toMatchObject({ build: 'before', stage: 'data', cause: 'disk', exitCode: 0 })
+    expect(run.seed).toBeUndefined()
+    expect(containers(folder.path)).toBe('')
+  })
+
+  test('a past disk error at startup does not discard a successful save', async () => {
+    const before = `import { mkdirSync } from 'node:fs'
+      mkdirSync('/tmp/data', { recursive: true })
+      console.log('Recovered after ENOSPC')
+      ${starts}`
+    await using folder = await notes(before, starts)
+    const { output } = await command(folder.path).ended
+    expect(output).toContain('Both builds start empty and with the old data')
+    expect((await saved(folder.path)).seed?.path).toBe('seed.tar')
+  })
+
+  test('an old app can finish saving before the process that asked it to stop exits', async () => {
+    const saves = `import { mkdirSync } from 'node:fs'
+      mkdirSync('/tmp/data', { recursive: true })
+      ${starts}`
+    await using folder = await notes(saves, starts)
+    const env = await dockerThat(folder.path, `case "$*" in
+      exec*SIGTERM*) if [ -z "$STOPPING" ]; then STOPPING=yes "$0" "$@"; exit 137; fi;;
+    esac`)
+    const { output } = await command(folder.path, env).ended
+    expect(output).toContain('Both builds start empty and with the old data')
+    expect((await saved(folder.path)).seed?.path).toBe('seed.tar')
+  })
+
   test('when Docker cannot ask for the new page, two healthy starts are not a regression', async () => {
     await using folder = await notes(starts, starts)
     const env = await dockerThat(folder.path, `case "$*" in
