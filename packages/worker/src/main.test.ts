@@ -226,6 +226,33 @@ test('cancelling a wait stops its queue, leaving four other attempts live and th
   for (const visit of others) expect((await visit.look()).path).toBe('/')
 })
 
+test.concurrent('a page load and its update share one wait deadline', async () => {
+  await using root = await temp()
+  await using worker = start()
+  const { act, folder } = await beginVisit(worker, root.path)
+  const result = await act({ as, do: 'wait', reading: { as, path: '/summary', role: 'status' }, is: 'Ready' })
+  expect(result).toMatchObject({
+    outcome: 'unknown', because: expect.stringMatching(/Timed out after 15 seconds/), after: { path: '/summary' }, observed: 'Loading',
+  })
+  await png(join(folder, result.kept![0]!))
+})
+
+test.concurrent('the wait deadline interrupts a streaming file and keeps the page without a partial download', async () => {
+  await using root = await temp()
+  await using worker = start()
+  const { act, folder } = await beginVisit(worker, root.path)
+  await act(open('/print-list'))
+  await act(print('Slow'))
+  const reading = { ...receipt('6'), in: { record: '6' }, column: 'Title' }
+  const result = await act({ as, do: 'wait', reading, is: 'Rocks\nby the sea' }, AbortSignal.timeout(25_000))
+  expect(result).toMatchObject({
+    outcome: 'unknown', because: expect.stringMatching(/Timed out after 15 seconds/), after: { path: '/print-list' },
+  })
+  expect(await readdir(folder)).toEqual(result.kept)
+  expect(result.kept).toHaveLength(1)
+  await png(join(folder, result.kept![0]!))
+})
+
 test.each(['cancel', 'end', 'EOF'])('%s interrupts a streaming download without keeping it', async how => {
   await using root = await temp()
   await using worker = start()

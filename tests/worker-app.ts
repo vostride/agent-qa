@@ -55,6 +55,14 @@ createServer({ keepAliveTimeout: 0 }, async (request, response) => {
   if (path === '/noise') return response.end('<h1>Desk</h1><script>throw TypeError("detail")</script>')
   if (path === '/blank') return response.end('<script>throw Error()</script>')
   if (path === '/broken') return response.writeHead(503).end('<h1>Later</h1>')
+  if (path === '/summary') {
+    await setTimeout(6000)
+    return response.end('<p role="status">Loading</p><script>fetch("/total").then(r=>r.text()).then(t=>document.querySelector("p").textContent=t)</script>')
+  }
+  if (path === '/total') {
+    await setTimeout(11000)
+    return response.end('Ready')
+  }
   if (path === '/busy') response.setHeader('Set-Cookie', 'reader=Busy; Path=/; HttpOnly')
   if (path === '/later') return response.end('<main>Loading</main><script>setTimeout(()=>' +
     'document.querySelector("main").innerHTML=\'<h1>Orders</h1><p role="status">Ready</p>\',600)</script>')

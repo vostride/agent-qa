@@ -75,7 +75,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
     return matches.length > 1 ? many : matches[0]
   }
 
-  async function download(who: Person, view: Look, reading: Extract<Read, { file: string }>): Promise<Observation> {
+  async function download(who: Person, view: Look, reading: Extract<Read, { file: string }>, until?: AbortSignal): Promise<Observation> {
     const made = creation(reading.file)
     const page = { view, place: view.path }
     if (!made || 'state' in made) {
@@ -90,7 +90,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
     const path = join(folder, name)
     let complete = false
     try {
-      const reply = await file(who, link, path, reading.tab)
+      const reply = await file(who, link, path, reading.tab, until)
       if (reply.result.outcome !== 'done') {
         return { ...page, record, view: reply.view ?? view, selection: unread(reply.result.because),
           blockedBy: reply.result.blockedBy, interrupted: reply.result.outcome === 'unknown' }
@@ -103,24 +103,27 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
     }
   }
 
-  async function onPage(who: Person, view: Look, reading: PageRead): Promise<Observation> {
-    if ('file' in reading) return download(who, view, reading)
+  async function onPage(who: Person, view: Look, reading: PageRead, until?: AbortSignal): Promise<Observation> {
+    if ('file' in reading) return download(who, view, reading, until)
     const page = { view, place: view.path, record: recordOf(reading) }
     if (!('role' in reading) || reading.field !== 'clickable') return { ...page, selection: select(reading, view) }
     const nodes = targets(view, reading)
     if (!Array.isArray(nodes)) return { ...page, selection: nodes }
     try {
       // Each check scrolls to its control and restores the tab before the next one.
-      const checks = await Array.fromAsync(nodes, node => clickable(who, node, reading.tab))
+      const checks = await Array.fromAsync(nodes, node => {
+        until?.throwIfAborted()
+        return clickable(who, node, reading.tab)
+      })
       const values = checks.map(item => item.clickable)
       return { ...page, selection: read(reading.all ? values : values[0]), blockedBy: checks.find(item => item.blockedBy)?.blockedBy }
     } catch {
       signal.throwIfAborted()
-      return { ...page, selection: unread('The control changed while checking it.') }
+      return { ...page, selection: unread(until?.aborted ? 'The check did not finish.' : 'The control changed while checking it.') }
     }
   }
 
-  async function observe(who: Person, reading: Read, open: boolean): Promise<Observation> {
+  async function observe(who: Person, reading: Read, open: boolean, until?: AbortSignal): Promise<Observation> {
     if ('result' in reading) {
       const saved = results.get(reading.result)
       if (!saved || saved.as !== reading.as || (saved.tab ?? 'main') !== (reading.tab ?? 'main') ||
@@ -130,14 +133,15 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
       return { selection: select(reading, results), place: saved.place, record: 'result ' + reading.result, kept: saved.result.kept }
     }
     if (open && reading.path) {
-      const { result, view } = await act(who, { do: 'open', as: reading.as, tab: reading.tab, path: reading.path })
+      const { result, view } = await act(who, { do: 'open', as: reading.as, tab: reading.tab, path: reading.path }, until)
       if (result.outcome !== 'done' || !view) {
+        const reason = result.outcome === 'done' ? 'The page could not be read.' : result.because
         return { view, place: reading.path, record: recordOf(reading), interrupted: true,
-          selection: unread(result.outcome === 'done' ? 'The page could not be read.' : result.because) }
+          selection: until?.aborted && view ? select(reading, view) : unread(reason) }
       }
-      return onPage(who, view, reading)
+      return onPage(who, view, reading, until)
     }
-    return onPage(who, await who.look(reading.tab), reading)
+    return onPage(who, await who.look(reading.tab), reading, until)
   }
 
   async function wait(who: Person, action: Wait): Promise<StepResult> {
@@ -149,10 +153,11 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
     // A created row must match its original key column, table and page. Other rows use exact record text.
     const row = action.row ? creation(action.row) : undefined
     const until = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+    const timeout = { outcome: 'unknown', because: 'Timed out after 15 seconds waiting for “' + action.is + '”.' } as const
     let first: string | undefined
     for (;;) {
       let item: Observation
-      if (!row) item = await observe(who, reading, first === undefined)
+      if (!row) item = await observe(who, reading, first === undefined, until)
       else {
         const view = await who.look(tab)
         const selection = 'state' in row ? row : cellFor(view, row, action.column!)
@@ -163,6 +168,8 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
       const observed = describe(selection)
       const changed = ('path' in reading && !!reading.path) || first !== view?.text
       const evidence = { observed, after: view && pageState(view), changed, kept, blockedBy }
+      signal.throwIfAborted()
+      if (until.aborted) return { ...evidence, ...timeout }
       if (item.interrupted) return { ...evidence, outcome: 'unknown', because: observed }
       if (selection.state === 'read') {
         if (observed === action.is) return { ...evidence, outcome: 'done' }
@@ -177,7 +184,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
         await setTimeout(100, undefined, { signal: until })
       } catch {
         signal.throwIfAborted()
-        return { ...evidence, outcome: 'unknown', because: 'Timed out after 15 seconds waiting for “' + action.is + '”.' }
+        return { ...evidence, ...timeout }
       }
     }
   }

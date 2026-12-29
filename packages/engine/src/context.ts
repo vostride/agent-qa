@@ -209,18 +209,18 @@ export async function person(browser: Browser, { address, proxy, signIn, javaScr
     }
     throw problem
   }
-  async function navigate(path: string, name: string) {
-    signal.throwIfAborted()
+  async function navigate(path: string, name: string, until = signal) {
+    until.throwIfAborted()
     const url = appURL(path, origin)
     const { page } = await current(name, true)
-    using visit = activity(page, javaScript, signal)
-    const response = await page.goto(url, { waitUntil: 'load', signal })
+    using visit = activity(page, javaScript, until)
+    const response = await page.goto(url, { waitUntil: 'load', signal: until })
     await visit.settle()
     if (!allowed(new URL(page.url()), origin)) throw new Error('The page is outside this app')
     return response?.status()
   }
-  async function open(path: string, name = 'main') {
-    await navigate(path, name)
+  async function open(path: string, name = 'main', until = signal) {
+    await navigate(path, name, until)
     return look(name)
   }
   async function request({ method, path, body }: Request) {

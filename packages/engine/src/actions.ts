@@ -1,3 +1,4 @@
+import { addAbortListener } from 'node:events'
 import type { Step } from '@vostride/protocol/cases'
 import type { StepResult } from '@vostride/protocol/worker'
 import type { Dialog, Download, ElementHandle, Page } from 'playwright-core'
@@ -103,9 +104,10 @@ async function send(page: Page, signal: AbortSignal, step: BrowserStep | FileSte
   }
 }
 
-async function perform(person: Person, step: BrowserStep | FileStep): Promise<Observation> {
+async function perform(person: Person, step: BrowserStep | FileStep, until?: AbortSignal): Promise<Observation> {
   const tab = await tabFor(person, step.tab, step.do === 'open')
-  const { page, signal } = tab
+  const { page } = tab
+  const signal = until ? AbortSignal.any([tab.signal, until]) : tab.signal
   const initial = tab.documentId()
   const visits = tab.visits()
   const popups = tab.popups()
@@ -118,7 +120,7 @@ async function perform(person: Person, step: BrowserStep | FileStep): Promise<Ob
   async function execute(): Promise<StepResult> {
     if (step.do === 'open') {
       sent = true
-      view = await person.open(step.path, step.tab)
+      view = await person.open(step.path, step.tab, signal)
       return { outcome: 'done' }
     }
     before = await person.look(step.tab)
@@ -161,6 +163,8 @@ async function perform(person: Person, step: BrowserStep | FileStep): Promise<Ob
         return { outcome: 'unknown', because: 'The link opened a page instead of a file.' }
       }
       const download = seen.download ?? await page.waitForEvent('download', { signal })
+      // saveAs has no signal. Stop the transfer while leaving the tab open for evidence.
+      using _ = addAbortListener(signal, () => { void download.cancel().catch(() => {}) })
       await download.saveAs(step.destination)
     }
     const observed = await form?.()
@@ -171,14 +175,14 @@ async function perform(person: Person, step: BrowserStep | FileStep): Promise<Ob
   try {
     result = await execute()
   } catch {
-    signal.throwIfAborted()
+    tab.signal.throwIfAborted()
     result = sent
       ? { outcome: 'unknown', because: page.isClosed() ? 'The page closed during the action.' : 'The browser could not confirm the action.' }
       : { outcome: 'not sent', because: 'The page or control changed before the action.' }
   }
   view ??= await ifPresent(person.look(step.tab))
   const scrollAfter = await ifPresent(page.evaluate(scrollPosition))
-  signal.throwIfAborted()
+  tab.signal.throwIfAborted()
   const loaded = initial !== tab.documentId()
   if (seen.unexpected) result = { outcome: 'unknown', because: 'An unexpected dialog interrupted the action.' }
   else if (!view && sent) result = { outcome: 'unknown', because: 'The page could not be read after the action.' }
@@ -192,11 +196,11 @@ async function perform(person: Person, step: BrowserStep | FileStep): Promise<Ob
   return { result: { ...result, loaded, scrollBefore, scrollAfter, dialog: seen.dialog }, view }
 }
 
-export function act(person: Person, step: BrowserStep) {
-  return perform(person, step)
+export function act(person: Person, step: BrowserStep, until?: AbortSignal) {
+  return perform(person, step, until)
 }
 
-export function file(person: Person, link: PageNode, destination: string, tab?: string) {
+export function file(person: Person, link: PageNode, destination: string, tab?: string, until?: AbortSignal) {
   if (link.role !== 'link') throw new Error('Expected a download link')
-  return perform(person, { do: 'file', link, destination, tab })
+  return perform(person, { do: 'file', link, destination, tab }, until)
 }
