@@ -56,15 +56,17 @@ async function submission(tab: Tab, view: Look, element: ElementHandle<Element>,
   handles.defer(stop)
   return async (): Promise<Form> => {
     await stop()
-    const box = await submitted
-    if (!box) return
+    const submission = await submitted
+    if (!submission?.box) return
+    const { box, earlier } = submission
     const buttons = all(view.tree).filter(n => n.role === 'button' && boxes.get(n) === box).toArray()
     const button = buttons.length === 1 ? buttons[0]!.name : ''
     if (!button.trim()) return
     const native = tab.submissions() === prior + 1
     if (!native && !tab.javaScript) return
     const replies = network.requests.keys().filter(request => !request.redirectedFrom() &&
-      (native ? request.isNavigationRequest() : !request.isNavigationRequest() && request.method() !== 'GET')).toArray()
+      (native ? request.isNavigationRequest()
+        : !request.isNavigationRequest() && request.method() !== 'GET' && !earlier.includes(request.url()))).toArray()
     if (replies.length !== 1) return
     let request = replies[0]!
     for (let next = request.redirectedTo(); next && next.method() === request.method(); next = request.redirectedTo()) {
@@ -121,7 +123,7 @@ async function perform(person: Person, step: BrowserStep | FileStep): Promise<Ob
     if (binding && 'because' in binding) return { outcome: 'not sent', ...binding }
     const element = step.do === 'press' ? handles.use(await page.evaluateHandle(focused)) : binding?.element
     using network = activity(page, tab.javaScript, signal)
-    const form = step.do === 'click' || step.do === 'press' && step.key === 'Enter'
+    const form = step.do === 'click' || step.do === 'press'
       ? await submission(tab, binding?.view ?? before, element!, handles, network) : undefined
     if (tab.visits() !== visits || seen.unexpected || seen.download) {
       return { outcome: 'not sent', because: 'The page changed before the action.' }

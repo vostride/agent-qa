@@ -523,6 +523,80 @@ test.each([false, true])('Enter records the actual submitter when a script choos
   })
 })
 
+test.each([true, false])('Space submits the focused button with scripts %s', async javaScript => {
+  await using app = await site((path, response) => {
+    if (path === '/reserve') response.writeHead(409).end('Full')
+    else response.end(`<form action="/reserve" method="post">
+      <input aria-label="Title"><button>Reserve</button></form>`)
+  })
+  await using client = await person(browser, { ...app.settings, javaScript })
+  await client.open('/books')
+  await done(client, { as, do: 'type', role: 'textbox', name: 'Title', text: 'Fly fishing' })
+  const tab = await done(client, { as, do: 'press', key: 'Tab' })
+  expect(tab.result).not.toHaveProperty('form')
+  const { result } = await done(client, { as, do: 'press', key: 'Space' })
+  expect(result).toMatchObject({ after: { status: 409 }, form: { path: '/books', button: 'Reserve', outcome: 'refused' } })
+})
+
+test.each([false, true])('ignore a draft saved on blur when the form passes validation (%s)', async valid => {
+  const writes: string[] = []
+  await using app = await site((path, response, request) => {
+    if (request.method === 'POST') {
+      writes.push(path)
+      response.writeHead(path === '/draft' ? 200 : 409).end()
+    } else response.end(`<form>
+      <input aria-label="Title" onblur="fetch('/draft', { method: 'POST' })">
+      <button>Reserve</button></form><output></output>
+      <script>
+        document.onsubmit = event => {
+          event.preventDefault()
+          if (${valid}) fetch('/reserve', { method: 'POST' })
+          else document.querySelector('output').textContent = 'Choose a date'
+        }
+      </script>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/books')
+  await done(client, { as, do: 'type', role: 'textbox', name: 'Title', text: 'Fly fishing' })
+  const { result, view } = await done(client, button)
+  if (valid) {
+    expect(writes.toSorted()).toEqual(['/draft', '/reserve'])
+    expect(result).toMatchObject({ form: { path: '/books', button: 'Reserve', outcome: 'refused' } })
+  } else {
+    expect(view.lines).toContain('Choose a date')
+    expect(writes).toEqual(['/draft'])
+    expect(result).not.toHaveProperty('form')
+  }
+})
+
+test.each([false, true])('use the button that submits after a cancellation, with fetch %s', async background => {
+  const writes: string[] = []
+  await using app = await site((path, response, request) => {
+    if (request.method === 'POST') {
+      writes.push(path)
+      response.writeHead(409).end('Full')
+    } else response.end(`<form method="post" action="/reserve">
+      <button>Reserve</button><button formaction="/wait">Join waiting list</button>
+      </form><script>
+        document.onsubmit = event => {
+          if (!event.submitter.hasAttribute('formaction')) {
+            event.preventDefault()
+            const form = event.target
+            setTimeout(() => form.requestSubmit(form.lastElementChild), 0)
+          } else if (${background}) {
+            event.preventDefault()
+            fetch(event.submitter.formAction, { method: 'POST' })
+          }
+        }
+      </script>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/books')
+  const { result } = await done(client, button)
+  expect(writes).toEqual(['/wait'])
+  expect(result).toMatchObject({ form: { path: '/books', button: 'Join waiting list', outcome: 'refused' } })
+})
+
 test.each([true, false])('a redirect preserving the POST can still end in refusal with scripts %s', async javaScript => {
   await using app = await site((path, response, request) => {
     if (request.method === 'GET') response.end('<form action="/reserve" method="post"><button>Reserve</button></form>')
