@@ -81,6 +81,15 @@ function importProblem(file, source) {
   }
 }
 
+// Check only what is known here. A variable or spread can supply attributes at runtime.
+function missingJsonType(entries, name = 'type') {
+  if (entries.some(({ type, computed }) => type === 'SpreadElement' || computed)) return false
+  const value = entries.find(({ key }) => (key.name ?? key.value) === name)?.value
+  if (!value) return true
+  if (name === 'with') return value.type === 'ObjectExpression' && missingJsonType(value.properties)
+  return value.type === 'Literal' && value.value !== 'json'
+}
+
 // Read the original imports, including type-only imports and re-exports that Node strips away.
 const typescript = new API()
 function imports(context) {
@@ -95,10 +104,18 @@ function imports(context) {
         if (message) context.report({ loc: sourceCode.getLocFromIndex(specifier.getStart()), message })
       }
     },
-    ImportExpression({ source }) {
+    'ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration'({ source, attributes }) {
+      if (source?.value.endsWith('.json') && missingJsonType(attributes)) {
+        context.report({ node: source, message: "Import JSON with { type: 'json' } after the file name." })
+      }
+    },
+    ImportExpression({ source, options }) {
       const name = source.type === 'TemplateLiteral' && !source.expressions.length ? source.quasis[0].value.cooked : source.value
       const message = typeof name === 'string' ? importProblem(file, name) : 'Use a string literal so the package dependency can be checked.'
       if (message) context.report({ node: source, message })
+      else if (name.endsWith('.json') && (!options || (options.type === 'ObjectExpression' && missingJsonType(options.properties, 'with')))) {
+        context.report({ node: source, message: "Pass { with: { type: 'json' } } as the second argument to import()." })
+      }
     },
   }
 }
@@ -121,7 +138,7 @@ const clockSyntax = [
   { selector: 'MemberExpression[object.object.name="globalThis"][object.property.name="Temporal"][property.name="Now"]', message: clock },
   { selector: 'ImportDeclaration[source.value="node:process"] > ImportSpecifier[imported.name=/^(hrtime|uptime)$/]', message: clock },
 ]
-const stdout = { selector: 'MemberExpression[object.object.name="process"][object.property.name="stdout"][property.name="write"]', message: output }
+const stdout = { selector: 'MemberExpression[object.object.name="process"][object.property.name="stdout"][property.name=/^(write|end)$/]', message: output }
 const onPage = [`${pageFolder}**`, `!${pageFolder}**/*.test.*`]
 const source = ['**/*.{js,mjs,ts}']
 
@@ -155,6 +172,15 @@ export default [
     rules: {
       'no-restricted-globals': restrict(outsidePage, outsideClock, [io, pure]),
       'no-restricted-syntax': ['error', ...clockSyntax, { selector: 'MemberExpression[object.name="AbortSignal"][property.name="timeout"]', message: pure }],
+    },
+  },
+  {
+    files: [talk],
+    rules: {
+      'no-console': ['error', { allow: ['error'] }],
+      'no-restricted-syntax': ['error', ...clockSyntax, stdout,
+        { selector: 'MemberExpression[object.object.name="globalThis"][object.property.name="console"][property.name!="error"]', message: output },
+      ],
     },
   },
   {
