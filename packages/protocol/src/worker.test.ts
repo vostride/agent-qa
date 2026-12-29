@@ -102,3 +102,11 @@ test('only a completed action can supply a key, and an uncertain action keeps it
   expect(() => step.result.parse({ outcome: 'done', made: { job: '1', other: '2' } })).toThrow('made')
   expect(() => step.result.parse({ outcome: 'done', kept: ['../x.png'] })).toThrow('kept')
 })
+
+test('a completed submission records the form and whether the app accepted it', () => {
+  const form = { path: '/basket', button: 'Print', outcome: 'refused' }
+  const reply = { outcome: 'done', form, after: { path: '/limit' } }
+  expect(step.result.parse(onWire(reply))).toEqual(reply)
+  expect(() => step.result.parse({ outcome: 'unknown', because: 'Disconnected', form })).toThrow('form')
+  expect(() => step.result.parse({ ...reply, form: { ...form, outcome: 'pending' } })).toThrow('outcome')
+})

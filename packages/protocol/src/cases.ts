@@ -375,8 +375,12 @@ export const Asked = Input.extend({
 })
 export type Asked = z.infer<typeof Asked>
 
-// JSON.parse keeps only the last occurrence. Check the keys in the original, valid JSON.
 export function parseAsked(text: string): Asked {
+  return Asked.parse(parseData(text))
+}
+
+// JSON.parse keeps only the last occurrence. Check the keys in the original, valid JSON.
+export function parseData(text: string): unknown {
   const input: unknown = JSON.parse(text)
   const objects: Set<string>[] = []
   for (const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"(?:\s*:)?|[{}]/g)) {
@@ -390,5 +394,5 @@ export function parseAsked(text: string): Asked {
       seen.add(key)
     }
   }
-  return Asked.parse(input)
+  return input
 }

@@ -1,0 +1,370 @@
+import type { z } from 'zod'
+import type { Attempt, Build, Stop } from './base.ts'
+import type { Check, Recording } from './cases.ts'
+import type { Case, Reading, Run, SavedSource, Scan, Trace } from './facts.ts'
+
+type Path = (string | number)[]
+type Evidence = {
+  trace: Trace
+  kind: 'reading' | 'look' | 'failure' | 'stop' | 'crash'
+  reading?: Reading
+  kept?: string[]
+}
+type ScanAt = { scan: Scan, trace: Trace, kept?: string[] }
+
+function actor(person: string, trace: Trace, control: Recording['control']) {
+  if (trace.control === 'as another person' && control && 'as' in control && Object.hasOwn(control.as, person)) {
+    return control.as[person]!
+  }
+  return person
+}
+
+function sameAttempt(a: Attempt, b: Attempt) {
+  return a.id === b.id && a.purpose === b.purpose && a.control === b.control
+}
+
+export function checkReferences(run: Run, ctx: z.RefinementCtx) {
+  if (ctx.issues.length) return
+  const fail = (path: Path, message: string) => ctx.addIssue({ code: 'custom', path, message })
+  function unique(set: Set<string>, key: string, path: Path) {
+    if (set.has(key)) fail(path, 'Duplicate “' + key + '”')
+    set.add(key)
+  }
+
+  const expectations = new Map(run.expectations.map(e => [e.id, e]))
+  const checks = new Map<string, { check: Check, recording: Recording }>()
+  const recordings = Map.groupBy(run.recordings, r => r.expectation)
+  const attempts = new Map(run.attempts.map(a => [a.id, a]))
+  const files = new Set<string>()
+  const observations = new Set<string>()
+  const evidence = new Map<string, Evidence>()
+  const scans = new Map<string, ScanAt>()
+  const starts = new Map<string, Build>()
+  const probes = new Set<string>()
+  const startupStops = new Map<string, Stop>()
+
+  function expectation(id: string, path: Path) {
+    if (!expectations.has(id)) fail([...path, 'expectation'], 'Unknown expectation “' + id + '”')
+  }
+  function subject(item: { expectation: string, check?: string }, path: Path) {
+    expectation(item.expectation, path)
+    if (item.check && checks.get(item.check)?.recording.expectation !== item.expectation) {
+      fail([...path, 'check'], 'No such check for this expectation')
+    }
+  }
+
+  const saved = new Set<string>()
+  for (const [i, e] of run.expectations.entries()) unique(saved, e.id, ['expectations', i, 'id'])
+  for (const [i, recording] of run.recordings.entries()) {
+    expectation(recording.expectation, ['recordings', i])
+    for (const [j, check] of recording.checks.entries()) {
+      const at = ['recordings', i, 'checks', j]
+      if (checks.has(check.id)) fail([...at, 'id'], 'Duplicate check')
+      if (check.replaces && checks.get(check.replaces)?.recording.expectation !== recording.expectation) {
+        fail([...at, 'replaces'], 'Expected an earlier check of this expectation')
+      }
+      checks.set(check.id, { check, recording })
+    }
+  }
+
+  function stopOf(stop: Stop, attempt: Attempt, build: Build, at: Path) {
+    unique(observations, stop.id, [...at, 'id'])
+    if (!sameAttempt(stop.attempt, attempt)) fail([...at, 'attempt'], 'The stop belongs to another attempt')
+    if (stop.build !== build) fail([...at, 'build'], 'The stop belongs to another build')
+  }
+  for (const [i, { attempt, build, stop }] of (run.probes ?? []).entries()) {
+    const path = ['probes', i]
+    unique(probes, attempt.id, [...path, 'attempt', 'id'])
+    if (attempt.purpose !== 'start' || attempt.control || build === 'failing') fail(path, 'Expected a startup probe')
+    if (stop) {
+      stopOf(stop, attempt, build, [...path, 'stop'])
+      startupStops.set(stop.id, stop)
+    } else starts.set(attempt.id, build)
+  }
+  const startup = run.startup
+  if (startup && startup.answer !== 'works') {
+    for (const [i, id] of startup.restsOn.entries()) {
+      const stop = startupStops.get(id)
+      if (!stop || (startup.answer === 'broken' && stop.build !== 'after')) fail(['startup', 'restsOn', i], 'Expected a matching startup failure')
+    }
+    if (startup.answer === 'broken') {
+      for (const [i, id] of startup.before.entries()) {
+        if (starts.get(id) !== 'before') fail(['startup', 'before', i], 'Expected a successful old build probe')
+      }
+      if (startup.failed !== startup.restsOn.length || startup.failed > startup.tried) fail(['startup', 'failed'], 'Wrong number of startup failures')
+    }
+  }
+
+  for (const [i, { path }] of run.files.entries()) {
+    const at = ['files', i, 'path']
+    unique(files, path, at)
+    if (!attempts.has(path.split('/')[1]!)) fail(at, 'No attempt owns this file')
+  }
+  function kept(attempt: string, names: string[] | undefined, at: Path) {
+    for (const [i, name] of (names ?? []).entries()) {
+      const path = 'files/' + attempt + '/' + name
+      if (!files.has(path)) fail([...at, 'kept', i], 'Missing evidence “' + path + '”')
+    }
+  }
+
+  function inspect(trace: Trace, item: { kept?: string[], scan?: Scan }, at: Path, as?: string, step?: number) {
+    kept(trace.id, item.kept, at)
+    const { scan } = item
+    if (!scan) return
+    const path = [...at, 'scan']
+    kept(trace.id, scan.kept, path)
+    if (as && scan.as !== as) fail([...path, 'as'], 'The scan belongs to another person')
+    if (scan.step && (step ? scan.step !== step : !trace.steps.some(s => s.number === scan.step))) {
+      fail([...path, 'step'], 'The scan belongs to another step')
+    }
+    if (scan.id) {
+      unique(observations, scan.id, [...path, 'id'])
+      scans.set(scan.id, { scan, trace, kept: item.kept })
+    }
+  }
+
+  const readingIds = new Set(run.readings.map(r => r.id))
+  const owners = new Map<string, Trace>()
+  const unfinished = new Set<string>()
+  const attemptIds = new Set(probes)
+  for (const [i, trace] of run.attempts.entries()) {
+    const path = ['attempts', i]
+    unique(attemptIds, trace.id, [...path, 'id'])
+    const visit = trace.purpose === 'look'
+    if (trace.expectation) subject({ expectation: trace.expectation, check: trace.check }, path)
+    else if (trace.check) fail([...path, 'check'], 'A check needs its expectation')
+    const choices = recordings.get(trace.expectation ?? '') ?? []
+    const recording = trace.check ? checks.get(trace.check)?.recording : choices[0]
+    if (!visit && (!recording || (choices.length > 1 && !trace.check))) {
+      fail([...path, 'check'], 'Identify one recording for this attempt')
+    }
+    const control = recording?.control
+    const omit = trace.control === 'without the deciding step'
+    const deciding = recording?.steps.findIndex(step => 'deciding' in step && step.deciding) ?? -1
+    if ((omit && deciding < 0) || (trace.control === 'as another person' && !(control && 'as' in control))
+      || (trace.control === 'with another step' && !(control && 'step' in control))) {
+      fail([...path, 'control'], 'This recording does not have that control')
+    }
+    if (trace.stop) {
+      stopOf(trace.stop, trace, trace.build, [...path, 'stop'])
+      evidence.set(trace.stop.id, { trace, kind: 'stop' })
+    }
+    let number = 0
+    for (const [j, played] of trace.steps.entries()) {
+      const at = [...path, 'steps', j]
+      if (omit && number === deciding) number++
+      number++
+      if (played.number !== number || (!visit && number > (recording?.steps.length ?? 0))) {
+        fail([...at, 'number'], 'Expected the next step of this recording')
+      }
+      const alternate = trace.control === 'with another step' && control && 'number' in control && control.number === number
+      const action = visit ? played.step : alternate ? control.step : recording?.steps[number - 1]
+      if (visit !== !!played.step) fail([...at, 'step'], 'A visit stores its action. A replay uses the numbered action in the recording.')
+      const as = action && 'as' in action ? actor(action.as, trace, control) : undefined
+      const result = played.result
+      if (result.outcome === 'done') {
+        const key = action?.do === 'click' && action.makes?.name
+        if (key ? !result.made || !Object.hasOwn(result.made, key) : result.made) {
+          fail([...at, 'result', 'made'], 'Expected only the key declared by this action')
+        }
+      }
+      inspect(trace, played.result, [...at, 'result'], as, number)
+      if (played.result.outcome !== 'done' && j + 1 < trace.steps.length) fail(at, 'The sequence stopped here')
+    }
+    if (visit || trace.reason || trace.stop || trace.steps.some(s => s.result.outcome !== 'done')
+      || trace.steps.length !== (recording?.steps.length ?? 0) - Number(omit)) {
+      unfinished.add(trace.id)
+      if (trace.eligible) fail([...path, 'eligible'], 'A visit or unfinished replay cannot count as a completed comparison')
+    }
+    for (const [j, id] of trace.readings.entries()) {
+      if (!readingIds.has(id) || owners.has(id)) fail([...path, 'readings', j], 'Expected a reading unique to this attempt')
+      owners.set(id, trace)
+    }
+    for (const kind of ['looks', 'failures'] as const) {
+      for (const [j, item] of (trace[kind] ?? []).entries()) {
+        const at = [...path, kind, j]
+        unique(observations, item.id, [...at, 'id'])
+        if (item.step && !trace.steps.some(s => s.number === item.step)) fail([...at, 'step'], 'No such step in this attempt')
+        if ('result' in item) {
+          inspect(trace, item.result, [...at, 'result'], item.as, item.step)
+          evidence.set(item.id, { trace, kind: 'look', kept: item.result.kept })
+        } else {
+          kept(trace.id, item.kept, at)
+          const unavailable = item.kind === 'host' || item.kind === 'network' || item.kind === 'worker'
+          evidence.set(item.id, { trace, kind: unavailable ? 'failure' : 'crash', kept: item.kept })
+        }
+      }
+    }
+  }
+
+  for (const [i, r] of run.readings.entries()) {
+    const path = ['readings', i]
+    unique(observations, r.id, [...path, 'id'])
+    const trace = owners.get(r.id)
+    if (!trace || !sameAttempt(r.attempt, trace)) {
+      fail([...path, 'attempt'], 'The reading must belong to exactly this attempt')
+      continue
+    }
+    if (trace.build !== r.build) fail([...path, 'build'], 'The reading belongs to another build')
+    if (r.step && !trace.steps.some(s => s.number === r.step)) fail([...path, 'step'], 'No such step in this attempt')
+    if (trace.expectation && r.expectation !== trace.expectation) fail([...path, 'expectation'], 'Wrong expectation for this attempt')
+    if (r.expectation) subject({ expectation: r.expectation, check: r.check }, path)
+    const entry = r.check && checks.get(r.check)
+    if (entry && trace.purpose !== 'look') {
+      const { check, recording } = entry
+      if (trace.check && checks.get(trace.check)?.recording !== recording) fail([...path, 'check'], 'Wrong recording for this attempt')
+      const selector = recording.readings[check.reading]!
+      if (r.person !== actor(selector.as, trace, recording.control)) fail([...path, 'person'], 'Wrong person for this reading')
+      if ('result' in selector) {
+        const number = recording.steps.findIndex(s => 'result' in s && s.result === selector.result) + 1
+        if ((r.step && r.step !== number) || !trace.steps.some(s => s.number === number)) {
+          fail([...path, 'step'], 'The action that supplied this result was not played here')
+        }
+      }
+    }
+    inspect(trace, r, path, r.person, r.step)
+    evidence.set(r.id, { trace, kind: 'reading', reading: r, kept: r.kept })
+  }
+
+  function sources(list: SavedSource[], path: Path) {
+    for (const [i, source] of list.entries()) {
+      if (source.from !== 'page') continue
+      const item = evidence.get(source.observation)
+      if (!item || item.trace.build !== source.build || (item.kind !== 'reading' && item.kind !== 'look')) {
+        fail([...path, i, 'observation'], 'Expected an observation on this build')
+      }
+    }
+  }
+  for (const [i, e] of run.expectations.entries()) sources(e.sources, ['expectations', i, 'sources'])
+  for (const [i, e] of (run.exclusions ?? []).entries()) sources(e.sources, ['exclusions', i, 'sources'])
+  for (const [i, gap] of run.gaps.entries()) if (gap.expectation) expectation(gap.expectation, ['gaps', i])
+  if (run.coverage) sources(run.coverage.gaps, ['coverage', 'gaps'])
+  function proof(list: { expectation: string, restsOn: string[] }[], at: Path) {
+    for (const [i, item] of list.entries()) {
+      expectation(item.expectation, [...at, i])
+      for (const [j, id] of item.restsOn.entries()) {
+        const found = evidence.get(id)
+        if (!found || (found.trace.expectation && found.trace.expectation !== item.expectation)) {
+          fail([...at, i, 'restsOn', j], 'Expected evidence for this expectation')
+        }
+      }
+    }
+  }
+  proof(run.questions, ['questions'])
+  proof(run.coverage?.covered ?? [], ['coverage', 'covered'])
+
+  for (const [i, validation] of (run.validations ?? []).entries()) {
+    const path = ['validations', i]
+    subject(validation, path)
+    const shown = new Set(validation.shown)
+    for (const [j, id] of validation.shown.entries()) {
+      if (!evidence.has(id)) fail([...path, 'shown', j], 'Unknown observation')
+    }
+    const readings = validation.proof?.readings ?? []
+    if (validation.word === 'real' && !readings.length) fail([...path, 'proof'], 'A confirmed failure needs a reading')
+    for (const [j, id] of readings.entries()) {
+      const r = evidence.get(id)?.reading
+      if (!shown.has(id) || !r || r.attempt.purpose !== 'look' ||
+        (r.build !== validation.build && !(validation.old && r.build === 'before')) ||
+        (r.expectation && (r.expectation !== validation.expectation || r.check !== validation.check))) {
+        fail([...path, 'proof', 'readings', j], 'Expected a reading shown during independent validation of this check')
+      }
+    }
+    sources(validation.proof?.sources ?? [], [...path, 'proof', 'sources'])
+  }
+  for (const [i, replacement] of (run.replacements ?? []).entries()) {
+    subject(replacement, ['replacements', i])
+    if (!checks.get(replacement.check)?.check.replaces) fail(['replacements', i, 'check'], 'This check replaces nothing')
+  }
+
+  function picture(path: string, trace: Trace, names?: string[]) {
+    return files.has(path) && /\.(?:png|jpe?g|webp)$/i.test(path) && names?.some(name => path === 'files/' + trace.id + '/' + name)
+  }
+  for (const key of ['warnings', 'errors'] as const) {
+    for (const [i, item] of (run[key] ?? []).entries()) {
+      const at = [key, i]
+      const current = scans.get(item.scan)
+      const old = scans.get(item.before)
+      if (!current || current.trace.build !== 'after' || current.scan.state !== 'complete') {
+        fail([...at, 'scan'], 'Expected a completed scan on the new build')
+        continue
+      }
+      if (!current.scan.violations[item.violation]) fail([...at, 'violation'], 'No such node in this scan')
+      if (!old || old.trace.build !== 'before' || old.scan.state === 'failed' || old.scan.as !== current.scan.as ||
+        old.scan.path !== current.scan.path || old.trace.expectation !== current.trace.expectation) {
+        fail([...at, 'before'], 'Expected the same page and person on the old build')
+      }
+      if (item.picture && !picture(item.picture, current.trace, current.scan.kept ?? current.kept)) {
+        fail([...at, 'picture'], 'Expected a picture of this scan')
+      }
+    }
+  }
+
+  function result(item: Case, path: Path) {
+    subject(item, path)
+    const { previous, failing, answer, check } = item
+    const complete = answer !== 'could not check'
+    const crash = expectations.get(item.expectation)?.basis === 'crash'
+    if (complete && !check && !crash) {
+      fail([...path, 'check'], 'A completed case needs its check')
+    }
+    if (previous && (!run.earlier || previous.run === run.id)) fail([...path, 'previous', 'run'], 'Expected an earlier run')
+    if (answer === 'broken') {
+      if (failing?.folder !== run.builds.after.folder || failing.hash !== run.builds.after.hash) {
+        fail([...path, 'failing'], 'The failure must point to the tested build')
+      }
+    } else if (failing || previous?.answer === 'broken' || previous?.failing) {
+      if (!previous || !failing || failing.folder !== 'builds/failing/' + failing.hash ||
+        (previous.failing && previous.failing !== failing.hash)) {
+        fail([...path, 'failing'], 'Retain this case’s last failing build')
+      }
+    }
+
+    const used = new Set<string>()
+    let trials = 0
+    let foundPicture = false
+    for (const side of ['restsOn', 'before'] as const) {
+      for (const [j, id] of (item[side] ?? []).entries()) {
+        const at = [...path, side, j]
+        const found = evidence.get(id)
+        if (!found) {
+          fail(at, 'Unknown evidence “' + id + '”')
+          continue
+        }
+        const { trace, reading } = found
+        if (trace.expectation !== item.expectation || (reading && check && reading.check !== check)) {
+          fail(at, 'Evidence belongs to another case or check')
+        }
+        const baseline = trace.purpose === 'before'
+        if (side === 'before' ? !baseline : baseline && complete) fail(at, 'Evidence is on the wrong side of the comparison')
+        if (trace.build === 'failing' && trace.failing !== failing?.hash) fail(at, 'Wrong failing build for this case')
+        if (complete) {
+          const evidenceFits = crash && !baseline ? found.kind === 'crash' : reading && !unfinished.has(trace.id)
+          if (!evidenceFits || trace.purpose === 'look' || trace.eligible === false || trace.reason || trace.stop) {
+            fail(at, 'Ineligible evidence for a completed case')
+          }
+          if (reading && (reading.state === 'not read' || reading.state === 'more than one')) fail(at, 'This reading was inconclusive')
+          unique(used, trace.id, at)
+        }
+        if (trace.purpose !== 'first' && trace.purpose !== 'again') continue
+        trials++
+        const shown = item.picture
+        if (shown && (picture(shown, trace, found.kept) ||
+          trace.steps.some(s => picture(shown, trace, s.result.kept)))) foundPicture = true
+      }
+    }
+    if (complete && (!trials || trials < (item.failed ?? 0))) fail([...path, 'restsOn'], 'Missing fresh candidate evidence')
+    if (item.picture && !foundPicture) fail([...path, 'picture'], 'Expected a picture kept by a supporting candidate attempt')
+  }
+  for (const key of ['cases', 'oldBugs'] as const) {
+    for (const [i, item] of run[key].entries()) result(item, [key, i])
+  }
+  const titles = new Set<string>()
+  for (const [i, decision] of run.decisions.entries()) {
+    if (!run.earlier) fail(['decisions', i], 'A decision refers to an earlier run')
+    unique(titles, decision.title, ['decisions', i, 'title'])
+  }
+  if (run.answer === 'broken' && startup?.answer !== 'broken' && !run.errors?.length && !run.cases.some(c => c.answer === 'broken')) {
+    fail(['answer'], 'Missing evidence of a failure')
+  }
+}

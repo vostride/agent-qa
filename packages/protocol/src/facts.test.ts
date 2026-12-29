@@ -1,0 +1,296 @@
+import { expect, test } from 'vitest'
+import { explain } from './base.ts'
+import { Event, Failure, Next, parseRun, Progress, Run, type Reading, type Trace } from './facts.ts'
+
+const hash = (letter: string) => letter.repeat(64)
+const expectation = 'print'
+const check = 'inks'
+const promise = { expectation, check }
+const title = 'A proof omits the second ink'
+
+function empty(): Run {
+  return {
+    version: 1, id: '12', input: 'asked.json', title: 'Offer duotone prints', message: 'Offer duotone prints\n',
+    request: '  Print both inks.\r\n', decisions: [], image: 'sha256:' + hash('0'), rules: 1,
+    builds: { before: { folder: 'builds/before', hash: hash('a') }, after: { folder: 'builds/after', hash: hash('b') } },
+    answer: 'could not check', elapsedMs: 1200, listFinished: false, lastLook: false,
+    expectations: [], recordings: [], attempts: [], readings: [], cases: [], files: [],
+    warnings: [], questions: [], oldBugs: [], gaps: [], omissions: ['how it looks'],
+  }
+}
+
+function replay(): Run {
+  const run = empty()
+  run.seed = { path: 'seed.tar', hash: hash('a') }
+  run.expectations.push({
+    id: expectation, version: 1, says: 'The proof lists both inks.', writtenBy: 'hand', basis: 'current',
+    sources: [{ from: 'request', words: 'Print both inks.', run: '12' }],
+  })
+  run.recordings.push({
+    version: 1, expectation, ifBroken: title,
+    steps: [
+      { as: 'Rae', do: 'open', path: '/studio' },
+      { as: 'Rae', do: 'click', role: 'button', name: 'Add violet', deciding: true },
+      { as: 'Rae', do: 'click', role: 'button', name: 'Print', makes: { name: 'job', key: 'ID', where: {} } },
+    ],
+    readings: { sheet: { as: 'Rae', file: '{job}', link: 'Proof', column: 'Ink' } },
+    checks: [{ id: check, reading: 'sheet', equals: ['Blue', 'Violet'] }],
+  })
+  for (const [i, purpose] of (['before', 'first', 'again', 'before'] as const).entries()) {
+    const id = 'trial' + i
+    const build = purpose === 'before' ? 'before' : 'after'
+    const value = build === 'before' ? '["Blue","Violet"]' : '["Blue"]'
+    const trace: Trace = {
+      id, purpose, build, expectation,
+      steps: [
+        { number: 1, result: { outcome: 'done', after: { path: '/studio' } } },
+        { number: 2, result: { outcome: 'done', kept: ['button.png'] } },
+        { number: 3, result: { outcome: 'done', made: { job: '9' } } },
+      ],
+      readings: ['sheet' + i],
+    }
+    run.attempts.push(trace)
+    run.readings.push({
+      ...promise, id: 'sheet' + i, attempt: { id, purpose }, build, state: 'read', value, person: 'Rae',
+      place: '/studio', record: 'Print 9', field: ['Ink'], kept: ['sheet.csv', 'proof.png'],
+    })
+    for (const name of ['sheet.csv', 'proof.png', 'button.png']) {
+      run.files.push({ path: 'files/' + id + '/' + name, hash: hash(String(i)) })
+    }
+  }
+  run.cases.push({
+    ...promise, answer: 'broken', title, failed: 2, tried: 2, old: false, missing: ['Violet'], tooMuch: [],
+    restsOn: ['sheet1', 'sheet2'], before: ['sheet0', 'sheet3'], picture: 'files/trial1/proof.png',
+    failing: { ...run.builds.after },
+  })
+  run.answer = 'broken'
+  return run
+}
+
+function roundTrip(run: Run, earlier?: Run) {
+  const saved = JSON.stringify(run)
+  expect(parseRun(saved, earlier)).toStrictEqual(run)
+}
+
+function rejects(run: Run, path: string) {
+  const result = Run.safeParse(run)
+  expect(result.success).toBe(false)
+  expect(explain(result.error!)).toContain(path)
+}
+
+test('same names and values in concurrent attempts still point to distinct observations', () => {
+  const run = replay()
+  run.readings = run.readings.toReversed()
+  run.attempts = run.attempts.toReversed()
+  roundTrip(run)
+  expect(() => parseRun(JSON.stringify(run).replace('"id":"12"', '"id":"1","id":"12"'))).toThrow('Duplicate key')
+})
+
+test('a stop has the probe and diagnostic output instead of a screenshot', () => {
+  const run = empty()
+  const attempt = { id: 'probe', purpose: 'start' } as const
+  run.probes = [{
+    attempt, build: 'before', stop: {
+      id: 'halt', attempt, build: 'before', stage: 'start', command: ['node', 'studio.js'],
+      exitCode: 1, cause: 'app', lastLines: ['Missing palette'],
+    },
+  }]
+  run.startup = {
+    answer: 'could not check', title: 'The studio did not start', reason: 'does not start', restsOn: ['halt'],
+    details: 'The palette is missing.', remedy: 'Install the palette.',
+  }
+  roundTrip(run)
+  run.probes[0]!.stop!.build = 'after'
+  rejects(run, 'probes[0].stop.build')
+  run.probes[0]!.stop!.build = 'before'
+  run.startup.restsOn = ['missing']
+  rejects(run, 'startup.restsOn[0]')
+})
+
+test('a new accessibility warning points to the measured node, the image and the old page', () => {
+  const run = replay()
+  const scan = { as: 'Rae', path: '/studio', step: 2, state: 'complete' } as const
+  const node = { rule: 'contrast', target: ['.caption'], text: 'Sample', actual: 2.2, required: 4.5 }
+  run.attempts[0]!.steps[1]!.result.scan = { ...scan, id: 'light', violations: [] }
+  run.attempts[1]!.steps[1]!.result.scan = { ...scan, id: 'pale', violations: [node] }
+  run.warnings = [{ scan: 'pale', violation: 0, before: 'light', picture: 'files/trial1/button.png' }]
+  roundTrip(run)
+  run.warnings[0]!.violation = 1
+  rejects(run, 'warnings[0].violation')
+  run.warnings[0]!.before = 'pale'
+  rejects(run, 'warnings[0].before')
+  run.attempts[0]!.steps[1]!.result.scan.step = 3
+  rejects(run, 'attempts[0].steps[1].result.scan.step')
+})
+
+test('an interrupted repair retains a partial prefix and the actual failing revision of this check', () => {
+  const original = replay()
+  const run = replay()
+  const failing = { hash: original.builds.after.hash, folder: 'builds/failing/' + original.builds.after.hash }
+  run.id = '13'
+  run.earlier = 'runs/12'
+  run.builds.after.hash = hash('c')
+  run.fix = ''
+  run.answer = 'could not check'
+  run.stop = 'stopped'
+  run.attempts = [{ id: 'new', purpose: 'first', build: 'after', expectation, eligible: false,
+    steps: [{ number: 1, result: { outcome: 'done' } }], readings: [], reason: 'stopped' }]
+  run.readings = []
+  run.files = []
+  run.cases = [{
+    ...promise, answer: 'could not check', reason: 'stopped', details: 'Stopped before printing.', restsOn: [],
+    previous: { run: '12', answer: 'broken', actual: ['Blue'] }, failing,
+  }]
+  run.gaps = [{ expectation, reason: 'stopped', details: 'Printing was interrupted.', remedy: 'Retry.', untried: ['Print'] }]
+  roundTrip(run)
+  roundTrip(run, original)
+  const next = structuredClone(run)
+  next.id = '14'
+  next.earlier = 'runs/13'
+  next.cases[0]!.previous = { run: '13', answer: 'could not check', failing: failing.hash }
+  roundTrip(next, run)
+  run.cases[0]!.failing = { hash: hash('d'), folder: 'builds/failing/' + hash('d') }
+  expect(() => parseRun(JSON.stringify(run), original)).toThrow('failing')
+  run.cases[0]!.failing = run.builds.after
+  rejects(run, 'cases[0].failing')
+})
+
+test('omitting an action keeps the original step numbers, and controls stay separate from retries', () => {
+  const run = replay()
+  const attempt = { id: 'trial2', purpose: 'control', control: 'without the deciding step' } as const
+  const control = run.attempts[2]!
+  Object.assign(control, attempt)
+  control.steps.splice(1, 1)
+  run.readings[2]!.attempt = attempt
+  const current = run.readings[1]!
+  if (current.state === 'read') current.value = '["Blue","Violet"]'
+  run.cases = [{ ...promise, title, answer: 'works', failed: 0, tried: 1, restsOn: ['sheet1', 'sheet2'], before: ['sheet0'] }]
+  run.answer = 'could not check'
+  roundTrip(run)
+  control.steps[1]!.number = 2
+  rejects(run, 'attempts[2].steps[1].number')
+})
+
+test('validation and coverage can cite a visit without converting it to a retry', () => {
+  const run = replay()
+  const attempt = { id: 'visit', purpose: 'look' } as const
+  const reading: Reading = { ...run.readings[1]!, id: 'looked', attempt, kept: [] }
+  run.readings.push(reading)
+  run.attempts.push({
+    ...attempt, build: 'after', readings: ['looked'],
+    steps: [{ number: 1, step: { do: 'open', as: 'Rae', path: '/studio' }, result: { outcome: 'done' } }],
+    looks: [{ id: 'available', as: 'Rae', step: 1, result: { path: '/studio', text: 'Print in any colour.', notLoaded: [] } }],
+  })
+  run.expectations[0]!.sources.push({ from: 'page', build: 'after', observation: 'available', words: 'Print in any colour.' })
+  run.validations = [{
+    version: 1, ...promise, build: 'after', word: 'real', old: false, because: 'Only blue printed.',
+    shown: ['sheet1', 'sheet0', 'looked'], proof: { readings: ['looked'] },
+  }]
+  run.coverage = { diffRead: true, irrelevant: false, gaps: [], covered: [{ expectation, restsOn: ['looked'] }] }
+  roundTrip(run)
+  run.validations[0]!.proof = { readings: ['sheet1'] }
+  rejects(run, 'validations[0].proof.readings[0]')
+  run.validations[0]!.proof = { readings: ['looked'] }
+  run.validations[0]!.shown = ['sheet1']
+  rejects(run, 'validations[0].proof.readings[0]')
+  run.cases[0]!.restsOn = ['sheet1', 'looked']
+  rejects(run, 'cases[0].restsOn[1]')
+})
+
+test('a runtime failure can stop a trace before the final reading', () => {
+  const run = replay()
+  run.expectations[0]!.basis = 'crash'
+  for (const i of [1, 2]) {
+    const trace = run.attempts[i]!
+    trace.steps.pop()
+    trace.failures = [{ id: 'crash' + i, step: 2, kind: 'response', status: 503, place: '/print', details: 'Service unavailable' }]
+    trace.readings = []
+  }
+  run.readings.splice(1, 2)
+  run.cases[0]!.restsOn = ['crash1', 'crash2']
+  run.cases[0]!.picture = 'files/trial2/button.png'
+  roundTrip(run)
+  const failure = run.attempts[1]!.failures![0]!
+  expect(Failure.safeParse({ ...failure, status: 409 }).success).toBe(false)
+  run.attempts[1]!.failures = [{ id: failure.id, step: 2, kind: 'network', details: 'Offline.' }]
+  rejects(run, 'cases[0].restsOn[0]')
+})
+
+test('progress and versioned events preserve the exact payload and identify unknown fields', () => {
+  const progress: Progress[] = [
+    { kind: 'ready', elapsedMs: 20 }, { kind: 'promises', count: 1, elapsedMs: 21 },
+    { kind: 'checking', title, elapsedMs: 40 }, { kind: 'broken', title, elapsedMs: 82 },
+    { kind: 'done', elapsedMs: 90 },
+  ]
+  for (const [i, value] of progress.entries()) {
+    const event = { version: 1, sequence: i + 1, kind: 'progress', progress: value }
+    expect(Event.parse(event)).toEqual(event)
+    expect(() => Event.parse({ ...event, version: 2 })).toThrow('version')
+    expect(() => Event.parse({ ...event, progress: { ...value, remaning: 3 } })).toThrow('remaning')
+  }
+  const event = { version: 1, sequence: 1, kind: 'reading', reading: replay().readings[0] }
+  expect(Event.parse(event)).toEqual(event)
+  expect(() => Event.parse({ ...event, sequence: 0 })).toThrow('sequence')
+})
+
+test('next lists parallel work and questions, with no attempt for an empty reading', () => {
+  const next = [
+    { purpose: 'before', build: 'before' }, { purpose: 'again', build: 'after' },
+    { purpose: 'control', build: 'after', control: 'as another person' },
+    { purpose: 'control', build: 'after', control: 'with another step' },
+    { purpose: 'control', build: 'failing', control: 'on the failing build' },
+    { ask: 'second look' }, { ask: 'another recording' }, { ask: 'full recording' },
+  ]
+  expect(Next.parse(next)).toEqual(next)
+  for (const invalid of [
+    { purpose: 'control', build: 'after' }, { purpose: 'first', build: 'before' },
+    { purpose: 'control', build: 'after', control: 'on the failing build' },
+    { purpose: 'control', build: 'after', control: 'on an empty reading' }, { ask: 'works' },
+  ]) expect(Next.safeParse([invalid]).success).toBe(false)
+})
+
+const corruptions: [string, (run: Run) => void][] = [
+  ['expectations[1].id', r => r.expectations.push(r.expectations[0]!)],
+  ['expectations[0].sources[1].observation', r => r.expectations[0]!.sources.push({ from: 'page', build: 'after', observation: 'sheet0', words: 'old' })],
+  ['recordings[0].expectation', r => r.recordings[0]!.expectation = 'absent'],
+  ['recordings[1].checks[0].id', r => r.recordings.push(r.recordings[0]!)],
+  ['attempts[2].id', r => r.attempts[2]!.id = 'trial1'],
+  ['attempts[1].steps[1].number', r => r.attempts[1]!.steps[1]!.number = 1],
+  ['attempts[1].steps[0].step', r => r.attempts[1]!.steps[0]!.step = { do: 'open', as: 'Rae', path: '/elsewhere' }],
+  ['attempts[1].steps[2].result.made', r => r.attempts[1]!.steps[2]!.result = { outcome: 'done', made: { other: '9' } }],
+  ['attempts[1].steps[1].result.kept[0]', r => r.files.splice(5, 1)],
+  ['attempts[0].readings[0]', r => r.attempts[0]!.readings[0] = 'unknown'],
+  ['readings[1].id', r => r.readings[1]!.id = 'sheet0'],
+  ['readings[1].attempt', r => r.readings[1]!.attempt = r.readings[2]!.attempt],
+  ['readings[1].attempt', r => r.attempts[1]!.readings = []],
+  ['readings[1].build', r => r.readings[1]!.build = 'before'],
+  ['readings[1].person', r => r.readings[1]!.person = 'visitor'],
+  ['readings[1].check', r => r.readings[1]!.check = 'invented'],
+  ['readings[1].step', r => r.readings[1]!.step = 5],
+  ['readings[1].kept[0]', r => r.files.splice(3, 1)],
+  ['readings[1].kept[0]', r => r.readings[1]!.kept = ['../trial2/sheet.csv']],
+  ['files[1].path', r => r.files[1]!.path = '/tmp/proof.png'],
+  ['files[1].path', r => r.files[1]!.path = 'files/../proof.png'],
+  ['files[1].path', r => r.files[1]!.path = r.files[0]!.path],
+  ['files[1].hash', r => r.files[1]!.hash = '50'],
+  ['cases[0].picture', r => r.cases[0]!.picture = 'files/trial0/proof.png'],
+  ['cases[0].picture', r => r.cases[0]!.picture = 'files/trial1/sheet.csv'],
+  ['cases[0].before[0]', r => r.cases[0]!.before = ['sheet1']],
+  ['cases[0].restsOn[1]', r => r.cases[0]!.restsOn[1] = 'unknown'],
+  ['cases[0].restsOn[1]', r => r.attempts[2]!.eligible = false],
+  ['cases[0].restsOn[1]', r => r.attempts[2]!.steps.pop()],
+  ['cases[0].restsOn[1]', r => r.attempts[2]!.steps[2]!.result = { outcome: 'not sent', because: 'Covered' }],
+  ['cases[0].failed', r => r.cases[0]!.failed = 3],
+  ['cases[0].failing', r => r.cases[0]!.failing = r.builds.before],
+  ['cases[0].failing', r => r.cases[0]!.failing!.hash = hash('e')],
+  ['answer', r => r.cases = []],
+  ['builds.after.folder', r => Object.assign(r.builds.after, { folder: '../other' })],
+  ['seed.path', r => Object.assign(r.seed!, { path: 'builds/seed.tar' })],
+  ['attempts[0].steps[0].result.after', r => Object.assign(r.attempts[0]!.steps[0]!.result.after!, { stauts: 200 })],
+]
+
+test.each(corruptions)('a broken reference names %s', (path, corrupt) => {
+  const run = replay()
+  corrupt(run)
+  rejects(run, path)
+})

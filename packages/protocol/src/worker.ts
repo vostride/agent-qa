@@ -76,9 +76,10 @@ const effect = {
   blockedBy: text.optional(),
 }
 const made = z.record(Id, text).refine(values => Object.keys(values).length === 1, 'Expected exactly one new key')
+const form = z.strictObject({ path: AppPath, button: text, outcome: z.enum(['accepted', 'refused']) })
 
 export const StepResult = z.discriminatedUnion('outcome', [
-  z.strictObject({ ...effect, outcome: z.literal('done'), made: made.optional() }),
+  z.strictObject({ ...effect, outcome: z.literal('done'), made: made.optional(), form: form.optional() }),
   z.strictObject({ ...effect, outcome: z.enum(['not sent', 'unknown']), because: text }),
 ])
 export type StepResult = z.infer<typeof StepResult>
