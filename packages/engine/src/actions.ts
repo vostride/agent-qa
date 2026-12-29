@@ -3,7 +3,7 @@ import type { StepResult } from '@vostride/protocol/worker'
 import type { Dialog, Download, ElementHandle, Page } from 'playwright-core'
 import { activity } from './activity.ts'
 import { tabFor, type Look, type PageNode, type Person } from './context.ts'
-import { all, control } from './controls.ts'
+import { all, control, covered } from './controls.ts'
 import { boxes } from './look.ts'
 import { focused, scrollPage, scrollPosition, watchForm } from './page/input.ts'
 
@@ -76,8 +76,7 @@ async function submission(tab: Tab, view: Look, element: ElementHandle<Element>,
   }
 }
 
-async function send(tab: Tab, step: BrowserStep | FileStep, element?: ElementHandle<Element>, option?: number) {
-  const { page, signal } = tab
+async function send(page: Page, signal: AbortSignal, step: BrowserStep | FileStep, element?: ElementHandle<Element>, option?: number) {
   signal.throwIfAborted()
   switch (step.do) {
     case 'back': return page.goBack({ signal })
@@ -128,9 +127,15 @@ async function perform(person: Person, step: BrowserStep | FileStep): Promise<Ob
     }
 
     sent = true
-    await send(tab, step, element, binding?.option)
+    const stopped = binding?.stopped
+    try {
+      await send(page, stopped ? AbortSignal.any([signal, stopped]) : signal, step, element, binding?.option)
+    } catch (error) {
+      if (!stopped?.aborted) throw error
+    }
+    if (stopped?.aborted) return { outcome: 'not sent', ...covered(stopped.reason) }
     const guard = binding?.guard
-    if (guard && step.do !== 'type' && await ifPresent(guard.evaluate(state => state.stale()))) {
+    if (guard && await ifPresent(guard.evaluate(state => state.stale()))) {
       return { outcome: 'not sent', because: 'The control or its record changed before the action.' }
     }
     await network.settle()

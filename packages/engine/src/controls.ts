@@ -1,9 +1,9 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { Step } from '@vostride/protocol/cases'
-import type { ElementHandle, Page } from 'playwright-core'
+import type { ElementHandle, JSHandle, Page } from 'playwright-core'
 import { tabFor, type Look, type PageNode, type Person } from './context.ts'
 import { boxes } from './look.ts'
-import { atBox, coveredBy, guardBinding, optionFor, saveScroll } from './page/controls.ts'
+import { atBox, guardBinding, obstruction, optionFor, saveScroll } from './page/controls.ts'
 
 type Action = Extract<Step, { role: string }>
 type Role = Parameters<Page['getByRole']>[0]
@@ -48,18 +48,22 @@ function already(node: PageNode, step: Action | PageNode) {
   if (step.do === 'uncheck' && node.checked === false) return 'The control is already unchecked.'
 }
 
-async function reachable(element: ElementRef, signal: AbortSignal, trial: boolean) {
+export function covered(blockedBy: string) {
+  return { because: 'The control is covered by ' + blockedBy + '.', blockedBy }
+}
+
+async function reachable(element: ElementRef, cover: JSHandle<ReturnType<typeof obstruction>>, signal: AbortSignal, trial: boolean) {
   if (!(await element.isEnabled())) return { because: 'The control is disabled.' }
-  const cover = await element.evaluate(coveredBy)
-  if (cover) return { because: 'The control is covered by ' + cover + '.', blockedBy: cover }
+  const blockedBy = await cover.evaluate(read => read())
+  if (blockedBy) return covered(blockedBy)
   try {
     // Even a trial click moves the pointer and can fire the app's hover handlers.
     if (trial) await element.scrollIntoViewIfNeeded({ timeout: 700, signal })
     else await element.hover({ timeout: 700, signal })
   } catch {
     signal.throwIfAborted()
-    const blockedBy = await element.evaluate(coveredBy)
-    if (blockedBy) return { because: 'The control is covered by ' + blockedBy + '.', blockedBy }
+    const blockedBy = await cover.evaluate(read => read())
+    if (blockedBy) return covered(blockedBy)
     return { because: 'The control could not be reached.' }
   }
 }
@@ -72,7 +76,8 @@ export async function clickable(person: Person, node: PageNode, tab?: string) {
   if (!element) throw new Error('The control changed while reading it.')
   const saved = handles.use(await element.evaluateHandle(saveScroll))
   handles.defer(async () => { await saved.evaluate(restore => restore()) })
-  const problem = await reachable(element, signal, true)
+  const cover = handles.use(await element.evaluateHandle(obstruction))
+  const problem = await reachable(element, cover, signal, true)
   const view = await person.look(tab)
   const box = await element.evaluate(node => {
     const { x, y, width, height } = node.getBoundingClientRect()
@@ -81,7 +86,7 @@ export async function clickable(person: Person, node: PageNode, tab?: string) {
   if (!all(view.tree).some(current => same(current, node) && boxes.get(current) === box)) {
     throw new Error('The control changed while reading it.')
   }
-  const blockedBy = problem?.blockedBy ?? await element.evaluate(coveredBy)
+  const blockedBy = problem && 'blockedBy' in problem ? problem.blockedBy : await cover.evaluate(read => read())
   if (problem || blockedBy || !(await element.isVisible())) return { clickable: false, blockedBy }
   return { clickable: true }
 }
@@ -99,11 +104,12 @@ export async function control(person: Person, tab: string | undefined, before: L
   const { page, signal } = await tabFor(person, tab)
   const element = await pin(page, node, handles)
   if (!element) return changed
-  const problem = await reachable(element, signal, false)
+  const cover = handles.use(await element.evaluateHandle(obstruction))
+  const problem = await reachable(element, cover, signal, false)
   if (problem) return problem
 
   // Scrolling and hovering can reveal a cover, change a heading or put another row in this one's place.
-  const guard = handles.use(await element.evaluateHandle(guardBinding))
+  const guard = handles.use(await element.evaluateHandle(guardBinding, cover))
   handles.defer(async () => {
     try {
       await guard.evaluate(state => state.stop())
@@ -116,8 +122,8 @@ export async function control(person: Person, tab: string | undefined, before: L
   if (before.path !== view.path || fresh.length !== 1 || !same(node, fresh[0]!)) return changed
   const current = await pin(page, fresh[0]!, handles)
   if (!current || !(await current.evaluate((now, first) => now === first && now.isConnected, element))) return changed
-  const blockedBy = await element.evaluate(coveredBy)
-  if (blockedBy) return { because: 'The control is covered by ' + blockedBy + '.', blockedBy }
+  const blockedBy = await cover.evaluate(read => read())
+  if (blockedBy) return covered(blockedBy)
   const achieved = already(fresh[0]!, target)
   if (achieved) return { because: achieved }
   if (fresh[0]!.disabled) return { because: 'The control is disabled.' }
@@ -128,10 +134,18 @@ export async function control(person: Person, tab: string | undefined, before: L
       if (option.because) return { because: option.because }
       return { element, option: option.index }
     }
-    if (target.do === 'type' && !(await element.isEditable())) return { because: 'The field is not editable.' }
+    if (target.do === 'type') {
+      if (!(await element.isEditable())) return { because: 'The field is not editable.' }
+      return { element }
+    }
     if ((target.do === 'check' || target.do === 'uncheck') && node.checked === undefined) {
       return { because: 'The control cannot be checked.' }
     }
   }
-  return { element, guard, view }
+  // Playwright waits for a cover to disappear and then tries clicking again. Stop at the first cover.
+  const stopped = new AbortController()
+  void guard.evaluate(state => state.covered).then(name => {
+    if (name) stopped.abort(name)
+  }, () => {}) // A navigation removes the observer.
+  return { element, guard, view, stopped: stopped.signal }
 }

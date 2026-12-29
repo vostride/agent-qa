@@ -24,12 +24,22 @@ export function saveScroll(element: Element) {
 
 // Even on a pinned element, the last pointer move can change what row it acts on.
 // Observe from before the final reading until the first actual input reaches the page.
-export function guardBinding(element: Element) {
+export function guardBinding(element: Element, coveredBy: ReturnType<typeof obstruction>) {
   const entry = element.closest('li, tr, article, [role="listitem"], [role="row"], [role="article"], [role="treeitem"]') ?? element
   const heading = 'h1, h2, h3, h4, h5, h6, [role="heading"]'
   let changed = false
+  const { promise, resolve } = Promise.withResolvers<string | undefined>()
+  function checkCover() {
+    const cover = coveredBy()
+    if (cover) {
+      changed = true
+      resolve(cover)
+    }
+  }
   function check(records: MutationRecord[]) {
-    for (const { target, addedNodes, removedNodes } of records) {
+    if (records.length) checkCover()
+    for (const { target, addedNodes, removedNodes, attributeName } of records) {
+      if (attributeName === 'style' || attributeName === 'class') continue
       const parent = target instanceof Element ? target : target.parentElement
       if (entry.contains(target) || target.contains(element) || parent?.closest(heading) ||
         [...addedNodes, ...removedNodes].some(node => node instanceof Element && (node.matches(heading) || node.querySelector(heading)))) {
@@ -39,13 +49,16 @@ export function guardBinding(element: Element) {
   }
   const watcher = new MutationObserver(check)
   const options = { childList: true, subtree: true, characterData: true,
-    attributeFilter: ['aria-label', 'aria-labelledby', 'aria-level', 'role', 'href', 'action', 'formaction', 'disabled', 'hidden'] }
+    attributeFilter: ['aria-label', 'aria-labelledby', 'aria-level', 'role', 'href', 'action', 'formaction', 'disabled', 'hidden',
+      'style', 'class'] }
   watcher.observe(document, options)
   const root = element.getRootNode()
   if (root !== document) watcher.observe(root, options)
   const events = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']
   function stop() {
+    resolve(undefined)
     watcher.disconnect()
+    globalThis.removeEventListener('mousemove', checkCover)
     for (const event of events) globalThis.removeEventListener(event, guard, true)
   }
   function stale() {
@@ -59,31 +72,34 @@ export function guardBinding(element: Element) {
     event.stopImmediatePropagation()
   }
   for (const event of events) globalThis.addEventListener(event, guard, true)
-  return { stale, stop }
+  globalThis.addEventListener('mousemove', checkCover)
+  return { stale, stop, covered: promise }
 }
 
-export function coveredBy(element: Element) {
-  for (const rect of element.getClientRects()) {
-    const left = Math.max(rect.left, 0)
-    const top = Math.max(rect.top, 0)
-    const right = Math.min(rect.right, innerWidth)
-    const bottom = Math.min(rect.bottom, innerHeight)
-    if (left >= right || top >= bottom) continue
-    const x = (left + right) / 2
-    const y = (top + bottom) / 2
-    let hit = document.elementFromPoint(x, y)
-    while (hit?.shadowRoot) {
-      const child = hit.shadowRoot.elementFromPoint(x, y)
-      if (!child || child === hit) break
-      hit = child
+export function obstruction(element: Element) {
+  return function coveredBy() {
+    for (const rect of element.getClientRects()) {
+      const left = Math.max(rect.left, 0)
+      const top = Math.max(rect.top, 0)
+      const right = Math.min(rect.right, innerWidth)
+      const bottom = Math.min(rect.bottom, innerHeight)
+      if (left >= right || top >= bottom) continue
+      const x = (left + right) / 2
+      const y = (top + bottom) / 2
+      let hit = document.elementFromPoint(x, y)
+      while (hit?.shadowRoot) {
+        const child = hit.shadowRoot.elementFromPoint(x, y)
+        if (!child || child === hit) break
+        hit = child
+      }
+      if (!hit) return
+      for (let node: Node | null = hit; node; node = node instanceof ShadowRoot ? node.host : node.parentNode) {
+        if (node === element) return
+      }
+      const name = hit.ariaLabel || (hit instanceof HTMLElement ? hit.innerText : '')
+      const kind = hit.role || hit.localName
+      return name.trim() ? kind + ' “' + name.trim().replaceAll(/\s+/g, ' ').slice(0, 100) + '”' : kind
     }
-    if (!hit) return
-    for (let node: Node | null = hit; node; node = node instanceof ShadowRoot ? node.host : node.parentNode) {
-      if (node === element) return
-    }
-    const name = hit.ariaLabel || (hit instanceof HTMLElement ? hit.innerText : '')
-    const kind = hit.role || hit.localName
-    return name.trim() ? kind + ' “' + name.trim().replaceAll(/\s+/g, ' ').slice(0, 100) + '”' : kind
   }
 }
 

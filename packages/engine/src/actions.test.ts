@@ -521,3 +521,26 @@ test.each([true, false])('a redirect preserving the POST can still end in refusa
     after: { path: '/seats', status: 409 }, form: { path: '/book', button: 'Reserve', outcome: 'refused' },
   })
 })
+
+test.each([false, true])('a cover on the last mouse move prevents dispatch even if it clears (%s)', async clears => {
+  await using app = await site((_path, response) => response.end(`
+    <button onclick="this.textContent='Sent'">Reserve</button>
+    <aside hidden role="alert" style="position:fixed;inset:0;background:white">Loading</aside>
+    <script>
+      const cover = document.querySelector('aside')
+      let moves = 0
+      document.onmousemove = () => {
+        if (++moves === 2) {
+          cover.hidden = false
+          if (${clears}) setTimeout(() => cover.hidden = true, 200)
+        }
+      }
+    </script>`))
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const page = await pageFor(client)
+  page.setDefaultTimeout(2000)
+  const { result, view } = await act(client, button)
+  expect(view?.lines).toContain('Reserve')
+  expect(result).toMatchObject({ outcome: 'not sent', blockedBy: 'alert “Loading”' })
+})
