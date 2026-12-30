@@ -382,6 +382,7 @@ test.each([
   ['done', 'finishes another row and writes the same state again', `third.append('ready'); state.textContent = 'ready'`],
   ['done', 'writes the same link again', `link.textContent = 'Fetch'; link.setAttribute('href', '2')`],
   ['done', 'writes the absolute address of the same link', `link.href = link.href`],
+  ['done', 'changes the page address without redirecting the link', `history.replaceState(null, '', '/latest')`],
   ['done', 'writes the same heading again', `heading.outerHTML = heading.outerHTML`],
   ['done', 'adds a row and puts the others in place again', `rows.prepend(document.createElement('tr')); rows.append(third, second)`],
   ['done', 'shows a message and renews a hidden token', `document.body.append('3 is ready'); token.value = 'new'`],
@@ -389,6 +390,7 @@ test.each([
   ['not sent', 'changes two numbers that look the same side by side', `pages.textContent = '11'; prints.textContent = '2'`],
   ['not sent', 'changes the address', `link.setAttribute('href', '/3')`],
   ['not sent', 'changes the base of a relative address', `document.head.insertAdjacentHTML('beforeend', '<base href="/older/">')`],
+  ['not sent', 'redirects a relative link through history', `history.replaceState(null, '', '/older/list')`],
   ['not sent', 'puts another item with the same text into the row', `item.setAttribute('href', '/items/3')`],
   ['not sent', 'changes the address of the form', `form.setAttribute('action', '/others')`],
   ['not sent', 'changes the label of an icon', `icon.setAttribute('alt', 'Private')`],
@@ -752,16 +754,21 @@ test.each([
 })
 
 test.each([
-  '<form id="order" action="/old"></form><button form="order">Reserve</button>',
-  '<form id="order" action="/old"><input type="hidden" name="action" value="save"><button>Reserve</button></form>',
-])('the last pointer move cannot redirect a form submission (%#)', async html => {
+  ['<form id="order" action="/old"></form><button form="order">Reserve</button>', "order.setAttribute('action', '/new')"],
+  ['<form id="order" action="/old"><input type="hidden" name="action" value="save"><button>Reserve</button></form>',
+    "order.setAttribute('action', '/new')"],
+  ['<form method="post" action="save"><button>Reserve</button></form>', "history.replaceState(null, '', '/other/list')"],
+  ['<base href="/fixed/"><form method="post"><button>Reserve</button></form>', "history.replaceState(null, '', '/other')"],
+  ['<base href="/fixed/"><form method="post" action="/old"><button formaction="">Reserve</button></form>',
+    "history.replaceState(null, '', '/other')"],
+])('the last pointer move cannot redirect a form submission (%#)', async (html, change) => {
   const requests: string[] = []
   await using app = await site((path, response) => {
     if (path !== '/') requests.push(path)
     response.end(`${html}<script>
       let moves = 0
       document.onmousemove = () => {
-        if (++moves === 2) order.setAttribute('action', '/new')
+        if (++moves === 2) ${change}
       }
     </script>`)
   })
@@ -823,10 +830,18 @@ test.each([
   expect(requests).toEqual(['/birch'])
 })
 
-test('a button can look different while it is pressed', async () => {
+test.each([
+  '', "state.textContent = 'Ready'", "token.value = 'new'",
+])('a button can look different while it is pressed (%#)', async refresh => {
   await using app = await site((_path, response) => response.end(`
     <style>button:active .up, button:not(:active) .down { display: none }</style>
-    <button onclick="this.textContent = 'Sent'"><span class="up">Reserve</span><span class="down">Reserving</span></button>`))
+    <article><p id="state">Ready</p><input type="hidden" id="token" value="old">
+      <button onclick="this.textContent = 'Sent'"><span class="up">Reserve</span><span class="down">Reserving</span></button>
+    </article>
+    <script>
+      let moves = 0
+      document.onmousemove = () => { if (++moves === 2) { ${refresh} } }
+    </script>`))
   await using client = await person(browser, app.settings)
   await client.open('/')
   const { view } = await done(client, button)

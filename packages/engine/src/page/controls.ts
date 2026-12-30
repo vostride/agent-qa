@@ -33,6 +33,8 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
   function address(node: Element, name: string) {
     const value = node.getAttribute(name)
     if (value === null) return null
+    // An empty form action submits to this document, even with a different <base>.
+    if (name !== 'href' && value === '') return location.href
     link.setAttribute('href', value)
     return link.href
   }
@@ -66,7 +68,7 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
     return JSON.stringify([
       element.matches(':disabled'),
       labels.map(label => label.textContent),
-      form && address(form, 'action'),
+      form && (address(form, 'action') ?? location.href),
       texts.map(node => [
         node.checkVisibility({ visibilityProperty: true }),
         node instanceof HTMLElement ? node.innerText : node.textContent,
@@ -88,10 +90,14 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
     return description
   }
 
+  // History and field values can both change without a DOM mutation.
+  function fieldValues() {
+    return [...roots].flatMap(node => [...node.querySelectorAll<HTMLInputElement>('input, select, textarea')])
+      .map(field => ({ field, value: field.value, checked: field.checked }))
+  }
   const original = binding()
-  // A script can set these without a DOM mutation.
-  const fields = [...roots].flatMap(node => [...node.querySelectorAll<HTMLInputElement>('input, select, textarea')])
-    .map(field => ({ field, value: field.value, checked: field.checked }))
+  let page = location.href
+  let fields = fieldValues()
   let written = false
   let changed = false
   const { promise, resolve } = Promise.withResolvers<string | undefined>()
@@ -112,14 +118,24 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
   function stop() {
     resolve(undefined)
     watcher.disconnect()
-    globalThis.removeEventListener('mousemove', checkCover)
+    globalThis.removeEventListener('mousemove', moved)
     for (const event of events) globalThis.removeEventListener(event, guard, true)
   }
   function stale() {
     if (watcher.takeRecords().length) check()
-    written ||= fields.some(({ field, value, checked }) => field.value !== value || field.checked !== checked)
-    // If nothing was written, the pointer alone has changed how it looks, such as a button while it is pressed.
-    return changed || written && binding() !== original
+    if (changed) return true
+    written ||= page !== location.href || fields.some(({ field, value, checked }) => field.value !== value || field.checked !== checked)
+    if (!written) return false
+    if (binding() !== original) return true
+    written = false
+    page = location.href
+    fields = fieldValues()
+    return false
+  }
+  function moved() {
+    checkCover()
+    // Clear a harmless refresh before :active changes the appearance of a pressed button.
+    stale()
   }
   function guard(event: Event) {
     if (!event.isTrusted) return
@@ -129,7 +145,7 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
     event.stopImmediatePropagation()
   }
   for (const event of events) globalThis.addEventListener(event, guard, true)
-  globalThis.addEventListener('mousemove', checkCover)
+  globalThis.addEventListener('mousemove', moved)
   return { stale, stop, covered: promise, get changed() { return changed } }
 }
 
