@@ -66,21 +66,23 @@ function absent(page: Look, reading: Role | Term): Problem {
   }
   // An entry is itself the target. A control inside an entry requires that entry to be present.
   if (entry) return missing(heading)
-  if (record && !all.some(node => inScope(node, heading, record))) {
+  if (record && !all.some(node => inScope(node, heading, record, true))) {
     return unread('The surrounding record was not found.')
   }
   return missing(record ?? heading)
 }
 
 // The worker can check clickability on these same nodes, including their row, URL and headings.
-export function targets(page: Look, reading: Role): PageNode[] | Problem {
+// One element goes by its nearest heading first. A list, or an absence, also covers the smaller headings below it.
+export function targets(page: Look, reading: Role, below = !!reading.all): PageNode[] | Problem {
   const { heading, record } = reading.in ?? {}
   const found = nodes(page.tree).filter(node => {
     if (node.role !== reading.role || (reading.name !== undefined && node.name !== reading.name)) return false
     // A list entry can have a heading or timestamp beside the paragraph identifying the entry.
-    if (node.role === 'listitem' && record && node.children.some(child => child.text === record)) return inScope(node, heading)
-    return inScope(node, heading, record)
+    if (node.role === 'listitem' && record && node.children.some(child => child.text === record)) return inScope(node, heading, undefined, below)
+    return inScope(node, heading, record, below)
   }).toArray()
+  if (!found.length && !below) return targets(page, reading, true)
   const message = !reading.all && !reading.field && found.length === 1 && !!found[0]!.text
     && (reading.role === 'status' || reading.role === 'alert')
   const problem = pageProblem(page, reading.path, message)
@@ -97,19 +99,19 @@ export function targets(page: Look, reading: Role): PageNode[] | Problem {
   return found
 }
 
-function term(page: Look, reading: Term): Selection {
+function term(page: Look, reading: Term, below = false): Selection {
   const { heading, record } = reading.in ?? {}
   const definitions: string[] = []
   for (const siblings of Iterator.concat([page.tree], nodes(page.tree).map(node => node.children))) {
     for (const [i, node] of siblings.entries()) {
-      if (node.role !== 'term' || node.text !== reading.term || !inScope(node, heading, record)) continue
+      if (node.role !== 'term' || node.text !== reading.term || !inScope(node, heading, record, below)) continue
       const next = siblings[i + 1]
       if (next?.role !== 'definition') return unread('The term has no definition beside it.')
       if (siblings[i + 2]?.role === 'definition') return many
       definitions.push(next.text)
     }
   }
-  if (!definitions.length) return absent(page, reading)
+  if (!definitions.length) return below ? absent(page, reading) : term(page, reading, true)
   return definitions.length === 1 ? read(definitions[0]) : many
 }
 

@@ -35,7 +35,8 @@ export function pageProblem(page: Look, path?: string, message = false) {
   if (nodes(page.tree).some(node => node.role === 'iframe')) return unread('The contents of a frame were not read.')
 }
 
-export function inScope(node: PageNode, heading?: string, record?: string) {
-  return (heading === undefined || node.headings.at(-1) === heading)
-    && (record === undefined || node.record === record || node.headings.slice(0, -1).includes(record))
+export function inScope({ headings, record: entry }: PageNode, heading?: string, record?: string, below = false) {
+  const at = heading === undefined ? -1 : headings.lastIndexOf(heading)
+  return (heading === undefined || headings.at(-1) === heading || (below && at >= 0))
+    && (record === undefined || entry === record || headings.slice(0, at).includes(record))
 }

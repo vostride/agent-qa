@@ -50,6 +50,10 @@ test('a live tab keeps a temporary message, exact controls, values and the lines
   expect(select({ ...reserve, in: here }, first)).toEqual(value('Reserve'))
   expect(select({ as, role: 'button', in: here, all: true }, first)).toEqual(value(['Reserve', 'Reserve two']))
   expect(select({ as, role: 'button', in: { heading: 'Feedback' }, all: true }, first)).toEqual(value([]))
+  const whole = { as, role: 'button', in: { heading: 'Harbour' } }
+  expect(select({ ...whole, all: true }, first)).toEqual(value(['Reserve', 'Reserve', 'Reserve two']))
+  expect(select({ ...whole, name: 'Reserve two' }, first)).toEqual(value('Reserve two'))
+  expect(select({ ...whole, name: 'Reserve' }, first)).toEqual(more)
   expect(select({ ...reserve, name: 'Res', in: here }, first)).toEqual({ state: 'not there', anchor: 'Harbour' })
   expect(select({ ...reserve, in: { ...here, record: 'Other port' } }, first)).toMatchObject(incomplete)
   expect(select({ ...reserve, name: 'Return' }, first)).toEqual({ state: 'not there' })
@@ -133,6 +137,9 @@ test('visible table contents without readable rows never look like an empty list
   const bookings = (record: string) => select({ ...row, in: { heading: 'Bookings', record }, all: true }, view)
   expect(bookings('East')).toMatchObject(incomplete)
   expect(bookings('West')).toEqual(value(['Beach 8']))
+  expect(select({ ...row, in: { heading: 'East' }, all: true }, view)).toMatchObject(incomplete)
+  expect(select({ ...row, in: { heading: 'West' }, all: true }, view)).toEqual(value(['Beach 8']))
+  expect(trips('West')).toMatchObject(incomplete)
 })
 
 test('a table without column headers still needs readable cells to prove absence', async () => {
@@ -200,6 +207,25 @@ test('duplicate or incomplete terms and headings cannot supply a single value', 
   expect(select(price, { ...page, tree: [term, definition, definition] })).toEqual(more)
   expect(select(price, { ...page, tree: [term, heading, definition] })).toMatchObject(incomplete)
   expect(select({ as, lines: true, in: { heading: 'Tours' } }, { ...page, tree: [heading, heading] })).toEqual(more)
+})
+
+test('one element goes by its nearest heading before it is looked for below the smaller ones', () => {
+  const tours = page.tree[0]!
+  const below = ['Tours', 'Evening']
+  const evening = { ...tours, name: 'Evening', text: 'Evening', headings: ['Tours'] }
+  const join = { ...tours, role: 'button', name: 'Join', text: 'Join tonight', headings: below }
+  const price = [{ ...join, role: 'term', text: 'Price' }, { ...join, role: 'definition', text: '14' }]
+  const view = { ...page, tree: [tours, evening, join, ...price] }
+  const nearest = (nodes: Look['tree'], text: string) => nodes.map(node => ({ ...node, text: node.role === 'term' ? node.text : text, headings: ['Tours'] }))
+  const both = { ...view, tree: [...view.tree, ...nearest([join], 'Join all'), ...nearest(price, '20')] }
+  const button: Read = { as, role: 'button', name: 'Join', in: { heading: 'Tours' } }
+  const cost: Read = { as, term: 'Price', in: { heading: 'Tours' } }
+  expect(select(button, view)).toEqual(value('Join tonight'))
+  expect(select(cost, view)).toEqual(value('14'))
+  expect(select(button, both)).toEqual(value('Join all'))
+  expect(select(cost, both)).toEqual(value('20'))
+  expect(select({ ...button, all: true }, both)).toEqual(value(['Join tonight', 'Join all']))
+  expect(select({ ...button, in: { heading: 'Evening', record: 'Tours' } }, both)).toEqual(value('Join tonight'))
 })
 
 test('an empty section under the requested parent anchors absence even without a child node', () => {

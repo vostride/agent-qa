@@ -85,7 +85,7 @@ export function rowProblem(page: Look, scope?: Columns['in']) {
     node.role === 'heading' && (!heading || node.name === heading) && node.headings.includes(record))
   let found = false
   for (const node of nodes(page.tree)) {
-    if (!['table', 'grid', 'treegrid'].includes(node.role) || !inScope(node, heading, parent ? record : undefined)) continue
+    if (!['table', 'grid', 'treegrid'].includes(node.role) || !inScope(node, heading, parent ? record : undefined, true)) continue
     const { problem } = tableRows(node)
     if (problem) return problem
     found = true
