@@ -23,22 +23,51 @@ export function saveScroll(element: Element) {
 }
 
 // Even on a pinned element, the last pointer move can change what row it acts on.
-// Observe from before the final reading until the first actual input reaches the page.
+// Compare it from before the final reading until the first actual input reaches the page.
 export function guardBinding(element: Element, coveredBy: ReturnType<typeof obstruction>) {
-  const entry = element.closest('li, tr, article, [role="listitem"], [role="row"], [role="article"], [role="treeitem"]') ?? element
-  const heading = 'h1, h2, h3, h4, h5, h6, [role="heading"]'
   const root = element.getRootNode() as Document | ShadowRoot
-  // A class can switch visible headings without touching either one. A label may live outside the row.
-  const scope = [element, entry, ...document.querySelectorAll(heading)]
-  if (root !== document) scope.push(...root.querySelectorAll(heading))
-  function names() {
-    return JSON.stringify(scope.map(node => [
-      node.checkVisibility({ visibilityProperty: true }),
-      node instanceof HTMLElement ? node.innerText : node.textContent,
-      node.ariaLabelledByElements?.map(label => label.textContent),
-    ]))
+  const roots = new Set([document, root])
+
+  // Icons, fields and links say more than their visible text.
+  function details(node: Element) {
+    const field = node instanceof HTMLInputElement || node instanceof HTMLSelectElement || node instanceof HTMLTextAreaElement
+    const found = [
+      ...(node.ariaLabelledByElements ?? []).map(label => label.textContent),
+      ...['role', 'aria-label', 'alt', 'href', 'action', 'formaction'].map(name => node.getAttribute(name)),
+      node instanceof SVGSVGElement && node.textContent,
+      // Beside text a title is only a tooltip.
+      !node.textContent.trim() && node.getAttribute('title'),
+      // Many pages write a new token into a hidden field each time.
+      field && node.type !== 'hidden' && node.value,
+      node instanceof HTMLInputElement && node.checked,
+    ].filter(Boolean)
+    return found.length ? [node.checkVisibility({ visibilityProperty: true }), ...found] : []
   }
-  const original = names()
+
+  // A refresh can write the same row again, or add another one. That is no change.
+  function binding() {
+    const entry = element.closest('li, tr, article, [role="listitem"], [role="row"], [role="article"], [role="treeitem"]') ?? element
+    // A class can switch visible headings without touching either one.
+    const headings = [...roots].flatMap(node => [...node.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"]')])
+    const texts = [element, entry, ...headings]
+    // A label may live outside the row.
+    const labels = [...(element as HTMLInputElement).labels ?? []]
+    return JSON.stringify([
+      element.matches(':disabled'),
+      labels.map(label => label.textContent),
+      element.closest('form')?.getAttribute('action'),
+      texts.map(node => [
+        node.checkVisibility({ visibilityProperty: true }),
+        node instanceof HTMLElement ? node.innerText : node.textContent,
+        // The row can move below another heading. Outside its web component the order says nothing.
+        root.contains(node) && node.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ]),
+      texts.flatMap(node => [node, ...node.querySelectorAll('*')]).flatMap(details),
+    ], (_, value) => typeof value === 'string' ? value.replaceAll(/\s+/g, ' ').trim() : value)
+  }
+
+  const original = binding()
+  let written = false
   let changed = false
   const { promise, resolve } = Promise.withResolvers<string | undefined>()
   function checkCover() {
@@ -48,35 +77,24 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
       resolve(cover)
     }
   }
-  function check(records: MutationRecord[]) {
-    if (!records.length) return
+  function check() {
+    written = true
     checkCover()
-    if (names() !== original) changed = true
-    for (const { target, addedNodes, removedNodes, attributeName } of records) {
-      if (attributeName === 'style' || attributeName === 'class') continue
-      const parent = target instanceof Element ? target : target.parentElement
-      if (entry.contains(target) || target.contains(element) || parent?.closest(heading) ||
-        [...addedNodes, ...removedNodes].some(node => node instanceof Element && (node.matches(heading) || node.querySelector(heading)))) {
-        changed = true
-      }
-    }
   }
   const watcher = new MutationObserver(check)
-  const options = { childList: true, subtree: true, characterData: true,
-    attributeFilter: ['aria-label', 'aria-labelledby', 'aria-level', 'role', 'href', 'action', 'formaction', 'disabled', 'hidden',
-      'style', 'class'] }
-  watcher.observe(document, options)
-  if (root !== document) watcher.observe(root, options)
+  for (const node of roots) watcher.observe(node, { childList: true, subtree: true, characterData: true, attributes: true })
   const events = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']
   function stop() {
     resolve(undefined)
     watcher.disconnect()
+    // What changes from here on is an effect of the action.
+    written = false
     globalThis.removeEventListener('mousemove', checkCover)
     for (const event of events) globalThis.removeEventListener(event, guard, true)
   }
   function stale() {
-    check(watcher.takeRecords())
-    return changed
+    if (watcher.takeRecords().length) check()
+    return changed ||= written && binding() !== original
   }
   function guard(event: Event) {
     if (!event.isTrusted) return

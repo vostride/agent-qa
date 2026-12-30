@@ -41,6 +41,18 @@ async function pin(page: Page, node: PageNode, handles: AsyncDisposableStack) {
   return elements[index]
 }
 
+// An update elsewhere can move the control between a reading and the search for it. Then read again.
+async function locate(person: Person, tab: string | undefined, view: Look, target: Action | PageNode, handles: AsyncDisposableStack) {
+  const { page } = await tabFor(person, tab)
+  const limit = AbortSignal.timeout(700)
+  for (;;) {
+    const found = select(view, target)
+    const element = found.length === 1 ? await pin(page, found[0]!, handles) : undefined
+    if (element || found.length !== 1 || limit.aborted) return { view, found, element }
+    view = await person.look(tab)
+  }
+}
+
 function already(node: PageNode, step: Action | PageNode) {
   if (!('do' in step)) return
   if (step.do === 'type' && node.value === step.text) return 'The field already has that value.'
@@ -93,7 +105,7 @@ export async function clickable(person: Person, node: PageNode, tab?: string) {
 
 export async function control(person: Person, tab: string | undefined, before: Look, target: Action | PageNode,
   handles: AsyncDisposableStack) {
-  const found = select(before, target)
+  const { found, element } = await locate(person, tab, before, target, handles)
   const what = target.role + ' “' + target.name + '”'
   if (!found.length) return { because: 'There is no matching ' + what + '.' }
   if (found.length > 1) return { because: 'More than one ' + what + ' matches.' }
@@ -101,9 +113,8 @@ export async function control(person: Person, tab: string | undefined, before: L
   const reason = already(node, target)
   if (reason) return { because: reason }
   const changed = { because: 'The control or its record changed before the action.' }
-  const { page, signal } = await tabFor(person, tab)
-  const element = await pin(page, node, handles)
   if (!element) return changed
+  const { signal } = await tabFor(person, tab)
   const cover = handles.use(await element.evaluateHandle(obstruction))
   const problem = await reachable(element, cover, signal, false)
   if (problem) return problem
@@ -117,10 +128,8 @@ export async function control(person: Person, tab: string | undefined, before: L
       // Navigation already removed the listener.
     }
   })
-  const view = await person.look(tab)
-  const fresh = select(view, target)
+  const { view, found: fresh, element: current } = await locate(person, tab, await person.look(tab), target, handles)
   if (before.path !== view.path || fresh.length !== 1 || !same(node, fresh[0]!)) return changed
-  const current = await pin(page, fresh[0]!, handles)
   if (!current || !(await current.evaluate((now, first) => now === first && now.isConnected, element))) return changed
   const blockedBy = await cover.evaluate(read => read())
   if (blockedBy) return covered(blockedBy)

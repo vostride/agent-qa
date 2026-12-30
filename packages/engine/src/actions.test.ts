@@ -325,6 +325,54 @@ test.each([true, false])('save the complete delayed file from one exact row with
   expect(requested).toEqual(['/2'])
 })
 
+test.each([
+  ['done', 'finishes another row and writes the same state again', `third.append('ready'); state.textContent = 'ready'`],
+  ['done', 'writes the same link again', `link.textContent = 'Fetch'; link.setAttribute('href', '/2')`],
+  ['done', 'writes the same heading again', `heading.outerHTML = heading.outerHTML`],
+  ['done', 'adds a row and puts the others in place again', `rows.prepend(document.createElement('tr')); rows.append(third, second)`],
+  ['done', 'shows a message and renews a hidden token', `document.body.append('3 is ready'); token.value = 'new'`],
+  ['not sent', 'changes the state', `state.textContent = 'withdrawn'`],
+  ['not sent', 'changes two numbers that look the same side by side', `pages.textContent = '11'; prints.textContent = '2'`],
+  ['not sent', 'changes the address', `link.setAttribute('href', '/3')`],
+  ['not sent', 'puts another item with the same text into the row', `item.setAttribute('href', '/items/3')`],
+  ['not sent', 'changes the address of the form', `form.setAttribute('action', '/others')`],
+  ['not sent', 'changes the label of an icon', `icon.setAttribute('alt', 'Private')`],
+  ['not sent', 'shows another icon', `second.classList.add('private')`],
+  ['not sent', 'changes the title of a picture', `picture.querySelector('title').textContent = 'Damaged'`],
+  ['not sent', 'changes a field', `amount.value = '7'; state.textContent = 'ready'`],
+  ['not sent', 'puts the row below another heading', `older.append(second)`],
+])('a click is %s if the page %s on the last pointer move', async (outcome, _name, change) => {
+  const requested: string[] = []
+  await using app = await site((path, response) => {
+    if (path !== '/') {
+      requested.push(path)
+      return response.writeHead(200, { 'Content-Disposition': 'attachment; filename="copy.txt"' }).end('Copy ' + path)
+    }
+    response.end(`<style>.private .public, .secret { display: none } .private .secret { display: inline }</style>
+      <h1 id="heading">Copies</h1><form id="form" action="/all"><table>
+        <thead><tr><th>Item<th>Seen by<th>State<th>Pages<th>Prints<th>Amount<th>File</thead>
+        <tbody id="rows"><tr id="third"><td>3
+          <tr id="second"><td><a id="item" href="/items/2">Fern</a>
+            <td><img id="icon" class="public" alt="Public"><img class="secret" alt="Staff"><svg id="picture" role="img"><title>Intact</title></svg>
+            <td id="state">ready<td id="pages">1<td id="prints">12
+            <td><input id="amount" aria-label="Amount" value="1"><input type="hidden" id="token" value="old">
+            <td><a id="link" href="/2">Fetch</a></table></form>
+      <h1>Older</h1><table><tbody id="older"></table>
+      <script>
+        let moves = 0
+        document.onmousemove = () => {
+          if (++moves === 2) { ${change} }
+        }
+      </script>`)
+  })
+  await using folder = await mkdtempDisposable(join(tmpdir(), 'collection-'))
+  await using client = await person(browser, app.settings)
+  const link = find(await client.open('/'), 'link', 'Fetch')
+  const { result } = await file(client, link, join(folder.path, 'copy.txt'))
+  expect(result.outcome).toBe(outcome)
+  expect(requested).toEqual(outcome === 'done' ? ['/2'] : [])
+})
+
 test('a file deadline cancels the transfer even while another request is pending', async () => {
   let closed = false
   await using app = await site((path, response) => {
@@ -568,6 +616,24 @@ test('a heading that changes while the final snapshot is being read prevents dis
   expect(view?.text).toContain('Lakes')
 })
 
+test.each([1, 2])('a button that moves down right after reading %s is still clicked', async reading => {
+  await using app = await site((_path, response) => response.end(`
+    <h1>Hills</h1><button onclick="this.textContent='Sent'">Reserve</button>`))
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const page = await pageFor(client)
+  const snapshot = page.ariaSnapshotJSON.bind(page)
+  let count = 0
+  using spy = vi.spyOn(page, 'ariaSnapshotJSON')
+  spy.mockImplementation(async options => {
+    const tree = await snapshot(options)
+    if (++count === reading) await page.getByRole('heading').evaluate(node => node.before('Another visit is ready'))
+    return tree
+  })
+  const { view } = await done(client, button)
+  expect(view.lines).toContain('Sent')
+})
+
 test.each([
   ['<h1>Summer</h1>', "document.querySelector('h1').textContent = 'Autumn'"],
   [`<style>body:not(.later) h1:last-of-type, .later h1:first-of-type { display: none }</style>
@@ -589,6 +655,22 @@ test.each([
   expect(view?.text).toContain('heading "Autumn"')
   expect(view?.text).not.toContain('Sent')
   expect(result.outcome).toBe('not sent')
+})
+
+test('the last pointer move cannot tick a box that now has another label', async () => {
+  await using app = await site((_path, response) => response.end(`
+    <label for="box">Ferns</label><input type="checkbox" id="box">
+    <script>
+      let moves = 0
+      document.onmousemove = () => {
+        if (++moves === 2) document.querySelector('label').textContent = 'Mosses'
+      }
+    </script>`))
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const { result, view } = await act(client, { as, do: 'click', role: 'checkbox', name: 'Ferns' })
+  expect(result.outcome).toBe('not sent')
+  expect(find(view!, 'checkbox', 'Mosses').checked).toBe(false)
 })
 
 test('a heading changed by the action itself is an effect with scripts off', async () => {
