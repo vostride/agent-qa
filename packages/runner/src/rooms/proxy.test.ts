@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { on, once } from 'node:events'
 import { mkdtempDisposable, writeFile } from 'node:fs/promises'
@@ -9,6 +8,7 @@ import { join } from 'node:path'
 import { buffer, text } from 'node:stream/consumers'
 import { setTimeout } from 'node:timers/promises'
 import { describe, expect, test } from 'vitest'
+import { docker } from './docker.ts'
 import { launch } from './launch.ts'
 import { connectPeople } from './proxy.ts'
 
@@ -62,7 +62,7 @@ async function open(build: string) {
     signal,
   })
   if ('stop' in app) throw new Error(app.stop.lastLines.join('\n'))
-  const processes = () => Number(execFileSync('docker', ['exec', app.id, 'sh', '-c', 'cat /proc/[0-9]*/comm | grep -c -e node -e MainThread'], { encoding: 'utf8' }))
+  const processes = async () => Number(await docker(['exec', app.id, 'sh', '-c', 'cat /proc/[0-9]*/comm | grep -c -e node -e MainThread']))
   return { ...app, processes, [Symbol.asyncDispose]: app.close }
 }
 
@@ -130,7 +130,7 @@ describe.concurrent('people in their browsers', () => {
     const all = await Promise.all(proxies.map(read))
     expect(all.map((some) => [...new Set(some)])).toEqual([['Notes of old'], ['Notes of old'], ['Notes of new'], ['Notes of new']])
     // The app and one more, for twelve connections
-    expect(old.processes()).toBe(2)
+    expect(await old.processes()).toBe(2)
   })
 
   test('reach nothing else on this computer or outside, also when the app sends them there', async () => {
@@ -179,8 +179,8 @@ describe.concurrent('people in their browsers', () => {
       expect(await Promise.all(everybody.map(({ read }) => read('/')))).toEqual([`Notes of ${next}`, `Notes of ${next}`])
     }
     expect(people.refused).toEqual([])
-    expect(old.processes()).toBe(2)
-    expect(changed.processes()).toBe(1)
+    expect(await old.processes()).toBe(2)
+    expect(await changed.processes()).toBe(1)
   })
 
   test('leave the old app before it is stopped, so that it ends by itself', async () => {
@@ -192,8 +192,8 @@ describe.concurrent('people in their browsers', () => {
     expect(String(await once(news, 'data'))).toBe('hello')
     await Promise.all([expect(once(news, 'end')).rejects.toThrow('aborted'), people.disconnect()])
     await expect(load('/')).rejects.toThrow('Refused with 5')
-    execFileSync('docker', ['stop', '--timeout', '10', old.id], { stdio: 'pipe' })
-    expect(execFileSync('docker', ['inspect', '--format', '{{.State.ExitCode}}', old.id], { encoding: 'utf8' })).toBe('0\n')
+    await docker(['stop', '--timeout', '10', old.id])
+    expect(await docker(['inspect', '--format', '{{.State.ExitCode}}', old.id])).toBe('0')
     await people.switchTo(changed.id)
     expect(await read('/')).toBe('Notes of new')
     expect(people.refused).toEqual([{ person: 'Ada', address: '127.0.0.1:8080', why: 'The app is being replaced' }])
@@ -247,7 +247,7 @@ describe.concurrent('people in their browsers', () => {
     await using people = await connectPeople({ id: app.id, address: app.address, people: ['Ada'], signal })
     const { load, read } = browser(people.proxies.Ada!)
     expect(await read('/')).toBe('Notes of old')
-    execFileSync('docker', ['kill', app.id], { stdio: 'pipe' })
+    await docker(['kill', app.id])
     await expect(load('/')).rejects.toThrow()
     await people.switchTo(app.id)
     await expect(load('/')).rejects.toThrow('Refused with 5')
@@ -261,7 +261,7 @@ describe.concurrent('people in their browsers', () => {
     const { answer } = await browser(people.proxies.Ada!).load('/news')
     if (how !== 'close') run.abort()
     await Promise.all([expect(text(answer)).rejects.toThrow('aborted'), people.close(), people.close()])
-    expect(app.processes()).toBe(1)
+    expect(await app.processes()).toBe(1)
     await expect(dial(people.proxies.Ben!, '127.0.0.1:8080')).rejects.toThrow('ECONNREFUSED')
     if (how !== 'close') await expect(connectPeople({ id: app.id, address: app.address, people: ['Ada'], signal: run.signal })).rejects.toThrow('aborted')
   })
