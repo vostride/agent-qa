@@ -148,7 +148,10 @@ describe.concurrent('pnpm verify', () => {
 
   test('trouble with Docker is never held against the app', async () => {
     await using folder = await notes(starts, starts)
-    const env = await dockerThat(folder.path, 'case "$*" in cp*builds/after*) mkdir "$0.once" 2> /dev/null && { echo "Error response from daemon: too busy" >&2; exit 1; };; esac')
+    const env = await dockerThat(folder.path, `case "$*" in
+      create*vostride.attempt=a2*) touch "$0.$3";;
+      cp*:/app) if [ -f "$0.\${4%:*}" ]; then echo "Error response from daemon: too busy" >&2; exit 1; fi;;
+    esac`)
     const { output, exitCode } = await command(folder.path, env).ended
     expect(exitCode).toBe(2)
     expect(output).toContain('works   Both builds start\n')

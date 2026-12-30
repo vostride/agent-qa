@@ -4,7 +4,7 @@ import type { Attempt, Build, Cause, Recipe, Stop } from '@vostride/protocol/bas
 import type { Seed } from '@vostride/protocol/facts'
 import { plain, redact } from '../plain.ts'
 import { restore, saveSeed, type Data } from './data.ts'
-import { docker, DockerError, remove, spawnDocker, withoutProxies } from './docker.ts'
+import { copyAsRoot, docker, DockerError, remove, spawnDocker, withoutProxies } from './docker.ts'
 import { ownership } from './owner.ts'
 
 const isolation = [
@@ -244,7 +244,7 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
       [image, ...command],
     ].flat())
     signal.throwIfAborted()
-    await docker(['cp', '--quiet', `${folder}/.`, `${id}:/app`], { signal, seconds: 300 })
+    await copyAsRoot(folder, `${id}:/app`, signal)
     if (data) {
       try {
         await restore(data, id, run, signal)

@@ -12,8 +12,8 @@ export class DockerError extends Error {}
 const proxies = ['ALL_PROXY', 'FTP_PROXY', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY'].flatMap((name) => [name, name.toLowerCase()])
 export const withoutProxies = proxies.flatMap((name) => ['--env', name])
 
-export function spawnDocker(args: string[], signal?: AbortSignal, pipe = false) {
-  const child = spawn('docker', args, {
+function start(command: string, args: string[], signal?: AbortSignal, pipe = false) {
+  const child = spawn(command, args, {
     stdio: 'pipe',
     env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !proxies.includes(name))),
     // In a group of its own, or Ctrl+C would end it in the middle of cleaning up
@@ -24,12 +24,14 @@ export function spawnDocker(args: string[], signal?: AbortSignal, pipe = false) 
   return child
 }
 
+export const spawnDocker = (args: string[], signal?: AbortSignal, pipe?: boolean) => start('docker', args, signal, pipe)
+
 type Options = { signal?: AbortSignal; seconds?: number; input?: Readable; receive?: (output: Readable) => Promise<void> }
 
-export async function docker(args: string[], { signal, seconds = 60, input, receive }: Options = {}) {
+async function run(command: string, args: string[], { signal, seconds = 60, input, receive }: Options = {}) {
   const limit = AbortSignal.timeout(seconds * 1000)
   const until = signal ? AbortSignal.any([signal, limit]) : limit
-  const child = spawnDocker(args, until, !!input)
+  const child = start(command, args, until, !!input)
   try {
     const [output, problem, [exitCode], [sent]] = await Promise.all([
       receive ? receive(child.stdout) : text(child.stdout),
@@ -38,17 +40,32 @@ export async function docker(args: string[], { signal, seconds = 60, input, rece
       Promise.allSettled([input && pipeline(input, child.stdin, { signal: until })]),
     ])
     // If Docker stopped reading, only Docker says why
-    if (exitCode !== 0) throw new DockerError(problem.trim() || `docker ${args[0]} ended with exit code ${exitCode}`)
+    if (exitCode !== 0) throw new DockerError(problem.trim() || `${command} ${args[0]} ended with exit code ${exitCode}`)
     if (sent.status === 'rejected') throw sent.reason
     return output ? output.trim() : ''
   } catch (error) {
     if (child.exitCode === null) child.kill()
     signal?.throwIfAborted()
     if (error instanceof DockerError) throw error
-    if (limit.aborted) throw new DockerError(`docker ${args[0]} did not answer within ${seconds} seconds`)
+    if (limit.aborted) throw new DockerError(`${command} ${args[0]} did not answer within ${seconds} seconds`)
     const { code, path } = error as NodeJS.ErrnoException
-    throw new DockerError(code === 'ENOENT' && path === 'docker' ? 'There is no command docker' : String(error), { cause: error })
+    throw new DockerError(code === 'ENOENT' && path === command ? `There is no command ${command}` : String(error), { cause: error })
   }
+}
+
+export const docker = (args: string[], options?: Options) => run('docker', args, options)
+
+// `docker cp` keeps the number of whoever owns a folder here. On most Linux computers that is 1000, like the user in the container,
+// and then an app could change its own code. In this archive root owns everything.
+// A Mac's tar would also pack extended attributes, which Docker refuses, and one more file for each that has any
+const [tar, asRoot] = process.platform === 'darwin'
+  ? ['/usr/bin/tar', ['--uid', '0', '--gid', '0', '--no-mac-metadata', '--no-xattrs']]
+  : ['tar', ['--owner', '0', '--group', '0']]
+
+export async function copyAsRoot(folder: string, to: string, signal: AbortSignal) {
+  const limits = { signal, seconds: 300 }
+  const receive = async (input: Readable) => { await docker(['cp', '--quiet', '-', to], { ...limits, input }) }
+  await run(tar, ['-cf', '-', ...asRoot, '-C', folder, '.'], { ...limits, receive })
 }
 
 export async function remove(container: string) {

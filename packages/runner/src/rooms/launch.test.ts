@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempDisposable, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtempDisposable, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
@@ -9,9 +9,12 @@ const starts = `
 import { createServer } from 'node:http'
 createServer((_, answer) => answer.end('Notes')).listen(8080, '127.0.0.1', () => console.log('Notes are open'))`
 
-async function start(code: string, { environment = {}, seconds = 60 }: { environment?: Record<string, string>; seconds?: number } = {}) {
+type Options = { environment?: Record<string, string>; seconds?: number; more?: (folder: string) => Promise<void> }
+
+async function start(code: string, { environment = {}, seconds = 60, more }: Options = {}) {
   await using folder = await mkdtempDisposable(join(tmpdir(), 'vostride-'))
   await writeFile(join(folder.path, 'server.mjs'), code)
+  await more?.(folder.path)
   return await launch({
     folder: folder.path,
     recipe: { image: 'node:24', start: ['node', 'server.mjs'], environment, ready: 'Notes are open', people: {}, startData: {} },
@@ -63,7 +66,24 @@ describe.concurrent('an app in its container', () => {
     expect(limits).toMatchObject({ NetworkMode: 'none', Privileged: false, CapDrop: ['ALL'], SecurityOpt: ['no-new-privileges'], Memory: 512 * 1024 ** 2, NanoCpus: 1e9, PortBindings: {} })
     expect({ mounts, user: config.User }).toEqual({ mounts: [], user: 'node' })
     expect(app.inside('fetch("https://example.com").catch(({ cause }) => console.log(cause.code))')).toBe('EAI_AGAIN')
-    expect(app.inside('try { fs.writeFileSync("/app/server.mjs", "") } catch ({ code }) { console.log(code) }')).toBe('EACCES')
+  })
+
+  test('can change none of its own files, whoever they belong to on this computer', async () => {
+    await using app = await open(starts, {
+      async more(folder) {
+        await mkdir(join(folder, 'pages'))
+        await writeFile(join(folder, 'pages/start.html'), 'Notes')
+        // The tar of a Mac would pack this as a file of its own
+        if (process.platform === 'darwin') execFileSync('xattr', ['-w', 'com.example.paper', 'lined', join(folder, 'server.mjs')])
+      },
+    })
+    const owners = app.inside(`
+      const files = fs.readdirSync('/app', { recursive: true })
+      console.log(JSON.stringify(Object.fromEntries(files.map((file) => [file, fs.statSync('/app/' + file).uid]))))`)
+    expect(JSON.parse(owners)).toEqual({ pages: 0, 'pages/start.html': 0, 'server.mjs': 0 })
+    const change = (how: string) => app.inside(`try { fs.${how} } catch ({ code }) { console.log(code) }`)
+    expect(change("writeFileSync('/app/server.mjs', '')")).toBe('EACCES')
+    expect(change("rmSync('/app/pages/start.html')")).toBe('EACCES')
   })
 
   test('is asked for its start page, also when it listens only after it says so', async () => {
@@ -99,6 +119,11 @@ describe.concurrent('an app that does not start', () => {
     ['never stops talking', "for (;;) await new Promise((done) => process.stdout.write('paper '.repeat(20_000), done))", { stage: 'ready', cause: 'app' }],
   ])('%s', async (_name, code, stop) => {
     expect(await stopOf(code, { seconds: 5 })).toMatchObject(stop)
+  })
+
+  test('has a file that cannot be read, and is not started without it', async () => {
+    const stop = await stopOf(starts, { more: (folder) => writeFile(join(folder, 'paper.txt'), 'Notes', { mode: 0 }) })
+    expect(stop).toMatchObject({ stage: 'create', cause: 'docker', lastLines: expect.arrayContaining([expect.stringContaining('paper.txt')]) })
   })
 
   test('prints no secrets and no control characters, and only the end counts', async () => {
