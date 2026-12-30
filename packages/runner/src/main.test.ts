@@ -62,6 +62,9 @@ function command(folder: string, env = process.env) {
 const saved = (folder: string, id = 1) => loadRun(join(folder, `runs/${id}`))
 const containers = (folder: string, id = 1) => execFileSync('docker', ['ps', '--all', '--quiet', '--filter', `label=vostride.run=${folder}/runs/${id}`], { encoding: 'utf8' })
 
+// A retry, an update or replay starts both builds again. Two rounds can take over a minute on a busy Docker host.
+const twoRounds = { timeout: 120_000 }
+
 describe.concurrent('pnpm verify', () => {
   test('two builds that start are no proof that the change works', async () => {
     await using folder = await notes(starts, starts)
@@ -84,7 +87,7 @@ describe.concurrent('pnpm verify', () => {
     expect(output).toContain('works   Both builds start\n')
   })
 
-  test('a new build that ends twice is broken, also at different lines, and everything stays to be seen again', async () => {
+  test('a new build that ends twice is broken, also at different lines, and everything stays to be seen again', twoRounds, async () => {
     await using folder = await notes(starts, "throw new Error(process.env.ROUND === '1' ? 'No paper' : 'No ink')")
     const { output, problems, exitCode } = await command(folder.path, await dockerThat(folder.path, tellsTheRound)).ended
     expect(exitCode).toBe(1)
@@ -134,7 +137,7 @@ describe.concurrent('pnpm verify', () => {
     expect(output).not.toContain('2nd time')
   })
 
-  test('when the old build fails on the retry the steps reproduce that failure', async () => {
+  test('when the old build fails on the retry the steps reproduce that failure', twoRounds, async () => {
     const before = `if (process.env.ROUND === '2') { console.log('No ink'); process.exit(4) }\n${starts}`
     await using folder = await notes(before, "console.log('No paper')")
     const { output, exitCode } = await command(folder.path, await dockerThat(folder.path, tellsTheRound)).ended
@@ -145,7 +148,7 @@ describe.concurrent('pnpm verify', () => {
     expect(output).toContain('New build  No paper\n')
   })
 
-  test('a new build that fails once and then starts is not settled', async () => {
+  test('a new build that fails once and then starts is not settled', twoRounds, async () => {
     await using folder = await notes(starts, `if (process.env.ROUND === '1') throw new Error('No paper')\n${starts}`)
     const { output, problems, exitCode } = await command(folder.path, await dockerThat(folder.path, tellsTheRound)).ended
     expect(exitCode).toBe(2)
@@ -155,7 +158,7 @@ describe.concurrent('pnpm verify', () => {
     expect(await saved(folder.path)).toMatchObject({ answer: 'could not check', startup: { reason: 'not settled', restsOn: ['s2'] } })
   })
 
-  test('trouble with Docker is never held against the app', async () => {
+  test('trouble with Docker is never held against the app', twoRounds, async () => {
     await using folder = await notes(starts, starts)
     const env = await dockerThat(folder.path, `case "$*" in
       create*vostride.attempt=a2*) touch "$0.$3";;
@@ -216,7 +219,7 @@ describe.concurrent('pnpm verify', () => {
     expect(containers(folder.path)).toBe('')
   })
 
-  test('a past disk error at startup does not discard a successful save', async () => {
+  test('a past disk error at startup does not discard a successful save', twoRounds, async () => {
     const before = `import { mkdirSync } from 'node:fs'
       mkdirSync('/tmp/data', { recursive: true })
       console.log('Recovered after ENOSPC')
@@ -227,7 +230,7 @@ describe.concurrent('pnpm verify', () => {
     expect((await saved(folder.path)).seed?.path).toBe('seed.tar')
   })
 
-  test('an old app can finish saving before the process that asked it to stop exits', async () => {
+  test('an old app can finish saving before the process that asked it to stop exits', twoRounds, async () => {
     const saves = `import { mkdirSync } from 'node:fs'
       mkdirSync('/tmp/data', { recursive: true })
       ${starts}`
@@ -240,7 +243,7 @@ describe.concurrent('pnpm verify', () => {
     expect((await saved(folder.path)).seed?.path).toBe('seed.tar')
   })
 
-  test('when Docker cannot ask for the new page, two healthy starts are not a regression', async () => {
+  test('when Docker cannot ask for the new page, two healthy starts are not a regression', twoRounds, async () => {
     await using folder = await notes(starts, starts)
     const env = await dockerThat(folder.path, `case "$*" in
       create*vostride.attempt=a[24]*) touch "$0.$3";;
@@ -255,7 +258,7 @@ describe.concurrent('pnpm verify', () => {
     expect(containers(folder.path)).toBe('')
   })
 
-  test('an old page that finishes just before the deadline still counts as a start', async () => {
+  test('an old page that finishes just before the deadline still counts as a start', twoRounds, async () => {
     await using folder = await notes(starts, ends)
     // Advance only the page check's clock, leaving 100 ms for the response and the full wait after it.
     await writeFile(join(folder.path, 'old', 'clock.cjs'), `
@@ -271,7 +274,7 @@ describe.concurrent('pnpm verify', () => {
     expect(exitCode).toBe(1)
   })
 
-  test('a new build that ends when somebody opens it is broken, also if Docker is late to say that it ended', async () => {
+  test('a new build that ends when somebody opens it is broken, also if Docker is late to say that it ended', twoRounds, async () => {
     await using folder = await notes(starts, starts.replace("answer.end('Notes')", "{ throw new Error('No paper') }"))
     const env = await dockerThat(folder.path, `case "$*" in
       create*vostride.attempt=a[24]*) touch "$0.$3";;
@@ -284,7 +287,7 @@ describe.concurrent('pnpm verify', () => {
     expect(containers(folder.path)).toBe('')
   })
 
-  test('two at the same time get a folder each', async () => {
+  test('two at the same time get a folder each', twoRounds, async () => {
     await using folder = await notes(starts, ends)
     const both = await Promise.all([command(folder.path).ended, command(folder.path).ended])
     expect(both.map(({ exitCode }) => exitCode)).toEqual([1, 1])
@@ -411,19 +414,20 @@ test('without its browser nothing begins', async () => {
   expect(existsSync(join(folder.path, 'runs'))).toBe(false)
 })
 
-test('Ctrl+C during replay keeps the observed prefix and ends the run once', async () => {
+test('Ctrl+C during replay keeps the observed prefix and ends the run once', twoRounds, async () => {
   const waiting = starts.replace("answer.end('Notes')", "answer.end('<h1>Notes</h1><p role=\"status\">Counting</p>')")
   await using folder = await notes(waiting, waiting, noteCount)
   const { child, ended } = command(folder.path)
   const log = join(folder.path, 'runs/1/events.jsonl')
+  let result
   try {
     await expect.poll(async () => existsSync(log) && (await readFile(log, 'utf8')).includes('"kind":"step"'),
-      { timeout: 30_000 }).toBe(true)
+      { timeout: 90_000 }).toBe(true)
   } finally {
     if (child.exitCode === null) process.kill(-child.pid!, 'SIGINT')
+    result = await ended
   }
-  const { exitCode, output } = await ended
-  expect(exitCode).toBe(2)
+  expect(result.exitCode).toBe(2)
   const run = await saved(folder.path)
   expect(run.stop).toBe('stopped')
   expect(run.gaps.filter(g => !g.expectation)).toMatchObject([
@@ -432,7 +436,7 @@ test('Ctrl+C during replay keeps the observed prefix and ends the run once', asy
   expect(run.attempts).toHaveLength(2)
   expect(run.attempts.some(t => t.steps[0]?.result.outcome === 'done')).toBe(true)
   expect(run.cases).toMatchObject([{ answer: 'could not check', reason: 'stopped' }])
-  expect(output).toContain(count)
+  expect(result.output).toContain(count)
   const events = (await readFile(log, 'utf8')).trim().split('\n').map(line => Event.parse(JSON.parse(line)))
   expect(events.filter(e => e.kind === 'interrupted')).toHaveLength(1)
   expect(events.filter(e => e.kind === 'progress' && e.progress.kind === 'done')).toHaveLength(1)

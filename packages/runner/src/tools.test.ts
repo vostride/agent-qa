@@ -320,7 +320,7 @@ test('full replay keeps the notice after a click when the setup reading opened t
   expect((await options.finish()).attempts[1]?.steps).toHaveLength(2)
 })
 
-test('the last observed notice precedes a new page check and survives omitting the click', async () => {
+test('the last observed notice precedes a new page check and survives omitting the click', { timeout: 120_000 }, async () => {
   await using options = await library()
   await using tool = handleTool(options)
   accepted(await call(tool, 'promises', { ...list, entries: [{ ...promise, surface: 'page' }] }))

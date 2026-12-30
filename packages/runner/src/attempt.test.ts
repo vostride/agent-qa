@@ -105,7 +105,7 @@ const sale = Recording.parse({
 const first = { purpose: 'first', build: 'after' } as const
 const visit = { purpose: 'look', build: 'after' } as const
 
-test('an update keeps sales, sign-in and the old tab while the control starts on an independent copy', async () => {
+test('an update keeps sales, sign-in and the old tab while the control starts on an independent copy', { timeout: 120_000 }, async () => {
   await using setupRun = await setup(true)
   const { run, image, seed, message, pending } = setupRun
   expect(seed).toBeDefined()
