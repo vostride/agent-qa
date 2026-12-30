@@ -129,15 +129,20 @@ Not checked: how it looks
 Everything it did: runs/7 · 2 min 11 s`)
 })
 
-test('a comparison that had no type names its limitation even when it passes', () => {
-  for (const run of [packing(), fixed()]) {
-    const item = run.cases[0]!
-    item.limitation = 'Compared the quantities as text.'
-    expect(facts(run)).toContain('Comparison Compared the quantities as text.')
-    delete item.previous
-    if (item.answer === 'works') delete item.failing
-    expect(facts(run)).toContain('Comparison Compared the quantities as text.')
-  }
+test('a comparison that had no type names its limitation where it failed, and a passing check takes one line', () => {
+  const limitation = 'Compared the quantities as text.'
+  const run = packing()
+  run.cases[0]!.limitation = limitation
+  expect(facts(run)).toContain('Comparison ' + limitation)
+
+  const repaired = fixed()
+  const item = repaired.cases[0]!
+  item.limitation = limitation
+  expect(facts(repaired)).toContain('With the bug 1 of 3, now 3 of 3')
+  expect(facts(repaired)).not.toContain(limitation)
+  delete item.previous
+  delete item.failing
+  expect(facts(repaired)).not.toContain(limitation)
 })
 
 test('the successful replay is compared with the failing build, not with its control', () => {

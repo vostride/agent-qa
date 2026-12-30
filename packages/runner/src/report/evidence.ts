@@ -132,8 +132,7 @@ export function evidence(run: Run) {
   }
 
   function details(item: Case, promise: SavedExpectation): Detail[] {
-    const limits: Detail[] = item.limitation ? [['Comparison', item.limitation]] : []
-    if (item.answer === 'works' && !item.previous) return limits
+    if (item.answer === 'works' && !item.previous) return []
     const cited = item.restsOn.map(id => proofs.get(id)!)
     const candidates = cited.filter(({ trace }) => trace.purpose === 'first' || trace.purpose === 'again')
     const baseline = [...(item.before ?? []).map(id => proofs.get(id)!), ...cited.filter(p => p.trace.purpose === 'before')]
@@ -153,7 +152,7 @@ export function evidence(run: Run) {
     const check = id ? checks.get(id) : undefined
     const read = recording && check && recording.readings[check.reading]
     const table = !!read && 'column' in read && !read.in?.record
-    const comparison = [...limits, ...repair(item, trial, check, table, before)]
+    const comparison = repair(item, trial, check, table, before)
     if (item.answer === 'works') return comparison
 
     const lines: Detail[] = []
@@ -195,6 +194,7 @@ export function evidence(run: Run) {
     for (const name of reading?.kept ?? []) {
       if (!/\.(?:png|jpe?g|webp)$/i.test(name)) lines.push(['File', `runs/${run.id}/files/${reading!.attempt.id}/${name}`])
     }
+    if (item.limitation) lines.push(['Comparison', item.limitation])
     return [...lines, ...comparison]
   }
 

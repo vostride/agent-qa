@@ -256,7 +256,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
         const made = reply.view ? created(before, reply.view, action) : unread('The table could not be read after the click.')
         if ('state' in made) {
           const { form, ...details } = result
-          result = { ...details, outcome: 'unknown', because: 'Could not identify one new row. The result was ' + describe(made) + '.' }
+          result = { ...details, outcome: 'unknown', because: 'Could not identify one new row: ' + describe(made) }
         } else {
           creations.set(made.name, made)
           result.made = { [made.name]: made.value }
