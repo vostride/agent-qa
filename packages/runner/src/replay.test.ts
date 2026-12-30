@@ -234,14 +234,19 @@ test('the failing snapshot supplies a control when the deciding request produces
   expect(fixed.readings.at(-1)).toMatchObject({ build: 'failing', state: 'read', value: '"Pickup"' })
 })
 
-test('expiry preserves a confirmed failure and marks the remaining case untried', async () => {
+test('expiry preserves a confirmed failure and lists untried cases even without a quoted promise', async () => {
   await using app = await parcels()
-  const { run, events, report } = await app.check({ cases: [api('delivery', 'body', 'Courier'), receipt] }, 'Broken so far')
+  const idea = api('retry', 'status', '409')
+  idea.expectation.sources = []
+  const cases = [api('delivery', 'body', 'Courier'), receipt, idea]
+  const { run, events, report } = await app.check({ cases }, 'Broken so far')
   expect(run).toMatchObject({ answer: 'broken', stop: 'out of time', elapsedMs: 600_000 })
   expect(run.cases).toMatchObject([{ answer: 'broken' }, { answer: 'could not check', reason: 'out of time' }])
   expect(run.attempts).toHaveLength(4)
   expect(events.at(-2)).toMatchObject({ kind: 'interrupted', reason: 'out of time' })
   expect(report).toContain(promises.items)
+  expect(run.omissions).toEqual([promises.retry, 'how it looks'])
+  expect(report).toContain(promises.retry)
 })
 
 test('a bad quotation leaves no reserved run or attempt', async () => {

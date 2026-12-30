@@ -199,6 +199,7 @@ export function decide(facts: Facts): Verdict {
   const oldBugs: Case[] = []
   const questions: Run['questions'] = []
   const exclusions = [...(facts.exclusions ?? [])]
+  const omissions = new Set(facts.omissions)
   const assessments = Map.groupBy(facts.cases, c => c.expectation)
   const expectations = facts.expectations.toSorted((a, b) => order(a.id, b.id))
   // Identical words can cover several roles. An exclusion concerns only one of them.
@@ -270,6 +271,7 @@ export function decide(facts: Facts): Verdict {
         const needsProof = item.failed || item.next?.some(n => 'ask' in n && n.ask !== 'another recording')
         if (opinion.whole && !sameFailure && (!needsProof || opinion.explained)) continue
         if (!optional(e) || hasCrash(item)) add(item)
+        else if (facts.stop && (item.reason === facts.stop || !facts.attempts.length)) omissions.add(e.says)
         continue
       }
       if (!title || !proof || (e.basis === 'crash' && !proof.crash)) {
@@ -335,7 +337,7 @@ export function decide(facts: Facts): Verdict {
   return {
     answer, expectations: expectations.map(e => confirmedLoss.has(e.id) ? { ...e, basis: 'loss' } : e),
     cases, oldBugs, questions, warnings, errors, decisions, exclusions, progress,
-    omissions: [...new Set([...facts.omissions, 'how it looks'])],
+    omissions: [...omissions.add('how it looks')],
     gaps: gaps.toSorted((a, b) => order(a.expectation, b.expectation) || order(a.reason, b.reason) || order(a.details, b.details)),
   }
 }
