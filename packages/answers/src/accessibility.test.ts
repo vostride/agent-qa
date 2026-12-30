@@ -187,3 +187,39 @@ test('a reading may navigate to a generated address in each attempt and keep the
   readings[1]!.scan!.path = '/accounts/ad3/loans/e21'
   expect(introduced(facts).introduced).toHaveLength(1)
 })
+
+test('reopening the page between downloads clears earlier clicks only in that tab', () => {
+  const recording: Recording = {
+    version: 1, expectation: 'borrow', ifBroken: 'Loan details are missing.',
+    steps: [action, { as: page.as, do: 'click', role: 'button', name: 'Loan', makes: { name: 'loan', key: 'ID', where: {} } }, action],
+    readings: {
+      receipt: { as: page.as, file: '{loan}', column: 'Title', link: 'Receipt' },
+      copy: { as: page.as, file: '{loan}', column: 'Title', link: 'Copy' },
+    },
+    readAfter: { receipt: 2, copy: 3 },
+    checks: [{ id: 'first', reading: 'receipt', says: 'Atlas' }, { id: 'second', reading: 'copy', says: 'Atlas' }],
+  }
+  const prior = attempt('before', complete('start'), complete('loan'), complete('back'))
+  const current = attempt('after', complete('open'), complete('borrowed'), complete('again'))
+  const readings: Reading[] = []
+  const facts = { attempts: [prior, current], readings, recordings: [recording] }
+  for (const trace of facts.attempts) {
+    const { id, purpose, build, expectation } = trace
+    const base = {
+      attempt: { id, purpose }, build, expectation, person: page.as, place: page.path, record: 'loan 1', field: ['Title'],
+    }
+    const read = { state: 'read' as const, value: '["Atlas"]', kept: ['loan.csv'] }
+    trace.readings.push(id + '-first', id + '-second')
+    trace.steps[2]!.result.loaded = true
+    readings.push({
+      ...base, id: id + '-first', step: 2, check: 'first',
+      ...trace === prior ? { state: 'not read', reason: 'Covered' } : { ...read, scan: { ...complete('receipt'), afterDownload: true } },
+    }, {
+      ...base, ...read, id: id + '-second', step: 3, check: 'second',
+      scan: { ...complete(build, ...trace === current ? [pale] : []), afterDownload: true },
+    })
+  }
+  expect(introduced(facts)).toEqual({ introduced: [{ scan: 'after', violation: 0, before: 'before' }], gaps: [] })
+  recording.steps[2] = { ...action, tab: 'other' }
+  expect(introduced(facts)).toMatchObject({ introduced: [], gaps: [{}] })
+})

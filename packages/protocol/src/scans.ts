@@ -62,7 +62,7 @@ export function* scans({ attempts, readings, recordings }: Pick<Run, 'attempts' 
       yield* at(result, number, action && 'tab' in action ? action.tab : undefined)
     }
     for (const look of trace.looks ?? []) yield* at(look.result, look.step, look.tab)
-    // A download can leave the page changed for the next link in the same tab.
+    // A full replay can reopen the page in a step between two file readings.
     const downloads = new Map<string, string[]>()
     for (const id of trace.readings) {
       const r = byId.get(id)
@@ -70,7 +70,13 @@ export function* scans({ attempts, readings, recordings }: Pick<Run, 'attempts' 
       const name = recording?.checks.find(c => c.id === r.check)?.reading ?? r.check ?? ''
       const selector = recording?.readings[name]
       const tab = selector?.tab ?? 'main'
-      const page = JSON.stringify([r.person, tab])
+      const atStep = r.scan.step ?? r.step ?? 0
+      const load = trace.steps.findLast(({ number, step, result }) => {
+        if (number > atStep || !result.loaded) return false
+        const action = step ?? recording?.steps[number - 1]
+        return action && 'as' in action && action.as === r.person && (action.tab ?? 'main') === tab
+      })
+      const page = JSON.stringify([r.person, tab, load?.number])
       if (!r.scan.afterDownload || (selector && 'path' in selector && selector.path)) downloads.delete(page)
       const prior = downloads.getOrInsertComputed(page, () => [])
       yield* at(r, r.step, tab, [...prior, name])
