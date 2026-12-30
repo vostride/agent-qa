@@ -279,6 +279,7 @@ test('expiry preserves a confirmed failure and lists untried cases even without 
   idea.expectation.sources = []
   const { run, events, report } = await app.check({ cases: [api('delivery', 'body', 'Courier'), endless('items'), idea] }, 'Broken so far')
   expect(run).toMatchObject({ answer: 'broken', stop: 'out of time', elapsedMs: 600_000 })
+  expect(run.gaps.filter(g => !g.expectation)).toMatchObject([{ reason: 'out of time' }])
   expect(run.cases).toMatchObject([{ answer: 'broken' }, { answer: 'could not check', reason: 'out of time' }])
   expect(events.at(-2)).toMatchObject({ kind: 'interrupted', reason: 'out of time' })
   expect(report).toContain(promises.items)

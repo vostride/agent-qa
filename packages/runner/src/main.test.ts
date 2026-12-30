@@ -426,6 +426,9 @@ test('Ctrl+C during replay keeps the observed prefix and ends the run once', asy
   expect(exitCode).toBe(2)
   const run = await saved(folder.path)
   expect(run.stop).toBe('stopped')
+  expect(run.gaps.filter(g => !g.expectation)).toMatchObject([
+    { reason: 'stopped', untried: ['the search for other promises', 'the independent final review'] },
+  ])
   expect(run.attempts).toHaveLength(2)
   expect(run.attempts.some(t => t.steps[0]?.result.outcome === 'done')).toBe(true)
   expect(run.cases).toMatchObject([{ answer: 'could not check', reason: 'stopped' }])
