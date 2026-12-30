@@ -39,11 +39,15 @@ async function pin(page: Page, node: PageNode, handles: AsyncDisposableStack) {
 async function locate(person: Person, tab: string | undefined, view: Look, target: Action | PageNode, handles: AsyncDisposableStack) {
   const { page } = await tabFor(person, tab)
   const limit = AbortSignal.timeout(700)
+  let first: PageNode | undefined
   for (;;) {
     const found = select(view, target)
     if ('because' in found || found.length !== 1) return { view, found }
-    const element = await pin(page, found[0]!, handles)
+    const node = found[0]!
+    if (first && !same(first, node)) return { view, found }
+    const element = await pin(page, node, handles)
     if (element || limit.aborted) return { view, found, element }
+    first ??= node
     view = await person.look(tab)
   }
 }

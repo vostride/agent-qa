@@ -28,12 +28,18 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
   const root = element.getRootNode() as Document | ShadowRoot
   const roots = new Set([document, root])
 
+  function address(node: Element, name: string) {
+    const value = node.getAttribute(name)
+    return value === null ? null : URL.parse(value, node.baseURI)?.href ?? value
+  }
+
   // Icons, fields and links say more than their visible text.
   function details(node: Element) {
     const field = node instanceof HTMLInputElement || node instanceof HTMLSelectElement || node instanceof HTMLTextAreaElement
     const found = [
       ...(node.ariaLabelledByElements ?? []).map(label => label.textContent),
-      ...['role', 'aria-label', 'alt', 'href', 'action', 'formaction'].map(name => node.getAttribute(name)),
+      ...['role', 'aria-label', 'aria-checked', 'aria-disabled', 'aria-level', 'alt'].map(name => node.getAttribute(name)),
+      ...['href', 'action', 'formaction'].map(name => address(node, name)),
       node instanceof SVGSVGElement && node.textContent,
       // Beside text a title is only a tooltip.
       !node.textContent.trim() && node.getAttribute('title'),
@@ -50,12 +56,13 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
     // A class can switch visible headings without touching either one.
     const headings = [...roots].flatMap(node => [...node.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"]')])
     const texts = [element, entry, ...headings]
-    // A label may live outside the row.
+    // A label or the button's form may live outside the row.
     const labels = [...(element as HTMLInputElement).labels ?? []]
+    const form = element instanceof HTMLButtonElement || element instanceof HTMLInputElement ? element.form : element.closest('form')
     return JSON.stringify([
       element.matches(':disabled'),
       labels.map(label => label.textContent),
-      element.closest('form')?.getAttribute('action'),
+      form && address(form, 'action'),
       texts.map(node => [
         node.checkVisibility({ visibilityProperty: true }),
         node instanceof HTMLElement ? node.innerText : node.textContent,
@@ -67,7 +74,6 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
   }
 
   const original = binding()
-  let written = false
   let changed = false
   const { promise, resolve } = Promise.withResolvers<string | undefined>()
   function checkCover() {
@@ -77,24 +83,19 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
       resolve(cover)
     }
   }
-  function check() {
-    written = true
-    checkCover()
-  }
-  const watcher = new MutationObserver(check)
+  const watcher = new MutationObserver(checkCover)
   for (const node of roots) watcher.observe(node, { childList: true, subtree: true, characterData: true, attributes: true })
   const events = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']
   function stop() {
     resolve(undefined)
     watcher.disconnect()
-    // What changes from here on is an effect of the action.
-    written = false
     globalThis.removeEventListener('mousemove', checkCover)
     for (const event of events) globalThis.removeEventListener(event, guard, true)
   }
   function stale() {
-    if (watcher.takeRecords().length) check()
-    return changed ||= written && binding() !== original
+    if (watcher.takeRecords().length) checkCover()
+    // A script can set a field's value or checked state without a DOM mutation.
+    return changed ||= binding() !== original
   }
   function guard(event: Event) {
     if (!event.isTrusted) return
@@ -104,7 +105,7 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
   }
   for (const event of events) globalThis.addEventListener(event, guard, true)
   globalThis.addEventListener('mousemove', checkCover)
-  return { stale, stop, covered: promise }
+  return { stale, stop, covered: promise, get changed() { return changed } }
 }
 
 export function obstruction(element: Element) {

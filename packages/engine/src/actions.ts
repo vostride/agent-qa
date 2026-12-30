@@ -150,7 +150,8 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
     }
     if (stopped?.aborted) return { outcome: 'not sent', ...covered(stopped.reason) }
     const guard = binding?.guard
-    if (guard && await ifPresent(guard.evaluate(state => state.stale()))) {
+    // Read the guard's decision. The action itself can already have changed the row.
+    if (guard && await ifPresent(guard.evaluate(state => state.changed))) {
       return { outcome: 'not sent', because: 'The control or its record changed before the action.' }
     }
     await network.settle()

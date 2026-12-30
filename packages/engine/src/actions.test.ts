@@ -366,19 +366,26 @@ test.each([true, false])('save the complete delayed file from one exact row with
 
 test.each([
   ['done', 'finishes another row and writes the same state again', `third.append('ready'); state.textContent = 'ready'`],
-  ['done', 'writes the same link again', `link.textContent = 'Fetch'; link.setAttribute('href', '/2')`],
+  ['done', 'writes the same link again', `link.textContent = 'Fetch'; link.setAttribute('href', '2')`],
+  ['done', 'writes the absolute address of the same link', `link.href = link.href`],
   ['done', 'writes the same heading again', `heading.outerHTML = heading.outerHTML`],
   ['done', 'adds a row and puts the others in place again', `rows.prepend(document.createElement('tr')); rows.append(third, second)`],
   ['done', 'shows a message and renews a hidden token', `document.body.append('3 is ready'); token.value = 'new'`],
   ['not sent', 'changes the state', `state.textContent = 'withdrawn'`],
   ['not sent', 'changes two numbers that look the same side by side', `pages.textContent = '11'; prints.textContent = '2'`],
   ['not sent', 'changes the address', `link.setAttribute('href', '/3')`],
+  ['not sent', 'changes the base of a relative address', `document.head.insertAdjacentHTML('beforeend', '<base href="/older/">')`],
   ['not sent', 'puts another item with the same text into the row', `item.setAttribute('href', '/items/3')`],
   ['not sent', 'changes the address of the form', `form.setAttribute('action', '/others')`],
   ['not sent', 'changes the label of an icon', `icon.setAttribute('alt', 'Private')`],
   ['not sent', 'shows another icon', `second.classList.add('private')`],
   ['not sent', 'changes the title of a picture', `picture.querySelector('title').textContent = 'Damaged'`],
   ['not sent', 'changes a field', `amount.value = '7'; state.textContent = 'ready'`],
+  ['not sent', 'changes only the amount', `amount.value = '7'`],
+  ['not sent', 'checks a box', `wrap.checked = true`],
+  ['not sent', 'turns off a switch', `delivery.setAttribute('aria-checked', 'false')`],
+  ['not sent', 'disables the link', `link.setAttribute('aria-disabled', 'true')`],
+  ['not sent', 'changes the heading level', `heading.setAttribute('aria-level', '2')`],
   ['not sent', 'puts the row below another heading', `older.append(second)`],
 ])('a click is %s if the page %s on the last pointer move', async (outcome, _name, change) => {
   const requested: string[] = []
@@ -395,7 +402,9 @@ test.each([
             <td><img id="icon" class="public" alt="Public"><img class="secret" alt="Staff"><svg id="picture" role="img"><title>Intact</title></svg>
             <td id="state">ready<td id="pages">1<td id="prints">12
             <td><input id="amount" aria-label="Amount" value="1"><input type="hidden" id="token" value="old">
-            <td><a id="link" href="/2">Fetch</a></table></form>
+              <input type="checkbox" id="wrap" aria-label="Wrap">
+              <span id="delivery" role="switch" aria-checked="true">Delivery</span>
+            <td><a id="link" href="2">Fetch</a></table></form>
       <h1>Older</h1><table><tbody id="older"></table>
       <script>
         let moves = 0
@@ -673,6 +682,36 @@ test.each([1, 2])('a button that moves down right after reading %s is still clic
   expect(view.lines).toContain('Sent')
 })
 
+test.each(['record', 'address'])('a refresh cannot change the %s of a moving link', async change => {
+  const requests: string[] = []
+  await using app = await site((path, response) => {
+    if (path !== '/') requests.push(path)
+    response.end(`<table>
+      <tr><td>Birch<td>Ready<td><a href="/birch">Open</a>
+      <tr><td>Willow<td>Waiting<td><a href="/willow">Open</a></table>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const page = await pageFor(client)
+  const snapshot = page.ariaSnapshotJSON.bind(page)
+  using spy = vi.spyOn(page, 'ariaSnapshotJSON')
+  spy.mockImplementationOnce(async options => {
+    const tree = await snapshot(options)
+    await page.getByRole('table').evaluate((table: HTMLTableElement, kind) => {
+      table.before('A new order has arrived')
+      if (kind === 'address') table.querySelector('a')!.href = '/willow'
+      else {
+        table.rows[0]!.cells[1]!.textContent = 'Sent'
+        table.rows[1]!.cells[1]!.textContent = 'Ready'
+      }
+    }, change)
+    return tree
+  })
+  const { result } = await act(client, { as, do: 'click', role: 'link', name: 'Open', in: { record: 'Ready' } })
+  expect(requests).toEqual([])
+  expect(result).toMatchObject({ outcome: 'not sent', because: expect.stringMatching(/changed/) })
+})
+
 test.each([
   ['<h1>Summer</h1>', "document.querySelector('h1').textContent = 'Autumn'"],
   [`<style>body:not(.later) h1:last-of-type, .later h1:first-of-type { display: none }</style>
@@ -693,6 +732,27 @@ test.each([
   const { result, view } = await act(client, { ...button, in: { heading: 'Summer' } })
   expect(view?.text).toContain('heading "Autumn"')
   expect(view?.text).not.toContain('Sent')
+  expect(result.outcome).toBe('not sent')
+})
+
+test.each([
+  '<form id="order" action="/old"></form><button form="order">Reserve</button>',
+  '<form id="order" action="/old"><input type="hidden" name="action" value="save"><button>Reserve</button></form>',
+])('the last pointer move cannot redirect a form submission (%#)', async html => {
+  const requests: string[] = []
+  await using app = await site((path, response) => {
+    if (path !== '/') requests.push(path)
+    response.end(`${html}<script>
+      let moves = 0
+      document.onmousemove = () => {
+        if (++moves === 2) order.setAttribute('action', '/new')
+      }
+    </script>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const { result } = await act(client, button)
+  expect(requests).toEqual([])
   expect(result.outcome).toBe('not sent')
 })
 
