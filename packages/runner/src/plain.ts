@@ -19,3 +19,8 @@ export function redact(text: string, environment: Record<string, string>) {
   }
   return text.replaceAll(/(\w:\/\/[^\s/:@]*):[^\s/@]+@/g, '$1:[password]@')
 }
+
+// Decode escaped characters inside strings without parsing or rounding the numbers beside them.
+export function redactJson(text: string, environment: Record<string, string>) {
+  return text.replaceAll(/"(?:[^"\\]|\\.)*"/g, part => JSON.stringify(redact(JSON.parse(part), environment)))
+}

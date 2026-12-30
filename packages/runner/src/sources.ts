@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { Expectation, Proposal, Source } from '@vostride/protocol/cases'
 import { Gap, Run, type Exclusion, type PlayedStep, type SavedExpectation, type SavedSource } from '@vostride/protocol/facts'
 import { documentation, snapshots } from './sources/files.ts'
@@ -144,7 +145,7 @@ type ProposalList = {
   observations?: Observations
   exclusions?: { says: string; sources: Source[]; reason: string }[]
 } & (
-  { writtenBy: 'hand'; entries: Expectation[] } | { writtenBy: 'session'; entries: Proposal[] }
+  { writtenBy: 'hand'; entries: Expectation[]; repeated?: ReadonlyMap<string, string> } | { writtenBy: 'session'; entries: Proposal[] }
 )
 type Accepted = { expectations: SavedExpectation[]; exclusions: Exclusion[] }
 
@@ -202,10 +203,16 @@ export async function acceptPromises(registry: Sources, list: ProposalList, prio
   for (const input of list.entries) {
     const entry: Expectation & Partial<Proposal> = list.writtenBy === 'hand' ? Expectation.parse(input) : Proposal.parse(input)
     if (ids.has(entry.id)) throw new Error(`Duplicate expectation “${entry.id}”. Give each entry a different ID.`)
-    const checked = await check(entry.id, entry.sources, { as: entry.as })
-    const existing = entry.surface ? expectations.findIndex(e => e.as === entry.as && e.surface === entry.surface &&
-      e.setup === entry.setup && e.action === entry.action && e.says === entry.says) : -1
+    const existing = list.writtenBy === 'hand'
+      ? expectations.findIndex(e => e.id === list.repeated?.get(entry.id))
+      : expectations.findIndex(e => e.as === entry.as && e.surface === entry.surface &&
+          e.setup === entry.setup && e.action === entry.action && e.says === entry.says)
     const earlier = expectations[existing]
+    // A repeated case may still cite a page observed several runs ago.
+    const supplied = earlier && list.writtenBy === 'hand'
+      ? entry.sources.filter(s => !earlier.sources.some(({ run, ...original }) => isDeepStrictEqual(s, original)))
+      : entry.sources
+    const checked = await check(entry.id, supplied, { as: entry.as })
     if (earlier) {
       const basis = checked.basis === 'current' || earlier.basis === 'idea' ? checked.basis : earlier.basis
       const evidence = new Map([...earlier.sources, ...checked.sources].map(s => [JSON.stringify(s), s]))

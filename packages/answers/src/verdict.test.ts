@@ -123,6 +123,20 @@ test.each([
   expect(result.cases[0]?.answer).toBe('works')
 })
 
+test('a confirmed bug needs no final review', () => {
+  const run = saved({ ...checked('broken'), lastLook: false, coverage: undefined })
+  expect(run).toMatchObject({ answer: 'broken', gaps: [] })
+})
+
+test.each([
+  ['list not finished', { listFinished: false }], ['no last look', { listFinished: true }],
+] as const)('whoever ran the search says why it ended early, and “%s” is not repeated', (reason, { listFinished }) => {
+  const gap: Gap = { reason, details: 'The browser closed.', untried: ['the independent final review'], remedy: 'Try it again.' }
+  const run = saved({ ...checked(), listFinished, lastLook: false, coverage: undefined, gaps: [gap] })
+  expect(run).toMatchObject({ answer: 'could not check', gaps: [gap] })
+  expect(run.gaps).toHaveLength(1)
+})
+
 test('every obligation needs a result, including each effect of a single recording', () => {
   const f = checked()
   expect(saved(f).answer).toBe('works')
@@ -352,6 +366,37 @@ test('skipping an accepted check leaves the other effects of its recording to be
   expect(saved(f)).toMatchObject({ answer: 'could not check', gaps: [{ expectation: 'label' }] })
 })
 
+test('what only held beside an accepted failure is neither open nor a promise that works', () => {
+  const f = checked('broken')
+  f.accepted = [{ ...subject, title }]
+  f.decisions.push({ title, words: 'Leave the draft blank.' })
+  f.recordings[0]!.checks.push({ id: 'draftNumber', reading: 'day', says: 'day' })
+  const { control, ...beside } = checked().cases[0]!
+  f.cases.push({ ...beside, check: 'draftNumber' })
+  add(f, 'works', { id: 'printed' }, 'printedDate')
+  expect(decide(f)).toMatchObject({ answer: 'works', gaps: [], cases: [{ check: 'printedDate' }] })
+  f.cases[1] = { ...beside, check: 'draftNumber', control: 'without the deciding step' }
+  expect(decide(f).cases).toMatchObject([{ check: 'draftNumber' }, { check: 'printedDate' }])
+})
+
+test('another case can show an accepted bug again, and only a decision that somebody made explains it', () => {
+  const f = empty()
+  const look = add(f, 'broken', { writtenBy: 'session' })()
+  const decision = 'A draft has no date'
+  f.decisions.push({ title: decision, words: 'Leave the draft blank.' })
+  f.validations = [{ ...look, word: 'explained', because: 'This label is a draft.', proof: { decision } }]
+  f.coverage!.covered = []
+  add(f, 'works', { id: 'printed' }, 'printedDate')
+  expect(saved(f)).toMatchObject({
+    answer: 'works', cases: [{ check: 'printedDate' }], gaps: [], exclusions: [{ says: label, reason: 'This label is a draft.' }],
+  })
+  f.decisions[0]!.title = 'A draft has no number'
+  expect(decide(f).answer).toBe('could not check')
+  expect(() => saved(f)).toThrow('Nobody made this decision')
+  f.validations = [look]
+  expect(saved(f).answer).toBe('broken')
+})
+
 test.each([
   ['message', 'existing', false, 'works'],
   ['request', 'existing', false, 'works'],
@@ -405,6 +450,25 @@ test.each(['whole', 'less', undefined] as const)('an inconclusive control needs 
   const run = saved(f)
   expect(run.answer).toBe(scope === 'whole' ? 'works' : 'could not check')
   expect(run.cases.map(c => c.check)).toEqual(scope === 'whole' ? ['revised'] : ['date', 'revised'])
+})
+
+test.each(['somebody', 'a second reader'])('a weak check is settled once %s has accepted what the better one found', who => {
+  const f = checked('works', { writtenBy: 'session' })
+  const weak: Case = f.cases[0] = {
+    ...subject, answer: 'could not check', reason: 'never failed', details: 'The date was there even without printing.',
+    restsOn: ['read-date1'], next: [{ ask: 'another recording' }],
+  }
+  const look = add(f, 'broken', { writtenBy: 'session' }, 'revised')()
+  f.expectations.pop()
+  f.recordings[1]!.checks[0]!.replaces = 'date'
+  add(f, 'works', { id: 'printed' }, 'printedDate')
+  f.decisions.push({ title, words: 'Leave the draft blank.' })
+  if (who === 'somebody') f.accepted = [{ ...subject, check: 'revised', title }]
+  else f.validations = [{ ...look, word: 'explained', because: 'This label is a draft.', proof: { decision: title } }]
+  expect(saved(f)).toMatchObject({ answer: 'works', gaps: [], cases: [{ check: 'printedDate' }] })
+  expect(decide({ ...f, recordings: f.recordings.toReversed() })).toEqual(decide(f))
+  f.cases[0] = { ...weak, previous: { run: '7', answer: 'broken' } }
+  expect(decide(f)).toMatchObject({ answer: 'could not check', cases: [{ check: 'date' }, { check: 'printedDate' }] })
 })
 
 function introduce(f: Facts) {

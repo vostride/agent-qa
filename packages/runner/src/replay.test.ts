@@ -117,7 +117,8 @@ async function parcels() {
   return { root, check, [Symbol.asyncDispose]: () => saved.disposeAsync() }
 }
 
-test('two failures, their files and the original promise survive replay on a repair', async () => {
+// Both complete runs now start a search as well as the seven browser attempts.
+test('two failures, their files and the original promise survive replay on a repair', { timeout: 120_000 }, async () => {
   await using app = await parcels()
   const { run, folder, report, lines, events } = await app.check({ cases: [receipt] })
   expect(run.answer).toBe('broken')
@@ -146,7 +147,7 @@ test('two failures, their files and the original promise survive replay on a rep
   expect(fixed.run.attempts[2]!.steps.map(s => s.number)).toEqual([1, 3])
   expect(fixed.run.readings[2]).toMatchObject({ state: 'read', value: '[["Scarf","Open"],["Coat","Open"]]' })
   expect(fixed.report).toContain('With the bug 1 of 2, now 2 of 2')
-  expect(fixed.run.gaps).toMatchObject([{ reason: 'list not finished' }])
+  expect(fixed.run.gaps).toMatchObject([{ reason: 'no model' }])
 })
 
 test('simultaneous page readings keep independent scans and apply the requested severity', async () => {
@@ -252,7 +253,7 @@ test('a covered action stops there, while an absent download is a repeatable fai
   expect(run.cases).toMatchObject([
     { answer: 'could not check', reason: 'does not fit' }, { answer: 'broken', tried: 2, failed: 2 },
   ])
-  const first = run.attempts[0]!
+  const first = run.attempts.find(t => t.check === 'pack')!
   expect(first.steps).toHaveLength(2)
   expect(first.steps[1]!.result).toMatchObject({ outcome: 'not sent', blockedBy: expect.any(String) })
   expect(run.readings.filter(r => r.build === 'after')).toMatchObject([{ state: 'not there' }, { state: 'not there' }])
@@ -270,17 +271,19 @@ test('the failing snapshot supplies a control when the deciding request produces
 
 test('expiry preserves a confirmed failure and lists untried cases even without a quoted promise', async () => {
   await using app = await parcels()
-  const idea = api('retry', 'status', '409')
+  const endless = (id: 'items' | 'hours') => example(id, {
+    ifBroken: 'The job never ends', steps: [open('/'), { as, do: 'wait', row: '1', column: 'Receipt', is: 'Ready' }],
+    readings: { list: { as, lines: true } }, checks: [{ id, reading: 'list', says: 'Ready' }],
+  })
+  const idea = endless('hours')
   idea.expectation.sources = []
-  const cases = [api('delivery', 'body', 'Courier'), receipt, idea]
-  const { run, events, report } = await app.check({ cases }, 'Broken so far')
+  const { run, events, report } = await app.check({ cases: [api('delivery', 'body', 'Courier'), endless('items'), idea] }, 'Broken so far')
   expect(run).toMatchObject({ answer: 'broken', stop: 'out of time', elapsedMs: 600_000 })
   expect(run.cases).toMatchObject([{ answer: 'broken' }, { answer: 'could not check', reason: 'out of time' }])
-  expect(run.attempts).toHaveLength(4)
   expect(events.at(-2)).toMatchObject({ kind: 'interrupted', reason: 'out of time' })
   expect(report).toContain(promises.items)
-  expect(run.omissions).toEqual([promises.retry, 'how it looks'])
-  expect(report).toContain(promises.retry)
+  expect(run.omissions).toEqual([promises.hours, 'how it looks'])
+  expect(report).toContain(promises.hours)
 })
 
 test('a bad quotation leaves no reserved run or attempt', async () => {
@@ -304,16 +307,17 @@ test('a missing old control needs a readable surrounding section to establish th
       },
     }
   }
-  const { run, report } = await app.check({ request, cases: [label('number', '/'), label('other', '/unavailable')] })
+  const { run, report } = await app.check({ request, cases: [label('number', '/'), label('other', '/unavailable')], accessibility: 'error' })
   expect(run.cases).toMatchObject([
     { answer: 'broken', failed: 2, old: false },
     { answer: 'could not check', reason: 'does not fit' },
   ])
-  const originals = run.attempts.filter(t => t.purpose === 'before')
-  expect(originals[0]!.steps.at(-1)?.result).toMatchObject({ outcome: 'not sent', absentUnder: 'Parcels' })
-  expect(originals.at(-1)!.steps.at(-1)?.result).not.toHaveProperty('absentUnder')
+  const original = (check: string) =>
+    run.attempts.find(t => t.purpose === 'before' && t.check === check)!.steps.at(-1)!.result
+  expect(original('number')).toMatchObject({ outcome: 'not sent', absentUnder: 'Parcels' })
+  expect(original('other')).not.toHaveProperty('absentUnder')
   expect(report).toContain('There is no matching button “Label”')
-  expect(run.warnings).toHaveLength(1)
+  expect(run.errors).toHaveLength(1)
   expect(report).toContain('Text is too pale — “Printing”')
   expect(report).not.toContain('“Address”')
   const gaps = run.gaps.filter(g => g.reason === 'cannot be read')
@@ -343,9 +347,10 @@ test('an option that only the new build offers is new where the old page shows t
     { answer: 'could not check', reason: 'does not fit' },
     { answer: 'works', control: 'without the deciding step', before: [] },
   ])
-  const originals = run.attempts.filter(t => t.purpose === 'before').map(t => t.steps.at(-1)?.result)
-  expect(originals[0]).toMatchObject({ outcome: 'not sent', absentUnder: 'Courier' })
-  expect(originals.at(-1)).not.toHaveProperty('absentUnder')
+  const original = (check: string) =>
+    run.attempts.find(t => t.purpose === 'before' && t.check === check)!.steps.at(-1)!.result
+  expect(original('new')).toMatchObject({ outcome: 'not sent', absentUnder: 'Courier' })
+  expect(original('chosen')).not.toHaveProperty('absentUnder')
 })
 
 test('a renamed option does not turn an old fault into a regression unless the change promises that it works', async () => {

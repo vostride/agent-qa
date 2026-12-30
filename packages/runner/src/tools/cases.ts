@@ -12,9 +12,11 @@ export type Assessment = {
   expectation: SavedExpectation
   recording: Recording
   seen?: Seen & { trace: Trace, observations: Reading[], recording: Recording }
+  known?: Case[] // The same case has been played before.
   signal: AbortSignal
 }
-export type AssessCase = (input: Assessment) => Promise<{ cases: Case[], leads?: Lead[] }>
+// A visit that showed more than its recording is played again as a case of its own.
+export type AssessCase = (input: Assessment) => Promise<{ cases: Case[], visit?: Recording, leads?: Lead[] }>
 
 export function sameSelector(a: Read, b: Read) {
   return isDeepStrictEqual({ ...a, tab: a.tab ?? 'main' }, { ...b, tab: b.tab ?? 'main' })
@@ -97,6 +99,22 @@ export function protectedFailure(saved: Facts, item: Case) {
   return (item.answer === 'broken' || !!item.failed || pending) && !reviews?.some(v => v.word === 'explained')
 }
 
+const content = ({ ifBroken, madeWith, checks, ...rest }: Recording) => ({ ...rest, checks: checks.map(({ id, ...check }) => check) })
+export const sameCase = (a: Recording, b: Recording) => isDeepStrictEqual(content(a), content(b))
+
+// Playing the same case again shows nothing new, but its promise may have a source by now.
+function playedBefore(saved: Facts, recording: Recording) {
+  const same = saved.recordings.find(r => sameCase(r, recording))
+  if (!same) return
+  // A repair skips a case once all its checks are accepted. Handing it in again must not give them new IDs.
+  const intended = new Set(saved.accepted?.filter(a => a.expectation === same.expectation).map(a => a.check))
+  const effects = same.checks.filter(c => !c.given && !intended.has(c.id))
+  const cases = effects.flatMap(c => saved.cases.find(item => item.check === c.id) ?? [])
+  if (cases.length === effects.length && cases.every(c => c.answer !== 'could not check')) {
+    return { recording: same, cases }
+  }
+}
+
 function checkIds(saved: Facts, recording: Recording, issued: Set<string>) {
   const used = new Set(saved.recordings.flatMap(r => r.checks.map(c => c.id)))
   const ids = new Map<string, string>()
@@ -139,13 +157,20 @@ function checkSubject(entry: SavedExpectation, recording: Recording, visit: Visi
   }
 }
 
-function summary(item: Case, saved: Facts) {
+const unpromised = 'Nobody promised this, so it can only become a question. If a page of the old build says so, ' +
+  'read that page there, and hand in the same entry again with this source.'
+
+function summary(item: Case, saved: Facts, { basis, loss }: SavedExpectation) {
   const { check, answer, failed, tried, old, missing, tooMuch, next } = item
   const review = saved.validations?.find(v => v.check === check && v.expectation === item.expectation)
+  const replacement = saved.replacements?.find(r => r.check === check)
   const pending = next?.some(n => 'ask' in n && n.ask === 'second look') && review?.word !== 'real'
+  const question = pending && basis === 'idea' && !loss
   return {
-    check, answer: pending ? 'could not check' : answer, failed, tried, old, missing, tooMuch, next,
+    check, answer: pending ? 'could not check' : answer, failed, tried, old, missing, tooMuch,
+    next: question ? undefined : next, question: question ? unpromised : undefined,
     secondLook: review?.word, because: review?.because,
+    replacement: replacement && { answer: replacement.answer, why: replacement.why },
     ...(item.answer === 'could not check' && { reason: item.reason, details: item.details, remedy: item.remedy }),
   }
 }
@@ -164,22 +189,45 @@ export async function submitCase(
   issued: Set<string>, input: Input<'expect'>, signal: AbortSignal,
 ) {
   const { saved, run, assessCase } = options
+
+  function reply(ids: Map<string, string>, cases: Case[], leads: Lead[] = []) {
+    const checks = new Set(ids.values())
+    for (const id of checks) issued.add(id)
+    const readings = saved.readings.filter(r => r.attempt.purpose !== 'look' && r.check && checks.has(r.check))
+      .map(r => ({ ...observation(r), purpose: r.attempt.purpose, control: r.attempt.control }))
+    for (const reading of readings) visit.reported.set(reading.id, entry.id)
+    for (const lead of leads) visit.reported.set(lead.reading.id, entry.id)
+    const intended = saved.accepted?.filter(a => checks.has(a.check)).map(({ check }) => ({ check, answer: 'intended' })) ?? []
+    return { text: JSON.stringify({
+      ids: Object.fromEntries(ids), cases: [...cases.map(item => summary(item, saved, entry)), ...intended], readings,
+      leads: leads.map(({ afterStep, added, check, reading }) => ({ afterStep, added, check: check.id, reading: observation(reading) })),
+    }) }
+  }
+
   const parsed = recordingFor(run.asked.recipe).safeParse(input.recording)
   requireProof(parsed.success, parsed.success ? '' : explain(parsed.error))
   const recording = parsed.data
   checkSubject(entry, recording, visit)
+  const before = input.seen ? undefined : playedBefore(saved, recording)
+  if (before) {
+    const { leads } = before.cases.length
+      ? await assessCase({ expectation: entry, recording: before.recording, known: before.cases, signal }) : {}
+    return reply(new Map(recording.checks.map((c, i) => [c.id, before.recording.checks[i]!.id])), before.cases, leads)
+  }
   const ids = checkIds(saved, recording, issued)
   const seen = input.seen && observed(visit, recording, input.seen)
   const assessment = { expectation: entry, recording, seen, signal }
   saved.recordings.push(recording)
   await run.add({ kind: 'recording', recording })
   let results: Case[] = []
-  let leads: Lead[] = []
+  let leads: Lead[] | undefined
   try {
     signal.throwIfAborted()
-    const reply = await assessCase(assessment)
-    results = reply.cases
-    leads = reply.leads ?? []
+    const assessed = await assessCase(assessment)
+    results = assessed.cases
+    leads = assessed.leads
+    const names = ids.keys().toArray()
+    for (const [i, { id }] of assessed.visit?.checks.entries() ?? []) ids.set(names[i] + ' in the whole visit', id)
   } finally {
     for (const check of recording.checks) {
       if (!check.given && !results.some(c => c.check === check.id)) results.push(unfinished(assessment, check))
@@ -187,14 +235,5 @@ export async function submitCase(
     saved.cases.push(...results)
     for (const item of results) await run.add({ kind: 'case', case: item })
   }
-  const checks = new Set(ids.values())
-  for (const id of checks) issued.add(id)
-  const readings = saved.readings.filter(r => r.attempt.purpose !== 'look' && r.check && checks.has(r.check))
-    .map(r => ({ ...observation(r), purpose: r.attempt.purpose, control: r.attempt.control }))
-  for (const reading of readings) visit.reported.set(reading.id, entry.id)
-  for (const lead of leads) visit.reported.set(lead.reading.id, entry.id)
-  return { text: JSON.stringify({
-    ids: Object.fromEntries(ids), cases: results.map(item => summary(item, saved)), readings,
-    leads: leads.map(({ afterStep, added, check, reading }) => ({ afterStep, added, check: check.id, reading: observation(reading) })),
-  }) }
+  return reply(ids, results, leads)
 }

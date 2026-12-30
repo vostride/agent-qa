@@ -71,6 +71,12 @@ describe.concurrent('tools for one session', () => {
     }])
   })
 
+  test('only a tool whose calls may overlap says that it changes nothing', async () => {
+    await using shop = await session([count(async () => ({ text: '7' })), { ...look(async () => ({ text: 'Ink' })), together: true }])
+    const { tools } = await shop.client.listTools()
+    expect(tools.map(({ name, annotations }) => [name, annotations])).toEqual([['count', undefined], ['look', { readOnlyHint: true }]])
+  })
+
   test('only the token of a session opens it', async () => {
     await using notes = await session([look(async () => ({ text: 'Ink' }))])
     await using shop = await session([count(async () => ({ text: '7' }))])

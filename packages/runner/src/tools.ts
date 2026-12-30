@@ -1,7 +1,7 @@
 import { coverageProof } from '@vostride/protocol/coverage'
 import type { Coverage, SecondLook } from '@vostride/protocol/facts'
 import { allowed, type ToolCall, type ToolResult } from '@vostride/protocol/session'
-import { redact } from './plain.ts'
+import { redact, redactJson } from './plain.ts'
 import { acceptPromises, unavailable, type Sources } from './sources.ts'
 import { protectedFailure, submitCase, type AssessCase } from './tools/cases.ts'
 import { fromSource, Refusal, requireProof, type Input } from './tools/evidence.ts'
@@ -11,12 +11,14 @@ import { visits, type VisitOptions } from './tools/visits.ts'
 type Options = VisitOptions & { registry: Sources, assessCase: AssessCase }
 type Submission = { promises?: string, irrelevant?: boolean, validation?: SecondLook, coverage?: Coverage }
 
-// One handler per child. The channel serializes calls and rejects duplicate IDs before delivery.
+// One handler per child. The channel keeps the calls of a visit in order and rejects duplicate IDs before delivery.
 export function handleTool(options: Options) {
   const { job, run, registry, saved } = options
   const visit = visits(options)
   const issued = new Set<string>()
-  const checks = new Set<string>()
+  // Whoever goes on with the work of another session may correct its checks.
+  const open = job.mode === 'discover' ? job.remaining?.promises : undefined
+  const checks = new Set(open?.flatMap(p => p.checks.map(c => c.id)))
   const submitted: Submission = {}
   const proof = job.mode === 'coverage' ? coverageProof(job) : undefined
   let closed = false
@@ -80,6 +82,8 @@ export function handleTool(options: Options) {
         await visit.close(signal)
         signal.throwIfAborted()
         await run.add({ kind: 'validation', validation })
+        // The proof is complete here, even if the reader never receives this reply.
+        ;(saved.validations ??= []).push(validation)
         submitted.validation = validation
         return { text: 'Saved' }
       }
@@ -107,7 +111,10 @@ export function handleTool(options: Options) {
     try {
       const result = await dispatch(call, signal)
       signal.throwIfAborted()
-      if ('text' in result) result.text = redact(result.text, run.asked.recipe.environment)
+      if ('text' in result) {
+        const clean = ['act', 'expect', 'look', 'promises', 'read'].includes(call.name) ? redactJson : redact
+        result.text = clean(result.text, run.asked.recipe.environment)
+      }
       return result
     } catch (error) {
       signal.throwIfAborted()

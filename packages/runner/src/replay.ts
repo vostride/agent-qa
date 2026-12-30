@@ -2,13 +2,14 @@ import { assess, type RecordedCase } from '@vostride/answers/attempts'
 import type { Run, StepResult } from '@vostride/protocol/facts'
 import { play } from './attempt.ts'
 import { interruption } from './clock.ts'
+import { playing } from './limit.ts'
 
 type Setup = Pick<Parameters<typeof play>[0], 'run' | 'image' | 'seed' | 'worker'>
 type Evidence = Pick<Run, 'attempts' | 'readings'>
 
 // The assessor owns retries and controls. Each request, including repeated
 // entries in a single batch, gets a fresh attempt on its own copy of the data.
-export async function replay(setup: Setup, saved: Evidence, subject: RecordedCase & { signal: AbortSignal }) {
+async function trials(setup: Setup, saved: Evidence, subject: RecordedCase & { signal: AbortSignal }) {
   const { signal, recording, expectation } = subject
   const { attempts, readings } = saved
   const optionKeys = new Map<StepResult, string[]>()
@@ -47,3 +48,5 @@ export async function replay(setup: Setup, saved: Evidence, subject: RecordedCas
     if (failed && !signal.aborted) throw new Error('The attempt could not finish saving its evidence.', { cause: failed.reason })
   }
 }
+
+export const replay = (...input: Parameters<typeof trials>) => playing(() => trials(...input))

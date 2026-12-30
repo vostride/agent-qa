@@ -25,7 +25,7 @@ const challenge = {
 const coverage = { ...words, mode: 'coverage', attempts: [attempt] }
 const replacement = { mode: 'replacement', seconds: 20, people: ['Lee'], expectation, original: recording, replacement: recording }
 const discover = {
-  ...words, mode: 'discover', brief: { related: ['New note'], working: ['Delete'], untried: ['Rename'], diff: '+edit()' },
+  ...words, mode: 'discover', decisions: [{ title: 'Old titles disappear', words: 'They were wrong.' }], brief: { related: ['New note'], working: ['Delete'], untried: ['Rename'], diff: '+edit()' },
 }
 
 describe('one job per reader', () => {
@@ -80,6 +80,7 @@ test('one call can carry a visit or a whole check, with or without an earlier ob
   expect(call('expect', { recording: draft, seen: { attempt: 'a', readings: { title: 'r' } } })).toBe(true)
   expect(call('cannot', { expectation: 'note', reason: 'cannot measure', details: 'No timer', remedy: 'Time a save.' })).toBe(true)
   expect(call('validate', validation)).toBe(true)
+  expect(call('validate', { ...validation, word: 'explained', proof: { decision: 'Old titles disappear' } })).toBe(true)
   expect(call('review', { diffRead: true, gaps: expectation.sources, irrelevant: false })).toBe(true)
 })
 
@@ -99,6 +100,7 @@ test.each([
   ['validate', { ...validation, proof: {} }],
   ['validate', { ...validation, proof: { sources: expectation.sources } }],
   ['validate', { ...validation, old: true }],
+  ['validate', { ...validation, proof: { decision: 'Old titles disappear' } }],
   ['validate', { ...validation, word: 'open', question: 'Should it stay?', proof: { sources: expectation.sources } }],
   ['validate', { ...validation, word: 'explained', proof: { sources: [
     { from: 'after', file: 'README.md', line: 1, through: 1, words: 'Old notes disappear.' },

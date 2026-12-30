@@ -11,10 +11,11 @@ import { checkBuild, digest, directory, failingBuilds, list, regular, snapshot }
 
 export type { Gap, Run } from '@vostride/protocol/facts'
 
-async function reserve(runs: string) {
+// A fix can go on with a run that comes from another folder. Its number must not appear twice in one history.
+async function reserve(runs: string, earlier = '0') {
   await mkdir(runs, { recursive: true })
   await directory(runs)
-  let last = 0n
+  let last = BigInt(earlier)
   for (const name of await readdir(runs)) {
     if (/^[1-9]\d*$/.test(name) && BigInt(name) > last) last = BigInt(name)
   }
@@ -120,7 +121,7 @@ export async function startRun(root: string, input: string, sources: Sources, si
   const trees = { before: await list(before, runs, signal), after: await list(after, runs, signal) }
   let folder: string
   try {
-    folder = await reserve(runs)
+    folder = await reserve(runs, earlier?.id)
   } catch (error) {
     throw new CannotBegin('Cannot create a run in ' + runs + '.\n' + (error as Error).message, { cause: error })
   }

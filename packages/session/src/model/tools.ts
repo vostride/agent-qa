@@ -18,6 +18,7 @@ export type Tool = {
   name: string
   description: string
   input: z.ZodObject<z.core.$ZodShape, z.core.$strict>
+  together?: boolean
   call(input: Record<string, unknown>, about: { id: string; signal: AbortSignal }): Promise<ToolResult>
 }
 export type LostCall = { id: string; tool: string; reason: unknown }
@@ -72,7 +73,10 @@ export async function serveTools(tools: Tool[], { seconds, signal }: { seconds: 
     () => {
       const server = new McpServer({ name: 'vostride', version: '1' })
       for (const tool of tools) {
-        server.registerTool(tool.name, { description: tool.description, inputSchema: tool.input }, (input, { mcpReq }) => answer(tool, input, mcpReq))
+        const { name, description, input: inputSchema } = tool
+        // Claude Code runs only those calls side by side that claim to change nothing
+        const annotations = tool.together ? { readOnlyHint: true } : undefined
+        server.registerTool(name, { description, inputSchema, annotations }, (input, { mcpReq }) => answer(tool, input, mcpReq))
       }
       return server
     },

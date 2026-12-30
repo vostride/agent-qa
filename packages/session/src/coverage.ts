@@ -7,7 +7,7 @@ const instructions = `You are vostride. Before a check of an app can say “work
 
 Read the whole change first. Call diff with {} and, for a fix, also with {"since":"previous"}. Follow each continuation offset. Wait for the results before writing the review. Use files and source to trace affected callers and routes on both builds. Check what the fix itself could break as well as the original change.
 
-Does it reach anybody? Set irrelevant to true only if the change touches neither code that runs when people use the app nor a promise, and no applicable test remains. Give the evidence in because. A typo in a comment can qualify. A refactor of running code still needs checking. A new promise can appear in documentation alone. A rewritten README cannot withdraw a promise. A message cannot defer part of the request.
+Does it reach anybody? Set irrelevant to true only if the change touches neither code that runs when people use the app nor a promise, and no applicable test remains. Give the evidence in because. A typo in a comment can qualify. A refactor of running code still needs checking. A new promise can appear in documentation alone. A rewritten README cannot withdraw a promise. A message cannot defer part of the request. If there are decisions, somebody has accepted the bugs that they name, so a case that only shows one of them again is no gap.
 
 Was every case really seen that somebody asked for or promised and that this change makes or could break? A sentence can name several cases, such as different people, records, places, versions, formats or orders joined by “and”, “also”, “both”, “every” or a list. Count an old or page-only promise when a person can bring it about and observe it. What people could do on the old pages counts too. Check for an equivalent route or a change announced in the request or message.
 
@@ -21,7 +21,7 @@ type CoverageJob = Extract<Job, { mode: 'coverage' }>
 
 export async function reviewCoverage(job: CoverageJob, { tools, signal }: { tools: Tool[], signal: AbortSignal }): Promise<SessionResult> {
   signal.throwIfAborted()
-  const { seconds, people, request, messages, readme } = job
+  const { seconds, people, request, messages, readme, decisions } = job
   // Show what happened without singling out the step the author thought mattered.
   const attempts = job.attempts.map(a => ({
     ...a, steps: a.steps.map(({ step, ...played }) => ({ ...played, step: { ...step, deciding: undefined } })),
@@ -52,7 +52,7 @@ export async function reviewCoverage(job: CoverageJob, { tools, signal }: { tool
     })
   }
   return ask({
-    system: instructions, request: JSON.stringify({ people, request, messages, readme, attempts }),
+    system: instructions, request: JSON.stringify({ people, request, messages, readme, decisions, attempts }),
     tools: reader, submission: 'review', requiredResults: proof.pages, rounds: 24, seconds, signal,
   })
 }

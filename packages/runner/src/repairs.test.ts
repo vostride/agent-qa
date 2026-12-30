@@ -128,7 +128,7 @@ test('two repairs use three separate comparisons and only the accepted check sta
   const fix = 'The kitchen switch is meant to do nothing.'
   const second = await app.start({ message: fix, earlier: 'runs/1', decisions: [decision] })
   const restored = await restore(second, signal)
-  const partial = result(second)
+  const partial = { ...result(second), ...restored.saved }
   const calls: string[] = []
   const replay: Replay = async ({ recording, previous }) => {
     calls.push(recording.expectation)
@@ -155,7 +155,7 @@ test('two repairs use three separate comparisons and only the accepted check sta
   await writeFile(join(app.after, 'app.js'), 'complete\n')
   const third = await app.start({ earlier: 'runs/2', message: '' })
   const again = await restore(third, signal)
-  const complete = result(third)
+  const complete = { ...result(third), ...again.saved }
   const last = await replaySaved(again, async ({ recording }) => [play(complete, recording, true)])
   expect(last?.diff).toContain('-partial\n+complete')
   expect((await again.registry.initial()).diff).toContain('-original\n+complete')
@@ -188,14 +188,14 @@ test('different checks can receive separate decisions with the same title on suc
 
   const second = await app.start({ earlier: 'runs/1', decisions: [decision] })
   const fix = await restore(second, signal)
-  const partial = result(second)
+  const partial = { ...result(second), ...fix.saved }
   await replaySaved(fix, async ({ recording }) => [play(partial, recording, recording.expectation !== 'attic')])
   await second.finish({ ...partial, ...fix.saved, answer: 'broken' })
 
   const attic = { title: decision.title, words: 'The attic light stays off while the door is shut.' }
   const third = await app.start({ earlier: 'runs/2', decisions: [attic] })
   const next = await restore(third, signal)
-  const last = result(third)
+  const last = { ...result(third), ...next.saved }
   await replaySaved(next, async ({ recording }) => [play(last, recording, false)])
   await third.finish({ ...last, ...next.saved, answer: 'broken' })
   const saved = await loadRun(third.folder)
@@ -256,16 +256,63 @@ test('keep setup and siblings, then play a supplied case of the same name before
   })
   search(brief)
   expect(search).toHaveBeenCalledOnce()
-  expect(seen).toEqual([['present', 'timer'], ['c1']])
+  expect(seen).toEqual([['present', 'hall', 'timer'], ['c1']])
   expect(fix.saved.recordings[0]).toEqual(r)
   expect(fix.saved.cases).toMatchObject([
+    { check: 'hall', answer: 'could not check' },
     { check: 'timer', answer: 'could not check', details: 'The browser closed.' },
     { check: 'c1', answer: 'could not check' },
   ])
-  expect(fix.saved.cases[1]?.expectation).not.toBe('hall')
+  expect(fix.saved.cases[2]?.expectation).not.toBe('hall')
   expect(fix.saved.listFinished).toBe(false)
   expect(fix.saved.lastLook).toBe(false)
   await second.finish({ ...result(second), ...fix.saved })
+})
+
+test('a case that is still in the input file is not a second one, so what was accepted in it stays accepted', async () => {
+  await using app = await panel()
+  const own = (id: string) => ({
+    expectation: { version: 1 as const, id, says: 'The light is on in the ' + id, sources: [{ from: 'request' as const, words: request.trim() }] },
+    recording: lamp(id),
+  })
+  const cases = [own('hall'), own('attic')]
+  const first = await app.start({ cases })
+  const { saved } = await restore(first, signal)
+  const initial = { ...result(first), ...saved }
+  record(initial, lamp('cellar'))
+  initial.expectations.at(-1)!.writtenBy = 'session'
+  initial.cases = initial.recordings.map(r => play(initial, r, r.checks[0]!.id !== 'hall'))
+  await first.finish({ ...initial, answer: 'broken' })
+
+  const changed = own('porch')
+  changed.expectation.says = cases[1]!.expectation.says
+  const second = await app.start({ earlier: 'runs/1', cases: [...cases, changed, own('cellar')], decisions: [decision], message: '' })
+  const fix = await restore(second, signal)
+  // What a session has written needs a second reader. The same case by hand doesn't, so it plays as well.
+  expect(fix.pending.map(p => p.recording.checks[0]!.id)).toEqual(['attic', 'cellar', 'porch', 'c1'])
+  expect(fix.saved.expectations.map(e => e.writtenBy)).toEqual(['hand', 'hand', 'session', 'hand', 'hand'])
+})
+
+test('a repeated case keeps its earlier evidence and checks the new words of a fix', async () => {
+  await using app = await panel()
+  const says = 'The light in the hall stays on.'
+  await writeFile(join(app.before, 'README.md'), says)
+  const entry = { version: 1 as const, id: 'hall', says }
+  const recording = lamp('hall')
+  const first = await app.start({ cases: [{
+    expectation: { ...entry, sources: [{ from: 'before', file: 'README.md', line: 1, through: 1, words: says }] }, recording,
+  }] })
+  const { saved } = await restore(first, signal)
+  await first.finish({ ...result(first), ...saved })
+  const repair = (words: string) => app.start({
+    earlier: 'runs/1', message: says, cases: [{ expectation: { ...entry, sources: [{ from: 'fix', words }] }, recording }],
+  })
+  const fix = await restore(await repair(says), signal)
+  expect(fix.pending).toHaveLength(1)
+  expect(fix.saved.expectations).toMatchObject([{
+    basis: 'current', sources: [{ from: 'before', run: '1' }, { from: 'fix', run: '2' }],
+  }])
+  await expect(restore(await repair('The lamp stays off.'), signal)).rejects.toThrow(/complete sentence/)
 })
 
 test('a stop keeps the intermittent failure, the unmeasured promise and the missing coverage for the next repair', async () => {
@@ -302,7 +349,7 @@ test('a stop keeps the intermittent failure, the unmeasured promise and the miss
 
   const third = await app.start({ earlier: 'runs/2', message: '' })
   const next = await restore(third, signal)
-  const last = result(third)
+  const last = { ...result(third), ...next.saved }
   const controls: string[] = []
   const brief = await replaySaved(next, async input => {
     play(last, input.recording, true)
@@ -347,7 +394,7 @@ test.each(['stopped', 'broken'])('one failure in five needs five controls after 
   await writeFile(join(app.after, 'app.js'), 'partial\n')
   const first = await app.start({ earlier: 'runs/1' })
   const resumed = await restore(first, signal)
-  const initial = result(first)
+  const initial = { ...result(first), ...resumed.saved }
   for (let i = 0; i < 5; i++) {
     observe(initial, recording, 'desk', i ? 'again' : 'first', i !== 0)
     observe(initial, recording, 'desk', 'before', true)
@@ -359,7 +406,7 @@ test.each(['stopped', 'broken'])('one failure in five needs five controls after 
   await writeFile(join(app.after, 'app.js'), 'fixed\n')
   const second = await app.start({ earlier: 'runs/2' })
   const fix = await restore(second, signal)
-  const current = result(second)
+  const current = { ...result(second), ...fix.saved }
   const controls: string[] = []
   await replaySaved(fix, async input => {
     play(current, input.recording, true)
@@ -381,7 +428,7 @@ test.each(['stopped', 'broken'])('one failure in five needs five controls after 
 
   const third = await app.start({ earlier: 'runs/3' })
   const next = await restore(third, signal)
-  const last = result(third)
+  const last = { ...result(third), ...next.saved }
   await replaySaved(next, async input => {
     play(last, input.recording, false)
     return assess(input, last).cases
@@ -441,7 +488,7 @@ test('a crash never confirms a different failure on the same recording', async (
   await first.finish({ ...initial, answer: 'broken' })
   const second = await app.start({ earlier: 'runs/1', message: '' })
   const repair = await restore(second, signal)
-  const current = result(second)
+  const current = { ...result(second), ...repair.saved }
   const requests: Next = []
   await replaySaved(repair, async input => {
     play(current, input.recording, false)
@@ -470,6 +517,10 @@ test('a replacement can use the failing build but cannot borrow a confirmation f
   const prior = fix.previousFor(replacement).get('other')
   expect(prior?.failing).toBe(first.builds.after.hash)
   expect(prior?.confirmation).toBeUndefined()
+  // A correction of the correction still belongs to the check of the earlier run.
+  fix.saved.recordings.push(replacement)
+  const better = { ...r, checks: [{ id: 'better', reading: 'light', says: 'on', replaces: 'other' }] }
+  expect(fix.previousFor(better).get('better')).toEqual(prior)
   expect(fix.previousFor({ ...replacement, expectation: 'loft' }).size).toBe(0)
   expect(fix.previousFor(lamp('loft')).size).toBe(0)
 })
@@ -528,6 +579,12 @@ test('a new case can quote a page seen on the prior build without importing the 
     const saved = await second.finish({ ...result(second), ...fix.saved })
     expect(saved.expectations[0]?.sources).toMatchObject([{ from: 'page', run: '1', observation, words }])
     expect(saved.attempts).toEqual([])
+
+    const third = await app.start({ earlier: 'runs/' + saved.id, cases: second.asked.cases })
+    const repeated = await restore(third, signal)
+    expect(repeated.saved.expectations).toEqual(saved.expectations)
+    expect(repeated.saved.recordings).toEqual(saved.recordings)
+    await third.finish({ ...result(third), ...repeated.saved })
   }
   for (const quote of ['The timer works only at night.', 'You can set timers only at home.', 'Home', 'Settings']) {
     await expect(restore(await citing('view', quote), signal)).resolves.toBeDefined()

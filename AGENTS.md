@@ -1,23 +1,23 @@
 # Using vostride
 
-vostride is an open-source software verification layer. It gets an app before and after a change and finds out what the change broke.
+vostride is an open-source software verification layer. It gets an app before and after a change, uses both builds the way a person would and finds out what the change broke. After a fix it plays the same cases again and looks for what the fix missed.
 
-The developer command starts both builds and replays the cases you give it. It makes no model calls. A passing case tells you about that case. The overall verdict stays **could not check** until the search for other promises and the independent final review are available.
+Claude reads the change, lists what the app promises and tries it on the pages, through the API and in files. vostride plays each case on both builds with fresh data and compares what they show. For a new failure in a case Claude wrote, a second session tries the action independently. Repeated crashes, failures of your own cases and new accessibility errors can count without that second session. A separate reader checks what was tried before a change can earn **works** or **nothing to check**.
 
 ## Install and test
 
-You need pnpm 12 and Docker, which has to be running. On a Mac that is Docker Desktop 4.103 or newer. On Linux you also need GNU `tar` on your `PATH`.
+You need pnpm 12 and Docker, which has to be running. On a Mac that is Docker Desktop 4.103 or newer. On Linux you also need GNU `tar` on your `PATH`. For verification, sign in to Claude Code 2.1.354 or newer.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm test
 ```
 
-pnpm brings the right Node along. The first time, the tests download a browser and the image `node:24`.
+pnpm brings the right Node along. The first time, the tests download a browser and the image `node:24`. They don't use your Claude account.
 
 ## Check a change
 
-Put both builds into folders and write `check.json` beside them. This example assumes three saved notes, a button called Count and a status on the page.
+Put both builds into folders and write `check.json` beside them.
 
 ```json
 {
@@ -31,26 +31,7 @@ Put both builds into folders and write `check.json` beside them. This example as
     "start": ["node", "server.mjs", "--port", "{port}", "--data", "{data}"],
     "environment": { "SESSION_SECRET": "only for this check" },
     "ready": "Notes are at http://127.0.0.1:{port}"
-  },
-  "cases": [{
-    "expectation": {
-      "version": 1,
-      "id": "count",
-      "says": "Count shows how many notes are saved.",
-      "sources": [{ "from": "request", "words": "Count shows how many notes are saved." }]
-    },
-    "recording": {
-      "version": 1,
-      "expectation": "count",
-      "ifBroken": "Count shows the wrong number of notes",
-      "steps": [
-        { "as": "visitor", "do": "open", "path": "/" },
-        { "as": "visitor", "do": "click", "role": "button", "name": "Count", "deciding": true }
-      ],
-      "readings": { "total": { "as": "visitor", "role": "status" } },
-      "checks": [{ "id": "shown", "reading": "total", "equals": "3 notes" }]
-    }
-  }]
+  }
 }
 ```
 
@@ -60,12 +41,14 @@ Run the command from the folder of vostride.
 pnpm verify ../notes/check.json
 ```
 
+It needs no test cases. What has to hold comes from the request, the message, the README and the pages of the old build. A run takes up to ten minutes.
+
 | Field | What it holds |
 |---|---|
 | `before`, `after` | The folders of the two builds, relative to this file |
 | `message` | The message of the change. It can be empty |
 | `request` | The original request, if you have it |
-| `cases` | Optional cases to replay. Leave them out to check startup alone on a new change |
+| `cases` | Optional cases of your own. They run first, and the search for other promises follows |
 | `accessibility` | New accessibility violations are a `warning` by default. Set this to `error` to count them as broken |
 | `recipe.image` | A Docker image with Node. vostride pulls it if it isn't there |
 | `recipe.start` | The command that starts the app, word by word. No shell reads it |
@@ -84,7 +67,39 @@ A build has one minute to print the `ready` text. Then vostride requests `/` and
 
 Each build runs in a container of its own, without internet and without access to your computer. Its folder has to hold everything that it needs, with packages installed for Linux. It can't write into that folder, only into `{data}` and `/tmp`.
 
+## What Claude gets
+
+vostride runs `claude` from your `PATH` with your sign-in, using Opus 5.6 at medium effort. A run takes several sessions, and they count towards the usage of your account.
+
+Claude gets the request, the messages, your decisions, the change and what the app shows, including pictures. The tools vostride provides let Claude read the saved copies of both builds. Use test data and keep secrets out of the builds and the input file. vostride masks some values such as `SESSION_SECRET` in text, but pictures, downloads and the saved input can still contain them.
+
+If Claude can't answer, the report says what remains open. The verdict is **broken** if a failure is already confirmed and **could not check** otherwise.
+
 ## Write a case
+
+You can say exactly how something should be tried. This example assumes three saved notes, a button called Count and a status on the page. Add it to `check.json`.
+
+```json
+"cases": [{
+  "expectation": {
+    "version": 1,
+    "id": "count",
+    "says": "Count shows how many notes are saved.",
+    "sources": [{ "from": "request", "words": "Count shows how many notes are saved." }]
+  },
+  "recording": {
+    "version": 1,
+    "expectation": "count",
+    "ifBroken": "Count shows the wrong number of notes",
+    "steps": [
+      { "as": "visitor", "do": "open", "path": "/" },
+      { "as": "visitor", "do": "click", "role": "button", "name": "Count", "deciding": true }
+    ],
+    "readings": { "total": { "as": "visitor", "role": "status" } },
+    "checks": [{ "id": "shown", "reading": "total", "equals": "3 notes" }]
+  }
+}]
+```
 
 Give each expectation and each check its own ID. Quote a complete sentence from the request or message in `sources`. To quote the original README, use `{ "from": "before", "file": "README.md", "line": 4, "through": 4, "words": "Count shows how many notes are saved." }`. The line numbers start at one. vostride checks the quote against the saved source.
 
@@ -96,22 +111,24 @@ Mark the action that should make the check pass with `deciding: true`. Here, vos
 
 ## Check a fix
 
-Set `earlier` to the previous run folder relative to the input file, keep the original `before`, put the fixed build in `after` and describe the fix in `message`. Leave out `request` to keep the original. Saved cases run before any new ones in `cases`. To accept a particular result, give `decisions` an entry with its exact, unique earlier bug `title` and your `words` explaining the decision.
+Set `earlier` to the previous run folder relative to the input file, keep the original `before`, put the fixed build in `after` and describe the fix in `message`. Leave out `request` to keep the original. All earlier cases run first, without Claude. Then Claude tries what the earlier run left open and looks for related cases that the fix may have missed. To accept a particular result, give `decisions` an entry with its exact, unique earlier bug `title` and your `words` explaining the decision. The bug then stays accepted, also when another case shows it.
 
 ## Read the result
 
-Progress goes to stderr. The final report goes to stdout and starts with the verdict. The exit code gives the same result.
+Progress goes to stderr. “Being checked” means a case has failed twice and is waiting for independent confirmation. After “Broken so far”, the run keeps looking for other failures. The final report goes to stdout and starts with the verdict. The exit code gives the same result.
 
 | Exit code | Verdict |
 |---|---|
-| 0 | **Works** or **nothing to check**. Reserved for a complete verification |
+| 0 | **Works** or **nothing to check**. Everything found was tried, and the final review agrees |
 | 1 | **Broken**. A confirmed failure or a new accessibility error |
-| 2 | **Could not check**. The report lists what remains open, even if every supplied case passed |
-| 3 | Nothing began, because the file is wrong or Docker isn't running |
+| 2 | **Could not check**. The report lists what remains open and what you can do about it |
+| 3 | Nothing began, because the file is wrong, Docker isn't running or the browser is missing |
+
+Bugs come first, each with the promise it breaks and the steps to see it again. `nobody said` asks whether something odd is meant to be like that, `old bug` was there before the change and `intended` is what you have accepted. These and a `warning` don't change the verdict.
 
 `runs/<number>/` keeps everything until you delete it. Open `run.json` for the result or follow `events.jsonl` while the check runs. The folder also holds your original input in `asked.json`, snapshots in `builds/`, pictures and downloads in `files/<attempt>/` and the old build's data in `seed.tar` if it created any. Use only test data in the input and builds.
 
-Ctrl+C ends a run, and so do ten minutes. It then reports what it knows so far. If the process was killed before it could clean up, the next verification removes its abandoned containers.
+Ctrl+C ends a run, and so do ten minutes. The report then holds what is known so far. If the process was killed before it could clean up, the next verification removes its abandoned containers.
 
 ## What to verify
 

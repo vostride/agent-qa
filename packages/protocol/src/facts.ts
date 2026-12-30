@@ -120,8 +120,9 @@ export const Trace = Trial.safeExtend({
   .refine(t => !!t.expectation || t.purpose === 'look', { path: ['expectation'], error: 'A replay needs its expectation' })
 export type Trace = z.infer<typeof Trace>
 
-export const Proof = z.strictObject({ readings: ids.optional(), sources: sources.optional() })
-  .refine(p => !!p.readings?.length || !!p.sources?.length, 'Give the observations or words behind this conclusion')
+// A decision is named by the title of the bug that somebody has accepted.
+export const Proof = z.strictObject({ readings: ids.optional(), sources: sources.optional(), decision: text.optional() })
+  .refine(p => !!p.readings?.length || !!p.sources?.length || !!p.decision, 'Give the observations or words behind this conclusion')
 export type Proof = z.infer<typeof Proof>
 
 const subject = { expectation: Id, check: Id }

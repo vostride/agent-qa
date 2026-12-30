@@ -132,6 +132,35 @@ describe.concurrent('a private session process', () => {
     expect(order).toEqual(['start one', 'end one', 'start two', 'end two'])
   })
 
+  test('plays cases side by side, and a visit waits for them as they wait for it', async () => {
+    await using child = await script(`
+      await run(async (_, call) => {
+        const recording = { ...${JSON.stringify(recording)}, ifBroken: 'A note is missing' }
+        const expect = id => call('expect', id, { recording })
+        const visit = id => call('begin', id, { build: 'after' })
+        await Promise.all([visit('before'), expect('one'), expect('two'), visit('after'), expect('three')])
+        return { accepted: ['before', 'one', 'two', 'after', 'three'] }
+      })
+    `)
+    const order: string[] = []
+    const both = Promise.withResolvers<void>()
+    await startSession({
+      job: discovery, entry: child.entry, signal,
+      async handleTool({ id }) {
+        order.push(id)
+        // The first case ends only if the second one has begun as well.
+        if (id === 'two') both.resolve()
+        if (id === 'one') await both.promise
+        await setTimeout(20)
+        order.push(id + ' ends')
+        return { text: id }
+      },
+    })
+    expect(order.slice(0, 4)).toEqual(['before', 'before ends', 'one', 'two'])
+    expect(order.slice(4, 6).toSorted()).toEqual(['one ends', 'two ends'])
+    expect(order.slice(6)).toEqual(['after', 'after ends', 'three', 'three ends'])
+  })
+
   test('refuses an unauthorized tool even if a child bypasses its list', async () => {
     await using child = await script(`
       const runner = talk({ input: process.stdin, output: process.stdout, handlers: [
@@ -203,6 +232,7 @@ describe.concurrent('a private session process', () => {
     const stop = new AbortController()
     const reason = new Error('Stopped reading')
     const work: AbortSignal[] = []
+    let saved = false
     const session = startSession({
       job: discovery, entry: child.entry, signal: stop.signal,
       async handleTool({ signal }) {
@@ -216,11 +246,15 @@ describe.concurrent('a private session process', () => {
           },
         })
         await expect(next).rejects.toBe(reason)
+        // The caller has gone, but the runner is still saving the result of the case.
+        await setTimeout(4000)
+        saved = true
         return { text: 'Too late' }
       },
     })
     await expect(session).rejects.toBe(reason)
     expect(work.map(s => s.aborted)).toEqual([true, true])
+    expect(saved).toBe(true)
   })
 
   test('the deadline includes loading the child', async () => {

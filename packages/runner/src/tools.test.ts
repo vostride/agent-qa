@@ -415,9 +415,10 @@ test('a pending independent check cannot be erased by replacing it or declaring 
   accepted(await call(tool, 'expect', { recording: revised }))
   expect(options.saved.recordings[1]!.checks[0]!.replaces).toBe(ids.rows)
   const controller = new AbortController()
-  options.assessCase.mockImplementationOnce(async () => {
+  options.assessCase.mockImplementationOnce(async ({ signal }) => {
     controller.abort()
-    throw controller.signal.reason
+    signal.throwIfAborted()
+    throw new Error('The caller could not stop the case.')
   })
   await expect(call(tool, 'expect', { recording }, controller.signal)).rejects.toThrow()
   const loaded = await options.finish()
@@ -464,7 +465,6 @@ test('the second reader repeats a saved setup reading before the reservation cha
   })
   expect(await claim(sent.id)).toHaveProperty('refused')
   accepted(await claim(initial.id))
-  options.saved.validations = [reader.submitted.validation!]
   expect((await options.finish()).recordings[0]?.readAfter).toEqual({ sent: 1 })
 })
 
@@ -606,7 +606,6 @@ test('the independent reader must perform the operation and cite its own setup a
     proof: { sources: [{ from: 'message', words: 'Cancel a reservation.' }] } })).toHaveProperty('refused')
   expect(accepted(await claim([after.setup, after.id]))).toBe('Saved')
   expect(await claim([after.setup, after.id])).toHaveProperty('refused')
-  options.saved.validations = [tool.submitted.validation!]
   const loaded = await options.finish()
   expect(loaded.validations).toMatchObject([{
     word: 'real', old: false, check: 'rows', expectation: 'e1', proof: { readings: [after.setup, after.id] },
@@ -629,6 +628,9 @@ test('the final reader needs the diff, the actual effect and verified sources fo
   expect(accepted(await call(tool, 'diff', {}))).toContain('/count')
   expect(await submit('made-up')).toHaveProperty('refused')
   expect(await submit(given!.id)).toHaveProperty('refused')
+  expect(await call(tool, 'review', {
+    ...covered(effect!.id), covered: [], gaps: [speed.sources[0]], because: 'The speed of the reservation was never measured.',
+  })).toHaveProperty('refused', expect.stringContaining('Missing: e1'))
   const cite = (source: unknown) => call(tool, 'review', {
     ...covered(effect!.id), gaps: [source], because: 'The speed of the reservation was never measured.',
   })
@@ -670,7 +672,6 @@ test('both builds may show the same failure after the same actions, with a resul
   expect(await claim()).toHaveProperty('refused')
   trial.value = shown.value = '0'
   accepted(await claim())
-  options.saved.validations = [tool.submitted.validation!]
   expect((await options.finish()).validations).toMatchObject([{ word: 'real', old: true, proof: { readings: proof } }])
 })
 
@@ -743,8 +744,24 @@ test('an old response and a setup reading after the update cannot stand in for t
   expect(await call(last, 'review', {
     diffRead: true, irrelevant: false, gaps: [], covered: [{ expectation: 'e1', restsOn }],
   })).toHaveProperty('refused')
-  options.saved.validations = [reader.submitted.validation!]
   expect((await options.finish()).validations).toMatchObject([{ word: 'unsure' }])
+})
+
+test('only a decision that somebody made can explain a failure, once the reader has tried it', async () => {
+  await using options = await library()
+  const title = 'Reservations are not counted'
+  options.saved.decisions = [{ title, words: 'The count is for the staff.' }]
+  const job = await challenge(options)
+  await using reader = handleTool({ ...options, job })
+  const explain = (decision: string) => call(reader, 'validate', {
+    word: 'explained', old: false, because: 'Only the count is gone.', proof: { decision },
+  })
+  expect(await explain(title)).toMatchObject({ refused: expect.stringContaining('Try the action') })
+  accepted(await call(reader, 'begin', { build: 'after' }))
+  accepted(await call(reader, 'act', { steps: job.recording.steps }))
+  expect(await explain('Reservations are hidden')).toMatchObject({ refused: expect.stringContaining('exact title') })
+  accepted(await explain(title))
+  expect(options.saved.validations).toMatchObject([{ word: 'explained', proof: { decision: title } }])
 })
 
 test('a verified announcement still requires exercising the action on the new build', async () => {
@@ -761,7 +778,6 @@ test('a verified announcement still requires exercising the action on the new bu
   accepted(await call(reader, 'act', { steps: job.recording.steps }))
   accepted(await explain())
   expect(options.assessVisit).toHaveBeenCalledOnce()
-  options.saved.validations = [reader.submitted.validation!]
   expect((await options.finish()).validations).toMatchObject([{
     word: 'explained', proof: { sources: [{ from: 'message', run: options.run.id, words }] },
   }])
@@ -777,7 +793,6 @@ test('a result without a promise can support a question, and cannot confirm a bu
   const evidence = { old: false, because: 'The count stays zero.', proof: { readings: [sent.id, total.id] } }
   expect(await call(reader, 'validate', { ...evidence, word: 'real' })).toHaveProperty('refused')
   accepted(await call(reader, 'validate', { ...evidence, word: 'open', question: 'Should reservations be counted?' }))
-  options.saved.validations = [reader.submitted.validation!]
   expect((await options.finish()).validations).toMatchObject([{ word: 'open', question: 'Should reservations be counted?' }])
 })
 

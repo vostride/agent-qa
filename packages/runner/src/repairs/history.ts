@@ -106,16 +106,20 @@ export function previousChecks(earlier?: Run) {
   return previous
 }
 
-export function previousFor(recording: Recording, all: ReturnType<typeof previousChecks>) {
+export function previousFor(recording: Recording, all: ReturnType<typeof previousChecks>, recordings: Recording[]) {
   const previous = new Map<string, Previous>()
   const history = all.get(recording.expectation)
   if (!history) return previous
+  const replaced = new Map(recordings.flatMap(r => r.checks).map(c => [c.id, c.replaces]))
   for (const { id, given, replaces } of recording.checks) {
     if (given) continue
     const same = history.get(id)
     if (same) previous.set(id, same)
     else if (replaces) {
-      const prior = history.get(replaces)
+      // One correction can follow another. All of them go on with the check of the earlier run.
+      let origin: string | undefined = replaces
+      while (origin && !history.has(origin)) origin = replaced.get(origin)
+      const prior = origin && history.get(origin)
       if (!prior) continue
       // A revised check must prove itself again, on the same saved build.
       const { confirmation, established, ...comparison } = prior

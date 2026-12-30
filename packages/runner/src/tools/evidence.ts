@@ -6,7 +6,7 @@ import { pageText, type Page } from '../sources.ts'
 
 export type Input<Name extends ToolCall['name']> = Extract<ToolCall, { name: Name }>['input']
 export type Facts = Pick<Run, 'expectations' | 'exclusions' | 'recordings' | 'attempts' | 'readings' |
-  'gaps' | 'cases' | 'validations' | 'accepted'>
+  'gaps' | 'cases' | 'validations' | 'replacements' | 'accepted' | 'decisions'>
 export type Shown = Extract<Job, { mode: 'coverage' }>['attempts'][number]
 export type Measured = { reading: Reading, selector: Read, at: number }
 

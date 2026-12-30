@@ -16,13 +16,20 @@ const words = {
   request: Run.shape.request,
   messages: z.array(Run.shape.messages.unwrap().element.omit({ run: true })).nonempty(),
   readme: z.array(z.strictObject({ build: side, text: z.string().max(25_000) })).max(2),
-  diff,
+  diff, decisions: Run.shape.decisions.optional(),
 }
 
 export const Brief = z.strictObject({
   related: z.array(text), working: z.array(text), untried: z.array(text), diff,
 })
 export type Brief = z.infer<typeof Brief>
+
+// What other sessions left open. The runner keeps the sources of a promise, so its entry comes back without them.
+export const Remaining = z.strictObject({
+  promises: z.array(Proposal.extend({ checks: z.array(z.strictObject({ id: Id, because: text })) })),
+  missed: z.array(Source), because: text.optional(),
+})
+export type Remaining = z.infer<typeof Remaining>
 
 export const Picture = z.strictObject({
   mimeType: z.enum(['image/png', 'image/jpeg']), data: z.base64(),
@@ -52,7 +59,9 @@ const expectation = SavedExpectation.omit({ writtenBy: true, basis: true, loss: 
 const recording = z.strictObject(Recording.shape).omit({ ifBroken: true, madeWith: true })
 
 export const Job = z.discriminatedUnion('mode', [
-  z.strictObject({ mode: z.literal('discover'), seconds: seconds.max(480), people, ...words, brief: Brief.optional() }),
+  z.strictObject({
+    mode: z.literal('discover'), seconds: seconds.max(480), people, ...words, brief: Brief.optional(), remaining: Remaining.optional(),
+  }),
   z.strictObject({
     mode: z.literal('challenge'), seconds, people, ...words, expectation, recording, check: Id,
     attempts: z.array(attempt.extend({
@@ -114,8 +123,8 @@ export const ToolCall = z.discriminatedUnion('name', [
   }).refine(s => !!s.file || !!s.search, 'Give a file or text to search for')),
   call('validate', z.strictObject({
     word: z.enum(['real', 'explained', 'open', 'unsure']), old, because, proof: proof.optional(), question: text.optional(),
-  }).refine(v => v.word === 'unsure' || v.proof?.readings?.length ||
-      (v.word === 'explained' && v.proof?.sources?.some(s => s.from === 'request' || s.from === 'message' || s.from === 'fix')),
+  }).refine(v => v.word === 'unsure' || v.proof?.readings?.length || (v.word === 'explained' && (v.proof?.decision ||
+      v.proof?.sources?.some(s => s.from === 'request' || s.from === 'message' || s.from === 'fix'))),
     'Give readings from your visit, or for an announced change quote the request or message')
     .refine(v => !v.old || (v.proof?.readings?.length ?? 0) >= 2, 'An old failure needs readings on both builds')
     .refine(v => (v.word === 'open') === !!v.question, 'Give a question only for an open answer')),
@@ -128,6 +137,9 @@ export const ToolResult = z.union([
 ])
 export type ToolResult = z.infer<typeof ToolResult>
 export const tool = { method: 'tool', params: ToolCall, result: ToolResult } as const
+
+// A case is played on data of its own, and the others only read. So Claude may ask for several at once.
+export const together: ReadonlySet<ToolCall['name']> = new Set(['diff', 'expect', 'files', 'source'])
 
 const inspect = ['diff', 'files', 'source'] as const
 const visit = ['act', 'begin', 'end', 'look', 'read'] as const

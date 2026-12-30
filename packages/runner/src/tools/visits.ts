@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import type { Read, Step } from '@vostride/protocol/cases'
-import type { Gap, Reading, Trace } from '@vostride/protocol/facts'
+import type { Gap, Trace } from '@vostride/protocol/facts'
 import { Picture, type Job, type ToolCall, type ToolResult } from '@vostride/protocol/session'
 import { openAttempt } from '../attempt.ts'
 import type { Page } from '../sources.ts'
@@ -8,15 +8,18 @@ import { regular } from '../store/files.ts'
 import { lookPage, observation, readPage, Refusal, requireProof, type Facts, type Input, type Measured } from './evidence.ts'
 
 type Attempt = Awaited<ReturnType<typeof openAttempt>>
+type Conditions = Extract<Job, { mode: 'challenge' }>['recording']
+type Inspection = { after: number } & ({ look: Pick<Input<'look'>, 'as' | 'tab'> } | { read: Read })
 export type VisitOptions = Pick<Parameters<typeof openAttempt>[0], 'run' | 'worker' | 'seed' | 'image' | 'signal'> & {
   job: Job
   saved: Facts
-  assessVisit: (visit: { trace: Trace, readings: Reading[], signal: AbortSignal }) => Promise<void>
+  // The conditions belong to a case that a second reader looks into.
+  assessVisit: (visit: { trace: Trace, conditions?: Conditions, inspections: Inspection[], signal: AbortSignal }) => Promise<void>
 }
 type VisitCall = Extract<ToolCall, { name: 'begin' | 'act' | 'read' | 'look' | 'end' }>
 export type Visits = ReturnType<typeof visits>
 
-async function picture(folder: string, id: string, names: string[] | undefined, signal: AbortSignal) {
+export async function picture(folder: string, id: string, names: string[] | undefined, signal?: AbortSignal) {
   const name = names?.find(n => /\.png$/i.test(n))
   requireProof(name, 'No picture was captured for this look.')
   await using file = await regular(join(folder, 'files', id, name))
@@ -42,6 +45,7 @@ export function visits(options: VisitOptions) {
   const setup = job.mode === 'challenge' ? job.recording : undefined
   const pages = new Map<string, Page>()
   const measured = new Map<string, Measured>()
+  const inspections: Inspection[] = []
   const traces = new Map<string, Trace>()
   const shown = new Set<string>()
   const reported = new Map<string, string>()
@@ -56,7 +60,7 @@ export function visits(options: VisitOptions) {
     if (!current) return
     const attempt = current
     current = undefined
-    const { trace, readings } = attempt
+    const { trace } = attempt
     await attempt.close()
     if (interrupted && !trace.reason) {
       trace.reason = 'not settled'
@@ -65,12 +69,12 @@ export function visits(options: VisitOptions) {
     if (trace.reason) {
       const gap: Gap = {
         reason: trace.reason, details: trace.details ?? 'The visit ended early.',
-        remedy: 'Repeat the visit on fresh data.', untried: ['the rest of the visit on ' + trace.build],
+        remedy: 'Repeat the visit on fresh data.', untried: [`the rest of a visit to the ${trace.build === 'before' ? 'old' : 'new'} build`],
       }
       saved.gaps.push(gap)
       await run.add({ kind: 'gap', gap })
     }
-    await assessVisit({ trace, readings, signal })
+    await assessVisit({ trace, conditions: setup, inspections: inspections.splice(0), signal })
   }
 
   async function look(visit: Attempt, { search, ...input }: Input<'look'>, signal: AbortSignal) {
@@ -80,6 +84,7 @@ export function visits(options: VisitOptions) {
     const item = await visit.look(input, signal)
     requireProof(item, trace.details ?? 'The page was not read.')
     const { id, result, step } = item
+    inspections.push({ after: trace.steps.length, look: { as: input.as, tab: input.tab } })
     const lines = search ? result.text.split('\n').filter(line => line.includes(search)).join('\n') : result.text
     const text = lines.length > 25_000 ? lines.slice(0, 24_900).toWellFormed() + '\n… Page shortened. Use search.' : lines
     const pictures = input.picture ? [await picture(run.folder, trace.id, result.kept, signal)] : undefined
@@ -149,6 +154,8 @@ export function visits(options: VisitOptions) {
         const reading = await visit.read(input, signal)
         requireProof(reading, trace.details ?? 'The visit stopped while reading “' + name + '”.')
         saved.readings.push(reading)
+        // A file reading can click a link and change the page before the next look.
+        if (reading.scan) inspections.push({ after: trace.steps.length, read: input })
         measured.set(reading.id, { reading, selector, at })
         shown.add(reading.id)
         const page = readPage(trace, reading, selector)

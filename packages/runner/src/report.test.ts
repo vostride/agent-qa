@@ -152,8 +152,18 @@ works    The list includes every packet
 
 intended The printer skips a blank page
          “I want the first page to say “Seeds”.”
-Not checked: taxes, how it looks
+Not checked: taxes
+             how it looks
 Everything it did: runs/8 · 1 min 20 s`)
+})
+
+test('a promise with the same words for somebody else takes no second line', () => {
+  const run = fixed()
+  const [{ checks: [check], ...recording }, expectation] = [run.recordings[0]!, run.expectations[0]!]
+  run.expectations.push({ ...expectation, id: 'more' })
+  run.recordings.push({ ...recording, expectation: 'more', checks: [{ ...check!, id: 'others' }] })
+  run.cases.push({ expectation: 'more', check: 'others', answer: 'works', restsOn: ['r1'] })
+  expect(render(run).split(promise)).toHaveLength(2)
 })
 
 test.each([
@@ -483,7 +493,8 @@ test('an old bug, a decision and an omission follow the checks in that order', (
 old bug  The packing list skips two packets
 intended One copy only
          “The second copy was a mistake.”
-Not checked: how it looks, Mail orders (No mailing address)`)
+Not checked: how it looks
+             Mail orders (No mailing address)`)
 })
 
 test('no empty sections when nothing is in scope, and the appearance limit is always visible', () => {

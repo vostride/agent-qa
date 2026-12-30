@@ -1,4 +1,4 @@
-import { allowed, job, tool, type Job, type SessionResult } from '@vostride/protocol/session'
+import { allowed, job, together, tool, type Job, type SessionResult } from '@vostride/protocol/session'
 import { handle, talk, type Peer } from '@vostride/protocol/talk'
 import { descriptions } from './descriptions.ts'
 import type { Tool } from './model/tools.ts'
@@ -9,7 +9,7 @@ export function sessionTools(mode: Job['mode'], runner: Peer, signal: AbortSigna
     const name = shape.name.value
     if (!allowed[mode].includes(name)) continue
     tools.push({
-      name, description: descriptions[name], input: shape.input,
+      name, description: descriptions[name], input: shape.input, together: together.has(name),
       call(input, context) {
         const call = tool.params.parse({ id: context.id, name, input })
         return runner.call(tool, call, AbortSignal.any([signal, context.signal]))

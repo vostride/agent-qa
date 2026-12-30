@@ -143,12 +143,14 @@ function order(a = '', b = '') {
   return a < b ? -1 : a > b ? 1 : 0
 }
 
-function completion(facts: Facts, promises: SavedExpectation[], covered: Set<string>, gaps: Gap[]) {
+function completion(facts: Facts, promises: SavedExpectation[], covered: Set<string>, gaps: Gap[], broken: boolean) {
   const { listFinished, lastLook, coverage, startup, stop } = facts
+  // Whoever ran the search knows best why it ended early.
+  const told = new Set(gaps.filter(g => !g.expectation).map(g => g.reason))
   const remaining: string[] = []
   if (!listFinished) remaining.push('the search for other promises')
   if (!lastLook) remaining.push('the independent final review')
-  if (stop && !gaps.some(g => !g.expectation && g.reason === stop)) {
+  if (stop && !told.has(stop)) {
     gaps.push({
       reason: stop, details: stop === 'stopped' ? 'Verification was stopped.' : 'The ten minutes were over.',
       remedy: 'Run the verification again.', untried: remaining,
@@ -160,9 +162,9 @@ function completion(facts: Facts, promises: SavedExpectation[], covered: Set<str
       remedy: 'Check the missing cases and repeat the review.', untried: coverage.gaps.map(s => s.words).toSorted(),
     })
   }
-  if (stop || (startup && startup.answer !== 'works') || gaps.some(g => !g.expectation && g.reason === 'no model')) return false
+  if (stop || (startup && startup.answer !== 'works') || told.has('no model')) return false
   if (!listFinished) {
-    gaps.push({
+    if (!told.has('list not finished')) gaps.push({
       reason: 'list not finished', details: 'The search for promises did not finish.',
       remedy: 'Run the verification again.', untried: remaining,
     })
@@ -179,11 +181,12 @@ function completion(facts: Facts, promises: SavedExpectation[], covered: Set<str
     })
   }
   const agrees = outside ? coverage?.irrelevant && coverage.because : !coverage?.irrelevant && !missing.length
-  if (!lastLook || !coverage?.diffRead || !agrees) {
+  // Only a good answer needs it. Nothing that it could add makes a broken change less broken.
+  if (!broken && !told.has('no last look') && (!lastLook || !coverage?.diffRead || !agrees)) {
     gaps.push({
       reason: 'no last look', details: 'The independent review did not establish what the change affects and what was tried.',
       remedy: 'Repeat the final review with the change and its evidence.',
-      untried: missing.length ? missing.map(e => e.says) : ['the independent final review'],
+      untried: lastLook && missing.length ? missing.map(e => e.says) : ['the independent final review'],
     })
   }
   return outside
@@ -231,11 +234,24 @@ export function decide(facts: Facts): Verdict {
     // A title can recur on a different check in a later repair.
     const accepted = new Map(facts.accepted?.filter(a => a.expectation === e.id && byId.has(a.check) &&
       decisions.some(d => d.title === a.title)).map(a => [a.check, a.title]))
+    // A second reader can recognise an accepted bug in another case.
+    const recognised = new Map(facts.validations?.filter(v => v.expectation === e.id && v.word === 'explained' &&
+      decisions.some(d => d.title === v.proof.decision)).map(v => [v.check, v.because]))
+    const intended = [...accepted.keys(), ...recognised.keys()]
+    // A weaker check has nothing left to show once the bug that its replacement found is accepted.
+    const replaced = new Set<string | undefined>()
+    for (const id of intended) {
+      for (let old = byId.get(id)?.replaces; old; old = byId.get(old)?.replaces) replaced.add(old)
+    }
     const pending = new Set(byId.keys()).difference(accepted)
     const passed = new Set(results.filter(r => r.answer === 'works' && !r.next?.length).map(r => r.check))
     const corrections = checks.filter(c => c.replaces && passed.has(c.id))
     let dismissed = 0
     function add(item: Case) {
+      if (item.answer === 'could not check' && replaced.has(item.check) && !knownFailure(item.previous) && !hasCrash(item)) {
+        dismissed++
+        return
+      }
       cases.push(item)
       if (item.answer === 'broken') announce('broken', item.title)
       if (item.answer === 'could not check') {
@@ -254,17 +270,25 @@ export function decide(facts: Facts): Verdict {
       // A crash and a wrong value on the same check cannot confirm each other.
       const sameFailure = knownFailure(item.previous) && (!proof || !!item.previous?.crash === !!proof.crash)
       const confirmed = sameFailure && !item.next?.some(n => 'ask' in n && n.ask === 'second look')
-      if (confirmed && check && accepted.get(check.id) === title) {
+      if (check && accepted.get(check.id) === title) {
         dismissed++
         continue
       }
       if (item.answer === 'works') {
-        if (!optional(e)) add(item.next?.length
+        // What held beside the accepted failure has not shown that it could fail by itself.
+        if (intended.length && !item.control) dismissed++
+        else if (!optional(e)) add(item.next?.length
           ? unresolved(item, 'The comparison is unfinished.', 'Complete the remaining trials.')
           : item)
         continue
       }
 
+      const because = item.check && recognised.get(item.check)
+      if (because) {
+        exclusions.push({ says: e.says, sources: [], reason: because })
+        dismissed++
+        continue
+      }
       const corrected = new Set(corrections.filter(c => c.replaces === item.check).map(c => c.id))
       const opinion = review(item, facts, readings, corrected)
       if (item.answer === 'could not check') {
@@ -312,7 +336,7 @@ export function decide(facts: Facts): Verdict {
       } else add({ ...finding, title, old })
     }
 
-    if (accepted.size && dismissed === results.length && !pending.size) continue
+    if (intended.length && dismissed === results.length && !pending.size) continue
     if (promised(e)) promises.push(e)
     if (!optional(e) && (!results.length || (pending.size && e.basis !== 'crash')) && !gaps.some(g => g.expectation === e.id)) {
       gaps.push({
@@ -330,8 +354,8 @@ export function decide(facts: Facts): Verdict {
     const node = scans.get(scan)?.[violation]
     if (node) announce('broken', violationTitle(node))
   }
-  const outside = completion(facts, promises, covered, gaps)
-  const broken = startup?.answer === 'broken' || errors.length || cases.some(c => c.answer === 'broken')
+  const broken = startup?.answer === 'broken' || !!errors.length || cases.some(c => c.answer === 'broken')
+  const outside = completion(facts, promises, covered, gaps, broken)
   const answer = broken ? 'broken' : gaps.length || startup?.answer === 'could not check' ? 'could not check'
     : outside ? 'nothing to check' : 'works'
   return {

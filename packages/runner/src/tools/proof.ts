@@ -133,8 +133,10 @@ export async function validate(
   requireProof(word !== 'open' || expectation.basis === 'idea' && !expectation.loss,
     'A promised result or lost work cannot be left as an unpromised question.')
   requireProof(word !== 'real' || expectation.basis !== 'idea' || expectation.loss, 'Nobody promised this outcome. Report the open question.')
+  requireProof(!proof?.decision || word === 'explained' && saved.decisions.some(d => d.title === proof.decision),
+    'For an accepted bug answer explained and give its exact title from decisions.')
   const sources = []
-  let announced = false
+  let announced = !!proof?.decision
   for (const source of proof?.sources ?? []) {
     if (word === 'explained' && ['request', 'message', 'fix'].includes(source.from)) {
       sources.push(await fromSource(() => announcement(registry, expectation, source, known)))
@@ -144,7 +146,7 @@ export async function validate(
   if (announced && !items.length) {
     requireProof(visit.traces.values().some(t => t.build === 'after' && exercised(job, t, t.steps.length, options,
       visit.measured.values().filter(m => m.reading.attempt.id === t.id).toArray()) &&
-      (job.recording.steps.length || t.readings.length)), 'Try the action on the new build before citing an announcement.')
+      (job.recording.steps.length || t.readings.length)), 'Try the action on the new build before citing an announcement or a decision.')
   } else if (word !== 'unsure' || old) {
     const effect = (build: Reading['build']) => effectOf(job, visit, options, items.filter(m => m.reading.build === build),
       check, word === 'real' && !!expectation.loss)
@@ -209,9 +211,12 @@ export async function review(job: Review, saved: Facts, registry: Sources, input
   }
   const problem = proof.check(input, setup)
   if (problem) throw new Refusal(problem)
-  for (const { expectation } of input.covered ?? []) {
-    requireProof(saved.expectations.some(e => e.id === expectation), 'Use an expectation from this run.')
+  const covered = new Set(input.covered?.map(c => c.expectation))
+  for (const id of covered) {
+    requireProof(saved.expectations.some(e => e.id === id), 'Use an expectation from this run.')
   }
+  const uncovered = new Set(job.attempts.flatMap(a => a.expectation ?? [])).difference(covered)
+  requireProof(!uncovered.size, 'Say in covered what was observed for each expectation. Missing: ' + [...uncovered].join(', '))
   const gaps = []
   for (const source of input.gaps) {
     const verified = await fromSource(() => registry.verify(source, { observations: pages }))

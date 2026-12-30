@@ -35,7 +35,9 @@ function elements(scan: Scan, shared: Set<string>) {
   })
 }
 
-export function introduced(facts: Pick<Run, 'attempts' | 'readings' | 'recordings'>) {
+type Facts = Pick<Run, 'attempts' | 'readings' | 'recordings'>
+
+function compare(facts: Facts) {
   const pages = scans(facts).toArray().toSorted((a, b) => {
     const left = a.scan.id ?? ''
     const right = b.scan.id ?? ''
@@ -44,6 +46,7 @@ export function introduced(facts: Pick<Run, 'attempts' | 'readings' | 'recording
   const before = Map.groupBy(pages.filter(p => p.trace.build === 'before'), p => p.point)
   const found = new Map<string, Accessibility>()
   const gaps = new Map<string, Gap>()
+  const open = new Set<string>()
 
   for (const page of pages) {
     const { trace, scan } = page
@@ -64,6 +67,7 @@ export function introduced(facts: Pick<Run, 'attempts' | 'readings' | 'recording
     const baseline = matches.find(p => p.scan.id && p.scan.state === 'complete') ??
       matches.find(p => p.scan.id && p.scan.state === 'absent')
     if (!scan.id || !baseline) {
+      open.add(trace.id)
       const failed = matches.find(p => p.scan.state === 'failed')?.scan
       gap(failed?.state === 'failed' ? 'The old page could not be checked. ' + failed.reason : 'No matching scan was saved.')
       continue
@@ -81,5 +85,13 @@ export function introduced(facts: Pick<Run, 'attempts' | 'readings' | 'recording
       found.set(issue, { scan: scan.id, violation, before: baseline.scan.id!, ...(picture && { picture }) })
     }
   }
+  return { found, gaps, open }
+}
+
+export function introduced(facts: Facts) {
+  const { found, gaps } = compare(facts)
   return { introduced: found.values().toArray(), gaps: gaps.values().toArray() }
 }
+
+// Replay a visit on the old build only if a violation still needs a baseline.
+export const uncompared = (facts: Facts) => compare(facts).open

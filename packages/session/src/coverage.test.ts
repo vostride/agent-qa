@@ -53,14 +53,16 @@ async function run(input: ReviewJob, answer: (call: ToolCall) => ToolResult, sto
 
 test('a fresh reader finds the second person in the request and sees their actual renewal only on the next review', async () => {
   const request = 'Uma and Kit can renew their own loans.'
-  const job = { ...change, request, attempts: [renewal('Uma', 'e1')] }
+  const decisions = [{ title: 'A loan ends on a Friday', words: 'We open on Saturdays now.' }]
+  const job = { ...change, request, decisions, attempts: [renewal('Uma', 'e1')] }
   await using fake = await fakeClaude(async ({ init, tools, system, request, call, finish }) => {
     const assert: typeof import('node:assert/strict') = (await import('node:assert/strict')).default
     init()
     assert.deepEqual(tools.toSorted(), ['diff', 'files', 'review', 'source'])
     const data = JSON.parse(request)
-    assert.deepEqual(Object.keys(data).toSorted(), ['attempts', 'messages', 'people', 'readme', 'request'])
-    assert.doesNotMatch(system, /Uma|Kit|lookup/)
+    assert.deepEqual(Object.keys(data).toSorted(), ['attempts', 'decisions', 'messages', 'people', 'readme', 'request'])
+    assert.doesNotMatch(system, /Uma|Kit|lookup|Saturday/)
+    assert.match(system, /accepted the bugs/)
     assert.doesNotMatch(request, /ifBroken|writtenBy|basis|brief|deciding|questions|verdict|private|was missed/)
     assert.equal(data.messages[0].words, 'Share the loan lookup.')
     assert.match((await call('diff', {})).content[0]!.text!, /findLoan/)

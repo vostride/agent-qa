@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { allowed, job, tool, type Job, type ToolCall, type ToolResult } from '@vostride/protocol/session'
+import { allowed, job, together, tool, type Job, type ToolCall, type ToolResult } from '@vostride/protocol/session'
 import { codes, handle, talk, TalkError } from '@vostride/protocol/talk'
 
 type Options = {
@@ -41,17 +41,21 @@ export async function startSession({ job: input, signal, handleTool, entry }: Op
   const active = AbortSignal.any([signal, failed.signal, AbortSignal.timeout(Math.ceil(request.seconds * 1000))])
   const seen = new Set<string>()
   const accepted = new Set<string>()
-  let queue = Promise.resolve()
+  let alone = Promise.resolve()
+  let all: Promise<unknown> = alone
 
-  // Keep the queue here, per child. An expect may itself need another session before it can answer.
+  // Keep the order here, per child. An expect may itself need another session before it can answer.
+  // Some calls can run side by side. Each of the others waits for all before it, and all after it wait too.
   const handler = handle(tool, async (call, context) => {
     if (!allowed[request.mode].includes(call.name) || !handleTool) return { refused: 'This job has no such tool.' }
     if (seen.has(call.id)) return { refused: 'This call already arrived. Do not repeat it.' }
     seen.add(call.id)
     const signal = AbortSignal.any([active, context.signal])
-    const prior = queue
     const next = Promise.withResolvers<void>()
-    queue = next.promise
+    const free = together.has(call.name)
+    const prior = free ? alone : all
+    all = free ? Promise.all([all, next.promise]) : next.promise
+    if (!free) alone = next.promise
     try {
       await prior
       signal.throwIfAborted()
@@ -97,6 +101,9 @@ export async function startSession({ job: input, signal, handleTool, entry }: Op
     // EOF can precede the exit status. Only replace the pipe error before we send any signals.
     if (result instanceof TalkError && (child.signalCode || child.exitCode)) result = ended()
     if (child.pid) await stopGroup(child.pid)
+    // Shutdown may have outlasted the grace period. Wait for the runner to finish
+    // saving what the tools observed, even if their caller has already gone.
+    await all
   }
 
   if (result instanceof TalkError) throw result

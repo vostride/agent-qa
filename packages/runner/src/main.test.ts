@@ -71,7 +71,7 @@ describe.concurrent('pnpm verify', () => {
     expect(output).toContain('open    The search for other promises, the independent final review\n')
     expect(output).toContain('works   Both builds start\n')
     expect(output).toContain('Not checked: how it looks\nEverything it did: runs/1 · ')
-    expect(await saved(folder.path)).toMatchObject({ answer: 'could not check', startup: { answer: 'works' }, gaps: [{ reason: 'list not finished' }] })
+    expect(await saved(folder.path)).toMatchObject({ answer: 'could not check', startup: { answer: 'works' }, gaps: [{ reason: 'no model' }] })
     expect(containers(folder.path)).toBe('')
   })
 
@@ -400,22 +400,15 @@ const noteCount = {
   }],
 }
 
-test('a worker that cannot launch the browser leaves a reason and never proves an app crash', async () => {
-  const another = structuredClone(noteCount.cases[0]!)
-  another.expectation.id = another.recording.expectation = 'next'
-  another.recording.checks[0]!.id = 'still-shown'
-  await using folder = await notes(starts, starts, { ...noteCount, cases: [...noteCount.cases, another] })
+test('without its browser nothing begins', async () => {
+  await using folder = await notes(starts, starts, noteCount)
   const { output, problems, exitCode } = await command(folder.path, {
     ...process.env, PLAYWRIGHT_BROWSERS_PATH: join(folder.path, 'empty'),
   }).ended
-  expect(exitCode).toBe(2)
-  expect(output).toContain('The browser worker did not complete the call.')
-  expect(problems).not.toContain('Broken so far')
-  const run = await saved(folder.path)
-  expect(run.attempts).toHaveLength(2)
-  for (const trace of run.attempts) expect(trace).toMatchObject({ eligible: false, failures: [{ kind: 'worker' }] })
-  expect(run.cases[1]).toMatchObject({ answer: 'could not check', details: 'The browser worker closed before this case could run.' })
-  expect(containers(folder.path)).toBe('')
+  expect(problems).toBe('The browser does not start. Run pnpm test, which installs it and shows what is missing.\n')
+  expect(output).toBe('')
+  expect(exitCode).toBe(3)
+  expect(existsSync(join(folder.path, 'runs'))).toBe(false)
 })
 
 test('Ctrl+C during replay keeps the observed prefix and ends the run once', async () => {

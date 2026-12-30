@@ -1,7 +1,7 @@
 import type { Recording } from '@vostride/protocol/cases'
 import { Accessibility, Gap, type Reading, type Scan, type Trace, type Violation } from '@vostride/protocol/facts'
 import { expect, test } from 'vitest'
-import { introduced } from './accessibility.ts'
+import { introduced, uncompared } from './accessibility.ts'
 
 const page = { as: 'Ari', path: '/library' }
 const action = { as: page.as, do: 'open', path: page.path } as const
@@ -151,7 +151,11 @@ test('an exploratory visit is compared with the same prefix, even if the visit w
   const unrelated = visit('before', 'Return', 'notes', complete('return'))
   const otherTab = visit('before', 'Borrow', 'main', complete('another'))
   expect(compare(current, unrelated, otherTab)).toMatchObject({ introduced: [], gaps: [{}] })
+  const facts = { attempts: [current, unrelated, otherTab], recordings: [], readings: [] }
+  expect(uncompared(facts)).toEqual(new Set([current.id]))
   const prior = visit('before', 'Borrow', 'notes', complete('borrow'))
+  facts.attempts.push(prior)
+  expect(uncompared(facts)).toEqual(new Set())
   expect(compare(current, unrelated, prior).introduced).toEqual([{ scan: 'now', violation: 0, before: 'borrow' }])
 })
 

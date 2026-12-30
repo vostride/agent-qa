@@ -261,16 +261,19 @@ test.each([
   ['Ship order', null, 'real', 'disappeared'],
   ['Ship order', 'Water weekly', 'real', 'overwritten'],
   ['Apply schedule', 'Water weekly', 'explained', 'announced'],
+  ['Merge orders', 'Water weekly', 'explained', 'accepted'],
 ] as const)('independent evidence for %s leaving the saved note at %s', async (action, value, word, reason) => {
   const announcement = 'Applying a schedule replaces the note with its instructions.'
   const message = action === 'Apply schedule' ? announcement : 'Improve delivery.'
+  const decision = 'Merging two orders keeps only one note'
+  const decisions = action === 'Merge orders' ? [{ title: decision, words: 'The newer note is the right one.' }] : undefined
   const steps: Challenge['recording']['steps'] = [
     { as: 'Luz', do: 'open', path: '/orders/2' },
     { as: 'Luz', do: 'click', role: 'button', name: action, deciding: true },
   ]
   const note = { as: 'Lee', path: '/notes', term: 'Ash' }
   const job: Challenge = {
-    mode: 'challenge', seconds: 20, people, messages: [{ from: 'message', words: message }], diff: '+ deliver()', readme: [],
+    mode: 'challenge', seconds: 20, people, messages: [{ from: 'message', words: message }], diff: '+ deliver()', readme: [], decisions,
     expectation: { version: 1, id: 'note', says: 'A saved note stays unchanged.', setup: 'A saved note.', action, sources: [] },
     recording: {
       version: 1, expectation: 'note', steps, readings: { note }, checks: [{ id: 'text', reading: 'note', equals: 'Water daily' }],
@@ -284,7 +287,7 @@ test.each([
   }
   await using fake = await fakeClaude(async ({ init, request, system, call, finish }) => {
     init()
-    const { recording, messages } = JSON.parse(request)
+    const { recording, messages, decisions } = JSON.parse(request)
     if (!system.includes('lost or overwritten saved work') || !system.includes('or its parent')) return
     const visit = await call('begin', { build: 'after' })
     const read = async () => {
@@ -296,7 +299,9 @@ test.each([
     const now = await read()
     await call('end', { attempt: visit.content[0]!.text })
     const observed = { old: false, proof: { readings: [saved.id, now.id] } }
-    if (messages[0].words.includes('replaces the note')) {
+    if (decisions) {
+      await call('validate', { word: 'explained', old: false, because: 'Somebody has accepted this.', proof: { decision: decisions[0].title } })
+    } else if (messages[0].words.includes('replaces the note')) {
       await call('validate', { word: 'explained', old: false, because: 'The change announced this edit.', proof: { sources: messages } })
     } else if (recording.steps[1].name === 'Remove order') {
       await call('validate', { ...observed, word: 'explained', because: 'The parent order was removed.' })
@@ -321,7 +326,7 @@ test.each([
   expect(result).not.toHaveProperty('reason')
   expect(submissions).toEqual([{
     word, old: false, because: expect.stringContaining(reason), question: word === 'open' ? expect.stringContaining('edit marker?') : undefined,
-    proof: message === announcement ? { sources: [{ from: 'message', words: announcement }] } : { readings: ['saved', 'now'] },
+    proof: decisions ? { decision } : message === announcement ? { sources: [{ from: 'message', words: announcement }] } : { readings: ['saved', 'now'] },
   }])
 })
 

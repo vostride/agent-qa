@@ -131,7 +131,10 @@ export function render(run: Run) {
       const lines = pending.flatMap(item => details(item, promise))
       open.push(...entry('could not check', promise.says, [...lines, ...outstanding(promise.says, pending, missing), ...comparisons]))
     } else if (passed.length && !bugs.length) {
-      works.push(...entry('works', promise.says, comparisons))
+      // The same words can hold for several people and places.
+      const same = works.find(w => w.title === promise.says)
+      if (same) same.lines.push(...comparisons)
+      else works.push(...entry('works', promise.says, comparisons))
     }
   }
   for (const item of run.errors ?? []) {
@@ -173,7 +176,7 @@ export function render(run: Run) {
     '',
     ...body,
     ...print([...old, ...decisions], width),
-    `Not checked: ${[...omissions].map(literal).join(', ')}`,
+    `Not checked: ${[...omissions].map(literal).join('\n' + ' '.repeat(13))}`,
     `Everything it did: runs/${run.id} · ${duration(run.elapsedMs)}`,
   ].join('\n')
 }

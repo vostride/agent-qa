@@ -333,6 +333,17 @@ test('a different original cannot replace the baseline when a repair starts', as
   expect(await loadRun(run.folder)).toEqual(saved)
 })
 
+test('the fix of a run from another folder gets a number of its own', async () => {
+  await using made = await builds()
+  const run = await startRun(made.path, input, made, never)
+  await run.finish(result(run))
+  const elsewhere = join(made.path, 'elsewhere')
+  await mkdir(elsewhere)
+  const fix = JSON.stringify({ ...asked, earlier: '../runs/1' })
+  const repair = await startRun(elsewhere, fix, { ...made, earlier: run.folder }, never)
+  expect([run.id, repair.id]).toEqual(['1', '2'])
+})
+
 test('looking at the builds in Finder changes neither the run nor the baseline of its repair', async () => {
   await using made = await builds()
   const run = await startRun(made.path, input, made, never)

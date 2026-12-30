@@ -50,7 +50,7 @@ describe('one question for Claude Code', () => {
     }, {
       system: question.system, request: question.request, png, folder: await realpath(folder.path),
       args: ['-p', '--model', 'claude-opus-5-6', '--effort', 'medium', '--system-prompt', question.system, '--tools', '',
-        '--strict-mcp-config', '--mcp-config', 'mcp.json', '--allowedTools', 'mcp__vostride', '--setting-sources', 'project',
+        '--settings', '{"permissions":{"deny":["Read"]}}', '--strict-mcp-config', '--mcp-config', 'mcp.json', '--allowedTools', 'mcp__vostride', '--setting-sources', 'project',
         '--no-session-persistence', '--output-format', 'stream-json', '--verbose', '--max-turns', '12', '--json-schema'],
     })
     vi.stubEnv('PATH', fake.PATH)

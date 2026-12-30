@@ -302,8 +302,9 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     for (const [j, id] of validation.shown.entries()) {
       if (!evidence.has(id)) fail([...path, 'shown', j], 'Unknown observation')
     }
-    const readings = validation.proof?.readings ?? []
+    const { readings = [], decision } = validation.proof ?? {}
     if (validation.word === 'real' && !readings.length) fail([...path, 'proof'], 'A confirmed failure needs a reading')
+    if (decision && !run.decisions.some(d => d.title === decision)) fail([...path, 'proof', 'decision'], 'Nobody made this decision')
     for (const [j, id] of readings.entries()) {
       const r = evidence.get(id)?.reading
       if (!shown.has(id) || !r || r.attempt.purpose !== 'look' ||

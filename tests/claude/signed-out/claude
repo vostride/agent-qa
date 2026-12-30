@@ -1,0 +1,5 @@
+#!/bin/sh
+# What Claude Code answers without a sign-in
+cat > /dev/null
+echo '{"type":"result","subtype":"success","is_error":true,"terminal_reason":"api_error","num_turns":1,"usage":{"input_tokens":0,"output_tokens":0},"error":"authentication_failed"}'
+exit 1
