@@ -7,7 +7,8 @@ import { many, missing, pageProblem, placeMissing, read, unread, type Problem, t
 type Columns = Extract<Read, { column: unknown }>
 type FileRead = Extract<Read, { file: string }>
 type Click = Extract<Step, { do: 'click' }>
-type Table = { headings: string[]; headers: string[]; rows: PageNode[] }
+type Table = { node: PageNode; headers: string[]; rows: PageNode[]; selected?: PageNode }
+type Source = { headings: string[]; name?: string; count: number; index: number; originalKey?: string }
 
 function names({ column }: Columns) {
   return typeof column === 'string' ? [column] : column
@@ -95,9 +96,25 @@ export function rowProblem(page: Look, scope: Columns['in'], hasMatch: boolean) 
   if (!found) return noTable
 }
 
-function table(page: Look, wanted: string[], mode: 'keys' | 'columns', place?: Columns['in'], path?: string): Table | Problem {
+function tablesWithKey(page: Look, headings: string[], key: string) {
+  return nodes(page.tree).filter(node => node.role === 'table' && sameHeadings(node.headings, headings) &&
+    tableRows(node).headers?.includes(key)).toArray()
+}
+
+const changed = unread('The original table could not be identified.')
+
+function table(page: Look, wanted: string[], mode: 'keys' | 'columns', place?: Columns['in'] | Source, path?: string): Table | Problem {
   const problem = pageProblem(page, path)
   if (problem) return problem
+  // Only the first lookup uses the clicked row. It can move, change or be duplicated by the click.
+  let tables: Iterable<PageNode> = nodes(page.tree)
+  if (place && 'headings' in place) {
+    const { headings, name, count, index } = place
+    const candidates = tablesWithKey(page, headings, wanted[0]!).filter(node => name === undefined || node.name === name)
+    if (candidates.length !== count) return changed
+    tables = [candidates[index]!]
+    place = undefined
+  }
   const { row, because, matches: inPlace } = scope(page.tree, place)
   if (because !== undefined) return { ...many, reason: because }
   // A click can name a parent heading or a row of the table. Creation compares every key in that table.
@@ -106,7 +123,7 @@ function table(page: Look, wanted: string[], mode: 'keys' | 'columns', place?: C
   const single = mode === 'columns' && place?.record
   const matches: Table[] = []
   let reason: Problem = noTable
-  for (const node of nodes(page.tree)) {
+  for (const node of tables) {
     if (node.role !== 'table' || !inScope(node, place?.heading, parent)) continue
     const { headers, rows, problem: rowIssue } = tableRows(node)
     if (row && !rows.includes(row)) continue
@@ -120,7 +137,7 @@ function table(page: Look, wanted: string[], mode: 'keys' | 'columns', place?: C
       continue
     }
     if (rowIssue) return rowIssue
-    matches.push({ headings: node.headings, headers, rows: single ? rows.filter(item => item === row) : rows })
+    matches.push({ node, headers, rows: single ? rows.filter(item => item === row) : rows, selected: row })
   }
   if (matches.length > 1) return single ? unread(noRow(single)) : many
   return matches[0] ?? reason
@@ -132,9 +149,9 @@ export function tableColumns(page: Look, reading: Columns): Selection {
   return project(found.headers, found.rows.map(row => row.children.map(cell => cell.text)), reading)
 }
 
-export type Creation = { name: string; key: string; value: string; path: string; headings: string[]; record?: string }
+export type Creation = { name: string; key: string; value: string; path: string; source: Source }
 
-function keyed(page: Look, key: string, fields: string[], scope?: Columns['in'], path?: string) {
+function keyed(page: Look, key: string, fields: string[], scope?: Columns['in'] | Source, path?: string) {
   const found = table(page, [key, ...fields], 'keys', scope, path)
   if ('state' in found) return found
   const index = found.headers.indexOf(key)
@@ -145,7 +162,9 @@ function keyed(page: Look, key: string, fields: string[], scope?: Columns['in'],
     if (rows.has(value)) return many
     rows.set(value, row)
   }
-  return { ...found, rows }
+  // For indistinguishable tables, position alone cannot prove the source stayed put.
+  if (scope && 'headings' in scope && scope.originalKey && !rows.has(scope.originalKey)) return changed
+  return { headers: found.headers, rows, node: found.node, selected: found.selected?.children[index]!.text }
 }
 
 function sameHeadings(left: string[], right: string[]) {
@@ -164,9 +183,15 @@ export function created(before: Look, after: Look, click: Click): Creation | Pro
   const fields = Object.keys(where)
   const old = keyed(before, key, fields, click.in)
   if ('state' in old) return old
-  const current = keyed(after, key, fields, click.in, before.path)
+  const tables = tablesWithKey(before, old.node.headings, key)
+  // A caption may contain a changing count. Use it only to distinguish tables with the same key column.
+  const peers = tables.filter(node => node.name === old.node.name)
+  const source = {
+    headings: old.node.headings, name: tables.length > 1 ? old.node.name : undefined,
+    count: peers.length, index: peers.indexOf(old.node), originalKey: peers.length > 1 ? old.selected : undefined,
+  }
+  const current = keyed(after, key, fields, source, before.path)
   if ('state' in current) return current
-  if (!sameHeadings(current.headings, old.headings)) return unread('The table is under a different heading.')
 
   // Compare every key first. An old row can change to match the filter during the click.
   const filters = Object.entries(where).map(([field, value]) => ({ index: current.headers.indexOf(field), value }))
@@ -174,14 +199,13 @@ export function created(before: Look, after: Look, click: Click): Creation | Pro
     && filters.every(({ index, value }) => current.rows.get(id)![index]!.text === value)).toArray()
   if (added.length > 1) return many
   if (!added.length) return missing(key)
-  return { name, key, value: added[0]!, path: after.path, headings: current.headings, record: click.in?.record }
+  return { name, key, value: added[0]!, path: after.path, source }
 }
 
 function cell(page: Look, creation: Creation, column: string): PageNode | Problem {
-  const { key, value, headings, path, record } = creation
-  const found = keyed(page, key, [column], { heading: headings.at(-1), record }, path)
+  const { key, value, path, source } = creation
+  const found = keyed(page, key, [column], source, path)
   if ('state' in found) return found
-  if (!sameHeadings(headings, found.headings)) return unread('The table is under a different heading.')
   const row = found.rows.get(value)
   return row?.[found.headers.indexOf(column)] ?? missing(key)
 }
@@ -193,7 +217,7 @@ export function cellFor(page: Look, creation: Creation, column: string): Selecti
 
 export function linkFor(page: Look, creation: Creation, reading: FileRead): PageNode | Problem {
   if (creation.value !== reading.file) return unread('The file key does not match the created row.')
-  if (reading.in?.heading && reading.in.heading !== creation.headings.at(-1)) return unread('The file is under a different heading.')
+  if (reading.in?.heading && reading.in.heading !== creation.source.headings.at(-1)) return unread('The file is under a different heading.')
   const problem = pageProblem(page, reading.path)
   if (problem) return problem
   const found = cell(page, creation, reading.link)

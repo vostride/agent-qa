@@ -125,6 +125,55 @@ test('a click in a row compares all the keys of its table', () => {
   expect(linkFor(after, made, file)).toMatchObject({ url: 'http://localhost/prints/T8' })
 })
 
+test('a copy can repeat the selected cell or change the original row', () => {
+  const original = job('T7', as, 'queued')
+  const before = page([original])
+  const after = page([job('T7'), job('T8')])
+  for (const record of [as, original.text]) {
+    const made = created(before, after, { ...click, in: { record } })
+    if ('state' in made) throw new Error(JSON.stringify(made))
+    expect(made.value).toBe('T8')
+    expect(cellFor(after, made, 'Status')).toEqual(value('sent'))
+    expect(linkFor(after, made, file)).toMatchObject({ url: 'http://localhost/prints/T8' })
+  }
+})
+
+test('a changing caption and an unrelated summary do not hide the table with the key', () => {
+  const copy = { ...click, in: { record: 'T7' } }
+  const before = page([job('T7')])
+  const after = page([job('T7'), job('T8')])
+  before.tree[1]!.name = 'Tickets (1)'
+  after.tree[1]!.name = 'Tickets (2)'
+  expect(created(before, after, copy)).toMatchObject({ value: 'T8' })
+  before.tree[1]!.name = after.tree[1]!.name = ''
+  after.tree.push(page([], ['Total']).tree[1]!)
+  expect(created(before, after, copy)).toMatchObject({ value: 'T8' })
+})
+
+test('moving the source to another table cannot redirect a new key, a wait or a download', () => {
+  function both(active: PageNode[], archived: PageNode[]) {
+    const view = page(active)
+    view.tree[1]!.name = 'Active'
+    view.tree.push({ ...page(archived).tree[1]!, name: 'Archive' })
+    return view
+  }
+  const source = job('T7')
+  const copy = { ...click, in: { record: 'T7' } }
+  const before = both([source], [job('T4')])
+  const ready = job('T8')
+  const after = both([ready], [job('T4'), source])
+  expect(created(before, after, copy)).toMatchObject({ value: 'T8' })
+  const made = created(before, both([source, ready], [job('T4')]), copy)
+  if ('state' in made) throw new Error(JSON.stringify(made))
+  const later = both([ready], [source, job('T8', as, 'archived')])
+  expect(cellFor(later, made, 'Status')).toEqual(value('sent'))
+  expect(linkFor(later, made, file)).toBe(ready.children[3]!.children[0])
+  for (const view of [before, after]) {
+    for (const table of view.tree.slice(1)) table.name = ''
+  }
+  expect(created(before, after, copy)).toMatchObject(incomplete)
+})
+
 test('creation needs two complete tables, a stable scope and exactly one new matching key', () => {
   const empty = page([])
   const one = page([job('T8')])
