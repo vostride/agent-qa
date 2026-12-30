@@ -42,7 +42,7 @@ export function* scans({ attempts, readings, recordings }: Pick<Run, 'attempts' 
     const update = visit ? trace.steps.find(s => s.step?.do === 'update')?.number ?? 0
       : (recording?.steps.findIndex(s => s.do === 'update') ?? -1) + 1
 
-    function* at(item: { scan?: Scan, kept?: string[] }, number?: number, tab = 'main', reading?: string): Generator<ScannedPage> {
+    function* at(item: { scan?: Scan, kept?: string[] }, number?: number, tab = 'main', sequence?: string[]): Generator<ScannedPage> {
       const { scan } = item
       if (!scan) return
       const step = scan.step ?? number ?? 0
@@ -52,7 +52,7 @@ export function* scans({ attempts, readings, recordings }: Pick<Run, 'attempts' 
       if (result?.outcome === 'unknown') return
       if (result?.outcome === 'not sent' && scan.state !== 'absent' && !(trace.build === 'before' && result.absentUnder)) return
       const journey = visit ? trace.steps.slice(0, step).map(s => s.step) : recording?.checks[0]?.id ?? trace.check
-      const point = JSON.stringify([trace.expectation, journey, step, scan.as, tab, reading, scan.afterDownload])
+      const point = JSON.stringify([trace.expectation, journey, step, scan.as, tab, sequence, scan.afterDownload])
       const path = scan.path.split(/([/?#&=])/)
       yield { scan, trace, kept: scan.kept ?? item.kept, point, path, bindings: bindings(path, trace, step) }
     }
@@ -62,12 +62,19 @@ export function* scans({ attempts, readings, recordings }: Pick<Run, 'attempts' 
       yield* at(result, number, action && 'tab' in action ? action.tab : undefined)
     }
     for (const look of trace.looks ?? []) yield* at(look.result, look.step, look.tab)
+    // A download can leave the page changed for the next link in the same tab.
+    const downloads = new Map<string, string[]>()
     for (const id of trace.readings) {
       const r = byId.get(id)
       if (!r?.scan) continue
-      const name = recording?.checks.find(c => c.id === r.check)?.reading
-      const selector = name && recording?.readings[name]
-      yield* at(r, r.step, selector ? selector.tab : undefined, name ?? r.check ?? '')
+      const name = recording?.checks.find(c => c.id === r.check)?.reading ?? r.check ?? ''
+      const selector = recording?.readings[name]
+      const tab = selector?.tab ?? 'main'
+      const page = JSON.stringify([r.person, tab])
+      if (!r.scan.afterDownload || (selector && 'path' in selector && selector.path)) downloads.delete(page)
+      const prior = downloads.getOrInsertComputed(page, () => [])
+      yield* at(r, r.step, tab, [...prior, name])
+      if (r.scan.afterDownload) prior.push(name)
     }
   }
 }

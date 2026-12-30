@@ -39,8 +39,9 @@ createServer((request, reply) => {
     label + '<p id="label" role="status" style="color:#bbb"></p>' +
     '<form method="post" action="/pack"><button>Pack coat</button></form>' +
     '<button onclick="sessionStorage.printed=1; showCopy()">Print</button>' +
-    '<table><thead><tr><th>Job</th><th>Receipt</th></tr></thead><tbody id="copies"><tr><td>1</td><td>Sent</td></tr></tbody></table>' +
-    '<template><td>2</td><td style="position:relative">' + link + '</td></template>' + cover +
+    '<table><thead><tr><th>Job</th><th>Receipt</th><th>Copy</th></tr></thead>' +
+    '<tbody id="copies"><tr><td>1</td><td>Sent</td><td></td></tr></tbody></table>' +
+    '<template><td>2</td><td style="position:relative">' + link + '</td><td><a href="/receipt">Save copy</a></td></template>' + cover +
     '<script>function showCopy(){copies.insertRow().innerHTML=document.querySelector("template").innerHTML}' +
     'if(sessionStorage.printed) showCopy()</script></main></html>')
 }).listen(8080, '127.0.0.1', () => console.log('Ready'))`
@@ -186,18 +187,25 @@ test('downloading a receipt can change the contrast without opening a new page',
   expect(report).toContain('Text is too pale — “Get”')
 })
 
-test('a covered download on the original cannot prove a new contrast problem after the click', async () => {
+test('a covered download on the original leaves a gap even after a second download succeeds', async () => {
   await using app = await parcels()
   const order = copies('/covered')
-  order.recording.readings = { receipt: { ...receipt.recording.readings.receipt!, path: '/covered' } }
+  order.recording.readings = {
+    receipt: { ...receipt.recording.readings.receipt!, path: '/covered' },
+    copy: { as, file: '{copy}', column: 'Item', link: 'Copy' },
+  }
+  order.recording.checks.push({ id: 'duplicate', reading: 'copy', says: 'Coat' })
   const { run } = await app.check({ cases: [order], accessibility: 'error' })
   expect(run.readings).toMatchObject([
     { build: 'after', state: 'read', scan: { state: 'complete', afterDownload: true } },
+    { build: 'after', state: 'read', scan: { state: 'complete', afterDownload: true } },
     { build: 'before', state: 'not read', blockedBy: expect.any(String), scan: { state: 'complete' } },
+    { build: 'before', state: 'read', scan: { state: 'complete', afterDownload: true } },
   ])
   expect(run.answer).toBe('could not check')
   expect(run.errors).toEqual([])
-  expect(run.gaps.flatMap(g => g.untried)).toContain('Accessibility on /covered as visitor')
+  const untried = run.gaps.flatMap(g => g.untried)
+  expect(untried.filter(name => name.startsWith('Accessibility'))).toEqual(['Accessibility on /covered as visitor'])
 })
 
 function api(id: 'retry' | 'total' | 'rate' | 'delivery', field: 'body' | 'status', equals: string) {

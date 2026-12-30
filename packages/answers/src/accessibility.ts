@@ -1,5 +1,5 @@
 import type { Accessibility, Gap, Run, Scan, Violation } from '@vostride/protocol/facts'
-import { samePage, scans, type ScannedPage } from '@vostride/protocol/scans'
+import { samePage, scans } from '@vostride/protocol/scans'
 
 function anchor({ rule, target, ancestry }: Violation) {
   return JSON.stringify([rule, target, ancestry])
@@ -35,13 +35,6 @@ function elements(scan: Scan, shared: Set<string>) {
   })
 }
 
-function gap({ scan }: ScannedPage, details: string): Gap {
-  return {
-    reason: 'cannot be read', details, untried: [`Accessibility on ${scan.path} as ${scan.as}`],
-    remedy: 'Repeat the same steps on both builds and check the page again.',
-  }
-}
-
 export function introduced(facts: Pick<Run, 'attempts' | 'readings' | 'recordings'>) {
   const pages = scans(facts).toArray().toSorted((a, b) => {
     const left = a.scan.id ?? ''
@@ -56,9 +49,14 @@ export function introduced(facts: Pick<Run, 'attempts' | 'readings' | 'recording
     const { trace, scan } = page
     if (trace.build !== 'after') continue
     const path = page.path.map((part, i) => page.bindings[i] ? [page.bindings[i]] : part)
-    const point = JSON.stringify([page.point, path])
+    function gap(details: string) {
+      gaps.set(JSON.stringify([scan.as, path, details]), {
+        reason: 'cannot be read', details, untried: [`Accessibility on ${scan.path} as ${scan.as}`],
+        remedy: 'Repeat the same steps on both builds and check the page again.',
+      })
+    }
     if (scan.state !== 'complete') {
-      if (scan.state === 'failed') gaps.set(point, gap(page, scan.reason))
+      if (scan.state === 'failed') gap(scan.reason)
       continue
     }
     if (!scan.violations.length) continue
@@ -67,8 +65,7 @@ export function introduced(facts: Pick<Run, 'attempts' | 'readings' | 'recording
       matches.find(p => p.scan.id && p.scan.state === 'absent')
     if (!scan.id || !baseline) {
       const failed = matches.find(p => p.scan.state === 'failed')?.scan
-      const reason = failed?.state === 'failed' ? 'The old page could not be checked. ' + failed.reason : 'No matching scan was saved.'
-      gaps.set(point, gap(page, reason))
+      gap(failed?.state === 'failed' ? 'The old page could not be checked. ' + failed.reason : 'No matching scan was saved.')
       continue
     }
     const prior = matches.map(p => p.scan).filter(s => s.state === 'complete')
