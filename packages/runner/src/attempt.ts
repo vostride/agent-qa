@@ -16,6 +16,7 @@ type Options = {
   seed: Seed | undefined
   worker: Peer
   signal: AbortSignal
+  optionKeys?: Map<StepResult, string[]>
   build: Build
   failing?: string
 } & Omit<Trial, 'id'> & (
@@ -220,7 +221,12 @@ export async function openAttempt(options: Options) {
     try {
       if ('as' in action) {
         app.beginAction()
-        result = await worker.call(step, { attempt: id, step: action }, signal)
+        const reply = await worker.call(step, { attempt: id, step: action }, signal)
+        if ('optionKeys' in reply && reply.optionKeys) {
+          options.optionKeys?.set(reply, reply.optionKeys)
+          delete reply.optionKeys
+        }
+        result = reply
       } else result = await replace(action)
       try {
         plan.record(action, result, number)

@@ -37,7 +37,8 @@ createServer((request, reply) => {
   reply.end('<!doctype html><html lang="en"><title>Parcels</title><main><h1>Parcels</h1>' +
     '<p style="color:#bbb">Address</p><p style="color:' + colour + '">Opening hours</p>' +
     label + '<p id="label" role="status" style="color:#bbb"></p>' +
-    '<label>Courier <select><option>Van</option>' + (changed ? '<option>Bike</option>' : '') + '</select></label>' +
+    '<label>Courier <select><option>Van</option><option value="rush">' + (changed ? 'Priority' : 'Express') +
+    '</option>' + (changed ? '<option value="cycle">Bike</option>' : '') + '</select></label>' +
     '<form method="post" action="/pack"><button>Pack coat</button></form>' +
     '<button onclick="sessionStorage.printed=1; showCopy()">Print</button>' +
     '<table><thead><tr><th>Job</th><th>Receipt</th><th>Copy</th></tr></thead>' +
@@ -57,6 +58,7 @@ const promises = {
   delivery: 'The default delivery is by courier.',
   locked: 'The coat can be packed.',
   missing: 'Each print job offers a receipt.',
+  express: 'The label shows the price for express delivery.',
 }
 const open = (path: string) => ({ as, do: 'open' as const, path })
 const print = { as, do: 'click', role: 'button', name: 'Print', makes: { name: 'copy', key: 'Job', where: {} } } as const
@@ -342,6 +344,20 @@ test('an option that only the new build offers is new where the old page shows t
   const originals = run.attempts.filter(t => t.purpose === 'before').map(t => t.steps.at(-1)?.result)
   expect(originals[0]).toMatchObject({ outcome: 'not sent', absentUnder: 'Courier' })
   expect(originals.at(-1)).not.toHaveProperty('absentUnder')
+})
+
+test('a renamed option does not turn an old fault into a regression', async () => {
+  await using app = await parcels()
+  const price = (option: string) => example('express', {
+    ifBroken: 'The price of express delivery is missing',
+    steps: [open('/'), { as, do: 'choose', role: 'combobox', name: 'Courier', option, deciding: true }],
+    readings: { label: { as, role: 'status' } }, checks: [{ id: 'price', reading: 'label', says: '$5' }],
+  })
+  const renamed = await app.check({ cases: [price('Priority')] })
+  expect(renamed.run.cases).toMatchObject([{ answer: 'could not check', reason: 'does not fit' }])
+  expect(JSON.stringify([renamed.run, renamed.events])).not.toContain('rush')
+  const matched = await app.check({ cases: [price('rush')] })
+  expect(matched.run.oldBugs).toMatchObject([{ check: 'price', failed: 2, old: true }])
 })
 
 test('a page that opened before and is refused now is broken, unless the old build refuses it too', async () => {

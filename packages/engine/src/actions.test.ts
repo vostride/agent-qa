@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
 import { setTimeout } from 'node:timers/promises'
-import { StepResult } from '@vostride/protocol/worker'
+import { StepReply, StepResult } from '@vostride/protocol/worker'
 import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import { act, clickable, file } from './actions.ts'
 import { pageFor, person, start, type Look, type PageNode, type Person } from './context.ts'
@@ -23,7 +23,7 @@ function find(view: Look, role: string, name: string): PageNode {
 
 async function done(client: Person, step: Parameters<typeof act>[1]) {
   const { result, view } = await act(client, step)
-  expect(StepResult.parse(result)).toMatchObject({ outcome: 'done' })
+  expect(StepReply.parse(result)).toMatchObject({ outcome: 'done' })
   expect(view).toBeDefined()
   return { result, view: view! }
 }
@@ -775,7 +775,8 @@ test('an option inserted before dispatch cannot take the place of the requested 
     await field.evaluate(node => (node as HTMLSelectElement).add(new globalThis.Option('Second', 'two'), 2))
     return select.apply(this, args)
   })
-  const { view } = await done(client, { ...choose, option: 'Third' })
+  const { result, view } = await done(client, { ...choose, option: 'Third' })
+  expect(result).toMatchObject({ optionKeys: ['Third', 'three'] })
   expect(view.lines).toContain('three')
   expect(await field.inputValue()).toBe('three')
 })

@@ -1,5 +1,5 @@
 import { assess, type RecordedCase } from '@vostride/answers/attempts'
-import type { Run } from '@vostride/protocol/facts'
+import type { Run, StepResult } from '@vostride/protocol/facts'
 import { play } from './attempt.ts'
 import { interruption } from './clock.ts'
 
@@ -11,19 +11,35 @@ type Evidence = Pick<Run, 'attempts' | 'readings'>
 export async function replay(setup: Setup, saved: Evidence, subject: RecordedCase & { signal: AbortSignal }) {
   const { signal, recording } = subject
   const { attempts, readings } = saved
+  const optionKeys = new Map<StepResult, string[]>()
+  const chosen = new Map<number, Set<string>>()
   for (;;) {
     const absentBefore = new Set(attempts.values().filter(trace => {
-      const last = trace.steps.at(-1)?.result
-      return trace.purpose === 'before' && last?.outcome === 'not sent' && last.absentUnder
+      const last = trace.steps.at(-1)
+      if (trace.purpose !== 'before' || last?.result.outcome !== 'not sent' || !last.result.absentUnder) return false
+      // Either the label or the submitted value can identify the same option after a rename.
+      const offered = optionKeys.get(last.result)
+      if (!offered) return true
+      const keys = chosen.get(last.number)
+      return keys && !offered.some(key => keys.has(key))
     }).map(trace => trace.id))
     const { cases, next } = assess(subject, { attempts, readings, absentBefore, builds: setup.run.builds, stop: interruption(signal) })
     const batch = next.filter(item => 'purpose' in item)
     if (!batch.length) return cases
 
-    const results = await Promise.allSettled(batch.map(request => play({ ...setup, ...request, recording, signal })))
+    const results = await Promise.allSettled(batch.map(request => play({ ...setup, ...request, recording, signal, optionKeys })))
     for (const result of results) {
       if (result.status === 'rejected') continue
-      attempts.push(result.value.trace)
+      const { trace } = result.value
+      if (trace.purpose === 'first' || trace.purpose === 'again') {
+        for (const step of trace.steps) {
+          const keys = optionKeys.get(step.result)
+          if (!keys) continue
+          const matches = chosen.getOrInsertComputed(step.number, () => new Set())
+          for (const key of keys) matches.add(key)
+        }
+      }
+      attempts.push(trace)
       readings.push(...result.value.readings)
     }
     // A rejected call cannot be retried in place. Wait for its siblings to

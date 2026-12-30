@@ -131,7 +131,7 @@ export async function control(person: Person, tab: string | undefined, before: L
   if ('do' in target) {
     if (target.do === 'choose') {
       const choice = await element.evaluate(optionFor, target.option)
-      if (choice.because) return { because: choice.because, ...(choice.missing && { absentUnder: target.name }) }
+      if (choice.because) return { because: choice.because, ...(choice.offered && { absentUnder: target.name, optionKeys: choice.offered }) }
       return { element, option: choice.option }
     }
     if (target.do === 'type') {

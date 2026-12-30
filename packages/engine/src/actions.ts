@@ -1,6 +1,6 @@
 import { addAbortListener } from 'node:events'
 import type { Step } from '@vostride/protocol/cases'
-import type { StepResult } from '@vostride/protocol/worker'
+import type { StepReply, StepResult } from '@vostride/protocol/worker'
 import type { Dialog, Download, ElementHandle, Page } from 'playwright-core'
 import { activity, isWrite } from './activity.ts'
 import { tabFor, type Look, type PageNode, type Person } from './context.ts'
@@ -13,7 +13,7 @@ export { clickable } from './controls.ts'
 type BrowserStep = Exclude<Step, { do: 'wait' | 'request' | 'restart' | 'update' }>
 type FileStep = { do: 'file', link: PageNode, destination: string, tab?: string }
 type Tab = Awaited<ReturnType<typeof tabFor>>
-type Observation = { result: StepResult, view?: Look }
+type Observation = { result: StepReply, view?: Look }
 type Form = Extract<StepResult, { outcome: 'done' }>['form']
 
 // A navigation can remove the previous document, including its listeners.
@@ -118,7 +118,7 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
   let before: Look | undefined
   let view: Look | undefined
   let sent = false
-  async function execute(): Promise<StepResult> {
+  async function execute(): Promise<StepReply> {
     if (step.do === 'open') {
       sent = true
       view = await person.open(step.path, step.tab, signal)
@@ -166,11 +166,12 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
       const download = seen.download ?? await page.waitForEvent('download', { signal })
       await download.saveAs(step.destination)
     }
+    if (binding?.option) return { outcome: 'done', optionKeys: [binding.option.label, binding.option.value] }
     const observed = await form?.()
     return observed ? { outcome: 'done', form: observed } : { outcome: 'done' }
   }
 
-  let result: StepResult
+  let result: StepReply
   try {
     result = await execute()
   } catch {
