@@ -164,7 +164,7 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
     }
     if (step.do === 'file' && !seen.unexpected) {
       if (!seen.download && tab.documentId() !== initial) {
-        return { outcome: 'unknown', because: 'The link opened a page instead of a file.' }
+        return { outcome: 'unknown', mismatch: true, because: 'The link opened a page instead of a file.' }
       }
       const download = seen.download ?? await page.waitForEvent('download', { signal })
       await download.saveAs(step.destination)
@@ -186,7 +186,7 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
   const scrollAfter = await ifPresent(page.evaluate(scrollPosition))
   tab.signal.throwIfAborted()
   const loaded = initial !== tab.documentId()
-  if (seen.unexpected) result = { outcome: 'unknown', because: 'An unexpected dialog interrupted the action.' }
+  if (seen.unexpected) result = { outcome: 'unknown', mismatch: true, because: 'An unexpected dialog interrupted the action.' }
   else if (!view && sent) result = { outcome: 'unknown', because: 'The page could not be read after the action.' }
   else if (tab.popups() !== popups) result.observed = 'A new tab opened.'
   else if (seen.download) result.observed = 'A download started.'

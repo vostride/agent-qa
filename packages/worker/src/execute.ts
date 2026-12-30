@@ -16,7 +16,7 @@ type Observation = {
   view?: Look
   kept?: string[]
   blockedBy?: string
-  interrupted?: boolean
+  interrupted?: StepResult
   place: string
   record: string
 }
@@ -108,7 +108,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
       const reply = await file(who, link, path, reading.tab, until)
       if (reply.result.outcome !== 'done') {
         return { ...page, record, view: reply.view ?? view, selection: unread(reply.result.because),
-          blockedBy: reply.result.blockedBy, interrupted: reply.result.outcome === 'unknown' }
+          blockedBy: reply.result.blockedBy, interrupted: reply.result.outcome === 'unknown' ? reply.result : undefined }
       }
       complete = true
       const selection = columns(await readFile(path, { signal }), reading)
@@ -151,7 +151,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
       const { result, view } = await act(who, { do: 'open', as: reading.as, tab: reading.tab, path: reading.path }, until)
       if (result.outcome !== 'done' || !view) {
         const reason = result.outcome === 'done' ? 'The page could not be read.' : result.because
-        return { view, place: reading.path, record: recordOf(reading), interrupted: true,
+        return { view, place: reading.path, record: recordOf(reading), interrupted: result,
           selection: until?.aborted && view ? select(reading, view) : unread(reason) }
       }
       return onPage(who, view, reading, until)
@@ -170,7 +170,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
     const place = 'in' in reading && reading.in
     const record = place && 'record' in place && place.record
     const where = record ? ` in “${record}”` : ''
-    const timeout = { outcome: 'unknown', because: `Timed out after 15 seconds waiting for “${action.is}”${where}.` } as const
+    const timeout = { outcome: 'unknown', mismatch: true, because: `Timed out after 15 seconds waiting for “${action.is}”${where}.` } as const
     let first: string | undefined
     for (;;) {
       let item: Observation
@@ -187,7 +187,10 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
       const evidence = { observed, after: view && pageState(view), changed, kept, blockedBy }
       signal.throwIfAborted()
       if (until.aborted) return { ...evidence, ...timeout }
-      if (item.interrupted) return { ...evidence, outcome: 'unknown', because: observed }
+      if (item.interrupted) return {
+        ...evidence, outcome: 'unknown', because: observed,
+        mismatch: item.interrupted.outcome === 'unknown' ? item.interrupted.mismatch : undefined,
+      }
       if (selection.state === 'read') {
         if (observed === action.is) return { ...evidence, outcome: 'done' }
         if (observed === action.fail) return { ...evidence, outcome: 'not sent', because: 'The wait reached “' + observed + '”.' }
@@ -258,7 +261,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
         const made = reply.view ? created(before, reply.view, action) : unread('The table could not be read after the click.')
         if ('state' in made) {
           const { form, ...details } = result
-          result = { ...details, outcome: 'unknown', because: 'Could not identify one new row: ' + describe(made) }
+          result = { ...details, outcome: 'unknown', mismatch: true, because: 'Could not identify one new row: ' + describe(made) }
         } else {
           creations.set(made.name, made)
           result.made = { [made.name]: made.value }

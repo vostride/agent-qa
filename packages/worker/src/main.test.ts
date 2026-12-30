@@ -104,7 +104,7 @@ test('ambiguous creations, missing rows and incomplete files never give an inven
   expect(bad).toMatchObject({ state: 'not read', reason: expect.stringMatching(/quoted/) })
   expect(await readFile(join(folder, bad.kept![0]!), 'utf8')).toBe('Job,Title\r\n7,"')
   const ambiguous = await act(print('Two'))
-  expect(ambiguous).toMatchObject({ outcome: 'unknown', because: expect.stringMatching(/more than one/) })
+  expect(ambiguous).toMatchObject({ outcome: 'unknown', mismatch: true, because: expect.stringMatching(/more than one/) })
   expect(ambiguous).not.toHaveProperty('made')
   await png(join(folder, ambiguous.kept![0]!))
 })
@@ -269,7 +269,7 @@ test.concurrent.each([
   const reading = { as, path: redirect ? undefined : path, role: 'status' }
   const result = await act({ as, do: 'wait', reading, is: 'Ready' }, AbortSignal.timeout(25_000))
   expect(result).toMatchObject({
-    outcome: 'unknown', because: expect.stringMatching(/Timed out after 15 seconds/),
+    outcome: 'unknown', mismatch: true, because: expect.stringMatching(/Timed out after 15 seconds/),
     after: { path: destination }, observed: 'Loading',
   })
   await png(join(folder, result.kept![0]!))

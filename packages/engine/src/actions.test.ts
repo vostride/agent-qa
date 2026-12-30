@@ -325,7 +325,7 @@ test('declared dialogs keep the real answer and text, an unexpected prompt stops
   }
   const stopped = await act(client, { ...button, name: 'Schedule' })
   expect(stopped.result).toMatchObject({
-    outcome: 'unknown', dialog: { text: 'Enter a date', answer: 'dismiss' }, because: expect.stringMatching(/unexpected/),
+    outcome: 'unknown', mismatch: true, dialog: { text: 'Enter a date', answer: 'dismiss' }, because: expect.stringMatching(/unexpected/),
   })
   expect((await act(client, { ...button, name: 'Twice', dialog: 'accept' })).result)
     .toMatchObject({ outcome: 'unknown', dialog: { text: 'Second', answer: 'dismiss' } })

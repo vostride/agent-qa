@@ -45,14 +45,17 @@ function interrupted(trace: Trace, recording: Recording): Problem | undefined {
     remedy: 'Check the startup logs and try again.',
   }
   const last = steps.at(-1)?.result
-  // Playing it once more would end the same way, unless the browser failed or the run was stopped.
-  if (last && last.outcome !== 'done' && !failure && reason !== 'stopped' && reason !== 'out of time') return {
-    reason: last.outcome === 'unknown' ? 'effect unknown' : 'does not fit',
+  if (last && last.outcome !== 'done' && !failure && reason !== 'stopped' && reason !== 'out of time') {
+    if (last.outcome === 'unknown' && !last.mismatch) return {
+      reason: 'effect unknown', details: details ?? last.because, remedy: 'Repeat the case on fresh data.',
+    }
+    const problem = last.outcome === 'unknown' ? 'effect unknown' : 'does not fit'
     // Only a case that was played to the end gets a control, so its own steps are right.
-    ...(trace.control ? {
-      details: `The case could not be played ${trace.control}. ${last.because}`,
+    if (trace.control) return {
+      reason: problem, details: `The case could not be played ${trace.control}. ${last.because}`,
       remedy: 'Choose another deciding step, or give a control that can be played to the end.',
-    } : { details: last.because, remedy: 'Record the action again on fresh data.' }),
+    }
+    return { reason: problem, details: last.because, remedy: 'Record the action again on fresh data.' }
   }
   if (reason) return { reason, details: details ?? `The attempt ended early (${reason}).`, remedy: 'Repeat the case on fresh data.' }
   if (failure) return {

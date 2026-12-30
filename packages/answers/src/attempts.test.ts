@@ -206,7 +206,7 @@ test('known absence of an action on the old build differs from an unavailable ba
 
 test.each([
   ['does not fit', { outcome: 'not sent', because: 'There is no matching button “Print”.' }],
-  ['effect unknown', { outcome: 'unknown', because: 'An unexpected dialog interrupted the action.' }],
+  ['effect unknown', { outcome: 'unknown', mismatch: true, because: 'An unexpected dialog interrupted the action.' }],
 ] as const)('a step that stops a case has to be recorded again, unless it stops only the control, %s', (reason, step) => {
   const steps: Recording['steps'] = [...order.steps, { do: 'click', as, role: 'button', name: 'Print' }]
   const stopped = { reason, details: step.because, eligible: false }
@@ -223,6 +223,21 @@ test.each([
     answer: 'could not check', reason, details: 'The case could not be played without the deciding step. ' + step.because,
     remedy: 'Choose another deciding step, or give a control that can be played to the end.',
   }] })
+})
+
+test.each([
+  ['first', 'The page could not be read after the action.'],
+  ['with another step', 'The app did not finish answering the request.'],
+] as const)('a lost reply needs a fresh attempt, %s', (purpose, details) => {
+  const request = { as, do: 'request', method: 'POST', path: '/send' } as const
+  const { pair, play, result } = example({ control: { number: 2, step: request } })
+  if (purpose === 'first') play('old', 'before', ['sent'])
+  else pair(1, ['sent'])
+  const lost = play('lost', purpose, [], { reason: 'effect unknown', details, eligible: false })
+  lost.steps[1]!.result = { outcome: 'unknown', because: details }
+  expect(result().cases).toMatchObject([{
+    answer: 'could not check', reason: 'effect unknown', details, remedy: 'Repeat the case on fresh data.',
+  }])
 })
 
 test('what the old build cannot show leaves only a failure open, not a promise that holds', () => {
