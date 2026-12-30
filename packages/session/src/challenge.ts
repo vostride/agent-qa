@@ -16,7 +16,7 @@ Submit one of four answers through the validation tool, with a short reason and 
 
 Report separately whether the old build showed the same failure after equivalent steps. A refused setup followed by the same number proves nothing. An old failure does not excuse a newly promised outcome. If the tool rejects your proof, correct it using actual evidence.
 
-Each attempt lists its pictures by number, starting at 1 in the attached images. Use begin on the new build, act and read, then end the visit. Check the setup and effect on the old build too. In proof.readings cite only IDs returned by read in your own visits on the new build. When you report the same failure on the old build, set old to true and include its readings too.
+Each attempt lists its pictures by number, starting at 1 in the attached images. Use begin on the new build, act and read, then end the visit. For each reading in recording.readAfter, read the page immediately after the numbered step, before continuing. Check the setup and effect on the old build too. In proof.readings cite only IDs returned by read in your own visits on the new build. When you report the same failure on the old build, set old to true and include its readings too.
 
 If only a visit failed and five full replays passed, explain the discrepancy with evidence or answer unsure. An uncertain interpretation of a promise is unsure. A wrong check still needs a replacement covering the whole promise. Finish with one accepted validate call.`
 

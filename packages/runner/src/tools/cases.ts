@@ -1,0 +1,200 @@
+import { isDeepStrictEqual } from 'node:util'
+import { compare } from '@vostride/answers/compare'
+import { explain } from '@vostride/protocol/base'
+import { Recording, recordingFor, type Check, type Read, type Step } from '@vostride/protocol/cases'
+import { knownFailure, type Case, type Reading, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
+import type { Lead } from '../follow-ups.ts'
+import { observation, requireProof, surface, type Facts, type Input } from './evidence.ts'
+import type { VisitOptions, Visits } from './visits.ts'
+
+type Seen = NonNullable<Input<'expect'>['seen']>
+export type Assessment = {
+  expectation: SavedExpectation
+  recording: Recording
+  seen?: Seen & { trace: Trace, observations: Reading[], recording: Recording }
+  signal: AbortSignal
+}
+export type AssessCase = (input: Assessment) => Promise<{ cases: Case[], leads?: Lead[] }>
+
+export function sameSelector(a: Read, b: Read) {
+  return isDeepStrictEqual({ ...a, tab: a.tab ?? 'main' }, { ...b, tab: b.tab ?? 'main' })
+}
+
+function action(step: Step) {
+  return 'as' in step ? { ...step, tab: step.tab ?? 'main', deciding: undefined } : { ...step, deciding: undefined }
+}
+
+export function sameAction(a: Step, b: Step) {
+  return isDeepStrictEqual(action(a), action(b))
+}
+
+// Restoring an earlier visit can shift the action that a control should replace.
+function alignControl(original: Recording, full: Recording) {
+  const control = full.control && 'number' in full.control ? full.control : undefined
+  const index = control ? control.number - 1 : original.steps.findIndex(s => 'deciding' in s && s.deciding)
+  if (index < 0) return
+  const target = original.steps[index]!
+  const matches = (s: Step) => sameAction(s, target)
+  const candidates = full.steps.filter(matches)
+  const marked = candidates.filter(s => 'deciding' in s && s.deciding)
+  const chosen = marked.length === 1 ? marked[0] : candidates.length === original.steps.filter(matches).length &&
+    candidates[original.steps.slice(0, index).filter(matches).length]
+  requireProof(chosen, 'Identify the same deciding action in the recording and the visit.')
+  const position = full.steps.indexOf(chosen)
+  for (const step of full.steps) if ('deciding' in step) delete step.deciding
+  full.steps[position] = { ...target }
+  if (control) control.number = position + 1
+}
+
+function observed(visit: Visits, recording: Recording, seen: Seen) {
+  const trace = visit.traces.get(seen.attempt)
+  requireProof(trace?.build === 'after', 'Use a visit of your own on the new build.')
+  const observations: Reading[] = []
+  let at = 0
+  const pages = new Map<string, number>()
+  for (const [name, id] of Object.entries(seen.readings)) {
+    const found = visit.measured.get(id)
+    requireProof(found?.reading.attempt.id === trace.id && recording.checks.some(c => c.reading === name) &&
+      sameSelector(recording.readings[name]!, found.selector), 'Use the ID for “' + name + '” read in that visit with the same selector.')
+    requireProof(found.reading.state === 'read' || found.reading.state === 'not there', '“' + name + '” was inconclusive.')
+    if ('result' in found.selector) {
+      const result = found.selector.result
+      const source = trace.steps.find(s => s.number === found.reading.step)?.step
+      const expected = recording.steps.find(s => 'result' in s && s.result === result)
+      requireProof(source && expected && sameAction(source, expected),
+        'The result for “' + name + '” came from a different action.')
+    } else pages.set(name, found.reading.step!)
+    at = Math.max(at, found.at, found.reading.step ?? 0)
+    observations.push(found.reading)
+  }
+  for (const check of recording.checks) {
+    if (check.given) requireProof(compare(check, observations.find(r => r.id === seen.readings[check.reading])).result === 'pass',
+      'Show a passing setup reading for “' + check.reading + '” in that visit.')
+  }
+  requireProof(recording.checks.some(c => !c.given && Object.hasOwn(seen.readings, c.reading)), 'Include an effect from the visit.')
+  // A page opened by read is already a step. Measure it there, before later
+  // actions can change it, and skip corrections which were never sent.
+  const played = trace.steps.slice(0, at).filter(s => s.result.outcome === 'done')
+  const steps = played.map(s => ({ ...s.step! }))
+  const full = structuredClone({ ...seen, trace, observations, recording: { ...recording, steps } })
+  alignControl(recording, full.recording)
+  for (const [name, number] of pages) {
+    const selector = full.recording.readings[name]!
+    if ('path' in selector) delete selector.path
+    // Even the last observation must precede any extra check that opens another page.
+    const step = played.findLastIndex(s => s.number <= number) + 1
+    ;(full.recording.readAfter ??= {})[name] = step
+  }
+  const checked = Recording.safeParse(full.recording)
+  requireProof(checked.success, checked.success ? '' : 'The complete visit does not fit. ' + explain(checked.error))
+  return full
+}
+
+export function protectedFailure(saved: Facts, item: Case) {
+  const reviews = saved.validations?.filter(v => v.expectation === item.expectation && v.check === item.check)
+  if (knownFailure(item.previous) || reviews?.some(v => v.word === 'real') || saved.accepted?.some(a => a.check === item.check)) return true
+  const pending = item.next?.some(n => 'ask' in n && n.ask !== 'another recording')
+  return (item.answer === 'broken' || !!item.failed || pending) && !reviews?.some(v => v.word === 'explained')
+}
+
+function checkIds(saved: Facts, recording: Recording, issued: Set<string>) {
+  const used = new Set(saved.recordings.flatMap(r => r.checks.map(c => c.id)))
+  const ids = new Map<string, string>()
+  let n = 0
+  for (const check of recording.checks) {
+    if (check.replaces) {
+      const prior = saved.cases.find(c => c.check === check.replaces && c.expectation === recording.expectation)
+      requireProof(!check.given && prior && issued.has(check.replaces), 'Replace only an earlier effect check of this promise.')
+      requireProof(!protectedFailure(saved, prior), 'An observed failure needs an independent explanation before a replacement.')
+    }
+    let id = 'c' + ++n
+    while (used.has(id)) id = 'c' + ++n
+    ids.set(check.id, id)
+    check.id = id
+  }
+  return ids
+}
+
+function checkSubject(entry: SavedExpectation, recording: Recording, visit: Visits) {
+  const { steps, readings, checks, control } = recording
+  for (const as of Object.keys(recording.people ?? {})) visit.person(as)
+  for (const step of control && 'step' in control ? [...steps, control.step] : steps) {
+    if ('as' in step) visit.person(step.as)
+  }
+  if (control && 'as' in control) for (const as of Object.values(control.as)) visit.person(as)
+  for (const read of Object.values(readings)) visit.person(read.as)
+
+  const acts = steps.some(s => 'as' in s && s.as === entry.as && 'deciding' in s && s.deciding)
+  for (const check of checks) {
+    if (check.given) continue
+    const read = readings[check.reading]!
+    requireProof(acts || read.as === entry.as, 'Try the promised action or read the effect as ' + entry.as + '.')
+    const download = 'file' in read && steps.some(s => s.do === 'click' && s.as === entry.as && s.makes &&
+      read.file === '{' + s.makes.name + '}')
+    requireProof(surface(read) === entry.surface || entry.surface === 'page' && download,
+      'Check “' + check.reading + '” on the promised surface (' + entry.surface + ').')
+    if ('role' in read && (read.field === 'clickable' || (read.all || 'gone' in check) && ['button', 'link'].includes(read.role))) {
+      requireProof(read.in, 'Scope the control to its heading or record.')
+    }
+  }
+}
+
+function summary(item: Case, saved: Facts) {
+  const { check, answer, failed, tried, old, missing, tooMuch, next } = item
+  const review = saved.validations?.find(v => v.check === check && v.expectation === item.expectation)
+  const pending = next?.some(n => 'ask' in n && n.ask === 'second look') && review?.word !== 'real'
+  return {
+    check, answer: pending ? 'could not check' : answer, failed, tried, old, missing, tooMuch, next,
+    secondLook: review?.word, because: review?.because,
+    ...(item.answer === 'could not check' && { reason: item.reason, details: item.details, remedy: item.remedy }),
+  }
+}
+
+function unfinished({ recording, seen, signal }: Assessment, check: Check): Case {
+  const id = seen?.readings[check.reading]
+  return {
+    expectation: recording.expectation, check: check.id, restsOn: id ? [id] : [], answer: 'could not check',
+    reason: !signal.aborted ? 'not settled' : signal.reason?.name === 'TimeoutError' ? 'out of time' : 'stopped',
+    details: 'The recording did not finish.', remedy: 'Repeat the verification.',
+  }
+}
+
+export async function submitCase(
+  options: VisitOptions & { assessCase: AssessCase }, visit: Visits, entry: SavedExpectation,
+  issued: Set<string>, input: Input<'expect'>, signal: AbortSignal,
+) {
+  const { saved, run, assessCase } = options
+  const parsed = recordingFor(run.asked.recipe).safeParse(input.recording)
+  requireProof(parsed.success, parsed.success ? '' : explain(parsed.error))
+  const recording = parsed.data
+  checkSubject(entry, recording, visit)
+  const ids = checkIds(saved, recording, issued)
+  const seen = input.seen && observed(visit, recording, input.seen)
+  const assessment = { expectation: entry, recording, seen, signal }
+  saved.recordings.push(recording)
+  await run.add({ kind: 'recording', recording })
+  let results: Case[] = []
+  let leads: Lead[] = []
+  try {
+    signal.throwIfAborted()
+    const reply = await assessCase(assessment)
+    results = reply.cases
+    leads = reply.leads ?? []
+  } finally {
+    for (const check of recording.checks) {
+      if (!check.given && !results.some(c => c.check === check.id)) results.push(unfinished(assessment, check))
+    }
+    saved.cases.push(...results)
+    for (const item of results) await run.add({ kind: 'case', case: item })
+  }
+  const checks = new Set(ids.values())
+  for (const id of checks) issued.add(id)
+  const readings = saved.readings.filter(r => r.attempt.purpose !== 'look' && r.check && checks.has(r.check))
+    .map(r => ({ ...observation(r), purpose: r.attempt.purpose, control: r.attempt.control }))
+  for (const reading of readings) visit.reported.set(reading.id, entry.id)
+  for (const lead of leads) visit.reported.set(lead.reading.id, entry.id)
+  return { text: JSON.stringify({
+    ids: Object.fromEntries(ids), cases: results.map(item => summary(item, saved)), readings,
+    leads: leads.map(({ afterStep, added, check, reading }) => ({ afterStep, added, check: check.id, reading: observation(reading) })),
+  }) }
+}

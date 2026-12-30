@@ -31,8 +31,10 @@ export type Picture = z.infer<typeof Picture>
 
 // A reader sees what people did and what the app returned, without the first reader's judgments or files.
 const privateEvidence = { kept: true, scan: true } as const
-const [done, stopped] = StepResult.options
-const result = z.discriminatedUnion('outcome', [done.omit(privateEvidence), stopped.omit(privateEvidence)])
+const [done, notSent, unknown] = StepResult.options
+const result = z.discriminatedUnion('outcome', [
+  done.omit(privateEvidence), notSent.omit(privateEvidence), unknown.omit(privateEvidence),
+])
 const privateReading = {
   ...privateEvidence, attempt: true, build: true, expectation: true, check: true,
 } as const

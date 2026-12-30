@@ -110,8 +110,9 @@ test('a second deliberate creation is a lead and keeps the original receipt and 
       { ...order, result: 'placed', deciding: true, makes: { name: 'receipt', key: 'Number', where: {} } },
       { as: 'Eli', do: 'wait', row: '{receipt}', column: 'State', is: 'Paid' },
     ],
-    readings: { total: { as: 'Eli', term: 'Copies' } },
-    checks: [{ id: 'one', reading: 'total', equals: '1' }],
+    readings: { total: { as: 'Eli', term: 'Copies' }, notice: { as: 'Eli', role: 'status' } },
+    readAfter: { notice: 2, total: 3 },
+    checks: [{ id: 'one', reading: 'total', equals: '1' }, { id: 'sent', reading: 'notice', equals: '1' }],
   })
   const trace = replay(recording)
   const form = { path: '/shop/40', button: 'Order Map', outcome: 'accepted' as const }
@@ -129,13 +130,15 @@ test('a second deliberate creation is a lead and keeps the original receipt and 
         return action
       })
       expect(steps.at(-1)).toMatchObject({ do: 'wait', row: id })
+      expect(variant.readAfter?.total).toBe(steps.length)
+      expect(variant.readAfter?.notice).toBe(steps.length - 1)
       const twice = steps[2]?.do === 'click'
       if (twice) expect(steps[2]).toEqual({ ...order, name: 'Order Map' })
       return observed(look, id, twice ? '2' : '1')
     },
   })
   expect(attempts).toBe(3)
-  expect(leads).toHaveLength(1)
+  expect(leads.map(lead => lead.check.reading)).toEqual(['total', 'notice'])
   expect(leads[0]).toMatchObject({
     afterStep: 2, added: [order], check: recording.checks[0],
     reading: { id: 'order3-one', value: '"2"', attempt: { id: 'order3', purpose: 'look' } },

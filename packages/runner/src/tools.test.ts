@@ -1,0 +1,786 @@
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdir, mkdtempDisposable, readFile, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { assess } from '@vostride/answers/attempts'
+import { Recording, type Proposal } from '@vostride/protocol/cases'
+import type { Run } from '@vostride/protocol/facts'
+import { ToolCall, type Job, type ToolResult } from '@vostride/protocol/session'
+import { talk } from '@vostride/protocol/talk'
+import { expect, test, vi } from 'vitest'
+import { play } from './attempt.ts'
+import { restore } from './repairs.ts'
+import { replay } from './replay.ts'
+import { docker, findImage } from './rooms/docker.ts'
+import { startSession } from './session.ts'
+import { loadRun, startRun } from './store.ts'
+import { handleTool } from './tools.ts'
+import type { AssessCase } from './tools/cases.ts'
+
+const words = 'Each reservation appears in the catalogue.'
+const message = 'Reserving a book is faster.'
+const promise: Proposal = {
+  version: 1, id: 'book', says: words, action: 'Read reservations', setup: 'One book is reserved.',
+  surface: 'api', as: 'Paz', sources: [{ from: 'before', file: 'README.md', words, line: 1, through: 1 }],
+}
+const list = { entries: [promise], exclusions: [] }
+const recording = Recording.parse({
+  version: 1, expectation: 'e1', ifBroken: 'The reservation is missing',
+  steps: [
+    { as: 'Ren', do: 'request', method: 'POST', path: '/reserve', deciding: true, result: 'sent' },
+    { as: 'Paz', do: 'request', method: 'GET', path: '/count', result: 'count' },
+  ],
+  readings: { sent: { as: 'Ren', result: 'sent', field: 'body' }, total: { as: 'Paz', result: 'count', field: 'body' } },
+  checks: [{ id: 'setup', reading: 'sent', given: true, equals: 'Reserved' }, { id: 'rows', reading: 'total', equals: '1', kind: 'number' }],
+})
+const open = { do: 'open', as: 'Paz', path: '/start' } as const
+const reserve = { do: 'click', as: 'Paz', role: 'button', name: 'Reserve', deciding: true } as const
+const notice = { as: 'Paz', role: 'status' }
+const speed: Proposal = { ...promise, id: 'speed', says: message, sources: [{ from: 'message', words: message }] }
+const gap = { expectation: 'e2', reason: 'cannot measure', details: 'No duration recorded.', remedy: 'Time a reservation.' }
+const app = (changed: boolean) => `
+import { createServer } from 'node:http'
+let visited = false
+let count = 0
+createServer((request, response) => {
+  if (request.url === '/start') visited = true
+  if (request.url === '/reset') count = 0
+  if (request.url === '/cancel' && request.method === 'POST') count--
+  if (request.url === '/reserve' && request.method === 'POST') {
+    count++
+    return response.end(JSON.stringify('Reserved'))
+  }
+  if (request.url === '/count') return response.end(JSON.stringify(visited && ${changed} ? 0 : count))
+  const state = request.url === '/mine' && !${changed} ? 'Reserved' : 'Available'
+  response.setHeader('Content-Type', 'text/html')
+  response.end('<h1>Catalogue</h1><p>Check availability <a href="/">before reserving.</a></p>' +
+    '<p role="status" id="notice">' + state + '</p><button onclick="alert(1)">Pay</button>' +
+    '<button onclick="notice.textContent=&quot;${changed ? 'Reserved' : 'Pending'}&quot;">Reserve</button>' +
+    '<button onclick="notice.textContent=&quot;Reserved&quot;">Confirm</button>')
+}).listen(8080, '127.0.0.1', () => console.log('Books ready'))`
+
+async function library(change = message) {
+  await using stack = new AsyncDisposableStack()
+  const { path } = stack.use(await mkdtempDisposable(join(tmpdir(), 'books-')))
+  const folders = { before: join(path, 'old'), after: join(path, 'new') }
+  for (const [build, folder] of Object.entries(folders)) {
+    await mkdir(folder)
+    await writeFile(join(folder, 'README.md'), words)
+    await writeFile(join(folder, 'app.mjs'), app(build === 'after'))
+  }
+  const recipe = { image: 'node:24', ready: 'Books ready', start: ['node', 'app.mjs'], people: { Paz: '/paz', Ren: '/ren', Sol: '/sol' } }
+  const input = JSON.stringify({ version: 1, recipe, message: change, before: 'old', after: 'new' })
+  const { signal } = new AbortController()
+  const run = await startRun(path, input, folders, signal)
+  const { registry, saved: base } = await restore(run, signal)
+  const image = await findImage(recipe.image, signal, () => {})
+  const saved: Run = {
+    ...base, version: 1, rules: 1, id: run.id, input: 'asked.json', answer: 'could not check', elapsedMs: 1,
+    attempts: [], readings: [], files: [], warnings: [], questions: [], oldBugs: [], omissions: [], image, builds: run.builds,
+  }
+  const workerPath = fileURLToPath(import.meta.resolve('@vostride/worker/main'))
+  const child = spawn(process.execPath, [workerPath], { stdio: ['pipe', 'pipe', 'inherit'] })
+  const ended = once(child, 'close')
+  const worker = talk({ input: child.stdout, output: child.stdin })
+  stack.defer(async () => {
+    await worker.close()
+    await ended
+    expect(await docker(['ps', '--all', '--filter', 'label=vostride.run=' + run.folder, '--format', '{{.Names}}'])).toBe('')
+  })
+  const assessVisit = vi.fn(async () => {})
+  const assessCase = vi.fn<AssessCase>(async () => ({ cases: [] }))
+  const detail = { seconds: 120, people: ['Paz', 'Ren', 'visitor'], ...await registry.initial() }
+  const job: Job = { mode: 'discover', ...detail }
+  const options = { run, registry, signal, job, saved, worker, image, seed: undefined, assessCase, assessVisit }
+  const resources = stack.move()
+  return {
+    ...options, detail, path, [Symbol.asyncDispose]: () => resources.disposeAsync(),
+    async finish() {
+      await run.finish(saved)
+      return loadRun(run.folder)
+    },
+  }
+}
+
+function call(tool: ReturnType<typeof handleTool>, name: ToolCall['name'], input: unknown, signal = new AbortController().signal) {
+  return tool({ ...ToolCall.parse({ name, input, id: crypto.randomUUID() }), signal })
+}
+
+function accepted(result: ToolResult) {
+  if ('refused' in result) throw new Error(result.refused)
+  return result.text
+}
+
+test('the list is atomic, additive and local to its session, with a retained reason for each inability', async () => {
+  await using options = await library()
+  await using tool = handleTool(options)
+  const { run, saved, assessCase } = options
+  for (const [name, input] of [
+    ['act', { steps: [open] }], ['begin', { build: 'after' }], ['expect', { recording }], ['cannot', gap],
+    ['validate', { word: 'unsure', old: false, because: 'No visit.' }],
+  ] as const) expect(await call(tool, name, input)).toHaveProperty('refused')
+  const source = { build: 'before', file: 'README.md' }
+  expect(accepted(await call(tool, 'source', source))).toContain('1\t' + words)
+  expect(await call(tool, 'source', { ...source, file: 'asked.json' })).toHaveProperty('refused')
+  expect(await call(tool, 'promises', { entries: [], exclusions: [] })).toHaveProperty('refused')
+  const wrong = { ...promise, sources: [{ ...promise.sources[0], words: 'Each reservation' }] }
+  expect(await call(tool, 'promises', { entries: [speed, wrong], exclusions: [] })).toMatchObject({ refused: expect.stringContaining('book') })
+  expect(saved.expectations).toEqual([])
+  expect(await call(tool, 'begin', { build: 'after' })).toHaveProperty('refused')
+  expect(JSON.parse(accepted(await call(tool, 'promises', list)))).toEqual({ book: 'e1' })
+  expect(JSON.parse(accepted(await call(tool, 'promises', { ...list, entries: [speed, promise] })))).toEqual({ speed: 'e2', book: 'e1' })
+  expect(await call(tool, 'promises', { irrelevant: true, entries: [], exclusions: [{ says: 'None', reason: 'A typo', sources: [] }] })).toHaveProperty('refused')
+  expect(await call(tool, 'cannot', { ...gap, proof: { readings: ['invented'] } })).toHaveProperty('refused')
+  accepted(await call(tool, 'cannot', { ...gap, proof: { sources: speed.sources } }))
+  expect(saved.gaps).toMatchObject([{ ...gap, untried: [message] }])
+  expect(await readFile(join(run.folder, 'events.jsonl'), 'utf8')).toContain('"proof":{"sources":[{"from":"message"')
+  expect(await call(tool, 'expect', { recording: { ...recording, expectation: 'book' } })).toHaveProperty('refused')
+  for (const as of ['Sol', 'visitor', 'Ali']) {
+    const other = structuredClone(recording)
+    other.steps[1] = { do: 'request', as, path: '/count', method: 'GET', result: 'count' }
+    other.readings.total!.as = as
+    expect(await call(tool, 'expect', { recording: other })).toHaveProperty('refused')
+  }
+  expect(await call(tool, 'expect', { recording: { ...recording, readings: {
+    ...recording.readings, total: { as: 'Paz', path: '/', lines: true },
+  } } })).toHaveProperty('refused')
+  expect(await call(tool, 'expect', { recording: { ...recording, checks: [{ ...recording.checks[1], replaces: 'unknown' }] } })).toHaveProperty('refused')
+  expect(assessCase).not.toHaveBeenCalled()
+  accepted(await call(tool, 'expect', { recording }))
+  expect(assessCase).toHaveBeenCalledOnce()
+  expect(assessCase.mock.calls[0]![0].recording.checks.map(c => c.id)).toEqual(['c1', 'c2'])
+  expect(saved.attempts).toEqual([])
+  await using next = handleTool(options)
+  accepted(await call(next, 'promises', { ...list, entries: [speed] }))
+  expect(await call(next, 'expect', { recording })).toHaveProperty('refused')
+  const loaded = await options.finish()
+  expect(loaded.expectations).toHaveLength(2)
+  expect(loaded.cases).toMatchObject([{ answer: 'could not check', check: 'c2' }])
+})
+
+test('a scripted session keeps the first page and the failed reading when its shorter replay passes', async () => {
+  await using options = await library()
+  const { path, saved, signal, job, assessCase, assessVisit } = options
+  const entry = pathToFileURL(join(path, 'reader.mjs'))
+  await writeFile(entry, `
+    import assert from 'node:assert/strict'
+    import { serveSession } from '${import.meta.resolve('@vostride/session/channel')}'
+    await serveSession(async (_job, { tools, signal }) => {
+      const accepted = []
+      async function send(name, input, id, refused = false) {
+        const result = await tools.find(t => t.name === name).call(input, { id, signal })
+        if (refused) return assert.ok(result.refused)
+        assert.ok(!result.refused, result.refused)
+        accepted.push(id)
+        return result
+      }
+      try {
+        const recording = ${JSON.stringify(recording)}
+        recording.control = { number: 1, step: { ...recording.steps[0], path: '/cancel' } }
+        await send('expect', { recording }, 'early', true)
+        const ids = await send('promises', ${JSON.stringify(list)}, 'list')
+        recording.expectation = JSON.parse(ids.text).book
+        const { text: attempt } = await send('begin', { build: 'after' }, 'visit')
+        await send('read', { readings: { first: { as: 'Paz', path: '/start', lines: true } } }, 'first')
+        const picture = await send('look', { as: 'Paz', search: 'Catalogue', picture: true }, 'look')
+        assert.match(picture.pictures[0].data, /^iVBORw0KGgo/)
+        assert.match(picture.text, /Catalogue/)
+        assert.doesNotMatch(picture.text, /preview.png|availability|scan/)
+        const { deciding, ...write } = recording.steps[0]
+        const actions = { steps: [write] }
+        await send('act', actions, 'reserve')
+        await send('act', actions, 'reserve', true)
+        const setup = await send('read', { readings: { sent: recording.readings.sent } }, 'setup')
+        const { sent } = JSON.parse(setup.text)
+        await send('act', { steps: [recording.steps[1]] }, 'check')
+        const { text } = await send('read', { readings: recording.readings }, 'results')
+        const { total } = JSON.parse(text)
+        assert.equal(total.value, 0)
+        const seen = { attempt, readings: { sent: sent.id, total: total.id } }
+        await send('expect', { recording, seen: { ...seen, readings: { total: sent.id } } }, 'wrong', true)
+        const reply = await send('expect', { recording, seen }, 'replay')
+        const result = JSON.parse(reply.text)
+        assert.equal(result.cases[0].next[0].ask, 'full recording')
+        assert.deepEqual(result.readings.filter(r => r.check === result.ids.rows).map(r => r.value), [1, 1])
+        assert.doesNotMatch(reply.text, /kept|files\\/|pending\\//)
+        await send('end', { attempt }, 'end')
+        return { accepted }
+      } catch (error) {
+        return { accepted, reason: 'unusable', detail: error.stack }
+      }
+    })
+  `)
+  assessCase.mockImplementation(async ({ expectation, recording, seen, signal }) => {
+    expect(seen?.recording.steps.map(s => s.do)).toEqual(['open', 'request', 'request'])
+    expect(seen?.observations.map(r => r.step)).toEqual([2, 3])
+    const full = await play({ ...options, signal, recording: seen!.recording, purpose: 'look', build: 'after' })
+    expect(full.trace.reason, full.trace.details).toBeUndefined()
+    expect(full.readings[1]).toMatchObject({ value: '0' })
+    saved.attempts.push(full.trace)
+    saved.readings.push(...full.readings)
+    for (const build of ['after', 'before'] as const) {
+      const result = await play({ ...options, signal, recording, purpose: build === 'after' ? 'first' : 'before', build })
+      saved.attempts.push(result.trace)
+      saved.readings.push(...result.readings)
+    }
+    return assess({ expectation, recording, seen }, saved)
+  })
+  await using tool = handleTool(options)
+  const result = await startSession({ entry, job, signal, handleTool: tool })
+  if ('reason' in result) throw new Error(result.detail)
+  expect(result.accepted).toContain('replay')
+  expect(assessVisit).toHaveBeenCalledOnce()
+  expect(assessCase).toHaveBeenCalledOnce()
+  const replay = assessCase.mock.calls[0]![0].seen!.recording
+  expect(replay.control).toMatchObject({ number: 2 })
+  expect(replay.steps[1]).toMatchObject({ deciding: true })
+  const loaded = await options.finish()
+  expect(loaded.cases[0]).toMatchObject({ answer: 'could not check', tried: 1, next: [{ ask: 'full recording' }] })
+  expect(loaded.attempts[0]).toMatchObject({ purpose: 'look', eligible: false, steps: [{ step: open }, {}, {}] })
+  expect(loaded.files.some(file => file.path.endsWith('.png'))).toBe(true)
+  expect(loaded.files.some(file => file.path.endsWith('.body'))).toBe(true)
+}, 150_000)
+
+test('full replay keeps the notice after a click when the setup reading opened the page', async () => {
+  await using options = await library()
+  await using tool = handleTool(options)
+  accepted(await call(tool, 'promises', { ...list, entries: [{ ...promise, surface: 'page' }] }))
+  const attempt = accepted(await call(tool, 'begin', { build: 'after' }))
+  const initial = { ...notice, path: '/start' }
+  const first = JSON.parse(accepted(await call(tool, 'read', { readings: { initial } })))
+  expect(first.initial.value).toBe('Available')
+  accepted(await call(tool, 'act', { steps: [reserve] }))
+  const last = JSON.parse(accepted(await call(tool, 'read', { readings: { notice } })))
+  expect(last.notice.value).toBe('Reserved')
+  accepted(await call(tool, 'end', { attempt }))
+  options.assessCase.mockImplementationOnce(async ({ recording, seen }) => {
+    expect(recording.readings.initial).toEqual(initial)
+    expect(seen!.recording.checks).toEqual(recording.checks)
+    const full = Recording.parse(seen!.recording)
+    expect(full.readAfter).toEqual({ initial: 1, notice: 2 })
+    expect(ToolCall.safeParse({ id: 'early', name: 'expect', input: { recording: full } }).success).toBe(false)
+    const result = await play({ ...options, recording: full, purpose: 'look', build: 'after' })
+    expect(result.readings).toMatchObject([{ step: 1, value: '"Available"' }, { step: 2, value: '"Reserved"' }])
+    options.saved.attempts.push(result.trace)
+    options.saved.readings.push(...result.readings)
+    return { cases: [] }
+  })
+  accepted(await call(tool, 'expect', {
+    recording: {
+      version: 1, expectation: 'e1', ifBroken: 'The book is reserved before confirmation',
+      steps: [open, reserve], readings: { initial, notice },
+      checks: [{ id: 'page', reading: 'initial', given: true, equals: 'Available' }, { id: 'state', reading: 'notice', equals: 'Available' }],
+    },
+    seen: { attempt, readings: { initial: first.initial.id, notice: last.notice.id } },
+  }))
+  expect(options.assessCase).toHaveBeenCalledOnce()
+  expect((await options.finish()).attempts[1]?.steps).toHaveLength(2)
+})
+
+test('the last observed notice precedes a new page check and survives omitting the click', async () => {
+  await using options = await library()
+  await using tool = handleTool(options)
+  accepted(await call(tool, 'promises', { ...list, entries: [{ ...promise, surface: 'page' }] }))
+  const attempt = accepted(await call(tool, 'begin', { build: 'after' }))
+  accepted(await call(tool, 'act', { steps: [open, reserve] }))
+  const { state } = JSON.parse(accepted(await call(tool, 'read', { readings: { state: notice } })))
+  accepted(await call(tool, 'end', { attempt }))
+  expect(state.value).toBe('Reserved')
+  accepted(await call(tool, 'expect', {
+    recording: {
+      version: 1, expectation: 'e1', ifBroken: 'The book is not reserved', steps: [open, reserve],
+      readings: { heading: { as: 'Paz', path: '/mine', role: 'heading' }, state: notice },
+      checks: [{ id: 'page', reading: 'heading', equals: 'Catalogue' }, { id: 'status', reading: 'state', equals: 'Reserved' }],
+    },
+    seen: { attempt, readings: { state: state.id } },
+  }))
+  const { expectation, seen, signal } = options.assessCase.mock.calls[0]![0]
+  const full = structuredClone(seen!.recording)
+  for (const check of full.checks) check.id = 'full-' + check.id
+  const { saved } = options
+  saved.recordings.push(full)
+  const cases = await replay(options, saved, { expectation, recording: full, signal })
+  saved.cases.push(...cases)
+  const loaded = await options.finish()
+  const observations = loaded.readings.filter(r => r.check === full.checks[1]!.id)
+  expect(observations.find(r => r.attempt.purpose === 'first')).toMatchObject({ step: 2, place: '/start', value: '"Reserved"' })
+  expect(observations.find(r => r.attempt.purpose === 'control')).toMatchObject({ step: 1, place: '/start', value: '"Available"' })
+  expect(cases[1]).toMatchObject({ answer: 'works', control: 'without the deciding step' })
+})
+
+test('a visit can correct a missing button and quote only the words that were shown to that person', async () => {
+  await using options = await library()
+  const { saved, assessVisit } = options
+  await using tool = handleTool(options)
+  accepted(await call(tool, 'promises', list))
+  const attempt = accepted(await call(tool, 'begin', { build: 'after' }))
+  expect(await call(tool, 'begin', { build: 'before' })).toHaveProperty('refused')
+  expect(await call(tool, 'look', { as: 'Sol' })).toHaveProperty('refused')
+  expect(await call(tool, 'look', { as: 'Paz', tab: 'missing' })).toMatchObject({ refused: expect.stringContaining('missing') })
+  expect(await call(tool, 'act', { steps: [open, { ...open, as: 'Sol' }] })).toHaveProperty('refused')
+  expect(await call(tool, 'act', { steps: [{ do: 'update' }] })).toHaveProperty('refused')
+  expect(await call(tool, 'end', { attempt: 'another' })).toHaveProperty('refused')
+  const file = { as: 'Paz', path: '/start', column: 'Title', file: '{unknown}', link: 'Download' }
+  expect(await call(tool, 'read', { readings: { books: file } })).toMatchObject({ refused: expect.stringContaining('unknown') })
+  expect(saved.attempts[0]?.steps).toHaveLength(0)
+  expect(await call(tool, 'read', { readings: { count: recording.readings.total } })).toMatchObject({ refused: expect.stringContaining('count') })
+  const absent = { as: 'Paz', do: 'click', role: 'button', name: 'Remove' }
+  const stop = await call(tool, 'act', { steps: [open, absent, ...recording.steps] })
+  expect(stop).toMatchObject({ refused: expect.stringContaining('Reserve') })
+  expect(saved.attempts[0]?.steps).toHaveLength(2)
+  const look = async (search?: string) => JSON.parse(accepted(await call(tool, 'look', { as: 'Paz', search }))).observation
+  const page = (observation: string, words: string, as = 'Paz') => call(tool, 'promises', {
+    entries: [{ ...promise, as, says: words, surface: 'page', sources: [{ from: 'page', build: 'after', observation, words }] }], exclusions: [],
+  })
+  const search = await look('availability')
+  expect(await page(search, 'Catalogue')).toHaveProperty('refused')
+  expect(await page(search, 'Check availability')).toHaveProperty('refused')
+  const complete = await look()
+  const phrase = 'Check availability before reserving.'
+  expect(await page(complete, phrase, 'Ren')).toHaveProperty('refused')
+  expect(JSON.parse(accepted(await page(complete, phrase)))).toEqual({ book: 'e2' })
+  const scoped = (scope?: { heading: string }) => call(tool, 'expect', { recording: {
+    version: 1, expectation: 'e2', ifBroken: 'Cannot reserve', steps: [open],
+    readings: { button: { as: 'Paz', role: 'button', name: 'Reserve', field: 'clickable', in: scope } },
+    checks: [{ id: 'button', reading: 'button', equals: 'true', kind: 'boolean' }],
+  } })
+  expect(await scoped()).toHaveProperty('refused')
+  expect(await call(tool, 'expect', { recording: {
+    version: 1, expectation: 'e2', ifBroken: 'The remove button is still available', steps: [open],
+    readings: { remove: { as: 'Paz', role: 'button', name: 'Remove' } },
+    checks: [{ id: 'absent', reading: 'remove', gone: true }],
+  } })).toHaveProperty('refused')
+  accepted(await scoped({ heading: 'Catalogue' }))
+  accepted(await call(tool, 'act', { steps: [{ ...absent, name: 'Reserve' }] }))
+  accepted(await call(tool, 'end', { attempt }))
+  expect(assessVisit).toHaveBeenCalledWith(expect.objectContaining({ trace: saved.attempts[0] }))
+  const loaded = await options.finish()
+  expect(loaded.attempts[0]!.steps.map(s => s.result.outcome)).toEqual(['done', 'not sent', 'done'])
+  expect(loaded.expectations[1]!.sources[0]).toMatchObject({ from: 'page', observation: complete, run: options.run.id })
+})
+
+test('an interrupted write leaves its complete trace and no second write, even on disposal', async () => {
+  await using options = await library()
+  const { assessVisit } = options
+  await using tool = handleTool(options)
+  accepted(await call(tool, 'promises', list))
+  const first = accepted(await call(tool, 'begin', { build: 'after' }))
+  const pay = { do: 'click', as: 'Paz', name: 'Pay', role: 'button' }
+  expect(await call(tool, 'act', { steps: [open, pay, pay] })).toMatchObject({ refused: expect.stringContaining('unknown') })
+  expect(await call(tool, 'act', { steps: [pay] })).toHaveProperty('refused')
+  accepted(await call(tool, 'end', { attempt: first }))
+  const second = accepted(await call(tool, 'begin', { build: 'after' }))
+  expect(second).not.toEqual(first)
+  const write = { do: 'request', method: 'POST', as: 'Ren', path: '/reserve' }
+  const cancel = new AbortController()
+  const add = options.run.add
+  vi.spyOn(options.run, 'add').mockImplementation(async fact => {
+    await add(fact)
+    if (fact.kind === 'step' && fact.attempt === second) cancel.abort()
+  })
+  await expect(call(tool, 'act', { steps: [write, write] }, cancel.signal)).rejects.toThrow()
+  expect(await call(tool, 'act', { steps: [write] })).toHaveProperty('refused')
+  await tool.close()
+  expect(assessVisit).toHaveBeenCalledTimes(2)
+  const loaded = await options.finish()
+  expect(loaded.attempts[0]).toMatchObject({ eligible: false, reason: 'effect unknown', steps: [{}, { step: pay }] })
+  expect(loaded.attempts[1]!.steps).toMatchObject([{ step: write, result: { outcome: 'done', status: 200 } }])
+  expect(loaded.gaps.map(g => g.reason)).toEqual(['effect unknown', 'stopped'])
+})
+
+test('a pending independent check cannot be erased by replacing it or declaring it unreachable', async () => {
+  await using options = await library()
+  await using tool = handleTool(options)
+  accepted(await call(tool, 'promises', list))
+  options.assessCase.mockImplementationOnce(async ({ recording }) => ({
+    cases: [{
+      expectation: 'e1', check: recording.checks[1]!.id, answer: 'could not check', reason: 'not settled',
+      details: 'A reader must explain why the shorter case passed.', restsOn: [], next: [{ ask: 'second look' }],
+    }],
+  }))
+  const { ids } = JSON.parse(accepted(await call(tool, 'expect', { recording })))
+  const revised = { ...recording, checks: [{ ...recording.checks[1], replaces: ids.rows, equals: '0' }] }
+  expect(await call(tool, 'expect', { recording: revised })).toMatchObject({ refused: expect.stringContaining('independent') })
+  expect(await call(tool, 'cannot', { ...gap, expectation: 'e1', reason: 'no way to try it' })).toHaveProperty('refused')
+  expect(options.saved.cases).toHaveLength(1)
+  options.saved.validations = [{
+    version: 1, build: 'after', expectation: 'e1', check: ids.rows, word: 'explained', old: false,
+    because: 'The count is now private.', proof: { sources: speed.sources }, shown: [],
+  }]
+  accepted(await call(tool, 'expect', { recording: revised }))
+  expect(options.saved.recordings[1]!.checks[0]!.replaces).toBe(ids.rows)
+  const controller = new AbortController()
+  options.assessCase.mockImplementationOnce(async () => {
+    controller.abort()
+    throw controller.signal.reason
+  })
+  await expect(call(tool, 'expect', { recording }, controller.signal)).rejects.toThrow()
+  const loaded = await options.finish()
+  expect(loaded.cases).toMatchObject([{ next: [{ ask: 'second look' }] }, {}, { answer: 'could not check', reason: 'stopped' }])
+  expect(loaded.recordings[0]!.checks[1]!.id).not.toBe(loaded.recordings[2]!.checks[1]!.id)
+})
+
+async function challenge(options: Awaited<ReturnType<typeof library>>, candidate = recording, subject = promise, actual = '0') {
+  const { saved, detail } = options
+  const { ifBroken, madeWith, ...test } = candidate
+  const steps = [open, ...test.steps]
+  const expectation = { ...subject, id: 'e1' }
+  saved.expectations.push({ ...expectation, basis: subject.sources.length ? 'existing' : 'idea', writtenBy: 'session' })
+  saved.recordings.push({ ...candidate, steps })
+  const { trace, readings } = await play({ ...options, recording: saved.recordings[0]!, purpose: 'first', build: 'after' })
+  expect(readings.find(r => r.check === 'rows')).toMatchObject({ state: 'read', value: actual })
+  saved.attempts.push(trace)
+  saved.readings.push(...readings)
+  return {
+    ...detail, mode: 'challenge' as const, expectation, recording: { ...test, steps }, check: 'rows',
+    attempts: [{
+      id: trace.id, build: 'after' as const, purpose: 'first' as const, expectation: 'e1',
+      steps: trace.steps.map(({ number, result: { kept, scan, ...result } }) => ({ number, step: steps[number - 1]!, result })),
+      readings: readings.map(({ kept, scan, expectation, check, attempt, build, ...reading }) => reading),
+    }],
+  }
+}
+
+test('the second reader repeats a saved setup reading before the reservation changes it', async () => {
+  await using options = await library()
+  const job = await challenge(options, {
+    ...recording, steps: [reserve, recording.steps[1]!], readings: { ...recording.readings, sent: notice },
+    checks: [{ id: 'setup', reading: 'sent', given: true, equals: 'Available' }, recording.checks[1]!],
+    readAfter: { sent: 1 },
+  })
+  await using reader = handleTool({ ...options, job })
+  accepted(await call(reader, 'begin', { build: 'after' }))
+  accepted(await call(reader, 'act', { steps: [open] }))
+  const { initial } = JSON.parse(accepted(await call(reader, 'read', { readings: { initial: notice } })))
+  accepted(await call(reader, 'act', { steps: job.recording.steps.slice(1) }))
+  const { sent, total } = JSON.parse(accepted(await call(reader, 'read', { readings: job.recording.readings })))
+  const claim = (id: string) => call(reader, 'validate', {
+    word: 'real', old: false, because: 'The available book was reserved but the total stayed zero.', proof: { readings: [total.id, id] },
+  })
+  expect(await claim(sent.id)).toHaveProperty('refused')
+  accepted(await claim(initial.id))
+  options.saved.validations = [reader.submitted.validation!]
+  expect((await options.finish()).recordings[0]?.readAfter).toEqual({ sent: 1 })
+})
+
+test.each([true, undefined] as const)('a status from before the reservations page cannot prove a failure there (given %s)', async given => {
+  await using options = await library()
+  const job = await challenge(options, {
+    ...recording, steps: [],
+    readings: { heading: { as: 'Paz', path: '/mine', role: 'heading' }, state: notice },
+    checks: [{ id: 'page', reading: 'heading', given, equals: 'Catalogue' }, { id: 'rows', reading: 'state', equals: 'Reserved' }],
+  }, { ...promise, surface: 'page' }, '"Available"')
+  await using reader = handleTool({ ...options, job })
+  const ids: string[] = []
+  const { heading, state } = job.recording.readings
+  for (const build of ['after', 'before']) {
+    const attempt = accepted(await call(reader, 'begin', { build }))
+    accepted(await call(reader, 'act', { steps: [open] }))
+    const readings = build === 'before' ? { state, heading } : { heading, state }
+    const result = JSON.parse(accepted(await call(reader, 'read', { readings })))
+    expect(result.state.place).toBe(build === 'before' ? '/start' : '/mine')
+    expect(result.state.value).toBe('Available')
+    ids.push(result.state.id)
+    if (given) ids.push(result.heading.id)
+    accepted(await call(reader, 'end', { attempt }))
+  }
+  const claim = (old: boolean) => call(reader, 'validate', {
+    word: 'real', old, because: 'The reservation is missing.', proof: { readings: old ? ids : ids.slice(0, ids.length / 2) },
+  })
+  expect(await claim(true)).toHaveProperty('refused')
+  accepted(await claim(false))
+})
+
+test('a page read at the end cannot also run before counting the reservations', async () => {
+  await using options = await library()
+  const reset = { ...notice, path: '/reset' }
+  const job = await challenge(options, {
+    ...recording, readings: { ...recording.readings, sent: reset },
+    checks: [{ id: 'setup', reading: 'sent', given: true, equals: 'Available' }, recording.checks[1]!],
+  })
+  await using reader = handleTool({ ...options, job })
+  const proof: string[] = []
+  for (const build of ['after', 'before']) {
+    const attempt = accepted(await call(reader, 'begin', { build }))
+    accepted(await call(reader, 'act', { steps: job.recording.steps.slice(0, -1) }))
+    if (build === 'before') accepted(await call(reader, 'read', { readings: { reset } }))
+    accepted(await call(reader, 'act', { steps: job.recording.steps.slice(-1) }))
+    const { sent, total } = JSON.parse(accepted(await call(reader, 'read', { readings: job.recording.readings })))
+    expect(total.value).toBe(0)
+    proof.push(sent.id, total.id)
+    accepted(await call(reader, 'end', { attempt }))
+  }
+  expect(await call(reader, 'validate', {
+    word: 'real', old: true, because: 'Both counts show zero.', proof: { readings: proof },
+  })).toHaveProperty('refused')
+})
+
+test('an early effect needs the complete sequence but no unrelated later reading as proof', async () => {
+  await using options = await library()
+  const job = await challenge(options, {
+    ...recording, steps: [reserve, { ...open, path: '/mine' }], readings: { state: notice, later: notice },
+    checks: [{ id: 'rows', reading: 'state', equals: 'Pending' }, { id: 'later', reading: 'later', equals: 'Available' }],
+    readAfter: { state: 2 },
+  }, { ...promise, surface: 'page' }, '"Reserved"')
+  await using reader = handleTool({ ...options, job })
+  accepted(await call(reader, 'begin', { build: 'after' }))
+  accepted(await call(reader, 'act', { steps: [open, reserve] }))
+  const { state } = JSON.parse(accepted(await call(reader, 'read', { readings: { state: notice } })))
+  const claim = () => call(reader, 'validate', {
+    word: 'real', old: false, because: 'The reservation was confirmed immediately.', proof: { readings: [state.id] },
+  })
+  expect(await claim()).toHaveProperty('refused')
+  accepted(await call(reader, 'act', { steps: job.recording.steps.slice(2) }))
+  accepted(await claim())
+})
+
+test('a confirmation after the count cannot establish that the reservation was already missing on the old build', async () => {
+  await using options = await library()
+  const job = await challenge(options, {
+    ...recording, steps: [reserve, recording.steps[1]!], readings: { ...recording.readings, sent: notice },
+  })
+  await using tool = handleTool({ ...options, job })
+  const proof: string[] = []
+  for (const build of ['after', 'before']) {
+    const attempt = accepted(await call(tool, 'begin', { build }))
+    accepted(await call(tool, 'act', { steps: job.recording.steps }))
+    const { total, sent } = JSON.parse(accepted(await call(tool, 'read', { readings: job.recording.readings })))
+    expect(total.value).toBe(0)
+    expect(sent.value).toBe(build === 'after' ? 'Reserved' : 'Pending')
+    if (build === 'before') {
+      accepted(await call(tool, 'act', { steps: [{ ...reserve, name: 'Confirm' }] }))
+      const { confirmed } = JSON.parse(accepted(await call(tool, 'read', { readings: { confirmed: notice } })))
+      expect(confirmed.value).toBe('Reserved')
+      proof.push(total.id, confirmed.id)
+    } else proof.push(total.id, sent.id)
+    accepted(await call(tool, 'end', { attempt }))
+  }
+  expect(await call(tool, 'validate', {
+    word: 'real', old: true, because: 'Both counts are zero after reserving.', proof: { readings: proof },
+  })).toHaveProperty('refused')
+})
+
+test('the independent reader must perform the operation and cite its own setup and failure on equivalent builds', async () => {
+  await using options = await library()
+  const job = await challenge(options)
+  const { steps, readings } = job.recording
+  await using tool = handleTool({ ...options, job })
+  const claim = (readings: string[], old = false) => call(tool, 'validate', {
+    word: 'real', because: 'The new reservation is missing.', old, proof: { readings },
+  })
+  expect(await call(tool, 'promises', list)).toHaveProperty('refused')
+  expect(await claim(job.attempts[0]!.readings.map(r => r.id))).toHaveProperty('refused')
+  const visit = async (build: 'before' | 'after', actions = steps) => {
+    const attempt = accepted(await call(tool, 'begin', { build }))
+    accepted(await call(tool, 'act', { steps: actions }))
+    const values = JSON.parse(accepted(await call(tool, 'read', { readings })))
+    accepted(await call(tool, 'end', { attempt }))
+    return { id: values.total.id, setup: values.sent.id, value: values.total.value }
+  }
+  const wrong = await visit('after', [{ ...open, path: '/other' }, ...recording.steps])
+  expect(await claim([wrong.setup, wrong.id])).toHaveProperty('refused')
+  const after = await visit('after')
+  expect(after.value).toBe(0)
+  expect(await call(tool, 'validate', { word: 'open', old: false, question: 'Is this intended?',
+    because: 'The count is missing.', proof: { readings: [after.setup, after.id] } })).toHaveProperty('refused')
+  expect(await claim([after.id])).toHaveProperty('refused')
+  expect(await claim([wrong.setup, after.id])).toHaveProperty('refused')
+  expect(await claim([after.setup, after.id], true)).toHaveProperty('refused')
+  const old = await visit('before', [{ as: 'Ren', do: 'request', method: 'POST', path: '/cancel' }, ...steps])
+  expect(old.value).toBe(0)
+  expect(await claim([after.setup, after.id, old.setup, old.id], true)).toHaveProperty('refused')
+  const before = accepted(await call(tool, 'begin', { build: 'before' }))
+  accepted(await call(tool, 'act', { steps: steps.slice(0, -1) }))
+  const { reset } = JSON.parse(accepted(await call(tool, 'read', { readings: { reset: { as: 'Paz', path: '/reset', lines: true } } })))
+  accepted(await call(tool, 'act', { steps: [steps.at(-1)] }))
+  const { sent, total } = JSON.parse(accepted(await call(tool, 'read', { readings })))
+  expect(total.value).toBe(0)
+  accepted(await call(tool, 'end', { attempt: before }))
+  expect(await claim([after.setup, after.id, reset.id, sent.id, total.id], true)).toHaveProperty('refused')
+  expect(await call(tool, 'validate', { word: 'explained', old: false, because: 'An announcement.',
+    proof: { sources: [{ from: 'message', words: 'Cancel a reservation.' }] } })).toHaveProperty('refused')
+  expect(accepted(await claim([after.setup, after.id]))).toBe('Saved')
+  expect(await claim([after.setup, after.id])).toHaveProperty('refused')
+  options.saved.validations = [tool.submitted.validation!]
+  const loaded = await options.finish()
+  expect(loaded.validations).toMatchObject([{
+    word: 'real', old: false, check: 'rows', expectation: 'e1', proof: { readings: [after.setup, after.id] },
+    shown: expect.arrayContaining([after.setup, after.id, ...job.attempts[0]!.readings.map(r => r.id)]),
+  }])
+}, 120_000)
+
+test('the final reader needs the diff, the actual effect and verified sources for missed cases', async () => {
+  await using options = await library()
+  const original = await challenge(options)
+  const job: Job = { ...options.detail, mode: 'coverage', attempts: original.attempts.map(({ purpose, ...attempt }) => attempt) }
+  await using tool = handleTool({ ...options, job })
+  const [given, effect] = job.attempts[0]!.readings
+  const covered = (id: string) => ({ diffRead: true, irrelevant: false, gaps: [], covered: [{ expectation: 'e1', restsOn: [id] }] })
+  const submit = (id: string) => call(tool, 'review', covered(id))
+  expect(await call(tool, 'begin', { build: 'after' })).toHaveProperty('refused')
+  expect(await submit(effect!.id)).toHaveProperty('refused')
+  accepted(await call(tool, 'diff', { file: 'app.mjs' }))
+  expect(await submit(effect!.id)).toHaveProperty('refused')
+  expect(accepted(await call(tool, 'diff', {}))).toContain('/count')
+  expect(await submit('made-up')).toHaveProperty('refused')
+  expect(await submit(given!.id)).toHaveProperty('refused')
+  const cite = (source: unknown) => call(tool, 'review', {
+    ...covered(effect!.id), gaps: [source], because: 'The speed of the reservation was never measured.',
+  })
+  expect(await cite({ from: 'after', file: 'app.mjs', line: 3, through: 3, words: 'let visited = false' })).toHaveProperty('refused')
+  expect(await cite({ from: 'message', words: 'Reserving a book' })).toHaveProperty('refused')
+  accepted(await cite(speed.sources[0]))
+  expect(await submit(effect!.id)).toHaveProperty('refused')
+  options.saved.coverage = tool.submitted.coverage
+  const loaded = await options.finish()
+  expect(loaded.coverage?.gaps).toEqual([{ ...speed.sources[0], run: options.run.id }])
+})
+
+test('both builds may show the same failure after the same actions, with a result read as soon as it arrives', async () => {
+  await using options = await library()
+  const job = await challenge(options, {
+    ...recording, steps: [{ do: 'request', as: 'Ren', method: 'POST', path: '/cancel' }, ...recording.steps],
+  })
+  const { readings, steps } = job.recording
+  await using tool = handleTool({ ...options, job })
+  const proof: string[] = []
+  for (const build of ['before', 'after']) {
+    const attempt = accepted(await call(tool, 'begin', { build }))
+    accepted(await call(tool, 'act', { steps: steps.slice(0, -1) }))
+    const { sent } = JSON.parse(accepted(await call(tool, 'read', { readings: { sent: readings.sent } })))
+    accepted(await call(tool, 'act', { steps: [steps.at(-1)] }))
+    const { total } = JSON.parse(accepted(await call(tool, 'read', { readings: { total: readings.total } })))
+    expect(total.value).toBe(0)
+    accepted(await call(tool, 'end', { attempt }))
+    proof.push(total.id, sent.id)
+  }
+  const claim = () => call(tool, 'validate', {
+    word: 'real', old: true, because: 'Both counts are zero after the reservation.', proof: { readings: proof },
+  })
+  // A run which counted two copies has a different failure, even if both independent counts are wrong.
+  const trial = options.saved.readings[1]!
+  const shown = job.attempts[0]!.readings[1]!
+  if (trial.state !== 'read' || shown.state !== 'read') throw new Error('Missing comparison')
+  trial.value = shown.value = '2'
+  expect(await claim()).toHaveProperty('refused')
+  trial.value = shown.value = '0'
+  accepted(await claim())
+  options.saved.validations = [tool.submitted.validation!]
+  expect((await options.finish()).validations).toMatchObject([{ word: 'real', old: true, proof: { readings: proof } }])
+})
+
+test('a missing tab reports the preceding write and readings so the session can resume without repeating them', async () => {
+  await using options = await library()
+  await using tool = handleTool(options)
+  accepted(await call(tool, 'promises', list))
+  const attempt = accepted(await call(tool, 'begin', { build: 'after' }))
+  const stopped = await call(tool, 'act', { steps: [recording.steps[0], { ...reserve, tab: 'details' }, recording.steps[0]] })
+  expect.soft(stopped).toMatchObject({ refused: expect.stringContaining('"outcome":"done"') })
+  const partial = await call(tool, 'read', { readings: { sent: recording.readings.sent, next: { ...notice, tab: 'details' } } })
+  expect.soft(partial).toMatchObject({ refused: expect.stringContaining('Reserved') })
+  accepted(await call(tool, 'end', { attempt }))
+  const loaded = await options.finish()
+  expect(loaded.attempts[0]!.steps).toHaveLength(1)
+  expect(loaded.readings).toHaveLength(1)
+})
+
+test('a disconnected visit keeps the write, the named result and the untried remainder', async () => {
+  await using options = await library()
+  const tool = handleTool(options)
+  accepted(await call(tool, 'promises', list))
+  accepted(await call(tool, 'begin', { build: 'after' }))
+  const wait = { do: 'wait', as: 'Ren', reading: recording.readings.sent, is: 'Reserved' }
+  accepted(await call(tool, 'act', { steps: [recording.steps[0], wait] }))
+  const reading = await call(tool, 'read', { readings: { sent: recording.readings.sent, total: recording.readings.total } })
+  expect(reading).toMatchObject({ refused: expect.stringContaining('Reserved') })
+  await tool.close()
+  expect(await call(tool, 'act', { steps: [recording.steps[0]] })).toHaveProperty('refused')
+  expect(options.assessVisit).toHaveBeenCalledOnce()
+  const loaded = await options.finish()
+  expect(loaded.attempts[0]).toMatchObject({ reason: 'not settled', eligible: false, steps: [{}, {}] })
+  expect(loaded.gaps).toMatchObject([{ reason: 'not settled' }])
+})
+
+test('an old response and a setup reading after the update cannot stand in for the new result', async () => {
+  await using options = await library()
+  const job = await challenge(options, {
+    ...recording, steps: [recording.steps[1]!, { do: 'update' }, recording.steps[0]!],
+  })
+  await using reader = handleTool({ ...options, job })
+  accepted(await call(reader, 'begin', { build: 'after' }))
+  accepted(await call(reader, 'act', { steps: job.recording.steps }))
+  expect(await call(reader, 'act', { steps: [{ do: 'update' }] })).toHaveProperty('refused')
+  const { sent, total } = JSON.parse(accepted(await call(reader, 'read', { readings: job.recording.readings })))
+  expect(total.step).toBe(2)
+  expect(sent.step).toBe(4)
+  expect(await call(reader, 'validate', {
+    word: 'real', old: false, because: 'The count is zero.', proof: { readings: [sent.id, total.id] },
+  })).toMatchObject({ refused: expect.stringContaining('after the update') })
+  accepted(await call(reader, 'validate', { word: 'unsure', old: false, because: 'No new count was read.' }))
+  const attempts = job.attempts.map(({ purpose, ...attempt }) => attempt)
+  await using last = handleTool({ ...options, job: { ...options.detail, mode: 'coverage', attempts } })
+  accepted(await call(last, 'diff', {}))
+  const restsOn = attempts[0]!.readings.map(r => r.id)
+  expect(await call(last, 'review', {
+    diffRead: true, irrelevant: false, gaps: [], covered: [{ expectation: 'e1', restsOn }],
+  })).toHaveProperty('refused')
+  options.saved.validations = [reader.submitted.validation!]
+  expect((await options.finish()).validations).toMatchObject([{ word: 'unsure' }])
+})
+
+test('a verified announcement still requires exercising the action on the new build', async () => {
+  const words = 'Hide reservations from the public catalogue.'
+  await using options = await library(words)
+  const job = await challenge(options)
+  await using reader = handleTool({ ...options, job })
+  const explain = () => call(reader, 'validate', {
+    word: 'explained', old: false, because: 'The public count is now hidden.',
+    proof: { sources: [{ from: 'message', words }] },
+  })
+  expect(await explain()).toHaveProperty('refused')
+  accepted(await call(reader, 'begin', { build: 'after' }))
+  accepted(await call(reader, 'act', { steps: job.recording.steps }))
+  accepted(await explain())
+  expect(options.assessVisit).toHaveBeenCalledOnce()
+  options.saved.validations = [reader.submitted.validation!]
+  expect((await options.finish()).validations).toMatchObject([{
+    word: 'explained', proof: { sources: [{ from: 'message', run: options.run.id, words }] },
+  }])
+})
+
+test('a result without a promise can support a question, and cannot confirm a bug by itself', async () => {
+  await using options = await library()
+  const job = await challenge(options, recording, { ...promise, sources: [] })
+  await using reader = handleTool({ ...options, job })
+  accepted(await call(reader, 'begin', { build: 'after' }))
+  accepted(await call(reader, 'act', { steps: job.recording.steps }))
+  const { sent, total } = JSON.parse(accepted(await call(reader, 'read', { readings: job.recording.readings })))
+  const evidence = { old: false, because: 'The count stays zero.', proof: { readings: [sent.id, total.id] } }
+  expect(await call(reader, 'validate', { ...evidence, word: 'real' })).toHaveProperty('refused')
+  accepted(await call(reader, 'validate', { ...evidence, word: 'open', question: 'Should reservations be counted?' }))
+  options.saved.validations = [reader.submitted.validation!]
+  expect((await options.finish()).validations).toMatchObject([{ word: 'open', question: 'Should reservations be counted?' }])
+})
+
+test('an inability can cite results returned by its own case without a separate visit', async () => {
+  await using options = await library()
+  const { saved } = options
+  await using tool = handleTool(options)
+  accepted(await call(tool, 'promises', { entries: [promise, speed], exclusions: [] }))
+  options.assessCase.mockImplementationOnce(async ({ recording, signal }) => {
+    const result = await play({ ...options, signal, recording, purpose: 'first', build: 'after' })
+    saved.attempts.push(result.trace)
+    saved.readings.push(...result.readings)
+    return { cases: [] }
+  })
+  const result = JSON.parse(accepted(await call(tool, 'expect', { recording: { ...recording, expectation: 'e2' } })))
+  const proof = { readings: [result.readings[0].id] }
+  expect(await call(tool, 'cannot', { ...gap, expectation: 'e1', proof })).toHaveProperty('refused')
+  await using other = handleTool(options)
+  accepted(await call(other, 'promises', { entries: [speed], exclusions: [] }))
+  expect(await call(other, 'cannot', { ...gap, proof })).toHaveProperty('refused')
+  accepted(await call(tool, 'cannot', { ...gap, proof }))
+  expect((await options.finish()).gaps).toMatchObject([gap])
+})

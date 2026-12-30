@@ -1,4 +1,4 @@
-import { Recording, type Check } from '@vostride/protocol/cases'
+import { Recording, shiftReadings, type Check } from '@vostride/protocol/cases'
 import type { Case, Control, Next } from '@vostride/protocol/facts'
 import { problem, unreadable, type Problem, type Trial } from './trials.ts'
 
@@ -28,7 +28,8 @@ function alternative(recording: Recording) {
     return
   }
   // Removing the action may also remove the result or key that the check reads.
-  if (Recording.safeParse({ ...recording, steps: steps.toSpliced(index, 1) }).success) return 'without the deciding step'
+  const omitted = { ...recording, steps: steps.toSpliced(index, 1), readAfter: shiftReadings(recording, index + 1, -1) }
+  if (Recording.safeParse(omitted).success) return 'without the deciding step'
 }
 
 function invalid(trial: Trial, effects: Check[]) {

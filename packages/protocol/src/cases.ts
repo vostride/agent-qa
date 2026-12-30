@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { Build, Id as id, Input, type Recipe } from './base.ts'
+import { Build, Id as id, Input, type Control, type Recipe } from './base.ts'
 
 const name = z.string().regex(/\S/, 'Expected nonempty text')
 const variable = z.string().regex(/^[a-z_][\w-]*$/i, 'Use a name like item or new-item')
@@ -118,7 +118,23 @@ const recording = z.strictObject({
   ], choice('Replace a person with as, or give a step and its number')).optional(),
   madeWith: z.strictObject({ 'playwright-core': name, chromium: name }).optional(),
 })
-export type Recording = z.infer<typeof recording>
+// Only the runner can place a page reading at the step where a visit made it.
+const savedRecording = recording.extend({ readAfter: z.record(id, z.int().positive()).optional() })
+export type Recording = z.infer<typeof savedRecording>
+
+// A control keeps the original step numbers. In place of the omitted action
+// it observes the page as the preceding step left it.
+export function readingStep(recording: Recording, key: string, control?: Control) {
+  const number = recording.readAfter?.[key]
+  if (typeof number !== 'number') return
+  const step = recording.steps[number - 1]!
+  return control === 'without the deciding step' && 'deciding' in step && step.deciding ? number - 1 : number
+}
+
+// When the step list itself changes, move its readings along with it.
+export function shiftReadings({ readAfter }: Recording, from: number, by: number) {
+  if (readAfter) return Object.fromEntries(Object.entries(readAfter).map(([key, step]) => [key, step >= from ? step + by : step]))
+}
 
 type Place = { as: string, tab?: string }
 const sameTab = (a: Place, b: Place) => a.as === b.as && (a.tab ?? 'main') === (b.tab ?? 'main')
@@ -282,6 +298,13 @@ function validateSequence(recording: Recording, report: Report, recipe?: Recipe)
         params.bind(step.makes.name, '{' + step.makes.name + '}')
       }
     }
+    for (const [key, number] of Object.entries(recording.readAfter ?? {})) {
+      const read = readings[key]
+      if (!read || 'result' in read || read.path || number > steps.length ||
+        !steps.slice(0, number).some(s => s.do === 'open' && sameTab(s, read))) {
+        report(['readAfter', key], 'Read the open page at an existing step')
+      }
+    }
     for (const [key, read] of Object.entries(readings)) {
       path = ['readings', key]
       reading(read, path)
@@ -352,7 +375,10 @@ function checkReferences(recipe?: Recipe) {
   }
 }
 
-export const Recording = recording.superRefine(checkReferences())
+export function savedRecordingFor(recipe?: Recipe) {
+  return savedRecording.superRefine(checkReferences(recipe))
+}
+export const Recording = savedRecordingFor()
 
 // A session can propose a replacement check. The runner supplies the browser versions.
 export function recordingFor(recipe?: Recipe) {

@@ -1,6 +1,6 @@
 import type { z } from 'zod'
 import type { Attempt, Build, Stop } from './base.ts'
-import type { Check, Recording } from './cases.ts'
+import { readingStep, type Check, type Recording } from './cases.ts'
 import type { Case, Reading, Run, SavedSource, Scan, Trace } from './facts.ts'
 import { samePage, scans } from './scans.ts'
 
@@ -243,6 +243,10 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
         if ('file' in selector && r.state === 'read' && !r.kept?.some(name => !image.test(name))) {
           fail([...path, 'kept'], 'Missing the downloaded file')
         }
+      }
+      const step = readingStep(recording, check.reading, trace.control)
+      if (step !== undefined && r.step !== step) {
+        fail([...path, 'step'], 'This page was read at a different step')
       }
       if ('result' in selector) {
         const number = recording.steps.findIndex(s => 'result' in s && s.result === selector.result) + 1

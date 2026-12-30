@@ -8,8 +8,8 @@ type Basis = 'idea' | 'existing' | 'current'
 
 // Indexed by the runner's look or reading ID. A visible label alone does not prove
 // that the person could perform the action in the original build.
-type Page = { as: string; run?: string } & (
-  { build: 'before' | 'after'; text: string } | { build: 'before'; action: PlayedStep }
+export type Page = { as: string; run?: string } & (
+  { build: 'before' | 'after'; text: string; shown?: string; action?: PlayedStep } | { build: 'before'; action: PlayedStep }
 )
 export type Observations = ReadonlyMap<string, Page>
 type Verified = { source: SavedSource; basis: Basis }
@@ -58,7 +58,11 @@ export function pageText(tree: string) {
 }
 
 function observed(page: Page, source: Source, part?: boolean) {
-  if ('text' in page) return quoted(page.text, source, { part })
+  if ('text' in page) {
+    const words = quoted(page.text, source, { part })
+    if (words && (page.shown === undefined || quoted(page.shown, source, { part }))) return words
+  }
+  if (!page.action) return
   const { step, result } = page.action
   if (page.build === 'before' && result.outcome === 'done' && step && 'name' in step &&
       step.as === page.as && step.name === source.words) return [step.name]

@@ -1,0 +1,194 @@
+import { join } from 'node:path'
+import type { Read, Step } from '@vostride/protocol/cases'
+import type { Gap, Reading, Trace } from '@vostride/protocol/facts'
+import { Picture, type Job, type ToolCall, type ToolResult } from '@vostride/protocol/session'
+import { openAttempt } from '../attempt.ts'
+import type { Page } from '../sources.ts'
+import { regular } from '../store/files.ts'
+import { lookPage, observation, readPage, Refusal, requireProof, type Facts, type Input, type Measured } from './evidence.ts'
+
+type Attempt = Awaited<ReturnType<typeof openAttempt>>
+export type VisitOptions = Pick<Parameters<typeof openAttempt>[0], 'run' | 'worker' | 'seed' | 'image' | 'signal'> & {
+  job: Job
+  saved: Facts
+  assessVisit: (visit: { trace: Trace, readings: Reading[], signal: AbortSignal }) => Promise<void>
+}
+type VisitCall = Extract<ToolCall, { name: 'begin' | 'act' | 'read' | 'look' | 'end' }>
+export type Visits = ReturnType<typeof visits>
+
+async function picture(folder: string, id: string, names: string[] | undefined, signal: AbortSignal) {
+  const name = names?.find(n => /\.png$/i.test(n))
+  requireProof(name, 'No picture was captured for this look.')
+  await using file = await regular(join(folder, 'files', id, name))
+  const data = (await file.readFile({ signal })).toBase64()
+  const image = Picture.safeParse({ mimeType: 'image/png', data })
+  requireProof(image.success, 'The captured picture could not be read.')
+  return image.data
+}
+
+function tabOpen(trace: Trace, { as, tab = 'main' }: { as: string, tab?: string }) {
+  requireProof(trace.steps.some(({ result, step }) => result.outcome === 'done' &&
+    step?.do === 'open' && step.as === as && (step.tab ?? 'main') === tab), 'Open tab “' + tab + '” as ' + as + ' first.')
+}
+
+// Keep the results already delivered by the worker, especially any completed writes.
+function stopped(where: string, results: unknown, cause: unknown): never {
+  if (!(cause instanceof Refusal)) throw cause
+  throw new Refusal('Stopped at ' + where + '. ' + JSON.stringify(results) + '\n' + cause.message, { cause })
+}
+
+export function visits(options: VisitOptions) {
+  const { job, run, saved, assessVisit } = options
+  const setup = job.mode === 'challenge' ? job.recording : undefined
+  const pages = new Map<string, Page>()
+  const measured = new Map<string, Measured>()
+  const traces = new Map<string, Trace>()
+  const shown = new Set<string>()
+  const reported = new Map<string, string>()
+  let current: Attempt | undefined
+
+  function person(as: string) {
+    requireProof(job.people.includes(as) && (as === 'visitor' || Object.hasOwn(run.asked.recipe.people, as)),
+      'Choose a person in this job. “' + as + '” is unavailable.')
+  }
+
+  async function close(signal: AbortSignal, interrupted = false) {
+    if (!current) return
+    const attempt = current
+    current = undefined
+    const { trace, readings } = attempt
+    await attempt.close()
+    if (interrupted && !trace.reason) {
+      trace.reason = 'not settled'
+      trace.details = 'The session ended before closing the visit.'
+    }
+    if (trace.reason) {
+      const gap: Gap = {
+        reason: trace.reason, details: trace.details ?? 'The visit ended early.',
+        remedy: 'Repeat the visit on fresh data.', untried: ['the rest of the visit on ' + trace.build],
+      }
+      saved.gaps.push(gap)
+      await run.add({ kind: 'gap', gap })
+    }
+    await assessVisit({ trace, readings, signal })
+  }
+
+  async function look(visit: Attempt, { search, ...input }: Input<'look'>, signal: AbortSignal) {
+    person(input.as)
+    const { trace } = visit
+    tabOpen(trace, input)
+    const item = await visit.look(input, signal)
+    requireProof(item, trace.details ?? 'The page was not read.')
+    const { id, result, step } = item
+    const lines = search ? result.text.split('\n').filter(line => line.includes(search)).join('\n') : result.text
+    const text = lines.length > 25_000 ? lines.slice(0, 24_900).toWellFormed() + '\n… Page shortened. Use search.' : lines
+    const pictures = input.picture ? [await picture(run.folder, trace.id, result.kept, signal)] : undefined
+    const page = lookPage(trace, item, text === result.text ? undefined : text)
+    if (page) pages.set(id, page)
+    shown.add(id)
+    return { text: JSON.stringify({ observation: id, path: result.path, step, text, notLoaded: result.notLoaded }), pictures }
+  }
+
+  async function act(visit: Attempt, steps: Step[], signal: AbortSignal) {
+    const { trace } = visit
+    const results = []
+    let updated = trace.steps.some(s => s.step?.do === 'update')
+    for (const step of steps) {
+      if ('as' in step) person(step.as)
+      if (step.do === 'wait' && step.reading) person(step.reading.as)
+      if (step.do === 'update') {
+        requireProof(!updated && setup?.steps.some(s => s.do === 'update'),
+          'Use update only once, in a recording that begins on the original build.')
+        updated = true
+      }
+    }
+    for (const step of steps) {
+      signal.throwIfAborted()
+      const number = trace.steps.length + 1
+      try {
+        const request = step.do === 'request' && (step.tab ?? 'main') === 'main'
+        const wait = step.do === 'wait' && step.reading && ('result' in step.reading || step.reading.path)
+        if ('as' in step && step.do !== 'open' && !request && !wait) tabOpen(trace, step)
+        const played = await visit.step(step, signal)
+        requireProof(played, trace.details ?? 'The visit has stopped.')
+        const { kept, scan, ...result } = played.result
+        results.push({ number: played.number, ...result })
+        if (result.outcome !== 'done' || trace.reason) {
+          let page = ''
+          if (!trace.reason && result.outcome === 'not sent' && 'role' in step) {
+            page = (await look(visit, { as: step.as, tab: step.tab }, signal)).text
+          }
+          throw new Refusal(trace.details ?? page)
+        }
+      } catch (error) {
+        stopped('step ' + number, results, error)
+      }
+    }
+    return { text: JSON.stringify(results) }
+  }
+
+  async function read(visit: Attempt, readings: Record<string, Read>, signal: AbortSignal) {
+    const { trace } = visit
+    const results = new Map<string, ReturnType<typeof observation>>()
+    for (const selector of Object.values(readings)) person(selector.as)
+    for (const [name, selector] of Object.entries(readings)) {
+      signal.throwIfAborted()
+      try {
+        const problem = visit.checkRead(selector)
+        if (problem) throw new Refusal(problem)
+        const at = trace.steps.length
+        let input = selector
+        if (!('result' in selector)) {
+          // A reading can be the first visit to a page. Keep that navigation for a later full replay.
+          if (selector.path) {
+            const { as, tab, path } = selector
+            await act(visit, [{ do: 'open', as, tab, path }], signal)
+            input = { ...selector, path: undefined }
+          } else tabOpen(trace, selector)
+        }
+        const reading = await visit.read(input, signal)
+        requireProof(reading, trace.details ?? 'The visit stopped while reading “' + name + '”.')
+        saved.readings.push(reading)
+        measured.set(reading.id, { reading, selector, at })
+        shown.add(reading.id)
+        const page = readPage(trace, reading, selector)
+        if (page) pages.set(reading.id, page)
+        results.set(name, observation(reading))
+        if (trace.reason || reading.state === 'not read' || reading.state === 'more than one') {
+          throw new Refusal(trace.details ?? 'Check the reading and try again.')
+        }
+      } catch (error) {
+        stopped('“' + name + '”', Object.fromEntries(results), error)
+      }
+    }
+    return { text: JSON.stringify(Object.fromEntries(results)) }
+  }
+
+  async function call({ name, input }: VisitCall, signal: AbortSignal): Promise<ToolResult> {
+    if (name === 'begin') {
+      requireProof(!current, 'End the current visit first.')
+      const { image, seed, worker } = options
+      current = await openAttempt({ run, image, seed, worker, signal, build: input.build, purpose: 'look', setup })
+      const { trace } = current
+      traces.set(trace.id, trace)
+      saved.attempts.push(trace)
+      if (trace.reason) {
+        await close(signal)
+        throw new Refusal(trace.details ?? 'The visit could not start.')
+      }
+      return { text: trace.id }
+    }
+    requireProof(current, 'Begin a visit first.')
+    if (name === 'end') {
+      requireProof(input.attempt === current.trace.id, 'End only the visit that is open.')
+      await close(signal)
+      return { text: 'Closed ' + input.attempt + '.' }
+    }
+    requireProof(!current.trace.reason, 'The visit stopped. End it before starting again.')
+    if (name === 'act') return act(current, input.steps, signal)
+    if (name === 'look') return look(current, input, signal)
+    return read(current, input.readings, signal)
+  }
+
+  return { pages, measured, traces, shown, reported, person, call, close }
+}

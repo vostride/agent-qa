@@ -33,6 +33,16 @@ describe('one job per reader', () => {
     expect(Job.parse(input)).toEqual(input)
   })
 
+  test('the reader can see an interrupted step without its private files', () => {
+    const result = { outcome: 'unknown', because: 'The page stopped responding.' }
+    const steps = [{ ...attempt.steps[0], result }]
+    const input = { ...coverage, attempts: [{ ...attempt, steps, readings: [] }] }
+    expect(Job.parse(input)).toEqual(input)
+    expect(Job.safeParse({ ...coverage, attempts: [{
+      ...attempt, steps: [{ ...steps[0], result: { ...result, kept: ['shot.png'] } }],
+    }] }).success).toBe(false)
+  })
+
   test.each([
     { ...discover, mode: 'judge' },
     { ...discover, seconds: 481 },

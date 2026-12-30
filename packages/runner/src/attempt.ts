@@ -1,6 +1,6 @@
 import { addAbortListener } from 'node:events'
 import type { Build, Stop } from '@vostride/protocol/base'
-import { recordingFor, type Check, type Read, type Recording, type Step } from '@vostride/protocol/cases'
+import { readingStep, savedRecordingFor, type Check, type Read, type Recording, type Step } from '@vostride/protocol/cases'
 import type { Failure, Observation, PlayedStep, Reading, Reason, Scan, Seed, StepResult, Trace } from '@vostride/protocol/facts'
 import { codes, TalkError, type Peer } from '@vostride/protocol/talk'
 import { begin, end, look, read, step, type LookParams, type Trial } from '@vostride/protocol/worker'
@@ -18,12 +18,17 @@ type Options = {
   signal: AbortSignal
   build: Build
   failing?: string
-} & Omit<Trial, 'id'> & ({ recording: Recording } | { purpose: 'look', recording?: undefined })
+} & Omit<Trial, 'id'> & (
+  { recording: Recording } |
+  { purpose: 'look', recording?: undefined, setup?: Pick<Recording, 'steps' | 'values' | 'people' | 'data'> }
+)
 
 class WrongReply extends Error {}
 
 export async function openAttempt(options: Options) {
   const { run, image, seed, worker, build, purpose, control, failing, recording } = options
+  // A second reader starts under the same conditions but supplies every action and reading itself.
+  const setup = recording ?? options.setup
   const cancel = new AbortController()
   const signal = AbortSignal.any([options.signal, cancel.signal])
   const { recipe } = run.asked
@@ -115,23 +120,22 @@ export async function openAttempt(options: Options) {
     await run.add({ kind: 'attempt', attempt, build })
     signal.throwIfAborted()
     if (recording) {
-      const { madeWith, ...input } = recording
-      const checked = recordingFor(recipe).safeParse(input)
+      const checked = savedRecordingFor(recipe).safeParse(recording)
       if (!checked.success) return interrupt('does not fit', checked.error.issues[0]!.message)
     }
-    plan = sequence(recipe, recording, control)
+    plan = sequence(recipe, setup, control)
     const saved = failing ? run.failing.get(failing) : undefined
     if (build === 'failing' && !saved) return interrupt('does not fit', 'The failing build was not saved.')
     const opened = await openBuild({
       run: { folder: run.folder, builds: { ...run.builds, failing: saved } },
-      image, recipe, signal, seed, data: recording?.data, attempt, build: plan.startsBefore ? 'before' : build,
+      image, recipe, signal, seed, data: setup?.data, attempt, build: plan.startsBefore ? 'before' : build,
     })
     if ('stop' in opened) return stop(opened.stop)
     app = resources.use(opened)
     const names = [...Object.keys(recipe.people), 'visitor']
     connections = resources.use(await connectPeople({ id: app.id, address: app.address, people: names, signal }))
     const people = Object.fromEntries(names.map(as => [as, {
-      proxy: connections.proxies[as]!, signIn: recipe.people[as], javaScript: recording?.people?.[as]?.javaScript ?? true,
+      proxy: connections.proxies[as]!, signIn: recipe.people[as], javaScript: setup?.people?.[as]?.javaScript ?? true,
     }]))
     const folder = await run.attemptFolder(id)
     resources.defer(async () => {
@@ -252,6 +256,13 @@ export async function openAttempt(options: Options) {
 
   return {
     trace, readings, close, [Symbol.asyncDispose]: close,
+    checkRead(input: Read) {
+      try {
+        plan.read(input)
+      } catch (error) {
+        return error instanceof ReferenceError ? error.message : 'The expanded reading does not fit.'
+      }
+    },
     step: (input: Step, stop?: AbortSignal) => order(stop, () => act(input)),
     look: (input: Omit<LookParams, 'attempt'>, stop?: AbortSignal) => order(stop, async () => {
       const { as, tab } = input
@@ -306,14 +317,21 @@ export async function play(options: Options & { recording: Recording }) {
   const { trace, readings } = attempt
   const result = { trace, readings }
   if (trace.reason) return result
+  const { recording } = options
+  const checks = Map.groupBy(recording.checks, check => readingStep(recording, check.reading, trace.control))
+  async function measure(number?: number) {
+    for (const check of checks.get(number) ?? []) {
+      const reading = await attempt.read(recording.readings[check.reading]!, undefined, check)
+      if (trace.reason || !reading) return false
+    }
+    return true
+  }
   for (const action of attempt.actions()) {
     const played = await attempt.step(action)
     if (trace.reason || played?.result.outcome !== 'done') return result
+    if (checks.has(played.number) && !await measure(played.number)) return result
   }
-  for (const check of options.recording.checks) {
-    const reading = await attempt.read(options.recording.readings[check.reading]!, undefined, check)
-    if (trace.reason || !reading) return result
-  }
+  if (!await measure()) return result
   trace.eligible = trace.purpose !== 'look'
   return result
 }

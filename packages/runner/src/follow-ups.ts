@@ -1,4 +1,4 @@
-import { type Check, literalButtonName, type Recording, type Step } from '@vostride/protocol/cases'
+import { type Check, literalButtonName, type Recording, shiftReadings, type Step } from '@vostride/protocol/cases'
 import type { Reading, Trace } from '@vostride/protocol/facts'
 
 type Look = { recording: Recording, purpose: 'look', build: 'after', signal: AbortSignal }
@@ -43,7 +43,8 @@ function* variants({ recording, trace, tried }: Options) {
     const choices: Step[][] = [[{ as, tab, do: 'back' }, submit], [{ as, tab, do: 'reload' }], [submit]]
     for (const added of choices) {
       const steps = original.steps.toSpliced(number, 0, ...added)
-      yield { recording: { ...original, steps }, afterStep: number, added }
+      const variant = { ...original, steps, readAfter: shiftReadings(original, number, added.length) }
+      yield { recording: variant, afterStep: number, added }
     }
   }
 }

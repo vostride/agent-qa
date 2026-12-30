@@ -191,7 +191,7 @@ export const Event = z.discriminatedUnion('kind', [
   z.strictObject({ ...event, kind: z.literal('validation'), validation: SecondLook }),
   z.strictObject({ ...event, kind: z.literal('case'), case: Case }),
   z.strictObject({ ...event, kind: z.literal('coverage'), coverage: Coverage }),
-  z.strictObject({ ...event, kind: z.literal('gap'), gap: Gap }),
+  z.strictObject({ ...event, kind: z.literal('gap'), gap: Gap, proof: Proof.optional() }),
   z.strictObject({ ...event, kind: z.literal('interrupted'), reason: interrupted }),
 ])
 export type Event = z.infer<typeof Event>

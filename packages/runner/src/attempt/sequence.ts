@@ -3,7 +3,7 @@ import { bindings, type Read, type Recording, type Step } from '@vostride/protoc
 import type { Reading, StepResult, Trial } from '@vostride/protocol/worker'
 
 // A control still cites the numbers of the original recording, including after an omission.
-export function sequence(recipe: Recipe, recording: Recording | undefined, control: Trial['control']) {
+export function sequence(recipe: Recipe, recording: Pick<Recording, 'steps' | 'values' | 'control'> | undefined, control: Trial['control']) {
   const alternative = recording?.control
   const substitute = control === 'as another person' && alternative && 'as' in alternative ? alternative.as : undefined
   const replacement = control === 'with another step' && alternative && 'step' in alternative ? alternative : undefined
