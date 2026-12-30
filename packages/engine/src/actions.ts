@@ -118,6 +118,7 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
   let before: Look | undefined
   let view: Look | undefined
   let sent = false
+  let optionKeys: string[] | undefined
   async function execute(): Promise<StepReply> {
     if (step.do === 'open') {
       sent = true
@@ -131,6 +132,7 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
     const target = step.do === 'file' ? step.link : 'role' in step ? step : undefined
     const binding = target && await control(person, step.tab, before, target, handles)
     if (binding && 'because' in binding) return { outcome: 'not sent', ...binding }
+    if (binding?.option) optionKeys = [binding.option.label, binding.option.value]
     const element = step.do === 'press' ? handles.use(await page.evaluateHandle(focused)) : binding?.element
     using network = activity(page, tab.javaScript, signal)
     const form = step.do === 'click' || step.do === 'press'
@@ -166,7 +168,6 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
       const download = seen.download ?? await page.waitForEvent('download', { signal })
       await download.saveAs(step.destination)
     }
-    if (binding?.option) return { outcome: 'done', optionKeys: [binding.option.label, binding.option.value] }
     const observed = await form?.()
     return observed ? { outcome: 'done', form: observed } : { outcome: 'done' }
   }
@@ -193,6 +194,7 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
     result.after = { path, status, empty, scriptErrors, notLoaded }
     result.changed = loaded || before?.text !== view.text
   }
+  if (optionKeys) result.optionKeys = optionKeys
   return { result: { ...result, loaded, scrollBefore, scrollAfter, dialog: seen.dialog }, view }
 }
 

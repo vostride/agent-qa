@@ -89,7 +89,9 @@ export type StepResult = z.infer<typeof StepResult>
 // Only for comparing a chosen option with a list on the other build. Never part of a saved step.
 const optionKeys = z.array(z.string()).optional()
 const [done, notSent, unknown] = StepResult.options
-export const StepReply = z.discriminatedUnion('outcome', [done.extend({ optionKeys }), notSent.extend({ optionKeys }), unknown])
+export const StepReply = z.discriminatedUnion('outcome', [
+  done.extend({ optionKeys }), notSent.extend({ optionKeys }), unknown.extend({ optionKeys }),
+])
 export type StepReply = z.infer<typeof StepReply>
 
 export const step = {

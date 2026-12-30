@@ -9,7 +9,7 @@ type Evidence = Pick<Run, 'attempts' | 'readings'>
 // The assessor owns retries and controls. Each request, including repeated
 // entries in a single batch, gets a fresh attempt on its own copy of the data.
 export async function replay(setup: Setup, saved: Evidence, subject: RecordedCase & { signal: AbortSignal }) {
-  const { signal, recording } = subject
+  const { signal, recording, expectation } = subject
   const { attempts, readings } = saved
   const optionKeys = new Map<StepResult, string[]>()
   const chosen = new Map<number, Set<string>>()
@@ -18,10 +18,9 @@ export async function replay(setup: Setup, saved: Evidence, subject: RecordedCas
       const last = trace.steps.at(-1)
       if (trace.purpose !== 'before' || last?.result.outcome !== 'not sent' || !last.result.absentUnder) return false
       // Either the label or the submitted value can identify the same option after a rename.
-      const offered = optionKeys.get(last.result)
-      if (!offered) return true
-      const keys = chosen.get(last.number)
-      return keys && !offered.some(key => keys.has(key))
+      const renamed = optionKeys.get(last.result)?.some(key => chosen.get(last.number)?.has(key))
+      // The old build may then have the same fault. What the change itself promises counts either way.
+      return !renamed || expectation.basis === 'current'
     }).map(trace => trace.id))
     const { cases, next } = assess(subject, { attempts, readings, absentBefore, builds: setup.run.builds, stop: interruption(signal) })
     const batch = next.filter(item => 'purpose' in item)

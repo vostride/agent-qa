@@ -237,12 +237,10 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
         const found = build === 'before' && !result.changed && reply.view ? targets(reply.view, action) : undefined
         if (!Array.isArray(found)) result.absentUnder = found?.state === 'not there' ? found.anchor : undefined
       }
-      if ('optionKeys' in result) {
-        const needed = result.outcome === 'done'
-          ? attempt.purpose === 'first' || attempt.purpose === 'again'
-          : attempt.purpose === 'before' && result.absentUnder
-        if (!needed) delete result.optionKeys
-      }
+      const compared = result.outcome === 'not sent'
+        ? attempt.purpose === 'before' && result.absentUnder
+        : attempt.purpose === 'first' || attempt.purpose === 'again'
+      if (!compared) delete result.optionKeys
       if (before && action.do === 'click' && result.outcome === 'done') {
         const made = reply.view ? created(before, reply.view, action) : unread('The table could not be read after the click.')
         if ('state' in made) {

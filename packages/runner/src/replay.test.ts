@@ -16,6 +16,7 @@ let packed = false
 createServer((request, reply) => {
   const path = request.url
   if (path === '/pack') packed = true
+  if (path === '/send?by=rush' || path === '/send?by=cycle') process.exit(1)
   if (path === '/receipt') {
     reply.writeHead(200, { 'Content-Type': 'text/csv', 'Content-Disposition': 'attachment; filename="items.csv"' })
     const coat = changed && packed ? '' : 'Coat,' + (packed ? 'Packed' : 'Open') + '\r\n'
@@ -37,7 +38,8 @@ createServer((request, reply) => {
   reply.end('<!doctype html><html lang="en"><title>Parcels</title><main><h1>Parcels</h1>' +
     '<p style="color:#bbb">Address</p><p style="color:' + colour + '">Opening hours</p>' +
     label + '<p id="label" role="status" style="color:#bbb"></p>' +
-    '<label>Courier <select><option>Van</option><option value="rush">' + (changed ? 'Priority' : 'Express') +
+    '<label>Courier <select' + (path === '/send' ? ' onchange="location.search=\'by=\'+value"' : '') +
+    '><option>Van</option><option value="rush">' + (changed ? 'Priority' : 'Express') +
     '</option>' + (changed ? '<option value="cycle">Bike</option>' : '') + '</select></label>' +
     '<form method="post" action="/pack"><button>Pack coat</button></form>' +
     '<button onclick="sessionStorage.printed=1; showCopy()">Print</button>' +
@@ -63,6 +65,7 @@ const promises = {
 const open = (path: string) => ({ as, do: 'open' as const, path })
 const print = { as, do: 'click', role: 'button', name: 'Print', makes: { name: 'copy', key: 'Job', where: {} } } as const
 const pack = { as, do: 'click', role: 'button', name: 'Pack coat', deciding: true } as const
+const courier = { as, role: 'combobox', name: 'Courier' } as const
 function example(expectation: keyof typeof promises, recording: Omit<Recording, 'version' | 'expectation'>): Asked['cases'][number] {
   const says = promises[expectation]
   const line = Object.keys(promises).indexOf(expectation) + 1
@@ -320,7 +323,6 @@ test('a missing old control needs a readable surrounding section to establish th
 test('an option that only the new build offers is new where the old page shows the other options', async () => {
   await using app = await parcels()
   const request = 'A parcel can go by bike, and the label says so.'
-  const courier = { as, role: 'combobox', name: 'Courier' } as const
   function bike(id: string, path: string, check: object): Asked['cases'][number] {
     return {
       expectation: { version: 1, id, says: request, sources: [{ from: 'request', words: request }] },
@@ -346,18 +348,39 @@ test('an option that only the new build offers is new where the old page shows t
   expect(originals.at(-1)).not.toHaveProperty('absentUnder')
 })
 
-test('a renamed option does not turn an old fault into a regression', async () => {
+test('a renamed option does not turn an old fault into a regression unless the change promises that it works', async () => {
   await using app = await parcels()
-  const price = (option: string) => example('express', {
+  const price = (option: string, id = 'price') => example('express', {
     ifBroken: 'The price of express delivery is missing',
-    steps: [open('/'), { as, do: 'choose', role: 'combobox', name: 'Courier', option, deciding: true }],
-    readings: { label: { as, role: 'status' } }, checks: [{ id: 'price', reading: 'label', says: '$5' }],
+    steps: [open('/'), { ...courier, do: 'choose', option, deciding: true }],
+    readings: { label: { as, role: 'status' } }, checks: [{ id, reading: 'label', says: '$5' }],
   })
-  const renamed = await app.check({ cases: [price('Priority')] })
-  expect(renamed.run.cases).toMatchObject([{ answer: 'could not check', reason: 'does not fit' }])
+  const message = 'Priority delivery costs $5.'
+  const promised = price('Priority', 'promised')
+  promised.expectation = { version: 1, id: 'promised', says: message, sources: [{ from: 'message', words: message }] }
+  promised.recording.expectation = 'promised'
+  const renamed = await app.check({ message, cases: [price('Priority'), promised] })
+  expect(renamed.run.cases).toMatchObject([
+    { check: 'price', answer: 'could not check', reason: 'does not fit', details: 'No option has the label or value “Priority”.' },
+    { check: 'promised', answer: 'broken', failed: 2 },
+  ])
   expect(JSON.stringify([renamed.run, renamed.events])).not.toContain('rush')
   const matched = await app.check({ cases: [price('rush')] })
   expect(matched.run.oldBugs).toMatchObject([{ check: 'price', failed: 2, old: true }])
+})
+
+test('a crash on a new option or before it is a regression, but on a renamed one the old build may crash too', async () => {
+  await using app = await parcels()
+  const crash = (id: keyof typeof promises, path: string, option: string) => example(id, {
+    ifBroken: 'The parcel is not sent', steps: [open(path), open('/send'), { ...courier, do: 'choose', option, deciding: true }],
+    readings: { label: { as, role: 'status' } }, checks: [{ id, reading: 'label', equals: '' }],
+  })
+  const { run } = await app.check({ cases: [crash('delivery', '/', 'Bike'), crash('express', '/', 'Priority'), crash('rate', '/rate', 'Bike')] })
+  expect(run.cases).toMatchObject([
+    { check: 'delivery', answer: 'broken', failed: 2, old: false },
+    { check: 'express', answer: 'could not check', reason: 'does not fit' },
+    { check: 'rate', answer: 'broken', failed: 2, old: false },
+  ])
 })
 
 test('a page that opened before and is refused now is broken, unless the old build refuses it too', async () => {

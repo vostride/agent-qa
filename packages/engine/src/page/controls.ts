@@ -120,7 +120,7 @@ export function optionFor(element: Element, option: string) {
   if (!(element instanceof HTMLSelectElement)) return { because: 'This control is not a list of options.' }
   const options = Array.from(element.options)
   const choices = options.filter(o => o.label === option || o.value === option)
-  if (!choices.length) return { because: 'No option matches “' + option + '”.', offered: options.flatMap(o => [o.label, o.value]) }
+  if (!choices.length) return { because: 'No option has the label or value “' + option + '”.', offered: options.flatMap(o => [o.label, o.value]) }
   if (choices.length !== 1) return { because: 'More than one option matches “' + option + '”.' }
   const choice = choices[0]!
   if (choice.matches(':disabled')) return { because: 'The option is disabled.' }

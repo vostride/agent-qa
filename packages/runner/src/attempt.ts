@@ -222,7 +222,7 @@ export async function openAttempt(options: Options) {
       if ('as' in action) {
         app.beginAction()
         const reply = await worker.call(step, { attempt: id, step: action }, signal)
-        if ('optionKeys' in reply && reply.optionKeys) {
+        if (reply.optionKeys) {
           options.optionKeys?.set(reply, reply.optionKeys)
           delete reply.optionKeys
         }
