@@ -172,7 +172,7 @@ test('a named empty result is visible in the lines even when the table is missin
   expect(select(target, page)).toEqual({ state: 'not there', anchor: 'Tours' })
   expect(select({ ...target, in: { heading: 'Cruises' } }, page)).toMatchObject(incomplete)
   for (const change of [
-    { empty: true }, { tree: [] }, { path: '/elsewhere' }, { status: 404 }, { status: 502 },
+    { empty: true }, { tree: [] }, { path: '/elsewhere' }, { status: 502 },
     { scriptErrors: ['TypeError'] }, { notLoaded: [{ kind: 'request', path: '/schedule' }] },
     { tree: [...page.tree, { role: 'iframe', name: '', text: '', headings: [], children: [] }] },
   ] satisfies Partial<Look>[]) {
@@ -180,6 +180,14 @@ test('a named empty result is visible in the lines even when the table is missin
     expect(select(target, partial)).toMatchObject(incomplete)
     expect(select({ ...target, all: true }, partial)).toMatchObject(incomplete)
     expect(select({ ...scope, lines: true }, partial)).toMatchObject(incomplete)
+  }
+  // Whatever an error page shows, it isn't what somebody asked for. Even an empty one is an answer.
+  for (const change of [{}, { empty: true, tree: [] }]) {
+    const refused = { ...page, ...change, status: 404 }
+    const readings: Read[] = [target, { ...target, all: true }, { ...scope, lines: true }, { ...scope, column: 'Time' }, { ...scope, term: 'Price' }]
+    for (const reading of readings) {
+      expect(select(reading, refused)).toEqual({ state: 'not there', reason: 'The page answered with HTTP 404.' })
+    }
   }
 })
 
@@ -267,6 +275,10 @@ test('reply projections retain numeric tokens, nested types, escaped keys and a 
   for (const part of ['2', '01', 'length', '0/rawJSON', '1/constructor']) {
     expect(project('/costs/' + part)).toEqual({ state: 'not there' })
   }
+  const denied: SavedResult = { as, result: { outcome: 'done', status: 403 }, body: Buffer.from('{"error":"Members only"}') }
+  const answers = new Map([[result, denied]])
+  expect(select({ ...body, pointer: '/error' }, answers)).toEqual(value('Members only'))
+  expect(select({ ...body, pointer: '/costs' }, answers)).toEqual({ state: 'not there', reason: 'The error reply lacks this field.' })
   for (const bytes of [Buffer.of(0xff), Buffer.from('{"x":1,"x":2}'), Buffer.from('{"x":'), undefined]) {
     expect(select({ ...body, pointer: '/x' }, new Map([[result, { ...saved, body: bytes }]]))).toMatchObject(incomplete)
   }

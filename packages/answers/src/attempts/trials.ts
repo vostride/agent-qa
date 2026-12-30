@@ -2,7 +2,7 @@ import type { Check, Recording } from '@vostride/protocol/cases'
 import type { Failure, Gap, Reading, Run, Trace } from '@vostride/protocol/facts'
 import type { ToolCall } from '@vostride/protocol/session'
 import { matchesBuild } from '@vostride/protocol/worker'
-import { compare, type Comparison } from '../compare.ts'
+import { compare, underTest, type Comparison } from '../compare.ts'
 
 export type Seen = NonNullable<Extract<ToolCall, { name: 'expect' }>['input']['seen']> & { full?: boolean }
 export type Facts = Pick<Run, 'attempts' | 'readings' | 'builds' | 'stop'> & {
@@ -32,7 +32,7 @@ function crash(trace: Trace, update: number): Crash | undefined {
 }
 
 function interrupted(trace: Trace, recording: Recording): Problem | undefined {
-  const { stop, reason, details, steps } = trace
+  const { build, stop, reason, details, steps } = trace
   const failure = trace.failures?.[0]
   if (reason === 'needs internet' || stop?.cause === 'network' || failure?.kind === 'network') {
     return {
@@ -48,15 +48,16 @@ function interrupted(trace: Trace, recording: Recording): Problem | undefined {
   if (failure) return {
     reason: 'effect unknown', details: failure.details, remedy: 'Check the failed step and repeat the case on fresh data.',
   }
-  for (const { result } of steps) {
+  for (const { number, result } of steps) {
     if (result.outcome !== 'done') return {
       reason: result.outcome === 'unknown' ? 'effect unknown' : 'does not fit', details: result.because,
       remedy: 'Record the action again on fresh data.',
     }
     const status = result.after?.status ?? 0
-    if (status >= 500 || (status >= 400 && result.form?.outcome !== 'refused') || (result.status ?? 0) >= 500 ||
+    if (status >= 500 || (status >= 400 && result.form?.outcome !== 'refused' && !underTest(trace)) || (result.status ?? 0) >= 500 ||
       result.after?.empty && result.after.scriptErrors?.length) {
-      return unreadable('The action ended on an error response.')
+      const where = trace.purpose === 'control' ? 'In the control, step ' : build === 'before' ? 'On the old build, step ' : 'Step '
+      return unreadable(where + number + ' ended on an error page.')
     }
   }
   const omit = trace.control === 'without the deciding step'

@@ -1,7 +1,7 @@
 import type { Look, PageNode } from '@vostride/engine/context'
 import { parseData, type Read } from '@vostride/protocol/cases'
 import type { StepResult } from '@vostride/protocol/worker'
-import { inScope, many, missing, nodes, pageProblem, read, unread, type Problem, type Selection } from './readings/common.ts'
+import { inScope, many, missing, nodes, pageProblem, read, refused, unread, type Problem, type Selection } from './readings/common.ts'
 import { rowProblem, tableColumns } from './readings/rows.ts'
 
 export type { Selection } from './readings/common.ts'
@@ -44,7 +44,7 @@ function fromResult(reading: Result, saved?: SavedResult): Selection {
     const key = part.replaceAll('~1', '/').replaceAll('~0', '~')
     if (!value || typeof value !== 'object' || JSON.isRawJSON(value)
       || (Array.isArray(value) && !/^(0|[1-9]\d*)$/.test(key)) || !Object.hasOwn(value, key)) {
-      return result.status && result.status >= 400 ? unread('The error reply lacks this field.') : missing()
+      return result.status && result.status >= 400 ? refused('The error reply lacks this field.') : missing()
     }
     value = (value as Record<string, unknown>)[key]
   }

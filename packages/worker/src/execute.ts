@@ -42,7 +42,7 @@ function fields(reading: Read) {
 }
 
 function describe(selection: Selection) {
-  if (selection.state === 'not read') return selection.reason
+  if ('reason' in selection && selection.reason) return selection.reason
   if (selection.state !== 'read') return selection.state
   const value = selection.value.trim()
   // A string is compared as displayed. Numbers keep their original digits.
@@ -188,7 +188,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
         if (observed === action.fail) return { ...evidence, outcome: 'not sent', because: 'The wait reached “' + observed + '”.' }
       }
       // A named result or a finished download cannot change. Never send an action again to poll it.
-      if (!view || kept || selection.state === 'more than one' ||
+      if (!view || kept || selection.state === 'more than one' || (selection.state === 'not there' && selection.reason) ||
           (selection.state === 'not read' && (failed(view) || 'file' in reading))) {
         return { ...evidence, outcome: 'not sent', because: 'Could not wait for “' + action.is + '”. Observed ' + observed + '.' }
       }

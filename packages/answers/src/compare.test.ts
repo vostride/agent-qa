@@ -234,6 +234,23 @@ test('a completed search that found no row fails an ordinary check, even in a co
   })
 })
 
+test('a page that is refused fails the build under test, but is no comparison and no control', () => {
+  const reason = 'The page answered with HTTP 404.'
+  const refused = Reading.parse({ ...absent, reason })
+  const failing = { build: 'failing', attempt: { id: 'faulty', purpose: 'control', control: 'on the failing build' } }
+  const look = { attempt: { id: 'visit', purpose: 'look' } }
+  for (const change of [{}, failing, look]) {
+    const reading = Reading.parse({ ...refused, ...change })
+    expect(compare(inventory, reading, original)).toMatchObject({ result: 'fail', actual: 'not there' })
+    expect(compare({ ...check, says: 'Oak' }, reading).result).toBe('fail')
+    expect(compare(gone, reading)).toMatchObject({ result: 'unknown', reason })
+  }
+  for (const change of [{ build: 'before', attempt: { id: 'baseline', purpose: 'before' } }, { attempt: control }]) {
+    const reading = Reading.parse({ ...refused, ...change })
+    for (const item of [inventory, gone]) expect(compare(item, reading, original)).toMatchObject({ result: 'unknown', reason })
+  }
+})
+
 test('only an anchored search proves absence', () => {
   const anchored = Reading.parse({ ...absent, anchor: 'West shelf' })
   expect(compare(gone, anchored).result).toBe('pass')

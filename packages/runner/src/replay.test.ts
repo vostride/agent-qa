@@ -343,3 +343,26 @@ test('an option that only the new build offers is new where the old page shows t
   expect(originals[0]).toMatchObject({ outcome: 'not sent', absentUnder: 'Courier' })
   expect(originals.at(-1)).not.toHaveProperty('absentUnder')
 })
+
+test('a page that opened before and is refused now is broken, unless the old build refuses it too', async () => {
+  await using app = await parcels()
+  const request = 'The page lists the jobs.'
+  const jobs = { as, column: 'Job' }
+  function listed(id: string, recording: Pick<Recording, 'steps'>, reading: Recording['readings'][string]): Asked['cases'][number] {
+    return {
+      expectation: { version: 1, id, says: request, sources: [{ from: 'request', words: request }] },
+      recording: { ...recording, version: 1, expectation: id, ifBroken: 'The jobs are gone', readings: { jobs: reading }, checks: [{ id, reading: 'jobs', equals: ['1'] }] },
+    }
+  }
+  const { run, report } = await app.check({ before: 'new', after: 'old', request, cases: [
+    listed('opened', { steps: [open('/unavailable')] }, jobs),
+    listed('read', { steps: [] }, { ...jobs, path: '/unavailable' }),
+    listed('both', { steps: [open('/retry')] }, jobs),
+  ] })
+  expect(run.cases).toMatchObject([
+    { answer: 'broken', old: false, failed: 2, picture: expect.any(String) },
+    { answer: 'broken', old: false, failed: 2, picture: expect.any(String) },
+    { answer: 'could not check', reason: 'cannot be read' },
+  ])
+  expect(report).toMatch(/Found +The page answered with HTTP 404\./)
+})

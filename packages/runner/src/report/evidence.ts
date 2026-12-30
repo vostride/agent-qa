@@ -45,7 +45,7 @@ function shown(value: string, check?: Check) {
 }
 
 function actual(reading: Reading, check: Check | undefined, countRows: boolean) {
-  if (reading.state === 'not read') return reading.reason
+  if ('reason' in reading && reading.reason) return reading.reason
   if (reading.state !== 'read') return reading.state
   if (countRows) {
     const value: unknown = JSON.parse(reading.value)

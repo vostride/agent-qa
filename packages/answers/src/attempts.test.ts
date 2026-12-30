@@ -16,6 +16,7 @@ const review = { ask: 'second look' }
 const absent = Symbol('absent')
 const multiple = Symbol('multiple')
 const unavailable = Symbol('unavailable')
+const refused = Symbol('refused')
 const label: Check = { id: 'label', reading: 'state', equals: 'sent' }
 const count: Check = { id: 'count', reading: 'items', equals: '6' }
 const as = 'Nora'
@@ -65,6 +66,7 @@ function example(changes: Partial<Recording> = {}) {
         ...(purpose !== 'look' && { expectation: recording.expectation, check: check.id }),
       }
       const reading: Reading = value === absent ? { ...observed, state: 'not there', anchor: 'Order' }
+        : value === refused ? { ...observed, state: 'not there', reason: 'The page answered with HTTP 404.' }
         : value === multiple ? { ...observed, state: 'more than one' }
         : value === unavailable ? { ...observed, state: 'not read', reason: 'The page was incomplete.' }
         : { ...observed, state: 'read', value: JSON.stringify(value) }
@@ -491,6 +493,46 @@ test('a refusal is an observable response and can itself be expected', () => {
     outcome: 'done', after: { path: '/order', status: 409 }, form: { outcome: 'refused', path: '/order', button: 'Send' },
   }
   expect(result().next).toEqual([control])
+  play('skipped', omit, ['sent'])
+  expect(result().cases[0]).toMatchObject({ answer: 'works', failed: 0, tried: 1 })
+})
+
+test('a page that opened before and is refused now is broken', () => {
+  const { play, result } = example()
+  const answered = (trace: Trace, status: number) => {
+    trace.steps.at(-1)!.result = { outcome: 'done', after: { path: '/order', status } }
+  }
+  for (const i of [1, 2]) {
+    play('o' + i, 'before', ['sent'])
+    answered(play('n' + i, i === 1 ? 'first' : 'again', [refused]), 404)
+  }
+  expect(result()).toMatchObject({ next: [], cases: [{ answer: 'broken', old: false, failed: 2, tried: 2, restsOn: ['n1-label', 'n2-label'] }] })
+
+  const wrongPath = example()
+  answered(wrongPath.play('o1', 'before', [refused]), 404)
+  answered(wrongPath.play('n1', 'first', [refused]), 404)
+  expect(wrongPath.result()).toMatchObject({ next: [record], cases: [{
+    answer: 'could not check', reason: 'cannot be read', failed: 1, details: 'On the old build, step 2 ended on an error page.',
+  }] })
+
+  const repair = example()
+  repair.pair(1, ['sent'])
+  answered(repair.play('skipped', omit, [refused]), 404)
+  expect(repair.result().cases).toMatchObject([{
+    answer: 'could not check', reason: 'cannot be read', details: 'In the control, step 1 ended on an error page.',
+  }])
+  const fixed = example()
+  fixed.previous.set('label', { run: '2', answer: 'broken', failing: hash, failed: 2, tried: 2 })
+  fixed.pair(1, ['sent'])
+  fixed.play('skipped', omit, ['sent'])
+  answered(fixed.play('saved', saved, [refused]), 404)
+  expect(fixed.result()).toMatchObject({ next: [], cases: [{ answer: 'works', control: saved }] })
+})
+
+test('a message on a page that is refused can itself be expected', () => {
+  const { play, result } = example({ checks: [{ ...label, equals: 'No such order' }] })
+  play('o1', 'before', ['sent'])
+  play('n1', 'first', ['No such order']).steps[1]!.result = { outcome: 'done', after: { path: '/order/9', status: 404 } }
   play('skipped', omit, ['sent'])
   expect(result().cases[0]).toMatchObject({ answer: 'works', failed: 0, tried: 1 })
 })

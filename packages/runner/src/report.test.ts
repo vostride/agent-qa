@@ -367,6 +367,16 @@ test('without such a button on the old build, the report says so in its place', 
   expect(facts(run)).toContain('Seen       2 of 2 times\n        Old build  There is no button “Add samples”.\n        Picture ')
 })
 
+test('a page that the new build refuses is named with its status', () => {
+  const run = packing()
+  run.readings = run.readings.map(reading => {
+    if (reading.build === 'before' || reading.state !== 'read') return reading
+    const { state, value, ...rest } = reading
+    return { ...rest, state: 'not there', reason: 'The page answered with HTTP 404.' }
+  })
+  expect(facts(run)).toContain('Found      The page answered with HTTP 404.\n')
+})
+
 test('of a whole page only an excerpt is shown, with the words where they are', () => {
   const run = packing()
   const recording = run.recordings[0]!

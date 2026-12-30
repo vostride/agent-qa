@@ -8,6 +8,7 @@ export type Problem = Exclude<Selection, { state: 'read' }>
 
 export const read = (value: unknown) => ({ state: 'read', value: JSON.stringify(value) } as const)
 export const unread = (reason: string) => ({ state: 'not read', reason } as const)
+export const refused = (reason: string) => ({ state: 'not there', reason } as const)
 export const missing = (anchor?: string) => anchor ? { state: 'not there', anchor } as const : { state: 'not there' } as const
 export const many = { state: 'more than one' } as const
 
@@ -19,14 +20,17 @@ export function* nodes(tree: PageNode[]): Generator<PageNode> {
 }
 
 export function pageProblem(page: Look, path?: string, message = false) {
+  const { status = 200 } = page
+  const answer = 'The page answered with HTTP ' + status + '.'
+  // A refusal can be the very message we want, including after a failed background request.
+  if (status >= 400 && status < 500 && !message) return refused(answer)
   if (path !== undefined) {
     const expected = new URL(path, 'http://localhost')
     if (expected.pathname + expected.search + expected.hash !== page.path) return unread('A different page opened.')
   }
   if (page.empty || !page.tree.length) return unread('The page is empty.')
-  // A refusal can be the very message we want, including after a failed background request.
-  if (message && (page.status ?? 200) < 500) return
-  if (page.status !== undefined && page.status >= 400) return unread('The page answered with HTTP ' + page.status + '.')
+  if (status >= 500) return unread(answer)
+  if (message) return
   if (page.notLoaded.length || page.scriptErrors.length) return unread('The page did not load completely.')
   if (nodes(page.tree).some(node => node.role === 'iframe')) return unread('The contents of a frame were not read.')
 }

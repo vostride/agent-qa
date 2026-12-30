@@ -1,5 +1,5 @@
 import type { Check } from '@vostride/protocol/cases'
-import type { Case, Reading } from '@vostride/protocol/facts'
+import type { Case, Reading, Trace } from '@vostride/protocol/facts'
 
 type Equality = Extract<Check, { equals: unknown }>
 type Value = null | string | boolean | RawJSON | Value[] | { [key: string]: Value }
@@ -178,6 +178,11 @@ function says(value: Value | undefined, words: string): boolean {
   return !!value && typeof value === 'object' && !JSON.isRawJSON(value) && Object.values(value).some(part => says(part, words))
 }
 
+// The build that has to keep the promise. A comparison or a control needs a page that opens.
+export function underTest({ build, purpose }: Pick<Trace, 'build' | 'purpose'>) {
+  return build === 'failing' || (build === 'after' && purpose !== 'control')
+}
+
 export function compare(check: Check, reading: Reading | undefined, oldReading?: Reading): Comparison {
   const result: Comparison = {
     check: check.id, given: !!check.given, result: 'unknown', reading: reading?.id,
@@ -188,9 +193,11 @@ export function compare(check: Check, reading: Reading | undefined, oldReading?:
   if (reading.check && reading.check !== check.id) return { ...result, reason: 'The reading belongs to another check.' }
   if (reading.state === 'not read') return { ...result, reason: reading.reason }
   if (reading.state === 'more than one') return { ...result, reason: 'More than one matched.' }
+  const refusal = reading.state === 'not there' ? reading.reason : undefined
+  if (refusal && !underTest({ build: reading.build, purpose: reading.attempt.purpose })) return { ...result, reason: refusal }
   if ('gone' in check) {
     if (reading.state === 'read') return { ...result, result: 'fail' }
-    if (!reading.anchor) return { ...result, reason: 'Nothing confirmed the surrounding page.' }
+    if (!reading.anchor) return { ...result, reason: refusal ?? 'Nothing confirmed the surrounding page.' }
     return { ...result, result: 'pass' }
   }
 

@@ -251,6 +251,20 @@ test('a lead requires a completed visit and a failed comparison against its own 
   expect(leads[0]).toMatchObject({ check: host, reading: { id: 'look3-saved', value: '"Kit"', kept: ['result.json'] } })
 })
 
+test('an app that refuses the repetition gives no lead', async () => {
+  const leads = await followUps({
+    ...held(), compare: () => 'fail',
+    async play(look) {
+      const { trace, readings } = observed(look, 'visit' + look.recording.steps.length)
+      return { trace, readings: readings.map(reading => {
+        const { state, value, ...rest } = reading as Extract<Reading, { state: 'read' }>
+        return { ...rest, state: 'not there' as const, reason: 'The page answered with HTTP 409.' }
+      }) }
+    },
+  })
+  expect(leads).toEqual([])
+})
+
 test('cancellation prevents new work and lets each in-flight visit close', async () => {
   const controller = new AbortController()
   const closed: string[] = []
