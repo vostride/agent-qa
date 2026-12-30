@@ -227,6 +227,33 @@ export function knownFailure(previous: Case['previous']) {
   return (previous?.answer === 'broken' || !!previous?.failing) && (previous.failed !== 1 || !!previous.established)
 }
 
+// A crash beside a wrong value has no check of its own. Its attempt identifies
+// the recording, even when several recordings test the same expectation.
+export function crashCheck(run: Pick<Run, 'attempts' | 'recordings'>, item: Case) {
+  // A confirmed crash alone takes the check ID. An unfinished check still
+  // needs its own failing build, even if an error interrupted the replay.
+  if (item.check && item.answer !== 'broken') return
+  const trace = run.attempts.find(a => a.failures?.some(f => item.restsOn.includes(f.id)) ||
+    (a.stop && item.restsOn.includes(a.stop.id)))
+  if (item.check) return trace && item.check
+  const recordings = run.recordings.filter(r => r.expectation === item.expectation &&
+    (!trace?.check || r.checks.some(c => c.id === trace.check)))
+  if (recordings.length === 1) return recordings[0]!.checks.find(c => !c.given)?.id
+}
+
+export function casesByCheck(run: Run) {
+  const checks = new Map<string, Case>()
+  const crashes = new Map<string, Case>()
+  for (const item of run.cases) {
+    if (item.check) checks.set(item.check, item)
+    const id = crashCheck(run, item)
+    if (id) crashes.set(id, item)
+  }
+  // A crash can end the recording before any check has a value.
+  for (const [id, crash] of crashes) checks.getOrInsert(id, crash)
+  return { checks, crashes }
+}
+
 // When copying a case forward, compare with the actual prior case. Once copied,
 // the stored run and its files stand on their own.
 export function parseRun(text: string, earlier?: Run): Run {
@@ -235,6 +262,7 @@ export function parseRun(text: string, earlier?: Run): Run {
   return run.superRefine((value, ctx) => checkReferences(value, ctx, earlier)).superRefine((value, ctx) => {
     if (ctx.issues.length) return
     const replaced = new Map(value.recordings.flatMap(r => r.checks).map(c => [c.id, c.replaces]))
+    const { checks, crashes } = casesByCheck(earlier)
     if (value.earlier !== 'runs/' + earlier.id) {
       ctx.addIssue({ code: 'custom', path: ['earlier'], message: 'Expected the preceding run' })
     }
@@ -242,18 +270,16 @@ export function parseRun(text: string, earlier?: Run): Run {
       ctx.addIssue({ code: 'custom', path: ['builds', 'before', 'hash'], message: 'The original build has changed' })
     }
     for (const [i, item] of value.cases.entries()) {
-      const find = (check?: string) => earlier.cases.find(c => c.expectation === item.expectation && c.check === check)
       const previous = item.previous
       let check = item.check
-      let source = find(check)
-      // A revised check continues the case of the one that it replaces. The earlier case may also name no check.
-      while (!source && check) {
-        check = replaced.get(check)
-        if (check || previous) source = find(check)
-      }
+      // A revised check continues the case of the one that it replaces.
+      while (check && !checks.has(check)) check = replaced.get(check)
+      const crash = crashCheck(value, item)
+      const source = (crash && crashes.get(crash)) || (check && checks.get(check))
       const hash = source && failingBuild(earlier, source)?.hash
       if (!previous && !hash) continue
-      if (!source || !previous || previous.run !== earlier.id || previous.answer !== source.answer) {
+      if (!source || source.expectation !== item.expectation || !previous ||
+        previous.run !== earlier.id || previous.answer !== source.answer) {
         ctx.addIssue({ code: 'custom', path: ['cases', i, 'previous'], message: 'Expected the same check from the preceding run' })
       } else if ((item.answer !== 'broken' && item.failing?.hash !== hash) ||
         (previous.failing && previous.failing !== hash)) {

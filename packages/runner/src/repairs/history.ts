@@ -1,5 +1,5 @@
 import type { Expectation, Recording } from '@vostride/protocol/cases'
-import { failingBuild, knownFailure, type Case, type Reading, type Run, type SavedSource } from '@vostride/protocol/facts'
+import { casesByCheck, failingBuild, knownFailure, type Case, type Reading, type Run, type SavedSource } from '@vostride/protocol/facts'
 import { pageText } from '../sources.ts'
 
 type Previous = NonNullable<Case['previous']>
@@ -87,28 +87,20 @@ function history(run: Run, readings: Map<string, Reading>, item: Case, check: st
 }
 
 export function previousChecks(earlier?: Run) {
-  const previous = new Map<string, Map<string, Previous>>()
+  const previous = { checks: new Map<string, Map<string, Previous>>(), crashes: new Map<string, Previous>() }
   if (!earlier) return previous
   const readings = new Map(earlier.readings.map(r => [r.id, r]))
-  for (const item of earlier.cases) {
-    let check = item.check
-    if (!check) {
-      // A crash can end a recording before any of its checks has a value.
-      const trace = earlier.attempts.find(a => a.failures?.some(f => item.restsOn.includes(f.id)) ||
-        (a.stop && item.restsOn.includes(a.stop.id)))
-      const recordings = earlier.recordings.filter(r => r.expectation === item.expectation &&
-        (!trace?.check || r.checks.some(c => c.id === trace.check)))
-      if (recordings.length === 1) check = recordings[0]!.checks.find(c => !c.given)?.id
-      if (earlier.cases.some(c => c.check === check)) continue
-    }
-    if (check) previous.getOrInsertComputed(item.expectation, () => new Map()).set(check, history(earlier, readings, item, check))
+  const { checks, crashes } = casesByCheck(earlier)
+  for (const [check, item] of checks) {
+    previous.checks.getOrInsertComputed(item.expectation, () => new Map()).set(check, history(earlier, readings, item, check))
   }
+  for (const [check, item] of crashes) previous.crashes.set(check, history(earlier, readings, item, check))
   return previous
 }
 
 export function previousFor(recording: Recording, all: ReturnType<typeof previousChecks>, recordings: Recording[]) {
   const previous = new Map<string, Previous>()
-  const history = all.get(recording.expectation)
+  const history = all.checks.get(recording.expectation)
   if (!history) return previous
   const replaced = new Map(recordings.flatMap(r => r.checks).map(c => [c.id, c.replaces]))
   for (const { id, given, replaces } of recording.checks) {

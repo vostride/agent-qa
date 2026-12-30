@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import type { Recording } from '@vostride/protocol/cases'
-import type { Case, Run, SavedExpectation, Snapshot } from '@vostride/protocol/facts'
+import { crashCheck, type Case, type Run, type SavedExpectation, type Snapshot } from '@vostride/protocol/facts'
 import type { Brief } from '@vostride/protocol/session'
 import { CannotBegin } from './cannot-begin.ts'
 import { interruption } from './clock.ts'
@@ -109,7 +109,7 @@ export async function restore(run: Store, signal: AbortSignal) {
     cases,
   }
   return {
-    registry, saved, pending, earlier, failing,
+    registry, saved, pending, earlier, failing, crashes: history.crashes,
     previousFor: (recording: Recording) => previousFor(recording, history, saved.recordings),
   }
 }
@@ -163,7 +163,8 @@ export async function replaySaved(restored: Restored, replay: Replay, changed?: 
         Error.isError(error) && error.message.trim() || 'The replay failed.'
     }
     for (const item of results) {
-      const prior = item.check && previous.get(item.check)
+      const crash = crashCheck(saved, item)
+      const prior = (crash && restored.crashes.get(crash)) || (item.check && previous.get(item.check))
       if (prior) {
         item.previous = prior
         if (item.answer !== 'broken' && prior.failing) item.failing = failing.get(prior.failing)

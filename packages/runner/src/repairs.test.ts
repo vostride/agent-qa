@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, vi } from 'vitest'
 import { assess } from '@vostride/answers/attempts'
+import { decide } from '@vostride/answers/verdict'
 import type { Asked, Recording } from '@vostride/protocol/cases'
 import type { Case, Next, Reading, Run, Trace } from '@vostride/protocol/facts'
 import { Job } from '@vostride/protocol/session'
@@ -465,6 +466,50 @@ test.each(['read', 'not read'])('a single crash survives a blocked replay when t
   const fix = await restore(second, signal)
   const saved = await second.finish({ ...result(second), ...fix.saved, stop: 'out of time' })
   expect(saved.cases[0]?.previous).toMatchObject({ crash: true, failed: 1, tried, failing: first.builds.after.hash })
+})
+
+test('a repair keeps the wrong reading and a separate crash on the same recording', async () => {
+  await using app = await panel()
+  async function check(values: (boolean | number)[], earlier?: Run) {
+    const store = await app.start(earlier ? { earlier: 'runs/' + earlier.id } : { cases: [{
+      expectation: { id: 'porch', version: 1, says: 'The porch light is on.', sources: [{ from: 'request', words: request.trim() }] },
+      recording: lamp('porch'),
+    }] })
+    const restored = await restore(store, signal)
+    const run = { ...result(store), ...restored.saved }
+    await replaySaved(restored, async input => {
+      const { recording } = input
+      for (const [i, value] of values.entries()) {
+        const purpose = i ? 'again' : 'first'
+        if (value === 503) {
+          run.attempts.push({
+            id: 'busy' + i, purpose, build: 'after', expectation: recording.expectation, check: 'porch', steps: [], readings: [],
+            failures: [{ id: 'error' + i, kind: 'response', status: 503, place: '/lamps/porch', details: 'Unavailable.' }],
+          })
+        } else observe(run, recording, 'porch', purpose, value)
+        observe(run, recording, 'porch', 'before', true)
+      }
+      return assess(input, run).cases
+    })
+    const { progress, ...verdict } = decide({ ...run, introduced: [], accessibility: 'warning' })
+    expect(verdict.answer).toBe('broken')
+    await store.finish({ ...run, ...verdict })
+    return loadRun(store.folder)
+  }
+
+  const both = [false, 503, 503, false, true]
+  const first = await check(both)
+  await writeFile(join(app.after, 'app.js'), 'repair\n')
+  const second = await check(both, first)
+  const prior = { run: first.id, answer: 'broken', failing: first.builds.after.hash, failed: 2 }
+  expect(second.cases).toHaveLength(2)
+  expect(second.cases.find(c => c.check === 'porch')?.previous).toEqual({ ...prior, tried: 3, actual: false })
+  expect(second.cases.find(c => !c.check)?.previous).toEqual({ ...prior, tried: 5, crash: true })
+
+  const third = await check([503, 503], second)
+  expect(third.cases[0]?.previous).toMatchObject({ run: second.id, crash: true, tried: 5 })
+  const fourth = await check(both, third)
+  expect(fourth.cases.find(c => !c.check)?.previous).toMatchObject({ run: third.id, crash: true, tried: 2 })
 })
 
 test('a crash never confirms a different failure on the same recording', async () => {
