@@ -421,6 +421,8 @@ test.each([
             <td><a id="link" href="2">Fetch</a></table></form>
       <h1>Older</h1><table><tbody id="older"></table>
       <script>
+        // The browser has these names, too, and an app can use them for something of its own.
+        const URL = '/copies', Node = 'copy'
         let moves = 0
         document.onmousemove = () => {
           if (++moves === 2) { ${change} }
@@ -770,20 +772,65 @@ test.each([
   expect(result.outcome).toBe('not sent')
 })
 
-test('the last pointer move cannot tick a box that now has another label', async () => {
+test.each([
+  ['has another label', "document.querySelector('label').textContent = 'Mosses'", 'Mosses', false],
+  ['is ticked already', 'box.checked = true', 'Ferns', true],
+])('the last pointer move cannot click a box that now %s', async (_name, change, name, checked) => {
   await using app = await site((_path, response) => response.end(`
     <label for="box">Ferns</label><input type="checkbox" id="box">
     <script>
       let moves = 0
       document.onmousemove = () => {
-        if (++moves === 2) document.querySelector('label').textContent = 'Mosses'
+        if (++moves === 2) ${change}
       }
     </script>`))
   await using client = await person(browser, app.settings)
   await client.open('/')
   const { result, view } = await act(client, { as, do: 'click', role: 'checkbox', name: 'Ferns' })
   expect(result.outcome).toBe('not sent')
-  expect(find(view!, 'checkbox', 'Mosses').checked).toBe(false)
+  expect(find(view!, 'checkbox', name).checked).toBe(checked)
+})
+
+test.each([
+  ['fades in under the pointer', ''],
+  ['fades in while the page writes the same text again', 'state.textContent = state.textContent'],
+  ['is gone once a message moves its row away', "document.querySelector('ul').before('Another visit is ready')"],
+])('an icon that %s does not prevent the click', async (_name, refresh) => {
+  const requests: string[] = []
+  await using app = await site((path, response) => {
+    if (path !== '/') requests.push(path)
+    response.end(`<style>
+        .remove { visibility: hidden }
+        li:hover .remove { visibility: visible; transition: visibility 0s .2s }
+      </style>
+      <ul><li><span id="state">ready</span> <a href="/birch">Open</a> <a class="remove" href="/remove"><svg width="16" height="16"></svg></a></ul>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const page = await pageFor(client)
+  const snapshot = page.ariaSnapshotJSON.bind(page)
+  let count = 0
+  using spy = vi.spyOn(page, 'ariaSnapshotJSON')
+  spy.mockImplementation(async options => {
+    const tree = await snapshot(options)
+    if (++count === 2) {
+      await page.locator('.remove').waitFor()
+      await page.evaluate(refresh)
+    }
+    return tree
+  })
+  await done(client, { as, do: 'click', role: 'link', name: 'Open' })
+  expect(requests).toEqual(['/birch'])
+})
+
+test('a button can look different while it is pressed', async () => {
+  await using app = await site((_path, response) => response.end(`
+    <style>button:active .up, button:not(:active) .down { display: none }</style>
+    <button onclick="this.textContent = 'Sent'"><span class="up">Reserve</span><span class="down">Reserving</span></button>`))
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const { view } = await done(client, button)
+  expect(view.lines).toContain('Sent')
 })
 
 test('a heading changed by the action itself is an effect with scripts off', async () => {

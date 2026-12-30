@@ -136,7 +136,12 @@ export async function control(person: Person, tab: string | undefined, before: L
   const achieved = already(fresh[0]!, target)
   if (achieved) return { because: achieved }
   if (fresh[0]!.disabled) return { because: 'The control is disabled.' }
-  if (await guard.evaluate(state => state.stale())) return changed
+  if (await guard.evaluate(state => state.stale())) {
+    // Perhaps the row has only moved away from the pointer, and an icon that needs it is gone. Point at it again.
+    const lost = await reachable(element, cover, signal, false)
+    if (lost) return lost
+    if (await guard.evaluate(state => state.stale())) return changed
+  }
   if ('do' in target) {
     if (target.do === 'choose') {
       const choice = await element.evaluate(optionFor, target.option)

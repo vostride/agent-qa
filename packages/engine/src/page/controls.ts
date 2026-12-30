@@ -28,9 +28,13 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
   const root = element.getRootNode() as Document | ShadowRoot
   const roots = new Set([document, root])
 
+  // Many apps have a variable of their own called URL. A link resolves an address without it.
+  const link = document.createElement('a')
   function address(node: Element, name: string) {
     const value = node.getAttribute(name)
-    return value === null ? null : URL.parse(value, node.baseURI)?.href ?? value
+    if (value === null) return null
+    link.setAttribute('href', value)
+    return link.href
   }
 
   // Icons, fields and links say more than their visible text.
@@ -51,7 +55,7 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
   }
 
   // A refresh can write the same row again, or add another one. That is no change.
-  function binding() {
+  function describe() {
     const entry = element.closest('li, tr, article, [role="listitem"], [role="row"], [role="article"], [role="treeitem"]') ?? element
     // A class can switch visible headings without touching either one.
     const headings = [...roots].flatMap(node => [...node.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"]')])
@@ -67,13 +71,28 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
         node.checkVisibility({ visibilityProperty: true }),
         node instanceof HTMLElement ? node.innerText : node.textContent,
         // The row can move below another heading. Outside its web component the order says nothing.
-        root.contains(node) && node.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING,
+        root.contains(node) && node.compareDocumentPosition(element) & node.DOCUMENT_POSITION_FOLLOWING,
       ]),
       texts.flatMap(node => [node, ...node.querySelectorAll('*')]).flatMap(details),
     ], (_, value) => typeof value === 'string' ? value.replaceAll(/\s+/g, ' ').trim() : value)
   }
 
+  // Under the pointer an icon or a hint can fade in. Read the row as it looks once that is over.
+  function binding() {
+    const fades = [...roots].flatMap(node => node.getAnimations() as CSSTransition[])
+      .filter(fade => ['display', 'visibility'].includes(fade.transitionProperty))
+      .map(fade => ({ fade, time: fade.currentTime }))
+    for (const { fade } of fades) fade.currentTime = fade.effect!.getComputedTiming().endTime!
+    const description = describe()
+    for (const { fade, time } of fades) fade.currentTime = time
+    return description
+  }
+
   const original = binding()
+  // A script can set these without a DOM mutation.
+  const fields = [...roots].flatMap(node => [...node.querySelectorAll<HTMLInputElement>('input, select, textarea')])
+    .map(field => ({ field, value: field.value, checked: field.checked }))
+  let written = false
   let changed = false
   const { promise, resolve } = Promise.withResolvers<string | undefined>()
   function checkCover() {
@@ -83,7 +102,11 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
       resolve(cover)
     }
   }
-  const watcher = new MutationObserver(checkCover)
+  function check() {
+    written = true
+    checkCover()
+  }
+  const watcher = new MutationObserver(check)
   for (const node of roots) watcher.observe(node, { childList: true, subtree: true, characterData: true, attributes: true })
   const events = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']
   function stop() {
@@ -93,13 +116,15 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
     for (const event of events) globalThis.removeEventListener(event, guard, true)
   }
   function stale() {
-    if (watcher.takeRecords().length) checkCover()
-    // A script can set a field's value or checked state without a DOM mutation.
-    return changed ||= binding() !== original
+    if (watcher.takeRecords().length) check()
+    written ||= fields.some(({ field, value, checked }) => field.value !== value || field.checked !== checked)
+    // If nothing was written, the pointer alone has changed how it looks, such as a button while it is pressed.
+    return changed || written && binding() !== original
   }
   function guard(event: Event) {
     if (!event.isTrusted) return
-    if (!stale()) return stop()
+    changed = stale()
+    if (!changed) return stop()
     event.preventDefault()
     event.stopImmediatePropagation()
   }
