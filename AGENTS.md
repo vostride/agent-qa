@@ -115,6 +115,8 @@ Mark the action that should make the check pass with `deciding: true`. Here, vos
 
 Set `earlier` to the previous run folder relative to the input file, keep the original `before`, put the fixed build in `after` and describe the fix in `message`. Leave out `request` to keep the original. All earlier cases run first, without Claude. Then Claude tries what the earlier run left open and looks for related cases that the fix may have missed. To accept a particular result, give `decisions` an entry with its exact, unique earlier bug `title` and your `words` explaining the decision. The bug then stays accepted, also when another case shows it.
 
+If you rebuild the app for each check, point `before` directly to the saved original. For example, with `"earlier": "../runs/7"`, use `"before": "../runs/7/builds/before"`. If only pnpm's install records changed, vostride uses that copy automatically. For other changes it stops and names a file that differs.
+
 ## Read the result
 
 Progress goes to stderr. “Being checked” means a case has failed twice and is waiting for independent confirmation. After “Broken so far”, the run keeps looking for other failures. The final report goes to stdout and starts with the verdict. The exit code gives the same result.

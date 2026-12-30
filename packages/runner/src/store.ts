@@ -7,7 +7,7 @@ import { parseRun, type Artifact, type Run, type Snapshot } from '@vostride/prot
 import { FileName } from '@vostride/protocol/worker'
 import { CannotBegin } from './cannot-begin.ts'
 import { checkEvents, clean, journal, type Fact } from './store/events.ts'
-import { checkBuild, digest, directory, failingBuilds, list, regular, snapshot } from './store/files.ts'
+import { checkBuild, differentFile, digest, directory, failingBuilds, list, regular, snapshot } from './store/files.ts'
 
 export type { Gap, Run } from '@vostride/protocol/facts'
 
@@ -132,10 +132,21 @@ export async function startRun(root: string, input: string, sources: Sources, si
     await writeFile(join(folder, 'asked.json'), input, { flag: 'wx' })
     await writeFile(join(folder, 'events.jsonl'), '', { flag: 'wx' })
     for (const name of ['builds', 'pending', 'files']) await mkdir(join(folder, name))
-    const original = await snapshot(before, trees.before, signal, join(folder, 'builds/before'))
-    if (earlier && earlier.builds.before.hash !== original) throw new Error('The original build has changed')
+    const destination = join(folder, 'builds/before')
+    const original = earlier && prior
+      ? await checkBuild(prior, earlier.builds.before, signal, destination)
+      : await snapshot(before, trees.before, signal, destination)
+    if (prior && asked.earlier && before !== join(prior, 'builds/before')) {
+      const supplied = await snapshot(before, trees.before, signal)
+      const file = differentFile(original, supplied)
+      if (file) {
+        const copy = join(asked.earlier, 'builds/before')
+        throw new CannotBegin(`The original build has changed. ${JSON.stringify(file)} differs.\n` +
+          `To use the saved original, set "before": ${JSON.stringify(copy)}.`)
+      }
+    }
     const changed = await snapshot(after, trees.after, signal, join(folder, 'builds/after'))
-    builds = { before: { folder: 'builds/before', hash: original }, after: { folder: 'builds/after', hash: changed } }
+    builds = { before: { folder: 'builds/before', hash: original.hash }, after: { folder: 'builds/after', hash: changed.hash } }
     if (earlier && prior) {
       await mkdir(join(folder, 'builds/failing'))
       for (const build of failingBuilds(earlier).values()) {
@@ -149,6 +160,7 @@ export async function startRun(root: string, input: string, sources: Sources, si
   } catch (error) {
     await rm(folder, { recursive: true })
     signal.throwIfAborted()
+    if (error instanceof CannotBegin) throw error
     throw new CannotBegin('Cannot copy the builds into ' + folder + '.\n' + (error as Error).message, { cause: error })
   }
 

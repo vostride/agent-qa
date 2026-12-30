@@ -130,7 +130,23 @@ export async function snapshot(from: string, tree: Awaited<ReturnType<typeof lis
     if (to) await linkTarget(to, join(to, path))
     hashes.push([path, hash('sha256', target)])
   }
-  return hash('sha256', JSON.stringify(hashes.toSorted(([a], [b]) => a < b ? -1 : 1)))
+  const entries = hashes.toSorted(([a], [b]) => a < b ? -1 : 1)
+  return { hash: hash('sha256', JSON.stringify(entries)), entries, links }
+}
+
+// A frozen install can rewrite these records. They still count in the saved build's hash.
+const installRecords = new Set(['node_modules/.modules.yaml', 'node_modules/.pnpm-workspace-state-v1.json'])
+type Contents = Awaited<ReturnType<typeof snapshot>>
+
+export function differentFile(saved: Contents, supplied: Contents) {
+  const remaining = new Map(saved.entries)
+  for (const [path, digest] of supplied.entries) {
+    const previous = remaining.get(path)
+    if (!previous || saved.links.get(path) !== supplied.links.get(path)) return path
+    if (digest !== previous && !installRecords.has(path)) return path
+    remaining.delete(path)
+  }
+  return remaining.keys().next().value
 }
 
 export function failingBuilds(run: Run) {
@@ -153,5 +169,6 @@ export function failingBuilds(run: Run) {
 export async function checkBuild(folder: string, build: Snapshot, signal?: AbortSignal, to?: string) {
   const from = join(folder, build.folder)
   const actual = await snapshot(from, await list(from, undefined, signal), signal, to)
-  if (actual !== build.hash) throw new Error('The saved build has changed: ' + build.folder)
+  if (actual.hash !== build.hash) throw new Error('The saved build has changed: ' + build.folder)
+  return actual
 }
