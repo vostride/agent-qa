@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import type { Recording } from '@vostride/protocol/cases'
-import { crashCheck, type Case, type Run, type SavedExpectation, type Snapshot } from '@vostride/protocol/facts'
+import { crashed, failingBuild, type Case, type Run, type SavedExpectation, type Snapshot } from '@vostride/protocol/facts'
 import type { Brief } from '@vostride/protocol/session'
 import { CannotBegin } from './cannot-begin.ts'
 import { interruption } from './clock.ts'
@@ -10,6 +10,7 @@ import type { startRun } from './store.ts'
 import { sameCase } from './tools/cases.ts'
 
 type Store = Awaited<ReturnType<typeof startRun>>
+type Previous = NonNullable<Case['previous']>
 type Saved = Pick<Run, 'title' | 'message' | 'request' | 'messages' | 'earlier' | 'fix' | 'decisions' | 'accepted' |
   'expectations' | 'exclusions' | 'recordings' | 'attempts' | 'readings' | 'cases' | 'validations' | 'replacements' |
   'gaps' | 'listFinished' | 'lastLook' | 'coverage'>
@@ -17,7 +18,7 @@ export type Restored = Awaited<ReturnType<typeof restore>>
 export type Replay = (input: {
   expectation: SavedExpectation
   recording: Recording
-  previous: ReadonlyMap<string, NonNullable<Case['previous']>>
+  previous: ReadonlyMap<string, Previous>
   failing: ReadonlyMap<string, Snapshot>
   signal: AbortSignal
 }) => Promise<Case[]>
@@ -51,6 +52,20 @@ function additional(supplied: Recording[], ids: Map<string, string>, earlier?: R
   }))
 }
 
+// One good replay settles a crash that came every time, but not one that came only sometimes.
+const sometimes = (crash: Previous) => crash.failed! < crash.tried!
+
+function openCrash(expectation: string, crash: Previous, failing: ReadonlyMap<string, Snapshot>): Case {
+  const [why, remedy] = sometimes(crash)
+    ? ['One good replay does not show that this is gone.', 'Record all the conditions needed to reproduce it.']
+    : ['No complete replay has shown that this is gone.', 'Repeat the verification.']
+  return {
+    expectation, previous: crash, failing: crash.failing ? failing.get(crash.failing) : undefined, restsOn: [],
+    answer: 'could not check', reason: 'not settled', remedy,
+    details: `The app stopped or answered with an error ${crash.failed} of ${crash.tried} times before this fix. ${why}`,
+  }
+}
+
 // startRun has checked the original build, resolved the decisions and copied
 // each failing snapshot. Only the repair diff uses the immediately preceding tree.
 export async function restore(run: Store, signal: AbortSignal) {
@@ -82,8 +97,10 @@ export async function restore(run: Store, signal: AbortSignal) {
   // carries the right failing build into the next repair.
   const cases: Case[] = []
   const pending = recordings.flatMap(recording => {
+    const crash = history.crashes.get(recording.checks.find(c => !c.given)!.id)
     // A case stays whole as long as one of its checks still counts. They share its pages and its control.
-    if (recording.checks.every(c => c.given || ignored.has(c.id))) return []
+    // Whoever accepts a wrong value has not accepted the crash beside it.
+    if (!crash && recording.checks.every(c => c.given || ignored.has(c.id))) return []
     const previous = previousFor(recording, history, recordings)
     for (const { id, given } of recording.checks) {
       if (given) continue
@@ -93,7 +110,8 @@ export async function restore(run: Store, signal: AbortSignal) {
         answer: 'could not check', restsOn: [], details: 'The replay has not run.', reason: 'not settled',
       })
     }
-    return [{ recording, previous }]
+    if (crash) cases.push(openCrash(recording.expectation, crash, failing))
+    return [{ recording, previous, crash }]
   })
   const missed = prior?.missed ?? []
   const saved: Saved = {
@@ -109,7 +127,7 @@ export async function restore(run: Store, signal: AbortSignal) {
     cases,
   }
   return {
-    registry, saved, pending, earlier, failing, crashes: history.crashes,
+    registry, saved, pending, earlier, failing, builds,
     previousFor: (recording: Recording) => previousFor(recording, history, saved.recordings),
   }
 }
@@ -148,10 +166,12 @@ function brief(earlier: Run, saved: Saved, diff: string): Brief {
 // Replay never calls a reader. Leave every request for a second look with the
 // result until all prior and supplied recordings have had their turn.
 export async function replaySaved(restored: Restored, replay: Replay, changed?: () => Promise<unknown>) {
-  const { registry, saved, pending, earlier, failing } = restored
+  const { registry, saved, pending, earlier, failing, builds } = restored
   const { signal } = registry
-  const positions = new Map(saved.cases.map((item, i) => [item.check, i]))
-  const replays = await Promise.allSettled(pending.map(async ({ recording, previous }) => {
+  // A separate crash has no check, so its history marks its place.
+  const positions = new Map(saved.cases.map((item, i) => [item.check ?? item.previous, i]))
+  const settled: Case[] = []
+  const replays = await Promise.allSettled(pending.map(async ({ recording, previous, crash }) => {
     const expectation = saved.expectations.find(e => e.id === recording.expectation)!
     let results: Case[] = []
     let details = 'The replay returned no result for this check.'
@@ -162,15 +182,30 @@ export async function replaySaved(restored: Restored, replay: Replay, changed?: 
       details = signal.aborted ? 'The run ended before this check finished.' :
         Error.isError(error) && error.message.trim() || 'The replay failed.'
     }
+    const check = recording.checks.find(c => !c.given)!.id
+    const own = previous.get(check)
+    const accepted = saved.accepted?.find(a => a.check === check)?.title
+    const known = crash ?? (own?.crash && !accepted ? { ...own, check } : undefined)
+    const wrong = accepted ? accepted === recording.ifBroken : !!own?.failed && !own.crash && own.answer !== 'works'
     for (const item of results) {
-      const crash = crashCheck(saved, item)
-      const prior = (crash && restored.crashes.get(crash)) || (item.check && previous.get(item.check))
-      if (prior) {
-        item.previous = prior
-        if (item.answer !== 'broken' && prior.failing) item.failing = failing.get(prior.failing)
+      // A crash alone takes the place of its check, but not from a wrong value that is still open or accepted.
+      if (crashed(saved, item) && (crash || (wrong && failingBuild({ ...saved, builds }, item)?.folder === builds.after.folder))) {
+        delete item.check
       }
-      if (item.check) saved.cases[positions.get(item.check)!] = item
-      else saved.cases.push(item)
+      const prior = item.check ? previous.get(item.check) : known
+      item.previous = prior
+      if (item.answer !== 'broken') item.failing = prior?.failing ? failing.get(prior.failing) : undefined
+      const at = positions.get(item.check ?? crash)
+      if (at === undefined) saved.cases.push(item)
+      else saved.cases[at] = item
+    }
+    if (known && !results.some(item => crashed(saved, item))) {
+      if (crash) {
+        if (!sometimes(crash) && results.some(c => c.tried)) settled.push(saved.cases[positions.get(crash)!]!)
+      } else if (sometimes(known) && results.some(c => c.check === check && c.failed)) {
+        // The check failed with a wrong value, and the next repair would only know that one.
+        saved.cases.push(openCrash(recording.expectation, known, failing))
+      }
     }
     for (const { id, given } of recording.checks) {
       if (given || results.some(c => c.check === id)) continue
@@ -184,6 +219,7 @@ export async function replaySaved(restored: Restored, replay: Replay, changed?: 
   }))
   // The others may still be playing when one of them fails to save its result.
   for (const result of replays) if (result.status === 'rejected') throw result.reason
+  for (const item of settled) saved.cases.splice(saved.cases.indexOf(item), 1)
   if (earlier && !signal.aborted) {
     try {
       return brief(earlier, saved, await registry.diff({ since: 'previous' }))

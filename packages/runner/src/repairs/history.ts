@@ -94,7 +94,7 @@ export function previousChecks(earlier?: Run) {
   for (const [check, item] of checks) {
     previous.checks.getOrInsertComputed(item.expectation, () => new Map()).set(check, history(earlier, readings, item, check))
   }
-  for (const [check, item] of crashes) previous.crashes.set(check, history(earlier, readings, item, check))
+  for (const [check, item] of crashes) previous.crashes.set(check, { ...history(earlier, readings, item, check), check })
   return previous
 }
 

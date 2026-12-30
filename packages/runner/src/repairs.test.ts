@@ -5,7 +5,7 @@ import { expect, test, vi } from 'vitest'
 import { assess } from '@vostride/answers/attempts'
 import { decide } from '@vostride/answers/verdict'
 import type { Asked, Recording } from '@vostride/protocol/cases'
-import type { Case, Next, Reading, Run, Trace } from '@vostride/protocol/facts'
+import type { Case, Next, Reading, Run, SavedExpectation, Trace } from '@vostride/protocol/facts'
 import { Job } from '@vostride/protocol/session'
 import { replaySaved, restore, type Replay } from './repairs.ts'
 import { render } from './report.ts'
@@ -523,48 +523,229 @@ test.each(['read', 'not read'])('a single crash survives a blocked replay when t
   expect(saved.cases[0]?.previous).toMatchObject({ crash: true, failed: 1, tried, failing: first.builds.after.hash })
 })
 
-test('a repair keeps the wrong reading and a separate crash on the same recording', async () => {
-  await using app = await panel()
-  async function check(values: (boolean | number)[], earlier?: Run) {
-    const store = await app.start(earlier ? { earlier: 'runs/' + earlier.id } : { cases: [{
-      expectation: { id: 'porch', version: 1, says: 'The porch light is on.', sources: [{ from: 'request', words: request.trim() }] },
-      recording: lamp('porch'),
-    }] })
+// What the checks of a recording show in one attempt. Those without a value of their own hold.
+type Answer = boolean | boolean[] | 503
+const both: Answer[] = [false, 503, 503, false, false]
+const crashes: Answer[] = [503, true, 503, true, true]
+
+function twoChecks(): Recording {
+  const recording = lamp('porch')
+  recording.checks.push({ ...recording.checks[0]!, id: 'glow' })
+  return recording
+}
+
+function* inTurn(answers: Answer[]) {
+  for (;;) yield* answers
+}
+
+// Plays what each assessment asks for, then saves the run and opens it again for the next repair.
+// A build goes on with its answers when it comes back as a control. Without any the replay fails.
+function repairs(app: Awaited<ReturnType<typeof panel>>, recordings = [lamp('porch')], basis: SavedExpectation['basis'] = 'current') {
+  const builds = new Map<string, Iterator<Answer>>()
+  let earlier: Run | undefined
+  return async (answers: Answer[], { old = [true], decisions }: { old?: Answer[], decisions?: Asked['decisions'] } = {}) => {
+    await writeFile(join(app.after, 'app.js'), 'build ' + builds.size + '\n')
+    const store = await app.start(earlier && { earlier: 'runs/' + earlier.id, decisions })
     const restored = await restore(store, signal)
     const run = { ...result(store), ...restored.saved }
-    await replaySaved(restored, async input => {
+    const original = inTurn(old)
+    builds.set(store.builds.after.hash, inTurn(answers))
+    async function replay(input: Parameters<typeof assess>[0]) {
+      if (!answers.length) throw new Error('The browser closed.')
       const { recording } = input
-      for (const [i, value] of values.entries()) {
-        const purpose = i ? 'again' : 'first'
-        if (value === 503) {
-          run.attempts.push({
-            id: 'busy' + i, purpose, build: 'after', expectation: recording.expectation, check: 'porch', steps: [], readings: [],
-            failures: [{ id: 'error' + i, kind: 'response', status: 503, place: '/lamps/porch', details: 'Unavailable.' }],
-          })
-        } else observe(run, recording, 'porch', purpose, value)
-        observe(run, recording, 'porch', 'before', true)
+      const { expectation } = recording
+      const check = recording.checks[0]!.id
+      for (;;) {
+        const { cases, next } = assess(input, run)
+        const trials = next.filter(n => 'purpose' in n)
+        if (!trials.length) return cases
+        for (const { purpose, build, ...trial } of trials) {
+          const failing = 'failing' in trial ? trial.failing : undefined
+          const answer = (build === 'before' ? original : builds.get(failing ?? store.builds.after.hash)!).next().value as Answer
+          if (answer !== 503) {
+            const [value, ...others] = [answer].flat()
+            observe(run, recording, check, purpose, value, failing)
+            const reading = run.readings.at(-1)!
+            for (const [i, { id }] of recording.checks.slice(1).entries()) {
+              const other = { ...reading, id: reading.id + id, check: id, value: JSON.stringify(others[i] ?? true) } as Reading
+              run.readings.push(other)
+              run.attempts.at(-1)!.readings.push(other.id)
+            }
+          } else {
+            const id = 'busy' + run.attempts.length
+            run.attempts.push({
+              ...trial, id, purpose, build, expectation, check, steps: [], readings: [],
+              failures: [{ id: id + '-error', kind: 'response', status: 503, place: '/lamps/porch', details: 'Unavailable.' }],
+            })
+          }
+        }
       }
-      return assess(input, run).cases
-    })
+    }
+    if (earlier) await replaySaved(restored, replay)
+    else {
+      record(run, recordings[0]!)
+      run.recordings.push(...recordings.slice(1))
+      const expectation = Object.assign(run.expectations[0]!, { basis })
+      for (const recording of recordings) {
+        const results = await replay({ expectation, recording })
+        // A crash alone leaves the other checks without a result.
+        for (const { id } of recording.checks) if (!results.some(c => c.check === id)) results.push({
+          expectation: expectation.id, check: id, answer: 'could not check', restsOn: [], details: 'The recording did not finish.', reason: 'not settled',
+        })
+        run.cases.push(...results)
+      }
+    }
+    const covered = Map.groupBy(run.readings, r => r.expectation!).entries()
+      .map(([expectation, list]) => ({ expectation, restsOn: list.map(r => r.id) })).toArray()
+    Object.assign(run, { listFinished: true, lastLook: true, coverage: { diffRead: true, irrelevant: false, gaps: [], covered } })
     const { progress, ...verdict } = decide({ ...run, introduced: [], accessibility: 'warning' })
-    expect(verdict.answer).toBe('broken')
     await store.finish({ ...run, ...verdict })
-    return loadRun(store.folder)
+    return earlier = await loadRun(store.folder)
   }
+}
 
-  const both = [false, 503, 503, false, true]
-  const first = await check(both)
-  await writeFile(join(app.after, 'app.js'), 'repair\n')
-  const second = await check(both, first)
+test('a repair keeps the wrong reading and a separate crash on the same recording', async () => {
+  await using app = await panel()
+  const check = repairs(app)
+  const mixed: Answer[] = [false, 503, 503, false, true]
+  const first = await check(mixed)
+  const second = await check(mixed)
   const prior = { run: first.id, answer: 'broken', failing: first.builds.after.hash, failed: 2 }
+  expect(second.answer).toBe('broken')
   expect(second.cases).toHaveLength(2)
   expect(second.cases.find(c => c.check === 'porch')?.previous).toEqual({ ...prior, tried: 3, actual: false })
-  expect(second.cases.find(c => !c.check)?.previous).toEqual({ ...prior, tried: 5, crash: true })
+  expect(second.cases.find(c => !c.check)?.previous).toEqual({ ...prior, tried: 5, crash: true, check: 'porch' })
 
-  const third = await check([503, 503], second)
-  expect(third.cases[0]?.previous).toMatchObject({ run: second.id, crash: true, tried: 5 })
-  const fourth = await check(both, third)
-  expect(fourth.cases.find(c => !c.check)?.previous).toMatchObject({ run: third.id, crash: true, tried: 2 })
+  const third = await check([503])
+  expect(third.cases).toMatchObject([
+    { answer: 'broken', previous: { run: second.id, crash: true, tried: 5 } },
+    { check: 'porch', answer: 'could not check', previous: { run: second.id, actual: false, tried: 3 } },
+  ])
+  const fourth = await check(mixed)
+  expect(fourth.cases).toMatchObject([
+    { answer: 'broken', previous: { run: third.id, crash: true, tried: 2 } },
+    { check: 'porch', answer: 'broken', previous: { run: third.id, actual: false, tried: 3 } },
+  ])
+})
+
+test.each([1, 2])('one good replay does not clear a crash that came %i of 5 times beside a wrong value', async failed => {
+  await using app = await panel()
+  const check = repairs(app)
+  const first = await check(failed === 1 ? [false, 503, false, false, false] : both)
+  expect(first.answer).toBe('broken')
+  const previous = { crash: true, failed, tried: 5, failing: first.builds.after.hash }
+  for (const run of ['1', '2']) {
+    const repair = await check([true, 503])
+    expect(repair).toMatchObject({ answer: 'could not check', cases: [
+      { answer: 'could not check', previous: { ...previous, run }, failing: { hash: previous.failing } },
+      { check: 'porch', answer: 'works' },
+    ] })
+    expect(render(repair)).toContain(`The app stopped or answered with an error ${failed} of 5 times before this fix.`)
+  }
+  const last = await check(crashes)
+  expect(last).toMatchObject({ answer: 'broken', cases: [{ answer: 'broken', previous }, { check: 'porch' }] })
+})
+
+test.each<[string, Answer[]]>([
+  ['that has not come back', [true, 503]], ['that came back once', [false, 503, false, false, false]],
+])('accepting a wrong value does not accept the crash beside it %s', async (_name, answers) => {
+  await using app = await panel()
+  const check = repairs(app)
+  await check(both)
+  const second = await check(answers, { decisions: [decision] })
+  expect(second.cases).toMatchObject([{ answer: 'could not check', previous: { crash: true, failed: 2, tried: 5 } }])
+  const third = await check([503])
+  expect(third.cases).toMatchObject([{ answer: 'broken', failed: 2, tried: 2, previous: { crash: true, tried: 5 } }])
+  // A replay that never got there says nothing. A good one settles what came every time.
+  expect((await check([])).cases).toMatchObject([{ answer: 'could not check', previous: { failed: 2, tried: 2 } }])
+  expect((await check([true])).cases).toEqual([])
+})
+
+test.each<[string, Answer[]]>([
+  ['a wrong value', [false]], ['the crash and a wrong value', both],
+])('an accepted crash is not open again after a repair that showed %s', async (_name, answers) => {
+  await using app = await panel()
+  const check = repairs(app, [twoChecks()])
+  await check(crashes)
+  const title = '/lamps/porch answered with status 503'
+  const second = await check(answers, { decisions: [{ title, words: 'It restarts at noon.' }] })
+  expect(second.cases).toContainEqual(expect.objectContaining({ check: 'porch', answer: 'broken' }))
+  expect(await check([true])).toMatchObject({ answer: 'works', cases: [{ check: 'glow' }, { check: 'porch' }] })
+})
+
+test('a crash alone is not taken for the accepted value of its check', async () => {
+  await using app = await panel()
+  const check = repairs(app, [twoChecks()])
+  await check([false])
+  await check([false], { decisions: [decision] })
+  const crash = { crash: true, failed: 2, tried: 5 }
+  expect(await check(crashes)).toMatchObject({ answer: 'broken', cases: [{ answer: 'broken', failed: 2, tried: 5 }, { check: 'glow' }] })
+  expect(await check([true, 503])).toMatchObject({ answer: 'could not check', cases: [{ previous: crash }, { check: 'glow', answer: 'works' }] })
+})
+
+test('a check lets go of a crash that has moved to a case of its own', async () => {
+  await using app = await panel()
+  const check = repairs(app, [twoChecks()])
+  expect((await check(crashes)).cases).toMatchObject([{ check: 'glow' }, { check: 'porch', answer: 'broken', failed: 2, tried: 5 }])
+  const wrong = [true, false]
+  const second = await check([wrong, 503, 503, wrong, wrong])
+  expect(second.cases.map(c => [c.check, c.answer, c.previous?.failed])).toEqual([
+    [undefined, 'broken', 2], ['glow', 'broken', undefined], ['porch', 'could not check', 2],
+  ])
+  await check([503])
+  expect(await check([true])).toMatchObject({ answer: 'works', cases: [{ check: 'glow' }, { check: 'porch' }] })
+})
+
+test('a wrong value and a crash both survive a repair that ended early', async () => {
+  await using app = await panel()
+  const check = repairs(app)
+  await check(both)
+  for (const run of ['1', '2']) {
+    expect((await check([])).cases).toMatchObject([
+      { answer: 'could not check', previous: { run, crash: true, failed: 2, tried: 5 } },
+      { check: 'porch', answer: 'could not check', previous: { run, actual: false, failed: 3, tried: 3 } },
+    ])
+  }
+  expect(await check([true, 503])).toMatchObject({ answer: 'could not check', cases: [
+    { answer: 'could not check', previous: { run: '3', crash: true, failed: 2, tried: 5 } }, { check: 'porch', answer: 'works' },
+  ] })
+})
+
+test.each(['wrong value', 'crash'])('a %s that came only sometimes stays open after a repair that showed only the other', async kind => {
+  await using app = await panel()
+  const check = repairs(app)
+  const wrong = kind === 'crash' ? 503 : false
+  const first = await check([wrong, true, wrong, true, true])
+  expect(first.cases).toMatchObject([{ check: 'porch', answer: 'broken', failed: 2, tried: 5 }])
+  const open = { answer: 'could not check', previous: { failed: 2, tried: 5, failing: first.builds.after.hash } }
+  const second = await check([kind === 'crash' ? false : 503])
+  expect(second.answer).toBe('broken')
+  expect(second.cases).toHaveLength(2)
+  expect(second.cases).toContainEqual(expect.objectContaining({ ...open, previous: expect.objectContaining(open.previous) }))
+  const third = await check([true])
+  expect(third).toMatchObject({ answer: 'could not check' })
+  expect(third.cases).toContainEqual(expect.objectContaining({ ...open, previous: expect.objectContaining(open.previous) }))
+})
+
+test('crashes that have not come back stay with their own recordings of the same promise', async () => {
+  await using app = await panel()
+  const night = lamp('porch')
+  night.checks[0]!.id = 'night'
+  const check = repairs(app, [lamp('porch'), night])
+  await check([...both, false, 503, false, false, false])
+  for (const run of ['1', '2']) {
+    const repair = await check([true])
+    expect(repair.cases.filter(c => !c.check).map(c => c.previous)).toMatchObject([
+      { run, check: 'porch', failed: 2, tried: 5 }, { run, check: 'night', failed: 1, tried: 5 },
+    ])
+  }
+})
+
+test('one crash that the old build shows as well does not keep a repair open', async () => {
+  await using app = await panel()
+  const check = repairs(app, undefined, 'existing')
+  expect((await check([false, 503, false, false, false], { old: [true, true, 503, true, true] })).answer).toBe('broken')
+  expect(await check([true])).toMatchObject({ answer: 'works', cases: [{ check: 'porch', answer: 'works' }] })
 })
 
 test('a crash never confirms a different failure on the same recording', async () => {
@@ -582,7 +763,7 @@ test('a crash never confirms a different failure on the same recording', async (
     })
   }
   initial.cases.push({
-    expectation: 'desk', answer: 'broken', old: false, title: 'The app stopped', before: [before],
+    expectation: 'desk', check: 'desk', answer: 'broken', old: false, title: 'The app stopped', before: [before],
     restsOn: ['crash-first', 'crash-again'], failed: 2, tried: 2, failing: first.builds.after,
   })
   await first.finish({ ...initial, answer: 'broken' })

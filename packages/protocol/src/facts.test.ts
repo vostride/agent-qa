@@ -487,14 +487,7 @@ test('a revised check continues the case of the check that it replaces', () => {
   expect(() => parseRun(JSON.stringify(run), original)).toThrow('previous')
 })
 
-test('a repair can name the check that the case before it left out', () => {
-  const run = replay()
-  run.id = '13'
-  run.earlier = 'runs/12'
-  run.builds.after.hash = hash('c')
-  run.answer = 'could not check'
-  const works = { ...promise, answer: 'works' as const, restsOn: ['sheet1'], before: ['sheet0'] }
-
+test('a crash without a check goes on in a repair as a case of its own', () => {
   const crashed = replay()
   crash(crashed, [1, 2])
   const [bug] = crashed.cases
@@ -502,16 +495,29 @@ test('a repair can name the check that the case before it left out', () => {
   delete bug!.picture
   bug!.restsOn = ['crash1', 'crash2']
   roundTrip(crashed)
-  run.cases = [{ ...works, previous: { run: '12', answer: 'broken' }, failing: { hash: hash('b'), folder: 'builds/failing/' + hash('b') } }]
-  roundTrip(run, crashed)
 
-  const open = replay()
-  open.answer = 'could not check'
-  open.cases = [{ expectation, answer: 'could not check', reason: 'not settled', details: 'It failed once.', restsOn: ['sheet1'] }]
-  run.cases = [{ ...works, previous: { run: '12', answer: 'could not check' } }]
-  roundTrip(run, open)
-  run.cases[0]!.previous!.answer = 'works'
-  expect(() => parseRun(JSON.stringify(run), open)).toThrow('previous')
+  const run = replay()
+  run.id = '13'
+  run.earlier = 'runs/12'
+  run.builds.after.hash = hash('c')
+  run.answer = 'could not check'
+  const works = { ...promise, answer: 'works' as const, restsOn: ['sheet1'], before: ['sheet0'] }
+  const previous = { run: '12', answer: 'broken' as const, crash: true as const, check }
+  const failing = { hash: hash('b'), folder: 'builds/failing/' + hash('b') }
+  const open = {
+    expectation, answer: 'could not check' as const, reason: 'not settled' as const, details: 'It has not come back.', restsOn: [], previous, failing,
+  }
+  for (const cases of [[works, open], [works]]) {
+    run.cases = cases
+    roundTrip(run, crashed)
+  }
+  for (const wrong of [
+    { ...works, previous, failing }, { ...open, previous: undefined }, { ...open, failing: undefined },
+    { ...open, previous: { ...previous, answer: 'works' as const } },
+  ]) {
+    run.cases = [wrong]
+    expect(() => parseRun(JSON.stringify(run), crashed)).toThrow(/previous|failing/)
+  }
 })
 
 test('progress and versioned events preserve the exact payload and identify unknown fields', () => {
