@@ -17,6 +17,7 @@ const absent = Symbol('absent')
 const multiple = Symbol('multiple')
 const unavailable = Symbol('unavailable')
 const refused = Symbol('refused')
+const nowhere = Symbol('nowhere')
 const label: Check = { id: 'label', reading: 'state', equals: 'sent' }
 const count: Check = { id: 'count', reading: 'items', equals: '6' }
 const as = 'Nora'
@@ -69,6 +70,7 @@ function example(changes: Partial<Recording> = {}) {
         : value === refused ? { ...observed, state: 'not there', reason: 'The page answered with HTTP 404.' }
         : value === multiple ? { ...observed, state: 'more than one' }
         : value === unavailable ? { ...observed, state: 'not read', reason: 'The page was incomplete.' }
+        : value === nowhere ? { ...observed, state: 'not read', reason: 'There was no list.', placeMissing: true }
         : { ...observed, state: 'read', value: JSON.stringify(value) }
       run.readings.push(reading)
       trace.readings.push(reading.id)
@@ -204,7 +206,7 @@ test('known absence of an action on the old build differs from an unavailable ba
 
 test('what the old build cannot show leaves only a failure open, not a promise that holds', () => {
   for (const old of [unavailable, multiple, 'refused'] as const) {
-    const { play, result } = example({ checks: [label, count] })
+    const { play, result, subject } = example({ checks: [label, count] })
     const trace = play('o1', 'before', old === 'refused' ? [] : [old, old])
     if (old === 'refused') {
       trace.steps[1]!.result = { outcome: 'not sent', because: 'No Send button.' }
@@ -212,10 +214,14 @@ test('what the old build cannot show leaves only a failure open, not a promise t
     }
     play('n1', 'first', ['sent', '5'])
     play('skipped', omit, ['waiting', '5'])
-    expect(result()).toMatchObject({ next: [record], cases: [
-      { check: 'label', answer: 'works', tried: 1, before: [] },
-      { check: 'count', answer: 'could not check', failed: 1, tried: 1 },
-    ] })
+    // The author of a wrong check can hand in a better one only after somebody else has looked at the failure.
+    for (const [writtenBy, wanted] of [['hand', record], ['session', review]] as const) {
+      subject.expectation.writtenBy = writtenBy
+      expect(result()).toMatchObject({ next: [wanted], cases: [
+        { check: 'label', answer: 'works', tried: 1, before: [] },
+        { check: 'count', answer: 'could not check', failed: 1, tried: 1, next: [wanted] },
+      ] })
+    }
   }
 })
 
@@ -227,16 +233,21 @@ test('a promise can hold where the old build crashed', () => {
   expect(result()).toMatchObject({ next: [], cases: [{ answer: 'works', tried: 1, before: [] }] })
 })
 
-test('a new session failure needs independent proof, a known failure of the same check still counts', () => {
+test('a new session failure needs independent proof, a known one counts as long as it shows the same', () => {
   const { pair, previous, subject, result, run } = example()
   subject.expectation.writtenBy = 'session'
   pair(1, ['lost'])
   pair(2, ['lost'])
   expect(result()).toMatchObject({ next: [review], cases: [{ answer: 'broken', next: [review] }] })
-  previous.set(label.id, { run: '2', answer: 'broken', failing: hash, actual: 'waiting' })
+  previous.set(label.id, { run: '2', answer: 'broken', failing: hash, actual: 'lost' })
   expect(result()).toMatchObject({ next: [], cases: [{
-    answer: 'broken', failing: run.builds.after, previous: { actual: 'waiting', failing: hash },
+    answer: 'broken', failing: run.builds.after, previous: { actual: 'lost', failing: hash },
   }] })
+  // Behind the bug the check itself can be wrong. It then fails on a good fix too, with another value.
+  for (const actual of ['waiting', undefined]) {
+    previous.set(label.id, { run: '2', answer: 'broken', failing: hash, actual })
+    expect(result()).toMatchObject({ next: [review], cases: [{ answer: 'broken', next: [review] }] })
+  }
 })
 
 test('a failed visit never confirms a case and the shorter passing sequence does not explain it', () => {
@@ -272,6 +283,16 @@ test('a control must reach the effects, where a completed search finding no row 
   }] })
 })
 
+test.each([nowhere, refused])('without the deciding step there may be no list, or no page at all, %s', value => {
+  const { pair, play, result } = example({ checks: [label, count] })
+  pair(1, ['sent', '6'], [refused, nowhere])
+  play('skipped', omit, [value, value])
+  expect(result()).toMatchObject({ next: [], cases: [
+    { check: 'label', answer: 'works', control: omit, restsOn: ['n1-label', 'skipped-label'] },
+    { check: 'count', answer: 'works', control: omit, restsOn: ['n1-count', 'skipped-count'] },
+  ] })
+})
+
 test('one discriminating effect is enough for the recording, with separate evidence per effect', () => {
   const { pair, play, result } = example({ checks: [label, count] })
   pair(1, ['sent', '6'], ['sent', '6'])
@@ -280,6 +301,22 @@ test('one discriminating effect is enough for the recording, with separate evide
   expect(result()).toMatchObject({ next: [], cases: [
     { check: 'label', answer: 'works', control: omit, restsOn: ['n1-label', 'skipped-label'] },
     { check: 'count', answer: 'works', control: omit, restsOn: ['n1-count', 'skipped-count'] },
+  ] })
+})
+
+test.each([unavailable, multiple])('one effect that fails in the control is enough where another cannot be read, %s', value => {
+  const { pair, play, result } = example({ checks: [label, count] })
+  pair(1, ['sent', '6'], ['sent', '6'])
+  play('skipped', omit, ['ready', value])
+  expect(result()).toMatchObject({ next: [], cases: [
+    { check: 'label', answer: 'works', control: omit, restsOn: ['n1-label', 'skipped-label'] },
+    { check: 'count', answer: 'works', control: omit, restsOn: ['n1-count', 'skipped-count'] },
+  ] })
+  const same = example({ checks: [label, count] })
+  same.pair(1, ['sent', '6'], ['sent', '6'])
+  same.play('skipped', omit, ['sent', value])
+  expect(same.result()).toMatchObject({ next: [record], cases: [
+    { answer: 'could not check', reason: 'cannot be read' }, { answer: 'could not check', reason: 'cannot be read' },
   ] })
 })
 

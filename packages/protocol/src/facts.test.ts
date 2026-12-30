@@ -192,6 +192,14 @@ test('omitting an action keeps the original step numbers, and controls stay sepa
   run.cases = [{ ...promise, title, answer: 'works', failed: 0, tried: 1, restsOn: ['sheet1', 'sheet2'], before: ['sheet0'] }]
   run.answer = 'could not check'
   roundTrip(run)
+  // Without the action there may be no list to read. The case itself always needs one.
+  for (const i of [2, 1]) {
+    const { value, ...unread } = { ...run.readings[i]!, state: 'not read' as const, reason: 'There was no list.', value: undefined }
+    run.readings[i] = unread
+    if (i === 2) roundTrip(run)
+    else rejects(run, 'cases[0].restsOn[0]')
+  }
+  run.readings[1] = current
   control.steps[1]!.number = 2
   rejects(run, 'attempts[2].steps[1].number')
 })

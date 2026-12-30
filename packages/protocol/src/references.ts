@@ -408,8 +408,9 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
           if (recordingOf(trace) !== recording) fail(at, 'Evidence belongs to another recording')
           const crashed = answer === 'broken' && found.kind === 'crash' && trace.purpose !== 'look'
           if (!crashed && !compared(found)) fail(at, 'Ineligible evidence for a completed case')
-          // On the old build a page can be missing altogether.
-          if (!baseline && (reading?.state === 'not read' || reading?.state === 'more than one')) fail(at, 'This reading was inconclusive')
+          // On the old build a page can be missing altogether, and in a control another check can show the difference.
+          const replayed = trace.build === 'failing' || (!baseline && trace.purpose !== 'control')
+          if (replayed && (reading?.state === 'not read' || reading?.state === 'more than one')) fail(at, 'This reading was inconclusive')
           unique(used, trace.id, at)
         }
         if (fresh(found)) trials++

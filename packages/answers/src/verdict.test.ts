@@ -739,6 +739,22 @@ test('a revised case can inherit a failing snapshot without inheriting confirmat
   expect(decide(f).answer).toBe('broken')
 })
 
+test('an earlier failure that shows something else after a fix can be explained and replaced like a new one', () => {
+  const f = empty()
+  const look = add(f, 'broken', { writtenBy: 'session' })()
+  add(f, 'works', { writtenBy: 'session' }, 'revised')
+  f.expectations.pop()
+  f.recordings[1]!.checks[0]!.replaces = 'date'
+  f.validations = [{ ...look, word: 'explained', because: 'The check left out the second label.' }]
+  f.replacements = [{ expectation: 'label', check: 'revised', answer: 'whole', why: 'It names both labels.' }]
+  f.cases[0]!.previous = { run: '7', answer: 'broken', failing: 'd'.repeat(64) }
+  expect(decide(f).answer).toBe('broken')
+  f.cases[0]!.next = [{ ask: 'second look' }]
+  expect(decide(f)).toMatchObject({ answer: 'works', cases: [{ check: 'revised' }] })
+  delete f.replacements
+  expect(decide(f)).toMatchObject({ answer: 'could not check', gaps: [{ details: 'The check left out the second label.' }] })
+})
+
 test('a new failure after a crash needs the requested second look even on the same check', () => {
   const f = empty()
   const validate = add(f, 'broken', { writtenBy: 'session' })

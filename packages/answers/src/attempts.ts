@@ -81,6 +81,13 @@ function study(check: Check, data: ReturnType<typeof trials>, subject: RecordedC
 
 type Study = ReturnType<typeof study>
 
+// A check can ask for too much without anybody noticing while the bug lasts. After the fix it then fails with another value.
+function unchanged({ check, failures, source: { previous } }: Study) {
+  const before = previous?.actual === undefined ? { state: 'not there' as const }
+    : { state: 'read' as const, value: JSON.stringify(previous.actual) }
+  return failures.some(t => sameReading(check, t.readings.get(check.id)!, before))
+}
+
 function nextPairs(studies: Study[], data: ReturnType<typeof trials>): Next {
   const eligible = studies.filter(s => !s.issue)
   if (!eligible.length) return []
@@ -117,7 +124,8 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
   }
   const pairs = nextPairs(studies, data)
 
-  function result({ source, check, crash, issue, incomplete, seen: discrepancy, original, failures }: Study): Case {
+  function result(item: Study): Case {
+    const { source, check, crash, issue, incomplete, seen: discrepancy, original, failures } = item
     const { previous, failed, tried, restsOn } = source
     const proof = crash && hasFailure ? { ...source, check: undefined, previous: undefined, failing: undefined } : source
     function pending(action: Pending, ids = restsOn): Case {
@@ -129,6 +137,9 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
     }
 
     const paired = tried > 0 && original.length >= tried
+    // Neither a lone failure nor a crash that prevented this reading confirmed the effect.
+    const known = knownFailure(previous) && !previous?.crash && !check.replaces && !crash && unchanged(item)
+    const review = !crash && !known && (expectation.writtenBy === 'session' || expectation.basis === 'idea' || !!check.replaces)
     if (pairs.length && !facts.stop) {
       return pending(unsettled(failed ? 'The failure needs another comparison.' : 'The comparison is unfinished.', pairs))
     }
@@ -140,9 +151,6 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
       if (!crash && !source.picture && !('result' in recording.readings[check.reading]!)) {
         return pending(retry(unreadable('No picture of the failure was kept.')))
       }
-      // Neither a lone failure nor a crash that prevented this reading confirmed the effect.
-      const known = knownFailure(previous) && !previous?.crash && !check.replaces
-      const review = !crash && !known && (expectation.writtenBy === 'session' || expectation.basis === 'idea' || check.replaces)
       return {
         ...proof, answer: 'broken', failing: facts.builds.after,
         ...(review && { next: [{ ask: 'second look' as const }] }),
@@ -150,7 +158,10 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
     }
     if (issue) {
       const id = incomplete && evidence(check, incomplete)
-      return pending(retry(issue), id ? [...restsOn, id] : restsOn)
+      const action = retry(issue)
+      // The author can't replace a failure alone, also where the old build shows nothing to compare it with.
+      if (failed && review) action.next = [{ ask: 'second look' }]
+      return pending(action, id ? [...restsOn, id] : restsOn)
     }
     if (!tried || failed && !paired) return pending(unsettled('The case still needs matched attempts on both builds.', []))
     if (failed) return pending(unsettled('The failure happened only once.', [{ ask: 'another recording' }],

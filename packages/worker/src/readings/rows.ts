@@ -1,7 +1,7 @@
 import type { Look, PageNode } from '@vostride/engine/context'
 import type { Read, Step } from '@vostride/protocol/cases'
 import { CsvError, parse } from 'csv-parse/sync'
-import { inScope, many, missing, nodes, pageProblem, read, unread, type Problem, type Selection } from './common.ts'
+import { inScope, many, missing, nodes, pageProblem, placeMissing, read, unread, type Problem, type Selection } from './common.ts'
 
 type Columns = Extract<Read, { column: unknown }>
 type FileRead = Extract<Read, { file: string }>
@@ -76,7 +76,7 @@ function tableRows(node: PageNode) {
   return { headers, rows, problem }
 }
 
-const noTable = unread('No table was found in this part of the page.')
+const noTable = placeMissing('No table was found in this part of the page.')
 
 // A role search may span several tables and does not require a particular set of columns.
 export function rowProblem(page: Look, scope: Columns['in'], hasMatch: boolean) {
@@ -98,7 +98,7 @@ function table(page: Look, wanted: string[], scope?: Columns['in'], path?: strin
   const problem = pageProblem(page, path)
   if (problem) return problem
   const matches: Table[] = []
-  let reason = noTable
+  let reason: Problem = noTable
   for (const node of nodes(page.tree)) {
     if (node.role !== 'table' || !inScope(node, scope?.heading, scope?.record)) continue
     const { headers, rows, problem: rowIssue } = tableRows(node)
@@ -142,6 +142,12 @@ function keyed(page: Look, key: string, fields: string[], scope?: Columns['in'],
 
 function sameHeadings(left: string[], right: string[]) {
   return left.length === right.length && left.every((heading, i) => heading === right[i])
+}
+
+// A new row can only be told from the rows that were there before the click.
+export function unkeyed(before: Look, { makes, in: scope }: Click) {
+  const found = makes && keyed(before, makes.key, Object.keys(makes.where), scope)
+  return found && 'state' in found ? found : undefined
 }
 
 export function created(before: Look, after: Look, click: Click): Creation | Problem {

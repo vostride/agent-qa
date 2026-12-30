@@ -234,7 +234,7 @@ test('a completed search that found no row fails an ordinary check, even in a co
   })
 })
 
-test('a page that is refused fails the build under test, but is no comparison and no control', () => {
+test('a page that is refused fails the build under test, but is no comparison and no control with somebody else', () => {
   const reason = 'The page answered with HTTP 404.'
   const refused = Reading.parse({ ...absent, reason })
   const failing = { build: 'failing', attempt: { id: 'faulty', purpose: 'control', control: 'on the failing build' } }
@@ -245,9 +245,25 @@ test('a page that is refused fails the build under test, but is no comparison an
     expect(compare({ ...check, says: 'Oak' }, reading).result).toBe('fail')
     expect(compare(gone, reading)).toMatchObject({ result: 'unknown', reason })
   }
-  for (const change of [{ build: 'before', attempt: { id: 'baseline', purpose: 'before' } }, { attempt: control }]) {
+  const other = { attempt: { ...control, control: 'as another person' } }
+  for (const change of [{ build: 'before', attempt: { id: 'baseline', purpose: 'before' } }, other]) {
     const reading = Reading.parse({ ...refused, ...change })
     for (const item of [inventory, gone]) expect(compare(item, reading, original)).toMatchObject({ result: 'unknown', reason })
+  }
+})
+
+test('without the deciding step a missing list or a refused page is a failure, but never proves absence', () => {
+  const reason = 'The requested heading was not found.'
+  const missing = Reading.parse({ ...observation, state: 'not read', reason, placeMissing: true })
+  for (const reading of [missing, Reading.parse({ ...absent, reason })]) {
+    const skipped = Reading.parse({ ...reading, attempt: control })
+    for (const item of [inventory, { ...check, says: 'Oak' }]) expect(compare(item, skipped).result).toBe('fail')
+    for (const item of [gone, { ...check, equals: [] }]) {
+      if (item === gone || reading === missing) expect(compare(item, skipped)).toMatchObject({ result: 'unknown', reason })
+    }
+  }
+  for (const change of [{}, { attempt: { ...control, control: 'with another step' } }]) {
+    expect(compare(inventory, Reading.parse({ ...missing, ...change }))).toMatchObject({ result: 'unknown', reason })
   }
 })
 

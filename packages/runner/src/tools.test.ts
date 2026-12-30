@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { assess } from '@vostride/answers/attempts'
-import { Recording, type Proposal } from '@vostride/protocol/cases'
+import { Recording, type Proposal, type Step } from '@vostride/protocol/cases'
 import type { Run } from '@vostride/protocol/facts'
 import { ToolCall, type Job, type ToolResult } from '@vostride/protocol/session'
 import { talk } from '@vostride/protocol/talk'
@@ -44,9 +44,12 @@ const app = (changed: boolean) => `
 import { createServer } from 'node:http'
 let visited = false
 let count = 0
+let shelf = 'Emma'
 createServer((request, response) => {
   if (request.url === '/start') visited = true
   if (request.url === '/reset') count = 0
+  if (request.url === '/sort' && ${changed}) shelf = ''
+  if (request.url.startsWith('/shelf')) return response.end(JSON.stringify(shelf))
   if (request.url === '/cancel' && request.method === 'POST') count--
   if (request.url === '/reserve' && request.method === 'POST') {
     count++
@@ -412,7 +415,10 @@ test('a pending independent check cannot be erased by replacing it or declaring 
     version: 1, build: 'after', expectation: 'e1', check: ids.rows, word: 'explained', old: false,
     because: 'The count is now private.', proof: { sources: speed.sources }, shown: [],
   }]
+  // An earlier run can have confirmed this check, but what it shows now is something else.
+  options.saved.cases[0]!.previous = { run: '1', answer: 'broken' }
   accepted(await call(tool, 'expect', { recording: revised }))
+  delete options.saved.cases[0]!.previous
   expect(options.saved.recordings[1]!.checks[0]!.replaces).toBe(ids.rows)
   const controller = new AbortController()
   options.assessCase.mockImplementationOnce(async ({ signal }) => {
@@ -537,6 +543,33 @@ test('an early effect needs the complete sequence but no unrelated later reading
   expect(await claim()).toHaveProperty('refused')
   accepted(await call(reader, 'act', { steps: job.recording.steps.slice(2) }))
   accepted(await claim())
+})
+
+test('the second reader can name a reply and look further after the effect, but do nothing more before it', async () => {
+  await using options = await library()
+  const [send, count] = recording.steps as Extract<Step, { do: 'request' }>[]
+  const { result, ...unnamed } = send!
+  const { total: selector } = recording.readings
+  const job = await challenge(options, {
+    ...recording, steps: [unnamed, count!], readings: { total: selector! }, checks: [recording.checks[1]!],
+  })
+  await using reader = handleTool({ ...options, job })
+  const shelf: Step = { as: 'Paz', do: 'request', method: 'GET', path: '/shelf', result: 'shelf' }
+  const further: string[] = []
+  for (const early of [true, false]) {
+    const attempt = accepted(await call(reader, 'begin', { build: 'after' }))
+    accepted(await call(reader, 'act', { steps: early ? [open, shelf, send, count] : [open, send, count] }))
+    const { total } = JSON.parse(accepted(await call(reader, 'read', { readings: { total: selector } })))
+    if (!early) accepted(await call(reader, 'act', { steps: [shelf] }))
+    const { books } = JSON.parse(accepted(await call(reader, 'read', { readings: { books: { as: 'Paz', result: 'shelf', field: 'body' } } })))
+    accepted(await call(reader, 'end', { attempt }))
+    further.push(books.id)
+    const answer = await call(reader, 'validate', {
+      word: 'real', old: false, because: 'The count stayed zero.', proof: { readings: [total.id, ...further] },
+    })
+    if (early) expect(answer).toMatchObject({ refused: expect.stringContaining('without extra actions') })
+    else accepted(answer)
+  }
 })
 
 test('a confirmation after the count cannot establish that the reservation was already missing on the old build', async () => {
@@ -794,6 +827,63 @@ test('a result without a promise can support a question, and cannot confirm a bu
   expect(await call(reader, 'validate', { ...evidence, word: 'real' })).toHaveProperty('refused')
   accepted(await call(reader, 'validate', { ...evidence, word: 'open', question: 'Should reservations be counted?' }))
   expect((await options.finish()).validations).toMatchObject([{ word: 'open', question: 'Should reservations be counted?' }])
+})
+
+test('a broken promise about saved work counts without its earlier value', async () => {
+  await using options = await library()
+  const job = await challenge(options, recording, { ...promise, loss: true })
+  await using reader = handleTool({ ...options, job })
+  accepted(await call(reader, 'begin', { build: 'after' }))
+  accepted(await call(reader, 'act', { steps: job.recording.steps }))
+  const { sent, total } = JSON.parse(accepted(await call(reader, 'read', { readings: job.recording.readings })))
+  accepted(await call(reader, 'validate', {
+    word: 'real', old: false, because: 'The saved reservation is not counted.', proof: { readings: [sent.id, total.id] },
+  }))
+  expect((await options.finish()).validations).toMatchObject([{ word: 'real', proof: { readings: [sent.id, total.id] } }])
+})
+
+test('a loss that nobody ruled out needs the saved value from an earlier reply to the same request', async () => {
+  await using options = await library()
+  const shelf = { as: 'Ren', result: 'shelf', field: 'body' } as const
+  const list = { as: 'Ren', do: 'request', method: 'GET', path: '/shelf', result: 'shelf' } as const
+  const job = await challenge(options, {
+    ...recording, steps: [{ as: 'Ren', do: 'request', method: 'POST', path: '/sort', deciding: true }, list],
+    readings: { shelf }, checks: [{ id: 'rows', reading: 'shelf', equals: 'Emma' }],
+  }, { ...promise, sources: [], loss: true }, '""')
+  await using reader = handleTool({ ...options, job })
+  const claim = async (...earlier: string[]) => {
+    const attempt = accepted(await call(reader, 'begin', { build: 'after' }))
+    const requests = earlier.map(path => ({ ...list, path, result: 'early' }))
+    accepted(await call(reader, 'act', { steps: job.recording.steps.toSpliced(1, 0, ...requests) }))
+    const readings = { shelf, ...(earlier.length && { early: { ...shelf, result: 'early' } }) }
+    const values: { id: string }[] = Object.values(JSON.parse(accepted(await call(reader, 'read', { readings }))))
+    accepted(await call(reader, 'end', { attempt }))
+    return call(reader, 'validate', {
+      word: 'real', old: false, because: 'Sorting the shelf lost its book.', proof: { readings: values.map(v => v.id) },
+    })
+  }
+  expect(await claim()).toMatchObject({ refused: expect.stringContaining('Nobody promised') })
+  expect(await claim('/shelf?of=Ren')).toMatchObject({ refused: expect.stringContaining('Nobody promised') })
+  accepted(await claim('/shelf'))
+  expect((await options.finish()).validations).toMatchObject([{ word: 'real', old: false }])
+})
+
+test('a loss that nobody ruled out needs the page from before the click', async () => {
+  await using options = await library()
+  const job = await challenge(options, {
+    ...recording, steps: [reserve], readings: { state: notice }, checks: [{ id: 'rows', reading: 'state', equals: 'Available' }],
+  }, { ...promise, surface: 'page', sources: [], loss: true }, '"Reserved"')
+  await using reader = handleTool({ ...options, job })
+  accepted(await call(reader, 'begin', { build: 'after' }))
+  accepted(await call(reader, 'act', { steps: [open] }))
+  const { early } = JSON.parse(accepted(await call(reader, 'read', { readings: { early: notice } })))
+  accepted(await call(reader, 'act', { steps: [reserve] }))
+  const { late } = JSON.parse(accepted(await call(reader, 'read', { readings: { late: notice } })))
+  const claim = (...ids: string[]) => call(reader, 'validate', {
+    word: 'real', old: false, because: 'The book is not available any more.', proof: { readings: ids },
+  })
+  expect(await claim(late.id)).toMatchObject({ refused: expect.stringContaining('Nobody promised') })
+  accepted(await claim(early.id, late.id))
 })
 
 test('an inability can cite results returned by its own case without a separate visit', async () => {

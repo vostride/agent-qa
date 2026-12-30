@@ -247,6 +247,30 @@ test('polling does not delay a view and failures belong to the document that saw
   expect(live.scriptErrors).toEqual(['TypeError'])
 })
 
+test('a refused form or request is told apart from a part that did not load', async () => {
+  const answers: Record<string, number> = { '/order': 422, '/stock': 409, '/down': 503 }
+  await using site = await listen((url, response, request) => {
+    if (request.method === 'POST') response.writeHead(answers[url.pathname]!).end('<h1>Sold out</h1>')
+    else if (url.pathname !== '/') response.writeHead(404).end()
+    else response.end(`<form method="post" action="/order"><button>Order</button></form><img src="/seeds.png">
+      <script>for (const path of ['/stock', '/down']) fetch(path, { method: 'POST' })</script>`)
+  })
+  await using client = await person(browser, { address: site.url, proxy: site.url, signal })
+  const { notLoaded } = await client.open('/')
+  expect(notLoaded.toSorted((a, b) => a.kind === b.kind ? 0 : a.kind < b.kind ? -1 : 1)).toMatchObject([
+    { kind: 'refused', path: '/stock', status: 409 }, { kind: 'response' }, { kind: 'response' },
+  ])
+  expect(notLoaded).toContainEqual({ kind: 'response', path: '/down', status: 503 })
+  expect(notLoaded).toContainEqual({ kind: 'response', path: '/seeds.png', status: 404 })
+  const page = await pageFor(client)
+  await page.getByRole('button', { name: 'Order' }).click()
+  await page.getByText('Sold out').waitFor()
+  expect(await client.look()).toMatchObject({
+    path: '/order', status: 422, notLoaded: [{ kind: 'refused', path: '/order', status: 422 }],
+  })
+  expect((await client.open('/order')).notLoaded).toEqual([{ kind: 'response', path: '/order', status: 404 }])
+})
+
 test('passwords in a table stay out of the tree, enclosing names and picture', async () => {
   await using site = await listen((_url, response) => response.end(`
     <table><tr><td><label>Code <input type="password" value="invented word"></label></td></tr></table>

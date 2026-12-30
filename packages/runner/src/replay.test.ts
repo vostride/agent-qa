@@ -38,6 +38,7 @@ createServer((request, reply) => {
   reply.end('<!doctype html><html lang="en"><title>Parcels</title><main><h1>Parcels</h1>' +
     '<p style="color:#bbb">Address</p><p style="color:' + colour + '">Opening hours</p>' +
     label + '<p id="label" role="status" style="color:#bbb"></p>' +
+    '<p><a href="' + (changed ? '/next' : '/hours') + '">Next</a></p>' +
     '<label>Courier <select' + (path === '/send' ? ' onchange="location.search=\'by=\'+value"' : '') +
     '><option>Van</option><option value="rush">' + (changed ? 'Priority' : 'Express') +
     '</option>' + (changed ? '<option value="cycle">Bike</option>' : '') + '</select></label>' +
@@ -328,6 +329,29 @@ test('a missing old control needs a readable surrounding section to establish th
   expect(report).not.toContain('“Address”')
   const gaps = run.gaps.filter(g => g.reason === 'cannot be read')
   expect(new Set(gaps.flatMap(g => g.untried))).toEqual(new Set(['Accessibility on /unavailable as visitor']))
+})
+
+test('a control without a section around it is new only where both builds have the same page open', async () => {
+  await using app = await parcels()
+  const request = 'Label shows the tracking number.'
+  function label(id: string, ...before: Recording['steps']): Asked['cases'][number] {
+    return {
+      expectation: { version: 1, id, says: request, sources: [{ from: 'request', words: request }] },
+      recording: {
+        version: 1, expectation: id, ifBroken: 'The tracking number never appears',
+        steps: [open('/'), ...before, { as, do: 'click', role: 'button', name: 'Label' }],
+        readings: { status: { as, role: 'status' } }, checks: [{ id, reading: 'status', says: '1234' }],
+      },
+    }
+  }
+  const { run } = await app.check({ request, cases: [
+    label('same'), label('refused', open('/unavailable')), label('moved', { as, do: 'click', role: 'link', name: 'Next' }),
+  ] })
+  expect(run.cases).toMatchObject([
+    { answer: 'broken', failed: 2, old: false },
+    { answer: 'could not check', reason: 'does not fit' },
+    { answer: 'could not check', reason: 'does not fit' },
+  ])
 })
 
 test('an option that only the new build offers is new where the old page shows the other options', async () => {

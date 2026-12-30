@@ -1,5 +1,6 @@
 import { Recording, shiftReadings, type Check } from '@vostride/protocol/cases'
 import type { Case, Control, Next } from '@vostride/protocol/facts'
+import { wantsValue } from '../compare.ts'
 import { problem, unreadable, type Problem, type Trial } from './trials.ts'
 
 export type Pending = Problem & { next: Next }
@@ -23,8 +24,7 @@ function alternative(recording: Recording) {
   const index = steps.findIndex(s => 'deciding' in s && s.deciding)
   if (index < 0) {
     // Absence and an empty list each have to fail at least one effect.
-    if (recording.checks.some(c => !c.given && !('gone' in c) &&
-      !('equals' in c && Array.isArray(c.equals) && c.equals.length === 0))) return 'on an empty reading'
+    if (recording.checks.some(c => !c.given && wantsValue(c))) return 'on an empty reading'
     return
   }
   // Removing the action may also remove the result or key that the check reads.
@@ -48,11 +48,12 @@ export function controlFor(recording: Recording, controls: Trial[], check: Check
       reason: 'not settled', details: 'The passing case still needs a control.',
       remedy: 'Check whether the result changes ' + kind + '.', next: [{ purpose: 'control', build: 'after', control: kind }],
     }
+    const reading = trial.readings.get(check.id)
+    // One effect that fails there shows the difference, even if another one can't be read without the step.
+    const differs = !trial.crash && !trial.problem && effects.some(c => trial.results.get(c.id)!.result === 'fail')
+    if (reading && differs) return { control: kind, readings: [reading.id] }
     const issue = invalid(trial, effects)
     if (issue) return retry(issue)
-    if (effects.some(c => trial.results.get(c.id)!.result === 'fail')) {
-      return { control: kind, readings: [trial.readings.get(check.id)!.id] }
-    }
   }
 
   const failing = previous?.failing

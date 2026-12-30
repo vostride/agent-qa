@@ -1,7 +1,7 @@
 import { setTimeout } from 'node:timers/promises'
 import { AppPath, type Step } from '@vostride/protocol/cases'
 import { chromium, type Browser, type BrowserContext } from 'playwright-core'
-import { activity } from './activity.ts'
+import { activity, isWrite } from './activity.ts'
 import { readPage } from './look.ts'
 import { privateFields } from './page/fields.ts'
 import { fontsLoading } from './page/settled.ts'
@@ -17,7 +17,7 @@ type Settings = {
 }
 type Request = Pick<Extract<Step, { do: 'request' }>, 'method' | 'path' | 'body'>
 type Failure =
-  | { kind: 'response'; path: string; status: number }
+  | { kind: 'response' | 'refused'; path: string; status: number }
   | { kind: 'request'; path: string }
   | { kind: 'blocked'; origin: string }
 
@@ -67,7 +67,7 @@ async function newTab(context: BrowserContext, origin: string, javaScript: boole
   let visits = 0
   let failing = false
   let status: number | undefined
-  let navigation: { url: string; status: number } | undefined
+  let navigation: { url: string; kind: 'response' | 'refused'; status: number } | undefined
 
   // Playwright routes only the first request of a redirect chain, and any route switches off the
   // cache that Back uses. Let Chromium perform the redirect, preserving its history, cookies and
@@ -106,10 +106,12 @@ async function newTab(context: BrowserContext, origin: string, javaScript: boole
     const request = response.request()
     const code = response.status()
     const url = new URL(response.url())
+    // Whoever sends something gets a refusal as the answer. Nothing of the page is missing because of it.
+    const kind = code < 500 && isWrite(request) ? 'refused' : 'response'
     if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
-      navigation = { url: response.url(), status: code }
+      navigation = { url: response.url(), kind, status: code }
     } else if (code >= 400 && allowed(url, origin)) {
-      failed({ kind: 'response', path: pathOf(url), status: code })
+      failed({ kind, path: pathOf(url), status: code })
     }
   })
   // A download or a 204 gets a navigation response but leaves the current document in place.
@@ -118,11 +120,12 @@ async function newTab(context: BrowserContext, origin: string, javaScript: boole
     visits++
     failing = false
     if (!navigation || navigation.url !== frame.url().split('#')[0]) return
+    const { kind } = navigation
     status = navigation.status
     navigation = undefined
     failures.clear()
     errors.clear()
-    if (status >= 400) failed({ kind: 'response', path: pathOf(new URL(frame.url())), status })
+    if (status >= 400) failed({ kind, path: pathOf(new URL(frame.url())), status })
   })
   page.on('requestfailed', request => {
     const url = new URL(request.url())

@@ -252,17 +252,21 @@ test('a lead requires a completed visit and a failed comparison against its own 
 })
 
 test('an app that refuses the repetition gives no lead', async () => {
-  const leads = await followUps({
-    ...held(), compare: () => 'fail',
-    async play(look) {
-      const { trace, readings } = observed(look, 'visit' + look.recording.steps.length)
-      return { trace, readings: readings.map(reading => {
-        const { state, value, ...rest } = reading as Extract<Reading, { state: 'read' }>
-        return { ...rest, state: 'not there' as const, reason: 'The page answered with HTTP 409.' }
-      }) }
-    },
-  })
-  expect(leads).toEqual([])
+  type Read = Extract<Reading, { state: 'read' }>
+  const refusals: ((reading: Read) => Reading)[] = [
+    ({ value, ...rest }) => ({ ...rest, state: 'not there', reason: 'The page answered with HTTP 404.' }),
+    reading => ({ ...reading, after: { path: '/schedule', status: 409 } }),
+  ]
+  for (const refuse of refusals) {
+    const leads = await followUps({
+      ...held(), compare: () => 'fail',
+      async play(look) {
+        const { trace, readings } = observed(look, 'visit' + look.recording.steps.length)
+        return { trace, readings: readings.map(reading => refuse(reading as Read)) }
+      },
+    })
+    expect(leads).toEqual([])
+  }
 })
 
 test('cancellation prevents new work and lets each in-flight visit close', async () => {

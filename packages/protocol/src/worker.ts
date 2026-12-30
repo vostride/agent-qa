@@ -60,7 +60,7 @@ export const Scan = z.discriminatedUnion('state', [
 export type Scan = z.infer<typeof Scan>
 
 const loadFailure = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('response'), path: AppPath, status }),
+  z.strictObject({ kind: z.enum(['response', 'refused']), path: AppPath, status }),
   z.strictObject({ kind: z.literal('request'), path: AppPath }),
   z.strictObject({ kind: z.literal('blocked'), origin: text }),
 ])
@@ -127,7 +127,8 @@ export const Reading = z.discriminatedUnion('state', [
   // The reason says how the app refused it.
   z.strictObject({ ...observation, state: z.literal('not there'), anchor: text.optional(), reason: text.optional() }),
   z.strictObject({ ...observation, state: z.literal('more than one') }),
-  z.strictObject({ ...observation, state: z.literal('not read'), reason: text }),
+  // The page is complete, but lacks the heading, record or table to look in.
+  z.strictObject({ ...observation, state: z.literal('not read'), reason: text, placeMissing: z.literal(true).optional() }),
 ]).refine(matching, wrongBuild)
   .refine(r => linked(r) && (!!r.check || r.attempt.purpose === 'look'), both)
 export type Reading = z.infer<typeof Reading>

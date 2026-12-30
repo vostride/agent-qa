@@ -9,14 +9,14 @@ Compare the request, change and fix messages, both versions of the README and wh
 
 Submit one of four answers through the validation tool, with a short reason and the supporting observation IDs or exact source words.
 
-- \`real\` when the reading shows a violated promise or a lost ability without an equivalent or announcement. Include lost or overwritten saved work even when no words forbid it, unless somebody intentionally changed or deleted that work or its parent, or the change or request announced it. Show the saved state and its later loss.
+- \`real\` when the reading shows a violated promise or a lost ability without an equivalent or announcement. Include lost or overwritten saved work even when no words forbid it, unless somebody intentionally changed or deleted that work or its parent, or the change or request announced it. If no words forbid it, read the saved state before the action too and cite both.
 - \`explained\` when an applicable announcement or your own observation proves the proposed check wrong. Name the specific mismatch and what still needs testing. A failure that is nothing but a bug in decisions is explained too, whatever way leads to it. Then give its exact title in proof.decision. If anything else is wrong as well, it is real. A code fragment, new documentation alone or an easier passing check cannot close the obligation.
 - \`open\` when the observation is sound but nobody said which outcome is right and no crash or data loss is involved. Supply the question somebody would need to answer.
 - \`unsure\` when the evidence cannot settle whether the check is right. Say what is missing.
 
 Report separately whether the old build showed the same failure after equivalent steps. A refused setup followed by the same number proves nothing. An old failure does not excuse a newly promised outcome. If the tool rejects your proof, correct it using actual evidence.
 
-Each attempt lists its pictures by number, starting at 1 in the attached images. Use begin on the new build, act and read, then end the visit. For each reading in recording.readAfter, read the page immediately after the numbered step, before continuing. Check the setup and effect on the old build too. In proof.readings cite only IDs returned by read in your own visits on the new build. When you report the same failure on the old build, set old to true and include its readings too.
+Each attempt lists its pictures by number, starting at 1 in the attached images. Use begin on the new build, play all steps of the recording in order and exactly as they are, with nothing of your own before or between them, and then read what the recording reads. Whatever else you want to see comes after that or in another visit. For each reading in recording.readAfter, read the page immediately after the numbered step, before continuing. End the visit. Check the setup and effect on the old build too. In proof.readings cite only IDs returned by read in your own visits on the new build. When you report the same failure on the old build, set old to true and include its readings too.
 
 If only a visit failed and five full replays passed, explain the discrepancy with evidence or answer unsure. An uncertain interpretation of a promise is unsure. A wrong check still needs a replacement covering the whole promise. Finish with one accepted validate call.`
 

@@ -267,9 +267,9 @@ export function decide(facts: Facts): Verdict {
       if (item.check) pending.delete(item.check)
       const proof = item.answer === 'broken' ? failure(item) : undefined
       const title = proof?.crash ?? check?.title
-      // A crash and a wrong value on the same check cannot confirm each other.
-      const sameFailure = knownFailure(item.previous) && (!proof || !!item.previous?.crash === !!proof.crash)
-      const confirmed = sameFailure && !item.next?.some(n => 'ask' in n && n.ask === 'second look')
+      // A crash and a wrong value on the same check cannot confirm each other, and neither can two different values.
+      const sameFailure = knownFailure(item.previous) && (!proof || !!item.previous?.crash === !!proof.crash) &&
+        !item.next?.some(n => 'ask' in n && n.ask === 'second look')
       if (check && accepted.get(check.id) === title) {
         dismissed++
         continue
@@ -309,7 +309,7 @@ export function decide(facts: Facts): Verdict {
         continue
       }
 
-      const needsReview = !proof.crash && !confirmed && (e.writtenBy === 'session' || e.basis === 'idea' || check?.replaces)
+      const needsReview = !proof.crash && !sameFailure && (e.writtenBy === 'session' || e.basis === 'idea' || check?.replaces)
       if (needsReview && !opinion.real) {
         const { announcement, explained, whole, reason } = opinion
         if (announcement?.proof?.sources && e.basis !== 'current' && !sameFailure) {

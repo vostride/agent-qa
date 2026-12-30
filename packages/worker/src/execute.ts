@@ -6,7 +6,7 @@ import { act, clickable, file } from '@vostride/engine/actions'
 import { person, tabFor, type Look, type Person } from '@vostride/engine/context'
 import type { Read, Step } from '@vostride/protocol/cases'
 import type { Begin, LookParams, LookResult, Reading, ReadParams, StepReply, StepResult } from '@vostride/protocol/worker'
-import { cellFor, columns, created, linkFor, select, targets, type Creation, type SavedResult, type Selection } from './readings.ts'
+import { cellFor, columns, created, linkFor, select, targets, unkeyed, type Creation, type SavedResult, type Selection } from './readings.ts'
 import { many, read, unread } from './readings/common.ts'
 
 type Wait = Extract<Step, { do: 'wait' }>
@@ -229,13 +229,20 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
       until = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
       result = await wait(who, action, until)
     } else {
-      const before = makes && await who.look(tab)
-      const reply = await act(who, action)
+      const before = makes ? await who.look(tab) : undefined
+      const unfit = before && action.do === 'click' ? unkeyed(before, action) : undefined
+      const reply: Awaited<ReturnType<typeof act>> = unfit ? { view: before, result: {
+        outcome: 'not sent', because: 'Nothing was clicked, because a new row could not be identified: ' + describe(unfit),
+        after: pageState(before!), changed: false,
+      } } : await act(who, action)
       result = reply.result
       // A missing control or option can be new. A missing heading, a cover or an incomplete page proves nothing.
       if (result.outcome === 'not sent' && 'role' in action) {
         const found = build === 'before' && !result.changed && reply.view ? targets(reply.view, action) : undefined
-        if (!Array.isArray(found)) result.absentUnder = found?.state === 'not there' ? found.anchor : undefined
+        if (!Array.isArray(found)) {
+          // Without a section around it, the page is the place, and the runner compares it with that of the new build.
+          result.absentUnder = found?.state === 'not there' && !found.reason ? found.anchor ?? reply.view!.path : undefined
+        }
       }
       const compared = result.outcome === 'not sent'
         ? attempt.purpose === 'before' && result.absentUnder

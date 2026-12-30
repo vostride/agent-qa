@@ -94,8 +94,8 @@ function observed(visit: Visits, recording: Recording, seen: Seen) {
 
 export function protectedFailure(saved: Facts, item: Case) {
   const reviews = saved.validations?.filter(v => v.expectation === item.expectation && v.check === item.check)
-  if (knownFailure(item.previous) || reviews?.some(v => v.word === 'real') || saved.accepted?.some(a => a.check === item.check)) return true
   const pending = item.next?.some(n => 'ask' in n && n.ask !== 'another recording')
+  if (knownFailure(item.previous) && !pending || reviews?.some(v => v.word === 'real') || saved.accepted?.some(a => a.check === item.check)) return true
   return (item.answer === 'broken' || !!item.failed || pending) && !reviews?.some(v => v.word === 'explained')
 }
 

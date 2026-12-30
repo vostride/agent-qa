@@ -67,8 +67,8 @@ export async function followUps(options: Options): Promise<Lead[]> {
       if (matches?.length !== 1) continue
       const reading = matches[0]!
       if (reading.person !== recording.readings[check.reading]!.as) continue
-      // Most apps are right to refuse a repetition.
-      if (reading.state === 'not there' && reading.reason) continue
+      // Most apps are right to refuse a repetition. Whatever their answer shows then is no loss.
+      if ((reading.state === 'not there' && reading.reason) || (reading.after?.status ?? 0) >= 400) continue
       if (compare(check, reading) === 'fail') leads.push({ afterStep, added, check, reading })
     }
     return leads

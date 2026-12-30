@@ -10,11 +10,12 @@ const as = 'Lee'
 const value = (data: unknown) => ({ state: 'read', value: JSON.stringify(data) })
 const more = { state: 'more than one' }
 const incomplete = { state: 'not read' }
+const nowhere = { ...incomplete, placeMissing: true }
 
-async function site(html: string) {
+async function site(html: string, refusal = 'This seat was taken.') {
   const server = createServer((request, response) => {
-    if (request.method === 'POST') return response.writeHead(409).end('This seat was taken.')
-    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(html)
+    const status = request.method === 'POST' ? 409 : request.url!.endsWith('/times') ? 404 : 200
+    response.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' }).end(status === 200 ? html : refusal)
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -86,20 +87,51 @@ test('a live tab keeps a temporary message, exact controls, values and the lines
   expect(select(message, await client.open('/offer'))).toEqual(value(''))
 })
 
-test('a refused request leaves an actual message but cannot prove a control is absent', async () => {
+test('a refused request in the background leaves a whole page, but a part that did not load cannot prove absence', async () => {
   await using app = await site(`<h1>Reservations</h1><p role="status"></p>
-    <button onclick="fetch('/book', {method:'POST'}).then(r=>r.text()).then(t=>document.querySelector('p').textContent=t)">Book</button>`)
+    <button onclick="fetch('/book', {method:'POST'}).then(r=>r.text()).then(t=>document.querySelector('p').textContent=t)">Book</button>
+    <button onclick="fetch('/times').then(()=>document.querySelector('p').textContent='No times')">Show times</button>`)
+  const { signal } = new AbortController()
+  await using browser = await start(signal)
+  await using client = await person(browser, { address: app.url, proxy: app.url, signal })
+  await client.open('/offer')
+  const tab = await pageFor(client)
+  await tab.getByRole('button', { name: 'Book' }).click()
+  await tab.getByText('This seat was taken.').waitFor()
+  const status = { as, role: 'status' }
+  const refund = { as, role: 'button', name: 'Refund', in: { heading: 'Reservations' } }
+  const view = await client.look()
+  expect(view.notLoaded).toEqual([{ kind: 'refused', path: '/book', status: 409 }])
+  expect(select(status, view)).toEqual(value('This seat was taken.'))
+  expect(select({ as, role: 'alert' }, view)).toEqual({ state: 'not there' })
+  expect(select(refund, view)).toEqual({ state: 'not there', anchor: 'Reservations' })
+  await tab.getByRole('button', { name: 'Show times' }).click()
+  await tab.getByText('No times').waitFor()
+  const partial = await client.look()
+  expect(select(status, partial)).toEqual(value('No times'))
+  expect(select(refund, partial)).toMatchObject(incomplete)
+})
+
+test('the answer to a refused form is read like any other page', async () => {
+  await using app = await site('<form method="post"><button>Book</button></form>',
+    '<h1>Not booked</h1><p role="alert">This seat was taken.</p><ul><li>Seat 4</li></ul>')
   const { signal } = new AbortController()
   await using browser = await start(signal)
   await using client = await person(browser, { address: app.url, proxy: app.url, signal })
   await client.open('/offer')
   const tab = await pageFor(client)
   await tab.getByRole('button').click()
-  await tab.getByText('This seat was taken.').waitFor()
+  await tab.getByText('Not booked').waitFor()
   const view = await client.look()
-  expect(view.notLoaded).toContainEqual({ kind: 'response', path: '/book', status: 409 })
-  expect(select({ as, role: 'status' }, view)).toEqual(value('This seat was taken.'))
-  expect(select({ as, role: 'button', name: 'Refund', in: { heading: 'Reservations' } }, view)).toMatchObject(incomplete)
+  expect(view.status).toBe(409)
+  expect(select({ as, lines: true }, view)).toEqual(value(['Not booked', 'This seat was taken.', 'Seat 4']))
+  expect(select({ as, role: 'listitem', all: true }, view)).toEqual(value(['Seat 4']))
+  expect(select({ as, role: 'status' }, view)).toEqual({ state: 'not there' })
+  expect(select({ as, role: 'heading' }, { ...view, status: 503 })).toMatchObject(incomplete)
+  // The same page opened by its address is not what somebody asked for.
+  const opened = await client.open('/times')
+  expect(select({ as, role: 'heading' }, opened)).toEqual({ state: 'not there', reason: 'The page answered with HTTP 404.' })
+  expect(select({ as, role: 'alert' }, opened)).toEqual(value('This seat was taken.'))
 })
 
 test('visible table contents without readable rows never look like an empty list', async () => {
@@ -177,16 +209,20 @@ const page: Look = {
 test('a named empty result is visible in the lines even when the table is missing', () => {
   const scope = { as, path: page.path, in: { heading: 'Tours' } }
   expect(select({ ...scope, lines: true }, page)).toEqual(value(['0 trips available']))
-  expect(select({ ...scope, column: 'Time' }, page)).toMatchObject(incomplete)
+  expect(select({ ...scope, column: 'Time' }, page)).toMatchObject(nowhere)
   const target = { ...scope, role: 'button', name: 'Join' }
   expect(select(target, page)).toEqual({ state: 'not there', anchor: 'Tours' })
-  expect(select({ ...target, in: { heading: 'Cruises' } }, page)).toMatchObject(incomplete)
+  for (const place of [{ heading: 'Cruises' }, { heading: 'Tours', record: 'Alps' }]) {
+    expect(select({ ...target, in: place }, page)).toMatchObject(nowhere)
+  }
+  expect(select({ ...scope, in: { heading: 'Cruises' }, lines: true }, page)).toMatchObject(nowhere)
   for (const change of [
     { empty: true }, { tree: [] }, { path: '/elsewhere' }, { status: 502 },
     { scriptErrors: ['TypeError'] }, { notLoaded: [{ kind: 'request', path: '/schedule' }] },
     { tree: [...page.tree, { role: 'iframe', name: '', text: '', headings: [], children: [] }] },
   ] satisfies Partial<Look>[]) {
     const partial = { ...page, ...change }
+    expect(select({ ...scope, column: 'Time' }, partial)).not.toHaveProperty('placeMissing')
     expect(select(target, partial)).toMatchObject(incomplete)
     expect(select({ ...target, all: true }, partial)).toMatchObject(incomplete)
     expect(select({ ...scope, lines: true }, partial)).toMatchObject(incomplete)

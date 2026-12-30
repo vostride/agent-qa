@@ -173,6 +173,19 @@ test.each([true, false])('a cover and a disabled button are reported without cli
   expect(visits).toEqual(['/'])
 })
 
+test('a click waits for an app that takes a second to react to the pointer', async () => {
+  const sent: string[] = []
+  await using app = await site((path, response) => {
+    if (path === '/reserve') sent.push(path)
+    response.end(`<h1>Seats</h1><form action="/reserve">
+      <button onpointerenter="for (const end = performance.now() + 1000; performance.now() < end;);">Reserve</button></form>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  await done(client, button)
+  expect(sent).toEqual(['/reserve'])
+})
+
 test('a different heading, a different row, a replacement or a late cover prevents the click', async () => {
   const sent: string[] = []
   const pages = {

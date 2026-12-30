@@ -70,8 +70,8 @@ async function reachable(element: ElementRef, cover: JSHandle<ReturnType<typeof 
   if (blockedBy) return covered(blockedBy)
   try {
     // Even a trial click moves the pointer and can fire the app's hover handlers.
-    if (trial) await element.scrollIntoViewIfNeeded({ timeout: 700, signal })
-    else await element.hover({ timeout: 700, signal })
+    if (trial) await element.scrollIntoViewIfNeeded({ timeout: 5000, signal })
+    else await element.hover({ timeout: 5000, signal })
   } catch {
     signal.throwIfAborted()
     const blockedBy = await cover.evaluate(read => read())

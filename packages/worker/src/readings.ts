@@ -1,11 +1,11 @@
 import type { Look, PageNode } from '@vostride/engine/context'
 import { parseData, type Read } from '@vostride/protocol/cases'
 import type { StepResult } from '@vostride/protocol/worker'
-import { inScope, many, missing, nodes, pageProblem, read, refused, unread, type Problem, type Selection } from './readings/common.ts'
+import { inScope, many, missing, nodes, pageProblem, placeMissing, read, refused, unread, type Problem, type Selection } from './readings/common.ts'
 import { rowProblem, tableColumns } from './readings/rows.ts'
 
 export type { Selection } from './readings/common.ts'
-export { cellFor, columns, created, linkFor, type Creation } from './readings/rows.ts'
+export { cellFor, columns, created, linkFor, unkeyed, type Creation } from './readings/rows.ts'
 
 type Role = Extract<Read, { role: string }>
 type Term = Extract<Read, { term: string }>
@@ -60,14 +60,14 @@ function absent(page: Look, reading: Role | Term): Problem {
   const entry = 'role' in reading && entries.has(reading.role)
   if (heading) {
     const anchors = all.filter(node => node.role === 'heading' && node.name === heading)
-    if (!anchors.length) return unread('The requested heading was not found.')
+    if (!anchors.length) return placeMissing('The requested heading was not found.')
     if (record && anchors.some(node => node.headings.includes(record))) return missing(record)
     if (anchors.length > 1 && (!record || entry)) return many
   }
   // An entry is itself the target. A control inside an entry requires that entry to be present.
   if (entry) return missing(heading)
   if (record && !all.some(node => inScope(node, heading, record, true))) {
-    return unread('The surrounding record was not found.')
+    return placeMissing('The surrounding record was not found.')
   }
   return missing(record ?? heading)
 }
@@ -119,7 +119,7 @@ function lines(page: Look, heading?: string): Selection {
   if (!heading) return read(page.lines)
   const all = nodes(page.tree).toArray()
   const anchors = all.filter(node => node.role === 'heading' && node.name === heading)
-  if (!anchors.length) return unread('The requested heading was not found.')
+  if (!anchors.length) return placeMissing('The requested heading was not found.')
   if (anchors.length > 1) return many
   const start = anchors[0]!
   const end = all.slice(all.indexOf(start) + 1).find(node => !node.headings.includes(heading)

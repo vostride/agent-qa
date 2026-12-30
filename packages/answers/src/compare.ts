@@ -55,9 +55,11 @@ function key(value: Value, scalar: (v: Scalar) => Scalar | undefined = exact) {
   })
 }
 
+type Shown = Pick<Extract<Reading, { state: 'read' }>, 'state' | 'value'> | { state: Exclude<Reading['state'], 'read'> }
+
 // Two different wrong values can both fail a check. Only the same observation
 // on the original build can show that the failure was already there.
-export function sameReading(check: Check, left: Reading, right: Reading) {
+export function sameReading(check: Check, left: Shown, right: Shown) {
   if (left.state !== 'read' || right.state !== 'read') return left.state === 'not there' && right.state === 'not there'
   const a = parse(left.value)
   const b = parse(right.value)
@@ -183,6 +185,11 @@ export function underTest({ build, purpose }: Pick<Trace, 'build' | 'purpose'>) 
   return build === 'failing' || (build === 'after' && purpose !== 'control')
 }
 
+// Absence and an empty list also hold where nothing was found at all.
+export function wantsValue(check: Check) {
+  return !('gone' in check) && !('equals' in check && Array.isArray(check.equals) && !check.equals.length)
+}
+
 export function compare(check: Check, reading: Reading | undefined, oldReading?: Reading): Comparison {
   const result: Comparison = {
     check: check.id, given: !!check.given, result: 'unknown', reading: reading?.id,
@@ -191,9 +198,12 @@ export function compare(check: Check, reading: Reading | undefined, oldReading?:
   }
   if (!reading) return { ...result, reason: 'The reading is missing.' }
   if (reading.check && reading.check !== check.id) return { ...result, reason: 'The reading belongs to another check.' }
+  const refusal = reading.state === 'not there' ? reading.reason : undefined
+  // With only the deciding step left out, a page or a list that is missing there shows what that step does.
+  const lost = refusal || (reading.state === 'not read' && reading.placeMissing)
+  if (lost && reading.attempt.control === 'without the deciding step' && wantsValue(check)) return { ...result, result: 'fail' }
   if (reading.state === 'not read') return { ...result, reason: reading.reason }
   if (reading.state === 'more than one') return { ...result, reason: 'More than one matched.' }
-  const refusal = reading.state === 'not there' ? reading.reason : undefined
   if (refusal && !underTest({ build: reading.build, purpose: reading.attempt.purpose })) return { ...result, reason: refusal }
   if ('gone' in check) {
     if (reading.state === 'read') return { ...result, result: 'fail' }

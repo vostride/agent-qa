@@ -92,6 +92,9 @@ test('ambiguous creations, missing rows and incomplete files never give an inven
   await using worker = start()
   const { act, measure, folder } = await beginVisit(worker, root.path)
   await act(open('/print-list'))
+  // Without the column there is no way to tell which row is new, so the click would be wasted.
+  const lost = await act({ ...click('Order'), makes: { name: 'lost', key: 'Number', where: {} } })
+  expect(lost).toMatchObject({ outcome: 'not sent', changed: false, after: { path: '/print-list' }, because: expect.stringMatching(/Number/) })
   await act(print('Order'))
   await act(click('Remove'))
   expect(await measure(receipt('2'))).toMatchObject({ state: 'not there', anchor: 'Job' })
@@ -131,7 +134,7 @@ test('a form refusal, dialog, scroll and transient message stay attached to the 
   const result = await act({ ...click('Reserve'), ...desk, dialog: 'accept', result: 'request' })
   expect(result).toMatchObject({
     outcome: 'done', changed: true, loaded: false, form: { outcome: 'refused', button: 'Reserve', path: '/desk' },
-    dialog: { text: 'Continue?', answer: 'accept' }, after: { notLoaded: [{ kind: 'response', path: '/reserve', status: 409 }] },
+    dialog: { text: 'Continue?', answer: 'accept' }, after: { notLoaded: [{ kind: 'refused', path: '/reserve', status: 409 }] },
   })
   expect(await act({ ...desk, do: 'wait', reading: status, is: 'Saved', fail: 'All taken' }))
     .toMatchObject({ outcome: 'not sent', observed: 'All taken' })
