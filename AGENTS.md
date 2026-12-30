@@ -6,7 +6,7 @@ The developer command starts both builds and replays the cases you give it. It m
 
 ## Install and test
 
-You need pnpm 12 and Docker, which has to be running. On a Mac that is Docker Desktop 4.103 or newer.
+You need pnpm 12 and Docker, which has to be running. On a Mac that is Docker Desktop 4.103 or newer. On Linux you also need GNU `tar` on your `PATH`.
 
 ```sh
 pnpm install --frozen-lockfile

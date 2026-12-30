@@ -15,7 +15,8 @@ export const withoutProxies = proxies.flatMap((name) => ['--env', name])
 function start(command: string, args: string[], signal?: AbortSignal, pipe = false) {
   const child = spawn(command, args, {
     stdio: 'pipe',
-    env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !proxies.includes(name))),
+    // Local tar options can silently exclude files from the build.
+    env: Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== 'TAR_OPTIONS' && !proxies.includes(name))),
     // In a group of its own, or Ctrl+C would end it in the middle of cleaning up
     detached: true,
     signal,

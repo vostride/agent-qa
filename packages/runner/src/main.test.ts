@@ -75,6 +75,15 @@ describe.concurrent('pnpm verify', () => {
     expect(containers(folder.path)).toBe('')
   })
 
+  test('local tar settings cannot leave a package out of the new build', async () => {
+    await using folder = await notes(starts, `import 'ink'\n${starts}`)
+    const ink = join(folder.path, 'new/node_modules/ink')
+    await mkdir(ink, { recursive: true })
+    await writeFile(join(ink, 'index.js'), 'module.exports = "blue"')
+    const { output } = await command(folder.path, { ...process.env, TAR_OPTIONS: '--exclude=node_modules' }).ended
+    expect(output).toContain('works   Both builds start\n')
+  })
+
   test('a new build that ends twice is broken, also at different lines, and everything stays to be seen again', async () => {
     await using folder = await notes(starts, "throw new Error(process.env.ROUND === '1' ? 'No paper' : 'No ink')")
     const { output, problems, exitCode } = await command(folder.path, await dockerThat(folder.path, tellsTheRound)).ended
