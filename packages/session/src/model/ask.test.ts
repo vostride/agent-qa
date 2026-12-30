@@ -355,11 +355,13 @@ describe('ending a session', () => {
     await using folder = await mkdtempDisposable(join(tmpdir(), 'late-'))
     const ready = join(folder.path, 'ready')
     await using fake = await fakeClaude(async ({ init, finish }, ready) => {
-      const { writeFileSync } = await import('node:fs')
+      const { renameSync, writeFileSync } = await import('node:fs')
       process.on('SIGTERM', () => writeFileSync(ready, 'stopping'))
       init()
       finish({ pens: [] })
-      writeFileSync(ready, String(process.pid))
+      const pending = ready + '.tmp'
+      writeFileSync(pending, String(process.pid))
+      renameSync(pending, ready)
       setInterval(() => {}, 1000)
     }, ready)
     vi.stubEnv('PATH', fake.PATH)
@@ -371,6 +373,7 @@ describe('ending a session', () => {
     run.abort()
     await expect(result).rejects.toBe(run.signal.reason)
     expect(await readFile(ready, 'utf8')).toBe('stopping')
+    expect(pid).toBeGreaterThan(0)
     expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
     expect(await readdir(folder.path)).toEqual(['ready'])
   })
