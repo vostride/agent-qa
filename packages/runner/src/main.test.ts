@@ -275,12 +275,22 @@ describe.concurrent('pnpm verify', () => {
   })
 
   test('a new build that ends when somebody opens it is broken, also if Docker is late to say that it ended', twoRounds, async () => {
-    await using folder = await notes(starts, starts.replace("answer.end('Notes')", "{ throw new Error('No paper') }"))
+    // Let the request reach the app before reporting the lost probe. Only the app's exit should be late.
+    const crash = `{
+      answer.destroy()
+      setTimeout(() => { throw new Error('No paper') }, 200)
+    }`
+    await using folder = await notes(starts, starts.replace("answer.end('Notes')", crash))
     const env = await dockerThat(folder.path, `case "$*" in
       create*vostride.attempt=a[24]*) touch "$0.$3";;
-      exec*) if [ -f "$0.$4" ] && [ -z "$LATE" ]; then (sleep 0.2; LATE=yes "$0" "$@") > /dev/null 2>&1 & exit 137; fi;;
+      exec*) if [ -f "$0.$4" ]; then
+        mv "$0.$4" "$0.$4.probed" || exit 1
+        "$0" "$@"
+        exit 137
+      fi;;
     esac`)
     const { output, exitCode } = await command(folder.path, env).ended
+    expect((await readdir(join(folder.path, 'bin'))).filter(name => name.endsWith('.probed'))).toHaveLength(2)
     expect(output).toContain('Found      It ended with exit code 1.\n')
     expect(output).toContain('with: node server.mjs 8080 /tmp/data\n                   2. Open http://127.0.0.1:8080/\n')
     expect(exitCode).toBe(1)
