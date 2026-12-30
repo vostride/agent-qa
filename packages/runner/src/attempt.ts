@@ -1,6 +1,6 @@
 import { addAbortListener } from 'node:events'
 import type { Build, Stop } from '@vostride/protocol/base'
-import { readingStep, savedRecordingFor, type Check, type Read, type Recording, type Step } from '@vostride/protocol/cases'
+import { checksIn, readingStep, savedRecordingFor, type Check, type Read, type Recording, type Step } from '@vostride/protocol/cases'
 import type { Failure, Observation, PlayedStep, Reading, Reason, Scan, Seed, StepResult, Trace } from '@vostride/protocol/facts'
 import { codes, TalkError, type Peer } from '@vostride/protocol/talk'
 import { begin, end, look, read, step, type LookParams, type Trial } from '@vostride/protocol/worker'
@@ -324,7 +324,7 @@ export async function play(options: Options & { recording: Recording }) {
   const result = { trace, readings }
   if (trace.reason) return result
   const { recording } = options
-  const checks = Map.groupBy(recording.checks, check => readingStep(recording, check.reading, trace.control))
+  const checks = Map.groupBy(checksIn(recording, trace.control), check => readingStep(recording, check.reading, trace.control))
   async function measure(number?: number) {
     for (const check of checks.get(number) ?? []) {
       const reading = await attempt.read(recording.readings[check.reading]!, undefined, check)

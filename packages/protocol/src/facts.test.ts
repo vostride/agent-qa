@@ -204,6 +204,24 @@ test('omitting an action keeps the original step numbers, and controls stay sepa
   rejects(run, 'attempts[2].steps[1].number')
 })
 
+test('a reply that went with the omitted step leaves the control to the other checks', () => {
+  const run = replay()
+  const { steps, readings, checks } = run.recordings[0]!
+  steps[1] = { as: 'Rae', do: 'request', method: 'POST', path: '/violet', result: 'added', deciding: true }
+  readings.reply = { as: 'Rae', result: 'added', field: 'body' }
+  checks[0]!.reading = 'reply'
+  checks.push({ id: 'proof', reading: 'sheet', equals: ['Blue', 'Violet'] })
+  for (const reading of run.readings) reading.field = ['body']
+  const control = { id: 'trial2', purpose: 'control', control: 'without the deciding step' } as const
+  Object.assign(run.attempts[2]!, control, { readings: [] }).steps.splice(1, 1)
+  run.readings.splice(2, 1)
+  run.cases = [{ ...promise, title, answer: 'works', control: control.control, failed: 0, tried: 1, restsOn: ['sheet1'], before: ['sheet0'] }]
+  run.answer = 'could not check'
+  roundTrip(run)
+  run.attempts.splice(2, 1)
+  rejects(run, 'cases[0].control')
+})
+
 test('validation and coverage can cite a visit without converting it to a retry', () => {
   const run = replay()
   const attempt = { id: 'visit', purpose: 'look' } as const

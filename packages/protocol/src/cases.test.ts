@@ -190,11 +190,23 @@ test('replacing a step must leave the whole recording playable', () => {
   const alternate = { ...click, name: 'Proof {photo.name}', deciding: undefined }
   const control = { number: 2, step: alternate }
   expect(Recording.parse({ ...recording, control }).control).toEqual(control)
-  expect(() => Recording.parse({ ...recording, control: { ...control, number: 1 } })).toThrow('deciding')
-  expect(() => Recording.parse({ ...recording, control: { ...control, number: 7 } })).toThrow('deciding')
+  expect(() => Recording.parse({ ...recording, control: { ...control, number: 1 } })).toThrow('Open tab')
+  expect(() => Recording.parse({ ...recording, control: { ...control, number: 7 } })).toThrow('Replace one of the steps')
   expect(Recording.safeParse({ ...recording, steps: [open], control: { number: -2, step: open } }).success).toBe(false)
   expect(() => Recording.parse({ ...recording, control: { number: 2, step: open } })).toThrow('{print}')
   expect(() => Recording.parse({ ...recording, control: { number: 2, step: { ...alternate, as: 'Len' } } })).toThrow('Len')
+})
+
+test('another person can take an earlier step in the control, and then reads its reply', () => {
+  const save = { as: 'Kai', do: 'request', method: 'PUT', path: '/photos/{photo}', result: 'saved' } as const
+  const replaced = {
+    ...recording, steps: [save, { ...save, path: '/covers/{photo}', result: 'cover', deciding: true }],
+    readings: { batch: { as: 'Kai', result: 'saved', field: 'status' } }, checks: [{ id: 'saved', reading: 'batch', equals: '200' }],
+    control: { number: 1, step: { ...save, as: 'Len' } },
+  }
+  expect(Recording.parse(replaced).control).toEqual(replaced.control)
+  expect(() => Recording.parse({ ...replaced, control: { number: 1, step: { ...save, result: 'other' } } })).toThrow('saved')
+  expect(() => Recording.parse({ ...replaced, control: undefined, steps: [{ ...save, as: 'Len' }] })).toThrow('saved')
 })
 
 test('only the runner assigns authority and verifies human decisions', () => {

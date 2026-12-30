@@ -13,7 +13,7 @@ Was every case really seen that somebody asked for or promised and that this cha
 
 A case was seen when an attempt met its conditions and read its result, whatever sentence it was tried for. Check the person, route, setup, action and outcome. A refused setup, a click alone or an unread result proves nothing. In covered, give each observed expectation ID with the reading or look IDs on the new build it restsOn. Include the evidence for preconditions. Steps before an update run on the old build and can only show setup.
 
-In gaps, cite the exact complete words and source of each missed case. For an old ability cite the original page observation and the action it shows. In because, give one sentence per gap saying what has to hold. Include new promises that cannot be measured here, such as speed. Leave out background, appearance, implementation details and ideas nobody promised. Do not ask for better checks or more examples of a case already seen. If everything was seen, gaps is empty.
+In gaps, cite the exact complete words and source of each missed case. For an old ability cite the original page observation and the action it shows. In because, give one sentence per gap saying what has to hold. Include new promises that cannot be measured here, such as speed. How a page looks is not checked, and every report says so. So a colour, a size or a text that is too pale is no gap, whoever promised it. Leave out background, implementation details and ideas nobody promised. Do not ask for better checks or more examples of a case already seen. If everything was seen, gaps is empty.
 
 Finish with one accepted review, setting diffRead only after reading the full change. Correct any rejected evidence. Never claim coverage or irrelevance without proof.`
 

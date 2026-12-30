@@ -30,7 +30,12 @@ export type Look = Awaited<ReturnType<typeof readPage>> & {
 
 export async function start(signal: AbortSignal) {
   signal.throwIfAborted()
-  const browser = await chromium.launch({ headless: true, args: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] })
+  const browser = await chromium.launch({ headless: true, args: [
+    '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+    // Chromium draws what is out of view on a thread of the lowest priority, and a page waits for what it has begun.
+    // A busy Mac can let such a thread stand still for most of a minute.
+    '--disable-best-effort-tasks',
+  ] })
   if (signal.aborted) {
     await browser.close()
     signal.throwIfAborted()

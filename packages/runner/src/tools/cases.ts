@@ -4,7 +4,7 @@ import { explain } from '@vostride/protocol/base'
 import { Recording, recordingFor, type Check, type Read, type Step } from '@vostride/protocol/cases'
 import { knownFailure, type Case, type Reading, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
 import type { Lead } from '../follow-ups.ts'
-import { observation, requireProof, surface, type Facts, type Input } from './evidence.ts'
+import { observation, Refusal, requireProof, surface, type Facts, type Input } from './evidence.ts'
 import type { VisitOptions, Visits } from './visits.ts'
 
 type Seen = NonNullable<Input<'expect'>['seen']>
@@ -133,6 +133,9 @@ function checkIds(saved: Facts, recording: Recording, issued: Set<string>) {
   return ids
 }
 
+// These only lead to a page.
+const quiet: ReadonlySet<Step['do']> = new Set(['open', 'back', 'reload', 'scroll', 'wait'])
+
 function checkSubject(entry: SavedExpectation, recording: Recording, visit: Visits) {
   const { steps, readings, checks, control } = recording
   for (const as of Object.keys(recording.people ?? {})) visit.person(as)
@@ -142,15 +145,15 @@ function checkSubject(entry: SavedExpectation, recording: Recording, visit: Visi
   if (control && 'as' in control) for (const as of Object.values(control.as)) visit.person(as)
   for (const read of Object.values(readings)) visit.person(read.as)
 
-  const acts = steps.some(s => 'as' in s && s.as === entry.as && 'deciding' in s && s.deciding)
+  const effects = checks.filter(c => !c.given).map(c => readings[c.reading]!)
+  requireProof(steps.some(s => 'as' in s && s.as === entry.as && !quiet.has(s.do)) || effects.some(r => r.as === entry.as),
+    'Try the promised action or read an effect as ' + entry.as + '.')
+  const made = new Set(steps.flatMap(s => s.do === 'click' && s.as === entry.as && s.makes ? ['{' + s.makes.name + '}'] : []))
+  requireProof(effects.some(r => surface(r) === entry.surface || entry.surface === 'page' && 'file' in r && made.has(r.file)),
+    'Check an effect on the promised surface (' + entry.surface + ').')
   for (const check of checks) {
     if (check.given) continue
     const read = readings[check.reading]!
-    requireProof(acts || read.as === entry.as, 'Try the promised action or read the effect as ' + entry.as + '.')
-    const download = 'file' in read && steps.some(s => s.do === 'click' && s.as === entry.as && s.makes &&
-      read.file === '{' + s.makes.name + '}')
-    requireProof(surface(read) === entry.surface || entry.surface === 'page' && download,
-      'Check “' + check.reading + '” on the promised surface (' + entry.surface + ').')
     if ('role' in read && (read.field === 'clickable' || (read.all || 'gone' in check) && ['button', 'link'].includes(read.role))) {
       requireProof(read.in, 'Scope the control to its heading or record.')
     }
@@ -190,7 +193,7 @@ export async function submitCase(
 ) {
   const { saved, run, assessCase } = options
 
-  function reply(ids: Map<string, string>, cases: Case[], leads: Lead[] = []) {
+  function reply(ids: Map<string, string>, cases: Case[], leads: Lead[] = [], visited?: string) {
     const checks = new Set(ids.values())
     for (const id of checks) issued.add(id)
     const readings = saved.readings.filter(r => r.attempt.purpose !== 'look' && r.check && checks.has(r.check))
@@ -199,7 +202,7 @@ export async function submitCase(
     for (const lead of leads) visit.reported.set(lead.reading.id, entry.id)
     const intended = saved.accepted?.filter(a => checks.has(a.check)).map(({ check }) => ({ check, answer: 'intended' })) ?? []
     return { text: JSON.stringify({
-      ids: Object.fromEntries(ids), cases: [...cases.map(item => summary(item, saved, entry)), ...intended], readings,
+      visit: visited, ids: Object.fromEntries(ids), cases: [...cases.map(item => summary(item, saved, entry)), ...intended], readings,
       leads: leads.map(({ afterStep, added, check, reading }) => ({ afterStep, added, check: check.id, reading: observation(reading) })),
     }) }
   }
@@ -215,7 +218,15 @@ export async function submitCase(
     return reply(new Map(recording.checks.map((c, i) => [c.id, before.recording.checks[i]!.id])), before.cases, leads)
   }
   const ids = checkIds(saved, recording, issued)
-  const seen = input.seen && observed(visit, recording, input.seen)
+  let seen: Assessment['seen']
+  let visited: string | undefined
+  try {
+    seen = input.seen && observed(visit, recording, input.seen)
+  } catch (error) {
+    // The recording can be played all the same, and its author hears what the visit was missing.
+    if (!(error instanceof Refusal)) throw error
+    visited = 'Your visit does not fit, so only the recording was played. ' + error.message
+  }
   const assessment = { expectation: entry, recording, seen, signal }
   saved.recordings.push(recording)
   await run.add({ kind: 'recording', recording })
@@ -235,5 +246,5 @@ export async function submitCase(
     saved.cases.push(...results)
     for (const item of results) await run.add({ kind: 'case', case: item })
   }
-  return reply(ids, results, leads)
+  return reply(ids, results, leads, visited)
 }

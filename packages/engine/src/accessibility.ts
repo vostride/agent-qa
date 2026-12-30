@@ -10,7 +10,9 @@ type Visit = Pick<Scan, 'as' | 'path' | 'step' | 'id'> & { tab?: string, signal:
 type Evidence = { scan: Scan, picture?: Buffer }
 
 async function check(page: Page, signal: AbortSignal): Promise<Violation[]> {
-  const { violations } = await new AxeBuilder({ page }).options({ resultTypes: ['violations'], ancestry: true }).analyze()
+  // Axe opens another page to put the results of several frames together. That takes longer than the check itself.
+  const { violations } = await new AxeBuilder({ page }).options({ resultTypes: ['violations'], ancestry: true })
+    .setLegacyMode(page.frames().length === 1).analyze()
   signal.throwIfAborted()
   const nodes = violations.flatMap(rule => rule.nodes.map(node => ({ rule, node })))
   if (!nodes.length) return []

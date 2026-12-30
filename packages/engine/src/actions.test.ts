@@ -295,6 +295,20 @@ test('a script can submit, be refused and update the same document before a relo
   expect(submissions).toBe(1)
 })
 
+test('no part of a page is drawn by a thread of the lowest priority', async () => {
+  await using app = await site((_path, response) => response.end('<p>Maple</p>'.repeat(200)))
+  await using client = await person(browser, app.settings)
+  await done(client, { do: 'open', as, path: '/' })
+  await browser.startTracing(await pageFor(client), { categories: ['cc'] })
+  for (const y of [900, 1800, 2700]) await done(client, { do: 'scroll', as, y })
+  type Event = { name: string, pid: number, tid: number, args: { name: string } }
+  const { traceEvents } = JSON.parse(String(await browser.stopTracing())) as { traceEvents: Event[] }
+  const at = ({ pid, tid }: Event) => pid + ' ' + tid
+  const threads = new Map(traceEvents.filter(event => event.name === 'thread_name').map(event => [at(event), event.args.name]))
+  const drawing = traceEvents.filter(event => event.name === 'RasterizerTaskImpl::RunOnWorkerThread').map(event => threads.get(at(event)))
+  expect(new Set(drawing)).toEqual(new Set(['ThreadPoolForegroundWorker']))
+})
+
 test('declared dialogs keep the real answer and text, an unexpected prompt stops the step', async () => {
   await using app = await site((_path, response) => response.end(`
     <button onclick="reply.textContent = confirm('Are you sure?') ? 'Yes' : 'No'">Reserve</button>

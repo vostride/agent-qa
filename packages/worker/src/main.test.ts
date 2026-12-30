@@ -157,6 +157,19 @@ test('a form refusal, dialog, scroll and transient message stay attached to the 
   }
 })
 
+test('the pages of a control are read without checking their accessibility', async () => {
+  await using root = await temp()
+  await using worker = start()
+  const { input } = await beginVisit(worker, root.path)
+  const attempt = 'control'
+  await worker.call(begin, { ...input, attempt: { id: attempt, purpose: 'control', control: 'without the deciding step' } })
+  const opened = await worker.call(step, { attempt, step: open('/desk') })
+  expect(opened).toMatchObject({ outcome: 'done', after: { path: '/desk' } })
+  const page = await worker.call(read, { attempt, id: 'desk', expectation: 'print', check: 'shown', reading: { as, lines: true } })
+  expect(page).toMatchObject({ state: 'read', kept: [expect.stringMatching(/^reading-/)] })
+  for (const { scan } of [opened, page]) expect(scan).toBeUndefined()
+})
+
 test('people share changes through the app but never cookies, named results or tabs', async () => {
   await using root = await temp()
   await using worker = start()

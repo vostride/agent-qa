@@ -74,6 +74,11 @@ function absent(page: Look, reading: Role | Term, row?: PageNode): Problem {
   return missing(record ?? heading)
 }
 
+// A paragraph or a message has no name of its own. look shows its text in the same place.
+function named(node: PageNode, name: string) {
+  return node.name === name || (!node.name && node.text === name)
+}
+
 // The worker can check clickability on these same nodes, including their row, URL and headings.
 // One element goes by its nearest heading first. A list, or an absence, also covers the smaller headings below it.
 export function targets(page: Look, reading: Role, below = !!reading.all): PageNode[] | Problem {
@@ -81,7 +86,7 @@ export function targets(page: Look, reading: Role, below = !!reading.all): PageN
   const place = scope(page.tree, reading.in, below)
   if (place.because !== undefined) return pageProblem(page, reading.path) ?? { ...many, reason: place.because }
   const found = nodes(page.tree).filter(node => {
-    if (node.role !== reading.role || (reading.name !== undefined && node.name !== reading.name)) return false
+    if (node.role !== reading.role || (reading.name !== undefined && !named(node, reading.name))) return false
     // A list entry can have a heading or timestamp beside the paragraph identifying the entry.
     if (!place.row && node.role === 'listitem' && record && node.children.some(child => child.text === record)) {
       return inScope(node, heading, undefined, below)

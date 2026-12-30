@@ -63,6 +63,7 @@ test('a fresh reader finds the second person in the request and sees their actua
     assert.deepEqual(Object.keys(data).toSorted(), ['attempts', 'decisions', 'messages', 'people', 'readme', 'request'])
     assert.doesNotMatch(system, /Uma|Kit|lookup|Saturday/)
     assert.match(system, /accepted the bugs/)
+    assert.match(system, /How a page looks is not checked/)
     assert.doesNotMatch(request, /ifBroken|writtenBy|basis|brief|deciding|questions|verdict|private|was missed/)
     assert.equal(data.messages[0].words, 'Share the loan lookup.')
     assert.match((await call('diff', {})).content[0]!.text!, /findLoan/)

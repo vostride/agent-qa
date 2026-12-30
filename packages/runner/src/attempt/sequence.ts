@@ -1,5 +1,5 @@
 import type { Recipe } from '@vostride/protocol/base'
-import { bindings, type Read, type Recording, type Step } from '@vostride/protocol/cases'
+import { bindings, readInControl, type Read, type Recording, type Step } from '@vostride/protocol/cases'
 import type { Reading, StepResult, Trial } from '@vostride/protocol/worker'
 
 // A control still cites the numbers of the original recording, including after an omission.
@@ -62,7 +62,7 @@ export function sequence(recipe: Recipe, recording: Pick<Recording, 'steps' | 'v
       }
     },
     read(input: Read) {
-      const reading = person(params.read(input))
+      const reading = person(readInControl(params.read(input), alternative, control))
       return { reading, step: source(reading) }
     },
   }

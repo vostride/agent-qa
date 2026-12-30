@@ -1,4 +1,4 @@
-import { Recording, shiftReadings, type Check } from '@vostride/protocol/cases'
+import { checksIn, Recording, shiftReadings, type Check } from '@vostride/protocol/cases'
 import type { Case, Control, Next } from '@vostride/protocol/facts'
 import { wantsValue } from '../compare.ts'
 import { problem, unreadable, type Problem, type Trial } from './trials.ts'
@@ -27,8 +27,12 @@ function alternative(recording: Recording) {
     if (recording.checks.some(c => !c.given && wantsValue(c))) return 'on an empty reading'
     return
   }
-  // Removing the action may also remove the result or key that the check reads.
-  const omitted = { ...recording, steps: steps.toSpliced(index, 1), readAfter: shiftReadings(recording, index + 1, -1) }
+  // Removing the action also removes its result, and maybe the key of a row that another check reads.
+  const checks = checksIn(recording, 'without the deciding step')
+  const omitted = {
+    ...recording, checks, steps: steps.toSpliced(index, 1), readAfter: shiftReadings(recording, index + 1, -1),
+    readings: Object.fromEntries(checks.map(c => [c.reading, recording.readings[c.reading]!])),
+  }
   if (Recording.safeParse(omitted).success) return 'without the deciding step'
 }
 
@@ -41,8 +45,9 @@ export function controlFor(recording: Recording, controls: Trial[], check: Check
   const intermittent = !!previous?.failed && previous.failed < previous.tried!
   const kind = intermittent ? undefined : alternative(recording)
   if (kind === 'on an empty reading') return { control: kind, readings: [] }
-  const effects = recording.checks.filter(c => !c.given)
+  const effectsIn = (control: Control) => checksIn(recording, control).filter(c => !c.given)
   if (kind) {
+    const effects = effectsIn(kind)
     const trial = controls.find(t => t.trace.control === kind)
     if (!trial) return {
       reason: 'not settled', details: 'The passing case still needs a control.',
@@ -51,7 +56,7 @@ export function controlFor(recording: Recording, controls: Trial[], check: Check
     const reading = trial.readings.get(check.id)
     // One effect that fails there shows the difference, even if another one can't be read without the step.
     const differs = !trial.crash && !trial.problem && effects.some(c => trial.results.get(c.id)!.result === 'fail')
-    if (reading && differs) return { control: kind, readings: [reading.id] }
+    if (differs && (reading || !effects.includes(check))) return { control: kind, readings: reading ? [reading.id] : [] }
     const issue = invalid(trial, effects)
     if (issue) return retry(issue)
   }
@@ -62,7 +67,7 @@ export function controlFor(recording: Recording, controls: Trial[], check: Check
   const saved = controls.filter(t => t.trace.control === control && t.trace.failing === failing)
   const required = intermittent ? 5 : 1
   for (const trial of saved) {
-    const issue = invalid(trial, effects)
+    const issue = invalid(trial, effectsIn(control))
     if (issue) return retry(issue)
     if (trial.results.get(check.id)!.result !== 'fail') return weak('The check also passed on the build that had the bug.')
   }

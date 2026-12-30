@@ -1,6 +1,6 @@
 import type { z } from 'zod'
 import type { Attempt, Build, Stop } from './base.ts'
-import { readingStep, type Check, type Recording } from './cases.ts'
+import { checksIn, readInControl, readingStep, type Check, type Recording } from './cases.ts'
 import type { Case, Reading, Run, SavedSource, Scan, Trace } from './facts.ts'
 import { samePage, scans } from './scans.ts'
 
@@ -234,7 +234,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
       const { check, recording } = entry
       if (trace.check && checks.get(trace.check)?.recording !== recording) fail([...path, 'check'], 'Wrong recording for this attempt')
       const selector = recording.readings[check.reading]!
-      if (r.person !== actor(selector.as, trace, recording.control)) fail([...path, 'person'], 'Wrong person for this reading')
+      if (r.person !== readInControl(selector, recording.control, trace.control).as) fail([...path, 'person'], 'Wrong person for this reading')
       if ('column' in selector) {
         const columns = [selector.column].flat()
         if (columns.length !== r.field.length || columns.some((name, j) => !name.includes('{') && name !== r.field[j])) {
@@ -386,8 +386,11 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     const used = new Set<string>()
     let trials = 0
     let foundPicture = false
-    let foundControl = !item.control || (item.control === 'on an empty reading' && entry &&
-      !entry.recording.steps.some(s => 'deciding' in s && s.deciding))
+    let foundControl = !item.control || entry && (item.control === 'on an empty reading'
+      ? !entry.recording.steps.some(s => 'deciding' in s && s.deciding)
+      // The result went with the step, so another check of this recording shows the difference.
+      : !checksIn(entry.recording, item.control).includes(entry.check) &&
+        run.attempts.some(t => t.control === item.control && recordingOf(t) === entry.recording))
     for (const side of ['restsOn', 'before'] as const) {
       for (const [j, id] of (item[side] ?? []).entries()) {
         const at = [...path, side, j]

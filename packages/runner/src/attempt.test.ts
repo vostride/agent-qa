@@ -200,6 +200,23 @@ test('person and replacement controls change only what the case specified', asyn
   expect(step.readings[0]).toMatchObject({ person: 'Quinn', step: 3 })
 })
 
+test('a reply goes with its step in one control, and to whoever sends another request in the other', async () => {
+  await using shared = await setup()
+  const control = { ...shared, purpose: 'control', build: 'after' } as const
+  const stock = { do: 'request', as: 'Ria', method: 'GET', path: '/stock', result: 'stock' } as const
+  const original = check([open, { ...stock, deciding: true }])
+  const recording = {
+    ...original, readings: { ...original.readings, stock: { as: 'Ria', result: 'stock', field: 'body' } },
+    checks: [...original.checks, { id: 'buyer', reading: 'stock', says: 'Ria' }], control: { number: 2, step: { ...stock, as: 'Quinn' } },
+  } satisfies Recording
+  const [without, other] = await Promise.all([
+    play({ ...control, control: 'without the deciding step', recording }), play({ ...control, control: 'with another step', recording }),
+  ])
+  expect(without.trace.reason, without.trace.details).toBeUndefined()
+  expect(without.readings.map(r => r.check)).toEqual(['paid'])
+  expect(other.readings.find(r => r.check === 'buyer')).toMatchObject({ person: 'Quinn', step: 2, value: expect.stringContaining('buyer=Quinn') })
+})
+
 test('the app must fail a separate probe before a lost connection counts as no response', async () => {
   await using shared = await setup()
   const run = (path: string) => play({ ...shared, ...first, recording: check([request(path), open]) })

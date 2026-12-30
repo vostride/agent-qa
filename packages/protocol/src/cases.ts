@@ -122,6 +122,28 @@ const recording = z.strictObject({
 const savedRecording = recording.extend({ readAfter: z.record(id, z.int().positive()).optional() })
 export type Recording = z.infer<typeof savedRecording>
 
+type Place = { as: string, tab?: string }
+export const sameTab = (a: Place, b: Place) => a.as === b.as && (a.tab ?? 'main') === (b.tab ?? 'main')
+
+// The checks that an attempt can answer. Without the deciding step nothing is left to read of its result.
+export function checksIn({ steps, readings, checks }: Recording, control?: Control) {
+  if (control !== 'without the deciding step') return checks
+  const step = steps.find(s => 'deciding' in s && s.deciding)
+  const result = step && 'result' in step ? step.result : undefined
+  return checks.filter(({ reading }) => {
+    const read = readings[reading]!
+    return !result || !('result' in read) || read.result !== result
+  })
+}
+
+// Whose page or reply a control reads. The reply to a replaced step belongs to whoever takes that step instead.
+export function readInControl(read: Read, control: Recording['control'], kind?: Control): Read {
+  if (kind === 'as another person' && control && 'as' in control) return { ...read, as: control.as[read.as] ?? read.as }
+  if (kind !== 'with another step' || !control || !('step' in control) || !('result' in read)) return read
+  const { step } = control
+  return 'result' in step && step.result === read.result ? { ...read, as: step.as, tab: step.tab } : read
+}
+
 // A control keeps the original step numbers. In place of the omitted action
 // it observes the page as the preceding step left it.
 export function readingStep(recording: Recording, key: string, control?: Control) {
@@ -135,9 +157,6 @@ export function readingStep(recording: Recording, key: string, control?: Control
 export function shiftReadings({ readAfter }: Recording, from: number, by: number) {
   if (readAfter) return Object.fromEntries(Object.entries(readAfter).map(([key, step]) => [key, step >= from ? step + by : step]))
 }
-
-type Place = { as: string, tab?: string }
-const sameTab = (a: Place, b: Place) => a.as === b.as && (a.tab ?? 'main') === (b.tab ?? 'main')
 
 const placeholder = /\{([a-z_][\w-]*)(\.[\w.-]+)?\}/gi
 const literalButton = '{button.literal}'
@@ -268,13 +287,13 @@ function validateSequence(recording: Recording, report: Report, recipe?: Recipe)
   let path: Path = ['values']
   try {
     const params = variables(recording, recipe?.startData)
-    let decision = 0
+    let decided = false
     let updated = false
     for (const [i, step] of steps.entries()) {
       path = ['steps', i]
       if ('deciding' in step && step.deciding) {
-        if (decision) report([...path, 'deciding'], 'Only one step can be deciding')
-        decision = i + 1
+        if (decided) report([...path, 'deciding'], 'Only one step can be deciding')
+        decided = true
       }
       if (step.do === 'update') {
         if (updated) report(path, 'A recording can switch builds only once')
@@ -320,12 +339,14 @@ function validateSequence(recording: Recording, report: Report, recipe?: Recipe)
         person(to, path)
       }
     } else if (control) {
-      if (control.number < 1 || control.number > steps.length || (decision && decision !== control.number)) {
-        report(['control', 'number'], 'Replace the deciding step, counting from 1')
+      if (control.number > steps.length) {
+        report(['control', 'number'], 'Replace one of the steps, counting from 1')
       } else {
-        const stepsForControl = steps.with(control.number - 1, control.step)
-        validateSequence({ ...recording, steps: stepsForControl, control: undefined },
-          (at, message) => report(['control', 'step'], message + ' (' + at.join('.') + ')'), recipe)
+        const replaced = {
+          ...recording, steps: steps.with(control.number - 1, control.step), control: undefined,
+          readings: Object.fromEntries(Object.entries(readings).map(([key, read]) => [key, readInControl(read, control, 'with another step')])),
+        }
+        validateSequence(replaced, (at, message) => report(['control', 'step'], message + ' (' + at.join('.') + ')'), recipe)
       }
     }
   } catch (error) {

@@ -73,6 +73,8 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
   }
 
   async function accessibility(who: Person, { as, tab }: { as: string, tab?: string }, path: string, reading?: 'page' | 'download') {
+    // Nobody compares the pages of a control.
+    if (attempt.purpose === 'control') return
     const page = await tabFor(who, tab)
     const visits = page.visits()
     if (reading === 'page' && scanned.get(page) === visits) return

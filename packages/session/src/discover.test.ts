@@ -53,6 +53,7 @@ test('corrects a quote and hands in the entire download check without first visi
     assert.doesNotMatch(system, /exportRows|instrument|Vic/)
     assert.match(system, /before you try anything/)
     assert.match(system, /An entry keeps what the sentence names/)
+    assert.match(system, /How a page looks is not checked/)
     assert.match(system, /"file" for the contents of a download/)
     assert.match(system, /"body" reads JSON only/)
     assert.match(system, /go back and send again/)

@@ -61,6 +61,21 @@ test('a scan on a named tab keeps every measured element and its entry, even aft
   expect((await scan(client, { ...visit, tab })).scan).toEqual(next.scan)
 })
 
+test('a page without frames is checked where it is, and finds the same as together with a frame', async () => {
+  await using app = await site('<p style="color:#bbb">Sold out</p><button></button>')
+  await using client = await person(browser, app.settings)
+  await client.open(visit.path)
+  const page = await pageFor(client)
+  const opened = vi.fn()
+  page.context().on('page', opened)
+  const alone = await scan(client, visit)
+  expect(alone.scan).toMatchObject({ violations: [{ rule: 'button-name' }, { rule: 'color-contrast', text: 'Sold out' }] })
+  expect(opened).not.toHaveBeenCalled()
+  await page.locator('main').evaluate(main => { main.innerHTML += '<iframe></iframe>' })
+  const framed = await scan(client, visit)
+  expect(framed.scan).toMatchObject({ violations: expect.arrayContaining((alone.scan as { violations: unknown[] }).violations) })
+})
+
 test('uncertain contrast on a gradient needs neither a finding nor a picture', async () => {
   await using app = await site('<p style="background-image:linear-gradient(red,salmon);color:#aaa">Mixed</p>')
   await using client = await person(browser, app.settings)

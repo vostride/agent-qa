@@ -396,6 +396,41 @@ test('a request cannot be left out when its own response is being checked', () =
   expect(result().cases[0]).toMatchObject({ answer: 'works', control: saved })
 })
 
+test('without the deciding step nobody reads its response, so another effect has to fail', () => {
+  const dispatch = {
+    steps: [{ do: 'request', method: 'POST', as, path: '/dispatch', result: 'dispatch', deciding: true }],
+    readings: { state: { as, result: 'dispatch', field: 'body' }, items: { as, path: '/order', term: 'Items' } }, checks: [label, count],
+  } satisfies Partial<Recording>
+  const { pair, play, result } = example(dispatch)
+  pair(1, ['sent', '6'], ['sent', '6'])
+  expect(result().next).toEqual([control])
+  play('skipped', omit, [undefined, '4'])
+  expect(result()).toMatchObject({ next: [], cases: [
+    { check: 'label', answer: 'works', control: omit, restsOn: ['n1-label'] },
+    { check: 'count', answer: 'works', control: omit, restsOn: ['n1-count', 'skipped-count'] },
+  ] })
+  const same = example(dispatch)
+  same.pair(1, ['sent', '6'], ['sent', '6'])
+  same.play('skipped', omit, [undefined, '6'])
+  expect(same.result()).toMatchObject({ next: [record], cases: [{ reason: 'never failed' }, { reason: 'never failed' }] })
+  // On the failing build the response is there again.
+  same.previous.set('label', { run: '2', answer: 'broken', failing: hash })
+  same.play('then', saved, [unavailable, '4'])
+  expect(same.result().cases[0]).toMatchObject({ answer: 'could not check', reason: 'cannot be read' })
+})
+
+test('whoever sends another request instead also reads its response', () => {
+  const dispatch = { do: 'request', method: 'POST', as, path: '/dispatch', result: 'dispatch' } as const
+  const { pair, play, result, run } = example({
+    steps: [{ ...dispatch, deciding: true }], readings: { state: { as, result: 'dispatch', field: 'body' } },
+    control: { number: 1, step: { ...dispatch, as: 'Luis' } },
+  })
+  pair(1, ['sent'])
+  play('alternative', 'with another step', ['held'])
+  run.readings.at(-1)!.person = 'Luis'
+  expect(result()).toMatchObject({ next: [], cases: [{ answer: 'works', restsOn: ['n1-label', 'alternative-label'] }] })
+})
+
 test('a saved response can prove a repair when only one of its fields was ever wrong', () => {
   const { pair, previous, play, result } = example({
     steps: [{ do: 'request', method: 'GET', as, path: '/order', result: 'order', deciding: true }],

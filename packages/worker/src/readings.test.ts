@@ -82,6 +82,10 @@ test('a live tab keeps a temporary message, exact controls, values and the lines
   const message = { as, role: 'status' }
   expect(select(message, current)).toEqual(value('Wait list full.'))
   expect(select({ ...message, name: '' }, current)).toEqual(value('Wait list full.'))
+  expect(current.text).toContain('status "Wait list full."')
+  expect(select({ ...message, name: 'Wait list full.' }, current)).toEqual(value('Wait list full.'))
+  expect(select({ as, role: 'paragraph', name: 'All seats taken Try tomorrow' }, current)).toEqual(value('All seats taken Try tomorrow'))
+  expect(select({ as, role: 'paragraph', name: 'West pier' }, current)).toEqual({ state: 'not there' })
   expect(select({ as, lines: true }, current)).toEqual(value(current.lines))
   expect(select({ as, lines: true, in: { heading: 'Details' } }, current))
     .toEqual(value(['All seats taken', 'Try tomorrow', 'Reserve Reserve two', 'Wait list full.']))

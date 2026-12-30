@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { compare, sameReading } from '@vostride/answers/compare'
-import { bindings, type Check, type Source, type Step } from '@vostride/protocol/cases'
+import { bindings, sameTab, type Check, type Read, type Source, type Step } from '@vostride/protocol/cases'
 import type { coverageProof } from '@vostride/protocol/coverage'
 import { knownFailure, SecondLook, type PlayedStep, type Reading, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
 import type { Job } from '@vostride/protocol/session'
@@ -44,8 +44,28 @@ function repeated(step: Step, recorded: Step) {
   return rest
 }
 
+// Whether a step can change what a tab shows. A request can't, and a wait only if it opens a page.
+function moves(step: Step | undefined, tab: Pick<Read, 'as' | 'tab'>) {
+  if (!step || !('as' in step) || step.do === 'request' || !sameTab(step, tab)) return false
+  return step.do !== 'wait' || !!step.reading && 'path' in step.reading && !!step.reading.path
+}
+
+function lastMove(steps: PlayedStep[], tab: Pick<Read, 'as' | 'tab'>, until: number) {
+  return steps.findLast(({ number, step, result }) => number <= until && result.outcome === 'done' && moves(step, tab))?.number
+}
+
+// Looking around changes nothing for the recorded actions, as long as the tab they go on in stays as it is.
+function looksAround(step: Step, rest: Step[]) {
+  if (step.do === 'request') return step.method === 'GET' || step.method === 'HEAD'
+  if (step.do !== 'open' && step.do !== 'wait') return false
+  const next = rest.find(s => moves(s, step))
+  return !next || next.do === 'open' || !moves(step, step)
+}
+
 // The author can mark a step as deciding. That mark, unlike its actor, record and payload, is not an action.
-function exercised(job: Challenge, trace: Trace, at: number, options: VisitOptions, items: Measured[], prior?: Measured) {
+function exercised(
+  job: Challenge, trace: Trace, at: number, options: VisitOptions, items: Measured[], freely: boolean, prior?: Measured,
+): { played: PlayedStep[] } | { problem: string } {
   const { recording } = job
   // A read can open a page and change the app. Only the recorded measurements
   // can account for those extra visits, even if the reader cites another one.
@@ -59,64 +79,74 @@ function exercised(job: Challenge, trace: Trace, at: number, options: VisitOptio
   // An early effect can precede the last action. Check the complete sequence
   // and any actions through the last cited reading.
   const played: PlayedStep[] = []
+  const params = bindings(recording, options.run.asked.recipe.startData)
+  const problem = (why: string) =>
+    ({ problem: 'Complete the recorded actions in order as the same people, without extra actions before the readings. ' + why })
   for (const step of trace.steps) {
-    if (step.number > at && played.length >= recording.steps.length) break
+    const next = recording.steps[played.length]
+    if (step.number > at && !next) break
     if (step.result.outcome !== 'done') continue
     // Only proof of a saved value can add a page or a request before the recorded actions finish.
-    if (extra.has(step.number) && (played.length === recording.steps.length || step.number === prior?.reading.step)) continue
-    played.push(step)
+    if (extra.has(step.number) && (!next || step.number === prior?.reading.step)) continue
+    if (next && step.step && sameAction(params.step(next), params.step(repeated(step.step, next)))) {
+      params.record(next, step.result)
+      played.push(step)
+    } else if (!freely || !step.step || !looksAround(step.step, recording.steps.slice(played.length))) {
+      const wanted = next ? 'Step ' + (played.length + 1) + ' is ' + JSON.stringify(next) + '. ' : ''
+      return problem(wanted + 'This visit went on with ' + JSON.stringify(step.step) + '.')
+    }
   }
-  if (played.length !== recording.steps.length || trace.reason) return
-  const params = bindings(recording, options.run.asked.recipe.startData)
-  for (const [i, step] of recording.steps.entries()) {
-    const actual = played[i]!
-    if (!actual.step || !sameAction(params.step(step), params.step(repeated(actual.step, step)))) return
-    params.record(step, actual.result)
-  }
+  const missing = recording.steps[played.length]
+  if (missing) return problem('This visit has no step ' + (played.length + 1) + ', ' + JSON.stringify(missing) + '.')
+  if (trace.reason) return problem('This visit ended early.')
   const refusals = played.map(refusal)
   const examples = job.attempts.filter(a => a.purpose === 'first' || a.purpose === 'again')
-  if (examples.length ? !examples.some(a => isDeepStrictEqual(a.steps.map(refusal), refusals)) : refusals.some(Boolean)) return
-  return played
+  if (examples.length ? !examples.some(a => isDeepStrictEqual(a.steps.map(refusal), refusals)) : refusals.some(Boolean)) {
+    return problem('The app refused other steps than in the recorded attempts.')
+  }
+  return { played }
 }
 
-function effectOf(job: Challenge, visit: Visits, options: VisitOptions, cited: Measured[], check: Check, loss: boolean) {
+type Wanted = { check: Check, loss: boolean, freely: boolean }
+
+function effectIn(job: Challenge, visit: Visits, options: VisitOptions, items: Measured[], trace: Trace, { check, loss, freely }: Wanted) {
   const { recording } = job
   const selectors = Object.values(recording.readings)
-  // The reader can cite more, from after the effect or from another visit.
-  const recorded = cited.filter(m => selectors.some(selector => sameSelector(selector, m.selector)))
-  const id = (recorded[0] ?? cited[0])?.reading.attempt.id
-  requireProof(id && recorded.every(m => m.reading.attempt.id === id), 'Show the setup and result together in one visit per build.')
-  const items = cited.filter(m => m.reading.attempt.id === id)
-  const trace = visit.traces.get(id)!
+  // The reader can cite more, also from after the effect.
+  const recorded = items.filter(m => selectors.some(selector => sameSelector(selector, m.selector)))
   const observations = visit.measured.values().filter(m => m.reading.attempt.id === trace.id).toArray()
   const prior = loss ? savedValue(job, trace, check, items) : undefined
   requireProof(!loss || prior, 'Nobody promised this, so show what was lost. Read “' + check.reading + '” before the action too, as recorded ' +
     'or from another reply to the same GET request, and cite both. If it cannot hold a saved value, the check is wrong.')
   // A later setup reading must not rely on another action after the effect was measured.
-  const played = exercised(job, trace, recorded.at(-1)?.at ?? 0, options, observations, prior)
-  requireProof(played, 'Complete the recorded actions in order as the same people, without extra actions before the readings.')
+  const result = exercised(job, trace, recorded.at(-1)?.at ?? 0, options, observations, freely, prior)
+  if ('problem' in result) throw new Refusal(result.problem)
+  const { played } = result
   const times = new Map(Object.entries(recording.readAfter ?? {}))
   const measured = new Map<string, Measured>()
   const required = new Set(recording.checks.filter(c => c.given || c.id === check.id).map(c => c.reading))
   const lastAction = played.at(-1)?.number ?? 0
-  let page: number | undefined = lastAction
+  const opened = new Map<string, number | undefined>()
   for (const reading of new Set(recording.checks.map(c => c.reading))) {
     const selector = recording.readings[reading]!
     const opens = 'path' in selector && selector.path
     const proves = required.has(reading)
     if (!proves && !opens) continue
+    const tab = JSON.stringify([selector.as, selector.tab ?? 'main'])
     const step = times.get(reading)
+    const from = step ? played[step - 1]!.number : lastAction
+    const until = step && played[step] ? played[step].number : Infinity
     const item = (proves ? items : observations).findLast(m => {
       if (!sameSelector(selector, m.selector)) return false
       if ('result' in selector) return reading !== check.reading || m.at >= lastAction
-      const at = trace.steps.findLast(s => s.number <= m.at && s.result.outcome === 'done')?.number ?? 0
-      return at === (step ? played[step - 1]?.number : page)
+      if (m.at < from || m.at >= until) return false
+      return opens || lastMove(trace.steps, selector, m.at) === (opened.has(tab) ? opened.get(tab) : lastMove(played, selector, from))
     })
     // Another check can open the page that this one reads, even if its
     // result is not part of the proof. A missing navigation breaks the chain.
-    if (opens) page = item?.reading.step
+    if (opens) opened.set(tab, item?.reading.step)
     if (!proves) continue
-    requireProof(item, 'Read “' + reading + '” with its recorded selector at the recorded step, in page order.')
+    requireProof(item, 'Read “' + reading + '” with its recorded selector at the recorded step, before ' + selector.as + ' opens another page in that tab.')
     measured.set(reading, item)
   }
   const effect = measured.get(check.reading)!
@@ -128,12 +158,25 @@ function effectOf(job: Challenge, visit: Visits, options: VisitOptions, cited: M
       'Show a passing reading for the setup “' + given.reading + '”.')
   }
   if (prior) {
-    const step = played[recording.steps.findIndex(s => 'deciding' in s && s.deciding)] ?? played.at(-1)
     // A reply says what was saved when it arrived, however late somebody reads it.
     const at = 'result' in prior.selector ? prior.reading.step! : prior.at
-    requireProof(step && at < step.number, 'Show the saved value before the action and its loss afterwards.')
+    requireProof(at < lastAction, 'Show the saved value before the action and its loss afterwards.')
   }
   return { reading: effect.reading, refusals: played.map(refusal) }
+}
+
+// The reader can cite several visits. One of them has to hold the whole proof.
+function effectOf(job: Challenge, visit: Visits, options: VisitOptions, cited: Measured[], wanted: Wanted) {
+  let problem = new Refusal('Show the setup and result together in one visit per build.')
+  for (const [id, items] of Map.groupBy(cited, m => m.reading.attempt.id)) {
+    try {
+      return effectIn(job, visit, options, items, visit.traces.get(id)!, wanted)
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error
+      problem = error
+    }
+  }
+  throw problem
 }
 
 function validationReadings(visit: Visits, proof: Proof | undefined, old: boolean) {
@@ -174,26 +217,35 @@ export async function validate(
     } else sources.push(await quote(registry, source, visit.pages))
   }
   if (announced && !items.length) {
-    requireProof(visit.traces.values().some(t => t.build === 'after' && exercised(job, t, t.steps.length, options,
-      visit.measured.values().filter(m => m.reading.attempt.id === t.id).toArray()) &&
+    requireProof(visit.traces.values().some(t => t.build === 'after' && 'played' in exercised(job, t, t.steps.length, options,
+      visit.measured.values().filter(m => m.reading.attempt.id === t.id).toArray(), true) &&
       (job.recording.steps.length || t.readings.length)), 'Try the action on the new build before citing an announcement or a decision.')
   } else if (word !== 'unsure' || old) {
     // A broken promise is reason enough. Only a loss that nobody ruled out has to show what was saved.
     const loss = word === 'real' && (expectation.basis === 'idea' || expectation.basis === 'loss')
-    const effect = (build: Reading['build']) => effectOf(job, visit, options, items.filter(m => m.reading.build === build), check, loss)
-    const after = effect('after')
-    const before = old ? effect('before') : undefined
     const original = saved.readings.find(r => r.check === check.id && r.build === 'before' && r.state === 'read')
+    const failures = saved.readings.filter(r => r.check === check.id && shown.has(r.id) &&
+      (r.attempt.purpose === 'first' || r.attempt.purpose === 'again') && compare(check, r, original).result === 'fail')
+    const effect = (build: Reading['build'], freely = false) =>
+      effectOf(job, visit, options, items.filter(m => m.reading.build === build), { check, loss, freely })
+    // The replays have failed without a look around, so it can't be what causes this failure.
+    // Only on the old build or against the failure the proof rests on this visit alone.
+    const after = effect('after', word !== 'explained' && !!failures.length)
     if (word === 'real' || word === 'open' || old) {
       requireProof(compare(check, after.reading, original).result === 'fail', 'The reading must show the challenged failure.')
-      const failures = saved.readings.filter(r => r.check === check.id && shown.has(r.id) &&
-        (r.attempt.purpose === 'first' || r.attempt.purpose === 'again') && compare(check, r, original).result === 'fail')
       requireProof(!failures.length || failures.some(r => sameReading(check, r, after.reading)),
         'The observed result differs from the failure under review.')
     }
-    if (before) {
-      requireProof(isDeepStrictEqual(before.refusals, after.refusals) && compare(check, before.reading).result === 'fail' &&
-        sameReading(check, before.reading, after.reading), 'Show the same failure with equivalent setup on both builds.')
+    if (old) {
+      try {
+        const before = effect('before')
+        requireProof(isDeepStrictEqual(before.refusals, after.refusals) && compare(check, before.reading).result === 'fail' &&
+          sameReading(check, before.reading, after.reading), 'Show the same failure with equivalent setup on both builds.')
+      } catch (cause) {
+        if (!(cause instanceof Refusal)) throw cause
+        throw new Refusal('This does not show the same failure on the old build. ' + cause.message +
+          ' If the old build can’t do exactly the same, set old to false.', { cause })
+      }
     }
   }
   return SecondLook.parse({

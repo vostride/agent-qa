@@ -1,4 +1,4 @@
-import type { Check, Recording } from '@vostride/protocol/cases'
+import { checksIn, readInControl, type Check, type Recording } from '@vostride/protocol/cases'
 import type { Failure, Gap, Reading, Run, Trace } from '@vostride/protocol/facts'
 import type { ToolCall } from '@vostride/protocol/session'
 import { matchesBuild } from '@vostride/protocol/worker'
@@ -78,10 +78,7 @@ function measurement(trace: Trace, all: Map<string, Reading>, recording: Recordi
   const available = new Set(trace.readings)
   const readings = new Map<string, Reading>()
   for (const check of recording.checks) {
-    const expected = recording.readings[check.reading]!.as
-    const substitute = trace.control === 'as another person' && recording.control && 'as' in recording.control
-      ? recording.control.as : undefined
-    const actor = substitute && Object.hasOwn(substitute, expected) ? substitute[expected] : expected
+    const { as: actor } = readInControl(recording.readings[check.reading]!, recording.control, trace.control)
     const matches = available.values().map(id => all.get(id)).filter(r =>
       r && r.attempt.id === trace.id && r.attempt.purpose === trace.purpose && r.attempt.control === trace.control &&
       r.build === trace.build && r.person === actor && (seen ? r.id === seen.readings[check.reading] &&
@@ -94,7 +91,7 @@ function measurement(trace: Trace, all: Map<string, Reading>, recording: Recordi
 
 function inspect(sample: Sample, recording: Recording, originals: Map<string, Reading>, facts: Facts): Trial {
   const { trace, readings } = sample
-  const results = new Map(recording.checks.map(c => [c.id, compare(c, readings.get(c.id), originals.get(c.id))]))
+  const results = new Map(checksIn(recording, trace.control).map(c => [c.id, compare(c, readings.get(c.id), originals.get(c.id))]))
   const refused = trace.steps.flatMap(({ number, result }) => result.outcome === 'done' &&
     (result.form?.outcome === 'refused' || result.status && result.status >= 400 && result.status < 500) ? [number] : [])
   const trial: Trial = { ...sample, results, refused }
