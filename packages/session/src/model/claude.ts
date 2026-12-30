@@ -38,7 +38,12 @@ export async function claude(folder: string, args: string[], request: string, si
   const { PATH, HOME, USER, TMPDIR } = process.env
   const child = spawn('claude', args, {
     cwd: folder,
-    env: { PATH, HOME, USER, TMPDIR, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', CLAUDE_CODE_DISABLE_ARTIFACT: '1' },
+    env: {
+      PATH, HOME, USER, TMPDIR, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', CLAUDE_CODE_DISABLE_ARTIFACT: '1',
+      // Even without tools Claude Code attaches the file behind each @/path in the request, such as in the README of an app,
+      // and each CLAUDE.md of the folders above. A rule in --settings wouldn't stop that where a company allows only its own rules.
+      CLAUDE_CODE_DISABLE_ATTACHMENTS: '1', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
+    },
     stdio: ['pipe', 'pipe', 'ignore'],
   })
   let force: NodeJS.Timeout | undefined

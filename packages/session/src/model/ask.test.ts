@@ -31,14 +31,15 @@ describe('one question for Claude Code', () => {
       init()
       const { content } = await call('shelf', { number: 4 })
       const schema = JSON.parse(args[args.indexOf('--json-schema') + 1]!)
-      const allowed = new Set(['PATH', 'HOME', 'USER', 'TMPDIR', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'CLAUDE_CODE_DISABLE_ARTIFACT'])
+      const flags = ['NONESSENTIAL_TRAFFIC', 'ARTIFACT', 'ATTACHMENTS', 'CLAUDE_MDS'].map(name => 'CLAUDE_CODE_DISABLE_' + name)
+      const allowed = new Set(['PATH', 'HOME', 'USER', 'TMPDIR', ...flags])
       if (process.platform === 'darwin') allowed.add('__CF_USER_TEXT_ENCODING')
       const checks = {
         system: system === expected.system,
         request: request === expected.request,
         tools: tools.join() === 'shelf',
         isolated: Object.keys(process.env).every((key) => allowed.has(key)),
-        flags: process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC === '1' && process.env.CLAUDE_CODE_DISABLE_ARTIFACT === '1',
+        flags: flags.every(name => process.env[name] === '1'),
         folder: process.cwd().startsWith(expected.folder + '/'),
         args: JSON.stringify(args) === JSON.stringify([...expected.args, JSON.stringify(schema)]),
         schema: schema.$schema === 'http://json-schema.org/draft-07/schema#' && schema.additionalProperties === false,
@@ -50,7 +51,7 @@ describe('one question for Claude Code', () => {
     }, {
       system: question.system, request: question.request, png, folder: await realpath(folder.path),
       args: ['-p', '--model', 'claude-opus-5-6', '--effort', 'medium', '--system-prompt', question.system, '--tools', '',
-        '--settings', '{"permissions":{"deny":["Read"]}}', '--strict-mcp-config', '--mcp-config', 'mcp.json', '--allowedTools', 'mcp__vostride', '--setting-sources', 'project',
+        '--strict-mcp-config', '--mcp-config', 'mcp.json', '--allowedTools', 'mcp__vostride', '--setting-sources', 'project',
         '--no-session-persistence', '--output-format', 'stream-json', '--verbose', '--max-turns', '12', '--json-schema'],
     })
     vi.stubEnv('PATH', fake.PATH)

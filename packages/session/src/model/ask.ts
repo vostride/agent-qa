@@ -189,10 +189,8 @@ export async function ask<Answer = never>({ system, request, pictures, tools, su
   const limit = AbortSignal.timeout(Math.ceil(seconds * 1000))
   const over = AbortSignal.any([signal, limit])
   try {
-    // Even without tools Claude Code attaches the file behind each @/path in the request, such as in the README of an app.
-    const settings = JSON.stringify({ permissions: { deny: ['Read'] } })
     const args = [
-      '-p', '--model', model, '--effort', 'medium', '--system-prompt', system, '--tools', '', '--settings', settings,
+      '-p', '--model', model, '--effort', 'medium', '--system-prompt', system, '--tools', '',
       '--strict-mcp-config', '--mcp-config', 'mcp.json', '--allowedTools', 'mcp__vostride', '--setting-sources', 'project',
       '--no-session-persistence', '--output-format', 'stream-json', '--verbose', '--max-turns', String(rounds),
     ]
