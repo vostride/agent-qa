@@ -52,7 +52,7 @@ export type Violation = z.infer<typeof Violation>
 // The attempt supplies the folder. A worker can return only names within it.
 export const FileName = text.regex(/^[^/\\\x00-\x1f]+$/).refine(s => s !== '.' && s !== '..')
 const kept = z.array(FileName).refine(names => new Set(names).size === names.length, 'Duplicate file name').optional()
-const page = { as: Id, path: AppPath, id: Id.optional(), step: index.optional(), kept }
+const page = { as: Id, path: AppPath, id: Id.optional(), step: index.optional(), afterDownload: z.literal(true).optional(), kept }
 export const Scan = z.discriminatedUnion('state', [
   z.strictObject({ ...page, state: z.literal('complete'), status: status.max(499).optional(), violations: z.array(Violation) }),
   z.strictObject({ ...page, state: z.enum(['absent', 'failed']), reason: text }),

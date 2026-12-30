@@ -52,7 +52,7 @@ export function* scans({ attempts, readings, recordings }: Pick<Run, 'attempts' 
       if (result?.outcome === 'unknown') return
       if (result?.outcome === 'not sent' && scan.state !== 'absent' && !(trace.build === 'before' && result.absentUnder)) return
       const journey = visit ? trace.steps.slice(0, step).map(s => s.step) : recording?.checks[0]?.id ?? trace.check
-      const point = JSON.stringify([trace.expectation, journey, step, scan.as, tab, reading])
+      const point = JSON.stringify([trace.expectation, journey, step, scan.as, tab, reading, scan.afterDownload])
       const path = scan.path.split(/([/?#&=])/)
       yield { scan, trace, kept: scan.kept ?? item.kept, point, path, bindings: bindings(path, trace, step) }
     }

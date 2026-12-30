@@ -72,12 +72,13 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
     return save(kind + '-' + ++files + '.png', bytes)
   }
 
-  async function accessibility(who: Person, { as, tab }: { as: string, tab?: string }, path: string, onlyOnNavigation = false) {
+  async function accessibility(who: Person, { as, tab }: { as: string, tab?: string }, path: string, reading?: 'page' | 'download') {
     const page = await tabFor(who, tab)
     const visits = page.visits()
-    if (onlyOnNavigation && scanned.get(page) === visits) return
+    if (reading === 'page' && scanned.get(page) === visits) return
     const { scan: result, picture } = await scan(who, { as, tab, path, signal })
     scanned.set(page, visits)
+    if (reading === 'download') result.afterDownload = true
     if (picture) result.kept = [await save('accessibility-' + ++files + '.png', picture)]
     return result
   }
@@ -277,8 +278,8 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
         id, attempt, build, expectation, check, person: reading.as, place, record, field: fields(reading),
         ...selection, blockedBy, after: view && pageState(view),
         kept: view ? [...kept ?? [], await picture(who, reading.tab, 'reading')] : kept,
-        // Reading a file clicks a link, which can update the page without navigating.
-        scan: view && await accessibility(who, reading, view.path, !('file' in reading)),
+        // A completed download can change the page. A blocked link leaves no comparable click.
+        scan: view && await accessibility(who, reading, view.path, 'file' in reading && kept ? 'download' : 'page'),
       }
     },
     async close() {

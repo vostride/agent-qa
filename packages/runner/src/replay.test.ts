@@ -27,8 +27,9 @@ createServer((request, reply) => {
   if (path === '/delivery') return reply.end(JSON.stringify(changed ? 'Pickup' : 'Courier'))
 
   const cover = changed && path === '/locked' ? '<aside style="position:fixed;inset:0">Closed</aside>' : ''
-  const fade = changed && path === '/copies' ? ' onclick="this.style.color=\'#bbb\'"' : ''
-  const link = changed && path === '/missing' ? '' : '<a href="/receipt"' + fade + '>Get</a>'
+  const fade = path === '/covered' || changed && path === '/copies' ? ' onclick="this.style.color=\'#bbb\'"' : ''
+  const overlay = !changed && path === '/covered' ? '<span style="position:absolute;inset:0"></span>' : ''
+  const link = changed && path === '/missing' ? '' : '<a href="/receipt"' + fade + '>Get</a>' + overlay
   const colour = changed && path === '/hours' ? '#bbb' : '#111'
   if (!changed && path === '/unavailable') reply.statusCode = 404
   const label = changed ? '<button onclick="document.getElementById(\'label\').textContent=\'Printing\'">Label</button>' : ''
@@ -37,9 +38,11 @@ createServer((request, reply) => {
     '<p style="color:#bbb">Address</p><p style="color:' + colour + '">Opening hours</p>' +
     label + '<p id="label" role="status" style="color:#bbb"></p>' +
     '<form method="post" action="/pack"><button>Pack coat</button></form>' +
-    '<button onclick="copies.insertRow().innerHTML=document.querySelector(\'template\').innerHTML">Print</button>' +
+    '<button onclick="sessionStorage.printed=1; showCopy()">Print</button>' +
     '<table><thead><tr><th>Job</th><th>Receipt</th></tr></thead><tbody id="copies"><tr><td>1</td><td>Sent</td></tr></tbody></table>' +
-    '<template><td>2</td><td>' + link + '</td></template>' + cover + '</main></html>')
+    '<template><td>2</td><td style="position:relative">' + link + '</td></template>' + cover +
+    '<script>function showCopy(){copies.insertRow().innerHTML=document.querySelector("template").innerHTML}' +
+    'if(sessionStorage.printed) showCopy()</script></main></html>')
 }).listen(8080, '127.0.0.1', () => console.log('Ready'))`
 
 const as = 'visitor'
@@ -164,13 +167,16 @@ test('simultaneous page readings keep independent scans and apply the requested 
   }
 })
 
-test('downloading a receipt can change the contrast without opening a new page', async () => {
-  await using app = await parcels()
-  const copies = example('items', {
-    ifBroken: 'The coat is missing', steps: [open('/copies'), print],
+function copies(path: string) {
+  return example('items', {
+    ifBroken: 'The coat is missing', steps: [open(path), print],
     readings: receipt.recording.readings, checks: [{ id: 'coat', reading: 'receipt', says: 'Coat' }],
   })
-  const { run, report } = await app.check({ cases: [copies], accessibility: 'error' })
+}
+
+test('downloading a receipt can change the contrast without opening a new page', async () => {
+  await using app = await parcels()
+  const { run, report } = await app.check({ cases: [copies('/copies')], accessibility: 'error' })
   expect(run.cases).toMatchObject([{ answer: 'works' }])
   expect(run.answer).toBe('broken')
   expect(run.errors).toMatchObject([{
@@ -178,6 +184,20 @@ test('downloading a receipt can change the contrast without opening a new page',
     before: run.readings.find(r => r.build === 'before')!.scan!.id,
   }])
   expect(report).toContain('Text is too pale — “Get”')
+})
+
+test('a covered download on the original cannot prove a new contrast problem after the click', async () => {
+  await using app = await parcels()
+  const order = copies('/covered')
+  order.recording.readings = { receipt: { ...receipt.recording.readings.receipt!, path: '/covered' } }
+  const { run } = await app.check({ cases: [order], accessibility: 'error' })
+  expect(run.readings).toMatchObject([
+    { build: 'after', state: 'read', scan: { state: 'complete', afterDownload: true } },
+    { build: 'before', state: 'not read', blockedBy: expect.any(String), scan: { state: 'complete' } },
+  ])
+  expect(run.answer).toBe('could not check')
+  expect(run.errors).toEqual([])
+  expect(run.gaps.flatMap(g => g.untried)).toContain('Accessibility on /covered as visitor')
 })
 
 function api(id: 'retry' | 'total' | 'rate' | 'delivery', field: 'body' | 'status', equals: string) {
