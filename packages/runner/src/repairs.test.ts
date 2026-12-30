@@ -683,6 +683,16 @@ test('a crash alone is not taken for the accepted value of its check', async () 
   expect(await check([true, 503])).toMatchObject({ answer: 'could not check', cases: [{ previous: crash }, { check: 'glow', answer: 'works' }] })
 })
 
+test('accepting a wrong value keeps a single shared crash open when the change promised to fix it', async () => {
+  await using app = await panel()
+  const check = repairs(app, [twoChecks()])
+  await check([false])
+  const repair = await check([503, true, true, true, true], { old: [true, true, 503, true, true], decisions: [decision] })
+  expect(render(repair)).toContain('HTTP 503')
+  const previous = { crash: true, failed: 1, tried: 5, failing: repair.builds.after.hash }
+  expect(await check([true])).toMatchObject({ answer: 'could not check', cases: [{ previous }, { check: 'glow', answer: 'works' }] })
+})
+
 test('a check lets go of a crash that has moved to a case of its own', async () => {
   await using app = await panel()
   const check = repairs(app, [twoChecks()])

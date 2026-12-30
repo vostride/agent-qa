@@ -365,6 +365,12 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     const entry = check && checks.get(check)
     const first = evidence.get(item.restsOn[0] ?? '')
     const recording = entry ? entry.recording : first && recordingOf(first.trace)
+    if (previous?.check || (previous?.crash && !recording)) {
+      const prior = previous.check && checks.get(previous.check)?.recording
+      if (!prior || prior.expectation !== item.expectation || (recording && recording !== prior)) {
+        fail([...path, 'previous', 'check'], 'Expected a check of the recording that crashed')
+      }
+    }
     if (answer === 'broken') {
       // The old build may lack the control that a new ability needs, and then its attempt ends without a reading.
       const absent = run.attempts.some(t => t.purpose === 'before' && t.expectation === item.expectation &&

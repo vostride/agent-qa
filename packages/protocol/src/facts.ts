@@ -266,8 +266,11 @@ export function casesByCheck(run: Run) {
   const checks = new Map<string, Case>()
   const crashes = new Map<string, Case>()
   for (const item of run.cases) {
-    const check = item.check ?? crashCheck(run, item)
-    if (check && (item.check || !closed(run, item, check))) (item.check ? checks : crashes).set(check, item)
+    if (item.check) checks.set(item.check, item)
+    else if (item.previous?.crash || crashed(run, item)) {
+      const check = crashCheck(run, item)
+      if (check && !closed(run, item, check)) crashes.set(check, item)
+    }
   }
   // Once a crash has a case of its own, the check that it had stood in for lets go of it.
   for (const check of crashes.keys()) {

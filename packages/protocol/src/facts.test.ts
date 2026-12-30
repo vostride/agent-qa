@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { explain } from './base.ts'
-import { Event, Failure, Next, parseRun, Progress, Run, type Reading, type Trace } from './facts.ts'
+import { casesByCheck, Event, Failure, Next, parseRun, Progress, Run, type Reading, type Trace } from './facts.ts'
 
 const hash = (letter: string) => letter.repeat(64)
 const expectation = 'print'
@@ -487,6 +487,13 @@ test('a revised check continues the case of the check that it replaces', () => {
   expect(() => parseRun(JSON.stringify(run), original)).toThrow('previous')
 })
 
+test('an unfinished reading without a check does not become a crash in the next repair', () => {
+  const run = replay()
+  run.answer = 'could not check'
+  run.cases = [{ expectation, answer: 'could not check', reason: 'not settled', details: 'It failed once.', restsOn: ['sheet1'] }]
+  expect(casesByCheck(parseRun(JSON.stringify(run))).crashes.size).toBe(0)
+})
+
 test('a crash without a check goes on in a repair as a case of its own', () => {
   const crashed = replay()
   crash(crashed, [1, 2])
@@ -517,6 +524,10 @@ test('a crash without a check goes on in a repair as a case of its own', () => {
   ]) {
     run.cases = [wrong]
     expect(() => parseRun(JSON.stringify(run), crashed)).toThrow(/previous|failing/)
+  }
+  for (const id of ['missing', undefined]) {
+    run.cases = [{ ...open, previous: { ...previous, check: id } }]
+    rejects(run, 'cases[0].previous.check')
   }
 })
 

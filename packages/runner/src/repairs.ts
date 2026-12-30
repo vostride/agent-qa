@@ -186,10 +186,11 @@ export async function replaySaved(restored: Restored, replay: Replay, changed?: 
     const own = previous.get(check)
     const accepted = saved.accepted?.find(a => a.check === check)?.title
     const known = crash ?? (own?.crash && !accepted ? { ...own, check } : undefined)
-    const wrong = accepted ? accepted === recording.ifBroken : !!own?.failed && !own.crash && own.answer !== 'works'
+    const openValue = !accepted && !!own?.failed && !own.crash && own.answer !== 'works'
     for (const item of results) {
-      // A crash alone takes the place of its check, but not from a wrong value that is still open or accepted.
-      if (crashed(saved, item) && (crash || (wrong && failingBuild({ ...saved, builds }, item)?.folder === builds.after.folder))) {
+      // Sharing the accepted value's check would dismiss even a single crash before it gets its own failing build.
+      if (crashed(saved, item) && (crash || accepted === recording.ifBroken ||
+        (openValue && failingBuild({ ...saved, builds }, item)?.folder === builds.after.folder))) {
         delete item.check
       }
       const prior = item.check ? previous.get(item.check) : known
