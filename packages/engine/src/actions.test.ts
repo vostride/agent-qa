@@ -232,6 +232,32 @@ test('an exact entry identifies a repeated action even when reading order differ
   expect(reserved.view.path).toBe('/west')
 })
 
+test('one exact cell identifies the row again after editing a field', async () => {
+  const row = (tool: string, id: string) => `<tr><th scope="row">${tool}</th><td>${id}</td>
+    <td><form action="/${id}"><label>Units <input name="units" value="5"></label><button>Apply</button></form></td></tr>`
+  await using app = await site((path, response) => response.end(path === '/'
+    ? '<table>' + row('Spade, small', 'A1') + row('Spade', 'B2') + '</table>' : 'Updated'))
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const place = { as, in: { record: 'Spade' } }
+  await done(client, { ...place, do: 'type', role: 'textbox', name: 'Units', text: '12' })
+  const { view } = await done(client, { ...place, do: 'click', role: 'button', name: 'Apply' })
+  expect(view.path).toBe('/B2?units=12')
+})
+
+test('resolve the row before looking for a control and check it again after hovering', async () => {
+  await using app = await site((_, response) => response.end(`<table>
+    <tr><td>Peach</td><td>Ripe</td><td><button onpointerenter="other.textContent='Peach'">Reserve</button></td></tr>
+    <tr><td id="other">Plum</td><td>Ripe</td><td>Sold</td></tr></table>`))
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const reserve = async (record: string) => (await act(client, { ...button, in: { record } })).result
+  expect(await reserve('Pea')).toMatchObject({ outcome: 'not sent', because: 'No row matches “Pea”.' })
+  expect(await reserve('Ripe')).toMatchObject({ outcome: 'not sent', because: 'More than one row matches “Ripe”.' })
+  expect(await reserve('Plum')).toMatchObject({ outcome: 'not sent', because: 'There is no matching button “Reserve”.' })
+  expect(await reserve('Peach')).toMatchObject({ outcome: 'not sent', because: expect.stringMatching(/changed/) })
+})
+
 test('a script can submit, be refused and update the same document before a reload at the same URL', async () => {
   let submissions = 0
   await using app = await site(async (path, response, request) => {

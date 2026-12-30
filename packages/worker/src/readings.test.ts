@@ -1,5 +1,6 @@
 import { once } from 'node:events'
 import { createServer } from 'node:http'
+import { act } from '@vostride/engine/actions'
 import { pageFor, person, start, type Look } from '@vostride/engine/context'
 import type { Read } from '@vostride/protocol/cases'
 import { Reading } from '@vostride/protocol/worker'
@@ -85,6 +86,24 @@ test('a live tab keeps a temporary message, exact controls, values and the lines
   expect(select({ as, lines: true, in: { heading: 'Details' } }, current))
     .toEqual(value(['All seats taken', 'Try tomorrow', 'Reserve Reserve two', 'Wait list full.']))
   expect(select(message, await client.open('/offer'))).toEqual(value(''))
+})
+
+test('a row label from the page and an exact cell work even when a button shows an icon', async () => {
+  const table = (place: string, trip: string, action: string) => `<h2>${place}</h2>
+    <table><tr><th>Trip</th><th>Change</th></tr>
+    <tr><td>${trip}</td><td><button aria-label="${action}" onclick="this.textContent='Done'">×</button></td></tr></table>`
+  await using app = await site(table('Pier', 'Sail', 'Withdraw') + table('Lake', 'Sail', 'Cancel'))
+  const { signal } = new AbortController()
+  await using browser = await start(signal)
+  await using client = await person(browser, { address: app.url, proxy: app.url, signal })
+  const view = await client.open('/')
+  expect(view.text).toContain('row "Sail Withdraw"')
+  const button = { as, role: 'button', name: 'Withdraw' }
+  expect(select({ ...button, in: { record: 'Sail' } }, view)).toMatchObject(more)
+  expect(select({ ...button, in: { heading: 'Pier', record: 'Sail' } }, view)).toEqual(value('×'))
+  const { result } = await act(client, { ...button, do: 'click', in: { record: 'Sail Withdraw' } })
+  expect(result.outcome).toBe('done')
+  expect(select({ as, column: 'Trip', in: { record: 'Withdraw' } }, view)).toEqual(value('Sail'))
 })
 
 test('a refused request in the background leaves a whole page, but a part that did not load cannot prove absence', async () => {

@@ -1,7 +1,8 @@
 import type { Look, PageNode } from '@vostride/engine/context'
+import { inScope, nodes, noRow, scope } from '@vostride/engine/scope'
 import { parseData, type Read } from '@vostride/protocol/cases'
 import type { StepResult } from '@vostride/protocol/worker'
-import { inScope, many, missing, nodes, pageProblem, placeMissing, read, refused, unread, type Problem, type Selection } from './readings/common.ts'
+import { many, missing, pageProblem, placeMissing, read, refused, unread, type Problem, type Selection } from './readings/common.ts'
 import { rowProblem, tableColumns } from './readings/rows.ts'
 
 export type { Selection } from './readings/common.ts'
@@ -53,9 +54,10 @@ function fromResult(reading: Result, saved?: SavedResult): Selection {
 
 const entries = new Set(['listitem', 'row', 'article', 'treeitem'])
 
-function absent(page: Look, reading: Role | Term): Problem {
+function absent(page: Look, reading: Role | Term, row?: PageNode): Problem {
   const { heading, record } = reading.in ?? {}
   if (!reading.in) return missing()
+  if (row) return missing(record)
   const all = nodes(page.tree).toArray()
   const entry = 'role' in reading && entries.has(reading.role)
   if (heading) {
@@ -67,7 +69,7 @@ function absent(page: Look, reading: Role | Term): Problem {
   // An entry is itself the target. A control inside an entry requires that entry to be present.
   if (entry) return missing(heading)
   if (record && !all.some(node => inScope(node, heading, record, true))) {
-    return placeMissing('The surrounding record was not found.')
+    return placeMissing(noRow(record))
   }
   return missing(record ?? heading)
 }
@@ -76,11 +78,15 @@ function absent(page: Look, reading: Role | Term): Problem {
 // One element goes by its nearest heading first. A list, or an absence, also covers the smaller headings below it.
 export function targets(page: Look, reading: Role, below = !!reading.all): PageNode[] | Problem {
   const { heading, record } = reading.in ?? {}
+  const place = scope(page.tree, reading.in, below)
+  if (place.because !== undefined) return pageProblem(page, reading.path) ?? { ...many, reason: place.because }
   const found = nodes(page.tree).filter(node => {
     if (node.role !== reading.role || (reading.name !== undefined && node.name !== reading.name)) return false
     // A list entry can have a heading or timestamp beside the paragraph identifying the entry.
-    if (node.role === 'listitem' && record && node.children.some(child => child.text === record)) return inScope(node, heading, undefined, below)
-    return inScope(node, heading, record, below)
+    if (!place.row && node.role === 'listitem' && record && node.children.some(child => child.text === record)) {
+      return inScope(node, heading, undefined, below)
+    }
+    return place.matches(node)
   }).toArray()
   if (!found.length && !below) return targets(page, reading, true)
   const message = !reading.all && !reading.field && found.length === 1 && !!found[0]!.text
@@ -92,7 +98,7 @@ export function targets(page: Look, reading: Role, below = !!reading.all): PageN
     if (issue) return issue
   }
   if (!found.length) {
-    const result = absent(page, reading)
+    const result = absent(page, reading, place.row)
     if (result.state !== 'not there' || !reading.all) return result
   }
   if (!reading.all && found.length > 1) return many
@@ -100,18 +106,19 @@ export function targets(page: Look, reading: Role, below = !!reading.all): PageN
 }
 
 function term(page: Look, reading: Term, below = false): Selection {
-  const { heading, record } = reading.in ?? {}
+  const place = scope(page.tree, reading.in, below)
+  if (place.because !== undefined) return { ...many, reason: place.because }
   const definitions: string[] = []
   for (const siblings of Iterator.concat([page.tree], nodes(page.tree).map(node => node.children))) {
     for (const [i, node] of siblings.entries()) {
-      if (node.role !== 'term' || node.text !== reading.term || !inScope(node, heading, record, below)) continue
+      if (node.role !== 'term' || node.text !== reading.term || !place.matches(node)) continue
       const next = siblings[i + 1]
       if (next?.role !== 'definition') return unread('The term has no definition beside it.')
       if (siblings[i + 2]?.role === 'definition') return many
       definitions.push(next.text)
     }
   }
-  if (!definitions.length) return below ? absent(page, reading) : term(page, reading, true)
+  if (!definitions.length) return below ? absent(page, reading, place.row) : term(page, reading, true)
   return definitions.length === 1 ? read(definitions[0]) : many
 }
 

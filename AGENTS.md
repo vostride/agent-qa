@@ -105,6 +105,8 @@ Give each expectation and each check its own ID. Quote a complete sentence from 
 
 The recording names the expectation. Write the steps in order, then name what to read and check. `equals` compares the whole value, `says` looks for literal text and `gone: true` needs a verified surrounding heading or record. Write numbers and booleans as strings and use `kind` to specify their type. The [input definitions](packages/protocol/src/cases.ts) list the actions, page, API and file readings, and ways to select a control.
 
+For a table row, use the exact text of a cell that identifies just that row. For example, add `"in": { "record": "First note" }` to a step or reading. The same cell still works after another value in the row changes. If several rows match, add `"heading"` inside `"in"` to narrow the search or choose a different cell.
+
 Each attempt gets fresh data. To use a starting value, add `"values": { "note": { "startData": "First note" } }` to the recording. Then `/notes/{note}` opens `/notes/42` with the example above.
 
 Mark the action that should make the check pass with `deciding: true`. Here, vostride tries the passing case again without pressing Count to see whether the check can catch the difference. A failing case runs again on both builds.

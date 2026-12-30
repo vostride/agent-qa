@@ -203,7 +203,7 @@ export function compare(check: Check, reading: Reading | undefined, oldReading?:
   const lost = refusal || (reading.state === 'not read' && reading.placeMissing)
   if (lost && reading.attempt.control === 'without the deciding step' && wantsValue(check)) return { ...result, result: 'fail' }
   if (reading.state === 'not read') return { ...result, reason: reading.reason }
-  if (reading.state === 'more than one') return { ...result, reason: 'More than one matched.' }
+  if (reading.state === 'more than one') return { ...result, reason: reading.reason ?? 'More than one matched.' }
   if (refusal && !underTest({ build: reading.build, purpose: reading.attempt.purpose })) return { ...result, reason: refusal }
   if ('gone' in check) {
     if (reading.state === 'read') return { ...result, result: 'fail' }

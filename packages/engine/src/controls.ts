@@ -4,33 +4,27 @@ import type { ElementHandle, JSHandle, Page } from 'playwright-core'
 import { tabFor, type Look, type PageNode, type Person } from './context.ts'
 import { boxes } from './look.ts'
 import { atBox, guardBinding, obstruction, optionFor, saveScroll } from './page/controls.ts'
+import { nodes as all, noRow, scope } from './scope.ts'
+
+export { all }
 
 type Action = Extract<Step, { role: string }>
 type Role = Parameters<Page['getByRole']>[0]
 type ElementRef = ElementHandle<Element>
 
-export function* all(tree: PageNode[]): Generator<PageNode> {
-  for (const node of tree) {
-    yield node
-    yield* all(node.children)
-  }
-}
-
-// Adapted from agent-qa 0.3.16's strict-match and binding checks. A row or heading must match in full.
-function matches(node: PageNode, target: Action) {
-  const { heading, record } = target.in ?? {}
-  return node.role === target.role && node.name === target.name &&
-    (heading === undefined || node.headings.at(-1) === heading) &&
-    (record === undefined || node.record === record || node.headings.slice(0, -1).includes(record))
-}
-
+// Adapted from agent-qa 0.3.16's strict-match and binding checks.
 function same(a: PageNode, b: PageNode) {
   return a.role === b.role && a.name === b.name && a.record === b.record && a.url === b.url &&
     isDeepStrictEqual(a.headings, b.headings)
 }
 
 function select(view: Look, target: Action | PageNode) {
-  return all(view.tree).filter(n => 'do' in target ? matches(n, target) : same(n, target)).take(2).toArray()
+  if (!('do' in target)) return all(view.tree).filter(n => same(n, target)).take(2).toArray()
+  const place = scope(view.tree, target.in)
+  if (place.because !== undefined) return { because: place.because }
+  const found = all(view.tree).filter(n => n.role === target.role && n.name === target.name && place.matches(n)).take(2).toArray()
+  if (!found.length && target.in?.record && !all(view.tree).some(place.matches)) return { because: noRow(target.in.record) }
+  return found
 }
 
 // Reading order can differ from DOM order. Pin the actual element, never an index for later lookup.
@@ -47,8 +41,9 @@ async function locate(person: Person, tab: string | undefined, view: Look, targe
   const limit = AbortSignal.timeout(700)
   for (;;) {
     const found = select(view, target)
-    const element = found.length === 1 ? await pin(page, found[0]!, handles) : undefined
-    if (element || found.length !== 1 || limit.aborted) return { view, found, element }
+    if ('because' in found || found.length !== 1) return { view, found }
+    const element = await pin(page, found[0]!, handles)
+    if (element || limit.aborted) return { view, found, element }
     view = await person.look(tab)
   }
 }
@@ -106,6 +101,7 @@ export async function clickable(person: Person, node: PageNode, tab?: string) {
 export async function control(person: Person, tab: string | undefined, before: Look, target: Action | PageNode,
   handles: AsyncDisposableStack) {
   const { found, element } = await locate(person, tab, before, target, handles)
+  if ('because' in found) return found
   const what = target.role + ' “' + target.name + '”'
   if (!found.length) return { because: 'There is no matching ' + what + '.' }
   if (found.length > 1) return { because: 'More than one ' + what + ' matches.' }
@@ -129,7 +125,7 @@ export async function control(person: Person, tab: string | undefined, before: L
     }
   })
   const { view, found: fresh, element: current } = await locate(person, tab, await person.look(tab), target, handles)
-  if (before.path !== view.path || fresh.length !== 1 || !same(node, fresh[0]!)) return changed
+  if (before.path !== view.path || 'because' in fresh || fresh.length !== 1 || !same(node, fresh[0]!)) return changed
   if (!current || !(await current.evaluate((now, first) => now === first && now.isConnected, element))) return changed
   const blockedBy = await cover.evaluate(read => read())
   if (blockedBy) return covered(blockedBy)

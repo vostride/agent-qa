@@ -1,12 +1,13 @@
 import type { Look, PageNode } from '@vostride/engine/context'
+import { inScope, nodes, noRow, scope } from '@vostride/engine/scope'
 import type { Read, Step } from '@vostride/protocol/cases'
 import { CsvError, parse } from 'csv-parse/sync'
-import { inScope, many, missing, nodes, pageProblem, placeMissing, read, unread, type Problem, type Selection } from './common.ts'
+import { many, missing, pageProblem, placeMissing, read, unread, type Problem, type Selection } from './common.ts'
 
 type Columns = Extract<Read, { column: unknown }>
 type FileRead = Extract<Read, { file: string }>
 type Click = Extract<Step, { do: 'click' }>
-type Table = { headings: string[]; headers: string[]; rows: PageNode[][] }
+type Table = { headings: string[]; headers: string[]; rows: PageNode[] }
 
 function names({ column }: Columns) {
   return typeof column === 'string' ? [column] : column
@@ -22,7 +23,7 @@ function headerProblem(headers: string[], wanted: string[]) {
 function project(headers: string[], rows: string[][], reading: Columns): Selection {
   const fields = names(reading).map(name => headers.indexOf(name))
   const record = reading.in?.record
-  const found = record === undefined ? rows : rows.filter(row => row.includes(record))
+  const found = 'file' in reading && record !== undefined ? rows.filter(row => row.includes(record)) : rows
   if (record !== undefined) {
     if (!found.length) return missing(reading.in?.heading ?? names(reading).join(', '))
     if (found.length > 1) return many
@@ -60,7 +61,7 @@ function tableRows(node: PageNode) {
   const first = records[0]
   const headers = first?.role === 'row' && first.children.length && first.children.every(cell => cell.role === 'columnheader')
     ? first.children.map(cell => cell.name || cell.text) : undefined
-  const rows = (headers ? records.slice(1) : records).map(row => row.children)
+  const rows = headers ? records.slice(1) : records
   let problem: Problem | undefined
   // A presentational row can leave only its text in the browser's row group.
   if (!first?.children.length || parts.some(part => part.role === 'rowgroup' && !part.children.length && part.text)
@@ -69,7 +70,7 @@ function tableRows(node: PageNode) {
   } else {
     const roles = [node.role === 'table' ? 'cell' : 'gridcell', 'rowheader']
     if (!headers) roles.push('columnheader')
-    if (rows.some(row => row.length !== first.children.length || row.some(cell => !roles.includes(cell.role)))) {
+    if (rows.some(({ children }) => children.length !== first.children.length || children.some(cell => !roles.includes(cell.role)))) {
       problem = unread(headers ? 'A table row does not match its headers.' : 'Some table cells could not be read.')
     }
   }
@@ -94,14 +95,21 @@ export function rowProblem(page: Look, scope: Columns['in'], hasMatch: boolean) 
   if (!found) return noTable
 }
 
-function table(page: Look, wanted: string[], scope?: Columns['in'], path?: string): Table | Problem {
+function table(page: Look, wanted: string[], mode: 'keys' | 'columns', place?: Columns['in'], path?: string): Table | Problem {
   const problem = pageProblem(page, path)
   if (problem) return problem
+  const { row, because, matches: inPlace } = scope(page.tree, place)
+  if (because !== undefined) return { ...many, reason: because }
+  // A click can name a parent heading or a row of the table. Creation compares every key in that table.
+  const parent = mode === 'keys' && !row ? place?.record : undefined
+  if (parent && !nodes(page.tree).some(inPlace)) return placeMissing(noRow(parent))
+  const single = mode === 'columns' && place?.record
   const matches: Table[] = []
   let reason: Problem = noTable
   for (const node of nodes(page.tree)) {
-    if (node.role !== 'table' || !inScope(node, scope?.heading, scope?.record)) continue
+    if (node.role !== 'table' || !inScope(node, place?.heading, parent)) continue
     const { headers, rows, problem: rowIssue } = tableRows(node)
+    if (row && !rows.includes(row)) continue
     if (!headers) {
       reason = unread('The table has no complete header row.')
       continue
@@ -112,26 +120,26 @@ function table(page: Look, wanted: string[], scope?: Columns['in'], path?: strin
       continue
     }
     if (rowIssue) return rowIssue
-    matches.push({ headings: node.headings, headers, rows })
+    matches.push({ headings: node.headings, headers, rows: single ? rows.filter(item => item === row) : rows })
   }
-  if (matches.length > 1) return many
+  if (matches.length > 1) return single ? unread(noRow(single)) : many
   return matches[0] ?? reason
 }
 
 export function tableColumns(page: Look, reading: Columns): Selection {
-  const found = table(page, names(reading), { heading: reading.in?.heading }, reading.path)
+  const found = table(page, names(reading), 'columns', reading.in, reading.path)
   if ('state' in found) return found
-  return project(found.headers, found.rows.map(row => row.map(cell => cell.text)), reading)
+  return project(found.headers, found.rows.map(row => row.children.map(cell => cell.text)), reading)
 }
 
 export type Creation = { name: string; key: string; value: string; path: string; headings: string[]; record?: string }
 
 function keyed(page: Look, key: string, fields: string[], scope?: Columns['in'], path?: string) {
-  const found = table(page, [key, ...fields], scope, path)
+  const found = table(page, [key, ...fields], 'keys', scope, path)
   if ('state' in found) return found
   const index = found.headers.indexOf(key)
   const rows = new Map<string, PageNode[]>()
-  for (const row of found.rows) {
+  for (const { children: row } of found.rows) {
     const value = row[index]!.text
     if (!value.trim()) return unread('A row has no key in “' + key + '”.')
     if (rows.has(value)) return many

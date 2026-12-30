@@ -116,6 +116,15 @@ test('a wait can name an existing row, and two new rows with the same key cannot
   await act(open('/print-list'))
   expect(await act({ as, do: 'wait', row: '1', column: 'Stage', is: 'Ready' })).toMatchObject({ outcome: 'done', observed: 'Ready' })
   await act(print('Order'))
+  const link = { as, in: { record: '2' }, role: 'link', name: 'Save' }
+  expect(await measure({ ...link, field: 'clickable' })).toMatchObject({ state: 'read', value: 'true' })
+  expect(await act({ as, do: 'wait', reading: link, is: 'Save' })).toMatchObject({ outcome: 'done' })
+  expect(await measure({ ...link, in: { record: 'Save' } })).toMatchObject({
+    state: 'more than one', reason: 'More than one row matches “Save”.',
+  })
+  expect(await act({ as, do: 'wait', row: 'Save', column: 'Stage', is: 'Ready' })).toMatchObject({
+    outcome: 'not sent', because: 'More than one row matches “Save”.',
+  })
   const tab = 'second'
   await act({ do: 'open', as, tab, path: '/print-list' })
   await act({ ...print('Order'), tab, makes: { name: 'repeat', key: 'Job', where: {} } })

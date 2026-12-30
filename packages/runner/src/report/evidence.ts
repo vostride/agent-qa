@@ -159,9 +159,18 @@ export function evidence(run: Run) {
     const lines: Detail[] = []
     // A difference in order alone needs both lists, even when their lengths agree.
     const countRows = table && !!(item.missing?.length || item.tooMuch?.length)
+    const namedRow = read && (('column' in read && !('file' in read)) || ('role' in read && read.role === 'row' && !read.name))
+      && read.in?.record
+    function result(proof: Proof) {
+      const value = proof.reading
+      if (namedRow && value?.state === 'not there' && !value.reason) {
+        return [`No row matches “${value.record}”.`]
+      }
+      return observed(proof, check, countRows)
+    }
     if (trial) {
       lines.push(['Expected', check && reading ? expected(check, countRows, reading, before) : promise.says])
-      lines.push(['Found', observed(trial, check, countRows)])
+      lines.push(['Found', result(trial)])
       if (failure?.kind === 'exit' && failure.lastLines.length) lines.push(['Last lines', failure.lastLines])
       if (failure?.kind === 'empty page') lines.push(['Errors', failure.scriptErrors])
       if (reading?.blockedBy) lines.push(['Blocked by', reading.blockedBy])
@@ -174,7 +183,7 @@ export function evidence(run: Run) {
       lines.push(['Steps', steps(recording, trace, finalRead, failure?.step)])
     }
     if (item.tried) lines.push(['Seen', `${item.failed} of ${item.tried} times`])
-    const old = new Set(baseline.flatMap(p => observed(p, check, countRows)))
+    const old = new Set(baseline.flatMap(result))
     if (!old.size) {
       // The old build lacks what the change adds, so its attempt ended without a reading.
       const attempts = run.attempts.filter(t => t.purpose === 'before' && t.expectation === item.expectation &&

@@ -1,4 +1,5 @@
-import type { Look, PageNode } from '@vostride/engine/context'
+import type { Look } from '@vostride/engine/context'
+import { nodes } from '@vostride/engine/scope'
 import type { Reading } from '@vostride/protocol/worker'
 
 // Keep only the outcome. The worker adds the identity and evidence of this observation.
@@ -12,13 +13,6 @@ export const placeMissing = (reason: string) => ({ state: 'not read', reason, pl
 export const refused = (reason: string) => ({ state: 'not there', reason } as const)
 export const missing = (anchor?: string) => anchor ? { state: 'not there', anchor } as const : { state: 'not there' } as const
 export const many = { state: 'more than one' } as const
-
-export function* nodes(tree: PageNode[]): Generator<PageNode> {
-  for (const node of tree) {
-    yield node
-    yield* nodes(node.children)
-  }
-}
 
 export function pageProblem(page: Look, path?: string, message = false) {
   const { status = 200, notLoaded } = page
@@ -36,10 +30,4 @@ export function pageProblem(page: Look, path?: string, message = false) {
   if (message) return
   if (notLoaded.some(f => f.kind !== 'refused') || page.scriptErrors.length) return unread('The page did not load completely.')
   if (nodes(page.tree).some(node => node.role === 'iframe')) return unread('The contents of a frame were not read.')
-}
-
-export function inScope({ headings, record: entry }: PageNode, heading?: string, record?: string, below = false) {
-  const at = heading === undefined ? -1 : headings.lastIndexOf(heading)
-  return (heading === undefined || headings.at(-1) === heading || (below && at >= 0))
-    && (record === undefined || entry === record || headings.slice(0, at).includes(record))
 }

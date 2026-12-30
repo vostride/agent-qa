@@ -40,7 +40,7 @@ export function clean(data: Run | Event, environment: Record<string, string>) {
   }
   function reading(item: Reading) {
     page(item.after)
-    if (item.state === 'not read') item.reason = line(item.reason)
+    if ('reason' in item && item.reason) item.reason = line(item.reason)
   }
   function outcome(item: Case) {
     if (item.answer === 'could not check') item.details = line(item.details)

@@ -163,9 +163,12 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
     if (reading.as !== as || (reading.tab ?? 'main') !== (tab ?? 'main')) {
       throw new Error('Wait for a reading in the same tab')
     }
-    // A created row must match its original key column, table and page. Other rows use exact record text.
+    // A created row must match its original key column, table and page. Other rows can use any unique cell.
     const row = action.row ? creation(action.row) : undefined
-    const timeout = { outcome: 'unknown', because: 'Timed out after 15 seconds waiting for “' + action.is + '”.' } as const
+    const place = 'in' in reading && reading.in
+    const record = place && 'record' in place && place.record
+    const where = record ? ` in “${record}”` : ''
+    const timeout = { outcome: 'unknown', because: `Timed out after 15 seconds waiting for “${action.is}”${where}.` } as const
     let first: string | undefined
     for (;;) {
       let item: Observation
@@ -190,7 +193,8 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
       // A named result or a finished download cannot change. Never send an action again to poll it.
       if (!view || kept || selection.state === 'more than one' || (selection.state === 'not there' && selection.reason) ||
           (selection.state === 'not read' && (failed(view) || 'file' in reading))) {
-        return { ...evidence, outcome: 'not sent', because: 'Could not wait for “' + action.is + '”. Observed ' + observed + '.' }
+        const reason = 'reason' in selection && selection.reason
+        return { ...evidence, outcome: 'not sent', because: reason || `Could not wait for “${action.is}”${where}. Observed ${observed}.` }
       }
       try {
         await setTimeout(100, undefined, { signal: until })

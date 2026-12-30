@@ -377,6 +377,22 @@ test('without such a button on the old build, the report says so in its place', 
   expect(facts(run)).toContain('Seen       2 of 2 times\n        Old build  There is no button “Add samples”.\n        Picture ')
 })
 
+test('a missing table row is named when reading a column', () => {
+  const run = packing()
+  const recording = run.recordings[0]!
+  recording.readings = { weight: { as: 'Bo', column: 'Weight', in: { record: 'Basil' } } }
+  recording.checks = [{ id: 'packets', reading: 'weight', equals: '1' }]
+  delete run.cases[0]!.missing
+  run.readings = run.readings.map(reading => {
+    if (reading.state !== 'read') return reading
+    const { state, value, ...rest } = reading
+    const entry = { ...rest, field: ['Weight'], record: 'Basil' }
+    if (entry.build === 'before') return { ...entry, state: 'read', value: '"1"' }
+    return { ...entry, state: 'not there', anchor: 'Weight' }
+  })
+  expect(facts(run)).toContain('Found      No row matches “Basil”.')
+})
+
 test('a page that the new build refuses is named with its status', () => {
   const run = packing()
   run.readings = run.readings.map(reading => {

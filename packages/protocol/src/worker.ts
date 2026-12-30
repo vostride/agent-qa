@@ -126,7 +126,7 @@ export const Reading = z.discriminatedUnion('state', [
   z.strictObject({ ...observation, state: z.literal('read'), value: jsonText }),
   // The reason says how the app refused it.
   z.strictObject({ ...observation, state: z.literal('not there'), anchor: text.optional(), reason: text.optional() }),
-  z.strictObject({ ...observation, state: z.literal('more than one') }),
+  z.strictObject({ ...observation, state: z.literal('more than one'), reason: text.optional() }),
   // The page is complete, but lacks the heading, record or table to look in.
   z.strictObject({ ...observation, state: z.literal('not read'), reason: text, placeMissing: z.literal(true).optional() }),
 ]).refine(matching, wrongBuild)

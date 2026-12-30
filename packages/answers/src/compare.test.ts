@@ -280,11 +280,12 @@ test('an error page, incomplete data and ambiguous matches settle nothing', () =
     { state: 'not read', reason: 'Only the first page loaded.' },
     { state: 'not read', reason: 'A different shelf opened.' },
     { state: 'more than one' },
+    { state: 'more than one', reason: 'More than one row matches “Maple”.' },
   ]
   for (const state of unreadable) {
     for (const wanted of [gone, inventory, { ...check, says: 'In stock' }]) {
       expect(compare(wanted, Reading.parse({ ...observation, ...state }))).toMatchObject({
-        result: 'unknown', reading: 'current', reason: expect.any(String),
+        result: 'unknown', reading: 'current', reason: state.reason ?? 'More than one matched.',
       })
     }
   }

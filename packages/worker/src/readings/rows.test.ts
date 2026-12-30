@@ -1,7 +1,7 @@
 import type { Look, PageNode } from '@vostride/engine/context'
 import type { Read, Step } from '@vostride/protocol/cases'
 import { expect, test } from 'vitest'
-import { cellFor, columns, created, linkFor, select } from '../readings.ts'
+import { cellFor, columns, created, linkFor, select, unkeyed } from '../readings.ts'
 
 const as = 'Fern'
 const heading = 'Print jobs'
@@ -51,14 +51,36 @@ test('page columns keep their order and duplicates, with exact cells for a singl
   expect(select(row, view)).toEqual(value('Kit'))
   expect(select({ ...row, column: ['Status', 'Artist'] }, view)).toEqual(value(['sent', 'Kit']))
   expect(select({ ...list, in: { record: 'Kit' } }, view)).toEqual(value('Kit'))
-  expect(select({ ...list, in: { heading, record: as } }, view)).toEqual(more)
+  expect(select({ ...list, in: { heading, record: as } }, view)).toEqual({ ...more, reason: 'More than one row matches “Fern”.' })
   expect(select({ ...list, in: { heading, record: 'T' } }, view)).toEqual({ state: 'not there', anchor: heading })
   expect(select(list, page([]))).toEqual(value([]))
   expect(select(row, page([]))).toEqual({ state: 'not there', anchor: heading })
+  const single = page([node('row', 'Artist', [node('cell', 'Artist')])], ['Artist'])
+  expect(select({ ...list, in: { record: 'Artist' } }, single)).toEqual(value('Artist'))
   expect(select(list, { ...view, tree: [...view.tree, ...view.tree] })).toEqual(more)
   expect(select(list, page([], ['Artist', 'Artist']))).toMatchObject(incomplete)
   expect(select(list, page([], ['Ticket']))).toMatchObject(incomplete)
   expect(select(list, page([node('row', '', [node('cell', 'Kit')])]))).toMatchObject(incomplete)
+})
+
+test('a cell selects a whole row before matching links, terms or a missing control', () => {
+  const first = job('T1', 'Sky', 'Sky', 0)
+  first.children[2]!.children = [node('term', 'Hue'), node('definition', 'Blue')]
+  const view = page([first, job('T10', 'Oak', 'sent', 0)])
+  const link = { as, role: 'link', in: { heading, record: 'T1' } }
+  expect(select(link, view)).toEqual(value('Download'))
+  expect(select({ ...link, all: true }, view)).toEqual(value(['Download']))
+  expect(select({ as, term: 'Hue', in: { record: 'Sky' } }, view)).toEqual(value('Blue'))
+  expect(select({ ...link, role: 'row' }, view)).toEqual(value(first.text))
+  expect(select({ ...link, role: 'button' }, view)).toEqual({ state: 'not there', anchor: 'T1' })
+  expect(select({ ...link, in: { record: 'T' } }, view)).toEqual({
+    ...incomplete, reason: 'No row matches “T”.', placeMissing: true,
+  })
+  for (const reading of [link, { ...link, all: true }, { as, term: 'Hue' }] as const) {
+    expect(select({ ...reading, in: { record: 'Download' } }, view)).toEqual({
+      ...more, reason: 'More than one row matches “Download”.',
+    })
+  }
 })
 
 test('a new key belongs to one matching row, even when an old row changes to match the filter', () => {
@@ -81,6 +103,26 @@ test('a new key belongs to one matching row, even when an old row changes to mat
   expect(linkFor(ready, made, { ...file, file: 'T7' })).toMatchObject(incomplete)
   expect(linkFor({ ...ready, path: '/studio/2/jobs' }, made, file)).toMatchObject(incomplete)
   expect(linkFor(ready, made, { ...file, link: 'Other' })).toMatchObject(incomplete)
+})
+
+test('a click in a row compares all the keys of its table', () => {
+  const other = page([job('T2')])
+  function both(rows: PageNode[]) {
+    return { ...other, tree: [...other.tree, ...page(rows).tree] }
+  }
+  const before = both([job('T7')])
+  const after = both([job('T7'), job('T8')])
+  const copy = { ...click, in: { heading, record: 'T7' } }
+  expect(unkeyed(before, copy)).toBeUndefined()
+  expect(unkeyed(before, { ...click, in: { heading, record: 'T1' } })).toMatchObject({ reason: 'No row matches “T1”.' })
+  expect(unkeyed(before, { ...click, in: { heading, record: as } })).toEqual({
+    ...more, reason: 'More than one row matches “Fern”.',
+  })
+  const made = created(before, after, copy)
+  if ('state' in made) throw new Error(JSON.stringify(made))
+  expect(made.value).toBe('T8')
+  expect(cellFor(after, made, 'Status')).toEqual(value('sent'))
+  expect(linkFor(after, made, file)).toMatchObject({ url: 'http://localhost/prints/T8' })
 })
 
 test('creation needs two complete tables, a stable scope and exactly one new matching key', () => {
