@@ -44,22 +44,24 @@ function interrupted(trace: Trace, recording: Recording): Problem | undefined {
     reason: 'does not start', details: details ?? `The ${stop.build} build could not start (${stop.cause}).`,
     remedy: 'Check the startup logs and try again.',
   }
-  const recordAgain = 'Record the action again on fresh data.'
   const last = steps.at(-1)?.result
-  if (reason === 'does not fit' && last?.outcome === 'not sent') {
-    return { reason, details: details ?? last.because, remedy: recordAgain }
+  // Playing it once more would end the same way, unless the browser failed or the run was stopped.
+  if (last && last.outcome !== 'done' && !failure && reason !== 'stopped' && reason !== 'out of time') return {
+    reason: last.outcome === 'unknown' ? 'effect unknown' : 'does not fit',
+    // Only a case that was played to the end gets a control, so its own steps are right.
+    ...(trace.control ? {
+      details: `The case could not be played ${trace.control}. ${last.because}`,
+      remedy: 'Choose another deciding step, or give a control that can be played to the end.',
+    } : { details: last.because, remedy: 'Record the action again on fresh data.' }),
   }
   if (reason) return { reason, details: details ?? `The attempt ended early (${reason}).`, remedy: 'Repeat the case on fresh data.' }
   if (failure) return {
     reason: 'effect unknown', details: failure.details, remedy: 'Check the failed step and repeat the case on fresh data.',
   }
   for (const { number, result } of steps) {
-    if (result.outcome !== 'done') return {
-      reason: result.outcome === 'unknown' ? 'effect unknown' : 'does not fit', details: result.because,
-      remedy: recordAgain,
-    }
     const status = result.after?.status ?? 0
-    if (status >= 500 || (status >= 400 && result.form?.outcome !== 'refused' && !underTest(trace)) || (result.status ?? 0) >= 500 ||
+    const refused = 'form' in result && result.form?.outcome === 'refused'
+    if (status >= 500 || (status >= 400 && !refused && !underTest(trace)) || (result.status ?? 0) >= 500 ||
       result.after?.empty && result.after.scriptErrors?.length) {
       const where = trace.purpose === 'control' ? 'In the control, step ' : build === 'before' ? 'On the old build, step ' : 'Step '
       return unreadable(where + number + ' ended on an error page.')

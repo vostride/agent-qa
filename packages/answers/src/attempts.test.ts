@@ -204,6 +204,27 @@ test('known absence of an action on the old build differs from an unavailable ba
   expect(result(new Set(['o1', 'o2']))).toMatchObject({ cases: [{ answer: 'broken', old: false, before: [] }] })
 })
 
+test.each([
+  ['does not fit', { outcome: 'not sent', because: 'There is no matching button “Print”.' }],
+  ['effect unknown', { outcome: 'unknown', because: 'An unexpected dialog interrupted the action.' }],
+] as const)('a step that stops a case has to be recorded again, unless it stops only the control, %s', (reason, step) => {
+  const steps: Recording['steps'] = [...order.steps, { do: 'click', as, role: 'button', name: 'Print' }]
+  const stopped = { reason, details: step.because, eligible: false }
+  const wrong = example({ steps })
+  wrong.play('o1', 'before', ['sent'])
+  wrong.play('n1', 'first', [], stopped).steps[2]!.result = step
+  expect(wrong.result()).toMatchObject({ next: [record], cases: [{
+    answer: 'could not check', reason, details: step.because, remedy: 'Record the action again on fresh data.',
+  }] })
+  const dependent = example({ steps })
+  dependent.pair(1, ['sent'])
+  dependent.play('skipped', omit, [], stopped).steps[1]!.result = step
+  expect(dependent.result()).toMatchObject({ next: [record], cases: [{
+    answer: 'could not check', reason, details: 'The case could not be played without the deciding step. ' + step.because,
+    remedy: 'Choose another deciding step, or give a control that can be played to the end.',
+  }] })
+})
+
 test('what the old build cannot show leaves only a failure open, not a promise that holds', () => {
   for (const old of [unavailable, multiple, 'refused'] as const) {
     const { play, result, subject } = example({ checks: [label, count] })
@@ -579,10 +600,11 @@ test.each(['host', 'network', 'worker'] as const)('a %s failure never reproduces
   play('o1', 'before', ['sent'])
   play('o2', 'before', ['sent'])
   play('n1', 'first', [], { failures: [{ kind: 'exit', id: 'exit', details: 'Ended.', lastLines: [] }] })
-  play('n2', 'again', [], { failures: [{ kind, id: 'other', details: 'Unavailable.' }] })
+  play('n2', 'again', [], { reason: 'effect unknown', details: 'Unavailable.', failures: [{ kind, id: 'other', details: 'Unavailable.' }] })
+    .steps[1]!.result = { outcome: 'unknown', because: 'The step ended without a confirmed result.' }
   expect(result()).toMatchObject({ cases: [{
     answer: 'could not check', tried: 1, failed: 1, reason: kind === 'network' ? 'needs internet' : 'effect unknown',
-    details: 'Unavailable.',
+    details: 'Unavailable.', remedy: expect.stringMatching(/repeat the case/i),
   }] })
 })
 
