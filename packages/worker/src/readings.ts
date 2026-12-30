@@ -88,7 +88,7 @@ export function targets(page: Look, reading: Role, below = !!reading.all): PageN
   const problem = pageProblem(page, reading.path, message)
   if (problem) return problem
   if ((!found.length || reading.all) && ['row', 'cell', 'rowheader', 'columnheader', 'gridcell'].includes(reading.role)) {
-    const issue = rowProblem(page, reading.in)
+    const issue = rowProblem(page, reading.in, found.length > 0)
     if (issue) return issue
   }
   if (!found.length) {

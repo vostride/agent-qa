@@ -79,7 +79,7 @@ function tableRows(node: PageNode) {
 const noTable = unread('No table was found in this part of the page.')
 
 // A role search may span several tables and does not require a particular set of columns.
-export function rowProblem(page: Look, scope?: Columns['in']) {
+export function rowProblem(page: Look, scope: Columns['in'], hasMatch: boolean) {
   const { heading, record } = scope ?? {}
   const parent = record && nodes(page.tree).some(node =>
     node.role === 'heading' && (!heading || node.name === heading) && node.headings.includes(record))
@@ -88,7 +88,8 @@ export function rowProblem(page: Look, scope?: Columns['in']) {
     if (!['table', 'grid', 'treegrid'].includes(node.role) || !inScope(node, heading, parent ? record : undefined, true)) continue
     const { problem } = tableRows(node)
     if (problem) return problem
-    found = true
+    // A subsection can supply a match, but can't prove the requested table has loaded.
+    if (hasMatch || !heading || node.headings.at(-1) === heading) found = true
   }
   if (!found) return noTable
 }
