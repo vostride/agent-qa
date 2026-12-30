@@ -116,10 +116,11 @@ export function handleTool(options: Options) {
     }
   }
 
-  async function close() {
+  async function close(interrupted: boolean) {
     closed = true
-    await visit.close(options.signal, true)
+    await visit.close(options.signal, interrupted)
   }
 
-  return Object.assign(answer, { submitted, close, [Symbol.asyncDispose]: close })
+  // Call close once the session has finished. Without it an open visit counts as cut off.
+  return Object.assign(answer, { submitted, close: () => close(false), [Symbol.asyncDispose]: () => close(true) })
 }

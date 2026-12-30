@@ -74,7 +74,8 @@ function study(check: Check, data: ReturnType<typeof trials>, subject: RecordedC
   const intermittentCrash = !crash && original.length > 0 && before.some(t => t.crash)
   const need = full || intermittentCrash || inconsistent(valid) || inconsistent(original) ? 5 : failures.length ? 2 : 1
   const incomplete = fresh.find(obstacle)
-  const issue = incomplete ? obstacle(incomplete) : before.values().map(obstacle).find(Boolean)
+  // What holds needs no comparison. Whether a failure is new does.
+  const issue = incomplete ? obstacle(incomplete) : failures.length ? before.values().map(obstacle).find(Boolean) : undefined
   return { source, check, crash, issue, incomplete, seen, need, original, failures }
 }
 
@@ -132,7 +133,7 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
       return pending(unsettled(failed ? 'The failure needs another comparison.' : 'The comparison is unfinished.', pairs))
     }
     if (original.some(t => t.crash && !failures.some(f => matched(check, f, t))) ||
-      (!paired && data.before.some(t => t.crash))) {
+      (failed && !paired && data.before.some(t => t.crash))) {
       return pending(unsettled('The original build stopped before a comparable result.', []))
     }
     if (failed >= 2 && paired) {
@@ -151,7 +152,7 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
       const id = incomplete && evidence(check, incomplete)
       return pending(retry(issue), id ? [...restsOn, id] : restsOn)
     }
-    if (!paired) return pending(unsettled('The case still needs matched attempts on both builds.', []))
+    if (!tried || failed && !paired) return pending(unsettled('The case still needs matched attempts on both builds.', []))
     if (failed) return pending(unsettled('The failure happened only once.', [{ ask: 'another recording' }],
       'Record all the conditions needed to reproduce it.'))
     if (discrepancy) {

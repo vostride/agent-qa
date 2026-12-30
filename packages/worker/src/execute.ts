@@ -232,10 +232,10 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
       const before = makes && await who.look(tab)
       const reply = await act(who, action)
       result = reply.result
-      // A missing control can be new. A missing heading, a cover or an incomplete page proves nothing.
-      if (build === 'before' && result.outcome === 'not sent' && !result.changed && reply.view && 'role' in action && action.in) {
-        const found = targets(reply.view, action)
-        if (!Array.isArray(found) && found.state === 'not there') result.absentUnder = found.anchor
+      // A missing control or option can be new. A missing heading, a cover or an incomplete page proves nothing.
+      if (result.outcome === 'not sent' && 'role' in action) {
+        const found = build === 'before' && !result.changed && reply.view ? targets(reply.view, action) : undefined
+        if (!Array.isArray(found)) result.absentUnder = found?.state === 'not there' ? found.anchor : undefined
       }
       if (before && action.do === 'click' && result.outcome === 'done') {
         const made = reply.view ? created(before, reply.view, action) : unread('The table could not be read after the click.')

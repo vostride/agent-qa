@@ -759,9 +759,12 @@ test('an option inserted before dispatch cannot take the place of the requested 
   await using client = await person(browser, app.settings)
   await client.open('/')
   const choose = { as, do: 'choose', role: 'combobox', name: 'Edition' } as const
-  for (const option of ['First', 'edition', 'Third printing']) {
-    expect((await act(client, { ...choose, option })).result.outcome).toBe('not sent')
+  for (const option of ['First', 'edition']) {
+    const { result } = await act(client, { ...choose, option })
+    expect(result.outcome).toBe('not sent')
+    expect(result).not.toHaveProperty('absentUnder')
   }
+  expect((await act(client, { ...choose, option: 'Third printing' })).result).toMatchObject({ outcome: 'not sent', absentUnder: 'Edition' })
 
   const page = await pageFor(client)
   await using field = await page.getByRole('combobox').elementHandle()

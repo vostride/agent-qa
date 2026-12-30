@@ -200,6 +200,31 @@ test('known absence of an action on the old build differs from an unavailable ba
   expect(result(new Set(['o1', 'o2']))).toMatchObject({ cases: [{ answer: 'broken', old: false, before: [] }] })
 })
 
+test('what the old build cannot show leaves only a failure open, not a promise that holds', () => {
+  for (const old of [unavailable, multiple, 'refused'] as const) {
+    const { play, result } = example({ checks: [label, count] })
+    const trace = play('o1', 'before', old === 'refused' ? [] : [old, old])
+    if (old === 'refused') {
+      trace.steps[1]!.result = { outcome: 'not sent', because: 'No Send button.' }
+      trace.reason = 'does not fit'
+    }
+    play('n1', 'first', ['sent', '5'])
+    play('skipped', omit, ['waiting', '5'])
+    expect(result()).toMatchObject({ next: [record], cases: [
+      { check: 'label', answer: 'works', tried: 1, before: [] },
+      { check: 'count', answer: 'could not check', failed: 1, tried: 1 },
+    ] })
+  }
+})
+
+test('a promise can hold where the old build crashed', () => {
+  const { play, result } = example()
+  play('o1', 'before', [], { failures: [{ id: 'exit', kind: 'exit', step: 2, details: 'It ended.', lastLines: [] }] })
+  play('n1', 'first', ['sent'])
+  play('skipped', omit, ['waiting'])
+  expect(result()).toMatchObject({ next: [], cases: [{ answer: 'works', tried: 1, before: [] }] })
+})
+
 test('a new session failure needs independent proof, a known failure of the same check still counts', () => {
   const { pair, previous, subject, result, run } = example()
   subject.expectation.writtenBy = 'session'

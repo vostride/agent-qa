@@ -37,6 +37,7 @@ createServer((request, reply) => {
   reply.end('<!doctype html><html lang="en"><title>Parcels</title><main><h1>Parcels</h1>' +
     '<p style="color:#bbb">Address</p><p style="color:' + colour + '">Opening hours</p>' +
     label + '<p id="label" role="status" style="color:#bbb"></p>' +
+    '<label>Courier <select><option>Van</option>' + (changed ? '<option>Bike</option>' : '') + '</select></label>' +
     '<form method="post" action="/pack"><button>Pack coat</button></form>' +
     '<button onclick="sessionStorage.printed=1; showCopy()">Print</button>' +
     '<table><thead><tr><th>Job</th><th>Receipt</th><th>Copy</th></tr></thead>' +
@@ -312,4 +313,33 @@ test('a missing old control needs a readable surrounding section to establish th
   expect(report).not.toContain('“Address”')
   const gaps = run.gaps.filter(g => g.reason === 'cannot be read')
   expect(new Set(gaps.flatMap(g => g.untried))).toEqual(new Set(['Accessibility on /unavailable as visitor']))
+})
+
+test('an option that only the new build offers is new where the old page shows the other options', async () => {
+  await using app = await parcels()
+  const request = 'A parcel can go by bike, and the label says so.'
+  const courier = { as, role: 'combobox', name: 'Courier' } as const
+  function bike(id: string, path: string, check: object): Asked['cases'][number] {
+    return {
+      expectation: { version: 1, id, says: request, sources: [{ from: 'request', words: request }] },
+      recording: {
+        version: 1, expectation: id, ifBroken: 'The label never mentions the bike',
+        steps: [open(path), { ...courier, do: 'choose', option: 'Bike', deciding: true }],
+        readings: { chosen: courier, label: { as, role: 'status' } }, checks: [{ id, ...check } as Recording['checks'][number]],
+      },
+    }
+  }
+  const label = { reading: 'label', says: 'Bike' }
+  const { run } = await app.check({ request, cases: [
+    bike('new', '/', label), bike('other', '/unavailable', label),
+    bike('chosen', '/unavailable', { reading: 'chosen', equals: 'Bike' }),
+  ] })
+  expect(run.cases).toMatchObject([
+    { answer: 'broken', failed: 2, old: false },
+    { answer: 'could not check', reason: 'does not fit' },
+    { answer: 'works', control: 'without the deciding step', before: [] },
+  ])
+  const originals = run.attempts.filter(t => t.purpose === 'before').map(t => t.steps.at(-1)?.result)
+  expect(originals[0]).toMatchObject({ outcome: 'not sent', absentUnder: 'Courier' })
+  expect(originals.at(-1)).not.toHaveProperty('absentUnder')
 })

@@ -698,12 +698,26 @@ test('a disconnected visit keeps the write, the named result and the untried rem
   accepted(await call(tool, 'act', { steps: [recording.steps[0], wait] }))
   const reading = await call(tool, 'read', { readings: { sent: recording.readings.sent, total: recording.readings.total } })
   expect(reading).toMatchObject({ refused: expect.stringContaining('Reserved') })
-  await tool.close()
+  await tool[Symbol.asyncDispose]()
   expect(await call(tool, 'act', { steps: [recording.steps[0]] })).toHaveProperty('refused')
   expect(options.assessVisit).toHaveBeenCalledOnce()
   const loaded = await options.finish()
   expect(loaded.attempts[0]).toMatchObject({ reason: 'not settled', eligible: false, steps: [{}, {}] })
   expect(loaded.gaps).toMatchObject([{ reason: 'not settled' }])
+})
+
+test('a session that finishes can leave its last visit open', async () => {
+  await using options = await library()
+  await using tool = handleTool(options)
+  accepted(await call(tool, 'promises', list))
+  accepted(await call(tool, 'begin', { build: 'after' }))
+  accepted(await call(tool, 'act', { steps: [recording.steps[0]] }))
+  await tool.close()
+  expect(options.assessVisit).toHaveBeenCalledOnce()
+  const loaded = await options.finish()
+  expect(loaded.attempts).toMatchObject([{ eligible: false, steps: [{}] }])
+  expect(loaded.attempts[0]).not.toHaveProperty('reason')
+  expect(loaded.gaps).toEqual([])
 })
 
 test('an old response and a setup reading after the update cannot stand in for the new result', async () => {

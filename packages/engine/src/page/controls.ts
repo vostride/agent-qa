@@ -119,7 +119,7 @@ export function obstruction(element: Element) {
 export function optionFor(element: Element, option: string) {
   if (!(element instanceof HTMLSelectElement)) return { because: 'This control is not a list of options.' }
   const choices = Array.from(element.options).filter(o => o.label === option || o.value === option)
-  if (!choices.length) return { because: 'No option matches “' + option + '”.' }
+  if (!choices.length) return { because: 'No option matches “' + option + '”.', missing: true }
   if (choices.length !== 1) return { because: 'More than one option matches “' + option + '”.' }
   const choice = choices[0]!
   if (choice.matches(':disabled')) return { because: 'The option is disabled.' }
