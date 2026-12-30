@@ -126,7 +126,10 @@ test('the list is atomic, additive and local to its session, with a retained rea
   expect(await call(tool, 'source', { ...source, file: 'asked.json' })).toHaveProperty('refused')
   expect(await call(tool, 'promises', { entries: [], exclusions: [] })).toHaveProperty('refused')
   const wrong = { ...promise, sources: [{ ...promise.sources[0], words: 'Each reservation' }] }
-  expect(await call(tool, 'promises', { entries: [speed, wrong], exclusions: [] })).toMatchObject({ refused: expect.stringContaining('book') })
+  // Only the wrong entry is named. A session once took the others for saved and never handed them in again.
+  expect(await call(tool, 'promises', { entries: [speed, wrong], exclusions: [] })).toMatchObject({
+    refused: expect.stringMatching(/^Nothing from this list was saved\..* leave no entry out\.\nbook, “Each reservation”/),
+  })
   expect(saved.expectations).toEqual([])
   expect(await call(tool, 'begin', { build: 'after' })).toHaveProperty('refused')
   expect(JSON.parse(accepted(await call(tool, 'promises', list)))).toEqual({ book: 'e1' })

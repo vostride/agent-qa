@@ -33,7 +33,8 @@ export function handleTool(options: Options) {
       'List the promises, or give an empty list with irrelevant and explain why in exclusions.')
     const result = await fromSource(() => acceptPromises(registry, {
       entries, exclusions, writtenBy: 'session', observations: visit.pages,
-    }, { expectations: saved.expectations, exclusions: saved.exclusions ?? [] }))
+    }, { expectations: saved.expectations, exclusions: saved.exclusions ?? [] }),
+    'Nothing from this list was saved. Hand in all of it again with the following corrected, and leave no entry out.\n')
     signal.throwIfAborted()
     for (const [i, entry] of result.expectations.entries()) {
       if (entry !== saved.expectations[i]) await run.add({ kind: 'expectation', expectation: entry })

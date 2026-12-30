@@ -17,11 +17,11 @@ export function requireProof(condition: unknown, message: string): asserts condi
   if (!condition) throw new Refusal(message)
 }
 
-export async function fromSource<T>(read: () => Promise<T> | T) {
+export async function fromSource<T>(read: () => Promise<T> | T, intro = '') {
   try {
     return await read()
   } catch (cause) {
-    throw new Refusal((cause as Error).message, { cause })
+    throw new Refusal(intro + (cause as Error).message, { cause })
   }
 }
 
