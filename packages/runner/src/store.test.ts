@@ -89,11 +89,34 @@ test('links between the packages of an app stay links', async () => {
   expect(run.builds.after.hash).not.toBe(run.builds.before.hash)
 })
 
+test('links to missing files survive copying and still count towards the build hash', async () => {
+  await using made = await builds()
+  await symlink('../drafts/start.html', join(made.before, 'pages/latest'))
+  await symlink('pages/latest', join(made.before, 'current'))
+  await symlink('paper.txt', join(made.after, 'paper'))
+  const run = await startRun(made.path, input, made, never)
+  await run.finish(result(run))
+  const kept = join(run.folder, run.builds.before.folder)
+  expect(await readlink(join(kept, 'pages/latest'))).toBe('../drafts/start.html')
+  expect(await readlink(join(kept, 'current'))).toBe('pages/latest')
+  const paper = join(run.folder, run.builds.after.folder, 'paper')
+  expect(await readlink(paper)).toBe('paper.txt')
+  expect((await loadRun(run.folder)).builds).toEqual(run.builds)
+
+  await rm(paper)
+  await symlink('other.txt', paper)
+  await expect(loadRun(run.folder)).rejects.toThrow(/saved build has changed: builds\/after/)
+})
+
 test.each([
   ['to another place on this computer', '/etc/hosts'],
   ['out of the folder', '../old/open.sh'],
   ['out of it by a detour', 'pages/up/../old/open.sh'],
-  ['to nothing', 'paper.txt'],
+  ['out of it to a missing file', '../missing'],
+  ['out of it by a detour to a missing file', 'pages/up/../missing'],
+  ['into excluded history', '.git/missing'],
+  ['to itself', 'odd'],
+  ['to itself after a missing directory', 'missing/../odd'],
 ])('a link %s is refused by name before anything is made', async (_name, target) => {
   await using made = await builds()
   await mkdir(join(made.after, 'pages'))

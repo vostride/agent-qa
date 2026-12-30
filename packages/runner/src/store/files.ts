@@ -44,16 +44,39 @@ function inside(folder: string, path: string, runs?: string) {
     !(runs?.startsWith(folder + sep) && (path === runs || path.startsWith(runs + sep)))
 }
 
+// realpath stops at the first missing component. Expand links before each ".."
+// because a link to a parent can make an apparently local path leave the build.
+async function missingInside(folder: string, parent: string, target: string, runs?: string) {
+  const parts = target.split(sep).toReversed()
+  let links = 1
+  while (parts.length) {
+    const next = join(parent, parts.pop()!)
+    if (!inside(folder, next, runs)) return false
+    try {
+      const link = await readlink(next)
+      // A missing component can hide a cycle from realpath.
+      if (isAbsolute(link) || ++links > 40) return false
+      parts.push(...link.split(sep).toReversed())
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException
+      // readlink returns EINVAL for an ordinary file or directory.
+      if (code !== 'ENOENT' && code !== 'EINVAL') return false
+      parent = next
+    }
+  }
+  return true
+}
+
 async function linkTarget(folder: string, path: string, runs?: string) {
   const target = await readlink(path)
   if (!isAbsolute(target) && inside(folder, resolve(dirname(path), target), runs)) {
     try {
       if (inside(folder, await realpath(path), runs)) return target
-    } catch {
-      // A dangling or circular link has no target to keep.
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT' && await missingInside(folder, dirname(path), target, runs)) return target
     }
   }
-  throw new CannotBegin('This link leads out of its build or to nothing, so it cannot be copied: ' + path)
+  throw new CannotBegin('This link leads out of its build or cannot be followed safely: ' + path)
 }
 
 export async function list(folder: string, runs?: string, signal?: AbortSignal) {
