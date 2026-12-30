@@ -61,6 +61,10 @@ function record(run: Run, recording: Recording) {
   run.recordings.push(recording)
 }
 
+function done(steps: number): Trace['steps'] {
+  return Array.from({ length: steps }, (_, i) => ({ number: i + 1, result: { outcome: 'done' } }))
+}
+
 function observe(run: Run, recording: Recording, check: string, purpose: Trace['purpose'], value: unknown, failing?: string) {
   const id = 'r' + run.readings.length
   const attempt = { id: 'a' + id, purpose, ...(failing && { control: 'on the failing build' as const }) }
@@ -74,7 +78,7 @@ function observe(run: Run, recording: Recording, check: string, purpose: Trace['
   run.readings.push(reading)
   run.attempts.push({
     ...attempt, build, expectation, check, failing, readings: [id],
-    steps: purpose === 'look' ? [] : [{ number: 1, result: { outcome: 'done' } }],
+    steps: purpose === 'look' ? [] : done(recording.steps.length),
   })
   return id
 }
@@ -370,6 +374,57 @@ test('a stop keeps the intermittent failure, the unmeasured promise and the miss
   expect(brief?.untried).toEqual(expect.arrayContaining([message, speed]))
   expect(next.saved.cases[0]).toMatchObject({ answer: 'could not check', reason: 'never failed', failing: { hash: first.builds.after.hash } })
   await third.finish({ ...last, ...next.saved })
+})
+
+test.each(['the same step', 'different steps'])('one crash on both builds at %s keeps controls on the build with the wrong value', async where => {
+  await using app = await panel()
+  const first = await app.start()
+  const initial = result(first)
+  const recording = lamp('porch')
+  recording.steps.unshift({ as: 'visitor', do: 'open', path: '/' })
+  record(initial, recording)
+  initial.cases.push(play(initial, recording, false, 5))
+  confirm(initial, recording)
+  await first.finish({ ...initial, answer: 'broken' })
+
+  await writeFile(join(app.after, 'app.js'), 'partial\n')
+  const second = await app.start({ earlier: 'runs/1' })
+  const repair = await restore(second, signal)
+  const partial = { ...result(second), ...repair.saved }
+  for (const build of ['after', 'before'] as const) {
+    const step = build === 'before' && where === 'different steps' ? 1 : 2
+    partial.attempts.push({
+      id: build, purpose: build === 'after' ? 'first' : 'before', build, expectation: 'porch', check: 'porch',
+      steps: done(step), readings: [],
+      failures: [{ id: 'busy-' + build, kind: 'response', step, status: 503, place: '/lamps/porch', details: 'Busy' }],
+    })
+    for (let i = 0; i < 4; i++) observe(partial, recording, 'porch', build === 'after' ? 'again' : 'before', true)
+  }
+  await replaySaved(repair, async input => assess(input, partial).cases)
+  expect(partial.cases).toMatchObject([{ answer: 'could not check', old: where === 'the same step', failed: 1, tried: 5 }])
+  await second.finish(partial)
+
+  await writeFile(join(app.after, 'app.js'), 'fixed\n')
+  const third = await app.start({ earlier: 'runs/2' })
+  const next = await restore(third, signal)
+  const last = { ...result(third), ...next.saved }
+  const hash = first.builds.after.hash
+  await replaySaved(next, async input => {
+    play(last, recording, true)
+    for (const trial of assess(input, last).next) {
+      if ('purpose' in trial && trial.purpose === 'control' && trial.failing) {
+        observe(last, recording, 'porch', 'control', trial.failing !== hash, trial.failing)
+      }
+    }
+    return assess(input, last).cases
+  })
+  const saved = await third.finish(last)
+  const controls = saved.attempts.filter(t => t.purpose === 'control')
+  expect(controls.map(t => t.failing)).toEqual(Array.from({ length: 5 }, () => hash))
+  expect(saved.cases).toMatchObject([{
+    answer: 'works', previous: { actual: false, failed: 2, tried: 5, failing: hash, confirmation: { run: '1' } },
+  }])
+  expect(render(saved)).toContain('In an earlier run it was false, now true')
 })
 
 test.each(['stopped', 'broken'])('one failure in five needs five controls after a %s run', async answer => {

@@ -90,7 +90,9 @@ function repair(item: Case, trial: Proof | undefined, check: Check | undefined, 
       now = rows(current.length)
     }
   }
-  return [['', `${fixed ? 'With the bug' : `In run ${prior.run} it was`} ${then}, now ${now}`]]
+  // An unfinished check can carry its value from a run before the last one.
+  const earlier = prior.answer === 'could not check' && prior.failing ? 'In an earlier run it was' : `In run ${prior.run} it was`
+  return [['', `${fixed ? 'With the bug' : earlier} ${then}, now ${now}`]]
 }
 
 // References, rather than array positions, tie the report to the attempt that produced each file.

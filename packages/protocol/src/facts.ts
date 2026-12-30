@@ -219,7 +219,14 @@ export const Run = run.superRefine(checkReferences)
 // A single failure among passes is not a verdict. A repair still needs
 // the build that showed it to test whether the recording is reliable.
 export function failingBuild(run: Run, item: Case) {
-  if (item.answer === 'could not check' && item.failed === 1 && item.tried! > 1) return run.builds.after
+  if (item.answer === 'could not check' && item.failed === 1 && item.tried! > 1) {
+    const crashed = (id: string) => !run.readings.some(r => r.id === id)
+    // A crash on both builds, even at different steps, interrupted the check without reproducing the
+    // earlier wrong value. The counted failure comes first, even if an unreadable retry follows.
+    const sharedCrash = crashed(item.restsOn[0]!) && item.before?.some(crashed)
+    if (sharedCrash && item.failing && !item.previous?.crash) return item.failing
+    return run.builds.after
+  }
   return item.failing
 }
 
