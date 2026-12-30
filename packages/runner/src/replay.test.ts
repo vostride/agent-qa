@@ -251,7 +251,11 @@ test('a covered action stops there, while an absent download is a repeatable fai
   })
   const { run } = await app.check({ cases: [locked, missing] })
   expect(run.cases).toMatchObject([
-    { answer: 'could not check', reason: 'does not fit' }, { answer: 'broken', tried: 2, failed: 2 },
+    {
+      answer: 'could not check', reason: 'does not fit', remedy: 'Record the action again on fresh data.',
+      next: [{ ask: 'another recording' }],
+    },
+    { answer: 'broken', tried: 2, failed: 2 },
   ])
   const first = run.attempts.find(t => t.check === 'pack')!
   expect(first.steps).toHaveLength(2)
@@ -318,6 +322,7 @@ test('a missing old control needs a readable surrounding section to establish th
   expect(original('number')).toMatchObject({ outcome: 'not sent', absentUnder: 'Parcels' })
   expect(original('other')).not.toHaveProperty('absentUnder')
   expect(report).toContain('There is no matching button “Label”')
+  expect(report).toContain('You can    Record the action again on fresh data.')
   expect(run.errors).toHaveLength(1)
   expect(report).toContain('Text is too pale — “Printing”')
   expect(report).not.toContain('“Address”')

@@ -44,6 +44,11 @@ function interrupted(trace: Trace, recording: Recording): Problem | undefined {
     reason: 'does not start', details: details ?? `The ${stop.build} build could not start (${stop.cause}).`,
     remedy: 'Check the startup logs and try again.',
   }
+  const recordAgain = 'Record the action again on fresh data.'
+  const last = steps.at(-1)?.result
+  if (reason === 'does not fit' && last?.outcome === 'not sent') {
+    return { reason, details: details ?? last.because, remedy: recordAgain }
+  }
   if (reason) return { reason, details: details ?? `The attempt ended early (${reason}).`, remedy: 'Repeat the case on fresh data.' }
   if (failure) return {
     reason: 'effect unknown', details: failure.details, remedy: 'Check the failed step and repeat the case on fresh data.',
@@ -51,7 +56,7 @@ function interrupted(trace: Trace, recording: Recording): Problem | undefined {
   for (const { number, result } of steps) {
     if (result.outcome !== 'done') return {
       reason: result.outcome === 'unknown' ? 'effect unknown' : 'does not fit', details: result.because,
-      remedy: 'Record the action again on fresh data.',
+      remedy: recordAgain,
     }
     const status = result.after?.status ?? 0
     if (status >= 500 || (status >= 400 && result.form?.outcome !== 'refused' && !underTest(trace)) || (result.status ?? 0) >= 500 ||
