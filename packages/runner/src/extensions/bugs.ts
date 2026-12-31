@@ -1,7 +1,9 @@
+import { hash } from 'node:crypto'
 import { compare } from '@vostride/answers/compare'
 import { crashed } from '@vostride/protocol/crashes'
 import { knownFailure, originalCheck, type Case, type Run, type Scan, type Violation } from '@vostride/protocol/facts'
 import { scans } from '@vostride/protocol/scans'
+import { publicRecording } from '../inputs.ts'
 import { evidence, type Detail, type Proof } from '../report/evidence.ts'
 import { markdown } from '../report/markdown.ts'
 import { words } from '../sources.ts'
@@ -42,10 +44,11 @@ function start(run: Run): Finding[] {
 function behavior(run: Run, { details, proofs }: Report) {
   const promises = new Map(run.expectations.map(e => [e.id, e]))
   const original = originalCheck(run.recordings)
-  const earlier = new Map<Subject, NonNullable<Case['previous']>>()
   const checks = new Map(run.recordings.flatMap(recording => recording.checks.map(check => [check.id, { recording, check }] as const)))
   const before = run.builds.before.hash
   const after = run.builds.after.hash
+  // A crash that came only sometimes beside a wrong value stays open in a case of its own.
+  const crashing = new Set(run.cases.flatMap(({ previous }) => previous?.check ? [original(previous.check)] : []))
 
   function subject(item: Case, { trace, reading, failure }: Proof, builds: Pick<Subject, 'good' | 'bad'>): Subject {
     const promise = promises.get(item.expectation)!
@@ -60,6 +63,9 @@ function behavior(run: Run, { details, proofs }: Report) {
     const file = reading && read && 'file' in read ? read.link : undefined
     const pointer = read && 'pointer' in read ? read.pointer : undefined
     const scope = read && 'in' in read ? read.in : undefined
+    const saved = checks.get(original(check!.id))!
+    const { steps, control } = saved.recording
+    const inputs = control && 'step' in control ? [...steps, control.step] : steps
     return {
       quotation: quotes.length ? quotes : [words(promise.says)],
       place: JSON.stringify([page(address), file]),
@@ -68,8 +74,10 @@ function behavior(run: Run, { details, proofs }: Report) {
         JSON.stringify([failure?.kind, failure?.kind === 'response' && failure.status]),
       person: reading?.person ?? read?.as ?? promise.as ?? '',
       action: JSON.stringify({ ...action, path: action && 'path' in action && page(action.path) }, ['do', 'method', 'path', 'role', 'name']),
-      check: JSON.stringify([item.expectation, check && original(check.id)]),
-      run: run.id, ...builds,
+      // A replay can reveal a field that was hidden before. Compare each visible input separately.
+      check: hash('sha256', JSON.stringify([saved.check.id, publicRecording(saved.recording, [], {})])),
+      typed: inputs.filter(step => step.do === 'type').map(step => step.text === '[private]' ? null : hash('sha256', step.text)),
+      ...builds,
     }
   }
 
@@ -84,25 +92,26 @@ function behavior(run: Run, { details, proofs }: Report) {
     return groups.values().map(group => {
       const first = group[0]!
       const crash = crashed(run, first)
-      const marks = group.map(item => {
-        const mark = subject(item, proofs.get(item.restsOn[0]!)!, { good: item.old ? undefined : before, bad })
-        if (item.previous && knownFailure(item.previous) && !!item.previous.crash === crash) earlier.set(mark, item.previous)
-        return mark
-      })
+      const marks = group.map(item => subject(item, proofs.get(item.restsOn[0]!)!, { good: item.old ? undefined : before, bad }))
       return finding({ kind: 'behavior', crash, checks: marks }, first.title, group.flatMap(lines))
     }).toArray()
   }
 
   // A case that holds now proves a fix if it failed in the earlier run or on the old build.
-  function repaired(item: Extract<Case, { answer: 'works' }>): Behavior[] {
+  // Each list is good for one bug.
+  function repaired(item: Extract<Case, { answer: 'works' }>): Behavior[][] {
     const { recording, check } = checks.get(item.check!)!
     const { previous } = item
     if (previous && knownFailure(previous)) {
       // The control can appear first, and can be the only wrong value in the run.
       const trial = item.restsOn.map(id => proofs.get(id)!).find(p => p.trace.purpose === 'first' || p.trace.purpose === 'again')!
       const mark = subject(item, trial, { good: after, bad: previous.failing! })
-      earlier.set(mark, previous)
-      return [{ kind: 'behavior', crash: !!previous.crash, checks: [mark] }]
+      const crash = !!previous.crash
+      const held: Behavior[][] = [[{ kind: 'behavior', crash, checks: [mark] }]]
+      // Half a fix can turn a crash into a wrong value. Both are gone once this recording holds,
+      // but without the sentence it says nothing about others.
+      if (!crashing.has(original(item.check!))) held.push([{ kind: 'behavior', crash: !crash, checks: [{ ...mark, quotation: [] }] }])
+      return held
     }
     const failed = (item.before ?? []).map(id => proofs.get(id)!).filter(({ reading }) => reading && compare(check, reading).result === 'fail')
     // The case leaves out the attempts in which the old build crashed, because there was nothing to compare.
@@ -111,18 +120,18 @@ function behavior(run: Run, { details, proofs }: Report) {
       const failure = trace.failures?.find(f => ['response', 'empty page', 'no response', 'exit'].includes(f.kind))
       if (failure || trace.stop?.cause === 'app') failed.push({ trace, failure })
     }
-    return failed.map(proof => ({ kind: 'behavior', crash: !proof.reading, checks: [subject(item, proof, { good: after, bad: before })] }))
+    return [failed.map(proof => ({ kind: 'behavior', crash: !proof.reading, checks: [subject(item, proof, { good: after, bad: before })] }))]
   }
   function fixes(known: KnownBug[]) {
     const pending = known.flatMap(({ identity }) => identity.kind === 'behavior'
       ? identity.checks.map(check => ({ ...identity, checks: [check] })) : [])
-    const attempts = pending.length ? run.cases.filter(item => item.answer === 'works').map(repaired) : []
-    const proof = (old: Behavior, now: Behavior[]) => Math.max(0, ...now.map(n => matches(n, old, earlier)))
+    const attempts = pending.length ? run.cases.filter(item => item.answer === 'works').flatMap(repaired) : []
+    const proof = (old: Behavior, now: Behavior[]) => Math.max(0, ...now.map(n => matches(n, old)))
     return new Map(pair(pending, attempts, proof).entries().map(([old, now]) => [old.checks[0]!, proof(old, now)]))
   }
   const found = findings(run.cases.filter(item => item.answer === 'broken'), after)
   const old = findings(run.oldBugs.filter(item => item.answer === 'broken'), before)
-  return { found, old, earlier, fixes }
+  return { found, old, fixes }
 }
 
 function accessibility(run: Run, { errors }: Report) {
@@ -160,7 +169,7 @@ export function bugs(run: Run, known: readonly KnownBug[] = []) {
   const settled = cases.fixes(open)
   // An old bug is no new finding, but it can be one that is known already.
   const pairs = pair([...found, ...cases.old], open, (now, { identity }) => {
-    const score = matches(now.identity, identity, cases.earlier)
+    const score = matches(now.identity, identity)
     // A passing replay has first claim too. A different check of the same
     // sentence can break on the same page while this bug is being fixed.
     if (identity.kind === 'behavior' && identity.checks.every(check => (settled.get(check) ?? 0) > score)) return 0

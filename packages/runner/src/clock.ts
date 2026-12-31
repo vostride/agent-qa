@@ -3,6 +3,7 @@ export type Clock = { elapsedMs(): number; signal: AbortSignal }
 const limit = 10 * 60_000
 
 export const elapsedMs = () => performance.now()
+export const epochMs = () => Temporal.Now.instant().epochMilliseconds
 
 export function secondsLeft(clock: Clock) {
   return Math.max(0, (limit - clock.elapsedMs()) / 1000)

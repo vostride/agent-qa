@@ -21,7 +21,7 @@ function valid(value: string) {
   return typeof value === 'string' && !!value.trim() && !/\p{Cc}/u.test(value)
 }
 
-async function location(project?: string) {
+export async function privateHome(project?: string) {
   const home = homedir()
   if (!isAbsolute(home)) throw new Error('Cannot find your home folder.')
   const root = await realpath(home)
@@ -37,7 +37,7 @@ async function location(project?: string) {
     throw new Error('Use a folder you own at ~/.vostride. It cannot be a link.')
   }
   if (info.mode & 0o077) throw new Error('Make ~/.vostride private with chmod 700 ~/.vostride.')
-  return join(folder, 'keys.json')
+  return folder
 }
 
 function same(a: Request, b: Request) {
@@ -96,12 +96,12 @@ export async function readKey(request: Request): Promise<Result> {
 
   let known
   try {
-    known = (await saved(await location())).find(row => same(row, request))
+    known = (await saved(join(await privateHome(), 'keys.json'))).find(row => same(row, request))
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return { problem: unreadable }
   }
   const command = `pnpm extension key ${extension}`
-  if (!known) return { problem: `No key “${key}” for ${shown}. Enter it with ${command}, or in CI set ${variable} to the address and the key.` }
+  if (!known) return { problem: `No key “${key}” for ${shown}. Enter it with ${command}, or in CI set ${variable} to the address and the key. A key from CI cannot open or close tickets.` }
   if (known.origin !== origin) {
     return { problem: `The key “${key}” is for ${address(known.origin).shown}. To approve ${shown}, enter it again with ${command}.` }
   }
@@ -127,7 +127,7 @@ export async function saveKey({ project, extension, key, origin, value }: Saved)
   if (!name(extension) || !name(key)) throw new Error(badName)
   if (!valid(value)) throw new Error('Give a nonempty key on one line.')
   const entry = { project, extension, key, origin: address(origin).origin, value }
-  const path = await location(project)
+  const path = join(await privateHome(project), 'keys.json')
   const next = path + '.part'
   await using file = await reserve(next)
   try {

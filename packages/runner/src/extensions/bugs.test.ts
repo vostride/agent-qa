@@ -24,10 +24,11 @@ function previous(run: Run) {
 
 type Place = { path?: string, as?: string, pointer?: string, send?: Method }
 function room(run: Run, path: string, title: string, {
-  as = 'visitor', pointer = '/chairs', send, after = '1', before = '3', quote = words,
-}: Place & { after?: string, before?: string, quote?: string } = {}) {
+  as = 'visitor', pointer = '/chairs', send, after = '1', before = '3', quote = words, ends = path, typed,
+}: Place & { after?: string, before?: string, quote?: string, ends?: string, typed?: string } = {}) {
   const key = String(run.recordings.length)
   const sent: Step[] = send ? [{ do: 'request', as, method: send, path, deciding: true }] : []
+  if (typed) sent.push({ do: 'open', as, path }, { do: 'type', as, role: 'textbox', name: 'Room', text: typed })
   const steps: Step[] = [...sent, { do: 'request', as, method: 'GET', path, result: 'list' }]
   const subject = { expectation: 'e' + key, check: 'c' + key }
   run.expectations.push({
@@ -48,7 +49,7 @@ function room(run: Run, path: string, title: string, {
       steps: steps.map((_, i) => ({ number: i + 1, result: { outcome: 'done', status: 200 } })),
     })
     run.readings.push({
-      ...subject, id: reading, attempt: { id, purpose }, build, person: as, place: 'GET ' + path, record: 'result list',
+      ...subject, id: reading, attempt: { id, purpose }, build, person: as, place: 'GET ' + ends, record: 'result list',
       field: ['body'], state: 'read', value: JSON.stringify(build === 'after' ? after : before),
     })
   }
@@ -155,7 +156,7 @@ test('a saved check gets its bug before another case with the same words and add
   room(first, '/hall', 'Wrong chairs')
   const next = empty('2')
   next.earlier = 'runs/1'
-  const saved = room(next, '/rooms/hall', 'Still wrong')
+  const saved = room(next, '/hall', 'Wrong chairs', { ends: '/rooms/hall' })
   saved.previous = { answer: 'broken', run: first.id, failing: first.builds.after.hash }
   room(next, '/hall', 'Other chairs')
   next.cases = next.cases.toReversed()
@@ -219,6 +220,78 @@ test('the saved failure is fixed even when a different check of that sentence no
   expect(result.fixed).toEqual(['ticket-0'])
 })
 
+test.each([
+  ['passes', { answer: 'works', failing: '1' }],
+  ['still fails', { answer: 'broken', failing: '2' }],
+  ['fails in another way', { answer: 'broken', failing: '2', crash: true }],
+] as const)('a saved case that holds clears its bug on any page, also if it %s in a check in between', (_, between) => {
+  const first = empty()
+  // A run hides what was typed if one of its attempts could not type it.
+  room(first, '/hall/new', 'The form comes back', { typed: '[private]' })
+  const known = previous(first)
+  const fix = empty('3')
+  fix.earlier = 'runs/2'
+  const saved = room(fix, '/hall/new', 'The form comes back', { typed: 'Hall', ends: '/hall', after: '3' })
+  const failing = between.failing.repeat(64)
+  saved.previous = { ...between, failing, run: '2', failed: 2, tried: 2 }
+  saved.failing = { folder: 'builds/failing/' + failing, hash: failing }
+  expect(bugs(parseRun(JSON.stringify(fix)), known)).toMatchObject({ fixed: ['ticket-0'], untried: [] })
+  // A build that still has the bug can pass by chance.
+  fix.builds.after.hash = first.builds.after.hash
+  expect(bugs(parseRun(JSON.stringify(fix)), known)).toMatchObject({ fixed: [], untried: ['ticket-0'] })
+})
+
+test.each(['type', 'request'])('different inputs to the same %s step can lead to different bugs', kind => {
+  function search(run: Run, name: string, after = '1') {
+    const item = room(run, '/search', 'Wrong count', { typed: name, ends: '/rooms/' + name, after })
+    if (kind === 'request') {
+      run.recordings[0]!.steps[1] = { as: 'visitor', do: 'request', method: 'POST', path: '/search', body: { text: name } }
+    }
+    return item
+  }
+  const first = empty()
+  search(first, 'Hall')
+  const known = previous(first)
+  const other = empty('2')
+  other.builds.after.hash = first.builds.after.hash
+  search(other, 'Loft')
+  expect(bugs(parseRun(JSON.stringify(other)), known).found[0]!.id).toBeUndefined()
+
+  const fix = empty('3')
+  fix.earlier = 'runs/2'
+  const saved = search(fix, 'Loft', '3')
+  const failing = other.builds.after.hash
+  saved.previous = { answer: 'broken', run: '2', failing }
+  saved.failing = { folder: 'builds/failing/' + failing, hash: failing }
+  expect(bugs(parseRun(JSON.stringify(fix), other), known)).toMatchObject({ fixed: [], untried: ['ticket-0'] })
+})
+
+test('a corrected case goes on with the bug of the one that it replaces', () => {
+  const first = empty()
+  room(first, '/hall/new', 'The form comes back')
+  const fix = empty('2')
+  fix.earlier = 'runs/1'
+  room(fix, '/hall/new', 'The form comes back')
+  fix.cases.pop()
+  room(fix, '/hall', 'Wrong count')
+  fix.expectations.pop()
+  fix.recordings[1]!.checks[0]!.replaces = 'c0'
+  const run = parseRun(JSON.stringify(fix).replaceAll('"e1"', '"e0"'))
+  expect(bugs(run, previous(first)).found.map(b => b.id)).toEqual(['ticket-0'])
+})
+
+test('two folders can number the same run and check alike, but a repair only clears what its own case has shown', () => {
+  const other = empty()
+  room(other, '/loft', 'The width is missing', { quote: 'Every room lists its width.' })
+  const fix = empty('2')
+  fix.earlier = 'runs/1'
+  const saved = room(fix, '/hall', 'Wrong count', { after: '3' })
+  const failing = other.builds.after.hash
+  saved.previous = { answer: 'broken', run: '1', failing }
+  saved.failing = { folder: 'builds/failing/' + failing, hash: failing }
+  expect(bugs(parseRun(JSON.stringify(fix)), previous(other))).toMatchObject({ fixed: [], untried: ['ticket-0'] })
+})
+
 test('one successful comparison cannot close two tickets, or a grouped failure with a missing check', () => {
   const first = empty()
   room(first, '/hall', 'Wrong count')
@@ -268,13 +341,24 @@ test('a crash has its own ticket beside the wrong value, even with the same titl
 
   const fix = empty('2')
   fix.earlier = 'runs/1'
-  const checked = room(fix, '/hall', 'Count', { after: '3' })
+  const checked = room(fix, '/hall', title, { after: '3' })
   const failing = run.builds.after.hash
   checked.failing = { folder: 'builds/failing/' + failing, hash: failing }
   checked.previous = { run: '1', answer: 'broken', failing }
+  expect(bugs(parseRun(JSON.stringify(fix)), known)).toMatchObject({ fixed: ['ticket-0', 'ticket-1'], untried: [] })
+  const { recordings } = fix
+  // Another case that ends on the page of the crash has never shown it.
+  fix.recordings = [{ ...recordings[0]!, ifBroken: 'Wrong count' }]
+  const elsewhere = parseRun(JSON.stringify(fix))
+  for (const reading of elsewhere.readings) reading.place = '/hall'
+  expect(bugs(elsewhere, known).untried).toContain('ticket-1')
+  fix.recordings = recordings
+  // A crash that came only sometimes needs more than one passing replay.
+  fix.cases.push({
+    expectation: checked.expectation, answer: 'could not check', reason: 'not settled', details: 'It can come back.', restsOn: [],
+    failing: checked.failing, previous: { ...checked.previous, crash: true, check: checked.check, failed: 2, tried: 4 },
+  })
   expect(bugs(parseRun(JSON.stringify(fix)), known)).toMatchObject({ fixed: ['ticket-0'], untried: ['ticket-1'] })
-  checked.previous.crash = true
-  expect(bugs(parseRun(JSON.stringify(fix)), known)).toMatchObject({ fixed: ['ticket-1'], untried: ['ticket-0'] })
 
   // Without the earlier run only the old build still shows it, and the case has nothing of it to compare.
   const next = empty('3')
