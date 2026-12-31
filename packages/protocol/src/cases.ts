@@ -197,7 +197,7 @@ function variables(
     if (startData && value === undefined) {
       const message = 'Unknown startData entry “' + label + '”'
       if (!report) throw new ReferenceError(message)
-      report(['values'], message)
+      report(['values'], message, `Add “${label}” and its value to recipe.startData.`)
     }
     available.set(key, value ?? '{' + key + '}')
     available.set(key + '.name', label)
@@ -434,8 +434,7 @@ function checkReferences(recipe?: Recipe) {
 
 export const Recording = savedRecording.superRefine(checkReferences())
 
-// Replay reports what is wrong and what to do about it on separate lines, with one in each for everybody who is
-// missing. If it named only the first, somebody would have to run it all again to hear of the next.
+// Report each missing input once so the recipe can be fixed in one go.
 export function recordingProblem(recording: Recording, recipe: Recipe) {
   const checked = savedRecording.safeParse(recording)
   if (!checked.success) return { details: checked.error.issues[0]!.message }

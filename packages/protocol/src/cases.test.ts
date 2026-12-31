@@ -252,11 +252,21 @@ test('a replay names everybody whom the recipe lacks, each of them once', () => 
   })
 })
 
+test('a replay asks for each missing starting value once', () => {
+  const { recipe } = Asked.parse(input)
+  const values = { ...recording.values, copy: recording.values.photo, album: { startData: 'Summer' } }
+  expect(recordingProblem({ ...recording, values }, { ...recipe, startData: {} })).toEqual({
+    details: 'Unknown startData entry “Dunes {raw}”\nUnknown startData entry “Summer”',
+    remedy: 'Add “Dunes {raw}” and its value to recipe.startData.\nAdd “Summer” and its value to recipe.startData.',
+  })
+})
+
 test('a missing starting value does not hide the people in a step and its control', () => {
   const { recipe } = Asked.parse(input)
   const shared = { ...recording, control: { as: { Kai: 'Len' } } }
   const problem = recordingProblem(shared, { ...recipe, people: {}, startData: {} })
   expect(problem?.details).toContain('Dunes {raw}')
+  expect(problem?.remedy).toContain('Add “Dunes {raw}” and its value to recipe.startData.')
   expect(problem?.remedy).toContain('Add “Kai” and their sign-in path to recipe.people.')
   expect(problem?.remedy).toContain('Add “Len” and their sign-in path to recipe.people.')
   expect(() => bindings(shared, {})).toThrow('Dunes {raw}')
@@ -305,7 +315,8 @@ test('IDs and references belong to this input', () => {
   expect(() => Asked.parse({ ...input, recipe: { ...input.recipe, people: { visitor: '/login' } } })).toThrow('visitor')
   expect(() => Asked.parse({ ...asked, recipe: { ...input.recipe, people: {} } }))
     .toThrow('Add “Kai” and their sign-in path to recipe.people.')
-  expect(() => Asked.parse({ ...asked, recipe: { ...input.recipe, startData: {} } })).toThrow('Dunes')
+  expect(() => Asked.parse({ ...asked, recipe: { ...input.recipe, startData: {} } }))
+    .toThrow('Add “Dunes {raw}” and its value to recipe.startData.')
 })
 
 test.each([
