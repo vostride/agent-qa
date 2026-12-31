@@ -190,9 +190,9 @@ export async function search({ restored, setup, clock, announce }: Options) {
   function keepReview(coverage: Coverage) {
     // A fresh reader may miss an earlier omission. Keep it until somebody checks
     // that promise or names the reason why it could not be tried.
-    const prior = saved.coverage?.gaps.filter(gap => !cited(gap, saved.expectations, retried)) ?? []
-    const missing = new Map([...prior, ...coverage.gaps].map(s => [words(s.words), s]))
     const unable = excluded.union(new Set(saved.gaps.flatMap(g => g.expectation ?? [])))
+    const prior = saved.coverage?.gaps.filter(gap => !cited(gap, saved.expectations, retried.union(unable))) ?? []
+    const missing = new Map([...prior, ...coverage.gaps].map(s => [words(s.words), s]))
     const gaps = missing.values().filter(gap => !cited(gap, saved.expectations, unable)).toArray()
     saved.coverage = { ...coverage, gaps }
   }

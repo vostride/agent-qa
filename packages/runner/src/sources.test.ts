@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import type { Proposal, Source } from '@vostride/protocol/cases'
-import { acceptPromises, announcement, sources, unavailable, type Observations } from './sources.ts'
+import { acceptPromises, announcement, cited, sources, unavailable, type Observations } from './sources.ts'
 
 const request = 'Find books by author and language.'
 const change = 'Borrowers can now renew their own loans.'
@@ -380,6 +380,16 @@ test('a new measurement that nobody can take stays open while an unreachable old
   const guess = { ...expectations[0]!, basis: 'idea' as const }
   expect(unavailable(guess, { ...time, reason: 'out of time' })).toEqual({ expectation: 'e1', says: speed, sources: guess.sources, reason: time.details })
   expect(unavailable({ ...guess, loss: true }, time)).toHaveProperty('untried', [speed])
+})
+
+test('promises can cite a missed passage sentence by sentence, but not only a part of it', async () => {
+  await using app = await library()
+  const quote = (...words: string[]): Source => ({ from: 'message', words: words.join(' ') })
+  const entries = [proposal('a', quote(change)), { ...proposal('b', quote(later, speed)), says: speed }]
+  const { expectations } = await acceptPromises(app.registry, { writtenBy: 'session', entries })
+  expect(cited(quote(change, later), expectations, new Set(['e1', 'e2']))).toBe(true)
+  expect(cited(quote(change, later), expectations, new Set(['e1']))).toBe(false)
+  expect(cited(quote(speed, context), expectations, new Set(['e1', 'e2']))).toBe(false)
 })
 
 test('a chain of fixes retains the request, original message, earlier fix and empty last message', async () => {

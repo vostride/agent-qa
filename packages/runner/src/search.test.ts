@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { Source } from '@vostride/protocol/cases'
 import { Event } from '@vostride/protocol/facts'
 import { beforeAll, describe, expect, test, vi } from 'vitest'
 import {
@@ -175,6 +176,20 @@ describe.concurrent('pnpm verify with a search', () => {
     }, { message })
     expect(run).toMatchObject({ answer: 'works', coverage: { gaps: [], covered: [{ expectation: 'e1' }, { expectation: 'e2' }] } })
     expect(exitCode).toBe(0)
+  })
+
+  test('what the last reader misses can be half tried and half out of reach', async () => {
+    await using app = await pantry({}, { note: 'Faster' })
+    const quote = (words: string): Source => ({ from: 'message', words })
+    const [counts, faster] = ['The start page still counts the closed jars.', 'The stock list loads faster.'] as const
+    const message = counts + ' ' + faster
+    const speed = promise('speed', faster, { sources: [quote(faster)] })
+    const reason = { expectation: 'e3', reason: 'cannot measure', details: 'There is no way to measure speed.', remedy: 'Open it on both builds.' }
+    const { run } = await app.verify({
+      search: [list(stock), wholeStock], missed: [{ source: quote(message), until: 'e2' }],
+      rest: [list({ ...count, sources: [quote(counts)] }, speed), counted('e2'), ['cannot', reason]],
+    }, { message })
+    expect(run).toMatchObject({ answer: 'could not check', gaps: [{ expectation: 'e3' }], coverage: { gaps: [] } })
   })
 
   test('what the last reader only notices on its second look is tried as well', async () => {
