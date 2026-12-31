@@ -69,7 +69,7 @@ createServer((request, response) => {
   }
   if (url === '/refresh') {
     response.end('Cached rate')
-    return setTimeout(() => console.error('ENOTFOUND'), 20)
+    return setTimeout(() => console.error('ENOTFOUND'), 100)
   }
   if (url === '/feed') {
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
@@ -371,6 +371,21 @@ test('a network warning stays with its request when that was cut off or began be
     [{ kind: 'network', step: 2, place: '/paused' }],
     [{ kind: 'network', step: 2, place: '/paused' }],
   ])
+})
+
+test('a network warning that comes during the next step stays with the request that was already answered', async () => {
+  await using shared = await setup()
+  const next = async (path: string) => {
+    await using attempt = await openAttempt({ ...shared, ...visit })
+    await attempt.step(request('/refresh'))
+    // As on a busy computer, where a step begins well after the last answer.
+    await scheduler.wait(60)
+    await attempt.step(request(path))
+    return attempt.trace.failures
+  }
+  const [closed, paused] = await Promise.all([next('/closed'), next('/paused')])
+  expect(closed).toMatchObject([{ kind: 'response', step: 2, place: '/closed', status: 503 }])
+  expect(paused).toMatchObject([{ kind: 'network', step: 2, place: '/paused' }])
 })
 
 test('a poll that the app finishes after its page was left does not change the reason for a 503', { timeout: 120_000 }, async () => {

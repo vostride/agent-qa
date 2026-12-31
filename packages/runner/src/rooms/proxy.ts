@@ -164,17 +164,22 @@ export async function connectPeople({ id, address, people, signal }: Options) {
     if (!closing) tunnel = openTunnel(next, port)
   }
 
-  // Requests that overlap print into one log, and a line can arrive a moment after its answer. So whatever is still under way
-  // stays, with all that overlaps it, and warnings count from when the first of them began
+  // The log takes another way out of the container than an answer, and a line can arrive this much later
+  const lineDelay = 250
+  const linesArrived = () => setTimeout(lineDelay, undefined, { signal })
+
+  // Requests that overlap print into one log, and one that was just answered can still print into this action. So these stay,
+  // with all that overlaps them, and warnings count from when the first of them began
   function beginAction() {
-    let since = elapsedMs()
-    for (const { started, ended = since } of [...exchanges].toReversed()) if (ended > since - 50) since = Math.min(since, started)
+    const now = elapsedMs()
+    let since = now
+    for (const { started, ended = now } of [...exchanges].toReversed()) {
+      // Further back 50 ms are enough. With more, each quick poll would bring in the one before it, back to the first
+      if (ended > now - lineDelay || ended > since - 50) since = Math.min(since, started)
+    }
     for (const exchange of exchanges) if (exchange.started < since) exchanges.delete(exchange)
     return since
   }
-
-  // The log takes another way out of the container than an answer, and can arrive a moment later
-  const linesArrived = () => setTimeout(250, undefined, { signal })
 
   // From here on only the runner reaches the app. What is under way may finish first, or it would still print something later
   async function shutOut() {
