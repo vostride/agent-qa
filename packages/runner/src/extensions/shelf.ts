@@ -7,7 +7,7 @@ import { ownership } from '../rooms/owner.ts'
 import { loadExtension } from './load.ts'
 
 type Setup = { before: string, run: string, signal: AbortSignal, say?: (line: string) => void }
-type Known = { problem?: string, code?: string, builtIn?: boolean, settings?: Record<string, string>, offers?: Offers }
+type Known = { problem?: string, code?: string, settings?: Record<string, string>, offers?: Offers }
 
 // What an extension registers and no check calls yet. Nothing of it may be passed over in silence.
 function unsupported({ searches, tracker, events }: Offers) {
@@ -41,7 +41,6 @@ export function openShelf({ before, run, signal, say = () => {} }: Setup) {
     program, image: findNode,
     settings: (name: string) => known.get(name)?.settings ?? {},
     offers: (name: string) => known.get(name)?.offers,
-    builtIn: (name: string) => known.get(name)?.builtIn,
     problem: (name: string) => known.get(name)?.problem,
     // Loads all that the app needs, and names every mistake in them at once.
     async prepare(names: Set<string>) {

@@ -177,7 +177,7 @@ After the action that sends an invitation, compare the full list of recipients. 
 "checks": [{ "id": "only-guest", "reading": "invitations", "equals": [{ "To": "robin@example.org", "Subject": "Welcome" }] }]
 ```
 
-For `mail mails` and `mail links`, add `"with": { "to": "robin@example.org" }`. The first shows the sender, subject and visible text, omitting attachments. The second lists the links in order and shortens likely tokens to `…`. For one full address use `mail link` with `{ "to": "robin@example.org", "mail": "1", "link": "Accept" }`. For a sign-in code use `mail code` with `{ "to": "robin@example.org", "mail": "1", "beside": "Enter this code" }`. Mail numbers start at 1 for the oldest message to that recipient. Use test data, as readings are saved with the run.
+For `mail mails` and `mail links`, add `"with": { "to": "robin@example.org" }`. The first shows the sender, subject and visible text, omitting attachments. The second lists the links in order and shortens likely tokens to `…`. For one full address use `mail link` with `{ "to": "robin@example.org", "mail": "1", "link": "Accept" }`. For a sign-in code use `mail code` with `{ "to": "robin@example.org", "mail": "1", "beside": "Enter this code" }`. If the mail has no such link or code, the reading is empty and the check fails. Mail numbers start at 1 for the oldest message to that recipient. Use test data, as readings are saved with the run.
 
 ## Check a fix
 

@@ -126,8 +126,8 @@ function message(raw: string, to: string[]): Mail {
   }
 }
 
-// A code can occupy a single word, groups of digits or one table cell per digit.
-const code = String.raw`(?:[\dA-Z]{3,5}(?:-[\dA-Z]{3,5}){1,3}|\d{3} \d{3}|\d{4} \d{4}|\d{2}(?:[ -]\d{2}){2,3}|\d(?: \d){3,7}|[\dA-Z]{4,10})`
+// A code is a word with a digit or only capitals. Digits can also come in groups or one per table cell.
+const code = String.raw`(?:\d{3} \d{3}|\d{4} \d{4}|\d{2}(?: \d{2}){2,3}|\d(?: \d){3,7}|(?=[\w-]*\d|[A-Z-]+(?![\w-]))[\dA-Za-z][\w-]{2,}[\dA-Za-z])`
 const codeAfter = new RegExp(String.raw`^[^\p{L}\d]*(${code})(?![\p{L}\d])`, 'u')
 const codeBefore = new RegExp(String.raw`(?<![\p{L}\d])(${code})[^\p{L}\d]*$`, 'u')
 
@@ -158,8 +158,11 @@ function shown(address: string, app: string) {
   })
 }
 
+// Throwing this ends the mailbox, so the attempt stays open for this reason whatever page the app then shows.
+const noTLS = 'The app insists on an encrypted connection to its mail server. This mailbox cannot encrypt mail. Switch it off in the settings of the check, for example with "SMTP_SECURE": "false".'
+
 // SMTP keeps the envelope separate from the message. Only RCPT knows who got a hidden copy.
-function receive(socket: Socket, deliver: (mail: Mail) => void, encrypted: () => void) {
+function receive(socket: Socket, arrived: Mail[]) {
   let to: string[] = []
   let body: string[] | undefined
   let prompts: string[] | undefined
@@ -177,7 +180,7 @@ function receive(socket: Socket, deliver: (mail: Mail) => void, encrypted: () =>
   function answer(line: string) {
     if (body) {
       if (line !== '.') return body.push(line.startsWith('.') ? line.slice(1) : line)
-      deliver(message(body.join('\r\n') + '\r\n', to))
+      arrived.push(message(body.join('\r\n') + '\r\n', to))
       body = undefined
       to = []
       return say('250 Accepted')
@@ -203,9 +206,7 @@ function receive(socket: Socket, deliver: (mail: Mail) => void, encrypted: () =>
         if (!to.length) return say('503 Give a recipient first')
         body = []
         return say('354 End the message with a dot on its own line')
-      case 'STARTTLS':
-        encrypted()
-        return say('502 This mailbox does not support TLS')
+      case 'STARTTLS': throw new Error(noTLS)
       case 'QUIT': return socket.end('221 Goodbye\r\n')
       case 'HELO': case 'NOOP': return say('250 OK')
       default: return say('502 Unknown command')
@@ -215,10 +216,7 @@ function receive(socket: Socket, deliver: (mail: Mail) => void, encrypted: () =>
   // A client may disconnect halfway through DATA. Only the final dot commits a message.
   socket.on('error', () => {})
   socket.setEncoding('latin1').on('data', (chunk: string) => {
-    if (!body && !rest && chunk.startsWith('\x16')) {
-      encrypted()
-      return socket.destroy()
-    }
+    if (!body && !rest && chunk.startsWith('\x16')) throw new Error(noTLS)
     const lines = (rest + chunk).split('\n')
     rest = lines.pop()!
     for (const line of lines) {
@@ -231,25 +229,13 @@ function receive(socket: Socket, deliver: (mail: Mail) => void, encrypted: () =>
 
 export default function (vostride: ExtensionAPI) {
   const arrived: Mail[] = []
-  let needsTLS = false
 
-  function deliver(mail: Mail) {
-    arrived.push(mail)
-    needsTLS = false
-  }
-
-  vostride.on('test_start', ({ port }) =>
-    createServer(socket => receive(socket, deliver, () => { needsTLS = true })).listen(port))
-
-  function all() {
-    if (needsTLS) throw new Error('The app insists on an encrypted connection to its mail server. This mailbox cannot encrypt mail. Switch it off in the settings of the check, for example with "SMTP_SECURE": "false".')
-    return arrived
-  }
+  vostride.on('test_start', ({ port }) => createServer(socket => receive(socket, arrived)).listen(port))
 
   function mailsTo(person: string) {
     if (!email.test(person)) throw new Error(`“${person}” is not a mail address. Use just the address, such as robin@example.org.`)
     const recipient = person.toLowerCase()
-    return all().filter(({ to }) => to.includes(recipient))
+    return arrived.filter(({ to }) => to.includes(recipient))
   }
 
   function mailTo(person: string, number: string) {
@@ -262,7 +248,7 @@ export default function (vostride: ExtensionAPI) {
 
   vostride.registerReading('sent', {
     description: 'Every recipient and subject, including hidden copies, one row per recipient in delivery order. Compare the whole list to catch extra recipients.',
-    execute: () => all().flatMap(({ to, subject }) => to.map(person => ({ To: person, Subject: subject }))),
+    execute: () => arrived.flatMap(({ to, subject }) => to.map(person => ({ To: person, Subject: subject }))),
   })
 
   vostride.registerReading('mails', {
@@ -279,7 +265,7 @@ export default function (vostride: ExtensionAPI) {
   })
 
   vostride.registerReading('link', {
-    description: 'The full address of one link to open. Returns null until the mail arrives. Use “links” to see the choices.',
+    description: 'The full address of one link to open. Returns null if the mail or the link isn’t there. Use “links” to see the choices.',
     parameters: { ...one, link: 'The exact words on the link or the start of its address, such as /accept' },
     execute({ to, mail, link }, { app }) {
       if (!link.trim()) throw new Error('Give the link text or the beginning of its address.')
@@ -287,17 +273,18 @@ export default function (vostride: ExtensionAPI) {
       if (!chosen) return null
       const found = new Set(chosen.links.filter(({ words, address }) =>
         words === link || address.startsWith(link) || placeOf(address, app.url).startsWith(link)).map(({ address }) => address))
-      if (found.size !== 1) {
-        const others = chosen.links.map(({ words }) => `“${words}”`).join(', ') || 'none'
-        throw new Error(`The mail “${chosen.subject}” has ${found.size ? `${found.size} different links` : 'no link'} matching “${link}”. Its links are ${others}. Give the exact words or the start of just one address.`)
+      if (found.size > 1) {
+        const all = chosen.links.map(({ words }) => `“${words}”`).join(', ')
+        throw new Error(`The mail “${chosen.subject}” has ${found.size} different links matching “${link}”. Its links are ${all}. Give the exact words or the start of just one address.`)
       }
       const [address] = found
-      return URL.canParse(address!) ? address! : placeOf(address!, app.url)
+      if (!address) return null
+      return URL.canParse(address) ? address : placeOf(address, app.url)
     },
   })
 
   vostride.registerReading('code', {
-    description: 'One sign-in code from the subject or visible text, without spaces. Returns null until the mail arrives.',
+    description: 'One sign-in code from the subject or visible text, without spaces. Returns null if the mail or the code isn’t there.',
     parameters: { ...one, beside: 'Words immediately before or after the code, such as Enter this code' },
     execute({ to, mail, beside }) {
       const words = clean(beside)
@@ -305,10 +292,8 @@ export default function (vostride: ExtensionAPI) {
       const chosen = mailTo(to, mail)
       if (!chosen) return null
       const found = new Set([chosen.subject, chosen.lines].flatMap(text => codesBeside(text, words)))
-      if (found.size !== 1) {
-        throw new Error(`The mail “${chosen.subject}” has ${found.size ? `${found.size} different codes` : 'no code'} beside “${words}”. Give the words immediately beside just one code.`)
-      }
-      return [...found][0]!
+      if (found.size > 1) throw new Error(`The mail “${chosen.subject}” has ${found.size} different codes beside “${words}”. Give the words immediately beside just one code.`)
+      return [...found][0] ?? null
     },
   })
 }

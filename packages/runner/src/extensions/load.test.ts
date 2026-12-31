@@ -50,7 +50,7 @@ test('an extension lists all that it offers with descriptions, and nothing of it
       }`,
   })
   expect(await desk.load('loans')).toEqual({
-    code: expect.stringContaining('main room'), hash: expect.stringMatching(/^[\da-f]{64}$/), builtIn: false,
+    code: expect.stringContaining('main room'), hash: expect.stringMatching(/^[\da-f]{64}$/),
     settings: { desk: 'http://desk.internal:8080/api', note: '' },
     offers: {
       readings: { overdue: { description: 'Every loan that is late, the oldest first.', parameters: { reader: 'The name of the reader' } } },

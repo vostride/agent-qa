@@ -82,7 +82,10 @@ test('a visit can run a step once and read its rows across a restart without a p
   expect(await docker(['ps', '--all', '--quiet', '--filter', 'label=vostride.run=' + run.folder])).toBe('')
 })
 
-test('the mailbox explains a TLS failure even when the app returns 500 before the first reading', async () => {
+test.each([
+  ['from the first byte', '\x16\x03\x01'],
+  ['with STARTTLS', 'EHLO store\r\nSTARTTLS\r\nQUIT\r\n'],
+])('the mailbox explains a refused encryption %s even if the app answers with a page of its own', async (_, opening) => {
   await using room = await openVisit({
     environment: { SMTP_HOST: '{mail.host}', SMTP_PORT: '{mail.port}' },
     extensions: {},
@@ -93,14 +96,15 @@ test('the mailbox explains a TLS failure even when the app returns 500 before th
       createServer(async ({ url }, reply) => {
         if (url === '/reserve') {
           const client = connect(Number(process.env.SMTP_PORT), process.env.SMTP_HOST)
-          client.write('EHLO store\\r\\nSTARTTLS\\r\\nQUIT\\r\\n')
-          if ((await text(client)).includes('502 ')) reply.statusCode = 500
+          client.write(${JSON.stringify(opening)})
+          await text(client).catch(() => {})
         }
-        reply.end('Reservations')
+        reply.setHeader('Content-Type', 'text/html').end(url === '/reserve' ? '<h1>No receipt sent</h1>' : '<h1>Reservations</h1>')
       }).listen(8080, () => console.log('Open'))
     `,
   })
-  await room.visit.step({ as: 'visitor', do: 'request', method: 'POST', path: '/reserve' })
+  await room.visit.step({ as: 'visitor', do: 'open', path: '/reserve' })
+  await room.visit.read({ as: 'visitor', role: 'heading' })
   expect(room.visit.trace.failures).toMatchObject([{ kind: 'extension', details: expect.stringContaining('"SMTP_SECURE": "false"') }])
 })
 

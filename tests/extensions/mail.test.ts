@@ -111,20 +111,6 @@ test.each([
   expect(box.read('sent')).toHaveLength(1)
 })
 
-test.each([false, true])('explains required encryption and accepts a plain retry, implicit TLS %s', async implicit => {
-  await using box = await mailbox()
-  if (implicit) {
-    await using socket = box.open()
-    socket.write(Uint8Array.of(0x16, 0x03, 0x01, 0x00))
-    await text(socket)
-  } else {
-    expect(await box.talk('STARTTLS')).toContain('502 ')
-  }
-  expect(() => box.read('sent')).toThrow('"SMTP_SECURE": "false"')
-  await box.send(envelope('Ready'))
-  expect(box.read('sent')).toHaveLength(1)
-})
-
 test('a pool of five connections delivers 60 separate messages', async () => {
   await using box = await mailbox()
   await Promise.all(Array.from({ length: 5 }, (_, i) => box.send(
@@ -220,7 +206,7 @@ test('attachments cannot supply text, links or codes', async () => {
     `${html}\nContent-Disposition: attachment; filename="flyer.html"\n\n${button}`))
   expect(box.read('mails', { to })).toMatchObject([{ Text: 'Pay at the gate' }])
   expect(box.read('links', { to })).toEqual([])
-  expect(() => box.read('code', { ...first, beside: 'Key' })).toThrow('no code')
+  expect(box.read('code', { ...first, beside: 'Key' })).toBeNull()
 })
 
 test('a large attachment and an inline picture leave the message readable', async () => {
@@ -278,14 +264,16 @@ test('a repeated link has one destination but two different links need a more pr
   expect(box.read('link', pick)).toBe(link)
   expect(() => box.read('link', { ...pick, mail: '2' })).toThrow(/2 different links.*start of just one address/)
   expect(box.read('link', { ...pick, mail: '2', link: '/pickup' })).toBe(link.replace('/accept/', '/pickup/'))
-  expect(() => box.read('link', { ...first, link: 'Reserve' })).toThrow(/no link.*Reserve a basket/)
 })
 
-test('a missing delivery stays empty, while wrong inputs explain what to supply', async () => {
+test('a mail that never comes or has lost its link or code gives nothing, while wrong inputs explain what to supply', async () => {
   await using box = await mailbox()
-  await box.send(envelope('Pin 579134'))
-  expect(box.read('link', { to, mail: '2', link: 'Reserve' })).toBeNull()
-  expect(box.read('code', { to, mail: '2', beside: 'Pin' })).toBeNull()
+  await box.send(envelope('Pin 579134'), envelope(actions + 'Your pin is .', [to], html))
+  expect(box.read('link', { to, mail: '3', link: 'Reserve a basket' })).toBeNull()
+  expect(box.read('code', { to, mail: '3', beside: 'Pin' })).toBeNull()
+  expect(box.read('link', { to, mail: '2', link: 'Reserve a basket' })).toBeNull()
+  expect(box.read('link', { to, mail: '2', link: '/accept' })).toBeNull()
+  expect(box.read('code', { to, mail: '2', beside: 'Your pin is' })).toBeNull()
   expect(() => box.read('mails', { to: `Fern <${to}>` })).toThrow(/just the address/)
   expect(() => box.read('code', { to, mail: '0', beside: 'Pin' })).toThrow(/starting at 1/)
   expect(() => box.read('link', { ...first, link: '' })).toThrow(/link text/)
@@ -301,6 +289,9 @@ test.each([
   ['letters and digits', 'Reference', '<p>Reference</p><div>H4K-6Q9</div>', html, 'H4K-6Q9'],
   ['a numeric first group', 'Reference', 'Reference 5137-RUID', '', '5137-RUID'],
   ['upper case', 'type', 'Please type BASILFARM A new message will follow.', '', 'BASILFARM'],
+  ['small letters', 'Your key is', 'Your key is a3f9c1. It works once.', '', 'a3f9c1'],
+  ['three words and numbers', 'Voucher', 'Voucher: HARVEST-2027-XK4', '', 'HARVEST-2027-XK4'],
+  ['a UUID', 'is your key', '3f2b8c1e-9d4a-4b7c-8e21-5a6b7c8d9e0f is your key', '', '3f2b8c1e-9d4a-4b7c-8e21-5a6b7c8d9e0f'],
   ['table cells', 'Key', `<p>Key</p><table><tr>${boxes('td')}</tr></table><p>4 minutes left</p>`, html, digits],
   ['spans', 'Key', `<p>Key</p><p>${boxes('span')}</p>`, html, digits],
   ['wrapped words', 'for collecting fruit', 'Use 579134 for collecting\nfruit.', '', digits],
@@ -328,11 +319,10 @@ test('a code in the subject may occur again in the body', async () => {
   expect(box.read('code', { to, mail: '2', beside: 'Key' })).toBe(digits)
 })
 
-test('a missing or ambiguous code explains which words to narrow down', async () => {
+test('an ambiguous code explains which words to narrow down', async () => {
   await using box = await mailbox()
   await box.send(envelope('The key has expired.'), envelope('Old key 351125\nNew key 579134'))
-  expect(() => box.read('code', { ...first, beside: 'key' })).toThrow(/no code beside “key”/)
-  expect(() => box.read('code', { to, mail: '2', beside: 'Reference' })).toThrow(/no code beside “Reference”/)
+  expect(box.read('code', { ...first, beside: 'key' })).toBeNull()
   expect(() => box.read('code', { to, mail: '2', beside: 'key' })).toThrow(/2 different codes.*just one code/)
   expect(box.read('code', { to, mail: '2', beside: 'New key' })).toBe(digits)
 })
