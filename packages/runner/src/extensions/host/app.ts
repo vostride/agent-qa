@@ -113,7 +113,8 @@ export function signIn({ url, people, origins, signal, seen }: App) {
         }
         const request = new Request(at, { redirect: 'manual', signal: until })
         const response = await send(as, jar, at, request, true)
-        await response.body?.cancel()
+        // An app can send the cookie before it has saved the session, so wait for the whole answer.
+        await response.arrayBuffer()
         const next = response.headers.get('location')
         if (next && [301, 302, 303, 307, 308].includes(response.status)) {
           at = new URL(next, at)
@@ -131,7 +132,7 @@ export function signIn({ url, people, origins, signal, seen }: App) {
     }
   }
 
-  // Only the sign-in is shared. Stop it when the last caller waiting for it cancels.
+  // Only the sign-in is shared. If it fails or everyone waiting for it cancels, the next request starts another.
   function begin(as: string) {
     const jar = cookies()
     const stop = new AbortController()
@@ -148,7 +149,7 @@ export function signIn({ url, people, origins, signal, seen }: App) {
         return jar
       } finally {
         waiting--
-        if (!waiting && caller.aborted && pending) {
+        if (!waiting && pending) {
           sessions.delete(as)
           stop.abort(caller.reason)
         }

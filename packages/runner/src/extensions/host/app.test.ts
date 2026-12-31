@@ -1,6 +1,7 @@
 import { once } from 'node:events'
 import { createServer, type RequestListener, type ServerResponse } from 'node:http'
 import { text } from 'node:stream/consumers'
+import { setTimeout } from 'node:timers/promises'
 import { expect, test } from 'vitest'
 import { signIn, type AppEvent } from './app.ts'
 
@@ -183,6 +184,35 @@ test('the sign-in has to return to the app with a cookie and cannot leave the co
   await expect(as('may')('/reserve')).rejects.toThrow(/may.*redirects/)
   expect(outside).toBe(0)
   expect(reached).toBe(0)
+})
+
+test('sign-in waits for the whole answer, because an app can send the cookie before it has saved the session', async () => {
+  const saved = new Set<string>()
+  await using app = await listen(async ({ url, headers }, reply) => {
+    if (!url!.startsWith('/join/')) return reply.writeHead(saved.has(headers.cookie!) ? 200 : 401).end()
+    const session = 'member=' + url!.slice(6)
+    reply.writeHead(url === '/join/lee' ? 303 : 200, { Location: '/', 'Set-Cookie': session + '; Path=/' }).write('Welcome')
+    await setTimeout(50)
+    saved.add(session)
+    reply.end('!')
+  })
+  const as = signIn({ url: app.url, people, origins: [], signal })
+  const replies = await Promise.all([as('iris')('/tickets'), as('lee')('/tickets')])
+  expect(replies.map(({ status }) => status)).toEqual([200, 200])
+})
+
+test('calls that wait for the same sign-in fail with it, and the next one signs in again', async () => {
+  let entries = 0
+  await using app = await listen(({ url, headers }, reply) => {
+    if (url === '/join/iris' && ++entries === 1) return reply.writeHead(503).end()
+    reply.setHeader('Set-Cookie', 'id=one; Path=/').end(headers.cookie)
+  })
+  const iris = signIn({ url: app.url, people, origins: [], signal })('iris')
+  const failed = await Promise.allSettled([iris('/one'), iris('/two')])
+  expect(failed.map(({ status }) => status)).toEqual(['rejected', 'rejected'])
+  expect(entries).toBe(1)
+  expect(await (await iris('/three')).text()).toBe('id=one')
+  expect(entries).toBe(2)
 })
 
 test('a caller can cancel during the shared sign-in without stopping the others or losing their session', async () => {
