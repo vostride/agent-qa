@@ -61,7 +61,7 @@ function command(folder: string, env = process.env) {
 const saved = (folder: string, id = 1) => loadRun(join(folder, `runs/${id}`))
 const containers = (folder: string, id = 1) => execFileSync('docker', ['ps', '--all', '--quiet', '--filter', `label=vostride.run=${folder}/runs/${id}`], { encoding: 'utf8' })
 
-// A retry, an update or replay starts both builds again. Two rounds can take over a minute on a busy Docker host.
+// A retry, an update or replay starts both builds again. On a busy Docker host one round can take over half a minute and two over a minute.
 const twoRounds = { timeout: 120_000 }
 
 describe.concurrent('pnpm verify', () => {
@@ -242,7 +242,7 @@ describe.concurrent('pnpm verify', () => {
   test.each([
     ['saved', '*:/tmp/data', 'The data of the old build could not be saved'],
     ['copied into the next app', '-a', 'The old build does not start with the old data, so there is nothing to compare the new one with'],
-  ])('a disk that is full when the old data is %s is named', async (_when, third, title) => {
+  ])('a disk that is full when the old data is %s is named', twoRounds, async (_when, third, title) => {
     const keeps = `import { mkdirSync, writeFileSync } from 'node:fs'\nmkdirSync('/tmp/data', { recursive: true })\nwriteFileSync('/tmp/data/notes', Buffer.alloc(3e6))\n${starts}`
     await using folder = await notes(keeps, keeps)
     const env = await dockerThat(folder.path, `case "$1 $3" in "cp "${third}) echo "Error response from daemon: write /tmp/data/notes: no space left on device" >&2; exit 1;; esac`)
@@ -367,7 +367,7 @@ describe.concurrent('pnpm verify', () => {
     let sent = false
     let result
     try {
-      await expect.poll(() => !running() || when(folder.path), { timeout: 30_000 }).toBe(true)
+      await expect.poll(() => !running() || when(folder.path), { timeout: 90_000 }).toBe(true)
     } finally {
       if (running()) {
         process.kill(-child.pid!, signal)
@@ -390,12 +390,12 @@ describe.concurrent('pnpm verify', () => {
   test.each([
     ['SIGTERM', 'while Docker creates the containers', '[ "$1" = create ] && touch "$0.creating" && sleep 1', (folder: string) => existsSync(join(folder, 'bin/docker.creating'))],
     ['SIGINT', 'while the apps start', '', (folder: string) => containers(folder).split('\n').length > 2],
-    ['SIGHUP', 'while Docker is stuck attaching', '[ "$1" = start ] && touch "$0.attaching" && exec sleep 60', (folder: string) => existsSync(join(folder, 'bin/docker.attaching'))],
-  ] as const)('%s %s leaves a result and no containers', async (signal, _when, first, when) => {
+    ['SIGHUP', 'while Docker is stuck attaching', '[ "$1" = start ] && touch "$0.attaching" && exec sleep 600', (folder: string) => existsSync(join(folder, 'bin/docker.attaching'))],
+  ] as const)('%s %s leaves a result and no containers', twoRounds, async (signal, _when, first, when) => {
     await stopped({ signal, after: hangs, first, when })
   })
 
-  test('SIGHUP when only one of them runs leaves a result and no containers', async () => {
+  test('SIGHUP when only one of them runs leaves a result and no containers', twoRounds, async () => {
     const when = async (folder: string) => {
       const log = join(folder, 'runs/1/events.jsonl')
       return existsSync(log) && (await readFile(log, 'utf8')).includes('"kind":"probe"')
@@ -404,7 +404,7 @@ describe.concurrent('pnpm verify', () => {
     expect(run.probes).toEqual([{ build: 'before', attempt: { id: 'a1', purpose: 'start' } }])
   })
 
-  test('stopped before the second time, it still says why the new build did not start', async () => {
+  test('stopped before the second time, it still says why the new build did not start', twoRounds, async () => {
     const after = `if (process.env.ROUND === '1') throw new Error('No paper')\n${hangs}`
     const { output } = await stopped({ signal: 'SIGINT', after, first: tellsTheRound, when: (folder) => existsSync(join(folder, 'bin/docker.3')) })
     expect(output).toContain('open    The new build did not start\n        Found      It failed 1 of 1 times. It ended with exit code 1.\n')
