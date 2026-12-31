@@ -6,7 +6,7 @@ import type { Accessibility, Case, Failure, Observation, Reading, Run, SavedExpe
 import { steps } from './steps.ts'
 
 export type Detail = [string, string | string[]]
-type Proof = { trace: Trace, reading?: Reading, failure?: Failure, look?: Observation }
+export type Proof = { trace: Trace, reading?: Reading, failure?: Failure, look?: Observation }
 
 function source(item: SavedSource, run: Run) {
   // Every repair keeps a copy of the original build, and the run before can be gone.
@@ -230,5 +230,5 @@ export function evidence(run: Run) {
     return [...lines, ...comparison]
   }
 
-  return { warnings, errors, details }
+  return { warnings, errors, details, proofs }
 }

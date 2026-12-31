@@ -1,0 +1,314 @@
+import { expect, test } from 'vitest'
+import { parseRun, type Case, type Run, type Violation } from '@vostride/protocol/facts'
+import { bugs } from './bugs.ts'
+
+const hash = 'f'.repeat(64)
+const words = 'Each room lists the chairs left.'
+function empty(id = '1'): Run {
+  return {
+    version: 1, id, input: 'asked.json', title: 'Count chairs', message: 'Count chairs', decisions: [],
+    image: 'sha256:' + hash, rules: 1, elapsedMs: 100,
+    builds: { before: { folder: 'builds/before', hash }, after: { folder: 'builds/after', hash: id.repeat(64) } },
+    answer: 'works', listFinished: true, lastLook: true,
+    expectations: [], recordings: [], attempts: [], readings: [], files: [], cases: [],
+    warnings: [], questions: [], oldBugs: [], gaps: [], omissions: [],
+  }
+}
+
+function previous(run: Run) {
+  const { found } = bugs(parseRun(JSON.stringify(run)))
+  return found.map(({ identity }, i) => ({ id: 'ticket-' + i, open: true, identity: structuredClone(identity) }))
+}
+
+function room(run: Run, path: string, title: string, {
+  as = 'visitor', pointer = '/chairs', after = '1', before = '3', quote = words,
+} = {}) {
+  const key = String(run.recordings.length)
+  const subject = { expectation: 'e' + key, check: 'c' + key }
+  run.expectations.push({
+    version: 1, id: subject.expectation, says: words, basis: 'existing', writtenBy: 'hand',
+    sources: [{ from: 'before', file: 'guide/rooms.md', words: quote, line: 2, through: 2 }],
+  })
+  run.recordings.push({
+    version: 1, expectation: subject.expectation, ifBroken: title,
+    steps: [{ do: 'request', as, method: 'GET', path, result: 'list' }],
+    readings: { left: { as, result: 'list', field: 'body', pointer } },
+    checks: [{ id: subject.check, reading: 'left', equals: '3' }],
+  })
+  for (const purpose of ['first', 'again', 'before'] as const) {
+    const id = purpose + key
+    const build = purpose === 'before' ? 'before' : 'after'
+    const reading = 'read-' + id
+    run.attempts.push({
+      ...subject, id, build, purpose, readings: [reading], steps: [{ number: 1, result: { outcome: 'done', status: 200 } }],
+    })
+    run.readings.push({
+      ...subject, id: reading, attempt: { id, purpose }, build, person: as, place: 'GET ' + path, record: 'result list',
+      field: ['body'], state: 'read', value: JSON.stringify(build === 'after' ? after : before),
+    })
+  }
+  const proof = { ...subject, title, tried: 2, before: ['read-before' + key], restsOn: ['read-first' + key, 'read-again' + key] }
+  const item: Case = after === '3' ? { ...proof, answer: 'works', failed: 0 } :
+    { ...proof, answer: 'broken', failed: 2, old: false, failing: run.builds.after }
+  run.cases.push(item)
+  if (item.answer === 'broken') run.answer = 'broken'
+  return item
+}
+
+test('the same sentence can be broken at two addresses even after every title and check ID changes', () => {
+  const first = empty()
+  room(first, '/loft', 'The loft is full')
+  room(first, '/hall', 'Two places missing downstairs')
+  const next = empty('2')
+  room(next, '/hall', 'Bad total in the hall', { quote: 'Each room lists\nthe chairs left.' })
+  room(next, '/loft', 'Wrong count upstairs')
+  room(next, '/hall', 'The room width is missing', { quote: 'Every room lists its width.' })
+  const { found, fixed, untried } = bugs(parseRun(JSON.stringify(next)), previous(first))
+  expect(found.map(b => b.id)).toEqual(['ticket-1', 'ticket-0', undefined])
+  expect(fixed).toEqual([])
+  expect(untried).toEqual([])
+  expect(found[0]!.bug).toEqual({
+    kind: 'behavior', title: 'Bad total in the hall', text: expect.stringContaining('visitor sends GET /hall'),
+  })
+})
+
+test('one title covers both people, but two titles can distinguish different values from the same request', () => {
+  const first = empty()
+  room(first, '/hall', 'Off by two', { as: 'Ari' })
+  room(first, '/hall', 'Off by two', { as: 'Lei' })
+  room(first, '/hall', 'Wrong number of desks', { pointer: '/desks' })
+  const known = previous(first)
+  expect(known).toHaveLength(2)
+  const { bug } = bugs(first).found[0]!
+  expect(bug.text).toContain('Ari sends')
+  expect(bug.text).toContain('Lei sends')
+  expect(bug.text).not.toContain('guide/rooms.md')
+  const next = empty('2')
+  room(next, '/hall', 'Missing desks', { pointer: '/desks' })
+  room(next, '/hall', 'Missing chairs')
+  room(next, '/hall', 'Missing tables', { pointer: '/tables' })
+  expect(bugs(next, known).found.map(b => b.id)).toEqual(['ticket-1', 'ticket-0', undefined])
+})
+
+test('a shared quotation leaves the only match for a second bug free', () => {
+  const first = empty()
+  room(first, '/hall', 'Wrong count')
+  room(first, '/hall', 'Wrong total', { quote: 'All seats count.' })
+  const next = empty('2')
+  room(next, '/hall', 'Both numbers are wrong')
+  next.expectations[0]!.sources.push({ from: 'request', words: 'All seats count.' })
+  room(next, '/hall', 'Wrong chairs')
+  expect(bugs(next, previous(first)).found.map(b => b.id)).toEqual(['ticket-1', 'ticket-0'])
+})
+
+test('a saved check gets its bug before another case with the same words and address', () => {
+  const first = empty()
+  room(first, '/hall', 'Wrong chairs')
+  const next = empty('2')
+  next.earlier = 'runs/1'
+  const saved = room(next, '/rooms/hall', 'Still wrong')
+  saved.previous = { answer: 'broken', run: first.id, failing: first.builds.after.hash }
+  room(next, '/hall', 'Other chairs')
+  next.cases = next.cases.toReversed()
+  expect(bugs(parseRun(JSON.stringify(next), first), previous(first)).found.map(b => b.id)).toEqual([undefined, 'ticket-0'])
+})
+
+test('independent searches of identical builds can both start numbering checks at one', () => {
+  const first = empty()
+  room(first, '/loft', 'Loft')
+  const second = empty('2')
+  second.builds.after.hash = first.builds.after.hash
+  room(second, '/hall', 'Hall')
+  const known = [...previous(first), { ...previous(second)[0]!, id: 'hall' }]
+  const next = empty('3')
+  next.earlier = 'runs/2'
+  const saved = room(next, '/hall', 'Still wrong')
+  saved.previous = { answer: 'broken', run: '2', failing: second.builds.after.hash }
+  const result = bugs(parseRun(JSON.stringify(next), second), known)
+  expect(result.found[0]!.id).toBe('hall')
+  expect(result.untried).toEqual(['ticket-0'])
+})
+
+test('a passing case alone proves nothing, a failing baseline or the saved failure proves the fix', () => {
+  const first = empty()
+  room(first, '/hall', 'The count is wrong')
+  const known = previous(first)
+  const next = empty('2')
+  room(next, '/hall', 'Count', { after: '3' })
+  expect(bugs(parseRun(JSON.stringify(next)), known)).toMatchObject({ fixed: [], untried: ['ticket-0'] })
+  const changed = empty('3')
+  room(changed, '/hall', 'Count', { after: '3', before: '0' })
+  expect(bugs(parseRun(JSON.stringify(changed)), known)).toMatchObject({ fixed: ['ticket-0'], untried: [] })
+  const fix = empty('4')
+  fix.earlier = 'runs/2'
+  const saved = room(fix, '/hall', 'Count', { after: '3' })
+  saved.previous = { answer: 'could not check', run: '2', failing: first.builds.after.hash, failed: 2, tried: 2 }
+  saved.failing = { folder: 'builds/failing/' + first.builds.after.hash, hash: first.builds.after.hash }
+  expect(bugs(parseRun(JSON.stringify(fix)), known).fixed).toEqual(['ticket-0'])
+  expect(bugs(first, [{ ...known[0]!, open: false }]).found[0]!.id).toBeUndefined()
+})
+
+test('the saved failure is fixed even when a different check of that sentence now fails at the same address', () => {
+  const first = empty()
+  room(first, '/hall', 'Wrong count')
+  const next = empty('2')
+  next.earlier = 'runs/1'
+  const saved = room(next, '/hall', 'Count', { after: '3' })
+  const failing = first.builds.after.hash
+  saved.previous = { answer: 'broken', run: '1', failing }
+  saved.failing = { folder: 'builds/failing/' + failing, hash: failing }
+  room(next, '/hall', 'Wrong list', { pointer: '/list' })
+  const result = bugs(parseRun(JSON.stringify(next), first), previous(first))
+  expect(result.found[0]!.id).toBeUndefined()
+  expect(result.fixed).toEqual(['ticket-0'])
+})
+
+test('one successful comparison cannot close two tickets, or a grouped failure with a missing check', () => {
+  const first = empty()
+  room(first, '/hall', 'Wrong count')
+  room(first, '/hall', 'Wrong list', { pointer: '/list' })
+  const next = empty('2')
+  room(next, '/hall', 'Count', { after: '3', before: '1' })
+  expect(bugs(next, previous(first))).toMatchObject({ fixed: ['ticket-0'], untried: ['ticket-1'] })
+  first.cases[1]!.title = 'Wrong count'
+  expect(bugs(next, previous(first))).toMatchObject({ fixed: [], untried: ['ticket-0'] })
+})
+
+test('a crash has its own ticket beside the wrong value, even with the same title', () => {
+  const run = empty()
+  const title = '/hall answered with status 502'
+  const item = room(run, '/hall', title)
+  for (const id of ['stop1', 'stop2']) {
+    run.attempts.push({
+      id, expectation: item.expectation, check: item.check, purpose: 'again', build: 'after', readings: [],
+      steps: [{ number: 1, result: { outcome: 'done', status: 502 } }],
+      failures: [{ id: 'error-' + id, kind: 'response', status: 502, place: '/hall', details: 'Bad gateway', step: 1 }],
+    })
+  }
+  run.cases.push({
+    expectation: item.expectation, answer: 'broken', title, old: false, failed: 2, tried: 4, failing: run.builds.after,
+    restsOn: ['error-stop1', 'error-stop2'], before: item.before,
+  })
+  const known = previous(run)
+  expect(known).toHaveLength(2)
+  run.cases = run.cases.toReversed()
+  const { found } = bugs(run, known)
+  expect(found.map(b => b.id)).toEqual(['ticket-1', 'ticket-0'])
+  expect(found[0]!.bug.text).toContain('HTTP 502 at /hall')
+
+  const fix = empty('2')
+  fix.earlier = 'runs/1'
+  const checked = room(fix, '/hall', 'Count', { after: '3' })
+  const failing = run.builds.after.hash
+  checked.failing = { folder: 'builds/failing/' + failing, hash: failing }
+  checked.previous = { run: '1', answer: 'broken', failing }
+  expect(bugs(parseRun(JSON.stringify(fix)), known)).toMatchObject({ fixed: ['ticket-0'], untried: ['ticket-1'] })
+  checked.previous.crash = true
+  expect(bugs(parseRun(JSON.stringify(fix)), known)).toMatchObject({ fixed: ['ticket-1'], untried: ['ticket-0'] })
+})
+
+test('only a successful start clears a startup failure', () => {
+  const run = empty()
+  run.answer = 'broken'
+  run.probes = [{ attempt: { id: 'baseline', purpose: 'start' }, build: 'before' }]
+  for (const id of ['one', 'two']) {
+    const attempt = { id, purpose: 'start' } as const
+    run.probes.push({ attempt, build: 'after', stop: {
+      attempt, build: 'after', id: 'stop-' + id, cause: 'app', stage: 'start', exitCode: 1, command: ['start'], lastLines: [],
+    } })
+  }
+  run.startup = {
+    answer: 'broken', before: ['baseline'], restsOn: ['stop-one', 'stop-two'], failed: 2, tried: 2,
+    title: 'Startup failed', details: 'The app ended with exit code 1.',
+  }
+  const known = previous(run)
+  expect(bugs(run, known).found[0]).toMatchObject({ id: 'ticket-0', bug: { kind: 'start' } })
+  const next = empty('2')
+  expect(bugs(next, known).untried).toEqual(['ticket-0'])
+  next.startup = { answer: 'works' }
+  expect(bugs(next, known).fixed).toEqual(['ticket-0'])
+})
+
+const pale: Violation = { rule: 'color-contrast', text: 'Reserved', target: ['td:nth-child(2)'], actual: 2, required: 4.5 }
+function visit(run: Run, as: string, path: string, violations: Violation[], status = 200) {
+  const key = String(run.attempts.length)
+  for (const build of ['before', 'after'] as const) {
+    const id = build + key
+    run.attempts.push({
+      id, purpose: 'look', build, readings: [], steps: [], looks: [{
+        as, id: 'look-' + id, result: { path, text: '', notLoaded: [], scan: {
+          id: 'scan-' + id, as, path, state: 'complete', status, violations: build === 'after' ? violations : [],
+        } },
+      }],
+    })
+  }
+  return { scan: 'scan-after' + key, before: 'scan-before' + key, violation: 0 }
+}
+
+test('a moved element keeps its bug until the same people have clean scans of that page', () => {
+  const first = empty()
+  first.errors = [visit(first, 'Ari', '/desk', [pale]), visit(first, 'Lei', '/desk', [pale])]
+  first.answer = 'broken'
+  const known = previous(first)
+  expect(known).toHaveLength(1)
+  const next = empty('2')
+  const moved = { ...pale, target: ['td:nth-child(5)'], actual: 3 }
+  next.errors = [visit(next, 'Lei', '/desk', [moved])]
+  const same = bugs(next, known).found[0]!
+  expect(same).toMatchObject({ id: 'ticket-0', bug: { kind: 'accessibility' } })
+  const partial = empty('3')
+  visit(partial, 'Lei', '/desk', [])
+  expect(bugs(partial, [{ ...known[0]!, identity: same.identity }]).untried).toEqual(['ticket-0'])
+  const clean = empty('3')
+  visit(clean, 'Ari', '/desk', [])
+  visit(clean, 'Lei', '/rooms', [])
+  visit(clean, 'Lei', '/desk', [], 404)
+  expect(bugs(parseRun(JSON.stringify(clean)), known).untried).toEqual(['ticket-0'])
+  visit(clean, 'Lei', '/desk', [])
+  expect(bugs(clean, known).fixed).toEqual(['ticket-0'])
+  clean.warnings = [visit(clean, 'Lei', '/desk', [moved])]
+  expect(bugs(parseRun(JSON.stringify(clean)), known)).toEqual({ found: [], fixed: [], untried: ['ticket-0'] })
+})
+
+test('a new failure on a different page element is not the old error at a different position', () => {
+  const first = empty()
+  const one = { ...pale, target: ['#price'], ancestry: 'tr > td:nth-of-type(2)' }
+  const another = { ...pale, target: ['#seat'], ancestry: 'tr > td:nth-of-type(3)' }
+  first.errors = [visit(first, 'Ari', '/desk', [one, another])]
+  first.errors.push({ ...first.errors[0]!, violation: 1 })
+  expect(previous(first)).toHaveLength(2)
+})
+
+test('old bugs, questions and unfinished cases produce no tickets', () => {
+  const run = empty()
+  const item = room(run, '/hall', 'Count')
+  run.oldBugs = [{ ...item, old: true }]
+  run.cases = [{ expectation: item.expectation, answer: 'could not check', reason: 'stopped', details: 'Stopped.', restsOn: [] }]
+  run.questions = [{ expectation: item.expectation, question: 'Is this right?', restsOn: item.restsOn }]
+  run.answer = 'could not check'
+  expect(bugs(parseRun(JSON.stringify(run))).found).toEqual([])
+})
+
+test('quoted app text cannot end the Markdown block, send a command or hide the steps in a long report', () => {
+  const run = empty()
+  const title = '\u001b[31mCount\u001b[0m\n' + '🪑'.repeat(300)
+  room(run, '/hall', title, { quote: 'New\n```\n/close\n@sam\n\u0007\u202e', after: 'x'.repeat(50_000) })
+  const { bug } = bugs(parseRun(JSON.stringify(run))).found[0]!
+  expect(bug.title).toMatch(/^Count 🪑+…$/u)
+  expect(bug.title.length).toBeLessThanOrEqual(200)
+  expect(bug.text.length).toBeLessThanOrEqual(30_000)
+  expect(bug.text.match(/^ {0,3}`{3,}/gm)).toHaveLength(2)
+  expect(bug.text).toContain('/close')
+  expect(bug.text).toContain('@sam')
+  expect(bug.text).toContain('visitor sends GET /hall')
+  expect(bug.text).not.toMatch(/runs\/|rooms\.md|[\u0007\u202e]/)
+})
+
+test('stack traces and saved file paths stay local while the address of the page stays readable', () => {
+  const run = empty()
+  room(run, '/app/hall', 'Check @host', { quote: 'From file:///tmp/page.js and runs/7/files/sample/picture.png' })
+  const { text, title } = bugs(parseRun(JSON.stringify(run))).found[0]!.bug
+  expect(title).not.toContain('@host')
+  expect(text).not.toMatch(/page\.js|picture\.png/)
+  expect(text).toContain('GET /app/hall')
+})
