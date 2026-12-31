@@ -34,7 +34,10 @@ async function printedByOthers(app: App, people: People, path: string, status: n
   if (alone !== status || (await app.health(false)).cause !== 'app') return false
   app.beginAction()
   const explained = () => app.warnings(cause) >= warnings
-  await people.askAgain(all.filter(e => e !== failed), 5, explained)
+  const others = all.filter(e => e !== failed)
+  const replies = await people.askAgain(others, 5, explained)
+  // A poll that finished only on replay may have added a warning the failed request no longer prints.
+  if (others.some((e, i) => !e.status && replies[i])) return false
   return (await app.health(false)).cause === cause && explained()
 }
 

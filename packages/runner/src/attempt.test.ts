@@ -41,7 +41,9 @@ createServer((request, response) => {
   if (url.startsWith('/receipt/')) return response.end(edition + ',' + url.slice(9))
   if (url === '/exit') { console.error('Lost the basket'); process.exit(4) }
   if (url === '/full') { console.error('ENOSPC'); process.exit(2) }
-  if (url === '/rates') { console.error('ENOTFOUND'); return response.end('Cached rate') }
+  // A pending lookup is cancelled on leaving the page. The next one fails immediately.
+  if (url === '/retry-rates' && !explained) return
+  if (url === '/rates' || url === '/retry-rates') { console.error('ENOTFOUND'); return response.end('Cached rate') }
   if (url === '/reserve') process.once('SIGTERM', () => { console.error('Reservation lost'); process.exit(4) })
   if (url === '/offline') { console.error('ENOTFOUND'); return response.writeHead(503).end('Rate unavailable') }
   if (url === '/slow-rates') {
@@ -351,12 +353,14 @@ test('a network warning stays with its request when that was cut off or began be
     run(...both, { ...open, path: '/closed', tab: 'second' }),
     run(...both, { ...open, path: '/paused', tab: 'second' }),
     run(both[0], { ...open, path: '/paused' }),
+    run({ ...open, path: '/live/retry-rates' }, { ...open, path: '/paused' }),
   ])
   expect(results.map(({ trace }) => trace.failures)).toMatchObject([
     [{ kind: 'response', step: 2, place: '/closed', status: 503 }],
     [{ kind: 'response', step: 2, place: '/closed', status: 503 }],
     [{ kind: 'response', step: 3, place: '/closed', status: 503 }],
     [{ kind: 'network', step: 3, place: '/paused' }],
+    [{ kind: 'network', step: 2, place: '/paused' }],
     [{ kind: 'network', step: 2, place: '/paused' }],
   ])
 })

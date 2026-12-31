@@ -196,11 +196,21 @@ export async function connectPeople({ id, address, people, signal }: Options) {
       const connection = await tunnel?.connect()
       if (!connection || typeof connection === 'string') return
       connection.write(Buffer.concat(bytes))
-      // Let a cancelled poll log what it did before the browser left, without giving it time to finish a new lookup.
-      using _ = !original && ended !== undefined ? globalThis.setTimeout(() => connection.destroy(), ended - started) : undefined
       let status
       try {
-        for await (const [answer] of on(connection, 'data', { close: ['close', 'end'], signal: limit })) {
+        await using answers = on(connection, 'data', { close: ['close', 'end'], signal: limit, highWaterMark: 1 })
+        if (!original && ended !== undefined) {
+          // Cancel as soon as the warnings are accounted for, or when the browser did.
+          const until = elapsedMs() + (ended - started)
+          while (heard && !heard()) {
+            const left = until - elapsedMs()
+            if (left <= 0) break
+            await setTimeout(Math.min(50, left), undefined, { signal: limit })
+          }
+          // Keep reading in case an answer is already on its way.
+          connection.end()
+        }
+        for await (const [answer] of answers) {
           status ??= statusIn(answer)
           // A stream can print a warning with each update, well after its headers.
           if (status && (!streaming || !heard || heard())) break
