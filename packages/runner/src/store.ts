@@ -4,6 +4,7 @@ import { basename, join, resolve } from 'node:path'
 import { Id } from '@vostride/protocol/base'
 import { parseAsked, type Asked } from '@vostride/protocol/cases'
 import { parseRun, type Artifact, type Run, type Snapshot } from '@vostride/protocol/facts'
+import { decisionChecks } from '@vostride/protocol/references'
 import { FileName } from '@vostride/protocol/worker'
 import { CannotBegin } from './cannot-begin.ts'
 import { checkEvents, clean, journal, type Fact } from './store/events.ts'
@@ -52,19 +53,19 @@ function checkInput(run: Run, asked: Asked) {
   }
 }
 
-// Resolve titles before reserving a folder. From here on each decision names one effect.
+// Resolve titles to the affected checks before reserving a folder.
 function matchDecisions(asked: Asked, earlier: Run) {
   if (asked.request !== undefined && asked.request !== earlier.request) {
     throw new CannotBegin('Keep the original request unchanged or leave it out of the repair.')
   }
   const accepted = [...earlier.accepted ?? []]
   for (const { title } of asked.decisions) {
-    const found = earlier.cases.filter(c => c.answer === 'broken' && c.title === title)
-    const [item] = found
-    if (found.length !== 1 || !item?.check || accepted.some(a => a.check === item.check)) {
-      throw new CannotBegin(`“${title}” must name exactly one broken check in run ${earlier.id}.`)
+    const found = decisionChecks(earlier, title)
+    if (!found.length) {
+      throw new CannotBegin(`Run ${earlier.id} has no bug called “${title}” that can be accepted.\n` +
+        'Copy the exact title from its report, and leave out what was accepted before.')
     }
-    accepted.push({ expectation: item.expectation, check: item.check, title })
+    accepted.push(...found)
   }
   return accepted
 }

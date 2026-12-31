@@ -30,6 +30,15 @@ function observedOn(run: Run, id: string) {
   return (reading ?? run.attempts.find(t => t.looks?.some(l => l.id === id)))?.build
 }
 
+// The title names the bug, so a decision covers every check that failed under it, also in several cases.
+// A crash beside a wrong value has no check, and a check can't be accepted twice.
+export function decisionChecks({ cases, accepted }: Run, title: string) {
+  const broken = cases.filter(c => c.answer === 'broken' && c.title === title)
+  const found = broken.flatMap(({ expectation, check }) =>
+    check && !accepted?.some(a => a.check === check) ? [{ expectation, check, title }] : [])
+  return found.length === broken.length ? found : []
+}
+
 function* sourceLists(run: Run): Generator<[SavedSource[], Path]> {
   for (const [i, e] of run.expectations.entries()) yield [e.sources, ['expectations', i, 'sources']]
   for (const [i, e] of (run.exclusions ?? []).entries()) yield [e.sources, ['exclusions', i, 'sources']]
@@ -448,21 +457,33 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     }
   }
   if (!run.earlier && run.decisions.length) fail(['decisions'], 'A decision refers to an earlier run')
-  // A later repair can give a different check the same title. Each link needs its own decision.
+  // On publication, only a new decision can accept a newly broken check.
+  const expected = new Map(earlier?.accepted?.map(a => [a.check, a]))
+  if (earlier) {
+    for (const { title } of run.decisions.slice(earlier.decisions.length)) {
+      const found = decisionChecks(earlier, title)
+      if (!found.length) fail(['decisions'], 'Expected a broken check for “' + title + '”')
+      for (const item of found) expected.set(item.check, item)
+    }
+  }
   const decisions = Map.groupBy(run.decisions, d => d.title)
   const accepted = new Set<string>()
   for (const [i, item] of (run.accepted ?? []).entries()) {
     const path = ['accepted', i]
     subject(item, path)
     unique(accepted, item.check, [...path, 'check'])
-    if (!decisions.get(item.title)?.pop() || checks.get(item.check)?.check.given) fail(path, 'Expected a decision for this effect')
-    if (earlier && ![...earlier.accepted ?? [], ...earlier.cases.filter(c => c.answer === 'broken')].some(c =>
-      c.expectation === item.expectation && c.check === item.check && c.title === item.title)) {
+    if (!decisions.has(item.title) || checks.get(item.check)?.check.given) fail(path, 'Expected a decision for this effect')
+    const source = expected.get(item.check)
+    if (earlier && (source?.expectation !== item.expectation || source.title !== item.title)) {
       fail(path, 'The decision belongs to a different finding')
     }
   }
-  for (const [title, unlinked] of decisions) {
-    if (unlinked.length && (unlinked.length > 1 || run.accepted?.some(a => a.title === title))) {
+  if (expected.size > accepted.size) fail(['accepted'], 'Missing checks for a decision')
+  // A check that fails under the same title on a later repair needs a decision of its own. An unlinked decision
+  // can still explain a finding recognised by an independent reader.
+  const effects = Map.groupBy(run.accepted ?? [], a => a.title)
+  for (const [title, entries] of decisions) {
+    if (entries.length > (effects.get(title)?.length ?? 1)) {
       fail(['decisions'], 'Expected a distinct check for each decision about “' + title + '”')
     }
   }

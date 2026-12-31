@@ -5,7 +5,7 @@ import { expect, test, vi } from 'vitest'
 import { assess } from '@vostride/answers/attempts'
 import { decide } from '@vostride/answers/verdict'
 import type { Asked, Recording } from '@vostride/protocol/cases'
-import type { Case, Next, Reading, Run, SavedExpectation, Trace } from '@vostride/protocol/facts'
+import { parseRun, type Case, type Next, type Reading, type Run, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
 import { Job } from '@vostride/protocol/session'
 import { replaySaved, restore, type Replay } from './repairs.ts'
 import { render } from './report.ts'
@@ -180,6 +180,70 @@ test('two repairs use three separate comparisons and only the accepted check sta
   }
 })
 
+test('one decision accepts the checks that broke together, leaving a later failure in the same case', async () => {
+  await using app = await panel()
+  const first = await app.start()
+  const initial = result(first)
+  const hall = lamp('hall')
+  for (const id of ['side', 'timer']) {
+    hall.readings[id] = { as: 'visitor', result: 'status', field: 'body', pointer: '/' + id }
+    hall.checks.push({ id, reading: id, equals: 'true', kind: 'boolean' })
+  }
+  record(initial, hall)
+  initial.cases = hall.checks.map(c => play(initial, { ...hall, checks: [c] }, c.id === 'timer'))
+  await first.finish({ ...initial, answer: 'broken' })
+
+  const second = await app.start({ earlier: 'runs/1', decisions: [decision] })
+  const fix = await restore(second, signal)
+  const partial = { ...result(second), ...fix.saved }
+  await replaySaved(fix, async ({ recording }) => recording.checks.map(c => play(partial, { ...recording, checks: [c] }, false)))
+  const { progress, ...verdict } = decide({ ...partial, introduced: [], accessibility: 'warning' })
+  const saved = await second.finish({ ...partial, ...verdict })
+  expect(saved.decisions).toEqual([decision])
+  expect(saved.accepted?.map(a => a.check)).toEqual(['hall', 'side'])
+  expect(saved.cases).toMatchObject([{ check: 'timer', answer: 'broken' }])
+  expect(render(saved).match(/^intended /gm)).toHaveLength(1)
+  const incomplete = { ...saved, accepted: saved.accepted?.slice(0, 1) }
+  expect(() => parseRun(JSON.stringify(incomplete), second.earlier)).toThrow('Missing checks')
+
+  const timer = { title: decision.title, words: 'The timer is disabled in daylight too.' }
+  const third = await app.start({ earlier: 'runs/2', decisions: [timer] })
+  const next = await restore(third, signal)
+  expect(next.pending).toEqual([])
+  await third.finish({ ...result(third), ...next.saved })
+  const reopened = await loadRun(third.folder)
+  expect(reopened.decisions).toEqual([decision, timer])
+  expect(reopened.accepted?.map(a => a.check)).toEqual(['hall', 'side', 'timer'])
+  const inherited = { ...reopened, decisions: [decision] }
+  expect(() => parseRun(JSON.stringify(inherited), saved)).toThrow('different finding')
+  await expect(app.start({ earlier: 'runs/3', decisions: [timer] })).rejects.toThrow('leave out what was accepted before')
+})
+
+test('one decision accepts a bug in every case that showed it, and a case that breaks later needs its own', async () => {
+  await using app = await panel()
+  const first = await app.start()
+  const initial = result(first)
+  const hall = lamp('hall')
+  // A search can try the same promise again under the same title.
+  const side = { ...lamp('side'), expectation: hall.expectation }
+  record(initial, hall)
+  initial.recordings.push(side)
+  for (const room of ['attic', 'office']) record(initial, lamp(room))
+  initial.cases = initial.recordings.map(r => play(initial, r, r.expectation === 'office'))
+  await first.finish({ ...initial, answer: 'broken' })
+
+  const second = await app.start({ earlier: 'runs/1', decisions: [decision] })
+  const fix = await restore(second, signal)
+  const next = { ...result(second), ...fix.saved }
+  await replaySaved(fix, async ({ recording }) => [play(next, recording, false)])
+  const { progress, ...verdict } = decide({ ...next, introduced: [], accessibility: 'warning' })
+  await second.finish({ ...next, ...verdict })
+  const saved = await loadRun(second.folder)
+  expect(saved.accepted?.map(a => a.check).toSorted()).toEqual(['attic', 'hall', 'side'])
+  expect(saved.cases).toMatchObject([{ check: 'office', answer: 'broken' }])
+  expect(render(saved).match(/^intended /gm)).toHaveLength(1)
+})
+
 test('different checks can receive separate decisions with the same title on successive repairs', async () => {
   await using app = await panel()
   const first = await app.start()
@@ -211,7 +275,7 @@ test('different checks can receive separate decisions with the same title on suc
   expect(render(saved)).toContain(decision.words.trim())
 })
 
-test('a decision needs one exact earlier finding, and the repair needs the original request and build', async () => {
+test('a decision needs the exact title of an earlier finding, and the repair needs the original request and build', async () => {
   await using app = await panel()
   const first = await app.start()
   const initial = result(first)
@@ -223,8 +287,8 @@ test('a decision needs one exact earlier finding, and the repair needs the origi
   initial.answer = 'broken'
   await first.finish(initial)
   const earlier = 'runs/1'
-  for (const title of [decision.title, decision.title.toLowerCase(), 'Other']) {
-    await expect(app.start({ earlier, decisions: [{ ...decision, title }] })).rejects.toThrow(/exactly one/)
+  for (const title of [decision.title.toLowerCase(), 'Other']) {
+    await expect(app.start({ earlier, decisions: [decision, { ...decision, title }] })).rejects.toThrow('no bug called “' + title)
   }
   await expect(app.start({ earlier, decisions: [decision, decision] })).rejects.toThrow(/Duplicate decision/)
   await expect(app.start({ earlier, request: request.trim() })).rejects.toThrow(/original request/)

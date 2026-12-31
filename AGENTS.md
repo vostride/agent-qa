@@ -115,7 +115,9 @@ Mark the action that should make the check pass with `deciding: true`. Here, vos
 
 ## Check a fix
 
-Set `earlier` to the previous run folder relative to the input file, keep the original `before`, put the fixed build in `after` and describe the fix in `message`. Leave out `request` to keep the original. All earlier cases run first, without Claude. Then Claude tries what the earlier run left open and looks for related cases that the fix may have missed. To accept a particular result, give `decisions` an entry with its exact, unique earlier bug `title` and your `words` explaining the decision. The bug then stays accepted, also when another case shows it.
+Set `earlier` to the previous run folder relative to the input file, keep the original `before`, put the fixed build in `after` and describe the fix in `message`. Leave out `request` to keep the original. All earlier cases run first, without Claude. Then Claude tries what the earlier run left open and looks for related cases that the fix may have missed.
+
+To accept a bug, give `decisions` one entry with the exact `title` from the previous report and your `words` explaining the decision. The entry covers everything that failed under that title. The bug stays accepted on later runs without the entry, even when another case shows it.
 
 If you rebuild the app for each check, point `before` directly to the saved original. For example, with `"earlier": "../runs/7"`, use `"before": "../runs/7/builds/before"`. If only pnpm's install records changed, vostride uses that copy automatically. For other changes it stops and names a file that differs.
 

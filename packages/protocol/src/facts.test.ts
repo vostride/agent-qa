@@ -86,6 +86,24 @@ test('same names and values in concurrent attempts still point to distinct obser
   expect(() => parseRun(JSON.stringify(run).replace('"id":"12"', '"id":"1","id":"12"'))).toThrow('Duplicate key')
 })
 
+test('a decision covers all checks with its title, also of another recording, and each one needs its own', () => {
+  const run = replay()
+  const extra = { id: 'second', reading: 'sheet', says: 'Violet' }
+  run.recordings.push({ ...run.recordings[0]!, checks: [extra] })
+  for (const attempt of run.attempts) attempt.check = check
+  run.earlier = 'runs/11'
+  run.cases = []
+  run.answer = 'could not check'
+  const decision = { title, words: 'Only the first ink belongs on the proof.' }
+  run.decisions = [decision]
+  run.accepted = [{ ...promise, title }, { expectation, check: extra.id, title }]
+  roundTrip(run)
+  run.decisions.push(decision)
+  roundTrip(run)
+  run.decisions.push(decision)
+  rejects(run, 'decisions')
+})
+
 test('a stop has the probe and diagnostic output instead of a screenshot', () => {
   const run = empty()
   const attempt = { id: 'probe', purpose: 'start' } as const
