@@ -82,6 +82,30 @@ test('an app that Docker never started is not to blame when the run is stopped',
   }
 })
 
+test('a network error just before SIGTERM explains why an app ended by itself, but not a failed save', async () => {
+  await using folder = await mkdtempDisposable(join(tmpdir(), 'vostride-'))
+  const real = execFileSync('sh', ['-c', 'command -v docker'], { encoding: 'utf8' }).trim()
+  // The runner has seen the app running, and the signal comes next
+  const request = `case "$*" in exec*SIGTERM*) ${real} exec "$4" node --eval "fetch('http://127.0.0.1:8080/rates').catch(() => {})";; esac`
+  await writeFile(join(folder.path, 'docker'), `#!/bin/sh\n${request}\nexec ${real} "$@"\n`, { mode: 0o755 })
+  vi.stubEnv('PATH', `${folder.path}:${process.env.PATH}`)
+  onTestFinished(() => { vi.unstubAllEnvs() })
+
+  async function stop(more = '') {
+    await using app = await open(`
+      import { createServer } from 'node:http'
+      process.on('SIGTERM', () => process.exit(4))
+      createServer(async (request, answer) => {
+        if (request.url === '/rates') await fetch('https://rates.example.com')${more}
+        answer.end('Notes')
+      }).listen(8080, '127.0.0.1', () => console.log('Notes are open'))`)
+    return await app.stopForCopy()
+  }
+  const [ended, unsaved] = await Promise.all([stop(), stop('.catch(console.error)')])
+  expect(ended).toMatchObject({ stop: { cause: 'network', exitCode: 1 } })
+  expect(unsaved).toMatchObject({ stop: { cause: 'app', exitCode: 4 } })
+})
+
 describe.concurrent('an app in its container', () => {
   test('is shut off from this computer and from everybody else', async () => {
     await using app = await open(starts)

@@ -75,7 +75,7 @@ const longestLine = 2000
 const keptLines = 20
 const keptWarnings = 1000
 
-// A tab can still poll while the runner waits for the log. Mark shutdown after the last request, just before SIGTERM.
+// Shutdown begins with a mark of its own, written just before SIGTERM. Until then a tab can still poll, and the app can end by itself.
 const stopping = Number.MAX_SAFE_INTEGER
 
 // Stop the server itself. If Docker stops npm or a shell first, it can cut short the last write or hide its failure.
@@ -146,7 +146,7 @@ function causeOf({ ExitCode, OOMKilled, Error }: State, lines: string[]): Cause 
 // So the runner puts a mark into the log ahead of each request. What stands behind it was printed after that.
 export const logMark = (container: string, mark: number) => `\0${container} ${mark}\n`
 
-function follow(container: string, readyLine: string, keep: (line: string, mark: number) => void) {
+function follow(container: string, readyLine: string, keep: (line: string, mark: number) => void, shutdown: () => void) {
   const child = spawnDocker(['start', '--attach', container])
   const { promise: ready, resolve } = Promise.withResolvers<'ready'>()
   const marked = new RegExp(`\0${container} (\\d+)$`)
@@ -165,8 +165,10 @@ function follow(container: string, readyLine: string, keep: (line: string, mark:
         const mark = marked.exec(line)
         // A mark can come in the middle of a line of the app
         half += line.slice(0, mark?.index)
-        if (mark) marks[index] = Number(mark[1])
-        else {
+        if (mark) {
+          marks[index] = Number(mark[1])
+          if (marks[index] === stopping) shutdown()
+        } else {
           keep(half, marks[index]!)
           half = ''
         }
@@ -253,6 +255,8 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
     actionLines.length = 0
     warned = warned.filter(w => w.mark >= since)
   }
+  // Both streams bring the mark. The second must not drop what stands behind the first.
+  const shutdown = () => { if (action !== stopping) beginAction(stopping) }
   // Keep the full log for an exit, but only this action's diagnostics can explain its failure.
   const actionCause = (state: State) => causeOf(state, actionLines)
   let diskFull = false
@@ -310,7 +314,6 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
         return await stopped('page', actionCause(before), { exitCode: before.ExitCode })
       }
       // A quick shutdown can take the helper with it. Check the container and the server's output during shutdown.
-      beginAction(stopping)
       const [sent] = await Promise.allSettled([docker(['exec', '--env', 'NODE_OPTIONS=', id, 'node', '--eval', stopServer(id)], { signal })])
       signal.throwIfAborted()
       const limit = AbortSignal.timeout(10_000)
@@ -373,7 +376,7 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
     }
 
     signal.throwIfAborted()
-    output = follow(id, fill(recipe.ready), keep)
+    output = follow(id, fill(recipe.ready), keep, shutdown)
     signal.addEventListener('abort', close, { once: true })
     const { ended } = output
     const first = await Promise.race([output.ready, ended, setTimeout(seconds * 1000, 'late' as const, { signal, ref: false })])
