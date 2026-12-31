@@ -11,12 +11,15 @@ export type RecordedCase = {
   seen?: Seen
 }
 
-function matched(check: Check, failed: Trial, old: Trial) {
-  if (old.absent || old.problem || old.refused.length !== failed.refused.length ||
-    old.refused.some((step, i) => step !== failed.refused[i])) return false
-  if (failed.crash) return old.crash?.kind === failed.crash.kind && old.crash.step === failed.crash.step
-  return !old.crash && old.results.get(check.id)!.result === 'fail' &&
-    sameReading(check, failed.readings.get(check.id)!, old.readings.get(check.id)!)
+function matched(check: Check, failures: Trial[], old: Trial) {
+  if (old.absent || old.problem) return false
+  const shown = (t: Trial) => t.readings.get(check.id)!
+  return failures.some(failed => {
+    if (old.refused.length !== failed.refused.length || old.refused.some((step, i) => step !== failed.refused[i])) return false
+    if (failed.crash) return old.crash?.kind === failed.crash.kind && old.crash.step === failed.crash.step
+    return !old.crash && old.results.get(check.id)!.result === 'fail' &&
+      sameReading(check, shown(failed), shown(old), failures.map(shown))
+  })
 }
 
 function pairs(after: number, before: number, count: number) {
@@ -50,7 +53,7 @@ function study(check: Check, data: ReturnType<typeof trials>, subject: RecordedC
     visit.results.get(check.id)!.result === 'fail' ? visit.readings.get(check.id) : undefined
   const original = before.filter(eligible)
     .toSorted((a, b) => Number(!!a.absent) - Number(!!b.absent))
-  const old = failures.some(f => original.some(t => !t.crash?.accepted && matched(check, f, t)))
+  const old = original.some(t => !t.crash?.accepted && matched(check, failures, t))
   const first = failures.length ? failures : valid
   const example = first.find(t => picture(t, check)) ?? first[0]
   const image = example && picture(example, check)
@@ -86,7 +89,8 @@ type Study = ReturnType<typeof study>
 function unchanged({ check, failures, source: { previous } }: Study) {
   if (previous?.actual === undefined) return false
   const before = { state: 'read' as const, value: JSON.stringify(previous.actual) }
-  return failures.some(t => sameReading(check, t.readings.get(check.id)!, before))
+  const shown = failures.map(t => t.readings.get(check.id)!)
+  return shown.some(reading => sameReading(check, reading, before, shown))
 }
 
 function nextPairs(studies: Study[], data: ReturnType<typeof trials>): Next {
@@ -146,7 +150,7 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
     if (pairs.length && !facts.stop) {
       return pending(unsettled(failed ? 'The failure needs another comparison.' : 'The comparison is unfinished.', pairs))
     }
-    if (original.some(t => t.crash && !failures.some(f => matched(check, f, t))) ||
+    if (original.some(t => t.crash && !matched(check, failures, t)) ||
       (failed && !paired && data.before.some(t => t.crash))) {
       return pending(unsettled('The original build stopped before a comparable result.', []))
     }

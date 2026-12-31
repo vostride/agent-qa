@@ -168,6 +168,15 @@ test('the same failed check with a different old result is a regression', () => 
   expect(result()).toMatchObject({ next: [], cases: [{ answer: 'broken', old: false, failed: 2 }] })
 })
 
+test('an old failure counts as old although it shows another time in every attempt', () => {
+  for (const [word, old] of [['lost', true], ['sold', false]] as const) {
+    const { pair, result } = example()
+    pair(1, ['lost at 10:02:07'], [word + ' at 10:02:09'])
+    pair(2, ['lost at 10:02:31'], [word + ' at 10:02:34'])
+    expect(result().cases[0]).toMatchObject({ answer: 'broken', old, failed: 2 })
+  }
+})
+
 test.each([true, false])('a repeated wrong list respects check ordering set to %s', inOrder => {
   const { pair, result } = example({ checks: [{ ...label, equals: ['A', 'B'], inOrder }] })
   for (const i of [1, 2]) pair(i, [['B', 'C']], [['C', 'B']])
@@ -283,6 +292,17 @@ test('a new session failure needs independent proof, a known one counts as long 
   for (const actual of ['waiting', undefined]) {
     previous.set(label.id, { run: '2', answer: 'broken', failing: hash, actual })
     expect(result()).toMatchObject({ next: [review], cases: [{ answer: 'broken', next: [review] }] })
+  }
+})
+
+test('a known failure shows the same as before, apart from the time', () => {
+  const { pair, previous, subject, result } = example()
+  subject.expectation.writtenBy = 'session'
+  pair(1, ['lost at 10:02:07'])
+  pair(2, ['lost at 10:02:31'])
+  for (const [actual, next] of [['lost at 9:15:00', []], ['sold at 9:15:00', [review]]] as const) {
+    previous.set(label.id, { run: '2', answer: 'broken', failing: hash, actual })
+    expect(result()).toMatchObject({ next, cases: [{ answer: 'broken' }] })
   }
 })
 
