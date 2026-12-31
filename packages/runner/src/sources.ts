@@ -157,9 +157,9 @@ function strongest(verified: Verified[]): Basis {
 // A quote can wrap differently.
 export const words = (text: string) => text.replaceAll(/\s+/g, ' ').trim()
 
-// Whether one of these promises rests on the same words.
+// Whether one of these promises rests on the same words. Its quote can hold more around them.
 export function cited(source: Source, expectations: SavedExpectation[], ids: ReadonlySet<string | undefined>) {
-  return expectations.some(e => ids.has(e.id) && e.sources.some(s => words(s.words) === words(source.words)))
+  return expectations.some(e => ids.has(e.id) && e.sources.some(s => words(s.words).includes(words(source.words))))
 }
 
 // The challenge checks what the announcement applies to. Even an exact quotation

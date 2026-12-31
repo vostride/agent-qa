@@ -166,10 +166,13 @@ describe.concurrent('pnpm verify with a search', () => {
 
   test('what the last reader misses is tried, and then it looks again', async () => {
     await using app = await pantry({}, { note: 'All the jars' })
-    const { sources: [source] } = count
+    const words = 'The start page still counts the closed jars.'
+    // The new promise quotes the sentence before it, too.
+    const message = 'Tidy up the queries. ' + words
     const { exitCode, run } = await app.verify({
-      search: [list(stock), wholeStock], missed: [{ source: source!, until: 'e2' }], rest: [list(count), counted('e2')],
-    })
+      search: [list(stock), wholeStock], missed: [{ source: { from: 'message', words }, until: 'e2' }],
+      rest: [list({ ...count, sources: [{ from: 'message', words: message }] }), counted('e2')],
+    }, { message })
     expect(run).toMatchObject({ answer: 'works', coverage: { gaps: [], covered: [{ expectation: 'e1' }, { expectation: 'e2' }] } })
     expect(exitCode).toBe(0)
   })
