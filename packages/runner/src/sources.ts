@@ -154,6 +154,14 @@ function strongest(verified: Verified[]): Basis {
   return verified.some(v => v.basis === 'existing') ? 'existing' : 'idea'
 }
 
+// A quote can wrap differently.
+export const words = (text: string) => text.replaceAll(/\s+/g, ' ').trim()
+
+// Whether one of these promises rests on the same words.
+export function cited(source: Source, expectations: SavedExpectation[], ids: ReadonlySet<string | undefined>) {
+  return expectations.some(e => ids.has(e.id) && e.sources.some(s => words(s.words) === words(source.words)))
+}
+
 // The challenge checks what the announcement applies to. Even an exact quotation
 // cannot withdraw an established finding, a request or another current promise.
 export async function announcement(registry: Sources, expectation: SavedExpectation, source: Source, known: boolean) {

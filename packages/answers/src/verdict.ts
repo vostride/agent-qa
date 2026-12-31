@@ -181,7 +181,9 @@ function completion(facts: Facts, promises: SavedExpectation[], covered: Set<str
       remedy: 'Describe what someone using the app should be able to do.', untried: [],
     })
   }
-  const agrees = outside ? coverage?.irrelevant && coverage.because : !coverage?.irrelevant && !missing.length
+  // A review that found something missing says only that.
+  const agrees = outside ? coverage?.irrelevant && coverage.because :
+    !coverage?.irrelevant && (coverage?.gaps.length || !missing.length)
   // Only a good answer needs it. Nothing that it could add makes a broken change less broken.
   if (!broken && !told.has('no last look') && (!lastLook || !coverage?.diffRead || !agrees)) {
     gaps.push({
@@ -279,7 +281,7 @@ export function decide(facts: Facts): Verdict {
       }
       if (item.answer === 'works') {
         // What held beside the accepted failure has not shown that it could fail by itself.
-        if (intended.length && !item.control) dismissed++
+        if (intended.length && !item.control && !item.previous?.control) dismissed++
         else if (!optional(e)) add(item.next?.length
           ? unresolved(item, 'The comparison is unfinished.', 'Complete the remaining trials.')
           : item)

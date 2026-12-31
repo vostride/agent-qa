@@ -879,11 +879,9 @@ test('the final reader needs the diff, the actual effect and verified sources fo
   expect(accepted(await call(tool, 'diff', {}))).toContain('/count')
   expect(await submit('made-up')).toHaveProperty('refused')
   expect(await submit(given!.id)).toHaveProperty('refused')
-  expect(await call(tool, 'review', {
-    ...covered(effect!.id), covered: [], gaps: [speed.sources[0]], because: 'The speed of the reservation was never measured.',
-  })).toHaveProperty('refused', expect.stringContaining('Missing: e1'))
+  expect(await call(tool, 'review', { diffRead: true, irrelevant: false, gaps: [], covered: [] })).toHaveProperty('refused')
   const cite = (source: unknown) => call(tool, 'review', {
-    ...covered(effect!.id), gaps: [source], because: 'The speed of the reservation was never measured.',
+    diffRead: true, irrelevant: false, gaps: [source], because: 'The speed of the reservation was never measured.',
   })
   expect(await cite({ from: 'after', file: 'app.mjs', line: 3, through: 3, words: 'let visited = false' })).toHaveProperty('refused')
   expect(await cite({ from: 'message', words: 'Reserving a book' })).toHaveProperty('refused')
@@ -892,6 +890,21 @@ test('the final reader needs the diff, the actual effect and verified sources fo
   options.saved.coverage = tool.submitted.coverage
   const loaded = await options.finish()
   expect(loaded.coverage?.gaps).toEqual([{ ...speed.sources[0], run: options.run.id }])
+})
+
+test('the final reader accounts for every case if nobody can try what it misses', async () => {
+  await using options = await library()
+  const attempts = (await challenge(options)).attempts.map(({ purpose, ...attempt }) => attempt)
+  const [, effect] = attempts[0]!.readings
+  await using author = handleTool(options)
+  accepted(await call(author, 'promises', { entries: [promise, speed], exclusions: [] }))
+  accepted(await call(author, 'cannot', gap))
+  await using tool = handleTool({ ...options, job: { ...options.detail, mode: 'coverage', attempts } })
+  accepted(await call(tool, 'diff', {}))
+  const review = { diffRead: true, irrelevant: false, gaps: speed.sources, because: 'The speed was never measured.' }
+  expect(await call(tool, 'review', review)).toHaveProperty('refused', expect.stringContaining('Missing: e1'))
+  accepted(await call(tool, 'review', { ...review, covered: [{ expectation: 'e1', restsOn: [effect!.id] }] }))
+  expect(options.saved.gaps).toMatchObject([{ expectation: 'e2', reason: 'cannot measure' }])
 })
 
 test('both builds may show the same failure after the same actions, with a result read as soon as it arrives', async () => {

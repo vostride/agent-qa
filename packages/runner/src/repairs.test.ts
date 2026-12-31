@@ -156,7 +156,7 @@ test('two repairs use three separate comparisons and only the accepted check sta
     run: '1', answer: 'broken', actual: false, failed: 2, tried: 2, failing: first.builds.after.hash,
     confirmation: { run: '1', check: 'kitchen', word: 'real', readings: [initial.readings.at(-1)] },
   })
-  expect(repaired.cases[1]?.previous).toEqual({ run: '1', answer: 'works' })
+  expect(repaired.cases[1]?.previous).toEqual({ run: '1', answer: 'works', control: 'on an empty reading' })
   expect(repaired.accepted).toEqual([{ expectation: 'hall', check: 'hall', title: decision.title }])
   expect(repaired.readings.every(r => r.attempt.purpose !== 'look')).toBe(true)
   expect(render(repaired)).toContain('The hall light stays off')
@@ -536,7 +536,7 @@ test.each(['the same step', 'different steps'])('one crash on both builds at %s 
   expect(render(saved)).toContain('In an earlier run it was false, now true')
 })
 
-test.each(['stopped', 'broken'])('one failure in five needs five controls after a %s run', async answer => {
+test.each(['stopped', 'broken', 'passing'])('one failure in five needs five controls after a %s run', async answer => {
   await using app = await panel()
   const original = await app.start()
   const start = result(original)
@@ -548,7 +548,8 @@ test.each(['stopped', 'broken'])('one failure in five needs five controls after 
     start.cases.push(play(start, recording, false))
     confirm(start, recording)
     start.answer = 'broken'
-  } else {
+  } else if (answer === 'passing') start.cases.push(play(start, recording, true))
+  else {
     observe(start, recording, 'desk', 'first', null)
     start.stop = 'stopped'
     start.cases = assess({ expectation, recording }, start).cases
@@ -902,13 +903,15 @@ test('a crash never confirms a different failure on the same recording', async (
   })
 })
 
-test('a replacement can use the failing build but cannot borrow a confirmation from another check', async () => {
+test('a replacement can use the failing build but cannot borrow a confirmation or a control from another check', async () => {
   await using app = await panel()
   const first = await app.start()
   const initial = result(first)
   const r = lamp('yard')
+  const porch = lamp('porch')
   record(initial, r)
-  initial.cases.push(play(initial, r, false))
+  record(initial, porch)
+  initial.cases.push(play(initial, r, false), play(initial, porch, true))
   confirm(initial, r)
   await first.finish({ ...initial, answer: 'broken' })
   const second = await app.start({ earlier: 'runs/1', message: '' })
@@ -921,6 +924,9 @@ test('a replacement can use the failing build but cannot borrow a confirmation f
   fix.saved.recordings.push(replacement)
   const better = { ...r, checks: [{ id: 'better', reading: 'light', says: 'on', replaces: 'other' }] }
   expect(fix.previousFor(better).get('better')).toEqual(prior)
+  expect(fix.previousFor(porch).get('porch')).toEqual({ run: '1', answer: 'works', control: 'on an empty reading' })
+  const other = { ...porch, checks: [{ id: 'new', reading: 'light', equals: 'on', replaces: 'porch' }] }
+  expect(fix.previousFor(other).get('new')).toEqual({ run: '1', answer: 'works' })
   expect(fix.previousFor({ ...replacement, expectation: 'loft' }).size).toBe(0)
   expect(fix.previousFor(lamp('loft')).size).toBe(0)
 })

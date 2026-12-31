@@ -175,7 +175,7 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
         full ? 'Have an independent reader explain the difference.' : 'Repeat the complete sequence from the visit.',
       ), [discrepancy.id, ...restsOn])
     }
-    if (hasFailure && !previous?.failing) return { ...source, answer: 'works' }
+    if (previous?.control || (hasFailure && !previous?.failing)) return { ...source, answer: 'works' }
     const control = controlFor(recording, controls, check, previous)
     if ('reason' in control) return pending(control)
     return { ...source, answer: 'works', control: control.control, restsOn: [...restsOn, ...control.readings] }
@@ -184,7 +184,7 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
   const cases = studies.map(result)
   // A reproduced failure tests the whole recording. Only the check that failed
   // owns the saved build and can cite its control.
-  if (cases.some(c => c.control === 'on the failing build')) {
+  if (cases.some(c => (c.control ?? c.previous?.control) === 'on the failing build')) {
     for (const [i, item] of cases.entries()) {
       if (item.answer === 'could not check' && item.reason === 'never failed' && !item.failing && !item.previous?.failed) {
         cases[i] = { ...studies[i]!.source, answer: 'works' }

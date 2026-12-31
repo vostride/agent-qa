@@ -11,6 +11,7 @@ import type { replay } from './replay.ts'
 import { caseAssessor, doubtful } from './search/cases.ts'
 import { sessionJobs, type Doubt, type Visit } from './search/jobs.ts'
 import { startSession } from './session.ts'
+import { cited, words } from './sources.ts'
 import { handleTool } from './tools.ts'
 import type { VisitOptions } from './tools/visits.ts'
 import type { Worker } from './worker.ts'
@@ -23,10 +24,8 @@ type Options = {
 }
 type Ended = Extract<SessionResult, { reason: string }>
 
-// In seconds. The search leaves enough of the ten minutes for the last look.
-const limits = { search: 480, secondLook: 180, comparison: 60, lastLook: 120, least: 20 }
-
-const words = (text: string) => text.replaceAll(/\s+/g, ' ').trim()
+// In seconds. Without the end of the search nothing can work, so it leaves no more than a short last look needs.
+const limits = { search: 480, secondLook: 180, comparison: 60, lastLook: 60, least: 20 }
 
 // Everything that was saved or handed in has been replayed by now. Each session runs in a process of its own
 // and learns only what its job says. The runner keeps what they find, whatever becomes of them.
@@ -188,18 +187,13 @@ export async function search({ restored, setup, clock, announce }: Options) {
     return { listed: !!author.submitted.promises, finished }
   }
 
-  function cited({ words: quoted }: Source, ids: Set<string>) {
-    const text = words(quoted)
-    return saved.expectations.some(e => ids.has(e.id) && e.sources.some(s => words(s.words) === text))
-  }
-
   function keepReview(coverage: Coverage) {
     // A fresh reader may miss an earlier omission. Keep it until somebody checks
     // that promise or names the reason why it could not be tried.
-    const prior = saved.coverage?.gaps.filter(gap => !cited(gap, retried)) ?? []
+    const prior = saved.coverage?.gaps.filter(gap => !cited(gap, saved.expectations, retried)) ?? []
     const missing = new Map([...prior, ...coverage.gaps].map(s => [words(s.words), s]))
     const unable = excluded.union(new Set(saved.gaps.flatMap(g => g.expectation ?? [])))
-    const gaps = missing.values().filter(gap => !cited(gap, unable)).toArray()
+    const gaps = missing.values().filter(gap => !cited(gap, saved.expectations, unable)).toArray()
     saved.coverage = { ...coverage, gaps }
   }
 

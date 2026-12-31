@@ -5,7 +5,7 @@ import type { coverageProof } from '@vostride/protocol/coverage'
 import { knownFailure, SecondLook, type PlayedStep, type Reading, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
 import type { Job } from '@vostride/protocol/session'
 import { publicStep } from '../inputs.ts'
-import { announcement, type Page, type Sources } from '../sources.ts'
+import { announcement, cited, type Page, type Sources } from '../sources.ts'
 import { sameAction, sameSelector } from './cases.ts'
 import { fromSource, lookPage, readPage, Refusal, refused, requireProof, type Facts, type Input, type Measured } from './evidence.ts'
 import type { Visits, VisitOptions } from './visits.ts'
@@ -302,13 +302,16 @@ export async function review(job: Review, saved: Facts, registry: Sources, input
   for (const id of covered) {
     requireProof(saved.expectations.some(e => e.id === id), 'Use an expectation from this run.')
   }
-  const uncovered = new Set(job.attempts.flatMap(a => a.expectation ?? [])).difference(covered)
-  requireProof(!uncovered.size, 'Say in covered what was observed for each expectation. Missing: ' + [...uncovered].join(', '))
   const gaps = []
   for (const source of input.gaps) {
     const verified = await fromSource(() => registry.verify(source, { observations: pages }))
     requireProof(verified.basis !== 'idea', 'Cite a promise or an observed ability. Code and ideas alone do not count.')
     gaps.push(verified.source)
   }
+  const uncovered = new Set(job.attempts.flatMap(a => a.expectation ?? [])).difference(covered)
+  const settled = new Set([...saved.exclusions ?? [], ...saved.gaps].map(item => item.expectation))
+  // Once a missed case has been tried, somebody looks at everything again. What nobody can try brings nobody back.
+  requireProof(!uncovered.size || gaps.some(gap => !cited(gap, saved.expectations, settled)),
+    'Say in covered what was observed for each expectation. Missing: ' + [...uncovered].join(', '))
   return { ...input, gaps }
 }

@@ -152,6 +152,8 @@ const previous = z.strictObject({
   // Keep the independent evidence with its original run. It is never a trial or a visit on the repair.
   confirmation: SecondLook.options[0].extend({ run: runId, readings: z.array(Reading).nonempty() }).optional(),
   crash: z.literal(true).optional(),
+  // How the same check has shown before that it can fail.
+  control: Control.optional(),
   // A separate crash that has not come back has no attempt to show which recording it belongs to.
   check: Id.optional(),
   // The same failure was confirmed before the latest build showed it only once.
@@ -318,7 +320,8 @@ export function parseRun(text: string, earlier?: Run): Run {
       const hash = source && failingBuild(earlier, source)?.hash
       if (!previous && !hash) continue
       if (!source || source.expectation !== item.expectation || !previous ||
-        previous.run !== earlier.id || previous.answer !== source.answer) {
+        previous.run !== earlier.id || previous.answer !== source.answer ||
+        (previous.control && previous.control !== (source.control ?? source.previous?.control))) {
         ctx.addIssue({ code: 'custom', path: ['cases', i, 'previous'], message: 'Expected the same check from the preceding run' })
       } else if ((item.answer !== 'broken' && item.failing?.hash !== hash) ||
         (previous.failing && previous.failing !== hash)) {

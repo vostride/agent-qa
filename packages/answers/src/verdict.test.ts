@@ -161,9 +161,9 @@ test('every obligation needs a result, including each effect of a single recordi
   expect(decide(f).gaps).toContainEqual(expect.objectContaining({ expectation: 'label', reason: 'stopped' }))
 })
 
-test('a missed role in the final review stays visible with the exact words', () => {
+test('a missed role in the final review stays visible with the exact words, and nothing else is in doubt', () => {
   const f = checked()
-  f.coverage!.gaps = [{ from: 'request', words: 'The recipient can print a copy too.' }]
+  f.coverage = { diffRead: true, irrelevant: false, gaps: [{ from: 'request', words: 'The recipient can print a copy too.' }] }
   expect(saved(f)).toMatchObject({
     answer: 'could not check',
     gaps: [{ reason: 'list not finished', untried: ['The recipient can print a copy too.'] }],
@@ -382,12 +382,15 @@ test('what only held beside an accepted failure is neither open nor a promise th
   f.accepted = [{ ...subject, title }]
   f.decisions.push({ title, words: 'Leave the draft blank.' })
   f.recordings[0]!.checks.push({ id: 'draftNumber', reading: 'day', says: 'day' })
-  const { control, ...beside } = checked().cases[0]!
+  const { control: _, ...beside } = checked().cases[0]!
   f.cases.push({ ...beside, check: 'draftNumber' })
   add(f, 'works', { id: 'printed' }, 'printedDate')
   expect(decide(f)).toMatchObject({ answer: 'works', gaps: [], cases: [{ check: 'printedDate' }] })
-  f.cases[1] = { ...beside, check: 'draftNumber', control: 'without the deciding step' }
-  expect(decide(f).cases).toMatchObject([{ check: 'draftNumber' }, { check: 'printedDate' }])
+  const control = 'without the deciding step'
+  for (const proved of [{ control }, { previous: { run: '7', answer: 'works', control } }] as const) {
+    f.cases[1] = { ...beside, check: 'draftNumber', ...proved }
+    expect(decide(f).cases).toMatchObject([{ check: 'draftNumber' }, { check: 'printedDate' }])
+  }
 })
 
 test('another case can show an accepted bug again, and only a decision that somebody made explains it', () => {

@@ -90,7 +90,7 @@ type Script = {
 }
 
 // Each session starts anew and sees only its job. The first follows a lead with one more case, the second reader
-// repeats the case that it gets, and the last one names what it saw for each promise.
+// repeats the case that it gets, and the last one names what is missing or else what it saw for each promise.
 const claude = (script: Script, problems: string) => fakeClaude(async ({ tools, request, init, call, finish }, { script, problems }) => {
   const { appendFile, copyFile } = await import('node:fs/promises')
   async function ask(name: string, input: object, answer?: 'refused'): Promise<any> {
@@ -139,7 +139,10 @@ const claude = (script: Script, problems: string) => fakeClaude(async ({ tools, 
       const known = (id?: string) => covered.some(c => c.expectation === id)
       const gaps = (script.missed ?? []).filter(m => (!m.after || known(m.after)) && !known(m.until)).map(m => m.source)
       const irrelevant = !covered.length && !gaps.length
-      await ask('review', { diffRead: true, irrelevant, gaps, covered, because: irrelevant ? 'Only a comment changed.' : 'It has to hold as well.' })
+      const review = { diffRead: true, irrelevant, gaps, because: irrelevant ? 'Only a comment changed.' : 'It has to hold as well.' }
+      const missing = gaps.length && await call('review', review)
+      if (missing && missing.isError && !/covered/.test(missing.content[0]!.text!)) throw new Error('review: ' + missing.content[0]!.text)
+      if (!missing || missing.isError) await ask('review', { ...review, covered })
       await pause('review')
     } else return finish(script.comparison)
     finish()

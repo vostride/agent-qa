@@ -426,6 +426,14 @@ describe.concurrent('pnpm verify', () => {
     expect(containers(folder.path)).toBe('')
   })
 
+  test('with a minute and a half left the search still begins', async () => {
+    await using folder = await notes(starts, starts)
+    const clock = { elapsedMs: () => 510_000, signal: AbortSignal.timeout(50_000) }
+    const run = await verify({ file: join(folder.path, 'check.json'), root: folder.path, clock, say: () => {} })
+    // Only by asking Claude does it find out that nobody is signed in.
+    expect(run.gaps).toMatchObject([{ reason: 'no model' }])
+  })
+
   test('an accident in vostride itself is no verdict', async () => {
     await using folder = await notes(starts, ends)
     const { output, problems, exitCode } = await command(folder.path, await dockerThat(folder.path, '[ "$1" = inspect ] && echo "{" && exit')).ended

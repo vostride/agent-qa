@@ -58,7 +58,11 @@ export function citedPages(earlier: Run, entries: Expectation[]) {
 function history(run: Run, readings: Map<string, Reading>, item: Case, check: string): Previous {
   const { answer, previous } = item
   const build = failingBuild(run, item)
-  const prior: Previous = { run: run.id, answer, failing: build?.hash }
+  const prior: Previous = {
+    run: run.id, answer, failing: build?.hash,
+    // Whatever has failed since, even once, has to show again what its check is worth.
+    control: answer === 'works' ? item.control ?? previous?.control : undefined,
+  }
   if (previous && build?.folder !== run.builds.after.folder && (build || !item.failed)) {
     return { ...previous, ...prior }
   }
@@ -114,7 +118,7 @@ export function previousFor(recording: Recording, all: ReturnType<typeof previou
       const prior = origin && history.get(origin)
       if (!prior) continue
       // A revised check must prove itself again, on the same saved build.
-      const { confirmation, established, ...comparison } = prior
+      const { confirmation, established, control, ...comparison } = prior
       previous.set(id, comparison)
     }
   }

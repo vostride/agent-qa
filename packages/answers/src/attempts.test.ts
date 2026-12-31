@@ -455,15 +455,16 @@ test('whoever sends another request instead also reads its response', () => {
   expect(result()).toMatchObject({ next: [], cases: [{ answer: 'works', restsOn: ['n1-label', 'alternative-label'] }] })
 })
 
-test('a saved response can prove a repair when only one of its fields was ever wrong', () => {
-  const { pair, previous, play, result } = example({
+test('a saved response can prove a repair when only one of its fields was ever wrong, and the next repair too', () => {
+  const response = {
     steps: [{ do: 'request', method: 'GET', as, path: '/order', result: 'order', deciding: true }],
     readings: {
       state: { as, result: 'order', field: 'body', pointer: '/state' },
       items: { as, result: 'order', field: 'body', pointer: '/items' },
     },
     checks: [label, count],
-  })
+  } satisfies Partial<Recording>
+  const { pair, previous, play, result } = example(response)
   previous.set('label', { run: '2', answer: 'works' })
   previous.set('count', { run: '2', answer: 'broken', failing: hash })
   pair(1, ['sent', '6'], ['sent', '6'])
@@ -473,6 +474,25 @@ test('a saved response can prove a repair when only one of its fields was ever w
     { check: 'label', answer: 'works', restsOn: ['n1-label'] },
     { check: 'count', answer: 'works', control: saved, restsOn: ['n1-count', 'then-count'] },
   ] })
+  const next = example(response)
+  next.previous.set('label', { run: '2', answer: 'works' })
+  next.previous.set('count', { run: '2', answer: 'works', failing: hash, control: saved })
+  next.pair(1, ['sent', '6'], ['sent', '6'])
+  expect(next.result()).toMatchObject({ next: [], cases: [
+    { check: 'label', answer: 'works', restsOn: ['n1-label'] }, { check: 'count', answer: 'works', restsOn: ['n1-count'] },
+  ] })
+})
+
+test('a check that held in the run before needs no second control, and a new failure still needs its comparison', () => {
+  const held = { run: '2', answer: 'works', control: omit } as const
+  const { pair, previous, result } = example()
+  previous.set('label', held)
+  pair(1, ['sent'])
+  expect(result()).toMatchObject({ next: [], cases: [{ answer: 'works', restsOn: ['n1-label'], previous: held }] })
+  const broken = example()
+  broken.previous.set('label', held)
+  broken.pair(1, ['lost'])
+  expect(broken.result().next).toEqual([again, before])
 })
 
 test('an incomplete response on the faulty build cannot establish a control for both fields', () => {
