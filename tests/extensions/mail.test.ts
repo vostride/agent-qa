@@ -285,6 +285,8 @@ const boxes = (tag: string) => [...digits].map(n => `<${tag}>${n}</${tag}>`).joi
 test.each([
   ['sentence', 'Enter this key', 'Hi!\nEnter this key: 579134. It expires in 20 minutes.', '', digits],
   ['two groups', 'Access key', '<p>Access key:</p><b>579 134</b><p>20 minutes left</p>', html, digits],
+  ['three groups of three', 'Access key', '<p>Access key: 579 134 026</p><p>120 seconds left</p>', html, '579134026'],
+  ['groups before the label', 'is your key', 'Order 4921\n0579 1340 2631 is your key.', '', '057913402631'],
   ['three groups', 'Access key', 'Access key: 57-91-34', '', '57-91-34'],
   ['letters and digits', 'Reference', '<p>Reference</p><div>H4K-6Q9</div>', html, 'H4K-6Q9'],
   ['a numeric first group', 'Reference', 'Reference 5137-RUID', '', '5137-RUID'],
@@ -314,9 +316,11 @@ test('a code in the subject may occur again in the body', async () => {
   await box.send(
     envelope('Pick up your order', [to], '', '579134 is your key'),
     envelope('<p>Key</p><b>579134</b>', [to], html, 'Key 579134'),
+    envelope('Key 5 7 9 1 3 4 0 2 6', [to], '', 'Key 579134026'),
   )
   expect(box.read('code', { ...first, beside: 'is your key' })).toBe(digits)
   expect(box.read('code', { to, mail: '2', beside: 'Key' })).toBe(digits)
+  expect(box.read('code', { to, mail: '3', beside: 'Key' })).toBe('579134026')
 })
 
 test('an ambiguous code explains which words to narrow down', async () => {

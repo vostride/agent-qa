@@ -127,7 +127,8 @@ function message(raw: string, to: string[]): Mail {
 }
 
 // A code is a word with a digit or only capitals. Digits can also come in groups or one per table cell.
-const code = String.raw`(?:\d{3} \d{3}|\d{4} \d{4}|\d{2}(?: \d{2}){2,3}|\d(?: \d){3,7}|(?=[\w-]*\d|[A-Z-]+(?![\w-]))[\dA-Za-z][\w-]{2,}[\dA-Za-z])`
+const groups = String.raw`\d{3}(?: \d{3})+|\d{4}(?: \d{4})+|\d{2}(?: \d{2}){2,}|\d(?: \d){3,}`
+const code = String.raw`(?:${groups}|(?=[\w-]*\d|[A-Z-]+(?![\w-]))[\dA-Za-z][\w-]{2,}[\dA-Za-z])`
 const codeAfter = new RegExp(String.raw`^[^\p{L}\d]*(${code})(?![\p{L}\d])`, 'u')
 const codeBefore = new RegExp(String.raw`(?<![\p{L}\d])(${code})[^\p{L}\d]*$`, 'u')
 
