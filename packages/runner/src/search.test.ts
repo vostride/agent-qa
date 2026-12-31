@@ -9,8 +9,8 @@ import {
 } from '../../../tests/pantry.ts'
 
 describe.concurrent('pnpm verify with a search', () => {
-  // Replacing a check starts nine containers. Five searches at once can exhaust a minute waiting for Docker.
-  beforeAll(() => vi.setConfig({ maxConcurrency: 3 }))
+  // Each replacement starts nine containers. Three searches sharing a busy Docker host can exceed a minute.
+  beforeAll(() => vi.setConfig({ maxConcurrency: 2 }))
 
   test('a supplied case runs on both builds before the search can find a different failure', async () => {
     await using app = await pantry({}, { stock: 'closed' })
