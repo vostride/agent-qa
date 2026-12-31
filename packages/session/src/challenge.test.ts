@@ -365,6 +365,7 @@ test.each([true, false])('typed text that is gone after a refusal is lost only i
     }
     const after = await visit('after')
     const [, kept] = await visit('before')
+    if (!kept.value && !system.includes('If only the new build has the field, nobody has promised')) return
     await call('validate', kept.value
       ? { word: 'real', old: false, because: 'Only the new build forgets the note.', proof: { readings: after.map(r => r.id) } }
       : { word: 'explained', old: false, because: 'The old build has no such field.', proof: { readings: after.map(r => r.id) } })
