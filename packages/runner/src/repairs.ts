@@ -222,3 +222,15 @@ export async function replaySaved(restored: Restored, replay: Replay, changed?: 
   for (const result of replays) if (result.status === 'rejected') throw result.reason
   for (const item of settled) saved.cases.splice(saved.cases.indexOf(item), 1)
 }
+
+// A corrected check without a result has not shown the failure itself, so this run judges it without a history.
+// The next repair still has to know which failure it was meant to look for, and on which build.
+export function keepHistory({ saved, failing, previousFor }: Restored, cases: Case[]) {
+  for (const item of cases) {
+    const recording = !item.previous && saved.recordings.find(r => r.checks.some(c => c.id === item.check))
+    const prior = recording && previousFor(recording).get(item.check!)
+    if (!prior) continue
+    item.previous = prior
+    if (prior.failing) item.failing = failing.get(prior.failing)
+  }
+}

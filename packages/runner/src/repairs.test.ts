@@ -7,9 +7,11 @@ import { decide } from '@vostride/answers/verdict'
 import type { Asked, Recording } from '@vostride/protocol/cases'
 import { parseRun, type Case, type Next, type Reading, type Run, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
 import { Job } from '@vostride/protocol/session'
-import { brief, replaySaved, restore, type Replay, type Restored } from './repairs.ts'
+import { brief, keepHistory, replaySaved, restore, type Replay, type Restored } from './repairs.ts'
 import { render } from './report.ts'
 import { loadRun, startRun } from './store.ts'
+import { submitCase, type AssessCase } from './tools/cases.ts'
+import { visits } from './tools/visits.ts'
 
 const signal = new AbortController().signal
 const request = '  Show all the lamps.\r\n'
@@ -104,14 +106,14 @@ function play(run: Run, recording: Recording, value: unknown, tried = 2): Case {
   }
 }
 
-function confirm(run: Run, recording: Recording) {
+function confirm(run: Run, recording: Recording, word: 'real' | 'explained' = 'real', value: unknown = false) {
   const expectation = recording.expectation
   const check = recording.checks[0]!.id
   run.expectations.find(e => e.id === expectation)!.writtenBy = 'session'
-  const id = observe(run, recording, check, 'look', false)
+  const id = observe(run, recording, check, 'look', value)
   run.validations = [{
-    version: 1, expectation, check, build: 'after', old: false, because: 'The lamp stayed off.',
-    shown: [id], proof: { readings: [id] }, word: 'real',
+    version: 1, expectation, check, build: 'after', old: false, because: 'The lamp ' + (value ? 'is on, but dimmed.' : 'stayed off.'),
+    shown: [id], proof: { readings: [id] }, word,
   }]
 }
 
@@ -634,7 +636,7 @@ test.each(['read', 'not read'])('a single crash survives a blocked replay when t
 })
 
 // What the checks of a recording show in one attempt. Those without a value of their own hold.
-type Answer = boolean | boolean[] | 503
+type Answer = boolean | 'dimmed' | boolean[] | 503
 const both: Answer[] = [false, 503, 503, false, false]
 const crashes: Answer[] = [503, true, 503, true, true]
 
@@ -653,7 +655,9 @@ function* inTurn(answers: Answer[]) {
 function repairs(app: Awaited<ReturnType<typeof panel>>, recordings = [lamp('porch')], basis: SavedExpectation['basis'] = 'current') {
   const builds = new Map<string, Iterator<Answer>>()
   let earlier: Run | undefined
-  return async (answers: Answer[], { old = [true], decisions }: { old?: Answer[], decisions?: Asked['decisions'] } = {}) => {
+  return async (answers: Answer[], { old = [true], decisions, reader, corrections = [] }: {
+    old?: Answer[], decisions?: Asked['decisions'], reader?: 'real' | 'explained', corrections?: Recording[],
+  } = {}) => {
     await writeFile(join(app.after, 'app.js'), 'build ' + builds.size + '\n')
     const store = await app.start(earlier && { earlier: 'runs/' + earlier.id, decisions })
     const restored = await restore(store, signal)
@@ -705,14 +709,75 @@ function repairs(app: Awaited<ReturnType<typeof panel>>, recordings = [lamp('por
         run.cases.push(...results)
       }
     }
+    if (reader) confirm(run, recordings[0]!, reader, answers[0])
+    if (corrections.length) {
+      const entry = { ...run.expectations[0]!, as: 'visitor', surface: 'api' as const }
+      const job: Job = { mode: 'discover', people: ['visitor'], seconds: 120, ...await restored.registry.initial() }
+      const assessCase: AssessCase = async input => {
+        const cases = await replay({ ...input, previous: restored.previousFor(input.recording) })
+        const holds = cases.every(c => c.answer === 'works')
+        if (holds) run.replacements = [{ expectation: entry.id, check: cases[0]!.check!, answer: 'whole', why: 'It is the same lamp.' }]
+        return { cases }
+      }
+      const options = {
+        ...restored, saved: run, run: store, job, signal, image: run.image, seed: undefined, assessCase, assessVisit: vi.fn(),
+        worker: { call: vi.fn(), close: vi.fn(), closed: Promise.resolve() },
+      }
+      const issued = new Set(run.cases.flatMap(c => c.check ?? []))
+      for (const recording of corrections) {
+        const sent = submitCase(options, visits(options), entry, issued, { recording }, signal)
+        if (answers.length) await sent
+        else await expect(sent).rejects.toThrow('The browser closed.')
+      }
+    }
     const covered = Map.groupBy(run.readings, r => r.expectation!).entries()
       .map(([expectation, list]) => ({ expectation, restsOn: list.map(r => r.id) })).toArray()
     Object.assign(run, { listFinished: true, lastLook: true, coverage: { diffRead: true, irrelevant: false, gaps: [], covered } })
     const { progress, ...verdict } = decide({ ...run, introduced: [], accessibility: 'warning' })
+    keepHistory(restored, verdict.cases)
     await store.finish({ ...run, ...verdict })
     return earlier = await loadRun(store.folder)
   }
 }
+
+test.each<[string, Answer[], Run['answer']]>([
+  ['the new case gets only 503s', [true, 503, 503], 'broken'],
+  ['the browser closes', [], 'could not check'],
+])('an unfinished correction keeps the earlier failure when %s', async (_problem, answers, verdict) => {
+  await using app = await panel()
+  const check = repairs(app)
+  const first = await check([false, true, true, true, true])
+  const correction = twoChecks()
+  correction.checks[1]!.replaces = 'porch'
+  const second = await check(answers, { corrections: [correction] })
+  const failing = first.builds.after.hash
+  const prior = { answer: 'could not check', failed: 1, tried: 5, actual: false, failing }
+  expect(second.answer).toBe(verdict)
+  const other = second.cases.find(c => c.check === 'c1')
+  expect(other?.answer).toBe(verdict)
+  expect(other?.previous).toBeUndefined()
+  if (verdict === 'broken') expect(other).toMatchObject({ failed: 2, tried: 2, failing: second.builds.after })
+  expect(second.cases.find(c => c.check === 'c2')).toMatchObject({
+    answer: 'could not check', previous: { ...prior, run: first.id }, failing: { hash: failing },
+  })
+  const third = await check([true])
+  expect(third.cases.find(c => c.check === 'c2')?.previous).toEqual({ ...prior, run: second.id })
+})
+
+test.each(['porch', 'c2'])('a complete correction of %s settles the one that got only errors, also after a confirmed failure', async replaces => {
+  await using app = await panel()
+  const check = repairs(app, undefined, 'existing')
+  await check([false], { reader: 'real' })
+  const attempt = twoChecks()
+  attempt.checks[1]!.replaces = 'porch'
+  const complete = lamp('porch')
+  complete.checks[0]!.replaces = replaces
+  // The second reader finds the dimmed lamp on, and the original build answers the first correction with errors too.
+  const fix = await check(['dimmed', 'dimmed', 503, 503, true], {
+    old: [true, true, 503, 503, true], reader: 'explained', corrections: [attempt, complete],
+  })
+  expect(fix).toMatchObject({ answer: 'works', gaps: [], cases: [{ check: 'c3', answer: 'works' }], oldBugs: [{ check: 'c1' }] })
+})
 
 test('a repair keeps the wrong reading and a separate crash on the same recording', async () => {
   await using app = await panel()

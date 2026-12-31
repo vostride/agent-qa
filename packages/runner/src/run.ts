@@ -8,7 +8,7 @@ import type { Case, Progress } from '@vostride/protocol/facts'
 import { CannotBegin } from './cannot-begin.ts'
 import { interruption, type Clock } from './clock.ts'
 import { literal } from './plain.ts'
-import { replaySaved, restore } from './repairs.ts'
+import { keepHistory, replaySaved, restore } from './repairs.ts'
 import { replay } from './replay.ts'
 import { progress } from './report.ts'
 import { prepareBuilds } from './rooms/builds.ts'
@@ -112,6 +112,7 @@ export async function verify({ file, root, clock, say }: { file: string; root: s
   await worker[Symbol.asyncDispose]()
 
   const { progress: _, ...verdict } = await announce()
+  keepHistory(restored, verdict.cases)
   for (const item of Iterator.concat(verdict.cases, verdict.oldBugs)) await run.add({ kind: 'case', case: item })
   for (const gap of verdict.gaps) await run.add({ kind: 'gap', gap })
   const result: Run = {
