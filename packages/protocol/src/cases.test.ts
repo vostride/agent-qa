@@ -205,7 +205,8 @@ test('a scoped absence uses the same tab, a positive setup check and a different
   for (const as of [{ visitor: 'visitor' }, { visitor: 'Pat' }, { Kai: 'Len' }, { Kai: 'visitor', Len: 'Kai' }]) {
     expect(schema.safeParse({ ...page, control: { as } }).success).toBe(false)
   }
-  expect(() => schema.parse({ ...page, people: { Pat: { javaScript: false } } })).toThrow('Unknown person')
+  expect(() => schema.parse({ ...page, people: { Pat: { javaScript: false } } }))
+    .toThrow('Unknown person “Pat”. Add “Pat” and their sign-in path to recipe.people.')
   expect(() => schema.parse({ ...page, steps: page.steps.slice(1) })).toThrow('preview')
 })
 
@@ -232,6 +233,8 @@ test('another person can take an earlier step in the control, and then reads its
     control: { number: 1, step: { ...save, as: 'Len' } },
   }
   expect(Recording.parse(replaced).control).toEqual(replaced.control)
+  const recipe = { ...Asked.parse(input).recipe, people: { Kai: '/login/k' } }
+  expect(() => recordingFor(recipe).parse(replaced)).toThrow('Add “Len” and their sign-in path to recipe.people.')
   expect(() => Recording.parse({ ...replaced, control: { number: 1, step: { ...save, result: 'other' } } })).toThrow('saved')
   expect(() => Recording.parse({ ...replaced, control: undefined, steps: [{ ...save, as: 'Len' }] })).toThrow('saved')
 })
@@ -277,7 +280,8 @@ test('IDs and references belong to this input', () => {
   expect(() => Asked.parse({ ...input, cases: [first, second] })).toThrow('Duplicate check')
   expect(() => Asked.parse({ ...input, cases: [{ expectation, recording: second.recording }] })).toThrow('colours')
   expect(() => Asked.parse({ ...input, recipe: { ...input.recipe, people: { visitor: '/login' } } })).toThrow('visitor')
-  expect(() => Asked.parse({ ...asked, recipe: { ...input.recipe, people: {} } })).toThrow('Kai')
+  expect(() => Asked.parse({ ...asked, recipe: { ...input.recipe, people: {} } }))
+    .toThrow('Add “Kai” and their sign-in path to recipe.people.')
   expect(() => Asked.parse({ ...asked, recipe: { ...input.recipe, startData: {} } })).toThrow('Dunes')
 })
 

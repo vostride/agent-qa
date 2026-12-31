@@ -117,7 +117,7 @@ export const Trace = Trial.safeExtend({
   build: Build, expectation: Id.optional(), check: Id.optional(), failing: hash.optional(),
   steps: z.array(PlayedStep), readings: ids, looks: z.array(Observation).optional(),
   stop: Stop.optional(), failures: z.array(Failure).optional(),
-  eligible: z.boolean().optional(), reason: Reason.optional(), details: text.optional(),
+  eligible: z.boolean().optional(), reason: Reason.optional(), details: text.optional(), remedy: text.optional(),
 }).refine(t => matchesBuild(t, t.build), { path: ['build'], error: 'Wrong build for this attempt' })
   .refine(t => (t.build === 'failing') === !!t.failing, { path: ['failing'], error: 'Identify the saved failing build by hash' })
   .refine(t => !!t.expectation || t.purpose === 'look', { path: ['expectation'], error: 'A replay needs its expectation' })

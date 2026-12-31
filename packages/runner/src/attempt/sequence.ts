@@ -1,5 +1,5 @@
 import type { Recipe } from '@vostride/protocol/base'
-import { bindings, declaredNames, readInControl, type Check, type Read, type Recording, type Step } from '@vostride/protocol/cases'
+import { bindings, declaredNames, missingSignIn, readInControl, type Check, type Read, type Recording, type Step } from '@vostride/protocol/cases'
 import type { Reading, StepResult, Trial } from '@vostride/protocol/worker'
 
 // A control still cites the numbers of the original recording, including after an omission.
@@ -18,7 +18,8 @@ export function sequence(recipe: Recipe, recording: Pick<Recording, 'steps' | 'v
 
   function person<T extends { as: string }>(item: T): T {
     const as = substitute && Object.hasOwn(substitute, item.as) ? substitute[item.as]! : item.as
-    if (as !== 'visitor' && !Object.hasOwn(recipe.people, as)) throw new ReferenceError('Unknown person “' + as + '”')
+    const remedy = missingSignIn(recipe, as)
+    if (remedy) throw new ReferenceError(remedy)
     return { ...item, as }
   }
 

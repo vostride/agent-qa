@@ -268,6 +268,9 @@ test('the promised person takes part in a case, and one effect is read where it 
   await using tool = handleTool(options)
   accepted(await call(tool, 'promises', list))
   const hand = (change: Partial<Recording>) => call(tool, 'expect', { recording: { ...recording, ...change } })
+  expect(await hand({ control: { as: { Paz: 'Ira' } } })).toMatchObject({
+    refused: expect.stringContaining('Add “Ira” and their sign-in path to recipe.people.'),
+  })
   const [send, count] = recording.steps as [Request, Request]
   const { deciding, result, ...reserve } = send
   const { sent, total } = recording.readings
@@ -407,7 +410,10 @@ test('a visit can correct a missing button and quote only the words that were sh
   accepted(await call(tool, 'promises', list))
   const attempt = accepted(await call(tool, 'begin', { build: 'after' }))
   expect(await call(tool, 'begin', { build: 'before' })).toHaveProperty('refused')
-  expect(await call(tool, 'look', { as: 'Sol' })).toHaveProperty('refused')
+  expect(await call(tool, 'look', { as: 'Sol' })).toMatchObject({ refused: expect.stringContaining('Choose a person in this job') })
+  expect(await call(tool, 'look', { as: 'Ira' })).toMatchObject({
+    refused: expect.stringContaining('Add “Ira” and their sign-in path to recipe.people.'),
+  })
   expect(await call(tool, 'look', { as: 'Paz', tab: 'missing' })).toMatchObject({ refused: expect.stringContaining('missing') })
   expect(await call(tool, 'act', { steps: [open, { ...open, as: 'Sol' }] })).toHaveProperty('refused')
   expect(await call(tool, 'act', { steps: [{ do: 'update' }] })).toHaveProperty('refused')

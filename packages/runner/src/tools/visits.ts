@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import type { Read, Step } from '@vostride/protocol/cases'
+import { missingSignIn, type Read, type Step } from '@vostride/protocol/cases'
 import type { Gap, Trace } from '@vostride/protocol/facts'
 import { Picture, type Job, type ToolCall, type ToolResult } from '@vostride/protocol/session'
 import { openAttempt } from '../attempt.ts'
@@ -54,8 +54,9 @@ export function visits(options: VisitOptions, original?: Step[]) {
   let current: Attempt | undefined
 
   function person(as: string) {
-    requireProof(job.people.includes(as) && (as === 'visitor' || Object.hasOwn(run.asked.recipe.people, as)),
-      'Choose a person in this job. “' + as + '” is unavailable.')
+    const remedy = missingSignIn(run.asked.recipe, as)
+    if (remedy) throw new Refusal(remedy)
+    requireProof(job.people.includes(as), 'Choose a person in this job. “' + as + '” is unavailable.')
   }
 
   async function close(signal: AbortSignal, interrupted = false) {

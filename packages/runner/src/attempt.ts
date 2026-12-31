@@ -1,6 +1,6 @@
 import { addAbortListener } from 'node:events'
 import type { Build, Stop } from '@vostride/protocol/base'
-import { checksIn, readingStep, savedRecordingFor, type Check, type Read, type Recording, type Step } from '@vostride/protocol/cases'
+import { checksIn, missingSignIn, readingStep, recordingProblem, type Check, type Read, type Recording, type Step } from '@vostride/protocol/cases'
 import type { Failure, Observation, PlayedStep, Reading, Reason, Scan, Seed, StepResult, Trace } from '@vostride/protocol/facts'
 import { codes, TalkError, type Peer } from '@vostride/protocol/talk'
 import { begin, end, look, read, step, withoutTime, type LookParams, type Trial } from '@vostride/protocol/worker'
@@ -51,10 +51,11 @@ export async function openAttempt(options: Options) {
   let closing: Promise<void> | undefined
   const lastStep = () => trace.steps.at(-1)?.number
 
-  function interrupt(reason: Reason, details: string) {
+  function interrupt(reason: Reason, details: string, remedy?: string) {
     trace.eligible = false
     trace.reason = reason
     trace.details = details
+    trace.remedy = remedy
   }
 
   async function failure(item: Failure) {
@@ -147,8 +148,8 @@ export async function openAttempt(options: Options) {
     await run.add({ kind: 'attempt', attempt, build })
     signal.throwIfAborted()
     if (recording) {
-      const checked = savedRecordingFor(recipe).safeParse(recording)
-      if (!checked.success) return interrupt('does not fit', checked.error.issues[0]!.message)
+      const issue = recordingProblem(recording, recipe)
+      if (issue) return interrupt('does not fit', issue.details, issue.remedy)
     }
     plan = sequence(recipe, setup, control)
     const saved = failing ? run.failing.get(failing) : undefined
@@ -301,7 +302,8 @@ export async function openAttempt(options: Options) {
     step: (input: Step, stop?: AbortSignal, privateInput?: 'withheld') => order(stop, () => act(input, privateInput)),
     look: (input: Omit<LookParams, 'attempt'>, stop?: AbortSignal) => order(stop, async () => {
       const { as, tab } = input
-      if (as !== 'visitor' && !Object.hasOwn(recipe.people, as)) throw new ReferenceError('Unknown person “' + as + '”')
+      const remedy = missingSignIn(recipe, as)
+      if (remedy) throw new ReferenceError(remedy)
       beginAction()
       const result = await worker.call(look, { ...input, attempt: id }, signal)
       await keep(result, as, lastStep())

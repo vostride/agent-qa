@@ -270,7 +270,11 @@ export function bindings(recording: Pick<Recording, 'values' | 'steps'>, startDa
 }
 
 type Path = (string | number)[]
-type Report = (path: Path, message: string) => void
+type Report = (path: Path, message: string, remedy?: string) => void
+
+export function missingSignIn(recipe: Recipe, as: string) {
+  if (as !== 'visitor' && !Object.hasOwn(recipe.people, as)) return `Add “${as}” and their sign-in path to recipe.people.`
+}
 
 function validateSequence(recording: Recording, report: Report, recipe?: Recipe, names = declaredNames(recording)) {
   const { steps, readings, people, checks } = recording
@@ -278,7 +282,8 @@ function validateSequence(recording: Recording, report: Report, recipe?: Recipe,
   const results = new Map<string, Place & { do: string }>()
   const actors = new Set<string>()
   function person(as: string, path: Path) {
-    if (recipe && as !== 'visitor' && !Object.hasOwn(recipe.people, as)) report(path, 'Unknown person “' + as + '”')
+    const remedy = recipe && missingSignIn(recipe, as)
+    if (remedy) report(path, 'Unknown person “' + as + '”', remedy)
   }
   for (const as of Object.keys(people ?? {})) person(as, ['people', as])
 
@@ -365,7 +370,8 @@ function validateSequence(recording: Recording, report: Report, recipe?: Recipe,
           ...recording, steps: steps.with(control.number - 1, control.step), control: undefined,
           readings: Object.fromEntries(Object.entries(readings).map(([key, read]) => [key, readInControl(read, control, 'with another step')])),
         }
-        validateSequence(replaced, (at, message) => report(['control', 'step'], message + ' (' + at.join('.') + ')'), recipe, names)
+        validateSequence(replaced, (at, message, remedy) =>
+          report(['control', 'step'], message + ' (' + at.join('.') + ')', remedy), recipe, names)
       }
     }
   } catch (error) {
@@ -408,17 +414,27 @@ function validateRecording(recording: Recording, report: Report, recipe?: Recipe
   }
 }
 
+function reportTo(ctx: z.RefinementCtx): Report {
+  return (path, message, remedy) => ctx.addIssue({ code: 'custom', path, message: remedy ? message + '. ' + remedy : message })
+}
+
 function checkReferences(recipe?: Recipe) {
   return (value: Recording, ctx: z.RefinementCtx) => {
     if (ctx.issues.length) return
-    validateRecording(value, (path, message) => ctx.addIssue({ code: 'custom', path, message }), recipe)
+    validateRecording(value, reportTo(ctx), recipe)
   }
 }
 
-export function savedRecordingFor(recipe?: Recipe) {
-  return savedRecording.superRefine(checkReferences(recipe))
+export const Recording = savedRecording.superRefine(checkReferences())
+
+// Replay reports the first problem and what to do about it on separate lines.
+export function recordingProblem(recording: Recording, recipe: Recipe) {
+  const checked = savedRecording.safeParse(recording)
+  if (!checked.success) return { details: checked.error.issues[0]!.message }
+  let problem: { details: string, remedy?: string } | undefined
+  validateRecording(checked.data, (_, details, remedy) => { problem ??= { details, remedy } }, recipe)
+  return problem
 }
-export const Recording = savedRecordingFor()
 
 // A session can propose a replacement check. The runner supplies the browser versions.
 export function recordingFor(recipe?: Recipe) {
@@ -438,7 +454,7 @@ export const Asked = Input.extend({
   cases: z.array(z.strictObject({ expectation: Expectation, recording })).default([]),
 }).superRefine(({ cases, recipe, request, message, earlier, decisions }, ctx) => {
   if (ctx.issues.length) return
-  const report: Report = (path, message) => ctx.addIssue({ code: 'custom', path, message })
+  const report = reportTo(ctx)
   for (const [as, signIn] of Object.entries(recipe.people)) {
     const path = ['recipe', 'people', as]
     if (as === 'visitor') report(path, 'A visitor cannot sign in')
@@ -463,7 +479,7 @@ export const Asked = Input.extend({
         report([...path, 'sources', j, 'from'], 'No ' + from + ' to quote')
       }
     }
-    const at: Report = (at, message) => report(['cases', i, 'recording', ...at], message)
+    const at: Report = (at, message, remedy) => report(['cases', i, 'recording', ...at], message, remedy)
     if (recording.expectation !== expectation.id) at(['expectation'], 'Expected “' + expectation.id + '”')
     validateRecording(recording, at, recipe, checks)
     for (const [j, check] of recording.checks.entries()) {

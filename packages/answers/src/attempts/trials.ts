@@ -60,7 +60,9 @@ function interrupted(trace: Trace, recording: Recording): Problem | undefined {
     }
     return { reason: problem, details: last.because, remedy: 'Record the action again on fresh data.' }
   }
-  if (reason) return { reason, details: details ?? `The attempt ended early (${reason}).`, remedy: 'Repeat the case on fresh data.' }
+  if (reason) return {
+    reason, details: details ?? `The attempt ended early (${reason}).`, remedy: trace.remedy ?? 'Repeat the case on fresh data.',
+  }
   if (failure) return {
     reason: 'effect unknown', details: failure.details, remedy: 'Check the failed step and repeat the case on fresh data.',
   }
