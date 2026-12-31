@@ -1061,6 +1061,20 @@ test.each(['host', 'network', 'worker'] as const)('a %s failure never reproduces
   }] })
 })
 
+test.each([
+  ['out of time', 'Time ran out before this case started.', 'Time ran out during this case.'],
+  ['stopped', 'Verification was stopped before this case started.', 'The case was stopped.'],
+] as const)('distinguishes a queued case from an interrupted attempt when %s', (stop, waiting, started) => {
+  const { run, play, result } = example()
+  run.stop = stop
+  run.recordings.push({ ...order, checks: [count] })
+  play('other', 'first', [], { check: 'count', reason: stop, steps: [] })
+  expect(result()).toMatchObject({ next: [], cases: [{ reason: stop, tried: 0, details: waiting }] })
+
+  play('original', 'before', [], { reason: stop, steps: [] })
+  expect(result()).toMatchObject({ next: [], cases: [{ reason: stop, tried: 0, details: started }] })
+})
+
 test.each(['stopped', 'out of time', 'no model'] as const)('unavailable work is not requested again, %s', reason => {
   const { play, result } = example()
   play('n1', 'first', [], { reason, details: 'Nothing ran.' })

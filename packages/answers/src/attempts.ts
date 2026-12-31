@@ -36,6 +36,13 @@ function unsettled(details: string, next: Next, remedy = 'Repeat the case on fre
   return { reason: 'not settled', details, remedy, next }
 }
 
+function interruptionDetails(stop: NonNullable<Facts['stop']>, { fresh, before, controls }: ReturnType<typeof trials>) {
+  if (fresh.length || before.length || controls.length) {
+    return stop === 'stopped' ? 'The case was stopped.' : 'Time ran out during this case.'
+  }
+  return stop === 'stopped' ? 'Verification was stopped before this case started.' : 'Time ran out before this case started.'
+}
+
 function evidence(check: Check, t: Trial) {
   const failure = t.trace.failures?.[0]
   if (!t.crash && failure?.kind === 'extension') return failure.id
@@ -140,7 +147,7 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
     const proof = crash && hasFailure ? { ...source, check: undefined, previous: undefined, failing: undefined } : source
     function pending(action: Pending, ids = restsOn, extension = false): Case {
       const plan = facts.stop ? {
-        reason: facts.stop, details: facts.stop === 'stopped' ? 'The case was stopped.' : 'Time ran out during this case.',
+        reason: facts.stop, details: interruptionDetails(facts.stop, data),
         remedy: 'Repeat the verification.', next: [],
         // One that never answers can use up the time, and another run would wait for it again.
         ...(extension && { details: action.details, remedy: action.remedy }),
