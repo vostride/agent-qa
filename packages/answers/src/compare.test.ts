@@ -294,6 +294,12 @@ test('differing rows show their types, but no number looks different only becaus
   expect(rows(wrong, none)).toEqual({ missing: [row], tooMuch: [{ ...row, left: '2' }] })
   expect(rows('[{"id":7,"left":2,"sold":true},{"id":8,"left":3,"sold":true}]', mixed, [row, { ...row, id: '8' }])).toEqual(typed)
   expect(rows('[{"id":"7","left":3,"sold":true}]', '[{"id":7}]')).toEqual({ missing: [{ ...row, id: seven }], tooMuch: [row] })
+  // The old rows differ in their types, and one of the wanted rows isn't among them.
+  const [fewer, other] = [{ ...row, left: '2' }, { ...row, id: '8' }]
+  expect(rows('[{"id":7,"left":3,"sold":true}]', mixed, [fewer])).toEqual({ missing: [fewer], tooMuch: [row] })
+  expect(rows(wrong, mixed, [row, other])).toEqual({ missing: [row, other], tooMuch: [fewer] })
+  expect(rows('[{"id":"7","left":3,"sold":true}]', mixed, [row, other]))
+    .toEqual({ missing: [...typed.missing, other], tooMuch: [{ id: '7', left: three, sold: true }] })
 })
 
 test('only a matching original reading can supply a missing type', () => {

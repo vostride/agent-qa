@@ -175,6 +175,10 @@ function difference(values: Value[], keys: string[], other: string[]) {
   })
 }
 
+function asText(value: Value): Value {
+  return JSON.parse(JSON.stringify(value, (_, v) => typeof v === 'boolean' || JSON.isRawJSON(v) ? text(v) : v))
+}
+
 // A stored difference uses the same decimal strings as a check.
 function saved(unmatched: Value[]): Entries {
   return JSON.parse(JSON.stringify(unmatched, (_, v) => JSON.isRawJSON(v) ? v.rawJSON : v))
@@ -202,8 +206,14 @@ function equals(check: Equality, actual: Value | undefined, old: Value | undefin
   }
   // The saved rows stringify numbers but keep booleans. Show the values actually
   // compared when a missing row has fields whose types we couldn't infer.
-  if (missing.length || tooMuch.length) {
-    result.rows = { missing, tooMuch: tooMuch.length && missing.some(untyped) ? difference(found, right, left) : tooMuch }
+  if (tooMuch.length && missing.some(untyped)) {
+    const extra = difference(found, right, left)
+    const onlyTypes = new Set(missing.map(v => hint(v))).intersection(new Set(extra.map(v => hint(v))))
+    // In a mixed list some rows have all their types and others none. Then all are shown as text.
+    const alike = (row: Value) => untyped(row) || onlyTypes.has(hint(row)) ? row : asText(row)
+    result.rows = { missing: missing.map(alike), tooMuch: extra.map(alike) }
+  } else if (missing.length || tooMuch.length) {
+    result.rows = { missing, tooMuch }
   }
   return !result.missing.length && !result.tooMuch.length && (!check.inOrder || left.every((k, i) => k === right[i]))
 }
