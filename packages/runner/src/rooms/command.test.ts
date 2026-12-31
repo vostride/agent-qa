@@ -62,10 +62,18 @@ test.concurrent('a script runs in one shell and keeps both streams and the order
   })
   expect(await run('printf Half; kill -TERM $$')).toMatchObject({ exitCode: 143, output: 'Half', timedOut: false })
   expect(await run('exit 124')).toMatchObject({ exitCode: 124, timedOut: false })
+  expect(await run('echo Lent | tee /dev/stderr')).toMatchObject({ exitCode: 0, stdout: 'Lent\n', stderr: 'Lent\n' })
   expect(await command({ container: app.id, signal, argv: ['missing-catalogue'] })).toMatchObject({
     exitCode: 127, lastLines: expect.stringContaining('missing-catalogue'),
   })
   expect((await app.health(true)).status).toBe(200)
+})
+
+test.concurrent('the last lines of a job that crashes deep in its code include the error message', async () => {
+  await using app = await library()
+  const job = "const find = shelf => shelf ? find(shelf - 1) : require('fs').readFileSync('/shelves/lion'); find(12)"
+  const result = await command({ container: app.id, signal, argv: ['node', '-e', job] })
+  expect(result).toMatchObject({ exitCode: 1, lastLines: expect.stringContaining("Error: ENOENT: no such file or directory, open '/shelves/lion'") })
 })
 
 test.concurrent('truncation keeps whole characters within the byte limit, even with invalid input', async () => {
@@ -75,6 +83,12 @@ test.concurrent('truncation keeps whole characters within the byte limit, even w
   })
   for (const text of [result.stdout, result.stderr, result.output]) expect(Buffer.byteLength(text)).toBe(8 * 1024 ** 2 - 2)
   expect(result.stderr.includes('�')).toBe(false)
+})
+
+test.concurrent('a helper can finish its output just after the command and is no leftover', async () => {
+  await using app = await library()
+  const result = await command({ container: app.id, signal, script: '(sleep .3; echo Stamped) & echo Lent' })
+  expect(result).toMatchObject({ output: 'Lent\nStamped\n', exitCode: 0, leftovers: false })
 })
 
 test.concurrent('a detached grandchild with no environment ends, while both the app’s workers stay up', async () => {

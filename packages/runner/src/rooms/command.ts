@@ -13,10 +13,11 @@ const limit = 8 * 1024 ** 2
 
 // Runs on the image's Node. Keep the tail even if a command writes continuously.
 async function supervise(bytes: number) {
-  const { spawn } = await import('node:child_process')
+  const { execFileSync, spawn } = await import('node:child_process')
   const { once } = await import('node:events')
-  const { readFileSync } = await import('node:fs')
-  const { constants } = await import('node:os')
+  const { closeSync, constants, openSync, readFileSync, rmSync } = await import('node:fs')
+  const { Socket } = await import('node:net')
+  const { constants: { signals } } = await import('node:os')
   const { createInterface } = await import('node:readline')
   const { setTimeout } = await import('node:timers/promises')
 
@@ -59,15 +60,27 @@ async function supervise(bytes: number) {
   const stderr = tail()
   const output = tail()
   const result: End = { exitCode: null, timedOut: false, leftovers: false }
-  const child = spawn(program, args, { detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
-  for (const [stream, log] of [[child.stdout, stdout], [child.stderr, stderr]] as const) {
+
+  // Node would give the command sockets. A script that opens its output again,
+  // such as `tee /dev/stderr`, needs a pipe like the one it gets from a shell.
+  function pipe(log: typeof output) {
+    const path = `/tmp/command-${process.pid}`
+    execFileSync('mkfifo', [path])
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK)
+    const write = openSync(path, 'w')
+    rmSync(path)
+    const stream = new Socket({ fd, readable: true, writable: false })
     // Count bytes after replacing invalid input, and join only complete characters.
     stream.setEncoding('utf8').on('data', (text: string) => {
       const chunk = Buffer.from(text)
       log.keep(chunk)
       output.keep(chunk)
     })
+    return { write, closed: once(stream, 'close') }
   }
+  const pipes = [pipe(stdout), pipe(stderr)]
+  const child = spawn(program, args, { detached: true, stdio: ['ignore', ...pipes.map(({ write }) => write)] })
+  for (const { write } of pipes) closeSync(write)
   try {
     await once(child, 'spawn')
   } catch (error) {
@@ -79,7 +92,6 @@ async function supervise(bytes: number) {
   }
 
   if (result.exitCode === null) {
-    const closed = once(child, 'close')
     const stop = () => child.kill('SIGKILL')
     const deadline = AbortSignal.timeout(30_000)
     deadline.addEventListener('abort', () => { result.timedOut = stop() })
@@ -87,13 +99,16 @@ async function supervise(bytes: number) {
     else process.stdin.once('end', stop)
     const [code, signal] = await once(child, 'exit')
     process.stdin.off('end', stop)
-    if (!result.timedOut) result.exitCode = code ?? 128 + constants.signals[signal as NodeJS.Signals]
+    if (!result.timedOut) result.exitCode = code ?? 128 + signals[signal as NodeJS.Signals]
 
-    // Waiting for 'close' first would hang on inherited output pipes. Killing
+    // A helper can end just after the command and still pass on its output, like
+    // the tee in `exec > >(tee log)`. End what is still there a second later. Killing
     // one generation can put another in its place, so check again each time.
-    const cleanup = AbortSignal.timeout(2000)
+    const grace = AbortSignal.timeout(1000)
+    const cleanup = AbortSignal.timeout(3000)
     for (let pids = adopted(); pids.length; pids = adopted()) {
-      for (const pid of pids) {
+      const over = grace.aborted || deadline.aborted || process.stdin.readableEnded
+      for (const pid of over ? pids : []) {
         try {
           process.kill(pid, 'SIGKILL')
           result.leftovers = true
@@ -103,7 +118,7 @@ async function supervise(bytes: number) {
       }
       await setTimeout(5, undefined, { signal: cleanup })
     }
-    await closed
+    await Promise.all(pipes.map(({ closed }) => closed))
   }
   const streams = [stdout.read(), stderr.read(), output.read()]
   process.stdout.write(JSON.stringify({ ...result, sizes: streams.map(data => data.length) }) + '\n')
@@ -113,8 +128,9 @@ async function supervise(bytes: number) {
   for (const data of streams) process.stdout.write(data)
 }
 
+// When Node ends with an error, up to ten calls and the error's own fields follow its message.
 function lines(text: string) {
-  return text.slice(-2000).trimEnd().split('\n').slice(-10).join('\n')
+  return text.slice(-4000).trimEnd().split('\n').slice(-20).join('\n')
 }
 
 export async function command({ container, signal, argv, script }: Request) {
