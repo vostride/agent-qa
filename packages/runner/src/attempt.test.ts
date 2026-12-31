@@ -46,7 +46,9 @@ createServer((request, response) => {
   if (url === '/retry-rates' && !explained) return
   if (url === '/rates' || url === '/retry-rates') { console.error('ENOTFOUND'); return response.end('Cached rate') }
   if (url === '/reserve') process.once('SIGTERM', () => { console.error('Reservation lost'); process.exit(4) })
-  if (url === '/offline') { console.error('ENOTFOUND'); return response.writeHead(503).end('Rate unavailable') }
+  // A failed lookup at /paused invalidates the cached rate.
+  if (url === '/saved-rate' && !explained) return response.end('Cached rate')
+  if (url === '/offline' || url === '/saved-rate') { console.error('ENOTFOUND'); return response.writeHead(503).end('Rate unavailable') }
   if (url === '/slow-rates') {
     const timer = setTimeout(() => { console.error('ENOTFOUND'); response.end('Cached rate') }, 700)
     return response.on('close', () => clearTimeout(timer))
@@ -67,9 +69,14 @@ createServer((request, response) => {
     console.error('ENOTFOUND')
     return setTimeout(() => response.end('Cached rate'), 300)
   }
-  if (url === '/refresh') {
-    response.end('Cached rate')
-    return setTimeout(() => console.error('ENOTFOUND'), 100)
+  if (url === '/refresh' || url === '/slow-refresh') {
+    const answer = () => {
+      response.end('Cached rate')
+      setTimeout(() => console.error('ENOTFOUND'), 150)
+    }
+    if (url === '/refresh') return answer()
+    response.writeHead(200, { Connection: 'close' }).flushHeaders()
+    return setTimeout(answer, 350)
   }
   if (url === '/feed') {
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
@@ -375,17 +382,24 @@ test('a network warning stays with its request when that was cut off or began be
 
 test('a network warning that comes during the next step stays with the request that was already answered', async () => {
   await using shared = await setup()
-  const next = async (path: string) => {
+  const next = async (rate: string, path: string) => {
     await using attempt = await openAttempt({ ...shared, ...visit })
-    await attempt.step(request('/refresh'))
+    await attempt.step(request(rate))
     // As on a busy computer, where a step begins well after the last answer.
     await scheduler.wait(60)
     await attempt.step(request(path))
     return attempt.trace.failures
   }
-  const [closed, paused] = await Promise.all([next('/closed'), next('/paused')])
-  expect(closed).toMatchObject([{ kind: 'response', step: 2, place: '/closed', status: 503 }])
-  expect(paused).toMatchObject([{ kind: 'network', step: 2, place: '/paused' }])
+  const results = await Promise.all([
+    next('/refresh', '/closed'), next('/refresh', '/paused'),
+    next('/slow-refresh', '/closed'), next('/saved-rate', '/paused'),
+  ])
+  expect(results).toMatchObject([
+    [{ kind: 'response', step: 2, place: '/closed', status: 503 }],
+    [{ kind: 'network', step: 2, place: '/paused' }],
+    [{ kind: 'response', step: 2, place: '/closed', status: 503 }],
+    [{ kind: 'network', step: 2, place: '/paused' }],
+  ])
 })
 
 test('a poll that the app finishes after its page was left does not change the reason for a 503', { timeout: 120_000 }, async () => {

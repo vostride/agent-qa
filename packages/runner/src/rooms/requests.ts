@@ -48,6 +48,7 @@ export function watch(as: string, socket: Duplex, app: Duplex, exchanges: Set<Ex
     // An earlier response can still be streaming during this action.
     if (current.status) {
       current.streaming = true
+      current.ended = elapsedMs()
       exchanges.add(current)
       return
     }

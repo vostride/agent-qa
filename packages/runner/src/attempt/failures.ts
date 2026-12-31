@@ -33,13 +33,15 @@ async function printedByOthers(app: App, people: People, path: string, status: n
   const [alone] = await people.askAgain([failed], 15)
   if (alone !== status || (await app.health(false)).cause !== 'app') return false
   const explained = () => app.warnings(cause) >= warnings
-  const others = all.filter(e => e !== failed)
-  // A poll that the browser cut off can finish this time and add a warning that the failed request no longer prints.
-  // Then leave after half the time. An app that goes on without the browser still prints its warning.
+  let others = all.filter(e => e !== failed)
+  // A new failure on replay can add a warning that the original request never printed.
+  // Try again without changed replies. A cut-off poll can also finish this time, so leave it after half the time.
   for (const share of [1, 0.5]) {
     app.beginAction()
     const replies = await people.askAgain(others, 5, explained, share)
-    if (others.every((e, i) => e.status || !replies[i])) return (await app.health(false)).cause === cause && explained()
+    if (others.every((e, i) => e.status === replies[i])) return (await app.health(false)).cause === cause && explained()
+    others = others.filter((e, i) => !e.status || e.status === replies[i])
+    if (!others.length) break
   }
   return false
 }
