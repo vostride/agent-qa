@@ -306,6 +306,22 @@ test('a case is played alone when the visit given with it does not fit, and the 
   expect(options.assessCase).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ seen: undefined }))
 })
 
+test('expect names the reading and plays the recording when seen.readings names a check', async () => {
+  await using options = await library()
+  await using tool = handleTool(options)
+  accepted(await call(tool, 'promises', list))
+  const attempt = accepted(await call(tool, 'begin', { build: 'after' }))
+  accepted(await call(tool, 'act', { steps: recording.steps }))
+  const { sent, total } = JSON.parse(accepted(await call(tool, 'read', { readings: recording.readings })))
+  accepted(await call(tool, 'end', { attempt }))
+  const seen = { attempt, readings: { sent: sent.id, rows: total.id } }
+  options.assessCase.mockImplementationOnce(async input => ({ cases: await replay(options, options.saved, input) }))
+  const { ids, visit, readings } = JSON.parse(accepted(await call(tool, 'expect', { recording, seen })))
+  expect(options.assessCase).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ seen: undefined }))
+  expect(readings).toContainEqual(expect.objectContaining({ purpose: 'first', check: ids.rows, value: 1 }))
+  expect(visit).toContain('In seen.readings, use the reading name “total” for the check “rows”.')
+})
+
 test('a value from a visit cannot answer for the one that each attempt saves', async () => {
   await using options = await library()
   await using tool = handleTool(options)

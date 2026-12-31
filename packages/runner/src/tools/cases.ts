@@ -48,7 +48,7 @@ function alignControl(original: Recording, full: Recording) {
   if (control) control.number = position + 1
 }
 
-function observed(visit: Visits, recording: Recording, seen: Seen) {
+function observed(visit: Visits, recording: Recording, seen: Seen, submitted: Check[]) {
   const trace = visit.traces.get(seen.attempt)
   requireProof(trace?.build === 'after', 'Use a visit of your own on the new build.')
   const names = declaredNames(recording)
@@ -57,6 +57,10 @@ function observed(visit: Visits, recording: Recording, seen: Seen) {
   let at = 0
   const pages = new Map<string, number>()
   for (const [name, id] of Object.entries(seen.readings)) {
+    if (!Object.hasOwn(recording.readings, name)) {
+      const check = submitted.find(c => c.id === name)
+      if (check) throw new Refusal('In seen.readings, use the reading name “' + check.reading + '” for the check “' + name + '”.')
+    }
     const found = visit.measured.get(id)
     requireProof(found?.reading.attempt.id === trace.id && recording.checks.some(c => c.reading === name) &&
       sameSelector(recording.readings[name]!, found.selector), 'Use the ID for “' + name + '” read in that visit with the same selector.')
@@ -226,7 +230,7 @@ export async function submitCase(
   let seen: Assessment['seen']
   let visited: string | undefined
   try {
-    seen = input.seen && observed(visit, recording, input.seen)
+    seen = input.seen && observed(visit, recording, input.seen, input.recording.checks)
   } catch (error) {
     // The recording can be played all the same, and its author hears what the visit was missing.
     if (!(error instanceof Refusal)) throw error
