@@ -8,6 +8,7 @@ import { extensionFile, settingsOf } from './files.ts'
 export function openShelf(before: string, say: (line: string) => void = () => {}) {
   const folder = join(before, '.vostride')
   const programs = new Map<string, Promise<string>>()
+  const builtIn = new Set<string>()
   const problems = new Map<string, string>()
   let settings: Record<string, Record<string, string>> = {}
   let reading: Promise<typeof settings> | undefined
@@ -16,6 +17,7 @@ export function openShelf(before: string, say: (line: string) => void = () => {}
   async function make(name: string) {
     try {
       const { file, root } = extensionFile(folder, name)
+      if (root !== folder) builtIn.add(name)
       settings = await (reading ??= settingsOf(folder))
       return await bundle(file, root)
     } catch (error) {
@@ -26,6 +28,7 @@ export function openShelf(before: string, say: (line: string) => void = () => {}
   }
   return {
     program: (name: string) => programs.getOrInsertComputed(name, make),
+    builtIn: (name: string) => builtIn.has(name),
     settings: (name: string) => Object.hasOwn(settings, name) ? settings[name]! : {},
     problem: (name: string) => problems.get(name),
     image: (signal: AbortSignal) => image ??= findImage('node:26-slim', signal, say),

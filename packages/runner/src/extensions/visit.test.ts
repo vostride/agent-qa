@@ -82,6 +82,48 @@ test('a visit can run a step once and read its rows across a restart without a p
   expect(await docker(['ps', '--all', '--quiet', '--filter', 'label=vostride.run=' + run.folder])).toBe('')
 })
 
+test('the mailbox explains a TLS failure even when the app returns 500 before the first reading', async () => {
+  await using room = await openVisit({
+    environment: { SMTP_HOST: '{mail.host}', SMTP_PORT: '{mail.port}' },
+    extensions: {},
+    server: `
+      import { createServer } from 'node:http'
+      import { connect } from 'node:net'
+      import { text } from 'node:stream/consumers'
+      createServer(async ({ url }, reply) => {
+        if (url === '/reserve') {
+          const client = connect(Number(process.env.SMTP_PORT), process.env.SMTP_HOST)
+          client.write('EHLO store\\r\\nSTARTTLS\\r\\nQUIT\\r\\n')
+          if ((await text(client)).includes('502 ')) reply.statusCode = 500
+        }
+        reply.end('Reservations')
+      }).listen(8080, () => console.log('Open'))
+    `,
+  })
+  await room.visit.step({ as: 'visitor', do: 'request', method: 'POST', path: '/reserve' })
+  expect(room.visit.trace.failures).toMatchObject([{ kind: 'extension', details: expect.stringContaining('"SMTP_SECURE": "false"') }])
+})
+
+test('a project mailbox can have its own readings and does not hide an app error', async () => {
+  await using room = await openVisit({
+    environment: { SMTP_HOST: '{mail.host}', SMTP_PORT: '{mail.port}' },
+    extensions: { mail: `
+      import { createServer } from 'node:net'
+      export default api => {
+        api.on('test_start', ({ port }) => createServer().listen(port))
+        api.registerReading('count', { description: 'Number of receipts', execute: () => 0 })
+      }
+    ` },
+    server: `
+      import { createServer } from 'node:http'
+      createServer(({ url }, reply) => reply.writeHead(url === '/reserve' ? 500 : 200).end()).listen(8080, () => console.log('Open'))
+    `,
+  })
+  expect(await room.visit.read({ as: 'visitor', read: 'mail count' })).toMatchObject({ state: 'read', value: '"0"' })
+  await room.visit.step({ as: 'visitor', do: 'request', method: 'POST', path: '/reserve' })
+  expect(room.visit.trace.failures).toMatchObject([{ kind: 'response', status: 500 }])
+})
+
 test('an error in the background of a page counts against the app unless its service has failed', { timeout: 120_000 }, async () => {
   await using room = await openVisit({
     environment: { STOCK: 'http://{stock.host}:{stock.port}' },

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Attempt, Lookup, Recipe } from '@vostride/protocol/base'
-import { load, mark, quiet, start } from '@vostride/protocol/extension'
+import { load, mark, quiet, read, start } from '@vostride/protocol/extension'
 import type { Peer } from '@vostride/protocol/talk'
 import { fill, named, type Addresses } from '../fill.ts'
 import { diagnostic, hidePrivate } from '../inputs.ts'
@@ -83,6 +83,10 @@ export async function openServices({ names, recipe, origins, shelf, run, attempt
       try {
         const { problem, waitingSince } = await part.within(10)(quiet, { failed })
         if (problem) return part.problem(waitingSince ? `The app has waited for ${name} since step ${waitingSince}. ${problem}` : problem)
+        // An app can exit or return 500 on a TLS refusal, before the case reaches its mailbox reading.
+        if (failed && name === 'mail' && shelf.builtIn(name)) {
+          await part.within(30)(read, { name: 'sent', as: 'visitor', input: {} })
+        }
       } catch (error) {
         signal.throwIfAborted()
         return (error as Error).message

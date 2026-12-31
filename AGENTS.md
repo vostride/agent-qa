@@ -150,6 +150,25 @@ Call a step registered with `registerStep` the same way, for example `{ "as": "v
 
 The [SDK types](packages/sdk/sdk.d.ts) describe the interface under development. This version supports `test_start`, steps and readings with the app's URL. It reports an error if an extension uses an unsupported part. If a service is missing from the old build, the check cannot start. If the service fails during a test, the result is **could not check**.
 
+## If your app sends mail
+
+vostride includes a test mailbox. In `recipe.environment`, use the variables your app reads for its SMTP server and its own address in invitation links.
+
+```json
+"environment": { "SMTP_HOST": "{mail.host}", "SMTP_PORT": "{mail.port}", "APP_URL": "http://127.0.0.1:{port}" }
+```
+
+Each attempt starts with an empty mailbox. Nothing is forwarded. The mailbox accepts any username and password and uses plain SMTP. If your app requires encryption, turn it off for this check, for example with `"SMTP_SECURE": "false"`. A project’s own `.vostride/extensions/mail.ts` takes the place of the built-in mailbox. For mail sent through an HTTP API, use an extension that answers that API.
+
+After the action that sends an invitation, compare the full list of recipients. This catches an extra delivery, even a hidden copy.
+
+```json
+"readings": { "invitations": { "as": "visitor", "read": "mail sent" } },
+"checks": [{ "id": "only-guest", "reading": "invitations", "equals": [{ "To": "robin@example.org", "Subject": "Welcome" }] }]
+```
+
+For `mail mails` and `mail links`, add `"with": { "to": "robin@example.org" }`. The first shows the sender, subject and visible text, omitting attachments. The second lists the links in order and shortens likely tokens to `…`. For one full address use `mail link` with `{ "to": "robin@example.org", "mail": "1", "link": "Accept" }`. For a sign-in code use `mail code` with `{ "to": "robin@example.org", "mail": "1", "beside": "Enter this code" }`. Mail numbers start at 1 for the oldest message to that recipient. Use test data, as readings are saved with the run.
+
 ## Check a fix
 
 Set `earlier` to the previous run folder relative to the input file, keep the original `before`, put the fixed build in `after` and describe the fix in `message`. Leave out `request` to keep the original. All earlier cases run first, without Claude. Then Claude tries what the earlier run left open and looks for related cases that the fix may have missed.
