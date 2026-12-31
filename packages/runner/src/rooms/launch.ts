@@ -3,7 +3,6 @@ import { posix } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import type { Attempt, Build, Cause, Recipe, Stop } from '@vostride/protocol/base'
 import type { Seed } from '@vostride/protocol/facts'
-import { elapsedMs } from '../clock.ts'
 import { plain, redact } from '../plain.ts'
 import { directory } from '../store/files.ts'
 import { restore, saveSeed, type Data } from './data.ts'
@@ -139,26 +138,45 @@ function causeOf({ ExitCode, OOMKilled, Error }: State, lines: string[]): Cause 
   return signs.find(([, sign]) => sign.test(lines.join('\n')))?.[0] ?? 'app'
 }
 
-function follow(container: string, readyLine: string, keep: (line: string) => void) {
+// The log takes another way out of the container than an answer, and on a busy computer a line can arrive much later.
+// So the runner puts a mark into the log ahead of each request. What stands behind it was printed after that.
+export const logMark = (container: string, mark: number) => `\0${container} ${mark}\n`
+
+function follow(container: string, readyLine: string, keep: (line: string, mark: number) => void) {
   const child = spawnDocker(['start', '--attach', container])
   const { promise: ready, resolve } = Promise.withResolvers<'ready'>()
-  for (const stream of [child.stdout, child.stderr]) {
+  const marked = new RegExp(`\0${container} (\\d+)$`)
+  // The last one in each stream so far
+  const marks = [0, 0]
+  for (const [index, stream] of [child.stdout, child.stderr].entries()) {
     let rest = ''
     stream.setEncoding('utf8')
     stream.on('data', (chunk: string) => {
       rest += chunk
       if (plain(rest).includes(readyLine)) resolve('ready')
       const lines = rest.split('\n')
-      rest = lines.pop()!.slice(-longestLine)
-      lines.forEach(keep)
+      const last = lines.pop()!
+      let half = ''
+      for (const line of lines) {
+        const mark = marked.exec(line)
+        // A mark can come in the middle of a line of the app
+        half += line.slice(0, mark?.index)
+        if (mark) marks[index] = Number(mark[1])
+        else {
+          keep(half, marks[index]!)
+          half = ''
+        }
+      }
+      rest = (half + last).slice(-longestLine)
     })
-    stream.on('end', () => rest && keep(rest))
+    stream.on('end', () => rest && keep(rest, marks[index]!))
   }
   const end = async () => {
     await once(child, 'close')
+    marks.fill(Infinity)
     return 'ended' as const
   }
-  return { child, ready, ended: end() }
+  return { child, ready, marks, ended: end() }
 }
 
 async function startPage(container: string, patienceMs: number, signal: AbortSignal) {
@@ -177,7 +195,8 @@ type Health = { cause: Cause; status?: number; exitCode?: number; lastLines: str
 export type App = {
   id: string
   address: string
-  beginAction(since?: number): void
+  beginAction(mark?: number, since?: number): void
+  arrived(mark: number): Promise<boolean>
   warnings(cause: Cause): number
   health(probe: boolean): Promise<Health>
   close(): Promise<void>
@@ -218,28 +237,42 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
   const command = recipe.start.map(fill)
   const environment = Object.fromEntries(Object.entries(recipe.environment).map(([name, value]) => [name, fill(value)]))
   const lastLines: string[] = []
-  let actionLines = 0
-  let warned: { at: number, cause: Cause }[] = []
+  const actionLines: string[] = []
+  let warned: { mark: number, cause: Cause }[] = []
+  let action = 0
+  let counted = 0
   const warnings = (cause: Cause) => warned.filter(w => w.cause === cause).length
   // A request from before can still be under way. Its warnings count too, but only this action's lines name a reason.
-  const beginAction = (since = Infinity) => {
-    actionLines = 0
-    warned = warned.filter(w => w.at >= since)
+  const beginAction = (mark = action, since = mark) => {
+    action = mark
+    counted = since
+    actionLines.length = 0
+    warned = warned.filter(w => w.mark >= since)
   }
   // Keep the full log for an exit, but only this action's diagnostics can explain its failure.
-  const actionCause = (state: State) => causeOf(state, actionLines ? lastLines.slice(-actionLines) : [])
+  const actionCause = (state: State) => causeOf(state, actionLines)
   let diskFull = false
-  const keep = (line: string) => {
+  const keep = (line: string, mark = action) => {
     const text = redact(plain(line), environment)
     diskFull ||= outOfSpace.test(text)
     for (const [cause, sign] of signs) {
-      if (!sign.test(text)) continue
-      warned.push({ at: elapsedMs(), cause })
+      if (mark < counted || !sign.test(text)) continue
+      warned.push({ mark, cause })
       if (warned.length > keptWarnings) warned.shift()
     }
-    lastLines.push(text.slice(0, longestLine))
-    actionLines++
-    if (lastLines.length > keptLines) lastLines.shift()
+    for (const lines of mark < action ? [lastLines] : [lastLines, actionLines]) {
+      lines.push(text.slice(0, longestLine))
+      if (lines.length > keptLines) lines.shift()
+    }
+  }
+  // Whether everything is here that the app has printed before this mark
+  const arrived = async (mark: number) => {
+    const limit = AbortSignal.timeout(5000)
+    while (output!.marks.some(last => last < mark)) {
+      if (limit.aborted) return false
+      await setTimeout(5, undefined, { signal })
+    }
+    return true
   }
   const stopped = async (stage: Stop['stage'], cause: Cause, more: Pick<Stop, 'exitCode' | 'status'> = {}) => {
     await close()
@@ -250,7 +283,7 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
     await close()
     signal.throwIfAborted()
     if (!(error instanceof DockerError)) throw error
-    error.message.split('\n').forEach(keep)
+    error.message.split('\n').forEach(line => keep(line))
     return await stopped(stage, outOfSpace.test(error.message) ? 'disk' : 'docker')
   }
   const inspect = async (): Promise<State> => JSON.parse(await docker(['inspect', '--format', '{{json .State}}', id], { signal }))
@@ -347,7 +380,7 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
     if (first === 'ready' && answers) {
       signal.throwIfAborted()
       beginAction()
-      return { id, address: 'http://127.0.0.1:8080', beginAction, warnings, health, close, [Symbol.asyncDispose]: close, stopForCopy, saveSeed: capture }
+      return { id, address: 'http://127.0.0.1:8080', beginAction, arrived, warnings, health, close, [Symbol.asyncDispose]: close, stopForCopy, saveSeed: capture }
     }
 
     // Docker can still say that the app runs when it has already ended and taken the probe along
@@ -356,7 +389,7 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
     if (state.Running) {
       if (first === 'ended') return await stopped('start', 'docker')
       if (status instanceof DockerError) {
-        status.message.split('\n').forEach(keep)
+        status.message.split('\n').forEach(line => keep(line))
         return await stopped('page', 'docker')
       }
       return await stopped(first === 'ready' ? 'page' : 'ready', answers ? 'recipe' : causeOf(state, lastLines), { status })

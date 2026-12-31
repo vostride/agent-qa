@@ -139,7 +139,7 @@ test('a lookup that began during the first updates does not bring back the whole
   const get = (path: string) => {
     const client = new PassThrough()
     const reply = new PassThrough()
-    watch('Ada', client, reply, people.exchanges)
+    watch('Ada', client, reply, people.exchanges, people.mark)
     client.end(`GET ${path} HTTP/1.1\r\nHost: notes\r\n\r\n`)
     return reply
   }
@@ -152,9 +152,9 @@ test('a lookup that began during the first updates does not bring back the whole
   vi.advanceTimersByTime(3500)
   feed.write('Next update')
   lookup.end('HTTP/1.1 200 OK\r\n\r\nIn stock')
-  expect(people.beginAction()).toBe(1400)
+  const { since } = people.beginAction()
   feed.end('Last update')
-  expect([...people.exchanges].map(e => e.path)).toEqual(['/stock', '/news'])
+  expect([...people.exchanges]).toMatchObject([{ path: '/stock', mark: since }, { path: '/news' }])
 })
 
 describe.concurrent('people in their browsers', () => {

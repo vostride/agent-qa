@@ -5,12 +5,13 @@ type End = {
   input: Readable
   output: Writable
   accept?: (connection: Duplex, opened: () => void, noRoute: (response: string) => void) => void
+  log?: (text: Buffer) => void
 }
 
 // Carries many connections over one pair of pipes, as lines such as “7 data 512” with that many bytes behind them.
 // Both ends run this function. The one in the container gets it as text, on whatever Node the image has, so it uses
 // nothing else from this file and nothing that is new
-export function multiplex({ stream, input, output, accept }: End) {
+export function multiplex({ stream, input, output, accept, log }: End) {
   const connections = new Map<string, { connection: Duplex; more: () => void }>()
   const send = (id: string, what: string, data = Buffer.alloc(0)) => {
     output.write(`${id} ${what} ${data.length}\n`)
@@ -57,6 +58,7 @@ export function multiplex({ stream, input, output, accept }: End) {
       rest = rest.subarray(end)
 
       if (what === 'open' && accept) accept(add(id), () => send(id, 'open'), response => send(id, 'noRoute', Buffer.from(response)))
+      if (what === 'log' && log) log(data)
       const one = connections.get(id)
       if (!one) continue
       if (what === 'open') one.connection.emit('connect')
@@ -78,6 +80,10 @@ export function multiplex({ stream, input, output, accept }: End) {
       const id = String(++last)
       send(id, 'open')
       return add(id)
+    },
+    // Written there before anything that is sent after it arrives
+    log(text: string) {
+      send('0', 'log', Buffer.from(text))
     },
     close() {
       for (const { connection } of connections.values()) connection.destroy()

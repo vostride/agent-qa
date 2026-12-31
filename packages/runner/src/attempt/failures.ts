@@ -27,18 +27,20 @@ async function printedByOthers(app: App, people: People, path: string, status: n
   const [failed, another] = matches.length > 1 ? matches.filter(e => e.destination === (method ? undefined : 'document')) : matches
   if (!failed || another || all.length === 1) return false
   await people.shutOut()
+  if (!await app.arrived(people.mark())) return false
   // A server can report a failed lookup only once, even if later requests still return 503.
   const warnings = app.warnings(cause)
-  app.beginAction()
+  app.beginAction(people.mark())
   const [alone] = await people.askAgain([failed], 15)
-  if (alone !== status || (await app.health(false)).cause !== 'app') return false
+  if (alone !== status || !await app.arrived(people.mark()) || (await app.health(false)).cause !== 'app') return false
   const explained = () => app.warnings(cause) >= warnings
   let others = all.filter(e => e !== failed)
   // A new failure on replay can add a warning that the original request never printed.
   // Try again without changed replies. A cut-off poll can also finish this time, so leave it after half the time.
   for (const share of [1, 0.5]) {
-    app.beginAction()
+    app.beginAction(people.mark())
     const replies = await people.askAgain(others, 5, explained, share)
+    await app.arrived(people.mark())
     if (others.every((e, i) => e.status === replies[i])) return (await app.health(false)).cause === cause && explained()
     others = others.filter((e, i) => !e.status || e.status === replies[i])
     if (!others.length) break
@@ -59,6 +61,8 @@ export async function diagnose(app: App, people: People, evidence: Evidence): Pr
   const probe = !status && !blank && (unreachable || !!uncertain)
   if (!status && !blank && !probe && !evidence.final && !(blocked && evidence.incomplete)) return
 
+  // The line that explains an answer can arrive after it
+  await app.arrived(people.mark())
   const info = await app.health(probe)
   const where = { id: crypto.randomUUID(), step, kept }
   const place = response && 'path' in response ? response.path : evidence.place ?? after?.path ?? '/'

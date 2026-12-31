@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtempDisposable, readFile, readdir, writeFile } from 'node:fs/promises'
@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { Recipe } from '@vostride/protocol/base'
 import { Recording, type Step } from '@vostride/protocol/cases'
 import { talk } from '@vostride/protocol/talk'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { openAttempt, play } from './attempt.ts'
 import { prepareBuilds } from './rooms/builds.ts'
 import { docker, findImage } from './rooms/docker.ts'
@@ -107,6 +107,11 @@ createServer((request, response) => {
   if (url === '/down') answering = false
   if (!answering || url === '/cut') return socket.destroy()
   if (url === '/fail') return response.writeHead(503).end('Out of order')
+  if (url === '/slow-fail') {
+    setTimeout(() => response.writeHead(503).end('Out of order'), closed ? 0 : 5500)
+    closed = true
+    return
+  }
   response.setHeader('Content-Type', 'text/html')
   if (url === '/blank') return response.end('<script>throw Error()</script>')
   if (url === '/live/feed') return response.end('<p>Sales</p><script>new EventSource("/feed")</script>')
@@ -328,21 +333,58 @@ test('a network warning on a successful request does not explain a later server 
   })
 })
 
-test('a network warning of a background request does not explain a 503 that comes at the same time', async () => {
+test('a network warning of a background request does not explain a 503 that comes at the same time', { timeout: 120_000 }, async () => {
   await using shared = await setup()
   const beside = (poll: string, step: Step) => play({ ...shared, ...first, recording: check([{ ...open, path: '/live' + poll }, step]) })
   const visit = (path: string) => ({ ...open, path, tab: 'second' })
-  const [page, order, stream, offline, paused] = await Promise.all([
+  const results = await Promise.all([
     beside('/rates', visit('/closed')),
     beside('/slow-rates', { as: 'Quinn', do: 'request', method: 'POST', path: '/closed', body: { seat: '7' } }),
     beside('/feed', visit('/closed')),
+    // Sent again, the stream needs more than five seconds to print as much as beside this page.
+    beside('/feed', visit('/slow-fail')),
     beside('/rates', visit('/offline')),
     beside('', visit('/paused')),
   ])
-  for (const { trace } of [page, order, stream]) {
-    expect(trace.failures).toMatchObject([{ kind: 'response', step: 2, status: 503, place: '/closed' }])
-  }
-  for (const { trace } of [offline, paused]) expect(trace.failures).toMatchObject([{ kind: 'network', step: 2 }])
+  expect(results.map(({ trace }) => trace.failures)).toMatchObject([
+    [{ kind: 'response', step: 2, place: '/closed', status: 503 }],
+    [{ kind: 'response', step: 2, place: '/closed', status: 503 }],
+    [{ kind: 'response', step: 2, place: '/closed', status: 503 }],
+    [{ kind: 'response', step: 2, place: '/slow-fail', status: 503 }],
+    [{ kind: 'network', step: 2, place: '/offline' }],
+    [{ kind: 'network', step: 2, place: '/paused' }],
+  ])
+})
+
+test('a line that arrives late still counts to the request that printed it', { timeout: 120_000 }, async ({ onTestFinished }) => {
+  await using folder = await mkdtempDisposable(join(tmpdir(), 'docker-'))
+  const real = execFileSync('sh', ['-c', 'command -v docker'], { encoding: 'utf8' }).trim()
+  // As on a busy computer, the log is far behind the answers.
+  await writeFile(join(folder.path, 'late.mjs'), `
+import { spawn } from 'node:child_process'
+const client = spawn('${real}', process.argv.slice(2), { stdio: ['ignore', 'pipe', 'pipe'] })
+for (const name of ['stdout', 'stderr']) client[name].on('data', lines => setTimeout(() => process[name].write(lines), 400))
+client.on('close', code => setTimeout(() => process.exit(code), 500))`)
+  const late = `[ "$1" = start ] && exec '${process.execPath}' '${folder.path}/late.mjs' "$@"`
+  await writeFile(join(folder.path, 'docker'), `#!/bin/sh\n${late}\nexec '${real}' "$@"\n`, { mode: 0o755 })
+  vi.stubEnv('PATH', `${folder.path}:${process.env.PATH}`)
+  onTestFinished(() => { vi.unstubAllEnvs() })
+
+  await using shared = await setup()
+  const run = (...steps: Step[]) => play({ ...shared, ...first, recording: check(steps) })
+  const prices = { ...open, path: '/live/rates' }
+  const [closed, paused, offline, exit, restart] = await Promise.all([
+    run(prices, { ...open, path: '/closed', tab: 'second' }), run(prices, { ...open, path: '/paused', tab: 'second' }),
+    run(request('/offline')), run(request('/rates'), request('/exit')),
+    run(request('/reserve'), request('/rates'), { do: 'restart' }),
+  ])
+  expect([closed, paused, offline, exit].map(({ trace }) => trace.failures)).toMatchObject([
+    [{ kind: 'response', step: 2, place: '/closed', status: 503 }],
+    [{ kind: 'network', step: 2, place: '/paused' }],
+    [{ kind: 'network', step: 1, place: '/offline' }],
+    [{ kind: 'exit', step: 2, exitCode: 4 }],
+  ])
+  expect(restart.trace.stop).toMatchObject({ cause: 'app', stage: 'data', exitCode: 4 })
 })
 
 test('the failed request and the poll can each log a network warning, even at the same path', async () => {
@@ -400,7 +442,7 @@ test('a network warning that comes during the next step stays with the request t
   const results = await Promise.all([
     next(request('/refresh'), '/closed'), next(request('/refresh'), '/paused'),
     next(request('/slow-refresh'), '/closed'), next(request('/saved-rate'), '/paused'),
-    // Sent again, the stream has five seconds. It can't log as much in them as in the six before the step.
+    // The stream has printed far more before the step than during it.
     next({ ...open, path: '/live/feed' }, '/closed', 6000),
   ])
   expect(results).toMatchObject([

@@ -5,6 +5,7 @@ import { text } from 'node:stream/consumers'
 import { setTimeout } from 'node:timers/promises'
 import { elapsedMs } from '../clock.ts'
 import { spawnDocker } from './docker.ts'
+import { logMark } from './launch.ts'
 import { multiplex } from './multiplex.ts'
 import { statusIn, watch, type Exchange } from './requests.ts'
 
@@ -12,9 +13,11 @@ import { statusIn, watch, type Exchange } from './requests.ts'
 // and a single page opens up to six
 const relay = (port: string) => String.raw`
   const { connect } = require('node:net')
-  const { readFileSync, existsSync } = require('node:fs')
+  const { readFileSync, existsSync, openSync, writeSync } = require('node:fs')
   const stream = require('node:stream')
   const multiplex = ${multiplex}
+  // The app prints into the same two pipes, unless it has replaced its own
+  const logs = [1, 2].map(number => openSync('/proc/1/fd/' + number, 'a'))
   // With --network none, a lookup or external connection can fail without a log line.
   // Count only misses while this request is in flight. A closed local port doesn't count.
   function misses() {
@@ -44,7 +47,7 @@ const relay = (port: string) => String.raw`
       request = undefined
     })
     stream.pipeline(app, connection, app, () => {})
-  } })
+  }, log: text => logs.forEach(file => writeSync(file, text)) })
   process.stdin.on('end', () => process.exit())`
 
 function openTunnel(container: string, port: string) {
@@ -63,6 +66,7 @@ function openTunnel(container: string, port: string) {
   }
   const ended = end()
   return {
+    log: connections.log,
     // Returns the reason if the app or Docker doesn't take the connection
     async connect() {
       if (problem === undefined) {
@@ -118,8 +122,18 @@ export async function connectPeople({ id, address, people, signal }: Options) {
   const sockets = new Set<Socket>()
   let tunnel: ReturnType<typeof openTunnel> | undefined
   let current = id
+  let marks = 0
+  // When the count of warnings began, and how long it went on
+  let since = 0
+  let lasted = 0
   let shut = false
   let closing: Promise<void> | undefined
+
+  function mark() {
+    marks++
+    tunnel?.log(logMark(current, marks))
+    return marks
+  }
 
   async function reach(wanted: string) {
     if (wanted !== host) return 'This is not the app'
@@ -134,7 +148,7 @@ export async function connectPeople({ id, address, people, signal }: Options) {
       if (typeof connection !== 'string') {
         answer(0)
         connection.on('noRoute', (response: string) => missed.add(response))
-        watch(person, socket, connection, exchanges)
+        watch(person, socket, connection, exchanges, mark)
         stream.pipeline(socket, connection, socket, () => {})
       } else if (!socket.destroyed) {
         refused.push({ person, address: wanted, why: connection })
@@ -164,24 +178,25 @@ export async function connectPeople({ id, address, people, signal }: Options) {
     if (!closing) tunnel = openTunnel(next, port)
   }
 
-  // The log takes another way out of the container than an answer, and a line can arrive this much later
+  // An app can print a line this long after its answer
   const lineDelay = 250
-  const linesArrived = () => setTimeout(lineDelay, undefined, { signal })
+  const linesPrinted = () => setTimeout(lineDelay, undefined, { signal })
 
   // Requests that overlap print into one log, and one that was just answered can still print into this action. So these stay,
   // with all that overlaps them, and warnings count from when the first of them began
   function beginAction() {
     const now = elapsedMs()
-    let since = now
+    since = now
     for (const { started, ended = now, streaming } of [...exchanges].toReversed()) {
-      // A replay has five seconds to repeat the warnings. A long stream must not take the count back
+      // Sent again, a stream runs as long as the count did. So a long one must not take the count back
       // to its first update, even through another request that overlapped it. New data adds it back.
       if (streaming && ended - started >= 2000) continue
       // Further back 50 ms are enough. With more, each quick poll would bring in the one before it, back to the first
       if (ended > now - lineDelay || ended > since - 50) since = Math.min(since, started)
     }
     for (const exchange of exchanges) if (exchange.started < since) exchanges.delete(exchange)
-    return since
+    const action = mark()
+    return { mark: action, since: Math.min(action, ...exchanges.values().map(e => e.mark)) }
   }
 
   // From here on only the runner reaches the app. What is under way may finish first, or it would still print something later
@@ -193,13 +208,16 @@ export async function connectPeople({ id, address, people, signal }: Options) {
     // An app can go on for somebody who has left, and nothing shows when it is done
     const unanswered = exchanges.values().some(({ status }) => !status)
     await switchTo(current)
+    lasted = Math.ceil(elapsedMs() - since)
     if (unanswered) await limit
-    await linesArrived()
+    await linesPrinted()
   }
 
   // Sends the same bytes again, only after shutOut. The first answer decides what an attempt has seen, never this one
   async function askAgain(list: Exchange[], seconds: number, heard?: () => boolean, share = 1) {
-    const limit = AbortSignal.any([signal, AbortSignal.timeout(seconds * 1000)])
+    // A stream needs as long as before to print as much as before
+    const longer = list.some(({ streaming }) => streaming) ? lasted : 0
+    const limit = AbortSignal.any([signal, AbortSignal.timeout(seconds * 1000 + longer)])
     const statuses = await Promise.all(list.map(async ({ bytes, streaming, started, ended, status: original }) => {
       const connection = await tunnel?.connect()
       if (!connection || typeof connection === 'string') return
@@ -236,7 +254,7 @@ export async function connectPeople({ id, address, people, signal }: Options) {
     if (share === 1 && changed && list.some(({ status }, i) => !status && !statuses[i]) && !limit.aborted) {
       await once(limit, 'abort')
     }
-    await linesArrived()
+    await linesPrinted()
     return statuses
   }
 
@@ -266,5 +284,5 @@ export async function connectPeople({ id, address, people, signal }: Options) {
     throw error
   }
   const proxies = Object.fromEntries(servers.entries().map(([person, server]) => [person, `socks5://127.0.0.1:${(server.address() as AddressInfo).port}`]))
-  return { proxies, refused, missed, exchanges, beginAction, shutOut, askAgain, disconnect, switchTo, close, [Symbol.asyncDispose]: close }
+  return { proxies, refused, missed, exchanges, mark, beginAction, shutOut, askAgain, disconnect, switchTo, close, [Symbol.asyncDispose]: close }
 }

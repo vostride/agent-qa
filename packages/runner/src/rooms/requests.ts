@@ -6,6 +6,7 @@ export type Exchange = {
   method: string
   path: string
   started: number
+  mark: number
   ended?: number
   destination?: string
   bytes: Buffer[]
@@ -22,7 +23,7 @@ export function statusIn(bytes: Buffer) {
 
 // Notes what goes over one connection, so that the runner can ask the very same again. A browser sends its next request
 // there only after the answer to the last one. What comes before that belongs to the last one, such as a long body
-export function watch(as: string, socket: Duplex, app: Duplex, exchanges: Set<Exchange>) {
+export function watch(as: string, socket: Duplex, app: Duplex, exchanges: Set<Exchange>, mark: () => number) {
   let current: Exchange | undefined
   let settle = () => {}
   socket.on('data', (bytes: Buffer) => {
@@ -33,7 +34,7 @@ export function watch(as: string, socket: Duplex, app: Duplex, exchanges: Set<Ex
       if (!method || !path) return
       const destination = /^sec-fetch-dest:\s*(\S+)/im.exec(headers)?.[1]
       const { promise, resolve } = Promise.withResolvers<void>()
-      const exchange: Exchange = { as, method, path, destination, started: elapsedMs(), bytes: [], settled: promise }
+      const exchange: Exchange = { as, method, path, destination, started: elapsedMs(), mark: mark(), bytes: [], settled: promise }
       settle = () => {
         exchange.ended ??= elapsedMs()
         resolve()
