@@ -1,7 +1,7 @@
 import { checksIn, readInControl, type Check, type Recording } from '@vostride/protocol/cases'
 import type { Failure, Gap, Reading, Run, Trace } from '@vostride/protocol/facts'
 import type { ToolCall } from '@vostride/protocol/session'
-import { isFormRefusal, matchesBuild } from '@vostride/protocol/worker'
+import { failedResources, hasFailedResource, isFormRefusal, matchesBuild } from '@vostride/protocol/worker'
 import { compare, underTest, type Comparison } from '../compare.ts'
 
 export type Seen = NonNullable<Extract<ToolCall, { name: 'expect' }>['input']['seen']> & { full?: boolean }
@@ -18,7 +18,10 @@ export type Trial = Sample & {
   problem?: Problem
   absent?: boolean
   refused: number[]
+  failed: Set<string>
 }
+
+const omission = 'without the deciding step'
 
 export function unreadable(details: string): Problem {
   return { reason: 'cannot be read', details, remedy: 'Choose a single result on a page that can be read.' }
@@ -70,7 +73,7 @@ function interrupted(trace: Trace, recording: Recording): Problem | undefined {
       return unreadable(where + number + ' ended on an error page.')
     }
   }
-  const omit = trace.control === 'without the deciding step'
+  const omit = trace.control === omission
   const numbers = recording.steps.flatMap((step, i) => omit && 'deciding' in step && step.deciding ? [] : [i + 1])
   if (trace.eligible === false || numbers.length !== steps.length || steps.some((s, i) => s.number !== numbers[i])) {
     return { reason: 'does not fit', details: details ?? 'The sequence was incomplete.', remedy: 'Record all the steps again.' }
@@ -92,12 +95,22 @@ function measurement(trace: Trace, all: Map<string, Reading>, recording: Recordi
   return { trace, readings }
 }
 
-function inspect(sample: Sample, recording: Recording, originals: Map<string, Reading>, facts: Facts): Trial {
+// The requests and scripts that failed on a page.
+const failedOn = (page: Reading['after']) => failedResources(page).union(new Set(page?.scriptErrors))
+
+function inspect(sample: Sample, recording: Recording, originals: Map<string, Reading>, facts: Facts, passing: Trial[] = []): Trial {
   const { trace, readings } = sample
-  const results = new Map(checksIn(recording, trace.control).map(c => [c.id, compare(c, readings.get(c.id), originals.get(c.id))]))
+  const results = new Map(checksIn(recording, trace.control).map(c => {
+    const reading = readings.get(c.id)
+    const page = reading?.after
+    // If all of it failed with the deciding step too, only that step can have brought what is missing without it.
+    const same = passing.some(t => t.results.get(c.id)?.result === 'pass' && failedOn(page).isSubsetOf(t.failed))
+    return [c.id, compare(c, reading, originals.get(c.id), hasFailedResource(page) && !same)]
+  }))
+  const pages = [...trace.steps.map(s => s.result.after), ...readings.values().map(r => r.after)]
   const refused = trace.steps.flatMap(({ number, result }) => result.outcome === 'done' &&
     (result.form?.outcome === 'refused' || result.status && result.status >= 400 && result.status < 500) ? [number] : [])
-  const trial: Trial = { ...sample, results, refused }
+  const trial: Trial = { ...sample, results, refused, failed: new Set(pages.flatMap(page => [...failedOn(page)])) }
   if (trace.purpose !== 'look') {
     const update = recording.steps.findIndex(s => s.do === 'update') + 1
     trial.crash = crash(trace, update)
@@ -141,8 +154,9 @@ export function picture(trial: Trial, check: Check) {
 export function offlineRequests(attempts: Trace[]) {
   const responses = attempts.flatMap(trace => (trace.failures ?? []).flatMap(failure =>
     failure.kind === 'response' && failure.background?.noRoute ? [{ trace, failure }] : []))
-  const groups = Map.groupBy(responses, ({ trace, failure }) =>
-    JSON.stringify([trace.expectation, trace.check, failure.step, failure.place, failure.status]))
+  const request = ({ trace, failure }: typeof responses[number]) =>
+    JSON.stringify([trace.expectation, trace.check, failure.place, failure.status])
+  const groups = Map.groupBy(responses, r => r.failure.step + ' ' + request(r))
   const shared = new Set<string>()
   const gaps = new Map<string, Gap>()
   for (const group of groups.values()) {
@@ -150,6 +164,8 @@ export function offlineRequests(attempts: Trace[]) {
     const fresh = group.find(r => r.trace.purpose === 'first' || r.trace.purpose === 'again')
     if (!fresh) continue
     for (const { failure } of group) shared.add(failure.id)
+    // Without the deciding step the same request can fail at an earlier one.
+    for (const r of responses) if (r.trace.control === omission && request(r) === request(fresh)) shared.add(r.failure.id)
     const { status, place } = fresh.failure
     const [path, query] = place.split('?')
     // Show a masked timestamp without printing other query values.
@@ -176,22 +192,24 @@ export function trials(recording: Recording, facts: Facts, seen?: Seen) {
       (a.trace.id < b.trace.id ? -1 : 1))
   const originals = new Map<string, Reading>()
   const { shared } = offlineRequests(samples.map(s => s.trace))
-  function assessSample(sample: Sample) {
+  function assessSample(sample: Sample, passing?: Trial[]) {
     const { trace } = sample
-    if (!trace.failures?.length) return inspect(sample, recording, originals, facts)
+    if (!trace.failures?.length) return inspect(sample, recording, originals, facts, passing)
     // A crash that stopped the attempt takes precedence over an earlier background response.
     const background = (f: Failure) => Number(f.kind === 'response' && !!f.background)
     const failures = trace.failures.filter(f => !shared.has(f.id)).toSorted((a, b) => background(a) - background(b))
-    return inspect({ ...sample, trace: { ...trace, failures } }, recording, originals, facts)
+    return inspect({ ...sample, trace: { ...trace, failures } }, recording, originals, facts, passing)
   }
-  const before = samples.filter(s => s.trace.purpose === 'before').map(assessSample)
+  const before = samples.filter(s => s.trace.purpose === 'before').map(s => assessSample(s))
   for (const t of before) {
     if (t.crash || t.problem || t.absent) continue
     for (const [id, reading] of t.readings) if (reading.state === 'read') originals.getOrInsert(id, reading)
   }
-  const other = samples.filter(s => s.trace.purpose !== 'before').map(assessSample)
+  const fresh = samples.filter(s => s.trace.purpose !== 'before' && s.trace.purpose !== 'control').map(s => assessSample(s))
+  const controls = samples.filter(s => s.trace.purpose === 'control')
+    .map(s => assessSample(s, s.trace.control === omission ? fresh : undefined))
   return {
-    before, fresh: other.filter(t => t.trace.purpose !== 'control'), controls: other.filter(t => t.trace.purpose === 'control'),
+    before, fresh, controls,
     visit: visit?.purpose === 'look' && visit.build === 'after' && (!visit.expectation || visit.expectation === recording.expectation)
       ? inspect(measurement(visit, readings, recording, seen), recording, originals, facts) : undefined,
   }

@@ -70,7 +70,7 @@ function example(changes: Partial<Recording> = {}) {
         : value === refused ? { ...observed, state: 'not there', reason: 'The page answered with HTTP 404.' }
         : value === multiple ? { ...observed, state: 'more than one' }
         : value === unavailable ? { ...observed, state: 'not read', reason: 'The page was incomplete.' }
-        : value === nowhere ? { ...observed, state: 'not read', reason: 'There was no list.', placeMissing: true }
+        : value === nowhere ? { ...observed, state: 'not read', reason: 'There was no list.', notFound: true }
         : { ...observed, state: 'read', value: JSON.stringify(value) }
       run.readings.push(reading)
       trace.readings.push(reading.id)
@@ -363,6 +363,63 @@ test.each([unavailable, multiple])('one effect that fails in the control is enou
   expect(same.result()).toMatchObject({ next: [record], cases: [
     { answer: 'could not check', reason: 'cannot be read' }, { answer: 'could not check', reason: 'cannot be read' },
   ] })
+})
+
+const page = (...notLoaded: NonNullable<NonNullable<Reading['after']>['notLoaded']>) => ({ path: '/order', notLoaded })
+const logo = { kind: 'blocked', origin: 'https://logos.example' } as const
+const chat = { kind: 'blocked', origin: 'https://chat.example' } as const
+const account = (time: number, status = 401) => ({ kind: 'response', path: '/account?_=' + time, status } as const)
+
+test.each([
+  ['works', [logo], [logo]],
+  ['works', [account(1798700000123)], [account(1798700009456)]],
+  ['works', [logo, chat], [logo]],
+  ['could not check', [logo], [logo, chat]],
+  ['could not check', [logo], [chat]],
+  ['could not check', [], [logo]],
+  ['could not check', [account(1798700000123)], [account(1798700009456, 503)]],
+] as const)('what is missing only without the deciding step gives %s if %j failed with it and %j without it', (answer, failed, skipped) => {
+  for (const value of [nowhere, []]) {
+    const { pair, play, result, run } = example({ checks: [{ ...label, equals: ['sent'] }] })
+    pair(1, [['sent']], [['sent']])
+    run.readings.at(-1)!.after = page(...failed)
+    play('skipped', omit, [value])
+    run.readings.at(-1)!.after = page(...skipped)
+    expect(result().cases).toMatchObject([{ answer, ...(answer === 'works' ? { control: omit } : { reason: 'cannot be read' }) }])
+  }
+})
+
+test('a request can fail on the first page, and the deciding step then opens one where everything loads', () => {
+  const { pair, play, result, run } = example()
+  pair(1, ['sent']).steps[0]!.result = { outcome: 'done', after: page(logo) }
+  run.readings.at(-1)!.after = page()
+  play('skipped', omit, [nowhere])
+  run.readings.at(-1)!.after = page(logo)
+  expect(result().cases).toMatchObject([{ answer: 'works', control: omit }])
+  run.readings.at(-1)!.after!.scriptErrors = ['TypeError']
+  expect(result().cases).toMatchObject([{ answer: 'could not check', reason: 'cannot be read' }])
+})
+
+test('what the new build does not show either proves nothing without the deciding step', () => {
+  const { pair, play, result, run } = example({ checks: [label, count] })
+  pair(1, ['sent', nowhere], ['sent', '6'])
+  play('skipped', omit, ['sent', nowhere])
+  for (const reading of run.readings) reading.after = page(logo)
+  expect(result().cases).toMatchObject([{ check: 'label', answer: 'could not check' }, { check: 'count', answer: 'could not check' }])
+})
+
+test('a background error on both builds may be noticed one step earlier without the deciding step', () => {
+  const background = { kind: 'response', background: { noRoute: true }, place: '/map?at=…', status: 502, details: 'Unavailable.' } as const
+  const map = (time: number) => page({ kind: 'response', path: '/map?at=' + time, status: 502 })
+  const { play, result, run } = example()
+  play('o1', 'before', ['sent'], { failures: [{ ...background, id: 'old', step: 2 }] })
+  play('n1', 'first', ['sent'], { failures: [{ ...background, id: 'new', step: 2 }] })
+  run.readings.at(-1)!.after = map(1798700000123)
+  const skipped = play('skipped', omit, [nowhere], { failures: [{ ...background, id: 'skipped', step: 1 }] })
+  run.readings.at(-1)!.after = map(1798700009456)
+  expect(result().cases).toMatchObject([{ answer: 'works', control: omit }])
+  skipped.failures!.push({ ...background, id: 'other', place: '/prices', step: 1 })
+  expect(result().cases).toMatchObject([{ answer: 'could not check' }])
 })
 
 test('an alternative actor and a substitute step are separate controls', () => {

@@ -9,13 +9,15 @@ export type Problem = Exclude<Selection, { state: 'read' }>
 
 export const read = (value: unknown) => ({ state: 'read', value: JSON.stringify(value) } as const)
 export const unread = (reason: string) => ({ state: 'not read', reason } as const)
+export const notFound = (reason: string) => ({ ...unread(reason), notFound: true } as const)
 export const refused = (reason: string) => ({ state: 'not there', reason } as const)
 export const missing = (anchor?: string) => anchor ? { state: 'not there', anchor } as const : { state: 'not there' } as const
 export const many = { state: 'more than one' } as const
-export const incomplete = unread('The page did not load completely.')
+const unfinished = 'The page did not load completely.'
+export const incomplete = notFound(unfinished)
 
 export function placeMissing(page: Look, reason: string) {
-  return hasFailedResource(page) ? incomplete : { ...unread(reason), placeMissing: true } as const
+  return hasFailedResource(page) ? incomplete : notFound(reason)
 }
 
 export function pageProblem(page: Look, path?: string, message = false) {
@@ -31,6 +33,6 @@ export function pageProblem(page: Look, path?: string, message = false) {
   if (status >= 500) return unread(answer)
   // A blocked fetch can also throw, and a blocked frame leaves an iframe in the tree.
   if (message || hasFailedResource(page)) return
-  if (page.scriptErrors.length) return incomplete
+  if (page.scriptErrors.length) return unread(unfinished)
   if (nodes(page.tree).some(node => node.role === 'iframe')) return unread('The contents of a frame were not read.')
 }

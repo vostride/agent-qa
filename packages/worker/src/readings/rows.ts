@@ -3,7 +3,7 @@ import { inScope, nodes, noRow, scope } from '@vostride/engine/scope'
 import type { Read, Step } from '@vostride/protocol/cases'
 import { hasFailedResource } from '@vostride/protocol/worker'
 import { CsvError, parse } from 'csv-parse/sync'
-import { incomplete, many, missing, pageProblem, placeMissing, read, unread, type Problem, type Selection } from './common.ts'
+import { incomplete, many, missing, notFound, pageProblem, placeMissing, read, unread, type Problem, type Selection } from './common.ts'
 
 type Columns = Extract<Read, { column: unknown }>
 type FileRead = Extract<Read, { file: string }>
@@ -18,7 +18,7 @@ function names({ column }: Columns) {
 
 function headerProblem(headers: string[], wanted: string[]) {
   for (const name of wanted) {
-    if (!headers.includes(name)) return unread('The column “' + name + '” is missing.')
+    if (!headers.includes(name)) return notFound('The column “' + name + '” is missing.')
     if (headers.indexOf(name) !== headers.lastIndexOf(name)) return unread('The header “' + name + '” appears twice.')
   }
 }

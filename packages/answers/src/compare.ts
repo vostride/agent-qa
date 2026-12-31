@@ -239,7 +239,10 @@ export function filledIn(check: Check, expected: Expected | undefined): Check {
   return 'says' in check && typeof expected === 'string' ? { ...check, says: expected } : check
 }
 
-export function compare(asked: Check, reading: Reading | undefined, oldReading?: Reading): Comparison {
+// A failed request may have kept something off the page. Only the caller can rule that out.
+export function compare(
+  asked: Check, reading: Reading | undefined, oldReading?: Reading, incomplete = hasFailedResource(reading?.after),
+): Comparison {
   const check = filledIn(asked, reading?.expected)
   const result: Comparison = {
     check: check.id, given: !!check.given, result: 'unknown', reading: reading?.id,
@@ -250,7 +253,7 @@ export function compare(asked: Check, reading: Reading | undefined, oldReading?:
   if (reading.check && reading.check !== check.id) return { ...result, reason: 'The reading belongs to another check.' }
   const refusal = reading.state === 'not there' ? reading.reason : undefined
   // With only the deciding step left out, a page or a list that is missing there shows what that step does.
-  const lost = refusal || (reading.state === 'not read' && reading.placeMissing)
+  const lost = refusal || (reading.state === 'not read' && reading.notFound && !incomplete)
   if (lost && reading.attempt.control === 'without the deciding step' && wantsValue(check)) return { ...result, result: 'fail' }
   if (reading.state === 'not read') return { ...result, reason: reading.reason }
   if (reading.state === 'more than one') return { ...result, reason: reading.reason ?? 'More than one matched.' }
@@ -264,7 +267,7 @@ export function compare(asked: Check, reading: Reading | undefined, oldReading?:
 
   const actual = reading.state === 'read' ? parse(reading.value) : undefined
   // A completed download has its own contents even if the surrounding page is incomplete.
-  const partialPage = hasFailedResource(reading.after) && !reading.kept?.some(name => !/\.(?:png|jpe?g|webp)$/i.test(name))
+  const partialPage = incomplete && !reading.kept?.some(name => !/\.(?:png|jpe?g|webp)$/i.test(name))
   const original = oldReading?.build === 'before' && oldReading.state === 'read' && oldReading.check === check.id &&
     (!reading.expectation || oldReading.expectation === reading.expectation) ? oldReading : undefined
   if ('says' in check) {

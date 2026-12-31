@@ -69,10 +69,15 @@ const pageState = z.strictObject({
   scriptErrors: z.array(text).optional(), notLoaded: z.array(loadFailure).optional(),
 })
 
+// A page can add the time to an address so that no cache answers it.
+export const withoutTime = (path: string) => path.replaceAll(/\d{10,}/g, '…')
+
 // A refusal answers a write. It does not by itself leave part of the page missing.
-export function hasFailedResource(page?: z.infer<typeof pageState>) {
-  return page?.notLoaded?.some(f => f.kind !== 'refused') ?? false
+export function failedResources(page?: z.infer<typeof pageState>) {
+  const failed = page?.notLoaded?.filter(f => f.kind !== 'refused') ?? []
+  return new Set(failed.map(f => JSON.stringify('path' in f ? { ...f, path: withoutTime(f.path) } : f)))
 }
+export const hasFailedResource = (page?: z.infer<typeof pageState>) => failedResources(page).size > 0
 
 const evidence = { kept, scan: Scan.optional() }
 const effect = {
@@ -143,8 +148,8 @@ export const Reading = z.discriminatedUnion('state', [
   // The reason says how the app refused it.
   z.strictObject({ ...observation, state: z.literal('not there'), anchor: text.optional(), reason: text.optional() }),
   z.strictObject({ ...observation, state: z.literal('more than one'), reason: text.optional() }),
-  // The page is complete, but lacks the heading, record or table to look in.
-  z.strictObject({ ...observation, state: z.literal('not read'), reason: text, placeMissing: z.literal(true).optional() }),
+  // Nothing was found because the place to look in is missing, or a request failed that could have brought it.
+  z.strictObject({ ...observation, state: z.literal('not read'), reason: text, notFound: z.literal(true).optional() }),
 ]).refine(matching, wrongBuild)
   .refine(r => linked(r) && (!!r.check || r.attempt.purpose === 'look'), both)
 export type Reading = z.infer<typeof Reading>

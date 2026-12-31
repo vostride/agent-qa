@@ -56,6 +56,8 @@ createServer(async (request, reply) => {
       '<script>const ask = () => fetch("/weather?at=" + Date.now()).then(r => r.json()).catch(() => {}); ask(); setTimeout(ask, 20)</script>')
   }
 
+  const logo = path.startsWith('/logo') ? '<img src="https://logo.example/parcels.png" alt="">' : ''
+  const hint = path === '/logo/hint' ? 'if(!sessionStorage.printed) fetch("/retry")' : ''
   const cover = changed && path === '/locked' ? '<aside style="position:fixed;inset:0">Closed</aside>' : ''
   const fade = path === '/covered' || changed && path === '/copies' ? ' onclick="this.style.color=\'#bbb\'"' : ''
   const overlay = !changed && path === '/covered' ? '<span style="position:absolute;inset:0"></span>' : ''
@@ -77,7 +79,7 @@ createServer(async (request, reply) => {
     '<tbody id="copies"><tr><td>1</td><td>Sent</td><td></td></tr></tbody></table>' +
     '<template><td>2</td><td style="position:relative">' + link + '</td><td><a href="/receipt">Save copy</a></td></template>' + cover +
     '<script>function showCopy(){copies.insertRow().innerHTML=document.querySelector("template").innerHTML}' +
-    'if(sessionStorage.printed) showCopy()</script></main></html>')
+    'if(sessionStorage.printed) showCopy();' + hint + '</script>' + logo + '</main></html>')
 }).listen(8080, '127.0.0.1', () => console.log('Ready'))`
 
 const as = 'visitor'
@@ -213,6 +215,19 @@ test('a blocked request leaves visible changes verifiable alongside an unproven 
   expect(run.cases.find(item => item.check === 'routes')).toMatchObject({ answer: 'could not check' })
   expect(run.cases.find(item => item.check === 'south')).toMatchObject({ answer: 'could not check' })
   expect(run.readings[0]!.after?.notLoaded).toContainEqual({ kind: 'blocked', origin: 'https://maps.example' })
+})
+
+test('what only the click adds beside a blocked logo works, unless another request fails without it', async () => {
+  await using app = await parcels()
+  const saved = (id: 'missing' | 'list', ...later: Recording['steps']) => example(id, {
+    ifBroken: 'The copy is missing', steps: [open('/logo'), { as, do: 'click', role: 'button', name: 'Print', deciding: true }, ...later],
+    readings: { copy: { as, role: 'link', name: 'Save copy' } }, checks: [{ id, reading: 'copy', equals: 'Save copy' }],
+  })
+  const { run } = await app.check({ cases: [saved('missing'), saved('list', open('/logo/hint'))], after: 'old' })
+  expect(run.cases).toMatchObject([
+    { check: 'missing', answer: 'works', control: 'without the deciding step', tried: 1, failed: 0 },
+    { check: 'list', answer: 'could not check', details: 'The page did not load completely.' },
+  ])
 })
 
 test('simultaneous page readings keep independent scans and apply the requested severity', async () => {

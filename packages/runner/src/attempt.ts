@@ -3,7 +3,7 @@ import type { Build, Stop } from '@vostride/protocol/base'
 import { checksIn, readingStep, savedRecordingFor, type Check, type Read, type Recording, type Step } from '@vostride/protocol/cases'
 import type { Failure, Observation, PlayedStep, Reading, Reason, Scan, Seed, StepResult, Trace } from '@vostride/protocol/facts'
 import { codes, TalkError, type Peer } from '@vostride/protocol/talk'
-import { begin, end, look, read, step, type LookParams, type Trial } from '@vostride/protocol/worker'
+import { begin, end, look, read, step, withoutTime, type LookParams, type Trial } from '@vostride/protocol/worker'
 import { diagnose } from './attempt/failures.ts'
 import { matches, sequence } from './attempt/sequence.ts'
 import { sensitive } from './inputs.ts'
@@ -109,8 +109,7 @@ export async function openAttempt(options: Options) {
     for (const resource of evidence.after.notLoaded ?? []) {
       if (resource.kind !== 'response' || resource.status < 500) continue
       const { path, status } = resource
-      // A page can add the time to an address so that no cache answers it.
-      const place = path.replaceAll(/\d{10,}/g, '…')
+      const place = withoutTime(path)
       const key = JSON.stringify([tab.as, tab.tab ?? 'main', evidence.after.documentNumber, status, place])
       if (reported.has(key)) continue
       reported.add(key)

@@ -11,7 +11,7 @@ const as = 'Lee'
 const value = (data: unknown) => ({ state: 'read', value: JSON.stringify(data) })
 const more = { state: 'more than one' }
 const incomplete = { state: 'not read' }
-const nowhere = { ...incomplete, placeMissing: true }
+const nowhere = { ...incomplete, notFound: true }
 
 async function site(html: string, refusal = 'This seat was taken.') {
   const server = createServer((request, response) => {
@@ -327,7 +327,7 @@ test('a named empty result is visible in the lines even when the table is missin
     { tree: [...page.tree, { role: 'iframe', name: '', text: '', headings: [], children: [] }] },
   ] satisfies Partial<Look>[]) {
     const partial = { ...page, ...change }
-    expect(select({ ...scope, column: 'Time' }, partial)).not.toHaveProperty('placeMissing')
+    expect(select({ ...scope, column: 'Time' }, partial)).not.toHaveProperty('notFound')
     expect(select(target, partial)).toMatchObject(incomplete)
     expect(select({ ...target, all: true }, partial)).toMatchObject(incomplete)
     expect(select({ ...scope, lines: true }, partial)).toMatchObject(incomplete)
@@ -356,19 +356,20 @@ test('failed resources leave values visible but never prove an empty result', ()
     expect(select({ ...scope, lines: true }, view)).toEqual(value(['0 trips available']))
     expect(select({ as, lines: true }, view)).toEqual(value(page.lines))
     expect(select({ ...scope, role: 'paragraph', all: true }, view)).toEqual(value(['0 trips available']))
-    expect(select({ ...scope, role: 'button', name: 'Join' }, view)).toMatchObject(incomplete)
-    expect(select({ ...scope, role: 'button', all: true }, view)).toMatchObject(incomplete)
-    expect(select({ ...scope, term: 'Price' }, view)).toMatchObject(incomplete)
-    // A missing place could otherwise validate a control played without its deciding step.
+    // Only a control where the same requests failed can tell that something is missing.
     for (const reading of [
+      { ...scope, role: 'button', name: 'Join' }, { ...scope, role: 'button', all: true }, { ...scope, term: 'Price' },
       { ...scope, column: 'Price' }, { ...scope, role: 'row' }, { as, in: { heading: 'Prices' }, lines: true },
     ] satisfies Read[]) {
-      expect(select(reading, view)).toEqual({ ...incomplete, reason: 'The page did not load completely.' })
+      expect(select(reading, view)).toEqual({ ...nowhere, reason: 'The page did not load completely.' })
     }
-    expect(select({ ...scope, lines: true }, { ...view, lines: ['Tours'] })).toMatchObject(incomplete)
-    expect(select({ as, lines: true }, { ...view, lines: [] })).toMatchObject(incomplete)
-    expect(select({ ...scope, lines: true }, { ...view, status: 502 })).toMatchObject(incomplete)
-    expect(select({ ...scope, lines: true, path: '/elsewhere' }, view)).toMatchObject(incomplete)
+    expect(select({ ...scope, lines: true }, { ...view, lines: ['Tours'] })).toMatchObject(nowhere)
+    expect(select({ as, lines: true }, { ...view, lines: [] })).toMatchObject(nowhere)
+    for (const change of [{ status: 502 }, { empty: true }, { path: '/elsewhere' }]) {
+      const other = select({ ...scope, role: 'button', name: 'Join', path: page.path }, { ...view, ...change })
+      expect(other).toMatchObject(incomplete)
+      expect(other).not.toHaveProperty('notFound')
+    }
   }
   const blocked: Look = { ...page, notLoaded: [{ kind: 'blocked', origin: 'https://maps.example' }] }
   expect(select({ ...scope, lines: true }, { ...blocked, scriptErrors: ['TypeError'] })).toEqual(value(['0 trips available']))

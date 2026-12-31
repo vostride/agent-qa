@@ -59,7 +59,9 @@ test('page columns keep their order and duplicates, with exact cells for a singl
   expect(select({ ...list, in: { record: 'Artist' } }, single)).toEqual(value('Artist'))
   expect(select(list, { ...view, tree: [...view.tree, ...view.tree] })).toEqual(more)
   expect(select(list, page([], ['Artist', 'Artist']))).toMatchObject(incomplete)
-  expect(select(list, page([], ['Ticket']))).toMatchObject(incomplete)
+  expect(select(list, page([], ['Ticket']))).toEqual({
+    ...incomplete, reason: 'The column “Artist” is missing.', notFound: true,
+  })
   expect(select(list, page([node('row', '', [node('cell', 'Kit')])]))).toMatchObject(incomplete)
 })
 
@@ -74,7 +76,7 @@ test('a cell selects a whole row before matching links, terms or a missing contr
   expect(select({ ...link, role: 'row' }, view)).toEqual(value(first.text))
   expect(select({ ...link, role: 'button' }, view)).toEqual({ state: 'not there', anchor: 'T1' })
   expect(select({ ...link, in: { record: 'T' } }, view)).toEqual({
-    ...incomplete, reason: 'No row matches “T”.', placeMissing: true,
+    ...incomplete, reason: 'No row matches “T”.', notFound: true,
   })
   for (const reading of [link, { ...link, all: true }, { as, term: 'Hue' }] as const) {
     expect(select({ ...reading, in: { record: 'Download' } }, view)).toEqual({
@@ -123,12 +125,13 @@ test('failed resources leave existing rows and links usable without proving whic
   const missing = { ...page([job('T7')]), notLoaded }
   const list = { as, column: 'Artist' }
   expect(select(list, partial)).toEqual(value([as]))
-  expect(select(list, { ...empty, notLoaded })).toMatchObject(incomplete)
-  expect(select({ ...list, in: { record: 'T8' } }, missing)).toMatchObject(incomplete)
+  const nowhere = { ...incomplete, notFound: true }
+  expect(select(list, { ...empty, notLoaded })).toMatchObject(nowhere)
+  expect(select({ ...list, in: { record: 'T8' } }, missing)).toMatchObject(nowhere)
   expect(cellFor(partial, made, 'Status')).toEqual(value('sent'))
   expect(cellFor(missing, made, 'Status')).toMatchObject(incomplete)
   expect(linkFor(partial, made, file)).toBe(jobRow.children[3]!.children[0])
-  expect(linkFor({ ...page([job('T8', as, 'queued', 0)]), notLoaded }, made, file)).toMatchObject(incomplete)
+  expect(linkFor({ ...page([job('T8', as, 'queued', 0)]), notLoaded }, made, file)).toMatchObject(nowhere)
   expect(created(missing, ready, click)).toMatchObject(incomplete)
   expect(created(empty, partial, click)).toMatchObject(incomplete)
   expect(unkeyed(missing, click)).toMatchObject(incomplete)
@@ -333,16 +336,16 @@ test('a different line ending on the CSV header does not change cells or combine
 })
 
 test('a wrong, incomplete or unreadable download explains why it cannot supply values', () => {
-  for (const [bytes, reason] of [
+  for (const [bytes, reason, mark] of [
     [Buffer.from('Ink,Copies\n"unfinished,1'), /quoted/],
     [Buffer.from('Ink,Copies\nYellow,1\nGreen'), /number of cells/],
     [Buffer.from('Ink,Copies\nGreen,1,no'), /number of cells/],
     [Buffer.from('Ink,Ink,Copies\nGreen,Yellow,4'), /twice/],
-    [Buffer.from('<html>Sign in</html>'), /missing/],
+    [Buffer.from('<html>Sign in</html>'), /missing/, { notFound: true }],
     [Buffer.of(0xff, 0xfe), /UTF-8/],
     [Buffer.alloc(0), /header/],
     [Buffer.from('Ink,Copies\nBlack,\0'), /CSV/],
   ] as const) {
-    expect(columns(bytes, file)).toEqual({ state: 'not read', reason: expect.stringMatching(reason) })
+    expect(columns(bytes, file)).toEqual({ state: 'not read', reason: expect.stringMatching(reason), ...mark })
   }
 })
