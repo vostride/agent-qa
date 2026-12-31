@@ -2,8 +2,7 @@ import { readFile, rm } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { introduced } from '@vostride/answers/accessibility'
 import { decide } from '@vostride/answers/verdict'
-import { explain } from '@vostride/protocol/base'
-import { Asked, parseData } from '@vostride/protocol/cases'
+import { Asked, explainInput, parseData } from '@vostride/protocol/cases'
 import type { Case, Progress } from '@vostride/protocol/facts'
 import { usedBy } from './attempt/extensions.ts'
 import { CannotBegin } from './cannot-begin.ts'
@@ -30,7 +29,7 @@ async function readInput(file: string) {
     throw new CannotBegin(`Cannot read ${file}.\n${(error as Error).message}`, { cause: error })
   }
   const { data, error } = Asked.safeParse(value)
-  if (!data) throw new CannotBegin(`${file} does not fit.\n${explain(error)}`)
+  if (!data) throw new CannotBegin(`${file} does not fit.\n${explainInput(text, error)}`)
   return { text, asked: data }
 }
 

@@ -10,6 +10,7 @@ type Fields<T, Left extends string = never> = T extends object ? T extends unkno
 test('an extension writes a case with exactly the fields of check.json', () => {
   // A misspelled type in the SDK would turn every step into any, and that equals everything.
   expectTypeOf<CaseStep>().not.toBeAny()
+  expectTypeOf<Case['steps']>().toEqualTypeOf<CaseStep[]>()
   expectTypeOf<Fields<CaseStep>>().toEqualTypeOf<Fields<Step>>()
   expectTypeOf<Fields<Case['readings'][string]>>().toEqualTypeOf<Fields<Read>>()
   // vostride gives each check its ID, and only a session can replace one.

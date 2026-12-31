@@ -51,13 +51,17 @@ const pointer = z.string().regex(/^(?:\/(?:[^~]|~[01])*)?$/, 'Give a JSON pointe
 
 type Fields = Partial<Record<string, unknown>>
 
+function describe(mistakes: z.core.$ZodIssue[]) {
+  return mistakes.map(({ path, message }) => [...path.map(String), message].join(': ')).join('. ')
+}
+
 // A union alone would only say “Invalid input”. Where the fields tell which option was meant, its mistakes are named.
 function choice(message: string, meant: (input: Fields) => number | undefined = () => undefined) {
   return {
     error({ input, errors }: { input?: unknown, errors?: z.core.$ZodIssue[][] }) {
       const given: Fields = input && typeof input === 'object' ? input : {}
       const mistakes = errors?.[meant(given) ?? -1]
-      if (mistakes) return mistakes.map(({ path, message }) => [...path.map(String), message].join(': ')).join('. ')
+      if (mistakes) return describe(mistakes)
       const fields = Object.keys(given)
       return fields.length ? message + '. Received ' + fields.join(', ') : message
     },
@@ -593,6 +597,41 @@ export type Asked = z.infer<typeof Asked>
 
 export function parseAsked(text: string): Asked {
   return Asked.parse(parseData(text))
+}
+
+// A union or an unknown key puts the issue on the containing object. Point to the field that needs changing.
+function sourcePath(issue: z.core.$ZodIssue): PropertyKey[] {
+  if (issue.code === 'unrecognized_keys') return [...issue.path, issue.keys[0]!]
+  if (issue.code === 'invalid_union') {
+    const first = issue.errors.find(branch => describe(branch) === issue.message)?.[0]
+    if (first) return [...issue.path, ...sourcePath(first)]
+  }
+  return [...issue.path]
+}
+
+// Only a rejected input needs line numbers. The JSON is valid and its keys are unique.
+export function explainInput(text: string, error: z.ZodError) {
+  const lines = new Map<string, number>()
+  const path: (string | number | null)[] = [] // null before an object's next key, a number for an array index
+  for (const [i, line] of text.split(/\r\n?|\n/).entries()) {
+    for (const [token] of line.matchAll(/"(?:[^"\\]|\\.)*"|[{}[\],]|[\w.+-]+/g)) {
+      const key = path.at(-1)
+      if (token === '}' || token === ']') path.pop()
+      else if (token === ',') path[path.length - 1] = typeof key === 'number' ? key + 1 : null
+      else {
+        if (key === null) path[path.length - 1] = JSON.parse(token)
+        lines.getOrInsert(JSON.stringify(path), i + 1)
+        if (token === '{') path.push(null)
+        if (token === '[') path.push(0)
+      }
+    }
+  }
+  return error.issues.map(issue => {
+    const at = sourcePath(issue)
+    // A missing field belongs on the line of its parent.
+    while (at.length && !lines.has(JSON.stringify(at))) at.pop()
+    return z.prettifyError({ issues: [issue] }) + ' (line ' + lines.get(JSON.stringify(at)) + ')'
+  }).join('\n')
 }
 
 // JSON.parse keeps only the last occurrence. Check the keys in the original, valid JSON.

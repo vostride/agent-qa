@@ -442,6 +442,41 @@ describe.concurrent('pnpm verify', () => {
     expect(containers(folder.path)).toBe('')
   })
 
+  test('case errors point to the lines of the offending fields before anything starts', async () => {
+    const file = `{
+      "version": 1, "before": "old", "after": "new", "message": "Send the bills", "recipe": ${JSON.stringify(asked.recipe)},
+      "cases": [{
+        "expectation": {"version":1, "id":"bills", "says":"Bills go out once.", "sources":[]},
+        "recording": {
+          "version":1, "expectation":"bills", "ifBroken":"A bill went out twice",
+          "steps":[{"as":"visitor", "do":"open", "path":"/"}, {
+            "do":"run", "command":"node send.mjs",
+            "as":"Jo", "result":"job"
+          }],
+          "readings":{"printed":{
+            "as":"Jo",
+            "result":"jbo", "field":"output"
+          }},
+          "checks":[{
+            "id":"bills", "reading":"printed",
+            "gone":true
+          }]
+        }
+      }]
+    }`.replaceAll('\n', '\r\n')
+    const visitor = file.replace('"as":"Jo",', '').replace('"as":"Jo"', '"as":"visitor"')
+    for (const [input, fields] of [
+      [file, ['steps[1] (line 9)', 'readings.printed (line 12)']],
+      [visitor, ['readings.printed.result (line 13)', 'checks[0].id (line 16)', 'checks[0].gone (line 17)']],
+    ] as const) {
+      await using folder = await notes(starts, starts, input)
+      const { output, problems, exitCode } = await command(folder.path).ended
+      expect({ output, exitCode }).toEqual({ output: '', exitCode: 3 })
+      for (const field of fields) expect(problems).toContain('at cases[0].recording.' + field)
+      expect(await readdir(folder.path)).not.toContain('runs')
+    }
+  })
+
   test.each([
     ['no JSON', '{', 'Cannot read '],
     ['a duplicate field', JSON.stringify(asked).replace('"old"', '"old", "before":"new"'), 'Duplicate key'],
