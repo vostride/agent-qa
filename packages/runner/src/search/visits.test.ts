@@ -119,6 +119,18 @@ describe('pnpm verify with repairs and repeated visits', { timeout: 120_000 }, (
     expect(exitCode).toBe(1)
   })
 
+  test('a visit that could not go on leaves nothing open, unless the app failed in it', async () => {
+    await using app = await pantry({}, { note: 'All the jars' })
+    const visit = (step: object): Call[] => [
+      list(stock), ['begin', { build: 'after' }], ['act', { steps: [{ as: 'Ida', ...step }] }, 'refused'], ['end', {}], wholeStock,
+    ]
+    const download = await app.verify({ search: visit({ do: 'open', path: '/copy.csv' }) })
+    expect(download.run.attempts).toContainEqual(expect.objectContaining({ purpose: 'look', reason: 'effect unknown' }))
+    expect(download.run).toMatchObject({ answer: 'works', gaps: [] })
+    const crash = await app.verify({ search: visit({ do: 'request', method: 'PUT', path: '/jars/1' }) })
+    expect(crash.run).toMatchObject({ answer: 'could not check', gaps: [{ reason: 'effect unknown', untried: ['the rest of a visit to the new build'] }] })
+  })
+
   test('a visit that showed a bug is played again as a whole when the short case misses it', async () => {
     await using app = await pantry({}, { opens: true })
     const [name, short] = counted('e1')

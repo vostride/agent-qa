@@ -102,11 +102,11 @@ export async function verify({ file, root, clock, say }: { file: string; root: s
   await announce()
   if (running && !signal.aborted) {
     const setup = { run, image, seed, worker }
-    const brief = await replaySaved(restored, input => {
+    await replaySaved(restored, input => {
       if (!worker.available) throw new Error('The browser worker closed before this case could run.')
       return replay(setup, saved, input)
     }, announce)
-    if (!signal.aborted) await search({ restored, setup, clock, brief, announce })
+    if (!signal.aborted) await search({ restored, setup, clock, announce })
   }
   // It finishes its own attempts before the evidence is published.
   await worker[Symbol.asyncDispose]()

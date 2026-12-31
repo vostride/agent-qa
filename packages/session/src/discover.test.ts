@@ -207,10 +207,10 @@ test('a later page promise, an idea and a possible loss add to the earlier speed
   expect(calls.some(c => c.name === 'expect')).toBe(false)
 })
 
-test('a repair keeps both diffs, earlier successes and missed checks, and follows a lead after a pass', async () => {
+test('a repair goes on with what the run before left open, knows what holds, and follows a lead after a pass', async () => {
   const request = 'Show the total and the number in storage.'
   const brief = {
-    related: ['Try another room.'], working: ['The total includes stored instruments.'],
+    related: ['The total leaves out borrowed instruments.'], working: ['The total includes stored instruments.'],
     untried: ['Check the number in storage.'], diff: '+total = items.length',
   }
   const messages: Discovery['messages'] = [...inventory.messages, { from: 'fix', words: '' }, { from: 'fix', words: 'Repair totals.' }]
@@ -221,13 +221,15 @@ test('a repair keeps both diffs, earlier successes and missed checks, and follow
     init()
     const data = JSON.parse(request)
     assert.deepEqual(data, expected)
-    assert.match(system, /Search afresh/)
+    assert.match(system, /go on with its list/)
+    assert.match(system, /brief\.working .* no entry and no case for them again/)
     assert.match(system, /accepted the bugs in decisions/)
+    assert.doesNotMatch(system, /do not search afresh/)
     assert.doesNotMatch(system, /Repair totals|storage|items.length|lent|spring/)
     const common = { version: 1, as: 'Vic', surface: 'page', setup: 'Two in storage', action: 'Open inventory',
       sources: [{ from: 'request', words: data.request }] }
     const entries = [
-      { ...common, id: 'total', says: data.brief.working[0] },
+      { ...common, id: 'total', as: 'Kim', says: data.brief.related[0] },
       { ...common, id: 'stored', says: data.brief.untried[0] },
     ]
     const reply = await call('promises', { entries, exclusions: [] }, 'list')
@@ -268,7 +270,7 @@ test('another session takes up only what is left and names the check that it cor
     init()
     const { remaining, people } = JSON.parse(request)
     assert.match(system, /do not search afresh/)
-    assert.doesNotMatch(system, /Search afresh|instrument/)
+    assert.doesNotMatch(system, /go on with its list|instrument/)
     const [{ checks, ...known }] = remaining.promises
     const missed = { ...known, id: 'rack', surface: 'page', action: 'Open rack', says: remaining.missed[0].words, sources: remaining.missed }
     const reply = await call('promises', { entries: [known, missed], exclusions: [] }, 'left')

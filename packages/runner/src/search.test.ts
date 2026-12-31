@@ -161,13 +161,27 @@ describe.concurrent('pnpm verify with a search', () => {
     expect(run.replacements).toMatchObject([{ check: 'c2', answer: 'whole' }])
   })
 
-  test('what the last reader misses is tried once, and then it looks again', async () => {
+  test('what the last reader misses is tried, and then it looks again', async () => {
     await using app = await pantry({}, { note: 'All the jars' })
     const { sources: [source] } = count
     const { exitCode, run } = await app.verify({
       search: [list(stock), wholeStock], missed: [{ source: source!, until: 'e2' }], rest: [list(count), counted('e2')],
     })
     expect(run).toMatchObject({ answer: 'works', coverage: { gaps: [], covered: [{ expectation: 'e1' }, { expectation: 'e2' }] } })
+    expect(exitCode).toBe(0)
+  })
+
+  test('what the last reader only notices on its second look is tried as well', async () => {
+    await using app = await pantry({}, { note: 'All the jars' })
+    const jar = promise('jar', count.says, { says: 'The page of a jar shows how many are left.', sources: [{ from: 'message', words: 'Tidy up the queries' }] })
+    const { exitCode, run } = await app.verify({
+      search: [list(stock), wholeStock], rest: [list(count), counted('e2')], later: [list(jar), check({
+        expectation: 'e3', ifBroken: 'The number of jars is gone', steps: [],
+        readings: { left: { as: 'Ida', path: '/jars/1', role: 'textbox', name: 'Left' } }, checks: [{ id: 'left', reading: 'left', equals: '3' }],
+      })],
+      missed: [{ source: count.sources[0]!, until: 'e2' }, { source: jar.sources[0]!, after: 'e2', until: 'e3' }],
+    })
+    expect(run).toMatchObject({ answer: 'works', coverage: { gaps: [], covered: [{ expectation: 'e1' }, { expectation: 'e2' }, { expectation: 'e3' }] } })
     expect(exitCode).toBe(0)
   })
 

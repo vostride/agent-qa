@@ -240,14 +240,13 @@ test('another table with the key or a changed count cannot hide a new key or its
     show(['', [rest], bills(1)], ['', [old, source], bills(2)]), copy)).toMatchObject(incomplete)
 })
 
-test('creation needs two complete tables, a stable scope and exactly one new matching key', () => {
+test('creation needs two complete tables, a stable scope and exactly one new matching row', () => {
   const empty = page([])
   const one = page([job('T8')])
   expect(created(empty, one, click)).toMatchObject({ value: 'T8' })
   expect(created(one, one, click)).toMatchObject({ state: 'not there' })
   expect(created(empty, page([job('T8', 'Kit')]), click)).toMatchObject({ state: 'not there' })
   expect(created(empty, page([job('T7'), job('T8')]), click)).toEqual(more)
-  expect(created(empty, page([job('T7'), job('T7', 'Kit')]), click)).toEqual(more)
   expect(created(empty, { ...one, path: '/studio/9/jobs' }, click)).toMatchObject(incomplete)
   const changed = page([job('T8')])
   changed.tree[1]!.headings = ['Warehouse', heading]
@@ -259,6 +258,30 @@ test('creation needs two complete tables, a stable scope and exactly one new mat
     expect(created(partial, one, click)).toMatchObject(incomplete)
     expect(created(empty, partial, click)).toMatchObject(incomplete)
   }
+})
+
+test('rows can share their key, such as a time, but a shared key never stands for one of them', () => {
+  const [kit, sky, mine] = [job('10:02', 'Kit'), job('10:02', 'Sky'), job('10:02')]
+  const later = job('10:03')
+  const before = page([kit, sky])
+  expect(unkeyed(before, click)).toBeUndefined()
+  for (const [old, rows, key] of [
+    [before, [later, kit, sky], '10:03'],
+    [before, [mine, kit, sky], '10:02'],
+    [page([mine]), [mine, mine], '10:02'],
+    [page([]), [mine, kit], '10:02'],
+  ] as const) {
+    const after = page([...rows])
+    const made = created(old, after, click)
+    if ('state' in made) throw new Error(JSON.stringify(made))
+    expect(made.value).toBe(key)
+    expect(cellFor(after, made, 'Status')).toEqual(key === '10:03' ? value('sent') : more)
+    if (key !== '10:03') expect(linkFor(after, made, { ...file, file: key })).toEqual(more)
+  }
+  // Somebody else's new row in the same second is not the one, and neither is an old row that changed.
+  expect(created(page([mine]), page([kit, mine]), click)).toMatchObject({ state: 'not there' })
+  expect(created(page([kit]), page([mine]), click)).toMatchObject({ state: 'not there' })
+  expect(created(page([kit]), page([mine, mine, kit]), click)).toEqual(more)
 })
 
 test('tables with the same heading under different parents stay separate when waiting or getting the file', () => {
@@ -296,6 +319,9 @@ test('CSV projections retain line breaks, quotes, blank cells, duplicate rows an
   expect(columns(bytes, { ...file, in: { record: 'plain' } })).toEqual(more)
   expect(columns(bytes, { ...file, in: { record: 'F' } })).toMatchObject({ state: 'not there' })
   expect(columns(Buffer.from('Ink,Copies\n'), file)).toEqual(value([]))
+  const { as, link } = file
+  expect(columns(bytes, { as, file: file.file, link, header: true })).toEqual(value(['Order', 'Copies', 'Ink', 'Note']))
+  expect(columns(Buffer.from('Ink,Ink,"Copies, sold"\n'), { as, file: file.file, link, header: true })).toEqual(value(['Ink', 'Ink', 'Copies, sold']))
   expect(columns(Buffer.from('Ink,Copies\nOchre,1\n'), { ...file, column: 'Ink' })).toEqual(value(['Ochre']))
 })
 

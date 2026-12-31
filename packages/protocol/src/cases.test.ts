@@ -117,6 +117,17 @@ test('somebody else, or the same person in a new tab, can open the list and down
   expect(() => Recording.parse({ ...recording, readings: { batch: { ...file, as: 'Len' } } })).toThrow('as Len first')
 })
 
+test('a file gives the cells of its columns or the names of all of them, never both', () => {
+  const { column, ...rest } = file
+  const names = { ...rest, header: true }
+  const readings = { batch: names }
+  const checks = [{ ...inks, equals: ['Ink', 'Code'], inOrder: true }]
+  expect(Recording.parse({ ...recording, readings, checks })).toMatchObject({ readings, checks })
+  for (const batch of [{ ...names, column }, { ...names, header: false }, { ...names, in: { record: 'Purple' } }, { as: 'Kai', header: true }]) {
+    expect(Recording.safeParse({ ...recording, readings: { batch }, checks }).success).toBe(false)
+  }
+})
+
 test('a visit that learns its steps one by one also types the key it created', () => {
   const visit = bindings({ steps: [] }, input.recipe.startData)
   const search = { as: 'Kai', do: 'type', role: 'searchbox', name: 'Batch', text: '{print} of {total}' } satisfies Step

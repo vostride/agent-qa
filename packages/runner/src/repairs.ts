@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import type { decide } from '@vostride/answers/verdict'
 import type { Recording } from '@vostride/protocol/cases'
 import { crashed, failingBuild, type Case, type Run, type SavedExpectation, type Snapshot } from '@vostride/protocol/facts'
 import type { Brief } from '@vostride/protocol/session'
@@ -132,41 +133,40 @@ export async function restore(run: Store, signal: AbortSignal) {
   }
 }
 
-function brief(earlier: Run, saved: Saved, diff: string): Brief {
+// What the search for a fix has to know. The replay and its second looks are over by now, so the verdict
+// says what holds on the new build, also where a better check has replaced a wrong one.
+export async function brief(
+  { registry, saved, earlier }: Restored, { cases, gaps, questions }: Pick<ReturnType<typeof decide>, 'cases' | 'gaps' | 'questions'>,
+): Promise<Brief | undefined> {
+  if (!earlier) return
   const related = new Set<string>()
-  const working = new Set<string>()
-  const untried = new Set(earlier.gaps.flatMap(g => g.untried))
-  for (const gap of earlier.coverage?.gaps ?? []) untried.add(gap.words)
+  const working: string[] = []
+  const untried: string[] = []
   const accepted = new Set(saved.accepted?.map(a => a.check))
-  for (const e of earlier.expectations) {
-    const cases = earlier.cases.filter(c => c.expectation === e.id)
+  const settled = new Set([...saved.accepted ?? [], ...saved.exclusions ?? []].map(item => item.expectation))
+  const open = new Set(gaps.map(g => g.expectation))
+  const failed = new Set([...questions, ...cases.filter(c => c.answer === 'broken')].map(item => item.expectation))
+  for (const e of saved.expectations) {
     const subject = [e.as, e.surface, e.setup, e.action, e.says].filter(Boolean).join(' · ')
-    if (!cases.length && !saved.accepted?.some(a => a.expectation === e.id) &&
-      !earlier.exclusions?.some(x => x.expectation === e.id)) untried.add(subject)
-    for (const item of cases) {
-      if (item.check && accepted.has(item.check)) continue
-      if (item.answer === 'works') working.add(subject)
-      if (item.answer === 'could not check') untried.add(subject)
-      if (item.answer === 'broken' || item.failing) {
-        const recording = earlier.recordings.find(r => r.expectation === e.id && r.checks.some(c => c.id === item.check))
-        const people = new Set(recording?.steps.flatMap(s => 'as' in s ? [s.as] : []))
-        const roles = people.size ? ' (' + [...people].join(', ') + ')' : ''
-        related.add(`${item.title ?? recording?.ifBroken ?? e.says}${roles}. Vary the starting state, person and route for ${subject}`)
-      }
+    for (const item of earlier.cases) {
+      if (item.expectation !== e.id || (item.check && accepted.has(item.check)) || (item.answer !== 'broken' && !item.failing)) continue
+      const recording = earlier.recordings.find(r => r.expectation === e.id && r.checks.some(c => c.id === item.check))
+      const people = new Set(recording?.steps.flatMap(s => 'as' in s ? [s.as] : []))
+      const roles = people.size ? ' (' + [...people].join(', ') + ')' : ''
+      related.add(`${item.title ?? recording?.ifBroken ?? e.says}${roles}. Vary the starting state, person and route for ${subject}`)
     }
+    const answers = saved.cases.filter(c => c.expectation === e.id).map(c => c.answer)
+    // The search also gets what a session left open, with its checks. A promise from the input has only its words.
+    if (open.has(e.id) ? !e.as : !answers.length && !settled.has(e.id)) untried.push(subject)
+    else if (answers.includes('works') && !open.has(e.id) && !failed.has(e.id)) working.push(subject)
   }
-  for (const item of saved.cases) {
-    if (item.answer === 'could not check' && !accepted.has(item.check!)) {
-      untried.add(saved.expectations.find(e => e.id === item.expectation)!.says)
-    }
-  }
-  return { related: [...related], working: [...working], untried: [...untried], diff }
+  return { related: [...related], working, untried, diff: await registry.diff({ since: 'previous' }) }
 }
 
 // Replay never calls a reader. Leave every request for a second look with the
 // result until all prior and supplied recordings have had their turn.
 export async function replaySaved(restored: Restored, replay: Replay, changed?: () => Promise<unknown>) {
-  const { registry, saved, pending, earlier, failing, builds } = restored
+  const { registry, saved, pending, failing, builds } = restored
   const { signal } = registry
   // A separate crash has no check, so its history marks its place.
   const positions = new Map(saved.cases.map((item, i) => [item.check ?? item.previous, i]))
@@ -221,11 +221,4 @@ export async function replaySaved(restored: Restored, replay: Replay, changed?: 
   // The others may still be playing when one of them fails to save its result.
   for (const result of replays) if (result.status === 'rejected') throw result.reason
   for (const item of settled) saved.cases.splice(saved.cases.indexOf(item), 1)
-  if (earlier && !signal.aborted) {
-    try {
-      return brief(earlier, saved, await registry.diff({ since: 'previous' }))
-    } catch (error) {
-      if (!signal.aborted) throw error
-    }
-  }
 }

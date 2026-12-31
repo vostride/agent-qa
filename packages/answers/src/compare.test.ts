@@ -341,7 +341,7 @@ test('empty text, null, an empty list and missing data are different', () => {
   for (const equals of ['', null, [], 'null']) {
     for (const value of ['""', 'null', '[]', '"null"']) {
       expect(compare({ ...check, equals }, read(value)).result).toBe(JSON.stringify(equals) === value ? 'pass' : 'fail')
-      expect(compare(gone, read(value)).result).toBe('fail')
+      expect(compare(gone, read(value)).result).toBe(value === '[]' ? 'pass' : 'fail')
     }
     expect(compare({ ...check, equals }, absent).result).toBe('fail')
   }
@@ -400,6 +400,8 @@ test('only an anchored search proves absence', () => {
   expect(compare(gone, anchored).result).toBe('pass')
   expect(compare(gone, absent).result).toBe('unknown')
   expect(compare(gone, Reading.parse({ ...anchored, check: 'another' })).result).toBe('unknown')
+  // A search for all matches gives a list, and an empty one only where its heading or record was found.
+  expect(compare(gone, read('["Oak"]')).result).toBe('fail')
 })
 
 test('an error page, incomplete data and ambiguous matches settle nothing', () => {

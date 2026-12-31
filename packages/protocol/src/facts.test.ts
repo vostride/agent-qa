@@ -607,6 +607,10 @@ const corruptions: [string, (run: Run) => void][] = [
   ['readings[1].kept[0]', r => r.files.splice(3, 1)],
   ['readings[1].kept[0]', r => r.readings[1]!.kept = ['../trial2/sheet.csv']],
   ['readings[1].kept', r => r.readings[1]!.kept = ['proof.png']],
+  ['readings[1].kept', r => {
+    r.recordings[0]!.readings.sheet = { as: 'Rae', file: '{job}', link: 'Proof', header: true }
+    r.readings[1]!.kept = ['proof.png']
+  }],
   ['files[1].path', r => r.files[1]!.path = '/tmp/proof.png'],
   ['files[1].path', r => r.files[1]!.path = 'files/../proof.png'],
   ['files[1].path', r => r.files[1]!.path = r.files[0]!.path],

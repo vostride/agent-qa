@@ -78,7 +78,7 @@ export function matches(reply: Reading, selector: Read, trial: Trial, id: string
   if ('column' in selector) {
     const columns = [selector.column].flat()
     if (reply.field.length !== columns.length || columns.some((column, i) => column !== reply.field[i])) return false
-    if ('file' in selector && reply.state === 'read' && !reply.kept?.some(name => !/\.(?:png|jpe?g|webp)$/i.test(name))) return false
   }
+  if ('file' in selector && reply.state === 'read' && !reply.kept?.some(name => !/\.(?:png|jpe?g|webp)$/i.test(name))) return false
   return true
 }

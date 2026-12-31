@@ -32,6 +32,10 @@ createServer(async (request, reply) => {
     const coat = changed && packed ? '' : 'Coat,' + (packed ? 'Packed' : 'Open') + '\r\n'
     return reply.end('Item,State\r\nScarf,Open\r\n' + coat)
   }
+  if (path === '/items') {
+    reply.writeHead(200, { 'Content-Type': 'text/csv', 'Content-Disposition': 'attachment; filename="all.csv"' })
+    return reply.end(changed ? 'State,Item\r\nOpen,Scarf\r\n' : 'Item,State\r\nScarf,Open\r\n')
+  }
   if (path === '/retry') return reply.writeHead(409).end('Already packed')
   if (path === '/rate' && changed) return reply.writeHead(503).end('Offline')
   if (path === '/total') return reply.end('0')
@@ -55,7 +59,7 @@ createServer(async (request, reply) => {
   const cover = changed && path === '/locked' ? '<aside style="position:fixed;inset:0">Closed</aside>' : ''
   const fade = path === '/covered' || changed && path === '/copies' ? ' onclick="this.style.color=\'#bbb\'"' : ''
   const overlay = !changed && path === '/covered' ? '<span style="position:absolute;inset:0"></span>' : ''
-  const link = changed && path === '/missing' ? '' : '<a href="/receipt"' + fade + '>Get</a>' + overlay
+  const link = changed && path === '/missing' ? '' : '<a href="' + (path === '/list' ? '/items' : '/receipt') + '"' + fade + '>Get</a>' + overlay
   const colour = changed && path === '/hours' ? '#bbb' : '#111'
   if (!changed && path === '/unavailable') reply.statusCode = 404
   const label = changed ? '<button onclick="document.getElementById(\'label\').textContent=\'Printing\'">Label</button>' : ''
@@ -88,6 +92,7 @@ const promises = {
   locked: 'The coat can be packed.',
   missing: 'Each print job offers a receipt.',
   express: 'The label shows the price for express delivery.',
+  list: 'The list of items begins with the name of the item.',
 }
 const open = (path: string) => ({ as, do: 'open' as const, path })
 const print = { as, do: 'click', role: 'button', name: 'Print', makes: { name: 'copy', key: 'Job', where: {} } } as const
@@ -252,6 +257,18 @@ test('downloading a receipt can change the contrast without opening a new page',
     before: run.readings.find(r => r.build === 'before')!.scan!.id,
   }])
   expect(report).toContain('Text is too pale — “Get”')
+})
+
+test('columns in another order are broken although each of them still has its values', async () => {
+  await using app = await parcels()
+  const file = { as, file: '{copy}', link: 'Receipt' }
+  const { run, report } = await app.check({ cases: [example('list', {
+    ifBroken: 'The names of the items have moved', steps: [open('/list'), print],
+    readings: { cells: { ...file, column: ['Item', 'State'] }, names: { ...file, header: true } },
+    checks: [{ id: 'cells', reading: 'cells', equals: [['Scarf', 'Open']] }, { id: 'order', reading: 'names', equals: ['Item', 'State'], inOrder: true }],
+  })] })
+  expect(run.cases).toMatchObject([{ check: 'cells', answer: 'works' }, { check: 'order', answer: 'broken', failed: 2, tried: 2 }])
+  expect(report).toContain('downloads “Receipt” from row “2” and reads the names of all columns\n')
 })
 
 test('a covered download on the original leaves a gap even after a second download succeeds', async () => {

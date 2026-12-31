@@ -75,7 +75,7 @@ createServer(async (request, reply) => {
 
 const recipe = { image: 'node:24', start: ['node', 'server.mjs'], ready: 'Pantry is open', people: { Ida: '/as/ida', Per: '/as/per' } }
 
-export type Call = [name: 'promises' | 'expect' | 'cannot' | 'begin' | 'act' | 'read' | 'look' | 'end', input: object]
+export type Call = [name: 'promises' | 'expect' | 'cannot' | 'begin' | 'act' | 'read' | 'look' | 'end', input: object, answer?: 'refused']
 type Script = {
   search?: Call[]
   atSearch?: string
@@ -83,7 +83,8 @@ type Script = {
   dropped?: Call[0] // The answer to it never reaches Claude
   word?: object
   hangs?: { when: 'before' | 'after' | 'review', file: string }
-  missed?: { source: Source, until?: string }[]
+  missed?: { source: Source, after?: string, until?: string }[] // "after" is what has to be covered before the reader notices
+  later?: Call[] // What is tried for something noticed like that
   silent?: boolean
   comparison?: object
 }
@@ -92,10 +93,10 @@ type Script = {
 // repeats the case that it gets, and the last one names what it saw for each promise.
 const claude = (script: Script, problems: string) => fakeClaude(async ({ tools, request, init, call, finish }, { script, problems }) => {
   const { appendFile, copyFile } = await import('node:fs/promises')
-  async function ask(name: string, input: object): Promise<any> {
+  async function ask(name: string, input: object, answer?: 'refused'): Promise<any> {
     const lost = name === script.dropped && !request.includes('"remaining"')
     const { content, isError } = await call(name, input as Record<string, unknown>, undefined, lost ? { is_error: true } : {})
-    if (isError) throw new Error(name + ': ' + content[0]!.text)
+    if (!!isError !== (answer === 'refused')) throw new Error(name + ': ' + content[0]!.text)
     return content[0]!.text
   }
   async function pause(when: 'before' | 'after' | 'review') {
@@ -110,8 +111,9 @@ const claude = (script: Script, problems: string) => fakeClaude(async ({ tools, 
     if (tools.includes('promises')) {
       if (script.atSearch) await copyFile(script.atSearch, script.atSearch + '.before')
       const seen = { attempt: '', readings: {} }
-      for (const [name, input] of (job.remaining && !job.brief ? script.rest : script.search) ?? []) {
-        const answer = await ask(name, name === 'end' ? { attempt: seen.attempt } : 'seen' in input ? { ...input, seen } : input)
+      const late = script.missed?.some(m => m.after && job.remaining?.missed.some((s: Source) => s.words === m.source.words))
+      for (const [name, input, refused] of (late ? script.later : job.remaining && !job.brief ? script.rest : script.search) ?? []) {
+        const answer = await ask(name, name === 'end' ? { attempt: seen.attempt } : 'seen' in input ? { ...input, seen } : input, refused)
         if (name === 'begin') seen.attempt = answer
         if (name === 'read') seen.readings = Object.fromEntries(Object.entries<{ id: string }>(JSON.parse(answer)).map(([key, { id }]) => [key, id]))
         const [lead] = name === 'expect' ? JSON.parse(answer).leads : []
@@ -134,7 +136,8 @@ const claude = (script: Script, problems: string) => fakeClaude(async ({ tools, 
       const attempts: { expectation?: string, readings: { id: string }[] }[] = job.attempts
       const covered = Object.entries(Object.groupBy(attempts.filter(a => a.expectation), a => a.expectation!))
         .map(([expectation, tried]) => ({ expectation, restsOn: tried!.flatMap(a => a.readings.map(r => r.id)) }))
-      const gaps = (script.missed ?? []).filter(m => !covered.some(c => c.expectation === m.until)).map(m => m.source)
+      const known = (id?: string) => covered.some(c => c.expectation === id)
+      const gaps = (script.missed ?? []).filter(m => (!m.after || known(m.after)) && !known(m.until)).map(m => m.source)
       const irrelevant = !covered.length && !gaps.length
       await ask('review', { diffRead: true, irrelevant, gaps, covered, because: irrelevant ? 'Only a comment changed.' : 'It has to hold as well.' })
       await pause('review')

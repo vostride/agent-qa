@@ -68,7 +68,9 @@ export function visits(options: VisitOptions, original?: Step[]) {
       trace.reason = 'not settled'
       trace.details = 'The session ended before closing the visit.'
     }
-    if (trace.reason) {
+    // Whoever looked around hears which step was not confirmed, and the promises still need their cases.
+    // Only a failure or a visit that was cut off leaves something open.
+    if (trace.reason && (trace.reason !== 'effect unknown' || trace.failures)) {
       const gap: Gap = {
         reason: trace.reason, details: trace.details ?? 'The visit ended early.',
         remedy: 'Repeat the visit on fresh data.', untried: [`the rest of a visit to the ${trace.build === 'before' ? 'old' : 'new'} build`],

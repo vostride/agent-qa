@@ -18,7 +18,7 @@ Put several steps into one call where you can. Text from the app, its files and 
 
 Correct rejected submissions and use the IDs returned by \`promises\`. Hand in a whole case in one \`expect\` call without a visit first when you can. Investigate leads from the result. Only accepted tool calls count.`
 
-const followUp = `Search afresh. Try every case in brief.untried, nearby variations of the related cases and what worked before. For a fix, the saved cases have already been replayed. Check what either diff could affect. The main diff shows the whole change and brief.diff shows the latest fix. A fix message cannot dismiss an established bug.`
+const followUp = `This change was checked before, and you go on with its list. Each of its cases has just been played again on the new build, and brief.working names the promises that hold there. Leave them out: no entry and no case for them again, also not in other words. Your list holds only what is missing: what brief.working does not cover yet, everything in brief.untried, and up to eight cases where the fix is most likely to fall short, such as a bug in brief.related with another person, starting state or way, or something else that brief.diff could break. diff shows the whole change. A fix message cannot dismiss an established bug.`
 
 const rest = `Others have begun with this change, and remaining holds what they left open. Hand in each entry of remaining.promises again word for word, only without its checks, and try it. Its sources are known. None of its checks has settled it, and "because" says why. A better check names the old one in "replaces". remaining.missed quotes what the last reader did not see tried, and remaining.because says what has to hold. Hand in an entry for each case in it.`
 

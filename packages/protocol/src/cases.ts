@@ -58,6 +58,7 @@ export const Read = z.union([
   z.strictObject({ ...page, lines: z.literal(true), in: z.strictObject({ heading: name }).optional() }),
   z.strictObject({ ...page, column }),
   z.strictObject({ ...page, column, file: name, link: name }),
+  z.strictObject({ ...page, header: z.literal(true), in: z.strictObject({ heading: name }).optional(), file: name, link: name }),
   z.strictObject({ ...person, result: id, field: z.enum(['status', 'loaded', 'scrollBefore', 'scrollAfter', 'dialog']) }),
   z.strictObject({ ...person, result: id, field: z.literal('body'), pointer: pointer.optional() }),
 ], choice('Select one term, role, set of lines, table, file or step result'))

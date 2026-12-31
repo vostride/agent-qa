@@ -12,6 +12,7 @@ function scope(place?: { heading?: string, record?: string }) {
 
 function target(read: Read) {
   if ('result' in read) return `${read.field}${'pointer' in read ? read.pointer ?? '' : ''} from ${quote(read.result)}`
+  if ('header' in read) return 'the names of all columns'
   const where = scope(read.in) + (read.path ? ' on ' + read.path : '')
   if ('term' in read) return quote(read.term) + where
   if ('lines' in read) return 'the text' + where

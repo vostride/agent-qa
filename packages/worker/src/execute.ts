@@ -33,6 +33,7 @@ function fields(reading: Read) {
   if ('column' in reading) return [reading.column].flat()
   if ('term' in reading) return [reading.term]
   if ('lines' in reading) return ['lines']
+  if ('header' in reading) return ['header']
   if ('result' in reading) return [reading.field]
   return [reading.field ?? (reading.name?.trim() ? reading.name : reading.role)]
 }

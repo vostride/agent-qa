@@ -256,7 +256,8 @@ export function compare(asked: Check, reading: Reading | undefined, oldReading?:
   if (reading.state === 'more than one') return { ...result, reason: reading.reason ?? 'More than one matched.' }
   if (refusal && !underTest({ build: reading.build, purpose: reading.attempt.purpose })) return { ...result, reason: refusal }
   if ('gone' in check) {
-    if (reading.state === 'read') return { ...result, result: 'fail' }
+    // A search for all matches gives an empty list once it has found the heading or record around it.
+    if (reading.state === 'read') return { ...result, result: reading.value === '[]' ? 'pass' : 'fail' }
     if (!reading.anchor) return { ...result, reason: refusal ?? 'Nothing confirmed the surrounding page.' }
     return { ...result, result: 'pass' }
   }

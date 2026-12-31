@@ -459,7 +459,7 @@ test('an interrupted write leaves its complete trace and no second write, even o
   const loaded = await options.finish()
   expect(loaded.attempts[0]).toMatchObject({ eligible: false, reason: 'effect unknown', steps: [{}, { step: pay }] })
   expect(loaded.attempts[1]!.steps).toMatchObject([{ step: write, result: { outcome: 'done', status: 200 } }])
-  expect(loaded.gaps.map(g => g.reason)).toEqual(['effect unknown', 'stopped'])
+  expect(loaded.gaps.map(g => g.reason)).toEqual(['stopped'])
 })
 
 test('a pending independent check cannot be erased by replacing it or declaring it unreachable', async () => {

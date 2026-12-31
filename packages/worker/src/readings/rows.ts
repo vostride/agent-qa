@@ -55,6 +55,7 @@ export function columns(bytes: Uint8Array, reading: FileRead): Selection {
   }
   const [headers, ...rows] = records
   if (!headers) return unread('The CSV file has no header row.')
+  if ('header' in reading) return read(headers)
   return headerProblem(headers, names(reading)) ?? project(headers, rows, reading)
 }
 
@@ -177,14 +178,17 @@ function keyed(page: Look, key: string, fields: string[], scope?: Columns['in'] 
   const found = table(page, [key, ...fields], 'keys', scope, path)
   if ('state' in found) return found
   const index = found.headers.indexOf(key)
-  const rows = new Map<string, PageNode[]>()
-  for (const { children: row } of found.rows) {
-    const value = row[index]!.text
-    if (!value.trim()) return unread('A row has no key in “' + key + '”.')
-    if (rows.has(value)) return many
-    rows.set(value, row)
-  }
+  // Rows can share a key, such as the second they were added in.
+  const rows = Map.groupBy(found.rows.map(row => row.children), row => row[index]!.text)
+  if (rows.keys().some(value => !value.trim())) return unread('A row has no key in “' + key + '”.')
   return { headers: found.headers, rows, node: found.node, selected: found.selected?.children[index]!.text }
+}
+
+type Keyed = Exclude<ReturnType<typeof keyed>, Problem>
+
+function count({ headers, rows }: Keyed, key: string, where: Record<string, string>) {
+  const filters = Object.entries(where).map(([field, value]) => ({ index: headers.indexOf(field), value }))
+  return rows.get(key)?.filter(row => filters.every(({ index, value }) => row[index]!.text === value)).length ?? 0
 }
 
 function sameHeadings(left: string[], right: string[]) {
@@ -211,10 +215,12 @@ export function created(before: Look, after: Look, click: Click): Creation | Pro
   const current = keyed(after, key, fields, source, before.path)
   if ('state' in current) return current
 
-  // Compare every key first. An old row can change to match the filter during the click.
-  const filters = Object.entries(where).map(([field, value]) => ({ index: current.headers.indexOf(field), value }))
-  const added = current.rows.keys().filter(id => !old.rows.has(id)
-    && filters.every(({ index, value }) => current.rows.get(id)![index]!.text === value)).toArray()
+  // Compare all rows of a key first. An old row can change to match the filter during the click.
+  const more = (id: string, filter: typeof where) => count(current, id, filter) - count(old, id, filter)
+  const added = current.rows.keys().flatMap(id => {
+    const rows = Math.min(more(id, {}), more(id, where))
+    return Array.from({ length: Math.max(rows, 0) }, () => id)
+  }).toArray()
   if (added.length > 1) return many
   if (!added.length) return missing(key)
   return { name, key, value: added[0]!, path: after.path, source }
@@ -224,7 +230,8 @@ function cell(page: Look, creation: Creation, column: string): PageNode | Proble
   const { key, value, path, source } = creation
   const found = keyed(page, key, [column], source, path)
   if ('state' in found) return found
-  const row = found.rows.get(value)
+  const [row, ...others] = found.rows.get(value) ?? []
+  if (others.length) return many
   return row?.[found.headers.indexOf(column)] ?? (hasFailedResource(page) ? incomplete : missing(key))
 }
 

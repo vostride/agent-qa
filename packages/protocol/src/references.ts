@@ -249,9 +249,9 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
         if (columns.length !== r.field.length || columns.some((name, j) => !name.includes('{') && name !== r.field[j])) {
           fail([...path, 'field'], 'Expected the recorded columns in order')
         }
-        if ('file' in selector && r.state === 'read' && !r.kept?.some(name => !image.test(name))) {
-          fail([...path, 'kept'], 'Missing the downloaded file')
-        }
+      }
+      if ('file' in selector && r.state === 'read' && !r.kept?.some(name => !image.test(name))) {
+        fail([...path, 'kept'], 'Missing the downloaded file')
       }
       const step = readingStep(recording, check.reading, trace.control)
       if (step !== undefined && r.step !== step) {

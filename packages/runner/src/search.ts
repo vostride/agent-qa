@@ -6,7 +6,7 @@ import type { Recording, Source } from '@vostride/protocol/cases'
 import { openAttempt } from './attempt.ts'
 import { secondsLeft, type Clock } from './clock.ts'
 import { limit } from './limit.ts'
-import type { Restored } from './repairs.ts'
+import { brief, type Restored } from './repairs.ts'
 import type { replay } from './replay.ts'
 import { caseAssessor, doubtful } from './search/cases.ts'
 import { sessionJobs, type Doubt, type Visit } from './search/jobs.ts'
@@ -19,7 +19,6 @@ type Options = {
   restored: Restored
   setup: Parameters<typeof replay>[0] & { worker: Worker }
   clock: Clock
-  brief?: Brief
   announce: (pending?: Case[]) => Promise<ReturnType<typeof decide>>
 }
 type Ended = Extract<SessionResult, { reason: string }>
@@ -31,8 +30,8 @@ const words = (text: string) => text.replaceAll(/\s+/g, ' ').trim()
 
 // Everything that was saved or handed in has been replayed by now. Each session runs in a process of its own
 // and learns only what its job says. The runner keeps what they find, whatever becomes of them.
-export async function search({ restored, setup, clock, brief, announce }: Options) {
-  const { registry, saved } = restored
+export async function search({ restored, setup, clock, announce }: Options) {
+  const { registry, saved, earlier } = restored
   const { run, worker } = setup
   const { signal } = clock
   const jobs = sessionJobs({ run, registry, saved })
@@ -235,7 +234,7 @@ export async function search({ restored, setup, clock, brief, announce }: Option
     await secondLooks(doubts(), signal)
     const replayed = await announce()
 
-    const whole = { brief, remaining: brief && left(replayed) }
+    const whole = earlier ? { brief: await brief(restored, replayed), remaining: left(replayed) } : {}
     let { finished, listed } = await discover(whole)
     if (!finished && !noModel) {
       const remaining = listed ? left(await announce()) : undefined
@@ -246,10 +245,16 @@ export async function search({ restored, setup, clock, brief, announce }: Option
     if (!finished || (await announce()).answer === 'broken') return
 
     await lastLook()
-    const remaining = left(await announce())
-    if (!remaining) return
-    saved.listFinished = (await discover({ remaining })).finished
-    if (saved.listFinished && (await announce()).answer !== 'broken') await lastLook()
+    let tried = ''
+    for (let remaining = left(await announce()); remaining; remaining = left(await announce())) {
+      // Another search helps only while a new reader notices something else.
+      const open = JSON.stringify([remaining.promises.map(p => p.id), remaining.missed.map(s => words(s.words))])
+      if (open === tried) return
+      tried = open
+      saved.listFinished = (await discover({ remaining })).finished
+      if (!saved.listFinished || (await announce()).answer === 'broken') return
+      await lastLook()
+    }
   }
 
   try {

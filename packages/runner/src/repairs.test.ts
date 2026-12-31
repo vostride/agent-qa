@@ -7,7 +7,7 @@ import { decide } from '@vostride/answers/verdict'
 import type { Asked, Recording } from '@vostride/protocol/cases'
 import { parseRun, type Case, type Next, type Reading, type Run, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
 import { Job } from '@vostride/protocol/session'
-import { replaySaved, restore, type Replay } from './repairs.ts'
+import { brief, replaySaved, restore, type Replay, type Restored } from './repairs.ts'
 import { render } from './report.ts'
 import { loadRun, startRun } from './store.ts'
 
@@ -115,6 +115,9 @@ function confirm(run: Run, recording: Recording) {
   }]
 }
 
+// What the search for a fix hears once the replay is over
+const told = (fix: Restored, run: Run) => brief(fix, decide({ ...run, ...fix.saved, introduced: [], accessibility: 'warning' }))
+
 test('two repairs use three separate comparisons and only the accepted check stays out', async () => {
   await using app = await panel()
   const first = await app.start()
@@ -139,14 +142,15 @@ test('two repairs use three separate comparisons and only the accepted check sta
     calls.push(recording.expectation)
     return [play(partial, recording, previous.get(recording.expectation)?.answer === 'broken')]
   }
-  const brief = await replaySaved(restored, replay)
+  await replaySaved(restored, replay)
+  const heard = await told(restored, partial)
   expect(calls).toEqual(['kitchen', 'attic'])
-  expect(brief?.working).toContain('The light is on in the attic')
-  expect(brief?.related.join(' ')).toContain('The switch has no effect')
-  expect(brief?.diff).toContain('-change\n+partial')
+  expect(heard?.working).toEqual(['The light is on in the kitchen'])
+  expect(heard?.related.join(' ')).toContain('The switch has no effect')
+  expect(heard?.diff).toContain('-change\n+partial')
   const words = await restored.registry.initial()
   expect(words.diff).toContain('-original\n+partial')
-  Job.parse({ ...words, mode: 'discover', people: ['visitor'], seconds: 120, brief })
+  Job.parse({ ...words, mode: 'discover', people: ['visitor'], seconds: 120, brief: heard })
   const repaired = await second.finish({ ...partial, ...restored.saved, answer: 'broken' })
   expect(repaired.cases[0]?.previous).toMatchObject({
     run: '1', answer: 'broken', actual: false, failed: 2, tried: 2, failing: first.builds.after.hash,
@@ -161,8 +165,8 @@ test('two repairs use three separate comparisons and only the accepted check sta
   const third = await app.start({ earlier: 'runs/2', message: '' })
   const again = await restore(third, signal)
   const complete = { ...result(third), ...again.saved }
-  const last = await replaySaved(again, async ({ recording }) => [play(complete, recording, true)])
-  expect(last?.diff).toContain('-partial\n+complete')
+  await replaySaved(again, async ({ recording }) => [play(complete, recording, true)])
+  expect((await told(again, complete))?.diff).toContain('-partial\n+complete')
   expect((await again.registry.initial()).diff).toContain('-original\n+complete')
   expect(again.saved.messages?.map(m => m.words)).toEqual([message, fix, ''])
   expect(again.saved.request).toBe(request)
@@ -178,6 +182,46 @@ test('two repairs use three separate comparisons and only the accepted check sta
   for (const [i, source] of ['change\n', 'partial\n'].entries()) {
     expect(await readFile(join(third.folder, saved.cases[i]!.failing!.folder, 'app.js'), 'utf8')).toBe(source)
   }
+})
+
+test('the search for a fix hears what holds on the new build now, not what held in the run before', async () => {
+  await using app = await panel()
+  const first = await app.start()
+  const initial = result(first)
+  const shed = lamp('shed')
+  const better = { ...shed, checks: [{ ...shed.checks[0]!, id: 'better', replaces: 'shed' }] }
+  const lamps: [recording: Recording, before?: boolean, now?: boolean][] = [
+    [lamp('hall'), false, true], [lamp('attic'), true, true], [lamp('porch'), undefined, true],
+    [lamp('cellar'), true, false], [lamp('loft'), true], [shed], [better, true, true],
+  ]
+  function show(run: Run, recording: Recording, value?: boolean): Case {
+    if (value !== undefined) return play(run, recording, value)
+    return {
+      expectation: recording.expectation, check: recording.checks[0]!.id, restsOn: [],
+      answer: 'could not check', reason: 'cannot be read', details: 'It was too dark to see the lamp.',
+    }
+  }
+  for (const [recording, before] of lamps) {
+    if (recording === better) initial.recordings.push(better)
+    else record(initial, recording)
+    initial.cases.push(show(initial, recording, before))
+  }
+  initial.expectations.find(e => e.id === 'shed')!.writtenBy = 'session'
+  initial.replacements = [{ expectation: 'shed', check: 'better', answer: 'whole', why: 'It sees the same lamp from the garden.' }]
+  await first.finish({ ...initial, answer: 'broken' })
+
+  const second = await app.start({ earlier: 'runs/1' })
+  const fix = await restore(second, signal)
+  const next = { ...result(second), ...fix.saved }
+  await replaySaved(fix, async ({ recording }) => {
+    const [, , now] = lamps.find(([r]) => r.checks[0]!.id === recording.checks[0]!.id)!
+    return [show(next, recording, now)]
+  })
+  const light = (room: string) => 'The light is on in the ' + room
+  expect(await told(fix, next)).toMatchObject({
+    working: ['hall', 'attic', 'porch', 'shed'].map(light), untried: [light('loft')],
+    related: [expect.stringContaining(light('hall'))],
+  })
 })
 
 test('one decision accepts the checks that broke together, leaving a later failure in the same case', async () => {
@@ -317,13 +361,13 @@ test('keep setup and siblings, then play a supplied case of the same name before
   const fix = await restore(second, signal)
   const search = vi.fn()
   const seen: string[][] = []
-  const brief = await replaySaved(fix, async ({ recording }) => {
+  await replaySaved(fix, async ({ recording }) => {
     expect(search).not.toHaveBeenCalled()
     seen.push(recording.checks.map(c => c.id))
     if (seen.length === 1) throw new Error('The browser closed.')
     return []
   })
-  search(brief)
+  search()
   expect(search).toHaveBeenCalledOnce()
   expect(seen).toEqual([['present', 'hall', 'timer'], ['c1']])
   expect(fix.saved.recordings[0]).toEqual(r)
@@ -407,7 +451,7 @@ test('a stop keeps the intermittent failure, the unmeasured promise and the miss
     stop.abort()
     throw stop.signal.reason
   })
-  expect(await replaySaved(partial, replay)).toBeUndefined()
+  await replaySaved(partial, replay)
   expect(replay).toHaveBeenCalledOnce()
   expect(partial.saved.cases.map(c => c.previous?.actual)).toEqual([null, ''])
   expect(partial.saved.cases.every(c => c.answer === 'could not check' && c.reason === 'stopped')).toBe(true)
@@ -420,7 +464,7 @@ test('a stop keeps the intermittent failure, the unmeasured promise and the miss
   const next = await restore(third, signal)
   const last = { ...result(third), ...next.saved }
   const controls: string[] = []
-  const brief = await replaySaved(next, async input => {
+  await replaySaved(next, async input => {
     play(last, input.recording, true)
     for (const attempt of assess(input, last).next) {
       if ('purpose' in attempt && attempt.purpose === 'control' && attempt.failing) {
@@ -435,7 +479,8 @@ test('a stop keeps the intermittent failure, the unmeasured promise and the miss
     run: '2', answer: 'could not check', failing: first.builds.after.hash, failed: 2, tried: 5, actual: null,
     confirmation: { run: '1', check: 'deck' },
   })
-  expect(brief?.untried).toEqual(expect.arrayContaining([message, speed]))
+  expect(await told(next, last)).toMatchObject({ working: ['The light is on in the porch'], untried: ['The light is on in the deck', speed] })
+  expect(next.saved.coverage?.gaps).toMatchObject([missed])
   expect(next.saved.cases[0]).toMatchObject({ answer: 'could not check', reason: 'never failed', failing: { hash: first.builds.after.hash } })
   await third.finish({ ...last, ...next.saved })
 })
