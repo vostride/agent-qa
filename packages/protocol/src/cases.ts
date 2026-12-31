@@ -91,14 +91,14 @@ export const Step = z.discriminatedUnion('do', [
 export type Step = z.infer<typeof Step>
 
 // The writer supplies numbers as text so even a long decimal survives a JSON round trip.
-type Expected = string | null | Expected[] | { [key: string]: Expected }
-const expected: z.ZodType<Expected> = z.lazy(() => z.union([
-  z.string(), z.null(), z.array(expected), z.record(z.string(), expected),
+export type Expected = string | null | Expected[] | { [key: string]: Expected }
+export const Expected: z.ZodType<Expected> = z.lazy(() => z.union([
+  z.string(), z.null(), z.array(Expected), z.record(z.string(), Expected),
 ]))
 const check = { id, reading: id, given: z.literal(true).optional(), replaces: id.optional() }
 export const Check = z.union([
   z.strictObject({
-    ...check, equals: expected, kind: z.enum(['text', 'number', 'boolean']).optional(), inOrder: z.boolean().optional(),
+    ...check, equals: Expected, kind: z.enum(['text', 'number', 'boolean']).optional(), inOrder: z.boolean().optional(),
   }),
   z.strictObject({ ...check, says: z.string().min(1) }),
   z.strictObject({ ...check, gone: z.literal(true) }),
@@ -166,7 +166,7 @@ export function literalButtonName(text: string) {
   return text.search(placeholder) < 0 ? text : literalButton + text
 }
 
-function declaredNames({ values, steps }: Pick<Recording, 'values' | 'steps'>) {
+export function declaredNames({ values, steps }: Pick<Recording, 'values' | 'steps'>) {
   const names = new Set(Object.keys(values ?? {}))
   for (const step of steps) {
     if (step.do === 'click' && step.makes) names.add(step.makes.name)
@@ -174,11 +174,17 @@ function declaredNames({ values, steps }: Pick<Recording, 'values' | 'steps'>) {
   return names
 }
 
+// Whether a check wants a value that was saved on the way, and so another one in each attempt.
+export function wantsSaved(check: Check, names: Set<string>) {
+  const wanted = 'says' in check ? check.says : 'equals' in check ? JSON.stringify(check.equals) : ''
+  return wanted.matchAll(placeholder).some(([, key]) => names.has(key!))
+}
+
 // Preflight keeps placeholders for values that only a running app can supply.
-function variables(recording: Pick<Recording, 'values' | 'steps'>, startData?: Recipe['startData']) {
+function variables(recording: Pick<Recording, 'values' | 'steps'>, startData?: Recipe['startData'], names = declaredNames(recording)) {
   const available = new Map<string, string>()
   const created = new Set<string>()
-  const declared = declaredNames(recording)
+  const declared = new Set(names)
   for (const [key, { startData: label }] of Object.entries(recording.values ?? {})) {
     if (startData && !Object.hasOwn(startData, label)) throw new ReferenceError('Unknown startData entry “' + label + '”')
     available.set(key, startData ? startData[label]! : '{' + key + '}')
@@ -190,7 +196,7 @@ function variables(recording: Pick<Recording, 'values' | 'steps'>, startData?: R
       return value.replaceAll(placeholder, (token, key, field = '') => {
         const bound = available.get(key + field)
         if (bound !== undefined) return bound
-        // Text supplied to the app can itself be a template. Only its declared names are ours.
+        // Text of the app can itself be a template. Only its declared names are ours.
         if (literal && !declared.has(key)) return token
         throw new ReferenceError('No value for ' + token + ' at this step')
       })
@@ -227,6 +233,10 @@ function variables(recording: Pick<Recording, 'values' | 'steps'>, startData?: R
       checkFile(read)
       return Read.parse(expand(read))
     },
+    expected(check: Check) {
+      if ('gone' in check || !wantsSaved(check, declared)) return
+      return Expected.parse(expand('says' in check ? check.says : check.equals, true))
+    },
     bind(key: string, value: string) {
       if (available.has(key)) throw new ReferenceError('Duplicate binding “' + key + '”')
       declared.add(key)
@@ -238,10 +248,10 @@ function variables(recording: Pick<Recording, 'values' | 'steps'>, startData?: R
 
 type Outcome = { outcome: 'done' | 'not sent' | 'unknown', made?: Record<string, string> }
 
-export function bindings(recording: Pick<Recording, 'values' | 'steps'>, startData: Recipe['startData']) {
-  const { step, read, bind } = variables(recording, startData)
+export function bindings(recording: Pick<Recording, 'values' | 'steps'>, startData: Recipe['startData'], names?: Set<string>) {
+  const { step, read, expected, bind } = variables(recording, startData, names)
   return {
-    step, read,
+    step, read, expected,
     record(action: Step, result: Outcome) {
       if (action.do !== 'click' || !action.makes || result.outcome !== 'done') return
       const key = action.makes.name
@@ -257,8 +267,8 @@ export function bindings(recording: Pick<Recording, 'values' | 'steps'>, startDa
 type Path = (string | number)[]
 type Report = (path: Path, message: string) => void
 
-function validateSequence(recording: Recording, report: Report, recipe?: Recipe) {
-  const { steps, readings, people } = recording
+function validateSequence(recording: Recording, report: Report, recipe?: Recipe, names = declaredNames(recording)) {
+  const { steps, readings, people, checks } = recording
   const tabs = new Map<string, Set<string>>()
   const results = new Map<string, Place & { do: string }>()
   const actors = new Set<string>()
@@ -286,7 +296,7 @@ function validateSequence(recording: Recording, report: Report, recipe?: Recipe)
 
   let path: Path = ['values']
   try {
-    const params = variables(recording, recipe?.startData)
+    const params = variables(recording, recipe?.startData, names)
     let decided = false
     let updated = false
     for (const [i, step] of steps.entries()) {
@@ -329,6 +339,10 @@ function validateSequence(recording: Recording, report: Report, recipe?: Recipe)
       reading(read, path)
       params.read(read)
     }
+    for (const [i, check] of checks.entries()) {
+      path = ['checks', i]
+      params.expected(check)
+    }
 
     const { control } = recording
     if (control && 'as' in control) {
@@ -346,7 +360,7 @@ function validateSequence(recording: Recording, report: Report, recipe?: Recipe)
           ...recording, steps: steps.with(control.number - 1, control.step), control: undefined,
           readings: Object.fromEntries(Object.entries(readings).map(([key, read]) => [key, readInControl(read, control, 'with another step')])),
         }
-        validateSequence(replaced, (at, message) => report(['control', 'step'], message + ' (' + at.join('.') + ')'), recipe)
+        validateSequence(replaced, (at, message) => report(['control', 'step'], message + ' (' + at.join('.') + ')'), recipe, names)
       }
     }
   } catch (error) {
@@ -360,22 +374,22 @@ function validateSequence(recording: Recording, report: Report, recipe?: Recipe)
 function validateRecording(recording: Recording, report: Report, recipe?: Recipe, ids = new Set<string>()) {
   validateSequence(recording, report, recipe)
   const { checks, readings } = recording
-  const names = declaredNames(recording)
   if (checks.every((c) => c.given)) report(['checks'], 'Check an effect as well as the setup')
   for (const [i, check] of checks.entries()) {
     const path = ['checks', i]
     if (ids.has(check.id)) report([...path, 'id'], 'Duplicate check “' + check.id + '”')
     ids.add(check.id)
-    const text = 'says' in check ? check.says : 'equals' in check ? JSON.stringify(check.equals) : ''
-    for (const [token, key] of text.matchAll(placeholder)) {
-      if (names.has(key!)) report(path, 'Only steps and readings fill in ' + token + '. Write the expected text itself')
-    }
     if (!Object.hasOwn(readings, check.reading)) {
       report([...path, 'reading'], 'Unknown reading “' + check.reading + '”')
       continue
     }
     const read = readings[check.reading]!
-    if ('gone' in check && 'result' in read) report([...path, 'gone'], 'A step result has no surrounding page')
+    if ('gone' in check) {
+      if ('result' in read) report([...path, 'gone'], 'A step result has no surrounding page')
+      else if (!read.in) {
+        report([...path, 'gone'], 'Give its reading "in", the heading or record around it. For a message, read "all" and compare with []')
+      }
+    }
     if ('equals' in check && 'column' in read) {
       const width = typeof read.column === 'string' ? 1 : read.column.length
       const row = (value: Expected) => width === 1 ? typeof value === 'string'

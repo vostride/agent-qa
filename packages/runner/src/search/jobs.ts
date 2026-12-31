@@ -53,7 +53,7 @@ export function sessionJobs({ run, registry, saved }: Options) {
       return { number, step: publicStep(step, result), result: seen }
     })
     const readings = saved.readings.filter(r => trace.readings.includes(r.id))
-      .map(({ kept, scan, attempt, build, expectation, check, ...reading }) => {
+      .map(({ kept, scan, attempt, build, expectation, check, expected, ...reading }) => {
         if (reading.state === 'read') encoded.add(reading)
         return reading
       })

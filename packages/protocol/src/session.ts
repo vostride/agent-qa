@@ -43,7 +43,7 @@ const result = z.discriminatedUnion('outcome', [
   done.omit(privateEvidence), notSent.omit(privateEvidence), unknown.omit(privateEvidence),
 ])
 const privateReading = {
-  ...privateEvidence, attempt: true, build: true, expectation: true, check: true,
+  ...privateEvidence, attempt: true, build: true, expectation: true, check: true, expected: true,
 } as const
 const [read, absent, many, unread] = Reading.options
 const reading = z.discriminatedUnion('state', [

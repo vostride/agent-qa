@@ -33,16 +33,29 @@ describe('pnpm verify with repairs and repeated visits', { timeout: 120_000 }, (
     expect(fixed.run.recordings).toHaveLength(1)
   })
 
+  test('what an earlier run could not measure is settled by a case of the fix that reads it', async () => {
+    await using app = await pantry({}, { note: 'All the jars' })
+    const message = promises[2]!
+    const counts = { ...count, sources: [{ from: 'message', words: message } as const] }
+    const cannot: Call = ['cannot', { expectation: 'e1', reason: 'cannot measure', details: 'No check knows this number.', remedy: 'Count the jars.' }]
+    const first = await app.verify({ search: [list(counts), cannot] }, { message })
+    expect(first.run.gaps).toContainEqual(expect.objectContaining({ expectation: 'e1', reason: 'cannot measure' }))
+    const { exitCode, run } = await app.verify({ search: [list({ ...counts, sources: [] }), counted('e1')] }, { earlier: 'runs/1', message: 'Tidy up the rest' })
+    expect(run).toMatchObject({ answer: 'works', gaps: [], cases: [{ expectation: 'e1', answer: 'works' }] })
+    expect(exitCode).toBe(0)
+  })
+
   test('a case that opens the page cannot stand in for the speed that nobody could measure', async () => {
     await using app = await pantry({}, { note: 'Faster' })
     const message = 'The stock list loads faster.'
-    const speed = promise('speed', message, { sources: [{ from: 'message', words: message }] })
+    const source = { from: 'message', words: message } as const
+    const speed = promise('speed', message, { sources: [source] })
     const reason = { expectation: 'e1', reason: 'cannot measure', details: 'There is no way to measure speed.', remedy: 'Open it on both builds.' }
     await app.verify({ search: [list(speed), ['cannot', reason]] }, { message })
 
     const details = 'Nothing here can tell which build is faster.'
     const { exitCode, run } = await app.verify({
-      search: [list(speed), wholeStock], rest: [list({ ...speed, sources: [] }), ['cannot', { ...reason, details }]],
+      search: [list(speed), wholeStock], missed: [{ source }], rest: [list({ ...speed, sources: [] }), ['cannot', { ...reason, details }]],
     }, { earlier: 'runs/1', message: 'Tidy up the rest' })
     expect(run).toMatchObject({ answer: 'could not check', cases: [{ answer: 'works' }] })
     expect(run.gaps).toMatchObject([{ expectation: 'e1', details }])

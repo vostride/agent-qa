@@ -426,6 +426,21 @@ test('a crash before the update keeps its step, and a page opened by a reading c
   expect(await readFile(shared.pending(stop.trace.id, 'ended'), 'utf8')).toBe('once')
 })
 
+test('a check wants what its own attempt has saved, and a control that never saves it does not fit', async () => {
+  await using shared = await setup()
+  const recording = check([open, { ...create, deciding: true }])
+  recording.readings = { receipt }
+  recording.checks = [{ id: 'number', reading: 'receipt', says: 'after,{copy}' }, { id: 'build', reading: 'receipt', says: 'after' }]
+  const page = { ...recording, readings: { page: { as: 'Quinn', lines: true } }, checks: [{ id: 'number', reading: 'page', says: '{copy}' }] } satisfies Recording
+  const [saved, without] = await Promise.all([
+    play({ ...shared, ...first, recording }),
+    play({ ...shared, purpose: 'control', build: 'after', control: 'without the deciding step', recording: page }),
+  ])
+  expect(saved.readings.map(r => r.expected)).toEqual(['after,' + saved.trace.id, undefined])
+  expect(saved.readings[0]).toMatchObject({ state: 'read', value: expect.stringContaining(saved.trace.id) })
+  expect(without).toMatchObject({ readings: [], trace: { reason: 'does not fit', details: expect.stringContaining('{copy}') } })
+})
+
 test('two checks share one download and preserve separate evidence IDs in a follow-up', async () => {
   await using shared = await setup()
   const recording = check([open, create])

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { Attempt, Build, Id } from './base.ts'
-import { AppPath, Read, Step } from './cases.ts'
+import { AppPath, Expected, Read, Step } from './cases.ts'
 
 const text = z.string().regex(/\S/)
 const status = z.int().min(100).max(599)
@@ -124,6 +124,8 @@ const both = { path: ['check'], error: 'Give both the expectation and the check 
 const observation = {
   ...identity, ...onBuild, ...evidence, person: Id, place: text, record: z.string(), field: z.array(text).nonempty(),
   step: index.optional(), blockedBy: text.optional(), after: pageState.optional(),
+  // What a check with a saved value wants in this attempt. The runner fills it in.
+  expected: Expected.optional(),
 }
 export const Reading = z.discriminatedUnion('state', [
   z.strictObject({ ...observation, state: z.literal('read'), value: jsonText }),

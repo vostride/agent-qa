@@ -138,12 +138,12 @@ export async function search({ restored, setup, clock, brief, announce }: Option
 
   const stated = () => saved.gaps.filter(g => !inherited.has(g))
 
-  // An accepted expect can reuse this run's replay without adding a case. No case can stand in for a measurement.
+  // An accepted expect can reuse this run's replay without adding a case. Whether it shows what nobody
+  // could measure before, such as a speed, is for the final reader to say.
   function settle(call: ToolCall) {
     if (call.name !== 'expect' && call.name !== 'cannot') return
     const id = call.name === 'expect' ? call.input.recording.expectation : call.input.expectation
-    saved.gaps = saved.gaps.filter(g => !inherited.has(g) || g.expectation !== id ||
-      g.reason === 'cannot measure' && call.name === 'expect')
+    saved.gaps = saved.gaps.filter(g => !inherited.has(g) || g.expectation !== id)
   }
 
   // What nobody has settled yet, in the words that it was saved with.

@@ -93,6 +93,18 @@ test('only the created row in this attempt supplies the key, regardless of the c
   expect(sequence).toEqual(recording)
 })
 
+test('a check wants the key that its own attempt created, and other braces stay as they are', () => {
+  const [batch, line] = Recording.parse({
+    ...recording, checks: [{ ...inks, equals: [['{ink}', '{print}'], ['{photo.name}', 'P']] }, { id: 'line', reading: 'batch', says: 'of {print}' }],
+  }).checks
+  const attempt = bindings(recording, input.recipe.startData)
+  expect(() => attempt.expected(batch!)).toThrow('No value for {print}')
+  attempt.record(click, { outcome: 'done', made: { print: '22' } })
+  expect(attempt.expected(batch!)).toEqual([['{ink}', '22'], ['Dunes {raw}', 'P']])
+  expect(attempt.expected(line!)).toBe('of 22')
+  expect(attempt.expected(inks)).toBeUndefined()
+})
+
 test('somebody else, or the same person in a new tab, can open the list and download the created file', () => {
   for (const reader of [{ as: 'Len' }, { as: 'Kai', tab: 'fresh' }]) {
     const read = { ...file, ...reader, path: '/photos/{photo}/prints' }
@@ -194,6 +206,10 @@ test('replacing a step must leave the whole recording playable', () => {
   expect(() => Recording.parse({ ...recording, control: { ...control, number: 7 } })).toThrow('Replace one of the steps')
   expect(Recording.safeParse({ ...recording, steps: [open], control: { number: -2, step: open } }).success).toBe(false)
   expect(() => Recording.parse({ ...recording, control: { number: 2, step: open } })).toThrow('{print}')
+  // The name would otherwise stay in the check as plain text, and the control would fail for that reason alone.
+  const shown = { ...recording, steps: [open, click], readings: { page: { as: 'Kai', lines: true } }, checks: [{ id: 'shown', reading: 'page', says: '{print}' }] }
+  expect(Recording.parse(shown).checks).toEqual(shown.checks)
+  expect(() => Recording.parse({ ...shown, control: { number: 2, step: open } })).toThrow('{print}')
   expect(() => Recording.parse({ ...recording, control: { number: 2, step: { ...alternate, as: 'Len' } } })).toThrow('Len')
 })
 
@@ -266,7 +282,8 @@ test.each([
   ['a repeated ID', { checks: [inks, inks] }, 'Duplicate check'],
   ['only setup', { checks: [{ ...inks, given: true }] }, 'effect'],
   ['merged cells', { checks: [{ ...inks, equals: ['Red | Blue | B', 'Purple | P'] }] }, 'cell'],
-  ['a created key in a check', { checks: [{ ...inks, equals: [['Red', '{print}']] }] }, '{print}'],
+  ['a name that a created key lacks', { checks: [{ ...inks, equals: [['Red', '{print.name}']] }] }, '{print.name}'],
+  ['an absence with nothing around it', { checks: [{ id: 'none', reading: 'batch', gone: true }] }, 'heading or record around it'],
   ['a misspelled value in a check', { checks: [{ id: 'inks', reading: 'batch', says: 'of {photo.nmae}' }] }, '{photo.nmae}'],
   ['a title with no words', { ifBroken: ' ' }, 'ifBroken'],
 ])('rejects %s', (_name, changes, error) => {

@@ -286,6 +286,15 @@ test('a new session failure needs independent proof, a known one counts as long 
   }
 })
 
+test('what a fix still leaves missing needs a new second look, because it may stand elsewhere on the page by now', () => {
+  const { pair, previous, subject, result } = example()
+  subject.expectation.writtenBy = 'session'
+  previous.set(label.id, { run: '2', answer: 'broken', failing: hash })
+  pair(1, [absent])
+  pair(2, [absent])
+  expect(result()).toMatchObject({ next: [review], cases: [{ answer: 'broken', next: [review] }] })
+})
+
 test('a failed visit never confirms a case and the shorter passing sequence does not explain it', () => {
   const { play, subject, pair, result } = example()
   play('look', 'look', ['ready'])
@@ -490,7 +499,8 @@ test('an empty reading can disprove positive text but cannot disprove absence or
   for (const [check, value] of [
     [{ id: 'removed', reading: 'state', gone: true }, absent], [{ id: 'empty', reading: 'state', equals: [] }, []],
   ] satisfies [Check, unknown][]) {
-    const { pair, result, recording, play } = example({ steps, checks: [check] })
+    const readings = { state: { as, term: 'State', in: { heading: 'Order' } } }
+    const { pair, result, recording, play } = example({ steps, readings, checks: [check] })
     pair(1, [value], [value])
     expect(result()).toMatchObject({ next: [record], cases: [{ answer: 'could not check', reason: 'never failed' }] })
     recording.control = { as: { Nora: 'Luis' } }

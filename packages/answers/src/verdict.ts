@@ -1,5 +1,5 @@
 import type { Asked } from '@vostride/protocol/cases'
-import { knownFailure } from '@vostride/protocol/facts'
+import { knownFailure, originalCheck } from '@vostride/protocol/facts'
 import type {
   Accessibility, Case, Failure, Gap, Progress, Reading, Run, SavedExpectation, Scan, SecondLook, Violation,
 } from '@vostride/protocol/facts'
@@ -228,6 +228,7 @@ export function decide(facts: Facts): Verdict {
   if (startup?.answer === 'broken') announce('broken', startup.title)
 
   const recordings = Map.groupBy(facts.recordings, r => r.expectation)
+  const original = originalCheck(facts.recordings)
   const confirmedLoss = new Set<string>()
   for (const e of active) {
     const results = (assessments.get(e.id) ?? []).toSorted((a, b) => order(a.check, b.check))
@@ -291,7 +292,8 @@ export function decide(facts: Facts): Verdict {
         dismissed++
         continue
       }
-      const corrected = new Set(corrections.filter(c => c.replaces === item.check).map(c => c.id))
+      const corrected = new Set(corrections.filter(c =>
+        item.check && c.id !== item.check && original(c.id) === original(item.check)).map(c => c.id))
       const opinion = review(item, facts, readings, corrected)
       if (item.answer === 'could not check') {
         const needsProof = item.failed || item.next?.some(n => 'ask' in n && n.ask !== 'another recording')

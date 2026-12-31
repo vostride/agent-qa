@@ -619,6 +619,27 @@ test('a second correction can cover the part that the first correction missed', 
   expect(decide({ ...f, recordings: f.recordings.toReversed() })).toEqual(decide(f))
 })
 
+test.each([
+  ['the first check once more', 'date', undefined], ['the failed attempt', 'attempt', undefined],
+  ['the first check while the attempt has shown a failure', 'date', 1],
+] as const)('a complete correction also settles an earlier attempt at one, when it names %s', (_name, replaces, failed) => {
+  const f = checked('works', { writtenBy: 'session' })
+  f.cases[0] = { ...subject, answer: 'could not check', reason: 'cannot be read', details: 'Two dates match.', restsOn: ['read-date1'] }
+  for (const [check, named] of [['attempt', 'date'], ['complete', replaces]] as const) {
+    add(f, 'works', { writtenBy: 'session' }, check)
+    f.expectations.pop()
+    f.recordings.at(-1)!.checks[0]!.replaces = named
+  }
+  f.cases[1] = {
+    ...subject, check: 'attempt', answer: 'could not check', reason: 'does not fit', details: 'That option is already selected.',
+    restsOn: [], ...(failed && { failed, tried: 2 }),
+  }
+  f.replacements = [{ ...subject, check: 'complete', answer: 'whole', why: 'It reads the printed copy.' }]
+  expect(saved(f)).toMatchObject(failed ? { answer: 'could not check', cases: [{ check: 'attempt' }, { check: 'complete' }] }
+    : { answer: 'works', gaps: [], cases: [{ check: 'complete' }] })
+  expect(decide({ ...f, recordings: f.recordings.toReversed() })).toEqual(decide(f))
+})
+
 test('evidence of the original build alone cannot clear the independent review', () => {
   const f = checked()
   f.coverage!.covered![0]!.restsOn = f.cases[0]!.before!

@@ -129,6 +129,14 @@ Not checked: how it looks
 Everything it did: runs/7 · 2 min 11 s`)
 })
 
+test('a value that the failing attempt saved stands in the report, not its name', () => {
+  const run = packing()
+  run.recordings[0]!.checks = [{ id: 'packets', reading: 'csv', equals: [['{list}', '2']] }]
+  run.readings = run.readings.map((r, i) => ({ ...r, state: 'read', value: '[["9","2"]]', expected: [[String(i + 10), '2']] }))
+  Object.assign(run.cases[0]!, { missing: [], tooMuch: [] })
+  expect(facts(run)).toContain('Expected   [["11","2"]]\n        Found      [["9","2"]]')
+})
+
 test('a comparison that had no type names its limitation where it failed, and a passing check takes one line', () => {
   const limitation = 'Compared the quantities as text.'
   const run = packing()

@@ -238,6 +238,15 @@ export function knownFailure(previous: Case['previous']) {
   return (previous?.answer === 'broken' || !!previous?.failing) && (previous.failed !== 1 || !!previous.established)
 }
 
+// One correction can follow another. All of them stand for the check that was wrong at first.
+export function originalCheck(recordings: readonly Recording[]) {
+  const replaced = new Map(recordings.flatMap(r => r.checks).map(c => [c.id, c.replaces]))
+  return function original(check: string): string {
+    const prior = replaced.get(check)
+    return prior ? original(prior) : check
+  }
+}
+
 // Evidence without a reading is a crash.
 const isCrash = (run: Pick<Run, 'readings'>, id: string) => !run.readings.some(r => r.id === id)
 

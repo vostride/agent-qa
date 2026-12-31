@@ -1,7 +1,7 @@
 import { uncompared } from '@vostride/answers/accessibility'
 import { compare } from '@vostride/answers/compare'
 import type { Recording } from '@vostride/protocol/cases'
-import type { Case, Replacement, SavedExpectation } from '@vostride/protocol/facts'
+import { originalCheck, type Case, type Replacement, type SavedExpectation } from '@vostride/protocol/facts'
 import { play } from '../attempt.ts'
 import { followUps, type Lead } from '../follow-ups.ts'
 import { playing } from '../limit.ts'
@@ -80,8 +80,9 @@ export function caseAssessor({ restored, setup, announce, secondLooks, compareRe
 
   async function weigh(expectation: SavedExpectation, recording: Recording, cases: Case[], signal: AbortSignal) {
     const passed = new Set(cases.filter(c => c.answer === 'works').map(c => c.check))
+    const first = originalCheck(saved.recordings)
     const corrected = Map.groupBy(recording.checks.filter(c => c.replaces && passed.has(c.id)),
-      c => saved.recordings.find(r => r.checks.some(old => old.id === c.replaces))!)
+      c => saved.recordings.find(r => r.checks.some(old => old.id === first(c.id)))!)
     for (const [original, checks] of corrected) {
       const verdict = await compareRecordings(expectation, original, recording, signal)
       if (!verdict) continue

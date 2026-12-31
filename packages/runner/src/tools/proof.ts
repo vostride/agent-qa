@@ -66,7 +66,7 @@ export function looksAround(step: Step, rest: Step[]) {
 // The author can mark a step as deciding. That mark, unlike its actor, record and payload, is not an action.
 function exercised(
   job: Challenge, trace: Trace, at: number, options: VisitOptions, items: Measured[], freely: boolean, prior?: Measured,
-): { played: PlayedStep[] } | { problem: string } {
+): { played: PlayedStep[], params: ReturnType<typeof bindings> } | { problem: string } {
   const { recording } = job
   // The reader has seen private inputs only masked, so a refusal quotes every step like that.
   const known = options.job.mode === 'challenge' ? options.job.recording.steps : recording.steps
@@ -107,7 +107,7 @@ function exercised(
   if (examples.length ? !examples.some(a => isDeepStrictEqual(a.steps.map(refusal), refusals)) : refusals.some(Boolean)) {
     return problem('The app refused other steps than in the recorded attempts.')
   }
-  return { played }
+  return { played, params }
 }
 
 type Wanted = { check: Check, loss: boolean, freely: boolean }
@@ -124,7 +124,8 @@ function effectIn(job: Challenge, visit: Visits, options: VisitOptions, items: M
   // A later setup reading must not rely on another action after the effect was measured.
   const result = exercised(job, trace, recorded.at(-1)?.at ?? 0, options, observations, freely, prior)
   if ('problem' in result) throw new Refusal(result.problem)
-  const { played } = result
+  const { played, params } = result
+  const filled = (c: Check, { reading }: Measured) => ({ ...reading, expected: params.expected(c) })
   const times = new Map(Object.entries(recording.readAfter ?? {}))
   const measured = new Map<string, Measured>()
   const required = new Set(recording.checks.filter(c => c.given || c.id === check.id).map(c => c.reading))
@@ -157,7 +158,7 @@ function effectIn(job: Challenge, visit: Visits, options: VisitOptions, items: M
   requireProof(!update || (effect.reading.step ?? 0) >= update.number, 'Read an effect from after the update.')
   for (const given of recording.checks.filter(c => c.given)) {
     const found = measured.get(given.reading)!
-    requireProof(compare(given, found.reading).result === 'pass',
+    requireProof(compare(given, filled(given, found)).result === 'pass',
       'Show a passing reading for the setup “' + given.reading + '”.')
   }
   if (prior) {
@@ -165,7 +166,7 @@ function effectIn(job: Challenge, visit: Visits, options: VisitOptions, items: M
     const at = 'result' in prior.selector ? prior.reading.step! : prior.at
     requireProof(at < lastAction, 'Show the saved value before the action and its loss afterwards.')
   }
-  return { reading: effect.reading, refusals: played.map(refusal) }
+  return { reading: filled(check, effect), refusals: played.map(refusal) }
 }
 
 // The reader can cite several visits. One of them has to hold the whole proof.

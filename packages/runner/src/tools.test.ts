@@ -47,6 +47,7 @@ import { createServer } from 'node:http'
 let visited = false
 let count = 0
 let shelf = 'Emma'
+const slips = []
 let mail = 'paz@example.test'
 createServer((request, response) => {
   if (request.url === '/start') visited = true
@@ -56,11 +57,15 @@ createServer((request, response) => {
   if (request.url === '/cancel' && request.method === 'POST') count--
   if (request.url === '/reserve' && request.method === 'POST') {
     count++
+    slips.push(crypto.randomUUID())
     return response.end(JSON.stringify('Reserved'))
   }
+  if (request.url === '/latest') return response.end(JSON.stringify(slips.at(${changed ? 0 : -1})))
   if (request.url === '/count') return response.end(JSON.stringify(visited && ${changed} ? 0 : count))
   const state = request.url === '/mine' && !${changed} ? 'Reserved' : 'Available'
   response.setHeader('Content-Type', 'text/html')
+  if (request.url === '/slips') return response.end('<h1>Slips</h1><table><tr><th>Number</th></tr>' +
+    slips.map(slip => '<tr><td>' + slip + '</td></tr>').join('') + '</table><a href="/slips">Slips</a>')
   if (request.url === '/badge') return response.end('<label>Code <input type="${changed ? 'text' : 'password'}"></label>')
   if (request.url === '/pickup') return response.end('<p role="status">Closed</p><label>Code <input></label>')
   if (request.url === '/address') return response.end('<label>PIN code <input></label>')
@@ -293,6 +298,28 @@ test('a case is played alone when the visit given with it does not fit, and the 
   expect(options.assessCase).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ seen: undefined }))
 })
 
+test('a value from a visit cannot answer for the one that each attempt saves', async () => {
+  await using options = await library()
+  await using tool = handleTool(options)
+  accepted(await call(tool, 'promises', list))
+  const attempt = accepted(await call(tool, 'begin', { build: 'after' }))
+  const [order] = recording.steps as [Request]
+  const steps: Step[] = [
+    { ...order, result: undefined, deciding: undefined }, { do: 'open', as: 'Paz', path: '/slips' }, order,
+    { do: 'click', as: 'Paz', role: 'link', name: 'Slips', makes: { name: 'slip', key: 'Number', where: {} } },
+    { do: 'request', as: 'Paz', method: 'GET', path: '/latest', result: 'latest' },
+  ]
+  accepted(await call(tool, 'act', { steps }))
+  const readings = { latest: { as: 'Paz', result: 'latest', field: 'body' } }
+  const { latest } = JSON.parse(accepted(await call(tool, 'read', { readings })))
+  const { visit } = JSON.parse(accepted(await call(tool, 'expect', {
+    recording: { ...recording, steps, readings, checks: [{ id: 'last', reading: 'latest', equals: '{slip}' }] },
+    seen: { attempt, readings: { latest: latest.id } },
+  })))
+  expect(visit).toMatch(/^Your visit does not fit, .* saves a value of its own/)
+  expect(options.assessCase).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ seen: undefined }))
+})
+
 test('full replay keeps the notice after a click when the setup reading opened the page', async () => {
   await using options = await library()
   await using tool = handleTool(options)
@@ -397,11 +424,6 @@ test('a visit can correct a missing button and quote only the words that were sh
     checks: [{ id: 'button', reading: 'button', equals: 'true', kind: 'boolean' }],
   } })
   expect(await scoped()).toHaveProperty('refused')
-  expect(await call(tool, 'expect', { recording: {
-    version: 1, expectation: 'e2', ifBroken: 'The remove button is still available', steps: [open],
-    readings: { remove: { as: 'Paz', role: 'button', name: 'Remove' } },
-    checks: [{ id: 'absent', reading: 'remove', gone: true }],
-  } })).toHaveProperty('refused')
   accepted(await scoped({ heading: 'Catalogue' }))
   accepted(await call(tool, 'act', { steps: [{ ...absent, name: 'Reserve' }] }))
   accepted(await call(tool, 'end', { attempt }))
@@ -808,6 +830,38 @@ test('the independent reader must perform the operation and cite its own setup a
     word: 'real', old: false, check: 'rows', expectation: 'e1', proof: { readings: [after.setup, after.id] },
     shown: expect.arrayContaining([after.setup, after.id, ...job.attempts[0]!.readings.map(r => r.id)]),
   }])
+}, 120_000)
+
+test('the second reader confirms a wrong value though the right one is new in every attempt', async () => {
+  await using options = await library()
+  const { sent } = recording.readings
+  const [order] = recording.steps as [Request]
+  const job = await challenge(options, {
+    ...recording,
+    steps: [
+      { ...order, result: undefined, deciding: undefined }, { do: 'open', as: 'Paz', path: '/slips' }, order,
+      { do: 'click', as: 'Paz', role: 'link', name: 'Slips', makes: { name: 'slip', key: 'Number', where: {} } },
+      { do: 'request', as: 'Paz', method: 'GET', path: '/latest', result: 'latest' },
+    ],
+    readings: { sent: sent!, total: { as: 'Paz', result: 'latest', field: 'body' } },
+    checks: [recording.checks[0]!, { id: 'rows', reading: 'total', equals: '{slip}' }],
+  }, promise, expect.any(String))
+  const { steps, readings } = job.recording
+  await using tool = handleTool({ ...options, job })
+  async function visit(build: 'before' | 'after') {
+    const attempt = accepted(await call(tool, 'begin', { build }))
+    accepted(await call(tool, 'act', { steps }))
+    const values = JSON.parse(accepted(await call(tool, 'read', { readings })))
+    accepted(await call(tool, 'end', { attempt }))
+    return [values.sent.id, values.total.id]
+  }
+  const claim = (readings: string[], old = false) => call(tool, 'validate', {
+    word: 'real', old, because: 'It is still the number of the first slip.', proof: { readings },
+  })
+  const [before, after] = [await visit('before'), await visit('after')]
+  expect(await claim([...before, ...after], true)).toHaveProperty('refused', expect.stringContaining('same failure on the old build'))
+  accepted(await claim(after))
+  expect((await options.finish()).validations).toMatchObject([{ word: 'real', old: false, check: 'rows' }])
 }, 120_000)
 
 test('the final reader needs the diff, the actual effect and verified sources for missed cases', async () => {

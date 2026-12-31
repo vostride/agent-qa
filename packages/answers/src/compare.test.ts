@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import type { Check } from '@vostride/protocol/cases'
 import { Reading } from '@vostride/protocol/facts'
-import { compare } from './compare.ts'
+import { compare, sameReading } from './compare.ts'
 
 const check = { id: 'contents', reading: 'stock' }
 const observation = {
@@ -196,6 +196,26 @@ test('says looks for a literal fragment within one text, also in a cell of a row
   }
   expect(compare({ ...check, says: '5' }, read('[5]')).result).toBe('fail')
   expect(compare({ ...check, equals: message.says }, read('"Saved file [1]. At 12:05"')).result).toBe('fail')
+})
+
+test('what an attempt has saved is what its own reading has to show', () => {
+  const [seen, wanted] = ['"Changed 10:02"', 'Changed 10:07']
+  const changed = Reading.parse({ ...read(seen), expected: wanted })
+  expect(compare({ ...check, says: 'Changed {time}' }, changed)).toMatchObject({ result: 'fail', expected: JSON.stringify(wanted), actual: seen })
+  expect(compare({ ...check, equals: '{seen}' }, { ...changed, expected: 'Changed 10:02' }).result).toBe('pass')
+  const list = Reading.parse({ ...read('[["Oak","10:02"]]'), expected: [['Oak', '10:07']] })
+  expect(compare({ ...check, equals: [['Oak', '{time}']] }, list)).toMatchObject({ missing: [['Oak', '10:07']], tooMuch: [['Oak', '10:02']] })
+})
+
+test('two attempts that want different values can show the same failure', () => {
+  const wrong = { ...check, equals: '{time}' }
+  const show = (value: string, expected?: string) => ({ state: 'read' as const, value, expected })
+  expect(sameReading(wrong, show('"10:02"', '10:07'), show('"11:30"', '11:41'))).toBe(true)
+  expect(sameReading(wrong, show('"10:02"', '10:07'), show('"11:30"', '10:07'))).toBe(false)
+  expect(sameReading(wrong, show('"10:02"', '10:07'), { state: 'not there' })).toBe(false)
+  // An earlier run keeps only the value that it saw, so a second reader has to look again.
+  expect(sameReading(wrong, show('"10:02"', '10:07'), show('"11:30"'))).toBe(false)
+  expect(sameReading(inventory, show('"10:02"'), show('"11:30"'))).toBe(false)
 })
 
 test('text is literal, including whitespace and line endings', () => {

@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { compare } from '@vostride/answers/compare'
 import { explain } from '@vostride/protocol/base'
-import { Recording, recordingFor, type Check, type Read, type Step } from '@vostride/protocol/cases'
+import { declaredNames, Recording, recordingFor, wantsSaved, type Check, type Read, type Step } from '@vostride/protocol/cases'
 import { knownFailure, type Case, type Reading, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
 import type { Lead } from '../follow-ups.ts'
 import { observation, Refusal, requireProof, surface, type Facts, type Input } from './evidence.ts'
@@ -51,6 +51,8 @@ function alignControl(original: Recording, full: Recording) {
 function observed(visit: Visits, recording: Recording, seen: Seen) {
   const trace = visit.traces.get(seen.attempt)
   requireProof(trace?.build === 'after', 'Use a visit of your own on the new build.')
+  const names = declaredNames(recording)
+  requireProof(!recording.checks.some(c => wantsSaved(c, names)), 'Each attempt saves a value of its own for these checks.')
   const observations: Reading[] = []
   let at = 0
   const pages = new Map<string, number>()
@@ -154,7 +156,7 @@ function checkSubject(entry: SavedExpectation, recording: Recording, visit: Visi
   for (const check of checks) {
     if (check.given) continue
     const read = readings[check.reading]!
-    if ('role' in read && (read.field === 'clickable' || (read.all || 'gone' in check) && ['button', 'link'].includes(read.role))) {
+    if ('role' in read && (read.field === 'clickable' || read.all && ['button', 'link'].includes(read.role))) {
       requireProof(read.in, 'Scope the control to its heading or record.')
     }
   }

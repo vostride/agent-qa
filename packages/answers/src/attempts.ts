@@ -81,10 +81,11 @@ function study(check: Check, data: ReturnType<typeof trials>, subject: RecordedC
 
 type Study = ReturnType<typeof study>
 
-// A check can ask for too much without anybody noticing while the bug lasts. After the fix it then fails with another value.
+// A check can ask for too much without anybody noticing while the bug lasts. After the fix it then fails with another
+// value. Where it still finds nothing, the fix may show the result elsewhere on the page.
 function unchanged({ check, failures, source: { previous } }: Study) {
-  const before = previous?.actual === undefined ? { state: 'not there' as const }
-    : { state: 'read' as const, value: JSON.stringify(previous.actual) }
+  if (previous?.actual === undefined) return false
+  const before = { state: 'read' as const, value: JSON.stringify(previous.actual) }
   return failures.some(t => sameReading(check, t.readings.get(check.id)!, before))
 }
 

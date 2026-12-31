@@ -1,4 +1,4 @@
-import type { Check } from '@vostride/protocol/cases'
+import type { Check, Expected } from '@vostride/protocol/cases'
 import type { Case, Reading, Trace } from '@vostride/protocol/facts'
 
 type Equality = Extract<Check, { equals: unknown }>
@@ -55,12 +55,14 @@ function key(value: Value, scalar: (v: Scalar) => Scalar | undefined = exact) {
   })
 }
 
-type Shown = Pick<Extract<Reading, { state: 'read' }>, 'state' | 'value'> | { state: Exclude<Reading['state'], 'read'> }
+type Shown = Pick<Extract<Reading, { state: 'read' }>, 'state' | 'value' | 'expected'> | { state: Exclude<Reading['state'], 'read'> }
 
 // Two different wrong values can both fail a check. Only the same observation
 // on the original build can show that the failure was already there.
 export function sameReading(check: Check, left: Shown, right: Shown) {
   if (left.state !== 'read' || right.state !== 'read') return left.state === 'not there' && right.state === 'not there'
+  // Where each attempt wants a value of its own, two wrong values always differ and still show the same failure.
+  if (left.expected && right.expected && JSON.stringify(left.expected) !== JSON.stringify(right.expected)) return true
   const a = parse(left.value)
   const b = parse(right.value)
   if ('equals' in check && !check.inOrder && Array.isArray(a) && Array.isArray(b)) {
@@ -190,7 +192,15 @@ export function wantsValue(check: Check) {
   return !('gone' in check) && !('equals' in check && Array.isArray(check.equals) && !check.equals.length)
 }
 
-export function compare(check: Check, reading: Reading | undefined, oldReading?: Reading): Comparison {
+// The check as its attempt had to meet it, with the values that were saved there.
+export function filledIn(check: Check, expected: Expected | undefined): Check {
+  if (expected === undefined) return check
+  if ('equals' in check) return { ...check, equals: expected }
+  return 'says' in check && typeof expected === 'string' ? { ...check, says: expected } : check
+}
+
+export function compare(asked: Check, reading: Reading | undefined, oldReading?: Reading): Comparison {
+  const check = filledIn(asked, reading?.expected)
   const result: Comparison = {
     check: check.id, given: !!check.given, result: 'unknown', reading: reading?.id,
     expected: 'gone' in check ? 'not there' : JSON.stringify('says' in check ? check.says : check.equals),

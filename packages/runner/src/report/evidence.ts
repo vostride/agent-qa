@@ -1,4 +1,4 @@
-import { compare } from '@vostride/answers/compare'
+import { compare, filledIn } from '@vostride/answers/compare'
 import { violationTitle } from '@vostride/answers/verdict'
 import type { Check } from '@vostride/protocol/cases'
 import type { Accessibility, Case, Failure, Observation, Reading, Run, SavedExpectation, SavedSource, Scan, Trace } from '@vostride/protocol/facts'
@@ -151,7 +151,8 @@ export function evidence(run: Run) {
     const id = item.check ?? reading?.check ?? trace?.check
     const before = original(id)
     const recording = run.recordings.find(r => r.expectation === item.expectation && (!id || r.checks.some(c => c.id === id)))
-    const check = id ? checks.get(id) : undefined
+    const asked = id ? checks.get(id) : undefined
+    const check = asked && filledIn(asked, reading?.expected)
     const read = recording && check && recording.readings[check.reading]
     const table = !!read && 'column' in read && !read.in?.record
     const comparison = repair(item, trial, check, table, before)

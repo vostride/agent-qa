@@ -1,5 +1,5 @@
 import type { Recipe } from '@vostride/protocol/base'
-import { bindings, readInControl, type Read, type Recording, type Step } from '@vostride/protocol/cases'
+import { bindings, declaredNames, readInControl, type Check, type Read, type Recording, type Step } from '@vostride/protocol/cases'
 import type { Reading, StepResult, Trial } from '@vostride/protocol/worker'
 
 // A control still cites the numbers of the original recording, including after an omission.
@@ -10,7 +10,10 @@ export function sequence(recipe: Recipe, recording: Pick<Recording, 'steps' | 'v
   const steps = recording?.steps ?? []
   const omission = control === 'without the deciding step'
     ? steps.findIndex(s => 'deciding' in s && s.deciding) + 1 : 0
-  const params = bindings({ values: recording?.values, steps: replacement ? steps.with(replacement.number - 1, replacement.step) : steps }, recipe.startData)
+  const values = recording?.values
+  const params = bindings({
+    values, steps: replacement ? steps.with(replacement.number - 1, replacement.step) : steps,
+  }, recipe.startData, declaredNames({ values, steps }))
   const results = new Map<string, { as: string, tab: string, request: boolean, number: number }>()
 
   function person<T extends { as: string }>(item: T): T {
@@ -65,6 +68,7 @@ export function sequence(recipe: Recipe, recording: Pick<Recording, 'steps' | 'v
       const reading = person(readInControl(params.read(input), alternative, control))
       return { reading, step: source(reading) }
     },
+    expected: (check: Check) => params.expected(check),
   }
 }
 

@@ -313,6 +313,7 @@ export async function openAttempt(options: Options) {
     }),
     read: (input: Read, stop?: AbortSignal, check?: Check) => order(stop, async () => {
       const identity = { id: crypto.randomUUID(), expectation: recording?.expectation, check: check?.id }
+      const expected = check && plan.expected(check)
       async function save(reply: Reading) {
         readings.push(reply)
         trace.readings.push(reply.id)
@@ -321,7 +322,7 @@ export async function openAttempt(options: Options) {
       }
       // Two checks of one reading must see the same value, even if the page changes.
       const prior = check && measured.get(check.reading)
-      if (prior) return save({ ...prior, ...identity, scan: undefined })
+      if (prior) return save({ ...prior, ...identity, expected, scan: undefined })
       const { reading, step } = plan.read(input)
       beginAction()
       let reply: Reading
@@ -335,6 +336,7 @@ export async function openAttempt(options: Options) {
         throw new WrongReply('The worker returned a different reading.')
       }
       reply.step = step ?? lastStep()
+      reply.expected = expected
       await keep(reply, reading.as, reply.step)
       await save(reply)
       if (check) measured.set(check.reading, reply)
