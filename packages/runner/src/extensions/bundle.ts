@@ -1,4 +1,4 @@
-import { realpath } from 'node:fs/promises'
+import { readFile, realpath } from 'node:fs/promises'
 import { isBuiltin } from 'node:module'
 import { sep } from 'node:path'
 import { build, type BuildFailure, type Plugin } from 'esbuild'
@@ -37,14 +37,22 @@ function local(folder: string): Plugin {
 export async function bundle(file: string, folder?: string) {
   const root = folder && await realpath(folder)
   try {
-    const { outputFiles } = await build({
+    const { outputFiles, metafile } = await build({
       entryPoints: [file], bundle: true, platform: 'node', format: 'esm', target: 'node22', write: false, logLevel: 'silent', tsconfigRaw: '{}',
       ...(root && {
-        absWorkingDir: root, plugins: [local(root)], sourcemap: 'inline', sourcesContent: false,
+        absWorkingDir: root, plugins: [local(root)], sourcemap: 'inline', sourcesContent: false, metafile: true,
         // Older code asks for modules of Node with require, and an ES module has none.
         banner: { js: "import { createRequire as $require } from 'node:module'; const require = $require(import.meta.url);" },
       }),
     })
+    // Without an export, esbuild can remove the entire function, including its source map.
+    const entry = metafile && Object.values(metafile.outputs)[0]
+    if (entry?.entryPoint && !entry.exports.length) {
+      const lines = (await readFile(file, 'utf8')).split(/\r\n?|\n/)
+      const line = lines.findIndex(text => /^\s*(?:async\s+)?function\b/.test(text))
+      const name = entry.entryPoint.replace(/^extensions\//, '')
+      throw new Error(`It exports no function. Write: export default function (vostride) { … } (${name}:${line < 0 ? 1 : line + 1})`)
+    }
     return outputFiles[0]!.text
   } catch (error) {
     const { errors } = error as BuildFailure

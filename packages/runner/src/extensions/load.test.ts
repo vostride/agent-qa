@@ -79,11 +79,13 @@ test('an extension lists all that it offers with descriptions, and nothing of it
 const part = "{ description: 'Every loan', execute: () => [] }"
 const begin = 'export default function (vostride) {\n'
 const mistakes: Record<string, [code: string, problem: RegExp]> = {
+  blank: [`${begin}vostride.registerReading('late', { ...${part}, parameters: { ' ': 'Who' } }) }`, /each input of “late”.* \(blank\.ts:2\)$/],
   capital: [`${begin}vostride.registerReading('overdueLoans', ${part}) }`, /^“overdueLoans” is no name for a reading\. .* \(capital\.ts:2\)$/],
   early: [`${begin}const { DATABASE_URL } = process.env }`, /^process\.env\.DATABASE_URL is only there in a handler.* \(early\.ts:2\)$/],
   event: [`${begin}vostride.on('test_begin', () => {}) }`, /^There is no event “test_begin”, only test_start and run_end \(event\.ts:2\)$/],
   exits: [`${begin}process.exit(4) }`, /exit code 4\. \(exits\.ts:2\)$/],
   field: [`${begin}vostride.registerStep('lend', { ...${part}, params: { reader: 'Who' } }) }`, /has “params”.*description, parameters, execute \(field\.ts:2\)$/],
+  forgotten: ["// Loans\nfunction register(api) { api.registerReading('late', " + part + ') }', /export default function .* \(forgotten\.ts:2\)$/],
   helper: ["import { rows } from '../lib/rows'\nexport default () => rows()", /^No loans today: The list is empty \(lib\/rows\.ts:2\)$/],
   host: [`${begin}vostride.registerKey('token', 'A token of the desk', 'A token') }`, /^Give a host such as api\.example\.com .* \(host\.ts:2\)$/],
   input: [`${begin}vostride.registerStep('lend', { ...${part}, parameters: { reader: { type: 'string' } } }) }`, /each input of “lend”.* \(input\.ts:2\)$/],
@@ -91,8 +93,10 @@ const mistakes: Record<string, [code: string, problem: RegExp]> = {
   module: ["import { DatabaseSync } from 'node:sqlit'\nexport default () => DatabaseSync", /^Node has no module “node:sqlit” \(module\.ts:1\)$/],
   name: ["import { join } from 'node:path'\nimport { readFil } from 'node:fs'\nexport default () => [join, readFil]", /'readFil' \(name\.ts:2\)$/],
   none: ["const loans = { reading: 'overdue' }\n\nexport default loans", /^It exports no function\. Write: export default function .* \(none\.ts:3\)$/],
+  nothing: ['', /export default function .* \(nothing\.ts:1\)$/],
   outside: ["import { loans } from '../../src/loans'\nexport default () => loans", /inside \.vostride\/ \(outside\.ts:1\)$/],
   package: ["import '../lib/rows'\nimport { z } from 'zod'\nexport default () => z", /^“zod” is neither a module of Node nor a file inside \.vostride\/ \(package\.ts:2\)$/],
+  parameters: [`${begin}vostride.registerStep('lend', { ...${part}, parameters: null }) }`, /each input of “lend”.* \(parameters\.ts:2\)$/],
   twice: [`${begin}vostride.registerReading('overdue', ${part})\nvostride.registerReading('overdue', ${part}) }`, /^There is already a reading “overdue” \(twice\.ts:3\)$/],
   typo: ["import { row } from '../lib/rows'\nexport default () => row", /import "row"\. Did you mean to import "rows" instead\? \(typo\.ts:1\)$/],
   unknown: [`${begin}vostride.registerCheck('loans', ${part}) }`, /does not support “registerCheck” \(unknown\.ts:2\)$/],

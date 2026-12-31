@@ -43,9 +43,12 @@ export function offers() {
     check(kind, all, name, part?.description)
     checkFields(`The ${kind} “${name}”`, part, fields)
     if (typeof part.execute !== 'function') throw new Error(`The ${kind} “${name}” needs a function called execute`)
-    const inputs = 'parameters' in part && part.parameters || {}
-    if (typeof inputs !== 'object' || Array.isArray(inputs) || !Object.values(inputs).every(isText)) {
-      throw new Error(`Say in a sentence what goes into each input of “${name}”, such as parameters: { day: 'The day, such as 2027-01-15' }`)
+    if ('parameters' in part) {
+      const { parameters = {} } = part
+      if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters)
+        || !Object.entries(parameters).every(([key, description]) => isText(key) && isText(description))) {
+        throw new Error(`Give each input of “${name}” a name and a description, such as parameters: { day: 'The day, such as 2027-01-15' }`)
+      }
     }
     all.set(name, part)
   }
