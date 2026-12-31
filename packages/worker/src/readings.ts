@@ -13,6 +13,18 @@ type Term = Extract<Read, { term: string }>
 type Result = Extract<Read, { result: string }>
 export type SavedResult = { as: string; tab?: string; result: StepResult; body?: Uint8Array }
 
+// A longer page would fill the answers to every session that reads it.
+const longest = 25_000
+
+function isJSON(text: string) {
+  try {
+    JSON.parse(text)
+    return true
+  } catch {
+    return false
+  }
+}
+
 function fromResult(reading: Result, saved?: SavedResult): Selection {
   if (!saved || reading.as !== saved.as || (reading.tab ?? 'main') !== (saved.tab ?? 'main')) {
     return unread('There is no such step result for this person and tab.')
@@ -30,6 +42,10 @@ function fromResult(reading: Result, saved?: SavedResult): Selection {
     text = new TextDecoder('utf-8', { fatal: true }).decode(body)
   } catch {
     return unread('The reply is not UTF-8.')
+  }
+  // Such as the page that refuses a form
+  if (reading.pointer === undefined && !isJSON(text)) {
+    return text.length > longest ? unread('The reply is no JSON and has more than 25,000 characters.') : read(text)
   }
 
   let value: unknown

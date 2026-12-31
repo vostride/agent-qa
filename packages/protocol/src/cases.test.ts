@@ -339,6 +339,15 @@ test('check the path again after binding seed data and newly created keys', () =
   expect(() => attempt.read({ as: 'Kai', path: '/{print}', lines: true })).toThrow('single /')
 })
 
+test('a request sends the fields of a form by their names', () => {
+  const request = { as: 'Len', do: 'request', method: 'POST', path: '/photos/{photo}/prints', form: true, body: { ink: '{photo.name}', copies: 101 } } satisfies Step
+  expect(bindings({ values: recording.values, steps: [request] }, input.recipe.startData).step(request))
+    .toEqual({ ...request, path: '/photos/17/prints', body: { ink: 'Dunes {raw}', copies: 101 } })
+  for (const body of [undefined, null, 'copies=101', ['101'], { copies: null }, { copies: { black: '1' } }]) {
+    expect(Step.safeParse({ ...request, body }).error?.message).toContain('Give each field of the form')
+  }
+})
+
 test('each reading or check asks for one thing', () => {
   for (const change of [{ name: undefined }, { role: '' }, { in: {} }, { makes: { ...click.makes, test: 'yes' } }]) {
     expect(Step.safeParse({ ...click, ...change }).success).toBe(false)

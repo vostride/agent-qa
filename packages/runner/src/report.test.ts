@@ -546,6 +546,8 @@ test('the report hides literal passwords and keeps names for starting values', (
   expect(output).toContain('types “[private]” into textbox “Code”')
   expect(output).toContain('Use “Packing code” for {pin}')
   expect(output).toContain('sends POST /print {"password":"[private]","pin":"{pin}"}')
+  recording.steps[4] = { ...recording.steps[4], form: true }
+  expect(facts(run)).toContain('sends POST /print as a form {"password":"[private]","pin":"{pin}"}')
 })
 
 test('words and errors of several lines are printed as such', () => {

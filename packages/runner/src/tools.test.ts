@@ -320,6 +320,19 @@ test('a value from a visit cannot answer for the one that each attempt saves', a
   expect(options.assessCase).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ seen: undefined }))
 })
 
+test('the reply to a form belongs to its page, and the reply of the API does not', async () => {
+  await using options = await library()
+  await using tool = handleTool(options)
+  accepted(await call(tool, 'promises', { ...list, entries: [{ ...promise, surface: 'page' }] }))
+  const [order] = recording.steps as [Request]
+  const send = (form?: true) => call(tool, 'expect', { recording: {
+    ...recording, steps: [{ ...order, as: 'Paz', form, body: { copies: 101 } }],
+    readings: { reply: { as: 'Paz', result: 'sent', field: 'body' } }, checks: [{ id: 'reason', reading: 'reply', says: 'At most 5' }],
+  } })
+  expect(await send()).toMatchObject({ refused: expect.stringContaining('on the promised surface (page)') })
+  accepted(await send(true))
+})
+
 test('full replay keeps the notice after a click when the setup reading opened the page', async () => {
   await using options = await library()
   await using tool = handleTool(options)

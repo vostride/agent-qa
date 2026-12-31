@@ -32,7 +32,7 @@ function action(step: Step, path?: string) {
     case 'scroll': return `${person} scrolls to ${step.y} px`
     case 'press': return `${person} presses ${quote(step.key)}`
     case 'request': {
-      const body = step.body === undefined ? '' : ' ' + JSON.stringify(step.body)
+      const body = step.body === undefined ? '' : (step.form ? ' as a form ' : ' ') + JSON.stringify(step.body)
       return `${person} sends ${step.method} ${step.path}${body}`
     }
     case 'wait': {

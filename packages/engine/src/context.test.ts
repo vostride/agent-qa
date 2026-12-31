@@ -112,6 +112,21 @@ test('the request client sends JSON once, preserves bytes, and leaves redirects 
   expect((await client.open('/')).status).toBe(200)
 })
 
+test('the request client sends a form as the page of the app would', async () => {
+  const calls: unknown[] = []
+  await using site = await listen(async (_url, response, request) => {
+    const { origin, 'content-type': type } = request.headers
+    calls.push({ origin, type, body: await text(request) })
+    response.writeHead(422).end('<p role="alert">At most 5 copies.</p>')
+  })
+  const { origin } = new URL(site.url)
+  await using client = await person(browser, { address: site.url, proxy: site.url, signal })
+  const body = { title: 'Tide & sand', copies: 101, gift: true, note: '' }
+  expect(await client.request({ method: 'POST', path: '/order', form: true, body }))
+    .toEqual({ status: 422, body: Buffer.from('<p role="alert">At most 5 copies.</p>') })
+  expect(calls).toEqual([{ origin, type: 'application/x-www-form-urlencoded', body: 'title=Tide+%26+sand&copies=101&gift=true&note=' }])
+})
+
 // Adapted from agent-qa 0.3.16's row-text and values-in-the-tree browser tests.
 test('the full tree keeps enclosing headings, repeated controls, terms, rows, links and live values', async () => {
   await using site = await listen((_url, response) => response.end(`<!doctype html><main>

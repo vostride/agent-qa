@@ -318,11 +318,11 @@ export function decide(facts: Facts): Verdict {
       const needsReview = !proof.crash && !sameFailure && (e.writtenBy === 'session' || e.basis === 'idea' || check?.replaces)
       if (needsReview && !opinion.real) {
         const { announcement, explained, whole, reason } = opinion
+        if (explained && whole && !sameFailure) continue
         if (announcement?.proof?.sources && e.basis !== 'current' && !sameFailure) {
           exclusions.push({ says: e.says, sources: announcement.proof.sources, reason: announcement.because })
           continue
         }
-        if (explained && whole && !sameFailure) continue
         if (opinion.pending && !facts.stop) announce('checking', title)
         add(unresolved({ ...item, title },
           reason ?? 'The failure still needs independent confirmation.',

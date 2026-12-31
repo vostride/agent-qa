@@ -1,5 +1,5 @@
 import { setTimeout } from 'node:timers/promises'
-import { AppPath, type Step } from '@vostride/protocol/cases'
+import { AppPath, FormFields, type Step } from '@vostride/protocol/cases'
 import { chromium, type Browser, type BrowserContext, type Request as BrowserRequest } from 'playwright-core'
 import { activity, isWrite } from './activity.ts'
 import { readPage } from './look.ts'
@@ -15,7 +15,7 @@ type Settings = {
   javaScript?: boolean
   signal: AbortSignal
 }
-type Request = Pick<Extract<Step, { do: 'request' }>, 'method' | 'path' | 'body'>
+type Request = Pick<Extract<Step, { do: 'request' }>, 'method' | 'path' | 'body' | 'form'>
 type Failure =
   | { kind: 'response' | 'refused'; path: string; status: number; document?: true }
   | { kind: 'request'; path: string }
@@ -261,13 +261,15 @@ export async function person(browser: Browser, { address, proxy, signIn, javaScr
     await navigate(path, name, until)
     return look(name, until)
   }
-  async function request({ method, path, body }: Request) {
+  async function request({ method, path, body, form }: Request) {
     signal.throwIfAborted()
     const url = appURL(path, origin)
     try {
       await using response = await context.request.fetch(url, {
         method, signal, maxRedirects: 0,
-        ...(body === undefined ? {} : { data: Buffer.from(JSON.stringify(body)), headers: { 'Content-Type': 'application/json' } }),
+        // A browser names the origin of a form, and many apps refuse one without it.
+        ...(form ? { form: FormFields.parse(body), headers: { Origin: origin } }
+          : body !== undefined && { data: Buffer.from(JSON.stringify(body)), headers: { 'Content-Type': 'application/json' } }),
       })
       return { status: response.status(), body: await response.body() }
     } catch {

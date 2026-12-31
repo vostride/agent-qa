@@ -451,6 +451,19 @@ test.each([
   if (scope === 'less') expect(run.gaps[0]?.details).toBe(f.replacements![0]!.why)
 })
 
+test('a promise whose corrected check holds is not listed as left out', () => {
+  const f = empty()
+  const promise = { writtenBy: 'session', basis: 'existing' } as const
+  const look = add(f, 'broken', promise)()
+  add(f, 'works', promise, 'revised')
+  f.expectations.pop()
+  f.recordings[1]!.checks[0]!.replaces = 'date'
+  // A reader can quote the message even if the check was wrong.
+  f.validations = [{ ...look, word: 'explained', proof: { ...look.proof, sources: [{ from: 'message', words: 'Draft labels now omit the date.' }] } }]
+  f.replacements = [{ expectation: 'label', check: 'revised', answer: 'whole', why: 'The revised check uses the printed copy.' }]
+  expect(saved(f)).toMatchObject({ answer: 'works', cases: [{ check: 'revised' }], exclusions: [] })
+})
+
 test.each(['whole', 'less', undefined] as const)('an inconclusive control needs a complete replacement, review %s', scope => {
   const f = checked('works', { writtenBy: 'session' })
   f.cases[0] = {

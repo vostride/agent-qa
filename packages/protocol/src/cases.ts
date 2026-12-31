@@ -64,6 +64,8 @@ export const Read = z.union([
 ], choice('Select one term, role, set of lines, table, file or step result'))
 export type Read = z.infer<typeof Read>
 
+// What the form of a page sends for each of its names
+export const FormFields = z.record(name, z.union([z.string(), z.number(), z.boolean()]))
 const deciding = z.literal(true).optional()
 const action = { ...person, deciding, result: id.optional() }
 const dialog = z.enum(['accept', 'dismiss']).optional()
@@ -80,7 +82,9 @@ export const Step = z.discriminatedUnion('do', [
   z.strictObject({ ...target, do: z.literal('type'), text: z.string() }),
   z.strictObject({ ...target, do: z.literal('choose'), option: z.string() }),
   z.strictObject({ ...target, do: z.enum(['check', 'uncheck']) }),
-  z.strictObject({ ...action, do: z.literal('request'), method: Method, path: AppPath, body: z.json().optional() }),
+  z.strictObject({
+    ...action, do: z.literal('request'), method: Method, path: AppPath, body: z.json().optional(), form: z.literal(true).optional(),
+  }).refine(({ body, form }) => !form || FormFields.safeParse(body).success, 'Give each field of the form in body by its name'),
   z.strictObject({
     ...person, do: z.literal('wait'), is: z.string(), fail: z.string().optional(),
     reading: Read.optional(), row: name.optional(), column: name.optional(),

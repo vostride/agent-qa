@@ -151,7 +151,10 @@ function checkSubject(entry: SavedExpectation, recording: Recording, visit: Visi
   requireProof(steps.some(s => 'as' in s && s.as === entry.as && !quiet.has(s.do)) || effects.some(r => r.as === entry.as),
     'Try the promised action or read an effect as ' + entry.as + '.')
   const made = new Set(steps.flatMap(s => s.do === 'click' && s.as === entry.as && s.makes ? ['{' + s.makes.name + '}'] : []))
-  requireProof(effects.some(r => surface(r) === entry.surface || entry.surface === 'page' && 'file' in r && made.has(r.file)),
+  const forms = new Set(steps.flatMap(s => s.do === 'request' && s.form ? [s.result] : []))
+  // A page also shows the row of a file and the reply to its form.
+  const onPage = (r: Read) => 'file' in r && made.has(r.file) || 'result' in r && forms.has(r.result)
+  requireProof(effects.some(r => surface(r) === entry.surface || entry.surface === 'page' && onPage(r)),
     'Check an effect on the promised surface (' + entry.surface + ').')
   for (const check of checks) {
     if (check.given) continue

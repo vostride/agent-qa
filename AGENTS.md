@@ -109,6 +109,8 @@ The recording names the expectation. Write the steps in order, then name what to
 
 To check why a form was refused, read the reply in the same tab. For example, `{ "as": "visitor", "role": "listitem", "all": true }` reads every list item even when the form returns HTTP 409 or 422. Leave out `path`, which opens the address again.
 
+A browser can stop a value before the app sees it, such as a number above the maximum of a field. To check that the app refuses it too, send the fields of the form yourself, for example with `{ "as": "visitor", "do": "request", "method": "POST", "path": "/notes", "form": true, "body": { "copies": "101" }, "result": "sent" }`. Then `{ "as": "visitor", "result": "sent", "field": "body" }` reads the page that comes back, as text.
+
 For a table row, use the exact text of a cell that identifies just that row. For example, add `"in": { "record": "First note" }` to a step or reading. The same cell still works after another value in the row changes. If several rows match, add `"heading"` inside `"in"` to narrow the search or choose a different cell.
 
 Each attempt gets fresh data. To use a starting value, add `"values": { "note": { "startData": "First note" } }` to the recording. Then `/notes/{note}` opens `/notes/42` with the example above.

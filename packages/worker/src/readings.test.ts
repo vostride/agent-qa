@@ -487,3 +487,14 @@ test('reply projections retain numeric tokens, nested types, escaped keys and a 
     expect(select({ ...body, pointer: '/x' }, new Map([[result, { ...saved, body: bytes }]]))).toMatchObject(incomplete)
   }
 })
+
+test('a reply that is no JSON is read as its text', () => {
+  const body = { as: 'Ida', result: 'order', field: 'body' } satisfies Read
+  const reply = (text: string, reading: Read = body) =>
+    select(reading, new Map([['order', { as: 'Ida', result: { outcome: 'done', status: 422 }, body: Buffer.from(text) }]]))
+  const page = '<h1>Not ordered</h1>\n<p role="alert">At most 5 copies.</p>'
+  for (const text of [page, 'At most 5 copies.', 'title,copies\r\nTide,5\r\n', '']) expect(reply(text)).toEqual(value(text))
+  expect(reply('{"copies":5,"copies":6}')).toMatchObject(incomplete)
+  expect(reply(page, { ...body, pointer: '/copies' })).toMatchObject(incomplete)
+  expect(reply(page.repeat(500))).toEqual({ state: 'not read', reason: 'The reply is no JSON and has more than 25,000 characters.' })
+})
