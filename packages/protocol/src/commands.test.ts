@@ -50,6 +50,13 @@ test.each([
   ['a tab for the output', { readings: { ...baking.readings, printed: { ...printed, tab: 'second' } } }, 'readings.printed', 'tab: Leave it out'],
   ['another word for output', { readings: { ...baking.readings, printed: { ...printed, field: 'stdout' } } }, 'readings.printed', "'output'"],
   ['a misspelled result', { readings: { ...baking.readings, printed: { ...printed, result: 'ovne' } } }, 'readings.printed.result', 'No earlier result “ovne”. Use “oven”'],
+  ['a misspelled result on the command', { steps: [{ ...bake, result: 'ovne' }, shelf] }, 'steps[0].result', 'Write "result": "oven" on both'],
+  ['a misspelled result in the control', { control: { number: 1, step: { ...bake, result: 'ovne' } } }, 'control.step.result', 'Write "result": "oven" on both'],
+  ['one misspelled result for both the status and body', {
+    readings: { ...baking.readings, status: { as: 'visitor', result: 'shelf', field: 'status' } },
+    checks: [...baking.checks, { id: 'found', reading: 'status', equals: '200' }],
+    control: { number: 2, step: { ...shelf, result: 'shefl' } },
+  }, 'control.step.result', 'Write "result": "shelf" on both'],
   ['a command without the result', { steps: [{ ...bake, result: undefined }, shelf], control: undefined }, 'readings.printed.result', 'Add "result": "oven" to the step'],
   ['the status of a command', { readings: { ...baking.readings, printed: { ...printed, field: 'status' } } }, 'readings.printed.field', 'Read output'],
   ['the output of a request', { readings: { ...baking.readings, printed: { ...printed, result: 'shelf' } } }, 'readings.printed.field', 'Read status or body'],
@@ -58,7 +65,7 @@ test.each([
   ['an absence', { checks: [{ id: 'done', reading: 'printed', gone: true }] }, 'checks[0].gone', 'Use equals or says'],
   ['a number', { checks: [{ id: 'done', reading: 'printed', equals: '3', kind: 'number' }] }, 'checks[0].kind', 'Leave out kind'],
   ['a list of lines', { checks: [{ id: 'done', reading: 'printed', equals: ['Baked 3'] }] }, 'checks[0].equals', 'as one text'],
-  ['a control without the result', { control: { number: 1, step: { ...bake, result: undefined } } }, 'control.step', 'it comes from (readings.printed.result)'],
+  ['a control without the result', { control: { number: 1, step: { ...bake, result: undefined } } }, 'control.step.result', 'Write "result": "oven" on both'],
   ['a person in the control', { control: { number: 1, step: { ...bake, as: 'Ana' } } }, 'control.step', 'Leave out as'],
 ])('%s is named with its place and what to write instead', (_, changes, place, message) => {
   const found = problems(changes)
@@ -75,6 +82,6 @@ test('a step and what replaces it can both need the same correction', () => {
     control: { number: 1, step: { ...away, path: '/cakes' } },
   })
   expect(found).toContain('Open tab “counter” as visitor first\n  → at steps[0].tab')
-  expect(found).toContain('Open tab “counter” as visitor first (steps.0.tab)\n  → at control.step')
+  expect(found).toContain('Open tab “counter” as visitor first\n  → at control.step.tab')
   expect(found.match(/✖/g)).toHaveLength(2)
 })

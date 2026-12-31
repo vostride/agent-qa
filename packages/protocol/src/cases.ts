@@ -339,11 +339,15 @@ export function missingSignIn(recipe: Recipe, as: string) {
   if (as !== 'visitor' && !Object.hasOwn(recipe.people, as)) return `Add “${as}” and their sign-in path to recipe.people.`
 }
 
-function validateSequence(recording: Recording, tell: Report, recipe?: Recipe, names = declaredNames(recording)) {
+function validateSequence(
+  recording: Recording, tell: Report, recipe?: Recipe, names = declaredNames(recording), alternative = recording.control,
+) {
   const { steps, readings, people, checks } = recording
   const told = new Set<string>()
   const report: Report = (path, message, remedy) => {
-    told.add(path.join('.') + message)
+    const key = JSON.stringify([path, message])
+    if (told.has(key)) return
+    told.add(key)
     tell(path, message, remedy)
   }
   const tabs = new Map<string, Set<string>>()
@@ -367,6 +371,15 @@ function validateSequence(recording: Recording, tell: Report, recipe?: Recipe, n
     const { result, field } = read
     const source = results.get(result)
     if (!source) {
+      // Renaming a shared reading to match only this step would break the other one.
+      if (path[0] === 'readings' && alternative && 'step' in alternative && 'result' in alternative.step && alternative.step.result === result) {
+        const index = alternative.number - 1
+        const step = steps[index]
+        if (step && step.do === alternative.step.do) {
+          report(['steps', index, 'result'], 'Write "result": ' + JSON.stringify(result) + ' on both the step and its replacement')
+          return
+        }
+      }
       const others = results.entries().filter(([, step]) => sameTab(step, read) && fieldsOf(step.do).includes(field)).map(([name]) => '“' + name + '”').toArray()
       report([...path, 'result'], 'No earlier result “' + result + '”. ' +
         (others.length ? 'Use ' + others.join(' or ') : 'Add "result": "' + result + '" to the step it comes from'))
@@ -447,9 +460,9 @@ function validateSequence(recording: Recording, tell: Report, recipe?: Recipe, n
         }
         validateSequence(replaced, (at, message, remedy) => {
           // Outside of this step the recording has the same mistake without its control.
-          const own = at[0] === 'steps' && at[1] === control.number - 1
-          if (own || !told.has(at.join('.') + message)) report(['control', 'step'], message + ' (' + at.join('.') + ')', remedy)
-        }, recipe, names)
+          if (at[0] === 'steps' && at[1] === control.number - 1) report(['control', 'step', ...at.slice(2)], message, remedy)
+          else if (!told.has(JSON.stringify([at, message]))) report(['control', 'step'], message + ' (' + at.join('.') + ')', remedy)
+        }, recipe, names, { number: control.number, step: steps[control.number - 1]! })
       }
     }
   } catch (error) {
