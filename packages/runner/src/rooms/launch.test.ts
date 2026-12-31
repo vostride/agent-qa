@@ -1,24 +1,25 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtempDisposable, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtempDisposable, realpath, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
+import { docker, remove, withoutProxies } from './docker.ts'
 import { launch } from './launch.ts'
 
 const starts = `
 import { createServer } from 'node:http'
 createServer((_, answer) => answer.end('Notes')).listen(8080, '127.0.0.1', () => console.log('Notes are open'))`
 
-type Options = { environment?: Record<string, string>; seconds?: number; more?: (folder: string) => Promise<void> }
+type Options = { image?: string; environment?: Record<string, string>; seconds?: number; more?: (folder: string) => Promise<void> }
 
-async function start(code: string, { environment = {}, seconds = 60, more }: Options = {}) {
-  await using folder = await mkdtempDisposable(join(tmpdir(), 'vostride-'))
+async function start(code: string, { image = 'node:24', environment = {}, seconds = 60, more }: Options = {}) {
+  await using folder = await mkdtempDisposable(join(await realpath(tmpdir()), 'vostride-'))
   await writeFile(join(folder.path, 'server.mjs'), code)
   await more?.(folder.path)
   return await launch({
     folder: folder.path,
-    recipe: { image: 'node:24', start: ['node', 'server.mjs'], environment, ready: 'Notes are open', people: {}, startData: {} },
-    image: 'node:24',
+    recipe: { image, start: ['node', 'server.mjs'], environment, ready: 'Notes are open', people: {}, startData: {} },
+    image,
     run: folder.path,
     build: 'after',
     attempt: { id: 'a1', purpose: 'start' },
@@ -64,8 +65,11 @@ describe.concurrent('an app in its container', () => {
     await using app = await open(starts)
     const [{ HostConfig: limits, Config: config, Mounts: mounts }] = JSON.parse(app.docker('inspect', app.id))
     expect(limits).toMatchObject({ NetworkMode: 'none', Privileged: false, CapDrop: ['ALL'], SecurityOpt: ['no-new-privileges'], Memory: 512 * 1024 ** 2, NanoCpus: 1e9, PortBindings: {} })
-    expect({ mounts, user: config.User }).toEqual({ mounts: [], user: 'node' })
+    expect(config.User).toBe('node')
+    expect(mounts).toMatchObject([{ Type: 'volume', Destination: '/app' }])
     expect(app.inside('fetch("https://example.com").catch(({ cause }) => console.log(cause.code))')).toBe('EAI_AGAIN')
+    await app.close()
+    expect(await docker(['volume', 'ls', '--filter', `name=${mounts[0].Name}`, '--quiet'])).toBe('')
   })
 
   test('can change none of its own files, whoever they belong to on this computer', async () => {
@@ -84,6 +88,41 @@ describe.concurrent('an app in its container', () => {
     const change = (how: string) => app.inside(`try { fs.${how} } catch ({ code }) { console.log(code) }`)
     expect(change("writeFileSync('/app/server.mjs', '')")).toBe('EACCES')
     expect(change("rmSync('/app/pages/start.html')")).toBe('EACCES')
+  })
+
+  test.each(['/app', '/site'])('keeps files and permissions from the image’s %s out of the build', async (root) => {
+    await using cleanup = new AsyncDisposableStack()
+    const source = await docker([
+      'create', '--network', 'none', ...withoutProxies, 'node:24', 'sh', '-ec',
+      `mkdir -p ${root}/pages /other && touch ${root}/layout.mjs ${root}/pages/old.html /other/keep && chown -R node:node ${root}` +
+        (root === '/app' ? '' : ' && ln -s /site /app && mkdir /root/cache && chmod 700 /root'),
+    ])
+    cleanup.defer(() => remove(source))
+    await docker(['start', '--attach', source])
+    // Docker keeps each path as it is written here and mounts it from the root.
+    const volumes = root === '/app' ? ['/app/', '/app/pages'] : ['/site/pages/', 'other', '/root/cache/']
+    const image = await docker(['commit', '--change', 'VOLUME ' + JSON.stringify(volumes), source])
+    cleanup.defer(async () => { await docker(['image', 'rm', image]) })
+
+    await using app = await open(starts, {
+      image,
+      async more(folder) {
+        await mkdir(join(folder, 'pages'))
+        await writeFile(join(folder, 'pages/new.html'), 'Notes')
+        await symlink('layout.mjs', join(folder, 'current'))
+      },
+    })
+    expect(app.inside("console.log(fs.readlinkSync('current'), fs.existsSync('current'))")).toBe('layout.mjs false')
+    expect(app.inside("console.log(fs.existsSync('/other/keep'))")).toBe('true')
+    expect(app.inside("console.log(fs.readdirSync('pages').join(), fs.readFileSync('pages/new.html', 'utf8'))")).toBe('new.html Notes')
+    for (const file of ['server.mjs', 'pages/new.html']) {
+      expect(app.inside(`try { fs.unlinkSync('${file}') } catch ({ code }) { console.log(code) }`)).toBe('EACCES')
+    }
+    const missing = await stopOf(`import './layout.mjs'\n${starts}`, { image, more: folder => mkdir(join(folder, 'pages')) })
+    expect(missing).toMatchObject({ stage: 'start', cause: 'app', exitCode: 1 })
+    const conflict = { stage: 'create', cause: 'volume', lastLines: [expect.stringContaining('/app/pages')] }
+    expect(await stopOf(starts, { image })).toMatchObject(conflict)
+    expect(await stopOf(starts, { image, more: folder => symlink('.', join(folder, 'pages')) })).toMatchObject(conflict)
   })
 
   test('is asked for its start page, also when it listens only after it says so', async () => {

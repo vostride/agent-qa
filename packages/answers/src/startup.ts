@@ -29,6 +29,11 @@ const trouble: Partial<Record<Cause, Open>> = {
     details: 'It runs, but it never printed the line that stands under “ready”.',
     remedy: 'name a line that both builds print, and run this again',
   },
+  volume: {
+    reason: 'does not fit',
+    details: 'A volume in the image would change the contents of the build.',
+    remedy: 'use an image without that volume, and run this again',
+  },
 }
 
 function describe({ stage, exitCode, status }: Stop) {

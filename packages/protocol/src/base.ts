@@ -45,7 +45,7 @@ export const Attempt = z.strictObject({
 export type Attempt = z.infer<typeof Attempt>
 
 // Only “app” can count against a build. Everything else is trouble around it
-export const Cause = z.enum(['app', 'dependency', 'disk', 'docker', 'memory', 'network', 'permission', 'recipe'])
+export const Cause = z.enum(['app', 'dependency', 'disk', 'docker', 'memory', 'network', 'permission', 'recipe', 'volume'])
 export type Cause = z.infer<typeof Cause>
 
 export const Stop = z.strictObject({

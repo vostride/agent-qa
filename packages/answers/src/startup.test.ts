@@ -26,6 +26,7 @@ test.each([
   ['the same the other way round', played(['-', 'docker'], ['-', 'app']), { answer: 'could not check', reason: 'does not start', restsOn: ['s2', 's4'] }],
   ['the new one wants the internet twice', played(['-', 'network'], ['-', 'network']), { answer: 'could not check', reason: 'needs internet' }],
   ['the new one prints another line twice', played(['-', 'recipe'], ['-', 'recipe']), { answer: 'could not check', reason: 'does not fit' }],
+  ['a volume would add a folder', played(['-', 'volume'], ['-', 'volume']), { answer: 'could not check', reason: 'does not fit', remedy: 'use an image without that volume, and run this again' }],
   ['the old one fails', played(['app', '-']), { answer: 'could not check', reason: 'does not start', restsOn: ['s1'] }],
   ['both fail', played(['app', 'app']), { answer: 'could not check', reason: 'does not start', restsOn: ['s1', 's2'] }],
   ['the old one fails the second time', played(['-', 'app'], ['app', 'app']), { answer: 'could not check', reason: 'does not start', restsOn: ['s3', 's2', 's4'] }],
@@ -47,7 +48,7 @@ test.each([
   else expect(startup(probes).result).toBeUndefined()
 })
 
-test.each(['dependency', 'disk', 'docker', 'memory', 'network', 'permission', 'recipe'] as const)('%s is never a bug of the app', (cause) => {
+test.each(['dependency', 'disk', 'docker', 'memory', 'network', 'permission', 'recipe', 'volume'] as const)('%s is never a bug of the app', (cause) => {
   expect(startup(played(['-', cause], ['-', cause])).result?.answer).toBe('could not check')
   expect(startup(played([cause, 'app'])).result?.answer).toBe('could not check')
 })

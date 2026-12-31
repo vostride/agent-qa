@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { posix } from 'node:path'
 import type { Readable } from 'node:stream'
 import { text } from 'node:stream/consumers'
 import { pipeline } from 'node:stream/promises'
@@ -99,8 +100,26 @@ export async function checkDocker(signal: AbortSignal) {
   }
 }
 
+// Resolve the tag for each run. Only the image ID is safe to reuse across launches.
+export type Image = { id: string; volumes: string[]; locations?: Promise<string[]> }
+const images = new Map<string, Image>()
+
+async function inspectImage(name: string, signal: AbortSignal): Promise<Image> {
+  // Docker omits Volumes when an image declares none.
+  const format = '[{{json .Id}},{{json (index .Config "Volumes")}}]'
+  const [id, declared]: [string, object | null] = JSON.parse(await docker(['image', 'inspect', '--format', format, name], { signal }))
+  // An image can say /app/ or data. Docker mounts these at /app and /data.
+  const image = { id, volumes: Object.keys(declared ?? {}).map(path => posix.resolve('/', path)) }
+  images.set(id, image)
+  return image
+}
+
+export async function imageInfo(image: string, signal: AbortSignal) {
+  return images.get(image) ?? await inspectImage(image, signal)
+}
+
 export async function findImage(name: string, signal: AbortSignal, say: (line: string) => void) {
-  const find = () => docker(['image', 'inspect', '--format', '{{.Id}}', name], { signal })
+  const find = async () => (await inspectImage(name, signal)).id
   try {
     return await find()
   } catch {

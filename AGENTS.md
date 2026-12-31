@@ -67,6 +67,8 @@ A build has one minute to print the `ready` text. Then vostride requests `/` and
 
 Each build runs in a container of its own, without internet and without access to your computer. Its folder has to hold everything that it needs, with packages installed for Linux. It can't write into that folder, only into `{data}` and `/tmp`.
 
+In the container, `/app` holds only the files of the build. If the image declares a volume below `/app`, such as `/app/public`, that directory must exist in both builds with no symbolic links in its path. Otherwise use an image without that volume.
+
 ## What Claude gets
 
 vostride runs `claude` from your `PATH` with your sign-in, using Opus 5.6 at medium effort. A run takes several sessions, and they count towards the usage of your account.

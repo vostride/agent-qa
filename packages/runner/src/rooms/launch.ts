@@ -1,13 +1,16 @@
 import { once } from 'node:events'
+import { posix } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import type { Attempt, Build, Cause, Recipe, Stop } from '@vostride/protocol/base'
 import type { Seed } from '@vostride/protocol/facts'
 import { elapsedMs } from '../clock.ts'
 import { plain, redact } from '../plain.ts'
+import { directory } from '../store/files.ts'
 import { restore, saveSeed, type Data } from './data.ts'
-import { copyAsRoot, docker, DockerError, remove, spawnDocker, withoutProxies } from './docker.ts'
+import { copyAsRoot, docker, DockerError, imageInfo, remove, spawnDocker, withoutProxies, type Image } from './docker.ts'
 import { ownership } from './owner.ts'
 
+const workdir = '/app'
 const isolation = [
   ['--init'],
   ['--network', 'none'],
@@ -17,6 +20,57 @@ const isolation = [
   ['--memory', '512m'],
   ['--cpus', '1'],
 ].flat()
+
+// --mount reads CSV. A comma in an image's path must not introduce another option.
+const emptyVolume = (path: string) => ['--mount', `type=volume,volume-nocopy,"dst=${path.replaceAll('"', '""')}"`]
+const inBuild = (path: string) => path === workdir || path.startsWith(workdir + '/')
+
+// An image can link /app to /site and declare /site/pages. Linux lists the real
+// mount points, even for unrelated volumes the app cannot enter, like /root/cache.
+const resolveVolumes = String.raw`
+  const fs = require('node:fs')
+  const mounted = new Set(fs.readFileSync('/proc/self/mountinfo', 'utf8').trimEnd().split('\n')
+    .map(line => line.split(' ')[4].replace(/\\([0-7]{3})/g, (_, digits) => String.fromCharCode(parseInt(digits, 8)))))
+  for (const path of process.argv.slice(1)) process.stdout.write((mounted.has(path) ? path : fs.realpathSync(path)) + '\0')`
+
+// Resolve once in isolation, before copying any build or passing its environment.
+async function volumeLocations(image: Image, options: string[], signal: AbortSignal) {
+  if (image.volumes.every(inBuild)) return image.volumes
+  const id = `vostride-${crypto.randomUUID()}`
+  try {
+    await docker([
+      'create', '--name', id, ...options, ...emptyVolume(workdir), '--entrypoint', 'node', '--env', 'NODE_OPTIONS=',
+      image.id, '--eval', resolveVolumes, '--', workdir, ...image.volumes,
+    ])
+    const output = await docker(['start', '--attach', id], { signal })
+    const [root, ...paths] = output.split('\0')
+    if (!root?.startsWith('/') || paths.pop() !== '' || paths.length !== image.volumes.length || !paths.every(posix.isAbsolute)) {
+      throw new DockerError('Could not find where the image mounts its volumes.')
+    }
+    return paths.map(path => path === root || path.startsWith(root + '/') ? posix.join(workdir, posix.relative(root, path)) : '')
+  } finally {
+    await remove(id)
+  }
+}
+
+// Docker would fill each volume from the image, even one mounted inside an empty /app.
+// Start with root-owned, empty volumes. They go away with the container.
+async function buildMounts(image: Image, folder: string, options: string[], signal: AbortSignal) {
+  // Both builds start together.
+  const locations = await (image.locations ??= volumeLocations(image, options, signal))
+  const folders = new Set([workdir])
+  for (const [index, path] of locations.entries()) {
+    if (!inBuild(path)) continue
+    // Even an empty mount would supply a missing folder or cover a link.
+    try {
+      await directory(posix.join(folder, posix.relative(workdir, path)))
+    } catch {
+      return { conflict: path }
+    }
+    folders.add(image.volumes[index]!)
+  }
+  return [...folders].flatMap(emptyVolume)
+}
 
 const longestLine = 2000
 const keptLines = 20
@@ -250,17 +304,25 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
   }
 
   try {
-    const labels = await ownership(signal)
+    const [labels, info] = await Promise.all([ownership(signal), imageInfo(image, signal)])
+    const options = [
+      '--label', `vostride.run=${run}`, '--label', `vostride.attempt=${attempt.id}`, '--pull', 'never',
+      ...labels, ...isolation, '--workdir', workdir, ...withoutProxies,
+    ]
+    const mounts = await buildMounts(info, folder, options, signal)
     signal.throwIfAborted()
+    if ('conflict' in mounts) {
+      keep(`The volume at ${mounts.conflict} needs an existing directory with no symbolic links in its path.`)
+      return await stopped('create', 'volume')
+    }
     // Without the signal: Docker would still create it, and nobody would be left to remove it
     await docker([
-      ['create', '--name', id, '--label', `vostride.run=${run}`, '--label', `vostride.attempt=${attempt.id}`, '--pull', 'never'],
-      [...labels, ...isolation, '--workdir', '/app', '--entrypoint', '', ...withoutProxies],
+      ['create', '--name', id, ...options, ...mounts, '--entrypoint', ''],
       Object.entries(environment).flatMap(([name, value]) => ['--env', `${name}=${value}`]),
-      [image, ...command],
+      [info.id, ...command],
     ].flat())
     signal.throwIfAborted()
-    await copyAsRoot(folder, `${id}:/app`, signal)
+    await copyAsRoot(folder, `${id}:${workdir}`, signal)
     if (data) {
       try {
         await restore(data, id, run, signal)
