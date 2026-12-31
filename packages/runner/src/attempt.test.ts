@@ -31,6 +31,7 @@ if (edition === 'after' && readFileSync(file, 'utf8') === 'Pending') { console.e
 let answering = true
 let explained = false
 let closed = false
+let lived = 0
 createServer((request, response) => {
   const { url, socket } = request
   const buyer = request.headers.cookie ?? 'guest'
@@ -51,6 +52,13 @@ createServer((request, response) => {
     return response.on('close', () => clearTimeout(timer))
   }
   if (url === '/late-rates') return setTimeout(() => { console.error('ENOTFOUND'); response.end('Cached rate') }, 1500)
+  // Done just as its page is left. Asked again, it is a little faster and goes on without the browser.
+  if (url === '/almost') {
+    const began = Date.now()
+    const answer = () => { console.error('ENOTFOUND'); response.end('Cached rate') }
+    if (lived) return setTimeout(answer, lived * 0.9)
+    return response.on('close', () => { lived = Math.max(lived, Date.now() - began); answer() })
+  }
   if (url === '/cached') {
     console.error('ENOTFOUND')
     return setTimeout(() => response.end('Cached rate'), 650)
@@ -367,10 +375,14 @@ test('a network warning stays with its request when that was cut off or began be
 
 test('a poll that the app finishes after its page was left does not change the reason for a 503', { timeout: 120_000 }, async () => {
   await using shared = await setup()
-  const leave = (path: string) =>
-    play({ ...shared, ...first, recording: check([{ ...open, path: '/live/rates+/late-rates' }, { ...open, path }]) })
-  const [closed, paused] = await Promise.all([leave('/closed'), leave('/paused')])
-  expect(closed.trace.failures).toMatchObject([{ kind: 'response', step: 2, place: '/closed', status: 503 }])
+  const leave = (polls: string, path: string) =>
+    play({ ...shared, ...first, recording: check([{ ...open, path: '/live' + polls }, { ...open, path }]) })
+  const [closed, almost, paused] = await Promise.all([
+    leave('/rates+/late-rates', '/closed'), leave('/almost', '/closed'), leave('/rates+/late-rates', '/paused'),
+  ])
+  for (const { trace } of [closed, almost]) {
+    expect(trace.failures).toMatchObject([{ kind: 'response', step: 2, place: '/closed', status: 503 }])
+  }
   expect(paused.trace.failures).toMatchObject([{ kind: 'network', step: 2, place: '/paused' }])
 })
 

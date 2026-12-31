@@ -190,7 +190,7 @@ export async function connectPeople({ id, address, people, signal }: Options) {
   }
 
   // Sends the same bytes again, only after shutOut. The first answer decides what an attempt has seen, never this one
-  async function askAgain(list: Exchange[], seconds: number, heard?: () => boolean) {
+  async function askAgain(list: Exchange[], seconds: number, heard?: () => boolean, share = 1) {
     const limit = AbortSignal.any([signal, AbortSignal.timeout(seconds * 1000)])
     const statuses = await Promise.all(list.map(async ({ bytes, streaming, started, ended, status: original }) => {
       const connection = await tunnel?.connect()
@@ -200,8 +200,8 @@ export async function connectPeople({ id, address, people, signal }: Options) {
       try {
         await using answers = on(connection, 'data', { close: ['close', 'end'], signal: limit, highWaterMark: 1 })
         if (!original && ended !== undefined) {
-          // Cancel as soon as the warnings are accounted for, or when the browser did.
-          const until = elapsedMs() + (ended - started)
+          // Cancel as soon as the warnings are accounted for, or after this share of the time the browser waited.
+          const until = elapsedMs() + (ended - started) * share
           while (heard && !heard()) {
             const left = until - elapsedMs()
             if (left <= 0) break

@@ -32,13 +32,16 @@ async function printedByOthers(app: App, people: People, path: string, status: n
   app.beginAction()
   const [alone] = await people.askAgain([failed], 15)
   if (alone !== status || (await app.health(false)).cause !== 'app') return false
-  app.beginAction()
   const explained = () => app.warnings(cause) >= warnings
   const others = all.filter(e => e !== failed)
-  const replies = await people.askAgain(others, 5, explained)
-  // A poll that finished only on replay may have added a warning the failed request no longer prints.
-  if (others.some((e, i) => !e.status && replies[i])) return false
-  return (await app.health(false)).cause === cause && explained()
+  // A poll that the browser cut off can finish this time and add a warning that the failed request no longer prints.
+  // Then leave after half the time. An app that goes on without the browser still prints its warning.
+  for (const share of [1, 0.5]) {
+    app.beginAction()
+    const replies = await people.askAgain(others, 5, explained, share)
+    if (others.every((e, i) => e.status || !replies[i])) return (await app.health(false)).cause === cause && explained()
+  }
+  return false
 }
 
 export async function diagnose(app: App, people: People, evidence: Evidence): Promise<Failure | undefined> {
