@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtempDisposable, realpath, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, test } from 'vitest'
+import { setTimeout } from 'node:timers/promises'
+import { describe, expect, onTestFinished, test, vi } from 'vitest'
 import { docker, remove, withoutProxies } from './docker.ts'
 import { launch } from './launch.ts'
 
@@ -10,9 +12,9 @@ const starts = `
 import { createServer } from 'node:http'
 createServer((_, answer) => answer.end('Notes')).listen(8080, '127.0.0.1', () => console.log('Notes are open'))`
 
-type Options = { image?: string; environment?: Record<string, string>; seconds?: number; more?: (folder: string) => Promise<void> }
+type Options = { image?: string; environment?: Record<string, string>; seconds?: number; signal?: AbortSignal; more?: (folder: string) => Promise<void> }
 
-async function start(code: string, { image = 'node:24', environment = {}, seconds = 60, more }: Options = {}) {
+async function start(code: string, { image = 'node:24', environment = {}, seconds = 60, signal = new AbortController().signal, more }: Options = {}) {
   await using folder = await mkdtempDisposable(join(await realpath(tmpdir()), 'vostride-'))
   await writeFile(join(folder.path, 'server.mjs'), code)
   await more?.(folder.path)
@@ -23,7 +25,7 @@ async function start(code: string, { image = 'node:24', environment = {}, second
     run: folder.path,
     build: 'after',
     attempt: { id: 'a1', purpose: 'start' },
-    signal: new AbortController().signal,
+    signal,
     seconds,
   })
 }
@@ -58,6 +60,23 @@ test('an app gets the variables of its recipe and no others, whatever the settin
   } finally {
     for (const [name, value] of Object.entries(mine)) value === undefined ? delete process.env[name] : (process.env[name] = value)
   }
+})
+
+test('an app that Docker never started is not to blame when the run is stopped', async () => {
+  await using folder = await mkdtempDisposable(join(tmpdir(), 'vostride-'))
+  const real = execFileSync('sh', ['-c', 'command -v docker'], { encoding: 'utf8' }).trim()
+  // The client that should start the app and follow it is stuck
+  const stuck = `[ "$1" = start ] && exec sleep 600\n[ "$1" = inspect ] && ${real} "$@" && exec touch "$0.inspected"`
+  await writeFile(join(folder.path, 'docker'), `#!/bin/sh\n${stuck}\nexec ${real} "$@"\n`, { mode: 0o755 })
+  vi.stubEnv('PATH', `${folder.path}:${process.env.PATH}`)
+  onTestFinished(() => { vi.unstubAllEnvs() })
+
+  const run = new AbortController()
+  const stopped = expect(start(starts, { seconds: 1, signal: run.signal })).rejects.toThrow('Stopped')
+  await expect.poll(() => existsSync(join(folder.path, 'docker.inspected')), { timeout: 50_000 }).toBe(true)
+  await setTimeout(200)
+  run.abort(new Error('Stopped'))
+  await stopped
 })
 
 describe.concurrent('an app in its container', () => {

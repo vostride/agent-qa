@@ -225,13 +225,13 @@ describe.concurrent('pnpm verify', () => {
     expect(probes[1]!.stop!.lastLines).toEqual(['Error response from daemon: too busy'])
   })
 
-  test('cleanup waits for a container removal already in progress', async () => {
+  test.each([
+    ['another removal is in progress', 'echo "Error response from daemon: removal of container $4 is already in progress" >&2; exit 1'],
+    ['a second SIGHUP from the terminal ends docker', 'kill -HUP $$'],
+  ])('cleanup removes the containers even if %s', async (_when, first) => {
     await using folder = await notes(ends, ends)
     const env = await dockerThat(folder.path, `case "$1 $4" in
-      "rm vostride-"*) if mkdir "$0.$4" 2> /dev/null; then
-        echo "Error response from daemon: removal of container $4 is already in progress" >&2
-        exit 1
-      fi;;
+      "rm vostride-"*) if mkdir "$0.$4" 2> /dev/null; then ${first}; fi;;
     esac`)
     const { problems, exitCode } = await command(folder.path, env).ended
     expect(exitCode).toBe(2)

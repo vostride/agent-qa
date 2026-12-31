@@ -35,14 +35,14 @@ async function run(command: string, args: string[], { signal, seconds = 60, inpu
   const until = signal ? AbortSignal.any([signal, limit]) : limit
   const child = start(command, args, until, !!input)
   try {
-    const [output, problem, [exitCode], [sent]] = await Promise.all([
+    const [output, problem, [exitCode, killedBy], [sent]] = await Promise.all([
       receive ? receive(child.stdout) : text(child.stdout),
       text(child.stderr),
       once(child, 'close'),
       Promise.allSettled([input && pipeline(input, child.stdin, { signal: until })]),
     ])
     // If Docker stopped reading, only Docker says why
-    if (exitCode !== 0) throw new DockerError(problem.trim() || `${command} ${args[0]} ended with exit code ${exitCode}`)
+    if (exitCode !== 0) throw new DockerError(problem.trim() || `${command} ${args[0]} ended with ${killedBy ?? 'exit code ' + exitCode}`)
     if (sent.status === 'rejected') throw sent.reason
     return output ? output.trim() : ''
   } catch (error) {
@@ -77,8 +77,11 @@ export async function remove(container: string) {
       await docker(['rm', '--force', '--volumes', container], { signal })
       return
     } catch (error) {
-      // Two runs can find the same abandoned container. With --force, removal succeeds once it is gone.
-      if (!(error instanceof DockerError) || !error.message.endsWith(`removal of container ${container} is already in progress`)) break
+      // A terminal that closes sends SIGHUP more than once. One can still end docker before it has a group of its own.
+      // Two runs can also find the same abandoned container. With --force, removal succeeds once it is gone.
+      const again = error instanceof DockerError &&
+        (error.message.startsWith('docker rm ended with SIG') || error.message.endsWith(`removal of container ${container} is already in progress`))
+      if (!again) break
       await setTimeout(100)
     }
   }
