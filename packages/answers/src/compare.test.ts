@@ -279,6 +279,23 @@ test('without a known type only the exact text is checked and the result says so
   expect(compare({ ...check, equals: '5' }, read('5.00')).result).toBe('fail')
 })
 
+test('differing rows show their types, but no number looks different only because its type is unknown', () => {
+  const [seven, three, two] = ['7', '3', '2'].map(digits => JSON.rawJSON(digits))
+  const row = { id: '7', left: '3', sold: 'true' }
+  const rows = (value: string, old: string, equals = [row]) => compare({ ...check, equals }, read(value), before(old)).rows
+  const typed = { missing: [{ id: seven, left: three, sold: true }], tooMuch: [{ id: seven, left: two, sold: true }] }
+  const wrong = '[{"id":7,"left":2,"sold":true}]'
+  expect(rows(wrong, '[{"id":7,"left":3,"sold":true}]')).toEqual(typed)
+  const mixed = '[{"id":7,"left":3,"sold":true},{"id":null,"left":3,"sold":true}]'
+  expect(rows(wrong, mixed)).toEqual(typed)
+  // The old build lacks the list, a row or a field of it.
+  const none = '"No such page"'
+  expect(rows('[{"id":7,"left":3,"sold":true},{"id":7,"left":2,"sold":true}]', none)).toEqual({ ...typed, missing: [] })
+  expect(rows(wrong, none)).toBeUndefined()
+  expect(rows('[{"id":7,"left":2,"sold":true},{"id":8,"left":3,"sold":true}]', mixed, [row, { ...row, id: '8' }])).toBeUndefined()
+  expect(rows('[{"id":"7","left":3,"sold":true}]', '[{"id":7}]')).toEqual({ missing: [{ ...row, id: seven }], tooMuch: [row] })
+})
+
 test('only a matching original reading can supply a missing type', () => {
   const wanted = { ...check, equals: 'true' }
   const old = before('true')

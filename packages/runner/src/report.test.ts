@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import type { Expected } from '@vostride/protocol/cases'
 import { parseRun, type Progress, type Run, type Violation } from '@vostride/protocol/facts'
 import { exitCode, progress, render } from './report.ts'
 
@@ -86,6 +87,23 @@ function fixed() {
     failing: { folder: 'builds/failing/' + hash, hash },
   }]
   return run
+}
+
+// Bo asks an API that spreads its reply over many lines.
+function reply(check: { equals: Expected, inOrder?: boolean }, old: unknown, found: unknown, pointer?: string) {
+  const run = packing()
+  const recording = run.recordings[0]!
+  recording.steps = [{ as: 'Bo', do: 'request', method: 'GET', path: '/orders', result: 'order' }]
+  recording.readings = { list: { as: 'Bo', result: 'order', field: 'body', pointer } }
+  recording.checks = [{ id: 'packets', reading: 'list', ...check }]
+  for (const attempt of run.attempts) attempt.steps = [{ number: 1, result: { outcome: 'done' } }]
+  for (const reading of run.readings) {
+    reading.kept = []
+    if (reading.state === 'read') reading.value = JSON.stringify(reading.build === 'before' ? old : found, null, 2)
+  }
+  const item = run.cases[0]!
+  delete item.picture
+  return { run, item }
 }
 
 function pale(run: Run, severity: 'warnings' | 'errors') {
@@ -196,8 +214,18 @@ test('a bug that the fix has left is not shown as gone', () => {
   const run = packing()
   run.id = '8'
   run.earlier = 'runs/7'
-  run.cases[0]!.previous = { run: '7', answer: 'broken', actual: [] }
+  const item = run.cases[0]!
+  item.previous = { run: '7', answer: 'broken', actual: [] }
   expect(facts(run)).toContain('        In run 7 it was 0 of 3, now 1 of 3\n')
+  item.previous.actual = packets.slice(1, 2)
+  expect(facts(run)).toContain('        In run 7 it was 1 of 3, now 1 of 3\n')
+
+  const more = [...packets, ['Dill', '1']]
+  for (const reading of run.readings) if (reading.state === 'read' && reading.build === 'after') reading.value = JSON.stringify(more)
+  item.missing = []
+  item.tooMuch = more.slice(3)
+  item.previous.actual = more
+  expect(facts(run)).toContain('        In run 7 it was 4 rows, now 4 rows\n')
 })
 
 test('a new regression has no repair summary for the earlier success', () => {
@@ -270,15 +298,19 @@ test('one warning names everyone who saw the same problem and keeps their pictur
   const run = fixed()
   const price = { rule: 'color-contrast', text: 'Reduced', target: ['.price'], actual: 2, required: 4.5 }
   const label = { ...price, text: 'Last bag', target: ['.stock'] }
-  function visit(as: string, path: string, violations: Violation[]) {
-    const before = 'old' + as
-    const scan = 'new' + as
-    const picture = `files/${as}/page.png`
+  const icon = (place: number) => ({ rule: 'button-name', text: '', target: [`button:nth-child(${place})`] })
+  // Who can add something sees one more section above the same text.
+  const lower = (node: Violation): Violation =>
+    ({ ...node, target: ['section:nth-child(3) > ' + node.target[0]], ancestry: 'html > body > main > section:nth-of-type(2) > p' })
+  function visit(as: string, path: string, violations: Violation[], id = as) {
+    const before = 'old' + id
+    const scan = 'new' + id
+    const picture = `files/${id}/page.png`
     run.files.push({ path: picture, hash })
     for (const build of ['before', 'after'] as const) {
       const old = build === 'before'
       run.attempts.push({
-        id: old ? before : as, build, purpose: 'look', readings: [],
+        id: old ? before : id, build, purpose: 'look', readings: [],
         steps: [{ number: 1, step: { do: 'open', as, path }, result: {
           outcome: 'done', kept: old ? [] : ['page.png'],
           scan: { as, path, id: old ? before : scan, state: 'complete', violations: old ? [] : violations },
@@ -287,16 +319,18 @@ test('one warning names everyone who saw the same problem and keeps their pictur
     }
     for (const violation of violations.keys()) run.warnings.push({ scan, violation, before, picture })
   }
-  visit('Ivy', '/shop', [price, label])
-  visit('Bo', '/shop', [label, price])
+  visit('Ivy', '/shop', [price, label, icon(1)])
+  visit('Bo', '/shop', [...[label, price].map(lower), icon(2)])
   visit('Ali', '/shop', [price, { ...label, actual: 3 }])
   visit('Max', '/sale', [price, price])
+  visit('Max', '/sale', [lower(price)], 'later')
   const output = facts(run)
-  expect(output.match(/^warning /gm)).toHaveLength(5)
+  expect(output.match(/^warning /gm)).toHaveLength(8)
   expect(output).toContain('Page       /shop, as Ivy, Bo, Ali')
   expect(output).toContain('Page       /shop, as Ivy, Bo\n')
   expect(output).toContain('Contrast   3, it should be 4.5\n        Page       /shop, as Ali')
-  expect(output.match(/Page +\/sale, as Max/g)).toHaveLength(2)
+  expect(output.match(/Page +\/sale, as Max/g)).toHaveLength(3)
+  for (const place of [1, 2]) expect(output).toContain(`button-name — button:nth-child(${place})\n`)
   for (const { picture } of run.warnings) expect(output).toContain('runs/8/' + picture)
 
   run.answer = 'broken'
@@ -372,23 +406,12 @@ test('the old value distinguishes a numeric result from a retry returning text',
 })
 
 test.each([undefined, '/packets'])('an API list shows counts and only the differing rows (pointer %s)', pointer => {
-  const run = packing()
-  const recording = run.recordings[0]!
   const same = { herb: 'Mint', size: 'large' }
   const missing = { herb: 'Basil', size: 'small' }
   const extra = { herb: 'Dill', size: 'large' }
   const wanted = [same, missing]
   const found = [same, extra, extra]
-  recording.steps = [{ as: 'Bo', do: 'request', method: 'GET', path: '/orders', result: 'order' }]
-  recording.readings = { list: { as: 'Bo', result: 'order', field: 'body', pointer } }
-  recording.checks = [{ id: 'packets', reading: 'list', equals: wanted }]
-  for (const attempt of run.attempts) attempt.steps = [{ number: 1, result: { outcome: 'done' } }]
-  for (const reading of run.readings) {
-    reading.kept = []
-    if (reading.state === 'read') reading.value = JSON.stringify(reading.build === 'before' ? wanted : found, null, 2)
-  }
-  const item = run.cases[0]!
-  delete item.picture
+  const { run, item } = reply({ equals: wanted }, wanted, found, pointer)
   item.missing = [missing]
   item.tooMuch = [extra, extra]
   const output = facts(run)
@@ -405,7 +428,35 @@ test.each([undefined, '/packets'])('an API list shows counts and only the differ
   item.previous = { run: '7', answer: 'broken', actual: [extra] }
   expect(facts(run)).toContain('In run 7 it was 0 of 2, now 1 of 2')
   item.previous.actual = found
-  expect(facts(run)).toContain('In run 7 it was 3 rows, now 3 rows')
+  expect(facts(run)).toContain('In run 7 it was 1 of 2, now 1 of 2')
+})
+
+test('an API list in the wrong order takes one line, also after the fix', () => {
+  const orders = [{ id: 12, herb: 'Mint' }, { id: 11, herb: 'Basil' }]
+  const equals = [{ id: '12', herb: 'Mint' }, { id: '11', herb: 'Basil' }]
+  const [right, wrong] = ['[{"id":12,"herb":"Mint"},{"id":11,"herb":"Basil"}]', '[{"id":11,"herb":"Basil"},{"id":12,"herb":"Mint"}]']
+  const { run, item } = reply({ equals, inOrder: true }, orders, orders.toReversed())
+  item.missing = []
+  const output = facts(run)
+  expect(output).toContain(`        Expected   ${right}\n        Found      ${wrong}\n        Promised `)
+  expect(output).toContain(`        Old build  ${right}\n\n`)
+
+  const { run: repaired } = reply({ equals, inOrder: true }, orders, orders)
+  Object.assign(repaired, { id: '8', earlier: 'runs/7', answer: 'works' })
+  repaired.cases = [{
+    ...subject, answer: 'works', restsOn: ['r1'], failing: { folder: 'builds/failing/' + hash, hash },
+    previous: { run: '7', answer: 'broken', actual: orders.toReversed() },
+  }]
+  expect(facts(repaired)).toContain(`        With the bug ${wrong}, now ${right}\n\n`)
+})
+
+test('for an API that the old build lacks, only the wrong value looks different', () => {
+  const { run, item } = reply({ equals: [{ id: '7', left: '3' }] }, { error: 'No such page' }, [{ id: 7, left: 2 }])
+  item.missing = [{ id: '7', left: '3' }]
+  item.tooMuch = [{ id: '7', left: '2' }]
+  const output = facts(run)
+  expect(output).toContain('        Missing    {"id":"7","left":"3"}\n        Extra      {"id":"7","left":"2"}\n')
+  expect(output).toContain('        Old build  {"error":"No such page"}\n')
 })
 
 test.each([true, false])('Ctrl+C keeps outstanding work and the saved verdict with a confirmed bug = %s', confirmed => {

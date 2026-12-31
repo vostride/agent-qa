@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import { compare, filledIn } from '@vostride/answers/compare'
+import { compare, filledIn, parse } from '@vostride/answers/compare'
 import { violationTitle } from '@vostride/answers/verdict'
 import type { Check } from '@vostride/protocol/cases'
 import type { Accessibility, Case, Failure, Observation, Reading, Run, SavedExpectation, SavedSource, Scan, Trace } from '@vostride/protocol/facts'
@@ -52,8 +52,8 @@ function actual(reading: Reading, check: Check | undefined, countRows: boolean) 
     const value: unknown = JSON.parse(reading.value)
     if (Array.isArray(value)) return rows(value.length)
   }
-  // Keep the spelling of numbers, even ones too long for a JS number.
-  return shown(reading.value, check)
+  // An API can spread its reply over many lines.
+  return shown(JSON.stringify(parse(reading.value)), check)
 }
 
 function problem(failure: Failure) {
@@ -84,10 +84,11 @@ function repair(item: Case, trial: Proof | undefined, check: Check | undefined, 
     if (Array.isArray(current)) {
       const all = check.equals.length
       const [before, after] = [then, reading.value].map(value => all - compare(check, { ...reading, value }, original).missing.length)
-      if (before !== after) {
+      const sameLength = prior.actual.length === current.length
+      if (before !== after || (sameLength && after! < all)) {
         then = `${before} of ${all}`
         now = `${after} of ${all}`
-      } else if (prior.actual.length !== current.length || item.missing?.length || item.tooMuch?.length) {
+      } else if (!sameLength || current.length > all) {
         then = rows(prior.actual.length)
         now = rows(current.length)
       }
@@ -143,11 +144,13 @@ export function evidence(run: Run) {
     return { title, lines }
   }
 
-  // Match across people, keeping two identical elements within a single scan separate.
+  // The same text can have another place on the page of somebody who sees more there.
+  // What one person sees twice stays two warnings.
   const occurrences = new Map<string, number>()
   const groups = Map.groupBy(run.warnings.map(finding), ({ scan, node }) => {
-    const key = JSON.stringify([scan.path, scan.status, node])
-    const here = scan.id + key
+    const { target, ancestry, ...shown } = node
+    const key = JSON.stringify([scan.path, scan.status, shown, node.text ? undefined : target])
+    const here = scan.as + key
     const count = occurrences.get(here) ?? 0
     occurrences.set(here, count + 1)
     return key + count

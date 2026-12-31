@@ -17,13 +17,14 @@ export type Comparison = {
   actual?: string
   missing: Entries
   tooMuch: Entries
-  // The report can still distinguish a JSON number from a string with the same digits.
+  // The same rows with their types, unless a missing type would make equal values look different.
   rows?: { missing: Value[], tooMuch: Value[] }
   limitation?: string
   reason?: string
 }
 
-function parse(text: string): Value {
+// Keep the spelling of numbers, even ones too long for a JS number.
+export function parse(text: string): Value {
   return JSON.parse(text, (_, value, context) => typeof value === 'number' ? JSON.rawJSON(context.source!) : value)
 }
 
@@ -119,6 +120,7 @@ function mixedList(old: Value[], wanted: Value[], found: Value | undefined, conv
 }
 
 function prepare(check: Equality, actual: Value | undefined, old: Value | undefined, result: Comparison) {
+  let untyped = false
   function convert(value: Value, previous: Value | undefined, expected: boolean): Value {
     if (value === null) return null
     if (Array.isArray(value)) {
@@ -133,6 +135,7 @@ function prepare(check: Equality, actual: Value | undefined, old: Value | undefi
     const kind = check.kind ?? kindOf(previous)
     if (!kind) {
       result.limitation = 'Compared as text where neither the check nor the old reading gave a type.'
+      untyped ||= expected
       return text(value)
     }
     if (!expected || kind === 'text' || typeof value !== 'string') return value
@@ -144,13 +147,14 @@ function prepare(check: Equality, actual: Value | undefined, old: Value | undefi
 
   if (!check.inOrder && Array.isArray(old) && old.length && Array.isArray(check.equals)) {
     const shape = key(old[0]!, kindOf)
-    if (old.some(item => key(item, kindOf) !== shape)) return mixedList(old, check.equals, actual, convert)
+    if (old.some(item => key(item, kindOf) !== shape)) return { ...mixedList(old, check.equals, actual, convert), untyped }
     return {
       wanted: check.equals.map(item => convert(item, old[0], true)),
       found: Array.isArray(actual) ? actual.map(item => convert(item, old[0], false)) : actual,
+      untyped,
     }
   }
-  return { wanted: convert(check.equals, old, true), found: actual === undefined ? undefined : convert(actual, old, false) }
+  return { wanted: convert(check.equals, old, true), found: actual === undefined ? undefined : convert(actual, old, false), untyped }
 }
 
 function difference(values: Value[], keys: string[], other: string[]) {
@@ -171,7 +175,7 @@ function saved(unmatched: Value[]): Entries {
 }
 
 function equals(check: Equality, actual: Value | undefined, old: Value | undefined, result: Comparison, partialPage: boolean) {
-  const { wanted, found } = prepare(check, actual, old, result)
+  const { wanted, found, untyped } = prepare(check, actual, old, result)
   result.expected = JSON.stringify(wanted)
   if (found === undefined) return false
   if (!Array.isArray(wanted) || !Array.isArray(found) || !Array.isArray(actual)) return key(wanted) === key(found)
@@ -190,7 +194,9 @@ function equals(check: Equality, actual: Value | undefined, old: Value | undefin
     if (!result.tooMuch.length && (!check.inOrder || seen === right.length)) result.reason ??= 'The page did not load completely.'
     return false
   }
-  if (missing.length || tooMuch.length) result.rows = { missing, tooMuch }
+  const onlyTypes = !new Set(missing.map(v => hint(v))).isDisjointFrom(new Set(tooMuch.map(v => hint(v))))
+  if (!untyped || !missing.length || !tooMuch.length) result.rows = { missing, tooMuch }
+  else if (onlyTypes) result.rows = { missing, tooMuch: difference(found, right, left) }
   return !result.missing.length && !result.tooMuch.length && (!check.inOrder || left.every((k, i) => k === right[i]))
 }
 
