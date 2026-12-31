@@ -449,12 +449,26 @@ test('an alternative actor and a substitute step are separate controls', () => {
   }
 })
 
-test.each(['interrupted', 'prerequisite', 'unavailable', 'error', 'unknown', 'crash', 'ambiguous'] as const)(
+test.each([omit, 'as another person'] as const)('a failed setup check identifies the control, %s', kind => {
+  const { pair, play, result } = example({
+    checks: [{ ...label, given: true }, count],
+    control: kind === omit ? undefined : { as: { Nora: 'Luis' } },
+  })
+  pair(1, ['sent', '6'], ['sent', '6'])
+  expect(result().next).toEqual([{ ...control, control: kind }])
+  play('alternative', kind, ['held', '3'])
+  expect(result()).toMatchObject({ next: [record], cases: [{
+    answer: 'could not check', reason: 'does not fit', tried: 1, failed: 0,
+    details: `The setup check “label” failed in the control ${kind}.`,
+    remedy: 'Choose another deciding step, or give a control that preserves the setup.',
+  }] })
+})
+
+test.each(['interrupted', 'unavailable', 'error', 'unknown', 'crash', 'ambiguous'] as const)(
   'an invalid control cannot confirm the result or run indefinitely, %s', why => {
     const { pair, play, result } = example({ checks: [{ ...label, given: true }, count] })
     pair(1, ['sent', '6'], ['sent', '6'])
-    const setup = why === 'prerequisite' ? 'held' : 'sent'
-    const trace = play('skipped', omit, [setup, why === 'unavailable' ? unavailable : why === 'ambiguous' ? multiple : '3'])
+    const trace = play('skipped', omit, ['sent', why === 'unavailable' ? unavailable : why === 'ambiguous' ? multiple : '3'])
     if (why === 'interrupted') trace.reason = 'stopped'
     if (why === 'error') trace.steps[0]!.result = { outcome: 'done', after: { path: '/error', status: 404 } }
     if (why === 'unknown') trace.steps[0]!.result = { outcome: 'unknown', because: 'The page closed.' }

@@ -132,9 +132,11 @@ function inspect(sample: Sample, recording: Recording, originals: Map<string, Re
   const prerequisite = results.values().find(r => r.given && r.result !== 'pass')
   if (prerequisite) {
     if (trace.purpose === 'before' && refused.length && prerequisite.result === 'fail') return { ...trial, absent: true }
+    const where = trace.control ? ` in the control ${trace.control}` : ''
     trial.problem = prerequisite.reason ? unreadable(prerequisite.reason) : {
-      reason: 'does not fit', details: `The setup check “${prerequisite.check}” failed.`,
-      remedy: 'Establish the required state before checking the result.',
+      reason: 'does not fit', details: `The setup check “${prerequisite.check}” failed${where}.`,
+      remedy: trace.control ? 'Choose another deciding step, or give a control that preserves the setup.'
+        : 'Establish the required state before checking the result.',
     }
   }
   return trial
