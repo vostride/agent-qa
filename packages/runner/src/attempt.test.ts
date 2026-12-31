@@ -53,6 +53,13 @@ createServer((request, response) => {
     const timer = setTimeout(() => { console.error('ENOTFOUND'); response.end('Cached rate') }, 700)
     return response.on('close', () => clearTimeout(timer))
   }
+  // These lookups finish on the first replay but stop when the next one leaves early.
+  if (url.startsWith('/rate/')) {
+    const began = Date.now()
+    if (!lived) return response.on('close', () => { lived = Math.max(lived, Date.now() - began) })
+    const timer = setTimeout(() => { console.error('ENOTFOUND'); response.end('Cached rate') }, lived * 0.75)
+    return response.on('close', () => clearTimeout(timer))
+  }
   if (url === '/late-rates') return setTimeout(() => { console.error('ENOTFOUND'); response.end('Cached rate') }, 1500)
   // Done just as its page is left. Asked again, it is a little faster and goes on without the browser.
   if (url === '/almost') {
@@ -406,13 +413,17 @@ test('a poll that the app finishes after its page was left does not change the r
   await using shared = await setup()
   const leave = (polls: string, path: string) =>
     play({ ...shared, ...first, recording: check([{ ...open, path: '/live' + polls }, { ...open, path }]) })
-  const [closed, almost, paused] = await Promise.all([
+  const [closed, almost, paused, mixed] = await Promise.all([
     leave('/rates+/late-rates', '/closed'), leave('/almost', '/closed'), leave('/rates+/late-rates', '/paused'),
+    // The two rates explain both warnings on replay. The slow one must not count twice on the next try.
+    leave('/rate/a+/rate/b+/late-rates', '/paused'),
   ])
   for (const { trace } of [closed, almost]) {
     expect(trace.failures).toMatchObject([{ kind: 'response', step: 2, place: '/closed', status: 503 }])
   }
-  expect(paused.trace.failures).toMatchObject([{ kind: 'network', step: 2, place: '/paused' }])
+  for (const { trace } of [paused, mixed]) {
+    expect(trace.failures).toMatchObject([{ kind: 'network', step: 2, place: '/paused' }])
+  }
 })
 
 test('a polling tab can stay open across an update while another person reads the new build', async () => {

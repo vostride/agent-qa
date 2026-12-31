@@ -227,6 +227,12 @@ export async function connectPeople({ id, address, people, signal }: Options) {
       }
       return status
     }))
+    // A changed answer can lead to a second replay. Give an unanswered poll the rest of this one's
+    // time to log its warning, or both copies of the poll can be counted on the second replay.
+    const changed = list.some(({ status }, i) => status !== statuses[i])
+    if (share === 1 && changed && list.some(({ status }, i) => !status && !statuses[i]) && !limit.aborted) {
+      await once(limit, 'abort')
+    }
     await linesArrived()
     return statuses
   }
