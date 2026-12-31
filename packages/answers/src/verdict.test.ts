@@ -527,8 +527,8 @@ test.each([
   expect([...run.oldBugs, ...run.cases]).toMatchObject([{ check: 'revised', old }])
   expect(run.oldBugs).toHaveLength(Number(old))
 
-  // What an earlier run has confirmed has to be played again, and so has a crash.
-  for (const previous of [{ run: '7', answer: 'broken' }, { ...previousCrash, answer: 'could not check', failed: 1, tried: 3 }] as const) {
+  // What an earlier run has confirmed has to be played again, and so has a crash or what failed only once there.
+  for (const previous of [{ run: '7', answer: 'broken' }, { ...previousCrash, answer: 'could not check', failed: 1, tried: 3 }, oneFailure] as const) {
     f.cases[0] = { ...faulty, previous }
     expect(decide(f).gaps).toMatchObject([{ expectation: 'label', reason: 'does not fit' }])
   }

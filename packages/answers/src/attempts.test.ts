@@ -189,11 +189,17 @@ test('a changing label number does not hide a different file type', () => {
   }
 })
 
-test('a changing UUID in a file name does not make a failure new', () => {
-  const { pair, result } = example({ checks: [{ ...label, equals: 'label.pdf' }] })
-  pair(1, ['label-5bd0133f-a55f-4702-bacd-305556896e73.pdf'], ['label-c95cb459-4f77-4174-9534-93283d40429e.pdf'])
-  pair(2, ['label-50fe6791-ab31-4413-8e27-547c134e6057.pdf'], ['label-a59409e3-cc54-479b-bf05-f871fbf73c00.pdf'])
-  expect(result().cases[0]).toMatchObject({ answer: 'broken', old: true, failed: 2 })
+test.each([
+  ['5bd0133f-a55f-4702-bacd-305556896e73', 'c95cb459-4f77-4174-9534-93283d40429e',
+    '50fe6791-ab31-4413-8e27-547c134e6057', 'a59409e3-cc54-479b-bf05-f871fbf73c00'],
+  ['V1StGXR8_Z5jdHi6B-myT', 'kPw-t9LxQzRmAeYb7hCuN', 'Zr4uNfKqWv8DsXo1_-GiE', 'bHcMjTePyVaLwSk3Rq0nU'],
+])('a changing ID in a file name does not make a failure new, such as %s', (a, b, c, d) => {
+  for (const [extension, old] of [['html', false], ['pdf', true]] as const) {
+    const { pair, result } = example({ checks: [{ ...label, equals: 'label.pdf' }] })
+    pair(1, [`label-${a}.${extension}`], [`label-${b}.pdf`])
+    pair(2, [`label-${c}.${extension}`], [`label-${d}.pdf`])
+    expect(result().cases[0]).toMatchObject({ answer: 'broken', old, failed: 2 })
+  }
 })
 
 test.each([true, false])('a repeated wrong list respects check ordering set to %s', inOrder => {

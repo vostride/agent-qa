@@ -61,8 +61,8 @@ function key(value: Value, scalar: (v: Scalar) => Scalar | undefined = exact) {
 
 type Shown = Pick<Extract<Reading, { state: 'read' }>, 'state' | 'value' | 'expected'> | { state: Exclude<Reading['state'], 'read'> }
 
-// Keep times and UUIDs together, leaving words and file extensions around them intact.
-const changeable = /(?<![a-z\d])([a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}|[a-z\d]*\d[a-z\d]*(?::\d+)*(?:\.\d+)?)/i
+// Keep times and IDs such as a UUID or V1StGXR8_Z5jdHi6B-myT together, leaving words and file extensions around them intact.
+const changeable = /(?<![a-z\d])([a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}|(?<![\w-])(?=[\w-]*\d)(?-i:(?=[\w-]*[a-z][A-Z]))[\w-]{20,}|[a-z\d]*\d[a-z\d]*(?::\d+)*(?:\.\d+)?)/i
 
 // Two different wrong values can both fail a check. Only the same observation
 // on the original build can show that the failure was already there.
