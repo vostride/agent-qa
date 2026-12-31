@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import type { Method, Step } from '@vostride/protocol/cases'
 import { parseRun, type Case, type Run, type Violation } from '@vostride/protocol/facts'
 import { bugs } from './bugs.ts'
+import { page } from './identity.ts'
 
 const hash = 'f'.repeat(64)
 const words = 'Each room lists the chairs left.'
@@ -74,6 +75,11 @@ test('the same sentence can be broken at two addresses even after every title an
   expect(found[0]!.bug).toEqual({
     kind: 'behavior', title: 'Bad total in the hall', text: expect.stringContaining('visitor sends GET /hall'),
   })
+})
+
+test('a number stands for a record only in an address, not in the name of an extension', () => {
+  expect(page('GET /rooms/7/plan')).toBe('GET /rooms/…/plan')
+  expect(page('s3 objects')).toBe('s3 objects')
 })
 
 test('another record, filter or anchor is the same page, another route is not', () => {

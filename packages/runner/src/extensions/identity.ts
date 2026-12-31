@@ -23,7 +23,7 @@ type Previous = { run: string, failing?: string }
 
 // The next search picks another record or filter, so the page has to do without them.
 export function page(address: string) {
-  return address.replace(/[?#](?!\/).*$/s, '').replaceAll(/[^/]*\d[^/]*/g, '…')
+  return address.replace(/[?#](?!\/).*$/s, '').replaceAll(/(?<=\/)[^/]*\d[^/]*/g, '…')
 }
 
 // Only a saved case can use a check ID. Between independent runs even the
