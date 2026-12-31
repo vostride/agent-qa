@@ -24,6 +24,24 @@ function refusal(step: PlayedStep) {
   return refused(step) ? step.result.status ?? step.result.after?.status ?? true : false
 }
 
+type Tab = Pick<Read, 'as' | 'tab'>
+
+// Whether a step counts if only one tab has to go through what is recorded. What happens to the app itself always does.
+function counts(step: Step | undefined, tab: Tab | undefined) {
+  return !tab || !step || !('as' in step) || sameTab(step, tab)
+}
+
+// The old build can lack only what somebody else does first, or the same person in another tab. That can come about
+// there in another way, as long as the tab of the deciding step goes through exactly what is recorded.
+function decidingTab({ recording, attempts }: Challenge): Tab | undefined {
+  const deciding = recording.steps.find(s => 'deciding' in s && s.deciding)
+  if (!deciding || !('as' in deciding)) return
+  const played = attempts.find(a => a.purpose === 'first' || a.purpose === 'again')?.steps ?? []
+  const lacking = attempts.filter(a => a.purpose === 'before').map(a =>
+    a.steps.find((s, i) => s.result.outcome !== 'done' || !!refusal(s) && !(played[i] && refusal(played[i])))?.step)
+  if (lacking.length && lacking.every(step => step && !counts(step, deciding))) return deciding
+}
+
 // What the check wants, read before the action took it away. An earlier reply to the same request has a name of its own.
 function savedValue({ recording }: Challenge, trace: Trace, check: Check, items: Measured[]) {
   const selector = recording.readings[check.reading]!
@@ -65,11 +83,12 @@ export function looksAround(step: Step, rest: Step[]) {
 
 // The author can mark a step as deciding. That mark, unlike its actor, record and payload, is not an action.
 function exercised(
-  job: Challenge, trace: Trace, at: number, options: VisitOptions, items: Measured[], freely: boolean, prior?: Measured,
+  job: Challenge, trace: Trace, at: number, options: VisitOptions, items: Measured[], freely: boolean, prior?: Measured, tab?: Tab,
 ): { played: PlayedStep[], params: ReturnType<typeof bindings> } | { problem: string } {
   const { recording } = job
+  const steps = recording.steps.filter(s => counts(s, tab))
   // The reader has seen private inputs only masked, so a refusal quotes every step like that.
-  const known = options.job.mode === 'challenge' ? options.job.recording.steps : recording.steps
+  const known = (options.job.mode === 'challenge' ? options.job.recording.steps : recording.steps).filter(s => counts(s, tab))
   // A read can open a page and change the app. Only the recorded measurements
   // can account for those extra visits, even if the reader cites another one.
   const extra = new Set(items.filter(m => 'path' in m.selector && m.selector.path &&
@@ -85,8 +104,8 @@ function exercised(
   const params = bindings(recording, options.run.asked.recipe.startData)
   const problem = (why: string) =>
     ({ problem: 'Complete the recorded actions in order as the same people, without extra actions before the readings. ' + why })
-  for (const step of trace.steps) {
-    const next = recording.steps[played.length]
+  for (const step of trace.steps.filter(s => counts(s.step, tab))) {
+    const next = steps[played.length]
     if (step.number > at && !next) break
     if (step.result.outcome !== 'done') continue
     // Only proof of a saved value can add a page or a request before the recorded actions finish.
@@ -94,7 +113,7 @@ function exercised(
     if (next && step.step && sameAction(params.step(next), params.step(repeated(step.step, next)))) {
       params.record(next, step.result)
       played.push(step)
-    } else if (!freely || !step.step || !looksAround(step.step, recording.steps.slice(played.length))) {
+    } else if (!freely || !step.step || !looksAround(step.step, steps.slice(played.length))) {
       const wanted = next ? 'Step ' + (played.length + 1) + ' is ' + JSON.stringify(known[played.length]) + '. ' : ''
       return problem(wanted + 'This visit went on with ' + JSON.stringify(step.step && publicStep(step.step, step.result)) + '.')
     }
@@ -104,15 +123,16 @@ function exercised(
   if (trace.reason) return problem('This visit ended early.')
   const refusals = played.map(refusal)
   const examples = job.attempts.filter(a => a.purpose === 'first' || a.purpose === 'again')
-  if (examples.length ? !examples.some(a => isDeepStrictEqual(a.steps.map(refusal), refusals)) : refusals.some(Boolean)) {
+  const recorded = examples.map(a => a.steps.filter(s => counts(s.step, tab)).map(refusal))
+  if (recorded.length ? !recorded.some(r => isDeepStrictEqual(r, refusals)) : refusals.some(Boolean)) {
     return problem('The app refused other steps than in the recorded attempts.')
   }
   return { played, params }
 }
 
-type Wanted = { check: Check, loss: boolean, freely: boolean }
+type Wanted = { check: Check, loss: boolean, freely: boolean, tab?: Tab }
 
-function effectIn(job: Challenge, visit: Visits, options: VisitOptions, items: Measured[], trace: Trace, { check, loss, freely }: Wanted) {
+function effectIn(job: Challenge, visit: Visits, options: VisitOptions, items: Measured[], trace: Trace, { check, loss, freely, tab: only }: Wanted) {
   const { recording } = job
   const selectors = Object.values(recording.readings)
   // The reader can cite more, also from after the effect.
@@ -122,7 +142,7 @@ function effectIn(job: Challenge, visit: Visits, options: VisitOptions, items: M
   requireProof(!loss || prior, 'Nobody promised this, so show what was lost. Read “' + check.reading + '” before the action too, as recorded ' +
     'or from another reply to the same GET request, and cite both. If it cannot hold a saved value, the check is wrong.')
   // A later setup reading must not rely on another action after the effect was measured.
-  const result = exercised(job, trace, recorded.at(-1)?.at ?? 0, options, observations, freely, prior)
+  const result = exercised(job, trace, recorded.at(-1)?.at ?? 0, options, observations, freely, prior, only)
   if ('problem' in result) throw new Refusal(result.problem)
   const { played, params } = result
   const filled = (c: Check, { reading }: Measured) => ({ ...reading, expected: params.expected(c) })
@@ -138,8 +158,9 @@ function effectIn(job: Challenge, visit: Visits, options: VisitOptions, items: M
     if (!proves && !opens) continue
     const tab = JSON.stringify([selector.as, selector.tab ?? 'main'])
     const step = times.get(reading)
-    const from = step ? played[step - 1]!.number : lastAction
-    const until = step && played[step] ? played[step].number : Infinity
+    const done = recording.steps.slice(0, step).filter(s => counts(s, only)).length
+    const from = step ? played[done - 1]?.number ?? 0 : lastAction
+    const until = step && played[done] ? played[done].number : Infinity
     const item = (proves ? items : observations).findLast(m => {
       if (!sameSelector(selector, m.selector)) return false
       if ('result' in selector) return reading !== check.reading || m.at >= lastAction
@@ -165,8 +186,10 @@ function effectIn(job: Challenge, visit: Visits, options: VisitOptions, items: M
     // A reply says what was saved when it arrived, however late somebody reads it.
     const at = 'result' in prior.selector ? prior.reading.step! : prior.at
     requireProof(at < lastAction, 'Show the saved value before the action and its loss afterwards.')
+    requireProof(trace.steps.every(({ number, step }) => number <= at || counts(step, only) || step && looksAround(step, [])),
+      'Nothing else may happen after the saved value was read.')
   }
-  return { reading: filled(check, effect), refusals: played.map(refusal) }
+  return { reading: filled(check, effect), played }
 }
 
 // The reader can cite several visits. One of them has to hold the whole proof.
@@ -230,25 +253,30 @@ export async function validate(
     const original = saved.readings.find(r => r.check === check.id && r.build === 'before' && r.state === 'read')
     const failures = saved.readings.filter(r => r.check === check.id && shown.has(r.id) &&
       (r.attempt.purpose === 'first' || r.attempt.purpose === 'again') && compare(check, r, original).result === 'fail')
-    const effect = (build: Reading['build'], freely = false) =>
-      effectOf(job, visit, options, items.filter(m => m.reading.build === build), { check, loss, freely })
+    const effect = (build: Reading['build'], wanted?: Partial<Wanted>) =>
+      effectOf(job, visit, options, items.filter(m => m.reading.build === build), { check, loss, freely: false, ...wanted })
     // The replays have failed without a look around, so it can't be what causes this failure.
     // Only on the old build or against the failure the proof rests on this visit alone.
-    const after = effect('after', word !== 'explained' && !!failures.length)
+    const after = effect('after', { freely: word !== 'explained' && !!failures.length })
     if (word === 'real' || word === 'open' || old) {
       requireProof(compare(check, after.reading, original).result === 'fail', 'The reading must show the challenged failure.')
       requireProof(!failures.length || failures.some(r => sameReading(check, r, after.reading)),
         'The observed result differs from the failure under review.')
     }
     if (old) {
+      const tab = decidingTab(job)
       try {
-        const before = effect('before')
-        requireProof(isDeepStrictEqual(before.refusals, after.refusals) && compare(check, before.reading).result === 'fail' &&
+        const before = effect('before', tab && { loss: true, tab })
+        const refusals = after.played.filter(s => counts(s.step, tab)).map(refusal)
+        requireProof(isDeepStrictEqual(before.played.map(refusal), refusals) && compare(check, before.reading).result === 'fail' &&
           sameReading(check, before.reading, after.reading), 'Show the same failure with equivalent setup on both builds.')
       } catch (cause) {
         if (!(cause instanceof Refusal)) throw cause
-        throw new Refusal('This does not show the same failure on the old build. ' + cause.message +
-          ' If the old build can’t do exactly the same, set old to false.', { cause })
+        throw new Refusal('This does not show the same failure on the old build. ' + (tab
+          ? `It lacks only what somebody else, or ${tab.as} in another tab, does first. Bring that about there in another way, and let ${tab.as} ` +
+            `do exactly what is recorded. Read “${check.reading}” right before and after the last step of ${tab.as}, and cite both. ` +
+            'If that does not show it either, set old to false.'
+          : cause.message + ' If the old build can’t do exactly the same, set old to false.'), { cause })
       }
     }
   }

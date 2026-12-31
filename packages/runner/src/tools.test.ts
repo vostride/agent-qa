@@ -9,7 +9,7 @@ import { Recording, type Proposal, type Step } from '@vostride/protocol/cases'
 import type { Run } from '@vostride/protocol/facts'
 import { ToolCall, type Job, type ToolResult } from '@vostride/protocol/session'
 import { talk } from '@vostride/protocol/talk'
-import { expect, test, vi } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { play } from './attempt.ts'
 import { restore } from './repairs.ts'
 import { replay } from './replay.ts'
@@ -49,6 +49,7 @@ let count = 0
 let shelf = 'Emma'
 const slips = []
 let mail = 'paz@example.test'
+let note = 'None'
 createServer((request, response) => {
   if (request.url === '/start') visited = true
   if (request.url === '/reset') count = 0
@@ -69,6 +70,10 @@ createServer((request, response) => {
   if (request.url === '/badge') return response.end('<label>Code <input type="${changed ? 'text' : 'password'}"></label>')
   if (request.url === '/pickup') return response.end('<p role="status">Closed</p><label>Code <input></label>')
   if (request.url === '/address') return response.end('<label>PIN code <input></label>')
+  if (request.url === '/note' && request.method === 'POST') note = 'Keep for Sol'
+  if (request.url === '/tidy' && request.method === 'POST') note = 'None'
+  if (request.url === '/pins') return response.end('<p role="status">' + note + '</p>')
+  if (request.url === '/desk') return response.end('<form method="post" action="/note"><button>${changed ? 'Pin' : 'Sort'}</button></form>')
   if (request.url === '/account') {
     if (request.method === 'POST' && ${changed}) mail = 'None'
     return response.end('<p role="status">' + mail + '</p><form method="post"><label>Password <input type="password"></label><button>Save</button></form>')
@@ -956,6 +961,69 @@ test('both builds may show the same failure after the same actions, with a resul
   trial.value = shown.value = '0'
   accepted(await claim())
   expect((await options.finish()).validations).toMatchObject([{ word: 'real', old: true, proof: { readings: proof } }])
+})
+
+describe('an old loss that starts with something only the new build has', () => {
+  const desk = { as: 'Ren', do: 'open', path: '/desk' } as const
+  const pin = { as: 'Ren', do: 'click', role: 'button', name: 'Pin' } as const
+  const oldPin = { as: 'Ren', do: 'request', method: 'POST', path: '/note' } as const
+  const tidy = { as: 'Paz', do: 'request', method: 'POST', path: '/tidy' } as const
+  const note = { as: 'Ren', path: '/pins', role: 'status' } as const
+
+  // The old build plays the recording as far as it can.
+  async function lost(options: Awaited<ReturnType<typeof library>>, steps: Step[]) {
+    const job: Extract<Job, { mode: 'challenge' }> = await challenge(options, {
+      ...recording, steps, readings: { note }, checks: [{ id: 'rows', reading: 'note', equals: 'Keep for Sol' }],
+    }, { ...promise, surface: 'page' }, '"None"')
+    const { trace } = await play({ ...options, recording: options.saved.recordings[0]!, purpose: 'before', build: 'before' })
+    options.saved.attempts.push(trace)
+    job.attempts.push({
+      id: trace.id, build: 'before', purpose: 'before', readings: [],
+      steps: trace.steps.map(({ number, result: { kept, scan, ...result } }) => ({ number, step: job.recording.steps[number - 1]!, result })),
+    })
+    return job
+  }
+
+  // Each part of the steps on the old build ends with a reading.
+  async function claim(options: Awaited<ReturnType<typeof library>>, job: Awaited<ReturnType<typeof lost>>, parts: Step[][]) {
+    await using reader = handleTool({ ...options, job })
+    const proof: string[] = []
+    for (const [build, visit] of [['after', [job.recording.steps]], ['before', parts]] as const) {
+      const attempt = accepted(await call(reader, 'begin', { build }))
+      for (const steps of visit) {
+        accepted(await call(reader, 'act', { steps }))
+        proof.push(JSON.parse(accepted(await call(reader, 'read', { readings: { note } }))).note.id)
+      }
+      accepted(await call(reader, 'end', { attempt }))
+    }
+    return call(reader, 'validate', { word: 'real', old: true, because: 'Tidying up always lost the note.', proof: { readings: proof } })
+  }
+
+  test.each([
+    ['somebody else', { as: 'Ren' }], ['the same person in another tab', { as: 'Paz', tab: 'desk' }],
+  ])('counts as old after the same action, if %s could prepare it there in another way', async (_, tab) => {
+    await using options = await library()
+    const job = await lost(options, [{ ...desk, ...tab }, { ...pin, ...tab }, { ...tidy, deciding: true }])
+    accepted(await claim(options, job, [[open, { ...desk, ...tab }, { ...oldPin, ...tab }], [tidy]]))
+    expect((await options.finish()).validations).toMatchObject([{ word: 'real', old: true }])
+  })
+
+  test.each([
+    ['nobody read the note before the action', [[open, oldPin, tidy]]],
+    ['somebody else acted after the reading', [[open, oldPin], [{ ...tidy, as: 'Ren' }, tidy]]],
+    ['the same tab did something else too', [[open, oldPin], [{ ...oldPin, as: 'Paz' }, tidy]]],
+    ['the action was another one', [[open, oldPin], [{ ...tidy, as: 'Ren' }]]],
+  ])('stays new if %s', async (_, parts) => {
+    await using options = await library()
+    const job = await lost(options, [desk, pin, { ...tidy, deciding: true }])
+    expect(await claim(options, job, parts as Step[][])).toMatchObject({ refused: expect.stringContaining('Read “note” right before and after the last step of Paz') })
+  })
+
+  test('stays new if the old build lacks what comes before the action in the same tab', async () => {
+    await using options = await library()
+    const job = await lost(options, [{ ...desk, as: 'Paz' }, { ...pin, as: 'Paz' }, { ...tidy, deciding: true }])
+    expect(await claim(options, job, [[open, { ...oldPin, as: 'Paz' }], [tidy]])).toMatchObject({ refused: expect.stringContaining('set old to false') })
+  })
 })
 
 test('a missing tab reports the preceding write and readings so the session can resume without repeating them', async () => {

@@ -498,6 +498,57 @@ test.each(['somebody', 'a second reader'])('a weak check is settled once %s has 
   expect(decide(f)).toMatchObject({ answer: 'could not check', cases: [{ check: 'date' }, { check: 'printedDate' }] })
 })
 
+test.each([
+  ['an old bug', true, 'works'],
+  ['a new bug', false, 'broken'],
+] as const)('a check that never got to play is settled once a corrected one has confirmed %s', (_name, old, answer) => {
+  const promise = { writtenBy: 'session', basis: 'existing' } as const
+  const f = checked('works', promise)
+  const faulty: Case = f.cases[0] = {
+    ...subject, answer: 'could not check', reason: 'does not fit', details: 'The field already has that value.',
+    restsOn: [], next: [{ ask: 'another recording' }],
+  }
+  const look = add(f, 'broken', promise, 'revised')()
+  f.cases[1]!.old = old
+  add(f, 'works', promise, 'anew')
+  f.cases[2] = { ...faulty, check: 'anew' }
+  f.expectations.splice(1)
+  for (const recording of f.recordings.slice(1)) recording.checks[0]!.replaces = 'date'
+  // Until somebody confirms the failure, all of them are open.
+  expect(saved(f)).toMatchObject({ answer: 'could not check', cases: [{ check: 'anew' }, { check: 'date' }, { check: 'revised' }] })
+
+  f.validations = [look]
+  const run = saved(f)
+  expect(run).toMatchObject({ answer, gaps: [] })
+  expect([...run.oldBugs, ...run.cases]).toMatchObject([{ check: 'revised', old }])
+  expect(run.oldBugs).toHaveLength(Number(old))
+
+  // What an earlier run has confirmed has to be played again, and so has a crash.
+  for (const previous of [{ run: '7', answer: 'broken' }, { ...previousCrash, answer: 'could not check', failed: 1, tried: 3 }] as const) {
+    f.cases[0] = { ...faulty, previous }
+    expect(decide(f).gaps).toMatchObject([{ expectation: 'label', reason: 'does not fit' }])
+  }
+})
+
+test.each(['explained', 'unsure'] as const)('a corrected check has confirmed an old bug after the first failure was %s', word => {
+  const promise = { writtenBy: 'session', basis: 'existing' } as const
+  const f = empty()
+  const first = add(f, 'broken', promise)()
+  const better = add(f, 'broken', promise, 'revised')()
+  f.expectations.pop()
+  f.recordings[1]!.checks[0]!.replaces = 'date'
+  f.cases[1]!.old = true
+  f.validations = [{ ...first, word }, better]
+  const once: Case = {
+    ...subject, answer: 'could not check', reason: 'not settled', details: 'It failed once.',
+    restsOn: ['read-date1'], failed: 1, tried: 2,
+  }
+  for (const item of [f.cases[0]!, once]) {
+    f.cases[0] = item
+    expect(decide(f)).toMatchObject({ answer: word === 'explained' ? 'works' : 'could not check', oldBugs: [{ check: 'revised' }] })
+  }
+})
+
 function introduce(f: Facts) {
   const node = { rule: 'color-contrast', target: ['.stamp'], text: 'Postage', actual: 2, required: 4.5 }
   const scan = { path: '/label', as: 'visitor', state: 'complete' } as const

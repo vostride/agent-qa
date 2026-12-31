@@ -185,9 +185,10 @@ test.each([
     job.request = words
     job.expectation.sources = [{ from: 'request', words }]
   }
-  await using fake = await fakeClaude(async ({ init, request, call, finish }) => {
+  await using fake = await fakeClaude(async ({ init, request, system, call, finish }) => {
     init()
     const { recording, expectation } = JSON.parse(request)
+    if (!system.includes('lacks only what somebody else does first')) return
     const readings = []
     for (const build of ['after', 'before']) {
       await call('begin', { build })

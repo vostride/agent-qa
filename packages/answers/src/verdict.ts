@@ -102,7 +102,7 @@ function supports(look: SecondLook, readings: Map<string, Reading>) {
   return builds.has('after') && (!look.old || builds.has('before'))
 }
 
-function review(item: Case, facts: Facts, readings: Map<string, Reading>, corrections: Set<string>) {
+function review(item: Case, facts: Facts, readings: Map<string, Reading>, corrections = new Set<string>()) {
   const looks = (facts.validations ?? []).filter(v =>
     v.check === item.check && v.expectation === item.expectation && v.build === 'after')
   const proved = looks.filter(v => supports(v, readings))
@@ -251,6 +251,11 @@ export function decide(facts: Facts): Verdict {
     const pending = new Set(byId.keys()).difference(accepted)
     const passed = new Set(results.filter(r => r.answer === 'works' && !r.next?.length).map(r => r.check))
     const corrections = checks.filter(c => c.replaces && passed.has(c.id))
+    // Once a failure is confirmed, the other recordings of the same effect have nothing left to show.
+    const confirmed = new Set(results.flatMap(r => {
+      const proof = r.answer === 'broken' && r.check && !intended.includes(r.check) && failure(r)
+      return proof && (proof.crash || review(r, facts, readings).real) ? original(r.check!) : []
+    }))
     let dismissed = 0
     function add(item: Case) {
       if (item.answer === 'could not check' && replaced.has(item.check) && !knownFailure(item.previous) && !hasCrash(item)) {
@@ -297,9 +302,10 @@ export function decide(facts: Facts): Verdict {
       const corrected = new Set(corrections.filter(c =>
         item.check && c.id !== item.check && original(c.id) === original(item.check)).map(c => c.id))
       const opinion = review(item, facts, readings, corrected)
+      const settled = opinion.whole || (!!item.check && !hasCrash(item) && confirmed.has(original(item.check)))
       if (item.answer === 'could not check') {
         const needsProof = item.failed || item.next?.some(n => 'ask' in n && n.ask !== 'another recording')
-        if (opinion.whole && !sameFailure && (!needsProof || opinion.explained)) continue
+        if (settled && !sameFailure && (!needsProof || opinion.explained)) continue
         if (!optional(e) || hasCrash(item)) add(item)
         else if (facts.stop && (item.reason === facts.stop || !facts.attempts.length)) omissions.add(e.says)
         continue
@@ -317,8 +323,8 @@ export function decide(facts: Facts): Verdict {
 
       const needsReview = !proof.crash && !sameFailure && (e.writtenBy === 'session' || e.basis === 'idea' || check?.replaces)
       if (needsReview && !opinion.real) {
-        const { announcement, explained, whole, reason } = opinion
-        if (explained && whole && !sameFailure) continue
+        const { announcement, explained, reason } = opinion
+        if (explained && settled && !sameFailure) continue
         if (announcement?.proof?.sources && e.basis !== 'current' && !sameFailure) {
           exclusions.push({ says: e.says, sources: announcement.proof.sources, reason: announcement.because })
           continue
