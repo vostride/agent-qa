@@ -3,7 +3,9 @@ import { AppPath, FormFields, type Step } from '@vostride/protocol/cases'
 import { chromium, type Browser, type BrowserContext, type Request as BrowserRequest } from 'playwright-core'
 import { activity, isWrite } from './activity.ts'
 import { readPage } from './look.ts'
+import { saveScroll } from './page/controls.ts'
 import { privateFields, readFields } from './page/fields.ts'
+import { focused } from './page/input.ts'
 import { fontsLoading } from './page/settled.ts'
 
 export type { PageNode } from './look.ts'
@@ -291,7 +293,17 @@ export async function person(browser: Browser, { address, proxy, signIn, javaScr
         if (typeof field.value === 'string' && masked.has(field.value)) mask.push(inputs.nth(index))
       }
     }
-    return page.screenshot({ fullPage: true, mask, signal })
+    // While a field has the focus, Chromium leaves the page scrolled to its end. It can jump back in the middle of the next click, which then misses.
+    await using field = await page.evaluateHandle(focused)
+    await using scrolled = await field.evaluateHandle(saveScroll)
+    const bytes = await page.screenshot({ fullPage: true, mask, signal })
+    try {
+      await scrolled.evaluate(restore => restore())
+    } catch {
+      signal.throwIfAborted()
+      // Another page has taken its place.
+    }
+    return bytes
   }
 
   async function end() {

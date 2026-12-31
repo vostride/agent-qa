@@ -740,6 +740,38 @@ test('clickability reads leave the scroll position and refuse a changed record',
   await expect(clickable(client, reserve)).rejects.toThrow(/changed/)
 })
 
+test('a picture leaves a long page where it was, and the next click still hits its button', async () => {
+  const orders: string[] = []
+  const text = `<p>${'Oak and maple grow beside the path. '.repeat(12)}</p>`
+  await using app = await site((path, response, request) => {
+    if (request.method === 'POST') orders.push(path)
+    response.end(`${text.repeat(20)}
+      <form method="post" action="/orders"><p><label>Seats <input name="seats" type="number"></label></p><button>Reserve</button></form>
+      ${text.repeat(7)}`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const { result: typed } = await done(client, { as, do: 'type', role: 'spinbutton', name: 'Seats', text: '4' })
+  await client.picture()
+  const { result: clicked } = await done(client, button)
+  expect(orders).toEqual(['/orders'])
+  expect(typed.scrollAfter).toBeGreaterThan(0)
+  expect(clicked.scrollBefore).toBe(typed.scrollAfter)
+})
+
+test('a page can load again while its picture is taken', async () => {
+  await using app = await site((_path, response) => response.end('<label>Seats <input name="seats"></label>'))
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const page = await pageFor(client)
+  const taken = Buffer.from('taken')
+  vi.spyOn(page, 'screenshot').mockImplementationOnce(async () => {
+    await page.reload()
+    return taken
+  })
+  expect(await client.picture()).toBe(taken)
+})
+
 test('a heading that changes while the final snapshot is being read prevents dispatch', async () => {
   const writes: string[] = []
   await using app = await site((path, response) => {
