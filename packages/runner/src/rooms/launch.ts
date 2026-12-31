@@ -158,7 +158,7 @@ function follow(container: string, readyLine: string, keep: (line: string) => vo
     await once(child, 'close')
     return 'ended' as const
   }
-  return { ready, ended: end() }
+  return { child, ready, ended: end() }
 }
 
 async function startPage(container: string, patienceMs: number, signal: AbortSignal) {
@@ -202,10 +202,16 @@ type Launch = {
 export async function launch({ folder, recipe, image, run, build, attempt, data, signal, seconds = 60 }: Launch): Promise<Running | Failure> {
   signal.throwIfAborted()
   const id = `vostride-${crypto.randomUUID()}`
+  let output: ReturnType<typeof follow> | undefined
   let closing: Promise<void> | undefined
+  const cleanup = async () => {
+    await remove(id)
+    // The Docker client can outlive the container. SIGTERM would be forwarded to the app.
+    if (output?.child.kill('SIGKILL')) await output.ended
+  }
   const close = () => {
     signal.removeEventListener('abort', close)
-    return (closing ??= remove(id))
+    return (closing ??= cleanup())
   }
 
   const fill = (text: string) => text.replaceAll('{port}', '8080').replaceAll('{data}', '/tmp/data')
@@ -248,13 +254,12 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
     return await stopped(stage, outOfSpace.test(error.message) ? 'disk' : 'docker')
   }
   const inspect = async (): Promise<State> => JSON.parse(await docker(['inspect', '--format', '{{json .State}}', id], { signal }))
-  let ended: Promise<'ended'> | undefined
   const health = async (probe: boolean): Promise<Health> => {
     // A broken browser connection alone says nothing about whether the app still answers.
     const status = probe ? await startPage(id, 0, signal) : undefined
-    if (status instanceof DockerError) await Promise.race([ended, setTimeout(2000, undefined, { signal, ref: false })])
+    if (status instanceof DockerError) await Promise.race([output?.ended, setTimeout(2000, undefined, { signal, ref: false })])
     const state = await inspect()
-    if (!state.Running) await ended
+    if (!state.Running) await output?.ended
     const cause = actionCause(state)
     if (!state.Running) return { cause, exitCode: state.ExitCode, lastLines: [...lastLines] }
     if (status instanceof DockerError) return { cause: 'docker', lastLines: [] }
@@ -264,7 +269,7 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
     try {
       const before = await inspect()
       if (!before.Running) {
-        await ended
+        await output?.ended
         return await stopped('page', actionCause(before), { exitCode: before.ExitCode })
       }
       // A quick shutdown can take the helper with it. Check the container and the server's output during shutdown.
@@ -282,7 +287,7 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
       }
       const state = await inspect()
       if (state.Running) throw new DockerError('The app is still running. Its data cannot be copied.')
-      await ended
+      await output?.ended
       if (state.OOMKilled || (state.ExitCode !== 0 && state.ExitCode !== 143)) {
         return await stopped('data', actionCause(state), { exitCode: state.ExitCode })
       }
@@ -332,15 +337,15 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
     }
 
     signal.throwIfAborted()
-    const output = follow(id, fill(recipe.ready), keep)
-    ended = output.ended
+    output = follow(id, fill(recipe.ready), keep)
+    signal.addEventListener('abort', close, { once: true })
+    const { ended } = output
     const first = await Promise.race([output.ready, ended, setTimeout(seconds * 1000, 'late' as const, { signal, ref: false })])
     // Some say that they are ready a moment before they listen
     const status = first === 'ended' ? undefined : await startPage(id, first === 'ready' ? 10_000 : 0, signal)
     const answers = typeof status === 'number' && status < 500
     if (first === 'ready' && answers) {
       signal.throwIfAborted()
-      signal.addEventListener('abort', close, { once: true })
       beginAction()
       return { id, address: 'http://127.0.0.1:8080', beginAction, warnings, health, close, [Symbol.asyncDispose]: close, stopForCopy, saveSeed: capture }
     }
@@ -357,6 +362,7 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
       return await stopped(first === 'ready' ? 'page' : 'ready', answers ? 'recipe' : causeOf(state, lastLines), { status })
     }
     await ended
+    signal.throwIfAborted()
     return await stopped(first === 'ready' ? 'page' : 'start', causeOf(state, lastLines), { exitCode: state.ExitCode })
   } catch (error) {
     return await failed(error, 'create')

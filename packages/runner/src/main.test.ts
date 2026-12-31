@@ -5,7 +5,6 @@ import { mkdir, mkdtempDisposable, readdir, readFile, realpath, rm, writeFile } 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
-import { setTimeout } from 'node:timers/promises'
 import { describe, expect, test } from 'vitest'
 import { Event } from '@vostride/protocol/facts'
 import { render } from './report.ts'
@@ -361,31 +360,53 @@ describe.concurrent('pnpm verify', () => {
   })
 
   // A terminal sends it to every process of the command, so the tests do too
-  async function stopped({ signal, after, first, when }: { signal: NodeJS.Signals; after: string; first: string; when: (folder: string) => boolean }) {
+  async function stopped({ signal, after, first, when }: { signal: NodeJS.Signals; after: string; first: string; when: (folder: string) => boolean | Promise<boolean> }) {
     await using folder = await notes(starts, after)
     const { child, ended } = command(folder.path, await dockerThat(folder.path, first))
-    while (!when(folder.path)) await setTimeout(50)
-    process.kill(-child.pid!, signal)
-    process.kill(-child.pid!, signal)
-    const { output, exitCode } = await ended
-    expect(exitCode).toBe(2)
-    expect(output).toMatch(/^COULD NOT CHECK .*\n\nopen {4}Whether both builds start\n/)
-    expect(await saved(folder.path)).toMatchObject({ answer: 'could not check', stop: 'stopped', gaps: [{ reason: 'stopped' }] })
+    const running = () => child.exitCode === null && child.signalCode === null
+    let sent = false
+    let result
+    try {
+      await expect.poll(() => !running() || when(folder.path), { timeout: 30_000 }).toBe(true)
+    } finally {
+      if (running()) {
+        process.kill(-child.pid!, signal)
+        process.kill(-child.pid!, signal)
+        sent = true
+      }
+      result = await ended
+    }
+    const { output, problems, exitCode } = result
+    const printed = problems + output
+    expect(sent, `Command ended with ${child.signalCode ?? exitCode} before ${signal}.\n${printed}`).toBe(true)
+    expect(exitCode, printed).toBe(2)
+    expect(output, printed).toMatch(/^COULD NOT CHECK .*\n\nopen {4}Whether both builds start\n/)
+    const run = await saved(folder.path)
+    expect(run).toMatchObject({ answer: 'could not check', stop: 'stopped', gaps: [{ reason: 'stopped' }] })
     expect(containers(folder.path)).toBe('')
-    return output
+    return { output, run }
   }
 
   test.each([
     ['SIGTERM', 'while Docker creates the containers', '[ "$1" = create ] && touch "$0.creating" && sleep 1', (folder: string) => existsSync(join(folder, 'bin/docker.creating'))],
     ['SIGINT', 'while the apps start', '', (folder: string) => containers(folder).split('\n').length > 2],
-    ['SIGHUP', 'when only one of them runs', '[ "$1" = exec ] && (sleep 1; touch "$0.asked") > /dev/null 2>&1 &', (folder: string) => existsSync(join(folder, 'bin/docker.asked'))],
+    ['SIGHUP', 'while Docker is stuck attaching', '[ "$1" = start ] && touch "$0.attaching" && exec sleep 60', (folder: string) => existsSync(join(folder, 'bin/docker.attaching'))],
   ] as const)('%s %s leaves a result and no containers', async (signal, _when, first, when) => {
     await stopped({ signal, after: hangs, first, when })
   })
 
+  test('SIGHUP when only one of them runs leaves a result and no containers', async () => {
+    const when = async (folder: string) => {
+      const log = join(folder, 'runs/1/events.jsonl')
+      return existsSync(log) && (await readFile(log, 'utf8')).includes('"kind":"probe"')
+    }
+    const { run } = await stopped({ signal: 'SIGHUP', after: hangs, first: '', when })
+    expect(run.probes).toEqual([{ build: 'before', attempt: { id: 'a1', purpose: 'start' } }])
+  })
+
   test('stopped before the second time, it still says why the new build did not start', async () => {
     const after = `if (process.env.ROUND === '1') throw new Error('No paper')\n${hangs}`
-    const output = await stopped({ signal: 'SIGINT', after, first: tellsTheRound, when: (folder) => existsSync(join(folder, 'bin/docker.3')) })
+    const { output } = await stopped({ signal: 'SIGINT', after, first: tellsTheRound, when: (folder) => existsSync(join(folder, 'bin/docker.3')) })
     expect(output).toContain('open    The new build did not start\n        Found      It failed 1 of 1 times. It ended with exit code 1.\n')
     expect(output).toContain(' Error: No paper\n')
   })
