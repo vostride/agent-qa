@@ -5,7 +5,7 @@ import { mkdir, mkdtempDisposable, readdir, readFile, realpath, rm, writeFile } 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { Event } from '@vostride/protocol/facts'
 import { render } from './report.ts'
 import { verify } from './run.ts'
@@ -228,6 +228,7 @@ describe.concurrent('pnpm verify', () => {
   test.each([
     ['another removal is in progress', 'echo "Error response from daemon: removal of container $4 is already in progress" >&2; exit 1'],
     ['a second SIGHUP from the terminal ends docker', 'kill -HUP $$'],
+    ['a signal ends docker after a warning', 'echo "WARNING: Could not read the Docker configuration" >&2; kill -HUP $$'],
   ])('cleanup removes the containers even if %s', async (_when, first) => {
     await using folder = await notes(ends, ends)
     const env = await dockerThat(folder.path, `case "$1 $4" in
@@ -367,7 +368,7 @@ describe.concurrent('pnpm verify', () => {
     let sent = false
     let result
     try {
-      await expect.poll(() => !running() || when(folder.path), { timeout: 90_000 }).toBe(true)
+      await vi.waitFor(async () => expect(!running() || await when(folder.path)).toBe(true), { timeout: 90_000 })
     } finally {
       if (running()) {
         process.kill(-child.pid!, signal)

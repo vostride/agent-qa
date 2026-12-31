@@ -8,6 +8,7 @@ import { setTimeout } from 'node:timers/promises'
 import { CannotBegin } from '../cannot-begin.ts'
 
 export class DockerError extends Error {}
+class Interrupted extends DockerError {}
 
 // `docker create` puts these into every container if the settings of the Docker client name a proxy, password included
 const proxies = ['ALL_PROXY', 'FTP_PROXY', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY'].flatMap((name) => [name, name.toLowerCase()])
@@ -42,7 +43,8 @@ async function run(command: string, args: string[], { signal, seconds = 60, inpu
       Promise.allSettled([input && pipeline(input, child.stdin, { signal: until })]),
     ])
     // If Docker stopped reading, only Docker says why
-    if (exitCode !== 0) throw new DockerError(problem.trim() || `${command} ${args[0]} ended with ${killedBy ?? 'exit code ' + exitCode}`)
+    if (killedBy) throw new Interrupted(problem.trim() || `${command} ${args[0]} ended with ${killedBy}`)
+    if (exitCode !== 0) throw new DockerError(problem.trim() || `${command} ${args[0]} ended with exit code ${exitCode}`)
     if (sent.status === 'rejected') throw sent.reason
     return output ? output.trim() : ''
   } catch (error) {
@@ -79,8 +81,8 @@ export async function remove(container: string) {
     } catch (error) {
       // A terminal that closes sends SIGHUP more than once. One can still end docker before it has a group of its own.
       // Two runs can also find the same abandoned container. With --force, removal succeeds once it is gone.
-      const again = error instanceof DockerError &&
-        (error.message.startsWith('docker rm ended with SIG') || error.message.endsWith(`removal of container ${container} is already in progress`))
+      const again = error instanceof Interrupted ||
+        (error instanceof DockerError && error.message.endsWith(`removal of container ${container} is already in progress`))
       if (!again) break
       await setTimeout(100)
     }
