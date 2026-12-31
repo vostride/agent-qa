@@ -4,10 +4,11 @@ import { scans } from '@vostride/protocol/scans'
 import { evidence, type Detail, type Proof } from '../report/evidence.ts'
 import { markdown } from '../report/markdown.ts'
 import { words } from '../sources.ts'
-import { matches, pair, replayed, similarity, type Identity, type KnownBug, type Subject } from './identity.ts'
+import { matches, page, pair, type Identity, type KnownBug, type Subject } from './identity.ts'
 
 type Broken = Extract<Case, { answer: 'broken' }>
 type Complete = Extract<Scan, { state: 'complete' }>
+type Behavior = Extract<Identity, { kind: 'behavior' }>
 type Finding = { identity: Identity, bug: { kind: Identity['kind'], title: string, text: string } }
 type Report = ReturnType<typeof evidence>
 
@@ -23,7 +24,7 @@ function element(node: Violation) {
 }
 
 // A complete scan of an error page cannot clear a finding on the requested page.
-const page = (scan: Complete) => JSON.stringify([scan.as, scan.path, (scan.status ?? 0) >= 400 ? scan.status : undefined])
+const visited = (scan: Complete) => JSON.stringify([scan.as, scan.path, (scan.status ?? 0) >= 400 ? scan.status : undefined])
 
 function start(run: Run): Finding[] {
   const { startup } = run
@@ -42,29 +43,32 @@ function behavior(run: Run, { details, proofs }: Report) {
   const original = originalCheck(run.recordings)
   const earlier = new Map<Subject, NonNullable<Case['previous']>>()
   const checks = new Map(run.recordings.flatMap(recording => recording.checks.map(check => [check.id, { recording, check }] as const)))
+  const before = run.builds.before.hash
+  const after = run.builds.after.hash
 
-  function subject(item: Case, { trace, reading, failure }: Proof): Subject {
+  function subject(item: Case, { trace, reading, failure }: Proof, builds: Pick<Subject, 'good' | 'bad'>): Subject {
     const promise = promises.get(item.expectation)!
     const id = item.check ?? item.previous?.check ?? trace.check
     const recording = id ? checks.get(id)?.recording : run.recordings.find(r => r.expectation === item.expectation)
     const check = item.check ? checks.get(item.check)?.check : recording?.checks.find(c => !c.given)
     const read = check && recording?.readings[check.reading]
     const quotes = promise.sources.map(s => words(s.words))
-    const step = failure?.step ? trace.steps.find(s => s.number === failure.step) : trace.steps.at(-1)
-    const action = step && recording?.steps[step.number - 1]
-    const address = reading?.place ?? (failure && 'place' in failure && failure.place) ??
-      step?.result.after?.path ?? (action && 'path' in action ? action.path : 'start')
-    const file = read && 'file' in read ? read.link : undefined
+    const action = recording?.steps.find(s => 'deciding' in s && s.deciding) ?? recording?.steps.at(-1)
+    // An app that has stopped is no longer on any page.
+    const address = reading?.place ?? (failure && 'place' in failure ? failure.place : undefined) ?? 'app'
+    const file = reading && read && 'file' in read ? read.link : undefined
     const pointer = read && 'pointer' in read ? read.pointer : undefined
     const scope = read && 'in' in read ? read.in : undefined
     return {
       quotation: quotes.length ? quotes : [words(promise.says)],
-      place: JSON.stringify([address, file]),
+      place: JSON.stringify([page(address), file]),
+      address,
       field: reading ? JSON.stringify([reading.field, pointer, scope]) :
         JSON.stringify([failure?.kind, failure?.kind === 'response' && failure.status]),
       person: reading?.person ?? read?.as ?? promise.as ?? '',
-      check: JSON.stringify([run.builds.before.hash, item.expectation, check && original(check.id)]),
-      run: run.id, build: run.builds.after.hash,
+      action: JSON.stringify({ ...action, path: action && 'path' in action && page(action.path) }, ['do', 'method', 'path', 'role', 'name']),
+      check: JSON.stringify([item.expectation, check && original(check.id)]),
+      run: run.id, ...builds,
     }
   }
 
@@ -74,53 +78,50 @@ function behavior(run: Run, { details, proofs }: Report) {
     if (promise.sources.length) result.push(['Promised', promise.sources.map(s => s.words)])
     return result
   }
-  const failures = run.cases.filter(item => item.answer === 'broken')
-  const groups = Map.groupBy(failures, item => JSON.stringify([crashed(run, item), item.title]))
-  const found = groups.values().map(group => {
-    const first = group[0]!
-    const crash = crashed(run, first)
-    const marks = group.map(item => {
-      const mark = subject(item, proofs.get(item.restsOn[0]!)!)
-      if (item.previous && knownFailure(item.previous) && !!item.previous.crash === crash) earlier.set(mark, item.previous)
-      return mark
-    })
-    return finding({ kind: 'behavior', crash, checks: marks }, first.title, group.flatMap(lines))
-  })
+  function findings(items: Broken[], bad: string) {
+    const groups = Map.groupBy(items, item => JSON.stringify([crashed(run, item), item.title]))
+    return groups.values().map(group => {
+      const first = group[0]!
+      const crash = crashed(run, first)
+      const marks = group.map(item => {
+        const mark = subject(item, proofs.get(item.restsOn[0]!)!, { good: item.old ? undefined : before, bad })
+        if (item.previous && knownFailure(item.previous) && !!item.previous.crash === crash) earlier.set(mark, item.previous)
+        return mark
+      })
+      return finding({ kind: 'behavior', crash, checks: marks }, first.title, group.flatMap(lines))
+    }).toArray()
+  }
 
-  function passed(item: Extract<Case, { answer: 'works' }>) {
-    // The control can appear first, and can be the only wrong value in the run.
-    const trial = item.restsOn.map(id => proofs.get(id)!).find(p => p.trace.purpose === 'first' || p.trace.purpose === 'again')!
-    const mark = subject(item, trial)
-    const check = item.check && checks.get(item.check)?.check
-    const before = (item.before ?? []).map(id => proofs.get(id)!).flatMap(proof => {
-      const { reading, failure, trace } = proof
-      if (reading && check && compare(check, reading).result === 'fail') {
-        const old = subject(item, proof)
-        if (old.place === mark.place) return [{ check: old, crash: false }]
-      }
-      if (trace.stop?.cause === 'app' || failure && ['response', 'empty page', 'no response', 'exit'].includes(failure.kind)) {
-        return [{ check: subject(item, proof), crash: true }]
-      }
-      return []
-    })
-    return { mark, before, previous: item.previous }
+  // A case that holds now proves a fix if it failed in the earlier run or on the old build.
+  function repaired(item: Extract<Case, { answer: 'works' }>): Behavior[] {
+    const { recording, check } = checks.get(item.check!)!
+    const { previous } = item
+    if (previous && knownFailure(previous)) {
+      // The control can appear first, and can be the only wrong value in the run.
+      const trial = item.restsOn.map(id => proofs.get(id)!).find(p => p.trace.purpose === 'first' || p.trace.purpose === 'again')!
+      const mark = subject(item, trial, { good: after, bad: previous.failing! })
+      earlier.set(mark, previous)
+      return [{ kind: 'behavior', crash: !!previous.crash, checks: [mark] }]
+    }
+    const failed = (item.before ?? []).map(id => proofs.get(id)!).filter(({ reading }) => reading && compare(check, reading).result === 'fail')
+    // The case leaves out the attempts in which the old build crashed, because there was nothing to compare.
+    for (const trace of run.attempts) {
+      if (trace.purpose !== 'before' || !trace.check || checks.get(trace.check)?.recording !== recording) continue
+      const failure = trace.failures?.find(f => ['response', 'empty page', 'no response', 'exit'].includes(f.kind))
+      if (failure || trace.stop?.cause === 'app') failed.push({ trace, failure })
+    }
+    return failed.map(proof => ({ kind: 'behavior', crash: !proof.reading, checks: [subject(item, proof, { good: after, bad: before })] }))
   }
   function fixes(known: KnownBug[]) {
     const pending = known.flatMap(({ identity }) => identity.kind === 'behavior'
-      ? identity.checks.map(check => ({ check, crash: identity.crash })) : [])
-    const attempts = pending.length ? run.cases.filter(item => item.answer === 'works').map(passed) : []
-    function proof({ check, crash }: typeof pending[number], { mark, before, previous }: ReturnType<typeof passed>) {
-      if (knownFailure(previous) && !!previous?.crash === crash) {
-        if (replayed(mark, check, previous)) return 4
-        // A later, independent report can have replaced the original check IDs.
-        return similarity(mark, check)
-      }
-      return Math.max(0, ...before.filter(b => b.crash === crash).map(b => similarity(b.check, check)))
-    }
-    const proven = pair(pending, attempts, proof)
-    return new Map(proven.entries().map(([old, now]) => [old.check, proof(old, now)]))
+      ? identity.checks.map(check => ({ ...identity, checks: [check] })) : [])
+    const attempts = pending.length ? run.cases.filter(item => item.answer === 'works').map(repaired) : []
+    const proof = (old: Behavior, now: Behavior[]) => Math.max(0, ...now.map(n => matches(n, old, earlier)))
+    return new Map(pair(pending, attempts, proof).entries().map(([old, now]) => [old.checks[0]!, proof(old, now)]))
   }
-  return { found, earlier, fixes }
+  const found = findings(run.cases.filter(item => item.answer === 'broken'), after)
+  const old = findings(run.oldBugs.filter(item => item.answer === 'broken'), before)
+  return { found, old, earlier, fixes }
 }
 
 function accessibility(run: Run, { errors }: Report) {
@@ -129,7 +130,7 @@ function accessibility(run: Run, { errors }: Report) {
   for (const { trace, scan } of scans(run)) {
     if (trace.build !== 'after' || scan.state !== 'complete') continue
     if (scan.id) byId.set(scan.id, scan)
-    const seen = scanned.getOrInsertComputed(page(scan), () => new Set())
+    const seen = scanned.getOrInsertComputed(visited(scan), () => new Set())
     for (const node of scan.violations) seen.add(element(node))
   }
   const findings = (run.errors ?? []).map((item, index) => {
@@ -138,7 +139,7 @@ function accessibility(run: Run, { errors }: Report) {
   })
   const found = Map.groupBy(findings, row => element(row.node)).entries().map(([key, group]) => {
     const { node, title, scan } = group[0]!
-    const pages = [...new Set(group.map(row => page(row.scan)))]
+    const pages = [...new Set(group.map(row => visited(row.scan)))]
     return finding({ kind: 'accessibility', element: key, pages }, title, [
       ['Expected', `The element passes the accessibility rule ${node.rule}.`],
       ['Element', node.text || node.target.join(' ')],
@@ -156,7 +157,8 @@ export function bugs(run: Run, known: readonly KnownBug[] = []) {
   const found = [...start(run), ...cases.found, ...errors]
   const open = known.filter(bug => bug.open)
   const settled = cases.fixes(open)
-  const pairs = pair(found, open, (now, { identity }) => {
+  // An old bug is no new finding, but it can be one that is known already.
+  const pairs = pair([...found, ...cases.old], open, (now, { identity }) => {
     const score = matches(now.identity, identity, cases.earlier)
     // A passing replay has first claim too. A different check of the same
     // sentence can break on the same page while this bug is being fixed.
@@ -171,14 +173,17 @@ export function bugs(run: Run, known: readonly KnownBug[] = []) {
   }
   const matched = new Set(pairs.values())
   const remaining = open.filter(bug => !matched.has(bug))
-  function fixed({ identity }: KnownBug) {
+  function state({ identity }: KnownBug) {
     switch (identity.kind) {
-      case 'start': return run.startup?.answer === 'works'
-      case 'accessibility': return identity.pages.every(key => scanned.get(key)?.has(identity.element) === false)
-      case 'behavior': return identity.checks.every(check => settled.has(check))
+      case 'start': return run.startup?.answer === 'works' ? 'fixed' : 'untried'
+      case 'accessibility': {
+        const seen = new Set(identity.pages.map(key => scanned.get(key)?.has(identity.element)))
+        return seen.has(true) ? 'still there' : seen.has(undefined) ? 'untried' : 'fixed'
+      }
+      case 'behavior': return identity.checks.every(check => settled.has(check)) ? 'fixed' : 'untried'
     }
   }
-  const result = Object.groupBy(remaining, bug => fixed(bug) ? 'fixed' : 'untried')
+  const result = Object.groupBy(remaining, state)
   return {
     found: found.map(item => ({ ...item, id: pairs.get(item)?.id })),
     fixed: (result.fixed ?? []).map(bug => bug.id),
