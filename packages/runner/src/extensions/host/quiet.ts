@@ -3,32 +3,41 @@ import type { ClientRequest, IncomingMessage, ServerResponse } from 'node:http'
 import { setTimeout } from 'node:timers/promises'
 import { elapsedMs } from '../../clock.ts'
 
-type Open = { since: number, step?: number, response?: ServerResponse, poll?: boolean }
+type Open = { since: number, step?: number, response?: ServerResponse, written?: number, poll?: boolean, waited?: boolean }
+
+// writeHead alone sends nothing yet, so without end the app is still waiting. A stream has answered with its first bytes.
+const answered = ({ response, written }: Open) =>
+  !!response?.headersSent && (response.writableEnded || response.req.socket.bytesWritten > written!)
 
 // Observe the extension's HTTP activity without reading a body or sending a request of our own.
 export function watch(current: () => number | undefined = () => undefined) {
   const open = new Map<object, Open>()
+  // A worker that got its job asks for the next one at the same address.
+  const again: string[] = []
   let last = elapsedMs()
   let failed: string | undefined
   let unanswered: Open | undefined
   let cancelled: Open | undefined
-  function begin(request: object, response?: ServerResponse) {
-    open.set(request, { since: elapsedMs(), step: current(), response })
-  }
   const what = ({ req }: ServerResponse) => `${req.method} ${req.url?.split('?')[0]}`
+  function begin(request: object, response?: ServerResponse) {
+    const place = response ? again.indexOf(what(response)) : -1
+    if (place >= 0) again.splice(place, 1)
+    open.set(request, { since: elapsedMs(), step: current(), response, written: response?.req.socket.bytesWritten, poll: place >= 0 })
+  }
   function finish(request: object) {
     const item = open.get(request)
     if (!item) return
     open.delete(request)
     last = elapsedMs()
-    const { response, step, poll } = item
+    const { response, step } = item
     if (!response) return
-    if (response.headersSent) {
+    if (item.poll) again.push(what(response))
+    if (answered(item)) {
       if (response.statusCode === 500) failed ??= `It answered ${what(response)} with status 500.`
-    } else if (!poll && (!step || current())) {
+    } else if (!item.poll && (!step || current())) {
       // A deliberate restart cuts off requests. A short cancellation can also be the app's own deadline.
-      if (last - item.since > 1000 || step && response.req.method !== 'GET') unanswered ??= item
-      else cancelled = item
+      if (!item.waited && last - item.since > 1000 || step && response.req.method !== 'GET') unanswered ??= item
+      else if (step === current()) cancelled = item
     }
   }
   subscribe('http.server.request.start', message => {
@@ -46,22 +55,27 @@ export function watch(current: () => number | undefined = () => undefined) {
   for (const end of ['http.client.response.finish', 'undici:request:headers', 'undici:request:error']) {
     subscribe(end, message => finish((message as { request: object }).request))
   }
+  // The caller says whether something has failed. As long as the app works, an open GET can be a long poll.
   return async ({ failed: appFailed = false } = {}) => {
     const limit = AbortSignal.timeout(5000)
     while (!limit.aborted) {
       // A stream can continue indefinitely after its reply. Check the status even if the body never ends.
-      for (const [request, { response }] of open) if (response?.headersSent) finish(request)
-      if (elapsedMs() - last >= 100 && (failed || !open.values().some(item => !item.poll))) break
+      for (const [request, item] of open) if (answered(item)) finish(request)
+      if (elapsedMs() - last >= 100 && (failed || !open.values().some(item => !item.poll && !item.waited))) break
       await setTimeout(20)
     }
     if (failed) return { problem: failed }
-    // A long poll can stay open while the app works. A fresh poll at the five-second limit hasn't had time to answer.
-    const waiting = unanswered ?? (appFailed && cancelled?.step === current() ? cancelled : undefined) ?? open.values().find(item => {
-      if (elapsedMs() - item.since < 1000) return false
-      if (!appFailed && item.response?.req.method === 'GET') item.poll = true
-      return !item.poll
-    })
-    cancelled = undefined
+    let waiting = unanswered ?? (appFailed && cancelled?.step === current() ? cancelled : undefined)
+    for (const item of open.values()) {
+      const allowed = !appFailed && item.response?.req.method === 'GET'
+      // Between the steps only a worker of the app asks, and it can wait for a job as long as it likes.
+      if (allowed && !item.step) item.poll = true
+      // A fresh request at the five-second limit hasn't had time to answer.
+      if (item.poll || elapsedMs() - item.since < 1000) continue
+      if (allowed) item.waited = true
+      else waiting ??= item
+    }
+    if (!current()) cancelled = undefined
     if (!waiting) return {}
     if (!waiting.response) return { problem: 'Its request has not finished.' }
     return { problem: `It got ${what(waiting.response)} and gave no answer.`, waitingSince: waiting.step }

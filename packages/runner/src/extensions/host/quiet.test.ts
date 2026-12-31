@@ -1,5 +1,5 @@
 import { once } from 'node:events'
-import { createServer as createService, get } from 'node:http'
+import { createServer as createService, get, type ServerResponse } from 'node:http'
 import { connect, createServer, type AddressInfo, type Server } from 'node:net'
 import { setTimeout } from 'node:timers/promises'
 import { expect, test } from 'vitest'
@@ -44,8 +44,12 @@ test.each([200, 500])('a stream has answered with %i as soon as it sends its hea
   expect(await idle()).toEqual(status === 500 ? { problem: 'It answered GET /jobs with status 500.' } : {})
 })
 
-test('the unanswered payment keeps its original step even after a later request', async () => {
-  await using service = createService(() => {})
+test.each([
+  ['nothing', () => {}],
+  // Without end() Node keeps the status to itself.
+  ['a status without its end', (reply: ServerResponse) => { reply.writeHead(404) }],
+])('a payment that got %s is unanswered and keeps the step it began in', async (_, answer) => {
+  await using service = createService((_, reply) => answer(reply))
   const port = await listen(service)
   let step = 3
   const idle = watch(() => step)
@@ -56,7 +60,7 @@ test('the unanswered payment keeps its original step even after a later request'
   expect(await idle()).toEqual({ problem: 'It got POST /pay and gave no answer.', waitingSince: 3 })
 })
 
-test('a long poll can stay open while the app works and stop when it restarts', async () => {
+test('an open GET counts only once a check has failed, and not when the app restarts', async () => {
   await using service = createService(() => {})
   const port = await listen(service)
   let step: number | undefined = 1
@@ -65,10 +69,45 @@ test('a long poll can stay open while the app works and stop when it restarts', 
   app.write(ask)
   await once(service, 'request')
   const during = await idle()
+  const failed = await idle({ failed: true })
   step = undefined
   app.destroy()
   expect(during).toEqual({})
+  expect(failed).toEqual({ problem: 'It got GET /jobs and gave no answer.', waitingSince: 1 })
   expect(await idle()).toEqual({})
+})
+
+test('a worker that waits for jobs from the start never counts, even after it got one', async () => {
+  const waiting: ServerResponse[] = []
+  await using service = createService((_, reply) => { waiting.push(reply) })
+  const port = await listen(service)
+  let step: number | undefined
+  const idle = watch(() => step)
+  await using app = connect(port, '127.0.0.1')
+  app.write(ask)
+  await once(service, 'request')
+  expect(await idle()).toEqual({})
+  step = 1
+  waiting[0]!.end('Print the poster')
+  await once(app, 'data')
+  app.write(ask)
+  await once(service, 'request')
+  expect(await idle({ failed: true })).toEqual({})
+})
+
+test('what the app soon gave up counts when a check fails in the same step', async () => {
+  await using service = createService(() => {})
+  const port = await listen(service)
+  let step = 1
+  const idle = watch(() => step)
+  const app = connect(port, '127.0.0.1')
+  app.write(ask)
+  await once(service, 'request')
+  app.destroy()
+  expect(await idle()).toEqual({})
+  expect(await idle({ failed: true })).toEqual({ problem: 'It got GET /jobs and gave no answer.', waitingSince: 1 })
+  step++
+  expect(await idle({ failed: true })).toEqual({})
 })
 
 test('a service gave no answer only if the app has waited for one', async () => {

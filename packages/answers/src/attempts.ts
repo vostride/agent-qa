@@ -137,10 +137,12 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
     const { source, check, crash, issue, incomplete, seen: discrepancy, original, failures } = item
     const { previous, failed, tried, restsOn } = source
     const proof = crash && hasFailure ? { ...source, check: undefined, previous: undefined, failing: undefined } : source
-    function pending(action: Pending, ids = restsOn): Case {
+    function pending(action: Pending, ids = restsOn, extension = false): Case {
       const plan = facts.stop ? {
         reason: facts.stop, details: facts.stop === 'stopped' ? 'The case was stopped.' : 'Time ran out during this case.',
         remedy: 'Repeat the verification.', next: [],
+        // One that never answers can use up the time, and another run would wait for it again.
+        ...(extension && { details: action.details, remedy: action.remedy }),
       } : action
       return { ...proof, answer: 'could not check', ...plan, restsOn: ids }
     }
@@ -170,7 +172,7 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
       const action = retry(issue)
       // The author can't replace a failure alone, also where the old build shows nothing to compare it with.
       if (failed && review) action.next = [{ ask: 'second look' }]
-      return pending(action, id ? [...restsOn, id] : restsOn)
+      return pending(action, id ? [...restsOn, id] : restsOn, incomplete?.trace.failures?.[0]?.kind === 'extension')
     }
     if (!tried && fresh.length && fresh.every(t => t.crash?.accepted)) {
       return pending(unsettled('An accepted crash prevented this check.', []), fresh.map(t => t.crash!.id))

@@ -10,7 +10,7 @@ type Facts = Pick<Reading, 'id' | 'expectation' | 'check' | 'attempt' | 'build'>
 
 class NotThere extends Error {}
 
-function select({ read: part, column }: ExtensionRead, answer: Answer, hide: Services['hide']) {
+function select({ read: part, column }: ExtensionRead, answer: Answer, hide: (text: string) => string) {
   // Mask echoed inputs before turning numbers and booleans into text.
   const text = (value: Value | undefined) => typeof value === 'string' ? hide(value) : String(value ?? '')
   if (!Array.isArray(answer)) {
@@ -49,12 +49,20 @@ function call(services: Services | undefined, name: string) {
   return services.call(name)
 }
 
+const texts = (value: unknown): string[] => typeof value === 'string' ? [value]
+  : value && typeof value === 'object' ? Object.values(value).flatMap(texts) : []
+
+// The checks share the reading, so it names none of them yet.
+export const holds = (checks: Check[], reply: Reading) =>
+  checks.every(check => compare(check, { ...reply, check: undefined }).result === 'pass')
+
 // What the app sends can still be on its way, so ask for five seconds until the value fits.
 // A second call can follow the first, so what fits has to fit once more a second later.
 export async function readExtension(services: Services | undefined, signal: AbortSignal, reading: ExtensionRead, facts: Facts, checks: Check[]) {
   const { read: part, as, with: input = {}, column } = reading
   const [extension, name] = split(part)
   const about = { ...facts, person: as, place: part, record: extension, field: column ? [column].flat() : [name] }
+  const expected = checks.flatMap(check => texts('equals' in check ? check.equals : 'says' in check && check.says))
   const late = AbortSignal.timeout(5000)
   let since = 0
   for (let before: string | undefined; ;) {
@@ -63,13 +71,13 @@ export async function readExtension(services: Services | undefined, signal: Abor
     let reply: Reading
     try {
       const answer = await call(services, extension)(read, { name, input, as })
-      const value = JSON.stringify(select(reading, answer, services!.hide))
+      const value = JSON.stringify(select(reading, answer, services!.hide(expected)))
       reply = Reading.parse({ ...about, state: 'read', value })
     } catch (error) {
       signal.throwIfAborted()
       reply = Reading.parse({ ...about, state: error instanceof NotThere ? 'not there' : 'not read', reason: (error as Error).message })
     }
-    if (reply.state === 'read' && checks.every(check => compare(check, { ...reply, check: undefined }).result === 'pass')) {
+    if (reply.state === 'read' && holds(checks, reply)) {
       if (checks.length && before !== undefined) return reply
       // In a visit there is no expected value. A change halfway through starts the second again.
       if (before !== reply.value) {

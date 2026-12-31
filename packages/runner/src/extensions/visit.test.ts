@@ -243,6 +243,53 @@ test('a service can play an outage with 503 and still take the next payment', as
   expect(visit.trace.failures).toBeUndefined()
 })
 
+test('when the time is over, the visit names the service that an app without a deadline still waits for', async () => {
+  await using room = await openVisit({
+    environment: { BANK: 'http://{bank.host}:{bank.port}' },
+    extensions: {
+      // It is still busy with the lost payment while everything around it ends.
+      bank: `import { createServer } from 'node:http'
+        export default api => api.on('test_start', ({ port }) => createServer(({ url }, reply) => {
+          if (url === '/lost') return setTimeout(() => reply.end(), 1000)
+          reply.on('close', () => fetch('http://127.0.0.1:' + port + '/lost').catch(() => {}))
+        }).listen(port))`,
+    },
+    server: `
+      import { createServer, request } from 'node:http'
+      createServer(({ url }, response) => {
+        if (url === '/') return response.end('Store')
+        request(process.env.BANK + url, { method: 'POST' }, ({ statusCode }) => response.writeHead(statusCode).end()).end()
+      }).listen(8080, () => console.log('Open'))
+    `,
+  })
+  const { visit } = room
+  await visit.step({ as: 'visitor', do: 'request', method: 'POST', path: '/debit' }, AbortSignal.timeout(5000))
+  await visit.close()
+  expect(visit.trace.failures).toMatchObject([{
+    kind: 'extension', details: 'The extension “bank” failed. The app has waited for bank since step 1. It got POST /debit and gave no answer.',
+  }])
+})
+
+test('a service is not to blame when the time is over during a restart', async () => {
+  await using room = await openVisit({
+    environment: { BANK: 'http://{bank.host}:{bank.port}', DATA: '{data}' }, extensions: { bank },
+    server: `
+      import { createServer } from 'node:http'
+      import { existsSync, mkdirSync } from 'node:fs'
+      import { setTimeout } from 'node:timers/promises'
+      // Only the second start takes that long.
+      if (existsSync(process.env.DATA)) await setTimeout(30_000)
+      else mkdirSync(process.env.DATA)
+      createServer((_, response) => response.end('Store')).listen(8080, () => console.log('Open'))
+    `,
+  })
+  const { visit } = room
+  await visit.step({ do: 'restart' }, AbortSignal.timeout(4000))
+  await visit.close()
+  expect(visit.trace).toMatchObject({ reason: 'out of time' })
+  expect(visit.trace.failures).toBeUndefined()
+})
+
 test('a visit gets the last ten masked app lines with a stable reading, even after a temporary error', async () => {
   await using room = await openVisit({
     uses: ['desk'], environment: { STORE_KEY: 'mock-store-key' },

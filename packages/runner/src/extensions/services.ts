@@ -66,25 +66,27 @@ export async function openServices({ names, recipe, origins, shelf, run, attempt
     return found
   }
   const ended = () => parts.values().map(part => part.ended()).find(Boolean)
-  async function wait(failed?: boolean) {
+  // An attempt that is over can still ask with a signal of its own, because a silent service may have used up its time.
+  async function wait(failed?: boolean, stop = signal) {
     const issues = await Promise.all(parts.entries().map(async ([name, part]) => {
       try {
-        const { problem, waitingSince } = await part.within(10)(quiet, { failed })
+        const { problem, waitingSince } = await part.within(10, stop)(quiet, { failed })
         if (problem) return part.problem(waitingSince ? `The app has waited for ${name} since step ${waitingSince}. ${problem}` : problem)
       } catch (error) {
-        signal.throwIfAborted()
+        stop.throwIfAborted()
         return (error as Error).message
       }
     }))
     return ended() ?? issues.find(Boolean)
   }
   const resources = opened.move()
+  let asked: Promise<unknown> | undefined
   return {
     network, addresses, origins, lookups: (): Lookup[] => [],
     // Why nobody would answer the app at an address that the recipe names.
     problem: (wanted: Set<string>) => wanted.values().map(name => failed.get(name)).find(Boolean),
     // The first one that has ended. From then on nothing that the app does can be held against it.
-    ended, quiet: wait,
+    ended, quiet: (failed?: boolean, stop?: AbortSignal) => (asked = wait(failed, stop)),
     async beginStep(step?: number) {
       try {
         await Promise.all(required.values().map(name => part(name).within(10)(mark, { step })))
@@ -97,9 +99,18 @@ export async function openServices({ names, recipe, origins, shelf, run, attempt
     log: () => [...lines],
     // Mask a multi-line header before taking the tail, even when its name falls outside the last ten lines.
     publicLog: (log: string[]) => log.length ? diagnostic(hidePrivate(log.join('\n'), privateValues), environment).split('\n') : [],
-    hide: (value: string) => hidePrivate(value, privateValues),
+    // The recording shows what a check expects. A role called “member” has to stay readable beside the password “member”.
+    hide(expected: string[]) {
+      const values = privateValues.values().filter(value => expected.every(text => hidePrivate(text, [value]) === text)).toArray()
+      return (text: string) => hidePrivate(text, values)
+    },
     call: (name: string): Peer['call'] => part(name).within(30),
-    [Symbol.asyncDispose]: () => resources.disposeAsync(),
+    async [Symbol.asyncDispose]() {
+      // When the time is over, the attempt still asks what the app waited for. Later this end must not look like a failure.
+      await Promise.allSettled([asked])
+      parts.clear()
+      await resources.disposeAsync()
+    },
   }
 }
 export type Services = Awaited<ReturnType<typeof openServices>>

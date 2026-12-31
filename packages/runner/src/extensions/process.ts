@@ -39,19 +39,19 @@ export function startExtension({
   const last = () => `${status} ${said.trim()}`
   const peer = talk({ input: child.stdout, output: child.stdin, handlers })
 
-  const within = (seconds: number): Peer['call'] => async (method, params) => {
+  const within = (seconds: number, stop = signal): Peer['call'] => async (method, params) => {
     if (method.method === read.method || method.method === step.method) {
       const { input } = read.params.parse(params)
       for (const [key, value] of Object.entries(input)) if (value && sensitive(key)) privateValues.add(value)
     }
-    const limit = AbortSignal.any([signal, AbortSignal.timeout(seconds * 1000)])
+    const limit = AbortSignal.any([stop, AbortSignal.timeout(seconds * 1000)])
     try {
       return await peer.call(method, params, limit)
     } catch (error) {
       const { code: reason, message } = error as TalkError
       // A closed stream can precede the process's last lines, or the process can stay alive.
       if (reason === codes.closed) await Promise.race([ended, aborted(limit, child)])
-      signal.throwIfAborted()
+      stop.throwIfAborted()
       const why = limit.aborted ? `It did not answer within ${seconds} seconds`
         : reason === codes.closed ? last() : message.replace(`${method.method}: `, '')
       throw new Error(failure(why), { cause: error })

@@ -1004,6 +1004,18 @@ test('a runtime failure before an update is not evidence against the new build',
   expect(result().cases[0]).toMatchObject({ answer: 'could not check', tried: 0, failed: 0 })
 })
 
+test('a case names the service that used up the time instead of asking for another run', () => {
+  const { run, play, result } = example()
+  run.stop = 'out of time'
+  const details = 'The app has waited for bank since step 2. It got POST /pay and gave no answer.'
+  play('n1', 'first', [], { reason: 'effect unknown', details, failures: [{ kind: 'extension', id: 'silent', step: 2, details }] })
+    .steps[1]!.result = { outcome: 'unknown', because: 'The step ended without a confirmed result.' }
+  expect(result()).toMatchObject({ next: [], cases: [{
+    answer: 'could not check', reason: 'out of time', details, restsOn: ['silent'],
+    remedy: 'Check the extension and the case, and run this again.',
+  }] })
+})
+
 test('an interruption ends new work but retains two matched failures', () => {
   const { run, pair, result } = example()
   run.stop = 'stopped'

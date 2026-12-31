@@ -217,6 +217,56 @@ export default api => {
   }
 })
 
+test('a price that a service never sends is not held against the app, and a waiting worker hides no crash', { timeout: 120_000 }, async () => {
+  await using app = await desk(`import { createServer } from 'node:http'
+export default api => {
+  const people = []
+  let worker
+  api.on('test_start', ({ port }) => createServer(({ url }, reply) => {
+    if (url === '/jobs') worker = reply
+  }).listen(port))
+  api.registerStep('job', { description: 'Hand out a job', execute() { worker.end('Print the poster') } })
+  api.registerStep('invite', {
+    description: 'Add somebody', parameters: { name: 'Name', role: 'Role', password: 'Password' },
+    execute({ name, role }) { people.push({ Name: name, Role: role }) },
+  })
+  api.registerReading('people', { description: 'Who has which role', execute: () => people })
+}`)
+  // The change asks the service for the price, and the old extension doesn't know that address yet.
+  for (const [build, price, status] of [['old', "'5 euros'", 200], ['new', "await ask('/price')", 500]]) {
+    await writeFile(join(app.path, `${build}/server.mjs`), `import { createServer } from 'node:http'
+const [port, host] = process.argv.slice(2)
+const ask = async path => (await fetch('http://' + host + ':' + process.env.HOOK_PORT + path)).text()
+let price = 'Not known yet'
+createServer(async ({ url }, reply) => {
+  reply.writeHead(url === '/report' ? ${status} : 200, { 'Content-Type': 'text/html' })
+  reply.end('<h1>Desk</h1><p role="status">' + price + '</p>')
+  if (url === '/print') price = ${price}
+}).listen(port, '127.0.0.1', async () => {
+  console.log('Listening on ' + port)
+  for (;;) await ask('/jobs')
+})`)
+  }
+  const example = (id: string, steps: object[], reading: object, equals: unknown) => ({
+    expectation: { ...sample.expectation, id },
+    recording: { ...sample.recording, expectation: id, steps, readings: { shown: { as: 'visitor', ...reading } }, checks: [{ id: id + '-check', reading: 'shown', equals }] },
+  })
+  const open = (path: string) => ({ as: 'visitor', do: 'open', path })
+  const invite = { as: 'visitor', do: 'webhooks invite', with: { name: 'Robin', role: 'member', password: 'member' }, deciding: true }
+  const { recording } = example('release', [open('/'), { ...open('/print'), deciding: true }], { path: '/', role: 'status' }, '5 euros')
+  const { code, folder, output, progress } = await app.check('change', recording, [
+    example('report', [{ as: 'visitor', do: 'webhooks job' }, open('/report')], { role: 'heading' }, 'Desk'),
+    example('invite', [invite], { read: 'webhooks people' }, [['Robin', 'member']]),
+  ])
+  expect(code, output + progress).toBe(1)
+  expect(output).toContain('The app has waited for webhooks since step 2. It got GET /price and gave no answer.')
+  expect((await loadRun(folder)).cases, output).toMatchObject([
+    { check: 'release-check', answer: 'could not check' },
+    { answer: 'broken', failed: 2, title: '/report answered with status 500' },
+    { check: 'invite-check', answer: 'works' },
+  ])
+})
+
 test('a mistake in an extension that only one case needs leaves the other cases alone', { timeout: 120_000 }, async () => {
   await using app = await desk(webhook)
   await writeFile(join(app.path, 'old/.vostride/extensions/stock.ts'), `export default api => {

@@ -5,7 +5,7 @@ import { checksIn, missingSignIn, ofExtension, readingStep, recordingProblem, ty
 import type { Failure, Observation, PlayedStep, Reading, Reason, Scan, Seed, StepResult, Trace } from '@vostride/protocol/facts'
 import { codes, TalkError, type Peer } from '@vostride/protocol/talk'
 import { begin, end, look, read, step, withoutTime, type LookParams, type StepReply, type Trial } from '@vostride/protocol/worker'
-import { readExtension, usedBy, useExtension } from './attempt/extensions.ts'
+import { holds, readExtension, usedBy, useExtension } from './attempt/extensions.ts'
 import { diagnose } from './attempt/failures.ts'
 import { matches, needsCommand, noCommands, sequence } from './attempt/sequence.ts'
 import { sensitive } from './inputs.ts'
@@ -74,9 +74,12 @@ export async function openAttempt(options: Options) {
     return failure({ id: crypto.randomUUID(), kind: 'extension', step: lastStep(), details })
   }
 
-  function cancelled() {
-    if (signal.reason?.name === 'TimeoutError') interrupt('out of time', 'Time ran out during the attempt.')
-    else interrupt('stopped', 'The attempt was stopped.')
+  async function cancelled() {
+    if (signal.reason?.name !== 'TimeoutError') return interrupt('stopped', 'The attempt was stopped.')
+    // An app without a deadline waits for a silent service until the time is over.
+    const issue = await app?.services?.quiet(true, new AbortController().signal)
+    if (issue) await extensionFailure(issue)
+    else interrupt('out of time', 'Time ran out during the attempt.')
   }
 
   async function problem(error: unknown, action?: Step | Read) {
@@ -194,7 +197,7 @@ export async function openAttempt(options: Options) {
     signal.removeEventListener('abort', onAbort)
     try {
       await pending
-      if (!trace.reason && signal.aborted) cancelled()
+      if (!trace.reason && signal.aborted) await cancelled()
       if (!trace.reason) await inspect({ final: true })
       else if (!signal.aborted && !trace.stop && !trace.failures?.length) {
         // Even a step that could not be played can have triggered a service in the background.
@@ -361,11 +364,11 @@ export async function openAttempt(options: Options) {
       const prior = check && measured.get(check.reading)
       if (prior) return save({ ...prior, ...identity, expected, scan: undefined })
       const { reading, step } = plan.read(input)
+      const checks = recording?.checks.filter(c => c.reading === check?.reading).map(c => filledIn(c, plan.expected(c))) ?? []
       beginAction()
       let reply: Reading
       try {
         if ('read' in reading) {
-          const checks = recording?.checks.filter(c => c.reading === check?.reading).map(c => filledIn(c, plan.expected(c))) ?? []
           reply = await readExtension(app.services, signal, reading, { ...identity, attempt, build }, checks)
           if (app.services) {
             await app.arrived(connections.mark())
@@ -385,6 +388,14 @@ export async function openAttempt(options: Options) {
       }
       if (reply.build !== build || !matches(reply, reading, attempt, identity.id, identity.expectation, identity.check)) {
         throw new WrongReply('The worker returned a different reading.')
+      }
+      // The app can show too little because a service never answered it. In a control the value isn't supposed to fit.
+      if (reply.state !== 'not read' && purpose !== 'control' && !holds(checks, reply)) {
+        const issue = await app.services?.quiet(true)
+        if (issue) {
+          await extensionFailure(issue)
+          return
+        }
       }
       reply.step = step ?? lastStep()
       reply.expected = expected

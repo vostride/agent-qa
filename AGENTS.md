@@ -142,11 +142,13 @@ Suppose publishing an article sends `{"event":"published","article":{"title":"Ti
 "checks": [{ "id": "one", "reading": "sent", "equals": [{ "Event": "published", "Title": "Tides" }] }]
 ```
 
-The first word is the file name without `.ts`. The second names a reading registered with `registerReading`. Both take small letters and digits, with single hyphens between them. A reading can return a value, a list of values or rows. Write numbers and booleans as text in the check and use `""` for `null`. Use `column` to select one or more columns. Without it, compare whole rows by name or as lists in the order the extension returns the columns. Every duplicate counts.
+The first word is the file name without `.ts`. The second names a reading registered with `registerReading`. Both take small letters and digits, with single hyphens between them. A reading can return a value, a list of values or rows. Write numbers and booleans as text in the check and use `""` for `null`. Use `column` to select one or more columns, and expect `null` where a row doesn't have it. Without it, compare whole rows by name or as lists in the order the extension returns the columns. Every duplicate counts.
 
 vostride waits for activity to settle and checks a matching answer again a second later. Without an expected value it waits for a reading to stay the same for a second. Each extension reading includes the last ten lines of the app's log. A service that answers with HTTP 500 has failed. To simulate an outage, answer with 503.
 
-Call a step registered with `registerStep` the same way, for example `{ "as": "visitor", "do": "clock advance", "with": { "hours": "2" } }`. The values in `with` are literal strings. A step runs once, so wait for its work to finish. The report, journal and model see `[private]` for inputs named `password` or `token`. Use test data throughout.
+Answer every request, or your app can wait until the run is over. The result is then **could not check** and names the request. An open `GET` only counts once a check fails. If your app sent it at its start, it no longer counts once the app runs, so a worker can wait for its next job.
+
+Call a step registered with `registerStep` the same way, for example `{ "as": "visitor", "do": "clock advance", "with": { "hours": "2" } }`. The values in `with` are literal strings. A step runs once, so wait for its work to finish. The report, journal and model see `[private]` for inputs named `password` or `token`, and so do readings that return them. If a check expects the same text, such as the role `member` beside the password `member`, its reading shows it. Use test data throughout.
 
 If each team needs its own value, register a setting. `vostride.registerSetting('path', 'Where the app sends its notices, such as /hook')` returns the text from `.vostride/settings.json` in the old build.
 
