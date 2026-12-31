@@ -177,6 +177,25 @@ test('an old failure counts as old although it shows another time in every attem
   }
 })
 
+test('a changing label number does not hide a different file type', () => {
+  for (const [extension, old] of [['html', false], ['pdf', true]] as const) {
+    const { pair, previous, result, subject } = example({ checks: [{ ...label, equals: 'label.pdf' }] })
+    pair(1, ['label-101.' + extension], ['label-103.pdf'])
+    pair(2, ['label-105.' + extension], ['label-107.pdf'])
+    expect(result().cases[0]).toMatchObject({ answer: 'broken', old, failed: 2 })
+    subject.expectation.writtenBy = 'session'
+    previous.set(label.id, { run: '2', answer: 'broken', failing: hash, actual: 'label-99.pdf' })
+    expect(result().next).toEqual(old ? [] : [review])
+  }
+})
+
+test('a changing UUID in a file name does not make a failure new', () => {
+  const { pair, result } = example({ checks: [{ ...label, equals: 'label.pdf' }] })
+  pair(1, ['label-5bd0133f-a55f-4702-bacd-305556896e73.pdf'], ['label-c95cb459-4f77-4174-9534-93283d40429e.pdf'])
+  pair(2, ['label-50fe6791-ab31-4413-8e27-547c134e6057.pdf'], ['label-a59409e3-cc54-479b-bf05-f871fbf73c00.pdf'])
+  expect(result().cases[0]).toMatchObject({ answer: 'broken', old: true, failed: 2 })
+})
+
 test.each([true, false])('a repeated wrong list respects check ordering set to %s', inOrder => {
   const { pair, result } = example({ checks: [{ ...label, equals: ['A', 'B'], inOrder }] })
   for (const i of [1, 2]) pair(i, [['B', 'C']], [['C', 'B']])

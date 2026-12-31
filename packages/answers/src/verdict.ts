@@ -250,7 +250,7 @@ export function decide(facts: Facts): Verdict {
       for (let old = byId.get(id)?.replaces; old; old = byId.get(old)?.replaces) replaced.add(old)
     }
     const pending = new Set(byId.keys()).difference(accepted)
-    const passed = new Set(results.filter(r => r.answer === 'works' && !r.next?.length).map(r => r.check))
+    const passed = new Map(results.filter(r => r.answer === 'works' && !r.next?.length).map(r => [r.check, r]))
     const corrections = checks.filter(c => c.replaces && passed.has(c.id))
     // Once a failure is confirmed, the other recordings of the same effect have nothing left to show.
     const confirmed = new Set(results.flatMap(r => {
@@ -304,10 +304,19 @@ export function decide(facts: Facts): Verdict {
         dismissed++
         continue
       }
-      const corrected = new Set(corrections.filter(c =>
-        item.check && c.id !== item.check && original(c.id) === original(item.check)).map(c => c.id))
+      // A different recording must reproduce the intermittent failure five times on the same build.
+      const prior = item.previous
+      const once = prior?.answer === 'could not check' && prior.failed === 1 && prior.tried! > 1 &&
+        !prior.inherited && !prior.crash && prior.failing
+      const corrected = new Set(corrections.filter(c => {
+        if (!item.check || c.id === item.check || original(c.id) !== original(item.check)) return false
+        if (!once) return true
+        const retry = passed.get(c.id)!
+        return retry.control === 'on the failing build' && retry.previous?.failing === once &&
+          retry.previous.failed! < retry.previous.tried!
+      }).map(c => c.id))
       const opinion = review(item, facts, readings, corrected)
-      const settled = opinion.whole || (!!item.check && !hasCrash(item) && confirmed.has(original(item.check)))
+      const settled = opinion.whole || (!once && !!item.check && !hasCrash(item) && confirmed.has(original(item.check)))
       if (item.answer === 'could not check') {
         const needsProof = item.failed || item.next?.some(n => 'ask' in n && n.ask !== 'another recording')
         if (settled && !sameFailure && (!needsProof || opinion.explained)) continue

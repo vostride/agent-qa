@@ -810,6 +810,36 @@ test.each([
   expect(await fix(corrections)).toMatchObject({ answer: 'works', gaps: [], cases: [{ check: 'c2', answer: 'works' }] })
 })
 
+test('a passing correction must reproduce a single earlier failure on the same build', async () => {
+  await using app = await panel()
+  const check = repairs(app)
+  const other = correction('porch')
+  other.steps = [{ as: 'visitor', do: 'request', method: 'GET', path: '/lights/porch', result: 'status' }]
+  const once = [false, true, true, true, true]
+  // On each repair the first correction still fails only once. The last one first opens the switch.
+  const first = await check(['stuck', ...once, true, ...once, ...once, false, false, false, false, false], {
+    corrections: [correction('porch'), other],
+  })
+  expect(first.answer).toBe('could not check')
+  expect(first.cases.find(c => c.check === 'c1')).toMatchObject({ failed: 1, tried: 5 })
+
+  const fix = await check(['stuck', true, true])
+  expect(fix.readings.filter(r => r.build === 'failing')).toHaveLength(5)
+  expect(fix).toMatchObject({ answer: 'could not check', cases: [
+    { check: 'c1', reason: 'never failed', previous: { failed: 1, tried: 5 } },
+    { check: 'c2', answer: 'works' },
+  ] })
+
+  const reliable = correction('c1')
+  reliable.steps.unshift({ as: 'visitor', do: 'request', method: 'GET', path: '/switch' })
+  const proved = await check(['stuck', true, true, true], { corrections: [reliable] })
+  expect(proved.answer).toBe('works')
+  expect(proved.cases.find(c => c.check === 'c3')).toMatchObject({
+    control: 'on the failing build', previous: { failing: first.builds.after.hash },
+  })
+  expect(proved.readings.filter(r => r.check === 'c3' && r.build === 'failing')).toHaveLength(5)
+})
+
 test('a correction with a confirmed failure of its own still needs an explanation once it cannot be played', async () => {
   await using app = await panel()
   const confirmed = correction('porch')

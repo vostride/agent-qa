@@ -61,8 +61,8 @@ function key(value: Value, scalar: (v: Scalar) => Scalar | undefined = exact) {
 
 type Shown = Pick<Extract<Reading, { state: 'read' }>, 'state' | 'value' | 'expected'> | { state: Exclude<Reading['state'], 'read'> }
 
-// A word with a digit in it, such as a time, a number or an ID.
-const changeable = /(?<![\w:.-])([\w:.-]*\d[\w:.-]*)/
+// Keep times and UUIDs together, leaving words and file extensions around them intact.
+const changeable = /(?<![a-z\d])([a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}|[a-z\d]*\d[a-z\d]*(?::\d+)*(?:\.\d+)?)/i
 
 // Two different wrong values can both fail a check. Only the same observation
 // on the original build can show that the failure was already there.
