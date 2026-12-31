@@ -73,10 +73,13 @@ test('an app that Docker never started is not to blame when the run is stopped',
 
   const run = new AbortController()
   const stopped = expect(start(starts, { seconds: 1, signal: run.signal })).rejects.toThrow('Stopped')
-  await expect.poll(() => existsSync(join(folder.path, 'docker.inspected')), { timeout: 50_000 }).toBe(true)
-  await setTimeout(200)
-  run.abort(new Error('Stopped'))
-  await stopped
+  try {
+    await expect.poll(() => existsSync(join(folder.path, 'docker.inspected')), { timeout: 50_000 }).toBe(true)
+    await setTimeout(200)
+  } finally {
+    run.abort(new Error('Stopped'))
+    await stopped
+  }
 })
 
 describe.concurrent('an app in its container', () => {
