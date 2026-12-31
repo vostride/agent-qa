@@ -185,14 +185,21 @@ export function wantsSaved(check: Check, names: Set<string>) {
   return wanted.matchAll(placeholder).some(([, key]) => names.has(key!))
 }
 
-// Preflight keeps placeholders for values that only a running app can supply.
-function variables(recording: Pick<Recording, 'values' | 'steps'>, startData?: Recipe['startData'], names = declaredNames(recording)) {
+// Preflight keeps placeholders so one missing value cannot hide other missing inputs.
+function variables(
+  recording: Pick<Recording, 'values' | 'steps'>, startData?: Recipe['startData'], names = declaredNames(recording), report?: Report,
+) {
   const available = new Map<string, string>()
   const created = new Set<string>()
   const declared = new Set(names)
   for (const [key, { startData: label }] of Object.entries(recording.values ?? {})) {
-    if (startData && !Object.hasOwn(startData, label)) throw new ReferenceError('Unknown startData entry “' + label + '”')
-    available.set(key, startData ? startData[label]! : '{' + key + '}')
+    const value = startData && Object.hasOwn(startData, label) ? startData[label] : undefined
+    if (startData && value === undefined) {
+      const message = 'Unknown startData entry “' + label + '”'
+      if (!report) throw new ReferenceError(message)
+      report(['values'], message)
+    }
+    available.set(key, value ?? '{' + key + '}')
     available.set(key + '.name', label)
   }
 
@@ -306,7 +313,7 @@ function validateSequence(recording: Recording, report: Report, recipe?: Recipe,
 
   let path: Path = ['values']
   try {
-    const params = variables(recording, recipe?.startData, names)
+    const params = variables(recording, recipe?.startData, names, report)
     let decided = false
     let updated = false
     for (const [i, step] of steps.entries()) {

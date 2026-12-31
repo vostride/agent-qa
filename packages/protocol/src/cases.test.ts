@@ -252,6 +252,16 @@ test('a replay names everybody whom the recipe lacks, each of them once', () => 
   })
 })
 
+test('a missing starting value does not hide the people in a step and its control', () => {
+  const { recipe } = Asked.parse(input)
+  const shared = { ...recording, control: { as: { Kai: 'Len' } } }
+  const problem = recordingProblem(shared, { ...recipe, people: {}, startData: {} })
+  expect(problem?.details).toContain('Dunes {raw}')
+  expect(problem?.remedy).toContain('Add “Kai” and their sign-in path to recipe.people.')
+  expect(problem?.remedy).toContain('Add “Len” and their sign-in path to recipe.people.')
+  expect(() => bindings(shared, {})).toThrow('Dunes {raw}')
+})
+
 test('only the runner assigns authority and verifies human decisions', () => {
   const claim = { ...expectation, sources: [], loss: true, surface: 'api', as: 'Len', setup: '', action: 'Save an image' }
   expect(Proposal.parse(claim)).toEqual(claim)
