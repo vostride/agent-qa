@@ -50,7 +50,7 @@ It needs no test cases. What has to hold comes from the request, the message, th
 | `request` | The original request, if you have it |
 | `cases` | Optional cases of your own. They run first, and the search for other promises follows |
 | `accessibility` | New accessibility violations are a `warning` by default. Set this to `error` to count them as broken |
-| `recipe.image` | A Docker image with Node. vostride pulls it if it isn't there |
+| `recipe.image` | A Docker image with Node and a user called `node`, such as `node:24`. vostride pulls it if it isn't there |
 | `recipe.start` | The command that starts the app, word by word. No shell reads it |
 | `recipe.environment` | Variables for the app, which gets none from your computer. Use test values, because each run keeps a copy of this file |
 | `recipe.ready` | What both builds print once they are ready |
