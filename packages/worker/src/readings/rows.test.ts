@@ -181,6 +181,43 @@ test('moving the source to another table cannot redirect a new key, a wait or a 
   expect(created(before, after, copy)).toMatchObject(incomplete)
 })
 
+test('another table with the key or a changed count cannot hide a new key or its file', () => {
+  function show(...tables: [caption: string, rows: PageNode[], headers?: string[]][]) {
+    const view = page([])
+    return { ...view, tree: [view.tree[0]!, ...tables.map(([name, ...table]) => ({ ...page(...table).tree[1]!, name }))] }
+  }
+  const [source, rest, ready, old] = ['T7', 'T5', 'T8', 'T4'].map(key => job(key)) as [PageNode, PageNode, PageNode, PageNode]
+  const copy = { ...click, in: { record: 'T7' } }
+  const note = node('row', 'T8 Fern', [node('cell', 'T8'), node('cell', as)])
+  const bills = (count: number) => labels.with(-1, `Bill (${count})`)
+  const one = show(['Active', [source, rest]])
+  const moved = show(['Active', [rest, ready]], ['Archive', [source]])
+  const plain = show(['', [source], bills(1)])
+  const noted = show(['', [source, ready], bills(2)], ['', [note], ['Ticket', 'Artist']])
+  const counted = show(['Active (1)', [source]], ['Archive (1)', [old]])
+  for (const [before, after, action, later = after] of [
+    [one, moved, copy], [one, show(['Active', [source, rest, ready]]), copy, moved],
+    [plain, noted, copy], [plain, noted, click],
+    [counted, show(['Active (2)', [source, ready]], ['Archive (1)', [old]]), copy],
+    [show(['Active', [source], bills(1)], ['Archive', [old]]), show(['Active', [source, ready], bills(2)], ['Archive', [old]]), copy],
+  ] as const) {
+    const made = created(before, after, action)
+    if ('state' in made) throw new Error(JSON.stringify(made))
+    expect(made.value).toBe('T8')
+    expect(cellFor(later, made, 'Status')).toEqual(value('sent'))
+    expect(linkFor(later, made, file)).toBe(ready.children[3]!.children[0])
+  }
+  // Two captions can differ only by their number.
+  const shelves = show(['Shelf 1', [source]], ['Shelf 2', [old]])
+  const second = ['Shelf 2', [old, source]] as Parameters<typeof show>[0]
+  expect(created(shelves, show(['Shelf 1', [ready]], second), copy)).toMatchObject({ value: 'T8' })
+  expect(created(shelves, show(second), copy)).toMatchObject(incomplete)
+  expect(created(shelves, show(second, ['Shelf 3', []]), copy)).toMatchObject(incomplete)
+  // The counts can change places when the row moves and nothing is made.
+  expect(created(show(['', [source, rest], bills(2)], ['', [old], bills(1)]),
+    show(['', [rest], bills(1)], ['', [old, source], bills(2)]), copy)).toMatchObject(incomplete)
+})
+
 test('creation needs two complete tables, a stable scope and exactly one new matching key', () => {
   const empty = page([])
   const one = page([job('T8')])
