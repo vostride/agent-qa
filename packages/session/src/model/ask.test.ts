@@ -142,6 +142,23 @@ describe('one question for Claude Code', () => {
     expect(JSON.stringify(result)).not.toContain('private')
   })
 
+  test('a session that goes on after losing the connection to Claude keeps its answer', async () => {
+    await using fake = await fakeClaude(async ({ init, send, call, finish }, answer) => {
+      init()
+      await call('shelf', { number: 1 }, 'before')
+      send({
+        type: 'assistant', error: 'server_error', api_error: 'connection_failed',
+        message: { model: '<synthetic>', stop_reason: 'tool_use', content: [{ type: 'text', text: 'Connection lost mid-response.' }] },
+      })
+      send({ type: 'system', subtype: 'api_retry', error: 'unknown' })
+      await call('shelf', { number: 2 }, 'after')
+      finish(answer)
+    }, pens)
+    vi.stubEnv('PATH', fake.PATH)
+    expect(await ask({ ...question, tools: [shelf(async () => ({ text: 'ochre' }))], shape }))
+      .toEqual({ accepted: ['before', 'after'], version: '2.1.358', rounds: 4, usage, answer: pens })
+  })
+
   test('an unavailable executable is distinct from a rejected question', async () => {
     await using folder = await mkdtempDisposable(join(tmpdir(), 'empty-'))
     vi.stubEnv('PATH', folder.path)
@@ -159,13 +176,16 @@ describe('failures reported as success', () => {
     [undefined, undefined, 'max_turns', 'too long', 'turn limit'],
     [undefined, undefined, 'other', 'unusable', 'complete'],
   ])('%s, %s, %s', async (error, api_error, terminal_reason, reason, detail) => {
-    await using fake = await fakeClaude(({ init, send, finish }, failure) => {
+    await using fake = await fakeClaude(({ init, send }, failure) => {
       init()
       if (failure.error) send({
         type: 'assistant', error: failure.error, api_error: failure.api_error,
         message: { model: '<synthetic>', content: [{ type: 'text', text: 'private data' }] },
       })
-      finish({ pens: ['private'] }, { is_error: true, terminal_reason: failure.terminal_reason, result: 'private' })
+      send({
+        type: 'result', subtype: 'success', is_error: true, terminal_reason: failure.terminal_reason, result: 'private',
+        num_turns: 1, usage: { input_tokens: 20, output_tokens: 8 }, structured_output: { pens: ['private'] },
+      })
       process.exitCode = 1
     }, { error, api_error, terminal_reason })
     vi.stubEnv('PATH', fake.PATH)

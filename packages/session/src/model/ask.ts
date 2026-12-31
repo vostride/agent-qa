@@ -155,6 +155,8 @@ export async function ask<Answer = never>({ system, request, pictures, tools, su
       apiError = line.api_error
       return
     }
+    // Claude Code can lose the connection in the middle of an answer and go on by itself.
+    if (line.type === 'assistant') error = apiError = undefined
     if (!available) unusable('Claude Code did not report its tools before answering.')
     const { message: { model: used, content } } = message.parse(value)
     if (line.type === 'assistant' && used !== model) unusable(wrongModel)
