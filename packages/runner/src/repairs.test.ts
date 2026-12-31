@@ -636,10 +636,11 @@ test.each(['read', 'not read'])('a single crash survives a blocked replay when t
 })
 
 // What the checks of a recording show in one attempt. Those without a value of their own hold.
-// A stuck attempt can't take its first step.
-type Answer = boolean | 'dimmed' | 'stuck' | boolean[] | 503
+// A stuck attempt can't take its first step. An address answers with 503.
+type Answer = boolean | 'dimmed' | 'stuck' | boolean[] | 502 | 503 | `/${string}`
 const both: Answer[] = [false, 503, 503, false, false]
 const crashes: Answer[] = [503, true, 503, true, true]
+const outage = { title: '/lamps/porch answered with status 503', words: 'It restarts at noon.' }
 
 function twoChecks(): Recording {
   const recording = lamp('porch')
@@ -683,13 +684,14 @@ function repairs(app: Awaited<ReturnType<typeof panel>>, recordings = [lamp('por
         for (const { purpose, build, ...trial } of trials) {
           const failing = 'failing' in trial ? trial.failing : undefined
           const answer = (build === 'before' ? original : builds.get(failing ?? store.builds.after.hash)!).next().value as Answer
+          const place = typeof answer === 'string' && answer.startsWith('/') ? answer : undefined
           if (answer === 'stuck') {
             const details = 'That lamp is already on.'
             run.attempts.push({
               ...trial, id: answer + run.attempts.length, purpose, build, expectation, check, readings: [], eligible: false,
               steps: [{ number: 1, result: { outcome: 'not sent', because: details } }], reason: 'does not fit', details,
             })
-          } else if (answer !== 503) {
+          } else if (typeof answer !== 'number' && !place) {
             const [value, ...others] = [answer].flat()
             observe(run, recording, check, purpose, value, failing)
             const reading = run.readings.at(-1)!
@@ -702,7 +704,9 @@ function repairs(app: Awaited<ReturnType<typeof panel>>, recordings = [lamp('por
             const id = 'busy' + run.attempts.length
             run.attempts.push({
               ...trial, id, purpose, build, expectation, check, steps: [], readings: [],
-              failures: [{ id: id + '-error', kind: 'response', status: 503, place: '/lamps/porch', details: 'Unavailable.' }],
+              failures: [{
+                id: id + '-error', kind: 'response', status: place ? 503 : answer as number, place: place ?? '/lamps/porch', details: 'Unavailable.',
+              }],
             })
           }
         }
@@ -826,7 +830,7 @@ test('a repair keeps the wrong reading and a separate crash on the same recordin
   expect(second.answer).toBe('broken')
   expect(second.cases).toHaveLength(2)
   expect(second.cases.find(c => c.check === 'porch')?.previous).toEqual({ ...prior, tried: 3, actual: false })
-  expect(second.cases.find(c => !c.check)?.previous).toEqual({ ...prior, tried: 5, crash: true, check: 'porch' })
+  expect(second.cases.find(c => !c.check)?.previous).toEqual({ ...prior, tried: 5, crash: true, crashTitle: outage.title, check: 'porch' })
 
   const third = await check([503])
   expect(third.cases).toMatchObject([
@@ -873,16 +877,169 @@ test.each<[string, Answer[]]>([
   expect((await check([true])).cases).toEqual([])
 })
 
+test('accepting an occasional crash leaves both readings to be checked on every repair', async () => {
+  await using app = await panel()
+  const check = repairs(app, [twoChecks()])
+  const first = await check(crashes)
+  const clean = await check([true], { decisions: [outage] })
+  const link = clean.accepted![0]!
+  expect(() => parseRun(JSON.stringify({ ...clean, accepted: [{ ...link, check: 'glow' }] }))).toThrow('first effect')
+  expect(() => parseRun(JSON.stringify({ ...clean, accepted: [{ ...link, crash: undefined }] }), first)).toThrow('different finding')
+  await rm(join(app.path, 'runs/1'), { recursive: true })
+  for (const run of [clean, await check([true]), await check([503, true, true, true, true]), await check(crashes)]) {
+    expect(run.answer).toBe('works')
+    expect(run.cases).toMatchObject([{ check: 'glow', answer: 'works' }, { check: 'porch', answer: 'works' }])
+    expect(run.attempts.some(t => t.build === 'failing')).toBe(false)
+    expect(render(run).split(outage.words)).toHaveLength(2)
+  }
+})
+
 test.each<[string, Answer[]]>([
   ['a wrong value', [false]], ['the crash and a wrong value', both],
 ])('an accepted crash is not open again after a repair that showed %s', async (_name, answers) => {
   await using app = await panel()
   const check = repairs(app, [twoChecks()])
   await check(crashes)
-  const title = '/lamps/porch answered with status 503'
-  const second = await check(answers, { decisions: [{ title, words: 'It restarts at noon.' }] })
-  expect(second.cases).toContainEqual(expect.objectContaining({ check: 'porch', answer: 'broken' }))
+  const second = await check(answers, { decisions: [outage] })
+  expect(second.cases.filter(c => c.answer === 'broken')).toMatchObject([{ check: 'porch', title: decision.title }])
   expect(await check([true])).toMatchObject({ answer: 'works', cases: [{ check: 'glow' }, { check: 'porch' }] })
+})
+
+test('a crash beside a wrong value can be accepted separately, then the value can be accepted too', async () => {
+  await using app = await panel()
+  const check = repairs(app, [twoChecks()])
+  const first = await check(both)
+  const second = await check(both, { decisions: [outage] })
+  expect(second.cases.filter(c => c.answer === 'broken')).toMatchObject([{
+    check: 'porch', title: decision.title, previous: { actual: false, failing: first.builds.after.hash },
+  }])
+  const third = await check([true], { decisions: [decision] })
+  expect(third).toMatchObject({ answer: 'works', decisions: [outage, decision], cases: [{ check: 'glow' }] })
+  expect(render(third)).toContain(outage.words)
+  expect(render(third)).toContain(decision.words.trim())
+  await expect(check([true], { decisions: [outage] })).rejects.toThrow('leave out what was accepted before')
+})
+
+test.each([decision.title, outage.title])('after accepting a crash a single check can still find “%s”', async title => {
+  await using app = await panel()
+  const check = repairs(app, [lamp('porch', title)])
+  await check([503])
+  expect(await check([false], { decisions: [outage] })).toMatchObject({
+    answer: 'broken', cases: [{ check: 'porch', title, failed: 2 }],
+  })
+  const value = { ...decision, title }
+  expect((await check([false], { decisions: [value] })).decisions).toEqual([outage, value])
+  expect(await check([502])).toMatchObject({
+    answer: 'broken', cases: [{ title: '/lamps/porch answered with status 502', failed: 2 }],
+  })
+})
+
+test('a different status at the same address needs its own evidence and decision', async () => {
+  await using app = await panel()
+  const check = repairs(app, undefined, 'existing')
+  await check(crashes)
+  const second = await check([503, 502, true, 502, true], { decisions: [outage], old: [503, true, true, true, true] })
+  const other = { title: '/lamps/porch answered with status 502', words: 'The gateway restarts too.' }
+  expect(second).toMatchObject({ answer: 'broken', cases: [{ title: other.title, failed: 2, old: false }] })
+  const third = await check([true], { decisions: [other] })
+  expect(third).toMatchObject({ answer: 'works', decisions: [outage, other] })
+  expect(() => parseRun(JSON.stringify({ ...third, accepted: third.accepted?.slice(1) }), second)).toThrow('Missing checks')
+})
+
+test('an accepted response cannot confirm a different error seen once or clear it on the next repair', async () => {
+  await using app = await panel()
+  const check = repairs(app, undefined, 'existing')
+  await check(crashes)
+  const once = await check([503, 502, false, false, false], { decisions: [outage], old: [503, true, true, true, true] })
+  expect(once.cases).toMatchObject([{ answer: 'could not check', failed: 1, tried: 5, old: false }, { answer: 'broken' }])
+  expect(render(once)).toContain('HTTP 502')
+  expect(await check([true])).toMatchObject({
+    answer: 'could not check', cases: [
+      { previous: { crash: true, failed: 1, tried: 5, failing: once.builds.after.hash } }, { answer: 'works' },
+    ],
+  })
+})
+
+// Two cases that open the same page. The second one goes on with the answers where the first has finished.
+function samePage() {
+  const recording = lamp('porch')
+  return [recording, { ...recording, checks: [{ ...recording.checks[0]!, id: 'dusk' }] }]
+}
+
+test.each<[string, Answer[], Answer[]]>([
+  ['meets it as often', [...crashes, true], [true, ...crashes]],
+  ['meets it once', [...crashes, true], [true, 503, true, true, true, true]],
+  ['had met it once before', [...crashes, 503, true, true, true, true], [true]],
+  ['had met it once before while the first met it every time', [503, 503, 503, true, true, true, true], [true]],
+])('an accepted error does not hold a fix back when another case on its page %s', async (_name, first, fix) => {
+  await using app = await panel()
+  const check = repairs(app, samePage())
+  expect((await check(first)).answer).toBe('broken')
+  for (const run of [await check(fix, { decisions: [outage] }), await check([true])]) {
+    expect(run).toMatchObject({ answer: 'works', gaps: [], cases: [{ check: 'dusk', answer: 'works' }, { check: 'porch', answer: 'works' }] })
+    expect(run.attempts.some(t => t.build === 'failing')).toBe(false)
+  }
+})
+
+test('an error can be accepted one fix later, also for a case that has not shown it since', async () => {
+  await using app = await panel()
+  const check = repairs(app, samePage())
+  const first = await check([...crashes, ...crashes])
+  const second = await check([...crashes, true])
+  expect(second.cases).toMatchObject([
+    { check: 'dusk', answer: 'could not check', previous: { crash: true, crashTitle: outage.title } }, { check: 'porch', answer: 'broken' },
+  ])
+  const third = await check([true], { decisions: [outage] })
+  expect(third).toMatchObject({ answer: 'works', gaps: [], cases: [{ check: 'dusk' }, { check: 'porch' }] })
+  const other = structuredClone(second)
+  other.cases[0]!.previous!.crashTitle = '/lamps/hall answered with status 503'
+  expect(() => parseRun(JSON.stringify(other), first)).toThrow('same check')
+})
+
+test('an accepted error counts again where it stops every attempt, and somebody can accept that too', async () => {
+  await using app = await panel()
+  const check = repairs(app, samePage())
+  await check([...crashes, true])
+  const down = await check([503], { decisions: [outage] })
+  expect(down).toMatchObject({ answer: 'broken', cases: [
+    { check: 'dusk', title: outage.title, failed: 5, tried: 5 }, { check: 'porch', title: outage.title, failed: 5, tried: 5 },
+  ] })
+  const closed = { ...outage, words: 'It is switched off this week.' }
+  const third = await check([503], { decisions: [closed] })
+  expect(third).toMatchObject({ cases: [], decisions: [outage, closed], accepted: [
+    { check: 'porch', crash: 'sometimes' }, { check: 'dusk', crash: 'always' }, { check: 'porch', crash: 'always' },
+  ] })
+  expect(await check([true])).toMatchObject({ answer: 'works', cases: [{ check: 'dusk' }, { check: 'porch' }] })
+})
+
+test.each([
+  ['/lamps/west-wing-monthly-report-v2', '/lamps/east-wing-monthly-report-v2'],
+  ['/lamps/west-wing-b2b-order-report', '/lamps/east-wing-b2b-order-report'],
+  ['/lamps/West_Wing_Monthly_Report_2026', '/lamps/East_Wing_Monthly_Report_2026'],
+] as const)('an accepted 503 at %s cannot excuse one at %s', async (west, east) => {
+  await using app = await panel()
+  const check = repairs(app)
+  const first = await check([west, true, west, true, true])
+  const decisions = [{ title: first.cases[0]!.title!, words: 'The west wing is closed.' }]
+  const fix = await check([east, true, east, true, true], { decisions })
+  expect(fix).toMatchObject({ answer: 'broken', cases: [{ title: east + ' answered with status 503', failed: 2, tried: 5 }] })
+  expect(first.cases[0]!.title).toBe(west + ' answered with status 503')
+})
+
+test.each([
+  ['…', '3b241101-e2bb-4255-8caf-4136c566a962', '91ab7c55-0c1d-4b7e-9a51-7de0f1f0b2aa', '657809abcde0000000000001'],
+  ['…', 'V1StGXR8_Z5jdHi6B-myT', 'q7Rk2LmNwPz-4sTbYcVxE', 'lamp-b8XnD_3fGhJkQ5rStUvWz'],
+  ['lamp-…', 'lamp-3b241101-e2bb-4255-8caf-4136c566a962', 'lamp-91ab7c55-0c1d-4b7e-9a51-7de0f1f0b2aa', 'lamp-657809abcde0000000000001'],
+  ['lamp_…', 'lamp_01h455vb4pex5vsknk084sn02q', 'lamp_01h455vb4pe0a7qkzn3w8xj5dm', 'lamp_1767193432123'],
+])('an accepted error keeps its title when every attempt makes another record, %s for %s', async (left, first, second, third) => {
+  await using app = await panel()
+  const check = repairs(app)
+  const page = (id: string) => `/lamps/${id}/edit` as const
+  const title = page(left) + ' answered with status 503'
+  expect((await check([page(first), true, page(second), true, true])).cases).toMatchObject([{ answer: 'broken', title }])
+  const fix = await check([page(third), true, page(first), true, true], { decisions: [{ ...outage, title }] })
+  expect(fix).toMatchObject({ answer: 'works', cases: [{ answer: 'works' }] })
+  expect(await check(['/lamps/porch/edit'])).toMatchObject({ answer: 'broken', cases: [{ title: '/lamps/porch/edit answered with status 503' }] })
 })
 
 test('a crash alone is not taken for the accepted value of its check', async () => {

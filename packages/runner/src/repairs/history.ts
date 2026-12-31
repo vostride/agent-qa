@@ -1,4 +1,5 @@
 import type { Expectation, Recording } from '@vostride/protocol/cases'
+import { savedCrashTitle } from '@vostride/protocol/crashes'
 import { casesByCheck, failingBuild, knownFailure, type Case, type Reading, type Run, type SavedSource } from '@vostride/protocol/facts'
 import { pageText } from '../sources.ts'
 
@@ -74,7 +75,10 @@ function history(run: Run, readings: Map<string, Reading>, item: Case, check: st
     (r.attempt.purpose === 'first' || r.attempt.purpose === 'again'))
   if (reading?.state === 'read') prior.actual = JSON.parse(reading.value)
   // A counted failure without a reading is a crash, even when it happened only once.
-  if (!reading && item.restsOn.length) prior.crash = true
+  if (!reading && item.restsOn.length) {
+    prior.crash = true
+    prior.crashTitle = savedCrashTitle(run, item, build)
+  }
   if (answer !== 'broken') {
     if (previous && previous.crash === prior.crash && knownFailure(previous)) {
       return { ...prior, established: true, confirmation: previous.confirmation }
@@ -90,11 +94,11 @@ function history(run: Run, readings: Map<string, Reading>, item: Case, check: st
   return prior
 }
 
-export function previousChecks(earlier?: Run) {
+export function previousChecks(earlier?: Run, accepted?: Run['accepted']) {
   const previous = { checks: new Map<string, Map<string, Previous>>(), crashes: new Map<string, Previous>() }
   if (!earlier) return previous
   const readings = new Map(earlier.readings.map(r => [r.id, r]))
-  const { checks, crashes } = casesByCheck(earlier)
+  const { checks, crashes } = casesByCheck(earlier, accepted)
   for (const [check, item] of checks) {
     previous.checks.getOrInsertComputed(item.expectation, () => new Map()).set(check, history(earlier, readings, item, check))
   }

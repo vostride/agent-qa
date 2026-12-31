@@ -1,6 +1,7 @@
 import type { z } from 'zod'
 import type { Attempt, Build, Stop } from './base.ts'
 import { checksIn, readInControl, readingStep, type Check, type Recording } from './cases.ts'
+import { crashCheck, crashed } from './crashes.ts'
 import type { Case, Reading, Run, SavedSource, Scan, Trace } from './facts.ts'
 import { samePage, scans } from './scans.ts'
 
@@ -30,13 +31,34 @@ function observedOn(run: Run, id: string) {
   return (reading ?? run.attempts.find(t => t.looks?.some(l => l.id === id)))?.build
 }
 
+type Accepted = NonNullable<Run['accepted']>[number]
+
+// The same check can show a wrong value and several different crashes. One that came only sometimes
+// and now comes every time needs another decision.
+const finding = ({ check, title, crash }: Accepted) => JSON.stringify([check, crash && [crash, title]])
+
+// A second reader can recognise an accepted bug in another case, but a crash alone cannot explain a wrong value.
+export function valueDecision({ decisions, accepted }: Pick<Run, 'decisions' | 'accepted'>, title?: string) {
+  if (!decisions.some(d => d.title === title)) return false
+  const links = accepted?.filter(a => a.title === title)
+  return !links?.length || links.some(a => !a.crash)
+}
+
 // The title names the bug, so a decision covers every check that failed under it, also in several cases.
-// A crash beside a wrong value has no check, and a check can't be accepted twice.
-export function decisionChecks({ cases, accepted }: Run, title: string) {
-  const broken = cases.filter(c => c.answer === 'broken' && c.title === title)
-  const found = broken.flatMap(({ expectation, check }) =>
-    check && !accepted?.some(a => a.check === check) ? [{ expectation, check, title }] : [])
-  return found.length === broken.length ? found : []
+export function decisionChecks(run: Run, title: string) {
+  const accepted = new Set(run.accepted?.map(finding))
+  const found: Accepted[] = []
+  for (const item of run.cases) {
+    if (item.answer !== 'broken' || item.title !== title) continue
+    const crash = crashed(run, item)
+    const check = crash ? crashCheck(run, item) : item.check
+    if (!check) return []
+    const entry: Accepted = { expectation: item.expectation, check, title }
+    if (crash) entry.crash = item.failed < item.tried ? 'sometimes' : 'always'
+    if (accepted.has(finding(entry))) return []
+    found.push(entry)
+  }
+  return found
 }
 
 function* sourceLists(run: Run): Generator<[SavedSource[], Path]> {
@@ -313,7 +335,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     }
     const { readings = [], decision } = validation.proof ?? {}
     if (validation.word === 'real' && !readings.length) fail([...path, 'proof'], 'A confirmed failure needs a reading')
-    if (decision && !run.decisions.some(d => d.title === decision)) fail([...path, 'proof', 'decision'], 'Nobody made this decision')
+    if (decision && !valueDecision(run, decision)) fail([...path, 'proof', 'decision'], 'Nobody made this decision about a value')
     for (const [j, id] of readings.entries()) {
       const r = evidence.get(id)?.reading
       if (!shown.has(id) || !r || r.attempt.purpose !== 'look' ||
@@ -458,12 +480,12 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
   }
   if (!run.earlier && run.decisions.length) fail(['decisions'], 'A decision refers to an earlier run')
   // On publication, only a new decision can accept a newly broken check.
-  const expected = new Map(earlier?.accepted?.map(a => [a.check, a]))
+  const expected = new Map(earlier?.accepted?.map(a => [finding(a), a]))
   if (earlier) {
     for (const { title } of run.decisions.slice(earlier.decisions.length)) {
       const found = decisionChecks(earlier, title)
       if (!found.length) fail(['decisions'], 'Expected a broken check for “' + title + '”')
-      for (const item of found) expected.set(item.check, item)
+      for (const item of found) expected.set(finding(item), item)
     }
   }
   const decisions = Map.groupBy(run.decisions, d => d.title)
@@ -471,9 +493,12 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
   for (const [i, item] of (run.accepted ?? []).entries()) {
     const path = ['accepted', i]
     subject(item, path)
-    unique(accepted, item.check, [...path, 'check'])
+    unique(accepted, finding(item), [...path, 'check'])
     if (!decisions.has(item.title) || checks.get(item.check)?.check.given) fail(path, 'Expected a decision for this effect')
-    const source = expected.get(item.check)
+    if (item.crash && checks.get(item.check)?.recording.checks.find(c => !c.given)?.id !== item.check) {
+      fail(path, 'A crash belongs to the first effect of its recording')
+    }
+    const source = expected.get(finding(item))
     if (earlier && (source?.expectation !== item.expectation || source.title !== item.title)) {
       fail(path, 'The decision belongs to a different finding')
     }

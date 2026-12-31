@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { compare } from '@vostride/answers/compare'
 import { explain } from '@vostride/protocol/base'
 import { declaredNames, Recording, recordingFor, wantsSaved, type Check, type Read, type Step } from '@vostride/protocol/cases'
-import { ownFailure, type Case, type Reading, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
+import { acceptedValues, ownFailure, type Case, type Reading, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
 import type { Lead } from '../follow-ups.ts'
 import { observation, Refusal, requireProof, surface, type Facts, type Input } from './evidence.ts'
 import type { VisitOptions, Visits } from './visits.ts'
@@ -101,7 +101,7 @@ function observed(visit: Visits, recording: Recording, seen: Seen, submitted: Ch
 export function protectedFailure(saved: Facts, item: Case) {
   const reviews = saved.validations?.filter(v => v.expectation === item.expectation && v.check === item.check)
   const pending = item.next?.some(n => 'ask' in n && n.ask !== 'another recording')
-  if (ownFailure(item.previous) && !pending || reviews?.some(v => v.word === 'real') || saved.accepted?.some(a => a.check === item.check)) return true
+  if (ownFailure(item.previous) && !pending || reviews?.some(v => v.word === 'real') || acceptedValues(saved).some(a => a.check === item.check)) return true
   return (item.answer === 'broken' || !!item.failed || pending) && !reviews?.some(v => v.word === 'explained')
 }
 
@@ -112,8 +112,8 @@ export const sameCase = (a: Recording, b: Recording) => isDeepStrictEqual(conten
 function playedBefore(saved: Facts, recording: Recording) {
   const same = saved.recordings.find(r => sameCase(r, recording))
   if (!same) return
-  // A repair skips a case once all its checks are accepted. Handing it in again must not give them new IDs.
-  const intended = new Set(saved.accepted?.filter(a => a.expectation === same.expectation).map(a => a.check))
+  // Handing in the same case again must not give accepted values new check IDs.
+  const intended = new Set(acceptedValues(saved).map(a => a.check))
   const effects = same.checks.filter(c => !c.given && !intended.has(c.id))
   const cases = effects.flatMap(c => saved.cases.find(item => item.check === c.id) ?? [])
   if (cases.length === effects.length && cases.every(c => c.answer !== 'could not check')) {
@@ -209,7 +209,7 @@ export async function submitCase(
       .map(r => ({ ...observation(r), purpose: r.attempt.purpose, control: r.attempt.control }))
     for (const reading of readings) visit.reported.set(reading.id, entry.id)
     for (const lead of leads) visit.reported.set(lead.reading.id, entry.id)
-    const intended = saved.accepted?.filter(a => checks.has(a.check)).map(({ check }) => ({ check, answer: 'intended' })) ?? []
+    const intended = acceptedValues(saved).filter(a => checks.has(a.check)).map(({ check }) => ({ check, answer: 'intended' }))
     return { text: JSON.stringify({
       visit: visited, ids: Object.fromEntries(ids), cases: [...cases.map(item => summary(item, saved, entry)), ...intended], readings,
       leads: leads.map(({ afterStep, added, check, reading }) => ({ afterStep, added, check: check.id, reading: observation(reading) })),

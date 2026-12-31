@@ -1,20 +1,21 @@
 import { checksIn, readInControl, type Check, type Recording } from '@vostride/protocol/cases'
+import { acceptedCrashes, crashTitle, failedStart } from '@vostride/protocol/crashes'
 import type { Failure, Gap, Reading, Run, Trace } from '@vostride/protocol/facts'
 import type { ToolCall } from '@vostride/protocol/session'
 import { failedResources, hasFailedResource, isFormRefusal, matchesBuild } from '@vostride/protocol/worker'
 import { compare, underTest, type Comparison } from '../compare.ts'
 
 export type Seen = NonNullable<Extract<ToolCall, { name: 'expect' }>['input']['seen']> & { full?: boolean }
-export type Facts = Pick<Run, 'attempts' | 'readings' | 'builds' | 'stop'> & {
+export type Facts = Pick<Run, 'attempts' | 'readings' | 'builds' | 'stop' | 'accepted'> & {
   // The runner has established that this action or page was added by the change.
   absentBefore?: ReadonlySet<string>
 }
 export type Problem = Pick<Gap, 'reason' | 'details' | 'remedy'>
-type Crash = Pick<Failure, 'id' | 'kept' | 'step'> & { kind: Failure['kind'] | 'start' }
-type Sample = { trace: Trace, readings: Map<string, Reading> }
+type Accepted = ReturnType<typeof acceptedCrashes>
+type Crash = Pick<Failure, 'id' | 'kept' | 'step'> & { kind: Failure['kind'] | 'start', accepted?: 'always' | 'sometimes' }
+type Sample = { trace: Trace, readings: Map<string, Reading>, crash?: Crash }
 export type Trial = Sample & {
   results: Map<string, Comparison>
-  crash?: Crash
   problem?: Problem
   absent?: boolean
   refused: number[]
@@ -27,11 +28,21 @@ export function unreadable(details: string): Problem {
   return { reason: 'cannot be read', details, remedy: 'Choose a single result on a page that can be read.' }
 }
 
-function crash(trace: Trace, update: number): Crash | undefined {
+function crash(trace: Trace, update: number, accepted: Accepted): Crash | undefined {
   const { stop, build } = trace
-  if (stop?.cause === 'app' && stop.build === build) return { id: stop.id, kind: 'start' }
-  return trace.failures?.find(f => f.kind !== 'worker' && f.kind !== 'network' && f.kind !== 'host' &&
-    (build === 'before' || (f.step ?? trace.steps.at(-1)?.number ?? 0) >= update))
+  let intended: Crash | undefined
+  if (stop?.cause === 'app' && stop.build === build) {
+    intended = { id: stop.id, kind: 'start', accepted: accepted.get(failedStart) }
+    if (!intended.accepted) return intended
+  }
+  for (const failure of trace.failures ?? []) {
+    if (build !== 'before' && (failure.step ?? trace.steps.at(-1)?.number ?? 0) < update) continue
+    const title = crashTitle(failure)
+    if (!title) continue
+    if (!accepted.has(title)) return failure
+    intended ??= { ...failure, accepted: accepted.get(title) }
+  }
+  return intended
 }
 
 function interrupted(trace: Trace, recording: Recording): Problem | undefined {
@@ -120,8 +131,6 @@ function inspect(sample: Sample, recording: Recording, originals: Map<string, Re
     (result.form?.outcome === 'refused' || result.status && result.status >= 400 && result.status < 500) ? [number] : [])
   const trial: Trial = { ...sample, results, refused, failed: new Set(pages.flatMap(page => [...failedOn(page)])) }
   if (trace.purpose !== 'look') {
-    const update = recording.steps.findIndex(s => s.do === 'update') + 1
-    trial.crash = crash(trace, update)
     if (trial.crash) return trial
     const missing = trace.purpose === 'before' && facts.absentBefore?.has(trace.id)
     if (missing && !trace.stop && !trace.failures?.length && trace.steps.at(-1)?.result.outcome === 'not sent') {
@@ -202,13 +211,18 @@ export function trials(recording: Recording, facts: Facts, seen?: Seen) {
       (a.trace.id < b.trace.id ? -1 : 1))
   const originals = new Map<string, Reading>()
   const { shared } = offlineRequests(samples.map(s => s.trace))
+  const update = recording.steps.findIndex(s => s.do === 'update') + 1
+  const accepted = acceptedCrashes(facts, recording.checks.find(c => !c.given)?.id)
+  const background = (f: Failure) => f.kind === 'response' && !!f.background
   function assessSample(sample: Sample, fresh?: Trial[]) {
-    const { trace } = sample
-    if (!trace.failures?.length) return inspect(sample, recording, originals, facts, fresh)
-    // A crash that stopped the attempt takes precedence over an earlier background response.
-    const background = (f: Failure) => Number(f.kind === 'response' && !!f.background)
-    const failures = trace.failures.filter(f => !shared.has(f.id)).toSorted((a, b) => background(a) - background(b))
-    return inspect({ ...sample, trace: { ...trace, failures } }, recording, originals, facts, fresh)
+    let { trace } = sample
+    if (trace.failures?.length) {
+      // A background response leaves the readings available. The page still records what failed to load.
+      const failures = trace.failures.filter(f => !shared.has(f.id) && !(background(f) && accepted.has(crashTitle(f)!)))
+      // A crash that stopped the attempt takes precedence over an earlier background response.
+      trace = { ...trace, failures: failures.toSorted((a, b) => Number(background(a)) - Number(background(b))) }
+    }
+    return inspect({ ...sample, trace, crash: crash(trace, update, accepted) }, recording, originals, facts, fresh)
   }
   const before = samples.filter(s => s.trace.purpose === 'before').map(s => assessSample(s))
   for (const t of before) {
@@ -216,6 +230,8 @@ export function trials(recording: Recording, facts: Facts, seen?: Seen) {
     for (const [id, reading] of t.readings) if (reading.state === 'read') originals.getOrInsert(id, reading)
   }
   const fresh = samples.filter(s => s.trace.purpose !== 'before' && s.trace.purpose !== 'control').map(s => assessSample(s))
+  // Whoever accepted that it comes now and then has not accepted that nobody gets through any more.
+  if (fresh.length >= 5 && fresh.every(t => t.crash?.accepted === 'sometimes')) for (const t of fresh) delete t.crash!.accepted
   const controls = samples.filter(s => s.trace.purpose === 'control')
     .map(s => assessSample(s, s.trace.control === omission ? fresh : undefined))
   return {

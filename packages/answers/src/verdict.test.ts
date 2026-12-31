@@ -404,6 +404,10 @@ test('another case can show an accepted bug again, and only a decision that some
   expect(saved(f)).toMatchObject({
     answer: 'works', cases: [{ check: 'printedDate' }], gaps: [], exclusions: [{ says: label, reason: 'This label is a draft.' }],
   })
+  f.accepted = [{ ...subject, title: decision, crash: 'sometimes' }]
+  expect(decide(f).answer).toBe('could not check')
+  expect(() => saved(f)).toThrow('Nobody made this decision')
+  f.accepted = []
   f.decisions[0]!.title = 'A draft has no number'
   expect(decide(f).answer).toBe('could not check')
   expect(() => saved(f)).toThrow('Nobody made this decision')

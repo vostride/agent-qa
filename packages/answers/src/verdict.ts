@@ -1,8 +1,10 @@
 import type { Asked } from '@vostride/protocol/cases'
-import { knownFailure, originalCheck, ownFailure } from '@vostride/protocol/facts'
+import { acceptedCrashes, crashCheck, crashTitle, failedStart } from '@vostride/protocol/crashes'
+import { acceptedValues, knownFailure, originalCheck, ownFailure } from '@vostride/protocol/facts'
 import type {
-  Accessibility, Case, Failure, Gap, Progress, Reading, Run, SavedExpectation, Scan, SecondLook, Violation,
+  Accessibility, Case, Gap, Progress, Reading, Run, SavedExpectation, Scan, SecondLook, Violation,
 } from '@vostride/protocol/facts'
+import { valueDecision } from '@vostride/protocol/references'
 import { offlineRequests } from './attempts/trials.ts'
 
 export type Facts = Pick<Run,
@@ -22,15 +24,6 @@ type Verdict = Pick<Run, 'answer' | 'expectations' | 'cases' | 'oldBugs' | 'ques
 export function violationTitle(node: Violation) {
   const contrast = node.rule === 'color-contrast' || node.rule === 'contrast'
   return (contrast ? 'Text is too pale' : node.rule) + ' — ' + (node.text ? `“${node.text}”` : node.target.join(' '))
-}
-
-function crashTitle(failure: Failure) {
-  switch (failure.kind) {
-    case 'exit': return 'The app stopped' + (failure.exitCode === undefined ? '' : ' with exit code ' + failure.exitCode)
-    case 'response': return `${failure.place} answered with status ${failure.status}`
-    case 'empty page': return `A script failed and left ${failure.place} empty`
-    case 'no response': return failure.place ? failure.place + ' stopped answering' : 'The app stopped answering'
-  }
 }
 
 function evidence(facts: Facts) {
@@ -58,7 +51,7 @@ function evidence(facts: Facts) {
         if (crash) trials.set(failure.id, { attempt: attempt.id, crash })
       }
       if (attempt.stop?.cause === 'app' && attempt.stop.build === 'after') {
-        trials.set(attempt.stop.id, { attempt: attempt.id, crash: 'The new build does not start' })
+        trials.set(attempt.stop.id, { attempt: attempt.id, crash: failedStart })
       }
     }
     if (attempt.stop || attempt.reason) continue
@@ -84,7 +77,15 @@ function evidence(facts: Facts) {
     return proof[0]
   }
   const hasCrash = (item: Case) => item.previous?.crash || item.restsOn.some(id => trials.get(id)?.crash)
-  return { readings, failure, hasCrash, scans, covered }
+  // Nothing is left to try where an accepted crash comes every time.
+  function acceptedCrash(item: Case) {
+    const accepted = acceptedCrashes(facts, crashCheck(facts, item))
+    return !!item.restsOn.length && item.restsOn.every(id => {
+      const title = trials.get(id)?.crash ?? ''
+      return accepted.get(title) === 'always' && facts.decisions.some(d => d.title === title)
+    })
+  }
+  return { readings, failure, hasCrash, acceptedCrash, scans, covered }
 }
 
 // Visits can prove a second reader's conclusion, never supply another fresh trial.
@@ -199,7 +200,7 @@ function completion(facts: Facts, promises: SavedExpectation[], covered: Set<str
 // corrected checks, stay in the run. Only the answers used by the report change.
 export function decide(facts: Facts): Verdict {
   const { startup, reported = [], decisions } = facts
-  const { readings, failure, hasCrash, scans, covered } = evidence(facts)
+  const { readings, failure, hasCrash, acceptedCrash, scans, covered } = evidence(facts)
   const progress: Change[] = []
   const cases: Case[] = []
   const oldBugs: Case[] = []
@@ -237,11 +238,11 @@ export function decide(facts: Facts): Verdict {
     const checks = (recordings.get(e.id) ?? []).flatMap(r => r.checks.filter(c => !c.given).map(c => ({ ...c, title: r.ifBroken })))
     const byId = new Map(checks.map(c => [c.id, c]))
     // A title can recur on a different check in a later repair.
-    const accepted = new Map(facts.accepted?.filter(a => a.expectation === e.id && byId.has(a.check) &&
+    const accepted = new Map(acceptedValues(facts).filter(a => a.expectation === e.id && byId.has(a.check) &&
       decisions.some(d => d.title === a.title)).map(a => [a.check, a.title]))
     // A second reader can recognise an accepted bug in another case.
     const recognised = new Map(facts.validations?.filter(v => v.expectation === e.id && v.word === 'explained' &&
-      decisions.some(d => d.title === v.proof.decision)).map(v => [v.check, v.because]))
+      valueDecision(facts, v.proof.decision)).map(v => [v.check, v.because]))
     const intended = [...accepted.keys(), ...recognised.keys()]
     // A weaker check has nothing left to show once the bug that its replacement found is accepted.
     const replaced = new Set<string | undefined>()
@@ -280,7 +281,11 @@ export function decide(facts: Facts): Verdict {
       // A crash and a wrong value on the same check cannot confirm each other, and neither can two different values.
       const sameFailure = ownFailure(item.previous) && (!proof || !!item.previous?.crash === !!proof.crash) &&
         !item.next?.some(n => 'ask' in n && n.ask === 'second look')
-      if (check && accepted.get(check.id) === title) {
+      if (check && accepted.get(check.id) === title && !proof?.crash) {
+        dismissed++
+        continue
+      }
+      if (acceptedCrash(item) && (!item.previous?.failed || item.previous.answer === 'works')) {
         dismissed++
         continue
       }
@@ -348,7 +353,7 @@ export function decide(facts: Facts): Verdict {
       } else add({ ...finding, title, old })
     }
 
-    if (intended.length && dismissed === results.length && !pending.size) continue
+    if ((intended.length || dismissed) && dismissed === results.length && !pending.size) continue
     if (promised(e)) promises.push(e)
     if (!optional(e) && (!results.length || (pending.size && e.basis !== 'crash')) && !gaps.some(g => g.expectation === e.id)) {
       gaps.push({

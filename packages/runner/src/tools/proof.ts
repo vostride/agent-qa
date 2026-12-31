@@ -3,6 +3,7 @@ import { compare, sameReading } from '@vostride/answers/compare'
 import { bindings, sameTab, type Check, type Read, type Source, type Step } from '@vostride/protocol/cases'
 import type { coverageProof } from '@vostride/protocol/coverage'
 import { knownFailure, SecondLook, type PlayedStep, type Reading, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
+import { valueDecision } from '@vostride/protocol/references'
 import type { Job } from '@vostride/protocol/session'
 import { publicStep } from '../inputs.ts'
 import { announcement, cited, type Page, type Sources } from '../sources.ts'
@@ -235,8 +236,8 @@ export async function validate(
   requireProof(word !== 'open' || expectation.basis === 'idea' && !expectation.loss,
     'A promised result or lost work cannot be left as an unpromised question.')
   requireProof(word !== 'real' || expectation.basis !== 'idea' || expectation.loss, 'Nobody promised this outcome. Report the open question.')
-  requireProof(!proof?.decision || word === 'explained' && saved.decisions.some(d => d.title === proof.decision),
-    'For an accepted bug answer explained and give its exact title from decisions.')
+  requireProof(!proof?.decision || word === 'explained' && valueDecision(saved, proof.decision),
+    'For an accepted bug answer explained and give its exact title from decisions. An accepted crash cannot explain a wrong value.')
   const sources = []
   let announced = !!proof?.decision
   for (const source of proof?.sources ?? []) {

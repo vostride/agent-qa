@@ -1,6 +1,6 @@
 import { uncompared } from '@vostride/answers/accessibility'
 import type { decide } from '@vostride/answers/verdict'
-import type { Case, Coverage, Replacement, SavedExpectation } from '@vostride/protocol/facts'
+import { acceptedValues, type Case, type Coverage, type Replacement, type SavedExpectation } from '@vostride/protocol/facts'
 import type { Brief, Job, Remaining, SessionResult, ToolCall, ToolResult } from '@vostride/protocol/session'
 import type { Recording, Source } from '@vostride/protocol/cases'
 import { openAttempt } from './attempt.ts'
@@ -103,7 +103,7 @@ export async function search({ restored, setup, clock, announce }: Options) {
 
   // What has failed and still waits for a second reader.
   function doubts(): Doubt[] {
-    const settled = new Set([...saved.validations ?? [], ...saved.accepted ?? []].map(v => v.check))
+    const settled = new Set([...saved.validations ?? [], ...acceptedValues(saved)].map(v => v.check))
     return saved.cases.flatMap(item => {
       const expectation = saved.expectations.find(e => e.id === item.expectation)!
       if (!doubtful(item, expectation) || settled.has(item.check!)) return []

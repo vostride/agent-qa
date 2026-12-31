@@ -41,14 +41,20 @@ function invalid(trial: Trial, effects: Check[]) {
   return effects.values().map(c => problem(trial, c)).find(Boolean)
 }
 
-export function controlFor(recording: Recording, controls: Trial[], check: Check, previous?: Case['previous']): Proof | Pending {
+export function controlFor(recording: Recording, all: Trial[], check: Check, previous?: Case['previous']): Proof | Pending {
+  // Only interruptions of this control on this build count towards its retry limit.
+  function controls(control: Control, failing?: string) {
+    const matching = all.filter(t => t.trace.control === control && t.trace.failing === failing)
+    const readable = matching.filter(t => !t.crash?.accepted)
+    return matching.length - readable.length < 5 ? readable : matching
+  }
   const intermittent = !!previous?.failed && previous.failed < previous.tried!
   const kind = intermittent ? undefined : alternative(recording)
   if (kind === 'on an empty reading') return { control: kind, readings: [] }
   const effectsIn = (control: Control) => checksIn(recording, control).filter(c => !c.given)
   if (kind) {
     const effects = effectsIn(kind)
-    const trial = controls.find(t => t.trace.control === kind)
+    const trial = controls(kind)[0]
     if (!trial) return {
       reason: 'not settled', details: 'The passing case still needs a control.',
       remedy: 'Check whether the result changes ' + kind + '.', next: [{ purpose: 'control', build: 'after', control: kind }],
@@ -64,7 +70,7 @@ export function controlFor(recording: Recording, controls: Trial[], check: Check
   const failing = previous?.failing
   if (!failing) return weak(kind ? 'Every effect held in the control too.' : 'There is no way to show that this check can fail.')
   const control = 'on the failing build'
-  const saved = controls.filter(t => t.trace.control === control && t.trace.failing === failing)
+  const saved = controls(control, failing)
   const required = intermittent ? 5 : 1
   for (const trial of saved) {
     const issue = invalid(trial, effectsIn(control))

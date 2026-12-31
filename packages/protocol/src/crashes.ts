@@ -1,0 +1,81 @@
+import type { Case, Failure, Run, Snapshot } from './facts.ts'
+import { withoutTime } from './worker.ts'
+
+// The titles in decisions must match the ones derived from the failures in the report.
+export const failedStart = 'The new build does not start'
+
+// A new record can have a different ID in every attempt, such as a UUID, V1StGXR8_Z5jdHi6B-myT or 507f1f77bcf86cd799439011.
+// The words around it stay, and so do names such as monthly-report-v2 and West_Wing_Report_2026.
+const uuid = /[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}/gi
+const withoutIds = (path = '') => withoutTime(path.replaceAll(uuid, '…')
+  .replaceAll(/[\w-]{20,}/g, part => /\d/.test(part) && /[a-z][A-Z]/.test(part) ? '…' : part)
+  .replaceAll(/[a-z\d]{20,}/gi, part => /\d/.test(part) ? '…' : part))
+
+export function crashTitle(failure: Failure) {
+  switch (failure.kind) {
+    case 'exit': return 'The app stopped' + (failure.exitCode === undefined ? '' : ' with exit code ' + failure.exitCode)
+    case 'response': return `${withoutIds(failure.place)} answered with status ${failure.status}`
+    case 'empty page': return `A script failed and left ${withoutIds(failure.place)} empty`
+    case 'no response': return (withoutIds(failure.place) || 'The app') + ' stopped answering'
+  }
+}
+
+// Evidence without a reading is a crash.
+const isCrash = (run: Pick<Run, 'readings'>, id: string) => !run.readings.some(r => r.id === id)
+
+// The counted failures come first, even if an unreadable retry follows.
+export function crashed(run: Pick<Run, 'readings'>, item: Case) {
+  return !!item.failed && isCrash(run, item.restsOn[0]!)
+}
+
+// A crash that came only once has no title in its case.
+function titleOf(run: Pick<Run, 'attempts'>, id: string) {
+  const failure = run.attempts.values().flatMap(t => t.failures ?? []).find(f => f.id === id)
+  return failure ? crashTitle(failure)! : failedStart
+}
+
+export function savedCrashTitle(run: Pick<Run, 'attempts'>, item: Case, build: Snapshot | undefined) {
+  // An unconfirmed new reading may still point to a failure from an earlier run.
+  if (!item.failed || build?.folder.startsWith('builds/failing/')) return item.previous?.crashTitle
+  const titles = new Set(item.restsOn.slice(0, item.failed).map(id => titleOf(run, id)))
+  if (titles.size === 1) return titles.values().next().value
+}
+
+// A crash beside a wrong value has a case of its own, without a check. Its attempt or its
+// history identifies the recording, even when several recordings test the same expectation.
+export function crashCheck(run: Pick<Run, 'attempts' | 'recordings'>, item: Case) {
+  const trace = run.attempts.find(a => a.failures?.some(f => item.restsOn.includes(f.id)) ||
+    (a.stop && item.restsOn.includes(a.stop.id)))
+  const check = trace?.check ?? item.check ?? item.previous?.check
+  const recordings = run.recordings.filter(r => r.expectation === item.expectation &&
+    (!check || r.checks.some(c => c.id === check)))
+  if (recordings.length === 1) return recordings[0]!.checks.find(c => !c.given)?.id
+}
+
+// An accepted error at an address can come now and then in every case. If the app stops in another case,
+// nobody can tell whether it is for the same reason, so that is accepted only where it was seen.
+export function acceptedCrashes({ accepted }: Pick<Run, 'accepted'>, check: string | undefined) {
+  const titles = new Map<string, 'always' | 'sometimes'>()
+  for (const { crash, title, check: seen } of accepted ?? []) {
+    if (!crash) continue
+    if (seen === check && crash === 'always') titles.set(title, crash)
+    else if (seen === check || title.includes('/')) titles.getOrInsert(title, 'sometimes')
+  }
+  return titles
+}
+
+// Whether somebody accepted the crash that a case has shown, now or in an earlier run.
+export function crashAccepted(run: Pick<Run, 'readings' | 'attempts' | 'accepted'>, item: Case, check: string) {
+  const fresh = crashed(run, item)
+  const crash = fresh ? item : !item.failed && item.previous?.crash ? item.previous : undefined
+  if (!crash) return false
+  const title = fresh ? titleOf(run, item.restsOn[0]!) : item.previous!.crashTitle ?? ''
+  const accepted = acceptedCrashes(run, check).get(title)
+  return accepted === 'always' || (accepted === 'sometimes' && crash.failed! < crash.tried!)
+}
+
+// An accepted error on the original build cannot make a different crash a shared failure.
+export function crashedBefore(run: Pick<Run, 'readings' | 'attempts' | 'recordings' | 'accepted'>, item: Case) {
+  const accepted = acceptedCrashes(run, item.check ?? crashCheck(run, item))
+  return item.before?.some(id => isCrash(run, id) && !accepted.has(titleOf(run, id)))
+}

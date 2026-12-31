@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { Answer, Build, Control, Id, Input, Probe, Stop } from './base.ts'
 import { Decision, parseData, Proposal, Recording, Source, Step } from './cases.ts'
+import { crashAccepted, crashCheck, crashed, crashedBefore, savedCrashTitle } from './crashes.ts'
 import { checkReferences } from './references.ts'
 import { FileName, look, matchesBuild, Reading, StepResult, Trial } from './worker.ts'
 
@@ -152,6 +153,7 @@ const previous = z.strictObject({
   // Keep the independent evidence with its original run. It is never a trial or a visit on the repair.
   confirmation: SecondLook.options[0].extend({ run: runId, readings: z.array(Reading).nonempty() }).optional(),
   crash: z.literal(true).optional(),
+  crashTitle: text.optional(),
   // How the same check has shown before that it can fail.
   control: Control.optional(),
   // A separate crash that has not come back has no attempt to show which recording it belongs to.
@@ -211,7 +213,7 @@ const run = z.strictObject({
   title: text, message: z.string(), request: z.string().optional(),
   earlier: z.string().regex(/^runs\/[1-9]\d*$/).optional(), fix: z.string().optional(),
   messages: z.array(z.strictObject({ run: runId, from: z.enum(['message', 'fix']), words: z.string() })).optional(),
-  accepted: z.array(z.strictObject({ ...subject, title: text })).optional(),
+  accepted: z.array(z.strictObject({ ...subject, title: text, crash: z.enum(['always', 'sometimes']).optional() })).optional(),
   decisions: z.array(Decision), builds, image: z.string().regex(/^sha256:[a-f0-9]{64}$/), seed: Seed.optional(),
   rules: version, answer: Answer, elapsedMs: count, stop: interrupted.optional(),
   probes: z.array(Probe).optional(), startup: Startup.optional(),
@@ -227,11 +229,11 @@ export const Run = run.superRefine(checkReferences)
 
 // A single failure among passes is not a verdict. A repair still needs
 // the build that showed it to test whether the recording is reliable.
-export function failingBuild(run: Pick<Run, 'builds' | 'readings'>, item: Case) {
+export function failingBuild(run: Pick<Run, 'builds' | 'readings' | 'attempts' | 'recordings' | 'accepted'>, item: Case) {
   if (item.answer === 'could not check' && item.failed === 1 && item.tried! > 1) {
     // A crash on both builds, even at different steps, interrupted the check without reproducing the
     // earlier wrong value.
-    const shared = crashed(run, item) && item.before?.some(id => isCrash(run, id))
+    const shared = crashed(run, item) && crashedBefore(run, item)
     if (shared && item.failing && !item.previous?.crash) return item.failing
     return run.builds.after
   }
@@ -254,47 +256,38 @@ export function originalCheck(recordings: readonly Recording[]) {
   }
 }
 
-// Evidence without a reading is a crash.
-const isCrash = (run: Pick<Run, 'readings'>, id: string) => !run.readings.some(r => r.id === id)
-
-// The counted failures come first, even if an unreadable retry follows.
-export function crashed(run: Pick<Run, 'readings'>, item: Case) {
-  return !!item.failed && isCrash(run, item.restsOn[0]!)
+// A crash is linked to a recording by its first effect. It never excuses the value of that effect.
+export function acceptedValues({ accepted }: Pick<Run, 'accepted'>) {
+  return accepted?.filter(a => !a.crash) ?? []
 }
 
-// A crash beside a wrong value has a case of its own, without a check. Its attempt or its
-// history identifies the recording, even when several recordings test the same expectation.
-function crashCheck(run: Run, item: Case) {
-  const trace = run.attempts.find(a => a.failures?.some(f => item.restsOn.includes(f.id)) ||
-    (a.stop && item.restsOn.includes(a.stop.id)))
-  const check = trace?.check ?? item.previous?.check
-  const recordings = run.recordings.filter(r => r.expectation === item.expectation &&
-    (!check || r.checks.some(c => c.id === check)))
-  if (recordings.length === 1) return recordings[0]!.checks.find(c => !c.given)?.id
+// A crash that never was confirmed no longer counts if the old build shows it too,
+// unless the change promised to end it.
+function closed(run: Run, item: Case) {
+  return item.answer !== 'broken' && !knownFailure(item.previous) && run.expectations.find(e => e.id === item.expectation)!.basis !== 'current' &&
+    crashedBefore(run, item)
 }
 
-// A crash that somebody has accepted no longer counts. One that never was confirmed doesn't either
-// if the old build shows it too, unless the change promised to end it.
-function closed(run: Run, item: Case, check: string) {
-  if (item.answer === 'broken') return run.accepted?.some(a => a.check === check && a.title === item.title)
-  return !knownFailure(item.previous) && run.expectations.find(e => e.id === item.expectation)!.basis !== 'current' &&
-    item.before?.some(id => isCrash(run, id))
-}
-
-export function casesByCheck(run: Run) {
+export function casesByCheck(run: Run, accepted = run.accepted) {
   const checks = new Map<string, Case>()
   const crashes = new Map<string, Case>()
   for (const item of run.cases) {
     if (item.check) checks.set(item.check, item)
     else if (item.previous?.crash || crashed(run, item)) {
       const check = crashCheck(run, item)
-      if (check && !closed(run, item, check)) crashes.set(check, item)
+      if (check && !closed(run, item)) crashes.set(check, item)
     }
   }
   // Once a crash has a case of its own, the check that it had stood in for lets go of it.
   for (const check of crashes.keys()) {
     const item = checks.get(check)
     if (item?.previous?.crash && !item.failed) checks.delete(check)
+  }
+  // Drop only the accepted crash, whether it had its own case or stood in for a check.
+  for (const open of [checks, crashes]) {
+    for (const [check, item] of open) {
+      if (item.answer !== 'works' && crashAccepted({ ...run, accepted }, item, check)) open.delete(check)
+    }
   }
   return { checks, crashes }
 }
@@ -307,7 +300,7 @@ export function parseRun(text: string, earlier?: Run): Run {
   return run.superRefine((value, ctx) => checkReferences(value, ctx, earlier)).superRefine((value, ctx) => {
     if (ctx.issues.length) return
     const replaced = new Map(value.recordings.flatMap(r => r.checks).map(c => [c.id, c.replaces]))
-    const { checks, crashes } = casesByCheck(earlier)
+    const { checks, crashes } = casesByCheck(earlier, value.accepted)
     if (value.earlier !== 'runs/' + earlier.id) {
       ctx.addIssue({ code: 'custom', path: ['earlier'], message: 'Expected the preceding run' })
     }
@@ -322,10 +315,12 @@ export function parseRun(text: string, earlier?: Run): Run {
       while (check && !checks.has(check)) check = replaced.get(check)
       // A crash alone had the place of its check, and gets a case of its own once that check fails too.
       const source = crash ?? (check && (item.check || previous?.crash) ? checks.get(check) : undefined)
-      const hash = source && failingBuild(earlier, source)?.hash
+      const build = source && failingBuild(earlier, source)
+      const hash = build?.hash
       if (!previous && !hash) continue
       if (!source || source.expectation !== item.expectation || !previous ||
         previous.run !== earlier.id || previous.answer !== source.answer ||
+        (previous.crashTitle && previous.crashTitle !== savedCrashTitle(earlier, source, build)) ||
         (previous.control && previous.control !== (source.control ?? source.previous?.control))) {
         ctx.addIssue({ code: 'custom', path: ['cases', i, 'previous'], message: 'Expected the same check from the preceding run' })
       } else if ((item.answer !== 'broken' && item.failing?.hash !== hash) ||

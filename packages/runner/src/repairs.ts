@@ -1,7 +1,8 @@
 import { join } from 'node:path'
 import type { decide } from '@vostride/answers/verdict'
 import type { Recording } from '@vostride/protocol/cases'
-import { crashed, failingBuild, type Case, type Run, type SavedExpectation, type Snapshot } from '@vostride/protocol/facts'
+import { crashAccepted, crashCheck, crashed } from '@vostride/protocol/crashes'
+import { acceptedValues, failingBuild, type Case, type Run, type SavedExpectation, type Snapshot } from '@vostride/protocol/facts'
 import type { Brief } from '@vostride/protocol/session'
 import { CannotBegin } from './cannot-begin.ts'
 import { interruption } from './clock.ts'
@@ -92,8 +93,10 @@ export async function restore(run: Store, signal: AbortSignal) {
   const message = earlier?.message ?? asked.message
   const title = message.trim().split(/\r?\n/)[0] || 'A change without a message'
   const recordings = [...earlier?.recordings ?? [], ...additional(fresh, ids, earlier)]
-  const history = previousChecks(earlier)
-  const ignored = new Set(accepted.map(a => a.check))
+  const history = previousChecks(earlier, accepted)
+  const ignored = new Set(acceptedValues(run).map(a => a.check))
+  // Even after all the values are accepted, a recording that crashed can fail in another way.
+  for (const item of accepted) if (item.crash) ignored.delete(item.check)
   // Reserve each result before startup so even a run that cannot begin replay
   // carries the right failing build into the next repair.
   const cases: Case[] = []
@@ -142,15 +145,17 @@ export async function brief(
   const related = new Set<string>()
   const working: string[] = []
   const untried: string[] = []
-  const accepted = new Set(saved.accepted?.map(a => a.check))
   const settled = new Set([...saved.accepted ?? [], ...saved.exclusions ?? []].map(item => item.expectation))
   const open = new Set(gaps.map(g => g.expectation))
   const failed = new Set([...questions, ...cases.filter(c => c.answer === 'broken')].map(item => item.expectation))
   for (const e of saved.expectations) {
     const subject = [e.as, e.surface, e.setup, e.action, e.says].filter(Boolean).join(' · ')
     for (const item of earlier.cases) {
-      if (item.expectation !== e.id || (item.check && accepted.has(item.check)) || (item.answer !== 'broken' && !item.failing)) continue
-      const recording = earlier.recordings.find(r => r.expectation === e.id && r.checks.some(c => c.id === item.check))
+      if (item.expectation !== e.id || (item.answer !== 'broken' && !item.failing)) continue
+      const check = item.check ?? crashCheck(earlier, item)
+      if (check && crashAccepted({ ...earlier, accepted: saved.accepted }, item, check)) continue
+      if (!crashed(earlier, item) && acceptedValues(saved).some(a => a.check === check && a.title === item.title)) continue
+      const recording = earlier.recordings.find(r => r.expectation === e.id && r.checks.some(c => c.id === check))
       const people = new Set(recording?.steps.flatMap(s => 'as' in s ? [s.as] : []))
       const roles = people.size ? ' (' + [...people].join(', ') + ')' : ''
       related.add(`${item.title ?? recording?.ifBroken ?? e.says}${roles}. Vary the starting state, person and route for ${subject}`)
@@ -170,6 +175,7 @@ export async function replaySaved(restored: Restored, replay: Replay, changed?: 
   const { signal } = registry
   // A separate crash has no check, so its history marks its place.
   const positions = new Map(saved.cases.map((item, i) => [item.check ?? item.previous, i]))
+  const ignored = new Set(acceptedValues(saved).map(a => a.check))
   const settled: Case[] = []
   const replays = await Promise.allSettled(pending.map(async ({ recording, previous, crash }) => {
     const expectation = saved.expectations.find(e => e.id === recording.expectation)!
@@ -184,12 +190,12 @@ export async function replaySaved(restored: Restored, replay: Replay, changed?: 
     }
     const check = recording.checks.find(c => !c.given)!.id
     const own = previous.get(check)
-    const accepted = saved.accepted?.find(a => a.check === check)?.title
+    const accepted = ignored.has(check)
     const known = crash ?? (own?.crash && !accepted ? { ...own, check } : undefined)
     const openValue = !accepted && !!own?.failed && !own.crash && own.answer !== 'works'
     for (const item of results) {
       // Sharing the accepted value's check would dismiss even a single crash before it gets its own failing build.
-      if (crashed(saved, item) && (crash || accepted === recording.ifBroken ||
+      if (crashed(saved, item) && (crash || accepted ||
         (openValue && failingBuild({ ...saved, builds }, item)?.folder === builds.after.folder))) {
         delete item.check
       }

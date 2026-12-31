@@ -1,5 +1,6 @@
 import { compare } from '@vostride/answers/compare'
-import { crashed, knownFailure, originalCheck, type Case, type Run, type Scan, type Violation } from '@vostride/protocol/facts'
+import { crashed } from '@vostride/protocol/crashes'
+import { knownFailure, originalCheck, type Case, type Run, type Scan, type Violation } from '@vostride/protocol/facts'
 import { scans } from '@vostride/protocol/scans'
 import { evidence, type Detail, type Proof } from '../report/evidence.ts'
 import { markdown } from '../report/markdown.ts'

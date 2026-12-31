@@ -1163,6 +1163,10 @@ test('only a decision that somebody made can explain a failure, once the reader 
   accepted(await call(reader, 'begin', { build: 'after' }))
   accepted(await call(reader, 'act', { steps: job.recording.steps }))
   expect(await explain('Reservations are hidden')).toMatchObject({ refused: expect.stringContaining('exact title') })
+  const crash = '/reservations answered with status 503'
+  options.saved.decisions.push({ title: crash, words: 'Maintenance is expected.' })
+  options.saved.accepted = [{ expectation: 'e1', check: 'rows', title: crash, crash: 'sometimes' }]
+  expect(await explain(crash)).toMatchObject({ refused: expect.stringContaining('crash') })
   accepted(await explain(title))
   expect(options.saved.validations).toMatchObject([{ word: 'explained', proof: { decision: title } }])
 })

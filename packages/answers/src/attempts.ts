@@ -45,12 +45,12 @@ function study(check: Check, data: ReturnType<typeof trials>, subject: RecordedC
   }
   const eligible = (t: Trial) => t.crash ? crash : !obstacle(t)
   const valid = fresh.filter(eligible)
-  const failures = valid.filter(t => crash ? t.crash : t.results.get(check.id)!.result === 'fail')
+  const failures = valid.filter(t => crash ? t.crash && !t.crash.accepted : t.results.get(check.id)!.result === 'fail')
   const seen = !crash && subject.seen?.readings[check.reading] && visit && !problem(visit, check) &&
     visit.results.get(check.id)!.result === 'fail' ? visit.readings.get(check.id) : undefined
   const original = before.filter(eligible)
     .toSorted((a, b) => Number(!!a.absent) - Number(!!b.absent))
-  const old = failures.some(f => original.some(t => matched(check, f, t)))
+  const old = failures.some(f => original.some(t => !t.crash?.accepted && matched(check, f, t)))
   const first = failures.length ? failures : valid
   const example = first.find(t => picture(t, check)) ?? first[0]
   const image = example && picture(example, check)
@@ -93,7 +93,9 @@ function nextPairs(studies: Study[], data: ReturnType<typeof trials>): Next {
   const eligible = studies.filter(s => !s.issue)
   if (!eligible.length) return []
   const { fresh, before } = data
-  const size = Math.max(fresh.length, before.length, ...eligible.map(s => s.need))
+  // An accepted crash still interrupted the reading, so it could have hidden a wrong value.
+  const retry = fresh.some(t => t.crash?.accepted) ? 5 : 0
+  const size = Math.max(fresh.length, before.length, retry, ...eligible.map(s => s.need))
   return pairs(fresh.length, before.length, Math.min(5, size))
 }
 
@@ -118,7 +120,7 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
   const effects = recording.checks.filter(c => !c.given)
   const studies = effects.map(check => study(check, data, subject, false))
   const hasFailure = studies.some(s => s.failures.length)
-  if (fresh.some(t => t.crash)) {
+  if (fresh.some(t => t.crash && !t.crash.accepted)) {
     const crash = study(effects[0]!, data, subject, true)
     if (!hasFailure) studies.length = 0
     studies.push(crash)
@@ -163,6 +165,9 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
       // The author can't replace a failure alone, also where the old build shows nothing to compare it with.
       if (failed && review) action.next = [{ ask: 'second look' }]
       return pending(action, id ? [...restsOn, id] : restsOn)
+    }
+    if (!tried && fresh.length && fresh.every(t => t.crash?.accepted)) {
+      return pending(unsettled('An accepted crash prevented this check.', []), fresh.map(t => t.crash!.id))
     }
     if (!tried || failed && !paired) return pending(unsettled('The case still needs matched attempts on both builds.', []))
     if (failed) return pending(unsettled('The failure happened only once.', [{ ask: 'another recording' }],

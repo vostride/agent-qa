@@ -6,7 +6,7 @@ import { interruption } from './clock.ts'
 import { playing } from './limit.ts'
 
 type Setup = Pick<Parameters<typeof play>[0], 'run' | 'image' | 'seed' | 'worker'>
-type Evidence = Pick<Run, 'attempts' | 'readings'>
+type Evidence = Pick<Run, 'attempts' | 'readings' | 'accepted'>
 
 const tabOf = (step: Step) => 'as' in step ? JSON.stringify([step.as, step.tab ?? 'main']) : undefined
 
@@ -20,7 +20,7 @@ function pageBefore({ steps }: Trace, recording: Recording, number: number) {
 // entries in a single batch, gets a fresh attempt on its own copy of the data.
 async function trials(setup: Setup, saved: Evidence, subject: RecordedCase & { signal: AbortSignal }) {
   const { signal, recording, expectation } = subject
-  const { attempts, readings } = saved
+  const { attempts, readings, accepted } = saved
   const optionKeys = new Map<StepResult, string[]>()
   const chosen = new Map<number, Set<string>>()
   for (;;) {
@@ -37,7 +37,7 @@ async function trials(setup: Setup, saved: Evidence, subject: RecordedCase & { s
       // The old build may then have the same fault. What the change itself promises counts either way.
       return !renamed || expectation.basis === 'current'
     }).map(trace => trace.id))
-    const { cases, next } = assess(subject, { attempts, readings, absentBefore, builds: setup.run.builds, stop: interruption(signal) })
+    const { cases, next } = assess(subject, { attempts, readings, accepted, absentBefore, builds: setup.run.builds, stop: interruption(signal) })
     const batch = next.filter(item => 'purpose' in item)
     if (!batch.length) return cases
 

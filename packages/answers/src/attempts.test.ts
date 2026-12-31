@@ -435,6 +435,89 @@ test('a background error on both builds may be noticed one step earlier without 
   expect(result().cases).toMatchObject([{ answer: 'could not check' }])
 })
 
+test('a wrong value still counts on pages with an accepted background error', () => {
+  const { pair, play, result, run } = example()
+  const title = '/map answered with status 503'
+  run.earlier = 'runs/2'
+  run.decisions = [{ title, words: 'The map is being replaced.' }]
+  run.accepted = [{ title, expectation: 'parcel', check: 'label', crash: 'sometimes' }]
+  for (const i of [1, 2, 3, 4, 5]) {
+    const failed = i === 1 || i === 3
+    const trace = pair(i, [failed ? 'held' : 'sent'])
+    if (failed) {
+      trace.failures = [{
+        id: 'map' + i, kind: 'response', background: { noRoute: false }, place: '/map', status: 503, step: 2, details: 'Unavailable.',
+      }]
+      run.readings.at(-1)!.after = page({ kind: 'response', path: '/map', status: 503 })
+    }
+  }
+  play('skipped', omit, ['ready'])
+  expect(result().cases).toMatchObject([{ answer: 'broken', failed: 2, tried: 5, restsOn: ['n1-label', 'n3-label'] }])
+})
+
+const unavailableOrder: Failure = { id: 'busy', kind: 'response', place: '/order', status: 503, details: 'Unavailable.' }
+const exit: Failure = { id: 'busy', kind: 'exit', exitCode: 1, lastLines: [], details: 'It ended.' }
+
+// Somebody accepted what one of two cases had shown, and it can interrupt every attempt again.
+function accepting(crash: 'always' | 'sometimes', check = 'label', failure: Failure = unavailableOrder) {
+  const all = example()
+  const { run } = all
+  const title = failure === exit ? 'The app stopped with exit code 1' : '/order answered with status 503'
+  run.recordings.push({ ...order, checks: [{ ...label, id: 'other' }] })
+  run.earlier = 'runs/2'
+  run.decisions = [{ title, words: 'It restarts at noon.' }]
+  run.accepted = [{ title, expectation: 'parcel', check, crash }]
+  return { ...all, interrupt: (trace: Trace) => { trace.failures = [{ ...failure, id: trace.id + '-busy' }] } }
+}
+
+test('accepted errors in a row leave a wrong value to be found', () => {
+  const { pair, interrupt, result } = accepting('sometimes')
+  for (const i of [1, 2]) interrupt(pair(i, []))
+  expect(result().next).toEqual([again, before, again, before, again, before])
+  for (const i of [3, 4, 5]) pair(i, ['held'])
+  expect(result()).toMatchObject({ next: [], cases: [{ answer: 'broken', failed: 3, tried: 3 }] })
+})
+
+test.each([
+  ['sometimes', 'label', 'broken'], ['always', 'label', 'could not check'], ['always', 'other', 'broken'],
+] as const)('an accepted error that came %s in the case “%s” now stops every attempt', (crash, check, answer) => {
+  const { pair, interrupt, result } = accepting(crash, check)
+  for (const i of [1, 2, 3, 4, 5]) interrupt(pair(i, []))
+  expect(result()).toMatchObject({ next: [], cases: [answer === 'broken' ? { answer, failed: 5, tried: 5 } :
+    { answer, details: 'An accepted crash prevented this check.', restsOn: ['n1-busy', 'n2-busy', 'n3-busy', 'n4-busy', 'n5-busy'] }] })
+})
+
+test.each([
+  ['an error at an address is accepted here too', unavailableOrder, 'works'], ['a stop of the app still counts here', exit, 'broken'],
+] as const)('after somebody accepted it in another case %s', (_name, failure, answer) => {
+  const { pair, play, interrupt, result } = accepting('sometimes', 'other', failure)
+  for (const i of [1, 2, 3, 4, 5]) {
+    const stopped = i === 1 || i === 3
+    const trace = pair(i, stopped ? [] : ['sent'])
+    if (stopped) interrupt(trace)
+  }
+  play('skipped', omit, ['ready'])
+  expect(result()).toMatchObject({ next: [], cases: [answer === 'works' ? { answer, control: omit } : { answer, failed: 2, tried: 5 }] })
+})
+
+test('each control that an accepted error interrupts is played again, up to five times', () => {
+  const { pair, play, interrupt, previous, result } = accepting('sometimes')
+  pair(1, ['sent'])
+  interrupt(play('skipped1', omit))
+  expect(result().next).toEqual([control])
+  interrupt(play('skipped2', omit))
+  play('skipped3', omit, ['sent'])
+  previous.set('label', { run: '2', answer: 'broken', failing: hash, failed: 2, tried: 2 })
+  for (const i of [1, 2, 3]) interrupt(play('then' + i, saved))
+  expect(result().next).toEqual([snapshot])
+  play('then4', saved, ['ready'])
+  expect(result()).toMatchObject({ next: [], cases: [{ answer: 'works', control: saved, restsOn: ['n1-label', 'then4-label'] }] })
+  const never = accepting('sometimes')
+  never.pair(1, ['sent'])
+  for (const i of [1, 2, 3, 4, 5]) never.interrupt(never.play('skipped' + i, omit))
+  expect(never.result()).toMatchObject({ next: [record], cases: [{ answer: 'could not check', reason: 'cannot be read' }] })
+})
+
 test('an alternative actor and a substitute step are separate controls', () => {
   for (const kind of ['as another person', 'with another step'] as const) {
     const { pair, play, result } = example({
