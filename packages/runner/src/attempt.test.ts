@@ -79,7 +79,7 @@ createServer((request, response) => {
   if (url === '/refresh' || url === '/slow-refresh') {
     const answer = () => {
       response.end('Cached rate')
-      setTimeout(() => console.error('ENOTFOUND'), 150)
+      setTimeout(() => console.error('ENOTFOUND'), 100)
     }
     if (url === '/refresh') return answer()
     response.writeHead(200, { Connection: 'close' }).flushHeaders()
@@ -387,25 +387,28 @@ test('a network warning stays with its request when that was cut off or began be
   ])
 })
 
-test('a network warning that comes during the next step stays with the request that was already answered', async () => {
+test('a network warning that comes during the next step stays with the request that began before it', async () => {
   await using shared = await setup()
-  const next = async (rate: string, path: string) => {
+  const next = async (earlier: Step, path: string, ms = 60) => {
     await using attempt = await openAttempt({ ...shared, ...visit })
-    await attempt.step(request(rate))
+    await attempt.step(earlier)
     // As on a busy computer, where a step begins well after the last answer.
-    await scheduler.wait(60)
+    await scheduler.wait(ms)
     await attempt.step(request(path))
     return attempt.trace.failures
   }
   const results = await Promise.all([
-    next('/refresh', '/closed'), next('/refresh', '/paused'),
-    next('/slow-refresh', '/closed'), next('/saved-rate', '/paused'),
+    next(request('/refresh'), '/closed'), next(request('/refresh'), '/paused'),
+    next(request('/slow-refresh'), '/closed'), next(request('/saved-rate'), '/paused'),
+    // Sent again, the stream has five seconds. It can't log as much in them as in the six before the step.
+    next({ ...open, path: '/live/feed' }, '/closed', 6000),
   ])
   expect(results).toMatchObject([
     [{ kind: 'response', step: 2, place: '/closed', status: 503 }],
     [{ kind: 'network', step: 2, place: '/paused' }],
     [{ kind: 'response', step: 2, place: '/closed', status: 503 }],
     [{ kind: 'network', step: 2, place: '/paused' }],
+    [{ kind: 'response', step: 2, place: '/closed', status: 503 }],
   ])
 })
 
@@ -415,8 +418,8 @@ test('a poll that the app finishes after its page was left does not change the r
     play({ ...shared, ...first, recording: check([{ ...open, path: '/live' + polls }, { ...open, path }]) })
   const [closed, almost, paused, mixed] = await Promise.all([
     leave('/rates+/late-rates', '/closed'), leave('/almost', '/closed'), leave('/rates+/late-rates', '/paused'),
-    // The two rates explain both warnings on replay. The slow one must not count twice on the next try.
-    leave('/rate/a+/rate/b+/late-rates', '/paused'),
+    // The rates explain all warnings on replay. The slow one must not count twice on the next try.
+    leave('/rate/a+/rate/b+/rate/c+/late-rates', '/paused'),
   ])
   for (const { trace } of [closed, almost]) {
     expect(trace.failures).toMatchObject([{ kind: 'response', step: 2, place: '/closed', status: 503 }])
