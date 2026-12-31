@@ -155,7 +155,8 @@ function table(page: Look, wanted: string[], mode: 'keys' | 'columns', place?: C
     }
     const invalid = headerProblem(headers, wanted)
     if (invalid) {
-      reason = invalid
+      // A missing column elsewhere cannot rule out a table we could not read.
+      if (!reason || 'notFound' in reason) reason = invalid
       continue
     }
     if (rowIssue) return rowIssue

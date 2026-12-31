@@ -408,6 +408,19 @@ test('what the new build does not show either proves nothing without the decidin
   expect(result().cases).toMatchObject([{ check: 'label', answer: 'could not check' }, { check: 'count', answer: 'could not check' }])
 })
 
+test('a complete control cannot prove another check with a column or entry missing both times', () => {
+  const readings = { ...order.readings, items: { as, column: 'items' } }
+  const items = { id: 'items', reading: 'items', says: 'Bag' }
+  for (const value of [nowhere, ['Box']]) {
+    const { pair, play, result, run } = example({ readings, checks: [label, items] })
+    pair(1, ['sent', value], ['sent', ['Box', 'Bag']])
+    run.readings.at(-1)!.after = page(logo)
+    play('skipped', omit, ['sent', value])
+    run.readings.at(-1)!.after = page()
+    expect(result().cases).toMatchObject([{ check: 'label', answer: 'could not check' }, { check: 'items', answer: 'could not check' }])
+  }
+})
+
 test('a background error on both builds may be noticed one step earlier without the deciding step', () => {
   const background = { kind: 'response', background: { noRoute: true }, place: '/map?at=…', status: 502, details: 'Unavailable.' } as const
   const map = (time: number) => page({ kind: 'response', path: '/map?at=' + time, status: 502 })

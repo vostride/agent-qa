@@ -98,14 +98,20 @@ function measurement(trace: Trace, all: Map<string, Reading>, recording: Recordi
 // The requests and scripts that failed on a page.
 const failedOn = (page: Reading['after']) => failedResources(page).union(new Set(page?.scriptErrors))
 
-function inspect(sample: Sample, recording: Recording, originals: Map<string, Reading>, facts: Facts, passing: Trial[] = []): Trial {
+function inspect(sample: Sample, recording: Recording, originals: Map<string, Reading>, facts: Facts, fresh?: Trial[]): Trial {
   const { trace, readings } = sample
   const results = new Map(checksIn(recording, trace.control).map(c => {
     const reading = readings.get(c.id)
     const page = reading?.after
+    const passing = fresh?.filter(t => !t.crash && !t.problem && t.results.get(c.id)?.result === 'pass')
     // If all of it failed with the deciding step too, only that step can have brought what is missing without it.
-    const same = passing.some(t => t.results.get(c.id)?.result === 'pass' && failedOn(page).isSubsetOf(t.failed))
-    return [c.id, compare(c, reading, originals.get(c.id), hasFailedResource(page) && !same)]
+    const same = passing?.some(t => failedOn(page).isSubsetOf(t.failed))
+    const result = compare(c, reading, originals.get(c.id), hasFailedResource(page) && !same)
+    if (passing?.length === 0 && result.result === 'fail') {
+      result.result = 'unknown'
+      result.reason = `The check “${c.id}” did not pass with the deciding step.`
+    }
+    return [c.id, result]
   }))
   const pages = [...trace.steps.map(s => s.result.after), ...readings.values().map(r => r.after)]
   const refused = trace.steps.flatMap(({ number, result }) => result.outcome === 'done' &&
@@ -192,13 +198,13 @@ export function trials(recording: Recording, facts: Facts, seen?: Seen) {
       (a.trace.id < b.trace.id ? -1 : 1))
   const originals = new Map<string, Reading>()
   const { shared } = offlineRequests(samples.map(s => s.trace))
-  function assessSample(sample: Sample, passing?: Trial[]) {
+  function assessSample(sample: Sample, fresh?: Trial[]) {
     const { trace } = sample
-    if (!trace.failures?.length) return inspect(sample, recording, originals, facts, passing)
+    if (!trace.failures?.length) return inspect(sample, recording, originals, facts, fresh)
     // A crash that stopped the attempt takes precedence over an earlier background response.
     const background = (f: Failure) => Number(f.kind === 'response' && !!f.background)
     const failures = trace.failures.filter(f => !shared.has(f.id)).toSorted((a, b) => background(a) - background(b))
-    return inspect({ ...sample, trace: { ...trace, failures } }, recording, originals, facts, passing)
+    return inspect({ ...sample, trace: { ...trace, failures } }, recording, originals, facts, fresh)
   }
   const before = samples.filter(s => s.trace.purpose === 'before').map(s => assessSample(s))
   for (const t of before) {

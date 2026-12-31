@@ -65,6 +65,20 @@ test('page columns keep their order and duplicates, with exact cells for a singl
   expect(select(list, page([node('row', '', [node('cell', 'Kit')])]))).toMatchObject(incomplete)
 })
 
+test('an unrelated table cannot make an ambiguous or unreadable column count as missing', () => {
+  const other = page([], ['Ticket'])
+  const repeated = page([], ['Artist', 'Artist']).tree[1]!
+  const unlabelled = node('table', '', [job('T1')])
+  for (const table of [repeated, unlabelled]) {
+    const tables = [table, other.tree[1]!]
+    for (const tree of [tables, tables.toReversed()]) {
+      const result = select({ as, column: 'Artist' }, { ...other, tree })
+      expect(result).toMatchObject(incomplete)
+      expect(result).not.toHaveProperty('notFound')
+    }
+  }
+})
+
 test('a cell selects a whole row before matching links, terms or a missing control', () => {
   const first = job('T1', 'Sky', 'Sky', 0)
   first.children[2]!.children = [node('term', 'Hue'), node('definition', 'Blue')]
