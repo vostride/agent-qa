@@ -330,6 +330,63 @@ test.each([
   }])
 })
 
+test.each([true, false])('typed text that is gone after a refusal is lost only if the old build keeps it (keeps it: %s)', async keeps => {
+  const field = { as: 'Luz', role: 'textbox', name: 'Note' } as const
+  const button = { as: 'Luz', do: 'click', role: 'button', name: 'Save' } as const
+  const steps: Challenge['recording']['steps'] = [
+    { as: 'Luz', do: 'open', path: '/orders/2' }, { ...field, do: 'type', text: 'Water daily' }, button, { as: 'Luz', do: 'back', deciding: true },
+  ]
+  const job: Challenge = {
+    mode: 'challenge', seconds: 20, people, messages: [{ from: 'message', words: 'Refuse late orders.' }], diff: '+ autocomplete="off"', readme: [],
+    expectation: { version: 1, id: 'typed', says: 'A refused note can be corrected.', setup: 'The order is late.', action: 'Go back', sources: [] },
+    recording: {
+      version: 1, expectation: 'typed', steps, readings: { note: field }, checks: [{ id: 'text', reading: 'note', equals: 'Water daily' }],
+    },
+    check: 'text', attempts: [{
+      id: 'trial', purpose: 'first', build: 'after', steps: steps.map((step, i) => ({ number: i + 1, step, result: { outcome: 'done' } })),
+      readings: [{ id: 'initial', person: 'Luz', place: '/orders/2', record: 'Order 2', field: ['Note'], state: 'read', value: '""' }],
+    }],
+  }
+  await using fake = await fakeClaude(async ({ init, request, system, call, finish }) => {
+    init()
+    const { recording } = JSON.parse(request)
+    if (!system.includes('typed and not saved yet') || !system.includes('if the old build keeps it after the same steps')) return
+    const visit = async (build: string) => {
+      const started = await call('begin', { build })
+      const values = []
+      for (const steps of [recording.steps.slice(0, 2), recording.steps.slice(2)]) {
+        await call('act', { steps })
+        const reply = await call('read', { readings: recording.readings })
+        values.push(JSON.parse(reply.content[0]!.text!))
+      }
+      await call('end', { attempt: started.content[0]!.text })
+      return values
+    }
+    const after = await visit('after')
+    const [, kept] = await visit('before')
+    await call('validate', kept.value
+      ? { word: 'real', old: false, because: 'Only the new build forgets the note.', proof: { readings: after.map(r => r.id) } }
+      : { word: 'explained', old: false, because: 'The old build has no such field.', proof: { readings: after.map(r => r.id) } })
+    finish()
+  })
+  vi.stubEnv('PATH', fake.PATH)
+  let build = ''
+  let typed = false
+  const submissions: Validation[] = []
+  const result = await run(job, ({ name, input }) => {
+    if (name === 'begin') build = input.build
+    if (name === 'act') typed = input.steps.length === 2 && input.steps[1]!.do === 'type'
+    if (name === 'read') {
+      const value = typed || build === 'before' && keeps ? 'Water daily' : ''
+      return { text: JSON.stringify({ id: typed ? 'typed' : 'back', value }) }
+    }
+    if (name === 'validate') submissions.push(input)
+    return { text: 'Done' }
+  })
+  expect(result).not.toHaveProperty('reason')
+  expect(submissions).toMatchObject([{ word: keeps ? 'real' : 'explained', proof: { readings: ['typed', 'back'] } }])
+})
+
 test.each([true, false])('five full passes leave the failed visit to explain (wrong table: %s)', async wrong => {
   const visit = attempt('visit', 'look', rows.slice(0, 1))
   if (wrong) Object.assign(visit.readings[0]!, { place: '/orders', record: 'Open orders' })

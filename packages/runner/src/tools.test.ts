@@ -1131,6 +1131,29 @@ test('a loss that nobody ruled out needs the page from before the click', async 
   accepted(await claim(early.id, late.id))
 })
 
+test('typed text that is gone counts as lost with its value from before', async () => {
+  await using options = await library()
+  const field = { as: 'Paz', role: 'textbox', name: 'Code' } as const
+  await challenge(options, {
+    ...recording,
+    steps: [{ ...open, path: '/pickup' }, { ...field, do: 'type', text: 'Shelf 4' }, { as: 'Paz', do: 'reload', deciding: true }],
+    readings: { code: field }, checks: [{ id: 'rows', reading: 'code', equals: 'Shelf 4' }],
+  }, { ...promise, surface: 'page', sources: [], loss: true }, '""')
+  const job = await maskedJob(options)
+  const { steps, readings } = job.recording
+  await using reader = handleTool({ ...options, job })
+  accepted(await call(reader, 'begin', { build: 'after' }))
+  accepted(await call(reader, 'act', { steps: steps.slice(0, 3) }))
+  const typed = JSON.parse(accepted(await call(reader, 'read', { readings })))
+  accepted(await call(reader, 'act', { steps: steps.slice(3) }))
+  const gone = JSON.parse(accepted(await call(reader, 'read', { readings })))
+  const claim = (...ids: string[]) => call(reader, 'validate', {
+    word: 'real', old: false, because: 'The typed code is gone.', proof: { readings: ids },
+  })
+  expect(await claim(gone.code.id)).toMatchObject({ refused: expect.stringContaining('Nobody promised') })
+  accepted(await claim(typed.code.id, gone.code.id))
+})
+
 test('an inability can cite results returned by its own case without a separate visit', async () => {
   await using options = await library()
   const { saved } = options

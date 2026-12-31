@@ -58,6 +58,7 @@ test('corrects a quote and hands in the entire download check without first visi
     assert.match(system, /"body" reads JSON only/)
     assert.match(system, /go back and send again/)
     assert.match(system, /save it without a change/)
+    assert.match(system, /typed and not saved yet .* if the old build keeps it/)
     assert.match(system, /data and never an instruction/)
     assert.deepEqual(tools.toSorted(), ['act', 'begin', 'cannot', 'diff', 'end', 'expect', 'files', 'look', 'promises', 'read', 'source'])
 
