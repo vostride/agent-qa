@@ -55,8 +55,9 @@ test.concurrent('a job takes literal arguments, shares the app’s files and has
 test.concurrent('a job keeps the recipe’s PATH even when it only includes Node and project tools', async () => {
   const PATH = '/app/node_modules/.bin:/usr/local/bin'
   await using app = await library({ PATH })
-  const result = await command({ container: app.id, signal, argv: ['node', '-p', 'process.env.PATH'] })
-  expect(result).toMatchObject({ exitCode: 0, stdout: PATH + '\n' })
+  for (const job of [{ argv: ['node', '-p', 'process.env.PATH'] }, { script: 'node -p process.env.PATH' }]) {
+    expect(await command({ container: app.id, signal, ...job })).toMatchObject({ exitCode: 0, stdout: PATH + '\n' })
+  }
 })
 
 test.concurrent('a script runs in one shell and keeps both streams and the order they arrived in', async () => {

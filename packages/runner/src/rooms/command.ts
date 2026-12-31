@@ -136,7 +136,7 @@ function lines(text: string) {
 export async function command({ container, signal, argv, script }: Request) {
   signal.throwIfAborted()
   const input = new PassThrough()
-  input.write(JSON.stringify(argv ?? ['sh', '-c', script]) + '\n')
+  input.write(JSON.stringify(argv ?? ['/bin/sh', '-c', script]) + '\n')
   // Closing the control pipe stops the command inside Docker. Wait for its
   // reply before returning, since stopping the client alone leaves it running.
   const finish = () => { input.end() }
