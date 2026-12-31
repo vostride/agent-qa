@@ -5,7 +5,7 @@ import { scan } from '@vostride/engine/accessibility'
 import { act, clickable, file } from '@vostride/engine/actions'
 import { pageState, person, tabFor, type Look, type Person } from '@vostride/engine/context'
 import type { Read, Step } from '@vostride/protocol/cases'
-import type { Begin, LookParams, LookResult, Reading, ReadParams, StepReply, StepResult } from '@vostride/protocol/worker'
+import type { Begin, LookParams, LookResult, Reading, ReadParams, StepParams, StepReply, StepResult } from '@vostride/protocol/worker'
 import { cellFor, columns, created, linkFor, select, targets, unkeyed, type Creation, type SavedResult, type Selection } from './readings.ts'
 import { many, read, unread } from './readings/common.ts'
 
@@ -206,7 +206,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
     }
   }
 
-  async function step(action: Step): Promise<StepReply> {
+  async function step(action: Step, privateInput?: StepParams['privateInput']): Promise<StepReply> {
     if (!('as' in action)) throw new Error('Only the runner can change builds')
     const { as, tab } = action
     if ('result' in action && action.result && results.has(action.result)) throw new Error('Duplicate result')
@@ -239,7 +239,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
       const reply: Awaited<ReturnType<typeof act>> = unfit ? { view: before, result: {
         outcome: 'not sent', because: 'Nothing was clicked, because a new row could not be identified: ' + describe(unfit),
         after: pageState(before!), changed: false,
-      } } : await act(who, action)
+      } } : await act(who, { ...action, privateInput })
       result = reply.result
       // A missing control or option can be new. A missing heading, a cover or an incomplete page proves nothing.
       if (result.outcome === 'not sent' && 'role' in action) {
@@ -282,7 +282,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
     step,
     async look({ as, tab, picture: requested }: LookParams): Promise<LookResult> {
       const who = await client(as)
-      const view = await who.look(tab)
+      const view = await who.look(tab, undefined, true)
       const kept = requested || failed(view) ? [await picture(who, tab, 'look')] : undefined
       return { ...pageState(view), text: view.text, kept, scan: await accessibility(who, { as, tab }, view.path) }
     },

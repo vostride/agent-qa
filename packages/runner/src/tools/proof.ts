@@ -4,6 +4,7 @@ import { bindings, sameTab, type Check, type Read, type Source, type Step } from
 import type { coverageProof } from '@vostride/protocol/coverage'
 import { knownFailure, SecondLook, type PlayedStep, type Reading, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
 import type { Job } from '@vostride/protocol/session'
+import { publicStep } from '../inputs.ts'
 import { announcement, type Page, type Sources } from '../sources.ts'
 import { sameAction, sameSelector } from './cases.ts'
 import { fromSource, lookPage, readPage, Refusal, refused, requireProof, type Facts, type Input, type Measured } from './evidence.ts'
@@ -38,7 +39,7 @@ function savedValue({ recording }: Challenge, trace: Trace, check: Check, items:
 }
 
 // A name that only the reader gave to a reply makes no other action of it.
-function repeated(step: Step, recorded: Step) {
+export function repeated(step: Step, recorded: Step) {
   if (!('result' in step) || 'result' in recorded) return step
   const { result, ...rest } = step
   return rest
@@ -55,7 +56,7 @@ function lastMove(steps: PlayedStep[], tab: Pick<Read, 'as' | 'tab'>, until: num
 }
 
 // Looking around changes nothing for the recorded actions, as long as the tab they go on in stays as it is.
-function looksAround(step: Step, rest: Step[]) {
+export function looksAround(step: Step, rest: Step[]) {
   if (step.do === 'request') return step.method === 'GET' || step.method === 'HEAD'
   if (step.do !== 'open' && step.do !== 'wait') return false
   const next = rest.find(s => moves(s, step))
@@ -67,6 +68,8 @@ function exercised(
   job: Challenge, trace: Trace, at: number, options: VisitOptions, items: Measured[], freely: boolean, prior?: Measured,
 ): { played: PlayedStep[] } | { problem: string } {
   const { recording } = job
+  // The reader has seen private inputs only masked, so a refusal quotes every step like that.
+  const known = options.job.mode === 'challenge' ? options.job.recording.steps : recording.steps
   // A read can open a page and change the app. Only the recorded measurements
   // can account for those extra visits, even if the reader cites another one.
   const extra = new Set(items.filter(m => 'path' in m.selector && m.selector.path &&
@@ -92,11 +95,11 @@ function exercised(
       params.record(next, step.result)
       played.push(step)
     } else if (!freely || !step.step || !looksAround(step.step, recording.steps.slice(played.length))) {
-      const wanted = next ? 'Step ' + (played.length + 1) + ' is ' + JSON.stringify(next) + '. ' : ''
-      return problem(wanted + 'This visit went on with ' + JSON.stringify(step.step) + '.')
+      const wanted = next ? 'Step ' + (played.length + 1) + ' is ' + JSON.stringify(known[played.length]) + '. ' : ''
+      return problem(wanted + 'This visit went on with ' + JSON.stringify(step.step && publicStep(step.step, step.result)) + '.')
     }
   }
-  const missing = recording.steps[played.length]
+  const missing = known[played.length]
   if (missing) return problem('This visit has no step ' + (played.length + 1) + ', ' + JSON.stringify(missing) + '.')
   if (trace.reason) return problem('This visit ended early.')
   const refusals = played.map(refusal)

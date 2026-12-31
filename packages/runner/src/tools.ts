@@ -14,7 +14,8 @@ type Submission = { promises?: string, irrelevant?: boolean, validation?: Second
 // One handler per child. The channel keeps the calls of a visit in order and rejects duplicate IDs before delivery.
 export function handleTool(options: Options) {
   const { job, run, registry, saved } = options
-  const visit = visits(options)
+  const original = job.mode === 'challenge' ? saved.recordings.find(r => r.checks.some(c => c.id === job.check)) : undefined
+  const visit = visits(options, original?.steps)
   const issued = new Set<string>()
   // Whoever goes on with the work of another session may correct its checks.
   const open = job.mode === 'discover' ? job.remaining?.promises : undefined
@@ -78,7 +79,9 @@ export function handleTool(options: Options) {
       case 'promises': return promises(input, call.id, signal)
       case 'validate': {
         requireProof(job.mode === 'challenge', 'Only the independent reader can validate a case.')
-        const validation = await validate(job, options, visit, registry, input)
+        // Proof must match the actual inputs, even when the reader saw a masked recording.
+        const actual = original ? { ...job, recording: { ...job.recording, steps: original.steps } } : job
+        const validation = await validate(actual, options, visit, registry, input)
         await visit.close(signal)
         signal.throwIfAborted()
         await run.add({ kind: 'validation', validation })

@@ -8,6 +8,7 @@ import { FileName } from '@vostride/protocol/worker'
 import { CannotBegin } from './cannot-begin.ts'
 import { checkEvents, clean, journal, type Fact } from './store/events.ts'
 import { checkBuild, differentFile, digest, directory, failingBuilds, list, regular, snapshot } from './store/files.ts'
+import { replayInputs, restoreInputs } from './store/replay.ts'
 
 export type { Gap, Run } from '@vostride/protocol/facts'
 
@@ -76,7 +77,7 @@ async function checkFiles(folder: string, run: Run, signal?: AbortSignal) {
   }
 }
 
-export async function loadRun(path: string, signal?: AbortSignal): Promise<Run> {
+async function openRun(path: string, replay: boolean, signal?: AbortSignal): Promise<Run> {
   const folder = await find(path)
   let part = 'run.json'
   try {
@@ -85,7 +86,15 @@ export async function loadRun(path: string, signal?: AbortSignal): Promise<Run> 
     part = run.input
     const input = await read(join(folder, part), signal)
     if (hash('sha256', input) !== run.inputHash) throw new Error('The saved input has changed')
-    checkInput(run, parseAsked(input.toString('utf8')))
+    const asked = parseAsked(input.toString('utf8'))
+    checkInput(run, asked)
+    if (run.replayHash) {
+      part = 'replay.json'
+      const bytes = await read(join(folder, part), signal)
+      if (hash('sha256', bytes) !== run.replayHash) throw new Error('The saved replay inputs have changed')
+      const recordings = restoreInputs(run, asked, bytes.toString('utf8'))
+      if (replay) run.recordings = recordings
+    }
     part = 'events.jsonl'
     await checkEvents(folder, run, signal)
     part = 'builds'
@@ -101,6 +110,10 @@ export async function loadRun(path: string, signal?: AbortSignal): Promise<Run> 
   }
 }
 
+export function loadRun(path: string, signal?: AbortSignal) {
+  return openRun(path, false, signal)
+}
+
 type Sources = { before: string; after: string; earlier?: string }
 
 export async function startRun(root: string, input: string, sources: Sources, signal: AbortSignal) {
@@ -111,7 +124,7 @@ export async function startRun(root: string, input: string, sources: Sources, si
     throw new CannotBegin('Invalid input.\n' + (error as Error).message, { cause: error })
   }
   if (!!asked.earlier !== !!sources.earlier) throw new CannotBegin('Supply the earlier run named in the input.')
-  const earlier = sources.earlier ? await loadRun(sources.earlier, signal) : undefined
+  const earlier = sources.earlier ? await openRun(sources.earlier, true, signal) : undefined
   const accepted = earlier ? matchDecisions(asked, earlier) : []
   const prior = sources.earlier && await realpath(sources.earlier)
   const runs = join(await realpath(root), 'runs')
@@ -129,7 +142,7 @@ export async function startRun(root: string, input: string, sources: Sources, si
   const failing = new Map<string, Snapshot>()
   let builds: Run['builds']
   try {
-    await writeFile(join(folder, 'asked.json'), input, { flag: 'wx' })
+    await writeFile(join(folder, 'asked.json'), input, { flag: 'wx', mode: 0o600 })
     await writeFile(join(folder, 'events.jsonl'), '', { flag: 'wx' })
     for (const name of ['builds', 'pending', 'files']) await mkdir(join(folder, name))
     const destination = join(folder, 'builds/before')
@@ -193,7 +206,13 @@ export async function startRun(root: string, input: string, sources: Sources, si
       included.add(file.path)
     }
     for (const file of files.values()) if (!included.has(file.path)) data.files.push(file)
+    const originals = data.recordings
     clean(data, asked.recipe.environment)
+    const replay = replayInputs(originals, data.recordings, asked)
+    if (replay) {
+      await writeFile(join(folder, 'replay.json'), replay, { flag: 'wx', mode: 0o600 })
+      data.replayHash = hash('sha256', replay)
+    } else delete data.replayHash
     const run = parseRun(JSON.stringify(data), earlier)
     if (run.id !== id || run.builds.before.hash !== builds.before.hash || run.builds.after.hash !== builds.after.hash) {
       throw new Error('This result belongs to a different run or build')

@@ -13,7 +13,7 @@ import { sessionJobs, type Visit } from './jobs.ts'
 const secret = 'salt-and-flour'
 const recipe = {
   image: 'node:24', start: ['node', 'bakery.mjs'], ready: 'Open', people: { Ada: '/as/ada' },
-  environment: { SESSION_SECRET: secret, API_KEY: 'malt"and\\bran' }, startData: { 'Rye bread': '7' },
+  environment: { SESSION_SECRET: secret, API_KEY: 'malt"and\\bran' }, startData: { 'Rye bread': '7', 'Oven key': 'mock-seed' },
 }
 const expectation: SavedExpectation = {
   version: 1, id: 'e1', says: 'A loaf in the oven is baked.', as: 'Ada', surface: 'page', setup: 'One loaf.', action: 'Bake it',
@@ -118,6 +118,34 @@ test('ordinary fields called data or value cannot pass a recipe secret to anothe
   }
   const question = job.params.parse(await app.jobs.replacement(expectation, request, request, 60))
   expect(JSON.stringify(question).includes(secret)).toBe(false)
+})
+
+test('readers see neither private recordings nor the passwords filled in during visits', async () => {
+  await using app = await bakery()
+  const request = { as: 'Ada', do: 'request', method: 'POST', path: '/open', body: { password: 'mock-api' } } as const
+  const login: Recording = {
+    ...recording, values: { ...recording.values, key: { startData: 'Oven key' } }, steps: [
+      recording.steps[0]!, { as: 'Ada', do: 'type', role: 'textbox', name: 'Code', text: 'mock-input' }, request,
+      { as: 'Ada', do: 'type', role: 'textbox', name: 'Badge', text: '{key}' },
+    ],
+    control: { number: 3, step: { ...request, body: { password: 'mock-control' } } },
+  }
+  app.facts.recordings = [login]
+  const steps = login.steps.map((step, i) => ({ number: i + 1, step, result: { outcome: 'done' } as const }))
+  await app.play('first', 'first', 'after', { steps: steps.map(({ step, ...played }) => played) })
+  await app.play('old', 'before', 'before', { steps: steps.map(({ number }) => ({ number, result: { outcome: 'done', visibleInput: true } })) })
+  const item = { expectation: 'e1', check: 'c1', answer: 'broken', restsOn: ['r-first'] } as unknown as Case
+  const visit: Visit = { id: 'trip', purpose: 'look', build: 'after', readings: [], values: login.values, steps }
+  for (const question of [
+    await app.jobs.challenge({ expectation, recording: login, item }, 180),
+    await app.jobs.replacement(expectation, login, login, 60),
+    await app.jobs.coverage([visit], 120),
+  ]) {
+    const text = JSON.stringify(job.params.parse(question))
+    expect(text).not.toContain('mock-')
+    expect(text).toContain('[private]')
+  }
+  expect(login.steps[1]).toMatchObject({ text: 'mock-input' })
 })
 
 test('a reading keeps its exact numbers and hides quoted secrets in JSON', async () => {

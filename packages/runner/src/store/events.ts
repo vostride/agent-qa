@@ -2,6 +2,7 @@ import { constants, open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseData } from '@vostride/protocol/cases'
 import { Event, type Case, type Failure, type PlayedStep, type Reading, type Run, type Stop } from '@vostride/protocol/facts'
+import { password, publicRecording, publicStep } from '../inputs.ts'
 import { plain, redact } from '../plain.ts'
 import { regular } from './files.ts'
 
@@ -12,7 +13,7 @@ const quoted = String.raw`"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?`
 const sqliteToken = String.raw`(?<=\bunrecognized )token: "`
 // In JSON or a printed object the rest of the line can say what went wrong, so only the value goes.
 const loggedField = new RegExp(
-  String.raw`\b(?!${sqliteToken})((?i:(?:set-)?cookie|(?:proxy-)?authorization|\w*token))(["']?)(\s*:\s*)(?:${quoted}|\[(?:${quoted}|[^\]"'])*\]?)`, 'g')
+  String.raw`\b(?!${sqliteToken})((?i:(?:set-)?cookie|(?:proxy-)?authorization|\w*(?:token|${password.source})|pass|pwd?))(["']?)(\s*:\s*)(?:${quoted}|\[(?:${quoted}|[^\]"'])*\]?)`, 'g')
 
 // Scrub diagnostics, leaving quoted promises and the bytes a check compared alone.
 export function clean(data: Run | Event, environment: Record<string, string>) {
@@ -34,7 +35,9 @@ export function clean(data: Run | Event, environment: Record<string, string>) {
   function page(item?: { scriptErrors?: string[] }) {
     if (item?.scriptErrors) item.scriptErrors = item.scriptErrors.map(line)
   }
-  function step({ result }: PlayedStep) {
+  function step(item: PlayedStep) {
+    const { result } = item
+    if (item.step) item.step = publicStep(item.step, result, environment)
     page(result.after)
     if (result.outcome !== 'done') result.because = line(result.because)
   }
@@ -46,6 +49,7 @@ export function clean(data: Run | Event, environment: Record<string, string>) {
     if (item.answer === 'could not check') item.details = line(item.details)
   }
   if ('kind' in data) {
+    if (data.kind === 'recording') data.recording = publicRecording(data.recording, [], environment)
     if (data.kind === 'probe') stop(data.probe.stop)
     if (data.kind === 'stop') stop(data.stop)
     if (data.kind === 'failure') failure(data.failure)
@@ -56,6 +60,7 @@ export function clean(data: Run | Event, environment: Record<string, string>) {
     if (data.kind === 'gap') data.gap.details = line(data.gap.details)
     return
   }
+  data.recordings = data.recordings.map(recording => publicRecording(recording, data.attempts, environment))
   for (const probe of data.probes ?? []) stop(probe.stop)
   for (const trace of data.attempts) {
     stop(trace.stop)

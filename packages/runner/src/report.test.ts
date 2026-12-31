@@ -527,6 +527,19 @@ test('no empty sections when nothing is in scope, and the appearance limit is al
   expect([exitCode('works'), exitCode(run.answer), exitCode('broken'), exitCode('could not check'), exitCode()]).toEqual([0, 0, 1, 2, 3])
 })
 
+test('the report hides literal passwords and keeps names for starting values', () => {
+  const run = packing()
+  const recording = run.recordings[0]!
+  recording.values = { ...recording.values, pin: { startData: 'Packing code' } }
+  recording.steps[1] = { do: 'type', as: 'Ivy', role: 'textbox', name: 'Code', text: 'mock-code' }
+  recording.steps[4] = { do: 'request', as: 'Bo', method: 'POST', path: '/print', body: { password: 'mock-api', pin: '{pin}' } }
+  const output = facts(run)
+  expect(output).not.toContain('mock-')
+  expect(output).toContain('types “[private]” into textbox “Code”')
+  expect(output).toContain('Use “Packing code” for {pin}')
+  expect(output).toContain('sends POST /print {"password":"[private]","pin":"{pin}"}')
+})
+
 test('words and errors of several lines are printed as such', () => {
   const run = packing()
   run.id = '8'
@@ -538,6 +551,7 @@ test('words and errors of several lines are printed as such', () => {
   run.recordings[0]!.steps.unshift({ do: 'open', as: 'Ivy', path: '/orders' })
   for (const trace of run.attempts) {
     trace.steps = trace.steps.map(s => ({ ...s, number: s.number + 1 }))
+    trace.steps[0]!.result = { outcome: 'done', visibleInput: true }
     trace.steps.unshift({ number: 1, result: { outcome: 'done' } })
   }
   const output = facts(run)

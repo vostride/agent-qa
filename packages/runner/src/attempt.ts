@@ -6,6 +6,7 @@ import { codes, TalkError, type Peer } from '@vostride/protocol/talk'
 import { begin, end, look, read, step, type LookParams, type Trial } from '@vostride/protocol/worker'
 import { diagnose } from './attempt/failures.ts'
 import { matches, sequence } from './attempt/sequence.ts'
+import { sensitive } from './inputs.ts'
 import { openBuild, type ActiveBuild } from './rooms/builds.ts'
 import { connectPeople } from './rooms/proxy.ts'
 import type { startRun } from './store.ts'
@@ -224,7 +225,7 @@ export async function openAttempt(options: Options) {
     return { outcome: 'done' }
   }
 
-  async function act(input: Step) {
+  async function act(input: Step, privateInput?: 'withheld') {
     const number = plan.number(lastStep() ?? 0)
     let action: Step
     try {
@@ -246,7 +247,9 @@ export async function openAttempt(options: Options) {
     try {
       if ('as' in action) {
         beginAction()
-        const reply = await worker.call(step, { attempt: id, step: action }, signal)
+        // A field can show a password from the start. Its name is reason enough to keep the input out of looks and pictures.
+        const hidden = action.do === 'type' && sensitive(action.name) ? 'hidden' : undefined
+        const reply = await worker.call(step, { attempt: id, step: action, privateInput: privateInput ?? hidden }, signal)
         if (reply.optionKeys) {
           options.optionKeys?.set(reply, reply.optionKeys)
           delete reply.optionKeys
@@ -295,7 +298,7 @@ export async function openAttempt(options: Options) {
         return error instanceof ReferenceError ? error.message : 'The expanded reading does not fit.'
       }
     },
-    step: (input: Step, stop?: AbortSignal) => order(stop, () => act(input)),
+    step: (input: Step, stop?: AbortSignal, privateInput?: 'withheld') => order(stop, () => act(input, privateInput)),
     look: (input: Omit<LookParams, 'attempt'>, stop?: AbortSignal) => order(stop, async () => {
       const { as, tab } = input
       if (as !== 'visitor' && !Object.hasOwn(recipe.people, as)) throw new ReferenceError('Unknown person “' + as + '”')

@@ -150,7 +150,8 @@ export async function control(person: Person, tab: string | undefined, before: L
     }
     if (target.do === 'type') {
       if (!(await element.isEditable())) return { because: 'The field is not editable.' }
-      return { element }
+      // A private field has no readable value, even when empty. Check both snapshots in case the type changed.
+      return { element, visibleInput: node.value !== undefined && fresh[0]!.value !== undefined }
     }
     if ((target.do === 'check' || target.do === 'uncheck') && node.checked === undefined) {
       return { because: 'The control cannot be checked.' }

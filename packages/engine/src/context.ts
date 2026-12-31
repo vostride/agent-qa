@@ -3,7 +3,7 @@ import { AppPath, type Step } from '@vostride/protocol/cases'
 import { chromium, type Browser, type BrowserContext } from 'playwright-core'
 import { activity, isWrite } from './activity.ts'
 import { readPage } from './look.ts'
-import { privateFields } from './page/fields.ts'
+import { privateFields, readFields } from './page/fields.ts'
 import { fontsLoading } from './page/settled.ts'
 
 export type { PageNode } from './look.ts'
@@ -71,6 +71,8 @@ const errorNames = new Set(['AggregateError', 'EvalError', 'RangeError', 'Refere
 
 async function newTab(context: BrowserContext, origin: string, javaScript: boolean, signal: AbortSignal) {
   const page = await context.newPage()
+  // An empty text is no secret, and neither is one that was also typed where everybody can read it.
+  const typed = { open: new Set(['']), hidden: new Set<string>(), withheld: new Set<string>() }
   const failures = new Map<string, Failure>()
   const errors = new Set<string>()
   const failed = (failure: Failure) => failures.set(JSON.stringify(failure), failure)
@@ -155,7 +157,10 @@ async function newTab(context: BrowserContext, origin: string, javaScript: boole
   })
 
   return {
-    page, signal, javaScript, session,
+    page, signal, javaScript, session, typed,
+    // What is shared hides every private input, even once the page shows it. A check has to see that,
+    // unless the runner withholds it.
+    masked: (shared: boolean) => (shared ? typed.hidden : typed.withheld).difference(typed.open),
     documentId: () => documentId,
     submissions: () => submissions,
     popups: () => popups,
@@ -203,14 +208,14 @@ export async function person(browser: Browser, { address, proxy, signIn, javaScr
     return ready
   }
   // A page can redirect, reload or still be filling itself while it is read. Then read it again.
-  async function look(name = 'main', until = signal): Promise<Look> {
+  async function look(name = 'main', until = signal, shared = false): Promise<Look> {
     const limit = AbortSignal.timeout(5000)
     let problem: unknown = new Error('The page kept changing while reading it')
     while (!limit.aborted) {
       const tab = await current(name)
       const visits = tab.visits()
       try {
-        const view = await readPage(tab.page, signal, until)
+        const view = await readPage(tab.page, tab.masked(shared), signal, until)
         if (view && tab.visits() === visits) {
           const path = pathOf(new URL(tab.page.url()))
           const state = tab.state()
@@ -256,10 +261,19 @@ export async function person(browser: Browser, { address, proxy, signIn, javaScr
     }
   }
   async function picture(name = 'main', until?: AbortSignal) {
-    const { page, session } = await current(name)
+    const { page, session, ...tab } = await current(name)
+    const masked = tab.masked(true)
     // The deadline can expire between polls. Playwright still waits for fonts before a screenshot.
     if (until?.aborted && await page.evaluate(fontsLoading)) await session.send('Page.stopLoading')
-    return page.screenshot({ fullPage: true, mask: [page.locator(privateFields)], signal })
+    const mask = [page.locator(privateFields)]
+    if (masked.size) {
+      const inputs = page.locator('input, textarea, [contenteditable]')
+      const values = await inputs.evaluateAll(readFields, privateFields)
+      for (const [index, { field }] of values.entries()) {
+        if (typeof field.value === 'string' && masked.has(field.value)) mask.push(inputs.nth(index))
+      }
+    }
+    return page.screenshot({ fullPage: true, mask, signal })
   }
 
   async function end() {

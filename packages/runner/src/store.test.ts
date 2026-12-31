@@ -479,6 +479,46 @@ test('an invalid input and an output link are refused before writing to any run'
   expect(await readdir(made.after)).toEqual(['server.mjs'])
 })
 
+test('an unfinished case and an exploratory visit hide private inputs even in the live journal', async () => {
+  await using made = await builds()
+  const store = await startRun(made.path, input, made, never)
+  const run = result(store)
+  const as = 'visitor'
+  const fill = (text: string) => ({ as, do: 'type', role: 'textbox', name: 'Code', text } as const)
+  const recording: Run['recordings'][number] = {
+    version: 1, expectation: 'notes', ifBroken: 'No access',
+    steps: [
+      { as, do: 'open', path: '/' }, fill('mock-entry'),
+      { as, do: 'request', method: 'POST', path: '/join', body: { members: [{ name: 'Luz', newPassword: 'mock-change', pw: 'mock-old' }] } },
+      { as, do: 'request', method: 'POST', path: '/code', body: 'mock-code' },
+    ],
+    control: { number: 2, step: fill('mock-alternate') },
+    readings: { page: { as, lines: true } }, checks: [{ id: 'list', reading: 'page', says: 'Notes' }],
+  }
+  const step = { number: 1, step: fill('mock-visit'), result: { outcome: 'not sent' as const, because: 'No matching field.' } }
+  run.expectations.push({ version: 1, id: 'notes', says: 'Show notes.', sources: [], basis: 'existing', writtenBy: 'session' })
+  run.recordings.push(recording)
+  run.attempts.push({ id: 'visit', purpose: 'look', build: 'after', steps: [step], readings: [] })
+  run.stop = 'stopped'
+  await store.add({ kind: 'recording', recording })
+  await store.add({ kind: 'step', attempt: 'visit', step })
+  const log = await events(store.folder)
+  expect(JSON.stringify(log)).not.toContain('mock-')
+  expect(log[0]).toMatchObject({ recording: {
+    steps: [{}, { text: '[private]' }, { body: { members: [{ name: 'Luz', newPassword: '[private]', pw: '[private]' }] } }, { body: '[private]' }],
+    control: { step: { text: '[private]' } },
+  } })
+  const published = await store.finish(run)
+  expect(JSON.stringify(published)).not.toContain('mock-')
+  expect(await loadRun(store.folder)).toEqual(published)
+  const repair = await startRun(made.path, JSON.stringify({ ...asked, earlier: 'runs/1' }), { ...made, earlier: store.folder }, never)
+  expect(repair.earlier?.recordings).toEqual([recording])
+  expect(repair.earlier?.attempts[0]?.steps[0]?.step).toMatchObject({ text: '[private]' })
+  expect((await stat(join(store.folder, 'replay.json'))).mode & 0o777).toBe(0o600)
+  await writeFile(join(store.folder, 'replay.json'), '[]')
+  await expect(loadRun(store.folder)).rejects.toThrow(/replay\.json/)
+})
+
 test('only the redacted diagnostic reaches the result and its event', async () => {
   await using made = await builds()
   const environment = { SESSION_SECRET: 'only-for-this-test' }
@@ -492,6 +532,7 @@ test('only the redacted diagnostic reaches the result and its event', async () =
       '\u001B[31mCould not read ' + environment.SESSION_SECRET, 'Set-Cookie: session=example', 'Authorization: Bearer example',
       '{"headers":{"cookie":"theme=\\"dark\\"; session=example","authorization":"Bearer example"},"error":"No paper"}',
       '{"token":"example","access_token":"example","error":"No paper"}', 'Error: unrecognized token: "3f2a"',
+      '{"body":{"name":"Luz","password":"example","newPassword":"example"}}',
       'unrecognized access_token: "example"', 'Unrecognized refreshToken: "example"',
       'Unrecognized token: "example"', 'unrecognized token: [', '  "example"', ']',
       '{ "set-cookie": [', '  "theme=dark",', '  "session=example; HttpOnly"', '], "error": "No ink" }',
@@ -517,6 +558,7 @@ test('only the redacted diagnostic reaches the result and its event', async () =
     'Could not read [SESSION_SECRET]', 'Set-Cookie: [redacted]', 'Authorization: [redacted]',
     '{"headers":{"cookie":"[redacted]","authorization":"[redacted]"},"error":"No paper"}',
     '{"token":"[redacted]","access_token":"[redacted]","error":"No paper"}', 'Error: unrecognized token: "3f2a"',
+    '{"body":{"name":"Luz","password":"[redacted]","newPassword":"[redacted]"}}',
     'unrecognized access_token: [redacted]', 'Unrecognized refreshToken: [redacted]',
     'Unrecognized token: [redacted]', 'unrecognized token: [redacted]',
     '{ "set-cookie": "[redacted]", "error": "No ink" }',

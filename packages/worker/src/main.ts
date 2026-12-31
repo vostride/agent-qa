@@ -54,7 +54,7 @@ const runner = talk({
       attempts.set(settings.attempt.id, open(settings))
       return {}
     }),
-    handle(step, ({ attempt, step }, { signal }) => current(attempt).order(signal, worker => worker.step(step))),
+    handle(step, ({ attempt, step, privateInput }, { signal }) => current(attempt).order(signal, worker => worker.step(step, privateInput))),
     handle(look, (input, { signal }) => current(input.attempt).order(signal, worker => worker.look(input))),
     handle(read, (input, { signal }) => current(input.attempt).order(signal, worker => worker.read(input))),
     handle(end, async ({ attempt }) => {

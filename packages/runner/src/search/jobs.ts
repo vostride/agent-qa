@@ -1,6 +1,7 @@
 import { bindings, type Recording } from '@vostride/protocol/cases'
 import type { Case, SavedExpectation, Trace } from '@vostride/protocol/facts'
 import type { Job } from '@vostride/protocol/session'
+import { publicRecording, publicStep } from '../inputs.ts'
 import { redact, redactJson } from '../plain.ts'
 import type { Sources } from '../sources.ts'
 import type { startRun } from '../store.ts'
@@ -18,11 +19,6 @@ const longest = 6000
 const plays = ({ checks }: Recording, { check }: Trace) => checks.some(c => c.id === check)
 const fresh = ({ purpose }: Trace) => purpose === 'first' || purpose === 'again'
 
-// The first reader's interpretation stays with the runner.
-function neutral({ ifBroken, madeWith, ...recording }: Recording) {
-  return recording
-}
-
 function promise({ writtenBy, basis, loss, ...expectation }: SavedExpectation) {
   return expectation
 }
@@ -33,11 +29,19 @@ export function sessionJobs({ run, registry, saved }: Options) {
   const encoded = new WeakSet<object>()
   let words: ReturnType<typeof registry.initial> | undefined
 
-  // What people did and what the app returned. Every placeholder shows the value that it had in this attempt.
+  // The first reader's interpretation and private inputs stay with the runner.
+  function neutral({ values, ...original }: Recording) {
+    // Mask private references too, before shown() expands the public ones.
+    const { ifBroken, madeWith, ...recording } = publicRecording(original, saved.attempts, recipe.environment)
+    return { ...recording, values }
+  }
+
+  // Show the values that public placeholders had in this attempt.
   function shown(trace: Visit): JobFor<'coverage'>['attempts'][number] {
     const { id, build, expectation } = trace
     const recording = saved.recordings.find(r => plays(r, trace))
-    const actions = trace.steps.map(({ number, step }) => step ?? recording!.steps[number - 1]!)
+    const template = recording && neutral(recording)
+    const actions = trace.steps.map(({ number, step }) => step ?? template!.steps[number - 1]!)
     const params = bindings({ values: recording?.values ?? trace.values, steps: actions }, recipe.startData)
     const steps = trace.steps.map(({ number, result }, i) => {
       const { kept, scan, ...seen } = result
@@ -46,7 +50,7 @@ export function sessionJobs({ run, registry, saved }: Options) {
         step = params.step(step)
         params.record(step, result)
       }
-      return { number, step, result: seen }
+      return { number, step: publicStep(step, result), result: seen }
     })
     const readings = saved.readings.filter(r => trace.readings.includes(r.id))
       .map(({ kept, scan, attempt, build, expectation, check, ...reading }) => {

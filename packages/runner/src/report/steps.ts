@@ -1,5 +1,6 @@
 import { bindings, type Read, type Recording, type Step } from '@vostride/protocol/cases'
 import type { Trace } from '@vostride/protocol/facts'
+import { publicStep } from '../inputs.ts'
 import { literal } from '../plain.ts'
 
 const quote = (text: string) => `“${text}”`
@@ -60,7 +61,7 @@ export function steps(recording: Recording, attempt: Trace, read?: Read, through
     const step = values.step(recording.steps[number - 1]!)
     const dialog = result.dialog ? ` and ${result.dialog.answer === 'accept' ? 'accepts' : 'dismisses'} the dialog` : ''
     const name = 'result' in step && step.result ? ` (result ${quote(step.result)})` : ''
-    lines.push(action(step, result.after?.path) + dialog + name)
+    lines.push(action(publicStep(step, result, {}, recording.values), result.after?.path) + dialog + name)
     values.record(step, result)
   }
   if (read && attempt.steps.length === recording.steps.length && attempt.steps.every(s => s.result.outcome === 'done')) {

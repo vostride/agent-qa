@@ -5,7 +5,9 @@ import { Picture, type Job, type ToolCall, type ToolResult } from '@vostride/pro
 import { openAttempt } from '../attempt.ts'
 import type { Page } from '../sources.ts'
 import { regular } from '../store/files.ts'
+import { sameAction } from './cases.ts'
 import { lookPage, observation, readPage, Refusal, requireProof, type Facts, type Input, type Measured } from './evidence.ts'
+import { looksAround, repeated } from './proof.ts'
 
 type Attempt = Awaited<ReturnType<typeof openAttempt>>
 type Conditions = Extract<Job, { mode: 'challenge' }>['recording']
@@ -40,7 +42,7 @@ function stopped(where: string, results: unknown, cause: unknown): never {
   throw new Refusal('Stopped at ' + where + '. ' + JSON.stringify(results) + '\n' + cause.message, { cause })
 }
 
-export function visits(options: VisitOptions) {
+export function visits(options: VisitOptions, original?: Step[]) {
   const { job, run, saved, assessVisit } = options
   const setup = job.mode === 'challenge' ? job.recording : undefined
   const pages = new Map<string, Page>()
@@ -94,6 +96,33 @@ export function visits(options: VisitOptions) {
     return { text: JSON.stringify({ observation: id, path: result.path, step, text, notLoaded: result.notLoaded }), pictures }
   }
 
+  // A masked value is usable only at the original target, after the same actions. The reader may look around in between.
+  function withInput(step: Step, trace: Trace) {
+    if (!setup || !original || (step.do !== 'type' && step.do !== 'request')) return step
+    // If a page was opened twice, either time can have been only a look.
+    let reached = new Set([0])
+    for (const { step: played, result } of trace.steps) {
+      // Even a failed wait can have opened a different form in the same tab.
+      if (!played || result.outcome !== 'done' && result.changed) return step
+      if (result.outcome !== 'done') continue
+      const next = new Set<number>()
+      for (const index of reached) {
+        const recorded = original[index]
+        if (recorded && sameAction(repeated(played, recorded), recorded)) next.add(index + 1)
+        if (looksAround(played, original.slice(index))) next.add(index)
+      }
+      reached = next
+    }
+    for (const index of reached) {
+      const shown = setup.steps[index]
+      const saved = original[index]
+      if (!shown || !saved || !sameAction(repeated(step, shown), shown) || sameAction(shown, saved)) continue
+      if (step.do === 'type' && saved.do === 'type') return { ...step, text: saved.text }
+      if (step.do === 'request' && saved.do === 'request') return { ...step, body: saved.body }
+    }
+    return step
+  }
+
   async function act(visit: Attempt, steps: Step[], signal: AbortSignal) {
     const { trace } = visit
     const results = []
@@ -114,7 +143,8 @@ export function visits(options: VisitOptions) {
         const request = step.do === 'request' && (step.tab ?? 'main') === 'main'
         const wait = step.do === 'wait' && step.reading && ('result' in step.reading || step.reading.path)
         if ('as' in step && step.do !== 'open' && !request && !wait) tabOpen(trace, step)
-        const played = await visit.step(step, signal)
+        const input = withInput(step, trace)
+        const played = await visit.step(input, signal, input === step ? undefined : 'withheld')
         requireProof(played, trace.details ?? 'The visit has stopped.')
         const { kept, scan, ...result } = played.result
         results.push({ number: played.number, ...result })

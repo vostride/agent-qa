@@ -30,6 +30,13 @@ export function readFields(elements: Element[], privateFields: string) {
 
 export const privateFields = 'input[type="password"], [autocomplete~="current-password" i], [autocomplete~="new-password" i], [autocomplete~="one-time-code" i]'
 
+export function afterTyping(field: Element, privateFields: string) {
+  // A length limit can cut the input short. Keep the password itself in the page.
+  const length = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field.value.length : undefined
+  const visible = field.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !field.matches(privateFields)
+  return { visible, length }
+}
+
 export function pageDetails(privateInputs: Element[]) {
   // Use innerText except on the paths through shadow roots and their slots.
   const components: ShadowRoot[] = []

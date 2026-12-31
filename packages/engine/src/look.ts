@@ -39,7 +39,8 @@ const wrappers = new Set(['banner', 'button', 'link'])
 
 // Adapted from agent-qa 0.3.16, packages/web/src/tree-reader.ts. Keep all roles, even unnamed ones.
 // Read controls in batches so a table of a thousand rows needs no more browser calls than one row.
-async function readTree(page: Page, snapshot: Snapshot[], { base, privateRoles }: ReturnType<typeof pageDetails>, signal: AbortSignal) {
+async function readTree(page: Page, snapshot: Snapshot[], { base, privateRoles }: ReturnType<typeof pageDetails>,
+  masked: Set<string>, signal: AbortSignal) {
   const roles = new Set(Iterator.concat(fields, privateRoles))
   const controls = new Map<Role, Control[]>()
   function read(item: Snapshot): PageNode {
@@ -88,7 +89,7 @@ async function readTree(page: Page, snapshot: Snapshot[], { base, privateRoles }
       }
       if (!match || (!alike && !unused.delete(match))) return false
       const { field } = match
-      if (field.private) privateNodes.add(node)
+      if (field.private || typeof field.value === 'string' && masked.has(field.value)) privateNodes.add(node)
       else {
         // An editor can replace a password. It has no input text to compare with the snapshot.
         if (node.text && match.text === undefined) recheck.add(role)
@@ -154,7 +155,7 @@ function describe(nodes: PageNode[], headings: PageNode[], record?: string, inde
 }
 
 // Returns nothing if the page has changed between the snapshot and the reading of its fields.
-export async function readPage(page: Page, signal: AbortSignal, until = signal) {
+export async function readPage(page: Page, masked: Set<string>, signal: AbortSignal, until = signal) {
   try {
     await page.waitForLoadState('domcontentloaded', { signal: until })
   } catch (error) {
@@ -166,7 +167,7 @@ export async function readPage(page: Page, signal: AbortSignal, until = signal) 
     page.ariaSnapshotJSON({ signal, boxes: true }),
     page.locator(privateFields).evaluateAll(pageDetails),
   ])
-  const tree = await readTree(page, snapshot, details, signal)
+  const tree = await readTree(page, snapshot, details, masked, signal)
   if (!tree) return
   const lines = details.text.split('\n').filter(line => line.trim())
   return { tree, lines, text: describe(tree, []).lines.join('\n'), empty: details.empty }

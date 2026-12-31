@@ -80,7 +80,7 @@ const made = z.record(Id, text).refine(values => Object.keys(values).length === 
 const form = z.strictObject({ path: AppPath, button: text, outcome: z.enum(['accepted', 'refused']) })
 
 export const StepResult = z.discriminatedUnion('outcome', [
-  z.strictObject({ ...effect, outcome: z.literal('done'), made: made.optional(), form: form.optional() }),
+  z.strictObject({ ...effect, outcome: z.literal('done'), made: made.optional(), form: form.optional(), visibleInput: z.literal(true).optional() }),
   z.strictObject({ ...effect, outcome: z.literal('not sent'), because: text, absentUnder: text.optional() }),
   // The action may have taken effect even when the page did not match the recording.
   z.strictObject({ ...effect, outcome: z.literal('unknown'), because: text, mismatch: z.literal(true).optional() }),
@@ -100,6 +100,8 @@ export const step = {
   params: z.strictObject({
     attempt: Id,
     step: Step.refine(action => 'as' in action, 'The runner changes or restarts the build'),
+    // Looks and pictures leave out a hidden input. Not even a check can read a withheld one.
+    privateInput: z.enum(['hidden', 'withheld']).optional(),
   }),
   result: StepReply,
 } as const

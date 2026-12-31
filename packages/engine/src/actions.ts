@@ -1,16 +1,17 @@
 import { addAbortListener } from 'node:events'
 import type { Step } from '@vostride/protocol/cases'
-import type { StepReply, StepResult } from '@vostride/protocol/worker'
+import type { StepParams, StepReply, StepResult } from '@vostride/protocol/worker'
 import type { Dialog, Download, ElementHandle, Page } from 'playwright-core'
 import { activity, isWrite } from './activity.ts'
 import { pageState, tabFor, type Look, type PageNode, type Person } from './context.ts'
 import { all, control, covered } from './controls.ts'
 import { boxes } from './look.ts'
+import { afterTyping, privateFields } from './page/fields.ts'
 import { focused, scrollPage, scrollPosition, watchForm } from './page/input.ts'
 
 export { clickable } from './controls.ts'
 
-type BrowserStep = Exclude<Step, { do: 'wait' | 'request' | 'restart' | 'update' }>
+type BrowserStep = Exclude<Step, { do: 'wait' | 'request' | 'restart' | 'update' }> & Pick<StepParams, 'privateInput'>
 type FileStep = { do: 'file', link: PageNode, destination: string, tab?: string }
 type Tab = Awaited<ReturnType<typeof tabFor>>
 type Observation = { result: StepReply, view?: Look }
@@ -107,7 +108,7 @@ async function send(page: Page, signal: AbortSignal, step: BrowserStep | FileSte
 
 async function perform(person: Person, step: BrowserStep | FileStep, until?: AbortSignal): Promise<Observation> {
   const tab = await tabFor(person, step.tab, step.do === 'open')
-  const { page } = tab
+  const { page, typed } = tab
   const signal = until ? AbortSignal.any([tab.signal, until]) : tab.signal
   const initial = tab.documentId()
   const visits = tab.visits()
@@ -141,6 +142,13 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
       return { outcome: 'not sent', because: 'The page changed before the action.' }
     }
 
+    const open = step.do === 'type' && !step.privateInput && binding?.visibleInput
+    function hide(text: string) {
+      // Show password can change the label, and Back can restore the value in a new document.
+      typed.hidden.add(text)
+      if (step.do === 'type' && step.privateInput === 'withheld') typed.withheld.add(text)
+    }
+    if (step.do === 'type' && !open) hide(step.text)
     sent = true
     const stopped = binding?.stopped
     try {
@@ -168,6 +176,17 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
       }
       const download = seen.download ?? await page.waitForEvent('download', { signal })
       await download.saveAs(step.destination)
+    }
+    if (step.do === 'type') {
+      // The app can hide the field while somebody types, or put another in its place. Its label or row can change with the text.
+      const after = await ifPresent(element!.evaluate(afterTyping, privateFields))
+      if (!open || !after?.visible) {
+        if (open) hide(step.text)
+        if (after?.length && after.length < step.text.length) hide(step.text.slice(0, after.length))
+        return { outcome: 'done' }
+      }
+      typed.open.add(step.text)
+      return { outcome: 'done', visibleInput: true }
     }
     const observed = await form?.()
     return observed ? { outcome: 'done', form: observed } : { outcome: 'done' }

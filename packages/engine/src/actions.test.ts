@@ -48,6 +48,87 @@ async function site(answer: (path: string, response: ServerResponse, request: In
   return Object.assign(server, { settings: { address: proxy, proxy, signal } })
 }
 
+test.each([
+  { limit: 30, privateInput: undefined, shown: 'sample phrase' },
+  { limit: 8, privateInput: 'withheld' as const, shown: '[private]' },
+])('showing a password keeps it out of looks and pictures even when its label changes (maxlength $limit)', async ({ limit, privateInput, shown }) => {
+  await using app = await site((_, response) => response.end(`
+    <input aria-label="Code" id="code" type="password" maxlength="${limit}">
+    <button onclick="code.type='text';code.ariaLabel='Shown code'">Show</button>`))
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const field = { as, do: 'type', role: 'textbox', name: 'Code' } as const
+  const text = 'sample phrase'
+  await done(client, { ...field, text, privateInput })
+  const { view } = await done(client, { ...button, name: 'Show' })
+  expect(find(view, 'textbox', 'Shown code').text).toBe(shown)
+  const look = await client.look('main', signal, true)
+  expect(look.text).not.toContain(text.slice(0, limit))
+  expect(find(look, 'textbox', 'Shown code').text).toBe('[private]')
+  const page = await pageFor(client)
+  const input = page.getByLabel('Shown code')
+  expect(await input.inputValue()).toBe(text.slice(0, limit))
+  const expected = await page.screenshot({ fullPage: true, mask: [input] })
+  expect((await client.picture()).equals(expected)).toBe(true)
+})
+
+test('Back can restore a private input in a text field without hiding another field with the same name', async () => {
+  await using app = await site((path, response) => response.end(path === '/'
+    ? '<form method="post" action="/orders"><label>Code <input name="code"></label><button>Enter</button></form>'
+    : '<label>Code <input value="public reference"></label>'))
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  await done(client, { as, do: 'type', role: 'textbox', name: 'Code', text: 'sample phrase', privateInput: 'withheld' })
+  const { view } = await done(client, { ...button, name: 'Enter' })
+  expect(find(view, 'textbox', 'Code').value).toBe('public reference')
+  const back = await done(client, { as, do: 'back' })
+  const page = await pageFor(client)
+  expect(await page.getByLabel('Code').inputValue()).toBe('sample phrase')
+  expect(find(back.view, 'textbox', 'Code').text).toBe('[private]')
+})
+
+test.each([
+  ['switches to password', `this.type='password'`], ['gives way to a password field', `this.outerHTML='<input type=password>'`],
+  ['stays hidden behind a password field', `this.hidden=true; masked.hidden=false; masked.value=this.value`],
+])('a field that %s while typing cannot make its input public', async (_name, oninput) => {
+  await using app = await site((_, response) => response.end(`<label>Code <input oninput="${oninput}"></label>
+    <input hidden id="masked" type="password" aria-label="Code">`))
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const { result, view } = await done(client, { as, do: 'type', role: 'textbox', name: 'Code', text: 'sample phrase' })
+  expect(find(view, 'textbox', 'Code').text).toBe('[private]')
+  expect(result).not.toHaveProperty('visibleInput')
+})
+
+test('a password that is also typed as the user name hides neither the name nor another field holding it', async () => {
+  await using app = await site((path, response) => response.end(path === '/'
+    ? '<form action="/desk"><label>User <input name="user"></label><label>Password <input type="password"></label><button>Enter</button></form>'
+    : '<label>User <input value="maple"></label><label>Tree <select><option>maple</select></label>'))
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const field = { as, do: 'type', role: 'textbox', text: 'maple' } as const
+  expect((await done(client, { ...field, name: 'User' })).result).toMatchObject({ visibleInput: true })
+  expect((await done(client, { ...field, name: 'Password' })).result).not.toHaveProperty('visibleInput')
+  await done(client, { ...button, name: 'Enter' })
+  const look = await client.look('main', signal, true)
+  expect(find(look, 'textbox', 'User').value).toBe('maple')
+  expect(find(look, 'combobox', 'Tree').value).toBe('maple')
+})
+
+test.each([
+  ['its label counts the letters', '<label>Item <b id="count">0</b><input oninput="count.textContent = this.value.length"></label>', 'Item 0', undefined],
+  ['another line with the same label appears', `<div oninput="this.append(line.cloneNode(true).content)"><label>Item <input></label></div>
+    <template id="line"><label>Item <input></label></template>`, 'Item', undefined],
+  ['it named its row', '<table><tr><td><input aria-label="Item" value="Oak"></td></tr><tr><td>Elm</td></tr></table>', 'Item', { record: 'Oak' }],
+])('an ordinary field stays readable when %s', async (_name, html, name, place) => {
+  await using app = await site((_, response) => response.end(html))
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const { result } = await done(client, { as, do: 'type', role: 'textbox', name, text: 'Birch', in: place })
+  expect(result).toMatchObject({ visibleInput: true })
+  expect((await client.look('main', signal, true)).text).toContain('[value="Birch"]')
+})
+
 test('a delayed sign-in finishes before the next visit, which reads the page filled by a script', async () => {
   let logins = 0
   await using app = await site(async (path, response, request) => {

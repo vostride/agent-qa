@@ -66,6 +66,60 @@ const containers = (folder: string, id = 1) => execFileSync('docker', ['ps', '--
 const twoRounds = { timeout: 120_000 }
 
 describe.concurrent('pnpm verify', () => {
+  test('private steps stay playable on a repair without appearing in the report or journal', { timeout: 120_000 }, async () => {
+    const app = (changed: boolean) => `
+      import { createServer } from 'node:http'
+      createServer(async (request, reply) => {
+        let body = ''
+        for await (const chunk of request) body += chunk
+        if (request.url === '/access') {
+          const valid = JSON.parse(body).password === 'mock-api'
+          return reply.end(JSON.stringify(valid ? 'Granted' : 'Denied'))
+        }
+        const valid = new URLSearchParams(body).get('code') === 'mock-form'
+        reply.setHeader('Content-Type', 'text/html')
+        reply.end('<!doctype html><html lang="en"><title>Library</title><main><h1>Library</h1>' +
+          '<form method="post"><label>Reader<input name="reader"></label><label>Code<input type="password" name="code"></label>' +
+          '<button>Enter</button></form><p role="status">' + (valid && !${changed} ? 'Welcome' : 'Closed') + '</p></main></html>')
+      }).listen(8080, '127.0.0.1', () => console.log('Ready'))`
+    const as = 'visitor'
+    const request = 'Readers get a welcome message.'
+    const recipe = { image: 'node:24', start: ['node', 'server.mjs'], ready: 'Ready' }
+    const cases = [{
+      expectation: { version: 1, id: 'welcome', says: request, sources: [{ from: 'request', words: request }] },
+      recording: {
+        version: 1, expectation: 'welcome', ifBroken: 'The library stays closed',
+        steps: [
+          { as, do: 'request', method: 'POST', path: '/access', body: { reader: 'Nico', password: 'mock-api' }, result: 'access' },
+          { as, do: 'open', path: '/' }, { as, do: 'type', role: 'textbox', name: 'Reader', text: 'Nico' },
+          { as, do: 'type', role: 'textbox', name: 'Code', text: 'mock-form' },
+          { as, do: 'click', role: 'button', name: 'Enter', deciding: true },
+        ],
+        readings: { message: { as, role: 'status' }, api: { as, result: 'access', field: 'body' } },
+        checks: [{ id: 'allowed', reading: 'api', equals: 'Granted', given: true }, { id: 'entered', reading: 'message', equals: 'Welcome' }],
+      },
+    }]
+    const input = JSON.stringify({ ...asked, recipe, request, cases }, null, 2)
+    await using folder = await notes(app(false), app(true), input)
+    for (const id of [1, 2]) {
+      const { output, problems, exitCode } = await command(folder.path).ended
+      const path = join(folder.path, 'runs', String(id))
+      const run = await saved(folder.path, id)
+      expect(run.cases).toMatchObject([{ check: 'entered', answer: id === 1 ? 'broken' : 'works' }])
+      expect(exitCode).toBe(id === 1 ? 1 : 2)
+      for (const text of [output, problems, JSON.stringify(run), await readFile(join(path, 'events.jsonl'), 'utf8')]) {
+        expect(text).not.toContain('mock-')
+      }
+      if (id === 1) {
+        expect(output).toContain('types “Nico” into textbox “Reader”')
+        expect(output).toContain('types “[private]” into textbox “Code”')
+        expect(output).toContain('sends POST /access {"reader":"Nico","password":"[private]"}')
+        expect(await readFile(join(path, 'asked.json'), 'utf8')).toBe(input)
+        await writeFile(join(folder.path, 'check.json'), JSON.stringify({ ...asked, recipe, after: 'old', earlier: 'runs/1' }))
+      }
+    }
+  })
+
   test('two builds that start are no proof that the change works', async () => {
     await using folder = await notes(starts, starts)
     const { output, exitCode } = await command(folder.path).ended

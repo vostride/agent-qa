@@ -14,6 +14,7 @@ import { play } from './attempt.ts'
 import { restore } from './repairs.ts'
 import { replay } from './replay.ts'
 import { docker, findImage } from './rooms/docker.ts'
+import { sessionJobs } from './search/jobs.ts'
 import { startSession } from './session.ts'
 import { loadRun, startRun } from './store.ts'
 import { handleTool } from './tools.ts'
@@ -46,6 +47,7 @@ import { createServer } from 'node:http'
 let visited = false
 let count = 0
 let shelf = 'Emma'
+let mail = 'paz@example.test'
 createServer((request, response) => {
   if (request.url === '/start') visited = true
   if (request.url === '/reset') count = 0
@@ -59,6 +61,13 @@ createServer((request, response) => {
   if (request.url === '/count') return response.end(JSON.stringify(visited && ${changed} ? 0 : count))
   const state = request.url === '/mine' && !${changed} ? 'Reserved' : 'Available'
   response.setHeader('Content-Type', 'text/html')
+  if (request.url === '/badge') return response.end('<label>Code <input type="${changed ? 'text' : 'password'}"></label>')
+  if (request.url === '/pickup') return response.end('<p role="status">Closed</p><label>Code <input></label>')
+  if (request.url === '/address') return response.end('<label>PIN code <input></label>')
+  if (request.url === '/account') {
+    if (request.method === 'POST' && ${changed}) mail = 'None'
+    return response.end('<p role="status">' + mail + '</p><form method="post"><label>Password <input type="password"></label><button>Save</button></form>')
+  }
   response.end('<h1>Catalogue</h1><p>Check availability <a href="/">before reserving.</a></p>' +
     '<p role="status" id="notice">' + state + '</p><button onclick="alert(1)">Pay</button>' +
     '<button onclick="notice.textContent=&quot;${changed ? 'Reserved' : 'Pending'}&quot;">Reserve</button>' +
@@ -487,6 +496,109 @@ async function challenge(options: Awaited<ReturnType<typeof library>>, candidate
     }],
   }
 }
+
+// A session gets the recording with its private inputs masked.
+function maskedJob(options: Awaited<ReturnType<typeof library>>) {
+  const { expectations: [expectation], recordings: [recording] } = options.saved
+  return sessionJobs(options).challenge({
+    expectation: expectation!, recording: recording!,
+    item: { expectation: 'e1', check: 'rows', answer: 'could not check', reason: 'not settled', details: 'Look again.', restsOn: [] },
+  }, 120)
+}
+
+test('a second reader can repeat a private request only in the recorded sequence', async () => {
+  await using options = await library()
+  const send = { as: 'Ren', do: 'request', method: 'POST', path: '/reserve', result: 'sent', body: { password: 'mock-access' } } as const
+  const fill = { as: 'Paz', do: 'type', role: 'textbox', name: 'Code', text: 'mock-badge' } as const
+  await challenge(options, { ...recording, steps: [send, { ...open, path: '/badge' }, fill, recording.steps[1]!] })
+  const { saved } = options
+  // The original field was private, even though the new build displays its contents.
+  const before = await play({ ...options, recording: saved.recordings[0]!, purpose: 'before', build: 'before' })
+  saved.attempts.push(before.trace)
+  saved.readings.push(...before.readings)
+  const job = await maskedJob(options)
+  expect(JSON.stringify(job)).not.toContain('mock-')
+  await using reader = handleTool({ ...options, job })
+  const first = accepted(await call(reader, 'begin', { build: 'after' }))
+  accepted(await call(reader, 'act', { steps: [{ ...open, path: '/other' }, job.recording.steps[1]] }))
+  expect(saved.attempts.at(-1)?.steps[1]?.step).toMatchObject({ body: { password: '[private]' } })
+  accepted(await call(reader, 'end', { attempt: first }))
+  const claim = async () => {
+    const { sent, total } = JSON.parse(accepted(await call(reader, 'read', { readings: job.recording.readings })))
+    return call(reader, 'validate', {
+      word: 'real', old: false, because: 'The count stayed zero.', proof: { readings: [sent.id, total.id] },
+    })
+  }
+  const incomplete = accepted(await call(reader, 'begin', { build: 'after' }))
+  accepted(await call(reader, 'act', { steps: job.recording.steps.filter(s => s.do !== 'type') }))
+  const refused = JSON.stringify(await claim())
+  expect(refused).toMatch(/has no step 4, .*\[private\]/)
+  expect(refused).not.toContain('mock-')
+  accepted(await call(reader, 'end', { attempt: incomplete }))
+  const moved = accepted(await call(reader, 'begin', { build: 'after' }))
+  accepted(await call(reader, 'act', { steps: job.recording.steps.slice(0, 3) }))
+  const wait = { do: 'wait', as: 'Paz', reading: { ...notice, path: '/pickup' }, is: 'Open', fail: 'Closed' }
+  expect(await call(reader, 'act', { steps: [wait] })).toHaveProperty('refused')
+  accepted(await call(reader, 'act', { steps: job.recording.steps.slice(3) }))
+  expect(saved.attempts.at(-1)!.steps[3]!.result).toMatchObject({ outcome: 'not sent', changed: true, after: { path: '/pickup' } })
+  expect(saved.attempts.at(-1)!.steps[4]!.step).toMatchObject({ text: '[private]' })
+  expect(await claim()).toHaveProperty('refused')
+  accepted(await call(reader, 'end', { attempt: moved }))
+  accepted(await call(reader, 'begin', { build: 'after' }))
+  accepted(await call(reader, 'act', { steps: [{ ...open, path: '/other' }, open] }))
+  accepted(await call(reader, 'act', { steps: job.recording.steps.slice(1) }))
+  const visit = saved.attempts.at(-1)!
+  expect(visit.steps[2]?.step).toEqual(send)
+  expect(visit.steps[4]?.step).toEqual(fill)
+  const page = accepted(await call(reader, 'look', { as: 'Paz' }))
+  const field = accepted(await call(reader, 'read', { readings: { code: { as: 'Paz', role: 'textbox', name: 'Code' } } }))
+  for (const reply of [page, field]) {
+    expect(reply).not.toContain(fill.text)
+    expect(reply).toContain('[private]')
+  }
+  accepted(await claim())
+  expect(JSON.stringify(await sessionJobs(options).coverage([visit], 100))).not.toContain('mock-')
+  expect(JSON.stringify(await options.finish())).not.toContain('mock-')
+  expect(await readFile(join(options.run.folder, 'events.jsonl'), 'utf8')).not.toContain('mock-')
+})
+
+test('a second reader can see what will be lost before repeating a private input on the same page', async () => {
+  await using options = await library()
+  await challenge(options, {
+    ...recording, steps: [
+      { ...open, path: '/account' }, { as: 'Paz', do: 'type', role: 'textbox', name: 'Password', text: 'mock-change' }, { ...reserve, name: 'Save' },
+    ],
+    readings: { mail: { ...notice, path: '/account' } }, checks: [{ id: 'rows', reading: 'mail', equals: 'paz@example.test' }],
+  }, { ...promise, surface: 'page', sources: [], loss: true }, '"None"')
+  const job = await maskedJob(options)
+  const { steps, readings } = job.recording
+  await using reader = handleTool({ ...options, job })
+  accepted(await call(reader, 'begin', { build: 'after' }))
+  accepted(await call(reader, 'act', { steps: steps.slice(0, 1) }))
+  const early = JSON.parse(accepted(await call(reader, 'read', { readings })))
+  accepted(await call(reader, 'act', { steps: steps.slice(1) }))
+  const late = JSON.parse(accepted(await call(reader, 'read', { readings })))
+  accepted(await call(reader, 'validate', {
+    word: 'real', old: false, because: 'Saving the password lost the address.', proof: { readings: [early.mail.id, late.mail.id] },
+  }))
+})
+
+test('an ordinary field that is called like a secret stays out of looks, but a check can read it', async () => {
+  await using options = await library()
+  const field = { as: 'Paz', role: 'textbox', name: 'PIN code' } as const
+  const steps = [{ ...open, path: '/address' }, { ...field, do: 'type', text: '24680' }]
+  await using tool = handleTool(options)
+  accepted(await call(tool, 'promises', list))
+  accepted(await call(tool, 'begin', { build: 'after' }))
+  accepted(await call(tool, 'act', { steps }))
+  const look = accepted(await call(tool, 'look', { as: 'Paz' }))
+  expect(look).toContain('[private]')
+  expect(look).not.toContain('24680')
+  const { readings } = await play({ ...options, purpose: 'first', build: 'after', recording: Recording.parse({
+    ...recording, steps, readings: { area: field }, checks: [{ id: 'area', reading: 'area', equals: '24680' }],
+  }) })
+  expect(readings).toMatchObject([{ state: 'read', value: '"24680"' }])
+})
 
 test('the second reader repeats a saved setup reading before the reservation changes it', async () => {
   await using options = await library()

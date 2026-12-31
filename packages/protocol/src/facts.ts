@@ -203,7 +203,7 @@ export const Event = z.discriminatedUnion('kind', [
 export type Event = z.infer<typeof Event>
 
 const run = z.strictObject({
-  version, id: runId, input: z.literal('asked.json'), inputHash: hash.optional(),
+  version, id: runId, input: z.literal('asked.json'), inputHash: hash.optional(), replayHash: hash.optional(),
   title: text, message: z.string(), request: z.string().optional(),
   earlier: z.string().regex(/^runs\/[1-9]\d*$/).optional(), fix: z.string().optional(),
   messages: z.array(z.strictObject({ run: runId, from: z.enum(['message', 'fix']), words: z.string() })).optional(),
