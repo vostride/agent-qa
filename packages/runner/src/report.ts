@@ -114,7 +114,7 @@ function outstanding(title: string, pending: Extract<Case, { answer: 'could not 
 }
 
 export function render(run: Run) {
-  const { warnings: findings, errors, details } = evidence(run)
+  const { warnings: findings, errors, details, proofs } = evidence(run)
   const promises = new Map(run.expectations.map(e => [e.id, e]))
   const broken: Entry[] = []
   const open: Entry[] = []
@@ -134,7 +134,12 @@ export function render(run: Run) {
     const comparisons = passed.flatMap(item => details(item, promise))
     for (const bug of bugs) broken.push(...entry('broken', bug.title, details(bug, promise)))
     if (missing.length || pending.length) {
-      const lines = pending.flatMap(item => details(item, promise))
+      // When one extension stops the attempt, every unfinished check points to the same error.
+      const groups = Map.groupBy(pending, item => item.restsOn.find(id => {
+        const proof = proofs.get(id)
+        return proof?.failure?.kind === 'extension' || proof?.trace.stop?.cause === 'extension'
+      }) ?? item)
+      const lines = groups.values().flatMap(([item]) => details(item!, promise)).toArray()
       open.push(...entry('could not check', promise.says, [...lines, ...outstanding(promise.says, pending, missing, lines), ...comparisons]))
     } else if (passed.length && !bugs.length) {
       // The same words can hold for several people and places.

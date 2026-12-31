@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { setImmediate } from 'node:timers/promises'
-import { quiet, read, start, step } from '@vostride/protocol/extension'
+import { mark, quiet, read, start, step } from '@vostride/protocol/extension'
 import { handle } from '@vostride/protocol/talk'
 import { unavailable, type Extension, type Part } from './offers.ts'
 import { watch } from './quiet.ts'
@@ -49,7 +49,8 @@ export function inTest({ readings, steps, starts }: Extension, host?: string) {
     get log() { return unavailable('app.log') },
     get as() { return unavailable('app.as') },
   }
-  const idle = watch()
+  let stepNumber: number | undefined
+  const idle = watch(() => stepNumber)
   return [
     handle(start, async ({ port, app: given }) => {
       url = given.url
@@ -60,11 +61,24 @@ export function inTest({ readings, steps, starts }: Extension, host?: string) {
       if (host && !ports.has(port) && starts.length) throw starts[0]!.missing
       return { listens: ports.has(port) }
     }),
+    handle(mark, ({ step }) => {
+      stepNumber = step
+      return null
+    }),
     handle(quiet, idle),
     handle(read, async use => {
-      const answer = read.result.safeParse(await find('reading', readings, use).execute(use.input, { as: use.as, app }))
-      if (!answer.success) throw new Error(`“${use.name}” has to return a text, number, boolean or null, a list of them, or rows with one of them in each column`)
-      return answer.data
+      const result = await find('reading', readings, use).execute(use.input, { as: use.as, app })
+      const answer = read.result.safeParse(result)
+      if (answer.success) return answer.data
+      // JSON would silently turn dates into text and NaN into null. Point to the cell without echoing its contents.
+      const [issue] = answer.error.issues
+      if (issue?.code === 'invalid_union') {
+        const [row, column] = issue.errors[2]?.[0]?.path ?? []
+        if (typeof row === 'number' && typeof column === 'string') {
+          throw new Error(`“${use.name}” has an invalid value in row ${row + 1}, column “${column}”. Return text, a finite number, a boolean or null.`)
+        }
+      }
+      throw new Error(`“${use.name}” has to return a text, number, boolean or null, a list of them, or rows with one of them in each column`)
     }),
     handle(step, async use => {
       await find('step', steps, use).execute(use.input, { as: use.as, app })

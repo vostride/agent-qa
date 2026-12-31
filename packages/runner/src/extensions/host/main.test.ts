@@ -47,5 +47,21 @@ test('a mistake is told in its own words, with a line of the extension and never
   await expect(close({ titel: 'Lamp' })).rejects.toThrow(/“close” takes title\. Look at “titel”$/)
   const answer = (name: string) => desk.call(read, { name, input: {}, as: 'visitor' })
   await expect(answer('ticket')).rejects.toThrow(/It has no reading “ticket”, only tickets$/)
-  await expect(answer('tickets')).rejects.toThrow(/“tickets” has to return a text, .* in each column$/)
+  await expect(answer('tickets')).rejects.toThrow(/“tickets”.*row 1.*“Rooms”/)
+})
+
+test('a bad cell is identified before JSON can change it or leave it out', async () => {
+  await using desk = await begin('daily', `
+    export default api => {
+      const wrong = { date: new Date(), list: [], bytes: new Uint8Array(2), number: NaN, infinity: Infinity }
+      api.registerReading('items', {
+        description: 'Recent items', parameters: { kind: 'Field' },
+        execute: ({ kind }) => [{ Name: 'Desk', Price: 2 }, { Name: 'Chair', Price: wrong[kind] }],
+      })
+    }
+  `)
+  for (const kind of ['date', 'list', 'bytes', 'number', 'infinity']) {
+    await expect(desk.call(read, { name: 'items', input: { kind }, as: 'visitor' }))
+      .rejects.toThrow(/“items”.*row 2.*“Price”/)
+  }
 })

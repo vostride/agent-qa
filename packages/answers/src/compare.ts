@@ -186,6 +186,22 @@ function asText(value: Value): Value {
   return JSON.parse(JSON.stringify(value, (_, v) => typeof v === 'boolean' || JSON.isRawJSON(v) ? text(v) : v))
 }
 
+// Whole rows keep their names. Selected columns are saved in order, with a single cell on its own.
+function extensionExpected(wanted: Expected, actual: Value | undefined, fields: string[]): Expected {
+  if (!Array.isArray(wanted) || !Array.isArray(actual)) return wanted
+  const sample = actual[0]
+  if (sample && typeof sample === 'object' && !Array.isArray(sample)) {
+    const names = Object.keys(sample)
+    return wanted.map(row => Array.isArray(row) && names.length === row.length
+      ? Object.fromEntries(names.map((name, i) => [name, row[i]!])) : row)
+  }
+  return wanted.map(row => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return row
+    if (Object.keys(row).length !== fields.length || !fields.every(name => Object.hasOwn(row, name))) return row
+    return fields.length === 1 ? row[fields[0]!]! : fields.map(name => row[name]!)
+  })
+}
+
 // A stored difference uses the same decimal strings as a check.
 function saved(unmatched: Value[]): Entries {
   return JSON.parse(JSON.stringify(unmatched, (_, v) => JSON.isRawJSON(v) ? v.rawJSON : v))
@@ -329,7 +345,10 @@ export function compare(
       result.before = original.id
     }
   }
-  const same = equals(check, actual, old, result, partialPage)
+  // An extension records its name and the part that was read as “name part”. Every cell is already text.
+  const same = reading.place.startsWith(reading.record + ' ')
+    ? equals({ ...check, kind: 'text', equals: extensionExpected(check.equals, actual, reading.field) }, actual, undefined, result, false)
+    : equals(check, actual, old, result, partialPage)
   if (!result.reason) result.result = same ? 'pass' : 'fail'
   return result
 }

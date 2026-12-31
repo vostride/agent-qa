@@ -2,14 +2,17 @@ import { once } from 'node:events'
 import { aborted } from 'node:util'
 import { read, step } from '@vostride/protocol/extension'
 import { codes, talk, type Handler, type Peer, type TalkError } from '@vostride/protocol/talk'
-import { diagnostic, sensitive } from '../inputs.ts'
+import { diagnostic, hidePrivate, sensitive } from '../inputs.ts'
 import { spawnDocker } from '../rooms/docker.ts'
 
 export const program = '/mnt'
-type Options = { container: string, name: string, host?: string, handlers?: Handler[], signal: AbortSignal, environment: Record<string, string> }
+type Options = {
+  container: string, name: string, host?: string, handlers?: Handler[], signal: AbortSignal,
+  environment: Record<string, string>, privateValues?: Set<string>
+}
 
 // One process for each extension. Messages go through a stream of their own, and what it prints goes to stderr.
-export function startExtension({ container, name, host, handlers, signal, environment }: Options) {
+export function startExtension({ container, name, host, handlers, signal, environment, privateValues = new Set<string>() }: Options) {
   const variables = Object.entries({ ...environment, NODE_OPTIONS: '', TZ: 'UTC' }).flatMap(([key, value]) => ['--env', `${key}=${value}`])
   const child = spawnDocker(['exec', '--interactive', ...variables, container, '/bin/sh', '-c', 'exec "$@" 3>&1 1>&2', 'sh',
     '/usr/local/bin/node', '--random-seed=1', '--enable-source-maps', `${program}/host.mjs`, `${program}/extension.mjs`, host ?? ''], undefined, true)
@@ -25,10 +28,8 @@ export function startExtension({ container, name, host, handlers, signal, enviro
     }
   })()
   // A service can print a step's input later, when it answers another request.
-  const privateValues = new Set<string>()
   function failure(why: string) {
-    let message = diagnostic(why, environment)
-    for (const value of privateValues) message = message.replaceAll(value, '[private]')
+    const message = diagnostic(hidePrivate(why, privateValues), environment)
     return `The extension “${name}” failed. ${message}`.trim()
   }
   const last = () => `${status} ${said.trim()}`

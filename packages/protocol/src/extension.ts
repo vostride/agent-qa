@@ -39,8 +39,12 @@ const use = z.strictObject({ name: text, input: texts, as: text })
 export const read = { method: 'read', params: use, result: z.union([value, z.array(value), z.array(row)]) } as const
 export type Answer = z.infer<typeof read.result>
 export const step = { method: 'step', params: use, result: z.null() } as const
+// A service can receive a request during one step and still be waiting during the next.
+const number = z.int().positive().optional()
+export const mark = { method: 'mark', params: z.strictObject({ step: number }), result: z.null() } as const
 export const quiet = {
-  method: 'quiet', params: z.strictObject({}), result: z.strictObject({ problem: text.optional() }),
+  method: 'quiet', params: z.strictObject({ failed: z.boolean().optional() }),
+  result: z.strictObject({ problem: text.optional(), waitingSince: number }),
 } as const
 
 // Calls from the extension to the runner.

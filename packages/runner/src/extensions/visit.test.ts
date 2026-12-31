@@ -135,3 +135,171 @@ test('an extension error hides the password it received in a step', async () => 
   expect(visit.trace.details).not.toContain('cedar-desk')
   expect(await readFile(join(run.folder, 'events.jsonl'), 'utf8')).not.toContain('cedar-desk')
 })
+
+const shop = `
+  import { createServer } from 'node:http'
+  createServer(async ({ url }, response) => {
+    if (url === '/') return response.end('Store')
+    const received = await fetch(process.env.BANK + url, {
+      method: 'POST', signal: AbortSignal.timeout(250),
+    }).catch(() => undefined)
+    response.writeHead(received ? 200 : 502).end()
+  }).listen(8080, () => console.log('Open'))
+`
+const bank = `
+  import { createServer } from 'node:http'
+  export default api => {
+    const payments = []
+    api.on('test_start', ({ port }) => createServer(({ url }, response) => {
+      if (url === '/debit') return
+      if (url === '/busy') return response.writeHead(503).end()
+      payments.push({ Amount: 17.5, Note: null })
+      response.end()
+    }).listen(port))
+    api.registerReading('payments', { description: 'All payments', execute: () => payments })
+  }
+`
+
+test('a short deadline in the app does not turn an unanswered payment into an app crash', async () => {
+  await using room = await openVisit({
+    server: shop, extensions: { bank }, environment: { BANK: 'http://{bank.host}:{bank.port}' },
+  })
+  const { visit } = room
+  const sent = await visit.step({ as: 'visitor', do: 'request', method: 'POST', path: '/debit' })
+  expect(sent?.result.status).toBe(502)
+  await visit.close()
+  expect(visit.trace.failures).toMatchObject([{
+    kind: 'extension', details: expect.stringContaining('The app has waited for bank since step 1. It got POST /debit and gave no answer.'),
+  }])
+})
+
+test('the app can give up on a silent service during startup too', async () => {
+  await using room = await openVisit({
+    server: `await fetch(process.env.BANK + '/debit', { method: 'POST', signal: AbortSignal.timeout(250) })`,
+    extensions: { bank }, environment: { BANK: 'http://{bank.host}:{bank.port}' },
+  })
+  expect(room.visit.trace.stop).toMatchObject({
+    cause: 'extension', lastLines: [expect.stringContaining('It got POST /debit and gave no answer.')],
+  })
+})
+
+test('a service can play an outage with 503 and still take the next payment', async () => {
+  await using room = await openVisit({
+    server: shop, extensions: { bank }, environment: { BANK: 'http://{bank.host}:{bank.port}' },
+  })
+  const { visit } = room
+  for (const path of ['/busy', '/pay']) {
+    expect((await visit.step({ as: 'visitor', do: 'request', method: 'POST', path }))?.result.status).toBe(200)
+  }
+  const payments = await visit.read({ as: 'visitor', read: 'bank payments' })
+  expect(payments).toMatchObject({ state: 'read', value: '[{"Amount":"17.5","Note":""}]' })
+  await visit.close()
+  expect(visit.trace.failures).toBeUndefined()
+})
+
+test('a visit gets the last ten masked app lines with a stable reading, even after a temporary error', async () => {
+  await using room = await openVisit({
+    uses: ['desk'], environment: { STORE_KEY: 'mock-store-key' },
+    server: `
+      import { createServer } from 'node:http'
+      createServer(({ headers }, response) => {
+        if (headers.authorization) {
+          for (let line = 1; line <= 10; line++) console.log('Line ' + line)
+          console.log('Login ' + headers.authorization)
+          console.log('Key ' + process.env.STORE_KEY)
+          console.log('Cookie: sample-cookie')
+        }
+        response.end('Desk')
+      }).listen(8080, () => console.log('Open'))
+    `,
+    extensions: {
+      desk: `export default api => {
+        let calls = 0
+        let password
+        api.registerStep('login', {
+          description: 'Open the desk', parameters: { password: 'Desk password' },
+          async execute(input, { app }) {
+            password = input.password
+            await fetch(app.url, { headers: { authorization: password } })
+          }
+        })
+        api.registerReading('orders', {
+          description: 'All orders', parameters: { pin: 'Desk pin' },
+          execute() {
+            if (!calls++) throw new Error('Still opening')
+            if (calls === 2) return []
+            return [{ Item: 'Pen', Note: null, Price: 17.5 }, { Item: 'Ink', Note: undefined, Price: 1 }]
+          }
+        })
+      }`,
+    },
+  })
+  const { visit, run } = room
+  await visit.step({ as: 'visitor', do: 'desk login', with: { password: 'my-desk-word' } })
+  const rows = await visit.read({ as: 'visitor', read: 'desk orders', with: { pin: '1' }, column: ['Item', 'Note', 'Price'] })
+  expect(rows).toMatchObject({
+    state: 'read', value: '[["Pen","","17.5"],["Ink",null,"1"]]',
+    log: ['Line 4', 'Line 5', 'Line 6', 'Line 7', 'Line 8', 'Line 9', 'Line 10',
+      'Login [private]', 'Key [STORE_KEY]', 'Cookie: [redacted]'],
+  })
+  expect(await readFile(join(run.folder, 'events.jsonl'), 'utf8')).not.toMatch(/my-desk-word|mock-store-key|sample-cookie/)
+})
+
+test('a reading can return ten thousand complete rows', async () => {
+  await using room = await openVisit({
+    server: shop, uses: ['orders'],
+    extensions: {
+      orders: `export default api => api.registerReading('all', {
+        description: 'All orders',
+        execute: () => Array.from({ length: 10000 }, (_, index) => ({ Number: index + 1, Paid: true })),
+      })`,
+    },
+  })
+  const reading = await room.visit.read({ as: 'visitor', read: 'orders all' })
+  expect(reading?.state).toBe('read')
+  if (reading?.state !== 'read') return
+  const rows = JSON.parse(reading.value)
+  expect(rows).toHaveLength(10_000)
+  expect(rows.at(-1)).toEqual({ Number: '10000', Paid: 'true' })
+})
+
+test('losing the reply to a payment ends the visit without repeating the step', async () => {
+  await using room = await openVisit({
+    server: shop, uses: ['payments'],
+    extensions: {
+      payments: `export default api => {
+        let charges = 0
+        api.registerStep('charge', {
+          description: 'Take a payment',
+          execute() {
+            if (++charges === 1) throw new Error('The receipt was lost')
+          }
+        })
+      }`,
+    },
+  })
+  const charge = { as: 'visitor', do: 'payments charge' } as const
+  const [paid, queued] = await Promise.all([room.visit.step(charge), room.visit.step(charge)])
+  expect(paid?.result).toMatchObject({ outcome: 'unknown', because: expect.stringContaining('The receipt was lost') })
+  expect(queued).toBeUndefined()
+  expect(room.visit.trace.steps).toHaveLength(1)
+  expect(room.visit.trace.failures).toMatchObject([{ kind: 'extension' }])
+})
+
+test('stopping during a step keeps its uncertain outcome and removes the containers', async () => {
+  await using room = await openVisit({
+    server: shop, uses: ['payments'],
+    extensions: {
+      payments: `export default api => api.registerStep('charge', {
+        description: 'Take a payment', execute: () => new Promise(() => {}),
+      })`,
+    },
+  })
+  const { visit, run } = room
+  const paid = await visit.step({ as: 'visitor', do: 'payments charge' }, AbortSignal.timeout(500))
+  await visit.close()
+  expect(paid?.result.outcome).toBe('unknown')
+  expect(visit.trace.reason).toBe('out of time')
+  expect(visit.trace.steps).toHaveLength(1)
+  expect(await docker(['ps', '--all', '--quiet', '--filter', 'label=vostride.run=' + run.folder])).toBe('')
+})

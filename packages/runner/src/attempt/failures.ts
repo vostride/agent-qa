@@ -70,7 +70,7 @@ export async function diagnose(app: App & Pick<ActiveBuild, 'services'>, people:
   // The line that explains an answer can arrive after it
   await app.arrived(people.mark())
   const info = await app.health(probe)
-  const problem = await app.services?.quiet()
+  const problem = await app.services?.quiet(!!status || !!blank || !!probe || background || info.exitCode !== undefined)
   if (problem) return { ...where, kind: 'extension', details: problem }
   const place = response && 'path' in response ? response.path : evidence.place ?? after?.path ?? '/'
   const lost = probe && !info.status

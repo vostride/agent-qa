@@ -34,6 +34,43 @@ test('a 500 counts even when the app stops reading after the headers', async () 
   expect(await idle()).toEqual({ problem: 'It answered GET /jobs with status 500.' })
 })
 
+test.each([200, 500])('a stream has answered with %i as soon as it sends its headers', async status => {
+  await using service = createService((_, reply) => reply.writeHead(status).flushHeaders())
+  const port = await listen(service)
+  const idle = watch()
+  await using app = connect(port, '127.0.0.1')
+  app.write(ask)
+  await once(app, 'data')
+  expect(await idle()).toEqual(status === 500 ? { problem: 'It answered GET /jobs with status 500.' } : {})
+})
+
+test('the unanswered payment keeps its original step even after a later request', async () => {
+  await using service = createService(() => {})
+  const port = await listen(service)
+  let step = 3
+  const idle = watch(() => step)
+  await using app = connect(port, '127.0.0.1')
+  app.write('POST /pay?reference=example HTTP/1.1\r\nHost: store\r\nContent-Length: 0\r\n\r\n')
+  await once(service, 'request')
+  step++
+  expect(await idle()).toEqual({ problem: 'It got POST /pay and gave no answer.', waitingSince: 3 })
+})
+
+test('a long poll can stay open while the app works and stop when it restarts', async () => {
+  await using service = createService(() => {})
+  const port = await listen(service)
+  let step: number | undefined = 1
+  const idle = watch(() => step)
+  const app = connect(port, '127.0.0.1')
+  app.write(ask)
+  await once(service, 'request')
+  const during = await idle()
+  step = undefined
+  app.destroy()
+  expect(during).toEqual({})
+  expect(await idle()).toEqual({})
+})
+
 test('a service gave no answer only if the app has waited for one', async () => {
   await using service = createService(() => {})
   const port = await listen(service)

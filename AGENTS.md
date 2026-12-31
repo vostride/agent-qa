@@ -136,9 +136,11 @@ Suppose publishing an article sends `{"event":"published","article":{"title":"Ti
 "checks": [{ "id": "one", "reading": "sent", "equals": [{ "Event": "published", "Title": "Tides" }] }]
 ```
 
-The first word is the file name without `.ts`. The second names a reading registered with `registerReading`. Both take small letters and digits, with single hyphens between them. A reading can return a value, a list of values or rows. Write numbers and booleans as text in the check. Use `column` to select one or more columns. vostride waits for activity to settle and checks a matching answer again a second later.
+The first word is the file name without `.ts`. The second names a reading registered with `registerReading`. Both take small letters and digits, with single hyphens between them. A reading can return a value, a list of values or rows. Write numbers and booleans as text in the check and use `""` for `null`. Use `column` to select one or more columns. Without it, compare whole rows by name or as lists in the order the extension returns the columns. Every duplicate counts.
 
-Call a step registered with `registerStep` the same way, for example `{ "as": "visitor", "do": "clock advance", "with": { "hours": "2" } }`. The values in `with` are literal strings. A step runs once, so wait for its work to finish. Use test data throughout.
+vostride waits for activity to settle and checks a matching answer again a second later. Without an expected value it waits for a reading to stay the same for a second. Each extension reading includes the last ten lines of the app's log. A service that answers with HTTP 500 has failed. To simulate an outage, answer with 503.
+
+Call a step registered with `registerStep` the same way, for example `{ "as": "visitor", "do": "clock advance", "with": { "hours": "2" } }`. The values in `with` are literal strings. A step runs once, so wait for its work to finish. The report, journal and model see `[private]` for inputs named `password` or `token`. Use test data throughout.
 
 The [SDK types](packages/sdk/sdk.d.ts) describe the interface under development. This version supports `test_start`, steps and readings with the app's URL. It reports an error if an extension uses an unsupported part. If a service is missing from the old build, the check cannot start. If the service fails during a test, the result is **could not check**.
 

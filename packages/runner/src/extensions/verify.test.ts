@@ -54,13 +54,14 @@ async function desk(source?: string, change?: Change) {
     await writeFile(join(path, name, 'server.mjs'), server(name === 'new' ? change : undefined))
   }
 
-  async function check(mode: 'change' | 'repair' | 'interrupt' | 'offline' = 'change', recording: object = sample.recording) {
+  async function check(mode: 'change' | 'repair' | 'interrupt' | 'offline' = 'change', recording: object = sample.recording, others: object[] = []) {
     const repair = mode === 'repair'
     const folder = join(path, 'runs', repair ? '2' : '1')
     const journal = join(folder, 'events.jsonl')
     const firstSession = join(path, repair ? 'repair-session' : 'first-session')
     await using fake = await fakeClaude(async ({ init, tools, call, request, finish }, { firstSession, journal }) => {
-      const { constants, copyFile } = await import('node:fs/promises')
+      const { appendFile, constants, copyFile } = await import('node:fs/promises')
+      await appendFile(firstSession + '.jobs', request)
       try {
         await copyFile(journal, firstSession, constants.COPYFILE_EXCL)
       } catch (error) {
@@ -87,7 +88,7 @@ async function desk(source?: string, change?: Change) {
     }, { firstSession, journal })
     const input = repair
       ? { after: 'old', earlier: 'runs/1', message: 'Send a single notice' }
-      : { after: 'new', request, message: 'Queue notifications', cases: [{ ...sample, recording }] }
+      : { after: 'new', request, message: 'Queue notifications', cases: [{ ...sample, recording }, ...others] }
     // Without a way to the registry, and with a recipe that leads the app to no extension.
     const offline = mode === 'offline'
     if (offline) {
@@ -148,7 +149,7 @@ test('a webhook without its title is broken, even if the case only reads the tit
 
 test.each([
   ['throws and the app exits', "throw new Error('Unknown subscriber')", 'Unknown subscriber (webhooks.ts:4)'],
-  ['answers with 500', "console.error('Cannot notify the subscriber')\n    reply.writeHead(500).end()", 'Cannot notify the subscriber'],
+  ['answers with 500', "reply.writeHead(500).end()\n    setTimeout(() => console.error('Cannot notify the subscriber'), 50)", 'Cannot notify the subscriber'],
 ])('when the extension %s its own error explains the failure', { timeout: 120_000 }, async (_, action, detail) => {
   await using app = await desk(`import { createServer } from 'node:http'
 export default function (api) {
@@ -156,7 +157,8 @@ export default function (api) {
     ${action}
   }).listen(port))
 }`)
-  const { code, folder, output, progress } = await app.check()
+  const checks = [...sample.recording.checks, { id: 'title', reading: 'sent', says: 'The estuary' }]
+  const { code, folder, output, progress } = await app.check('change', { ...sample.recording, checks })
   expect(code, output + progress).toBe(2)
   expect(output).toContain(detail)
   expect(output.split(detail), output).toHaveLength(2)
@@ -165,6 +167,54 @@ export default function (api) {
   expect(run.lastLook).toBe(true)
   expect(run.oldBugs).toEqual([])
   expect(run.attempts.some(t => t.failures?.some(f => f.kind === 'extension'))).toBe(true)
+})
+
+test('a failed and a silent service each explain one case and leave the next check intact', { timeout: 120_000 }, async () => {
+  await using app = await desk(`import { createServer } from 'node:http'
+export default api => {
+  let account
+  const sent = []
+  api.registerStep('select', {
+    description: 'Choose a subscriber', parameters: { name: 'Name', password: 'Password' },
+    execute(input) { account = input },
+  })
+  api.on('test_start', ({ port }) => createServer((_, reply) => {
+    if (account.name === 'late') return
+    if (account.name === 'release') {
+      console.error('No quota for ' + account.password)
+      reply.writeHead(500).end()
+      return
+    }
+    sent.push({ Event: 'released', Title: 'The estuary' })
+    reply.end()
+  }).listen(port))
+  api.registerReading('calls', { description: 'Notices sent', execute: () => sent })
+}`)
+  function recording(name: string) {
+    const select = { do: 'webhooks select', as: 'visitor', with: { name, password: 'river-bird' } }
+    const home = { do: 'request', as: 'visitor', method: 'GET', path: '/' }
+    return {
+      ...sample.recording, expectation: name, steps: [select, home, ...sample.recording.steps],
+      checks: [{ id: name + '-check', reading: 'sent', equals: [['released', 'The estuary']] }],
+    }
+  }
+  const others = ['late', 'ready'].map(id => ({ expectation: { ...sample.expectation, id }, recording: recording(id) }))
+  const { code, folder, output, progress, firstSession } = await app.check('change', recording('release'), others)
+  expect(code, output + progress).toBe(2)
+  expect(output).toContain('No quota for [private]')
+  expect(output).toContain('The app has waited for webhooks since step 3. It got POST /hook and gave no answer.')
+  expect(output.match(/gave no answer/g)).toHaveLength(1)
+  const run = await loadRun(folder)
+  expect(run.oldBugs).toEqual([])
+  expect(run.attempts.find(t => t.check === 'late-check')?.failures).toMatchObject([{ kind: 'extension', step: 3 }])
+  expect(run.cases).toMatchObject([
+    { check: 'release-check', answer: 'could not check' }, { check: 'late-check', answer: 'could not check' },
+    { check: 'ready-check', answer: 'works' },
+  ])
+  expect(output + progress + JSON.stringify(run)).not.toContain('river-bird')
+  for (const file of [join(folder, 'events.jsonl'), firstSession + '.jobs']) {
+    expect(await readFile(file, 'utf8')).not.toContain('river-bird')
+  }
 })
 
 test('a recipe needs its extension in the old build before anything can begin', async () => {

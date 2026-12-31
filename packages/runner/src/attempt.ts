@@ -62,11 +62,16 @@ export async function openAttempt(options: Options) {
   }
 
   async function failure(item: Failure) {
+    if (item.kind === 'exit' && app.services) item.lastLines = app.services.publicLog(item.lastLines)
     if (item.kind !== 'response' || !item.background) {
       interrupt(item.kind === 'network' ? 'needs internet' : 'effect unknown', item.details)
     }
     ;(trace.failures ??= []).push(item)
     await run.add({ kind: 'failure', attempt: id, failure: item })
+  }
+
+  function extensionFailure(details: string) {
+    return failure({ id: crypto.randomUUID(), kind: 'extension', step: lastStep(), details })
   }
 
   function cancelled() {
@@ -91,6 +96,7 @@ export async function openAttempt(options: Options) {
   }
 
   async function stop(item: Stop) {
+    if (app?.services) item.lastLines = app.services.publicLog(item.lastLines)
     // A visit has no saved recording linking a stop on the old build to the requested update.
     if (item.build === build || purpose !== 'look' && recording?.steps.some(s => s.do === 'update')) trace.stop = item
     if (item.cause === 'extension') interrupt('does not start', item.lastLines.join('\n'))
@@ -189,6 +195,11 @@ export async function openAttempt(options: Options) {
       await pending
       if (!trace.reason && signal.aborted) cancelled()
       if (!trace.reason) await inspect({ final: true })
+      else if (!signal.aborted && !trace.stop && !trace.failures?.length) {
+        // Even a step that could not be played can have triggered a service in the background.
+        const issue = await app?.services?.quiet()
+        if (issue) await extensionFailure(issue)
+      }
     } catch (error) {
       await problem(error)
     } finally {
@@ -254,6 +265,13 @@ export async function openAttempt(options: Options) {
     }
     let result: StepResult | undefined
     try {
+      // A deliberate restart cuts off requests from the old process.
+      const issue = await app.services?.beginStep('as' in action ? number : undefined)
+      if (issue) {
+        const played = await save({ outcome: 'not sent', because: issue })
+        await extensionFailure(issue)
+        return played
+      }
       if ('as' in action) {
         beginAction()
         // A field can show a password from the start. Its name is reason enough to keep the input out of looks and pictures.
@@ -284,7 +302,7 @@ export async function openAttempt(options: Options) {
     }
     const played = await save(result)
     if (ofExtension(action) && result.outcome === 'unknown') {
-      await failure({ id: crypto.randomUUID(), kind: 'extension', step: number, details: result.because })
+      await extensionFailure(app.services?.ended() ?? await app.services?.quiet(true) ?? result.because)
     } else if ('as' in action) await inspect({
       as: action.as, method: action.do === 'request' ? action.method : undefined,
       after: result.after, status: result.status, kept: result.kept,
@@ -348,10 +366,14 @@ export async function openAttempt(options: Options) {
         if ('read' in reading) {
           const checks = recording?.checks.filter(c => c.reading === check?.reading).map(c => filledIn(c, plan.expected(c))) ?? []
           reply = await readExtension(app.services, signal, reading, { ...identity, attempt, build }, checks)
+          if (app.services) {
+            await app.arrived(connections.mark())
+            reply.log = app.services.publicLog(app.services.log()).slice(-10)
+          }
         } else {
           const issue = await app.services?.quiet()
           if (issue) {
-            await failure({ id: crypto.randomUUID(), kind: 'extension', step: lastStep(), details: issue })
+            await extensionFailure(issue)
             return
           }
           reply = await worker.call(read, { ...identity, reading, attempt: id }, signal)
@@ -369,7 +391,7 @@ export async function openAttempt(options: Options) {
       await save(reply)
       if (check) measured.set(check.reading, reply)
       if ('read' in reading) {
-        if (reply.state === 'not read') await failure({ id: crypto.randomUUID(), kind: 'extension', step: lastStep(), details: reply.reason })
+        if (reply.state === 'not read') await extensionFailure(reply.reason)
         return reply
       }
       // An inconclusive search on a visible page concerns this check alone.

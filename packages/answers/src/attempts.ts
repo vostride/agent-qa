@@ -36,6 +36,8 @@ function unsettled(details: string, next: Next, remedy = 'Repeat the case on fre
 }
 
 function evidence(check: Check, t: Trial) {
+  const failure = t.trace.failures?.[0]
+  if (!t.crash && failure?.kind === 'extension') return failure.id
   return t.crash?.id ?? t.readings.get(check.id)?.id ?? t.trace.stop?.id ?? t.trace.failures?.[0]?.id
 }
 

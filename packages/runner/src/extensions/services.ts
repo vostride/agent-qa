@@ -3,9 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Attempt, Lookup, Recipe } from '@vostride/protocol/base'
-import { load, quiet, start } from '@vostride/protocol/extension'
+import { load, mark, quiet, start } from '@vostride/protocol/extension'
 import type { Peer } from '@vostride/protocol/talk'
 import { fill, named, type Addresses } from '../fill.ts'
+import { diagnostic, hidePrivate } from '../inputs.ts'
 import { copyAsRoot, docker, remove, withoutProxies } from '../rooms/docker.ts'
 import { isolation } from '../rooms/launch.ts'
 import { ownership } from '../rooms/owner.ts'
@@ -25,6 +26,8 @@ export async function openServices({ names, recipe, origins, shelf, run, attempt
   const required = named(recipe)
   const app = { url: 'http://127.0.0.1:8080', data: fill('{data}'), people: recipe.people, origins }
   const lines: string[] = []
+  // The app or another service can repeat a private input long after the call that supplied it.
+  const privateValues = new Set<string>()
   await using opened = new AsyncDisposableStack()
   const labels = ['--label', `vostride.run=${run}`, '--label', `vostride.attempt=${attempt.id}`, '--pull', 'never', ...await ownership(signal)]
   const image = await shelf.image(signal)
@@ -56,7 +59,7 @@ export async function openServices({ names, recipe, origins, shelf, run, attempt
       await copyAsRoot(folder, `${id}:${program}`, signal)
       await docker(['start', id], { signal })
       const { host, port } = addresses.get(name)!
-      const part = opened.use(startExtension({ container: id, name, host: required.has(name) ? host : undefined, environment, signal }))
+      const part = opened.use(startExtension({ container: id, name, host: required.has(name) ? host : undefined, environment, signal, privateValues }))
       await part.within(10)(load, { settings: shelf.settings(name), standIn: crypto.randomUUID() })
       const { listens } = await part.within(10)(start, { port, folder: '/service', app })
       if (required.has(name) && !listens) {
@@ -75,11 +78,11 @@ export async function openServices({ names, recipe, origins, shelf, run, attempt
     return found
   }
   const ended = () => parts.values().map(part => part.ended()).find(Boolean)
-  async function wait() {
-    const issues = await Promise.all(parts.values().map(async part => {
+  async function wait(failed?: boolean) {
+    const issues = await Promise.all(parts.entries().map(async ([name, part]) => {
       try {
-        const { problem } = await part.within(10)(quiet, {})
-        if (problem) return part.problem(problem)
+        const { problem, waitingSince } = await part.within(10)(quiet, { failed })
+        if (problem) return part.problem(waitingSince ? `The app has waited for ${name} since step ${waitingSince}. ${problem}` : problem)
       } catch (error) {
         signal.throwIfAborted()
         return (error as Error).message
@@ -94,8 +97,19 @@ export async function openServices({ names, recipe, origins, shelf, run, attempt
     problem: (wanted: Set<string>) => wanted.values().map(name => failed.get(name)).find(Boolean),
     // The first one that has ended. From then on nothing that the app does can be held against it.
     ended, quiet: wait,
+    async beginStep(step?: number) {
+      try {
+        await Promise.all(required.values().map(name => part(name).within(10)(mark, { step })))
+      } catch (error) {
+        signal.throwIfAborted()
+        return ended() ?? (error as Error).message
+      }
+    },
     keep: (line: string) => { lines.push(line) },
     log: () => [...lines],
+    // Mask a multi-line header before taking the tail, even when its name falls outside the last ten lines.
+    publicLog: (log: string[]) => log.length ? diagnostic(hidePrivate(log.join('\n'), privateValues), environment).split('\n') : [],
+    hide: (value: string) => hidePrivate(value, privateValues),
     call: (name: string): Peer['call'] => part(name).within(30),
     [Symbol.asyncDispose]: () => resources.disposeAsync(),
   }

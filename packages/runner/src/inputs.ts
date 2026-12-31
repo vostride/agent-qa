@@ -15,6 +15,15 @@ const sqliteToken = String.raw`(?<=\bunrecognized )token: "`
 const loggedField = new RegExp(
   String.raw`\b(?!${sqliteToken})((?i:(?:set-)?cookie|(?:proxy-)?authorization|\w*(?:token|${password.source})|pass|pwd?))(["']?)(\s*:\s*)(?:${quoted}|\[(?:${quoted}|[^\]"'])*\]?)`, 'g')
 
+export function hidePrivate(text: string, values: ReadonlySet<string>) {
+  for (const value of values) {
+    // A short PIN can also be a digit of an unrelated price or line number.
+    const match = /^\d+$/.test(value) ? new RegExp(`(?<![\\d.])${value}(?!\\d|\\.\\d)`, 'g') : value
+    text = text.replaceAll(match, hidden)
+  }
+  return text
+}
+
 // A live tool reply can show an error before it reaches the journal.
 export function diagnostic(text: string, environment: Record<string, string>) {
   return redact(plain(text), environment)

@@ -3,16 +3,16 @@ import { compare } from '@vostride/answers/compare'
 import { ofExtension, type Check, type Example, type ExtensionRead, type ExtensionStep } from '@vostride/protocol/cases'
 import { read, step, type Answer, type Value } from '@vostride/protocol/extension'
 import { Reading, type StepResult } from '@vostride/protocol/worker'
+import { elapsedMs } from '../clock.ts'
 import type { Services } from '../extensions/services.ts'
 
 type Facts = Pick<Reading, 'id' | 'expectation' | 'check' | 'attempt' | 'build'>
 
-// A case compares text. An empty field of a database is an empty text.
-const text = (value: Value | undefined) => String(value ?? '')
-
 class NotThere extends Error {}
 
-function select({ read: part, column }: ExtensionRead, answer: Answer) {
+function select({ read: part, column }: ExtensionRead, answer: Answer, hide: Services['hide']) {
+  // Mask echoed inputs before turning numbers and booleans into text.
+  const text = (value: Value | undefined) => typeof value === 'string' ? hide(value) : String(value ?? '')
   if (!Array.isArray(answer)) {
     if (column) throw new Error(`“${part}” returns one value and no columns.`)
     return text(answer)
@@ -29,8 +29,9 @@ function select({ read: part, column }: ExtensionRead, answer: Answer) {
     throw new NotThere(`“${part}” returns no column “${lost}”, only ${[...names].join(', ') || 'empty rows'}.`)
   }
   return rows.map(row => {
-    const values = columns.map(name => text(row[name]))
-    return values.length === 1 ? values[0]! : values
+    // An absent field is distinct from a field containing null, which is read as empty text.
+    const values = columns.map(name => Object.hasOwn(row, name) ? text(row[name]) : null)
+    return values.length === 1 ? values[0] : values
   })
 }
 
@@ -55,26 +56,34 @@ export async function readExtension(services: Services | undefined, signal: Abor
   const [extension, name] = split(part)
   const about = { ...facts, person: as, place: part, record: extension, field: column ? [column].flat() : [name] }
   const late = AbortSignal.timeout(5000)
+  let since = 0
   for (let before: string | undefined; ;) {
     const problem = await services?.quiet()
     if (problem) return Reading.parse({ ...about, state: 'not read', reason: problem })
     let reply: Reading
     try {
       const answer = await call(services, extension)(read, { name, input, as })
-      reply = Reading.parse({ ...about, state: 'read', value: JSON.stringify(select(reading, answer)) })
+      const value = JSON.stringify(select(reading, answer, services!.hide))
+      reply = Reading.parse({ ...about, state: 'read', value })
     } catch (error) {
       signal.throwIfAborted()
       reply = Reading.parse({ ...about, state: error instanceof NotThere ? 'not there' : 'not read', reason: (error as Error).message })
     }
-    const fits = checks.every(check => compare(check, { ...reply, check: undefined }).result === 'pass')
-    const value = fits && reply.state === 'read' ? reply.value : undefined
-    if (value !== undefined && before !== undefined && (checks.length || before === value)) return reply
-    if (late.aborted && value === undefined || !services) return reply
-    if (late.aborted && before !== undefined) {
-      return Reading.parse({ ...about, state: 'not read', reason: `“${part}” did not stay the same for a second.` })
+    if (reply.state === 'read' && checks.every(check => compare(check, { ...reply, check: undefined }).result === 'pass')) {
+      if (checks.length && before !== undefined) return reply
+      // In a visit there is no expected value. A change halfway through starts the second again.
+      if (before !== reply.value) {
+        if (late.aborted && before !== undefined) {
+          return Reading.parse({ ...about, state: 'not read', reason: `“${part}” did not stay the same for a second.` })
+        }
+        since = elapsedMs()
+      } else if (elapsedMs() - since >= 1000) return reply
+      before = reply.value
+    } else {
+      if (late.aborted || !services) return reply
+      before = undefined
     }
-    before = value
-    await setTimeout(value === undefined ? 500 : 1000, undefined, { signal })
+    await setTimeout(before !== undefined && checks.length ? 1000 : 500, undefined, { signal })
   }
 }
 

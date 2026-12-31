@@ -295,7 +295,7 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
   }
   const stopped = async (stage: Stop['stage'], cause: Cause, more: Pick<Stop, 'exitCode' | 'status'> = {}) => {
     await close()
-    const issue = await services?.quiet()
+    const issue = await services?.quiet(true)
     if (issue) return unavailable(issue)
     const text = lastLines.join('\n').trimEnd().replace(/^\n+/, '')
     return { stop: { id: attempt.id.replace('a', 's'), attempt, build, stage, command, cause, ...more, lastLines: text ? text.split('\n') : [] } }
