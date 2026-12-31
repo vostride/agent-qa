@@ -251,7 +251,7 @@ test('a lead requires a completed visit and a failed comparison against its own 
   expect(leads[0]).toMatchObject({ check: host, reading: { id: 'look3-saved', value: '"Kit"', kept: ['result.json'] } })
 })
 
-test('an app that refuses the repetition gives no lead', async () => {
+test('an error response without a form answer gives no lead', async () => {
   type Read = Extract<Reading, { state: 'read' }>
   const refusals: ((reading: Read) => Reading)[] = [
     ({ value, ...rest }) => ({ ...rest, state: 'not there', reason: 'The page answered with HTTP 404.' }),
@@ -267,6 +267,59 @@ test('an app that refuses the repetition gives no lead', async () => {
     })
     expect(leads).toEqual([])
   }
+})
+
+test('another explanation is a lead only if the form was refused before', async () => {
+  const recording = Recording.parse({
+    version: 1, expectation: 'shift', ifBroken: 'The conflict is not explained', steps: [open, send],
+    readings: { heading: { ...editor, role: 'heading' } },
+    checks: [{ id: 'reason', reading: 'heading', equals: 'Shift taken' }],
+  })
+  for (const form of [refused, accepted]) {
+    const trace = replay(recording)
+    trace.steps[1]!.result = { outcome: 'done', form }
+    const leads = await followUps({
+      ...held(), recording, trace,
+      async play(look) {
+        const visit = observed(look, crypto.randomUUID(), look.recording.steps[2]?.do === 'back' ? 'Unknown shift' : 'Shift taken')
+        visit.readings[0]!.after = {
+          path: '/schedule', status: 422, documentNumber: 4, notLoaded: [{ kind: 'refused', path: '/schedule', status: 422, document: true }],
+        }
+        visit.trace.steps.at(-1)!.result.after = visit.readings[0]!.after
+        return visit
+      },
+    })
+    expect(leads.map(lead => lead.added[0]!.do)).toEqual(form === refused ? ['back'] : [])
+  }
+})
+
+test('adding twice can change the quantity on a later payment refusal', async () => {
+  const add = { ...editor, do: 'click', role: 'button', name: 'Add' } as const
+  const recording = Recording.parse({
+    version: 1, expectation: 'cart', ifBroken: 'The quantity is wrong',
+    steps: [{ ...open, path: '/shop' }, add, { ...add, name: 'Pay' }],
+    readings: { quantity: { ...editor, role: 'heading' } },
+    checks: [{ id: 'count', reading: 'quantity', equals: '1 item' }],
+  })
+  const trace = replay(recording)
+  trace.steps[1]!.result = { outcome: 'done', form: { path: '/shop', button: 'Add', outcome: 'accepted' } }
+  trace.steps[2]!.result = { outcome: 'done', form: { path: '/shop', button: 'Pay', outcome: 'refused' } }
+  const leads = await followUps({
+    ...held(), recording, trace,
+    async play(look) {
+      const third = look.recording.steps[2]!
+      const twice = third.do === 'click' && third.name === 'Add'
+      const visit = observed(look, crypto.randomUUID(), twice ? '2 items' : '1 item')
+      if (twice) {
+        visit.trace.steps[2]!.result.after = { path: '/shop', status: 200, documentNumber: 3 }
+        visit.readings[0]!.after = {
+          path: '/pay', status: 422, documentNumber: 4, notLoaded: [{ kind: 'refused', path: '/pay', status: 422, document: true }],
+        }
+      }
+      return visit
+    },
+  })
+  expect(leads.map(lead => lead.afterStep)).toEqual([2])
 })
 
 test('cancellation prevents new work and lets each in-flight visit close', async () => {

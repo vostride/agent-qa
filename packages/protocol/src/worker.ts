@@ -60,7 +60,7 @@ export const Scan = z.discriminatedUnion('state', [
 export type Scan = z.infer<typeof Scan>
 
 const loadFailure = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.enum(['response', 'refused']), path: AppPath, status }),
+  z.strictObject({ kind: z.enum(['response', 'refused']), path: AppPath, status, document: z.literal(true).optional() }),
   z.strictObject({ kind: z.literal('request'), path: AppPath }),
   z.strictObject({ kind: z.literal('blocked'), origin: text }),
 ])
@@ -92,6 +92,11 @@ export const StepResult = z.discriminatedUnion('outcome', [
   z.strictObject({ ...effect, outcome: z.literal('unknown'), because: text, mismatch: z.literal(true).optional() }),
 ])
 export type StepResult = z.infer<typeof StepResult>
+
+// A page can change its address without navigating, or send a background request to the very same URL.
+export function isFormRefusal(page: StepResult['after']) {
+  return page?.notLoaded?.some(f => f.kind === 'refused' && f.document)
+}
 
 // Only for comparing a chosen option with a list on the other build. Never part of a saved step.
 const optionKeys = z.array(z.string()).optional()

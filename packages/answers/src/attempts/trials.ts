@@ -1,7 +1,7 @@
 import { checksIn, readInControl, type Check, type Recording } from '@vostride/protocol/cases'
 import type { Failure, Gap, Reading, Run, Trace } from '@vostride/protocol/facts'
 import type { ToolCall } from '@vostride/protocol/session'
-import { matchesBuild } from '@vostride/protocol/worker'
+import { isFormRefusal, matchesBuild } from '@vostride/protocol/worker'
 import { compare, underTest, type Comparison } from '../compare.ts'
 
 export type Seen = NonNullable<Extract<ToolCall, { name: 'expect' }>['input']['seen']> & { full?: boolean }
@@ -63,7 +63,7 @@ function interrupted(trace: Trace, recording: Recording): Problem | undefined {
   }
   for (const { number, result } of steps) {
     const status = result.after?.status ?? 0
-    const refused = 'form' in result && result.form?.outcome === 'refused'
+    const refused = isFormRefusal(result.after) || ('form' in result && result.form?.outcome === 'refused')
     if (status >= 500 || (status >= 400 && !refused && !underTest(trace)) || (result.status ?? 0) >= 500 ||
       result.after?.empty && result.after.scriptErrors?.length) {
       const where = trace.purpose === 'control' ? 'In the control, step ' : build === 'before' ? 'On the old build, step ' : 'Step '

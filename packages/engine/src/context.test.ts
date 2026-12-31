@@ -266,9 +266,9 @@ test('a refused form or request is told apart from a part that did not load', as
   await page.getByRole('button', { name: 'Order' }).click()
   await page.getByText('Sold out').waitFor()
   expect(await client.look()).toMatchObject({
-    path: '/order', status: 422, notLoaded: [{ kind: 'refused', path: '/order', status: 422 }],
+    path: '/order', status: 422, notLoaded: [{ kind: 'refused', path: '/order', status: 422, document: true }],
   })
-  expect((await client.open('/order')).notLoaded).toEqual([{ kind: 'response', path: '/order', status: 404 }])
+  expect((await client.open('/order')).notLoaded).toEqual([{ kind: 'response', path: '/order', status: 404, document: true }])
 })
 
 test('passwords in a table stay out of the tree, enclosing names and picture', async () => {

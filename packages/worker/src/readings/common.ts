@@ -1,6 +1,6 @@
 import type { Look } from '@vostride/engine/context'
 import { nodes } from '@vostride/engine/scope'
-import { hasFailedResource, type Reading } from '@vostride/protocol/worker'
+import { hasFailedResource, isFormRefusal, type Reading } from '@vostride/protocol/worker'
 
 // Keep only the outcome. The worker adds the identity and evidence of this observation.
 type Evidence = Exclude<keyof Reading, 'state'>
@@ -19,11 +19,10 @@ export function placeMissing(page: Look, reason: string) {
 }
 
 export function pageProblem(page: Look, path?: string, message = false) {
-  const { status = 200, notLoaded } = page
+  const { status = 200 } = page
   const answer = 'The page answered with HTTP ' + status + '.'
   // A form refusal is a whole page. A failed navigation may still show a message.
-  const answered = notLoaded.some(f => f.kind === 'refused' && f.path === page.path && f.status === status)
-  if (status >= 400 && status < 500 && !answered && !message) return refused(answer)
+  if (status >= 400 && status < 500 && !isFormRefusal(page) && !message) return refused(answer)
   if (path !== undefined) {
     const expected = new URL(path, 'http://localhost')
     if (expected.pathname + expected.search + expected.hash !== page.path) return unread('A different page opened.')

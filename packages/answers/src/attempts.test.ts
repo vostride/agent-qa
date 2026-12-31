@@ -634,6 +634,25 @@ test('a refusal is an observable response and can itself be expected', () => {
   expect(result().cases[0]).toMatchObject({ answer: 'works', failed: 0, tried: 1 })
 })
 
+test('waiting on the form answer keeps the original explanation available for comparison', () => {
+  const { play, result } = example({
+    steps: [...order.steps, { as, do: 'wait', reading: { as, role: 'heading' }, is: 'Cannot send' }],
+    checks: [{ ...label, equals: 'Already sent' }],
+  })
+  const after: Reading['after'] = {
+    path: '/order', status: 409, notLoaded: [{ kind: 'refused', path: '/order', status: 409, document: true }],
+  }
+  for (const i of [1, 2]) {
+    const old = play('o' + i, 'before', ['Already sent'])
+    const fresh = play('n' + i, i === 1 ? 'first' : 'again', ['Unknown order'])
+    for (const trace of [old, fresh]) {
+      trace.steps[1]!.result = { outcome: 'done', after, form: { path: '/order', button: 'Send', outcome: 'refused' } }
+      trace.steps[2]!.result = { outcome: 'done', after, observed: 'Cannot send' }
+    }
+  }
+  expect(result().cases).toMatchObject([{ answer: 'broken', failed: 2, old: false, before: ['o1-label', 'o2-label'] }])
+})
+
 test('a page that opened before and is refused now is broken', () => {
   const { play, result } = example()
   const answered = (trace: Trace, status: number) => {

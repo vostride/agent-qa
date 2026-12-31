@@ -1,6 +1,6 @@
 import { setTimeout } from 'node:timers/promises'
 import { AppPath, type Step } from '@vostride/protocol/cases'
-import { chromium, type Browser, type BrowserContext } from 'playwright-core'
+import { chromium, type Browser, type BrowserContext, type Request as BrowserRequest } from 'playwright-core'
 import { activity, isWrite } from './activity.ts'
 import { readPage } from './look.ts'
 import { privateFields, readFields } from './page/fields.ts'
@@ -17,7 +17,7 @@ type Settings = {
 }
 type Request = Pick<Extract<Step, { do: 'request' }>, 'method' | 'path' | 'body'>
 type Failure =
-  | { kind: 'response' | 'refused'; path: string; status: number }
+  | { kind: 'response' | 'refused'; path: string; status: number; document?: true }
   | { kind: 'request'; path: string }
   | { kind: 'blocked'; origin: string }
 
@@ -89,6 +89,8 @@ async function newTab(context: BrowserContext, origin: string, javaScript: boole
   let documentId = ''
   let main = ''
   let submissions = 0
+  let submittingGet = false
+  let getForm: BrowserRequest | undefined
   let popups = 0
   // Playwright's popup event can arrive only after the new tab's first response.
   session.on('Page.windowOpen', () => popups++)
@@ -99,6 +101,14 @@ async function newTab(context: BrowserContext, origin: string, javaScript: boole
   })
   session.on('Page.frameRequestedNavigation', ({ frameId, reason }) => {
     if (frameId === main && (reason === 'formSubmissionGet' || reason === 'formSubmissionPost')) submissions++
+  })
+  // Chromium sends a submitted form a moment later, and the page can jump to a fragment before that.
+  // The form's request comes between these two events, unless a fragment or a router takes over.
+  session.on('Page.frameScheduledNavigation', ({ frameId, reason }) => {
+    if (frameId === main) submittingGet = reason === 'formSubmissionGet'
+  })
+  session.on('Page.frameClearedScheduledNavigation', ({ frameId }) => {
+    if (frameId === main) submittingGet = false
   })
   await session.send('Page.enable')
   session.on('Fetch.requestPaused', ({ requestId, request }) => {
@@ -115,12 +125,18 @@ async function newTab(context: BrowserContext, origin: string, javaScript: boole
     failed({ kind: 'blocked', origin: new URL(socket.url()).origin })
     return socket.close()
   })
+  // A GET form and a direct visit can request exactly the same address.
+  page.on('request', request => {
+    if (!request.isNavigationRequest() || request.frame() !== page.mainFrame()) return
+    getForm = submittingGet || (getForm && request.redirectedFrom() === getForm) ? request : undefined
+    submittingGet = false
+  })
   page.on('response', response => {
     const request = response.request()
     const code = response.status()
     const url = new URL(response.url())
     // Whoever sends something gets a refusal as the answer. Nothing of the page is missing because of it.
-    const kind = code < 500 && isWrite(request) ? 'refused' : 'response'
+    const kind = code < 500 && (isWrite(request) || request === getForm) ? 'refused' : 'response'
     if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
       navigation = { url: response.url(), kind, status: code }
     } else if (code >= 400 && allowed(url, origin)) {
@@ -140,7 +156,7 @@ async function newTab(context: BrowserContext, origin: string, javaScript: boole
     documentNumber++
     failures.clear()
     errors.clear()
-    if (status >= 400) failed({ kind, path: pathOf(new URL(frame.url())), status })
+    if (status >= 400) failed({ kind, path: pathOf(new URL(frame.url())), status, document: true })
   })
   page.on('requestfailed', request => {
     const url = new URL(request.url())

@@ -1,5 +1,6 @@
-import { type Check, literalButtonName, type Recording, shiftReadings, type Step } from '@vostride/protocol/cases'
+import { type Check, literalButtonName, type Recording, sameTab, shiftReadings, type Step } from '@vostride/protocol/cases'
 import type { Reading, Trace } from '@vostride/protocol/facts'
+import { isFormRefusal } from '@vostride/protocol/worker'
 
 type Look = { recording: Recording, purpose: 'look', build: 'after', signal: AbortSignal }
 type Options = {
@@ -44,7 +45,7 @@ function* variants({ recording, trace, tried }: Options) {
     for (const added of choices) {
       const steps = original.steps.toSpliced(number, 0, ...added)
       const variant = { ...original, steps, readAfter: shiftReadings(original, number, added.length) }
-      yield { recording: variant, afterStep: number, added }
+      yield { recording: variant, afterStep: number, added, accepted: outcome === 'accepted' ? step : undefined }
     }
   }
 }
@@ -53,11 +54,12 @@ function* variants({ recording, trace, tried }: Options) {
 export async function followUps(options: Options): Promise<Lead[]> {
   const { play, compare, signal } = options
   signal.throwIfAborted()
-  const results = await Promise.allSettled(variants(options).map(async ({ recording, afterStep, added }) => {
+  const results = await Promise.allSettled(variants(options).map(async ({ recording, afterStep, added, accepted }) => {
     signal.throwIfAborted()
     const { trace, readings } = await play({ recording, build: 'after', purpose: 'look', signal })
     if (trace.purpose !== 'look' || !complete(trace, recording)) return []
 
+    const reply = trace.steps[afterStep + added.length - 1]!.result.after
     const ids = new Set(trace.readings)
     const byCheck = Map.groupBy(readings.filter(r => ids.has(r.id) && r.attempt.id === trace.id &&
       r.attempt.purpose === 'look' && r.build === 'after' && r.expectation === recording.expectation), r => r.check)
@@ -66,9 +68,14 @@ export async function followUps(options: Options): Promise<Lead[]> {
       const matches = byCheck.get(check.id)
       if (matches?.length !== 1) continue
       const reading = matches[0]!
-      if (reading.person !== recording.readings[check.reading]!.as) continue
-      // Most apps are right to refuse a repetition. Whatever their answer shows then is no loss.
-      if ((reading.state === 'not there' && reading.reason) || (reading.after?.status ?? 0) >= 400) continue
+      const target = recording.readings[check.reading]!
+      if (reading.person !== target.as) continue
+      if (reading.state === 'not there' && reading.reason) continue
+      if ((reading.after?.status ?? 0) >= 400) {
+        if (!isFormRefusal(reading.after)) continue
+        // Refusing a duplicate is normal. A later form can still reveal what the repeat changed.
+        if (accepted && sameTab(accepted, target) && reply?.documentNumber === reading.after?.documentNumber) continue
+      }
       if (compare(check, reading) === 'fail') leads.push({ afterStep, added, check, reading })
     }
     return leads

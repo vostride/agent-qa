@@ -15,7 +15,7 @@ const nowhere = { ...incomplete, placeMissing: true }
 
 async function site(html: string, refusal = 'This seat was taken.') {
   const server = createServer((request, response) => {
-    const status = request.method === 'POST' ? 409 : request.url!.endsWith('/times') ? 404 : 200
+    const status = new URL(request.url!, 'http://localhost').pathname === '/times' ? 404 : request.method === 'POST' ? 409 : 200
     response.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' }).end(status === 200 ? html : refusal)
   })
   server.listen(0, '127.0.0.1')
@@ -155,6 +155,83 @@ test('the answer to a refused form is read like any other page', async () => {
   const opened = await client.open('/times')
   expect(select({ as, role: 'heading' }, opened)).toEqual({ state: 'not there', reason: 'The page answered with HTTP 404.' })
   expect(select({ as, role: 'alert' }, opened)).toEqual(value('This seat was taken.'))
+})
+
+test('a refused form can jump to its errors without losing the answer', async () => {
+  await using app = await site('<form method="post"><button>Book</button></form>',
+    '<h1 id="errors">Not booked</h1><script>location.hash = "errors"</script>')
+  const { signal } = new AbortController()
+  await using browser = await start(signal)
+  await using client = await person(browser, { address: app.url, proxy: app.url, signal })
+  await client.open('/offer')
+  const { result } = await act(client, { as, do: 'click', role: 'button', name: 'Book' })
+  expect(result).toMatchObject({ form: { outcome: 'refused' }, after: { path: '/offer#errors', status: 409 } })
+  expect(select({ as, role: 'heading' }, await client.look())).toEqual(value('Not booked'))
+})
+
+test('a GET form can explain a missing trip even when opening the same address fails', async () => {
+  await using app = await site('<form action="/times"><input type="hidden" name="trip" value="4"><button>Find</button></form>',
+    '<h1>Trip not found</h1>')
+  const { signal } = new AbortController()
+  await using browser = await start(signal)
+  await using client = await person(browser, { address: app.url, proxy: app.url, signal })
+  await client.open('/offer')
+  const { result } = await act(client, { as, do: 'click', role: 'button', name: 'Find' })
+  expect(result).toMatchObject({ form: { outcome: 'refused' }, after: { path: '/times?trip=4', status: 404 } })
+  const heading = { as, role: 'heading' }
+  expect(select(heading, await client.look())).toEqual(value('Trip not found'))
+  expect(select(heading, await client.open('/times?trip=4'))).toEqual({ state: 'not there', reason: 'The page answered with HTTP 404.' })
+})
+
+test('a link that sends a search and jumps to the top keeps the explanation', async () => {
+  await using app = await site(`<form action="/times"><input name="to" value="West"></form>
+    <a href="#" onclick="document.forms[0].submit()">Find</a>`, '<h1>Trip not found</h1>')
+  const { signal } = new AbortController()
+  await using browser = await start(signal)
+  await using client = await person(browser, { address: app.url, proxy: app.url, signal })
+  await client.open('/offer')
+  const { result } = await act(client, { as, do: 'click', role: 'link', name: 'Find' })
+  expect(result).toMatchObject({ outcome: 'done', after: { path: '/times?to=West', status: 404 } })
+  expect(select({ as, role: 'heading' }, await client.look())).toEqual(value('Trip not found'))
+})
+
+test('a search that stays on its page cannot hide a missing page opened next', async () => {
+  await using app = await site(`<form action="#trips"><input type="hidden" name="to" value="West"><button>Find</button></form>
+    <h2 id="trips">Trips</h2>`, '<h1>No such page</h1>')
+  const { signal } = new AbortController()
+  await using browser = await start(signal)
+  await using client = await person(browser, { address: app.url, proxy: app.url, signal })
+  await client.open('/offer')
+  const find = { as, do: 'click', role: 'button', name: 'Find' } as const
+  // The same search again only jumps to the results.
+  for (const loaded of [true, false]) expect((await act(client, find)).result).toMatchObject({ outcome: 'done', loaded })
+  expect(select({ as, role: 'listitem', all: true }, await client.open('/times')))
+    .toEqual({ state: 'not there', reason: 'The page answered with HTTP 404.' })
+})
+
+test('a router can send a search to a different address without loading a document', async () => {
+  await using app = await site(`<form action="/search"><input name="to" value="West"><button>Find</button></form>
+    <script>navigation.addEventListener('navigate', event => {
+      if (event.destination.url.includes('/search')) event.intercept({ precommitHandler(change) { change.redirect('/west') } })
+    })</script>`, '<h1>No such page</h1>')
+  const { signal } = new AbortController()
+  await using browser = await start(signal)
+  await using client = await person(browser, { address: app.url, proxy: app.url, signal })
+  await client.open('/offer')
+  const { result } = await act(client, { as, do: 'click', role: 'button', name: 'Find' })
+  expect(result).toMatchObject({ outcome: 'done', loaded: false, after: { path: '/west' } })
+  expect(select({ as, role: 'listitem', all: true }, await client.open('/times')))
+    .toEqual({ state: 'not there', reason: 'The page answered with HTTP 404.' })
+})
+
+test('a background write to the same address cannot hide a missing page', async () => {
+  await using app = await site('', '<h1>Trips</h1><script>fetch(location.href, { method: "POST" })</script>')
+  const { signal } = new AbortController()
+  await using browser = await start(signal)
+  await using client = await person(browser, { address: app.url, proxy: app.url, signal })
+  const page = await client.open('/times')
+  expect(page.notLoaded).toContainEqual({ kind: 'refused', path: '/times', status: 404 })
+  expect(select({ as, role: 'heading' }, page)).toEqual({ state: 'not there', reason: 'The page answered with HTTP 404.' })
 })
 
 test('visible table contents without readable rows never look like an empty list', async () => {
