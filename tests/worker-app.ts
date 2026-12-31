@@ -55,12 +55,17 @@ createServer({ keepAliveTimeout: 0 }, async (request, response) => {
   if (path === '/noise') return response.end('<h1>Desk</h1><script>throw TypeError("detail")</script>')
   if (path === '/blank') return response.end('<script>throw Error()</script>')
   if (path === '/broken') return response.writeHead(503).end('<h1>Later</h1>')
-  if (path === '/unfinished') return response.write('<p role="status">Loading</p>')
   if (path === '/redirect' || path === '/redirect-font') {
     const next = path === '/redirect' ? '/unfinished' : '/font'
     return response.end('<p role="status">Starting</p><script>setTimeout(() => location.href="' + next + '", 1500)</script>')
   }
-  if (path === '/font') return response.end('<style>@font-face{font-family:Book;src:url(/book.woff)}p{font-family:Book}</style><p role="status">Loading</p>')
+  if (path === '/unfinished' || path === '/font') {
+    // A late poll misses the status, but a slow screenshot still shows the same text.
+    const status = '<p role="status">Loading</p>' +
+      '<script>setTimeout(() => document.querySelector("p").removeAttribute("role"), 25000)</script>'
+    if (path === '/unfinished') return response.write(status)
+    return response.end('<style>@font-face{font-family:Book;src:url(/book.woff)}p{font-family:Book}</style>' + status)
+  }
   if (path === '/book.woff') return
   if (path === '/summary') {
     await setTimeout(6000)

@@ -267,7 +267,7 @@ test.concurrent.each([
   const redirect = path !== destination
   if (redirect) await act(open(path))
   const reading = { as, path: redirect ? undefined : path, role: 'status' }
-  const result = await act({ as, do: 'wait', reading, is: 'Ready' }, AbortSignal.timeout(25_000))
+  const result = await act({ as, do: 'wait', reading, is: 'Ready' })
   expect(result).toMatchObject({
     outcome: 'unknown', mismatch: true, because: expect.stringMatching(/Timed out after 15 seconds/),
     after: { path: destination }, observed: 'Loading',
