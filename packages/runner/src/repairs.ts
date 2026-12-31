@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import type { decide } from '@vostride/answers/verdict'
 import type { Recording } from '@vostride/protocol/cases'
-import { crashAccepted, crashCheck, crashed } from '@vostride/protocol/crashes'
+import { crashAccepted, crashCheck, crashed, reproduceCrash } from '@vostride/protocol/crashes'
 import { acceptedValues, failingBuild, type Case, type Run, type SavedExpectation, type Snapshot } from '@vostride/protocol/facts'
 import type { Brief } from '@vostride/protocol/session'
 import { CannotBegin } from './cannot-begin.ts'
@@ -59,7 +59,7 @@ const sometimes = (crash: Previous) => crash.failed! < crash.tried!
 
 function openCrash(expectation: string, crash: Previous, failing: ReadonlyMap<string, Snapshot>): Case {
   const [why, remedy] = sometimes(crash)
-    ? ['One good replay does not show that this is gone.', 'Record all the conditions needed to reproduce it.']
+    ? ['One good replay does not show that this is gone.', reproduceCrash(crash.crashTitle)]
     : ['No complete replay has shown that this is gone.', 'Repeat the verification.']
   return {
     expectation, previous: crash, failing: crash.failing ? failing.get(crash.failing) : undefined, restsOn: [],

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { Answer, Build, Control, Id, Input, Lookup, Probe, Stop } from './base.ts'
-import { Decision, parseData, Proposal, Recording, Source, Step } from './cases.ts'
+import { crashId, Decision, parseData, Proposal, Recording, Source, Step } from './cases.ts'
 import { crashAccepted, crashCheck, crashed, crashedBefore, savedCrashTitle } from './crashes.ts'
 import { checkReferences } from './references.ts'
 import { FileName, look, matchesBuild, Reading, StepResult, Trial } from './worker.ts'
@@ -289,6 +289,11 @@ export function casesByCheck(run: Run, accepted = run.accepted) {
       if (item.answer !== 'works' && crashAccepted({ ...run, accepted }, item, check)) open.delete(check)
     }
   }
+  // A correction can name a crash separately even if it first moved off the check in this repair.
+  for (const [check, item] of [...checks]) {
+    if (crashed(run, item) || (!item.failed && item.previous?.crash)) checks.set(crashId(check), item)
+  }
+  for (const [check, item] of crashes) checks.set(crashId(check), item)
   return { checks, crashes }
 }
 

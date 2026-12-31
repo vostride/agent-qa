@@ -144,7 +144,11 @@ export type Expected = string | null | Expected[] | { [key: string]: Expected }
 export const Expected: z.ZodType<Expected> = z.lazy(() => z.union([
   z.string(), z.null(), z.array(Expected), z.record(z.string(), Expected),
 ]))
-const check = { id, reading: id, given: z.literal(true).optional(), replaces: id.optional() }
+// A separate crash and a value may both need corrections. A slash cannot occur in a check ID.
+export const crashId = (check: string) => 'crash/' + check
+export const effectId = (target: string) => target.replace(/^crash\//, '')
+export const ReplacementTarget = z.union([id, z.string().startsWith('crash/').refine(s => id.safeParse(effectId(s)).success)])
+const check = { id, reading: id, given: z.literal(true).optional(), replaces: ReplacementTarget.optional() }
 export const Check = z.union([
   z.strictObject({
     ...check, equals: Expected, kind: z.enum(['text', 'number', 'boolean']).optional(), inOrder: z.boolean().optional(),

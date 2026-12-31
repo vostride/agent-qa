@@ -1,5 +1,5 @@
 import type { Asked } from '@vostride/protocol/cases'
-import { acceptedCrashes, crashCheck, crashTitle, failedStart } from '@vostride/protocol/crashes'
+import { acceptedCrashes, crashCheck, crashTitle, failedStart, openCrashId, reproduces } from '@vostride/protocol/crashes'
 import { acceptedValues, knownFailure, originalCheck, ownFailure } from '@vostride/protocol/facts'
 import type {
   Accessibility, Case, Gap, Progress, Reading, Run, SavedExpectation, Scan, SecondLook, Violation,
@@ -252,6 +252,9 @@ export function decide(facts: Facts): Verdict {
     const pending = new Set(byId.keys()).difference(accepted)
     const passed = new Map(results.filter(r => r.answer === 'works' && !r.next?.length).map(r => [r.check, r]))
     const corrections = checks.filter(c => c.replaces && passed.has(c.id))
+    // The original needs no reader. Once it has met its own crash every time, a correction that missed it is done too.
+    const complete = results.filter(r => r.check && passed.has(r.check) && (!byId.get(r.check)?.replaces ||
+      facts.replacements?.some(v => v.expectation === e.id && v.check === r.check && v.answer === 'whole')))
     // Once a failure is confirmed, the other recordings of the same effect have nothing left to show.
     const confirmed = new Set(results.flatMap(r => {
       const proof = r.answer === 'broken' && r.check && !intended.includes(r.check) && failure(r)
@@ -304,7 +307,9 @@ export function decide(facts: Facts): Verdict {
         dismissed++
         continue
       }
-      // A different recording must reproduce the intermittent failure five times on the same build.
+      const crash = openCrashId(item)
+      if (crash && complete.some(r => original(r.check!) === original(crash) && reproduces(r, item))) continue
+      // A different recording must reproduce the wrong value five times on the same build.
       const prior = item.previous
       const once = prior?.answer === 'could not check' && prior.failed === 1 && prior.tried! > 1 &&
         !prior.inherited && !prior.crash && prior.failing
@@ -313,13 +318,13 @@ export function decide(facts: Facts): Verdict {
         if (!once) return true
         const retry = passed.get(c.id)!
         return retry.control === 'on the failing build' && retry.previous?.failing === once &&
-          retry.previous.failed! < retry.previous.tried!
+          !retry.previous.crash && retry.previous.failed! < retry.previous.tried!
       }).map(c => c.id))
       const opinion = review(item, facts, readings, corrected)
       const settled = opinion.whole || (!once && !!item.check && !hasCrash(item) && confirmed.has(original(item.check)))
       if (item.answer === 'could not check') {
         const needsProof = item.failed || item.next?.some(n => 'ask' in n && n.ask !== 'another recording')
-        if (settled && !sameFailure && (!needsProof || opinion.explained)) continue
+        if (!crash && settled && !sameFailure && (!needsProof || opinion.explained)) continue
         if (!optional(e) || hasCrash(item)) add(item)
         else if (facts.stop && (item.reason === facts.stop || !facts.attempts.length)) omissions.add(e.says)
         continue

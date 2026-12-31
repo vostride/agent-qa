@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { Build, Id } from './base.ts'
-import { Proposal, Read, Recording, recordingFor, Source, Step } from './cases.ts'
+import { Proposal, Read, Recording, recordingFor, ReplacementTarget, Source, Step } from './cases.ts'
 import {
   Coverage, Exclusion, Gap, Observation, PlayedStep, Proof, Reading, Replacement, Run,
   SavedExpectation, SecondLook, StepResult,
@@ -26,7 +26,7 @@ export type Brief = z.infer<typeof Brief>
 
 // What other sessions left open. The runner keeps the sources of a promise, so its entry comes back without them.
 export const Remaining = z.strictObject({
-  promises: z.array(Proposal.extend({ checks: z.array(z.strictObject({ id: Id, because: text })) })),
+  promises: z.array(Proposal.extend({ checks: z.array(z.strictObject({ id: ReplacementTarget, because: text })) })),
   missed: z.array(Source), because: text.optional(),
 })
 export type Remaining = z.infer<typeof Remaining>

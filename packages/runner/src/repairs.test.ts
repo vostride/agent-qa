@@ -5,6 +5,7 @@ import { expect, test, vi } from 'vitest'
 import { assess } from '@vostride/answers/attempts'
 import { decide } from '@vostride/answers/verdict'
 import type { Asked, Recording } from '@vostride/protocol/cases'
+import { openCrashId } from '@vostride/protocol/crashes'
 import { parseRun, type Case, type Next, type Reading, type Run, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
 import { Job } from '@vostride/protocol/session'
 import { brief, keepHistory, replaySaved, restore, type Replay, type Restored } from './repairs.ts'
@@ -669,8 +670,9 @@ function* inTurn(answers: Answer[]) {
 function repairs(app: Awaited<ReturnType<typeof panel>>, recordings = [lamp('porch')], basis: SavedExpectation['basis'] = 'current') {
   const builds = new Map<string, Iterator<Answer>>()
   let earlier: Run | undefined
-  return async (answers: Answer[], { old = [true], decisions, reader, corrections = [] }: {
+  return async (answers: Answer[], { old = [true], decisions, reader, corrections = [], review = 'whole' }: {
     old?: Answer[], decisions?: Asked['decisions'], reader?: 'real' | 'explained', corrections?: Recording[],
+    review?: 'whole' | 'less' | 'missing',
   } = {}) => {
     await writeFile(join(app.after, 'app.js'), 'build ' + builds.size + '\n')
     const store = await app.start(earlier && { earlier: 'runs/' + earlier.id, decisions })
@@ -739,14 +741,18 @@ function repairs(app: Awaited<ReturnType<typeof panel>>, recordings = [lamp('por
       const assessCase: AssessCase = async input => {
         const cases = await replay({ ...input, previous: restored.previousFor(input.recording) })
         const holds = cases.every(c => c.answer === 'works')
-        if (holds) run.replacements = [{ expectation: entry.id, check: cases[0]!.check!, answer: 'whole', why: 'It is the same lamp.' }]
+        if (holds && review !== 'missing') {
+          for (const check of input.recording.checks) if (check.replaces) {
+            ;(run.replacements ??= []).push({ expectation: entry.id, check: check.id, answer: review, why: 'It is the same lamp.' })
+          }
+        }
         return { cases }
       }
       const options = {
         ...restored, saved: run, run: store, job, signal, image: run.image, seed: undefined, assessCase, assessVisit: vi.fn(),
         worker: { call: vi.fn(), close: vi.fn(), closed: Promise.resolve() },
       }
-      const issued = new Set(run.cases.flatMap(c => c.check ?? []))
+      const issued = new Set(run.cases.flatMap(c => c.check ?? openCrashId(c) ?? []))
       for (const recording of corrections) {
         const sent = submitCase(options, visits(options), entry, issued, { recording }, signal)
         if (answers.length) await sent
@@ -762,6 +768,130 @@ function repairs(app: Awaited<ReturnType<typeof panel>>, recordings = [lamp('por
     return earlier = await loadRun(store.folder)
   }
 }
+
+function afterRooms(replaces: string) {
+  const recording = lamp('porch')
+  recording.steps.unshift({ as: 'visitor', do: 'request', method: 'GET', path: '/rooms', result: 'rooms' })
+  recording.checks[0]!.replaces = replaces
+  return recording
+}
+
+test.each(['porch', 'crash/porch'])('a reviewed replacement of %s proves the crash is gone and the next repair stays clear', async replaces => {
+  await using app = await panel()
+  const check = repairs(app)
+  const together = replaces !== 'porch'
+  const first = await check([...(together ? both : [...crashes, ...Array<boolean>(10).fill(true)]), 503, 503, 503, 503, 503])
+  expect(first.answer).toBe('broken')
+  const open = await check([true])
+  expect(open.answer).toBe('could not check')
+  expect(render(open)).toContain('“/lamps/porch answered with status 503” five times')
+  const fixed = await check([true], { corrections: [afterRooms(replaces)] })
+  expect(fixed.answer).toBe('works')
+  const matching = fixed.attempts.filter(t => t.check === 'c1' && t.failing === first.builds.after.hash)
+  expect(matching).toHaveLength(5)
+  const correction = fixed.cases.find(c => c.check === 'c1')!
+  expect(correction).toMatchObject({
+    answer: 'works', control: 'on the failing build', previous: { crash: true, tried: 5, failed: 2, run: '2' },
+  })
+  expect(correction.restsOn.slice(1).toSorted()).toEqual(matching.map(t => t.failures![0]!.id).toSorted())
+  if (together) expect(fixed.cases.find(c => c.check === 'porch')?.previous?.actual).toBe(false)
+  expect((await check([true])).answer).toBe('works')
+  const changed = await check([true, false, false])
+  expect(changed.cases).toMatchObject([{ check: 'c1', failed: 2 }, { check: 'porch', answer: 'works' }])
+  expect((await check([true])).cases.every(c => c.check)).toBe(true)
+})
+
+test('an unconfirmed new value on a replacement keeps the original crash for the next repair', async () => {
+  await using app = await panel()
+  const check = repairs(app)
+  const first = await check([...both, 503, 503, 503, 503, 503])
+  await check([true, false, false], { corrections: [afterRooms('crash/porch')] })
+  const fixed = await check([true])
+  expect(fixed.cases.find(c => c.check === 'c1')?.previous).toMatchObject({
+    crash: true, crashTitle: '/lamps/porch answered with status 503', failing: first.builds.after.hash,
+  })
+})
+
+test.each(['less', 'missing'] as const)('a crash stays open if the replacement review is %s', async review => {
+  await using app = await panel()
+  const check = repairs(app)
+  await check([...both, 503, 503, 503, 503, 503])
+  const repair = await check([true], { corrections: [afterRooms('crash/porch')], review })
+  expect(repair).toMatchObject({ answer: 'could not check', cases: [
+    { answer: 'could not check', previous: { check: 'porch', crash: true } },
+    { answer: 'works', check: 'c1' }, { answer: 'works', check: 'porch' },
+  ] })
+})
+
+test('a replacement that reproduces the crash does not settle the wrong value beside it', async () => {
+  await using app = await panel()
+  const check = repairs(app)
+  await check([...both, 503, 503, 503, 503, 503])
+  const repair = await check([false, false, true], { corrections: [afterRooms('crash/porch')] })
+  expect(repair).toMatchObject({ answer: 'broken', cases: [
+    { answer: 'works', check: 'c1', previous: { crash: true } },
+    { answer: 'broken', check: 'porch', previous: { actual: false } },
+  ] })
+})
+
+// The controls of one case on the build that crashed.
+const controls = (...answers: Answer[]) => Array.from({ length: 5 }, (_, i) => answers[i] ?? answers.at(-1)!)
+
+test('a case that meets its own crash every time leaves nothing to show for a replacement that missed it', async () => {
+  await using app = await panel()
+  const check = repairs(app)
+  const once = controls(503, true)
+  await check([...crashes, ...once, ...once, ...controls(503), ...once])
+  expect(await check([true], { corrections: [afterRooms('porch')] })).toMatchObject({
+    answer: 'could not check', cases: [{ check: 'c1', answer: 'could not check' }, { check: 'porch', answer: 'could not check' }],
+  })
+  expect(await check([true])).toMatchObject({ answer: 'works', gaps: [], cases: [{ check: 'porch', answer: 'works' }] })
+  expect((await check([true])).answer).toBe('works')
+})
+
+test.each<[string, Answer[], Answer[], 'whole' | 'missing']>([
+  ['has worked after a later failing build', [...controls(true), ...controls(true), ...controls(503)], [true, 503, 503, 503], 'whole'],
+  ['nobody has reviewed', [...controls(true), ...controls(503), ...controls(true), ...controls(503)], [true], 'missing'],
+])('a replacement that %s can still settle the crash', async (_reason, answers, second, review) => {
+  await using app = await panel()
+  const check = repairs(app)
+  const first = await check([...crashes, ...answers])
+  await check(second, { corrections: [afterRooms('porch')], review })
+  const fixed = await check([true], { corrections: [afterRooms('porch')] })
+  expect(fixed).toMatchObject({ answer: 'works', gaps: [], cases: [{ check: 'c1' }, { check: 'c2', control: 'on the failing build' }] })
+  expect(fixed.attempts.filter(t => t.check === 'c2' && t.failing === first.builds.after.hash)).toHaveLength(5)
+})
+
+test.each<[string, Answer[]]>([
+  ['once', controls(503, true)], ['twice', crashes],
+])('a crash that one correction met %s in five tries stays open although an easier one passed', async (_times, met) => {
+  await using app = await panel()
+  const check = repairs(app)
+  const easier = correction('porch')
+  easier.steps = [{ as: 'visitor', do: 'request', method: 'GET', path: '/lights/porch', result: 'status' }]
+  // The first case can't be played. On each repair its correction still crashes only now and then. The last one does every time.
+  await check(['stuck', ...met, true, ...met, ...met, ...controls(503)], { corrections: [correction('porch'), easier] })
+  expect(await check(['stuck', true, true])).toMatchObject({ answer: 'could not check', cases: [
+    { check: 'c1', answer: 'could not check', previous: { crash: true, tried: 5 } }, { check: 'c2', answer: 'works' },
+  ] })
+  expect((await check(['stuck', true, true, true], { corrections: [afterRooms('c1')] })).answer).toBe('works')
+})
+
+test('reproducing a crash does not settle a wrong value seen once by another correction', async () => {
+  await using app = await panel()
+  const check = repairs(app)
+  const other = correction('porch')
+  other.steps = [{ as: 'visitor', do: 'request', method: 'GET', path: '/lights/porch', result: 'status' }]
+  // Both corrections pass on replay. Only the recording that opens the rooms first reproduces the crash.
+  await check(['stuck', ...crashes, ...controls(false, true), ...controls(true), ...controls(true), ...controls(503)], {
+    corrections: [correction('porch'), other],
+  })
+  const fix = await check(['stuck', true, true, true], { corrections: [afterRooms('c1')] })
+  expect(fix).toMatchObject({ answer: 'could not check', cases: [
+    { check: 'c2', answer: 'could not check', previous: { actual: false, failed: 1, tried: 5 } },
+    { check: 'c3', answer: 'works', control: 'on the failing build', previous: { crash: true } },
+  ] })
+})
 
 test.each<[string, Answer[], Run['answer']]>([
   ['the new case gets only 503s', [true, 503, 503], 'broken'],
@@ -1147,13 +1277,16 @@ test('crashes that have not come back stay with their own recordings of the same
   const night = lamp('porch')
   night.checks[0]!.id = 'night'
   const check = repairs(app, [lamp('porch'), night])
-  await check([...both, false, 503, false, false, false])
+  await check([...both, false, 503, false, false, false, 503, 503, 503, 503, 503])
   for (const run of ['1', '2']) {
     const repair = await check([true])
     expect(repair.cases.filter(c => !c.check).map(c => c.previous)).toMatchObject([
       { run, check: 'porch', failed: 2, tried: 5 }, { run, check: 'night', failed: 1, tried: 5 },
     ])
   }
+  const repaired = await check([true], { corrections: [afterRooms('crash/porch')] })
+  expect(repaired.answer).toBe('could not check')
+  expect(repaired.cases.filter(c => !c.check)).toMatchObject([{ previous: { check: 'night', failed: 1, tried: 5 } }])
 })
 
 test('one crash that the old build shows as well does not keep a repair open', async () => {

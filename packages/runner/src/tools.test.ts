@@ -569,6 +569,28 @@ test('an interrupted write leaves its complete trace and no second write, even o
   expect(loaded.gaps.map(g => g.reason)).toEqual(['effect unknown', 'stopped'])
 })
 
+test('only the earlier crash can be retried while the repair has no fresh failure', async () => {
+  await using options = await library()
+  await using tool = handleTool(options)
+  accepted(await call(tool, 'promises', list))
+  const { ids } = JSON.parse(accepted(await call(tool, 'expect', { recording })))
+  const item = options.saved.cases[0]!
+  item.previous = {
+    run: '1', answer: 'broken', failing: 'a'.repeat(64), failed: 2, tried: 5,
+    crash: true, crashTitle: '/count answered with status 503',
+  }
+  const revised = { ...recording, checks: [{ ...recording.checks[1], replaces: ids.rows }] }
+  expect(await call(tool, 'cannot', { ...gap, expectation: 'e1' })).toMatchObject({ refused: expect.stringContaining('failure') })
+  item.failed = 1
+  expect(await call(tool, 'expect', { recording: revised })).toMatchObject({ refused: expect.stringContaining('independent') })
+  item.failed = 0
+  item.next = [{ ask: 'second look' }]
+  expect(await call(tool, 'expect', { recording: revised })).toMatchObject({ refused: expect.stringContaining('independent') })
+  item.next = [{ ask: 'another recording' }]
+  accepted(await call(tool, 'expect', { recording: revised }))
+  expect(options.saved.recordings[1]!.checks[0]!.replaces).toBe(ids.rows)
+})
+
 test('a pending independent check cannot be erased by replacing it or declaring it unreachable', async () => {
   await using options = await library()
   await using tool = handleTool(options)

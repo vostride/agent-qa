@@ -1,5 +1,6 @@
 import { hash } from 'node:crypto'
 import { compare } from '@vostride/answers/compare'
+import { crashId, effectId } from '@vostride/protocol/cases'
 import { crashed } from '@vostride/protocol/crashes'
 import { knownFailure, originalCheck, type Case, type Run, type Scan, type Violation } from '@vostride/protocol/facts'
 import { scans } from '@vostride/protocol/scans'
@@ -63,7 +64,7 @@ function behavior(run: Run, { details, proofs }: Report) {
     const file = reading && read && 'file' in read ? read.link : undefined
     const pointer = read && 'pointer' in read ? read.pointer : undefined
     const scope = read && 'in' in read ? read.in : undefined
-    const saved = checks.get(original(check!.id))!
+    const saved = checks.get(effectId(original(check!.id)))!
     const { steps, control } = saved.recording
     const inputs = control && 'step' in control ? [...steps, control.step] : steps
     return {
@@ -102,15 +103,21 @@ function behavior(run: Run, { details, proofs }: Report) {
   function repaired(item: Extract<Case, { answer: 'works' }>): Behavior[][] {
     const { recording, check } = checks.get(item.check!)!
     const { previous } = item
+    const first = original(item.check!)
+    // A separate crash still leaves the ticket open when a fresh failure prevents another replacement.
+    if (run.cases.some(c => c.answer === 'could not check' &&
+      (c.check === first || c.previous?.check && crashId(c.previous.check) === first))) return []
     if (previous && knownFailure(previous)) {
       // The control can appear first, and can be the only wrong value in the run.
       const trial = item.restsOn.map(id => proofs.get(id)!).find(p => p.trace.purpose === 'first' || p.trace.purpose === 'again')!
       const mark = subject(item, trial, { good: after, bad: previous.failing! })
-      const crash = !!previous.crash
+      // One that stands for the crash alone says nothing about the value beside it.
+      const alone = !checks.has(first)
+      const crash = alone || !!previous.crash
       const held: Behavior[][] = [[{ kind: 'behavior', crash, checks: [mark] }]]
       // Half a fix can turn a crash into a wrong value. Both are gone once this recording holds,
       // but without the sentence it says nothing about others.
-      if (!crashing.has(original(item.check!))) held.push([{ kind: 'behavior', crash: !crash, checks: [{ ...mark, quotation: [] }] }])
+      if (!alone && !crashing.has(first)) held.push([{ kind: 'behavior', crash: !crash, checks: [{ ...mark, quotation: [] }] }])
       return held
     }
     const failed = (item.before ?? []).map(id => proofs.get(id)!).filter(({ reading }) => reading && compare(check, reading).result === 'fail')

@@ -1,5 +1,6 @@
 import { uncompared } from '@vostride/answers/accessibility'
 import type { decide } from '@vostride/answers/verdict'
+import { openCrashId, reproduceCrash } from '@vostride/protocol/crashes'
 import { acceptedValues, type Case, type Coverage, type Gap, type Replacement, type SavedExpectation } from '@vostride/protocol/facts'
 import type { Brief, Job, Remaining, SessionResult, ToolCall, ToolResult } from '@vostride/protocol/session'
 import type { Recording, Source } from '@vostride/protocol/cases'
@@ -154,8 +155,12 @@ export async function search({ restored, setup, clock, announce }: Options) {
     const promises: Remaining['promises'] = []
     for (const { id, says, as, surface, setup, action, loss } of saved.expectations) {
       if (!open.has(id) || !as || !surface || setup === undefined || !action) continue
-      const checks = cases.flatMap(c => c.expectation === id && c.check && c.answer === 'could not check'
-        ? [{ id: c.check, because: c.details }] : [])
+      const checks = cases.flatMap(c => {
+        if (c.expectation !== id || c.answer !== 'could not check') return []
+        const crash = openCrashId(c)
+        if (crash) return [{ id: crash, because: reproduceCrash(c.previous?.crashTitle) }]
+        return c.check ? [{ id: c.check, because: c.details }] : []
+      })
       promises.push({ version: 1, id, says, as, surface, setup, action, loss, sources: [], checks })
     }
     const missed = saved.coverage?.gaps.map(({ run, ...source }): Source => source) ?? []

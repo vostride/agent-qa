@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { compare } from '@vostride/answers/compare'
 import { explain } from '@vostride/protocol/base'
 import { declaredNames, Recording, recordingFor, wantsSaved, type Check, type Read, type Step } from '@vostride/protocol/cases'
+import { openCrashId, reproduces } from '@vostride/protocol/crashes'
 import { acceptedValues, ownFailure, type Case, type Reading, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
 import { needsCommand, noCommands } from '../attempt/sequence.ts'
 import type { Lead } from '../follow-ups.ts'
@@ -111,15 +112,17 @@ export const sameCase = (a: Recording, b: Recording) => isDeepStrictEqual(conten
 
 // Playing the same case again shows nothing new, but its promise may have a source by now.
 function playedBefore(saved: Facts, recording: Recording) {
-  const same = saved.recordings.find(r => sameCase(r, recording))
+  const same = saved.recordings.findLast(r => sameCase(r, recording))
   if (!same) return
   // Handing in the same case again must not give accepted values new check IDs.
   const intended = new Set(acceptedValues(saved).map(a => a.check))
   const effects = same.checks.filter(c => !c.given && !intended.has(c.id))
   const cases = effects.flatMap(c => saved.cases.find(item => item.check === c.id) ?? [])
-  if (cases.length === effects.length && cases.every(c => c.answer !== 'could not check')) {
-    return { recording: same, cases }
-  }
+  if (cases.length < effects.length || cases.some(c => c.answer === 'could not check')) return
+  // It may have worked after a later failing build or without a review. An open crash still needs it on the build that had it.
+  const open = saved.cases.filter(item => effects.some(c => c.replaces && c.replaces === openCrashId(item)))
+  if (cases.every(c => c.answer === 'works') && !open.every(item => cases.some(c => reproduces(c, item)))) return
+  return { recording: same, cases }
 }
 
 function checkIds(saved: Facts, recording: Recording, issued: Set<string>) {
@@ -128,9 +131,9 @@ function checkIds(saved: Facts, recording: Recording, issued: Set<string>) {
   let n = 0
   for (const check of recording.checks) {
     if (check.replaces) {
-      const prior = saved.cases.find(c => c.check === check.replaces && c.expectation === recording.expectation)
+      const prior = saved.cases.find(c => c.expectation === recording.expectation && (c.check ?? openCrashId(c)) === check.replaces)
       requireProof(!check.given && prior && issued.has(check.replaces), 'Replace only an earlier effect check of this promise.')
-      requireProof(!protectedFailure(saved, prior), 'An observed failure needs an independent explanation before a replacement.')
+      requireProof(openCrashId(prior) || !protectedFailure(saved, prior), 'An observed failure needs an independent explanation before a replacement.')
     }
     let id = 'c' + ++n
     while (used.has(id)) id = 'c' + ++n

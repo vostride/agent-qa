@@ -3,12 +3,12 @@ import type { Recording } from '@vostride/protocol/cases'
 import type { Case, SavedExpectation } from '@vostride/protocol/facts'
 import { caseAssessor } from './cases.ts'
 
-test('a correction of a correction is compared with the check that was wrong at first', async () => {
+test.each(['c1', 'crash/c1'])('a second correction of %s is compared with the very first recording', async target => {
   const expectation: SavedExpectation = {
     version: 1, id: 'e1', says: 'The counter shows the loaves that are left.', as: 'Ada', surface: 'page', setup: 'Two loaves.',
     action: 'Open the counter', sources: [], writtenBy: 'session', basis: 'existing',
   }
-  const recordings = [['c1'], ['c2', 'c1'], ['c3', 'c2']].map(([id, replaces]): Recording => ({
+  const recordings = [['c1'], ['c2', target], ['c3', 'c2']].map(([id, replaces]): Recording => ({
     version: 1, expectation: 'e1', ifBroken: 'The counter shows the wrong number', steps: [],
     readings: { left: { as: 'Ada', path: '/', role: 'status' } }, checks: [{ id: id!, reading: 'left', equals: '2 loaves', replaces }],
   }))

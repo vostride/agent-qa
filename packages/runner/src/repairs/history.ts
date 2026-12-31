@@ -64,6 +64,8 @@ function history(run: Run, readings: Map<string, Reading>, item: Case, check: st
     // Whatever has failed since, even once, has to show again what its check is worth.
     control: answer === 'works' ? item.control ?? previous?.control : undefined,
   }
+  // Keep the successful control. A later wrong value must not reopen the crash it already settled.
+  if (previous?.crash && prior.control === 'on the failing build') return prior
   if (previous && build?.folder !== run.builds.after.folder && (build || !item.failed)) {
     return { ...previous, ...prior }
   }
@@ -122,7 +124,7 @@ export function previousFor(recording: Recording, all: ReturnType<typeof previou
       const prior = origin && history.get(origin)
       if (!prior) continue
       // A revised check must prove itself again, on the same saved build.
-      const { confirmation, established, control, ...comparison } = prior
+      const { confirmation, established, control, check, ...comparison } = prior
       previous.set(id, { ...comparison, inherited: true })
     }
   }

@@ -1,4 +1,5 @@
-import type { Case, Failure, Run, Snapshot } from './facts.ts'
+import { crashId } from './cases.ts'
+import type { Case, Failure, Run, Snapshot, Trace } from './facts.ts'
 import { withoutTime } from './worker.ts'
 
 // The titles in decisions must match the ones derived from the failures in the report.
@@ -78,4 +79,36 @@ export function crashAccepted(run: Pick<Run, 'readings' | 'attempts' | 'accepted
 export function crashedBefore(run: Pick<Run, 'readings' | 'attempts' | 'recordings' | 'accepted'>, item: Case) {
   const accepted = acceptedCrashes(run, item.check ?? crashCheck(run, item))
   return item.before?.some(id => isCrash(run, id) && !accepted.has(titleOf(run, id)))
+}
+
+export function intermittentCrash(previous: Case['previous']) {
+  return previous?.crash && previous.failing && previous.failed && previous.failed < previous.tried! ? previous.crashTitle : undefined
+}
+
+export function reproduceCrash(title?: string) {
+  return title ? `Record a case that reproduces “${title}” five times on the failing build.` : 'Record all the conditions needed to reproduce it.'
+}
+
+// Whether a case has met the crash that another one leaves open, in every control on the build that had it.
+export function reproduces({ control, previous }: Case, open: Case) {
+  const title = intermittentCrash(previous)
+  return control === 'on the failing build' && !!title && title === open.previous?.crashTitle && previous!.failing === open.previous.failing
+}
+
+// A repair can still need a reproducer of an earlier crash. It cannot replace a failure it has just observed.
+export function openCrashId(item: Case) {
+  if (item.answer !== 'could not check' || item.failed || !intermittentCrash(item.previous)) return
+  if (item.next?.some(n => 'ask' in n && n.ask !== 'another recording')) return
+  return item.check ?? (item.previous?.check && crashId(item.previous.check))
+}
+
+export function matchesCrash(trace: Trace, id: string, title: string) {
+  // A direct error stops playback. A background response alone must not hide an interrupted attempt.
+  const { stop } = trace
+  if (stop) return stop.id === id && stop.cause === 'app' && stop.build === trace.build && title === failedStart && trace.reason === 'does not start'
+  if (trace.reason && trace.reason !== 'effect unknown') return false
+  const failure = trace.failures?.find(f => f.id === id)
+  if (!failure || crashTitle(failure) !== title) return false
+  if (failure.kind === 'response' && failure.background) return !trace.reason && trace.eligible !== false
+  return true
 }

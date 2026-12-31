@@ -1,7 +1,7 @@
 import type { z } from 'zod'
 import type { Attempt, Build, Stop } from './base.ts'
-import { checksIn, onPage, readInControl, readingStep, type Check, type Recording } from './cases.ts'
-import { crashCheck, crashed } from './crashes.ts'
+import { checksIn, effectId, onPage, readInControl, readingStep, type Check, type Recording } from './cases.ts'
+import { crashCheck, crashed, intermittentCrash, matchesCrash } from './crashes.ts'
 import type { Case, Reading, Run, SavedSource, Scan, Trace } from './facts.ts'
 import { samePage, scans } from './scans.ts'
 
@@ -106,7 +106,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     for (const [j, check] of recording.checks.entries()) {
       const at = ['recordings', i, 'checks', j]
       if (checks.has(check.id)) fail([...at, 'id'], 'Duplicate check')
-      if (check.replaces && checks.get(check.replaces)?.recording.expectation !== recording.expectation) {
+      if (check.replaces && checks.get(effectId(check.replaces))?.recording.expectation !== recording.expectation) {
         fail([...at, 'replaces'], 'Expected an earlier check of this expectation')
       }
       checks.set(check.id, { check, recording })
@@ -421,6 +421,8 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     }
 
     const used = new Set<string>()
+    const expectedCrash = answer === 'works' && item.control === 'on the failing build' && intermittentCrash(previous)
+    let reproduced = 0
     let trials = 0
     let foundPicture = false
     let foundControl = !item.control || entry && (item.control === 'on an empty reading'
@@ -447,7 +449,10 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
         if (complete) {
           if (recordingOf(trace) !== recording) fail(at, 'Evidence belongs to another recording')
           const crashed = answer === 'broken' && found.kind === 'crash' && trace.purpose !== 'look'
-          if (!crashed && !compared(found)) fail(at, 'Ineligible evidence for a completed case')
+          if (expectedCrash && trace.build === 'failing') {
+            if (found.kind !== 'crash' || !matchesCrash(trace, id, expectedCrash)) fail(at, 'The control must show the same crash')
+            reproduced++
+          } else if (!crashed && !compared(found)) fail(at, 'Ineligible evidence for a completed case')
           // On the old build a page can be missing altogether, and in a control another check can show the difference.
           const replayed = trace.build === 'failing' || (!baseline && trace.purpose !== 'control')
           if (replayed && (reading?.state === 'not read' || reading?.state === 'more than one')) fail(at, 'This reading was inconclusive')
@@ -462,6 +467,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     }
     if (complete && (!trials || trials < (item.failed ?? 0))) fail([...path, 'restsOn'], 'Missing fresh candidate evidence')
     if (complete && !foundControl) fail([...path, 'control'], 'Missing evidence of this control')
+    if (expectedCrash && reproduced !== 5) fail([...path, 'control'], 'Expected five controls showing the same crash')
     if (complete && item.tried !== undefined) {
       const tries = evidence.values().filter(e => fresh(e) && recordingOf(e.trace) === recording &&
         (e.kind === 'crash' || (compared(e) && (!check || e.reading?.check === check))))

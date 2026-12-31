@@ -780,6 +780,106 @@ test.each([true, false])('a previously intermittent failure needs five reproduct
   if (stable) expect(cases[0]?.restsOn).toEqual(['n1-label', 'then1-label', 'then2-label', 'then3-label', 'then4-label', 'then5-label'])
 })
 
+const busy = { kind: 'response', place: '/order', status: 503, step: 2, details: 'Busy.' } as const
+const priorCrash = {
+  run: '2', answer: 'broken', failing: hash, failed: 2, tried: 5, crash: true, crashTitle: '/order answered with status 503',
+} as const
+
+test('five fresh controls reproduce the same occasional crash without needing a reading after it', () => {
+  const { pair, previous, play, result, run } = example()
+  previous.set('label', priorCrash)
+  pair(1, ['sent'])
+  expect(result().next).toEqual(Array.from({ length: 5 }, () => snapshot))
+  for (let i = 1; i <= 5; i++) {
+    play('then' + i, saved, [], { eligible: false, reason: 'effect unknown', failures: [{ ...busy, id: 'busy' + i }] })
+    if (i === 4) expect(result().next).toEqual([snapshot])
+  }
+  const { cases, next } = result()
+  expect(next).toEqual([])
+  expect(cases).toMatchObject([{
+    answer: 'works', tried: 1, failed: 0, control: saved, failing: { hash },
+    restsOn: ['n1-label', 'busy1', 'busy2', 'busy3', 'busy4', 'busy5'],
+  }])
+  const report = () => parseRun(JSON.stringify({ ...run, earlier: 'runs/2', cases }))
+  const last = cases[0]!.restsOn.pop()!
+  expect(report).toThrow(/control/i)
+  cases[0]!.restsOn.push(last)
+  run.attempts.at(-1)!.failures = [{ ...busy, id: last, status: 502 }]
+  expect(report).toThrow(/control/i)
+})
+
+test.each(['another path', 'another status', 'an exit', 'a wrong value', 'a pass', 'a timeout', 'another build'])(
+  'four reproductions and %s cannot establish that a crash is fixed', why => {
+    const { pair, previous, play, result } = example()
+    previous.set('label', priorCrash)
+    pair(1, ['sent'])
+    for (let i = 1; i <= 4; i++) play('then' + i, saved, [], { failures: [{ ...busy, id: 'busy' + i }] })
+    const failure: Failure = why === 'an exit' ? { kind: 'exit', id: 'last', details: 'Stopped.', lastLines: [] }
+      : { ...busy, id: 'last', status: why === 'another status' ? 500 : 503, place: why === 'another path' ? '/news' : '/order' }
+    if (why === 'a wrong value' || why === 'a pass') play('then5', saved, [why === 'a pass' ? 'sent' : 'ready'])
+    else play('then5', saved, [], {
+      failures: [failure], failing: why === 'another build' ? 'e'.repeat(64) : hash,
+      reason: why === 'a timeout' ? 'out of time' : 'effect unknown',
+    })
+    expect(result()).toMatchObject({ cases: [{ answer: 'could not check' }], next: [why === 'another build' ? snapshot : record] })
+  },
+)
+
+test('a wrong value on every control cannot stand in for an occasional crash', () => {
+  const { pair, previous, play, result } = example()
+  previous.set('label', priorCrash)
+  pair(1, ['sent'])
+  for (let i = 1; i <= 5; i++) play('then' + i, saved, ['ready'])
+  expect(result()).toMatchObject({ cases: [{ answer: 'could not check' }], next: [record] })
+})
+
+test.each([true, false])('a background error only counts on a complete control (complete %s)', complete => {
+  const { pair, previous, play, result } = example()
+  previous.set('label', priorCrash)
+  pair(1, ['sent'])
+  for (let i = 1; i <= 5; i++) play('then' + i, saved, ['sent'], {
+    eligible: complete, reason: complete ? undefined : 'effect unknown',
+    failures: [{ ...busy, id: 'busy' + i, background: { noRoute: false } }],
+  })
+  expect(result().cases[0]?.answer).toBe(complete ? 'works' : 'could not check')
+})
+
+test('a crash cannot establish a control after a failed setup check or an incomplete comparison', () => {
+  const setup = example({ checks: [{ ...count, given: true }, label] })
+  setup.previous.set('label', priorCrash)
+  setup.pair(1, ['6', 'sent'], ['6', 'sent'])
+  const interrupted = example()
+  interrupted.previous.set('label', priorCrash)
+  interrupted.play('new', 'first', ['sent'])
+  interrupted.play('old', 'before', [], { reason: 'stopped' })
+  for (let i = 1; i <= 5; i++) {
+    const failures = [{ ...busy, id: 'busy' + i }]
+    setup.play('then' + i, saved, ['3'], { failures })
+    interrupted.play('then' + i, saved, [], { failures })
+  }
+  for (const { result } of [setup, interrupted]) expect(result().cases[0]?.answer).toBe('could not check')
+})
+
+test('a setup check that the crash kept from being read leaves the proof standing', () => {
+  const { pair, previous, play, result } = example({ checks: [{ ...count, given: true }, label] })
+  previous.set('label', priorCrash)
+  pair(1, ['6', 'sent'], ['6', 'sent'])
+  for (let i = 1; i <= 5; i++) play('then' + i, saved, [], {
+    eligible: false, reason: 'effect unknown', failures: [{ ...busy, id: 'busy' + i }],
+  })
+  expect(result().cases).toMatchObject([{ check: 'label', answer: 'works', control: saved }])
+})
+
+test('a single app exit among passes needs the same exit on all five controls', () => {
+  const { pair, previous, play, result } = example()
+  previous.set('label', { ...priorCrash, failed: 1, answer: 'could not check', crashTitle: 'The app stopped with exit code 4' })
+  pair(1, ['sent'])
+  for (let i = 1; i <= 5; i++) play('then' + i, saved, [], {
+    failures: [{ id: 'stopped' + i, kind: 'exit', exitCode: 4, lastLines: [], details: 'Stopped.' }],
+  })
+  expect(result().cases[0]).toMatchObject({ answer: 'works', control: saved })
+})
+
 test('unrelated failures and snapshots cannot supply the missing control for a repair', () => {
   const { pair, play, result, previous } = example({ checks: [label, count] })
   previous.set('label', { run: '2', answer: 'broken', failing: hash })

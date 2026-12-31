@@ -359,6 +359,28 @@ test('a crash has its own ticket beside the wrong value, even with the same titl
     failing: checked.failing, previous: { ...checked.previous, crash: true, check: checked.check, failed: 2, tried: 4 },
   })
   expect(bugs(parseRun(JSON.stringify(fix)), known)).toMatchObject({ fixed: ['ticket-0'], untried: ['ticket-1'] })
+  // A better case can stand for the crash alone, but not while the report leaves the crash open.
+  const open = fix.cases.pop()!
+  Object.assign(checked.previous, { crash: true })
+  const better = parseRun(JSON.stringify(fix).replaceAll('"c0"', '"c1"'))
+  better.recordings[0]!.checks[0]!.replaces = 'crash/c0'
+  better.recordings.unshift(run.recordings[0]!)
+  // Later repairs only know that it has worked.
+  for (const crash of [true, undefined] as const) {
+    better.cases[0]!.previous!.crash = crash
+    expect(bugs(parseRun(JSON.stringify(better)), known)).toMatchObject({ fixed: ['ticket-1'], untried: ['ticket-0'] })
+  }
+  open.previous!.crashTitle = title
+  better.cases.push(open)
+  expect(bugs(parseRun(JSON.stringify(better)), known)).toMatchObject({ fixed: [], untried: ['ticket-0', 'ticket-1'] })
+  // A fresh error keeps the ticket open even though it cannot be replaced in this run.
+  better.attempts.push(run.attempts.find(t => t.id === 'stop1')!)
+  Object.assign(better.cases.at(-1)!, { failed: 1, tried: 5, restsOn: ['error-stop1'] })
+  expect(bugs(parseRun(JSON.stringify(better)), known)).toMatchObject({ fixed: [], untried: ['ticket-0', 'ticket-1'] })
+  // A crash that came alone stands for its check, which keeps the ticket open in the same way.
+  better.recordings[1]!.checks[0]!.replaces = 'c0'
+  Object.assign(better.cases.at(-1)!, { check: 'c0', previous: { ...open.previous, check: undefined } })
+  expect(bugs(parseRun(JSON.stringify(better)), known)).toMatchObject({ fixed: [], untried: ['ticket-0', 'ticket-1'] })
 
   // Without the earlier run only the old build still shows it, and the case has nothing of it to compare.
   const next = empty('3')

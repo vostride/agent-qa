@@ -1,4 +1,5 @@
 import { checksIn, Recording, shiftReadings, type Check } from '@vostride/protocol/cases'
+import { matchesCrash, reproduceCrash } from '@vostride/protocol/crashes'
 import type { Case, Control, Next } from '@vostride/protocol/facts'
 import { wantsValue } from '../compare.ts'
 import { problem, unreadable, type Problem, type Trial } from './trials.ts'
@@ -72,15 +73,32 @@ export function controlFor(recording: Recording, all: Trial[], check: Check, pre
   const control = 'on the failing build'
   const saved = controls(control, failing)
   const required = intermittent ? 5 : 1
+  const crash = intermittent && previous?.crash
+  const readings: string[] = []
   for (const trial of saved) {
+    if (crash) {
+      // The crash itself is the expected result. A different crash or a wrong value proves nothing about it.
+      // It often ends the attempt before a setup check is read, so only one that failed speaks against it.
+      const title = previous.crashTitle
+      if (!title || !trial.crash || !matchesCrash(trial.trace, trial.crash.id, title) ||
+        trial.results.values().some(r => r.given && r.result === 'fail')) {
+        return {
+          reason: 'not settled', details: 'The control did not reproduce the same crash on every attempt.',
+          remedy: reproduceCrash(title), next: [{ ask: 'another recording' }],
+        }
+      }
+      readings.push(trial.crash.id)
+      continue
+    }
     const issue = invalid(trial, effectsIn(control))
     if (issue) return retry(issue)
     if (trial.results.get(check.id)!.result !== 'fail') return weak('The check also passed on the build that had the bug.')
+    readings.push(trial.readings.get(check.id)!.id)
   }
   if (saved.length < required) return {
     reason: 'not settled', details: 'The test must reproduce the saved failure' + (intermittent ? ' five times.' : '.'),
     remedy: 'Run this case on fresh copies of the failing build.',
     next: Array.from({ length: required - saved.length }, () => ({ purpose: 'control', build: 'failing', control, failing })),
   }
-  return { control, readings: saved.map(t => t.readings.get(check.id)!.id) }
+  return { control, readings }
 }

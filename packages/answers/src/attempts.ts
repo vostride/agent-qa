@@ -1,4 +1,5 @@
 import { onPage, type Check, type Recording } from '@vostride/protocol/cases'
+import { intermittentCrash } from '@vostride/protocol/crashes'
 import { knownFailure, type Case, type Next, type SavedExpectation } from '@vostride/protocol/facts'
 import { controlFor, retry, type Pending } from './attempts/controls.ts'
 import { picture, problem, trials, unreadable, type Facts, type Seen, type Trial } from './attempts/trials.ts'
@@ -189,6 +190,9 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
       ), [discrepancy.id, ...restsOn])
     }
     if (previous?.control || (hasFailure && !previous?.failing)) return { ...source, answer: 'works' }
+    if (intermittentCrash(previous) && !paired) {
+      return pending(unsettled('The case still needs matched attempts on both builds.', []))
+    }
     const control = controlFor(recording, controls, check, previous)
     if ('reason' in control) return pending(control)
     return { ...source, answer: 'works', control: control.control, restsOn: [...restsOn, ...control.readings] }
