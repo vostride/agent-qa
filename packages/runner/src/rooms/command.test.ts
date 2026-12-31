@@ -10,7 +10,7 @@ const server = `
   import { spawn } from 'node:child_process'
   import { readFileSync, existsSync } from 'node:fs'
   import { createServer } from 'node:http'
-  const worker = () => spawn('sleep', ['300'], { detached: true, stdio: 'ignore' })
+  const worker = () => spawn('/bin/sleep', ['300'], { detached: true, stdio: 'ignore' })
   const workers = [worker()]
   createServer((request, answer) => {
     if (request.url === '/hire') workers.push(worker())
@@ -19,11 +19,11 @@ const server = `
     answer.end(existsSync(process.env.SHELF) ? readFileSync(process.env.SHELF) : 'Empty')
   }).listen(8080, '127.0.0.1', () => console.log('Library open'))`
 
-async function library() {
+async function library(extra: Record<string, string> = {}) {
   await using folder = await mkdtempDisposable(join(tmpdir(), 'books-'))
   await writeFile(join(folder.path, 'library.mjs'), server)
   const image = 'node:24'
-  const environment = { SHELF: '/tmp/shelf', NODE_OPTIONS: '--no-warnings' }
+  const environment = { SHELF: '/tmp/shelf', NODE_OPTIONS: '--no-warnings', ...extra }
   const app = await launch({
     folder: folder.path,
     recipe: { image, environment, start: ['node', 'library.mjs'], ready: 'Library open', people: {}, startData: {} },
@@ -50,6 +50,13 @@ test.concurrent('a job takes literal arguments, shares the app’s files and has
     exitCode: 0, timedOut: false, leftovers: false,
   })
   expect(await docker(['exec', app.id, 'node', '-e', get('/')])).toBe(argument)
+})
+
+test.concurrent('a job keeps the recipe’s PATH even when it only includes Node and project tools', async () => {
+  const PATH = '/app/node_modules/.bin:/usr/local/bin'
+  await using app = await library({ PATH })
+  const result = await command({ container: app.id, signal, argv: ['node', '-p', 'process.env.PATH'] })
+  expect(result).toMatchObject({ exitCode: 0, stdout: PATH + '\n' })
 })
 
 test.concurrent('a script runs in one shell and keeps both streams and the order they arrived in', async () => {

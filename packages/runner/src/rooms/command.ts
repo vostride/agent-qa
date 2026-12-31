@@ -65,7 +65,7 @@ async function supervise(bytes: number) {
   // such as `tee /dev/stderr`, needs a pipe like the one it gets from a shell.
   function pipe(log: typeof output) {
     const path = `/tmp/command-${process.pid}`
-    execFileSync('mkfifo', [path])
+    execFileSync('mkfifo', [path], { env: { PATH: '/usr/bin:/bin' } })
     const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK)
     const write = openSync(path, 'w')
     rmSync(path)
