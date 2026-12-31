@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { compare } from '@vostride/answers/compare'
 import { explain } from '@vostride/protocol/base'
 import { declaredNames, Recording, recordingFor, wantsSaved, type Check, type Read, type Step } from '@vostride/protocol/cases'
-import { knownFailure, type Case, type Reading, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
+import { ownFailure, type Case, type Reading, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
 import type { Lead } from '../follow-ups.ts'
 import { observation, Refusal, requireProof, surface, type Facts, type Input } from './evidence.ts'
 import type { VisitOptions, Visits } from './visits.ts'
@@ -101,7 +101,7 @@ function observed(visit: Visits, recording: Recording, seen: Seen, submitted: Ch
 export function protectedFailure(saved: Facts, item: Case) {
   const reviews = saved.validations?.filter(v => v.expectation === item.expectation && v.check === item.check)
   const pending = item.next?.some(n => 'ask' in n && n.ask !== 'another recording')
-  if (knownFailure(item.previous) && !pending || reviews?.some(v => v.word === 'real') || saved.accepted?.some(a => a.check === item.check)) return true
+  if (ownFailure(item.previous) && !pending || reviews?.some(v => v.word === 'real') || saved.accepted?.some(a => a.check === item.check)) return true
   return (item.answer === 'broken' || !!item.failed || pending) && !reviews?.some(v => v.word === 'explained')
 }
 

@@ -119,7 +119,7 @@ export function previousFor(recording: Recording, all: ReturnType<typeof previou
       if (!prior) continue
       // A revised check must prove itself again, on the same saved build.
       const { confirmation, established, control, ...comparison } = prior
-      previous.set(id, comparison)
+      previous.set(id, { ...comparison, inherited: true })
     }
   }
   return previous

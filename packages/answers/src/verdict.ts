@@ -1,5 +1,5 @@
 import type { Asked } from '@vostride/protocol/cases'
-import { knownFailure, originalCheck } from '@vostride/protocol/facts'
+import { knownFailure, originalCheck, ownFailure } from '@vostride/protocol/facts'
 import type {
   Accessibility, Case, Failure, Gap, Progress, Reading, Run, SavedExpectation, Scan, SecondLook, Violation,
 } from '@vostride/protocol/facts'
@@ -258,7 +258,7 @@ export function decide(facts: Facts): Verdict {
     }))
     let dismissed = 0
     function add(item: Case) {
-      if (item.answer === 'could not check' && replaced.has(item.check) && !knownFailure(item.previous) && !hasCrash(item)) {
+      if (item.answer === 'could not check' && replaced.has(item.check) && !ownFailure(item.previous) && !hasCrash(item)) {
         dismissed++
         return
       }
@@ -278,7 +278,7 @@ export function decide(facts: Facts): Verdict {
       const proof = item.answer === 'broken' ? failure(item) : undefined
       const title = proof?.crash ?? check?.title
       // A crash and a wrong value on the same check cannot confirm each other, and neither can two different values.
-      const sameFailure = knownFailure(item.previous) && (!proof || !!item.previous?.crash === !!proof.crash) &&
+      const sameFailure = ownFailure(item.previous) && (!proof || !!item.previous?.crash === !!proof.crash) &&
         !item.next?.some(n => 'ask' in n && n.ask === 'second look')
       if (check && accepted.get(check.id) === title) {
         dismissed++

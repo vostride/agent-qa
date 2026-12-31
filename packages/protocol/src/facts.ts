@@ -158,6 +158,8 @@ const previous = z.strictObject({
   check: Id.optional(),
   // The same failure was confirmed before the latest build showed it only once.
   established: z.literal(true).optional(),
+  // All of this belongs to the check that this one corrects.
+  inherited: z.literal(true).optional(),
 })
 const result = {
   expectation: Id, check: Id.optional(), restsOn: ids, before: ids.optional(), control: Control.optional(),
@@ -239,6 +241,9 @@ export function failingBuild(run: Pick<Run, 'builds' | 'readings'>, item: Case) 
 export function knownFailure(previous: Case['previous']) {
   return (previous?.answer === 'broken' || !!previous?.failing) && (previous.failed !== 1 || !!previous.established)
 }
+
+// A correction goes on with the failure that it corrects, but that isn't a failure of its own.
+export const ownFailure = (previous: Case['previous']) => knownFailure(previous) && !previous?.inherited
 
 // One correction can follow another. All of them stand for the check that was wrong at first.
 export function originalCheck(recordings: readonly Recording[]) {

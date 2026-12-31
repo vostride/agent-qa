@@ -636,13 +636,20 @@ test.each(['read', 'not read'])('a single crash survives a blocked replay when t
 })
 
 // What the checks of a recording show in one attempt. Those without a value of their own hold.
-type Answer = boolean | 'dimmed' | boolean[] | 503
+// A stuck attempt can't take its first step.
+type Answer = boolean | 'dimmed' | 'stuck' | boolean[] | 503
 const both: Answer[] = [false, 503, 503, false, false]
 const crashes: Answer[] = [503, true, 503, true, true]
 
 function twoChecks(): Recording {
   const recording = lamp('porch')
   recording.checks.push({ ...recording.checks[0]!, id: 'glow' })
+  return recording
+}
+
+function correction(replaces: string) {
+  const recording = lamp('porch')
+  recording.checks[0]!.replaces = replaces
   return recording
 }
 
@@ -676,7 +683,13 @@ function repairs(app: Awaited<ReturnType<typeof panel>>, recordings = [lamp('por
         for (const { purpose, build, ...trial } of trials) {
           const failing = 'failing' in trial ? trial.failing : undefined
           const answer = (build === 'before' ? original : builds.get(failing ?? store.builds.after.hash)!).next().value as Answer
-          if (answer !== 503) {
+          if (answer === 'stuck') {
+            const details = 'That lamp is already on.'
+            run.attempts.push({
+              ...trial, id: answer + run.attempts.length, purpose, build, expectation, check, readings: [], eligible: false,
+              steps: [{ number: 1, result: { outcome: 'not sent', because: details } }], reason: 'does not fit', details,
+            })
+          } else if (answer !== 503) {
             const [value, ...others] = [answer].flat()
             observe(run, recording, check, purpose, value, failing)
             const reading = run.readings.at(-1)!
@@ -709,7 +722,7 @@ function repairs(app: Awaited<ReturnType<typeof panel>>, recordings = [lamp('por
         run.cases.push(...results)
       }
     }
-    if (reader) confirm(run, recordings[0]!, reader, answers[0])
+    if (reader) confirm(run, recordings.at(-1)!, reader, answers[0])
     if (corrections.length) {
       const entry = { ...run.expectations[0]!, as: 'visitor', surface: 'api' as const }
       const job: Job = { mode: 'discover', people: ['visitor'], seconds: 120, ...await restored.registry.initial() }
@@ -761,7 +774,7 @@ test.each<[string, Answer[], Run['answer']]>([
     answer: 'could not check', previous: { ...prior, run: first.id }, failing: { hash: failing },
   })
   const third = await check([true])
-  expect(third.cases.find(c => c.check === 'c2')?.previous).toEqual({ ...prior, run: second.id })
+  expect(third.cases.find(c => c.check === 'c2')?.previous).toEqual({ ...prior, run: second.id, inherited: true })
 })
 
 test.each(['porch', 'c2'])('a complete correction of %s settles the one that got only errors, also after a confirmed failure', async replaces => {
@@ -770,13 +783,37 @@ test.each(['porch', 'c2'])('a complete correction of %s settles the one that got
   await check([false], { reader: 'real' })
   const attempt = twoChecks()
   attempt.checks[1]!.replaces = 'porch'
-  const complete = lamp('porch')
-  complete.checks[0]!.replaces = replaces
   // The second reader finds the dimmed lamp on, and the original build answers the first correction with errors too.
   const fix = await check(['dimmed', 'dimmed', 503, 503, true], {
-    old: [true, true, 503, 503, true], reader: 'explained', corrections: [attempt, complete],
+    old: [true, true, 503, 503, true], reader: 'explained', corrections: [attempt, correction(replaces)],
   })
   expect(fix).toMatchObject({ answer: 'works', gaps: [], cases: [{ check: 'c3', answer: 'works' }], oldBugs: [{ check: 'c1' }] })
+})
+
+test.each([
+  ['porch', 'at once'], ['c1', 'at once'], ['porch', 'in the next run'], ['c1', 'in the next run'],
+])('a complete correction of %s %s settles the one that could not be played', async (replaces, when) => {
+  await using app = await panel()
+  const check = repairs(app, undefined, 'existing')
+  await check([false], { reader: 'real' })
+  const corrections = [correction('porch'), correction(replaces)]
+  const fix = (corrections: Recording[]) => check(['dimmed', 'dimmed', 'stuck', true], {
+    old: [true, true, 'stuck', true], reader: 'explained', corrections,
+  })
+  if (when !== 'at once') {
+    expect(await fix(corrections.splice(0, 1))).toMatchObject({ answer: 'could not check', cases: [{ check: 'c1' }, { check: 'porch' }] })
+  }
+  expect(await fix(corrections)).toMatchObject({ answer: 'works', gaps: [], cases: [{ check: 'c2', answer: 'works' }] })
+})
+
+test('a correction with a confirmed failure of its own still needs an explanation once it cannot be played', async () => {
+  await using app = await panel()
+  const confirmed = correction('porch')
+  confirmed.checks[0]!.id = 'c1'
+  const check = repairs(app, [lamp('porch'), confirmed], 'existing')
+  await check([false], { reader: 'real' })
+  await expect(check(['stuck'], { old: ['stuck'], corrections: [correction('c1')] })).rejects.toThrow(
+    'An observed failure needs an independent explanation before a replacement.')
 })
 
 test('a repair keeps the wrong reading and a separate crash on the same recording', async () => {
@@ -991,7 +1028,7 @@ test('a replacement can use the failing build but cannot borrow a confirmation o
   expect(fix.previousFor(better).get('better')).toEqual(prior)
   expect(fix.previousFor(porch).get('porch')).toEqual({ run: '1', answer: 'works', control: 'on an empty reading' })
   const other = { ...porch, checks: [{ id: 'new', reading: 'light', equals: 'on', replaces: 'porch' }] }
-  expect(fix.previousFor(other).get('new')).toEqual({ run: '1', answer: 'works' })
+  expect(fix.previousFor(other).get('new')).toEqual({ run: '1', answer: 'works', inherited: true })
   expect(fix.previousFor({ ...replacement, expectation: 'loft' }).size).toBe(0)
   expect(fix.previousFor(lamp('loft')).size).toBe(0)
 })
