@@ -3,12 +3,15 @@ import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Event } from '@vostride/protocol/facts'
-import { describe, expect, test, vi } from 'vitest'
+import { beforeAll, describe, expect, test, vi } from 'vitest'
 import {
   allJars, type Call, check, closed, count, counted, kept, list, missing, pantry, promise, promises, stock, wholeStock, wrongCount,
 } from '../../../tests/pantry.ts'
 
 describe.concurrent('pnpm verify with a search', () => {
+  // Replacing a check starts nine containers. Five searches at once can exhaust a minute waiting for Docker.
+  beforeAll(() => vi.setConfig({ maxConcurrency: 3 }))
+
   test('a supplied case runs on both builds before the search can find a different failure', async () => {
     await using app = await pantry({}, { stock: 'closed' })
     const atSearch = join(app.path, 'runs/1/events.jsonl')
