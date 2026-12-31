@@ -173,7 +173,10 @@ export async function connectPeople({ id, address, people, signal }: Options) {
   function beginAction() {
     const now = elapsedMs()
     let since = now
-    for (const { started, ended = now } of [...exchanges].toReversed()) {
+    for (const { started, ended = now, streaming } of [...exchanges].toReversed()) {
+      // A replay has five seconds to repeat the warnings. A long stream must not take the count back
+      // to its first update, even through another request that overlapped it. New data adds it back.
+      if (streaming && ended - started >= 2000) continue
       // Further back 50 ms are enough. With more, each quick poll would bring in the one before it, back to the first
       if (ended > now - lineDelay || ended > since - 50) since = Math.min(since, started)
     }

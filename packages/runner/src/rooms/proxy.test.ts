@@ -5,12 +5,14 @@ import { Agent, createServer, request, type IncomingMessage } from 'node:http'
 import { connect, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import { buffer, text } from 'node:stream/consumers'
 import { setTimeout } from 'node:timers/promises'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { docker } from './docker.ts'
 import { launch } from './launch.ts'
 import { connectPeople } from './proxy.ts'
+import { watch } from './requests.ts'
 
 const notes = `
 import { createHash } from 'node:crypto'
@@ -127,6 +129,32 @@ test('nobody can connect any more when the run ends while the proxies start', as
   run.abort()
   await expect(starting).rejects.toThrow('aborted')
   await expect.poll(() => process.getActiveResourcesInfo()).not.toContain('TCPServerWrap')
+})
+
+test('a lookup that began during the first updates does not bring back the whole stream', async ({ onTestFinished }) => {
+  await using app = await open('old')
+  await using people = await connectPeople({ id: app.id, address: app.address, people: ['Ada'], signal })
+  vi.useFakeTimers({ toFake: ['performance'] })
+  onTestFinished(() => { vi.useRealTimers() })
+  const get = (path: string) => {
+    const client = new PassThrough()
+    const reply = new PassThrough()
+    watch('Ada', client, reply, people.exchanges)
+    client.end(`GET ${path} HTTP/1.1\r\nHost: notes\r\n\r\n`)
+    return reply
+  }
+  const feed = get('/news')
+  feed.write('HTTP/1.1 200 OK\r\n\r\n')
+  vi.advanceTimersByTime(1400)
+  const lookup = get('/stock')
+  vi.advanceTimersByTime(500)
+  feed.write('First update')
+  vi.advanceTimersByTime(3500)
+  feed.write('Next update')
+  lookup.end('HTTP/1.1 200 OK\r\n\r\nIn stock')
+  expect(people.beginAction()).toBe(1400)
+  feed.end('Last update')
+  expect([...people.exchanges].map(e => e.path)).toEqual(['/stock', '/news'])
 })
 
 describe.concurrent('people in their browsers', () => {

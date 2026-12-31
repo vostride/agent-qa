@@ -48,9 +48,7 @@ export function watch(as: string, socket: Duplex, app: Duplex, exchanges: Set<Ex
     // An earlier response can still be streaming during this action.
     if (current.status) {
       current.streaming = true
-      // A body can end well after its headers. What still comes after two seconds is a stream. The next step doesn't go
-      // back to its beginning, because in a few seconds it can't log again what it has logged in minutes
-      if (elapsedMs() - current.started < 2000) current.ended = elapsedMs()
+      current.ended = elapsedMs()
       exchanges.add(current)
       return
     }
