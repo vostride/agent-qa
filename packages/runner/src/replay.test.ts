@@ -409,12 +409,13 @@ test('a covered action stops there, while an absent download is a repeatable fai
   expect(run.readings.filter(r => r.build === 'after')).toMatchObject([{ state: 'not there' }, { state: 'not there' }])
 })
 
-test('a repair asks for the missing person and sign-in path of a saved control', { timeout: 120_000 }, async () => {
+test('a repair asks for everybody missing from a saved case and its control', { timeout: 120_000 }, async () => {
   await using app = await parcels()
   const delivery = api('delivery', 'body', 'Courier')
+  delivery.recording.steps.unshift({ ...open('/'), as: 'Porter' })
   delivery.recording.control = { as: { visitor: 'Clerk' } }
   const recipe = {
-    image: 'node:24', start: ['node', 'app.mjs'], ready: 'Ready', people: { Clerk: '/login' }, environment: {}, startData: {},
+    image: 'node:24', start: ['node', 'app.mjs'], ready: 'Ready', people: { Porter: '/login', Clerk: '/login' }, environment: {}, startData: {},
   }
   const { run } = await app.check({ recipe, cases: [delivery] })
   expect(run.answer).toBe('broken')
@@ -422,11 +423,13 @@ test('a repair asks for the missing person and sign-in path of a saved control',
   const fixed = await app.check({ earlier: 'runs/' + run.id, after: 'old', message: 'Use a courier again' })
   expect(fixed.run.answer).toBe('could not check')
   expect(fixed.run.attempts.map(t => t.purpose)).toEqual(['first', 'before'])
-  const remedy = 'Add “Clerk” and their sign-in path to recipe.people.'
-  expect(fixed.run.cases).toMatchObject([{
-    answer: 'could not check', reason: 'does not fit', details: 'Unknown person “Clerk”', remedy, next: [{ ask: 'another recording' }],
-  }])
-  expect(fixed.report).toContain(remedy)
+  expect(fixed.run.cases).toMatchObject([{ answer: 'could not check', reason: 'does not fit', next: [{ ask: 'another recording' }] }])
+  expect(fixed.report).toContain(`
+        Missing    Unknown person “Porter”
+                   Unknown person “Clerk”
+        You can    Add “Porter” and their sign-in path to recipe.people.
+                   Add “Clerk” and their sign-in path to recipe.people.
+`)
   expect(fixed.report).not.toContain('Repeat the case on fresh data.')
 })
 

@@ -427,13 +427,19 @@ function checkReferences(recipe?: Recipe) {
 
 export const Recording = savedRecording.superRefine(checkReferences())
 
-// Replay reports the first problem and what to do about it on separate lines.
+// Replay reports what is wrong and what to do about it on separate lines, with one in each for everybody who is
+// missing. If it named only the first, somebody would have to run it all again to hear of the next.
 export function recordingProblem(recording: Recording, recipe: Recipe) {
   const checked = savedRecording.safeParse(recording)
   if (!checked.success) return { details: checked.error.issues[0]!.message }
-  let problem: { details: string, remedy?: string } | undefined
-  validateRecording(checked.data, (_, details, remedy) => { problem ??= { details, remedy } }, recipe)
-  return problem
+  const problems: { details: string, remedy?: string }[] = []
+  validateRecording(checked.data, (_, details, remedy) => {
+    if (!problems.some(p => p.remedy === remedy)) problems.push({ details, remedy })
+  }, recipe)
+  if (problems.length) return {
+    details: problems.map(p => p.details).join('\n'),
+    remedy: problems.flatMap(p => p.remedy ?? []).join('\n') || undefined,
+  }
 }
 
 // A session can propose a replacement check. The runner supplies the browser versions.

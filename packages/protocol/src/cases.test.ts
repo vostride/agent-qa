@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import { z } from 'zod'
 import { explain, Input } from './base.ts'
 import {
-  Asked, bindings, Check, Expectation, parseAsked, Proposal, Read, Recording, recordingFor, Source, Step,
+  Asked, bindings, Check, Expectation, parseAsked, Proposal, Read, Recording, recordingFor, recordingProblem, Source, Step,
 } from './cases.ts'
 
 const input = {
@@ -237,6 +237,19 @@ test('another person can take an earlier step in the control, and then reads its
   expect(() => recordingFor(recipe).parse(replaced)).toThrow('Add “Len” and their sign-in path to recipe.people.')
   expect(() => Recording.parse({ ...replaced, control: { number: 1, step: { ...save, result: 'other' } } })).toThrow('saved')
   expect(() => Recording.parse({ ...replaced, control: undefined, steps: [{ ...save, as: 'Len' }] })).toThrow('saved')
+})
+
+test('a replay names everybody whom the recipe lacks, each of them once', () => {
+  const { recipe } = Asked.parse(input)
+  const shared: Recording = {
+    ...recording, steps: [open, click, wait, { ...open, as: 'Len' }],
+    control: { number: 2, step: { ...click, name: 'Proof {photo.name}', deciding: undefined } },
+  }
+  expect(recordingProblem(shared, recipe)).toBeUndefined()
+  expect(recordingProblem(shared, { ...recipe, people: {} })).toEqual({
+    details: 'Unknown person “Kai”\nUnknown person “Len”',
+    remedy: 'Add “Kai” and their sign-in path to recipe.people.\nAdd “Len” and their sign-in path to recipe.people.',
+  })
 })
 
 test('only the runner assigns authority and verifies human decisions', () => {
