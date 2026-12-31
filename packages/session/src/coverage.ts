@@ -20,14 +20,40 @@ If everything was seen, gaps is empty. In covered, give each observed expectatio
 Finish with one accepted review, setting diffRead only after reading the full change. Correct any rejected evidence. Never claim coverage or irrelevance without proof.`
 
 type CoverageJob = Extract<Job, { mode: 'coverage' }>
+type Review = Extract<ToolCall, { name: 'review' }>['input']
+
+// The reader cites nearly every reading, and copying whole IDs took it up to half a minute.
+function shorten(attempts: CoverageJob['attempts']) {
+  const shown = new Map<string, { id: string, expectation: string | undefined }>()
+  const original = (name: string) => shown.get(name)?.id ?? name
+  return {
+    attempts: attempts.map(({ readings, looks, ...attempt }) => {
+      const short = <T extends { id: string }>({ id, ...item }: T) => {
+        const name = 'r' + (shown.size + 1)
+        shown.set(name, { id, expectation: attempt.expectation })
+        return { id: name, ...item }
+      }
+      return { ...attempt, readings: readings.map(r => short(r)), ...(looks && { looks: looks.map(l => short(l)) }) }
+    }),
+    restore: ({ gaps, covered, ...review }: Review): Review => ({
+      ...review,
+      gaps: gaps.map(gap => gap.from === 'page' ? { ...gap, observation: original(gap.observation) } : gap),
+      ...(covered && { covered: covered.map(({ expectation, restsOn }) => {
+        // What another case showed can support this one, such as a precondition. It proves nothing by itself.
+        const own = restsOn.filter(name => (shown.get(name)?.expectation ?? expectation) === expectation)
+        return { expectation, restsOn: (own.length ? own : restsOn).map(original) }
+      }) }),
+    }),
+  }
+}
 
 export async function reviewCoverage(job: CoverageJob, { tools, signal }: { tools: Tool[], signal: AbortSignal }): Promise<SessionResult> {
   signal.throwIfAborted()
   const { seconds, people, request, messages, readme, decisions } = job
   // Show what happened without singling out the step the author thought mattered.
-  const attempts = job.attempts.map(a => ({
+  const { attempts, restore } = shorten(job.attempts.map(a => ({
     ...a, steps: a.steps.map(({ step, ...played }) => ({ ...played, step: { ...step, deciding: undefined } })),
-  }))
+  })))
   const proof = coverageProof(job)
   let reviewed = false
   const reader: Tool[] = []
@@ -40,10 +66,11 @@ export async function reviewCoverage(job: CoverageJob, { tools, signal }: { tool
         const call = ToolCall.parse({ name, input, id: context.id })
         if (call.name === 'review') {
           if (reviewed) return { refused: 'A review was already submitted.' }
-          const problem = proof.check(call.input)
+          const review = restore(call.input)
+          const problem = proof.check(review)
           if (problem) return { refused: problem }
           reviewed = true
-          const reply = await tool.call(input, context)
+          const reply = await tool.call(review, context)
           if ('refused' in reply) reviewed = false
           return reply
         }

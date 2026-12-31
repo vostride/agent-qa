@@ -353,6 +353,22 @@ test('two attempts that want different values can show the same failure', () => 
   expect(sameReading(inventory, show('"10:02"'), show('"11:30"'))).toBe(false)
 })
 
+test('what changes from replay to replay makes no other failure', () => {
+  const show = (value: unknown) => ({ state: 'read' as const, value: JSON.stringify(value) })
+  const list = { ...check, equals: ['Oak'] }
+  const replays = [show(['2 trees', 'Cut at 10:02:07']), show(['2 trees', 'Cut at 10:02:19'])]
+  const same = (value: unknown, others: Parameters<typeof sameReading>[3] = replays) => sameReading(list, replays[0]!, show(value), others)
+  expect(same(['2 trees', 'Cut at 11:30:45'])).toBe(true)
+  expect(same(['Cut at 11:30:45', '2 trees'])).toBe(true)
+  for (const other of [['3 trees', 'Cut at 11:30:45'], ['2 trees', 'Moved at 11:30:45'], ['2 trees'], '2 trees, Cut at 11:30:45']) {
+    expect(same(other)).toBe(false)
+  }
+  // One replay, or two that show the same, can't tell what changes. Neither can one with other lines.
+  for (const other of [replays[0]!, show(['2 trees']), { state: 'not there' as const }]) {
+    expect(same(['2 trees', 'Cut at 11:30:45'], [replays[0]!, other])).toBe(false)
+  }
+})
+
 test('text is literal, including whitespace and line endings', () => {
   const equals = ' two\rparts '
   for (const other of [' two\nparts ', ' two\r\nparts ', 'two\rparts ', ' two\rparts']) {

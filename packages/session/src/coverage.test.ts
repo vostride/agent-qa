@@ -181,9 +181,9 @@ test('a lost capability needs an actual observation on the old build', async () 
     await call('diff', {})
     const [attempt] = JSON.parse(request).attempts
     const words = attempt.steps[1].step.name
-    for (const observation of ['unknown', 'after-Uma-loan', attempt.looks[0].id]) {
+    for (const [id, observation] of [['invented', 'unknown'], ['new build', 'after-Uma-loan'], ['seen', attempt.looks[0].id]]) {
       await call('review', { diffRead: true, irrelevant: false,
-        gaps: [{ from: 'page', build: 'before', observation, words }], because: 'Uma could renew a loan.' }, observation)
+        gaps: [{ from: 'page', build: 'before', observation, words }], because: 'Uma could renew a loan.' }, id)
     }
     finish()
   })
@@ -235,6 +235,34 @@ test('a supplied case needs observations on the new build even when the change l
     { expectation: 'e1', restsOn: ['after-Uma-loan', 'after-Uma-due'] },
     { expectation: 'e2', restsOn: ['after-Kit-loan', 'after-Kit-due'] },
   ])
+})
+
+test('a reader cites short names, and a reading from another case can support this one but not stand for it', async () => {
+  const attempts = [renewal('Uma', 'e1'), renewal('Kit', 'e2')]
+  await using fake = await fakeClaude(async ({ request, init, call, finish }) => {
+    const assert: typeof import('node:assert/strict') = (await import('node:assert/strict')).default
+    init()
+    await call('diff', {})
+    const [uma, kit] = JSON.parse(request).attempts.map((a: Attempt) => a.readings.map(r => r.id))
+    assert.ok([...uma, ...kit].every(id => id.length < 5))
+    const submit = (restsOn: string[], id: string) => call('review', {
+      diffRead: true, irrelevant: false, gaps: [], covered: [{ expectation: 'e1', restsOn }, { expectation: 'e2', restsOn: kit }],
+    }, id)
+    await submit(kit, 'only the other')
+    await submit([...uma, kit[0]], 'with the other')
+    finish()
+  })
+  vi.stubEnv('PATH', fake.PATH)
+  const reviews: Review[] = []
+  const result = await run({ ...change, attempts }, ({ name, input }) => {
+    if (name === 'review') reviews.push(input)
+    return { text: change.diff }
+  })
+  expect(result.accepted).toEqual(['toolu_1', 'with the other'])
+  expect(reviews.map(r => r.covered)).toEqual([[
+    { expectation: 'e1', restsOn: ['after-Uma-loan', 'after-Uma-due'] },
+    { expectation: 'e2', restsOn: ['after-Kit-loan', 'after-Kit-due'] },
+  ]])
 })
 
 test('a response saved before an update proves setup but cannot show what survived it', async () => {

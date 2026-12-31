@@ -150,13 +150,14 @@ function effectIn(job: Challenge, visit: Visits, options: VisitOptions, items: M
   const measured = new Map<string, Measured>()
   const required = new Set(recording.checks.filter(c => c.given || c.id === check.id).map(c => c.reading))
   const lastAction = played.at(-1)?.number ?? 0
-  const opened = new Map<string, number | undefined>()
+  const opened = new Map<string, { by: string, step: number | undefined }>()
   for (const reading of new Set(recording.checks.map(c => c.reading))) {
     const selector = recording.readings[reading]!
     const opens = 'path' in selector && selector.path
     const proves = required.has(reading)
     if (!proves && !opens) continue
     const tab = JSON.stringify([selector.as, selector.tab ?? 'main'])
+    const page = opened.get(tab)
     const step = times.get(reading)
     const done = recording.steps.slice(0, step).filter(s => counts(s, only)).length
     const from = step ? played[done - 1]?.number ?? 0 : lastAction
@@ -165,13 +166,14 @@ function effectIn(job: Challenge, visit: Visits, options: VisitOptions, items: M
       if (!sameSelector(selector, m.selector)) return false
       if ('result' in selector) return reading !== check.reading || m.at >= lastAction
       if (m.at < from || m.at >= until) return false
-      return opens || lastMove(trace.steps, selector, m.at) === (opened.has(tab) ? opened.get(tab) : lastMove(played, selector, from))
+      return opens || lastMove(trace.steps, selector, m.at) === (page ? page.step : lastMove(played, selector, from))
     })
     // Another check can open the page that this one reads, even if its
     // result is not part of the proof. A missing navigation breaks the chain.
-    if (opens) opened.set(tab, item?.reading.step)
+    if (opens) opened.set(tab, { by: reading, step: item?.reading.step })
     if (!proves) continue
-    requireProof(item, 'Read “' + reading + '” with its recorded selector at the recorded step, before ' + selector.as + ' opens another page in that tab.')
+    requireProof(item, 'Read “' + reading + '” with its recorded selector at the recorded step, ' + (page && !opens
+      ? 'after “' + page.by + '” has opened its page in that tab.' : 'before ' + selector.as + ' opens another page in that tab.'))
     measured.set(reading, item)
   }
   const effect = measured.get(check.reading)!
@@ -255,13 +257,16 @@ export async function validate(
       (r.attempt.purpose === 'first' || r.attempt.purpose === 'again') && compare(check, r, original).result === 'fail')
     const effect = (build: Reading['build'], wanted?: Partial<Wanted>) =>
       effectOf(job, visit, options, items.filter(m => m.reading.build === build), { check, loss, freely: false, ...wanted })
+    const same = (left: Reading, right: Reading) => sameReading(check, left, right, failures)
     // The replays have failed without a look around, so it can't be what causes this failure.
     // Only on the old build or against the failure the proof rests on this visit alone.
-    const after = effect('after', { freely: word !== 'explained' && !!failures.length })
+    let after = effect('after', { freely: word !== 'explained' && !!failures.length })
     if (word === 'real' || word === 'open' || old) {
+      const known = !failures.length || failures.some(r => same(r, after.reading))
+      // Without a look around it is this failure too, even if the app shows something new each time, such as the time.
+      if (!known && !old) after = effect('after')
       requireProof(compare(check, after.reading, original).result === 'fail', 'The reading must show the challenged failure.')
-      requireProof(!failures.length || failures.some(r => sameReading(check, r, after.reading)),
-        'The observed result differs from the failure under review.')
+      requireProof(known || !old, 'The observed result differs from the failure under review.')
     }
     if (old) {
       const tab = decidingTab(job)
@@ -269,7 +274,7 @@ export async function validate(
         const before = effect('before', tab && { loss: true, tab })
         const refusals = after.played.filter(s => counts(s.step, tab)).map(refusal)
         requireProof(isDeepStrictEqual(before.played.map(refusal), refusals) && compare(check, before.reading).result === 'fail' &&
-          sameReading(check, before.reading, after.reading), 'Show the same failure with equivalent setup on both builds.')
+          same(before.reading, after.reading), 'Show the same failure with equivalent setup on both builds.')
       } catch (cause) {
         if (!(cause instanceof Refusal)) throw cause
         throw new Refusal('This does not show the same failure on the old build. ' + (tab

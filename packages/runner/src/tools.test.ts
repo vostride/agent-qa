@@ -707,7 +707,7 @@ test.each([true, undefined] as const)('a status from before the reservations pag
   const claim = (old: boolean) => call(reader, 'validate', {
     word: 'real', old, because: 'The reservation is missing.', proof: { readings: old ? ids : ids.slice(0, ids.length / 2) },
   })
-  expect(await claim(true)).toHaveProperty('refused')
+  expect(await claim(true)).toHaveProperty('refused', expect.stringContaining('after “heading” has opened its page in that tab'))
   accepted(await claim(false))
 })
 
@@ -902,6 +902,42 @@ test('the second reader confirms a wrong value though the right one is new in ev
   expect(await claim([...before, ...after], true)).toHaveProperty('refused', expect.stringContaining('same failure on the old build'))
   accepted(await claim(after))
   expect((await options.finish()).validations).toMatchObject([{ word: 'real', old: false, check: 'rows' }])
+}, 120_000)
+
+test('the second reader confirms a failure that shows another number in every attempt', async () => {
+  await using options = await library()
+  const [order] = recording.steps as [Request]
+  await challenge(options, {
+    ...recording, steps: [order, { ...order, as: 'Paz', deciding: undefined, method: 'GET', path: '/latest', result: 'latest' }],
+    readings: { ...recording.readings, total: { as: 'Paz', result: 'latest', field: 'body' } },
+    checks: [recording.checks[0]!, { id: 'rows', reading: 'total', equals: 'None' }],
+  }, promise, expect.any(String))
+  async function claim(early: Step[], builds = ['after']) {
+    const job = await maskedJob(options)
+    await using reader = handleTool({ ...options, job })
+    const readings: string[] = []
+    for (const build of builds) {
+      const attempt = accepted(await call(reader, 'begin', { build }))
+      accepted(await call(reader, 'act', { steps: [...early, ...job.recording.steps] }))
+      const { sent, total } = JSON.parse(accepted(await call(reader, 'read', { readings: job.recording.readings })))
+      accepted(await call(reader, 'end', { attempt }))
+      readings.push(sent.id, total.id)
+    }
+    return call(reader, 'validate', {
+      word: 'real', old: builds.length > 1, because: 'The slip is still there.', proof: { readings },
+    })
+  }
+  const both = ['after', 'before']
+  // A single replay can't tell that this number is always another one.
+  expect(await claim([], both)).toHaveProperty('refused', expect.stringContaining('differs from the failure under review'))
+  expect(await claim([{ ...open, as: 'Ren', path: '/mine' }])).toHaveProperty('refused', expect.stringContaining('without extra actions'))
+  accepted(await claim([]))
+  options.saved.validations = []
+  const again = await play({ ...options, recording: options.saved.recordings[0]!, purpose: 'again', build: 'after' })
+  options.saved.attempts.push(again.trace)
+  options.saved.readings.push(...again.readings)
+  accepted(await claim([], both))
+  expect((await options.finish()).validations).toMatchObject([{ word: 'real', old: true, check: 'rows' }])
 }, 120_000)
 
 test('the final reader needs the diff, the actual effect and verified sources for missed cases', async () => {

@@ -61,19 +61,26 @@ function key(value: Value, scalar: (v: Scalar) => Scalar | undefined = exact) {
 
 type Shown = Pick<Extract<Reading, { state: 'read' }>, 'state' | 'value' | 'expected'> | { state: Exclude<Reading['state'], 'read'> }
 
+// A word with a digit in it, such as a time, a number or an ID.
+const changeable = /(?<![\w:.-])([\w:.-]*\d[\w:.-]*)/
+
 // Two different wrong values can both fail a check. Only the same observation
 // on the original build can show that the failure was already there.
-export function sameReading(check: Check, left: Shown, right: Shown) {
+// What the replays of one build show differently each time, such as the time of an edit, makes no other failure.
+export function sameReading(check: Check, left: Shown, right: Shown, replays: Shown[] = []) {
   if (left.state !== 'read' || right.state !== 'read') return left.state === 'not there' && right.state === 'not there'
   // Where each attempt wants a value of its own, two wrong values always differ and still show the same failure.
   if (left.expected && right.expected && JSON.stringify(left.expected) !== JSON.stringify(right.expected)) return true
-  const a = parse(left.value)
-  const b = parse(right.value)
-  if ('equals' in check && !check.inOrder && Array.isArray(a) && Array.isArray(b)) {
-    const sorted = (values: Value[]) => values.map(v => key(v)).toSorted()
-    return JSON.stringify(sorted(a)) === JSON.stringify(sorted(b))
+  // Every second part is changeable.
+  function parts(shown: { value: string }) {
+    const value = parse(shown.value)
+    const unordered = 'equals' in check && !check.inOrder && Array.isArray(value)
+    return key(unordered ? value.map(v => key(v)).toSorted() : value).split(changeable)
   }
-  return key(a) === key(b)
+  const [a, b] = [parts(left), parts(right)]
+  const others = replays.filter(r => r.state === 'read').map(parts)
+    .filter(o => o.length === a.length && o.every((part, i) => i % 2 === 1 || part === a[i]))
+  return a.length === b.length && a.every((part, i) => part === b[i] || (i % 2 === 1 && others.some(o => o[i] !== others[0]![i])))
 }
 
 // Group possible matches without assuming the types of the check's strings.
