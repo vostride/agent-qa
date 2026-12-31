@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { parseRun, type Progress, type Run } from '@vostride/protocol/facts'
+import { parseRun, type Progress, type Run, type Violation } from '@vostride/protocol/facts'
 import { exitCode, progress, render } from './report.ts'
 
 const hash = 'a'.repeat(64)
@@ -266,6 +266,45 @@ test.each(['warnings', 'errors'] as const)('new accessibility %s point to the ex
   expect(output).not.toContain('Already pale')
 })
 
+test('one warning names everyone who saw the same problem and keeps their pictures', () => {
+  const run = fixed()
+  const price = { rule: 'color-contrast', text: 'Reduced', target: ['.price'], actual: 2, required: 4.5 }
+  const label = { ...price, text: 'Last bag', target: ['.stock'] }
+  function visit(as: string, path: string, violations: Violation[]) {
+    const before = 'old' + as
+    const scan = 'new' + as
+    const picture = `files/${as}/page.png`
+    run.files.push({ path: picture, hash })
+    for (const build of ['before', 'after'] as const) {
+      const old = build === 'before'
+      run.attempts.push({
+        id: old ? before : as, build, purpose: 'look', readings: [],
+        steps: [{ number: 1, step: { do: 'open', as, path }, result: {
+          outcome: 'done', kept: old ? [] : ['page.png'],
+          scan: { as, path, id: old ? before : scan, state: 'complete', violations: old ? [] : violations },
+        } }],
+      })
+    }
+    for (const violation of violations.keys()) run.warnings.push({ scan, violation, before, picture })
+  }
+  visit('Ivy', '/shop', [price, label])
+  visit('Bo', '/shop', [label, price])
+  visit('Ali', '/shop', [price, { ...label, actual: 3 }])
+  visit('Max', '/sale', [price, price])
+  const output = facts(run)
+  expect(output.match(/^warning /gm)).toHaveLength(5)
+  expect(output).toContain('Page       /shop, as Ivy, Bo, Ali')
+  expect(output).toContain('Page       /shop, as Ivy, Bo\n')
+  expect(output).toContain('Contrast   3, it should be 4.5\n        Page       /shop, as Ali')
+  expect(output.match(/Page +\/sale, as Max/g)).toHaveLength(2)
+  for (const { picture } of run.warnings) expect(output).toContain('runs/8/' + picture)
+
+  run.answer = 'broken'
+  run.errors = run.warnings
+  run.warnings = []
+  expect(facts(run).match(/^broken /gm)).toHaveLength(run.errors.length)
+})
+
 test('one failure in five stays open, even with a picture and a confirmed failure on another run', async () => {
   const run = packing()
   run.answer = 'could not check'
@@ -330,6 +369,43 @@ test('the old value distinguishes a numeric result from a retry returning text',
     if (reading.state === 'read') reading.value = reading.id === 'r2' ? '"3"' : '3'
   }
   expect(facts(run)).toContain('Expected   3\n        Found      "3"\n')
+})
+
+test.each([undefined, '/packets'])('an API list shows counts and only the differing rows (pointer %s)', pointer => {
+  const run = packing()
+  const recording = run.recordings[0]!
+  const same = { herb: 'Mint', size: 'large' }
+  const missing = { herb: 'Basil', size: 'small' }
+  const extra = { herb: 'Dill', size: 'large' }
+  const wanted = [same, missing]
+  const found = [same, extra, extra]
+  recording.steps = [{ as: 'Bo', do: 'request', method: 'GET', path: '/orders', result: 'order' }]
+  recording.readings = { list: { as: 'Bo', result: 'order', field: 'body', pointer } }
+  recording.checks = [{ id: 'packets', reading: 'list', equals: wanted }]
+  for (const attempt of run.attempts) attempt.steps = [{ number: 1, result: { outcome: 'done' } }]
+  for (const reading of run.readings) {
+    reading.kept = []
+    if (reading.state === 'read') reading.value = JSON.stringify(reading.build === 'before' ? wanted : found, null, 2)
+  }
+  const item = run.cases[0]!
+  delete item.picture
+  item.missing = [missing]
+  item.tooMuch = [extra, extra]
+  const output = facts(run)
+  expect(output).toContain(`Expected   2 rows
+        Found      3 rows
+        Missing    {"herb":"Basil","size":"small"}
+        Extra      {"herb":"Dill","size":"large"}
+                   {"herb":"Dill","size":"large"}`)
+  expect(output).toContain('Old build  2 rows')
+  expect(output).not.toContain('Mint')
+
+  run.id = '8'
+  run.earlier = 'runs/7'
+  item.previous = { run: '7', answer: 'broken', actual: [extra] }
+  expect(facts(run)).toContain('In run 7 it was 0 of 2, now 1 of 2')
+  item.previous.actual = found
+  expect(facts(run)).toContain('In run 7 it was 3 rows, now 3 rows')
 })
 
 test.each([true, false])('Ctrl+C keeps outstanding work and the saved verdict with a confirmed bug = %s', confirmed => {
@@ -504,6 +580,18 @@ test('exact values remain distinct when the counts match, including line endings
     if (reading.state === 'read') reading.value = JSON.stringify(reading.build === 'before' ? ['a\r', 'b'] : ['b', 'a\n'])
   }
   expect(facts(run)).toContain('Expected   ["a\\r","b"]\n        Found      ["b","a\\n"]')
+
+  const batch = { id: '9007199254740993' }
+  recording.checks = [{ id: 'packets', reading: 'csv', equals: [batch] }]
+  for (const reading of run.readings) {
+    if (reading.state === 'read') reading.value = reading.build === 'before' ? '[{"id":9007199254740993}]' : JSON.stringify([batch])
+  }
+  item.missing = [batch]
+  item.tooMuch = [batch]
+  expect(facts(run)).toContain(`Expected   1 row
+        Found      1 row
+        Missing    {"id":9007199254740993}
+        Extra      {"id":"9007199254740993"}`)
 })
 
 test('an old bug, a decision and an omission follow the checks in that order', () => {

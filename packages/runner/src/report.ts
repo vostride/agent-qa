@@ -108,7 +108,7 @@ function outstanding(title: string, pending: Extract<Case, { answer: 'could not 
 }
 
 export function render(run: Run) {
-  const { accessibility, details } = evidence(run)
+  const { warnings: findings, errors, details } = evidence(run)
   const promises = new Map(run.expectations.map(e => [e.id, e]))
   const broken: Entry[] = []
   const open: Entry[] = []
@@ -137,14 +137,8 @@ export function render(run: Run) {
       else works.push(...entry('works', promise.says, comparisons))
     }
   }
-  for (const item of run.errors ?? []) {
-    const { title, lines } = accessibility(item)
-    broken.push(...entry('broken', title, lines))
-  }
-  const warnings = run.warnings.flatMap(item => {
-    const { title, lines } = accessibility(item)
-    return entry('warning', title, lines)
-  })
+  for (const { title, lines } of errors) broken.push(...entry('broken', title, lines))
+  const warnings = findings.flatMap(({ title, lines }) => entry('warning', title, lines))
   const questions = run.questions.flatMap(({ expectation, question }) => {
     const recording = run.recordings.find(r => r.expectation === expectation)
     return entry('nobody said', recording?.ifBroken ?? promises.get(expectation)!.says, [['', question]])

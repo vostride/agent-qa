@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { compare, filledIn } from '@vostride/answers/compare'
 import { violationTitle } from '@vostride/answers/verdict'
 import type { Check } from '@vostride/protocol/cases'
@@ -70,7 +71,7 @@ function observed({ reading, failure, look, trace }: Proof, check: Check | undef
   return trace.stop?.lastLines.length ? trace.stop.lastLines : ['The build did not start.']
 }
 
-function repair(item: Case, trial: Proof | undefined, check: Check | undefined, table: boolean, original?: Reading): Detail[] {
+function repair(item: Case, trial: Proof | undefined, check: Check | undefined, list: boolean, original?: Reading): Detail[] {
   const prior = item.previous
   if (prior?.answer !== 'broken' && prior?.answer !== 'could not check') return []
   const fixed = prior.answer === 'broken' && item.answer === 'works'
@@ -78,16 +79,18 @@ function repair(item: Case, trial: Proof | undefined, check: Check | undefined, 
   let then = shown(JSON.stringify(prior.actual), check)
   let now = trial ? observed(trial, check, false).join(' ') : 'not read'
   const reading = trial?.reading
-  if (table && check && 'equals' in check && Array.isArray(check.equals) && Array.isArray(prior.actual) && reading?.state === 'read') {
+  if (list && check && 'equals' in check && Array.isArray(check.equals) && Array.isArray(prior.actual) && reading?.state === 'read') {
     const current: unknown = JSON.parse(reading.value)
-    const all = check.equals.length
-    const [before, after] = [then, reading.value].map(value => all - compare(check, { ...reading, value }, original).missing.length)
-    if (before !== after) {
-      then = `${before} of ${all}`
-      now = `${after} of ${all}`
-    } else if (Array.isArray(current) && prior.actual.length !== current.length) {
-      then = rows(prior.actual.length)
-      now = rows(current.length)
+    if (Array.isArray(current)) {
+      const all = check.equals.length
+      const [before, after] = [then, reading.value].map(value => all - compare(check, { ...reading, value }, original).missing.length)
+      if (before !== after) {
+        then = `${before} of ${all}`
+        now = `${after} of ${all}`
+      } else if (prior.actual.length !== current.length || item.missing?.length || item.tooMuch?.length) {
+        then = rows(prior.actual.length)
+        now = rows(current.length)
+      }
     }
   }
   // An unfinished check can carry its value from a run before the last one.
@@ -116,10 +119,15 @@ export function evidence(run: Run) {
   }
   for (const reading of run.readings) keep(reading.scan)
 
-  function accessibility(item: Accessibility) {
+  function finding(item: Accessibility) {
     const scan = scans.get(item.scan)!
     if (scan.state !== 'complete') throw new Error('Expected a completed scan')
-    const node = scan.violations[item.violation]!
+    return { scan, node: scan.violations[item.violation]!, picture: item.picture }
+  }
+
+  function accessibility(group: ReturnType<typeof finding>[]) {
+    const { scan, node } = group[0]!
+    const people = new Set(group.map(item => item.scan.as))
     const contrast = node.rule === 'color-contrast' || node.rule === 'contrast'
     const title = violationTitle(node)
     const lines: Detail[] = []
@@ -127,11 +135,25 @@ export function evidence(run: Run) {
       lines.push([contrast ? 'Contrast' : 'Found', `${node.actual}, it should be ${node.required}`])
     }
     if (node.reason) lines.push(['Reason', node.reason])
-    lines.push(['Page', `${scan.path}, as ${scan.as}`])
+    lines.push(['Page', `${scan.path}, as ${[...people].join(', ')}`])
     if (node.record) lines.push(['Record', node.record])
-    if (item.picture) lines.push(['Picture', `runs/${run.id}/${item.picture}`])
+    const pictures = group.flatMap(({ scan, picture }) =>
+      picture ? [`runs/${run.id}/${picture}` + (people.size > 1 ? ` (${scan.as})` : '')] : [])
+    if (pictures.length) lines.push(['Picture', pictures])
     return { title, lines }
   }
+
+  // Match across people, keeping two identical elements within a single scan separate.
+  const occurrences = new Map<string, number>()
+  const groups = Map.groupBy(run.warnings.map(finding), ({ scan, node }) => {
+    const key = JSON.stringify([scan.path, scan.status, node])
+    const here = scan.id + key
+    const count = occurrences.get(here) ?? 0
+    occurrences.set(here, count + 1)
+    return key + count
+  })
+  const warnings = groups.values().map(accessibility).toArray()
+  const errors = (run.errors ?? []).map(item => accessibility([finding(item)]))
 
   function details(item: Case, promise: SavedExpectation): Detail[] {
     if (item.answer === 'works' && !item.previous) return []
@@ -154,13 +176,14 @@ export function evidence(run: Run) {
     const asked = id ? checks.get(id) : undefined
     const check = asked && filledIn(asked, reading?.expected)
     const read = recording && check && recording.readings[check.reading]
-    const table = !!read && 'column' in read && !read.in?.record
-    const comparison = repair(item, trial, check, table, before)
+    const body = read && 'result' in read && read.field === 'body'
+    const list = !!body || (!!read && 'column' in read && !read.in?.record)
+    const comparison = repair(item, trial, check, list, before)
     if (item.answer === 'works') return comparison
 
     const lines: Detail[] = []
     // A difference in order alone needs both lists, even when their lengths agree.
-    const countRows = table && !!(item.missing?.length || item.tooMuch?.length)
+    const countRows = list && !!(item.missing?.length || item.tooMuch?.length)
     const namedRow = read && (('column' in read && !('file' in read)) || ('role' in read && read.role === 'row' && !read.name))
       && read.in?.record
     function result(proof: Proof) {
@@ -177,8 +200,11 @@ export function evidence(run: Run) {
       if (failure?.kind === 'empty page') lines.push(['Errors', failure.scriptErrors])
       if (reading?.blockedBy) lines.push(['Blocked by', reading.blockedBy])
     }
-    if (item.missing?.length) lines.push(['Missing', item.missing.map(value => JSON.stringify(value))])
-    if (item.tooMuch?.length) lines.push(['Extra', item.tooMuch.map(value => JSON.stringify(value))])
+    const compared = body && countRows && check && reading ? compare(check, reading, before) : undefined
+    const { missing, tooMuch } = compared?.rows && isDeepStrictEqual(compared.missing, item.missing ?? []) &&
+      isDeepStrictEqual(compared.tooMuch, item.tooMuch ?? []) ? compared.rows : item
+    if (missing?.length) lines.push(['Missing', missing.map(value => JSON.stringify(value))])
+    if (tooMuch?.length) lines.push(['Extra', tooMuch.map(value => JSON.stringify(value))])
     if (promise.sources.length) lines.push(['Promised', promise.sources.map(value => source(value, run))])
     if (trace && recording) {
       const finalRead = reading && reading.state !== 'not read' ? read : undefined
@@ -201,5 +227,5 @@ export function evidence(run: Run) {
     return [...lines, ...comparison]
   }
 
-  return { accessibility, details }
+  return { warnings, errors, details }
 }

@@ -17,6 +17,8 @@ export type Comparison = {
   actual?: string
   missing: Entries
   tooMuch: Entries
+  // The report can still distinguish a JSON number from a string with the same digits.
+  rows?: { missing: Value[], tooMuch: Value[] }
   limitation?: string
   reason?: string
 }
@@ -151,17 +153,20 @@ function prepare(check: Equality, actual: Value | undefined, old: Value | undefi
   return { wanted: convert(check.equals, old, true), found: actual === undefined ? undefined : convert(actual, old, false) }
 }
 
-function difference(values: Value[], keys: string[], other: string[]): Entries {
+function difference(values: Value[], keys: string[], other: string[]) {
   const counts = new Map<string, number>()
   for (const k of other) counts.set(k, (counts.get(k) ?? 0) + 1)
-  const unmatched = values.filter((_, i) => {
+  return values.filter((_, i) => {
     const k = keys[i]!
     const left = counts.get(k)
     if (!left) return true
     counts.set(k, left - 1)
     return false
   })
-  // A stored difference uses the same decimal strings as a check.
+}
+
+// A stored difference uses the same decimal strings as a check.
+function saved(unmatched: Value[]): Entries {
   return JSON.parse(JSON.stringify(unmatched, (_, v) => JSON.isRawJSON(v) ? v.rawJSON : v))
 }
 
@@ -173,8 +178,10 @@ function equals(check: Equality, actual: Value | undefined, old: Value | undefin
 
   const left = wanted.map(v => key(v))
   const right = found.map(v => key(v))
-  result.missing = difference(wanted, left, right)
-  result.tooMuch = difference(actual, right, left)
+  const missing = difference(wanted, left, right)
+  const tooMuch = difference(actual, right, left)
+  result.missing = saved(missing)
+  result.tooMuch = saved(tooMuch)
   if (partialPage && result.missing.length) {
     // Visible entries can contradict the requested values or order even if more could follow.
     result.missing = []
@@ -183,6 +190,7 @@ function equals(check: Equality, actual: Value | undefined, old: Value | undefin
     if (!result.tooMuch.length && (!check.inOrder || seen === right.length)) result.reason ??= 'The page did not load completely.'
     return false
   }
+  if (missing.length || tooMuch.length) result.rows = { missing, tooMuch }
   return !result.missing.length && !result.tooMuch.length && (!check.inOrder || left.every((k, i) => k === right[i]))
 }
 
