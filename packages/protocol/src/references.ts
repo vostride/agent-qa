@@ -276,7 +276,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
         fail([...path, 'kept'], 'Missing the downloaded file')
       }
       const step = readingStep(recording, check.reading, trace.control)
-      if (step !== undefined && r.step !== step) {
+      if (step !== undefined && (r.step ?? 0) !== step) {
         fail([...path, 'step'], 'This page was read at a different step')
       }
       if ('result' in selector) {

@@ -649,6 +649,22 @@ test('without the deciding step nobody reads its response, so another effect has
   expect(same.result().cases[0]).toMatchObject({ answer: 'could not check', reason: 'cannot be read' })
 })
 
+test('an extension that was read right after the only step is read before anything in the control', () => {
+  const { play, result, run } = example({
+    steps: [{ as, do: 'request', method: 'POST', path: '/parcels', deciding: true }],
+    readings: { labels: { as, read: 'printer labels' } }, readAfter: { labels: 1 },
+    checks: [{ id: 'printed', reading: 'labels', equals: ['Parcel'] }],
+  })
+  play('old', 'before', [['Parcel']])
+  play('new', 'first', [['Parcel']])
+  for (const reading of run.readings) reading.step = 1
+  expect(result().next).toEqual([control])
+  play('omitted', omit, [[]])
+  expect(result()).toMatchObject({ next: [], cases: [{ answer: 'works', control: omit, restsOn: ['new-printed', 'omitted-printed'] }] })
+  run.readings.at(-1)!.step = 1
+  expect(result).toThrow('step')
+})
+
 test('whoever sends another request instead also reads its response', () => {
   const dispatch = { do: 'request', method: 'POST', as, path: '/dispatch', result: 'dispatch' } as const
   const { pair, play, result, run } = example({

@@ -100,9 +100,12 @@ const open = (path: string) => ({ as, do: 'open' as const, path })
 const print = { as, do: 'click', role: 'button', name: 'Print', makes: { name: 'copy', key: 'Job', where: {} } } as const
 const pack = { as, do: 'click', role: 'button', name: 'Pack coat', deciding: true } as const
 const courier = { as, role: 'combobox', name: 'Courier' } as const
-function example(expectation: keyof typeof promises, recording: Omit<Recording, 'version' | 'expectation'>): Asked['cases'][number] {
-  const says = promises[expectation]
-  const line = Object.keys(promises).indexOf(expectation) + 1
+// In an input file each ID stands only once, and the checks have the short ones.
+const promise = (id: string) => id + '-promise'
+function example(id: keyof typeof promises, recording: Omit<Recording, 'version' | 'expectation'>): Asked['cases'][number] {
+  const says = promises[id]
+  const line = Object.keys(promises).indexOf(id) + 1
+  const expectation = promise(id)
   return {
     expectation: { version: 1, id: expectation, says, sources: [{ from: 'before', file: 'README.md', line, through: line, words: says }] },
     recording: { ...recording, version: 1, expectation },
@@ -474,9 +477,9 @@ test('a missing old control needs a readable surrounding section to establish th
   const request = 'Label shows the tracking number.'
   function label(id: string, path: string): Asked['cases'][number] {
     return {
-      expectation: { version: 1, id, says: request, sources: [{ from: 'request', words: request }] },
+      expectation: { version: 1, id: promise(id), says: request, sources: [{ from: 'request', words: request }] },
       recording: {
-        version: 1, expectation: id, ifBroken: 'The tracking number never appears',
+        version: 1, expectation: promise(id), ifBroken: 'The tracking number never appears',
         steps: [open(path), { as, do: 'click', role: 'button', name: 'Label', in: { heading: 'Parcels' } }],
         readings: { status: { as, role: 'status' } }, checks: [{ id, reading: 'status', says: '1234' }],
       },
@@ -505,9 +508,9 @@ test('a control without a section around it is new only where both builds have t
   const request = 'Label shows the tracking number.'
   function label(id: string, ...before: Recording['steps']): Asked['cases'][number] {
     return {
-      expectation: { version: 1, id, says: request, sources: [{ from: 'request', words: request }] },
+      expectation: { version: 1, id: promise(id), says: request, sources: [{ from: 'request', words: request }] },
       recording: {
-        version: 1, expectation: id, ifBroken: 'The tracking number never appears',
+        version: 1, expectation: promise(id), ifBroken: 'The tracking number never appears',
         steps: [open('/'), ...before, { as, do: 'click', role: 'button', name: 'Label' }],
         readings: { status: { as, role: 'status' } }, checks: [{ id, reading: 'status', says: '1234' }],
       },
@@ -528,9 +531,9 @@ test('an option that only the new build offers is new where the old page shows t
   const request = 'A parcel can go by bike, and the label says so.'
   function bike(id: string, path: string, check: object): Asked['cases'][number] {
     return {
-      expectation: { version: 1, id, says: request, sources: [{ from: 'request', words: request }] },
+      expectation: { version: 1, id: promise(id), says: request, sources: [{ from: 'request', words: request }] },
       recording: {
-        version: 1, expectation: id, ifBroken: 'The label never mentions the bike',
+        version: 1, expectation: promise(id), ifBroken: 'The label never mentions the bike',
         steps: [open(path), { ...courier, do: 'choose', option: 'Bike', deciding: true }],
         readings: { chosen: courier, label: { as, role: 'status' } }, checks: [{ id, ...check } as Recording['checks'][number]],
       },
@@ -561,8 +564,8 @@ test('a renamed option does not turn an old fault into a regression unless the c
   })
   const message = 'Priority delivery costs $5.'
   const promised = price('Priority', 'promised')
-  promised.expectation = { version: 1, id: 'promised', says: message, sources: [{ from: 'message', words: message }] }
-  promised.recording.expectation = 'promised'
+  promised.expectation = { version: 1, id: promise('promised'), says: message, sources: [{ from: 'message', words: message }] }
+  promised.recording.expectation = promise('promised')
   const renamed = await app.check({ message, cases: [price('Priority'), promised] })
   expect(renamed.run.cases).toMatchObject([
     { check: 'price', answer: 'could not check', reason: 'does not fit', details: 'No option has the label or value “Priority”.' },
@@ -593,8 +596,8 @@ test('a page that opened before and is refused now is broken, unless the old bui
   const jobs = { as, column: 'Job' }
   function listed(id: string, recording: Pick<Recording, 'steps'>, reading: Recording['readings'][string]): Asked['cases'][number] {
     return {
-      expectation: { version: 1, id, says: request, sources: [{ from: 'request', words: request }] },
-      recording: { ...recording, version: 1, expectation: id, ifBroken: 'The jobs are gone', readings: { jobs: reading }, checks: [{ id, reading: 'jobs', equals: ['1'] }] },
+      expectation: { version: 1, id: promise(id), says: request, sources: [{ from: 'request', words: request }] },
+      recording: { ...recording, version: 1, expectation: promise(id), ifBroken: 'The jobs are gone', readings: { jobs: reading }, checks: [{ id, reading: 'jobs', equals: ['1'] }] },
     }
   }
   const { run, report } = await app.check({ before: 'new', after: 'old', request, cases: [

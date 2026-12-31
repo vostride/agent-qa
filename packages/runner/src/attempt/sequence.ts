@@ -1,6 +1,12 @@
 import type { Recipe } from '@vostride/protocol/base'
-import { bindings, declaredNames, missingSignIn, readInControl, type Check, type Read, type Recording, type Step } from '@vostride/protocol/cases'
+import { bindings, declaredNames, fieldsOf, missingSignIn, ofCommand, readInControl, type Check, type Read, type Recording, type Step } from '@vostride/protocol/cases'
 import type { Reading, StepResult, Trial } from '@vostride/protocol/worker'
+
+export const noCommands = 'This version can’t run a command yet.'
+
+export function needsCommand({ steps, control }: Pick<Recording, 'steps' | 'control'>) {
+  return steps.some(s => s.do === 'run') || !!control && 'step' in control && control.step.do === 'run'
+}
 
 // A control still cites the numbers of the original recording, including after an omission.
 export function sequence(recipe: Recipe, recording: Pick<Recording, 'steps' | 'values' | 'control'> | undefined, control: Trial['control']) {
@@ -14,7 +20,7 @@ export function sequence(recipe: Recipe, recording: Pick<Recording, 'steps' | 'v
   const params = bindings({
     values, steps: replacement ? steps.with(replacement.number - 1, replacement.step) : steps,
   }, recipe.startData, declaredNames({ values, steps }))
-  const results = new Map<string, { as: string, tab: string, request: boolean, number: number }>()
+  const results = new Map<string, { as: string, tab: string, do: Step['do'], number: number }>()
 
   function person<T extends { as: string }>(item: T): T {
     const as = substitute && Object.hasOwn(substitute, item.as) ? substitute[item.as]! : item.as
@@ -26,8 +32,7 @@ export function sequence(recipe: Recipe, recording: Pick<Recording, 'steps' | 'v
   function source(read: Read) {
     if (!('result' in read)) return
     const from = results.get(read.result)
-    if (!from || from.as !== read.as || from.tab !== (read.tab ?? 'main') ||
-      from.request !== (read.field === 'status' || read.field === 'body')) {
+    if (!from || from.as !== read.as || from.tab !== (read.tab ?? 'main') || !fieldsOf(from.do).includes(read.field)) {
       throw new ReferenceError('No matching result “' + read.result + '” in this tab')
     }
     return from.number
@@ -45,6 +50,7 @@ export function sequence(recipe: Recipe, recording: Pick<Recording, 'steps' | 'v
     },
     step(input: Step) {
       const expanded = params.step(input)
+      if (expanded.do === 'run') throw new ReferenceError(noCommands)
       if (!('as' in expanded)) return expanded
       const step = person(expanded)
       if ('result' in step && step.result && results.has(step.result)) throw new ReferenceError('Duplicate result “' + step.result + '”')
@@ -57,16 +63,18 @@ export function sequence(recipe: Recipe, recording: Pick<Recording, 'steps' | 'v
       }
       return step
     },
-    record(action: Step, result: StepResult, number: number) {
+    record(action: Exclude<Step, { do: 'run' }>, result: StepResult, number: number) {
       if (result.outcome !== 'done') return
       if (result.made && !(action.do === 'click' && action.makes)) throw new Error('Unexpected creation')
       params.record(action, result)
       if ('result' in action && action.result) {
-        results.set(action.result, { as: action.as, tab: action.tab ?? 'main', request: action.do === 'request', number })
+        results.set(action.result, { as: action.as, tab: action.tab ?? 'main', do: action.do, number })
       }
     },
     read(input: Read) {
-      const reading = person(readInControl(params.read(input), alternative, control))
+      const read = readInControl(params.read(input), alternative, control)
+      if (ofCommand(read)) throw new ReferenceError(noCommands)
+      const reading = person(read)
       return { reading, step: source(reading) }
     },
     expected: (check: Check) => params.expected(check),

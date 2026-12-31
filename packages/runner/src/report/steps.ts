@@ -1,4 +1,4 @@
-import { bindings, ofExtension, type Read, type Recording, type Step } from '@vostride/protocol/cases'
+import { bindings, ofCommand, ofExtension, type Read, type Recording, type Step } from '@vostride/protocol/cases'
 import type { Trace } from '@vostride/protocol/facts'
 import { publicInputs, publicStep } from '../inputs.ts'
 import { literal } from '../plain.ts'
@@ -29,6 +29,7 @@ function target(read: Read) {
 }
 
 function action(step: Step, path?: string) {
+  if (step.do === 'run') return `Run ${quote(step.command)} in the app’s container`
   if (!('as' in step)) return step.do === 'restart' ? 'Restart the app' : 'Update the app with its data'
   const person = who(step)
   if (ofExtension(step)) return `${person} uses ${part(step.do, step.with)}`
@@ -75,7 +76,7 @@ export function steps(recording: Recording, attempt: Trace, read?: Read, through
   if (read && attempt.steps.length === recording.steps.length && attempt.steps.every(s => s.result.outcome === 'done')) {
     const item = values.read(read)
     const verb = 'file' in item ? `downloads ${quote(item.link)} from row ${quote(item.file)} and reads` : 'reads'
-    lines.push(`${who(item)} ${verb} ${target(item)}`)
+    lines.push(ofCommand(item) ? `Read the output of ${quote(item.result)}` : `${who(item)} ${verb} ${target(item)}`)
   }
   for (const [key, value] of Object.entries(recording.values ?? {})) {
     if (lines.some(line => line.includes('{' + key + '}'))) lines.unshift(`Use ${quote(value.startData)} for {${key}}`)

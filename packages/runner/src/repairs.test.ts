@@ -54,6 +54,9 @@ function lamp(id: string, ifBroken = decision.title): Recording {
   }
 }
 
+// In an input file each ID stands only once.
+const supplied = (id: string) => ({ ...lamp(id), expectation: id + '-light' })
+
 function record(run: Run, recording: Recording) {
   const id = recording.expectation
   run.expectations.push({
@@ -357,7 +360,7 @@ test('keep setup and siblings, then play a supplied case of the same name before
     earlier: 'runs/1', decisions: [decision], message: '',
     cases: [{
       expectation: { id: 'hall', version: 1, says: 'Check the basement.', sources: [{ from: 'request', words: request.trim() }] },
-      recording: lamp('hall'),
+      recording: { ...lamp('timer'), expectation: 'hall' },
     }],
   })
   const fix = await restore(second, signal)
@@ -387,8 +390,11 @@ test('keep setup and siblings, then play a supplied case of the same name before
 test('a case that is still in the input file is not a second one, so what was accepted in it stays accepted', async () => {
   await using app = await panel()
   const own = (id: string) => ({
-    expectation: { version: 1 as const, id, says: 'The light is on in the ' + id, sources: [{ from: 'request' as const, words: request.trim() }] },
-    recording: lamp(id),
+    expectation: {
+      version: 1 as const, id: id + '-light', says: 'The light is on in the ' + id,
+      sources: [{ from: 'request' as const, words: request.trim() }],
+    },
+    recording: supplied(id),
   })
   const cases = [own('hall'), own('attic')]
   const first = await app.start({ cases })
@@ -412,8 +418,8 @@ test('a repeated case keeps its earlier evidence and checks the new words of a f
   await using app = await panel()
   const says = 'The light in the hall stays on.'
   await writeFile(join(app.before, 'README.md'), says)
-  const entry = { version: 1 as const, id: 'hall', says }
-  const recording = lamp('hall')
+  const entry = { version: 1 as const, id: 'hall-light', says }
+  const recording = supplied('hall')
   const first = await app.start({ cases: [{
     expectation: { ...entry, sources: [{ from: 'before', file: 'README.md', line: 1, through: 1, words: says }] }, recording,
   }] })
@@ -1262,10 +1268,10 @@ test('a new case can quote a page seen on the prior build without importing the 
   function citing(observation: string, quote = words) {
     return app.start({ earlier: 'runs/1', cases: [{
       expectation: {
-        version: 1, id: 'desk', says: words,
+        version: 1, id: 'desk-light', says: words,
         sources: [{ from: 'page', build: 'after', observation, words: quote }],
       },
-      recording: lamp('desk'),
+      recording: supplied('desk'),
     }] })
   }
   for (const observation of ['view', 'notice']) {

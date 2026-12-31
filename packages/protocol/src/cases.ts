@@ -30,7 +30,7 @@ export const Expectation = z.strictObject({
 export type Expectation = z.infer<typeof Expectation>
 
 export const Proposal = Expectation.extend({
-  as: id, surface: z.enum(['page', 'api', 'file']), setup: z.string(), action: name,
+  as: id, surface: z.enum(['page', 'api', 'file', 'extension', 'command']), setup: z.string(), action: name,
 })
 export type Proposal = z.infer<typeof Proposal>
 
@@ -41,7 +41,7 @@ const page = { ...person, path: AppPath.optional(), in: scope.optional() }
 
 // Such as “jobs remind”: the name of an extension, and of something that it offers
 const part = z.templateLiteral([Name, ' ', Name], 'Use an extension and a name, such as “webhooks calls”')
-const none = z.never().optional()
+const none = z.never('Leave it out, because only a page has tabs').optional()
 const extension = { as: id, tab: none, with: z.record(name, z.string()).optional() }
 const column = z.union([
   name,
@@ -49,32 +49,49 @@ const column = z.union([
 ])
 const pointer = z.string().regex(/^(?:\/(?:[^~]|~[01])*)?$/, 'Give a JSON pointer such as /items/0/name')
 
-function choice(message: string) {
+type Fields = Partial<Record<string, unknown>>
+
+// A union alone would only say “Invalid input”. Where the fields tell which option was meant, its mistakes are named.
+function choice(message: string, meant: (input: Fields) => number | undefined = () => undefined) {
   return {
-    error({ input }: { input?: unknown }) {
-      const fields = input && typeof input === 'object' ? Object.keys(input) : []
+    error({ input, errors }: { input?: unknown, errors?: z.core.$ZodIssue[][] }) {
+      const given: Fields = input && typeof input === 'object' ? input : {}
+      const mistakes = errors?.[meant(given) ?? -1]
+      if (mistakes) return mistakes.map(({ path, message }) => [...path.map(String), message].join(': ')).join('. ')
+      const fields = Object.keys(given)
       return fields.length ? message + '. Received ' + fields.join(', ') : message
     },
   }
 }
 
-const appReads = [
+const results = [
+  z.strictObject({ ...person, result: id, field: z.enum(['status', 'loaded', 'scrollBefore', 'scrollAfter', 'dialog']) }),
+  z.strictObject({ ...person, result: id, field: z.literal('body'), pointer: pointer.optional() }),
+] as const
+const output = z.strictObject({
+  as: z.literal('visitor', 'Write visitor, because a command runs without a person'), tab: none, result: id, field: z.literal('output'),
+})
+const pageReads = [
   z.strictObject({ ...page, term: name }),
   z.strictObject({ ...page, role: id, name: z.string().optional(), all: z.literal(true).optional(), field: z.literal('clickable').optional() }),
   z.strictObject({ ...page, lines: z.literal(true), in: z.strictObject({ heading: name }).optional() }),
   z.strictObject({ ...page, column }),
   z.strictObject({ ...page, column, file: name, link: name }),
   z.strictObject({ ...page, header: z.literal(true), in: z.strictObject({ heading: name }).optional(), file: name, link: name }),
-  z.strictObject({ ...person, result: id, field: z.enum(['status', 'loaded', 'scrollBefore', 'scrollAfter', 'dialog']) }),
-  z.strictObject({ ...person, result: id, field: z.literal('body'), pointer: pointer.optional() }),
 ] as const
-// What the browser can read. Only the runner can ask an extension.
-export const AppRead = z.union(appReads, choice('Select one term, role, set of lines, table, file or step result'))
+// What the browser can read. Only the runner can ask an extension or keep what a command prints.
+export const AppRead = z.union([z.discriminatedUnion('field', results), ...pageReads],
+  choice('Select one term, role, set of lines, table, file or step result', read => 'result' in read ? 0 : undefined))
 export type AppRead = z.infer<typeof AppRead>
-export const Read = z.union([...appReads, z.strictObject({ ...extension, read: part, column: column.optional() })],
-  choice('Select one term, role, set of lines, table, file, step result or reading of an extension'))
+export const Read = z.union([
+  z.discriminatedUnion('field', [...results, output]),
+  z.strictObject({ ...extension, read: part, column: column.optional() }),
+  ...pageReads,
+], choice('Select one term, role, set of lines, table, file, step result or reading of an extension',
+  read => 'read' in read ? 1 : 'result' in read ? 0 : undefined))
 export type Read = z.infer<typeof Read>
 export type ExtensionRead = Extract<Read, { read: string }>
+export const ofCommand = (read: Read): read is Extract<Read, { field: 'output' }> => 'result' in read && read.field === 'output'
 export const onPage = (read: Read): read is Exclude<AppRead, { result: string }> => !('result' in read || 'read' in read)
 
 // What the form of a page sends for each of its names
@@ -86,7 +103,7 @@ const browser = { ...action, dialog }
 const target = { ...browser, role: id, name, in: scope.optional() }
 const makes = z.strictObject({ name: variable, key: name, where: z.record(name, z.string()) })
 
-export const AppStep = z.discriminatedUnion('do', [
+const appSteps = [
   z.strictObject({ ...browser, do: z.literal('open'), path: AppPath }),
   z.strictObject({ ...browser, do: z.enum(['back', 'reload']) }),
   z.strictObject({ ...browser, do: z.literal('scroll'), y: z.int().nonnegative() }),
@@ -105,17 +122,15 @@ export const AppStep = z.discriminatedUnion('do', [
     'Wait for a reading or for a row and column')
     .refine(({ is, fail }) => is !== fail, 'Wait for different success and failure values'),
   z.strictObject({ do: z.enum(['restart', 'update']), deciding }),
-])
-export type AppStep = z.infer<typeof AppStep>
-export const Step = z.union([AppStep, z.strictObject({ ...extension, do: part, deciding })], {
-  // Without this, a mistake in any step would only be “Invalid input”
-  error(issue) {
-    if (issue.code !== 'invalid_union') return
-    const input = issue.input as { do?: unknown } | undefined
-    const found = issue.errors[typeof input?.do === 'string' && input.do.includes(' ') ? 1 : 0]
-    return found?.map(({ path, message }) => [...path.map(String), message].join(': ')).join('. ')
-  },
+] as const
+const run = z.strictObject({ do: z.literal('run'), command: name, deciding, result: id.optional() }, {
+  error: issue => issue.code === 'unrecognized_keys'
+    ? 'Leave out ' + issue.keys.join(' and ') + '. A command runs without a person and takes only command, result and deciding' : undefined,
 })
+export const AppStep = z.discriminatedUnion('do', appSteps)
+export type AppStep = z.infer<typeof AppStep>
+export const Step = z.union([z.discriminatedUnion('do', [...appSteps, run]), z.strictObject({ ...extension, do: part, deciding })],
+  choice('Give a step', step => typeof step.do === 'string' && step.do.includes(' ') ? 1 : 0))
 export type Step = z.infer<typeof Step>
 export type ExtensionStep = Extract<Step, { do: `${string} ${string}` }>
 export const ofExtension = (step: Step): step is ExtensionStep => step.do.includes(' ')
@@ -145,14 +160,14 @@ const recording = z.strictObject({
   control: z.union([
     z.strictObject({ as: z.record(id, id).refine((as) => Object.keys(as).length === 1, 'Replace one person') }),
     z.strictObject({ number: z.int().positive(), step: Step }),
-  ], choice('Replace a person with as, or give a step and its number')).optional(),
+  ], choice('Replace a person with as, or give a step and its number', control => 'step' in control ? 1 : undefined)).optional(),
   madeWith: z.strictObject({ 'playwright-core': name, chromium: name }).optional(),
 })
 export const Example = recording.pick({ steps: true, readings: true, checks: true, control: true })
 export type Example = z.infer<typeof Example>
 
-// Only the runner can place a page reading at the step where a visit made it.
-const savedRecording = recording.extend({ readAfter: z.record(id, z.int().positive()).optional() })
+// Only the runner can place a reading at the step where a visit made it. An extension can also be read before the first one.
+const savedRecording = recording.extend({ readAfter: z.record(id, z.int().nonnegative()).optional() })
 export type Recording = z.infer<typeof savedRecording>
 
 type Place = { as: string, tab?: string }
@@ -169,19 +184,26 @@ export function checksIn({ steps, readings, checks }: Recording, control?: Contr
   })
 }
 
+// What can be read of a step by its result.
+export function fieldsOf(step: string) {
+  if (step === 'run') return ['output']
+  return step === 'request' ? ['status', 'body'] : ['loaded', 'dialog', 'scrollBefore', 'scrollAfter']
+}
+
 // Whose page or reply a control reads. The reply to a replaced step belongs to whoever takes that step instead.
 export function readInControl(read: Read, control: Recording['control'], kind?: Control): Read {
+  if (ofCommand(read)) return read
   if (kind === 'as another person' && control && 'as' in control) return { ...read, as: control.as[read.as] ?? read.as }
   if (kind !== 'with another step' || !control || !('step' in control) || !('result' in read)) return read
   const { step } = control
-  return 'result' in step && step.result === read.result ? { ...read, as: step.as, tab: step.tab } : read
+  return 'as' in step && 'result' in step && step.result === read.result ? { ...read, as: step.as, tab: step.tab } : read
 }
 
 // A control keeps the original step numbers. In place of the omitted action
 // it observes the page as the preceding step left it.
 export function readingStep(recording: Recording, key: string, control?: Control) {
   const number = recording.readAfter?.[key]
-  if (typeof number !== 'number') return
+  if (!number) return number
   const step = recording.steps[number - 1]!
   return control === 'without the deciding step' && 'deciding' in step && step.deciding ? number - 1 : number
 }
@@ -259,7 +281,7 @@ function variables(
 
   return {
     step(step: Step) {
-      if (ofExtension(step)) return Step.parse(step)
+      if (step.do === 'run' || ofExtension(step)) return Step.parse(step)
       if (step.do === 'click' && step.makes && available.has(step.makes.name)) {
         throw new ReferenceError('Duplicate binding “' + step.makes.name + '”')
       }
@@ -313,8 +335,13 @@ export function missingSignIn(recipe: Recipe, as: string) {
   if (as !== 'visitor' && !Object.hasOwn(recipe.people, as)) return `Add “${as}” and their sign-in path to recipe.people.`
 }
 
-function validateSequence(recording: Recording, report: Report, recipe?: Recipe, names = declaredNames(recording)) {
+function validateSequence(recording: Recording, tell: Report, recipe?: Recipe, names = declaredNames(recording)) {
   const { steps, readings, people, checks } = recording
+  const told = new Set<string>()
+  const report: Report = (path, message, remedy) => {
+    told.add(path.join('.') + message)
+    tell(path, message, remedy)
+  }
   const tabs = new Map<string, Set<string>>()
   const results = new Map<string, Place & { do: string }>()
   const actors = new Set<string>()
@@ -331,13 +358,18 @@ function validateSequence(recording: Recording, report: Report, recipe?: Recipe,
   }
 
   function reading(read: Read, path: Path) {
-    place(read, path, onPage(read) && !read.path)
+    if (!ofCommand(read)) place(read, path, onPage(read) && !read.path)
     if (!('result' in read)) return
-    const source = results.get(read.result)
-    if (!source || !sameTab(source, read)) {
-      report([...path, 'result'], 'No earlier result “' + read.result + '” in this tab')
-    } else if ((source.do === 'request') !== (read.field === 'status' || read.field === 'body')) {
-      report([...path, 'field'], 'A ' + source.do + ' step has no ' + read.field + ' result')
+    const { result, field } = read
+    const source = results.get(result)
+    if (!source) {
+      const others = results.entries().filter(([, step]) => sameTab(step, read) && fieldsOf(step.do).includes(field)).map(([name]) => '“' + name + '”').toArray()
+      report([...path, 'result'], 'No earlier result “' + result + '”. ' +
+        (others.length ? 'Use ' + others.join(' or ') : 'Add "result": "' + result + '" to the step it comes from'))
+    } else if (!fieldsOf(source.do).includes(field)) {
+      report([...path, 'field'], 'A ' + source.do + ' step has no ' + field + ' result. Read ' + fieldsOf(source.do).join(' or '))
+    } else if (!sameTab(source, read)) {
+      report([...path, 'result'], 'No earlier result “' + result + '” in this tab. Read it as ' + source.as + ' in tab “' + (source.tab ?? 'main') + '”')
     }
   }
 
@@ -356,6 +388,10 @@ function validateSequence(recording: Recording, report: Report, recipe?: Recipe,
         if (updated) report(path, 'A recording can switch builds only once')
         updated = true
       }
+      if ('result' in step && step.result) {
+        if (results.has(step.result)) report([...path, 'result'], 'Duplicate result “' + step.result + '”')
+        else results.set(step.result, { as: 'visitor', ...step })
+      }
       if (!('as' in step)) continue
       if (step.do === 'open') tabs.getOrInsertComputed(step.as, () => new Set()).add(step.tab ?? 'main')
       if (step.do === 'wait' && step.reading) {
@@ -364,11 +400,9 @@ function validateSequence(recording: Recording, report: Report, recipe?: Recipe,
       } else {
         place(step, path, !ofExtension(step) && (step.do !== 'request' || (step.tab ?? 'main') !== 'main'))
       }
+      const taken = step.do === 'type' && Object.keys(readings).find(key => 'read' in readings[key]! && step.text.includes('{' + key + '}'))
+      if (taken) report([...path, 'text'], 'No step can type what the reading “' + taken + '” finds yet')
       params.step(step)
-      if ('result' in step && step.result) {
-        if (results.has(step.result)) report([...path, 'result'], 'Duplicate result “' + step.result + '”')
-        results.set(step.result, step)
-      }
       if (step.do === 'click' && step.makes) {
         path = [...path, 'makes', 'name']
         params.bind(step.makes.name, '{' + step.makes.name + '}')
@@ -376,9 +410,9 @@ function validateSequence(recording: Recording, report: Report, recipe?: Recipe,
     }
     for (const [key, number] of Object.entries(recording.readAfter ?? {})) {
       const read = readings[key]
-      if (!read || !onPage(read) || read.path || number > steps.length ||
-        !steps.slice(0, number).some(s => s.do === 'open' && sameTab(s, read))) {
-        report(['readAfter', key], 'Read the open page at an existing step')
+      const open = read && onPage(read) && !read.path && steps.slice(0, number).some(s => s.do === 'open' && sameTab(s, read))
+      if (number > steps.length || !open && !(read && 'read' in read)) {
+        report(['readAfter', key], 'Read an extension or the open page at an existing step')
       }
     }
     for (const [key, read] of Object.entries(readings)) {
@@ -407,8 +441,11 @@ function validateSequence(recording: Recording, report: Report, recipe?: Recipe,
           ...recording, steps: steps.with(control.number - 1, control.step), control: undefined,
           readings: Object.fromEntries(Object.entries(readings).map(([key, read]) => [key, readInControl(read, control, 'with another step')])),
         }
-        validateSequence(replaced, (at, message, remedy) =>
-          report(['control', 'step'], message + ' (' + at.join('.') + ')', remedy), recipe, names)
+        validateSequence(replaced, (at, message, remedy) => {
+          // Outside of this step the recording has the same mistake without its control.
+          const own = at[0] === 'steps' && at[1] === control.number - 1
+          if (own || !told.has(at.join('.') + message)) report(['control', 'step'], message + ' (' + at.join('.') + ')', remedy)
+        }, recipe, names)
       }
     }
   } catch (error) {
@@ -419,13 +456,29 @@ function validateSequence(recording: Recording, report: Report, recipe?: Recipe,
   }
 }
 
+// An extension answers with one value, a list of values or a list of rows. Every cell is compared as text.
+function answerProblem(equals: Expected, column?: string | string[]) {
+  const names = column === undefined ? undefined : [column].flat()
+  const cell = z.string()
+  const row = names
+    ? z.union([z.strictObject(Object.fromEntries(names.map(name => [name, cell]))), names.length > 1 ? z.array(cell).length(names.length) : cell])
+    : z.union([z.record(z.string(), cell), z.array(cell).nonempty()])
+  if ((names ? z.array(row) : z.union([cell, z.array(cell), z.array(row)])).safeParse(equals).success) return
+  const columns = names ?? ['Title']
+  const rows = [Object.fromEntries(columns.map(name => [name, '…'])), names?.length === 1 ? '…' : columns.map(() => '…')]
+  return (names ? 'Write a list of rows' : 'Write one text, a list of texts or a list of rows') + ' such as ' +
+    rows.map(example => JSON.stringify([example])).join(' or ') + '. Every cell is text, and an empty one is ""'
+}
+
+const duplicate = (id: string) => 'Duplicate ID “' + id + '”. Give each expectation and each check its own'
+
 function validateRecording(recording: Recording, report: Report, recipe?: Recipe, ids = new Set<string>()) {
   validateSequence(recording, report, recipe)
   const { checks, readings } = recording
   if (checks.every((c) => c.given)) report(['checks'], 'Check an effect as well as the setup')
   for (const [i, check] of checks.entries()) {
     const path = ['checks', i]
-    if (ids.has(check.id)) report([...path, 'id'], 'Duplicate check “' + check.id + '”')
+    if (ids.has(check.id)) report([...path, 'id'], duplicate(check.id))
     ids.add(check.id)
     if (!Object.hasOwn(readings, check.reading)) {
       report([...path, 'reading'], 'Unknown reading “' + check.reading + '”')
@@ -433,14 +486,19 @@ function validateRecording(recording: Recording, report: Report, recipe?: Recipe
     }
     const read = readings[check.reading]!
     if ('gone' in check) {
-      if (!onPage(read)) report([...path, 'gone'], 'read' in read ? 'A reading of an extension has no surrounding page' : 'A step result has no surrounding page')
+      if (!onPage(read)) report([...path, 'gone'], 'Only a page can show that something is gone. ' + ('read' in read ? 'For an empty list write "equals": []' : 'Use equals or says'))
       else if (!read.in) {
         report([...path, 'gone'], 'Give its reading "in", the heading or record around it. For a message, read "all" and compare with []')
       }
     }
-    // It has turned each number into text already, so another type would never fit.
-    if ('kind' in check && check.kind && 'read' in read) report([...path, 'kind'], 'Leave out kind. What an extension reads is compared as text')
-    if ('equals' in check && 'column' in read && read.column) {
+    if (!('equals' in check)) continue
+    if ('read' in read || ofCommand(read)) {
+      // Each number is text by then, so another type would never fit.
+      if (check.kind) report([...path, 'kind'], 'Leave out kind. What comes from an extension or a command is compared as text')
+      const problem = 'read' in read ? answerProblem(check.equals, read.column)
+        : typeof check.equals === 'string' ? undefined : 'Write the whole output as one text, or use says for a part of it'
+      if (problem) report([...path, 'equals'], problem)
+    } else if ('column' in read) {
       const width = typeof read.column === 'string' ? 1 : read.column.length
       const record = onPage(read) && read.in?.record
       const row = (value: Expected) => width === 1 ? typeof value === 'string'
@@ -514,10 +572,9 @@ export const Asked = Input.extend({
   }
 
   const ids = new Set<string>()
-  const checks = new Set<string>()
   for (const [i, { expectation, recording }] of cases.entries()) {
     const path = ['cases', i, 'expectation']
-    if (ids.has(expectation.id)) report([...path, 'id'], 'Duplicate expectation “' + expectation.id + '”')
+    if (ids.has(expectation.id)) report([...path, 'id'], duplicate(expectation.id))
     ids.add(expectation.id)
     for (const [j, { from }] of expectation.sources.entries()) {
       if (!earlier && (from === 'fix' || from === 'page' || (from === 'request' && !request?.trim()) || (from === 'message' && !message.trim()))) {
@@ -526,7 +583,7 @@ export const Asked = Input.extend({
     }
     const at: Report = (at, message, remedy) => report(['cases', i, 'recording', ...at], message, remedy)
     if (recording.expectation !== expectation.id) at(['expectation'], 'Expected “' + expectation.id + '”')
-    validateRecording(recording, at, recipe, checks)
+    validateRecording(recording, at, recipe, ids)
     for (const [j, check] of recording.checks.entries()) {
       if (check.replaces) at(['checks', j, 'replaces'], 'Only a session can propose a replacement')
     }

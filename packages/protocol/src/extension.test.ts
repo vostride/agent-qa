@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { explain } from './base.ts'
-import { bindings, Example, Read, Recording, Step } from './cases.ts'
+import { bindings, Example, Read, readingStep, Recording, Step, type Expected } from './cases.ts'
 import { exec, load, log, quiet, read, start, step } from './extension.ts'
 import { read as browserRead, step as browserStep } from './worker.ts'
 
@@ -20,14 +20,79 @@ test('a step, its control and a reading need no page and keep their exact inputs
   expect(expand.read(selector)).toEqual(selector)
 })
 
+const counted = {
+  version: 1, expectation: 'added', ifBroken: 'The total is wrong', steps: [action], readings: { count: selector },
+  checks: [{ id: 'total', reading: 'count', equals: '1' }],
+} satisfies Recording
+
 test('a check of an extension compares text and refuses another type', () => {
-  const recording = {
-    version: 1, expectation: 'added', ifBroken: 'The total is wrong', steps: [action], readings: { count: selector },
-    checks: [{ id: 'total', reading: 'count', equals: '1' }],
-  }
-  expect(Recording.safeParse(recording).success).toBe(true)
-  const typed = Recording.safeParse({ ...recording, checks: [{ ...recording.checks[0], kind: 'number' }] })
+  expect(Recording.safeParse(counted).success).toBe(true)
+  const typed = Recording.safeParse({ ...counted, checks: [{ ...counted.checks[0], kind: 'number' }] })
   expect(explain(typed.error!)).toContain('Leave out kind')
+  const absent = Recording.safeParse({ ...counted, checks: [{ id: 'total', reading: 'count', gone: true }] })
+  expect(explain(absent.error!)).toContain('For an empty list write "equals": []\n  → at checks[0].gone')
+})
+
+const both = [{ Size: 'small', Colour: 'red' }, ['large', '']]
+
+test.each<[string, string | string[] | undefined, Expected]>([
+  ['one value', undefined, '7'],
+  ['a list of values', undefined, ['7', '']],
+  ['nothing', undefined, []],
+  ['whole rows by name or in the order of the answer', undefined, both],
+  ['several columns by name or in their order', ['Size', 'Colour'], both],
+  ['one column', 'Size', ['small', { Size: 'large' }]],
+  ['a list with one column', ['Size'], [{ Size: 'small' }, 'large']],
+  ['no rows', ['Size', 'Colour'], []],
+])('a check can expect %s', (_, column, equals) => {
+  const recording = { ...counted, readings: { count: { ...selector, column } }, checks: [{ id: 'total', reading: 'count', equals }] }
+  expect(Recording.parse(recording)).toEqual(recording)
+})
+
+const whole = 'Write one text, a list of texts or a list of rows such as [{"Title":"…"}] or [["…"]]. Every cell is text, and an empty one is ""'
+const sizes = 'Write a list of rows such as [{"Size":"…"}] or ["…"]. Every cell'
+const pairs = 'Write a list of rows such as [{"Size":"…","Colour":"…"}] or [["…","…"]]. Every cell'
+
+test.each<[string, string | string[] | undefined, Expected, string]>([
+  ['an empty value', undefined, null, whole],
+  ['a row without its list', undefined, { Size: 'small' }, whole],
+  ['an empty cell', undefined, [{ Size: null }], whole],
+  ['a list in a cell', undefined, [[['small']]], whole],
+  ['a row without cells', undefined, [[]], whole],
+  ['a value among rows', undefined, ['small', { Size: 'small' }], whole],
+  ['a value for a column', 'Size', 'small', sizes],
+  ['a row for one column', 'Size', [['small']], sizes],
+  ['the only row without its list', ['Size', 'Colour'], ['small', 'red'], pairs],
+  ['a row that is too short', ['Size', 'Colour'], [['small']], pairs],
+  ['a row that is too long', ['Size', 'Colour'], [['small', 'red', 'round']], pairs],
+  ['a misspelled column', ['Size', 'Colour'], [{ Size: 'small', Color: 'red' }], pairs],
+  ['a missing column', ['Size', 'Colour'], [{ Size: 'small' }], pairs],
+  ['a column that is not read', ['Size', 'Colour'], [{ Size: 'small', Colour: 'red', Price: '3' }], pairs],
+])('%s is refused with the form to write instead', (_, column, equals, message) => {
+  const recording = { ...counted, readings: { count: { ...selector, column } }, checks: [{ id: 'total', reading: 'count', equals }] }
+  expect(explain(Recording.safeParse(recording).error!)).toContain(`✖ ${message}`)
+  expect(explain(Recording.safeParse(recording).error!)).toContain('→ at checks[0].equals')
+})
+
+test('a visit can have read an extension after any step or before the first', () => {
+  const open = { as: 'visitor', do: 'open', path: '/' } as const
+  const page = { as: 'visitor', role: 'status' } as const
+  const recording = {
+    ...counted, steps: [open, { ...action, deciding: true }], readings: { before: selector, count: selector, page },
+    readAfter: { before: 0, count: 2, page: 1 },
+  } satisfies Recording
+  expect(Recording.parse(recording)).toEqual(recording)
+  expect(Object.keys(recording.readAfter).map(key => readingStep(recording, key, 'without the deciding step'))).toEqual([0, 1, 1])
+  for (const readAfter of [{ count: 3 }, { page: 0 }, { other: 1 }]) {
+    expect(explain(Recording.safeParse({ ...recording, readAfter }).error!)).toContain('Read an extension or the open page at an existing step')
+  }
+})
+
+test('a step cannot type what a reading finds, and says so before it would type the braces', () => {
+  const steps = [{ as: 'visitor', do: 'open', path: '/' }, { as: 'visitor', do: 'type', role: 'textbox', name: 'Total', text: '{count}' }]
+  expect(explain(Recording.safeParse({ ...counted, steps }).error!)).toContain('the reading “count” finds yet\n  → at steps[1].text')
+  const other = [steps[0], { ...steps[1], text: '{total}' }]
+  expect(Recording.safeParse({ ...counted, steps: other }).success).toBe(true)
 })
 
 test('the worker refuses extension steps and readings, including a reading in a wait', () => {
@@ -46,7 +111,11 @@ test('mistakes in both kinds of step still name the field to correct', () => {
   expect(problem({ ...action, with: { amount: 4 } })).toContain('with: amount')
   expect(problem({ ...action, do: 'Counter add' })).toContain('extension and a name')
   expect(problem({ ...action, do: 'counter add extra' })).toContain('extension and a name')
-  expect(Read.safeParse({ ...selector, path: '/' }).success).toBe(false)
+  expect(Read.safeParse({ ...selector, path: '/' }).error!.message).toContain('path')
+  expect(Read.safeParse({ ...selector, read: 'total' }).error!.message).toContain('read: Use an extension and a name')
+  expect(Read.safeParse({ ...selector, with: { amount: 4 } }).error!.message).toContain('with: amount')
+  const control = { number: 1, step: { ...action, do: 'counter' } }
+  expect(explain(Recording.safeParse({ ...counted, control }).error!)).toMatch(/step: do: .*'run'.*\n +→ at control/)
   const misspelled = problem({ as: 'visitor', do: 'click', role: 'button', nme: 'Count' })
   expect(misspelled).toContain('name: ')
   expect(misspelled).toContain('"nme"')

@@ -1,5 +1,5 @@
 import type { Build } from '@vostride/protocol/base'
-import type { Read } from '@vostride/protocol/cases'
+import { ofCommand, type Read } from '@vostride/protocol/cases'
 import type { PlayedStep, Reading, Run } from '@vostride/protocol/facts'
 import type { Job, ToolCall } from '@vostride/protocol/session'
 import { pageText, type Page } from '../sources.ts'
@@ -27,6 +27,7 @@ export async function fromSource<T>(read: () => Promise<T> | T, intro = '') {
 
 export function surface(selector: Read) {
   if ('read' in selector) return 'extension'
+  if (ofCommand(selector)) return 'command'
   if ('file' in selector) return 'file'
   if ('result' in selector && (selector.field === 'status' || selector.field === 'body')) return 'api'
   return 'page'

@@ -309,8 +309,11 @@ test('sources keep their location and only name available inputs', () => {
 test('IDs and references belong to this input', () => {
   const first = { expectation, recording }
   const second = { expectation: { ...expectation, id: 'more' }, recording: { ...recording, expectation: 'more' } }
-  expect(() => Asked.parse({ ...input, cases: [first, first] })).toThrow('Duplicate expectation')
-  expect(() => Asked.parse({ ...input, cases: [first, second] })).toThrow('Duplicate check')
+  const parse = (...cases: object[]) => explain(Asked.safeParse({ ...input, cases }).error!)
+  expect(parse(first, first)).toContain('Duplicate ID “colours”. Give each expectation and each check its own\n  → at cases[1].expectation.id')
+  expect(parse(first, second)).toContain('Duplicate ID “inks”. Give each expectation and each check its own\n  → at cases[1].recording.checks[0].id')
+  const shared = { ...second, recording: { ...second.recording, checks: [{ ...inks, id: 'colours' }] } }
+  expect(parse(first, shared)).toContain('Duplicate ID “colours”')
   expect(() => Asked.parse({ ...input, cases: [{ expectation, recording: second.recording }] })).toThrow('colours')
   expect(() => Asked.parse({ ...input, recipe: { ...input.recipe, people: { visitor: '/login' } } })).toThrow('visitor')
   expect(() => Asked.parse({ ...asked, recipe: { ...input.recipe, people: {} } }))
@@ -328,7 +331,7 @@ test.each([
   ['two deciding steps', { steps: [{ ...open, deciding: true }, click] }, 'deciding'],
   ['a second update', { steps: [...recording.steps, { do: 'update' }, { do: 'update' }] }, 'once'],
   ['an invented read', { checks: [{ ...inks, reading: 'toString' }] }, 'toString'],
-  ['a repeated ID', { checks: [inks, inks] }, 'Duplicate check'],
+  ['a repeated ID', { checks: [inks, inks] }, 'Duplicate ID “inks”'],
   ['only setup', { checks: [{ ...inks, given: true }] }, 'effect'],
   ['merged cells', { checks: [{ ...inks, equals: ['Red | Blue | B', 'Purple | P'] }] }, 'cell'],
   ['a name that a created key lacks', { checks: [{ ...inks, equals: [['Red', '{print.name}']] }] }, '{print.name}'],

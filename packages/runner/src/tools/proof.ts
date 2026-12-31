@@ -161,8 +161,8 @@ function effectIn(job: Challenge, visit: Visits, options: VisitOptions, items: M
     const page = opened.get(tab)
     const step = times.get(reading)
     const done = recording.steps.slice(0, step).filter(s => counts(s, only)).length
-    const from = step ? played[done - 1]?.number ?? 0 : lastAction
-    const until = step && played[done] ? played[done].number : Infinity
+    const from = step === undefined ? lastAction : played[done - 1]?.number ?? 0
+    const until = step === undefined ? Infinity : played[done]?.number ?? Infinity
     const item = (proves ? items : observations).findLast(m => {
       if (!sameSelector(selector, m.selector)) return false
       if ('result' in selector) return reading !== check.reading || m.at >= lastAction

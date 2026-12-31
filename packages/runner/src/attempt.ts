@@ -7,7 +7,7 @@ import { codes, TalkError, type Peer } from '@vostride/protocol/talk'
 import { begin, end, look, read, step, withoutTime, type LookParams, type StepReply, type Trial } from '@vostride/protocol/worker'
 import { readExtension, usedBy, useExtension } from './attempt/extensions.ts'
 import { diagnose } from './attempt/failures.ts'
-import { matches, sequence } from './attempt/sequence.ts'
+import { matches, needsCommand, noCommands, sequence } from './attempt/sequence.ts'
 import { sensitive } from './inputs.ts'
 import { openBuild, type ActiveBuild } from './rooms/builds.ts'
 import { connectPeople } from './rooms/proxy.ts'
@@ -160,6 +160,7 @@ export async function openAttempt(options: Options) {
     if (recording) {
       const issue = recordingProblem(recording, recipe)
       if (issue) return interrupt('does not fit', issue.details, issue.remedy)
+      if (needsCommand(recording)) return interrupt('no way to try it', noCommands, 'Use a step of a person or an extension instead.')
     }
     plan = sequence(recipe, setup, control)
     const saved = failing ? run.failing.get(failing) : undefined
@@ -231,7 +232,7 @@ export async function openAttempt(options: Options) {
     }
   }
 
-  async function replace(action: Step): Promise<StepResult> {
+  async function replace(action: Extract<Step, { do: 'restart' | 'update' }>): Promise<StepResult> {
     await connections.disconnect()
     signal.throwIfAborted()
     const next = await (action.do === 'restart' ? app.restart() : app.update(build))
@@ -247,7 +248,7 @@ export async function openAttempt(options: Options) {
 
   async function act(input: Step, privateInput?: 'withheld') {
     const number = plan.number(lastStep() ?? 0)
-    let action: Step
+    let action: ReturnType<typeof plan.step>
     try {
       action = plan.step(input)
     } catch (error) {
@@ -419,6 +420,7 @@ export async function play(options: Options & { recording: Recording }) {
     }
     return true
   }
+  if (!await measure(0)) return result
   for (const action of attempt.actions()) {
     const played = await attempt.step(action)
     if (trace.reason || played?.result.outcome !== 'done') return result

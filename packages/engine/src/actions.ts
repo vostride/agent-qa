@@ -1,5 +1,5 @@
 import { addAbortListener } from 'node:events'
-import type { Step } from '@vostride/protocol/cases'
+import type { AppStep } from '@vostride/protocol/cases'
 import { downloadStarted, type StepParams, type StepReply, type StepResult } from '@vostride/protocol/worker'
 import type { Dialog, Download, ElementHandle, Page } from 'playwright-core'
 import { activity, isWrite } from './activity.ts'
@@ -11,7 +11,7 @@ import { focused, scrollPage, scrollPosition, watchForm } from './page/input.ts'
 
 export { clickable } from './controls.ts'
 
-type BrowserStep = Exclude<Step, { do: 'wait' | 'request' | 'restart' | 'update' }> & Pick<StepParams, 'privateInput'>
+type BrowserStep = Exclude<AppStep, { do: 'wait' | 'request' | 'restart' | 'update' }> & Pick<StepParams, 'privateInput'>
 type FileStep = { do: 'file', link: PageNode, destination: string, tab?: string }
 type Tab = Awaited<ReturnType<typeof tabFor>>
 type Observation = { result: StepReply, view?: Look }

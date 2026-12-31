@@ -712,6 +712,24 @@ test('the report hides literal passwords and keeps names for starting values', (
   expect(facts(run)).toContain('sends POST /print as a form {"password":"[private]","pin":"{pin}"}')
 })
 
+test('a command, its output and an extension stand among the steps, so that somebody can do the same', () => {
+  const { run, item } = reply({ equals: 'Packed 3' }, 'Packed 3', 'Packed 1')
+  const recording = run.recordings[0]!
+  recording.steps = [
+    { do: 'run', command: 'node tasks/pack.mjs --order 42', result: 'belt', deciding: true },
+    { as: 'Bo', do: 'scales weigh', with: { parcel: '42' } },
+  ]
+  recording.readings = { list: { as: 'visitor', result: 'belt', field: 'output' } }
+  for (const attempt of run.attempts) attempt.steps = [1, 2].map(number => ({ number, result: { outcome: 'done' } }))
+  for (const reading of run.readings) reading.person = 'visitor'
+  Object.assign(item, { missing: [], tooMuch: [] })
+  expect(facts(run)).toContain(`
+        Steps      1. Run “node tasks/pack.mjs --order 42” in the app’s container (result “belt”)
+                   2. Bo uses “scales weigh” with parcel “42”
+                   3. Read the output of “belt”
+`)
+})
+
 test('words and errors of several lines are printed as such', () => {
   const run = packing()
   run.id = '8'

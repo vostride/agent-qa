@@ -225,6 +225,40 @@ test('a recipe needs its extension in the old build before anything can begin', 
   expect(existsSync(folder)).toBe(false)
 })
 
+test('a case with a command cannot be checked yet, and the next one tries another step of an extension in its control', { timeout: 120_000 }, async () => {
+  await using app = await desk(`import { createServer } from 'node:http'
+export default api => {
+  const calls = []
+  api.on('test_start', ({ port }) => createServer((_, reply) => {
+    calls.push('call')
+    reply.end()
+  }).listen(port))
+  api.registerReading('calls', { description: 'Notices sent', execute: () => calls })
+  api.registerStep('send', {
+    description: 'Send an empty form', parameters: { path: 'Address on the desk' },
+    execute: async ({ path }, { app }) => { await fetch(app.url + path, { method: 'POST' }) },
+  })
+}`)
+  const release = { ...sample.recording, steps: [{ do: 'run', command: 'node tasks/release.mjs', deciding: true }] }
+  const send = (path: string) => ({ as: 'visitor', do: 'webhooks send', with: { path } })
+  const draft = {
+    expectation: { ...sample.expectation, id: 'draft' },
+    recording: {
+      ...sample.recording, expectation: 'draft', steps: [send('/drafts')], checks: [{ id: 'none', reading: 'sent', equals: [] }],
+      control: { number: 1, step: send('/issues') },
+    },
+  }
+  const { code, folder, output, progress } = await app.check('change', release, [draft])
+  expect(code, output + progress).toBe(2)
+  expect(output).toContain('Missing    This version can’t run a command yet.')
+  const { cases, attempts } = await loadRun(folder)
+  expect(cases).toMatchObject([
+    { check: 'once', answer: 'could not check', reason: 'no way to try it' },
+    { check: 'none', answer: 'works', control: 'with another step' },
+  ])
+  expect(attempts.flatMap(t => t.check === 'once' ? t.steps : [])).toEqual([])
+})
+
 test('an image that Docker cannot get is named before anything begins, even if only a case needs it', async () => {
   await using app = await desk(webhook)
   const { code, folder, output, progress } = await app.check('offline')

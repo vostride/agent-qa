@@ -103,7 +103,7 @@ You can say exactly how something should be tried. This example assumes three sa
 }]
 ```
 
-Give each expectation and each check its own ID. Quote a complete sentence from the request or message in `sources`. To quote the original README, use `{ "from": "before", "file": "README.md", "line": 4, "through": 4, "words": "Count shows how many notes are saved." }`. The line numbers start at one. vostride checks the quote against the saved source.
+An ID is used only once in the whole file, and `ifBroken` is the title of the bug however the case fails. Quote a complete sentence from the request or message in `sources`. To quote the original README, use `{ "from": "before", "file": "README.md", "line": 4, "through": 4, "words": "Count shows how many notes are saved." }`. The line numbers start at one. vostride checks the quote against the saved source.
 
 The recording names the expectation. Write the steps in order, then name what to read and check. `equals` compares the whole value, `says` looks for literal text and `gone: true` needs a verified surrounding heading or record. Write numbers and booleans as strings and use `kind` to specify their type. The [input definitions](packages/protocol/src/cases.ts) list the actions, page, API and file readings, and ways to select a control.
 
@@ -116,6 +116,12 @@ For a table row, use the exact text of a cell that identifies just that row. For
 Each attempt gets fresh data. To use a starting value, add `"values": { "note": { "startData": "First note" } }` to the recording. Then `/notes/{note}` opens `/notes/42` with the example above.
 
 Mark the action that should make the check pass with `deciding: true`. Here, vostride tries the passing case again without pressing Count to see whether the check can catch the difference. A failing case runs again on both builds.
+
+Where nothing may happen, such as no reminder a day too early, leaving a step out shows nothing. Say in `control` what to try in its place, and there the check has to fail. That is somebody who may, `"control": { "as": { "visitor": "olga" } }`, or another step for the first one, such as this one of an [extension](#extensions).
+
+```json
+"control": { "number": 1, "step": { "as": "visitor", "do": "jobs remind", "with": { "day": "2027-01-15" } } }
+```
 
 ## Extensions
 

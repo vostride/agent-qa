@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { assess } from '@vostride/answers/attempts'
-import { Recording, type Proposal, type Step } from '@vostride/protocol/cases'
+import { Recording, type AppRead, type Proposal, type Step } from '@vostride/protocol/cases'
 import type { Run } from '@vostride/protocol/facts'
 import { ToolCall, type Job, type ToolResult } from '@vostride/protocol/session'
 import { talk } from '@vostride/protocol/talk'
@@ -84,16 +84,25 @@ createServer((request, response) => {
     '<button onclick="notice.textContent=&quot;Reserved&quot;">Confirm</button>')
 }).listen(8080, '127.0.0.1', () => console.log('Books ready'))`
 
-async function library(change = message) {
+// The recipe names it, so every visit has it.
+const desk = `import { createServer } from 'node:http'
+export default api => {
+  api.on('test_start', ({ port }) => createServer((_, reply) => reply.end()).listen(port))
+  api.registerReading('total', { description: 'How many books are reserved', execute: async (_, { app }) => (await fetch(app.url + '/count')).json() })
+}`
+
+async function library(change = message, environment?: Record<string, string>) {
   await using stack = new AsyncDisposableStack()
   const { path } = stack.use(await mkdtempDisposable(join(tmpdir(), 'books-')))
   const folders = { before: join(path, 'old'), after: join(path, 'new') }
   for (const [build, folder] of Object.entries(folders)) {
-    await mkdir(folder)
+    await mkdir(join(folder, '.vostride/extensions'), { recursive: true })
+    await writeFile(join(folder, '.vostride/extensions/desk.ts'), desk)
     await writeFile(join(folder, 'README.md'), words)
     await writeFile(join(folder, 'app.mjs'), app(build === 'after'))
   }
-  const recipe = { image: 'node:24', ready: 'Books ready', start: ['node', 'app.mjs'], people: { Paz: '/paz', Ren: '/ren', Sol: '/sol' } }
+  const people = { Paz: '/paz', Ren: '/ren', Sol: '/sol' }
+  const recipe = { image: 'node:24', ready: 'Books ready', start: ['node', 'app.mjs'], people, environment }
   const input = JSON.stringify({ version: 1, recipe, message: change, before: 'old', after: 'new' })
   const { signal } = new AbortController()
   const run = await startRun(path, input, folders, signal)
@@ -278,7 +287,7 @@ test('the promised person takes part in a case, and one effect is read where it 
   })
   const [send, count] = recording.steps as [Request, Request]
   const { deciding, result, ...reserve } = send
-  const { sent, total } = recording.readings
+  const { sent, total } = recording.readings as Record<string, AppRead>
   const byRen = (first: Step) => ({
     steps: [first, { ...send, path: '/cancel' }, { ...count, as: 'Ren' }], readings: { sent: sent!, total: { ...total!, as: 'Ren' } },
   })
@@ -422,6 +431,62 @@ test('the last observed notice precedes a new page check and survives omitting t
   expect(observations.find(r => r.attempt.purpose === 'first')).toMatchObject({ step: 2, place: '/start', value: '"Reserved"' })
   expect(observations.find(r => r.attempt.purpose === 'control')).toMatchObject({ step: 1, place: '/start', value: '"Available"' })
   expect(cases[1]).toMatchObject({ answer: 'works', control: 'without the deciding step' })
+})
+
+test('a visit that read an extension before and after its only step is played in the same order, also in the control', { timeout: 120_000 }, async () => {
+  await using options = await library(message, { DESK: '{desk.host}' })
+  await using tool = handleTool(options)
+  accepted(await call(tool, 'promises', { ...list, entries: [{ ...promise, surface: 'extension' }] }))
+  const steps = [{ ...recording.steps[0], as: 'Paz' }]
+  const total = { as: 'Paz', read: 'desk total' }
+  const attempt = accepted(await call(tool, 'begin', { build: 'after' }))
+  const early = JSON.parse(accepted(await call(tool, 'read', { readings: { before: total } })))
+  accepted(await call(tool, 'act', { steps }))
+  const late = JSON.parse(accepted(await call(tool, 'read', { readings: { after: total } })))
+  accepted(await call(tool, 'end', { attempt }))
+  accepted(await call(tool, 'expect', {
+    recording: {
+      version: 1, expectation: 'e1', ifBroken: 'The reservation is not counted', steps, readings: { before: total, after: total },
+      checks: [{ id: 'none', reading: 'before', given: true, equals: '0' }, { id: 'one', reading: 'after', equals: '1' }],
+    },
+    seen: { attempt, readings: { before: early.before.id, after: late.after.id } },
+  }))
+  const { expectation, seen, signal } = options.assessCase.mock.calls[0]![0]
+  const full = structuredClone(seen!.recording)
+  expect(full.readAfter).toEqual({ before: 0, after: 1 })
+  for (const check of full.checks) check.id = 'full-' + check.id
+  const { saved } = options
+  saved.recordings.push(full)
+  const cases = await replay(options, saved, { expectation, recording: full, signal })
+  expect(cases).toMatchObject([{ answer: 'works', control: 'without the deciding step' }])
+  saved.cases.push(...cases)
+  const loaded = await options.finish()
+  const observations = (purpose: string) => loaded.readings.filter(r => r.check && r.attempt.purpose === purpose)
+  expect(observations('first')).toMatchObject([{ value: '"0"' }, { step: 1, value: '"1"' }])
+  expect(observations('control')).toMatchObject([{ value: '"0"' }, { value: '"0"' }])
+  expect(observations('control').some(r => r.step)).toBe(false)
+})
+
+test('a visit can go on after a command that it cannot run, and a case with one is refused by the same words', async () => {
+  await using options = await library()
+  await using tool = handleTool(options)
+  accepted(await call(tool, 'promises', { ...list, entries: [{ ...promise, surface: 'command', as: 'visitor' }] }))
+  const count = { do: 'run', command: 'node tasks/count.mjs', result: 'job' } as const
+  const readings = { printed: { as: 'visitor', result: 'job', field: 'output' } }
+  const checks = [{ id: 'one', reading: 'printed', says: '1 book' }]
+  const refused = { refused: expect.stringContaining('This version can’t run a command yet.') }
+  const inControl = { readings: { total: recording.readings.total }, checks: [recording.checks[1]], control: { number: 1, step: count } }
+  for (const change of [{ steps: [count], readings, checks }, inControl]) {
+    expect(await call(tool, 'expect', { recording: { ...recording, ...change } })).toMatchObject(refused)
+  }
+  expect(options.assessCase).not.toHaveBeenCalled()
+  const attempt = accepted(await call(tool, 'begin', { build: 'after' }))
+  expect(await call(tool, 'act', { steps: [count, open] })).toMatchObject(refused)
+  expect(await call(tool, 'read', { readings })).toMatchObject(refused)
+  accepted(await call(tool, 'act', { steps: [open] }))
+  accepted(await call(tool, 'end', { attempt }))
+  const { attempts: [visit] } = await options.finish()
+  expect(visit!.steps).toMatchObject([{ step: count, result: { outcome: 'not sent' } }, { step: open, result: { outcome: 'done' } }])
 })
 
 test('a visit can correct a missing button and quote only the words that were shown to that person', async () => {
@@ -683,6 +748,28 @@ test('the second reader repeats a saved setup reading before the reservation cha
   expect(await claim(sent.id)).toHaveProperty('refused')
   accepted(await claim(initial.id))
   expect((await options.finish()).recordings[0]?.readAfter).toEqual({ sent: 1 })
+})
+
+test('the second reader has to read an extension before the first step if the case did', async () => {
+  await using options = await library(message, { DESK: '{desk.host}' })
+  const job = await challenge(options, {
+    ...recording, readings: { sent: { as: 'Ren', read: 'desk total' }, total: recording.readings.total! },
+    checks: [{ id: 'setup', reading: 'sent', given: true, equals: '0' }, recording.checks[1]!], readAfter: { sent: 0 },
+  })
+  await using reader = handleTool({ ...options, job })
+  accepted(await call(reader, 'begin', { build: 'after' }))
+  const read = async () => JSON.parse(accepted(await call(reader, 'read', { readings: { sent: job.recording.readings.sent } }))).sent
+  const early = await read()
+  accepted(await call(reader, 'act', { steps: job.recording.steps }))
+  const late = await read()
+  expect([early.value, late.value]).toEqual(['0', '0'])
+  const { total } = JSON.parse(accepted(await call(reader, 'read', { readings: { total: job.recording.readings.total } })))
+  const claim = (id: string) => call(reader, 'validate', {
+    word: 'real', old: false, because: 'One book was reserved and none was counted.', proof: { readings: [id, total.id] },
+  })
+  expect(await claim(late.id)).toMatchObject({ refused: expect.stringContaining('Read “sent”') })
+  accepted(await claim(early.id))
+  await options.finish()
 })
 
 test.each([true, undefined] as const)('a status from before the reservations page cannot prove a failure there (given %s)', async given => {

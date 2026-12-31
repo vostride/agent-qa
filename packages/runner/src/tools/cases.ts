@@ -3,6 +3,7 @@ import { compare } from '@vostride/answers/compare'
 import { explain } from '@vostride/protocol/base'
 import { declaredNames, Recording, recordingFor, wantsSaved, type Check, type Read, type Step } from '@vostride/protocol/cases'
 import { acceptedValues, ownFailure, type Case, type Reading, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
+import { needsCommand, noCommands } from '../attempt/sequence.ts'
 import type { Lead } from '../follow-ups.ts'
 import { observation, Refusal, requireProof, surface, type Facts, type Input } from './evidence.ts'
 import type { VisitOptions, Visits } from './visits.ts'
@@ -71,7 +72,7 @@ function observed(visit: Visits, recording: Recording, seen: Seen, submitted: Ch
       const expected = recording.steps.find(s => 'result' in s && s.result === result)
       requireProof(source && expected && sameAction(source, expected),
         'The result for “' + name + '” came from a different action.')
-    } else pages.set(name, found.reading.step!)
+    } else pages.set(name, found.reading.step ?? 0)
     at = Math.max(at, found.at, found.reading.step ?? 0)
     observations.push(found.reading)
   }
@@ -144,6 +145,7 @@ export const quiet: ReadonlySet<Step['do']> = new Set(['open', 'back', 'reload',
 
 function checkSubject(entry: SavedExpectation, recording: Recording, visit: Visits) {
   const { steps, readings, checks, control } = recording
+  requireProof(!needsCommand(recording), noCommands)
   for (const as of Object.keys(recording.people ?? {})) visit.person(as)
   for (const step of control && 'step' in control ? [...steps, control.step] : steps) {
     if ('as' in step) visit.person(step.as)
