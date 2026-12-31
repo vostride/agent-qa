@@ -213,8 +213,6 @@ export async function openAttempt(options: Options) {
   }
 
   async function replace(action: Step): Promise<StepResult> {
-    // What the app has printed until now says nothing about how it stops.
-    await app.arrived(connections.mark())
     await connections.disconnect()
     signal.throwIfAborted()
     const next = await (action.do === 'restart' ? app.restart() : app.update(build))

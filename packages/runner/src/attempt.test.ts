@@ -373,10 +373,11 @@ client.on('close', code => setTimeout(() => process.exit(code), 500))`)
   await using shared = await setup()
   const run = (...steps: Step[]) => play({ ...shared, ...first, recording: check(steps) })
   const prices = { ...open, path: '/live/rates' }
-  const [closed, paused, offline, exit, restart] = await Promise.all([
+  const [closed, paused, offline, exit, restart, update] = await Promise.all([
     run(prices, { ...open, path: '/closed', tab: 'second' }), run(prices, { ...open, path: '/paused', tab: 'second' }),
     run(request('/offline')), run(request('/rates'), request('/exit')),
     run(request('/reserve'), request('/rates'), { do: 'restart' }),
+    run(prices, request('/reserve'), request('/rates'), { do: 'update' }),
   ])
   expect([closed, paused, offline, exit].map(({ trace }) => trace.failures)).toMatchObject([
     [{ kind: 'response', step: 2, place: '/closed', status: 503 }],
@@ -384,7 +385,12 @@ client.on('close', code => setTimeout(() => process.exit(code), 500))`)
     [{ kind: 'network', step: 1, place: '/offline' }],
     [{ kind: 'exit', step: 2, exitCode: 4 }],
   ])
-  expect(restart.trace.stop).toMatchObject({ cause: 'app', stage: 'data', exitCode: 4 })
+  for (const { trace } of [restart, update]) {
+    expect(trace.stop).toMatchObject({
+      cause: 'app', stage: 'data', exitCode: 4, lastLines: expect.arrayContaining(['ENOTFOUND', 'Reservation lost']),
+    })
+    expect(trace.stop?.lastLines).not.toContainEqual(expect.stringContaining('vostride-'))
+  }
 })
 
 test('the failed request and the poll can each log a network warning, even at the same path', async () => {
