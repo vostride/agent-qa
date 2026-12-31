@@ -468,6 +468,7 @@ describe.concurrent('pnpm verify', () => {
     for (const [input, fields] of [
       [file, ['steps[1] (line 9)', 'readings.printed (line 12)']],
       [visitor, ['readings.printed.result (line 13)', 'checks[0].id (line 16)', 'checks[0].gone (line 17)']],
+      [visitor.replace('"ifBroken":"A bill went out twice",', ''), ['ifBroken (line 5)']],
     ] as const) {
       await using folder = await notes(starts, starts, input)
       const { output, problems, exitCode } = await command(folder.path).ended

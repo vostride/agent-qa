@@ -237,6 +237,32 @@ test('another person can take an earlier step in the control, and then reads its
   expect(() => recordingFor(recipe).parse(replaced)).toThrow('Add “Len” and their sign-in path to recipe.people.')
   expect(() => Recording.parse({ ...replaced, control: { number: 1, step: { ...save, result: 'other' } } })).toThrow('saved')
   expect(() => Recording.parse({ ...replaced, control: undefined, steps: [{ ...save, as: 'Len' }] })).toThrow('saved')
+  // The control reads the same misspelled name as Len, which needs no second correction.
+  const misread = { ...replaced, readings: { batch: { ...replaced.readings.batch, result: 'svaed' } } }
+  expect(explain(Recording.safeParse(misread).error!)).toBe('✖ No earlier result “svaed”. Use “saved” or “cover”\n  → at readings.batch.result')
+})
+
+test('a result that a step and its replacement name differently is corrected on the step, not where it is read', () => {
+  const back = { as: 'Kai', do: 'back', result: 'returned' }
+  const anew = { ...open, result: 'returned' }
+  const place = { as: 'Kai', result: 'returned', field: 'scrollAfter' }
+  const until = { as: 'Kai', do: 'wait', reading: place, is: '600' }
+  const returning = {
+    ...recording, steps: [open, back, until], readings: { place }, checks: [{ id: 'kept', reading: 'place', equals: '600' }],
+    control: { number: 2, step: anew },
+  }
+  const problem = (changes: object) => explain(Recording.safeParse({ ...returning, ...changes }).error!)
+  expect(Recording.parse(returning)).toEqual(returning)
+  for (const result of ['retruned', undefined]) {
+    const both = '✖ Write "result": "returned" on both the step and its replacement\n  → at '
+    expect(problem({ steps: [open, { ...back, result }, until] })).toBe(both + 'steps[1].result')
+    expect(problem({ control: { number: 2, step: { ...anew, result } } })).toBe(both + 'control.step.result')
+  }
+  // The same name would not help a wait that comes too early, or a step that has no such result.
+  expect(problem({ steps: [open, until, back], control: { number: 3, step: anew } })).toContain('→ at steps[1].reading.result')
+  const list = { as: 'Kai', do: 'request', method: 'GET', path: '/photos', result: 'list' }
+  expect(problem({ steps: [open, back], readings: { place: { as: 'Kai', result: 'list', field: 'body' } }, control: { number: 2, step: list } }))
+    .toContain('→ at readings.place.result')
 })
 
 test('a replay names everybody whom the recipe lacks, each of them once', () => {

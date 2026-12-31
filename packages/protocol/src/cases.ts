@@ -347,7 +347,7 @@ function validateSequence(
   const report: Report = (path, message, remedy) => {
     const key = JSON.stringify([path, message])
     if (told.has(key)) return
-    told.add(key)
+    told.add(key).add(JSON.stringify(path))
     tell(path, message, remedy)
   }
   const tabs = new Map<string, Set<string>>()
@@ -365,17 +365,16 @@ function validateSequence(
     if (needsPage && !tabs.get(as)?.has(tab)) report([...path, 'tab'], 'Open tab “' + tab + '” as ' + as + ' first')
   }
 
-  function reading(read: Read, path: Path) {
+  function reading(read: Read, path: Path, after = steps.length) {
     if (!ofCommand(read)) place(read, path, onPage(read) && !read.path)
     if (!('result' in read)) return
     const { result, field } = read
     const source = results.get(result)
     if (!source) {
       // Renaming a shared reading to match only this step would break the other one.
-      if (path[0] === 'readings' && alternative && 'step' in alternative && 'result' in alternative.step && alternative.step.result === result) {
+      if (alternative && 'step' in alternative && alternative.number <= after && 'result' in alternative.step && alternative.step.result === result) {
         const index = alternative.number - 1
-        const step = steps[index]
-        if (step && step.do === alternative.step.do) {
+        if (fieldsOf(steps[index]!.do).includes(field)) {
           report(['steps', index, 'result'], 'Write "result": ' + JSON.stringify(result) + ' on both the step and its replacement')
           return
         }
@@ -413,7 +412,7 @@ function validateSequence(
       if (step.do === 'open') tabs.getOrInsertComputed(step.as, () => new Set()).add(step.tab ?? 'main')
       if (step.do === 'wait' && step.reading) {
         if (!sameTab(step, step.reading)) report([...path, 'reading'], 'Wait in the same tab as the reading')
-        reading(step.reading, [...path, 'reading'])
+        reading(step.reading, [...path, 'reading'], i)
       } else {
         place(step, path, !ofExtension(step) && (step.do !== 'request' || (step.tab ?? 'main') !== 'main'))
       }
@@ -459,9 +458,9 @@ function validateSequence(
           readings: Object.fromEntries(Object.entries(readings).map(([key, read]) => [key, readInControl(read, control, 'with another step')])),
         }
         validateSequence(replaced, (at, message, remedy) => {
-          // Outside of this step the recording has the same mistake without its control.
+          // Outside of this step the recording has the same mistake without its control, maybe in other words.
           if (at[0] === 'steps' && at[1] === control.number - 1) report(['control', 'step', ...at.slice(2)], message, remedy)
-          else if (!told.has(JSON.stringify([at, message]))) report(['control', 'step'], message + ' (' + at.join('.') + ')', remedy)
+          else if (!told.has(JSON.stringify(at))) report(['control', 'step'], message + ' (' + at.join('.') + ')', remedy)
         }, recipe, names, { number: control.number, step: steps[control.number - 1]! })
       }
     }
