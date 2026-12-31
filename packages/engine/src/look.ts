@@ -22,6 +22,7 @@ type Control = { node: PageNode; box: string }
 export type PageNode = Attributes & {
   name: string
   text: string
+  lines?: string[]
   value?: string | string[]
   selectedOptions?: { label: string; value: string }[]
   children: PageNode[]
@@ -39,9 +40,10 @@ const wrappers = new Set(['banner', 'button', 'link'])
 
 // Adapted from agent-qa 0.3.16, packages/web/src/tree-reader.ts. Keep all roles, even unnamed ones.
 // Read controls in batches so a table of a thousand rows needs no more browser calls than one row.
-async function readTree(page: Page, snapshot: Snapshot[], { base, privateRoles }: ReturnType<typeof pageDetails>,
+async function readTree(page: Page, snapshot: Snapshot[], { base, privateRoles, sections }: ReturnType<typeof pageDetails>,
   masked: Set<string>, signal: AbortSignal) {
   const roles = new Set(Iterator.concat(fields, privateRoles))
+  const rendered = new Map(sections)
   const controls = new Map<Role, Control[]>()
   function read(item: Snapshot): PageNode {
     const { name = '', text, children = [], url, box, ...attributes } = typeof item === 'string' ? { role: 'text', text: item } : item
@@ -50,6 +52,8 @@ async function readTree(page: Page, snapshot: Snapshot[], { base, privateRoles }
       const { x, y, width, height } = box
       const key = [x, y, width, height].join()
       boxes.set(node, key)
+      const section = rendered.get(key)
+      if (section && !wrappers.has(node.role)) node.lines = section
       if (roles.has(node.role)) controls.getOrInsertComputed(node.role as Role, () => []).push({ node, box: key })
     }
     if (node.role === 'checkbox' || node.role === 'radio' || node.role === 'switch') node.checked ??= false
@@ -169,6 +173,5 @@ export async function readPage(page: Page, masked: Set<string>, signal: AbortSig
   ])
   const tree = await readTree(page, snapshot, details, masked, signal)
   if (!tree) return
-  const lines = details.text.split('\n').filter(line => line.trim())
-  return { tree, lines, text: describe(tree, []).lines.join('\n'), empty: details.empty }
+  return { tree, lines: details.lines, text: describe(tree, []).lines.join('\n'), empty: details.empty }
 }

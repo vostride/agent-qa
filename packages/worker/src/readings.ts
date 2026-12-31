@@ -147,22 +147,31 @@ function term(page: Look, reading: Term, below = false): Selection {
 function lines(page: Look, heading?: string): Selection {
   const visible = (values: string[]) => !values.length && hasFailedResource(page) ? incomplete : read(values)
   if (!heading) return visible(page.lines)
-  const all = nodes(page.tree).toArray()
-  const anchors = all.filter(node => node.role === 'heading' && node.name === heading)
+  const tree = nodes(page.tree).toArray()
+  const anchors = tree.filter(node => node.role === 'heading' && node.name === heading)
   if (!anchors.length) return placeMissing(page, 'The requested heading was not found.')
   if (anchors.length > 1) return many
   const start = anchors[0]!
+  const container = tree.findLast(node => node.lines && nodes(node.children).some(child => child === start))
+  const rendered = container?.lines ?? page.lines
+  const all = container ? nodes(container.children).toArray() : tree
   const end = all.slice(all.indexOf(start) + 1).find(node => !node.headings.includes(heading)
     && (node.role === 'heading' || (!node.children.length && node.text)))
   // Find the boundaries in rendered text, keeping line breaks, spaces and table cells as seen.
-  const normalized = page.lines.map(line => line.trim().replaceAll(/\s+/g, ' '))
+  const normalize = (line: string) => line.trim().replaceAll(/\s+/g, ' ')
+  const normalized = rendered.map(normalize)
   function position(target: PageNode) {
-    const text = target.text || target.name
-    const exact = normalized.keys().filter(i => normalized[i] === text).toArray()
-    if (!exact.length) return -1
-    if (exact.length === 1 && !all.some(node => node !== target && !node.children.length && node.text === text)) return exact[0]!
-    // Earlier links can share a line. Count inline occurrences in both the tree and the rendered text.
-    const hasText = (node: PageNode) => !node.children.length && node.text.includes(text)
+    // A picture can repeat a title in its name without printing another copy.
+    const title = target.role === 'heading' ? target.lines : undefined
+    const parts = title?.map(normalize) ?? [target.text || target.name]
+    const text = parts[0]
+    if (!text) return -1
+    const [match, other] = normalized.keys().filter(i => parts.every((part, j) => normalized[i + j] === part)).take(2)
+    if (match === undefined) return -1
+    if (other === undefined && (title || !all.some(node => node !== target && !node.children.length && node.text === text))) return match
+    if (parts.length > 1) return -1
+    // Earlier links can share a line. Count inline text, excluding image descriptions.
+    const hasText = (node: PageNode) => !node.children.length && node.role !== 'img' && node.text.includes(text)
     const labels = all.filter(hasText)
     const places = normalized.keys().filter(i => normalized[i]!.includes(text)).toArray()
     if (places.length !== labels.length) return -1
@@ -171,9 +180,10 @@ function lines(page: Look, heading?: string): Selection {
     return i !== undefined && normalized[i] === text ? i : -1
   }
   const first = position(start)
-  const last = end ? position(end) : page.lines.length
-  if (first < 0 || last <= first) return unread('Could not locate the heading boundaries in the rendered text.')
-  return visible(page.lines.slice(first + 1, last))
+  const after = first + (start.lines?.length ?? 1)
+  const last = end ? position(end) : rendered.length
+  if (first < 0 || last < after) return unread('Could not locate the heading boundaries in the rendered text.')
+  return visible(rendered.slice(after, last))
 }
 
 export function select(reading: Read, source: Look | ReadonlyMap<string, SavedResult>): Selection {

@@ -435,6 +435,86 @@ test('a link in the navigation and a button with the same label do not move a se
   expect(lines('Reviews')).toEqual(value(['0 reviews yet', 'Reviews']))
 })
 
+test('a missing image after a refused form leaves the explanation under its heading readable', async () => {
+  await using app = await site('<form method="post"><button>Join</button></form>',
+    '<main><h1>Wait list closed</h1><p>No seats left.<br>Try tomorrow.</p></main><img src="/times" alt="Ferry">')
+  const { signal } = new AbortController()
+  await using browser = await start(signal)
+  await using client = await person(browser, { address: app.url, proxy: app.url, signal })
+  await client.open('/trips')
+  await act(client, { as, do: 'click', role: 'button', name: 'Join' })
+  const view = await client.look()
+  expect(view.status).toBe(409)
+  expect(view.notLoaded).toContainEqual({ kind: 'response', path: '/times', status: 404 })
+  expect(select({ as, lines: true, in: { heading: 'Wait list closed' } }, view)).toEqual(value(['No seats left.', 'Try tomorrow.']))
+})
+
+test('a chat picture leaves the text of the main part readable when a fixed bar shares the root of the app', async () => {
+  await using app = await site(`<!doctype html><style>body { margin: 0 } header, button { position: fixed; bottom: 0 }</style>
+    <ferry-app><div><header><a href="/trips">Trips</a></header>
+    <main><h1>Harbour</h1><h2>Wait list closed</h2><p>No seats left.</p></main>
+    <button><img src="/times" alt="Open chat"></button></div></ferry-app>`)
+  const { signal } = new AbortController()
+  await using browser = await start(signal)
+  await using client = await person(browser, { address: app.url, proxy: app.url, signal })
+  const view = await client.open('/trips')
+  expect(select({ as, lines: true, in: { heading: 'Wait list closed' } }, view)).toEqual(value(['No seats left.']))
+})
+
+test('image and icon labels can repeat both headings without moving the visible lines between them', async () => {
+  await using app = await site(`<main><h1>Trips</h1><p>Five sailings</p><span aria-hidden="true">Today</span></main>
+    <img alt="Pier" src="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'/%3E">
+    <button aria-label="Trips"><svg aria-hidden="true"></svg></button>
+    <aside><p aria-hidden="true">Map</p><h2>Pier</h2><p>West entrance</p></aside><button>Directions</button>`)
+  const { signal } = new AbortController()
+  await using browser = await start(signal)
+  await using client = await person(browser, { address: app.url, proxy: app.url, signal })
+  const view = await client.open('/trips')
+  expect(view.lines).toEqual(['Trips', 'Five sailings', 'Today', 'Map', 'Pier', 'West entrance', 'Directions'])
+  expect(select({ as, role: 'img', name: 'Pier' }, view)).toEqual(value('Pier'))
+  expect(select({ as, role: 'button', name: 'Trips' }, view)).toEqual(value('Trips'))
+  expect(select({ as, lines: true, in: { heading: 'Trips' } }, view)).toEqual(value(['Five sailings', 'Today']))
+  expect(select({ as, lines: true, in: { heading: 'Pier' } }, view)).toEqual(value(['West entrance']))
+})
+
+test('a picture between two sections in a web component can have the same name as the next heading', async () => {
+  await using app = await site(`<main><trip-list><template shadowrootmode="open">
+    <h2>Departures</h2><p>At noon</p><img alt="Arrivals">
+    <h2>Arrivals</h2><p>At dusk</p><button>Arrivals</button>
+  </template></trip-list></main><button aria-label="Print"></button>`)
+  const { signal } = new AbortController()
+  await using browser = await start(signal)
+  await using client = await person(browser, { address: app.url, proxy: app.url, signal, javaScript: false })
+  const view = await client.open('/trips')
+  expect(select({ as, lines: true, in: { heading: 'Departures' } }, view)).toEqual(value(['At noon']))
+  expect(select({ as, lines: true, in: { heading: 'Arrivals' } }, view)).toEqual(value(['At dusk', 'Arrivals']))
+})
+
+test.each([
+  ['block', '<h2>Next<br>sailing</h2><p>Next sailing</p>'],
+  ['inline-block', '<div><h2 style="display:inline-block; width:100%; margin:0">Next<br>sailing</h2></div><p aria-hidden="true">Next sailing</p>'],
+])('a picture label and a paragraph repeating a split %s heading do not extend the previous section', async (_, title) => {
+  await using app = await site(`<main><h2>Trips</h2><p>More Trips</p><img alt="Trips">
+    ${title}<p>At noon</p></main>`)
+  const { signal } = new AbortController()
+  await using browser = await start(signal)
+  await using client = await person(browser, { address: app.url, proxy: app.url, signal })
+  const view = await client.open('/trips')
+  expect(select({ as, lines: true, in: { heading: 'Trips' } }, view)).toEqual(value(['More Trips']))
+  expect(select({ as, lines: true, in: { heading: 'Next sailing' } }, view)).toEqual(value(['Next sailing', 'At noon']))
+})
+
+test('an inline wrapper cannot turn a later paragraph into the heading', async () => {
+  await using app = await site(`<main><h2>Trips</h2><p>Open</p>See <span><span role="heading" aria-level="2">Dates</span></span>
+    <p>Dates</p><p>Tuesday</p></main><img alt="Map">`)
+  const { signal } = new AbortController()
+  await using browser = await start(signal)
+  await using client = await person(browser, { address: app.url, proxy: app.url, signal })
+  const view = await client.open('/trips')
+  expect(select({ as, lines: true, in: { heading: 'Trips' } }, view)).toMatchObject(incomplete)
+  expect(select({ as, lines: true, in: { heading: 'Dates' } }, view)).toMatchObject(incomplete)
+})
+
 function onWire(selected: Selection) {
   const visit = {
     id: 'test', attempt: { id: 'trip', purpose: 'look' }, build: 'after',

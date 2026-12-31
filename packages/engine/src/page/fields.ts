@@ -52,11 +52,11 @@ export function pageDetails(privateInputs: Element[]) {
     }
   }
   find(document)
+  const parentOf = (node: Element | Text) => node.assignedSlot ?? node.parentElement ?? (node.getRootNode() as ShadowRoot).host
   const range = new Range()
   function textOf(node: Node): string {
     if (node instanceof Text) {
-      const parent = node.assignedSlot ?? node.parentElement ?? (node.getRootNode() as ShadowRoot).host
-      const style = getComputedStyle(parent)
+      const style = getComputedStyle(parentOf(node))
       range.selectNode(node)
       if (style.visibility !== 'visible' || !range.getClientRects().length) return ''
       return style.whiteSpaceCollapse === 'preserve' ? node.data : node.data.replaceAll(/\s+/g, ' ')
@@ -69,13 +69,42 @@ export function pageDetails(privateInputs: Element[]) {
     const text = expand.has(node) ? Array.from((node.shadowRoot ?? node).childNodes, textOf).join('') : node.innerText
     return display === 'contents' || display.startsWith('inline') ? text : '\n' + text + '\n'
   }
-  const text = document.body ? textOf(document.body) : ''
+  const linesOf = (node: Node) => textOf(node).split('\n').filter(line => line.trim())
+  const lines = document.body ? linesOf(document.body) : []
+  function boxOf(node: Element) {
+    const { x, y, width, height } = node.getBoundingClientRect()
+    return [x, y, width, height].map(Math.round).join()
+  }
+  // A section can end at its container even if nothing after it has visible text.
+  const roots = [document, ...components]
+  const seen = new Set<Element>()
+  const sections = new Map<string, string[] | undefined>()
+  for (const root of roots) {
+    for (const heading of root.querySelectorAll('h1, h2, h3, h4, h5, h6, [role~="heading" i]')) {
+      for (let node = heading; node && node !== document.body && !seen.has(node); node = parentOf(node)) {
+        seen.add(node)
+        // Without a role such a wrapper is not in the accessibility tree. It often fills the same box as the main part in it.
+        if (!node.role && /^(div|span)$|-/.test(node.localName)) continue
+        const box = boxOf(node)
+        // An inline heading can share a line with other text, even when it fills an inline wrapper.
+        if (node === heading && getComputedStyle(node).display.startsWith('inline')) {
+          const parent = parentOf(node)
+          if (getComputedStyle(parent).display.startsWith('inline') || boxOf(parent) !== box) continue
+        }
+        const content = linesOf(node)
+        // A card can hold just its title and a badge that takes up no space. Then both share a box, and neither counts.
+        const conflict = sections.has(box) && sections.get(box)?.join('\n') !== content.join('\n')
+        sections.set(box, conflict ? undefined : content)
+      }
+    }
+  }
   const things = 'input, textarea, button, select, img, svg, canvas, video, iframe, [contenteditable]'
   return {
     base: document.baseURI,
+    sections: [...sections],
     privateRoles: privateInputs.flatMap(element => element.getAttribute('role')?.toLowerCase().split(/\s+/) ?? []),
-    text,
-    empty: !text.trim() && ![document, ...components].some(root => Array.from(root.querySelectorAll(things))
+    lines,
+    empty: !lines.length && !roots.some(root => Array.from(root.querySelectorAll(things))
       .some(element => element.checkVisibility({ visibilityProperty: true }))),
   }
 }
