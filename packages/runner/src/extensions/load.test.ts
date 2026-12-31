@@ -79,6 +79,7 @@ test('an extension lists all that it offers with descriptions, and nothing of it
 const part = "{ description: 'Every loan', execute: () => [] }"
 const begin = 'export default function (vostride) {\n'
 const mistakes: Record<string, [code: string, problem: RegExp]> = {
+  arrow: ["// Loans\nconst setup = desk => desk.registerReading('late', " + part + ')', /export default function .* \(arrow\.ts:2\)$/],
   blank: [`${begin}vostride.registerReading('late', { ...${part}, parameters: { ' ': 'Who' } }) }`, /each input of “late”.* \(blank\.ts:2\)$/],
   capital: [`${begin}vostride.registerReading('overdueLoans', ${part}) }`, /^“overdueLoans” is no name for a reading\. .* \(capital\.ts:2\)$/],
   early: [`${begin}const { DATABASE_URL } = process.env }`, /^process\.env\.DATABASE_URL is only there in a handler.* \(early\.ts:2\)$/],
@@ -86,6 +87,13 @@ const mistakes: Record<string, [code: string, problem: RegExp]> = {
   exits: [`${begin}process.exit(4) }`, /exit code 4\. \(exits\.ts:2\)$/],
   field: [`${begin}vostride.registerStep('lend', { ...${part}, params: { reader: 'Who' } }) }`, /has “params”.*description, parameters, execute \(field\.ts:2\)$/],
   forgotten: ["// Loans\nfunction register(api) { api.registerReading('late', " + part + ') }', /export default function .* \(forgotten\.ts:2\)$/],
+  functions: [`import { createServer } from 'node:net'
+import type { ExtensionAPI } from '@vostride/sdk'
+function listen(port: number) { createServer(socket => socket.on('end', () => {})).listen(port) }
+
+function setup(desk: ExtensionAPI) {
+  desk.on('test_start', ({ port }) => listen(port))
+}`, /export default function .* \(functions\.ts:5\)$/],
   helper: ["import { rows } from '../lib/rows'\nexport default () => rows()", /^No loans today: The list is empty \(lib\/rows\.ts:2\)$/],
   host: [`${begin}vostride.registerKey('token', 'A token of the desk', 'A token') }`, /^Give a host such as api\.example\.com .* \(host\.ts:2\)$/],
   input: [`${begin}vostride.registerStep('lend', { ...${part}, parameters: { reader: { type: 'string' } } }) }`, /each input of “lend”.* \(input\.ts:2\)$/],

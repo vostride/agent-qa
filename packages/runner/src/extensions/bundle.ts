@@ -32,6 +32,15 @@ function local(folder: string): Plugin {
   }
 }
 
+// A helper can come first. Look for the function that takes the registration API, or the call itself.
+function registrationLine(source: string) {
+  const call = /\b(\w+)\.(?:register[A-Z]\w*\s*\(|on\s*\(\s*['"](?:test_start|run_end)['"])/.exec(source)
+  const lines = source.slice(0, call?.index).split(/\r\n?|\n/)
+  if (!call) return Math.max(1, lines.findIndex(text => /^\s*(?:async\s+)?function\b/.test(text)) + 1)
+  const line = lines.findLastIndex(text => /^\s*(?:async\s+)?function\s+\w+\s*\(\s*(\w+)/.exec(text)?.[1] === call[1])
+  return line < 0 ? lines.length : line + 1
+}
+
 // One file out of an extension and its helpers, so that it runs without the rest of its folder. Only an extension,
 // which has a folder, keeps the names of its files. An error shows them, and a line of ours would help nobody.
 export async function bundle(file: string, folder?: string) {
@@ -48,10 +57,9 @@ export async function bundle(file: string, folder?: string) {
     // Without an export, esbuild can remove the entire function, including its source map.
     const entry = metafile && Object.values(metafile.outputs)[0]
     if (entry?.entryPoint && !entry.exports.length) {
-      const lines = (await readFile(file, 'utf8')).split(/\r\n?|\n/)
-      const line = lines.findIndex(text => /^\s*(?:async\s+)?function\b/.test(text))
+      const line = registrationLine(await readFile(file, 'utf8'))
       const name = entry.entryPoint.replace(/^extensions\//, '')
-      throw new Error(`It exports no function. Write: export default function (vostride) { … } (${name}:${line < 0 ? 1 : line + 1})`)
+      throw new Error(`It exports no function. Write: export default function (vostride) { … } (${name}:${line})`)
     }
     return outputFiles[0]!.text
   } catch (error) {
