@@ -23,9 +23,14 @@ type Failure =
 
 export type Look = Awaited<ReturnType<typeof readPage>> & {
   path: string
+  documentNumber?: number
   status?: number
   notLoaded: Failure[]
   scriptErrors: string[]
+}
+
+export function pageState({ path, documentNumber, status, empty, scriptErrors, notLoaded }: Look) {
+  return { path, documentNumber, status, empty, scriptErrors, notLoaded }
 }
 
 export async function start(signal: AbortSignal) {
@@ -70,6 +75,7 @@ async function newTab(context: BrowserContext, origin: string, javaScript: boole
   const errors = new Set<string>()
   const failed = (failure: Failure) => failures.set(JSON.stringify(failure), failure)
   let visits = 0
+  let documentNumber = 0
   let failing = false
   let status: number | undefined
   let navigation: { url: string; kind: 'response' | 'refused'; status: number } | undefined
@@ -128,6 +134,8 @@ async function newTab(context: BrowserContext, origin: string, javaScript: boole
     const { kind } = navigation
     status = navigation.status
     navigation = undefined
+    // A fragment change is a visit, but the same document still owns its failed requests.
+    documentNumber++
     failures.clear()
     errors.clear()
     if (status >= 400) failed({ kind, path: pathOf(new URL(frame.url())), status })
@@ -156,7 +164,7 @@ async function newTab(context: BrowserContext, origin: string, javaScript: boole
     settled: async () => {
       if (failing) await page.waitForEvent('framenavigated', frame => frame === page.mainFrame())
     },
-    state: () => ({ status, notLoaded: failures.values().toArray(), scriptErrors: [...errors] }),
+    state: () => ({ documentNumber, status, notLoaded: failures.values().toArray(), scriptErrors: [...errors] }),
   }
 }
 

@@ -91,6 +91,13 @@ test('a new key belongs to one matching row, even when an old row changes to mat
   if ('state' in made) throw new Error('No creation')
   expect(cellFor(next, made, 'Status')).toEqual(value('queued'))
   expect(linkFor(next, made, file)).toMatchObject({ state: 'not there' })
+  const notLoaded: Look['notLoaded'] = [{ kind: 'response', status: 502, path: '/ink' }]
+  expect(cellFor({ ...next, notLoaded }, made, 'Status')).toEqual(value('queued'))
+  expect(cellFor({ ...before, notLoaded }, made, 'Status')).toMatchObject(incomplete)
+  expect(linkFor({ ...next, notLoaded }, made, file)).toMatchObject(incomplete)
+  expect(unkeyed({ ...before, notLoaded }, click)).toMatchObject(incomplete)
+  expect(created({ ...before, notLoaded }, next, click)).toMatchObject(incomplete)
+  expect(created(before, { ...next, notLoaded }, click)).toMatchObject(incomplete)
 
   const middle = job('T8')
   const ready = page([job('T9', 'T8'), middle, job('T7')])

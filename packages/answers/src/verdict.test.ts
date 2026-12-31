@@ -91,6 +91,17 @@ function saved(f: Facts): Run {
   }))
 }
 
+test('an offline background request is reported once, separate from the completed checks', () => {
+  const f = checked()
+  for (const trace of f.attempts) trace.failures = [{
+    id: 'map-' + trace.id, kind: 'response', step: 1, place: '/map?city=Oslo&at=…', status: 502, background: { noRoute: true }, details: 'Unavailable.',
+  }]
+  expect(saved(f)).toMatchObject({
+    answer: 'could not check', cases: [{ answer: 'works' }], oldBugs: [],
+    gaps: [{ reason: 'needs internet', details: expect.stringContaining('at /map ') }],
+  })
+})
+
 test.each([
   ['a regression violates the original promise', 'existing', [original], false, 'broken'],
   ['the same words moved within an edited paragraph', 'existing', [original, moved], true, 'works'],

@@ -97,7 +97,10 @@ export type Exclusion = z.infer<typeof Exclusion>
 const failure = { id: Id, step: index.optional(), details: text, kept: z.array(FileName).optional() }
 export const Failure = z.discriminatedUnion('kind', [
   z.strictObject({ ...failure, kind: z.literal('exit'), exitCode: z.int().optional(), lastLines: z.array(z.string()) }),
-  z.strictObject({ ...failure, kind: z.literal('response'), status: z.int().min(500).max(599), place: text }),
+  z.strictObject({
+    ...failure, kind: z.literal('response'), status: z.int().min(500).max(599), place: text,
+    background: z.strictObject({ noRoute: z.boolean() }).optional(),
+  }),
   z.strictObject({ ...failure, kind: z.literal('empty page'), place: text, scriptErrors: z.array(text).nonempty() }),
   z.strictObject({ ...failure, kind: z.enum(['no response', 'host', 'network', 'worker']), place: text.optional() }),
 ])

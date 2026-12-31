@@ -65,7 +65,7 @@ const loadFailure = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('blocked'), origin: text }),
 ])
 const pageState = z.strictObject({
-  path: AppPath, status: status.optional(), empty: z.boolean().optional(),
+  path: AppPath, documentNumber: z.int().nonnegative().optional(), status: status.optional(), empty: z.boolean().optional(),
   scriptErrors: z.array(text).optional(), notLoaded: z.array(loadFailure).optional(),
 })
 const evidence = { kept, scan: Scan.optional() }

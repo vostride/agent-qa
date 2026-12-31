@@ -136,6 +136,33 @@ export function picture(trial: Trial, check: Check) {
   return name && 'files/' + trace.id + '/' + name
 }
 
+// A container-wide network error alone cannot explain a particular response. Require the
+// same background failure and a blocked connection on both sides of the same comparison.
+export function offlineRequests(attempts: Trace[]) {
+  const responses = attempts.flatMap(trace => (trace.failures ?? []).flatMap(failure =>
+    failure.kind === 'response' && failure.background?.noRoute ? [{ trace, failure }] : []))
+  const groups = Map.groupBy(responses, ({ trace, failure }) =>
+    JSON.stringify([trace.expectation, trace.check, failure.step, failure.place, failure.status]))
+  const shared = new Set<string>()
+  const gaps = new Map<string, Gap>()
+  for (const group of groups.values()) {
+    if (!group.some(r => r.trace.purpose === 'before')) continue
+    const fresh = group.find(r => r.trace.purpose === 'first' || r.trace.purpose === 'again')
+    if (!fresh) continue
+    for (const { failure } of group) shared.add(failure.id)
+    const { status, place } = fresh.failure
+    const [path, query] = place.split('?')
+    // Show a masked timestamp without printing other query values.
+    const address = query && /^[\w.-]+=…$/.test(query) ? `${path}?${query}` : path
+    const details = `Both builds returned HTTP ${status} at ${address} and tried to reach the internet while offline.`
+    gaps.set(status + ' ' + path, {
+      reason: 'needs internet', details, untried: ['The background request'],
+      remedy: 'Provide an offline response for the external service and repeat the case.',
+    })
+  }
+  return { shared, gaps: gaps.values().toArray() }
+}
+
 export function trials(recording: Recording, facts: Facts, seen?: Seen) {
   const checks = new Set(recording.checks.map(c => c.id))
   const readings = new Map(facts.readings.map(r => [r.id, r]))
@@ -148,12 +175,21 @@ export function trials(recording: Recording, facts: Facts, seen?: Seen) {
     .toSorted((a, b) => Number(b.trace.purpose === 'first') - Number(a.trace.purpose === 'first') ||
       (a.trace.id < b.trace.id ? -1 : 1))
   const originals = new Map<string, Reading>()
-  const before = samples.filter(s => s.trace.purpose === 'before').map(s => inspect(s, recording, originals, facts))
+  const { shared } = offlineRequests(samples.map(s => s.trace))
+  function assessSample(sample: Sample) {
+    const { trace } = sample
+    if (!trace.failures?.length) return inspect(sample, recording, originals, facts)
+    // A crash that stopped the attempt takes precedence over an earlier background response.
+    const background = (f: Failure) => Number(f.kind === 'response' && !!f.background)
+    const failures = trace.failures.filter(f => !shared.has(f.id)).toSorted((a, b) => background(a) - background(b))
+    return inspect({ ...sample, trace: { ...trace, failures } }, recording, originals, facts)
+  }
+  const before = samples.filter(s => s.trace.purpose === 'before').map(assessSample)
   for (const t of before) {
     if (t.crash || t.problem || t.absent) continue
     for (const [id, reading] of t.readings) if (reading.state === 'read') originals.getOrInsert(id, reading)
   }
-  const other = samples.filter(s => s.trace.purpose !== 'before').map(s => inspect(s, recording, originals, facts))
+  const other = samples.filter(s => s.trace.purpose !== 'before').map(assessSample)
   return {
     before, fresh: other.filter(t => t.trace.purpose !== 'control'), controls: other.filter(t => t.trace.purpose === 'control'),
     visit: visit?.purpose === 'look' && visit.build === 'after' && (!visit.expectation || visit.expectation === recording.expectation)

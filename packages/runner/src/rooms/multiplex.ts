@@ -4,7 +4,7 @@ type End = {
   stream: Pick<typeof import('node:stream'), 'Duplex'>
   input: Readable
   output: Writable
-  accept?: (connection: Duplex, opened: () => void) => void
+  accept?: (connection: Duplex, opened: () => void, noRoute: (response: string) => void) => void
 }
 
 // Carries many connections over one pair of pipes, as lines such as “7 data 512” with that many bytes behind them.
@@ -56,10 +56,11 @@ export function multiplex({ stream, input, output, accept }: End) {
       const data = rest.subarray(line + 1, end)
       rest = rest.subarray(end)
 
-      if (what === 'open' && accept) accept(add(id), () => send(id, 'open'))
+      if (what === 'open' && accept) accept(add(id), () => send(id, 'open'), response => send(id, 'noRoute', Buffer.from(response)))
       const one = connections.get(id)
       if (!one) continue
       if (what === 'open') one.connection.emit('connect')
+      if (what === 'noRoute') one.connection.emit('noRoute', data.toString())
       if (what === 'data') one.connection.push(data)
       if (what === 'end') one.connection.push(null)
       if (what === 'cut') one.connection.destroy()

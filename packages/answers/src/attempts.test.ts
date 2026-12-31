@@ -552,6 +552,25 @@ test.each([
   }] })
 })
 
+test.each([
+  { place: '/postage', status: 502, step: 1 },
+  { place: '/map?city=Oslo', status: 502, step: 1 },
+  { place: '/map', status: 503, step: 1 },
+  { place: '/map', status: 502, step: 2 },
+])('a shared background error does not hide another at $place ($status, step $step)', other => {
+  const { play, result } = example()
+  const shared = { kind: 'response', background: { noRoute: true }, place: '/map', status: 502, step: 1, details: 'Unavailable.' } as const
+  for (const i of [1, 2]) {
+    play('o' + i, 'before', ['sent'], { failures: [{ ...shared, id: 'old' + i }] })
+    play('n' + i, i === 1 ? 'first' : 'again', ['sent'], {
+      failures: [{ ...shared, id: 'shared' + i }, { ...shared, ...other, id: 'new' + i }],
+    })
+  }
+  expect(result()).toMatchObject({ next: [], cases: [{
+    answer: 'broken', old: false, failed: 2, tried: 2, restsOn: ['new1', 'new2'],
+  }] })
+})
+
 test('an ambiguous label on the original page does not hide two crashes opening it', () => {
   const { play, result } = example({ steps: order.steps.slice(0, 1) })
   for (const i of [1, 2]) {

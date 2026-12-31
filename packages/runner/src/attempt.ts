@@ -41,6 +41,7 @@ export async function openAttempt(options: Options) {
   }
   const readings: Reading[] = []
   const measured = new Map<string, Reading>()
+  const reported = new Set<string>()
   const resources = new AsyncDisposableStack()
   let app: ActiveBuild
   let connections: Awaited<ReturnType<typeof connectPeople>>
@@ -56,7 +57,9 @@ export async function openAttempt(options: Options) {
   }
 
   async function failure(item: Failure) {
-    interrupt(item.kind === 'network' ? 'needs internet' : 'effect unknown', item.details)
+    if (item.kind !== 'response' || !item.background) {
+      interrupt(item.kind === 'network' ? 'needs internet' : 'effect unknown', item.details)
+    }
     ;(trace.failures ??= []).push(item)
     await run.add({ kind: 'failure', attempt: id, failure: item })
   }
@@ -72,8 +75,7 @@ export async function openAttempt(options: Options) {
     // Navigation can throw in a healthy worker when the app exits or stops answering.
     if (error instanceof TalkError && error.code === codes.failed) {
       const place = action && 'path' in action ? action.path : undefined
-      await inspect({ final: true, uncertain: !!action, place })
-      if (trace.failures?.length) return
+      if (await inspect({ final: true, uncertain: !!action, place })) return
     }
     const child = error instanceof TalkError || error instanceof WrongReply
     await failure({
@@ -94,9 +96,28 @@ export async function openAttempt(options: Options) {
     app.beginAction(connections.beginAction())
   }
 
-  async function inspect(evidence: Parameters<typeof diagnose>[2]) {
+  async function inspect(evidence: Parameters<typeof diagnose>[2], tab?: Pick<Read, 'as' | 'tab'>) {
     const issue = await diagnose(app, connections, { step: lastStep(), ...evidence })
-    if (issue) await failure(issue)
+    if (issue) {
+      await failure(issue)
+      return issue
+    }
+    if (!tab || !evidence.after) return
+    // A tab remembers failed requests until the next document, even when read several times.
+    for (const resource of evidence.after.notLoaded ?? []) {
+      if (resource.kind !== 'response' || resource.status < 500) continue
+      const { path, status } = resource
+      // A page can add the time to an address so that no cache answers it.
+      const place = path.replaceAll(/\d{10,}/g, '…')
+      const key = JSON.stringify([tab.as, tab.tab ?? 'main', evidence.after.documentNumber, status, place])
+      if (reported.has(key)) continue
+      reported.add(key)
+      await failure({
+        id: crypto.randomUUID(), step: lastStep(), kept: evidence.kept, kind: 'response',
+        background: { noRoute: connections.missed.has(status + ' ' + path.split('?')[0]) },
+        place, status, details: 'The app returned HTTP ' + status + '.',
+      })
+    }
   }
 
   async function keep(item: { kept?: string[], scan?: Scan }, as: string, number?: number) {
@@ -249,7 +270,7 @@ export async function openAttempt(options: Options) {
       as: action.as, method: action.do === 'request' ? action.method : undefined,
       after: result.after, status: result.status, kept: result.kept,
       place: 'path' in action ? action.path : undefined, uncertain: result.outcome === 'unknown', incomplete: result.outcome !== 'done',
-    })
+    }, action)
     return played
   }
 
@@ -284,7 +305,7 @@ export async function openAttempt(options: Options) {
       const observation: Observation = { id: crypto.randomUUID(), as, tab, step: lastStep(), result }
       ;(trace.looks ??= []).push(observation)
       await run.add({ kind: 'look', attempt: id, look: observation })
-      await inspect({ as, after: result, kept: result.kept })
+      await inspect({ as, after: result, kept: result.kept }, input)
       return observation
     }),
     read: (input: Read, stop?: AbortSignal, check?: Check) => order(stop, async () => {
@@ -317,7 +338,7 @@ export async function openAttempt(options: Options) {
       await inspect({
         as: reading.as, after: reply.after, place: reply.place, kept: reply.kept,
         uncertain: reply.state === 'not read', incomplete: reply.state !== 'read',
-      })
+      }, reading)
       return reply
     }),
     actions: () => plan.actions(),

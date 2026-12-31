@@ -2,7 +2,7 @@ import type { Look, PageNode } from '@vostride/engine/context'
 import { inScope, nodes, noRow, scope } from '@vostride/engine/scope'
 import type { Read, Step } from '@vostride/protocol/cases'
 import { CsvError, parse } from 'csv-parse/sync'
-import { many, missing, pageProblem, placeMissing, read, unread, type Problem, type Selection } from './common.ts'
+import { incomplete, many, missing, pageProblem, partial, placeMissing, read, unread, type Problem, type Selection } from './common.ts'
 
 type Columns = Extract<Read, { column: unknown }>
 type FileRead = Extract<Read, { file: string }>
@@ -78,7 +78,7 @@ function tableRows(node: PageNode) {
   return { headers, rows, problem }
 }
 
-const noTable = placeMissing('No table was found in this part of the page.')
+const noTable = (page: Look) => placeMissing(page, 'No table was found in this part of the page.')
 
 // A role search may span several tables and does not require a particular set of columns.
 export function rowProblem(page: Look, scope: Columns['in'], hasMatch: boolean) {
@@ -93,7 +93,7 @@ export function rowProblem(page: Look, scope: Columns['in'], hasMatch: boolean) 
     // A subsection can supply a match, but can't prove the requested table has loaded.
     if (hasMatch || !heading || node.headings.at(-1) === heading) found = true
   }
-  if (!found) return noTable
+  if (!found) return noTable(page)
 }
 
 function tablesWithKey(page: Look, headings: string[], key: string) {
@@ -119,10 +119,10 @@ function table(page: Look, wanted: string[], mode: 'keys' | 'columns', place?: C
   if (because !== undefined) return { ...many, reason: because }
   // A click can name a parent heading or a row of the table. Creation compares every key in that table.
   const parent = mode === 'keys' && !row ? place?.record : undefined
-  if (parent && !nodes(page.tree).some(inPlace)) return placeMissing(noRow(parent))
+  if (parent && !nodes(page.tree).some(inPlace)) return placeMissing(page, noRow(parent))
   const single = mode === 'columns' && place?.record
   const matches: Table[] = []
-  let reason: Problem = noTable
+  let reason: Problem | undefined
   for (const node of tables) {
     if (node.role !== 'table' || !inScope(node, place?.heading, parent)) continue
     const { headers, rows, problem: rowIssue } = tableRows(node)
@@ -140,12 +140,13 @@ function table(page: Look, wanted: string[], mode: 'keys' | 'columns', place?: C
     matches.push({ node, headers, rows: single ? rows.filter(item => item === row) : rows, selected: row })
   }
   if (matches.length > 1) return single ? unread(noRow(single)) : many
-  return matches[0] ?? reason
+  return matches[0] ?? reason ?? noTable(page)
 }
 
 export function tableColumns(page: Look, reading: Columns): Selection {
   const found = table(page, names(reading), 'columns', reading.in, reading.path)
   if ('state' in found) return found
+  if (!found.rows.length && partial(page)) return incomplete
   return project(found.headers, found.rows.map(row => row.children.map(cell => cell.text)), reading)
 }
 
@@ -173,12 +174,16 @@ function sameHeadings(left: string[], right: string[]) {
 
 // A new row can only be told from the rows that were there before the click.
 export function unkeyed(before: Look, { makes, in: scope }: Click) {
-  const found = makes && keyed(before, makes.key, Object.keys(makes.where), scope)
-  return found && 'state' in found ? found : undefined
+  if (!makes) return
+  if (partial(before)) return incomplete
+  const found = keyed(before, makes.key, Object.keys(makes.where), scope)
+  return 'state' in found ? found : undefined
 }
 
 export function created(before: Look, after: Look, click: Click): Creation | Problem {
   if (!click.makes) return unread('The click did not specify a key.')
+  // Only two complete lists of keys can show that this click added exactly one matching row.
+  if (partial(before) || partial(after)) return incomplete
   const { name, key, where } = click.makes
   const fields = Object.keys(where)
   const old = keyed(before, key, fields, click.in)
@@ -207,7 +212,7 @@ function cell(page: Look, creation: Creation, column: string): PageNode | Proble
   const found = keyed(page, key, [column], source, path)
   if ('state' in found) return found
   const row = found.rows.get(value)
-  return row?.[found.headers.indexOf(column)] ?? missing(key)
+  return row?.[found.headers.indexOf(column)] ?? (partial(page) ? incomplete : missing(key))
 }
 
 export function cellFor(page: Look, creation: Creation, column: string): Selection {
@@ -224,5 +229,5 @@ export function linkFor(page: Look, creation: Creation, reading: FileRead): Page
   if ('state' in found) return found
   const links = nodes(found.children).filter(node => node.role === 'link').toArray()
   if (links.length > 1) return many
-  return links[0] ?? missing(found.record ?? creation.value)
+  return links[0] ?? (partial(page) ? incomplete : missing(found.record ?? creation.value))
 }

@@ -23,6 +23,16 @@ const app = createServer({ keepAliveTimeout: 0 }, async (request, answer) => {
   const { pathname, searchParams } = new URL(request.url, 'http://127.0.0.1')
   if (pathname === '/away') return answer.writeHead(302, { location: searchParams.get('to') }).end()
   if (pathname === '/cancelled') return answer.end(String(cancelled))
+  if (pathname === '/map' || pathname === '/cached') {
+    if (pathname === '/cached' || !requestedMap) {
+      try { await fetch('https://maps.example/') } catch {}
+    }
+    if (pathname === '/map') {
+      requestedMap = true
+      return answer.writeHead(502).end()
+    }
+  }
+  if (pathname === '/unavailable') return answer.writeHead(503).end()
   if (pathname === '/cut') return answer.write('No', () => request.socket.resetAndDestroy())
   if (pathname === '/heard') return answer.end(heard)
   if (pathname === '/news') return answer.write('hello')
@@ -39,6 +49,7 @@ const app = createServer({ keepAliveTimeout: 0 }, async (request, answer) => {
   answer.end('Notes of ' + process.env.BUILD)
 })
 let heard = ''
+let requestedMap = false
 app.on('upgrade', ({ url }, socket, head) => {
   socket.write('HTTP/1.1 101 Switching Protocols\\r\\nConnection: Upgrade\\r\\nUpgrade: notes\\r\\n\\r\\nhello' + head)
   if (url === '/listen') return socket.on('data', (data) => (heard += data)).end()
@@ -119,6 +130,22 @@ test('nobody can connect any more when the run ends while the proxies start', as
 })
 
 describe.concurrent('people in their browsers', () => {
+  test('a lookup that fails during a request explains its error, also once the app answers from memory', async () => {
+    await using app = await open('old')
+    await using people = await connectPeople({ id: app.id, address: app.address, people: ['Ada'], signal })
+    const ada = browser(people.proxies.Ada!)
+    await ada.read('/cached')
+    await ada.read('/unavailable')
+    expect(people.missed).toEqual(new Set())
+    await ada.read('/map?city=Oslo')
+    expect(people.missed).toEqual(new Set(['502 /map']))
+    // From now on the app gives the same answer without another lookup.
+    await ada.read('/map?city=Rome')
+    expect(people.missed).toEqual(new Set(['502 /map']))
+    await people.disconnect()
+    expect(people.missed).toEqual(new Set())
+  })
+
   test('reach their own app, although all apps have the same address', async () => {
     await using old = await open('old')
     await using changed = await open('new')

@@ -13,7 +13,8 @@ const site = (changed: boolean) => String.raw`
 import { createServer } from 'node:http'
 const changed = ${changed}
 let packed = false
-createServer((request, reply) => {
+let forecast
+createServer(async (request, reply) => {
   const path = request.url
   if (path === '/pack') packed = true
   if (path === '/send?by=rush' || path === '/send?by=cycle') process.exit(1)
@@ -26,6 +27,21 @@ createServer((request, reply) => {
   if (path === '/rate' && changed) return reply.writeHead(503).end('Offline')
   if (path === '/total') return reply.end('0')
   if (path === '/delivery') return reply.end(JSON.stringify(changed ? 'Pickup' : 'Courier'))
+  if (path.startsWith('/weather')) {
+    if (request.headers.referer?.endsWith('/station')) return reply.writeHead(changed ? 502 : 200).end()
+    try {
+      // It asks only once and remembers the answer, also when there was none.
+      await (forecast ??= fetch('https://forecast.example/today'))
+    } catch (error) {
+      if (changed) console.error(error.cause.code)
+      return reply.writeHead(502).end()
+    }
+  }
+  if (path === '/depot' || path === '/station') {
+    reply.setHeader('Content-Type', 'text/html')
+    return reply.end('<h1>Depot</h1><dl><dt>Delivery</dt><dd>' + (changed ? 'Pickup' : 'Courier') + '</dd></dl>' +
+      '<script>const ask = () => fetch("/weather?at=" + Date.now()).then(r => r.json()).catch(() => {}); ask(); setTimeout(ask, 20)</script>')
+  }
 
   const cover = changed && path === '/locked' ? '<aside style="position:fixed;inset:0">Closed</aside>' : ''
   const fade = path === '/covered' || changed && path === '/copies' ? ' onclick="this.style.color=\'#bbb\'"' : ''
@@ -238,6 +254,60 @@ test('a 409 can be right, an inherited failure is old and a repeated 503 is a ne
   ])
   expect(report).toContain('/rate answered with status 503')
   expect(lines.filter(line => line.includes('Broken so far'))).toHaveLength(1)
+})
+
+test('an offline background request leaves the page and the next API response available for comparison', async () => {
+  await using app = await parcels()
+  const message = promises.delivery
+  const delivery = example('delivery', {
+    ifBroken: 'The delivery method changed',
+    steps: [open('/depot'), open('/depot'), { as, do: 'request', method: 'GET', path: '/total', result: 'items' }],
+    // Following a fragment in this document does not make a second request for the weather.
+    readings: { method: { as, path: '/depot#delivery', term: 'Delivery' }, items: { as, result: 'items', field: 'body' } },
+    checks: [{ id: 'method', reading: 'method', equals: 'Courier' }, { id: 'items', reading: 'items', equals: '0' }],
+  })
+  delivery.expectation.sources = [{ from: 'message', words: message }]
+  const cases = [delivery]
+  const same = await app.check({ message, cases, after: 'old' })
+  expect(same.run.answer).toBe('could not check')
+  expect(same.run.gaps).toContainEqual(expect.objectContaining({ reason: 'needs internet', details: expect.stringContaining('/weather') }))
+  expect(same.report).toContain('/weather?at=…')
+  expect(same.run.oldBugs).toEqual([])
+  expect(same.run.cases).toMatchObject([{ check: 'items', answer: 'works' }, { check: 'method', answer: 'works' }])
+  expect(same.run.attempts[0]!.steps[0]!.result.after?.notLoaded).toContainEqual({
+    kind: 'response', path: expect.stringMatching(/^\/weather\?at=\d{13}$/), status: 502,
+  })
+  // Once for each document, although each request has another time in its address and only the first one looked outside.
+  const failed = { place: '/weather?at=…', status: 502, background: { noRoute: true } }
+  for (const attempt of same.run.attempts) expect(attempt.failures).toMatchObject([{ ...failed, step: 1 }, { ...failed, step: 2 }])
+  expect(same.lines.join('\n')).not.toContain('Broken so far')
+
+  const changed = await app.check({ message, cases })
+  expect(changed.run.answer).toBe('broken')
+  expect(changed.run.gaps.filter(g => g.reason === 'needs internet')).toHaveLength(1)
+  expect(changed.run.cases).toMatchObject([
+    { check: 'items', answer: 'works' }, { check: 'method', answer: 'broken', failed: 2, tried: 2 },
+  ])
+  expect(changed.report).toContain('Found      "Pickup"')
+})
+
+test('a wait that opens a second page keeps a new failure at the same background URL', async () => {
+  await using app = await parcels()
+  const status = { as, role: 'heading' }
+  const delivery = example('delivery', {
+    ifBroken: 'The depot is missing', steps: [
+      open('/depot'), { as, do: 'wait', reading: { ...status, path: '/station' }, is: 'Depot' },
+    ],
+    readings: { status }, checks: [{ id: 'status', reading: 'status', equals: 'Depot' }],
+  })
+  const { run } = await app.check({ cases: [delivery] })
+  expect(run.answer).toBe('broken')
+  expect(run.cases).toMatchObject([{ answer: 'broken', failed: 2, tried: 2, old: false }])
+  for (const attempt of run.attempts.filter(a => a.build === 'after')) {
+    // The app tried to look outside before, but only the comparison shows that this page worked on the old build.
+    const failed = { place: '/weather?at=…', status: 502, background: { noRoute: true } }
+    expect(attempt.failures).toMatchObject([{ ...failed, step: 1 }, { ...failed, step: 2 }])
+  }
 })
 
 test('a covered action stops there, while an absent download is a repeatable failed check', async () => {

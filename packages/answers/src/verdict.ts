@@ -3,6 +3,7 @@ import { knownFailure } from '@vostride/protocol/facts'
 import type {
   Accessibility, Case, Failure, Gap, Progress, Reading, Run, SavedExpectation, Scan, SecondLook, Violation,
 } from '@vostride/protocol/facts'
+import { offlineRequests } from './attempts/trials.ts'
 
 export type Facts = Pick<Run,
   'startup' | 'stop' | 'expectations' | 'recordings' | 'attempts' | 'readings' | 'cases' | 'validations' |
@@ -213,6 +214,7 @@ export function decide(facts: Facts): Verdict {
   })
   const required = new Set(active.filter(e => !optional(e)).map(e => e.id))
   const gaps = facts.gaps.filter(g => !g.expectation || required.has(g.expectation))
+  gaps.push(...offlineRequests(facts.attempts.filter(t => t.expectation && required.has(t.expectation))).gaps)
   const promises: SavedExpectation[] = []
   const introduced = facts.introduced.toSorted((a, b) => order(a.scan, b.scan) || a.violation - b.violation)
   const errors = facts.accessibility === 'error' ? introduced : []

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { scan } from '@vostride/engine/accessibility'
 import { act, clickable, file } from '@vostride/engine/actions'
-import { person, tabFor, type Look, type Person } from '@vostride/engine/context'
+import { pageState, person, tabFor, type Look, type Person } from '@vostride/engine/context'
 import type { Read, Step } from '@vostride/protocol/cases'
 import type { Begin, LookParams, LookResult, Reading, ReadParams, StepReply, StepResult } from '@vostride/protocol/worker'
 import { cellFor, columns, created, linkFor, select, targets, unkeyed, type Creation, type SavedResult, type Selection } from './readings.ts'
@@ -19,10 +19,6 @@ type Observation = {
   interrupted?: StepResult
   place: string
   record: string
-}
-
-function pageState({ path, status, empty, scriptErrors, notLoaded }: Look) {
-  return { path, status, empty, scriptErrors, notLoaded }
 }
 
 function failed(after: NonNullable<StepResult['after']>) {

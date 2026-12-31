@@ -2,7 +2,7 @@ import type { Look, PageNode } from '@vostride/engine/context'
 import { inScope, nodes, noRow, scope } from '@vostride/engine/scope'
 import { parseData, type Read } from '@vostride/protocol/cases'
 import type { StepResult } from '@vostride/protocol/worker'
-import { many, missing, pageProblem, placeMissing, read, refused, unread, type Problem, type Selection } from './readings/common.ts'
+import { incomplete, many, missing, pageProblem, partial, placeMissing, read, refused, unread, type Problem, type Selection } from './readings/common.ts'
 import { rowProblem, tableColumns } from './readings/rows.ts'
 
 export type { Selection } from './readings/common.ts'
@@ -55,6 +55,7 @@ function fromResult(reading: Result, saved?: SavedResult): Selection {
 const entries = new Set(['listitem', 'row', 'article', 'treeitem'])
 
 function absent(page: Look, reading: Role | Term, row?: PageNode): Problem {
+  if (partial(page)) return incomplete
   const { heading, record } = reading.in ?? {}
   if (!reading.in) return missing()
   if (row) return missing(record)
@@ -62,14 +63,14 @@ function absent(page: Look, reading: Role | Term, row?: PageNode): Problem {
   const entry = 'role' in reading && entries.has(reading.role)
   if (heading) {
     const anchors = all.filter(node => node.role === 'heading' && node.name === heading)
-    if (!anchors.length) return placeMissing('The requested heading was not found.')
+    if (!anchors.length) return placeMissing(page, 'The requested heading was not found.')
     if (record && anchors.some(node => node.headings.includes(record))) return missing(record)
     if (anchors.length > 1 && (!record || entry)) return many
   }
   // An entry is itself the target. A control inside an entry requires that entry to be present.
   if (entry) return missing(heading)
   if (record && !all.some(node => inScope(node, heading, record, true))) {
-    return placeMissing(noRow(record))
+    return placeMissing(page, noRow(record))
   }
   return missing(record ?? heading)
 }
@@ -128,10 +129,10 @@ function term(page: Look, reading: Term, below = false): Selection {
 }
 
 function lines(page: Look, heading?: string): Selection {
-  if (!heading) return read(page.lines)
+  if (!heading) return !page.lines.length && partial(page) ? incomplete : read(page.lines)
   const all = nodes(page.tree).toArray()
   const anchors = all.filter(node => node.role === 'heading' && node.name === heading)
-  if (!anchors.length) return placeMissing('The requested heading was not found.')
+  if (!anchors.length) return placeMissing(page, 'The requested heading was not found.')
   if (anchors.length > 1) return many
   const start = anchors[0]!
   const end = all.slice(all.indexOf(start) + 1).find(node => !node.headings.includes(heading)
@@ -155,6 +156,7 @@ function lines(page: Look, heading?: string): Selection {
   const first = position(start)
   const last = end ? position(end) : page.lines.length
   if (first < 0 || last <= first) return unread('Could not locate the heading boundaries in the rendered text.')
+  if (last === first + 1 && partial(page)) return incomplete
   return read(page.lines.slice(first + 1, last))
 }
 

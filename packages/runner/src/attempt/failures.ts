@@ -45,9 +45,7 @@ export async function diagnose(app: App, people: People, evidence: Evidence): Pr
   const host = new URL(app.address).host
   const blocked = missing.some(f => f.kind === 'blocked') || refused.some(f => f.address !== host)
   const unreachable = missing.some(f => f.kind === 'request') || refused.some(f => f.address === host)
-  const failed = missing.find(f => f.kind === 'response' && f.status >= 500)
-  const resource = failed?.kind === 'response' ? failed : undefined
-  const response = [evidence, after, resource].find(item => item?.status && item.status >= 500)
+  const response = [evidence, after].find(item => item?.status && item.status >= 500)
   const status = response?.status
   const blank = after?.empty && after.scriptErrors?.length ? after.scriptErrors : undefined
   const probe = !status && !blank && (unreachable || !!uncertain)

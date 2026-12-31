@@ -10,12 +10,39 @@ import { statusIn, watch, type Exchange } from './requests.ts'
 
 // One process in the container for all connections. One for each would take 11 MB of the memory that the app has,
 // and a single page opens up to six
-const relay = (port: string) => `
+const relay = (port: string) => String.raw`
   const { connect } = require('node:net')
+  const { readFileSync, existsSync } = require('node:fs')
   const stream = require('node:stream')
   const multiplex = ${multiplex}
-  multiplex({ stream, input: process.stdin, output: process.stdout, accept(connection, opened) {
+  // With --network none, a lookup or external connection can fail without a log line.
+  // Count only misses while this request is in flight. A closed local port doesn't count.
+  function misses() {
+    try {
+      const [names, values] = readFileSync('/proc/net/snmp', 'utf8').split('\n')
+      const v4 = values.split(/\s+/)[names.split(/\s+/).indexOf('OutNoRoutes')]
+      const v6 = existsSync('/proc/net/snmp6') && /^Ip6OutNoRoutes\s+(\d+)/m.exec(readFileSync('/proc/net/snmp6', 'utf8'))
+      return Number(v4) + Number(v6 ? v6[1] : 0)
+    } catch {
+      // A missing counter must never interrupt the connection.
+      return NaN
+    }
+  }
+  multiplex({ stream, input: process.stdin, output: process.stdout, accept(connection, opened, noRoute) {
     const app = connect({ host: '127.0.0.1', port: ${port}, allowHalfOpen: true, noDelay: true }, opened)
+    let request
+    connection.on('data', bytes => {
+      if (request) return
+      const [, path] = /^[A-Z]+ ([^\s?]+)\S* HTTP\/1\.1\r\n/.exec(bytes.toString('latin1', 0, 16384)) || []
+      if (path) request = { path, before: misses() }
+    })
+    app.on('data', bytes => {
+      if (!request) return
+      const [, status] = /^HTTP\/1\.[01] (101|[2-5]\d\d)\b/m.exec(bytes.toString('latin1', 0, 16384)) || []
+      if (!status) return
+      if (status >= 500 && misses() > request.before) noRoute(status + ' ' + request.path)
+      request = undefined
+    })
     stream.pipeline(app, connection, app, () => {})
   } })
   process.stdin.on('end', () => process.exit())`
@@ -84,6 +111,8 @@ export type People = Awaited<ReturnType<typeof connectPeople>>
 export async function connectPeople({ id, address, people, signal }: Options) {
   const { host, port } = new URL(address)
   const refused: Refused[] = []
+  // An app can remember that a lookup failed. Then everybody gets the same answer without another one, whatever the query.
+  const missed = new Set<string>()
   const exchanges = new Set<Exchange>()
   const servers = new Map<string, Server>()
   const sockets = new Set<Socket>()
@@ -104,6 +133,7 @@ export async function connectPeople({ id, address, people, signal }: Options) {
       const connection = await reach(wanted)
       if (typeof connection !== 'string') {
         answer(0)
+        connection.on('noRoute', (response: string) => missed.add(response))
         watch(person, socket, connection, exchanges)
         stream.pipeline(socket, connection, socket, () => {})
       } else if (!socket.destroyed) {
@@ -123,6 +153,7 @@ export async function connectPeople({ id, address, people, signal }: Options) {
     tunnel = undefined
     for (const socket of sockets) socket.destroy()
     await old?.close()
+    missed.clear()
     exchanges.clear()
   }
 
@@ -211,5 +242,5 @@ export async function connectPeople({ id, address, people, signal }: Options) {
     throw error
   }
   const proxies = Object.fromEntries(servers.entries().map(([person, server]) => [person, `socks5://127.0.0.1:${(server.address() as AddressInfo).port}`]))
-  return { proxies, refused, exchanges, beginAction, shutOut, askAgain, disconnect, switchTo, close, [Symbol.asyncDispose]: close }
+  return { proxies, refused, missed, exchanges, beginAction, shutOut, askAgain, disconnect, switchTo, close, [Symbol.asyncDispose]: close }
 }

@@ -3,7 +3,7 @@ import type { Step } from '@vostride/protocol/cases'
 import type { StepReply, StepResult } from '@vostride/protocol/worker'
 import type { Dialog, Download, ElementHandle, Page } from 'playwright-core'
 import { activity, isWrite } from './activity.ts'
-import { tabFor, type Look, type PageNode, type Person } from './context.ts'
+import { pageState, tabFor, type Look, type PageNode, type Person } from './context.ts'
 import { all, control, covered } from './controls.ts'
 import { boxes } from './look.ts'
 import { focused, scrollPage, scrollPosition, watchForm } from './page/input.ts'
@@ -191,8 +191,7 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
   else if (tab.popups() !== popups) result.observed = 'A new tab opened.'
   else if (seen.download) result.observed = 'A download started.'
   if (view) {
-    const { path, status, empty, scriptErrors, notLoaded } = view
-    result.after = { path, status, empty, scriptErrors, notLoaded }
+    result.after = pageState(view)
     result.changed = loaded || before?.text !== view.text
   }
   if (optionKeys) result.optionKeys = optionKeys

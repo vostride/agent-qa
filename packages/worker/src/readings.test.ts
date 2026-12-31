@@ -190,6 +190,11 @@ test('visible table contents without readable rows never look like an empty list
   }
   expect(select({ ...row, in: { heading: 'Night' } }, view)).toEqual({ state: 'not there', anchor: 'Night' })
   expect(select({ ...row, in: { heading: 'Night' }, all: true }, view)).toEqual(value([]))
+  const partial: Look = { ...view, notLoaded: [{ kind: 'response', path: '/delays', status: 502 }] }
+  const seats = { as, column: 'Seats' }
+  expect(select({ ...seats, in: { heading: 'Night' } }, partial)).toMatchObject(incomplete)
+  expect(select({ ...seats, in: { heading: 'Bookings', record: 'Pier' } }, partial)).toMatchObject(incomplete)
+  expect(select({ ...seats, in: { heading: 'Bookings', record: 'Beach' } }, partial)).toEqual(value('8'))
   const bookings = (record: string) => select({ ...row, in: { heading: 'Bookings', record }, all: true }, view)
   expect(bookings('East')).toMatchObject(incomplete)
   expect(select({ ...row, in: { heading: 'Bookings', record: 'East' } }, view)).toMatchObject(incomplete)
@@ -258,6 +263,21 @@ test('a named empty result is visible in the lines even when the table is missin
       expect(select(reading, refused)).toEqual({ state: 'not there', reason: 'The page answered with HTTP 404.' })
     }
   }
+})
+
+test('a failed background response allows visible text but cannot establish absence', () => {
+  const partial: Look = { ...page, notLoaded: [{ kind: 'response', path: '/routes', status: 502 }] }
+  const scope = { as, in: { heading: 'Tours' } }
+  const target = { ...scope, role: 'button', name: 'Join' }
+  expect(select({ ...scope, lines: true }, partial)).toEqual(value(['0 trips available']))
+  expect(select({ ...scope, role: 'paragraph' }, partial)).toEqual(value('0 trips available'))
+  expect(select(target, partial)).toMatchObject(incomplete)
+  expect(select({ ...target, all: true }, partial)).toMatchObject(incomplete)
+  expect(select({ ...scope, term: 'Price' }, partial)).toMatchObject(incomplete)
+  expect(select({ ...scope, lines: true }, { ...partial, status: 502 })).toMatchObject(incomplete)
+  // A control needs a complete page to tell whether skipping a click removed a section.
+  expect(select({ ...scope, column: 'Time' }, partial)).not.toHaveProperty('placeMissing')
+  expect(select({ as, in: { heading: 'Cruises' }, lines: true }, partial)).not.toHaveProperty('placeMissing')
 })
 
 test('duplicate or incomplete terms and headings cannot supply a single value', () => {
