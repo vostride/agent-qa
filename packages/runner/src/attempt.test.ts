@@ -29,6 +29,8 @@ mkdirSync(data, { recursive: true })
 if (!existsSync(file)) writeFileSync(file, edition)
 if (edition === 'after' && readFileSync(file, 'utf8') === 'Pending') { console.error('Sale still pending'); process.exit(3) }
 let answering = true
+let explained = false
+let closed = false
 createServer((request, response) => {
   const { url, socket } = request
   const buyer = request.headers.cookie ?? 'guest'
@@ -42,12 +44,53 @@ createServer((request, response) => {
   if (url === '/rates') { console.error('ENOTFOUND'); return response.end('Cached rate') }
   if (url === '/reserve') process.once('SIGTERM', () => { console.error('Reservation lost'); process.exit(4) })
   if (url === '/offline') { console.error('ENOTFOUND'); return response.writeHead(503).end('Rate unavailable') }
+  if (url === '/slow-rates') {
+    const timer = setTimeout(() => { console.error('ENOTFOUND'); response.end('Cached rate') }, 700)
+    return response.on('close', () => clearTimeout(timer))
+  }
+  if (url === '/late-rates') return setTimeout(() => { console.error('ENOTFOUND'); response.end('Cached rate') }, 1500)
+  if (url === '/cached') {
+    console.error('ENOTFOUND')
+    return setTimeout(() => response.end('Cached rate'), 650)
+  }
+  if (url === '/busy') {
+    console.error('ENOTFOUND')
+    return setTimeout(() => response.end('Cached rate'), 300)
+  }
+  if (url === '/refresh') {
+    response.end('Cached rate')
+    return setTimeout(() => console.error('ENOTFOUND'), 20)
+  }
+  if (url === '/feed') {
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    const timer = setInterval(() => { console.error('ENOTFOUND'); response.write('data: Cached rate\\n\\n') }, 100)
+    return response.on('close', () => clearInterval(timer))
+  }
+  if (url === '/closed' || url === '/quote') {
+    if (request.headers['sec-fetch-dest'] === 'empty') {
+      if (closed && url === '/closed') console.error('ENOTFOUND')
+      return response.writeHead(closed ? 503 : 200).end('Checking')
+    }
+    closed = true
+    if (url === '/quote') console.error('ENOTFOUND')
+    return request.resume().on('end', () => setTimeout(() => response.writeHead(503).end('Out of order'), 350))
+  }
+  if (url === '/paused') {
+    if (!explained) console.error('ENOTFOUND')
+    explained = true
+    return setTimeout(() => response.writeHead(503).end('Rate unavailable'), 350)
+  }
   if (url === '/down') answering = false
   if (!answering || url === '/cut') return socket.destroy()
   if (url === '/fail') return response.writeHead(503).end('Out of order')
   response.setHeader('Content-Type', 'text/html')
   if (url === '/blank') return response.end('<script>throw Error()</script>')
-  if (url === '/live') return response.end('<p>Sales</p><script>setInterval(() => fetch("/stock").catch(() => {}), 100)</script>')
+  if (url === '/live/feed') return response.end('<p>Sales</p><script>new EventSource("/feed")</script>')
+  if (url === '/live/cached') return response.end('<p>Sales</p><script>fetch("/cached"); fetch("/cached")</script>')
+  if (url.startsWith('/live')) {
+    const polls = JSON.stringify((url.slice('/live'.length) || '/stock').split('+'))
+    return response.end('<p>Sales</p><script>setInterval(() => ' + polls + '.map(path => fetch(path).catch(() => {})), 100)</script>')
+  }
   if (url === '/external') return response.end('<script src="https://assets.invalid/file.js"></script><script>throw Error()</script>')
   response.end('<p>' + edition + ' ' + buyer + '</p><script>document.querySelector("p").textContent = "Changed"</script>')
 }).listen(8080, '127.0.0.1', () => console.log('Shop open'))`
@@ -259,6 +302,72 @@ test('a network warning on a successful request does not explain a later server 
   expect(restart.trace.stop).toMatchObject({
     cause: 'app', stage: 'data', exitCode: 4, lastLines: expect.arrayContaining(['ENOTFOUND', 'Reservation lost']),
   })
+})
+
+test('a network warning of a background request does not explain a 503 that comes at the same time', async () => {
+  await using shared = await setup()
+  const beside = (poll: string, step: Step) => play({ ...shared, ...first, recording: check([{ ...open, path: '/live' + poll }, step]) })
+  const visit = (path: string) => ({ ...open, path, tab: 'second' })
+  const [page, order, stream, offline, paused] = await Promise.all([
+    beside('/rates', visit('/closed')),
+    beside('/slow-rates', { as: 'Quinn', do: 'request', method: 'POST', path: '/closed', body: { seat: '7' } }),
+    beside('/feed', visit('/closed')),
+    beside('/rates', visit('/offline')),
+    beside('', visit('/paused')),
+  ])
+  for (const { trace } of [page, order, stream]) {
+    expect(trace.failures).toMatchObject([{ kind: 'response', step: 2, status: 503, place: '/closed' }])
+  }
+  for (const { trace } of [offline, paused]) expect(trace.failures).toMatchObject([{ kind: 'network', step: 2 }])
+})
+
+test('the failed request and the poll can each log a network warning, even at the same path', async () => {
+  await using shared = await setup()
+  const run = (start: Step, step: Step) => play({ ...shared, ...first, recording: check([start, step]) })
+  const paused = { ...open, path: '/paused', tab: 'second' }
+  const results = await Promise.all([
+    run({ ...open, as: 'Ria', path: '/rates' }, paused),
+    run({ ...open, path: '/live/cached' }, paused),
+    run({ ...open, path: '/live/quote' }, { as: 'Quinn', do: 'request', method: 'POST', path: '/quote' }),
+    run({ ...open, path: '/live/closed' }, { ...open, path: '/closed', tab: 'second' }),
+    run({ ...open, path: '/live/closed' }, { as: 'Quinn', do: 'request', method: 'POST', path: '/closed' }),
+  ])
+  expect(results.map(({ trace }) => trace.failures)).toMatchObject([
+    [{ kind: 'network', step: 2, place: '/paused' }],
+    [{ kind: 'network', step: 2, place: '/paused' }],
+    [{ kind: 'network', step: 2, place: '/quote' }],
+    [{ kind: 'response', step: 2, place: '/closed', status: 503 }],
+    [{ kind: 'response', step: 2, place: '/closed', status: 503 }],
+  ])
+})
+
+test('a network warning stays with its request when that was cut off or began before the failing step', { timeout: 120_000 }, async () => {
+  await using shared = await setup()
+  const run = (...steps: Step[]) => play({ ...shared, ...first, recording: check(steps) })
+  const both = [{ ...open, path: '/live/rates+/slow-rates' }, { ...open, tab: 'third' }] as const
+  const results = await Promise.all([
+    run({ ...open, path: '/live/busy' }, { ...open, path: '/closed' }),
+    run(request('/refresh'), request('/closed')),
+    run(...both, { ...open, path: '/closed', tab: 'second' }),
+    run(...both, { ...open, path: '/paused', tab: 'second' }),
+    run(both[0], { ...open, path: '/paused' }),
+  ])
+  expect(results.map(({ trace }) => trace.failures)).toMatchObject([
+    [{ kind: 'response', step: 2, place: '/closed', status: 503 }],
+    [{ kind: 'response', step: 2, place: '/closed', status: 503 }],
+    [{ kind: 'response', step: 3, place: '/closed', status: 503 }],
+    [{ kind: 'network', step: 3, place: '/paused' }],
+    [{ kind: 'network', step: 2, place: '/paused' }],
+  ])
+})
+
+test('a poll that the app finishes after its page was left does not change the reason for a 503', { timeout: 120_000 }, async () => {
+  await using shared = await setup()
+  const leave = (path: string) =>
+    play({ ...shared, ...first, recording: check([{ ...open, path: '/live/rates+/late-rates' }, { ...open, path }]) })
+  const [closed, paused] = await Promise.all([leave('/closed'), leave('/paused')])
+  expect(closed.trace.failures).toMatchObject([{ kind: 'response', step: 2, place: '/closed', status: 503 }])
+  expect(paused.trace.failures).toMatchObject([{ kind: 'network', step: 2, place: '/paused' }])
 })
 
 test('a polling tab can stay open across an update while another person reads the new build', async () => {

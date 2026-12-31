@@ -2,6 +2,8 @@
 export type Clock = { elapsedMs(): number; signal: AbortSignal }
 const limit = 10 * 60_000
 
+export const elapsedMs = () => performance.now()
+
 export function secondsLeft(clock: Clock) {
   return Math.max(0, (limit - clock.elapsedMs()) / 1000)
 }
@@ -12,6 +14,6 @@ export function interruption(signal: AbortSignal): 'stopped' | 'out of time' | u
 
 // Counted from the start of the process, so that loading the code is part of the ten minutes
 export function startClock(stop: AbortSignal): Clock {
-  const left = Math.max(0, Math.round(limit - performance.now()))
-  return { elapsedMs: () => Math.round(performance.now()), signal: AbortSignal.any([stop, AbortSignal.timeout(left)]) }
+  const left = Math.max(0, Math.round(limit - elapsedMs()))
+  return { elapsedMs: () => Math.round(elapsedMs()), signal: AbortSignal.any([stop, AbortSignal.timeout(left)]) }
 }

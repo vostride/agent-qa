@@ -1,8 +1,11 @@
+import type { Cause } from '@vostride/protocol/base'
 import type { Failure, StepResult } from '@vostride/protocol/facts'
 import type { App } from '../rooms/launch.ts'
-import type { Refused } from '../rooms/proxy.ts'
+import type { People } from '../rooms/proxy.ts'
 
 type Evidence = {
+  as?: string
+  method?: string
   step?: number
   kept?: string[]
   place?: string
@@ -13,8 +16,31 @@ type Evidence = {
   final?: boolean
 }
 
-export async function diagnose(app: App, refused: Refused[], evidence: Evidence): Promise<Failure | undefined> {
+// All requests that run at the same time write into one log. So the failed one is sent again alone, and then the others.
+// If it fails again without such a line and the others bring the line back, it was theirs and explains nothing.
+// Only for an attempt that has failed: its actions happen twice, and nobody can use the app any more
+async function printedByOthers(app: App, people: People, path: string, status: number, cause: Cause, { as, method }: Evidence) {
+  const { pathname, search } = new URL(path, app.address)
+  const all = [...people.exchanges]
+  const matches = all.filter(e => e.as === as && e.path === pathname + search && e.status === status && (!method || e.method === method))
+  // Chromium marks navigations as documents. Its background fetches have a destination too, unlike the API client.
+  const [failed, another] = matches.length > 1 ? matches.filter(e => e.destination === (method ? undefined : 'document')) : matches
+  if (!failed || another || all.length === 1) return false
+  await people.shutOut()
+  // A server can report a failed lookup only once, even if later requests still return 503.
+  const warnings = app.warnings(cause)
+  app.beginAction()
+  const [alone] = await people.askAgain([failed], 15)
+  if (alone !== status || (await app.health(false)).cause !== 'app') return false
+  app.beginAction()
+  const explained = () => app.warnings(cause) >= warnings
+  await people.askAgain(all.filter(e => e !== failed), 5, explained)
+  return (await app.health(false)).cause === cause && explained()
+}
+
+export async function diagnose(app: App, people: People, evidence: Evidence): Promise<Failure | undefined> {
   const { after, step, kept, uncertain } = evidence
+  const refused = people.refused.splice(0)
   const missing = after?.notLoaded ?? []
   const host = new URL(app.address).host
   const blocked = missing.some(f => f.kind === 'blocked') || refused.some(f => f.address !== host)
@@ -32,9 +58,11 @@ export async function diagnose(app: App, refused: Refused[], evidence: Evidence)
   const place = response && 'path' in response ? response.path : evidence.place ?? after?.path ?? '/'
   const lost = probe && !info.status
   const serverError = status ?? (info.status && info.status >= 500 ? info.status : undefined)
+  let { cause } = info
+  if (status && info.exitCode === undefined && cause !== 'app' && await printedByOthers(app, people, place, status, cause, evidence)) cause = 'app'
   if (info.exitCode !== undefined || lost || serverError || blank) {
-    if (info.cause === 'network') return { ...where, kind: 'network', place, details: 'The app could not reach a network dependency.' }
-    if (info.cause !== 'app') return { ...where, kind: 'host', place, details: 'The app could not run (' + info.cause + ').' }
+    if (cause === 'network') return { ...where, kind: 'network', place, details: 'The app could not reach a network dependency.' }
+    if (cause !== 'app') return { ...where, kind: 'host', place, details: 'The app could not run (' + cause + ').' }
     if (info.exitCode !== undefined) {
       return { ...where, kind: 'exit', exitCode: info.exitCode, lastLines: info.lastLines, details: 'The app exited with code ' + info.exitCode + '.' }
     }

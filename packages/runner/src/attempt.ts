@@ -90,8 +90,12 @@ export async function openAttempt(options: Options) {
     await run.add({ kind: 'stop', stop: item })
   }
 
+  function beginAction() {
+    app.beginAction(connections.beginAction())
+  }
+
   async function inspect(evidence: Parameters<typeof diagnose>[2]) {
-    const issue = await diagnose(app, connections.refused.splice(0), { step: lastStep(), ...evidence })
+    const issue = await diagnose(app, connections, { step: lastStep(), ...evidence })
     if (issue) await failure(issue)
   }
 
@@ -220,7 +224,7 @@ export async function openAttempt(options: Options) {
     let result: StepResult | undefined
     try {
       if ('as' in action) {
-        app.beginAction()
+        beginAction()
         const reply = await worker.call(step, { attempt: id, step: action }, signal)
         if (reply.optionKeys) {
           options.optionKeys?.set(reply, reply.optionKeys)
@@ -242,6 +246,7 @@ export async function openAttempt(options: Options) {
     }
     const played = await save(result)
     if ('as' in action) await inspect({
+      as: action.as, method: action.do === 'request' ? action.method : undefined,
       after: result.after, status: result.status, kept: result.kept,
       place: 'path' in action ? action.path : undefined, uncertain: result.outcome === 'unknown', incomplete: result.outcome !== 'done',
     })
@@ -273,13 +278,13 @@ export async function openAttempt(options: Options) {
     look: (input: Omit<LookParams, 'attempt'>, stop?: AbortSignal) => order(stop, async () => {
       const { as, tab } = input
       if (as !== 'visitor' && !Object.hasOwn(recipe.people, as)) throw new ReferenceError('Unknown person “' + as + '”')
-      app.beginAction()
+      beginAction()
       const result = await worker.call(look, { ...input, attempt: id }, signal)
       await keep(result, as, lastStep())
       const observation: Observation = { id: crypto.randomUUID(), as, tab, step: lastStep(), result }
       ;(trace.looks ??= []).push(observation)
       await run.add({ kind: 'look', attempt: id, look: observation })
-      await inspect({ after: result, kept: result.kept })
+      await inspect({ as, after: result, kept: result.kept })
       return observation
     }),
     read: (input: Read, stop?: AbortSignal, check?: Check) => order(stop, async () => {
@@ -294,7 +299,7 @@ export async function openAttempt(options: Options) {
       const prior = check && measured.get(check.reading)
       if (prior) return save({ ...prior, ...identity, scan: undefined })
       const { reading, step } = plan.read(input)
-      app.beginAction()
+      beginAction()
       let reply: Reading
       try {
         reply = await worker.call(read, { ...identity, reading, attempt: id }, signal)
@@ -310,7 +315,8 @@ export async function openAttempt(options: Options) {
       await save(reply)
       if (check) measured.set(check.reading, reply)
       await inspect({
-        after: reply.after, place: reply.place, kept: reply.kept, uncertain: reply.state === 'not read', incomplete: reply.state !== 'read',
+        as: reading.as, after: reply.after, place: reply.place, kept: reply.kept,
+        uncertain: reply.state === 'not read', incomplete: reply.state !== 'read',
       })
       return reply
     }),

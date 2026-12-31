@@ -2,8 +2,11 @@ import { on, once } from 'node:events'
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net'
 import * as stream from 'node:stream'
 import { text } from 'node:stream/consumers'
+import { setTimeout } from 'node:timers/promises'
+import { elapsedMs } from '../clock.ts'
 import { spawnDocker } from './docker.ts'
 import { multiplex } from './multiplex.ts'
+import { statusIn, watch, type Exchange } from './requests.ts'
 
 // One process in the container for all connections. One for each would take 11 MB of the memory that the app has,
 // and a single page opens up to six
@@ -72,22 +75,26 @@ async function destination(socket: Socket) {
   return `${host.includes(':') ? `[${host}]` : host}:${port}`
 }
 
-export type Refused = { person: string; address: string; why: string }
-type People = { id: string; address: string; people: Iterable<string>; signal: AbortSignal }
+type Refused = { person: string; address: string; why: string }
+type Options = { id: string; address: string; people: Iterable<string>; signal: AbortSignal }
+export type People = Awaited<ReturnType<typeof connectPeople>>
 
 // Every container serves the same address, so each person gets a proxy that leads to their app and nowhere else.
 // It passes the bytes on as they are, because an answer made up here would look like one of the app
-export async function connectPeople({ id, address, people, signal }: People) {
+export async function connectPeople({ id, address, people, signal }: Options) {
   const { host, port } = new URL(address)
   const refused: Refused[] = []
+  const exchanges = new Set<Exchange>()
   const servers = new Map<string, Server>()
   const sockets = new Set<Socket>()
   let tunnel: ReturnType<typeof openTunnel> | undefined
+  let current = id
+  let shut = false
   let closing: Promise<void> | undefined
 
   async function reach(wanted: string) {
     if (wanted !== host) return 'This is not the app'
-    return tunnel ? await tunnel.connect() : 'The app is being replaced'
+    return tunnel && !shut ? await tunnel.connect() : 'The app is being replaced'
   }
 
   async function serve(person: string, socket: Socket) {
@@ -97,6 +104,7 @@ export async function connectPeople({ id, address, people, signal }: People) {
       const connection = await reach(wanted)
       if (typeof connection !== 'string') {
         answer(0)
+        watch(person, socket, connection, exchanges)
         stream.pipeline(socket, connection, socket, () => {})
       } else if (!socket.destroyed) {
         refused.push({ person, address: wanted, why: connection })
@@ -115,12 +123,66 @@ export async function connectPeople({ id, address, people, signal }: People) {
     tunnel = undefined
     for (const socket of sockets) socket.destroy()
     await old?.close()
+    exchanges.clear()
   }
 
   async function switchTo(next: string) {
     signal.throwIfAborted()
     await disconnect()
+    current = next
     if (!closing) tunnel = openTunnel(next, port)
+  }
+
+  // Requests that overlap print into one log, and a line can arrive a moment after its answer. So whatever is still under way
+  // stays, with all that overlaps it, and warnings count from when the first of them began
+  function beginAction() {
+    let since = elapsedMs()
+    for (const { started, ended = since } of [...exchanges].toReversed()) if (ended > since - 50) since = Math.min(since, started)
+    for (const exchange of exchanges) if (exchange.started < since) exchanges.delete(exchange)
+    return since
+  }
+
+  // The log takes another way out of the container than an answer, and can arrive a moment later
+  const linesArrived = () => setTimeout(250, undefined, { signal })
+
+  // From here on only the runner reaches the app. What is under way may finish first, or it would still print something later
+  async function shutOut() {
+    shut = true
+    for (const socket of sockets) socket.unpipe()
+    const limit = setTimeout(5000, undefined, { signal, ref: false })
+    await Promise.race([Promise.all(exchanges.values().map(({ settled }) => settled)), limit])
+    // An app can go on for somebody who has left, and nothing shows when it is done
+    const unanswered = exchanges.values().some(({ status }) => !status)
+    await switchTo(current)
+    if (unanswered) await limit
+    await linesArrived()
+  }
+
+  // Sends the same bytes again, only after shutOut. The first answer decides what an attempt has seen, never this one
+  async function askAgain(list: Exchange[], seconds: number, heard?: () => boolean) {
+    const limit = AbortSignal.any([signal, AbortSignal.timeout(seconds * 1000)])
+    const statuses = await Promise.all(list.map(async ({ bytes, streaming, started, ended, status: original }) => {
+      const connection = await tunnel?.connect()
+      if (!connection || typeof connection === 'string') return
+      connection.write(Buffer.concat(bytes))
+      // Let a cancelled poll log what it did before the browser left, without giving it time to finish a new lookup.
+      using _ = !original && ended !== undefined ? globalThis.setTimeout(() => connection.destroy(), ended - started) : undefined
+      let status
+      try {
+        for await (const [answer] of on(connection, 'data', { close: ['close', 'end'], signal: limit })) {
+          status ??= statusIn(answer)
+          // A stream can print a warning with each update, well after its headers.
+          if (status && (!streaming || !heard || heard())) break
+        }
+        // The app can go on after its connection has closed and print the warning later
+        while (!original && heard && !heard()) await setTimeout(50, undefined, { signal: limit })
+      } catch {
+        signal.throwIfAborted()
+      }
+      return status
+    }))
+    await linesArrived()
+    return statuses
   }
 
   async function end() {
@@ -149,5 +211,5 @@ export async function connectPeople({ id, address, people, signal }: People) {
     throw error
   }
   const proxies = Object.fromEntries(servers.entries().map(([person, server]) => [person, `socks5://127.0.0.1:${(server.address() as AddressInfo).port}`]))
-  return { proxies, refused, disconnect, switchTo, close, [Symbol.asyncDispose]: close }
+  return { proxies, refused, exchanges, beginAction, shutOut, askAgain, disconnect, switchTo, close, [Symbol.asyncDispose]: close }
 }

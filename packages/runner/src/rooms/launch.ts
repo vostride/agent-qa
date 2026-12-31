@@ -2,6 +2,7 @@ import { once } from 'node:events'
 import { setTimeout } from 'node:timers/promises'
 import type { Attempt, Build, Cause, Recipe, Stop } from '@vostride/protocol/base'
 import type { Seed } from '@vostride/protocol/facts'
+import { elapsedMs } from '../clock.ts'
 import { plain, redact } from '../plain.ts'
 import { restore, saveSeed, type Data } from './data.ts'
 import { copyAsRoot, docker, DockerError, remove, spawnDocker, withoutProxies } from './docker.ts'
@@ -19,6 +20,7 @@ const isolation = [
 
 const longestLine = 2000
 const keptLines = 20
+const keptWarnings = 1000
 
 // Stop the server itself. If Docker stops npm or a shell first, it can cut short the last write or hide its failure.
 // In the container, match the listening socket on port 8080 to its process, even when that process has children.
@@ -121,7 +123,8 @@ type Health = { cause: Cause; status?: number; exitCode?: number; lastLines: str
 export type App = {
   id: string
   address: string
-  beginAction(): void
+  beginAction(since?: number): void
+  warnings(cause: Cause): number
   health(probe: boolean): Promise<Health>
   close(): Promise<void>
 }
@@ -156,13 +159,24 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
   const environment = Object.fromEntries(Object.entries(recipe.environment).map(([name, value]) => [name, fill(value)]))
   const lastLines: string[] = []
   let actionLines = 0
-  const beginAction = () => { actionLines = 0 }
+  let warned: { at: number, cause: Cause }[] = []
+  const warnings = (cause: Cause) => warned.filter(w => w.cause === cause).length
+  // A request from before can still be under way. Its warnings count too, but only this action's lines name a reason.
+  const beginAction = (since = Infinity) => {
+    actionLines = 0
+    warned = warned.filter(w => w.at >= since)
+  }
   // Keep the full log for an exit, but only this action's diagnostics can explain its failure.
   const actionCause = (state: State) => causeOf(state, actionLines ? lastLines.slice(-actionLines) : [])
   let diskFull = false
   const keep = (line: string) => {
     const text = redact(plain(line), environment)
     diskFull ||= outOfSpace.test(text)
+    for (const [cause, sign] of signs) {
+      if (!sign.test(text)) continue
+      warned.push({ at: elapsedMs(), cause })
+      if (warned.length > keptWarnings) warned.shift()
+    }
     lastLines.push(text.slice(0, longestLine))
     actionLines++
     if (lastLines.length > keptLines) lastLines.shift()
@@ -266,7 +280,7 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
       signal.throwIfAborted()
       signal.addEventListener('abort', close, { once: true })
       beginAction()
-      return { id, address: 'http://127.0.0.1:8080', beginAction, health, close, [Symbol.asyncDispose]: close, stopForCopy, saveSeed: capture }
+      return { id, address: 'http://127.0.0.1:8080', beginAction, warnings, health, close, [Symbol.asyncDispose]: close, stopForCopy, saveSeed: capture }
     }
 
     // Docker can still say that the app runs when it has already ended and taken the probe along
