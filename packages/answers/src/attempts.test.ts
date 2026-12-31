@@ -177,29 +177,36 @@ test('an old failure counts as old although it shows another time in every attem
   }
 })
 
-test('a changing label number does not hide a different file type', () => {
-  for (const [extension, old] of [['html', false], ['pdf', true]] as const) {
+test.each([
+  ['101', '103', '105', '107'],
+  ['5bd0133f-a55f-4702-bacd-305556896e73', 'c95cb459-4f77-4174-9534-93283d40429e',
+    '50fe6791-ab31-4413-8e27-547c134e6057', 'a59409e3-cc54-479b-bf05-f871fbf73c00'],
+  ['019441f3-19a7-7699-b780-426614174000', '019441f4-0003-7364-9010-5035318eab19',
+    '019441f3-4bb7-7e05-938a-82a99173f02c', '019441f4-0920-7e7b-8248-42da64686555'],
+  ['V1StGXR8_Z5jdHi6B-myT', 'kPw-t9LxQzRmAeYb7hCuN', 'Zr4uNfKqWv8DsXo1_-GiE', 'bHcMjTePyVaLwSk3Rq0nU'],
+  ['ra-cIfoiPQ-sitstfCAug', 'YkHKwtyWkHLoEdCgHDBCB', 'Ar-CJYCYwFjIFWGDAuJxJ', 'KwIBymedTJqcQeIaXMpPI'],
+])('a changing ID such as %s leaves the name and file type to compare', (a, b, c, d) => {
+  for (const [name, original, old] of [
+    ['label-*.pdf', 'label-*.pdf', true],
+    ['label-*.html', 'label-*.pdf', false],
+    ['draft-*.pdf', 'label-*.pdf', false],
+    ['*_draft.pdf', '*_label.pdf', false],
+  ] as const) {
     const { pair, previous, result, subject } = example({ checks: [{ ...label, equals: 'label.pdf' }] })
-    pair(1, ['label-101.' + extension], ['label-103.pdf'])
-    pair(2, ['label-105.' + extension], ['label-107.pdf'])
+    pair(1, [name.replace('*', a)], [original.replace('*', b)])
+    pair(2, [name.replace('*', c)], [original.replace('*', d)])
     expect(result().cases[0]).toMatchObject({ answer: 'broken', old, failed: 2 })
     subject.expectation.writtenBy = 'session'
-    previous.set(label.id, { run: '2', answer: 'broken', failing: hash, actual: 'label-99.pdf' })
+    previous.set(label.id, { run: '2', answer: 'broken', failing: hash, actual: original.replace('*', b) })
     expect(result().next).toEqual(old ? [] : [review])
   }
 })
 
-test.each([
-  ['5bd0133f-a55f-4702-bacd-305556896e73', 'c95cb459-4f77-4174-9534-93283d40429e',
-    '50fe6791-ab31-4413-8e27-547c134e6057', 'a59409e3-cc54-479b-bf05-f871fbf73c00'],
-  ['V1StGXR8_Z5jdHi6B-myT', 'kPw-t9LxQzRmAeYb7hCuN', 'Zr4uNfKqWv8DsXo1_-GiE', 'bHcMjTePyVaLwSk3Rq0nU'],
-])('a changing ID in a file name does not make a failure new, such as %s', (a, b, c, d) => {
-  for (const [extension, old] of [['html', false], ['pdf', true]] as const) {
-    const { pair, result } = example({ checks: [{ ...label, equals: 'label.pdf' }] })
-    pair(1, [`label-${a}.${extension}`], [`label-${b}.pdf`])
-    pair(2, [`label-${c}.${extension}`], [`label-${d}.pdf`])
-    expect(result().cases[0]).toMatchObject({ answer: 'broken', old, failed: 2 })
-  }
+test('a changing time in a file name does not hide a different year', () => {
+  const { pair, result } = example({ checks: [{ ...label, equals: 'export.csv' }] })
+  pair(1, ['export-2027-01-01T20-10-07-015Z.csv'], ['export-2026-01-01T20-10-17-240Z.csv'])
+  pair(2, ['export-2027-01-01T20-10-18-404Z.csv'], ['export-2026-01-01T20-10-23-003Z.csv'])
+  expect(result().cases[0]).toMatchObject({ answer: 'broken', old: false, failed: 2 })
 })
 
 test.each([true, false])('a repeated wrong list respects check ordering set to %s', inOrder => {

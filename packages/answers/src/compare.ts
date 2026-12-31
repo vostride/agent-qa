@@ -61,8 +61,27 @@ function key(value: Value, scalar: (v: Scalar) => Scalar | undefined = exact) {
 
 type Shown = Pick<Extract<Reading, { state: 'read' }>, 'state' | 'value' | 'expected'> | { state: Exclude<Reading['state'], 'read'> }
 
-// Keep times and IDs such as a UUID or V1StGXR8_Z5jdHi6B-myT together, leaving words and file extensions around them intact.
-const changeable = /(?<![a-z\d])([a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}|(?<![\w-])(?=[\w-]*\d)(?-i:(?=[\w-]*[a-z][A-Z]))[\w-]{20,}|[a-z\d]*\d[a-z\d]*(?::\d+)*(?:\.\d+)?)/i
+// Keep times, UUIDs and long mixed-case IDs together. A random ID need not contain a digit.
+const changeable = /(?<![a-z\d])([a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}|(?<![\w-])(?-i:(?=[\w-]*[a-z])(?=[\w-]*[A-Z]))[\w-]{20,}|[a-z\d]*\d[a-z\d]*(?::\d+)*(?:\.\d+)?)/i
+
+function varies(left: string, right: string, replays: string[]) {
+  const sample = replays[0]
+  if (!sample || replays.every(value => value === sample)) return false
+  // UUIDs generated close together can share the first group of hex digits.
+  if (/^[a-f\d-]+$/i.test(sample)) return true
+  // Hyphens and underscores can occur inside an ID. Keep a prefix or suffix up to a separator
+  // only where it stayed the same in every replay, as in "label-" followed by a random ID.
+  for (const step of [1, -1]) {
+    let matches = true
+    for (let i = step === 1 ? 0 : -1; ; i += step) {
+      const char = sample.at(i)
+      if (!char || replays.some(value => value.at(i) !== char)) break
+      if (left.at(i) !== char || right.at(i) !== char) matches = false
+      if (!matches && (char === '-' || char === '_')) return false
+    }
+  }
+  return true
+}
 
 // Two different wrong values can both fail a check. Only the same observation
 // on the original build can show that the failure was already there.
@@ -80,7 +99,7 @@ export function sameReading(check: Check, left: Shown, right: Shown, replays: Sh
   const [a, b] = [parts(left), parts(right)]
   const others = replays.filter(r => r.state === 'read').map(parts)
     .filter(o => o.length === a.length && o.every((part, i) => i % 2 === 1 || part === a[i]))
-  return a.length === b.length && a.every((part, i) => part === b[i] || (i % 2 === 1 && others.some(o => o[i] !== others[0]![i])))
+  return a.length === b.length && a.every((part, i) => part === b[i] || (i % 2 === 1 && varies(part, b[i]!, others.map(o => o[i]!))))
 }
 
 // Group possible matches without assuming the types of the check's strings.
