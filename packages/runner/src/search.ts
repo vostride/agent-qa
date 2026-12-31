@@ -1,6 +1,6 @@
 import { uncompared } from '@vostride/answers/accessibility'
 import type { decide } from '@vostride/answers/verdict'
-import { acceptedValues, type Case, type Coverage, type Replacement, type SavedExpectation } from '@vostride/protocol/facts'
+import { acceptedValues, type Case, type Coverage, type Gap, type Replacement, type SavedExpectation } from '@vostride/protocol/facts'
 import type { Brief, Job, Remaining, SessionResult, ToolCall, ToolResult } from '@vostride/protocol/session'
 import type { Recording, Source } from '@vostride/protocol/cases'
 import { openAttempt } from './attempt.ts'
@@ -10,10 +10,11 @@ import { brief, type Restored } from './repairs.ts'
 import type { replay } from './replay.ts'
 import { caseAssessor, doubtful } from './search/cases.ts'
 import { sessionJobs, type Doubt, type Visit } from './search/jobs.ts'
+import { checkedVisit, type InterruptedVisit } from './search/visits.ts'
 import { startSession } from './session.ts'
 import { cited, words } from './sources.ts'
 import { handleTool } from './tools.ts'
-import type { VisitOptions } from './tools/visits.ts'
+import { unsure, type VisitOptions } from './tools/visits.ts'
 import type { Worker } from './worker.ts'
 
 type Options = {
@@ -36,6 +37,7 @@ export async function search({ restored, setup, clock, announce }: Options) {
   const jobs = sessionJobs({ run, registry, saved })
   const reading = limit(3)
   const visits: Visit[] = []
+  const interrupted = new Map<Gap, InterruptedVisit>()
   const retried = new Set<string>()
   const excluded = new Set<string>()
   const inherited = new Set(saved.gaps)
@@ -113,8 +115,9 @@ export async function search({ restored, setup, clock, announce }: Options) {
 
   const assessCase = caseAssessor({ restored, setup, announce, secondLooks, compareRecordings })
 
-  const assessVisit: VisitOptions['assessVisit'] = async ({ trace, conditions, inspections, signal }) => {
+  const assessVisit: VisitOptions['assessVisit'] = async ({ trace, conditions, originalRecords, gap, inspections, signal }) => {
     visits.push({ ...trace, values: conditions?.values })
+    if (gap && unsure(trace)) interrupted.set(gap, { trace, conditions, originalRecords })
     if (!uncompared(saved).has(trace.id)) return
     // A violation is new only if the same way leads past it on the old build.
     await using old = await openAttempt({ ...setup, build: 'before', purpose: 'look', setup: conditions, signal })
@@ -257,6 +260,11 @@ export async function search({ restored, setup, clock, announce }: Options) {
     // An error may quote the contents of a file or a private path.
     if (!signal.aborted) problem = 'vostride could not finish checking the change.'
   }
+  // A later session can finish checking the action. Two unrelated visits can have identical gap text.
+  saved.gaps = saved.gaps.filter(gap => {
+    const visit = interrupted.get(gap)
+    return !visit || !checkedVisit(visit, { ...saved, builds: run.builds }, run.asked.recipe.people)
+  })
   problem = noModel?.detail ?? problem
   if (!problem) return
   const untried: string[] = []

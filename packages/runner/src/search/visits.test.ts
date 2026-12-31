@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'vitest'
+import type { Recording, Step } from '@vostride/protocol/cases'
+import type { Failure, Reading, StepResult, Trace } from '@vostride/protocol/facts'
 import { type Call, check, closed, count, counted, kept, list, missing, pantry, promise, promises, stock, wholeStock } from '../../../../tests/pantry.ts'
+import { checkedVisit } from './visits.ts'
 
 // Per saves first, and then Ida sends what she has typed into the page that she opened before.
 const overwritten = check({
@@ -119,15 +122,225 @@ describe('pnpm verify with repairs and repeated visits', { timeout: 120_000 }, (
     expect(exitCode).toBe(1)
   })
 
-  test('a visit that could not go on leaves nothing open, unless the app failed in it', async () => {
-    await using app = await pantry({}, { note: 'All the jars' })
-    const visit = (step: object): Call[] => [
-      list(stock), ['begin', { build: 'after' }], ['act', { steps: [{ as: 'Ida', ...step }] }, 'refused'], ['end', {}], wholeStock,
+  test('only checking the effect of the same confirmed action settles an interrupted visit', async () => {
+    await using app = await pantry({ discard: 'Really?' }, { note: 'Clear the shelf' })
+    const message = 'Discard takes the chosen jar off the shelf.'
+    const entry = promise('discard', message, { action: 'Discard a jar', sources: [{ from: 'message', words: message }] })
+    const open = { as: 'Ida', do: 'open', path: '/shelf' } as const
+    const discard = (record: string) => ({ as: 'Ida', do: 'click', role: 'button', name: 'Discard', in: { record } } as const)
+    const visit = (record: string, build = 'after', ...first: string[]): Call[] => [
+      ['begin', { build }], ['act', { steps: [...first.map(path => ({ ...open, path })), open, discard(record)] }, 'refused'], ['end', {}],
     ]
-    const download = await app.verify({ search: visit({ do: 'open', path: '/copy.csv' }) })
+    const subject = { expectation: 'e1', ifBroken: 'The jar is still on the shelf' }
+    const plums = { ...discard('Plums'), dialog: 'accept' } as const
+    const remove = check({
+      ...subject, steps: [open, { ...plums, deciding: true }], readings: { jars: { as: 'Ida', column: 'Jar' } },
+      checks: [{ id: 'remaining', reading: 'jars', equals: ['Beans', 'Pears'] }],
+    })
+    // Each build asks in its own words, and the second visit looks at two other pages first.
+    const search = [list(entry), ...visit('Plums', 'before'), ...visit('Plums', 'after', '/', '/shelf', '/stock'), remove]
+    const complete = await app.verify({ search }, { message })
+    expect(complete.run).toMatchObject({ answer: 'works', gaps: [], cases: [{ answer: 'works' }] })
+    expect(complete.exitCode).toBe(0)
+    expect(complete.run.attempts.slice(0, 2)).toMatchObject([{ build: 'before', reason: 'effect unknown' }, { build: 'after', reason: 'effect unknown' }])
+
+    const cancel = check({
+      ...subject, steps: [open, { ...discard('Pears'), deciding: true, dialog: 'dismiss' }],
+      readings: { action: { as: 'Ida', in: { record: 'Pears' }, column: 'Action' } },
+      checks: [{ id: 'kept', reading: 'action', equals: 'Kept' }],
+    })
+    const title = check({
+      ...subject, steps: [open, { ...discard('Pears'), dialog: 'accept' }], readings: { title: { as: 'Ida', role: 'heading' } },
+      checks: [{ id: 'title', reading: 'title', equals: 'Shelf' }],
+    })
+    const beforeUpdate = check({
+      ...subject, steps: [open, { ...discard('Pears'), deciding: true, dialog: 'accept' }, { do: 'update' }],
+      readings: { jars: { as: 'Ida', column: 'Jar' } }, checks: [{ id: 'left', reading: 'jars', equals: ['Plums', 'Beans'] }],
+    })
+    await app.build('fixed', { note: 'Rearrange the shelf' })
+    const { run, exitCode } = await app.verify({
+      // Whoever opens the sign-in of Per goes on as Per.
+      search: [list(entry), ...visit('Plums'), ...visit('Pears'), ...visit('Plums', 'after', '/as?name=per'), remove, cancel, title, beforeUpdate],
+    }, { earlier: 'runs/1', after: 'fixed', message })
+    expect(run.cases[0]?.previous?.control).toBe('without the deciding step')
+    expect(run.cases.map(c => c.answer)).toEqual(['works', 'works', 'works', 'works'])
+    const interrupted = { reason: 'effect unknown', details: 'An unexpected dialog interrupted the action.' }
+    expect(run.gaps).toMatchObject([interrupted, interrupted])
+    expect(exitCode).toBe(2)
+  })
+
+  test('a case that goes the same way settles a visit, also past a field that the change adds', async () => {
+    await using app = await pantry({}, { copy: 'asks', reason: true })
+    const message = 'Discard asks for a reason, and Copy adds a row.'
+    const entry = promise('reason', message, { action: 'Discard a jar', sources: [{ from: 'message', words: message }] })
+    const as = 'Ida'
+    const open = (path: string) => ({ as, do: 'open', path }) as const
+    // Each attempt gets another address for the same shelf.
+    const way = [open('/latest'), { as, do: 'choose', role: 'combobox', name: 'Reason', option: 'Empty' }] as const
+    const discard = { as, do: 'click', role: 'button', name: 'Discard', in: { record: 'Plums' } } as const
+    const copy = { as, do: 'click', role: 'button', name: 'Copy' } as const
+    const yes = { dialog: 'accept', deciding: true } as const
+    const visit = (...steps: object[]): Call[] => [['begin', { build: 'after' }], ['act', { steps }, 'refused'], ['end', {}]]
+    const { run, exitCode } = await app.verify({ search: [
+      // Whoever opens the own sign-in stays the same person.
+      list(entry), ...visit(open('/as?name=ida'), ...way, discard),
+      ...visit(open('/copies'), { ...copy, makes: { name: 'job', key: 'Number', where: { File: 'Download' } } }),
+      check({
+        expectation: 'e1', ifBroken: 'The jar remains', steps: [...way, { ...discard, ...yes }],
+        readings: { jars: { as, column: 'Jar' } }, checks: [{ id: 'left', reading: 'jars', equals: ['Beans', 'Pears'] }],
+      }),
+      // This one reads all rows with the column that the visit asked for.
+      check({
+        expectation: 'e1', ifBroken: 'The copy is missing', steps: [open('/copies'), { ...copy, ...yes }],
+        readings: { copies: { as, column: ['Number', 'File'] } }, checks: [{ id: 'all', reading: 'copies', equals: [['1', 'Sent'], ['2', 'Download']] }],
+      }),
+    ] }, { message })
+    expect(run.attempts.filter(t => t.purpose === 'look' && t.reason === 'effect unknown')).toHaveLength(2)
+    expect(run).toMatchObject({ answer: 'works', gaps: [], cases: [{ answer: 'works' }, { answer: 'works' }] })
+    expect(exitCode).toBe(0)
+  })
+
+  test('Back must return to the same jar and a sign-in still changes who discards it', async () => {
+    await using app = await pantry({}, { note: 'Show one jar' })
+    const message = 'Discard removes the jar.'
+    const entry = promise('discard', message, { action: 'Discard', sources: [{ from: 'message', words: message }] })
+    const as = 'Ida'
+    const open = (path: string) => ({ as, do: 'open', path }) as const
+    const backTo = (jar: number) => [open('/shelf/' + jar), open('/stock'), { as, do: 'back' }] as const
+    const discard = { as, do: 'click', role: 'button', name: 'Discard' } as const
+    const visit = (jar: number, ...first: object[]): Call[] => [
+      ['begin', { build: 'after' }], ['act', { steps: [...first, ...backTo(jar), discard] }, 'refused'], ['end', {}],
+    ]
+    const remove = check({
+      expectation: 'e1', ifBroken: 'The jar remains', steps: [...backTo(1), { ...discard, dialog: 'accept', deciding: true }],
+      readings: { jars: { as, column: 'Jar' } }, checks: [{ id: 'left', reading: 'jars', equals: [] }],
+    })
+    const { run } = await app.verify({ search: [
+      list(entry), ...visit(1), ...visit(2), ...visit(1, open('/as?name=per&next=/')),
+      ...visit(1, { as, do: 'request', method: 'GET', path: '/as?name=per' }), remove,
+    ] }, { message })
+    expect(run.cases).toMatchObject([{ answer: 'works' }])
+    expect(run.gaps.map(g => g.details)).toEqual(Array(3).fill('An unexpected dialog interrupted the action.'))
+  })
+
+  test('the same name can stand for different jars from one delivery', async () => {
+    await using app = await pantry({}, { note: 'Unpack both jars' })
+    const message = 'Discard removes the chosen jar.'
+    const entry = promise('discard', message, { action: 'Discard', sources: [{ from: 'message', words: message }] })
+    const as = 'Ida'
+    const open = { as, do: 'open', path: '/shelf/1' } as const
+    const unpack = (jar: string) => ({
+      as, do: 'click', role: 'button', name: 'Unpack', makes: { name: 'jar', key: 'Jar', where: { Jar: jar } },
+    } as const)
+    const discard = { as, do: 'click', role: 'button', name: 'Discard', in: { record: '{jar}' } } as const
+    const visit = (jar: string): Call[] => [
+      ['begin', { build: 'after' }], ['act', { steps: [open, unpack(jar), discard] }, 'refused'], ['end', {}],
+    ]
+    const remove = check({
+      expectation: 'e1', ifBroken: 'The jar remains', steps: [open, unpack('Corn'), { ...discard, dialog: 'accept', deciding: true }],
+      readings: { jars: { as, column: 'Jar' } }, checks: [{ id: 'left', reading: 'jars', equals: ['Plums', 'Peaches'] }],
+    })
+    const { run } = await app.verify({ search: [list(entry), ...visit('Peaches'), ...visit('Corn'), remove] }, { message })
+    expect(run).toMatchObject({ answer: 'could not check', gaps: [{ details: 'An unexpected dialog interrupted the action.' }], cases: [{ answer: 'works' }] })
+  })
+
+  describe('when a visit tries to create a copy', () => {
+    const message = 'Copy adds a Download link to the new row.'
+    const entry = promise('copy', message, { action: 'Copy', sources: [{ from: 'message', words: message }] })
+    const as = 'Ida'
+    const open = { as, do: 'open', path: '/copies' } as const
+    const copy = { as, do: 'click', role: 'button', name: 'Copy' } as const
+    const made = (where: Record<string, string>) => ({ ...copy, dialog: 'accept', makes: { name: 'job', key: 'Number', where } }) as const
+    const visit = (step: object): Call[] => [['begin', { build: 'after' }], ['act', { steps: [open, step] }, 'refused'], ['end', {}]]
+    const steps = [open, made({}), { as, do: 'wait', row: '{job}', column: 'File', is: 'Download' } as const]
+    const link = check({
+      expectation: 'e1', ifBroken: 'The copy has no link', steps,
+      readings: { link: { as, in: { record: '{job}' }, column: 'File' } },
+      checks: [{ id: 'shown', reading: 'link', equals: 'Download' }],
+    })
+    test('a case that waits for the new row and reads it settles the visit even if only the new build has the button', async () => {
+      await using app = await pantry({ copy: 'missing' }, { copy: 'asks' })
+      const number = check({
+        expectation: 'e1', ifBroken: 'The copy has no number', steps,
+        readings: { number: { as, in: { record: '{job}' }, column: 'Number' } }, checks: [{ id: 'number', reading: 'number', equals: '2' }],
+      })
+      const { run, exitCode } = await app.verify({ search: [list(entry), ...visit(copy), ...visit(made({ File: 'Ready' })), number] }, { message })
+      expect(run.attempts.filter(t => t.purpose === 'look' && t.reason === 'effect unknown')).toHaveLength(2)
+      expect(run).toMatchObject({ answer: 'works', gaps: [], cases: [{ answer: 'works' }] })
+      expect(exitCode).toBe(0)
+    })
+
+    test('the case must check the requested column even when the question came first', async () => {
+      await using app = await pantry({}, { copy: 'asks' })
+      const number = made({ Number: '7' })
+      const { run } = await app.verify({ search: [list(entry), ...visit(number), ...visit({ ...copy, makes: number.makes }), link] }, { message })
+      expect(run).toMatchObject({ answer: 'could not check', gaps: [{ reason: 'effect unknown' }, { reason: 'effect unknown' }], cases: [{ answer: 'works' }] })
+    })
+
+    test('a change in the original row does not prove a new row appeared', async () => {
+      await using app = await pantry({ copy: 'marks original' }, { copy: 'marks original', note: 'Label the original' })
+      const original = check({
+        expectation: 'e1', ifBroken: 'The original is not marked', steps: [open, { ...copy, dialog: 'accept', deciding: true }],
+        readings: { file: { as, in: { record: '1' }, column: 'File' } }, checks: [{ id: 'marked', reading: 'file', equals: 'Copied' }],
+      })
+      const requested = visit({ ...copy, makes: made({ File: 'Download' }).makes })
+      const first = await app.verify({ search: [list(entry), ...requested, original] }, { message })
+      await app.build('fixed', { copy: 'marks original', note: 'Keep the label' })
+      const fixed = await app.verify({ search: [list(entry), ...requested] }, { earlier: 'runs/1', after: 'fixed', message })
+      for (const { run, exitCode } of [first, fixed]) {
+        expect(run).toMatchObject({ answer: 'could not check', gaps: [{ reason: 'effect unknown' }], cases: [{ answer: 'works' }] })
+        expect(exitCode).toBe(2)
+      }
+    })
+
+    test('reading the link in the new row settles the visit, and so does the same case in a fix', async () => {
+      await using app = await pantry({}, { copy: 'asks' })
+      const requested = visit({ ...copy, makes: made({}).makes })
+      const download = check({
+        expectation: 'e1', ifBroken: 'The copy has no link', steps: [open, { ...copy, dialog: 'accept', deciding: true }],
+        readings: { link: { as, role: 'link', name: 'Download', in: { record: '2' } } }, checks: [{ id: 'linked', reading: 'link', equals: 'Download' }],
+      })
+      const first = await app.verify({ search: [list(entry), ...requested, download] }, { message })
+      await app.build('fixed', { copy: 'asks', note: 'Copy it all' })
+      const fixed = await app.verify({ search: [list(entry), ...requested] }, { earlier: 'runs/1', after: 'fixed', message })
+      for (const { run, exitCode } of [first, fixed]) {
+        expect(run.attempts).toContainEqual(expect.objectContaining({ purpose: 'look', reason: 'effect unknown' }))
+        expect(run).toMatchObject({ answer: 'works', gaps: [], cases: [{ answer: 'works' }] })
+        expect(exitCode).toBe(0)
+      }
+    })
+
+    test('waiting for a row and checking only the page title leaves the result open', async () => {
+      await using app = await pantry({}, { copy: 'asks' })
+      const title = check({
+        expectation: 'e1', ifBroken: 'The page lost its title', steps,
+        readings: { title: { as, role: 'heading' } }, checks: [{ id: 'heading', reading: 'title', equals: 'Copies' }],
+      })
+      const { run } = await app.verify({ search: [list(entry), ...visit(copy), title] }, { message })
+      expect(run).toMatchObject({ answer: 'could not check', gaps: [{ reason: 'effect unknown' }], cases: [{ answer: 'works' }] })
+    })
+
+    test('two matching buttons on the old build leave the comparison unfinished', async () => {
+      await using app = await pantry({ copy: 'ambiguous' }, { copy: 'asks' })
+      const { run } = await app.verify({ search: [list(entry), ...visit(copy), link] }, { message })
+      expect(run.attempts.find(t => t.purpose === 'before')?.reason).toBe('does not fit')
+      expect(run).toMatchObject({ answer: 'could not check', gaps: [{ reason: 'effect unknown' }], cases: [{ answer: 'works' }] })
+    })
+  })
+
+  test('a page that is a file or greets with a message leaves nothing open, but a failed write does', async () => {
+    const greeting = 'Welcome to the pantry'
+    await using app = await pantry({ greeting }, { greeting, note: 'All the jars' })
+    const visit = (step: object): Call[] => [
+      ['begin', { build: 'after' }], ['act', { steps: [step] }, 'refused'], ['end', {}],
+    ]
+    const file = { do: 'open', path: '/copy.csv' }
+    const download = await app.verify({ search: [
+      list(stock), ...visit({ as: 'Ida', ...file }), ...visit({ as: 'visitor', ...file }), ...visit({ as: 'Ida', do: 'open', path: '/' }), wholeStock,
+    ] })
     expect(download.run.attempts).toContainEqual(expect.objectContaining({ purpose: 'look', reason: 'effect unknown' }))
     expect(download.run).toMatchObject({ answer: 'works', gaps: [] })
-    const crash = await app.verify({ search: visit({ do: 'request', method: 'PUT', path: '/jars/1' }) })
+    const crash = await app.verify({ search: [list(stock), ...visit({ as: 'Ida', do: 'request', method: 'PUT', path: '/jars/1' }), wholeStock] })
     expect(crash.run).toMatchObject({ answer: 'could not check', gaps: [{ reason: 'effect unknown', untried: ['the rest of a visit to the new build'] }] })
   })
 
@@ -142,5 +355,77 @@ describe('pnpm verify with repairs and repeated visits', { timeout: 120_000 }, (
     expect(output).toMatch(/^BROKEN /)
     expect(output).toContain('Steps      1. Ida opens /stock\n                   2. Ida opens /\n')
     expect(exitCode).toBe(1)
+  })
+})
+
+describe('a case that works on the new build', () => {
+  const as = 'Ida'
+  const open = (path: string) => ({ as, do: 'open', path }) satisfies Step
+  const discard = { as, do: 'click', role: 'button', name: 'Discard' } satisfies Step
+  const way = [open('/shelf'), { as, do: 'choose', role: 'combobox', name: 'Reason', option: 'Empty' }] satisfies Step[]
+  const done = { outcome: 'done' } as const
+  const because = 'It did not go on.'
+  const hash = 'a'.repeat(64)
+
+  // The visit ended with a question. The case took these steps and answered yes.
+  function settles(visited: Step[], steps: Step[], old: StepResult[], failures?: Failure[]) {
+    const recording: Recording = {
+      version: 1, expectation: 'e1', ifBroken: 'The jar remains', steps: [...steps, { ...discard, dialog: 'accept', deciding: true }],
+      readings: { jars: { as, column: 'Jar' } }, checks: [{ id: 'c1', reading: 'jars', equals: ['Beans'] }],
+    }
+    const of = { expectation: 'e1', check: 'c1' }
+    const dialog = { text: 'Discard jar?', answer: 'dismiss' } as const
+    const results = (list: StepResult[]) => list.map((result, i) => ({ number: i + 1, result }))
+    const trace: Trace = {
+      id: 'visit', purpose: 'look', build: 'after', readings: [], reason: 'effect unknown',
+      steps: [...visited, discard].map((step, i) => ({
+        number: i + 1, step, result: step === discard ? { outcome: 'unknown', because, dialog } : done,
+      })),
+    }
+    const first: Trace = {
+      id: 'first', purpose: 'first', build: 'after', ...of, eligible: true, readings: ['f'],
+      steps: results([...steps.map(() => done), { ...done, dialog: { ...dialog, answer: 'accept' } }]),
+    }
+    const control: Trace = { ...first, id: 'control', purpose: 'control', control: 'without the deciding step', readings: ['c'], steps: first.steps.slice(0, -1) }
+    const eligible = old.every(r => r.outcome === 'done')
+    const before: Trace = {
+      id: 'before', purpose: 'before', build: 'before', ...of, eligible, reason: eligible ? undefined : 'does not fit',
+      readings: eligible ? ['b'] : [], steps: results(old), failures,
+    }
+    const readings = [first, before, control].flatMap(({ id, build, purpose, control, readings, steps }) => readings.map(reading => ({
+      id: reading, attempt: { id, purpose, control }, build, ...of, person: as, place: '/shelf', field: ['Jar'], state: 'read',
+      value: control ? '["Plums","Beans"]' : '["Beans"]', step: steps.length,
+    }) as Reading))
+    return checkedVisit({ trace }, {
+      builds: { before: { folder: 'builds/before', hash }, after: { folder: 'builds/after', hash } },
+      attempts: [first, before, control], readings, recordings: [recording], cases: [{ ...of, answer: 'works', restsOn: ['f'] }],
+    }, { Ida: '/as?name=ida', Per: '/as?name=per' })
+  }
+
+  const after = (status: number) => ({ path: '/shelf', status })
+  const error = (step: number): Failure => ({ id: 'error', kind: 'response', step, status: 500, place: '/shelf', details: 'The app returned HTTP 500.' })
+  test.for<[string, boolean, StepResult[], Failure?]>([
+    ['lacks the field', true, [{ outcome: 'not sent', because, absentUnder: 'Shelf' }]],
+    ['lacks the page', true, [{ outcome: 'not sent', because, after: after(404) }]],
+    ['shows something else on the way', true, [{ outcome: 'unknown', because, mismatch: true }]],
+    ['fails at the click', true, [done, { outcome: 'unknown', because, after: after(500) }], error(3)],
+    ['has the field twice', false, [{ outcome: 'not sent', because }]],
+    ['has the button twice', false, [done, { outcome: 'not sent', because }]],
+    ['does not answer on the way', false, [{ outcome: 'unknown', because }]],
+    ['fails before the click', false, [{ outcome: 'not sent', because, after: after(500) }], error(2)],
+  ])('and an old build that %s: settled is %s', ([, settled, old, failure]) => {
+    expect(settles(way, way, [done, ...old], failure && [failure])).toBe(settled)
+  })
+
+  const own = open('/as?name=ida')
+  const other = open('/as?name=per&next=/')
+  test.for<[string, boolean, Step[], Step[]]>([
+    ['the visit opened the own sign-in', true, [own], []],
+    ['both opened the sign-in of Per', true, [other], [other]],
+    ['only the visit opened the sign-in of Per', false, [other], []],
+    ['the return address comes before the user in the sign-in of Per', false, [open('/as?next=/&name=per')], []],
+    ['only the case went back to the own sign-in', false, [other], [other, own]],
+  ])('and %s: settled is %s', ([, settled, visited, steps]) => {
+    expect(settles([...visited, ...way], [...steps, ...way], [...steps, ...way, discard].map(() => done))).toBe(settled)
   })
 })

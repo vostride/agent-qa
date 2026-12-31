@@ -6,7 +6,7 @@ import { incomplete, many, missing, pageProblem, placeMissing, read, refused, un
 import { rowProblem, tableColumns } from './readings/rows.ts'
 
 export type { Selection } from './readings/common.ts'
-export { cellFor, columns, created, linkFor, unkeyed, type Creation } from './readings/rows.ts'
+export { cellFor, columns, created, linkFor, rowsBefore, type Creation } from './readings/rows.ts'
 
 type Role = Extract<Read, { role: string }>
 type Term = Extract<Read, { term: string }>

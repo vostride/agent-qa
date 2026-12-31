@@ -41,6 +41,7 @@ export async function openAttempt(options: Options) {
     steps: [], readings: [], eligible: false,
   }
   const readings: Reading[] = []
+  let originalRecords: Set<string> | undefined
   const measured = new Map<string, Reading>()
   const reported = new Set<string>()
   const resources = new AsyncDisposableStack()
@@ -255,6 +256,10 @@ export async function openAttempt(options: Options) {
           options.optionKeys?.set(reply, reply.optionKeys)
           delete reply.optionKeys
         }
+        if (reply.outcome === 'unknown' && reply.originalRecords) {
+          originalRecords = new Set(reply.originalRecords)
+          delete reply.originalRecords
+        }
         result = reply
       } else result = await replace(action)
       try {
@@ -292,6 +297,7 @@ export async function openAttempt(options: Options) {
 
   return {
     trace, readings, close, [Symbol.asyncDispose]: close,
+    get originalRecords() { return originalRecords },
     checkRead(input: Read) {
       try {
         plan.read(input)

@@ -1,11 +1,12 @@
 import { join } from 'node:path'
 import { missingSignIn, type Read, type Step } from '@vostride/protocol/cases'
-import type { Gap, Trace } from '@vostride/protocol/facts'
+import type { Gap, PlayedStep, Trace } from '@vostride/protocol/facts'
 import { Picture, type Job, type ToolCall, type ToolResult } from '@vostride/protocol/session'
+import { downloadStarted } from '@vostride/protocol/worker'
 import { openAttempt } from '../attempt.ts'
 import type { Page } from '../sources.ts'
 import { regular } from '../store/files.ts'
-import { sameAction } from './cases.ts'
+import { quiet, sameAction } from './cases.ts'
 import { lookPage, observation, readPage, Refusal, requireProof, type Facts, type Input, type Measured } from './evidence.ts'
 import { looksAround, repeated } from './proof.ts'
 
@@ -16,7 +17,9 @@ export type VisitOptions = Pick<Parameters<typeof openAttempt>[0], 'run' | 'work
   job: Job
   saved: Facts
   // The conditions belong to a case that a second reader looks into.
-  assessVisit: (visit: { trace: Trace, conditions?: Conditions, inspections: Inspection[], signal: AbortSignal }) => Promise<void>
+  assessVisit: (visit: {
+    trace: Trace, conditions?: Conditions, originalRecords?: ReadonlySet<string>, gap?: Gap, inspections: Inspection[], signal: AbortSignal
+  }) => Promise<void>
 }
 type VisitCall = Extract<ToolCall, { name: 'begin' | 'act' | 'read' | 'look' | 'end' }>
 export type Visits = ReturnType<typeof visits>
@@ -29,6 +32,15 @@ export async function picture(folder: string, id: string, names: string[] | unde
   const image = Picture.safeParse({ mimeType: 'image/png', data })
   requireProof(image.success, 'The captured picture could not be read.')
   return image.data
+}
+
+// Nobody knows what the last step did, although the app has not failed.
+export const unsure = ({ reason, failures }: Trace) => reason === 'effect unknown' && !failures?.length
+
+// What the app asked although the step did not say how to answer.
+export function question({ step, result: { dialog } }: PlayedStep) {
+  const answer = step && 'dialog' in step ? step.dialog : undefined
+  return dialog?.answer === answer ? undefined : dialog
 }
 
 function tabOpen(trace: Trace, { as, tab = 'main' }: { as: string, tab?: string }) {
@@ -69,17 +81,20 @@ export function visits(options: VisitOptions, original?: Step[]) {
       trace.reason = 'not settled'
       trace.details = 'The session ended before closing the visit.'
     }
-    // Whoever looked around hears which step was not confirmed, and the promises still need their cases.
-    // Only a failure or a visit that was cut off leaves something open.
-    if (trace.reason && (trace.reason !== 'effect unknown' || trace.failures)) {
-      const gap: Gap = {
+    // Whoever only goes to a page has changed nothing if the app asks something there or the page turns out to be a file.
+    const last = trace.steps.at(-1)
+    const looked = unsure(trace) && !!last?.step && quiet.has(last.step.do) &&
+      (!!question(last) || last.step.do === 'open' && last.result.observed === downloadStarted)
+    let gap: Gap | undefined
+    if (trace.reason && !looked) {
+      gap = {
         reason: trace.reason, details: trace.details ?? 'The visit ended early.',
         remedy: 'Repeat the visit on fresh data.', untried: [`the rest of a visit to the ${trace.build === 'before' ? 'old' : 'new'} build`],
       }
       saved.gaps.push(gap)
       await run.add({ kind: 'gap', gap })
     }
-    await assessVisit({ trace, conditions: setup, inspections: inspections.splice(0), signal })
+    await assessVisit({ trace, conditions: setup, originalRecords: attempt.originalRecords, gap, inspections: inspections.splice(0), signal })
   }
 
   async function look(visit: Attempt, { search, ...input }: Input<'look'>, signal: AbortSignal) {
@@ -156,7 +171,11 @@ export function visits(options: VisitOptions, original?: Step[]) {
           if (!trace.reason && result.outcome === 'not sent' && 'role' in step) {
             page = (await look(visit, { as: step.as, tab: step.tab }, signal)).text
           }
-          throw new Refusal(trace.details ?? page)
+          // The author is done once every promise holds, so only this reply can say that the run waits for a case here.
+          const waits = job.mode === 'discover' && unsure(trace) && !quiet.has(step.do)
+          const answer = question(played) ? ', the last one with "dialog": "accept",' : ''
+          throw new Refusal((trace.details ?? page) + (waits
+            ? `\nHand in a case that takes the same steps${answer} and checks what comes of it. Until then the result stays open.` : ''))
         }
       } catch (error) {
         stopped('step ' + number, results, error)

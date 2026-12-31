@@ -1,6 +1,6 @@
 import { addAbortListener } from 'node:events'
 import type { Step } from '@vostride/protocol/cases'
-import type { StepParams, StepReply, StepResult } from '@vostride/protocol/worker'
+import { downloadStarted, type StepParams, type StepReply, type StepResult } from '@vostride/protocol/worker'
 import type { Dialog, Download, ElementHandle, Page } from 'playwright-core'
 import { activity, isWrite } from './activity.ts'
 import { pageState, tabFor, type Look, type PageNode, type Person } from './context.ts'
@@ -142,6 +142,13 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
       return { outcome: 'not sent', because: 'The page changed before the action.' }
     }
 
+    if (step.do === 'back') {
+      // Each tab starts on a blank page, which is not part of the app.
+      const { currentIndex, entries } = await tab.session.send('Page.getNavigationHistory')
+      const earlier = entries[currentIndex - 1]
+      if (!earlier || earlier.url === 'about:blank') return { outcome: 'not sent', because: 'There is no earlier page in this tab.' }
+    }
+
     const open = step.do === 'type' && !step.privateInput && binding?.visibleInput
     function hide(text: string) {
       // Show password can change the label, and Back can restore the value in a new document.
@@ -163,9 +170,6 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
       return { outcome: 'not sent', because: 'The control or its record changed before the action.' }
     }
     await network.settle()
-    if (step.do === 'back' && tab.visits() === visits) {
-      return { outcome: 'not sent', because: 'There is no earlier page in this tab.' }
-    }
     if (network.requests.entries().some(([request, reply]) =>
       (isWrite(request) || request.isNavigationRequest()) && reply.failed)) {
       return { outcome: 'unknown', because: 'The browser did not receive a complete reply.' }
@@ -205,10 +209,11 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
   const scrollAfter = await ifPresent(page.evaluate(scrollPosition))
   tab.signal.throwIfAborted()
   const loaded = initial !== tab.documentId()
+  // A download can be the first thing in a tab, with no previous page to read.
+  if (!view && sent) result = { outcome: 'unknown', because: 'The page could not be read after the action.' }
   if (seen.unexpected) result = { outcome: 'unknown', mismatch: true, because: 'An unexpected dialog interrupted the action.' }
-  else if (!view && sent) result = { outcome: 'unknown', because: 'The page could not be read after the action.' }
-  else if (tab.popups() !== popups) result.observed = 'A new tab opened.'
-  else if (seen.download) result.observed = 'A download started.'
+  else if (view && tab.popups() !== popups) result.observed = 'A new tab opened.'
+  else if (seen.download) result.observed = downloadStarted
   if (view) {
     result.after = pageState(view)
     result.changed = loaded || before?.text !== view.text

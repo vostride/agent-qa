@@ -1,7 +1,7 @@
 import type { Look, PageNode } from '@vostride/engine/context'
 import type { Read, Step } from '@vostride/protocol/cases'
 import { expect, test } from 'vitest'
-import { cellFor, columns, created, linkFor, select, unkeyed } from '../readings.ts'
+import { cellFor, columns, created, linkFor, rowsBefore, select } from '../readings.ts'
 
 const as = 'Fern'
 const heading = 'Print jobs'
@@ -111,7 +111,7 @@ test('a new key belongs to one matching row, even when an old row changes to mat
   expect(cellFor({ ...next, notLoaded }, made, 'Status')).toEqual(value('queued'))
   expect(cellFor({ ...before, notLoaded }, made, 'Status')).toMatchObject(incomplete)
   expect(linkFor({ ...next, notLoaded }, made, file)).toMatchObject(incomplete)
-  expect(unkeyed({ ...before, notLoaded }, click)).toMatchObject(incomplete)
+  expect(rowsBefore({ ...before, notLoaded }, click)).toMatchObject(incomplete)
   expect(created({ ...before, notLoaded }, next, click)).toMatchObject(incomplete)
   expect(created(before, { ...next, notLoaded }, click)).toMatchObject(incomplete)
 
@@ -148,7 +148,7 @@ test('failed resources leave existing rows and links usable without proving whic
   expect(linkFor({ ...page([job('T8', as, 'queued', 0)]), notLoaded }, made, file)).toMatchObject(nowhere)
   expect(created(missing, ready, click)).toMatchObject(incomplete)
   expect(created(empty, partial, click)).toMatchObject(incomplete)
-  expect(unkeyed(missing, click)).toMatchObject(incomplete)
+  expect(rowsBefore(missing, click)).toMatchObject(incomplete)
 })
 
 test('a click in a row compares all the keys of its table', () => {
@@ -159,9 +159,9 @@ test('a click in a row compares all the keys of its table', () => {
   const before = both([job('T7')])
   const after = both([job('T7'), job('T8')])
   const copy = { ...click, in: { heading, record: 'T7' } }
-  expect(unkeyed(before, copy)).toBeUndefined()
-  expect(unkeyed(before, { ...click, in: { heading, record: 'T1' } })).toMatchObject({ reason: 'No row matches “T1”.' })
-  expect(unkeyed(before, { ...click, in: { heading, record: as } })).toEqual({
+  expect(rowsBefore(before, copy)).toEqual([job('T7')])
+  expect(rowsBefore(before, { ...click, in: { heading, record: 'T1' } })).toMatchObject({ reason: 'No row matches “T1”.' })
+  expect(rowsBefore(before, { ...click, in: { heading, record: as } })).toEqual({
     ...more, reason: 'More than one row matches “Fern”.',
   })
   const made = created(before, after, copy)
@@ -281,7 +281,7 @@ test('rows can share their key, such as a time, but a shared key never stands fo
   const [kit, sky, mine] = [job('10:02', 'Kit'), job('10:02', 'Sky'), job('10:02')]
   const later = job('10:03')
   const before = page([kit, sky])
-  expect(unkeyed(before, click)).toBeUndefined()
+  expect(rowsBefore(before, click)).toEqual([kit, sky])
   for (const [old, rows, key] of [
     [before, [later, kit, sky], '10:03'],
     [before, [mine, kit, sky], '10:02'],

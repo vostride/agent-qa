@@ -105,6 +105,7 @@ test('ambiguous creations, missing rows and incomplete files never give an inven
   expect(await readFile(join(folder, bad.kept![0]!), 'utf8')).toBe('Job,Title\r\n7,"')
   const ambiguous = await act(print('Two'))
   expect(ambiguous).toMatchObject({ outcome: 'unknown', mismatch: true, because: expect.stringMatching(/more than one/) })
+  expect(ambiguous).toHaveProperty('originalRecords', ['1', 'Ready', 'Save', '7'])
   expect(ambiguous).not.toHaveProperty('made')
   await png(join(folder, ambiguous.kept![0]!))
 })

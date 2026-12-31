@@ -87,6 +87,18 @@ test('Back can restore a private input in a text field without hiding another fi
   expect(find(back.view, 'textbox', 'Code').text).toBe('[private]')
 })
 
+test('Back stays on the first page of a tab instead of leaving the app', async () => {
+  await using app = await site((path, response) => response.end(`<h1>${path === '/' ? 'Desk' : 'Orders'}</h1><a href="/orders">Orders</a>`))
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const back = { as, do: 'back' } as const
+  expect(await act(client, back)).toMatchObject({
+    result: { outcome: 'not sent', because: 'There is no earlier page in this tab.', changed: false }, view: { path: '/' },
+  })
+  await done(client, { as, do: 'click', role: 'link', name: 'Orders' })
+  expect((await done(client, back)).view.path).toBe('/')
+})
+
 test.each([
   ['switches to password', `this.type='password'`], ['gives way to a password field', `this.outerHTML='<input type=password>'`],
   ['stays hidden behind a password field', `this.hidden=true; masked.hidden=false; masked.value=this.value`],

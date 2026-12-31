@@ -79,6 +79,8 @@ export function failedResources(page?: z.infer<typeof pageState>) {
 }
 export const hasFailedResource = (page?: z.infer<typeof pageState>) => failedResources(page).size > 0
 
+export const downloadStarted = 'A download started.'
+
 const evidence = { kept, scan: Scan.optional() }
 const effect = {
   ...evidence, after: pageState.optional(), changed: z.boolean().optional(),
@@ -103,11 +105,11 @@ export function isFormRefusal(page: StepResult['after']) {
   return page?.notLoaded?.some(f => f.kind === 'refused' && f.document)
 }
 
-// Only for comparing a chosen option with a list on the other build. Never part of a saved step.
+// Comparison keys stay in the runner and never become part of a saved step.
 const optionKeys = z.array(z.string()).optional()
 const [done, notSent, unknown] = StepResult.options
 export const StepReply = z.discriminatedUnion('outcome', [
-  done.extend({ optionKeys }), notSent.extend({ optionKeys }), unknown.extend({ optionKeys }),
+  done.extend({ optionKeys }), notSent.extend({ optionKeys }), unknown.extend({ optionKeys, originalRecords: z.array(text).optional() }),
 ])
 export type StepReply = z.infer<typeof StepReply>
 

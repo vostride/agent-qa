@@ -182,7 +182,7 @@ function keyed(page: Look, key: string, fields: string[], scope?: Columns['in'] 
   // Rows can share a key, such as the second they were added in.
   const rows = Map.groupBy(found.rows.map(row => row.children), row => row[index]!.text)
   if (rows.keys().some(value => !value.trim())) return unread('A row has no key in “' + key + '”.')
-  return { headers: found.headers, rows, node: found.node, selected: found.selected?.children[index]!.text }
+  return { headers: found.headers, rows, records: found.rows, node: found.node, selected: found.selected?.children[index]!.text }
 }
 
 type Keyed = Exclude<ReturnType<typeof keyed>, Problem>
@@ -197,11 +197,11 @@ function sameHeadings(left: string[], right: string[]) {
 }
 
 // A new row can only be told from the rows that were there before the click.
-export function unkeyed(before: Look, { makes, in: scope }: Click) {
+export function rowsBefore(before: Look, { makes, in: scope }: Click) {
   if (!makes) return
   if (hasFailedResource(before)) return incomplete
   const found = keyed(before, makes.key, Object.keys(makes.where), scope)
-  return 'state' in found ? found : undefined
+  return 'state' in found ? found : found.records
 }
 
 export function created(before: Look, after: Look, click: Click): Creation | Problem {

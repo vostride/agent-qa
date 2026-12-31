@@ -480,7 +480,9 @@ test('an interrupted write leaves its complete trace and no second write, even o
   accepted(await call(tool, 'promises', list))
   const first = accepted(await call(tool, 'begin', { build: 'after' }))
   const pay = { do: 'click', as: 'Paz', name: 'Pay', role: 'button' }
-  expect(await call(tool, 'act', { steps: [open, pay, pay] })).toMatchObject({ refused: expect.stringContaining('unknown') })
+  expect(await call(tool, 'act', { steps: [open, pay, pay] })).toEqual({
+    refused: expect.stringMatching(/"unknown".*Hand in a case that takes the same steps, the last one with "dialog": "accept", and checks/s),
+  })
   expect(await call(tool, 'act', { steps: [pay] })).toHaveProperty('refused')
   accepted(await call(tool, 'end', { attempt: first }))
   const second = accepted(await call(tool, 'begin', { build: 'after' }))
@@ -499,7 +501,7 @@ test('an interrupted write leaves its complete trace and no second write, even o
   const loaded = await options.finish()
   expect(loaded.attempts[0]).toMatchObject({ eligible: false, reason: 'effect unknown', steps: [{}, { step: pay }] })
   expect(loaded.attempts[1]!.steps).toMatchObject([{ step: write, result: { outcome: 'done', status: 200 } }])
-  expect(loaded.gaps.map(g => g.reason)).toEqual(['stopped'])
+  expect(loaded.gaps.map(g => g.reason)).toEqual(['effect unknown', 'stopped'])
 })
 
 test('a pending independent check cannot be erased by replacing it or declaring it unreachable', async () => {

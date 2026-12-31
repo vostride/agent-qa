@@ -16,8 +16,13 @@ export const promises = [
   'The start page counts the jars that are still closed.',
 ]
 
-type Pantry = { stock?: 'all' | 'closed', count?: string, opens?: boolean, again?: boolean, note?: string, pale?: string[], fadeCopy?: boolean }
-const server = ({ stock = 'all', count = '2 closed jars', opens = false, again = false, note = 'The jars', pale = [], fadeCopy }: Pantry) => `
+type Pantry = {
+  stock?: 'all' | 'closed', count?: string, opens?: boolean, again?: boolean, note?: string, pale?: string[], fadeCopy?: boolean
+  copy?: 'asks' | 'missing' | 'ambiguous' | 'marks original', discard?: string, greeting?: string, reason?: boolean
+}
+const server = ({
+  stock = 'all', count = '2 closed jars', opens = false, again = false, note = 'The jars', pale = [], fadeCopy, copy, discard = 'Discard jar?', greeting, reason,
+}: Pantry) => `
 // ${note}
 import { createServer } from 'node:http'
 const jars = [
@@ -28,14 +33,15 @@ const jars = [
 const refused = new Set()
 let count = ${JSON.stringify(count)}
 createServer(async (request, reply) => {
-  const { pathname } = new URL(request.url, 'http://pantry')
+  const { pathname, searchParams } = new URL(request.url, 'http://pantry')
   const page = (body, status = 200) => {
     if (${JSON.stringify(pale)}.includes(pathname)) body = body.replace('<h1>', '<h1 style="color: #ccc">')
     reply.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' })
     reply.end('<!doctype html><html lang="en"><title>Pantry</title><main>' + body + '</main></html>')
   }
   const row = cells => '<tr>' + cells.map(c => '<td>' + c + '</td>').join('') + '</tr>'
-  if (pathname.startsWith('/as/')) return reply.writeHead(303, { 'Set-Cookie': 'as=' + pathname.slice(4), Location: '/' }).end()
+  if (pathname === '/as') return reply.writeHead(303, { 'Set-Cookie': 'as=' + searchParams.get('name'), Location: '/' }).end()
+  if (pathname === '/latest') return reply.writeHead(303, { Location: '/shelf?at=' + crypto.randomUUID() }).end()
   let sent = ''
   for await (const part of request) sent += part
   const jar = jars.find(j => pathname.endsWith('/jars/' + j.id))
@@ -43,8 +49,21 @@ createServer(async (request, reply) => {
     reply.writeHead(200, { 'Content-Type': 'text/csv', 'Content-Disposition': 'attachment; filename="copy.csv"' })
     return reply.end('Jar,Left\\r\\nPlums,3\\r\\n')
   }
+  if (pathname === '/shelf' || pathname.startsWith('/shelf/')) {
+    const shown = jars.filter(j => pathname === '/shelf' || pathname === '/shelf/' + j.id)
+    const discard = '<button onclick="if (confirm(&quot;${discard}&quot;)) this.closest(&quot;tr&quot;).remove(); ' +
+      'else this.textContent=&quot;Kept&quot;">Discard</button>'
+    return page('<h1>Shelf</h1>${reason ? '<label>Reason <select><option></option><option>Empty</option></select></label>' : ''}' +
+      '<button onclick="shelf.append(delivery.content)">Unpack</button>' +
+      '<table><thead><tr><th>Jar</th><th>Action</th></tr></thead><tbody id="shelf">' +
+      shown.map(j => row([j.name, discard])).join('') + '</tbody></table>' +
+      '<template id="delivery">' + row(['Peaches', discard]) + row(['Corn', discard]) + '</template>')
+  }
   if (pathname === '/copies') return page('<h1>Copies</h1>' +
-    '<button onclick="copies.insertRow().innerHTML=entry.innerHTML">Copy</button>' +
+    '${copy === 'ambiguous' ? '<button>Copy</button>' : ''}' +
+    '${copy === 'missing' ? '' : `<button onclick="${copy ? 'if (confirm(&quot;Copy?&quot;)) ' : ''}${
+      copy === 'marks original' ? 'copies.rows[0].cells[1].textContent=&quot;Copied&quot;' : 'copies.insertRow().innerHTML=entry.innerHTML'
+    }">Copy</button>`}' +
     '<table><thead><tr><th>Number</th><th>File</th></tr></thead><tbody id="copies"><tr><td>1</td><td>Sent</td></tr></tbody></table>' +
     '<template id="entry"><td>2</td><td><a href="/copy.csv" onclick="this.style.color=\\'${fadeCopy ? '#bbb' : '#111'}\\'">Download</a></td></template>')
   if (pathname === '/stock') {
@@ -69,11 +88,11 @@ createServer(async (request, reply) => {
   }
   if (jar) return page('<h1>' + jar.name + '</h1><form method="post"><input type="hidden" name="version" value="' + jar.version + '">' +
     '<label>Left <input name="left" value="' + jar.left + '"></label> <button>Save</button></form>')
-  page('<h1>Pantry</h1><p role="status">' + count + '</p><p><a href="/stock">Stock list</a></p>')
+  page('<h1>Pantry</h1><p role="status">' + count + '</p><p><a href="/stock">Stock list</a></p>${greeting ? `<script>alert("${greeting}")</script>` : ''}')
 }).listen(8080, '127.0.0.1', () => console.log('Pantry is open'))
 `
 
-const recipe = { image: 'node:24', start: ['node', 'server.mjs'], ready: 'Pantry is open', people: { Ida: '/as/ida', Per: '/as/per' } }
+const recipe = { image: 'node:24', start: ['node', 'server.mjs'], ready: 'Pantry is open', people: { Ida: '/as?name=ida', Per: '/as?name=per' } }
 
 export type Call = [name: 'promises' | 'expect' | 'cannot' | 'begin' | 'act' | 'read' | 'look' | 'end', input: object, answer?: 'refused']
 type Script = {

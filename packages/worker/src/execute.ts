@@ -6,7 +6,7 @@ import { act, clickable, file } from '@vostride/engine/actions'
 import { pageState, person, tabFor, type Look, type Person } from '@vostride/engine/context'
 import type { Read, Step } from '@vostride/protocol/cases'
 import type { Begin, LookParams, LookResult, Reading, ReadParams, StepParams, StepReply, StepResult } from '@vostride/protocol/worker'
-import { cellFor, columns, created, linkFor, select, targets, unkeyed, type Creation, type SavedResult, type Selection } from './readings.ts'
+import { cellFor, columns, created, linkFor, rowsBefore, select, targets, type Creation, type SavedResult, type Selection } from './readings.ts'
 import { many, pageProblem, read, unread } from './readings/common.ts'
 
 type Wait = Extract<Step, { do: 'wait' }>
@@ -239,7 +239,8 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
       result = await wait(who, action, until)
     } else {
       const before = makes ? await who.look(tab) : undefined
-      const unfit = before && action.do === 'click' ? unkeyed(before, action) : undefined
+      const rows = before && action.do === 'click' ? rowsBefore(before, action) : undefined
+      const unfit = Array.isArray(rows) ? undefined : rows
       const reply: Awaited<ReturnType<typeof act>> = unfit ? { view: before, result: {
         outcome: 'not sent', because: 'Nothing was clicked, because a new row could not be identified: ' + describe(unfit),
         after: pageState(before!), changed: false,
@@ -266,6 +267,11 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
           creations.set(made.name, made)
           result.made = { [made.name]: made.value }
         }
+      }
+      if (attempt.purpose === 'look' && result.outcome === 'unknown' && Array.isArray(rows)) {
+        // A case can identify a row by any stable cell, even if the visit chose another key.
+        const names = rows.values().flatMap(row => row.children).flatMap(cell => [cell.text, cell.name])
+        result.originalRecords = [...new Set(names.filter(name => name.trim()))]
       }
     }
     if (result.after && (result.outcome !== 'done' || result.form?.outcome === 'refused' ||

@@ -140,7 +140,7 @@ function checkIds(saved: Facts, recording: Recording, issued: Set<string>) {
 }
 
 // These only lead to a page.
-const quiet: ReadonlySet<Step['do']> = new Set(['open', 'back', 'reload', 'scroll', 'wait'])
+export const quiet: ReadonlySet<Step['do']> = new Set(['open', 'back', 'reload', 'scroll', 'wait'])
 
 function checkSubject(entry: SavedExpectation, recording: Recording, visit: Visits) {
   const { steps, readings, checks, control } = recording
