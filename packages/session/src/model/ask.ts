@@ -23,6 +23,7 @@ const message = z.object({
   message: z.object({ model: z.string().optional(), content: z.array(z.looseObject({ type: z.string() })) }),
 })
 const use = z.object({ id: Id, name: z.string(), input: z.unknown() })
+const denial = z.object({ tool_use_id: Id })
 const result = z.object({ tool_use_id: Id, is_error: z.boolean().default(false) })
 const end = z.object({
   subtype: z.string(), is_error: z.boolean(), terminal_reason: z.string(), stop_reason: z.string().nullable().optional(),
@@ -68,6 +69,7 @@ function unusable(detail: string): never {
 }
 
 const wrongModel = 'Claude Code did not use Claude Opus 5.6.'
+const notAllowed = 'Claude Code denied permission to use a tool that vostride needs.'
 const lost = 'Claude Code did not receive a tool result. The call may have taken effect.'
 
 export async function ask<Answer = never>({ system, request, pictures, tools, submission, requiredResults, shape, rounds, seconds, signal }: Question<Answer>) {
@@ -75,6 +77,7 @@ export async function ask<Answer = never>({ system, request, pictures, tools, su
   const granted = new Map(tools.map((tool) => [prefix + tool.name, tool]))
   const pending = new Map<string, { name: string; input: unknown; received?: Set<string> }>()
   const finished = new Set<string>()
+  const denied = new Set<string>()
   const called = new Map<string, { name: string; refused?: boolean }>()
   const accepted: string[] = []
   const report: Pick<SessionResult, 'accepted' | 'version' | 'rounds' | 'usage'> = { accepted }
@@ -130,6 +133,8 @@ export async function ask<Answer = never>({ system, request, pictures, tools, su
       }
       available = listed
     }
+    // The final result lists denials too, but a failed call ends the session before that arrives.
+    if (line.type === 'system' && line.subtype === 'permission_denied') denied.add(denial.parse(value).tool_use_id)
     if (line.type === 'result') {
       last = end.parse(value)
       report.rounds = last.num_turns
@@ -138,7 +143,7 @@ export async function ask<Answer = never>({ system, request, pictures, tools, su
       if (error || apiError || line.error || line.api_error || last.subtype !== 'success' || last.is_error || last.terminal_reason !== 'completed') {
         unusable('Claude Code could not complete the request.')
       }
-      if (last.permission_denials?.length) unusable('Claude Code denied a tool call.')
+      if (last.permission_denials?.length) unusable(notAllowed)
       for (const [name, { canonicalModel }] of Object.entries(last.modelUsage ?? {})) {
         if (name !== model || (canonicalModel && canonicalModel !== model)) unusable(wrongModel)
       }
@@ -178,6 +183,7 @@ export async function ask<Answer = never>({ system, request, pictures, tools, su
         const reply = called.get(id)
         // Bad input is refused by the server before it calls the tool.
         if (!reply && failed && !tool.input.safeParse(request.input).success) continue
+        if (!reply && denied.has(id)) unusable(notAllowed)
         if (!reply || reply.name !== request.name || reply.refused !== failed) unusable(lost)
         // The server call can arrive before its event on stdout.
         if (!failed && premature(request.received)) unusable('Claude submitted before receiving the required tool results.')

@@ -292,6 +292,26 @@ describe('failures reported as success', () => {
     expect(result).toMatchObject({ reason: 'unusable', accepted: ['first'] })
   })
 
+  test.each([
+    ['is reported as denied if Claude Code says so', 'second', 'denied permission'],
+    ['stays unexplained if Claude Code denied another one', 'other', 'did not receive a tool result'],
+    ['stays unexplained if Claude Code says nothing', undefined, 'did not receive a tool result'],
+  ])('a call that failed before it reached its tool %s', async (_, denied, detail) => {
+    await using fake = await fakeClaude(async ({ init, send, call, finish }, denied) => {
+      init()
+      await call('shelf', { number: 1 }, 'first')
+      const content = [{ type: 'tool_use', name: 'mcp__vostride__shelf', input: { number: 2 }, id: 'second' }]
+      send({ type: 'assistant', message: { model: 'claude-opus-5-6', content } })
+      if (denied) send({ type: 'system', subtype: 'permission_denied', tool_name: 'mcp__vostride__shelf', tool_use_id: denied, message: 'private' })
+      send({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'second', is_error: true, content: 'private' }] } })
+      finish()
+    }, denied)
+    vi.stubEnv('PATH', fake.PATH)
+    const result = await ask({ ...question, tools: [shelf(async () => ({ text: 'ochre' }))] })
+    expect(result).toMatchObject({ accepted: ['first'], reason: 'unusable', detail: expect.stringContaining(detail) })
+    expect(JSON.stringify(result)).not.toContain('private')
+  })
+
   test('an oversized event is stopped before the whole line arrives', async () => {
     await using fake = await fakeClaude(({ init, send, finish }) => {
       init()
