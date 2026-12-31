@@ -36,6 +36,114 @@ test('reports both missing records and the readings that were compared', () => {
   })
 })
 
+test('a partial page can show extra or misordered entries but cannot prove one is missing', () => {
+  const after = { path: '/shelves', notLoaded: [{ kind: 'response', path: '/prices', status: 401 }] } as const
+  const list = { ...check, equals: ['Ash', 'Oak', 'Ash'] }
+  const partial = (entries: string[]) => Reading.parse({ ...read(JSON.stringify(entries)), after })
+  const fewer = partial(['Ash', 'Oak'])
+  expect(compare(list, fewer)).toMatchObject({ result: 'unknown', missing: [], reason: expect.any(String) })
+  expect(compare(list, partial(['Ash', 'Fir']))).toMatchObject({ result: 'fail', missing: [], tooMuch: ['Fir'] })
+  expect(compare(list, partial(list.equals)).result).toBe('pass')
+  const ordered = { ...check, equals: ['Ash', 'Oak', 'Fir'], inOrder: true }
+  expect(compare(ordered, partial(['Ash', 'Fir'])).result).toBe('unknown')
+  expect(compare(ordered, partial(['Fir', 'Ash'])).result).toBe('fail')
+  expect(compare(list, { ...fewer, kept: ['stock.csv', 'page.png'] })).toMatchObject({ result: 'fail', missing: ['Ash'] })
+  const refusal = { kind: 'refused', path: '/orders', status: 409 } as const
+  expect(compare(list, { ...fewer, after: { path: '/orders', notLoaded: [refusal] } }))
+    .toMatchObject({ result: 'fail', missing: ['Ash'] })
+})
+
+test('a search in a partial list cannot rule out text in a missing entry', () => {
+  const after = { path: '/shelves', notLoaded: [{ kind: 'blocked', origin: 'https://pictures.example' }] } as const
+  const partial = (value: string, field = ['Item']) => Reading.parse({ ...read(value), field, after })
+  const labels = partial('["Ash"]')
+  const wanted = { ...check, says: 'Oak' }
+  expect(compare({ ...check, says: 'Ash' }, labels).result).toBe('pass')
+  expect(compare(wanted, labels, before('["Ash","Oak"]')).result).toBe('unknown')
+  expect(compare(wanted, labels, before('["Oak"]')).result).toBe('unknown')
+  expect(compare(wanted, { ...labels, kept: ['stock.csv'] }).result).toBe('fail')
+  expect(compare(wanted, partial('"Ash"')).result).toBe('fail')
+  expect(compare(wanted, partial('["Ash","yes"]', ['Item', 'Sold'])).result).toBe('fail')
+  const old = { ...before('["Oak in stock","Hours"]'), field: ['lines'] }
+  expect(compare(wanted, partial('["Hours"]', ['lines']), old).result).toBe('unknown')
+  expect(compare(wanted, partial('["Ash in stock"]', ['lines']), old).result).toBe('fail')
+})
+
+test('the text of a whole partial page shows a value that changed in its place, not one that is gone', () => {
+  const after = { path: '/shelves', notLoaded: [{ kind: 'blocked', origin: 'https://pictures.example' }] } as const
+  const page = (...lines: string[]) => Reading.parse({ ...read(JSON.stringify(lines)), record: '', field: ['lines'], after })
+  const previous = (...lines: string[]) => Reading.parse({ ...before(JSON.stringify(lines)), record: '', field: ['lines'] })
+  const old = previous('Shelves', '3 oaks left', 'Order', 'Open until 9')
+  const wanted = { ...check, says: '3 oaks' }
+  const result = (...lines: string[]) => compare(wanted, page(...lines), old).result
+  expect(result('Shelves', '2 oaks left', 'Order', 'Open until 9')).toBe('fail')
+  expect(result('All shelves', '2 oaks left', 'Order', 'Open until 9')).toBe('fail')
+  expect(result('Shelves', '2 oaks left')).toBe('fail')
+  expect(result('Shelves', 'Order', 'Open until 9')).toBe('unknown')
+  expect(result('Shelves', 'Order', 'Open until 8')).toBe('unknown')
+  expect(compare(wanted, page('Shelves', '2 oaks left')).result).toBe('unknown')
+  expect(compare(wanted, page('2 oaks left'), previous('3 oaks left')).result).toBe('fail')
+  const first = previous('3 oaks left', 'Open until 9', 'Order')
+  const last = previous('Shelves', 'Open until 9', '3 oaks left')
+  expect(compare(wanted, page('Open until 8', 'Order'), first).result).toBe('unknown')
+  expect(compare(wanted, page('Shelves', 'Open until 8'), last).result).toBe('unknown')
+})
+
+test('a time or a count that changed beside a missing line of a partial page does not stand in for it', () => {
+  const after = { path: '/shelves', notLoaded: [{ kind: 'blocked', origin: 'https://texts.example' }] } as const
+  const wanted = { ...check, says: '3 oaks' }
+  function result(record: string, old: string[], now: string[]) {
+    const place = { record, field: ['lines'] }
+    return compare(wanted, Reading.parse({ ...read(JSON.stringify(now)), ...place, after }),
+      Reading.parse({ ...before(JSON.stringify(old)), ...place })).result
+  }
+  const pages = [
+    ['Shelves', '3 oaks left', 'Open until 9'], ['Shelves', 'Open until 9', '3 oaks left'],
+    ['3 oaks left', 'Open until 9'], ['Lee, 09:14', '3 oaks left', 'Kim, 09:20', 'Thanks'],
+    ['West', '3 oaks left', 'East', '5 oaks left'],
+  ]
+  for (const record of ['', 'Stock']) {
+    for (const old of pages) {
+      // Every number changes, as with a new visit a minute later.
+      const now = old.map(line => line.replaceAll(/\d+/g, digits => String(Number(digits) + 1)))
+      const at = old.indexOf('3 oaks left')
+      expect(result(record, old, now)).toBe('fail')
+      expect(result(record, old, now.with(at, 'Sold out'))).toBe('fail')
+      expect(result(record, old, now.toSpliced(at, 1))).toBe('unknown')
+    }
+    expect(result(record, pages[4]!, ['West', '2 oaks left', 'East'])).toBe('fail')
+  }
+  expect(result('Comments', ['Lee, 09:14', '3 oaks left', 'Thanks'], ['No comments'])).toBe('fail')
+})
+
+test.each([
+  ['fail', ['West', '3 oaks', 'East', '2 oaks'], ['West', '2 oaks', 'East', '2 oaks']],
+  ['fail', ['West', '3 oaks', 'East', '2 oaks'], ['West', '2 oaks', 'East', '1 oak']],
+  ['unknown', ['West', '3 oaks', 'East', '2 oaks'], ['West', 'East', '2 oaks']],
+  ['unknown', ['3 oaks', 'Details', 'Open until 9', 'Details'], ['Open until 8', 'Details']],
+  ['fail', ['3 oaks', 'Open until 9', '4 oaks', '5 oaks'], ['2 oaks', 'Open until 8', '4 oaks', '4 oaks']],
+  ['unknown', ['Lee, 09:14', 'Lee, 09:14', '3 oaks'], ['Lee, 09:14', 'Lee, 09:15']],
+] as const)('a partial page with repeated lines gives %s for %j becoming %j', (answer, old, now) => {
+  const after = { path: '/shelves', notLoaded: [{ kind: 'blocked', origin: 'https://texts.example' }] }
+  for (const record of ['', 'Stock']) {
+    const place = { record, field: ['lines'] }
+    const current = Reading.parse({ ...read(JSON.stringify(now)), ...place, after })
+    const previous = Reading.parse({ ...before(JSON.stringify(old)), ...place })
+    expect(compare({ ...check, says: '3 oaks' }, current, previous).result).toBe(answer)
+  }
+})
+
+test('skipping an addition on a partial page changes the count but only removes the entry', () => {
+  const after = { path: '/shelves', notLoaded: [{ kind: 'response', path: '/hours', status: 502 }] }
+  for (const record of ['', 'Stock']) {
+    const place = { record, field: ['lines'], after }
+    const saved = Reading.parse({ ...before('["2 trees","Oak","Pine"]'), ...place })
+    const skipped = Reading.parse({ ...read('["1 tree","Pine"]'), ...place, attempt: control })
+    expect(compare({ ...check, says: '2 trees' }, skipped, saved).result).toBe('fail')
+    expect(compare({ ...check, says: 'Oak' }, skipped, saved).result).toBe('unknown')
+  }
+})
+
 test('a control can have the right count and a wrong cell', () => {
   const value = JSON.stringify(rows.with(1, ['Oak', 'no']))
   const skipped = Reading.parse({ ...read(value), attempt: control })

@@ -17,6 +17,15 @@ let forecast
 createServer(async (request, reply) => {
   const path = request.url
   if (path === '/pack') packed = true
+  if (path === '/dispatch') {
+    const count = changed ? 4 : 6
+    return reply.writeHead(200, { 'Content-Type': 'text/html' }).end(
+      '<h1>Dispatch</h1><dl><dt>Packages</dt><dd>' + count + '</dd></dl>' +
+      '<table><tr><th>Route</th><th>Count</th></tr><tr><td>North</td><td>' + count + '</td></tr>' +
+      (changed ? '' : '<tr><td>South</td><td>0</td></tr>') + '</table>' +
+      '<h2>Summary</h2><p>' + count + ' packages</p>' +
+      '<script>fetch("https://maps.example/tiles").catch(() => {})</script>')
+  }
   if (path === '/send?by=rush' || path === '/send?by=cycle') process.exit(1)
   if (path === '/receipt') {
     reply.writeHead(200, { 'Content-Type': 'text/csv', 'Content-Disposition': 'attachment; filename="items.csv"' })
@@ -69,6 +78,7 @@ createServer(async (request, reply) => {
 
 const as = 'visitor'
 const promises = {
+  dispatch: 'Show both routes with six packages going north and no recall button.',
   items: 'Receipts show the packing state of both items.',
   hours: 'The opening hours are on the page.',
   rate: 'The rate page opens.',
@@ -165,6 +175,39 @@ test('two failures, their files and the original promise survive replay on a rep
   expect(fixed.run.readings[2]).toMatchObject({ state: 'read', value: '[["Scarf","Open"],["Coat","Open"]]' })
   expect(fixed.report).toContain('With the bug 1 of 2, now 2 of 2')
   expect(fixed.run.gaps).toMatchObject([{ reason: 'no model' }])
+})
+
+test('a blocked request leaves visible changes verifiable alongside an unproven absence', async () => {
+  await using app = await parcels()
+  const dispatch = example('dispatch', {
+    ifBroken: 'The dispatch summary is wrong', steps: [open('/dispatch')],
+    readings: {
+      packages: { as, term: 'Packages' },
+      page: { as, lines: true },
+      recall: { as, in: { heading: 'Dispatch' }, role: 'button', name: 'Recall' },
+      route: { as, column: 'Count', in: { record: 'North' } },
+      routes: { as, column: 'Route' },
+      summary: { as, in: { heading: 'Summary' }, lines: true },
+    },
+    checks: [
+      { id: 'packages', reading: 'packages', equals: '6' },
+      { id: 'page', reading: 'page', says: '6 packages' },
+      { id: 'recall', reading: 'recall', gone: true },
+      { id: 'route', reading: 'route', equals: '6' },
+      { id: 'routes', reading: 'routes', equals: ['North', 'South'] },
+      { id: 'south', reading: 'routes', says: 'South' },
+      { id: 'summary', reading: 'summary', says: '6 packages' },
+    ],
+  })
+  const { run } = await app.check({ cases: [dispatch] })
+  expect(run.answer).toBe('broken')
+  for (const check of ['packages', 'page', 'route', 'summary']) {
+    expect(run.cases.find(item => item.check === check)).toMatchObject({ answer: 'broken', failed: 2, tried: 2, picture: expect.any(String) })
+  }
+  expect(run.cases.find(item => item.check === 'recall')).toMatchObject({ answer: 'could not check' })
+  expect(run.cases.find(item => item.check === 'routes')).toMatchObject({ answer: 'could not check' })
+  expect(run.cases.find(item => item.check === 'south')).toMatchObject({ answer: 'could not check' })
+  expect(run.readings[0]!.after?.notLoaded).toContainEqual({ kind: 'blocked', origin: 'https://maps.example' })
 })
 
 test('simultaneous page readings keep independent scans and apply the requested severity', async () => {

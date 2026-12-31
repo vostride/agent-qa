@@ -1,8 +1,8 @@
 import type { Look, PageNode } from '@vostride/engine/context'
 import { inScope, nodes, noRow, scope } from '@vostride/engine/scope'
 import { parseData, type Read } from '@vostride/protocol/cases'
-import type { StepResult } from '@vostride/protocol/worker'
-import { incomplete, many, missing, pageProblem, partial, placeMissing, read, refused, unread, type Problem, type Selection } from './readings/common.ts'
+import { hasFailedResource, type StepResult } from '@vostride/protocol/worker'
+import { incomplete, many, missing, pageProblem, placeMissing, read, refused, unread, type Problem, type Selection } from './readings/common.ts'
 import { rowProblem, tableColumns } from './readings/rows.ts'
 
 export type { Selection } from './readings/common.ts'
@@ -55,7 +55,7 @@ function fromResult(reading: Result, saved?: SavedResult): Selection {
 const entries = new Set(['listitem', 'row', 'article', 'treeitem'])
 
 function absent(page: Look, reading: Role | Term, row?: PageNode): Problem {
-  if (partial(page)) return incomplete
+  if (hasFailedResource(page)) return incomplete
   const { heading, record } = reading.in ?? {}
   if (!reading.in) return missing()
   if (row) return missing(record)
@@ -129,7 +129,8 @@ function term(page: Look, reading: Term, below = false): Selection {
 }
 
 function lines(page: Look, heading?: string): Selection {
-  if (!heading) return !page.lines.length && partial(page) ? incomplete : read(page.lines)
+  const visible = (values: string[]) => !values.length && hasFailedResource(page) ? incomplete : read(values)
+  if (!heading) return visible(page.lines)
   const all = nodes(page.tree).toArray()
   const anchors = all.filter(node => node.role === 'heading' && node.name === heading)
   if (!anchors.length) return placeMissing(page, 'The requested heading was not found.')
@@ -156,8 +157,7 @@ function lines(page: Look, heading?: string): Selection {
   const first = position(start)
   const last = end ? position(end) : page.lines.length
   if (first < 0 || last <= first) return unread('Could not locate the heading boundaries in the rendered text.')
-  if (last === first + 1 && partial(page)) return incomplete
-  return read(page.lines.slice(first + 1, last))
+  return visible(page.lines.slice(first + 1, last))
 }
 
 export function select(reading: Read, source: Look | ReadonlyMap<string, SavedResult>): Selection {

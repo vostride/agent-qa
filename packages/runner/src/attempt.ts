@@ -340,9 +340,10 @@ export async function openAttempt(options: Options) {
       await keep(reply, reading.as, reply.step)
       await save(reply)
       if (check) measured.set(check.reading, reply)
+      // An inconclusive search on a visible page concerns this check alone.
       await inspect({
-        as: reading.as, after: reply.after, place: reply.place, kept: reply.kept,
-        uncertain: reply.state === 'not read', incomplete: reply.state !== 'read',
+        as: reading.as, after: reply.after, place: reply.place, kept: reply.kept, uncertain: reply.state === 'not read',
+        incomplete: reply.state !== 'read' && (!reply.after || reply.after.empty),
       }, reading)
       return reply
     }),

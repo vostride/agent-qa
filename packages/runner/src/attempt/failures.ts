@@ -70,7 +70,9 @@ export async function diagnose(app: App, people: People, evidence: Evidence): Pr
     if (serverError) return { ...where, kind: 'response', status: serverError, place: status ? place : '/', details: 'The app returned HTTP ' + serverError + '.' }
     if (lost) return { ...where, kind: 'no response', place, details: 'The app stopped answering. Its start page did not respond either.' }
   }
-  if (blocked) return { ...where, kind: 'network', place, details: 'A request outside the app was blocked.' }
+  if (blocked && (blank || evidence.incomplete || evidence.final)) {
+    return { ...where, kind: 'network', place, details: 'A request outside the app was blocked.' }
+  }
   if (blank) return { ...where, kind: 'empty page', place, scriptErrors: blank, details: 'The page was empty after a script failed.' }
   // An open tab remembers a missed poll even after a restart. Keep it on the page without discarding a completed action.
   if (unreachable && evidence.incomplete) return { ...where, kind: 'host', place, details: 'The connection failed but the app still answered.' }

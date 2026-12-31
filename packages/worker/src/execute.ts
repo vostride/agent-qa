@@ -7,7 +7,7 @@ import { pageState, person, tabFor, type Look, type Person } from '@vostride/eng
 import type { Read, Step } from '@vostride/protocol/cases'
 import type { Begin, LookParams, LookResult, Reading, ReadParams, StepParams, StepReply, StepResult } from '@vostride/protocol/worker'
 import { cellFor, columns, created, linkFor, select, targets, unkeyed, type Creation, type SavedResult, type Selection } from './readings.ts'
-import { many, read, unread } from './readings/common.ts'
+import { many, pageProblem, read, unread } from './readings/common.ts'
 
 type Wait = Extract<Step, { do: 'wait' }>
 type PageRead = Exclude<Read, { result: string }>
@@ -191,9 +191,12 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
         if (observed === action.is) return { ...evidence, outcome: 'done' }
         if (observed === action.fail) return { ...evidence, outcome: 'not sent', because: 'The wait reached “' + observed + '”.' }
       }
+      // A refused form or a missed resource can leave the first value still to come.
+      // A refused navigation already gives a reason on the selection.
+      const pageFailed = view && ((view.status ?? 0) >= 500 || view.scriptErrors.length && pageProblem(view))
       // A named result or a finished download cannot change. Never send an action again to poll it.
       if (!view || kept || selection.state === 'more than one' || (selection.state === 'not there' && selection.reason) ||
-          (selection.state === 'not read' && (failed(view) || 'file' in reading))) {
+          (selection.state === 'not read' && (pageFailed || 'file' in reading))) {
         const reason = 'reason' in selection && selection.reason
         return { ...evidence, outcome: 'not sent', because: reason || `Could not wait for “${action.is}”${where}. Observed ${observed}.` }
       }

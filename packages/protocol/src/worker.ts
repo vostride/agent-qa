@@ -68,6 +68,12 @@ const pageState = z.strictObject({
   path: AppPath, documentNumber: z.int().nonnegative().optional(), status: status.optional(), empty: z.boolean().optional(),
   scriptErrors: z.array(text).optional(), notLoaded: z.array(loadFailure).optional(),
 })
+
+// A refusal answers a write. It does not by itself leave part of the page missing.
+export function hasFailedResource(page?: z.infer<typeof pageState>) {
+  return page?.notLoaded?.some(f => f.kind !== 'refused') ?? false
+}
+
 const evidence = { kept, scan: Scan.optional() }
 const effect = {
   ...evidence, after: pageState.optional(), changed: z.boolean().optional(),

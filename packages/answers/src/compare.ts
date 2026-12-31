@@ -1,5 +1,6 @@
 import type { Check, Expected } from '@vostride/protocol/cases'
 import type { Case, Reading, Trace } from '@vostride/protocol/facts'
+import { hasFailedResource } from '@vostride/protocol/worker'
 
 type Equality = Extract<Check, { equals: unknown }>
 type Value = null | string | boolean | RawJSON | Value[] | { [key: string]: Value }
@@ -164,7 +165,7 @@ function difference(values: Value[], keys: string[], other: string[]): Entries {
   return JSON.parse(JSON.stringify(unmatched, (_, v) => JSON.isRawJSON(v) ? v.rawJSON : v))
 }
 
-function equals(check: Equality, actual: Value | undefined, old: Value | undefined, result: Comparison) {
+function equals(check: Equality, actual: Value | undefined, old: Value | undefined, result: Comparison, partialPage: boolean) {
   const { wanted, found } = prepare(check, actual, old, result)
   result.expected = JSON.stringify(wanted)
   if (found === undefined) return false
@@ -174,12 +175,51 @@ function equals(check: Equality, actual: Value | undefined, old: Value | undefin
   const right = found.map(v => key(v))
   result.missing = difference(wanted, left, right)
   result.tooMuch = difference(actual, right, left)
+  if (partialPage && result.missing.length) {
+    // Visible entries can contradict the requested values or order even if more could follow.
+    result.missing = []
+    let seen = 0
+    for (const entry of left) if (entry === right[seen]) seen++
+    if (!result.tooMuch.length && (!check.inOrder || seen === right.length)) result.reason ??= 'The page did not load completely.'
+    return false
+  }
   return !result.missing.length && !result.tooMuch.length && (!check.inOrder || left.every((k, i) => k === right[i]))
 }
 
 function says(value: Value | undefined, words: string): boolean {
   if (typeof value === 'string') return value.includes(words)
   return !!value && typeof value === 'object' && !JSON.isRawJSON(value) && Object.values(value).some(part => says(part, words))
+}
+
+// A changed count can also change the plural, as in "1 tree" and "2 trees".
+function unnumbered(line: Value) {
+  return typeof line === 'string' ? line.replaceAll(/\d+/g, '0').replaceAll(/\b(0 \p{L}+)s\b/gu, '$1') : line
+}
+
+// An incomplete page can show that a line changed, but not that one is gone. A new line in its place, beside
+// the same line or under the same heading shows it, unless the other lines of that kind explain it.
+function changedText(reading: Reading, lines: Value[], original: Reading | undefined, words: string) {
+  if (reading.field[0] !== 'lines' || original?.state !== 'read' || original.record !== reading.record) return false
+  const before = parse(original.value)
+  if (!Array.isArray(before)) return false
+  // Two shelves can now show the same count. Only the extra copy is new.
+  const previous = Map.groupBy(before, line => line)
+  const current = Map.groupBy(lines, line => line)
+  const oldKinds = before.map(unnumbered)
+  const kinds = lines.map(unnumbered)
+  const others = Map.groupBy(oldKinds.filter((_, i) => !says(before[i], words)), kind => kind)
+  const visible = Map.groupBy(kinds, kind => kind)
+  return before.some((old, at) => says(old, words) && lines.some((line, i) => {
+    const kind = kinds[i]!
+    const same = kind === oldKinds[at]
+    const added = current.get(line)!.length > (previous.get(line)?.length ?? 0)
+    const inPlace = i === at && lines[i - 1] === before[at - 1] && lines[i + 1] === before[at + 1]
+    // The next entry can move up and show a new time. Only a line of the same kind can still be the old one.
+    if (visible.get(kind)!.length <= (others.get(kind)?.length ?? 0)) return same && added && inPlace
+    // Its new number can be one that another line had before.
+    if ([-1, 1].some(d => before[at + d] !== undefined && kinds[i + d] === oldKinds[at + d])) return same || added
+    return added && (reading.record || inPlace || (same && i === at))
+  }))
 }
 
 // The build that has to keep the promise. A comparison or a control needs a page that opens.
@@ -222,18 +262,31 @@ export function compare(asked: Check, reading: Reading | undefined, oldReading?:
   }
 
   const actual = reading.state === 'read' ? parse(reading.value) : undefined
-  if ('says' in check) return { ...result, result: says(actual, check.says) ? 'pass' : 'fail' }
+  // A completed download has its own contents even if the surrounding page is incomplete.
+  const partialPage = hasFailedResource(reading.after) && !reading.kept?.some(name => !/\.(?:png|jpe?g|webp)$/i.test(name))
+  const original = oldReading?.build === 'before' && oldReading.state === 'read' && oldReading.check === check.id &&
+    (!reading.expectation || oldReading.expectation === reading.expectation) ? oldReading : undefined
+  if ('says' in check) {
+    if (says(actual, check.says)) return { ...result, result: 'pass' }
+    if (partialPage && Array.isArray(actual)) {
+      // Several columns selected from a single row are a complete value.
+      const row = reading.field.length > 1 && !Array.isArray(actual[0])
+      if (!row && !changedText(reading, actual, original, check.says)) {
+        return { ...result, reason: 'The page did not load completely.' }
+      }
+    }
+    return { ...result, result: 'fail' }
+  }
 
   let old: Value | undefined
   if (!check.kind) {
     if (reading.build === 'before') old = actual
-    else if (oldReading?.build === 'before' && oldReading.state === 'read' && oldReading.check === check.id &&
-      (!reading.expectation || oldReading.expectation === reading.expectation)) {
-      old = parse(oldReading.value)
-      result.before = oldReading.id
+    else if (original) {
+      old = parse(original.value)
+      result.before = original.id
     }
   }
-  const same = equals(check, actual, old, result)
+  const same = equals(check, actual, old, result, partialPage)
   if (!result.reason) result.result = same ? 'pass' : 'fail'
   return result
 }

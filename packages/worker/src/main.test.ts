@@ -155,6 +155,9 @@ test('a form refusal, dialog, scroll and transient message stay attached to the 
   for (const field of ['dialog', 'loaded', 'scrollBefore', 'scrollAfter'] as const) {
     expect(await measure({ ...desk, field, result: 'request' })).toMatchObject({ value: JSON.stringify(result[field]), kept: result.kept })
   }
+  expect(await act({ ...click('Join'), ...desk })).toMatchObject({ form: { outcome: 'refused' } })
+  expect(await act({ ...desk, do: 'wait', reading: status, is: 'The list is full' }))
+    .toMatchObject({ outcome: 'done', after: { status: 409 } })
 })
 
 test('the pages of a control are read without checking their accessibility', async () => {
@@ -250,7 +253,10 @@ test('cancelling a wait stops its queue, leaving four other attempts live and th
   const fresh = await beginVisit(worker, root.path, 'fresh')
   expect(await fresh.measure({ as, path: '/', role: 'heading' })).toMatchObject({ value: '"Guest"' })
   expect(await fresh.act({ as, do: 'wait', reading: { as, path: '/later', in: { heading: 'Orders' }, role: 'status' }, is: 'Ready' }))
-    .toMatchObject({ outcome: 'done', observed: 'Ready', changed: true, scan: { state: 'complete', as, path: '/later' } })
+    .toMatchObject({
+      outcome: 'done', observed: 'Ready', changed: true, scan: { state: 'complete', as, path: '/later' },
+      after: { notLoaded: [{ kind: 'blocked', origin: 'https://images.example' }] },
+    })
   const paths = await others[0]!.visits()
   expect(paths).not.toContain('/never')
   expect(paths.filter(path => path === '/later')).toHaveLength(1)

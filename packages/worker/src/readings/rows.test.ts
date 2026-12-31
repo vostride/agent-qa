@@ -112,6 +112,28 @@ test('a new key belongs to one matching row, even when an old row changes to mat
   expect(linkFor(ready, made, { ...file, link: 'Other' })).toMatchObject(incomplete)
 })
 
+test('failed resources leave existing rows and links usable without proving which keys are missing', () => {
+  const notLoaded: Look['notLoaded'] = [{ kind: 'blocked', origin: 'https://images.example' }]
+  const empty = page([])
+  const jobRow = job('T8')
+  const ready = page([jobRow])
+  const made = created(empty, ready, click)
+  if ('state' in made) throw new Error('No creation')
+  const partial = { ...ready, notLoaded }
+  const missing = { ...page([job('T7')]), notLoaded }
+  const list = { as, column: 'Artist' }
+  expect(select(list, partial)).toEqual(value([as]))
+  expect(select(list, { ...empty, notLoaded })).toMatchObject(incomplete)
+  expect(select({ ...list, in: { record: 'T8' } }, missing)).toMatchObject(incomplete)
+  expect(cellFor(partial, made, 'Status')).toEqual(value('sent'))
+  expect(cellFor(missing, made, 'Status')).toMatchObject(incomplete)
+  expect(linkFor(partial, made, file)).toBe(jobRow.children[3]!.children[0])
+  expect(linkFor({ ...page([job('T8', as, 'queued', 0)]), notLoaded }, made, file)).toMatchObject(incomplete)
+  expect(created(missing, ready, click)).toMatchObject(incomplete)
+  expect(created(empty, partial, click)).toMatchObject(incomplete)
+  expect(unkeyed(missing, click)).toMatchObject(incomplete)
+})
+
 test('a click in a row compares all the keys of its table', () => {
   const other = page([job('T2')])
   function both(rows: PageNode[]) {

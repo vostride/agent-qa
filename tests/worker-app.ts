@@ -50,7 +50,9 @@ createServer({ keepAliveTimeout: 0 }, async (request, response) => {
   if (path === '/reserve') return response.writeHead(409).end('All taken')
   if (path === '/desk') return response.end('<h1>' + reader + '</h1><p role="status"></p>' +
     '<form onsubmit="event.preventDefault();if(confirm(\'Continue?\'))fetch(\'/reserve\',{method:\'POST\'}).then(r=>r.text()).then(t=>document.querySelector(\'p\').textContent=t)">' +
-    '<button>Reserve</button></form>')
+    '<button>Reserve</button></form><form method="post" action="/waiting"><button>Join</button></form>')
+  if (path === '/waiting') return response.writeHead(409).end('<main></main><script>setTimeout(()=>' +
+    'document.querySelector("main").innerHTML=\'<p role="status">The list is full</p>\',1500)</script>')
   if (path === '/cover') return response.end('<button>Return</button><aside style="position:fixed;inset:0">Closed</aside>')
   if (path === '/noise') return response.end('<h1>Desk</h1><script>throw TypeError("detail")</script>')
   if (path === '/blank') return response.end('<script>throw Error()</script>')
@@ -76,7 +78,7 @@ createServer({ keepAliveTimeout: 0 }, async (request, response) => {
     return response.end('Ready')
   }
   if (path === '/busy') response.setHeader('Set-Cookie', 'reader=Busy; Path=/; HttpOnly')
-  if (path === '/later') return response.end('<main>Loading</main><script>setTimeout(()=>' +
+  if (path === '/later') return response.end('<main></main><script>fetch("https://images.example/cover").catch(()=>{});setTimeout(()=>' +
     'document.querySelector("main").innerHTML=\'<h1>Orders</h1><p role="status">Ready</p>\',600)</script>')
   response.end('<h1>' + reader + '</h1><p role="status">Queued</p><script>document.querySelector("p").textContent="Running"</script>')
 }).listen(8080, '127.0.0.1', () => console.log('Library open'))`

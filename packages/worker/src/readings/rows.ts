@@ -1,8 +1,9 @@
 import type { Look, PageNode } from '@vostride/engine/context'
 import { inScope, nodes, noRow, scope } from '@vostride/engine/scope'
 import type { Read, Step } from '@vostride/protocol/cases'
+import { hasFailedResource } from '@vostride/protocol/worker'
 import { CsvError, parse } from 'csv-parse/sync'
-import { incomplete, many, missing, pageProblem, partial, placeMissing, read, unread, type Problem, type Selection } from './common.ts'
+import { incomplete, many, missing, pageProblem, placeMissing, read, unread, type Problem, type Selection } from './common.ts'
 
 type Columns = Extract<Read, { column: unknown }>
 type FileRead = Extract<Read, { file: string }>
@@ -166,7 +167,7 @@ function table(page: Look, wanted: string[], mode: 'keys' | 'columns', place?: C
 export function tableColumns(page: Look, reading: Columns): Selection {
   const found = table(page, names(reading), 'columns', reading.in, reading.path)
   if ('state' in found) return found
-  if (!found.rows.length && partial(page)) return incomplete
+  if (!found.rows.length && hasFailedResource(page)) return incomplete
   return project(found.headers, found.rows.map(row => row.children.map(cell => cell.text)), reading)
 }
 
@@ -193,7 +194,7 @@ function sameHeadings(left: string[], right: string[]) {
 // A new row can only be told from the rows that were there before the click.
 export function unkeyed(before: Look, { makes, in: scope }: Click) {
   if (!makes) return
-  if (partial(before)) return incomplete
+  if (hasFailedResource(before)) return incomplete
   const found = keyed(before, makes.key, Object.keys(makes.where), scope)
   return 'state' in found ? found : undefined
 }
@@ -201,7 +202,7 @@ export function unkeyed(before: Look, { makes, in: scope }: Click) {
 export function created(before: Look, after: Look, click: Click): Creation | Problem {
   if (!click.makes) return unread('The click did not specify a key.')
   // Only two complete lists of keys can show that this click added exactly one matching row.
-  if (partial(before) || partial(after)) return incomplete
+  if (hasFailedResource(before) || hasFailedResource(after)) return incomplete
   const { name, key, where } = click.makes
   const fields = Object.keys(where)
   const old = keyed(before, key, fields, click.in)
@@ -224,7 +225,7 @@ function cell(page: Look, creation: Creation, column: string): PageNode | Proble
   const found = keyed(page, key, [column], source, path)
   if ('state' in found) return found
   const row = found.rows.get(value)
-  return row?.[found.headers.indexOf(column)] ?? (partial(page) ? incomplete : missing(key))
+  return row?.[found.headers.indexOf(column)] ?? (hasFailedResource(page) ? incomplete : missing(key))
 }
 
 export function cellFor(page: Look, creation: Creation, column: string): Selection {
@@ -241,5 +242,5 @@ export function linkFor(page: Look, creation: Creation, reading: FileRead): Page
   if ('state' in found) return found
   const links = nodes(found.children).filter(node => node.role === 'link').toArray()
   if (links.length > 1) return many
-  return links[0] ?? (partial(page) ? incomplete : missing(found.record ?? creation.value))
+  return links[0] ?? (hasFailedResource(page) ? incomplete : missing(found.record ?? creation.value))
 }

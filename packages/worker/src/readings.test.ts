@@ -246,7 +246,7 @@ test('a named empty result is visible in the lines even when the table is missin
   expect(select({ ...scope, in: { heading: 'Cruises' }, lines: true }, page)).toMatchObject(nowhere)
   for (const change of [
     { empty: true }, { tree: [] }, { path: '/elsewhere' }, { status: 502 },
-    { scriptErrors: ['TypeError'] }, { notLoaded: [{ kind: 'request', path: '/schedule' }] },
+    { scriptErrors: ['TypeError'] },
     { tree: [...page.tree, { role: 'iframe', name: '', text: '', headings: [], children: [] }] },
   ] satisfies Partial<Look>[]) {
     const partial = { ...page, ...change }
@@ -265,19 +265,37 @@ test('a named empty result is visible in the lines even when the table is missin
   }
 })
 
-test('a failed background response allows visible text but cannot establish absence', () => {
-  const partial: Look = { ...page, notLoaded: [{ kind: 'response', path: '/routes', status: 502 }] }
+test('failed resources leave values visible but never prove an empty result', () => {
   const scope = { as, in: { heading: 'Tours' } }
-  const target = { ...scope, role: 'button', name: 'Join' }
-  expect(select({ ...scope, lines: true }, partial)).toEqual(value(['0 trips available']))
-  expect(select({ ...scope, role: 'paragraph' }, partial)).toEqual(value('0 trips available'))
-  expect(select(target, partial)).toMatchObject(incomplete)
-  expect(select({ ...target, all: true }, partial)).toMatchObject(incomplete)
-  expect(select({ ...scope, term: 'Price' }, partial)).toMatchObject(incomplete)
-  expect(select({ ...scope, lines: true }, { ...partial, status: 502 })).toMatchObject(incomplete)
-  // A control needs a complete page to tell whether skipping a click removed a section.
-  expect(select({ ...scope, column: 'Time' }, partial)).not.toHaveProperty('placeMissing')
-  expect(select({ as, in: { heading: 'Cruises' }, lines: true }, partial)).not.toHaveProperty('placeMissing')
+  const frame = { role: 'iframe', name: '', text: '', headings: [], children: [] }
+  for (const failure of [
+    { kind: 'request', path: '/schedule' },
+    { kind: 'blocked', origin: 'https://maps.example' },
+    { kind: 'response', path: '/account', status: 401 },
+    { kind: 'response', path: '/map', status: 404 },
+    { kind: 'response', path: '/routes', status: 502 },
+  ] satisfies Look['notLoaded']) {
+    const view = { ...page, notLoaded: [failure] }
+    expect(select({ ...scope, lines: true }, view)).toEqual(value(['0 trips available']))
+    expect(select({ as, lines: true }, view)).toEqual(value(page.lines))
+    expect(select({ ...scope, role: 'paragraph', all: true }, view)).toEqual(value(['0 trips available']))
+    expect(select({ ...scope, role: 'button', name: 'Join' }, view)).toMatchObject(incomplete)
+    expect(select({ ...scope, role: 'button', all: true }, view)).toMatchObject(incomplete)
+    expect(select({ ...scope, term: 'Price' }, view)).toMatchObject(incomplete)
+    // A missing place could otherwise validate a control played without its deciding step.
+    for (const reading of [
+      { ...scope, column: 'Price' }, { ...scope, role: 'row' }, { as, in: { heading: 'Prices' }, lines: true },
+    ] satisfies Read[]) {
+      expect(select(reading, view)).toEqual({ ...incomplete, reason: 'The page did not load completely.' })
+    }
+    expect(select({ ...scope, lines: true }, { ...view, lines: ['Tours'] })).toMatchObject(incomplete)
+    expect(select({ as, lines: true }, { ...view, lines: [] })).toMatchObject(incomplete)
+    expect(select({ ...scope, lines: true }, { ...view, status: 502 })).toMatchObject(incomplete)
+    expect(select({ ...scope, lines: true, path: '/elsewhere' }, view)).toMatchObject(incomplete)
+  }
+  const blocked: Look = { ...page, notLoaded: [{ kind: 'blocked', origin: 'https://maps.example' }] }
+  expect(select({ ...scope, lines: true }, { ...blocked, scriptErrors: ['TypeError'] })).toEqual(value(['0 trips available']))
+  expect(select({ ...scope, role: 'paragraph' }, { ...blocked, tree: [...page.tree, frame] })).toEqual(value('0 trips available'))
 })
 
 test('duplicate or incomplete terms and headings cannot supply a single value', () => {
