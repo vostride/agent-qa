@@ -291,8 +291,8 @@ test('differing rows show their types, but no number looks different only becaus
   // The old build lacks the list, a row or a field of it.
   const none = '"No such page"'
   expect(rows('[{"id":7,"left":3,"sold":true},{"id":7,"left":2,"sold":true}]', none)).toEqual({ ...typed, missing: [] })
-  expect(rows(wrong, none)).toBeUndefined()
-  expect(rows('[{"id":7,"left":2,"sold":true},{"id":8,"left":3,"sold":true}]', mixed, [row, { ...row, id: '8' }])).toBeUndefined()
+  expect(rows(wrong, none)).toEqual({ missing: [row], tooMuch: [{ ...row, left: '2' }] })
+  expect(rows('[{"id":7,"left":2,"sold":true},{"id":8,"left":3,"sold":true}]', mixed, [row, { ...row, id: '8' }])).toEqual(typed)
   expect(rows('[{"id":"7","left":3,"sold":true}]', '[{"id":7}]')).toEqual({ missing: [{ ...row, id: seven }], tooMuch: [row] })
 })
 

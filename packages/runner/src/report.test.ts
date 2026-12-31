@@ -324,8 +324,15 @@ test('one warning names everyone who saw the same problem and keeps their pictur
   visit('Ali', '/shop', [price, { ...label, actual: 3 }])
   visit('Max', '/sale', [price, price])
   visit('Max', '/sale', [lower(price)], 'later')
+  const menu = { rule: 'button-name', text: '', target: ['button'], ancestry: 'html > body > header > button' }
+  const help = { ...menu, ancestry: 'html > body > footer > button' }
+  visit('Ivy', '/cart', [menu], 'cart')
+  visit('Bo', '/cart', [help], 'basket')
+  visit('Ali', '/cart', [help], 'bag')
   const output = facts(run)
-  expect(output.match(/^warning /gm)).toHaveLength(8)
+  expect(output).toContain('button-name — button\n        Page       /cart, as Ivy\n')
+  expect(output).toContain('button-name — button\n        Page       /cart, as Bo, Ali\n')
+  expect(output.match(/^warning /gm)).toHaveLength(10)
   expect(output).toContain('Page       /shop, as Ivy, Bo, Ali')
   expect(output).toContain('Page       /shop, as Ivy, Bo\n')
   expect(output).toContain('Contrast   3, it should be 4.5\n        Page       /shop, as Ali')
@@ -457,6 +464,22 @@ test('for an API that the old build lacks, only the wrong value looks different'
   const output = facts(run)
   expect(output).toContain('        Missing    {"id":"7","left":"3"}\n        Extra      {"id":"7","left":"2"}\n')
   expect(output).toContain('        Old build  {"error":"No such page"}\n')
+})
+
+test('a new field does not hide a change from a number to text in another field', () => {
+  const equals = [{ id: '7', left: '3' }]
+  const { run, item } = reply({ equals }, [{ id: 7 }], [{ id: '7', left: 2 }])
+  item.missing = equals
+  item.tooMuch = [{ id: '7', left: '2' }]
+  expect(facts(run)).toContain('Missing    {"id":7,"left":"3"}\n        Extra      {"id":"7","left":"2"}\n')
+})
+
+test('an unchanged boolean compared as text looks the same on both sides', () => {
+  const equals = [{ sold: 'true', left: '3' }]
+  const { run, item } = reply({ equals }, [], [{ sold: true, left: 2 }])
+  item.missing = equals
+  item.tooMuch = [{ sold: true, left: '2' }]
+  expect(facts(run)).toContain('Missing    {"sold":"true","left":"3"}\n        Extra      {"sold":"true","left":"2"}\n')
 })
 
 test.each([true, false])('Ctrl+C keeps outstanding work and the saved verdict with a confirmed bug = %s', confirmed => {

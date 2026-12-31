@@ -17,7 +17,7 @@ export type Comparison = {
   actual?: string
   missing: Entries
   tooMuch: Entries
-  // The same rows with their types, unless a missing type would make equal values look different.
+  // The report keeps known types and shows values compared as text alike.
   rows?: { missing: Value[], tooMuch: Value[] }
   limitation?: string
   reason?: string
@@ -116,6 +116,8 @@ function mixedList(old: Value[], wanted: Value[], found: Value | undefined, conv
       return convert(item, match?.sample, true)
     }),
     found: Array.isArray(found) ? found.map(item => convert(item, groups.get(hint(item))?.[0]?.sample, false)) : found,
+    // A new row that matched must not change how we show a missing old row.
+    untyped: (row: Value) => !groups.has(hint(row)),
   }
 }
 
@@ -147,14 +149,18 @@ function prepare(check: Equality, actual: Value | undefined, old: Value | undefi
 
   if (!check.inOrder && Array.isArray(old) && old.length && Array.isArray(check.equals)) {
     const shape = key(old[0]!, kindOf)
-    if (old.some(item => key(item, kindOf) !== shape)) return { ...mixedList(old, check.equals, actual, convert), untyped }
+    if (old.some(item => key(item, kindOf) !== shape)) return mixedList(old, check.equals, actual, convert)
     return {
       wanted: check.equals.map(item => convert(item, old[0], true)),
       found: Array.isArray(actual) ? actual.map(item => convert(item, old[0], false)) : actual,
-      untyped,
+      untyped: () => untyped,
     }
   }
-  return { wanted: convert(check.equals, old, true), found: actual === undefined ? undefined : convert(actual, old, false), untyped }
+  return {
+    wanted: convert(check.equals, old, true),
+    found: actual === undefined ? undefined : convert(actual, old, false),
+    untyped: () => untyped,
+  }
 }
 
 function difference(values: Value[], keys: string[], other: string[]) {
@@ -194,9 +200,11 @@ function equals(check: Equality, actual: Value | undefined, old: Value | undefin
     if (!result.tooMuch.length && (!check.inOrder || seen === right.length)) result.reason ??= 'The page did not load completely.'
     return false
   }
-  const onlyTypes = !new Set(missing.map(v => hint(v))).isDisjointFrom(new Set(tooMuch.map(v => hint(v))))
-  if (!untyped || !missing.length || !tooMuch.length) result.rows = { missing, tooMuch }
-  else if (onlyTypes) result.rows = { missing, tooMuch: difference(found, right, left) }
+  // The saved rows stringify numbers but keep booleans. Show the values actually
+  // compared when a missing row has fields whose types we couldn't infer.
+  if (missing.length || tooMuch.length) {
+    result.rows = { missing, tooMuch: tooMuch.length && missing.some(untyped) ? difference(found, right, left) : tooMuch }
+  }
   return !result.missing.length && !result.tooMuch.length && (!check.inOrder || left.every((k, i) => k === right[i]))
 }
 

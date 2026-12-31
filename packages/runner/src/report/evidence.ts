@@ -149,7 +149,7 @@ export function evidence(run: Run) {
   const occurrences = new Map<string, number>()
   const groups = Map.groupBy(run.warnings.map(finding), ({ scan, node }) => {
     const { target, ancestry, ...shown } = node
-    const key = JSON.stringify([scan.path, scan.status, shown, node.text ? undefined : target])
+    const key = JSON.stringify([scan.path, scan.status, node.text ? shown : node])
     const here = scan.as + key
     const count = occurrences.get(here) ?? 0
     occurrences.set(here, count + 1)
