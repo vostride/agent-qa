@@ -9,10 +9,14 @@ export const program = '/mnt'
 type Options = {
   container: string, name: string, host?: string, handlers?: Handler[], signal: AbortSignal,
   environment: Record<string, string>, privateValues?: Set<string>
+  // The words before what went wrong.
+  failed?: string
 }
 
 // One process for each extension. Messages go through a stream of their own, and what it prints goes to stderr.
-export function startExtension({ container, name, host, handlers, signal, environment, privateValues = new Set<string>() }: Options) {
+export function startExtension({
+  container, name, host, handlers, signal, environment, privateValues = new Set<string>(), failed = `The extension “${name}” failed.`,
+}: Options) {
   const variables = Object.entries({ ...environment, NODE_OPTIONS: '', TZ: 'UTC' }).flatMap(([key, value]) => ['--env', `${key}=${value}`])
   const child = spawnDocker(['exec', '--interactive', ...variables, container, '/bin/sh', '-c', 'exec "$@" 3>&1 1>&2', 'sh',
     '/usr/local/bin/node', '--random-seed=1', '--enable-source-maps', `${program}/host.mjs`, `${program}/extension.mjs`, host ?? ''], undefined, true)
@@ -30,7 +34,7 @@ export function startExtension({ container, name, host, handlers, signal, enviro
   // A service can print a step's input later, when it answers another request.
   function failure(why: string) {
     const message = diagnostic(hidePrivate(why, privateValues), environment)
-    return `The extension “${name}” failed. ${message}`.trim()
+    return `${failed} ${message}`.trim()
   }
   const last = () => `${status} ${said.trim()}`
   const peer = talk({ input: child.stdout, output: child.stdin, handlers })

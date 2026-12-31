@@ -242,7 +242,7 @@ export async function startRun(root: string, input: string, sources: Sources, si
 
   return {
     id, folder, builds: structuredClone(builds), earlier, failing, accepted, asked: structuredClone(asked),
-    shelf: openShelf(join(folder, builds.before.folder), say),
+    shelf: openShelf({ before: join(folder, builds.before.folder), run: folder, signal, say }),
     previous: prior && join(prior, 'builds/after'),
     add(fact: Exclude<Fact, { kind: 'file' }>) {
       const saved = structuredClone(fact)

@@ -148,7 +148,17 @@ vostride waits for activity to settle and checks a matching answer again a secon
 
 Call a step registered with `registerStep` the same way, for example `{ "as": "visitor", "do": "clock advance", "with": { "hours": "2" } }`. The values in `with` are literal strings. A step runs once, so wait for its work to finish. The report, journal and model see `[private]` for inputs named `password` or `token`. Use test data throughout.
 
-The [SDK types](packages/sdk/sdk.d.ts) describe the interface under development. This version supports `test_start`, steps and readings with the app's URL. It reports an error if an extension uses an unsupported part. If a service is missing from the old build, the check cannot start. If the service fails during a test, the result is **could not check**.
+If each team needs its own value, register a setting. `vostride.registerSetting('path', 'Where the app sends its notices, such as /hook')` returns the text from `.vostride/settings.json` in the old build.
+
+```json
+{ "extensions": { "webhooks": { "path": "/hook" } } }
+```
+
+An extension can also be a folder with an `index.ts`, such as `.vostride/extensions/webhooks/index.ts`. It can import modules of Node and other files inside `.vostride/`, but no packages yet and nothing from your app. Only imported files come along, so load a text file with `import letter from './letter.txt' with { type: 'text' }`.
+
+vostride first loads each extension by itself, without your app or a network, and reports a mistake with its file and line. If the recipe names that extension, nothing begins. If only a case uses it, the result for that case is **could not check**. Your app's variables, such as `process.env.DATABASE_URL`, are only there in a handler, for example in `test_start` or `execute`.
+
+The [SDK types](packages/sdk/sdk.d.ts) describe the interface under development. This version supports `test_start`, settings, and steps and readings with the app's URL. It reports an error if an extension uses an unsupported part, such as `run_end`. If the service fails during a test, the result is **could not check**.
 
 ## If your app sends mail
 
@@ -186,7 +196,7 @@ Progress goes to stderr. “Being checked” means a case has failed twice and i
 | 0 | **Works** or **nothing to check**. Everything found was tried, and the final review agrees |
 | 1 | **Broken**. A confirmed failure or a new accessibility error |
 | 2 | **Could not check**. The report lists what remains open and what you can do about it |
-| 3 | Nothing began, because the file is wrong, Docker isn't running or the browser is missing |
+| 3 | Nothing began, because the file is wrong, an extension that the app needs doesn't load, Docker isn't running or the browser is missing |
 
 Bugs come first, each with the promise it breaks and the steps to see it again. `nobody said` asks whether something odd is meant to be like that, `old bug` was there before the change and `intended` is what you have accepted. These and a `warning` don't change the verdict.
 

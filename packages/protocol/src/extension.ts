@@ -12,15 +12,19 @@ export type Value = z.infer<typeof value>
 // A cell that is undefined is a column that isn't there. JSON leaves it out.
 const row = z.record(text, value.optional())
 const part = z.strictObject({ description: text, parameters: texts })
-export const Settings = z.object({ extensions: z.record(text, texts).optional() })
 
-// The first call. The answer is everything that the extension offers.
+// What .vostride/settings.json says for one extension. A mistake in the settings of another one stays with that one.
+export const settingsFor = (name: string) => z.object({ extensions: z.record(text, z.unknown()).default({}) })
+  .transform(({ extensions }) => Object.hasOwn(extensions, name) ? extensions[name] : {}).pipe(texts)
+
+// The first call. The answer is everything that the extension offers. The place of a setting is where it is registered, such as `shop.ts:5`.
 export const load = {
   method: 'load', params: z.strictObject({ settings: texts, standIn: text }),
   result: z.strictObject({
     readings: z.record(text, part), steps: z.record(text, part),
     searches: z.record(text, z.strictObject({ description: text })),
-    events: z.array(z.enum(['test_start', 'run_end'])), tracker: z.boolean(), settings: texts,
+    events: z.array(z.enum(['test_start', 'run_end'])), tracker: z.boolean(),
+    settings: z.record(text, z.strictObject({ description: text, place: text })),
     keys: z.record(text, z.strictObject({ address: text, description: text })),
   }),
 } as const

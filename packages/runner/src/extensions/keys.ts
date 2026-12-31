@@ -2,6 +2,7 @@ import { lstat, mkdir, open, realpath, rename, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
+import { Name } from '@vostride/protocol/extension'
 import { regular } from '../store/files.ts'
 import { address } from './address.ts'
 import { projectOf } from './git.ts'
@@ -13,9 +14,7 @@ type Result = { value: string; from: 'home' | 'ci' } | { problem: string }
 const badName = 'Use lowercase letters and digits, with single hyphens between them, for extension and key names.'
 const unreadable = 'Cannot read ~/.vostride/keys.json. Check its contents and make sure only you can access the folder and file.'
 
-function name(value: unknown) {
-  return typeof value === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)
-}
+const name = (value: unknown) => Name.safeParse(value).success
 
 function valid(value: string) {
   return typeof value === 'string' && !!value.trim() && !/\p{Cc}/u.test(value)

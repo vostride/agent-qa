@@ -1,20 +1,15 @@
-import { mkdir, mkdtempDisposable, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import type { Attempt, Lookup, Recipe } from '@vostride/protocol/base'
 import { load, mark, quiet, read, start } from '@vostride/protocol/extension'
 import type { Peer } from '@vostride/protocol/talk'
 import { fill, named, type Addresses } from '../fill.ts'
 import { diagnostic, hidePrivate } from '../inputs.ts'
-import { copyAsRoot, docker, remove, withoutProxies } from '../rooms/docker.ts'
+import { docker, remove, withoutProxies } from '../rooms/docker.ts'
 import { isolation } from '../rooms/launch.ts'
 import { ownership } from '../rooms/owner.ts'
-import { bundle } from './bundle.ts'
-import { program, startExtension, type Process } from './process.ts'
+import { startExtension, type Process } from './process.ts'
+import { openRoom } from './room.ts'
 import type { Shelf } from './shelf.ts'
-
-let host: Promise<string> | undefined
 
 type Setup = { names: string[], recipe: Recipe, origins: string[], shelf: Shelf, run: string, attempt: Attempt, signal: AbortSignal }
 
@@ -29,38 +24,31 @@ export async function openServices({ names, recipe, origins, shelf, run, attempt
   // The app or another service can repeat a private input long after the call that supplied it.
   const privateValues = new Set<string>()
   await using opened = new AsyncDisposableStack()
-  const labels = ['--label', `vostride.run=${run}`, '--label', `vostride.attempt=${attempt.id}`, '--pull', 'never', ...await ownership(signal)]
+  const options = [
+    '--label', `vostride.run=${run}`, '--label', `vostride.attempt=${attempt.id}`, '--pull', 'never',
+    ...await ownership(signal), ...isolation, ...withoutProxies,
+  ]
   const image = await shelf.image(signal)
-  const main = await (host ??= bundle(fileURLToPath(new URL('./host/main.ts', import.meta.url))))
-  async function room(network: string) {
-    const id = `vostride-${crypto.randomUUID()}`
-    signal.throwIfAborted()
-    // Wait for create even on cancellation, so removal cannot overtake it.
-    await docker(['create', '--name', id, ...labels, ...isolation, '--network', network, '--entrypoint', '', ...withoutProxies, image, 'sleep', 'infinity'])
-    opened.defer(() => remove(id))
-    return id
-  }
-  const owner = await room('none')
+  const owner = `vostride-${crypto.randomUUID()}`
+  signal.throwIfAborted()
+  // Wait for create even on cancellation, so removal cannot overtake it.
+  await docker(['create', '--name', owner, ...options, '--network', 'none', '--entrypoint', '', image, 'sleep', 'infinity'])
+  opened.defer(() => remove(owner))
   await docker(['start', owner], { signal })
   const network = `container:${owner}`
 
-  await using files = await mkdtempDisposable(join(tmpdir(), 'vostride-'))
   const parts = new Map<string, Process>()
   const failed = new Map<string, string>()
   // Every start records its own failure. Wait for all of them before disposing the stack.
   await Promise.all(names.map(async name => {
     try {
       const code = await shelf.program(name)
-      const folder = join(files.path, name)
-      await mkdir(folder)
-      await writeFile(join(folder, 'host.mjs'), main, { mode: 0o644 })
-      await writeFile(join(folder, 'extension.mjs'), code, { mode: 0o644 })
-      const id = await room(network)
-      await copyAsRoot(folder, `${id}:${program}`, signal)
-      await docker(['start', id], { signal })
+      const { id } = opened.use(await openRoom({ code, options: [...options, '--network', network], image, signal }))
       const { host, port } = addresses.get(name)!
       const part = opened.use(startExtension({ container: id, name, host: required.has(name) ? host : undefined, environment, signal, privateValues }))
-      await part.within(10)(load, { settings: shelf.settings(name), standIn: crypto.randomUUID() })
+      const offers = await part.within(10)(load, { settings: shelf.settings(name), standIn: crypto.randomUUID() })
+      // Cases were written for what it offered when it was loaded alone.
+      if (!isDeepStrictEqual(offers, shelf.offers(name))) throw new Error(part.problem('It registers something else in a test than without one. Register the same each time.'))
       const { listens } = await part.within(10)(start, { port, folder: '/service', app })
       if (required.has(name) && !listens) {
         failed.set(name, part.problem('Nothing is listening on its port. Add a test_start handler to listen on the port it gets.'))

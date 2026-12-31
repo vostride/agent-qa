@@ -1,4 +1,7 @@
-/** What an extension gets. It says what it offers, and vostride calls it when it is needed. */
+/**
+ * What an extension gets. It says what it offers, and vostride calls it when it is needed.
+ * The variables of the app, such as `process.env.DATABASE_URL`, are only there in such a call.
+ */
 export interface ExtensionAPI {
   /**
    * Before the app starts, in each test and at its very first start. The app waits until you are done, ten seconds at most.

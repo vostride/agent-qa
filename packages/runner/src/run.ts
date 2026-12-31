@@ -55,7 +55,7 @@ export async function verify({ file, root, clock, say }: { file: string; root: s
     restored = await restore(run, signal)
     // A missing service in the recipe would invalidate every start, including the first one.
     const required = named(asked.recipe)
-    for (const name of required) await run.shelf.program(name)
+    await run.shelf.prepare(required)
     if (required.size || restored.saved.recordings.some(r => usedBy(r).length)) await run.shelf.image(signal)
   } catch (error) {
     await rm(run.folder, { recursive: true })

@@ -113,7 +113,7 @@ exec docker "$@"`, { mode: 0o700 })
     expect(await containers()).toBe('')
     return { output, progress, code, folder, firstSession }
   }
-  return { check, [Symbol.asyncDispose]: remove }
+  return { path, check, [Symbol.asyncDispose]: remove }
 }
 
 test('a second webhook after 300 ms breaks the check, and the repair replays before any model session', { timeout: 180_000 }, async () => {
@@ -217,11 +217,33 @@ export default api => {
   }
 })
 
-test('a recipe needs its extension in the old build before anything can begin', async () => {
-  await using app = await desk()
+test('a mistake in an extension that only one case needs leaves the other cases alone', { timeout: 120_000 }, async () => {
+  await using app = await desk(webhook)
+  await writeFile(join(app.path, 'old/.vostride/extensions/stock.ts'), `export default api => {
+  api.registerReading('left', { description: 'How many are left' })
+}`)
+  const recording = {
+    ...sample.recording, expectation: 'stock', readings: { left: { as: 'visitor', read: 'stock left' } },
+    checks: [{ id: 'four', reading: 'left', equals: '4' }],
+  }
+  const stock = { expectation: { ...sample.expectation, id: 'stock' }, recording }
+  const { code, folder, output, progress } = await app.check('change', sample.recording, [stock])
+  expect(code, output + progress).toBe(2)
+  expect(output.match(/Cannot load the extension “stock” of the old build. The reading “left” needs a function called execute \(stock\.ts:2\)/g), output).toHaveLength(1)
+  expect((await loadRun(folder)).cases).toMatchObject([{ check: 'once', answer: 'works' }, { check: 'four', answer: 'could not check' }])
+})
+
+test.each([
+  ['is missing', undefined, 'Put webhooks.ts in .vostride/extensions/.'],
+  ['has a mistake', "import './stamp'\nexport default api => {}", 'Could not resolve "./stamp" (webhooks.ts:1)'],
+  ['waits for an event that does not exist', "export default api => {\n  api.on('test_begin', () => {})\n}", 'There is no event “test_begin”, only test_start and run_end (webhooks.ts:2)'],
+  ['lacks a setting', "export default api => api.registerSetting('path', 'Where the app sends its notices')", 'Give “path” a value in .vostride/settings.json'],
+])('nothing begins if the extension that the app needs %s', async (_, source, why) => {
+  await using app = await desk(source)
   const { code, folder, output, progress } = await app.check()
   expect(code, output + progress).toBe(3)
-  expect(progress).toContain('webhooks.ts')
+  expect(output).toBe('')
+  expect(progress).toContain(`Cannot load the extension “webhooks” of the old build. ${why}`)
   expect(existsSync(folder)).toBe(false)
 })
 

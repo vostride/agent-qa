@@ -345,3 +345,23 @@ test('stopping during a step keeps its uncertain outcome and removes the contain
   expect(visit.trace.steps).toHaveLength(1)
   expect(await docker(['ps', '--all', '--quiet', '--filter', 'label=vostride.run=' + run.folder])).toBe('')
 })
+
+test('an extension that offers something else beside the app than by itself has failed', async () => {
+  await using room = await openVisit({
+    uses: ['orders'], environment: { REGION: 'north' },
+    server: `
+      import { createServer } from 'node:http'
+      createServer((_, response) => response.end('Desk')).listen(8080, () => console.log('Open'))
+    `,
+    extensions: {
+      orders: `export default api => {
+        const name = 'REGION' in process.env ? 'northern' : 'items'
+        api.registerReading(name, { description: 'What was ordered', execute: () => [] })
+      }`,
+    },
+  })
+  expect(room.visit.trace).toMatchObject({
+    reason: 'does not start', stop: { cause: 'extension' },
+    details: 'The extension “orders” failed. It registers something else in a test than without one. Register the same each time.',
+  })
+})
