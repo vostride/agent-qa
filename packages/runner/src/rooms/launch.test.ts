@@ -90,6 +90,21 @@ describe.concurrent('an app in its container', () => {
     await using app = await open(`console.log('Notes are open'); setTimeout(async () => { ${starts.replace("import { createServer } from 'node:http'", "const { createServer } = await import('node:http')")} }, 500)`)
     expect(app.address).toBe('http://127.0.0.1:8080')
   })
+
+  test('stops the server when its workers share the listening socket', async () => {
+    await using app = await open(`
+      import cluster from 'node:cluster'
+      import { createServer } from 'node:http'
+      if (cluster.isPrimary) {
+        cluster.schedulingPolicy = cluster.SCHED_NONE
+        process.on('SIGTERM', () => process.exit(0))
+        cluster.on('exit', () => cluster.fork())
+        cluster.fork()
+      } else {
+        createServer((_, response) => response.end('Notes')).listen(8080, () => console.log('Notes are open'))
+      }`)
+    expect(await app.stopForCopy()).toEqual({ from: app.id })
+  })
 })
 
 describe.concurrent('an app that does not start', () => {

@@ -32,13 +32,15 @@ const stopServer = String.raw`
       if (state === '0A' && local.endsWith(':1F90')) sockets.add(Number(inode))
     }
   }
-  for (const pid of readdirSync('/proc')) {
-    if (!/^\d+$/.test(pid) || Number(pid) === process.pid) continue
+  // Workers can inherit the listening socket. In a fresh container the server has the lower PID.
+  const pids = readdirSync('/proc').filter(name => /^\d+$/.test(name)).map(Number)
+  for (const pid of pids.sort((a, b) => a - b)) {
+    if (pid === process.pid) continue
     const folder = '/proc/' + pid + '/fd/'
     for (const fd of readdirSync(folder)) {
       const file = statSync(folder + fd, { throwIfNoEntry: false })
       if (file?.isSocket() && sockets.has(file.ino)) {
-        process.kill(Number(pid), 'SIGTERM')
+        process.kill(pid, 'SIGTERM')
         process.exit()
       }
     }
