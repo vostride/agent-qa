@@ -373,6 +373,8 @@ describe('ending a session', () => {
         process.exit(0)
       })
       init()
+      // Keep the process alive if the cancelled call gets its reply before SIGTERM.
+      setInterval(() => {}, 1000)
       await call('shelf', { number: 1 })
     }, stopped)
     vi.stubEnv('PATH', fake.PATH)
