@@ -13,7 +13,7 @@ pnpm install --frozen-lockfile
 pnpm test
 ```
 
-pnpm brings the right Node along. The first time, the tests download a browser and the image `node:24`. They don't use your Claude account.
+pnpm brings the right Node along. The first time, the tests download a browser and the images `node:24` and `node:26-slim`. They don't use your Claude account.
 
 ## Check a change
 
@@ -116,6 +116,31 @@ For a table row, use the exact text of a cell that identifies just that row. For
 Each attempt gets fresh data. To use a starting value, add `"values": { "note": { "startData": "First note" } }` to the recording. Then `/notes/{note}` opens `/notes/42` with the example above.
 
 Mark the action that should make the check pass with `deciding: true`. Here, vostride tries the passing case again without pressing Count to see whether the check can catch the difference. A failing case runs again on both builds.
+
+## Extensions
+
+An extension is a TypeScript file that lets a case do something in your app or check a result that isn't visible on a page. For example, copy [webhooks.ts](examples/webhooks.ts) to `.vostride/extensions/webhooks.ts` in your app. Keep it in the build folders. Both builds use the file from before the change, so editing it in the new build can't hide a bug.
+
+If your app reads its webhook address from `WEBHOOK_URL`, put this in the recipe.
+
+```json
+"environment": { "WEBHOOK_URL": "http://{webhooks.host}:{webhooks.port}/hook" }
+```
+
+The same placeholders work in `start` and `ready`. Each extension runs in a separate container on `node:26-slim`, on the same isolated network as the app. A service named in the recipe must listen on the port it gets in `test_start`. It starts before the app, including the first startup checks. Each new attempt gets fresh extensions.
+
+Suppose publishing an article sends `{"event":"published","article":{"title":"Tides"}}`. After the step that publishes it, use these fields in your recording to check that it arrived exactly once.
+
+```json
+"readings": { "sent": { "as": "visitor", "read": "webhooks calls" } },
+"checks": [{ "id": "one", "reading": "sent", "equals": [{ "Event": "published", "Title": "Tides" }] }]
+```
+
+The first word is the file name without `.ts`. The second names a reading registered with `registerReading`. Both take small letters and digits, with single hyphens between them. A reading can return a value, a list of values or rows. Write numbers and booleans as text in the check. Use `column` to select one or more columns. vostride waits for activity to settle and checks a matching answer again a second later.
+
+Call a step registered with `registerStep` the same way, for example `{ "as": "visitor", "do": "clock advance", "with": { "hours": "2" } }`. The values in `with` are literal strings. A step runs once, so wait for its work to finish. Use test data throughout.
+
+The [SDK types](packages/sdk/sdk.d.ts) describe the interface under development. This version supports `test_start`, steps and readings with the app's URL. It reports an error if an extension uses an unsupported part. If a service is missing from the old build, the check cannot start. If the service fails during a test, the result is **could not check**.
 
 ## Check a fix
 

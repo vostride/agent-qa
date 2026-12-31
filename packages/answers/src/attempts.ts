@@ -1,4 +1,4 @@
-import type { Check, Recording } from '@vostride/protocol/cases'
+import { onPage, type Check, type Recording } from '@vostride/protocol/cases'
 import { knownFailure, type Case, type Next, type SavedExpectation } from '@vostride/protocol/facts'
 import { controlFor, retry, type Pending } from './attempts/controls.ts'
 import { picture, problem, trials, unreadable, type Facts, type Seen, type Trial } from './attempts/trials.ts'
@@ -155,7 +155,7 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
       return pending(unsettled('The original build stopped before a comparable result.', []))
     }
     if (failed >= 2 && paired) {
-      if (!crash && !source.picture && !('result' in recording.readings[check.reading]!)) {
+      if (!crash && !source.picture && onPage(recording.readings[check.reading]!)) {
         return pending(retry(unreadable('No picture of the failure was kept.')))
       }
       return {

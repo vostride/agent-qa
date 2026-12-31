@@ -1,21 +1,31 @@
 import { join } from 'node:path'
 import { startup } from '@vostride/answers/startup'
-import type { Attempt, Build, Probe, Recipe, Stop } from '@vostride/protocol/base'
+import type { Attempt, Build, Lookup, Probe, Recipe, Stop } from '@vostride/protocol/base'
 import type { Run, Seed } from '@vostride/protocol/facts'
+import { openServices, type Services } from '../extensions/services.ts'
+import type { Shelf } from '../extensions/shelf.ts'
+import { named } from '../fill.ts'
 import type { Data } from './data.ts'
 import { launch, type App } from './launch.ts'
 
 type Setup = {
-  run: { folder: string; builds: Run['builds'] & { failing?: { folder: string } } }
+  run: { folder: string; shelf: Shelf; builds: Run['builds'] & { failing?: { folder: string } } }
   recipe: Recipe
   image: string
   signal: AbortSignal
 }
 
-function start({ run, recipe, image, signal }: Setup, build: Build, attempt: Attempt, data?: Data) {
+function start({ run, recipe, image, signal }: Setup, build: Build, attempt: Attempt, data?: Data, services?: Services) {
   const source = run.builds[build]
   if (!source) throw new Error(`No saved build for ${build}`)
-  return launch({ folder: join(run.folder, source.folder), run: run.folder, recipe, image, build, attempt, data, signal })
+  return launch({ folder: join(run.folder, source.folder), run: run.folder, recipe, image, build, attempt, data, signal, services })
+}
+
+// Those that the recipe leads the app to run beside every start, and those of a case beside its own attempts.
+async function beside({ run, recipe, signal }: Setup, attempt: Attempt, uses: string[] = []) {
+  // Keep the recipe's addresses the same as at the first start, even when a case adds a service.
+  const names = [...named(recipe).union(new Set(uses))]
+  return names.length ? await openServices({ names, recipe, origins: [], shelf: run.shelf, run: run.folder, attempt, signal }) : undefined
 }
 
 type Log = { add(fact: { kind: 'probe'; probe: Probe }): Promise<void> }
@@ -27,14 +37,19 @@ export async function prepareBuilds(setup: Setup & { run: Log; again?: () => Pro
 
   async function tryStart(id: string, build: Build, data?: Seed): Promise<Probe> {
     const probe: Probe = { attempt: { id, purpose: 'start' }, build, ...(data && { data: 'seed' }) }
-    const opened = await start(setup, build, probe.attempt, data)
-    if ('stop' in opened) return { ...probe, stop: opened.stop }
-    await using app = opened
-    if (build === 'before' && !probes.length) {
-      const saved = await app.saveSeed()
-      if (saved && 'stop' in saved) return { ...probe, stop: saved.stop }
-      seed = saved
+    await using services = await beside(setup, probe.attempt)
+    const opened = await start(setup, build, probe.attempt, data, services)
+    if ('stop' in opened) probe.stop = opened.stop
+    else {
+      await using app = opened
+      if (build === 'before' && !probes.length) {
+        const saved = await app.saveSeed()
+        if (saved && 'stop' in saved) probe.stop = saved.stop
+        else seed = saved
+      }
     }
+    const lookups = services?.lookups()
+    if (lookups?.length) probe.lookups = lookups
     return probe
   }
 
@@ -70,25 +85,31 @@ export async function prepareBuilds(setup: Setup & { run: Log; again?: () => Pro
 type Open = ActiveBuild | { stop: Stop }
 export type ActiveBuild = App & AsyncDisposable & {
   readonly build: Build
+  readonly services?: Services
+  readonly origins: string[]
+  lookups(): Lookup[]
   restart(): Promise<Open>
   update(target: Build): Promise<Open>
 }
 
-export async function openBuild(setup: Setup & { build: Build; attempt: Attempt; seed: Seed | undefined; data?: 'empty' }): Promise<Open> {
-  const { attempt, seed, data } = setup
+export async function openBuild(setup: Setup & { build: Build; attempt: Attempt; seed: Seed | undefined; data?: 'empty'; uses?: string[] }): Promise<Open> {
+  const { attempt, seed, data, uses } = setup
   const end = new AbortController()
   const options = { ...setup, signal: AbortSignal.any([setup.signal, end.signal]) }
   let build = setup.build
-  const first = await start(options, build, attempt, data === 'empty' ? undefined : seed)
+  await using resources = new AsyncDisposableStack()
+  const services = resources.use(await beside(options, attempt, uses))
+  const first = await start(options, build, attempt, data === 'empty' ? undefined : seed, services)
   if ('stop' in first) return first
   let app = first
+  const open = resources.move()
   let changing: Promise<Open> | undefined
 
   async function replace(target: Build) {
     await using previous = app
     const source = await previous.stopForCopy()
     if ('stop' in source) return source
-    const next = await start(options, target, attempt, source)
+    const next = await start(options, target, attempt, source, services)
     if ('stop' in next) return next
     build = target
     app = next
@@ -98,10 +119,12 @@ export async function openBuild(setup: Setup & { build: Build; attempt: Attempt;
   const close = async () => {
     end.abort()
     await Promise.allSettled([app.close(), changing])
+    await open.disposeAsync()
   }
   const active: ActiveBuild = {
     get id() { return app.id },
     get build() { return build },
+    services, origins: services?.origins ?? [], lookups: () => services?.lookups() ?? [],
     address: app.address,
     beginAction: (mark, since) => app.beginAction(mark, since),
     arrived: mark => app.arrived(mark),

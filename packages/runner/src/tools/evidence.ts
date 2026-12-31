@@ -26,6 +26,7 @@ export async function fromSource<T>(read: () => Promise<T> | T, intro = '') {
 }
 
 export function surface(selector: Read) {
+  if ('read' in selector) return 'extension'
   if ('file' in selector) return 'file'
   if ('result' in selector && (selector.field === 'status' || selector.field === 'body')) return 'api'
   return 'page'

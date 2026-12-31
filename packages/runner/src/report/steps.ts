@@ -1,6 +1,6 @@
-import { bindings, type Read, type Recording, type Step } from '@vostride/protocol/cases'
+import { bindings, ofExtension, type Read, type Recording, type Step } from '@vostride/protocol/cases'
 import type { Trace } from '@vostride/protocol/facts'
-import { publicStep } from '../inputs.ts'
+import { publicInputs, publicStep } from '../inputs.ts'
 import { literal } from '../plain.ts'
 
 const quote = (text: string) => `“${text}”`
@@ -10,7 +10,13 @@ function scope(place?: { heading?: string, record?: string }) {
   return (place?.heading ? ' under ' + quote(place.heading) : '') + (place?.record ? ' in ' + quote(place.record) : '')
 }
 
+function part(name: string, input: Record<string, string> = {}) {
+  const given = Object.entries(input).map(([key, value]) => key + ' ' + quote(value)).join(' and ')
+  return quote(name) + (given && ' with ' + given)
+}
+
 function target(read: Read) {
+  if ('read' in read) return (read.column ? [read.column].flat().map(quote).join(', ') + ' from ' : '') + part(read.read, read.with && publicInputs(read.with))
   if ('result' in read) return `${read.field}${'pointer' in read ? read.pointer ?? '' : ''} from ${quote(read.result)}`
   if ('header' in read) return 'the names of all columns'
   const where = scope(read.in) + (read.path ? ' on ' + read.path : '')
@@ -25,6 +31,7 @@ function target(read: Read) {
 function action(step: Step, path?: string) {
   if (!('as' in step)) return step.do === 'restart' ? 'Restart the app' : 'Update the app with its data'
   const person = who(step)
+  if (ofExtension(step)) return `${person} uses ${part(step.do, step.with)}`
   switch (step.do) {
     case 'open': return `${person} opens ${step.path.includes('{') && path ? path : step.path}`
     case 'back': return `${person} goes back`

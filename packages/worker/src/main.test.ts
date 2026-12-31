@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
 import { fileURLToPath } from 'node:url'
-import type { Read, Step } from '@vostride/protocol/cases'
+import type { AppRead, AppStep } from '@vostride/protocol/cases'
 import { codes, talk } from '@vostride/protocol/talk'
 import { begin, end, look, read, step, type Begin } from '@vostride/protocol/worker'
 import { afterAll, beforeAll, expect, test } from 'vitest'
@@ -28,7 +28,7 @@ function start() {
 }
 
 const as = 'visitor'
-const open = (path: string): Step => ({ do: 'open', as, path })
+const open = (path: string): AppStep => ({ do: 'open', as, path })
 const click = (name: string) => ({ do: 'click', as, role: 'button', name } as const)
 const print = (name: string) => ({ ...click(name), makes: { name, key: 'Job', where: {} } })
 const receipt = (file: string) => ({ as, file, link: 'Copy', column: ['Job', 'Title'] })
@@ -39,8 +39,8 @@ async function beginVisit(worker: ReturnType<typeof start>, root: string, attemp
   await mkdir(folder)
   const input: Begin = { attempt: { id: attempt, purpose: 'look' }, build: 'after', address: app.address, people: app.people, folder }
   await worker.call(begin, input)
-  const act = (action: Step, signal?: AbortSignal) => worker.call(step, { attempt, step: action }, signal)
-  const measure = (reading: Read, signal?: AbortSignal) => worker.call(read, { attempt, reading, id: crypto.randomUUID() }, signal)
+  const act = (action: AppStep, signal?: AbortSignal) => worker.call(step, { attempt, step: action }, signal)
+  const measure = (reading: AppRead, signal?: AbortSignal) => worker.call(read, { attempt, reading, id: crypto.randomUUID() }, signal)
   return {
     act, measure, input, folder,
     look: (who = as, tab?: string) => worker.call(look, { attempt, as: who, tab, picture: true }),

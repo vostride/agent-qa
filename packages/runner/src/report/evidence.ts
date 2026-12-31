@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { compare, filledIn, parse } from '@vostride/answers/compare'
 import { violationTitle } from '@vostride/answers/verdict'
-import type { Check } from '@vostride/protocol/cases'
+import { onPage, type Check } from '@vostride/protocol/cases'
 import type { Accessibility, Case, Failure, Observation, Reading, Run, SavedExpectation, SavedSource, Scan, Trace } from '@vostride/protocol/facts'
 import { steps } from './steps.ts'
 
@@ -180,15 +180,16 @@ export function evidence(run: Run) {
     const check = asked && filledIn(asked, reading?.expected)
     const read = recording && check && recording.readings[check.reading]
     const body = read && 'result' in read && read.field === 'body'
-    const list = !!body || (!!read && 'column' in read && !read.in?.record)
+    const page = read && onPage(read) ? read : undefined
+    const list = !!body || (!!page && 'column' in page && !page.in?.record)
     const comparison = repair(item, trial, check, list, before)
     if (item.answer === 'works') return comparison
 
     const lines: Detail[] = []
     // A difference in order alone needs both lists, even when their lengths agree.
     const countRows = list && !!(item.missing?.length || item.tooMuch?.length)
-    const namedRow = read && (('column' in read && !('file' in read)) || ('role' in read && read.role === 'row' && !read.name))
-      && read.in?.record
+    const namedRow = page && (('column' in page && !('file' in page)) || ('role' in page && page.role === 'row' && !page.name))
+      && page.in?.record
     function result(proof: Proof) {
       const value = proof.reading
       if (namedRow && value?.state === 'not there' && !value.reason) {
@@ -197,7 +198,8 @@ export function evidence(run: Run) {
       return observed(proof, check, countRows)
     }
     if (trial) {
-      lines.push(['Expected', check && reading ? expected(check, countRows, reading, before) : promise.says])
+      const stopped = trace?.stop?.cause === 'extension' || trace?.failures?.some(item => item.kind === 'extension')
+      if (!stopped) lines.push(['Expected', check && reading ? expected(check, countRows, reading, before) : promise.says])
       lines.push(['Found', result(trial)])
       if (failure?.kind === 'exit' && failure.lastLines.length) lines.push(['Last lines', failure.lastLines])
       if (failure?.kind === 'empty page') lines.push(['Errors', failure.scriptErrors])

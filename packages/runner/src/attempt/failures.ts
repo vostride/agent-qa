@@ -1,5 +1,6 @@
 import type { Cause } from '@vostride/protocol/base'
 import type { Failure, StepResult } from '@vostride/protocol/facts'
+import type { ActiveBuild } from '../rooms/builds.ts'
 import type { App } from '../rooms/launch.ts'
 import type { People } from '../rooms/proxy.ts'
 
@@ -48,7 +49,7 @@ async function printedByOthers(app: App, people: People, path: string, status: n
   return false
 }
 
-export async function diagnose(app: App, people: People, evidence: Evidence): Promise<Failure | undefined> {
+export async function diagnose(app: App & Pick<ActiveBuild, 'services'>, people: People, evidence: Evidence): Promise<Failure | undefined> {
   const { after, step, kept, uncertain } = evidence
   const refused = people.refused.splice(0)
   const missing = after?.notLoaded ?? []
@@ -59,17 +60,24 @@ export async function diagnose(app: App, people: People, evidence: Evidence): Pr
   const status = response?.status
   const blank = after?.empty && after.scriptErrors?.length ? after.scriptErrors : undefined
   const probe = !status && !blank && (unreachable || !!uncertain)
-  if (!status && !blank && !probe && !evidence.final && !(blocked && evidence.incomplete)) return
+  const where = { id: crypto.randomUUID(), step, kept }
+  const ended = app.services?.ended()
+  if (ended) return { ...where, kind: 'extension', details: ended }
+  // What the page asks for in the background can fail because an extension did.
+  const background = !!app.services && missing.some(f => f.kind === 'response' && f.status >= 500)
+  if (!status && !blank && !probe && !background && !evidence.final && !(blocked && evidence.incomplete)) return
 
   // The line that explains an answer can arrive after it
   await app.arrived(people.mark())
   const info = await app.health(probe)
-  const where = { id: crypto.randomUUID(), step, kept }
+  const problem = await app.services?.quiet()
+  if (problem) return { ...where, kind: 'extension', details: problem }
   const place = response && 'path' in response ? response.path : evidence.place ?? after?.path ?? '/'
   const lost = probe && !info.status
   const serverError = status ?? (info.status && info.status >= 500 ? info.status : undefined)
   let { cause } = info
-  if (status && info.exitCode === undefined && cause !== 'app' && await printedByOthers(app, people, place, status, cause, evidence)) cause = 'app'
+  // Never send a request again to a service that could charge somebody twice.
+  if (!app.services && status && info.exitCode === undefined && cause !== 'app' && await printedByOthers(app, people, place, status, cause, evidence)) cause = 'app'
   if (info.exitCode !== undefined || lost || serverError || blank) {
     if (cause === 'network') return { ...where, kind: 'network', place, details: 'The app could not reach a network dependency.' }
     if (cause !== 'app') return { ...where, kind: 'host', place, details: 'The app could not run (' + cause + ').' }

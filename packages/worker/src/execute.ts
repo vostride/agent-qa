@@ -4,13 +4,13 @@ import { setTimeout } from 'node:timers/promises'
 import { scan } from '@vostride/engine/accessibility'
 import { act, clickable, file } from '@vostride/engine/actions'
 import { pageState, person, tabFor, type Look, type Person } from '@vostride/engine/context'
-import type { Read, Step } from '@vostride/protocol/cases'
+import type { AppRead, AppStep } from '@vostride/protocol/cases'
 import type { Begin, LookParams, LookResult, Reading, ReadParams, StepParams, StepReply, StepResult } from '@vostride/protocol/worker'
 import { cellFor, columns, created, linkFor, rowsBefore, select, targets, type Creation, type SavedResult, type Selection } from './readings.ts'
 import { many, pageProblem, read, unread } from './readings/common.ts'
 
-type Wait = Extract<Step, { do: 'wait' }>
-type PageRead = Exclude<Read, { result: string }>
+type Wait = Extract<AppStep, { do: 'wait' }>
+type PageRead = Exclude<AppRead, { result: string }>
 type Observation = {
   selection: Selection
   view?: Look
@@ -29,7 +29,7 @@ function recordOf({ in: scope }: { in?: { heading?: string; record?: string } })
   return scope?.record ?? scope?.heading ?? ''
 }
 
-function fields(reading: Read) {
+function fields(reading: AppRead) {
   if ('column' in reading) return [reading.column].flat()
   if ('term' in reading) return [reading.term]
   if ('lines' in reading) return ['lines']
@@ -87,7 +87,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
     return matches.length > 1 ? many : matches[0]
   }
 
-  async function download(who: Person, view: Look, reading: Extract<Read, { file: string }>, until?: AbortSignal): Promise<Observation> {
+  async function download(who: Person, view: Look, reading: Extract<AppRead, { file: string }>, until?: AbortSignal): Promise<Observation> {
     const made = creation(reading.file)
     const page = { view, place: view.path }
     if (!made || 'state' in made) {
@@ -135,7 +135,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
     }
   }
 
-  async function observe(who: Person, reading: Read, open: boolean, until?: AbortSignal): Promise<Observation> {
+  async function observe(who: Person, reading: AppRead, open: boolean, until?: AbortSignal): Promise<Observation> {
     if ('result' in reading) {
       const saved = results.get(reading.result)
       if (!saved || saved.as !== reading.as || (saved.tab ?? 'main') !== (reading.tab ?? 'main') ||
@@ -210,7 +210,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
     }
   }
 
-  async function step(action: Step, privateInput?: StepParams['privateInput']): Promise<StepReply> {
+  async function step(action: AppStep, privateInput?: StepParams['privateInput']): Promise<StepReply> {
     if (!('as' in action)) throw new Error('Only the runner can change builds')
     const { as, tab } = action
     if ('result' in action && action.result && results.has(action.result)) throw new Error('Duplicate result')

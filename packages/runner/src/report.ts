@@ -70,6 +70,9 @@ function whatStarted({ startup, probes = [], id }: Run) {
   if (!startup) return []
   if (startup.answer === 'works') return entry('works', probes.some(({ data }) => data) ? 'Both builds start empty and with the old data' : 'Both builds start')
   const stops = probes.flatMap(({ stop }) => (stop && startup.restsOn.includes(stop.id) ? stop : []))
+  if (startup.answer === 'could not check' && stops.some(s => s.cause === 'extension')) {
+    return entry(startup.answer, startup.title, [['Found', startup.details], ['You can', startup.remedy]])
+  }
   const { before, after } = Object.groupBy(stops, ({ build }) => build)
   const first = before?.[0] ?? stops[0]!
   const seeded = probes.some(({ stop, data }) => stop?.id === first.id && data === 'seed')
@@ -96,14 +99,17 @@ function gapTitle(gap: Gap) {
   return title.charAt(0).toUpperCase() + title.slice(1)
 }
 
-function outstanding(title: string, pending: Extract<Case, { answer: 'could not check' }>[], gaps: Gap[]) {
+function outstanding(title: string, pending: Extract<Case, { answer: 'could not check' }>[], gaps: Gap[], shown: Detail[]) {
   const lines: Detail[] = []
-  const reasons = new Set([...pending, ...gaps].map(item => item.details))
+  // An extension's own error can explain both what happened and why the check is open.
+  const found = new Set(shown.flatMap(([label, text]) => label === 'Found' ? text : []))
+  const reasons = new Set([...pending, ...gaps].map(item => item.details)).difference(found)
   const remedies = new Set([...pending, ...gaps].flatMap(item => item.remedy ?? []))
   const untried = new Set(gaps.flatMap(item => item.untried))
   untried.delete(title)
   if (untried.size) lines.push(['Untried', [...untried]])
-  lines.push(['Missing', [...reasons]], ['You can', remedies.size ? [...remedies] : 'Try this check by hand.'])
+  if (reasons.size) lines.push(['Missing', [...reasons]])
+  lines.push(['You can', remedies.size ? [...remedies] : 'Try this check by hand.'])
   return lines
 }
 
@@ -129,7 +135,7 @@ export function render(run: Run) {
     for (const bug of bugs) broken.push(...entry('broken', bug.title, details(bug, promise)))
     if (missing.length || pending.length) {
       const lines = pending.flatMap(item => details(item, promise))
-      open.push(...entry('could not check', promise.says, [...lines, ...outstanding(promise.says, pending, missing), ...comparisons]))
+      open.push(...entry('could not check', promise.says, [...lines, ...outstanding(promise.says, pending, missing, lines), ...comparisons]))
     } else if (passed.length && !bugs.length) {
       // The same words can hold for several people and places.
       const same = works.find(w => w.title === promise.says)

@@ -37,6 +37,7 @@ function comparison({ steps, control }: Recording, index: number): Control | und
 
 // A check can read the row itself, the reply to a request for it or a page opened through it.
 function readsRow(read: Read, name: string, later: Step[]) {
+  if ('read' in read) return false
   if (uses(read, name)) return true
   if ('result' in read) return later.some(s => s.do === 'request' && s.result === read.result && uses(s, name))
   if (read.path) return false

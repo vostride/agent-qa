@@ -7,6 +7,7 @@ import { parseRun, type Artifact, type Run, type Snapshot } from '@vostride/prot
 import { decisionChecks } from '@vostride/protocol/references'
 import { FileName } from '@vostride/protocol/worker'
 import { CannotBegin } from './cannot-begin.ts'
+import { openShelf } from './extensions/shelf.ts'
 import { checkEvents, clean, journal, type Fact } from './store/events.ts'
 import { checkBuild, differentFile, digest, directory, failingBuilds, list, regular, snapshot } from './store/files.ts'
 import { replayInputs, restoreInputs } from './store/replay.ts'
@@ -117,7 +118,7 @@ export function loadRun(path: string, signal?: AbortSignal) {
 
 type Sources = { before: string; after: string; earlier?: string }
 
-export async function startRun(root: string, input: string, sources: Sources, signal: AbortSignal) {
+export async function startRun(root: string, input: string, sources: Sources, signal: AbortSignal, say?: (line: string) => void) {
   let asked: Asked
   try {
     asked = parseAsked(input)
@@ -241,6 +242,7 @@ export async function startRun(root: string, input: string, sources: Sources, si
 
   return {
     id, folder, builds: structuredClone(builds), earlier, failing, accepted, asked: structuredClone(asked),
+    shelf: openShelf(join(folder, builds.before.folder), say),
     previous: prior && join(prior, 'builds/after'),
     add(fact: Exclude<Fact, { kind: 'file' }>) {
       const saved = structuredClone(fact)

@@ -11,6 +11,7 @@
     "@vostride/answers": "workspace:*",
     "@vostride/protocol": "workspace:*",
     "@vostride/session": "workspace:*",
-    "@vostride/worker": "workspace:*"
+    "@vostride/worker": "workspace:*",
+    "esbuild": "0.28.2"
   }
 }

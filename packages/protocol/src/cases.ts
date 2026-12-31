@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { Build, Id as id, Input, type Control, type Recipe } from './base.ts'
+import { Name } from './extension.ts'
 
 const name = z.string().regex(/\S/, 'Expected nonempty text')
 const variable = z.string().regex(/^[a-z_][\w-]*$/i, 'Use a name like item or new-item')
@@ -37,6 +38,11 @@ const person = { as: id, tab: id.optional() }
 const scope = z.strictObject({ heading: name.optional(), record: name.optional() })
   .refine((s) => s.heading !== undefined || s.record !== undefined, 'Give a heading or a record')
 const page = { ...person, path: AppPath.optional(), in: scope.optional() }
+
+// Such as “jobs remind”: the name of an extension, and of something that it offers
+const part = z.templateLiteral([Name, ' ', Name], 'Use an extension and a name, such as “webhooks calls”')
+const none = z.never().optional()
+const extension = { as: id, tab: none, with: z.record(name, z.string()).optional() }
 const column = z.union([
   name,
   z.array(name).nonempty().refine((columns) => new Set(columns).size === columns.length, 'A column is named twice'),
@@ -52,7 +58,7 @@ function choice(message: string) {
   }
 }
 
-export const Read = z.union([
+const appReads = [
   z.strictObject({ ...page, term: name }),
   z.strictObject({ ...page, role: id, name: z.string().optional(), all: z.literal(true).optional(), field: z.literal('clickable').optional() }),
   z.strictObject({ ...page, lines: z.literal(true), in: z.strictObject({ heading: name }).optional() }),
@@ -61,8 +67,15 @@ export const Read = z.union([
   z.strictObject({ ...page, header: z.literal(true), in: z.strictObject({ heading: name }).optional(), file: name, link: name }),
   z.strictObject({ ...person, result: id, field: z.enum(['status', 'loaded', 'scrollBefore', 'scrollAfter', 'dialog']) }),
   z.strictObject({ ...person, result: id, field: z.literal('body'), pointer: pointer.optional() }),
-], choice('Select one term, role, set of lines, table, file or step result'))
+] as const
+// What the browser can read. Only the runner can ask an extension.
+export const AppRead = z.union(appReads, choice('Select one term, role, set of lines, table, file or step result'))
+export type AppRead = z.infer<typeof AppRead>
+export const Read = z.union([...appReads, z.strictObject({ ...extension, read: part, column: column.optional() })],
+  choice('Select one term, role, set of lines, table, file, step result or reading of an extension'))
 export type Read = z.infer<typeof Read>
+export type ExtensionRead = Extract<Read, { read: string }>
+export const onPage = (read: Read): read is Exclude<AppRead, { result: string }> => !('result' in read || 'read' in read)
 
 // What the form of a page sends for each of its names
 export const FormFields = z.record(name, z.union([z.string(), z.number(), z.boolean()]))
@@ -73,7 +86,7 @@ const browser = { ...action, dialog }
 const target = { ...browser, role: id, name, in: scope.optional() }
 const makes = z.strictObject({ name: variable, key: name, where: z.record(name, z.string()) })
 
-export const Step = z.discriminatedUnion('do', [
+export const AppStep = z.discriminatedUnion('do', [
   z.strictObject({ ...browser, do: z.literal('open'), path: AppPath }),
   z.strictObject({ ...browser, do: z.enum(['back', 'reload']) }),
   z.strictObject({ ...browser, do: z.literal('scroll'), y: z.int().nonnegative() }),
@@ -87,13 +100,25 @@ export const Step = z.discriminatedUnion('do', [
   }).refine(({ body, form }) => !form || FormFields.safeParse(body).success, 'Give each field of the form in body by its name'),
   z.strictObject({
     ...person, do: z.literal('wait'), is: z.string(), fail: z.string().optional(),
-    reading: Read.optional(), row: name.optional(), column: name.optional(),
+    reading: AppRead.optional(), row: name.optional(), column: name.optional(),
   }).refine(({ reading, row, column }) => reading ? !row && !column : !!row && !!column,
     'Wait for a reading or for a row and column')
     .refine(({ is, fail }) => is !== fail, 'Wait for different success and failure values'),
   z.strictObject({ do: z.enum(['restart', 'update']), deciding }),
 ])
+export type AppStep = z.infer<typeof AppStep>
+export const Step = z.union([AppStep, z.strictObject({ ...extension, do: part, deciding })], {
+  // Without this, a mistake in any step would only be “Invalid input”
+  error(issue) {
+    if (issue.code !== 'invalid_union') return
+    const input = issue.input as { do?: unknown } | undefined
+    const found = issue.errors[typeof input?.do === 'string' && input.do.includes(' ') ? 1 : 0]
+    return found?.map(({ path, message }) => [...path.map(String), message].join(': ')).join('. ')
+  },
+})
 export type Step = z.infer<typeof Step>
+export type ExtensionStep = Extract<Step, { do: `${string} ${string}` }>
+export const ofExtension = (step: Step): step is ExtensionStep => step.do.includes(' ')
 
 // The writer supplies numbers as text so even a long decimal survives a JSON round trip.
 export type Expected = string | null | Expected[] | { [key: string]: Expected }
@@ -123,6 +148,9 @@ const recording = z.strictObject({
   ], choice('Replace a person with as, or give a step and its number')).optional(),
   madeWith: z.strictObject({ 'playwright-core': name, chromium: name }).optional(),
 })
+export const Example = recording.pick({ steps: true, readings: true, checks: true, control: true })
+export type Example = z.infer<typeof Example>
+
 // Only the runner can place a page reading at the step where a visit made it.
 const savedRecording = recording.extend({ readAfter: z.record(id, z.int().positive()).optional() })
 export type Recording = z.infer<typeof savedRecording>
@@ -231,6 +259,7 @@ function variables(
 
   return {
     step(step: Step) {
+      if (ofExtension(step)) return Step.parse(step)
       if (step.do === 'click' && step.makes && available.has(step.makes.name)) {
         throw new ReferenceError('Duplicate binding “' + step.makes.name + '”')
       }
@@ -242,6 +271,7 @@ function variables(
       return Step.parse(expand(step))
     },
     read(read: Read) {
+      if ('read' in read) return Read.parse(read)
       checkFile(read)
       return Read.parse(expand(read))
     },
@@ -301,7 +331,7 @@ function validateSequence(recording: Recording, report: Report, recipe?: Recipe,
   }
 
   function reading(read: Read, path: Path) {
-    place(read, path, !('result' in read) && !read.path)
+    place(read, path, onPage(read) && !read.path)
     if (!('result' in read)) return
     const source = results.get(read.result)
     if (!source || !sameTab(source, read)) {
@@ -332,7 +362,7 @@ function validateSequence(recording: Recording, report: Report, recipe?: Recipe,
         if (!sameTab(step, step.reading)) report([...path, 'reading'], 'Wait in the same tab as the reading')
         reading(step.reading, [...path, 'reading'])
       } else {
-        place(step, path, step.do !== 'request' || (step.tab ?? 'main') !== 'main')
+        place(step, path, !ofExtension(step) && (step.do !== 'request' || (step.tab ?? 'main') !== 'main'))
       }
       params.step(step)
       if ('result' in step && step.result) {
@@ -346,7 +376,7 @@ function validateSequence(recording: Recording, report: Report, recipe?: Recipe,
     }
     for (const [key, number] of Object.entries(recording.readAfter ?? {})) {
       const read = readings[key]
-      if (!read || 'result' in read || read.path || number > steps.length ||
+      if (!read || !onPage(read) || read.path || number > steps.length ||
         !steps.slice(0, number).some(s => s.do === 'open' && sameTab(s, read))) {
         report(['readAfter', key], 'Read the open page at an existing step')
       }
@@ -403,18 +433,21 @@ function validateRecording(recording: Recording, report: Report, recipe?: Recipe
     }
     const read = readings[check.reading]!
     if ('gone' in check) {
-      if ('result' in read) report([...path, 'gone'], 'A step result has no surrounding page')
+      if (!onPage(read)) report([...path, 'gone'], 'read' in read ? 'A reading of an extension has no surrounding page' : 'A step result has no surrounding page')
       else if (!read.in) {
         report([...path, 'gone'], 'Give its reading "in", the heading or record around it. For a message, read "all" and compare with []')
       }
     }
-    if ('equals' in check && 'column' in read) {
+    // It has turned each number into text already, so another type would never fit.
+    if ('kind' in check && check.kind && 'read' in read) report([...path, 'kind'], 'Leave out kind. What an extension reads is compared as text')
+    if ('equals' in check && 'column' in read && read.column) {
       const width = typeof read.column === 'string' ? 1 : read.column.length
+      const record = onPage(read) && read.in?.record
       const row = (value: Expected) => width === 1 ? typeof value === 'string'
         : Array.isArray(value) && value.length === width && value.every((cell) => typeof cell === 'string')
-      if (!(read.in?.record ? row(check.equals) : Array.isArray(check.equals) && check.equals.every(row))) {
+      if (!(record ? row(check.equals) : Array.isArray(check.equals) && check.equals.every(row))) {
         report([...path, 'equals'], 'Give one cell per column and keep the cells of each row together')
-      } else if (read.in?.record && width > 1 && !check.inOrder) {
+      } else if (record && width > 1 && !check.inOrder) {
         report([...path, 'inOrder'], 'Set inOrder to true, because each cell of a row belongs to its column')
       }
     }

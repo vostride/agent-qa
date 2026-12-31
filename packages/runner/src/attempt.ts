@@ -1,9 +1,11 @@
 import { addAbortListener } from 'node:events'
+import { filledIn } from '@vostride/answers/compare'
 import type { Build, Stop } from '@vostride/protocol/base'
-import { checksIn, missingSignIn, readingStep, recordingProblem, type Check, type Read, type Recording, type Step } from '@vostride/protocol/cases'
+import { checksIn, missingSignIn, ofExtension, readingStep, recordingProblem, type Check, type Read, type Recording, type Step } from '@vostride/protocol/cases'
 import type { Failure, Observation, PlayedStep, Reading, Reason, Scan, Seed, StepResult, Trace } from '@vostride/protocol/facts'
 import { codes, TalkError, type Peer } from '@vostride/protocol/talk'
-import { begin, end, look, read, step, withoutTime, type LookParams, type Trial } from '@vostride/protocol/worker'
+import { begin, end, look, read, step, withoutTime, type LookParams, type StepReply, type Trial } from '@vostride/protocol/worker'
+import { readExtension, usedBy, useExtension } from './attempt/extensions.ts'
 import { diagnose } from './attempt/failures.ts'
 import { matches, sequence } from './attempt/sequence.ts'
 import { sensitive } from './inputs.ts'
@@ -22,7 +24,7 @@ type Options = {
   failing?: string
 } & Omit<Trial, 'id'> & (
   { recording: Recording } |
-  { purpose: 'look', recording?: undefined, setup?: Pick<Recording, 'steps' | 'values' | 'people' | 'data'> }
+  { purpose: 'look', recording?: undefined, uses?: string[], setup?: Pick<Recording, 'steps' | 'values' | 'people' | 'data'> }
 )
 
 class WrongReply extends Error {}
@@ -91,7 +93,8 @@ export async function openAttempt(options: Options) {
   async function stop(item: Stop) {
     // A visit has no saved recording linking a stop on the old build to the requested update.
     if (item.build === build || purpose !== 'look' && recording?.steps.some(s => s.do === 'update')) trace.stop = item
-    interrupt(item.cause === 'network' ? 'needs internet' : 'does not start', 'The ' + item.build + ' build stopped during ' + item.stage + ' (' + item.cause + ').')
+    if (item.cause === 'extension') interrupt('does not start', item.lastLines.join('\n'))
+    else interrupt(item.cause === 'network' ? 'needs internet' : 'does not start', 'The ' + item.build + ' build stopped during ' + item.stage + ' (' + item.cause + ').')
     await run.add({ kind: 'stop', stop: item })
   }
 
@@ -156,7 +159,8 @@ export async function openAttempt(options: Options) {
     const saved = failing ? run.failing.get(failing) : undefined
     if (build === 'failing' && !saved) return interrupt('does not fit', 'The failing build was not saved.')
     const opened = await openBuild({
-      run: { folder: run.folder, builds: { ...run.builds, failing: saved } },
+      run: { folder: run.folder, shelf: run.shelf, builds: { ...run.builds, failing: saved } },
+      uses: recording ? usedBy(recording) : options.uses,
       image, recipe, signal, seed, data: setup?.data, attempt, build: plan.startsBefore ? 'before' : build,
     })
     if ('stop' in opened) return stop(opened.stop)
@@ -165,6 +169,7 @@ export async function openAttempt(options: Options) {
     connections = resources.use(await connectPeople({ id: app.id, address: app.address, people: names, signal }))
     const people = Object.fromEntries(names.map(as => [as, {
       proxy: connections.proxies[as]!, signIn: recipe.people[as], javaScript: setup?.people?.[as]?.javaScript ?? true,
+      origins: app.origins.length ? app.origins : undefined,
     }]))
     const folder = await run.attemptFolder(id)
     resources.defer(async () => {
@@ -187,6 +192,8 @@ export async function openAttempt(options: Options) {
     } catch (error) {
       await problem(error)
     } finally {
+      const lookups = app?.lookups()
+      if (lookups?.length) trace.lookups = lookups
       await resources.disposeAsync()
     }
   }
@@ -251,7 +258,8 @@ export async function openAttempt(options: Options) {
         beginAction()
         // A field can show a password from the start. Its name is reason enough to keep the input out of looks and pictures.
         const hidden = action.do === 'type' && sensitive(action.name) ? 'hidden' : undefined
-        const reply = await worker.call(step, { attempt: id, step: action, privateInput: privateInput ?? hidden }, signal)
+        const reply: StepReply = ofExtension(action) ? await useExtension(app.services, signal, action)
+          : await worker.call(step, { attempt: id, step: action, privateInput: privateInput ?? hidden }, signal)
         if (reply.optionKeys) {
           options.optionKeys?.set(reply, reply.optionKeys)
           delete reply.optionKeys
@@ -275,7 +283,9 @@ export async function openAttempt(options: Options) {
       return played
     }
     const played = await save(result)
-    if ('as' in action) await inspect({
+    if (ofExtension(action) && result.outcome === 'unknown') {
+      await failure({ id: crypto.randomUUID(), kind: 'extension', step: number, details: result.because })
+    } else if ('as' in action) await inspect({
       as: action.as, method: action.do === 'request' ? action.method : undefined,
       after: result.after, status: result.status, kept: result.kept,
       place: 'path' in action ? action.path : undefined, uncertain: result.outcome === 'unknown', incomplete: result.outcome !== 'done',
@@ -335,7 +345,17 @@ export async function openAttempt(options: Options) {
       beginAction()
       let reply: Reading
       try {
-        reply = await worker.call(read, { ...identity, reading, attempt: id }, signal)
+        if ('read' in reading) {
+          const checks = recording?.checks.filter(c => c.reading === check?.reading).map(c => filledIn(c, plan.expected(c))) ?? []
+          reply = await readExtension(app.services, signal, reading, { ...identity, attempt, build }, checks)
+        } else {
+          const issue = await app.services?.quiet()
+          if (issue) {
+            await failure({ id: crypto.randomUUID(), kind: 'extension', step: lastStep(), details: issue })
+            return
+          }
+          reply = await worker.call(read, { ...identity, reading, attempt: id }, signal)
+        }
       } catch (error) {
         await problem(error, reading)
         return
@@ -348,6 +368,10 @@ export async function openAttempt(options: Options) {
       await keep(reply, reading.as, reply.step)
       await save(reply)
       if (check) measured.set(check.reading, reply)
+      if ('read' in reading) {
+        if (reply.state === 'not read') await failure({ id: crypto.randomUUID(), kind: 'extension', step: lastStep(), details: reply.reason })
+        return reply
+      }
       // An inconclusive search on a visible page concerns this check alone.
       await inspect({
         as: reading.as, after: reply.after, place: reply.place, kept: reply.kept, uncertain: reply.state === 'not read',

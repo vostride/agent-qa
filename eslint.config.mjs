@@ -34,7 +34,7 @@ const dependencies = {
   answers: ['@vostride/protocol'],
   engine: ['@vostride/protocol', '@axe-core/playwright', 'playwright-core'],
   protocol: ['zod'],
-  runner: ['@vostride/answers', '@vostride/protocol'],
+  runner: ['@vostride/answers', '@vostride/protocol', 'esbuild'],
   session: ['@vostride/protocol', '@modelcontextprotocol/node', '@modelcontextprotocol/server', 'zod'],
   worker: ['@vostride/engine', '@vostride/protocol', 'csv-parse'],
 }
@@ -51,15 +51,23 @@ function importProblem(file, source) {
   const [folder, name] = file.split('/')
   const pkg = folder === 'packages' ? name : undefined
   const test = /\.test\.[^.]+$/.test(file)
+  const extension = file.startsWith('packages/runner/extensions/') || folder === 'examples'
   if (source.startsWith('./') || source.startsWith('../')) {
     const target = join(dirname(file), source)
+    if (extension && !target.startsWith(folder === 'examples' ? 'examples/' : 'packages/runner/extensions/')) {
+      return 'Keep the helpers of an extension in its own folder.'
+    }
     const near = target.startsWith(`packages/${pkg}/src/`) || (test && target.startsWith('tests/'))
-    if (pkg && !near) return 'Import other packages by name, such as @vostride/protocol/base.'
+    if (pkg && !near && !extension) return 'Import other packages by name, such as @vostride/protocol/base.'
     if (!/\.(ts|json)$/.test(source)) return 'Include the .ts extension of the source file. Node runs it directly.'
     if (pkg === 'protocol' && !test && target === talk) return pure
     return
   }
-  if (!pkg) return
+  if (extension) {
+    if (isBuiltin(source) || source === '@vostride/sdk') return
+    return 'An extension uses Node and the types of @vostride/sdk.'
+  }
+  if (!pkg || source === '@vostride/sdk' && pkg === 'runner') return
   if (isBuiltin(source)) {
     if (file === talk && /^node:(stream|events|string_decoder)(\/|$)/.test(source)) return
     if (pkg === 'answers' || (pkg === 'protocol' && !test)) return `${pkg} cannot import ${source}. ${pure}`

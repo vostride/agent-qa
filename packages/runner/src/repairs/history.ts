@@ -1,4 +1,4 @@
-import type { Expectation, Recording } from '@vostride/protocol/cases'
+import { onPage, type Expectation, type Recording } from '@vostride/protocol/cases'
 import { savedCrashTitle } from '@vostride/protocol/crashes'
 import { casesByCheck, failingBuild, knownFailure, type Case, type Reading, type Run, type SavedSource } from '@vostride/protocol/facts'
 import { pageText } from '../sources.ts'
@@ -43,7 +43,7 @@ export function citedPages(earlier: Run, entries: Expectation[]) {
     const recording = earlier.recordings.find(entry => entry.checks.some(c => c.id === r.check))
     const check = recording?.checks.find(c => c.id === r.check)
     const read = check && recording?.readings[check.reading]
-    if (read ? 'file' in read || 'result' in read :
+    if (read ? 'file' in read || !onPage(read) :
       !r.place.startsWith('/') || r.kept?.some(name => !/\.(?:png|jpe?g|webp)$/i.test(name))) continue
     const value: unknown = JSON.parse(r.value)
     const lines = Array.isArray(value) ? value : [value]

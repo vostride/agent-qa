@@ -2,24 +2,14 @@ import { constants, open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseData } from '@vostride/protocol/cases'
 import { Event, type Case, type Failure, type PlayedStep, type Reading, type Run, type Stop } from '@vostride/protocol/facts'
-import { password, publicRecording, publicStep } from '../inputs.ts'
-import { plain, redact } from '../plain.ts'
+import { diagnostic, publicRecording, publicStep } from '../inputs.ts'
 import { regular } from './files.ts'
 
 export type Fact<E = Event> = E extends Event ? Omit<E, 'version' | 'sequence'> : never
 
-const quoted = String.raw`"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?`
-// SQLite quotes the invalid SQL here. A message about an unrecognized access_token still needs redaction.
-const sqliteToken = String.raw`(?<=\bunrecognized )token: "`
-// In JSON or a printed object the rest of the line can say what went wrong, so only the value goes.
-const loggedField = new RegExp(
-  String.raw`\b(?!${sqliteToken})((?i:(?:set-)?cookie|(?:proxy-)?authorization|\w*(?:token|${password.source})|pass|pwd?))(["']?)(\s*:\s*)(?:${quoted}|\[(?:${quoted}|[^\]"'])*\]?)`, 'g')
-
 // Scrub diagnostics, leaving quoted promises and the bytes a check compared alone.
 export function clean(data: Run | Event, environment: Record<string, string>) {
-  const line = (text: string) => redact(plain(text), environment)
-    .replaceAll(loggedField, '$1$2$3$2[redacted]$2')
-    .replaceAll(/\b((?:set-cookie|cookie|authorization|proxy-authorization):)[^\n]*/gi, '$1 [redacted]')
+  const line = (text: string) => diagnostic(text, environment)
   // Node can print the values of Set-Cookie on separate lines.
   const log = (lines: string[]) => lines.length ? line(lines.join('\n')).split('\n') : []
   function stop(item?: Stop) {
@@ -61,6 +51,7 @@ export function clean(data: Run | Event, environment: Record<string, string>) {
     return
   }
   data.recordings = data.recordings.map(recording => publicRecording(recording, data.attempts, environment))
+  if (data.startup?.answer === 'could not check') data.startup.details = line(data.startup.details)
   for (const probe of data.probes ?? []) stop(probe.stop)
   for (const trace of data.attempts) {
     stop(trace.stop)

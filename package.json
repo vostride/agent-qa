@@ -10,6 +10,7 @@
   },
   "devDependencies": {
     "@types/node": "26.6.12",
+    "@vostride/sdk": "workspace:*",
     "eslint": "10.17.0",
     "eslint-plugin-unicorn": "81.0.2",
     "espree": "11.2.0",

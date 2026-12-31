@@ -3,6 +3,8 @@ import { posix } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import type { Attempt, Build, Cause, Recipe, Stop } from '@vostride/protocol/base'
 import type { Seed } from '@vostride/protocol/facts'
+import type { Services } from '../extensions/services.ts'
+import { fill as put } from '../fill.ts'
 import { plain, redact } from '../plain.ts'
 import { directory } from '../store/files.ts'
 import { restore, saveSeed, type Data } from './data.ts'
@@ -10,9 +12,8 @@ import { copyAsRoot, docker, DockerError, imageInfo, remove, spawnDocker, withou
 import { ownership } from './owner.ts'
 
 const workdir = '/app'
-const isolation = [
+export const isolation = [
   ['--init'],
-  ['--network', 'none'],
   ['--user', 'node'],
   ['--cap-drop', 'ALL'],
   ['--security-opt', 'no-new-privileges'],
@@ -222,9 +223,10 @@ type Launch = {
   data?: Data
   signal: AbortSignal
   seconds?: number
+  services?: Services
 }
 
-export async function launch({ folder, recipe, image, run, build, attempt, data, signal, seconds = 60 }: Launch): Promise<Running | Failure> {
+export async function launch({ folder, recipe, image, run, build, attempt, data, signal, seconds = 60, services }: Launch): Promise<Running | Failure> {
   signal.throwIfAborted()
   const id = `vostride-${crypto.randomUUID()}`
   let output: ReturnType<typeof follow> | undefined
@@ -239,9 +241,17 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
     return (closing ??= cleanup())
   }
 
-  const fill = (text: string) => text.replaceAll('{port}', '8080').replaceAll('{data}', '/tmp/data')
+  const fill = (text: string) => put(text, services?.addresses)
   const command = recipe.start.map(fill)
   const environment = Object.fromEntries(Object.entries(recipe.environment).map(([name, value]) => [name, fill(value)]))
+  function unavailable(problem: string): Failure {
+    return { stop: {
+      id: attempt.id.replace('a', 's'), attempt, build, stage: 'start', command,
+      cause: 'extension', lastLines: [redact(plain(problem), environment)],
+    } }
+  }
+  const problem = services?.problem(new Set(services.addresses.keys())) ?? services?.ended()
+  if (problem) return unavailable(problem)
   const lastLines: string[] = []
   const actionLines: string[] = []
   let warned: { mark: number, cause: Cause }[] = []
@@ -261,6 +271,7 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
   const actionCause = (state: State) => causeOf(state, actionLines)
   let diskFull = false
   const keep = (line: string, mark = action) => {
+    services?.keep(plain(line))
     const text = redact(plain(line), environment)
     diskFull ||= mark === stopping && outOfSpace.test(text)
     for (const [cause, sign] of signs) {
@@ -284,6 +295,8 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
   }
   const stopped = async (stage: Stop['stage'], cause: Cause, more: Pick<Stop, 'exitCode' | 'status'> = {}) => {
     await close()
+    const issue = await services?.quiet()
+    if (issue) return unavailable(issue)
     const text = lastLines.join('\n').trimEnd().replace(/^\n+/, '')
     return { stop: { id: attempt.id.replace('a', 's'), attempt, build, stage, command, cause, ...more, lastLines: text ? text.split('\n') : [] } }
   }
@@ -332,6 +345,8 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
       }
       // A logging pipeline can exit successfully even when the server ran out of space.
       if (diskFull) return await stopped('data', 'disk', { exitCode: state.ExitCode })
+      const issue = await services?.quiet()
+      if (issue) return unavailable(issue)
       return { from: id }
     } catch (error) {
       return await failed(error, 'data')
@@ -351,7 +366,7 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
     const [labels, info] = await Promise.all([ownership(signal), imageInfo(image, signal)])
     const options = [
       '--label', `vostride.run=${run}`, '--label', `vostride.attempt=${attempt.id}`, '--pull', 'never',
-      ...labels, ...isolation, '--workdir', workdir, ...withoutProxies,
+      ...labels, ...isolation, '--network', services?.network ?? 'none', '--workdir', workdir, ...withoutProxies,
     ]
     const mounts = await buildMounts(info, folder, options, signal)
     signal.throwIfAborted()
@@ -385,6 +400,11 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
     const answers = typeof status === 'number' && status < 500
     if (first === 'ready' && answers) {
       signal.throwIfAborted()
+      const issue = await services?.quiet()
+      if (issue) {
+        await close()
+        return unavailable(issue)
+      }
       beginAction()
       return { id, address: 'http://127.0.0.1:8080', beginAction, arrived, warnings, health, close, [Symbol.asyncDispose]: close, stopForCopy, saveSeed: capture }
     }

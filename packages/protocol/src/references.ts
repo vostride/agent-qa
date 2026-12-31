@@ -1,6 +1,6 @@
 import type { z } from 'zod'
 import type { Attempt, Build, Stop } from './base.ts'
-import { checksIn, readInControl, readingStep, type Check, type Recording } from './cases.ts'
+import { checksIn, onPage, readInControl, readingStep, type Check, type Recording } from './cases.ts'
 import { crashCheck, crashed } from './crashes.ts'
 import type { Case, Reading, Run, SavedSource, Scan, Trace } from './facts.ts'
 import { samePage, scans } from './scans.ts'
@@ -241,7 +241,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
         } else {
           kept(trace.id, item.kept, at)
           const beforeUpdate = trace.build !== 'before' && (item.step ?? number) < update
-          const trouble = beforeUpdate || item.kind === 'host' || item.kind === 'network' || item.kind === 'worker'
+          const trouble = beforeUpdate || ['host', 'network', 'worker', 'extension'].includes(item.kind)
           evidence.set(item.id, { trace, kind: trouble ? 'trouble' : 'crash', kept: item.kept })
         }
       }
@@ -266,7 +266,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
       if (trace.check && checks.get(trace.check)?.recording !== recording) fail([...path, 'check'], 'Wrong recording for this attempt')
       const selector = recording.readings[check.reading]!
       if (r.person !== readInControl(selector, recording.control, trace.control).as) fail([...path, 'person'], 'Wrong person for this reading')
-      if ('column' in selector) {
+      if ('column' in selector && selector.column) {
         const columns = [selector.column].flat()
         if (columns.length !== r.field.length || columns.some((name, j) => !name.includes('{') && name !== r.field[j])) {
           fail([...path, 'field'], 'Expected the recorded columns in order')
@@ -407,7 +407,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
       const absent = run.attempts.some(t => t.purpose === 'before' && t.expectation === item.expectation &&
         recordingOf(t) === recording && t.steps.some(s => s.result.outcome === 'not sent'))
       if (!item.before?.length && !absent) fail([...path, 'before'], 'Missing the old build comparison')
-      if (entry && !crash && !item.picture && !('result' in entry.recording.readings[entry.check.reading]!)) {
+      if (entry && !crash && !item.picture && onPage(entry.recording.readings[entry.check.reading]!)) {
         fail([...path, 'picture'], 'Missing the picture for this failure')
       }
       if (failing?.folder !== run.builds.after.folder || failing.hash !== run.builds.after.hash) {

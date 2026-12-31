@@ -5,8 +5,10 @@ import { decide } from '@vostride/answers/verdict'
 import { explain } from '@vostride/protocol/base'
 import { Asked, parseData } from '@vostride/protocol/cases'
 import type { Case, Progress } from '@vostride/protocol/facts'
+import { usedBy } from './attempt/extensions.ts'
 import { CannotBegin } from './cannot-begin.ts'
 import { interruption, type Clock } from './clock.ts'
+import { named } from './fill.ts'
 import { literal } from './plain.ts'
 import { keepHistory, replaySaved, restore } from './repairs.ts'
 import { replay } from './replay.ts'
@@ -46,11 +48,15 @@ export async function verify({ file, root, clock, say }: { file: string; root: s
   const beside = (folder: string) => resolve(dirname(file), folder)
   const run = await startRun(root, text, {
     before: beside(asked.before), after: beside(asked.after), earlier: asked.earlier && beside(asked.earlier),
-  }, signal)
+  }, signal, say)
   // A quotation can only be checked against the snapshots. No app has run yet.
   let restored
   try {
     restored = await restore(run, signal)
+    // A missing service in the recipe would invalidate every start, including the first one.
+    const required = named(asked.recipe)
+    for (const name of required) await run.shelf.program(name)
+    if (required.size || restored.saved.recordings.some(r => usedBy(r).length)) await run.shelf.image(signal)
   } catch (error) {
     await rm(run.folder, { recursive: true })
     throw error

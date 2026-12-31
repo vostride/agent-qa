@@ -1,19 +1,40 @@
 import type { Recording, Step } from '@vostride/protocol/cases'
 import type { StepResult, Trace } from '@vostride/protocol/facts'
-import { redact } from './plain.ts'
+import { plain, redact } from './plain.ts'
 
 const hidden = '[private]'
-export const password = /pass[-_ ]?(?:word|wd|phrase|code)/i
+const password = /pass[-_ ]?(?:word|wd|phrase|code)/i
 const credential = /(?:^|[^a-z])(?:pass|pwd?|pin|otp)(?:$|[^a-z])|one[-_ ]?time[-_ ]?code|secret|token|api[-_ ]?key|authorization/i
 export const sensitive = (name: string) => password.test(name) || credential.test(name)
 const readable = (result?: StepResult) => result?.outcome === 'done' && result.visibleInput
+
+const quoted = String.raw`"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?`
+// SQLite quotes the invalid SQL here. A message about an unrecognized access_token still needs redaction.
+const sqliteToken = String.raw`(?<=\bunrecognized )token: "`
+// In JSON or a printed object the rest of the line can say what went wrong, so only the value goes.
+const loggedField = new RegExp(
+  String.raw`\b(?!${sqliteToken})((?i:(?:set-)?cookie|(?:proxy-)?authorization|\w*(?:token|${password.source})|pass|pwd?))(["']?)(\s*:\s*)(?:${quoted}|\[(?:${quoted}|[^\]"'])*\]?)`, 'g')
+
+// A live tool reply can show an error before it reaches the journal.
+export function diagnostic(text: string, environment: Record<string, string>) {
+  return redact(plain(text), environment)
+    .replaceAll(loggedField, '$1$2$3$2[redacted]$2')
+    .replaceAll(/\b((?:set-cookie|cookie|authorization|proxy-authorization):)[^\n]*/gi, '$1 [redacted]')
+}
 
 // A binding names the test input without revealing its value.
 function reference(text: string, values: Recording['values']) {
   return values && text.startsWith('{') && text.endsWith('}') && Object.hasOwn(values, text.slice(1, -1))
 }
 
+export function publicInputs(input: Record<string, string>, environment: Record<string, string> = {}) {
+  return Object.fromEntries(Object.entries(input).map(([key, value]) => [key, sensitive(key) ? hidden : redact(value, environment)]))
+}
+
 export function publicStep(step: Step, result?: StepResult, environment: Record<string, string> = {}, values?: Recording['values']): Step {
+  if ('with' in step && step.with) {
+    return { ...step, with: publicInputs(step.with, environment) }
+  }
   if (step.do === 'type') {
     if (reference(step.text, values)) return step
     return { ...step, text: readable(result) && !sensitive(step.name) ? redact(step.text, environment) : hidden }
@@ -41,8 +62,11 @@ export function publicRecording(recording: Recording, attempts: Trace[], environ
     }
   }
   const show = (step: Step) => publicStep(step, observed.get(step), environment, values)
+  const readings = Object.fromEntries(Object.entries(recording.readings).map(([name, read]) => [
+    name, 'read' in read && read.with ? { ...read, with: publicInputs(read.with, environment) } : read,
+  ]))
   return {
-    ...recording, steps: steps.map(show),
+    ...recording, steps: steps.map(show), readings,
     ...(alternate && { control: { ...alternate, step: show(alternate.step) } }),
   }
 }

@@ -1,5 +1,5 @@
 import type { Look, PageNode } from '@vostride/engine/context'
-import type { Read, Step } from '@vostride/protocol/cases'
+import type { AppRead, Step } from '@vostride/protocol/cases'
 import { expect, test } from 'vitest'
 import { cellFor, columns, created, linkFor, rowsBefore, select } from '../readings.ts'
 
@@ -10,7 +10,7 @@ const click = {
   as, do: 'click', role: 'button', name: 'Print', in: { heading },
   makes: { name: 'batch', key: 'Ticket', where: { Artist: as } },
 } satisfies Step
-const file = { as: 'Kit', file: 'T8', link: 'Proof', column: ['Ink', 'Copies'] } satisfies Read
+const file = { as: 'Kit', file: 'T8', link: 'Proof', column: ['Ink', 'Copies'] } satisfies AppRead
 const value = (data: unknown) => ({ state: 'read', value: JSON.stringify(data) })
 const more = { state: 'more than one' }
 const incomplete = { state: 'not read' }

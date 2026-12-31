@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { missingSignIn, type Read, type Step } from '@vostride/protocol/cases'
+import { missingSignIn, ofExtension, onPage, type Read, type Step } from '@vostride/protocol/cases'
 import type { Gap, PlayedStep, Trace } from '@vostride/protocol/facts'
 import { Picture, type Job, type ToolCall, type ToolResult } from '@vostride/protocol/session'
 import { downloadStarted } from '@vostride/protocol/worker'
@@ -160,7 +160,7 @@ export function visits(options: VisitOptions, original?: Step[]) {
       try {
         const request = step.do === 'request' && (step.tab ?? 'main') === 'main'
         const wait = step.do === 'wait' && step.reading && ('result' in step.reading || step.reading.path)
-        if ('as' in step && step.do !== 'open' && !request && !wait) tabOpen(trace, step)
+        if ('as' in step && step.do !== 'open' && !ofExtension(step) && !request && !wait) tabOpen(trace, step)
         const input = withInput(step, trace)
         const played = await visit.step(input, signal, input === step ? undefined : 'withheld')
         requireProof(played, trace.details ?? 'The visit has stopped.')
@@ -195,7 +195,7 @@ export function visits(options: VisitOptions, original?: Step[]) {
         if (problem) throw new Refusal(problem)
         const at = trace.steps.length
         let input = selector
-        if (!('result' in selector)) {
+        if (onPage(selector)) {
           // A reading can be the first visit to a page. Keep that navigation for a later full replay.
           if (selector.path) {
             const { as, tab, path } = selector

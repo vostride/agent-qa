@@ -52,10 +52,14 @@ function decode(line: string) {
   }
 }
 
-type Ends = { input: Readable; output: Writable; handlers?: Handler[]; signal?: AbortSignal }
+type Ends = {
+  input: Readable; output: Writable; handlers?: Handler[]; signal?: AbortSignal
+  // What the other side may hear of an error. Those of a browser can include cookies, even in the stack trace.
+  tell?: (error: unknown) => string
+}
 
 // Runs at both ends. A call is sent at most once and settles exactly once, whatever becomes of the other side
-export function talk({ input, output, handlers = [], signal }: Ends) {
+export function talk({ input, output, handlers = [], signal, tell = () => 'Internal error' }: Ends) {
   const methods = new Map(handlers.map((handler) => [handler.method, handler]))
   const asked = new Map<string, (answer: Answer) => void>()
   const unsent = new Map<string, string>()
@@ -132,9 +136,8 @@ export function talk({ input, output, handlers = [], signal }: Ends) {
       const { data, error } = handler.params.safeParse(params)
       if (error) return respond({ error: { code: codes.wrongParams, message: `Invalid params\n${explain(error)}` } })
       respond({ result: (await handler.run(data, { id, signal: stop.signal })) ?? null })
-    } catch {
-      // Browser errors can include cookies, even in the stack trace.
-      respond({ error: stop.signal.aborted ? cancelled : { code: codes.failed, message: 'Internal error' } })
+    } catch (error) {
+      respond({ error: stop.signal.aborted ? cancelled : { code: codes.failed, message: tell(error) } })
     } finally {
       working.delete(id)
       resolve()

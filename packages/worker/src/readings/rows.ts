@@ -1,13 +1,13 @@
 import type { Look, PageNode } from '@vostride/engine/context'
 import { inScope, nodes, noRow, scope } from '@vostride/engine/scope'
-import type { Read, Step } from '@vostride/protocol/cases'
+import type { AppRead, AppStep } from '@vostride/protocol/cases'
 import { hasFailedResource } from '@vostride/protocol/worker'
 import { CsvError, parse } from 'csv-parse/sync'
 import { incomplete, many, missing, notFound, pageProblem, placeMissing, read, unread, type Problem, type Selection } from './common.ts'
 
-type Columns = Extract<Read, { column: unknown }>
-type FileRead = Extract<Read, { file: string }>
-type Click = Extract<Step, { do: 'click' }>
+type Columns = Extract<AppRead, { column: unknown }>
+type FileRead = Extract<AppRead, { file: string }>
+type Click = Extract<AppStep, { do: 'click' }>
 type Table = { node: PageNode; headers: string[]; rows: PageNode[]; selected?: PageNode }
 // The clicked table among all that had the key column under its headings, and the key of the clicked row.
 type Source = { table: PageNode; tables: PageNode[]; originalKey?: string }

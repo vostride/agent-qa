@@ -55,6 +55,18 @@ export function startup(probes: Probe[]): { next: Build[]; result?: Startup } {
   const open = { answer: 'could not check' as const, restsOn: [...oldStops, ...newStops].map(({ id }) => id) }
   const seeded = probes.some(({ data }) => data) ? ' with the old data' : ''
 
+  const extension = [...oldStops, ...newStops].find(stop => stop.cause === 'extension')
+  if (extension) {
+    return {
+      next: [],
+      result: {
+        ...open, title: 'A service the app needs failed', reason: 'does not start',
+        details: extension.lastLines.join('\n') || 'An extension did not start.',
+        remedy: 'Check the extension and the address in the recipe, and run this again.',
+      },
+    }
+  }
+
   if (oldStops[0]) {
     const { stage, cause, exitCode } = oldStops[0]
     if (stage === 'data' && !seeded) {

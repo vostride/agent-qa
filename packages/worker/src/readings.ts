@@ -1,6 +1,6 @@
 import type { Look, PageNode } from '@vostride/engine/context'
 import { inScope, nodes, noRow, scope } from '@vostride/engine/scope'
-import { parseData, type Read } from '@vostride/protocol/cases'
+import { parseData, type AppRead } from '@vostride/protocol/cases'
 import { hasFailedResource, type StepResult } from '@vostride/protocol/worker'
 import { incomplete, many, missing, pageProblem, placeMissing, read, refused, unread, type Problem, type Selection } from './readings/common.ts'
 import { rowProblem, tableColumns } from './readings/rows.ts'
@@ -8,9 +8,9 @@ import { rowProblem, tableColumns } from './readings/rows.ts'
 export type { Selection } from './readings/common.ts'
 export { cellFor, columns, created, linkFor, rowsBefore, type Creation } from './readings/rows.ts'
 
-type Role = Extract<Read, { role: string }>
-type Term = Extract<Read, { term: string }>
-type Result = Extract<Read, { result: string }>
+type Role = Extract<AppRead, { role: string }>
+type Term = Extract<AppRead, { term: string }>
+type Result = Extract<AppRead, { result: string }>
 export type SavedResult = { as: string; tab?: string; result: StepResult; body?: Uint8Array }
 
 // A longer page would fill the answers to every session that reads it.
@@ -186,7 +186,7 @@ function lines(page: Look, heading?: string): Selection {
   return visible(rendered.slice(after, last))
 }
 
-export function select(reading: Read, source: Look | ReadonlyMap<string, SavedResult>): Selection {
+export function select(reading: AppRead, source: Look | ReadonlyMap<string, SavedResult>): Selection {
   if ('result' in reading) return fromResult(reading, 'get' in source ? source.get(reading.result) : undefined)
   if (!('tree' in source)) return unread('No page was supplied.')
   if ('file' in reading) return unread('Read the columns of the downloaded file.')

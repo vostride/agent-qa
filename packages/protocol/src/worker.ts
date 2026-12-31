@@ -1,13 +1,13 @@
 import { z } from 'zod'
 import { Attempt, Build, Id } from './base.ts'
-import { AppPath, Expected, Read, Step } from './cases.ts'
+import { AppPath, AppRead, AppStep, Expected } from './cases.ts'
 
 const text = z.string().regex(/\S/)
 const status = z.int().min(100).max(599)
 const index = z.int().positive()
 const origin = z.string().regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/).refine(s => URL.canParse(s))
 const proxy = z.string().regex(/^socks5:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/).refine(s => URL.canParse(s))
-const person = z.strictObject({ proxy, signIn: AppPath.optional(), javaScript: z.boolean().optional() })
+const person = z.strictObject({ proxy, signIn: AppPath.optional(), javaScript: z.boolean().optional(), origins: z.array(text).optional() })
 const folder = z.string().regex(/^\/[^\\\x00-\x1f]+$/)
   .refine(path => path.slice(1).split('/').every(part => part && part !== '.' && part !== '..'))
 
@@ -117,7 +117,7 @@ export const step = {
   method: 'step',
   params: z.strictObject({
     attempt: Id,
-    step: Step.refine(action => 'as' in action, 'The runner changes or restarts the build'),
+    step: AppStep.refine(action => 'as' in action, 'The runner changes or restarts the build'),
     // Looks and pictures leave out a hidden input. Not even a check can read a withheld one.
     privateInput: z.enum(['hidden', 'withheld']).optional(),
   }),
@@ -141,7 +141,7 @@ const linked = (r: { expectation?: string, check?: string }) => !!r.expectation 
 const both = { path: ['check'], error: 'Give both the expectation and the check for a case' }
 const observation = {
   ...identity, ...onBuild, ...evidence, person: Id, place: text, record: z.string(), field: z.array(text).nonempty(),
-  step: index.optional(), blockedBy: text.optional(), after: pageState.optional(),
+  step: index.optional(), blockedBy: text.optional(), after: pageState.optional(), log: z.array(z.string()).optional(),
   // What a check with a saved value wants in this attempt. The runner fills it in.
   expected: Expected.optional(),
 }
@@ -158,7 +158,7 @@ export type Reading = z.infer<typeof Reading>
 
 export const read = {
   method: 'read',
-  params: z.strictObject({ attempt: Id, ...identity, reading: Read }).refine(linked, both),
+  params: z.strictObject({ attempt: Id, ...identity, reading: AppRead }).refine(linked, both),
   result: Reading,
 } as const
 export type ReadParams = z.infer<typeof read.params>

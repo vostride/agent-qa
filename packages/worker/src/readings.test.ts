@@ -2,7 +2,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { act } from '@vostride/engine/actions'
 import { pageFor, person, start, type Look } from '@vostride/engine/context'
-import type { Read } from '@vostride/protocol/cases'
+import type { AppRead } from '@vostride/protocol/cases'
 import { Reading } from '@vostride/protocol/worker'
 import { expect, test } from 'vitest'
 import { select, targets, type SavedResult, type Selection } from './readings.ts'
@@ -335,7 +335,7 @@ test('a named empty result is visible in the lines even when the table is missin
   // Whatever an error page shows, it isn't what somebody asked for. Even an empty one is an answer.
   for (const change of [{}, { empty: true, tree: [] }]) {
     const refused = { ...page, ...change, status: 404 }
-    const readings: Read[] = [target, { ...target, all: true }, { ...scope, lines: true }, { ...scope, column: 'Time' }, { ...scope, term: 'Price' }]
+    const readings: AppRead[] = [target, { ...target, all: true }, { ...scope, lines: true }, { ...scope, column: 'Time' }, { ...scope, term: 'Price' }]
     for (const reading of readings) {
       expect(select(reading, refused)).toEqual({ state: 'not there', reason: 'The page answered with HTTP 404.' })
     }
@@ -360,7 +360,7 @@ test('failed resources leave values visible but never prove an empty result', ()
     for (const reading of [
       { ...scope, role: 'button', name: 'Join' }, { ...scope, role: 'button', all: true }, { ...scope, term: 'Price' },
       { ...scope, column: 'Price' }, { ...scope, role: 'row' }, { as, in: { heading: 'Prices' }, lines: true },
-    ] satisfies Read[]) {
+    ] satisfies AppRead[]) {
       expect(select(reading, view)).toEqual({ ...nowhere, reason: 'The page did not load completely.' })
     }
     expect(select({ ...scope, lines: true }, { ...view, lines: ['Tours'] })).toMatchObject(nowhere)
@@ -396,8 +396,8 @@ test('one element goes by its nearest heading before it is looked for below the 
   const view = { ...page, tree: [tours, evening, join, ...price] }
   const nearest = (nodes: Look['tree'], text: string) => nodes.map(node => ({ ...node, text: node.role === 'term' ? node.text : text, headings: ['Tours'] }))
   const both = { ...view, tree: [...view.tree, ...nearest([join], 'Join all'), ...nearest(price, '20')] }
-  const button: Read = { as, role: 'button', name: 'Join', in: { heading: 'Tours' } }
-  const cost: Read = { as, term: 'Price', in: { heading: 'Tours' } }
+  const button: AppRead = { as, role: 'button', name: 'Join', in: { heading: 'Tours' } }
+  const cost: AppRead = { as, term: 'Price', in: { heading: 'Tours' } }
   expect(select(button, view)).toEqual(value('Join tonight'))
   expect(select(cost, view)).toEqual(value('14'))
   expect(select(button, both)).toEqual(value('Join all'))
@@ -544,7 +544,7 @@ test('only the named result in the right tab supplies a field, including false, 
 test('reply projections retain numeric tokens, nested types, escaped keys and a single carriage return', () => {
   const text = '{"costs": [9007199254740993,{"x/y~":1.23000e+400,"":null,"note":"one\\rtwo"}]}'
   const result = 'offers'
-  const body = { as, result, field: 'body' } satisfies Read
+  const body = { as, result, field: 'body' } satisfies AppRead
   const saved: SavedResult = { as, result: { outcome: 'done', status: 200 }, body: Buffer.from(text) }
   const results = new Map([[result, saved]])
   const project = (pointer: string) => onWire(select({ ...body, pointer }, results))
@@ -569,8 +569,8 @@ test('reply projections retain numeric tokens, nested types, escaped keys and a 
 })
 
 test('a reply that is no JSON is read as its text', () => {
-  const body = { as: 'Ida', result: 'order', field: 'body' } satisfies Read
-  const reply = (text: string, reading: Read = body) =>
+  const body = { as: 'Ida', result: 'order', field: 'body' } satisfies AppRead
+  const reply = (text: string, reading: AppRead = body) =>
     select(reading, new Map([['order', { as: 'Ida', result: { outcome: 'done', status: 422 }, body: Buffer.from(text) }]]))
   const page = '<h1>Not ordered</h1>\n<p role="alert">At most 5 copies.</p>'
   for (const text of [page, 'At most 5 copies.', 'title,copies\r\nTide,5\r\n', '']) expect(reply(text)).toEqual(value(text))

@@ -1,0 +1,90 @@
+import { setTimeout } from 'node:timers/promises'
+import { compare } from '@vostride/answers/compare'
+import { ofExtension, type Check, type Example, type ExtensionRead, type ExtensionStep } from '@vostride/protocol/cases'
+import { read, step, type Answer, type Value } from '@vostride/protocol/extension'
+import { Reading, type StepResult } from '@vostride/protocol/worker'
+import type { Services } from '../extensions/services.ts'
+
+type Facts = Pick<Reading, 'id' | 'expectation' | 'check' | 'attempt' | 'build'>
+
+// A case compares text. An empty field of a database is an empty text.
+const text = (value: Value | undefined) => String(value ?? '')
+
+class NotThere extends Error {}
+
+function select({ read: part, column }: ExtensionRead, answer: Answer) {
+  if (!Array.isArray(answer)) {
+    if (column) throw new Error(`“${part}” returns one value and no columns.`)
+    return text(answer)
+  }
+  const all: (Value | Record<string, Value | undefined>)[] = answer
+  if (!column) return all.map(row => row && typeof row === 'object' ? Object.fromEntries(Object.entries(row).map(([key, value]) => [key, text(value)])) : text(row))
+  const columns = [column].flat()
+  const rows = all.filter(row => row !== null && typeof row === 'object')
+  if (rows.length < all.length) throw new Error(`“${part}” returns no columns.`)
+  // A field that the app no longer sends is missing in every row. That counts if the old build sends it, and else the name is wrong.
+  const lost = columns.find(name => !rows.some(row => Object.hasOwn(row, name)))
+  if (rows.length && lost) {
+    const names = new Set(rows.flatMap(row => Object.keys(row)))
+    throw new NotThere(`“${part}” returns no column “${lost}”, only ${[...names].join(', ') || 'empty rows'}.`)
+  }
+  return rows.map(row => {
+    const values = columns.map(name => text(row[name]))
+    return values.length === 1 ? values[0]! : values
+  })
+}
+
+const split = (part: string) => part.split(' ') as [string, string]
+
+export function usedBy({ steps, readings, control }: Example) {
+  const actions = control && 'step' in control ? [...steps, control.step] : steps
+  const names = new Set(actions.filter(ofExtension).map(s => split(s.do)[0]))
+  for (const item of Object.values(readings)) if ('read' in item) names.add(split(item.read)[0])
+  return [...names]
+}
+
+function call(services: Services | undefined, name: string) {
+  if (!services) throw new Error(`The check uses no extension “${name}”.`)
+  return services.call(name)
+}
+
+// What the app sends can still be on its way, so ask for five seconds until the value fits.
+// A second call can follow the first, so what fits has to fit once more a second later.
+export async function readExtension(services: Services | undefined, signal: AbortSignal, reading: ExtensionRead, facts: Facts, checks: Check[]) {
+  const { read: part, as, with: input = {}, column } = reading
+  const [extension, name] = split(part)
+  const about = { ...facts, person: as, place: part, record: extension, field: column ? [column].flat() : [name] }
+  const late = AbortSignal.timeout(5000)
+  for (let before: string | undefined; ;) {
+    const problem = await services?.quiet()
+    if (problem) return Reading.parse({ ...about, state: 'not read', reason: problem })
+    let reply: Reading
+    try {
+      const answer = await call(services, extension)(read, { name, input, as })
+      reply = Reading.parse({ ...about, state: 'read', value: JSON.stringify(select(reading, answer)) })
+    } catch (error) {
+      signal.throwIfAborted()
+      reply = Reading.parse({ ...about, state: error instanceof NotThere ? 'not there' : 'not read', reason: (error as Error).message })
+    }
+    const fits = checks.every(check => compare(check, { ...reply, check: undefined }).result === 'pass')
+    const value = fits && reply.state === 'read' ? reply.value : undefined
+    if (value !== undefined && before !== undefined && (checks.length || before === value)) return reply
+    if (late.aborted && value === undefined || !services) return reply
+    if (late.aborted && before !== undefined) {
+      return Reading.parse({ ...about, state: 'not read', reason: `“${part}” did not stay the same for a second.` })
+    }
+    before = value
+    await setTimeout(value === undefined ? 500 : 1000, undefined, { signal })
+  }
+}
+
+export async function useExtension(services: Services | undefined, signal: AbortSignal, { do: part, as, with: input = {} }: ExtensionStep): Promise<StepResult> {
+  const [extension, name] = split(part)
+  try {
+    await call(services, extension)(step, { name, input, as })
+    return { outcome: 'done' }
+  } catch (error) {
+    signal.throwIfAborted()
+    return { outcome: 'unknown', because: (error as Error).message }
+  }
+}

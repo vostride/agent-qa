@@ -1,0 +1,208 @@
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtempDisposable, readFile, realpath, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { text } from 'node:stream/consumers'
+import { setTimeout } from 'node:timers/promises'
+import { expect, test } from 'vitest'
+import { fakeClaude } from '../../../../tests/claude/fake.ts'
+import { render } from '../report.ts'
+import { docker } from '../rooms/docker.ts'
+import { loadRun } from '../store.ts'
+
+const webhook = await readFile(new URL('../../../../examples/webhooks.ts', import.meta.url), 'utf8')
+const request = 'Each new issue sends one notification.'
+const row = { Event: 'released', Title: 'The estuary' }
+const recipe = {
+  image: 'node:24', start: ['node', 'server.mjs', '{port}', '{webhooks.host}'],
+  environment: { HOOK_PORT: '{webhooks.port}' }, ready: 'Listening on {port}',
+}
+const sample = {
+  expectation: { version: 1, id: 'release', says: request, sources: [{ from: 'request', words: request }] },
+  recording: {
+    version: 1, expectation: 'release', ifBroken: 'Subscribers do not get exactly one notification',
+    steps: [{ as: 'visitor', do: 'request', method: 'POST', path: '/issues', deciding: true }],
+    readings: { sent: { as: 'visitor', read: 'webhooks calls' } },
+    checks: [{ id: 'once', reading: 'sent', equals: [row] }],
+  },
+}
+type Change = 'sent twice' | 'without its title'
+const server = (change?: Change) => `
+import { createServer } from 'node:http'
+const [port, host] = process.argv.slice(2)
+const article = { title: ${change === 'without its title' ? 'undefined' : "'The estuary'"} }
+const send = () => fetch('http://' + host + ':' + process.env.HOOK_PORT + '/hook', {
+  method: 'POST', body: JSON.stringify({ event: 'released', article }),
+})
+createServer(async (request, reply) => {
+  if (request.url === '/issues') {
+    await send()
+    if (${change === 'sent twice'}) setTimeout(send, 300)
+  }
+  reply.end('Issue desk')
+}).listen(port, '127.0.0.1', () => console.log('Listening on ' + port))`
+
+async function desk(source?: string, change?: Change) {
+  const { path, remove } = await mkdtempDisposable(join(await realpath(tmpdir()), 'issues-'))
+  for (const name of ['old', 'new']) {
+    const extensions = join(path, name, '.vostride/extensions')
+    await mkdir(extensions, { recursive: true })
+    const file = name === 'old' ? source : 'throw new Error("Do not load the new reader")'
+    if (file) await writeFile(join(extensions, 'webhooks.ts'), file)
+    await writeFile(join(path, name, 'server.mjs'), server(name === 'new' ? change : undefined))
+  }
+
+  async function check(mode: 'change' | 'repair' | 'interrupt' | 'offline' = 'change', recording: object = sample.recording) {
+    const repair = mode === 'repair'
+    const folder = join(path, 'runs', repair ? '2' : '1')
+    const journal = join(folder, 'events.jsonl')
+    const firstSession = join(path, repair ? 'repair-session' : 'first-session')
+    await using fake = await fakeClaude(async ({ init, tools, call, request, finish }, { firstSession, journal }) => {
+      const { constants, copyFile } = await import('node:fs/promises')
+      try {
+        await copyFile(journal, firstSession, constants.COPYFILE_EXCL)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      }
+      init()
+      if (tools.includes('promises')) {
+        await call('promises', { entries: [], irrelevant: true, exclusions: [
+          { says: 'Other routes', reason: 'Only the issue notification changed.', sources: [] },
+        ] })
+      } else if (tools.includes('review')) {
+        const sent = JSON.parse(request)
+        const job = JSON.parse(sent.message?.content[0].text ?? request)
+        await call('diff', {})
+        if (job.messages.length > 1) await call('diff', { since: 'previous' })
+        const covered = job.attempts.map((a: { expectation: string, readings: { id: string }[] }) =>
+          ({ expectation: a.expectation, restsOn: a.readings.map(r => r.id) }))
+        await call('review', {
+          diffRead: true, gaps: [], covered, irrelevant: !covered.length,
+          ...(!covered.length && { because: 'Only the webhook extension changed. The app code stayed the same.' }),
+        })
+      }
+      finish()
+    }, { firstSession, journal })
+    const input = repair
+      ? { after: 'old', earlier: 'runs/1', message: 'Send a single notice' }
+      : { after: 'new', request, message: 'Queue notifications', cases: [{ ...sample, recording }] }
+    // Without a way to the registry, and with a recipe that leads the app to no extension.
+    const offline = mode === 'offline'
+    if (offline) {
+      await writeFile(join(path, 'docker'), `#!/bin/sh
+export PATH='${process.env.PATH}'
+case "$*" in *node:26-slim*) echo 'No route to the registry' >&2; exit 1;; esac
+exec docker "$@"`, { mode: 0o700 })
+    }
+    const own = offline ? { ...recipe, start: ['node', 'server.mjs', '{port}'], environment: {} } : recipe
+    await writeFile(join(path, 'check.json'), JSON.stringify({ version: 1, before: 'old', recipe: own, ...input }))
+    const child = spawn(process.execPath, [join(import.meta.dirname, '../main.ts'), 'check.json'], {
+      cwd: path, env: { ...process.env, PATH: (offline ? path + ':' : '') + fake.PATH }, stdio: ['ignore', 'pipe', 'pipe'], detached: true,
+    })
+    const done = Promise.all([text(child.stdout), text(child.stderr), once(child, 'close')])
+    const containers = () => docker(['ps', '--all', '--quiet', '--filter', 'label=vostride.run=' + folder])
+    if (mode === 'interrupt') {
+      const limit = AbortSignal.timeout(50_000)
+      while (!limit.aborted && child.exitCode === null && (await containers()).split('\n').length < 3) await setTimeout(100)
+      child.kill('SIGINT')
+    }
+    const [output, progress, [code]] = await done
+    expect(await containers()).toBe('')
+    return { output, progress, code, folder, firstSession }
+  }
+  return { check, [Symbol.asyncDispose]: remove }
+}
+
+test('a second webhook after 300 ms breaks the check, and the repair replays before any model session', { timeout: 180_000 }, async () => {
+  await using app = await desk(webhook, 'sent twice')
+  const first = await app.check()
+  expect(first.code, first.output + first.progress).toBe(1)
+  const broken = await loadRun(first.folder)
+  expect(broken.cases).toMatchObject([{ answer: 'broken', failed: 2, tried: 2 }])
+  expect(first.output).toContain('visitor reads “webhooks calls”')
+  expect(first.output).toContain(JSON.stringify([row, row]))
+  expect(first.output).toContain('Old build  ' + JSON.stringify([row]))
+  expect(first.output.trimEnd()).toBe(render(broken).trimEnd())
+  const second = await app.check('repair')
+  expect(second.code, second.output + second.progress).toBe(0)
+  const repaired = await loadRun(second.folder)
+  expect(repaired.cases).toMatchObject([{ answer: 'works', previous: { answer: 'broken', actual: [row, row] } }])
+  expect(second.output).toContain('With the bug ' + JSON.stringify([row, row]) + ', now ' + JSON.stringify([row]))
+  const beforeSearch = await readFile(second.firstSession, 'utf8')
+  for (const reading of repaired.readings) expect(beforeSearch).toContain(reading.id)
+})
+
+test('a webhook without its title is broken, even if the case only reads the titles', { timeout: 120_000 }, async () => {
+  await using app = await desk(webhook, 'without its title')
+  const titles = {
+    readings: { sent: { as: 'visitor', read: 'webhooks calls', column: 'Title' } },
+    checks: [{ id: 'title', reading: 'sent', equals: ['The estuary'] }],
+  }
+  const { code, output, progress } = await app.check('change', { ...sample.recording, ...titles })
+  expect(code, output + progress).toBe(1)
+  expect(output).toContain('Found      “webhooks calls” returns no column “Title”, only Event.')
+  expect(output).toContain('Old build  ["The estuary"]')
+})
+
+test.each([
+  ['throws and the app exits', "throw new Error('Unknown subscriber')", 'Unknown subscriber (webhooks.ts:4)'],
+  ['answers with 500', "console.error('Cannot notify the subscriber')\n    reply.writeHead(500).end()", 'Cannot notify the subscriber'],
+])('when the extension %s its own error explains the failure', { timeout: 120_000 }, async (_, action, detail) => {
+  await using app = await desk(`import { createServer } from 'node:http'
+export default function (api) {
+  api.on('test_start', ({ port }) => createServer((_, reply) => {
+    ${action}
+  }).listen(port))
+}`)
+  const { code, folder, output, progress } = await app.check()
+  expect(code, output + progress).toBe(2)
+  expect(output).toContain(detail)
+  expect(output.split(detail), output).toHaveLength(2)
+  expect(output).not.toContain('old bug')
+  const run = await loadRun(folder)
+  expect(run.lastLook).toBe(true)
+  expect(run.oldBugs).toEqual([])
+  expect(run.attempts.some(t => t.failures?.some(f => f.kind === 'extension'))).toBe(true)
+})
+
+test('a recipe needs its extension in the old build before anything can begin', async () => {
+  await using app = await desk()
+  const { code, folder, output, progress } = await app.check()
+  expect(code, output + progress).toBe(3)
+  expect(progress).toContain('webhooks.ts')
+  expect(existsSync(folder)).toBe(false)
+})
+
+test('an image that Docker cannot get is named before anything begins, even if only a case needs it', async () => {
+  await using app = await desk(webhook)
+  const { code, folder, output, progress } = await app.check('offline')
+  expect(code, output + progress).toBe(3)
+  expect(progress).toContain('No route to the registry')
+  expect(existsSync(folder)).toBe(false)
+})
+
+test.each([
+  ['never listens', '() => {}', 'Nothing is listening'],
+  ['listens only on the wrong address', "({ port }) => createServer().listen(port, '127.0.0.1')", 'Nothing is listening'],
+  ['throws during startup', "() => { throw new Error('Missing subscriber') }", 'Missing subscriber'],
+  ['asks for its folder', '({ folder }) => folder', 'does not support “folder”'],
+  ['exits during startup', '() => process.exit(9)', 'exit code 9'],
+])('a service that %s stops both builds with its source line', async (_, handler, why) => {
+  await using app = await desk(`import { createServer } from 'node:http'
+export default api => api.on('test_start', ${handler})`)
+  const { code, folder, output, progress } = await app.check()
+  expect(code, output + progress).toBe(2)
+  expect(output).toContain('The extension “webhooks” failed.')
+  expect(output).toContain(why)
+  expect(output.match(/webhooks\.ts:2/g)).toHaveLength(1)
+  expect((await loadRun(folder)).probes?.map(probe => probe.stop?.cause)).toEqual(['extension', 'extension'])
+})
+
+test('Ctrl+C removes the holder, extensions and apps even during the first starts', async () => {
+  await using app = await desk("export default api => api.on('test_start', () => new Promise(() => {}))")
+  const { code, output, progress } = await app.check('interrupt')
+  expect(code, output + progress).toBe(2)
+  expect(output).toContain('stopped')
+})

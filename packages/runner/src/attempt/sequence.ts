@@ -76,7 +76,7 @@ export function sequence(recipe: Recipe, recording: Pick<Recording, 'steps' | 'v
 export function matches(reply: Reading, selector: Read, trial: Trial, id: string, expectation?: string, check?: string) {
   if (reply.id !== id || reply.person !== selector.as || reply.expectation !== expectation || reply.check !== check ||
     reply.attempt.id !== trial.id || reply.attempt.purpose !== trial.purpose || reply.attempt.control !== trial.control) return false
-  if ('column' in selector) {
+  if ('column' in selector && selector.column) {
     const columns = [selector.column].flat()
     if (reply.field.length !== columns.length || columns.some((column, i) => column !== reply.field[i])) return false
   }

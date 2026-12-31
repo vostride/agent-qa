@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { Answer, Build, Control, Id, Input, Probe, Stop } from './base.ts'
+import { Answer, Build, Control, Id, Input, Lookup, Probe, Stop } from './base.ts'
 import { Decision, parseData, Proposal, Recording, Source, Step } from './cases.ts'
 import { crashAccepted, crashCheck, crashed, crashedBefore, savedCrashTitle } from './crashes.ts'
 import { checkReferences } from './references.ts'
@@ -103,7 +103,7 @@ export const Failure = z.discriminatedUnion('kind', [
     background: z.strictObject({ noRoute: z.boolean() }).optional(),
   }),
   z.strictObject({ ...failure, kind: z.literal('empty page'), place: text, scriptErrors: z.array(text).nonempty() }),
-  z.strictObject({ ...failure, kind: z.enum(['no response', 'host', 'network', 'worker']), place: text.optional() }),
+  z.strictObject({ ...failure, kind: z.enum(['no response', 'host', 'network', 'worker', 'extension']), place: text.optional() }),
 ])
 export type Failure = z.infer<typeof Failure>
 
@@ -117,7 +117,7 @@ export type Observation = z.infer<typeof Observation>
 export const Trace = Trial.safeExtend({
   build: Build, expectation: Id.optional(), check: Id.optional(), failing: hash.optional(),
   steps: z.array(PlayedStep), readings: ids, looks: z.array(Observation).optional(),
-  stop: Stop.optional(), failures: z.array(Failure).optional(),
+  stop: Stop.optional(), failures: z.array(Failure).optional(), lookups: z.array(Lookup).optional(),
   eligible: z.boolean().optional(), reason: Reason.optional(), details: text.optional(), remedy: text.optional(),
 }).refine(t => matchesBuild(t, t.build), { path: ['build'], error: 'Wrong build for this attempt' })
   .refine(t => (t.build === 'failing') === !!t.failing, { path: ['failing'], error: 'Identify the saved failing build by hash' })

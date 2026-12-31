@@ -1,3 +1,5 @@
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
 import type { Recording, Step } from '@vostride/protocol/cases'
 import type { Failure, Reading, StepResult, Trace } from '@vostride/protocol/facts'
@@ -318,6 +320,27 @@ describe('pnpm verify with repairs and repeated visits', { timeout: 120_000 }, (
       })
       const { run } = await app.verify({ search: [list(entry), ...visit(copy), title] }, { message })
       expect(run).toMatchObject({ answer: 'could not check', gaps: [{ reason: 'effect unknown' }], cases: [{ answer: 'works' }] })
+    })
+
+    test('a literal extension input that matches the name of the new row does not check that row', async () => {
+      await using app = await pantry({}, { copy: 'asks' })
+      const folder = join(app.path, 'old', '.vostride/extensions')
+      await mkdir(folder, { recursive: true })
+      await writeFile(join(folder, 'mail.ts'), `
+        export default api => api.registerReading('template', {
+          description: 'Subject template', parameters: { field: 'Label' },
+          execute: ({ field }) => field === '{job}' ? 'Queued' : 'Other',
+        })
+      `)
+      const subject = check({
+        expectation: 'e1', ifBroken: 'The subject is wrong', steps,
+        readings: { title: { as, role: 'heading' }, subject: { as, read: 'mail template', with: { field: '{job}' } } },
+        checks: [{ id: 'heading', reading: 'title', equals: 'Copies' }, { id: 'subject', reading: 'subject', equals: 'Queued' }],
+      })
+      const requested = visit({ ...copy, makes: made({}).makes })
+      const { run, exitCode } = await app.verify({ search: [list(entry), ...requested, subject] }, { message })
+      expect(run).toMatchObject({ answer: 'could not check', gaps: [{ reason: 'effect unknown' }], cases: [{ answer: 'works' }, { answer: 'works' }] })
+      expect(exitCode).toBe(2)
     })
 
     test('two matching buttons on the old build leave the comparison unfinished', async () => {

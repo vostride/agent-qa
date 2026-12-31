@@ -48,6 +48,11 @@ function crash(trace: Trace, update: number, accepted: Accepted): Crash | undefi
 function interrupted(trace: Trace, recording: Recording): Problem | undefined {
   const { build, stop, reason, details, steps } = trace
   const failure = trace.failures?.[0]
+  if (stop?.cause === 'extension' || failure?.kind === 'extension') return {
+    reason: stop ? 'does not start' : 'effect unknown',
+    details: details ?? failure?.details ?? stop!.lastLines.join('\n'),
+    remedy: 'Check the extension and the case, and run this again.',
+  }
   if (reason === 'needs internet' || stop?.cause === 'network' || failure?.kind === 'network') {
     return {
       reason: 'needs internet', details: details ?? failure?.details ?? 'The app needs a connection outside this build.',

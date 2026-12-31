@@ -14,5 +14,5 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true
   },
-  "include": ["*.ts", "packages/*/src", "tests"]
+  "include": ["*.ts", "examples", "packages/*/src", "packages/runner/extensions", "packages/sdk", "tests"]
 }

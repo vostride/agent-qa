@@ -1,0 +1,68 @@
+import { once } from 'node:events'
+import { createServer as createService, get } from 'node:http'
+import { connect, createServer, type AddressInfo, type Server } from 'node:net'
+import { setTimeout } from 'node:timers/promises'
+import { expect, test } from 'vitest'
+import { elapsedMs } from '../../clock.ts'
+import { watch } from './quiet.ts'
+
+async function listen(server: Server) {
+  await once(server.listen(0, '127.0.0.1'), 'listening')
+  return (server.address() as AddressInfo).port
+}
+
+// The app is a bare socket. A request that this process sent with a client of Node would count as one of the extension.
+const ask = 'GET /jobs HTTP/1.1\r\nHost: queue\r\n\r\n'
+
+test('an app that asks its service without a pause can still be checked', async () => {
+  await using service = createService((_, reply) => { reply.end('No jobs') })
+  const app = connect(await listen(service), '127.0.0.1')
+  const idle = watch()
+  app.on('data', () => app.write(ask)).write(ask)
+  expect(await idle()).toEqual({})
+  app.destroy()
+})
+
+test('a 500 counts even when the app stops reading after the headers', async () => {
+  await using service = createService((_, reply) => reply.writeHead(500).flushHeaders())
+  const app = connect(await listen(service), '127.0.0.1')
+  const idle = watch()
+  app.write(ask)
+  const [headers] = await once(app, 'data')
+  app.destroy()
+  expect(String(headers)).toContain('HTTP/1.1 500')
+  expect(await idle()).toEqual({ problem: 'It answered GET /jobs with status 500.' })
+})
+
+test('a service gave no answer only if the app has waited for one', async () => {
+  await using service = createService(() => {})
+  const port = await listen(service)
+  const idle = watch()
+  for (const [wait, result] of [[0, {}], [1100, { problem: 'It got GET /jobs and gave no answer.' }]] as const) {
+    // A restart of the app cuts off the request that is just under way.
+    const app = connect(port, '127.0.0.1')
+    app.write(ask)
+    await once(service, 'request')
+    await setTimeout(wait)
+    app.destroy()
+    expect(await idle(), `after ${wait} ms`).toEqual(result)
+  }
+})
+
+test.each([
+  ['fetch', (url: string) => fetch(url)],
+  ['http.get', (url: string) => new Promise(resolve => { get(url, resolve) })],
+])('with %s an extension can leave a long page of the app unread', async (_, open) => {
+  const page = 'Tides '.repeat(50_000)
+  await using app = createServer(socket => {
+    sockets.defer(() => socket.destroy())
+    socket.on('error', () => {}).once('data', () => socket.write(`HTTP/1.1 200 OK\r\nContent-Length: ${page.length}\r\n\r\n${page}`))
+  })
+  using sockets = new DisposableStack()
+  const url = `http://127.0.0.1:${await listen(app)}`
+  const idle = watch()
+  const began = elapsedMs()
+  await open(url)
+  expect(await idle()).toEqual({})
+  expect(elapsedMs() - began).toBeLessThan(1000)
+})
