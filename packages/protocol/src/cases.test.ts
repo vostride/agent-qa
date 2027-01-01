@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import { z } from 'zod'
 import { explain, Input } from './base.ts'
 import {
-  Asked, bindings, Check, Expectation, parseAsked, Proposal, Read, Recording, recordingFor, recordingProblem, Source, Step,
+  Asked, bindings, Check, Expectation, FormFields, parseAsked, Proposal, Read, Recording, recordingFor, recordingProblem, Source, Step,
 } from './cases.ts'
 
 const input = {
@@ -177,6 +177,38 @@ test('request values keep their types and only declared names in the submitted t
   expect(() => proposal.parse({ ...data, steps: [request, request] })).toThrow('Duplicate result')
   expect(() => proposal.parse({ ...data, steps: [{ ...request, as: 'Kai' }] })).toThrow('No earlier result')
   expect(() => proposal.parse({ ...data, steps: [{ ...open, as: 'Len', result: 'saved' }] })).toThrow('no status')
+})
+
+test('request numbers survive binding and replacing a step without changing strings or objects', () => {
+  const body = '{"photo":"{photo}","ink":[9012345678901234567,9012345678901234568,-0.1234567890123456789,1e-500,1e500],' +
+    '"other":[9007199254740991,0.125,"9012345678901234567",{"rawJSON":"123"},true,null]}'
+  const step = { body: null, as: 'Kai', do: 'request', method: 'POST', path: '/prints', result: 'posted' }
+  const trial = {
+    ...recording, steps: [step], control: { number: 1, step },
+    readings: { batch: { as: 'Kai', result: 'posted', field: 'body' } },
+  }
+  const text = JSON.stringify({ ...input, cases: [{ expectation, recording: trial }] })
+    .replace('"body":null', '"body":' + body).replace('"body":null', '"body":-9012345678901234567')
+  const original = parseAsked(text)
+  const copy = parseAsked(JSON.stringify(original))
+  for (const { cases, recipe } of [original, copy]) {
+    const { recording } = cases[0]!
+    const visit = bindings(recording, recipe.startData)
+    const posted = visit.step(recording.steps[0]!)
+    expect(JSON.stringify(posted.do === 'request' && posted.body)).toBe(body.replace('{photo}', '17'))
+    const { control } = recording
+    expect(JSON.stringify(control && 'step' in control && control.step.do === 'request' && control.step.body)).toBe('-9012345678901234567')
+  }
+})
+
+test('without the original JSON an unsafe request number is refused at its field without quoting it', () => {
+  const step = { as: 'Kai', do: 'request', method: 'POST', path: '/prints', body: { jobs: [{ pin: 2 ** 60 }] } }
+  const result = Step.safeParse(step)
+  expect(result.success).toBe(false)
+  const problem = explain(result.error!)
+  expect(problem).toMatch(/body.*jobs.*0.*pin/)
+  expect(problem).toContain('lose digits')
+  expect(problem).not.toContain(String(2 ** 60))
 })
 
 test('a scoped absence uses the same tab, a positive setup check and a different person as the control', () => {
@@ -410,7 +442,10 @@ test('a request sends the fields of a form by their names', () => {
   const request = { as: 'Len', do: 'request', method: 'POST', path: '/photos/{photo}/prints', form: true, body: { ink: '{photo.name}', copies: 101 } } satisfies Step
   expect(bindings({ values: recording.values, steps: [request] }, input.recipe.startData).step(request))
     .toEqual({ ...request, path: '/photos/17/prints', body: { ink: 'Dunes {raw}', copies: 101 } })
-  for (const body of [undefined, null, 'copies=101', ['101'], { copies: null }, { copies: { black: '1' } }]) {
+  const batch = JSON.rawJSON('9012345678901234567')
+  expect(FormFields.parse({ batch })).toEqual({ batch: batch.rawJSON })
+  expect(FormFields.safeParse(batch).success).toBe(false)
+  for (const body of [undefined, null, 'copies=101', ['101'], batch, { copies: null }, { copies: { black: '1' } }]) {
     expect(Step.safeParse({ ...request, body }).error?.message).toContain('Give each field of the form')
   }
 })

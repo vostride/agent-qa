@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 import { expect, test, vi } from 'vitest'
 import { Event, type Run } from '@vostride/protocol/facts'
 import { CannotBegin } from './cannot-begin.ts'
-import { loadRun, startRun } from './store.ts'
+import { CannotSave, loadRun, startRun } from './store.ts'
 
 const never = new AbortController().signal
 const asked = {
@@ -283,7 +283,7 @@ test.each([0, 17])('after a write fails at byte %i the next event starts on its 
     if (bytes) await this.write(String(line).slice(0, bytes))
     throw Object.assign(new Error('No space left'), { code: 'ENOSPC' })
   })
-  await expect(store.add({ kind: 'progress', progress: { kind: 'ready', elapsedMs: 2 } })).rejects.toThrow()
+  await expect(store.add({ kind: 'progress', progress: { kind: 'ready', elapsedMs: 2 } })).rejects.toThrow(CannotSave)
   expect(write).toHaveBeenCalledOnce()
   await store.add({ kind: 'progress', progress: { kind: 'promises', count: 1, elapsedMs: 3 } })
   const saved = await store.finish(result(store))

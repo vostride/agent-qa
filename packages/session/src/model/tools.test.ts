@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+import { Actions } from '@vostride/protocol/cases'
 import { describe, expect, test } from 'vitest'
 import { z } from 'zod'
 import { serveTools, type Tool, type ToolResult } from './tools.ts'
@@ -47,6 +48,29 @@ const soon = { timeout: 10_000 }
 const says = (text: unknown) => ({ content: [{ type: 'text', text }] })
 
 describe.concurrent('tools for one session', () => {
+  // Claude Code parses what Claude wrote and prints the numbers again before it calls a tool.
+  test('an ID that has lost digits on its way is refused at its field, and as text it arrives whole', async () => {
+    const received: string[] = []
+    await using shop = await session([{
+      name: 'act', description: 'Try the steps.', input: z.strictObject({ steps: Actions }),
+      call: async input => ({ text: `${received.push(JSON.stringify(input.steps))}` }),
+    }])
+    const post = (body: unknown, form?: true) =>
+      shop.call('act', { steps: [{ as: 'visitor', do: 'request', method: 'POST', path: '/ink', body, form }] })
+    for (const refused of [await post(JSON.parse('{"jars":[{"pin":8012345678901234567}]}')), await post(JSON.parse('{"pin":8012345678901234567}'), true)]) {
+      expect(refused).toMatchObject({ ...says(expect.stringMatching(/steps\.0\.body\..*pin: .*lose digits.*rawJSON/)), isError: true })
+      expect(JSON.stringify(refused)).not.toContain('80123456789')
+    }
+    const pin = { rawJSON: '8012345678901234567' }
+    await post({ jars: [{ pin }, { pin: { rawJSON: '8012345678901234568' } }], price: { rawJSON: '-1.000000000000000001' }, ink: 9007199254740991, note: { rawJSON: '7 jars' } })
+    await post({ pin }, true)
+    expect(received).toEqual([
+      expect.stringContaining('"body":{"jars":[{"pin":8012345678901234567},{"pin":8012345678901234568}],"price":-1.000000000000000001,"ink":9007199254740991,"note":{"rawJSON":"7 jars"}}'),
+      expect.stringContaining('"body":{"pin":8012345678901234567},"form":true'),
+    ])
+    expect(shop.lost).toEqual([])
+  })
+
   test('two sessions use their own tools at once, and one goes on when the other is closed', async () => {
     await using notes = await session([look(async ({ page }) => ({ text: `${page}: 3 lines` }))])
     await using shop = await session([count(async ({ of }) => ({ text: `7 of ${of}` }))])

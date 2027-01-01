@@ -4,6 +4,7 @@ import { crashed, savedCrashTitle } from '@vostride/protocol/crashes'
 import {
   casesByCheck, citedFailure, failingBuild, knownFailure, retainedFailure, type Case, type Reading, type Run, type SavedSource,
 } from '@vostride/protocol/facts'
+import { parseValue } from '@vostride/protocol/json'
 import { readingsFor } from '@vostride/protocol/measurements'
 import { pageText } from '../sources.ts'
 
@@ -88,8 +89,8 @@ function history(run: Run, readings: Map<string, Reading>, item: Case, check: st
     repeated = matchesPrevious(rule, previous, [values])
     if (rule.or) {
       const other = values.get(rule.or)
-      if (other?.state === 'read') prior.actual = [JSON.parse(reading.value), JSON.parse(other.value)]
-    } else prior.actual = JSON.parse(reading.value)
+      if (other?.state === 'read') prior.actual = [parseValue(reading.value), parseValue(other.value)]
+    } else prior.actual = parseValue(reading.value)
   }
   // A counted failure without a reading or a failed command is a crash, even when it happened only once.
   if (!reading && item.restsOn.length && crashed(run, item)) {

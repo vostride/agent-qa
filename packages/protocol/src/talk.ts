@@ -3,6 +3,7 @@ import type { Readable, Writable } from 'node:stream'
 import { finished } from 'node:stream/promises'
 import { z, type ZodType } from 'zod'
 import { explain } from './base.ts'
+import { parseMessage } from './json.ts'
 
 const jsonrpc = z.literal('2.0')
 const id = z.string()
@@ -46,7 +47,7 @@ const encode = (message: object) => `${JSON.stringify({ jsonrpc: '2.0', ...messa
 
 function decode(line: string) {
   try {
-    return Message.parse(JSON.parse(line))
+    return Message.parse(parseMessage(line))
   } catch {
     // Its error would quote the line, and that can hold anything
   }

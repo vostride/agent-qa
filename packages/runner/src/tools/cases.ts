@@ -6,6 +6,7 @@ import { openCrashId, reproduces } from '@vostride/protocol/crashes'
 import { acceptedValues, ownFailure, type Case, type Reading, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
 import { needsCommand, noCommands } from '../attempt/sequence.ts'
 import type { Lead } from '../follow-ups.ts'
+import { copyData } from '../inputs.ts'
 import { observation, Refusal, requireProof, surface, type Facts, type Input } from './evidence.ts'
 import type { VisitOptions, Visits } from './visits.ts'
 
@@ -97,7 +98,7 @@ function observed(visit: Visits, recording: Recording, seen: Seen, submitted: Ch
   // actions can change it, and skip corrections which were never sent.
   const played = trace.steps.slice(0, at).filter(s => s.result.outcome === 'done')
   const steps = played.map(s => ({ ...s.step! }))
-  const full = structuredClone({ ...seen, trace, observations: measured.values().toArray(), recording: { ...recording, steps } })
+  const full = copyData({ ...seen, trace, observations: measured.values().toArray(), recording: { ...recording, steps } })
   alignControl(recording, full.recording)
   for (const [name, number] of pages) {
     const selector = full.recording.readings[name]!

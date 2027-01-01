@@ -2,6 +2,7 @@ import { dependsOnOrder } from '@vostride/answers/attempts/rounds'
 import { compareCheck } from '@vostride/answers/compare'
 import { bindings, groups, needsTiming, stepsIn, when, type Recording } from '@vostride/protocol/cases'
 import { citedFailure, type Case, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
+import { parseMessage } from '@vostride/protocol/json'
 import { originalsFor, readingsFor } from '@vostride/protocol/measurements'
 import { challengeExample, type Job } from '@vostride/protocol/session'
 import { missedTiming, omittedStep, releaseOrder } from '@vostride/protocol/timing'
@@ -107,7 +108,7 @@ export function sessionJobs({ run, registry, saved }: Options) {
   async function complete<J extends Job>(part: Omit<J, 'people' | 'request' | 'messages' | 'readme' | 'diff' | 'decisions'>): Promise<J> {
     const origin = part.mode === 'replacement' ? undefined : await (words ??= registry.initial())
     const decisions = origin && saved.decisions.length ? saved.decisions : undefined
-    return JSON.parse(JSON.stringify({ people, ...origin, decisions, ...part }, hide))
+    return parseMessage(JSON.stringify({ people, ...origin, decisions, ...part }, hide))
   }
 
   return {

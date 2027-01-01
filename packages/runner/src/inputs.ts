@@ -1,5 +1,6 @@
 import type { Example, Recording, Step } from '@vostride/protocol/cases'
 import type { PlayedStep, StepResult, Trace } from '@vostride/protocol/facts'
+import { parseValue } from '@vostride/protocol/json'
 import { plain, redact } from './plain.ts'
 
 const hidden = '[private]'
@@ -51,6 +52,13 @@ export function publicInputs(input: Record<string, string>, environment: Record<
   return Object.fromEntries(Object.entries(input).map(([key, value]) => [key, sensitive(key) ? hidden : redact(value, environment)]))
 }
 
+// structuredClone cannot copy raw JSON numbers. They are already immutable.
+export function copyData<T>(value: T): T {
+  if (!value || typeof value !== 'object' || JSON.isRawJSON(value)) return value
+  if (Array.isArray(value)) return value.map(copyData) as T
+  return Object.fromEntries(Object.entries(value).map(([key, part]) => [key, copyData(part)])) as T
+}
+
 export function publicStep(step: Step, result?: StepResult, environment: Record<string, string> = {}, values?: Recording['values']): Step {
   if (step.do === 'run') return { ...step, command: diagnostic(step.command, environment) }
   if ('with' in step && step.with) {
@@ -66,7 +74,7 @@ export function publicStep(step: Step, result?: StepResult, environment: Record<
     if (sensitive(key) || /^(?:set-)?cookie$/i.test(key) || !key && typeof value === 'string') return hidden
     return typeof value === 'string' ? redact(value, environment) : value
   })
-  return { ...step, body: JSON.parse(body) }
+  return { ...step, body: parseValue(body) }
 }
 
 // The live recording precedes the first browser visit. Only show typed text once

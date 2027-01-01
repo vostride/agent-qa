@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { toNodeHandler } from '@modelcontextprotocol/node'
 import { createMcpHandler, McpServer, type CallToolResult, type ServerContext } from '@modelcontextprotocol/server'
 import { Picture, type ToolResult } from '@vostride/protocol/session'
-import type { z } from 'zod'
+import { z } from 'zod'
 
 export type { Picture, ToolResult } from '@vostride/protocol/session'
 
@@ -22,6 +22,13 @@ export type Tool = {
   call(input: Record<string, unknown>, about: { id: string; signal: AbortSignal }): Promise<ToolResult>
 }
 export type LostCall = { id: string; tool: string; reason: unknown }
+
+// Claude Code parses what Claude wrote and prints it again, which rounds long numbers. As text they arrive whole.
+const LongNumber = z.strictObject({ rawJSON: z.string().regex(/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:e[+-]?\d+)?$/i) })
+const withLongNumbers = (input: unknown) => JSON.parse(JSON.stringify(input), (_, value) => {
+  const { data } = LongNumber.safeParse(value)
+  return data ? JSON.rawJSON(data.rawJSON) : value
+})
 
 function fit(text: string, length: number) {
   if (text.length <= length) return text
@@ -73,7 +80,8 @@ export async function serveTools(tools: Tool[], { seconds, signal }: { seconds: 
     () => {
       const server = new McpServer({ name: 'vostride', version: '1' })
       for (const tool of tools) {
-        const { name, description, input: inputSchema } = tool
+        const { name, description } = tool
+        const inputSchema = z.preprocess(withLongNumbers, tool.input)
         // Claude Code runs only those calls side by side that claim to change nothing
         const annotations = tool.together ? { readOnlyHint: true } : undefined
         server.registerTool(name, { description, inputSchema, annotations }, (input, { mcpReq }) => answer(tool, input, mcpReq))

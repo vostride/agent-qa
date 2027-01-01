@@ -65,6 +65,56 @@ const containers = (folder: string, id = 1) => execFileSync('docker', ['ps', '--
 const twoRounds = { timeout: 120_000 }
 
 describe.concurrent('pnpm verify', () => {
+  test('a repair posts the same adjacent numbers and compares the exact reply', twoRounds, async () => {
+    const first = '8123456789012345678'
+    const next = '8123456789012345679'
+    const pin = '7123456789012345678'
+    const body = `{"items":[${first},${next}],"rate":0.125,"pin":${pin}}`
+    const app = (item: string) => `
+      import { createServer } from 'node:http'
+      import { text } from 'node:stream/consumers'
+      createServer(async (request, reply) => {
+        const received = await text(request)
+        reply.end(received === '${body}' ? '{"item":${item}}' : '{"item":0}')
+      }).listen(8080, '127.0.0.1', () => console.log('Ready'))`
+    const as = 'visitor'
+    const request = 'Return the first item.'
+    const recipe = { image: 'node:24', start: ['node', 'server.mjs'], ready: 'Ready' }
+    const cases = [{
+      expectation: { version: 1, id: 'order', says: request, sources: [{ from: 'request', words: request }] },
+      recording: {
+        version: 1, expectation: 'order', ifBroken: 'The order starts with the wrong item',
+        steps: [{ as, do: 'request', method: 'POST', path: '/order', body: null, result: 'order' }],
+        readings: { item: { as, result: 'order', field: 'body', pointer: '/item' } },
+        checks: [{ id: 'first', reading: 'item', kind: 'number', equals: first }],
+      },
+    }]
+    const input = JSON.stringify({ ...asked, recipe, request, cases }).replace('"body":null', '"body":' + body)
+    await using folder = await notes(app(first), app(next), input)
+    for (const id of [1, 2]) {
+      const { output, problems, exitCode } = await command(folder.path).ended
+      const run = await saved(folder.path, id)
+      expect(exitCode).toBe(id === 1 ? 1 : 2)
+      expect(run.cases).toMatchObject([{ check: 'first', answer: id === 1 ? 'broken' : 'works' }])
+      expect(run.readings).toContainEqual(expect.objectContaining({ build: 'before', value: first }))
+      expect(run.readings).toContainEqual(expect.objectContaining({ build: 'after', value: id === 1 ? next : first }))
+      const events = await readFile(join(folder.path, 'runs', String(id), 'events.jsonl'), 'utf8')
+      expect(output + problems + JSON.stringify(run)).not.toContain(pin)
+      for (const text of [JSON.stringify(run.recordings), events]) {
+        expect(text).toContain(body.replace(pin, '"[private]"'))
+        expect(text).not.toContain(pin)
+      }
+      if (id === 1) {
+        expect(output).toContain(body.replace(pin, '"[private]"'))
+        await writeFile(join(folder.path, 'check.json'), JSON.stringify({ ...asked, recipe, after: 'old', earlier: 'runs/1' }))
+      } else {
+        expect(run.gaps).toMatchObject([{ reason: 'no model' }])
+        expect(JSON.stringify(run.cases[0]!.previous!.actual)).toBe(next)
+        expect(output).toContain(`With the bug ${next}, now ${first}`)
+      }
+    }
+  })
+
   test('private steps stay playable on a repair without appearing in the report or journal', { timeout: 120_000 }, async () => {
     const app = (changed: boolean) => `
       import { createServer } from 'node:http'

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { Build, Id as id, Input, type Control, type Recipe } from './base.ts'
 import { Name } from './extension.ts'
+import { JsonValue, parseMessage, rawNumber } from './json.ts'
 import { placeholder, sameTab, stepsIn, timingProblem, when } from './timing.ts'
 
 export { groups, needsTiming, sameTab, stepsIn, when } from './timing.ts'
@@ -102,7 +103,8 @@ export const ofCommand = (read: Read): read is Extract<Read, { field: 'output' }
 export const onPage = (read: Read): read is Exclude<AppRead, { result: string }> => !('result' in read || 'read' in read)
 
 // What the form of a page sends for each of its names
-export const FormFields = z.record(name, z.union([z.string(), z.number(), z.boolean()]))
+export const FormFields = z.unknown().refine(value => !JSON.isRawJSON(value))
+  .pipe(z.record(name, z.union([z.string(), z.number(), z.boolean(), rawNumber.transform(value => value.rawJSON)])))
 const deciding = z.literal(true).optional()
 const action = { ...person, deciding, result: id.optional() }
 const dialog = z.enum(['accept', 'dismiss']).optional()
@@ -124,7 +126,7 @@ function pageSteps<T extends z.ZodRawShape>(timing: T) {
   ] as const
 }
 const request = z.strictObject({
-  ...action, do: z.literal('request'), method: Method, path: AppPath, body: z.json().optional(), form: z.literal(true).optional(),
+  ...action, do: z.literal('request'), method: Method, path: AppPath, body: JsonValue.optional(), form: z.literal(true).optional(),
 }).refine(({ body, form }) => !form || FormFields.safeParse(body).success, 'Give each field of the form in body by its name')
 const noTiming = {
   error: (issue: z.core.$ZodRawIssue) => issue.code === 'unrecognized_keys' && issue.keys.includes('when')
@@ -313,7 +315,7 @@ function variables(
       })
     }
     if (Array.isArray(value)) return value.map((part) => expand(part, literal))
-    if (!value || typeof value !== 'object') return value
+    if (!value || typeof value !== 'object' || JSON.isRawJSON(value)) return value
     return expandFields(value, literal)
   }
 
@@ -716,7 +718,7 @@ export function explainInput(text: string, error: z.ZodError) {
 
 // JSON.parse keeps only the last occurrence. Check the keys in the original, valid JSON.
 export function parseData(text: string): unknown {
-  const input: unknown = JSON.parse(text)
+  const input: unknown = parseMessage(text)
   const objects: Set<string>[] = []
   for (const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"(?:\s*:)?|[{}]/g)) {
     if (token === '{') objects.push(new Set())

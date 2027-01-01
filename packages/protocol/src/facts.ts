@@ -3,6 +3,7 @@ import { Answer, Build, Control, Id, Input, Lookup, Probe, Stop } from './base.t
 import { crashId, Decision, effectId, Example, parseData, Proposal, Recording, Source, Step } from './cases.ts'
 import { crashAccepted, crashCheck, crashed, crashedBefore, savedCrashTitle } from './crashes.ts'
 import { Name } from './extension.ts'
+import { JsonValue } from './json.ts'
 import { checkReferences } from './references.ts'
 import { releaseOrder } from './timing.ts'
 import { FileName, look, matchesBuild, Reading, StepResult, Trial } from './worker.ts'
@@ -188,7 +189,7 @@ export const Coverage = z.strictObject({
 export type Coverage = z.infer<typeof Coverage>
 
 const previous = z.strictObject({
-  run: runId, answer: Answer, actual: z.json().optional(), failing: hash.optional(), failed: count.optional(), tried: count.optional(), order,
+  run: runId, answer: Answer, actual: JsonValue.optional(), failing: hash.optional(), failed: count.optional(), tried: count.optional(), order,
   // Keep the independent evidence with its original run. It is never a trial or a visit on the repair.
   confirmation: SecondLook.options[0].extend({ run: runId, readings: z.array(Reading).nonempty() }).optional(),
   crash: z.literal(true).optional(),

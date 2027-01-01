@@ -8,6 +8,7 @@ import { decisionChecks } from '@vostride/protocol/references'
 import { FileName } from '@vostride/protocol/worker'
 import { CannotBegin } from './cannot-begin.ts'
 import { openShelf } from './extensions/shelf.ts'
+import { copyData } from './inputs.ts'
 import { checkEvents, clean, journal, type Fact } from './store/events.ts'
 import { checkBuild, differentFile, digest, directory, failingBuilds, find, list, regular, snapshot } from './store/files.ts'
 import { replayInputs, restoreInputs } from './store/replay.ts'
@@ -213,7 +214,7 @@ export async function startRun(root: string, input: string, sources: Sources, si
   }
 
   async function publish(saved: Run) {
-    const data = structuredClone(saved)
+    const data = copyData(saved)
     data.inputHash = hash('sha256', input)
     await pending
     const included = new Set<string>()
@@ -257,11 +258,11 @@ export async function startRun(root: string, input: string, sources: Sources, si
   }
 
   return {
-    id, folder, builds: structuredClone(builds), earlier, failing, accepted, asked: structuredClone(asked),
+    id, folder, builds: structuredClone(builds), earlier, failing, accepted, asked: copyData(asked),
     shelf: openShelf({ before: join(folder, builds.before.folder), run: folder, signal, say }),
     previous: prior && join(prior, 'builds/after'),
     add(fact: Exclude<Fact, { kind: 'file' }>) {
-      const saved = structuredClone(fact)
+      const saved = copyData(fact)
       return order(() => saving(append(saved)))
     },
     attemptFolder(attempt: string) {

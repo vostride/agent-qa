@@ -107,7 +107,9 @@ You can say exactly how something should be tried. This example assumes three sa
 
 An ID is used only once in the whole file, and `ifBroken` is the title of the bug however the case fails. Quote a complete sentence from the request or message in `sources`. To quote the original README, use `{ "from": "before", "file": "README.md", "line": 4, "through": 4, "words": "Count shows how many notes are saved." }`. The line numbers start at one. vostride checks the quote against the saved source.
 
-The recording names the expectation. Write the steps in order, then name what to read and check. `equals` compares the whole value, `says` looks for literal text and `gone: true` needs a verified surrounding heading or record. Write numbers and booleans as strings and use `kind` to specify their type. The [input definitions](packages/protocol/src/cases.ts) list the actions, page, API and file readings, and ways to select a control.
+The recording names the expectation. Write the steps in order, then name what to read and check. `equals` compares the whole value, `says` looks for literal text and `gone: true` needs a verified surrounding heading or record. In `equals`, write numbers and booleans as strings and use `kind` to specify their type. The [input definitions](packages/protocol/src/cases.ts) list the actions, page, API and file readings, and ways to select a control.
+
+In the JSON `body` of a `request` step, use the types the API expects. For example, `"body": { "note": 8123456789012345678 }` sends that exact number, even on a repair. Quoting the number sends a string.
 
 To check why a form was refused, read the reply in the same tab. For example, `{ "as": "visitor", "role": "listitem", "all": true }` reads every list item even when the form returns HTTP 409 or 422. Leave out `path`, which opens the address again.
 
