@@ -1,8 +1,9 @@
-import { checksIn, type Check, type Recording } from '@vostride/protocol/cases'
+import { checksIn, stepsIn, type Check, type Recording, when } from '@vostride/protocol/cases'
 import { acceptedCrashes, crashTitle, failedStart } from '@vostride/protocol/crashes'
 import type { Failure, Gap, Reading, Run, Trace } from '@vostride/protocol/facts'
 import { readingsFor } from '@vostride/protocol/measurements'
 import type { ToolCall } from '@vostride/protocol/session'
+import { missedTiming, omittedStep, traceProblem } from '@vostride/protocol/timing'
 import { failedResources, hasFailedResource, isFormRefusal, matchesBuild } from '@vostride/protocol/worker'
 import { compareCheck, underTest, type Comparison } from '../compare.ts'
 
@@ -65,7 +66,7 @@ function interrupted(trace: Trace, recording: Recording): Problem | undefined {
     reason: 'does not start', details: details ?? `The ${stop.build} build could not start (${stop.cause}).`,
     remedy: 'Check the startup logs and try again.',
   }
-  const last = steps.at(-1)?.result
+  const last = steps.find(s => s.result.outcome !== 'done')?.result
   if (last && last.outcome !== 'done' && !failure && reason !== 'stopped' && reason !== 'out of time') {
     if (last.outcome === 'unknown' && !last.mismatch) return {
       reason: 'effect unknown', details: details ?? last.because, remedy: 'Repeat the case on fresh data.',
@@ -94,6 +95,13 @@ function interrupted(trace: Trace, recording: Recording): Problem | undefined {
     }
   }
   const omit = trace.control === omission
+  const actions = stepsIn(recording, trace.control)
+  if (actions.some(when) || steps.some(s => s.timing || s.missed)) {
+    const issue = traceProblem(actions, trace, omittedStep(actions, trace.control))
+    if (issue) return { reason: 'does not fit', details: issue.message, remedy: 'Repeat the timed actions on fresh data.' }
+    const missed = missedTiming(actions, trace)
+    if (missed) return { reason: 'no way to try it', ...missed }
+  }
   const numbers = recording.steps.flatMap((step, i) => omit && 'deciding' in step && step.deciding ? [] : [i + 1])
   if (trace.eligible === false || numbers.length !== steps.length || steps.some((s, i) => s.number !== numbers[i])) {
     return { reason: 'does not fit', details: details ?? 'The sequence was incomplete.', remedy: 'Record all the steps again.' }
@@ -135,7 +143,7 @@ function inspect(sample: Sample, recording: Recording, originals: Measurements, 
   if (trace.purpose !== 'look') {
     if (trial.crash) return trial
     const missing = trace.purpose === 'before' && facts.absentBefore?.has(trace.id)
-    if (missing && !trace.stop && !trace.failures?.length && trace.steps.at(-1)?.result.outcome === 'not sent') {
+    if (missing && !trace.stop && !trace.failures?.length && trace.steps.some(s => s.result.outcome === 'not sent')) {
       return { ...trial, absent: true }
     }
     trial.problem = interrupted(trace, recording)

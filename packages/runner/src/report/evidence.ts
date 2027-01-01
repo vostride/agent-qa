@@ -2,7 +2,10 @@ import { isDeepStrictEqual } from 'node:util'
 import { compare, compareCheck, filledIn, parse } from '@vostride/answers/compare'
 import { violationTitle } from '@vostride/answers/verdict'
 import { onPage, readingKeys, type Check } from '@vostride/protocol/cases'
-import type { Accessibility, Case, Failure, Observation, Reading, Run, SavedExpectation, SavedSource, Scan, Trace } from '@vostride/protocol/facts'
+import {
+  citedFailure, type Accessibility, type Case, type Failure, type Observation, type Reading, type Run,
+  type SavedExpectation, type SavedSource, type Scan, type Trace,
+} from '@vostride/protocol/facts'
 import { originalsFor, readingsFor } from '@vostride/protocol/measurements'
 import { steps } from './steps.ts'
 
@@ -183,7 +186,9 @@ export function evidence(run: Run) {
       const before = originalsFor(recording, check, baseline.flatMap(p => p.pair ? p.pair.values().toArray() : []))
       return compareCheck(check, pair, before).result === 'fail'
     }
-    const trial = candidates.find(({ trace }) => trace.id === pictured) ?? candidates.find(failed) ?? candidates[0]
+    const citedTrial = citedFailure(run, item)
+    const timed = citedTrial?.trace.steps.some(s => s.timing || s.missed) && proofs.get(citedTrial.id)
+    const trial = timed || candidates.find(({ trace }) => trace.id === pictured) || candidates.find(failed) || candidates[0]
     const { trace, failure, reading } = trial ?? {}
     const id = item.check ?? reading?.check ?? trace?.check
     const before = original(id)

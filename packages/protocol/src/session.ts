@@ -1,11 +1,12 @@
 import { z } from 'zod'
 import { Build, Id } from './base.ts'
-import { Proposal, Read, Recording, recordingFor, ReplacementTarget, Source, Step } from './cases.ts'
+import { Actions, Proposal, Read, Recording, recordingFor, ReplacementTarget, Source, Step } from './cases.ts'
 import {
-  Coverage, Exclusion, Gap, Observation, PlayedStep, Proof, Reading, Replacement, Run,
+  Coverage, Exclusion, Gap, Observation, Order, PlayedStep, Proof, Reading, Replacement, Run,
   SavedExpectation, SecondLook, StepResult,
 } from './facts.ts'
 import { end, look, Trial } from './worker.ts'
+import { releaseOrder, twoPeople } from './timing.ts'
 
 const text = z.string().regex(/\S/)
 const side = Build.exclude(['failing'])
@@ -51,7 +52,7 @@ const reading = z.discriminatedUnion('state', [
 ])
 const attempt = z.strictObject({
   id: Id, build: Build, expectation: Id.optional(),
-  steps: z.array(PlayedStep.extend({ step: Step, result })),
+  steps: z.array(PlayedStep.safeExtend({ step: Step, result })),
   readings: z.array(reading),
   looks: z.array(Observation.extend({ result: look.result.omit(privateEvidence) })).optional(),
 })
@@ -63,12 +64,15 @@ export const Job = z.discriminatedUnion('mode', [
     mode: z.literal('discover'), seconds: seconds.max(480), people, ...words, brief: Brief.optional(), remaining: Remaining.optional(),
   }),
   z.strictObject({
-    mode: z.literal('challenge'), seconds, people, ...words, expectation, recording, check: Id,
+    mode: z.literal('challenge'), seconds, people, ...words, expectation, recording, check: Id, order: Order.optional(),
     attempts: z.array(attempt.extend({
       purpose: Trial.shape.purpose, control: Trial.shape.control, pictures: z.array(Picture).optional(),
     })).nonempty(),
-  }).refine(j => j.recording.expectation === j.expectation.id && j.recording.checks.some(c => c.id === j.check) &&
-    j.attempts.every(a => !a.expectation || a.expectation === j.expectation.id), 'Show only the case being challenged'),
+  }).refine(j => !j.order || twoPeople(j.recording.steps) && j.attempts.some(a =>
+    a.build === 'after' && (a.purpose === 'first' || a.purpose === 'again') && releaseOrder(a) === j.order),
+  'Use a release order observed on the new build')
+    .refine(j => j.recording.expectation === j.expectation.id && j.recording.checks.some(c => c.id === j.check) &&
+      j.attempts.every(a => !a.expectation || a.expectation === j.expectation.id), 'Show only the case being challenged'),
   z.strictObject({ mode: z.literal('replacement'), seconds, people, expectation, original: recording, replacement: recording })
     .refine(j => j.original.expectation === j.expectation.id && j.replacement.expectation === j.expectation.id,
       'Both recordings must check the same promise'),
@@ -105,7 +109,7 @@ function call<const Name extends string, Input extends z.ZodObject>(name: Name, 
 
 // The outer JSON-RPC id is local to the pipe. This id identifies a model call across deliveries.
 export const ToolCall = z.discriminatedUnion('name', [
-  call('act', z.strictObject({ steps: z.array(Step).nonempty() })),
+  call('act', z.strictObject({ steps: Actions })),
   call('begin', z.strictObject({ build: side })),
   call('cannot', Gap.pick({ reason: true, details: true, remedy: true }).extend({ expectation: Id, proof: proof.optional() })),
   call('diff', z.strictObject({ since: z.enum(['before', 'previous']).optional(), file: file.optional(), offset })),

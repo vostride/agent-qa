@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { missingSignIn, ofExtension, onPage, type Read, type Step } from '@vostride/protocol/cases'
+import { missingSignIn, ofExtension, onPage, type Read, type Step, when } from '@vostride/protocol/cases'
 import type { Gap, PlayedStep, Trace } from '@vostride/protocol/facts'
 import { Picture, type Job, type ToolCall, type ToolResult } from '@vostride/protocol/session'
 import { downloadStarted } from '@vostride/protocol/worker'
@@ -142,6 +142,7 @@ export function visits(options: VisitOptions, original?: Step[]) {
   }
 
   async function act(visit: Attempt, steps: Step[], signal: AbortSignal) {
+    requireProof(!steps.some(when), 'This version can’t time actions during a visit. Hand in the timed steps together in a recording.')
     const { trace } = visit
     const results = []
     let updated = trace.steps.some(s => s.step?.do === 'update')

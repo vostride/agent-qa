@@ -3,6 +3,7 @@ import { Answer, Build, Control, Id, Input, Lookup, Probe, Stop } from './base.t
 import { crashId, Decision, parseData, Proposal, Recording, Source, Step } from './cases.ts'
 import { crashAccepted, crashCheck, crashed, crashedBefore, savedCrashTitle } from './crashes.ts'
 import { checkReferences } from './references.ts'
+import { releaseOrder } from './timing.ts'
 import { FileName, look, matchesBuild, Reading, StepResult, Trial } from './worker.ts'
 
 export { Control, Probe, Stop } from './base.ts'
@@ -67,11 +68,14 @@ export const Startup = z.discriminatedUnion('answer', [
 ])
 export type Startup = z.infer<typeof Startup>
 
+export const Order = z.enum(['forward', 'reverse'])
+export type Order = z.infer<typeof Order>
+const order = Order.optional()
 const nextAttempt = z.discriminatedUnion('purpose', [
-  z.strictObject({ purpose: z.enum(['first', 'again']), build: z.literal('after') }),
-  z.strictObject({ purpose: z.literal('before'), build: z.literal('before') }),
+  z.strictObject({ purpose: z.enum(['first', 'again']), build: z.literal('after'), order }),
+  z.strictObject({ purpose: z.literal('before'), build: z.literal('before'), order }),
   z.strictObject({
-    purpose: z.literal('control'), build: Build, control: Control.exclude(['on an empty reading']), failing: hash.optional(),
+    purpose: z.literal('control'), build: Build, control: Control.exclude(['on an empty reading']), failing: hash.optional(), order,
   }).refine(t => matchesBuild(t, t.build), { path: ['build'], error: 'Wrong build for this control' })
     .refine(t => !t.failing || t.build === 'failing', { path: ['failing'], error: 'Only a saved build needs its hash' }),
 ])
@@ -107,7 +111,12 @@ export const Failure = z.discriminatedUnion('kind', [
 ])
 export type Failure = z.infer<typeof Failure>
 
-export const PlayedStep = z.strictObject({ number: index, step: Step.optional(), result: StepResult })
+const timing = z.enum([...Order.options, 'one request', 'two requests', 'late', 'cancelled', 'waited'])
+export const PlayedStep = z.strictObject({
+  number: index, step: Step.optional(), result: StepResult, timing: timing.optional(),
+  missed: z.strictObject({ details: text, remedy: text }).optional(),
+}).refine(s => !s.timing || !s.missed, 'Give the observed timing or the reason it was missed')
+  .refine(s => !s.timing && !s.missed || s.number > 1 && s.result.outcome === 'done', 'Only a completed group has timing evidence')
 export type PlayedStep = z.infer<typeof PlayedStep>
 export const Observation = z.strictObject({
   id: Id, as: Id, tab: Id.optional(), step: index.optional(), result: look.result,
@@ -149,7 +158,7 @@ export const Coverage = z.strictObject({
 export type Coverage = z.infer<typeof Coverage>
 
 const previous = z.strictObject({
-  run: runId, answer: Answer, actual: z.json().optional(), failing: hash.optional(), failed: count.optional(), tried: count.optional(),
+  run: runId, answer: Answer, actual: z.json().optional(), failing: hash.optional(), failed: count.optional(), tried: count.optional(), order,
   // Keep the independent evidence with its original run. It is never a trial or a visit on the repair.
   confirmation: SecondLook.options[0].extend({ run: runId, readings: z.array(Reading).nonempty() }).optional(),
   crash: z.literal(true).optional(),
@@ -227,6 +236,16 @@ const run = z.strictObject({
 export type Run = z.infer<typeof run>
 export const Run = run.superRefine(checkReferences)
 
+// Failures precede any unfinished retry or control. Resolve the cited observation, never the position of a trial.
+export function citedFailure(run: Pick<Run, 'attempts'>, item: Case) {
+  if (!item.failed) return
+  for (const id of item.restsOn.slice(0, item.failed)) {
+    const trace = run.attempts.find(t => (t.purpose === 'first' || t.purpose === 'again') &&
+      (t.readings.includes(id) || t.stop?.id === id || t.failures?.some(f => f.id === id)))
+    if (trace) return { id, trace, order: releaseOrder(trace) }
+  }
+}
+
 // A single failure among passes is not a verdict. A repair still needs
 // the build that showed it to test whether the recording is reliable.
 export function failingBuild(run: Pick<Run, 'builds' | 'readings' | 'attempts' | 'recordings' | 'accepted'>, item: Case) {
@@ -238,6 +257,11 @@ export function failingBuild(run: Pick<Run, 'builds' | 'readings' | 'attempts' |
     return run.builds.after
   }
   return item.failing
+}
+
+// Carry the evidence forward with its build until a fresh failure replaces it.
+export function retainedFailure(run: Pick<Run, 'builds'>, item: Case, build: Case['failing']) {
+  if (build?.folder !== run.builds.after.folder && (build || !item.failed)) return item.previous
 }
 
 export function knownFailure(previous: Case['previous']) {
@@ -331,6 +355,12 @@ export function parseRun(text: string, earlier?: Run): Run {
       } else if ((item.answer !== 'broken' && item.failing?.hash !== hash) ||
         (previous.failing && previous.failing !== hash)) {
         ctx.addIssue({ code: 'custom', path: ['cases', i, 'failing'], message: 'This case failed on a different build' })
+      } else if (previous.failed || previous.order) {
+        const retained = retainedFailure(earlier, source, build)
+        const order = retained ? retained.order : citedFailure(earlier, source)?.order
+        if (previous.order !== order) {
+          ctx.addIssue({ code: 'custom', path: ['cases', i, 'previous', 'order'], message: 'Expected the order of the cited failure' })
+        }
       }
     }
   }).parse(data)

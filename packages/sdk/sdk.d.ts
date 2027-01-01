@@ -124,7 +124,7 @@ export interface Case {
   promise: string
   /** The title of the bug, however the checks fail: “The order doesn’t get exactly one parcel”, and not “The order gets two”. */
   ifBroken: string
-  /** The last one makes the difference, unless another says `deciding: true`. */
+  /** The last one makes the difference, unless another says `deciding: true`. Neither click of a double click can be deciding. */
   steps: CaseStep[]
   readings: Record<string, CaseReading>
   checks: CaseCheck[]
@@ -134,7 +134,8 @@ export interface Case {
 type Who = { as: string, tab?: string }
 /** Below this heading, in the entry with this name, or in the row of a table that has a cell with exactly this text. */
 type Part = { in?: { heading?: string, record?: string } }
-type Act = Who & { deciding?: true, result?: string, dialog?: 'accept' | 'dismiss' }
+/** Put `when` on the later action. Without it the page settles before the next step. */
+type Act = Who & { deciding?: true, result?: string, dialog?: 'accept' | 'dismiss', when?: 'at the same moment' | 'before the answer' }
 type Control = Act & Part & { role: string, name: string }
 /** In `path` and `text`, `{link}` stands for what the reading `link` of an extension finds right before the step. */
 export type CaseStep =
@@ -147,7 +148,7 @@ export type CaseStep =
   | Control & { do: 'type', text: string }
   | Control & { do: 'choose', option: string }
   /** Sends JSON, or the fields of a form with `form: true`, and follows no redirect. */
-  | Who & { do: 'request', method: 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS', path: string, body?: unknown, form?: true, deciding?: true, result?: string }
+  | Who & { do: 'request', method: 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS', path: string, body?: unknown, form?: true, deciding?: true, result?: string, when?: 'at the same moment' }
   | Who & { do: 'wait', is: string, fail?: string, reading?: AppReading, row?: string, column?: string }
   /** `update` starts the new build with the data that the old one has left. */
   | { do: 'restart' | 'update', deciding?: true }

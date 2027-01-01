@@ -1,4 +1,4 @@
-import { type Check, literalButtonName, readingKeys, type Recording, sameTab, shiftReadings, type Step } from '@vostride/protocol/cases'
+import { type Check, literalButtonName, readingKeys, type Recording, sameTab, shiftReadings, type Step, when } from '@vostride/protocol/cases'
 import type { Reading, Trace } from '@vostride/protocol/facts'
 import { readingsFor } from '@vostride/protocol/measurements'
 import { isFormRefusal } from '@vostride/protocol/worker'
@@ -22,6 +22,7 @@ function complete(trace: Trace, recording: Recording) {
 }
 
 function* variants({ recording, trace, tried }: Options) {
+  if (recording.steps.some(when) || recording.control && 'step' in recording.control && when(recording.control.step)) return
   if (trace.purpose !== 'first' && trace.purpose !== 'again') return
   if (trace.eligible === false || !complete(trace, recording)) return
 

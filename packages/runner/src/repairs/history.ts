@@ -1,6 +1,8 @@
 import { onPage, readingKey, readingKeys, type Expectation, type Recording } from '@vostride/protocol/cases'
 import { savedCrashTitle } from '@vostride/protocol/crashes'
-import { casesByCheck, failingBuild, knownFailure, type Case, type Reading, type Run, type SavedSource } from '@vostride/protocol/facts'
+import {
+  casesByCheck, citedFailure, failingBuild, knownFailure, retainedFailure, type Case, type Reading, type Run, type SavedSource,
+} from '@vostride/protocol/facts'
 import { readingsFor } from '@vostride/protocol/measurements'
 import { pageText } from '../sources.ts'
 
@@ -68,21 +70,19 @@ function history(run: Run, readings: Map<string, Reading>, item: Case, check: st
   }
   // Keep the successful control. A later wrong value must not reopen the crash it already settled.
   if (previous?.crash && prior.control === 'on the failing build') return prior
-  if (previous && build?.folder !== run.builds.after.folder && (build || !item.failed)) {
-    return { ...previous, ...prior }
-  }
+  const retained = retainedFailure(run, item, build)
+  if (retained) return { ...retained, ...prior }
   if (!item.failed) return prior
   prior.failed = item.failed
   prior.tried = item.tried
-  // An incomplete retry can add a reading after the counted failures.
-  const reading = item.restsOn.values().take(item.failed).map(id => readings.get(id)).find(r => r?.check === check &&
-    (r.attempt.purpose === 'first' || r.attempt.purpose === 'again'))
-  if (reading?.state === 'read') {
+  const cited = citedFailure(run, item)
+  if (cited?.order) prior.order = cited.order
+  const reading = cited && readings.get(cited.id)
+  if (cited && reading?.state === 'read') {
     const recording = run.recordings.find(r => r.checks.some(c => c.id === check))!
     const rule = recording.checks.find(c => c.id === check)!
     if (rule.or) {
-      const trace = run.attempts.find(t => t.id === reading.attempt.id)!
-      const values = readingsFor(recording, rule, trace, readings)
+      const values = readingsFor(recording, rule, cited.trace, readings)
       const other = values.get(rule.or)
       if (other?.state === 'read') prior.actual = [JSON.parse(reading.value), JSON.parse(other.value)]
     } else prior.actual = JSON.parse(reading.value)

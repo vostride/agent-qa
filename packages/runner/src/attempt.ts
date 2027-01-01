@@ -1,8 +1,8 @@
 import { addAbortListener } from 'node:events'
 import { filledIn } from '@vostride/answers/compare'
 import type { Build, Stop } from '@vostride/protocol/base'
-import { checksIn, missingSignIn, ofExtension, readingKeys, readingStep, recordingProblem, type Check, type Read, type Recording, type Step } from '@vostride/protocol/cases'
-import type { Failure, Observation, PlayedStep, Reading, Reason, Scan, Seed, StepResult, Trace } from '@vostride/protocol/facts'
+import { checksIn, missingSignIn, ofExtension, readingKeys, readingStep, recordingProblem, type Check, type Read, type Recording, type Step, when } from '@vostride/protocol/cases'
+import type { Failure, Observation, Order, PlayedStep, Reading, Reason, Scan, Seed, StepResult, Trace } from '@vostride/protocol/facts'
 import { listFor } from '@vostride/protocol/measurements'
 import { codes, TalkError, type Peer } from '@vostride/protocol/talk'
 import { begin, end, look, read, step, withoutTime, type LookParams, type StepReply, type Trial } from '@vostride/protocol/worker'
@@ -29,6 +29,8 @@ type Options = {
 )
 
 class WrongReply extends Error {}
+
+type Input = { step: Step, privateInput?: 'withheld' }
 
 export async function openAttempt(options: Options) {
   const { run, image, seed, worker, build, purpose, control, failing, recording } = options
@@ -251,6 +253,7 @@ export async function openAttempt(options: Options) {
   }
 
   async function act(input: Step, privateInput?: 'withheld') {
+    if (when(input)) throw new ReferenceError('Give the timed action together with the preceding step.')
     const number = plan.number(lastStep() ?? 0)
     let action: ReturnType<typeof plan.step>
     try {
@@ -316,6 +319,17 @@ export async function openAttempt(options: Options) {
     return played
   }
 
+  async function group(inputs: Input[], _release?: Order): Promise<PlayedStep[] | undefined> {
+    if (inputs.length === 1) return [await act(inputs[0]!.step, inputs[0]!.privateInput)]
+    const { kind } = plan.group(inputs.map(input => input.step))
+    const action = {
+      'two people': 'play two people at the same moment',
+      'double click': 'play a double click',
+      'late answer': 'hold an answer until the next action finishes',
+    }[kind]
+    interrupt('no way to try it', 'This version can’t ' + action + '.', 'Repeat the timed actions yourself.')
+  }
+
   try {
     await start()
   } catch (error) {
@@ -339,6 +353,7 @@ export async function openAttempt(options: Options) {
       }
     },
     step: (input: Step, stop?: AbortSignal, privateInput?: 'withheld') => order(stop, () => act(input, privateInput)),
+    group: (inputs: Input[], stop?: AbortSignal, release?: Order) => order(stop, () => group(inputs, release)),
     look: (input: Omit<LookParams, 'attempt'>, stop?: AbortSignal) => order(stop, async () => {
       const { as, tab } = input
       const remedy = missingSignIn(recipe, as)
@@ -422,7 +437,7 @@ export async function openAttempt(options: Options) {
   }
 }
 
-export async function play(options: Options & { recording: Recording }) {
+export async function play(options: Options & { recording: Recording, order?: Order }) {
   await using attempt = await openAttempt(options)
   const { trace, readings } = attempt
   const result = { trace, readings }
@@ -438,10 +453,11 @@ export async function play(options: Options & { recording: Recording }) {
     return true
   }
   if (!await measure(0)) return result
-  for (const action of attempt.actions()) {
-    const played = await attempt.step(action)
-    if (trace.reason || played?.result.outcome !== 'done') return result
-    if (checks.has(played.number) && !await measure(played.number)) return result
+  for (const actions of attempt.actions()) {
+    const played = await attempt.group(actions.map(step => ({ step })), undefined, options.order)
+    if (trace.reason || played?.length !== actions.length || played.some(s => s.result.outcome !== 'done')) return result
+    const number = played.at(-1)!.number
+    if (checks.has(number) && !await measure(number)) return result
   }
   if (!await measure()) return result
   trace.eligible = trace.purpose !== 'look'

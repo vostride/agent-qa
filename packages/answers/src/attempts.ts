@@ -1,4 +1,4 @@
-import { onPage, readingKeys, type Check, type Recording } from '@vostride/protocol/cases'
+import { onPage, readingKeys, type Check, type Recording, when } from '@vostride/protocol/cases'
 import { intermittentCrash } from '@vostride/protocol/crashes'
 import { knownFailure, type Case, type Next, type SavedExpectation } from '@vostride/protocol/facts'
 import { controlFor, retry, type Pending } from './attempts/controls.ts'
@@ -67,13 +67,16 @@ function study(check: Check, data: ReturnType<typeof trials>, subject: RecordedC
   const old = original.some(t => !t.crash?.accepted && matched(subject.recording, check, failures, t))
   const first = failures.length ? failures : valid
   const example = first.find(t => picture(t, check)) ?? first[0]
+  // The first cited failure supplies both the picture and the order for an independent replay.
+  const cited = example && failures.length && example !== first[0] && subject.recording.steps.some(when)
+    ? [example, ...first.filter(t => t !== example)] : first
   const image = example && picture(example, check)
   const comparison = !crash && example?.results.get(check.id)
   const previous = subject.previous?.get(check.id)
   const hash = previous?.failing
   const source = {
     expectation: subject.expectation.id, check: check.id, title: subject.recording.ifBroken,
-    restsOn: first.map(t => evidence(check, t)!), before: original.flatMap(t => evidence(check, t) ?? []),
+    restsOn: cited.map(t => evidence(check, t)!), before: original.flatMap(t => evidence(check, t) ?? []),
     failed: failures.length, tried: valid.length, old,
     ...(image && { picture: image }),
     ...(comparison && { missing: comparison.missing, tooMuch: comparison.tooMuch }),

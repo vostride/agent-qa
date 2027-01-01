@@ -1,10 +1,11 @@
 import type { z } from 'zod'
 import type { Attempt, Build, Stop } from './base.ts'
-import { checksIn, effectId, onPage, readingKey, readingKeys, readingStep, type Check, type Recording } from './cases.ts'
+import { checksIn, effectId, onPage, readingKey, readingKeys, readingStep, stepsIn, type Check, type Recording, when } from './cases.ts'
 import { crashCheck, crashed, intermittentCrash, matchesCrash } from './crashes.ts'
 import type { Case, Reading, Run, SavedSource, Scan, Trace } from './facts.ts'
 import { readingsFor, witnessedPairs } from './measurements.ts'
 import { samePage, scans } from './scans.ts'
+import { groupKind, missedTiming, needsTiming, omittedStep, releaseOrder, timingProblem, traceProblem, twoPeople } from './timing.ts'
 
 type Path = (string | number)[]
 type Evidence = {
@@ -15,13 +16,6 @@ type Evidence = {
   kept?: string[]
 }
 const image = /\.(?:png|jpe?g|webp)$/i
-
-function actor(person: string, trace: Trace, control: Recording['control']) {
-  if (trace.control === 'as another person' && control && 'as' in control && Object.hasOwn(control.as, person)) {
-    return control.as[person]!
-  }
-  return person
-}
 
 function sameAttempt(a: Attempt, b: Attempt) {
   return a.id === b.id && a.purpose === b.purpose && a.control === b.control
@@ -175,6 +169,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
   const byId = new Map(run.readings.map(r => [r.id, r]))
   const owners = new Map<string, Trace>()
   const unfinished = new Set<string>()
+  const missed = new Set<string>()
   const attemptIds = new Set(probes)
   for (const [i, trace] of run.attempts.entries()) {
     const path = ['attempts', i]
@@ -188,11 +183,15 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     }
     const control = recording?.control
     const omit = trace.control === 'without the deciding step'
-    const deciding = recording?.steps.findIndex(step => 'deciding' in step && step.deciding) ?? -1
-    if ((omit && deciding < 0) || (trace.control === 'as another person' && !(control && 'as' in control))
+    const actions = recording ? stepsIn(recording, trace.control) : trace.steps.flatMap(s => s.step ?? [])
+    const omitted = omittedStep(actions, trace.control)
+    if ((omit && !omitted) || (trace.control === 'as another person' && !(control && 'as' in control))
       || (trace.control === 'with another step' && !(control && 'step' in control))) {
       fail([...path, 'control'], 'This recording does not have that control')
     }
+    const issue = visit && timingProblem(actions) || traceProblem(actions, trace, omitted)
+    if (issue) fail([...path, 'steps', issue.index], issue.message)
+    if (missedTiming(actions, trace)) missed.add(trace.id)
     // An attempt with an update begins on the old build.
     const update = (recording?.steps.findIndex(s => s.do === 'update') ?? -1) + 1
     if (trace.stop) {
@@ -204,22 +203,21 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     let number = 0
     for (const [j, played] of trace.steps.entries()) {
       const at = [...path, 'steps', j]
-      if (omit && number === deciding) number++
+      if (number + 1 === omitted) number++
       number++
       if (played.number !== number || (!visit && number > (recording?.steps.length ?? 0))) {
         fail([...at, 'number'], 'Expected the next step of this recording')
       }
-      const alternate = trace.control === 'with another step' && control && 'number' in control && control.number === number
-      const action = visit ? played.step : alternate ? control.step : recording?.steps[number - 1]
+      const action = visit ? played.step : actions[number - 1]
       if (visit !== !!played.step) fail([...at, 'step'], 'A visit stores its action. A replay uses the numbered action in the recording.')
-      const as = action && 'as' in action ? actor(action.as, trace, control) : undefined
+      const as = action && 'as' in action ? action.as : undefined
       const result = played.result
       if (result.outcome === 'done') {
         const key = action?.do === 'click' && action.makes?.name
         if (key ? !result.made || !Object.hasOwn(result.made, key) : result.made) {
           fail([...at, 'result', 'made'], 'Expected only the key declared by this action')
         }
-      } else if (!visit && j + 1 < trace.steps.length) fail(at, 'The replay stopped here')
+      }
       inspect(trace, result, [...at, 'result'], as, number)
     }
     if (visit || trace.reason || trace.stop || trace.steps.some(s => s.result.outcome !== 'done')
@@ -237,6 +235,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
         unique(observations, item.id, [...at, 'id'])
         if (item.step && !trace.steps.some(s => s.number === item.step)) fail([...at, 'step'], 'No such step in this attempt')
         if ('result' in item) {
+          if (item.step && item.step + 1 !== omitted && when(actions[item.step])) fail([...at, 'step'], 'A look cannot split timed actions')
           inspect(trace, item.result, [...at, 'result'], item.as, item.step)
           evidence.set(item.id, { trace, kind: 'look', kept: item.result.kept })
         } else {
@@ -259,6 +258,13 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     }
     if (trace.build !== r.build) fail([...path, 'build'], 'The reading belongs to another build')
     if (r.step && !trace.steps.some(s => s.number === r.step)) fail([...path, 'step'], 'No such step in this attempt')
+    if (trace.purpose === 'look' && r.step && when(trace.steps[r.step]?.step)) {
+      // A result read later still points at the action that supplied it.
+      const source = trace.steps[r.step - 1]?.step
+      if (!source || !('result' in source && source.result && 'as' in source && source.as === r.person)) {
+        fail([...path, 'step'], 'A reading cannot split timed actions')
+      }
+    }
     if (trace.expectation && r.expectation !== trace.expectation) fail([...path, 'expectation'], 'Wrong expectation for this attempt')
     if (r.expectation) subject({ expectation: r.expectation, check: r.check }, path)
     const entry = r.check && checks.get(r.check)
@@ -281,11 +287,14 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
       if (step !== undefined && (r.step ?? 0) !== step) {
         fail([...path, 'step'], 'This page was read at a different step')
       }
+      const actions = stepsIn(recording, trace.control)
       if ('result' in selector) {
-        const number = recording.steps.findIndex(s => 'result' in s && s.result === selector.result) + 1
+        const number = actions.findIndex(s => 'result' in s && s.result === selector.result) + 1
         if ((r.step && r.step !== number) || !trace.steps.some(s => s.number === number)) {
           fail([...path, 'step'], 'The action that supplied this result was not played here')
         }
+      } else if (r.step && when(actions[r.step]) && r.step + 1 !== omittedStep(actions, trace.control)) {
+        fail([...path, 'step'], 'A reading cannot split timed actions')
       }
     }
     inspect(trace, r, path, r.person, r.step)
@@ -293,7 +302,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
   }
 
   const fresh = ({ trace }: Evidence) => trace.purpose === 'first' || trace.purpose === 'again'
-  const compared = ({ trace, reading }: Evidence) => !!reading && !unfinished.has(trace.id) && trace.eligible !== false
+  const compared = ({ trace, reading }: Evidence) => !!reading && !unfinished.has(trace.id) && !missed.has(trace.id) && trace.eligible !== false
   // A visit has no expectation of its own, but a reading in it can have one.
   const expectationOf = ({ trace, reading }: Evidence) => reading?.expectation ?? trace.expectation
 
@@ -404,9 +413,20 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     }
     const first = evidence.get(item.restsOn[0] ?? '')
     const recording = entry ? entry.recording : first && recordingOf(first.trace)
+    const timed = recording?.steps.some(when)
+    const prior = previous?.check ? checks.get(previous.check)?.recording : recording
+    if (previous?.order && (!previous.failed || !previous.inherited && (!prior || !twoPeople(prior.steps)))) {
+      fail([...path, 'previous', 'order'], 'Only a failure involving two people can have a release order')
+    }
+    for (const [i, next] of (item.next ?? []).entries()) {
+      if (!('order' in next) || !next.order) continue
+      const kind = 'control' in next ? next.control : undefined
+      if (!recording || !twoPeople(stepsIn(recording, kind), omittedStep(recording.steps, kind))) {
+        fail([...path, 'next', i, 'order'], 'Only two people can have a release order')
+      }
+    }
     if (previous?.check || (previous?.crash && !recording)) {
-      const prior = previous.check && checks.get(previous.check)?.recording
-      if (!prior || prior.expectation !== item.expectation || (recording && recording !== prior)) {
+      if (!previous.check || !prior || prior.expectation !== item.expectation || (recording && recording !== prior)) {
         fail([...path, 'previous', 'check'], 'Expected a check of the recording that crashed')
       }
     }
@@ -433,16 +453,20 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     let reproduced = 0
     // On the old build a page can be missing altogether, and in a control another check can show the difference.
     const replayed = ({ build, purpose }: Trace) => build === 'failing' || (purpose !== 'before' && purpose !== 'control')
-    const inconclusive = (reading?: Reading) => reading?.state === 'not read' || reading?.state === 'more than one'
-    function missingPair(trace: Trace) {
-      if (!entry) return
-      return checksIn(entry.recording, trace.control).find(rule => {
-        if (!rule.or || !rule.given && rule.id !== check) return false
-        const pair = readingsFor(entry.recording, rule, trace, byId)
-        return pair.size !== 2 || replayed(trace) && pair.values().some(inconclusive)
+    const unread = (reading?: Reading) => reading?.state === 'not read'
+    const inconclusive = (reading?: Reading) => unread(reading) || reading?.state === 'more than one'
+    function missingPair(trace: Trace, crashEffect?: string) {
+      const effect = crashEffect ?? check
+      if (!recording || !effect) return
+      return checksIn(recording, trace.control).find(rule => {
+        if (!rule.or || !rule.given && rule.id !== effect) return false
+        const pair = readingsFor(recording, rule, trace, byId)
+        return pair.size !== 2 || replayed(trace) && pair.values().some(rule.id === crashEffect ? unread : inconclusive)
       })
     }
     let trials = 0
+    const counted = new Set<string>()
+    const orders = new Set<string>()
     let foundPicture = false
     let foundControl = !item.control || entry && (item.control === 'on an empty reading'
       ? !entry.recording.steps.some(s => 'deciding' in s && s.deciding)
@@ -467,6 +491,18 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
         const baseline = trace.purpose === 'before'
         if (side === 'before' ? !baseline : baseline && complete) fail(at, 'Evidence is on the wrong side of the comparison')
         if (trace.build === 'failing' && trace.failing !== failing?.hash) fail(at, 'Wrong failing build for this case')
+        const failure = timed && side === 'restsOn' && j < (item.failed ?? 0)
+        if (failure) {
+          if (!fresh(found) || recordingOf(trace) !== recording || found.kind !== 'crash' &&
+            (!compared(found) || reading?.check !== check || inconclusive(reading) || missingPair(trace))) {
+            fail(at, 'Expected a fresh failure of this timed check')
+          }
+          unique(counted, trace.id, at)
+        }
+        if ((complete || failure) && found.kind === 'reading' && entry && entry.check.or &&
+          (!effective || measured?.get(effective.reading)?.id !== id)) {
+          fail(at, 'Cite the first reading of this check once per attempt')
+        }
         if (complete) {
           if (recordingOf(trace) !== recording) fail(at, 'Evidence belongs to another recording')
           const crashed = answer === 'broken' && found.kind === 'crash' && trace.purpose !== 'look'
@@ -475,17 +511,18 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
             reproduced++
           } else if (!crashed) {
             if (!compared(found)) fail(at, 'Ineligible evidence for a completed case')
-            if (entry && entry.check.or && (!effective || measured?.get(effective.reading)?.id !== id)) {
-              fail(at, 'Cite the first reading of this check once per attempt')
-            }
             const missing = missingPair(trace)
             if (missing) fail(at, 'Expected both readings for “' + missing.id + '” in this attempt')
           }
           if (replayed(trace) && inconclusive(reading)) fail(at, 'This reading was inconclusive')
           unique(used, trace.id, at)
         }
-        if (fresh(found)) trials++
-        else if (complete) continue
+        if (fresh(found)) {
+          trials++
+          const order = timed && answer === 'works' && releaseOrder(trace)
+          if (order) orders.add(order)
+        } else if (complete) continue
+        if (timed && item.failed && found !== first) continue
         const shown = item.picture
         if (shown && (picture(shown, trace, found.kept) ||
           measured?.values().some(r => picture(shown, trace, r.kept)) ||
@@ -495,10 +532,29 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     if (complete && (!trials || trials < (item.failed ?? 0))) fail([...path, 'restsOn'], 'Missing fresh candidate evidence')
     if (complete && !foundControl) fail([...path, 'control'], 'Missing evidence of this control')
     if (expectedCrash && reproduced !== 5) fail([...path, 'control'], 'Expected five controls showing the same crash')
-    if (complete && item.tried !== undefined) {
-      const tries = evidence.values().filter(e => fresh(e) && recordingOf(e.trace) === recording &&
-        (e.kind === 'crash' || (compared(e) && (!check || e.reading?.check === check) && !missingPair(e.trace))))
-      if (item.tried < trials || item.tried > new Set(tries.map(e => e.trace.id)).size) {
+    if (timed && item.failed && (counted.size !== item.failed || complete && trials !== item.failed || answer === 'works' ||
+      answer === 'broken' && item.failed < 2)) {
+      fail([...path, 'failed'], 'The number of failures does not match the cited attempts')
+    }
+    if (answer === 'works' && recording?.steps.some(s => when(s) === 'at the same moment')) {
+      if (trials !== 5 || item.tried !== 5) fail([...path, 'tried'], 'A simultaneous check needs five completed trials')
+      const required = recording.steps.some((s, i, steps) => when(s) === 'at the same moment' &&
+        groupKind([steps[i - 1]!, s]) === 'two people' && needsTiming(steps, i + 1))
+      if (required && orders.size !== 2) fail([...path, 'restsOn'], 'Expected both release orders')
+    }
+    if ((complete || timed) && item.tried !== undefined) {
+      const byCrash = first?.kind === 'crash'
+      const effect = check ?? (byCrash ? recording?.checks.find(c => !c.given)?.id : undefined)
+      const tries = evidence.values().filter(e => {
+        if (!fresh(e) || recordingOf(e.trace) !== recording) return false
+        if (e.kind === 'crash') return !timed || byCrash
+        if (!compared(e) || effect && e.reading?.check !== effect) return false
+        // Ambiguous matches show the app answered only if every search finished.
+        if (byCrash) return !unread(e.reading) && !missingPair(e.trace, effect)
+        return !missingPair(e.trace) && (!timed || !inconclusive(e.reading))
+      })
+      if (complete && item.tried < trials || item.tried > new Set(tries.map(e => e.trace.id)).size ||
+        timed && (item.tried > 5 || answer === 'works' && item.tried !== trials)) {
         fail([...path, 'tried'], 'The number of trials does not match the recorded attempts')
       }
     }

@@ -1,4 +1,4 @@
-import { checksIn, readingKeys, Recording, shiftReadings, type Check } from '@vostride/protocol/cases'
+import { checksIn, groups, readingKeys, Recording, shiftReadings, type Check } from '@vostride/protocol/cases'
 import { matchesCrash, reproduceCrash } from '@vostride/protocol/crashes'
 import type { Case, Control, Next } from '@vostride/protocol/facts'
 import { wantsValue } from '../compare.ts'
@@ -31,7 +31,7 @@ function alternative(recording: Recording) {
   // Removing the action also removes its result, and maybe the key of a row that another check reads.
   const checks = checksIn(recording, 'without the deciding step')
   const omitted = {
-    ...recording, checks, steps: steps.toSpliced(index, 1), readAfter: shiftReadings(recording, index + 1, -1),
+    ...recording, checks, steps: groups(steps, index + 1).toArray().flat(), readAfter: shiftReadings(recording, index + 1, -1),
     readings: Object.fromEntries(checks.flatMap(readingKeys).map(key => [key, recording.readings[key]!])),
   }
   if (Recording.safeParse(omitted).success) return 'without the deciding step'

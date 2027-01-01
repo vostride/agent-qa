@@ -1,5 +1,5 @@
 import type { Recording, Step } from '@vostride/protocol/cases'
-import type { StepResult, Trace } from '@vostride/protocol/facts'
+import type { PlayedStep, StepResult, Trace } from '@vostride/protocol/facts'
 import { plain, redact } from './plain.ts'
 
 const hidden = '[private]'
@@ -29,6 +29,10 @@ export function diagnostic(text: string, environment: Record<string, string>) {
   return redact(plain(text), environment)
     .replaceAll(loggedField, '$1$2$3$2[redacted]$2')
     .replaceAll(/\b((?:set-cookie|cookie|authorization|proxy-authorization):)[^\n]*/gi, '$1 [redacted]')
+}
+
+export function publicMiss({ details, remedy }: NonNullable<PlayedStep['missed']>, environment: Record<string, string>) {
+  return { details: diagnostic(details, environment), remedy: diagnostic(remedy, environment) }
 }
 
 // A binding names the test input without revealing its value.

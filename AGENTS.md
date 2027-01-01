@@ -159,6 +159,8 @@ Suppose Ida and Per both open a form to borrow the last camera. Set `recipe.peop
 
 The clicks run in order. Either person can go first. Read both replies before opening `/loans`, which replaces Ida's page. Without the last click the count is still one, but nobody sees the alert. That shows the check can catch a missing refusal.
 
+To record a timing requirement, put `"when": "at the same moment"` on the second person's action or on the second of two identical clicks. Leave `deciding` off both clicks of a double click. For another action in the same tab while the first answer is pending, use `"when": "before the answer"`. This version checks and saves those instructions and reports **could not check** before sending a timed group.
+
 ## Extensions
 
 An extension is a TypeScript file that lets a case do something in your app or check a result that isn't visible on a page. For example, copy [webhooks.ts](examples/webhooks.ts) to `.vostride/extensions/webhooks.ts` in your app. Keep it in the build folders. Both builds use the file from before the change, so editing it in the new build can't hide a bug.

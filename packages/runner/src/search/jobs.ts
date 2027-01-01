@@ -1,7 +1,8 @@
-import { bindings, type Recording } from '@vostride/protocol/cases'
-import type { Case, SavedExpectation, Trace } from '@vostride/protocol/facts'
+import { bindings, groups, stepsIn, type Recording } from '@vostride/protocol/cases'
+import { citedFailure, type Case, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
 import type { Job } from '@vostride/protocol/session'
-import { publicRecording, publicStep } from '../inputs.ts'
+import { omittedStep } from '@vostride/protocol/timing'
+import { publicMiss, publicRecording, publicStep } from '../inputs.ts'
 import { redact, redactJson } from '../plain.ts'
 import type { Sources } from '../sources.ts'
 import type { startRun } from '../store.ts'
@@ -41,16 +42,17 @@ export function sessionJobs({ run, registry, saved }: Options) {
     const { id, build, expectation } = trace
     const recording = saved.recordings.find(r => plays(r, trace))
     const template = recording && neutral(recording)
-    const actions = trace.steps.map(({ number, step }) => step ?? template!.steps[number - 1]!)
+    const replay = template && groups(stepsIn(template, trace.control), omittedStep(template.steps, trace.control)).toArray().flat()
+    const actions = trace.steps.map(({ step }, i) => step ?? replay![i]!)
     const params = bindings({ values: recording?.values ?? trace.values, steps: actions }, recipe.startData)
-    const steps = trace.steps.map(({ number, result }, i) => {
+    const steps = trace.steps.map(({ number, result, timing, missed }, i) => {
       const { kept, scan, ...seen } = result
       let step = actions[i]!
       if (result.outcome === 'done') {
         step = params.step(step)
         params.record(step, result)
       }
-      return { number, step: publicStep(step, result), result: seen }
+      return { number, step: publicStep(step, result), result: seen, timing, missed: missed && publicMiss(missed, recipe.environment) }
     })
     const readings = saved.readings.filter(r => trace.readings.includes(r.id))
       .map(({ kept, scan, attempt, build, expectation, check, expected, ...reading }) => {
@@ -84,15 +86,18 @@ export function sessionJobs({ run, registry, saved }: Options) {
       const traces = saved.attempts.filter(t => t.readings.some(id => cited.has(id)) ||
         t.purpose !== 'look' && t.purpose !== 'control' && plays(recording, t))
       const attempts = traces.map(trace => ({ ...shown(trace), purpose: trace.purpose, control: trace.control }))
+      const failure = citedFailure(saved, item)
       const job = await complete<JobFor<'challenge'>>({
         mode: 'challenge', seconds, expectation: promise(expectation), recording: neutral(recording), check: item.check!,
-        attempts: attempts as JobFor<'challenge'>['attempts'],
+        attempts: attempts as JobFor<'challenge'>['attempts'], order: failure?.order,
       })
       // Attach one picture per build after redacting the text, leaving the image bytes intact.
-      for (const id of [item.restsOn[0], item.before?.[0]]) {
+      for (const id of [failure?.id ?? item.restsOn[0], item.before?.[0]]) {
         const reading = saved.readings.find(r => r.id === id)
         if (!reading) continue
-        const kept = reading.kept?.some(name => name.endsWith('.png')) ? reading.kept :
+        const stepPicture = id === failure?.id && failure?.trace.steps.flatMap(s => s.result.kept ?? [])
+          .find(name => /\.png$/i.test(name) && item.picture === 'files/' + reading.attempt.id + '/' + name)
+        const kept = stepPicture ? [stepPicture] : reading.kept?.some(name => name.endsWith('.png')) ? reading.kept :
           reading.check && saved.readings.find(r => r.attempt.id === reading.attempt.id && r.check === reading.check &&
             r.kept?.some(name => name.endsWith('.png')))?.kept
         if (!kept) continue

@@ -1,6 +1,9 @@
 import { z } from 'zod'
 import { Build, Id as id, Input, type Control, type Recipe } from './base.ts'
 import { Name } from './extension.ts'
+import { placeholder, sameTab, stepsIn, timingProblem, when } from './timing.ts'
+
+export { groups, needsTiming, sameTab, stepsIn, when } from './timing.ts'
 
 const name = z.string().regex(/\S/, 'Expected nonempty text')
 const variable = z.string().regex(/^[a-z_][\w-]*$/i, 'Use a name like item or new-item')
@@ -103,41 +106,61 @@ export const FormFields = z.record(name, z.union([z.string(), z.number(), z.bool
 const deciding = z.literal(true).optional()
 const action = { ...person, deciding, result: id.optional() }
 const dialog = z.enum(['accept', 'dismiss']).optional()
-const browser = { ...action, dialog }
-const target = { ...browser, role: id, name, in: scope.optional() }
 const makes = z.strictObject({ name: variable, key: name, where: z.record(name, z.string()) })
 
-const appSteps = [
-  z.strictObject({ ...browser, do: z.literal('open'), path: AppPath }),
-  z.strictObject({ ...browser, do: z.enum(['back', 'reload']) }),
-  z.strictObject({ ...browser, do: z.literal('scroll'), y: z.int().nonnegative() }),
-  z.strictObject({ ...browser, do: z.literal('press'), key: name }),
-  z.strictObject({ ...target, do: z.literal('click'), makes: makes.optional() }),
-  z.strictObject({ ...target, do: z.literal('type'), text: z.string() }),
-  z.strictObject({ ...target, do: z.literal('choose'), option: z.string() }),
-  z.strictObject({ ...target, do: z.enum(['check', 'uncheck']) }),
-  z.strictObject({
-    ...action, do: z.literal('request'), method: Method, path: AppPath, body: z.json().optional(), form: z.literal(true).optional(),
-  }).refine(({ body, form }) => !form || FormFields.safeParse(body).success, 'Give each field of the form in body by its name'),
+// The runner groups actions. The worker's single action carries no timing instruction.
+function pageSteps<T extends z.ZodRawShape>(timing: T) {
+  const browser = { ...action, dialog, ...timing }
+  const target = { ...browser, role: id, name, in: scope.optional() }
+  return [
+    z.strictObject({ ...browser, do: z.literal('open'), path: AppPath }),
+    z.strictObject({ ...browser, do: z.enum(['back', 'reload']) }),
+    z.strictObject({ ...browser, do: z.literal('scroll'), y: z.int().nonnegative() }),
+    z.strictObject({ ...browser, do: z.literal('press'), key: name }),
+    z.strictObject({ ...target, do: z.literal('click'), makes: makes.optional() }),
+    z.strictObject({ ...target, do: z.literal('type'), text: z.string() }),
+    z.strictObject({ ...target, do: z.literal('choose'), option: z.string() }),
+    z.strictObject({ ...target, do: z.enum(['check', 'uncheck']) }),
+  ] as const
+}
+const request = z.strictObject({
+  ...action, do: z.literal('request'), method: Method, path: AppPath, body: z.json().optional(), form: z.literal(true).optional(),
+}).refine(({ body, form }) => !form || FormFields.safeParse(body).success, 'Give each field of the form in body by its name')
+const noTiming = {
+  error: (issue: z.core.$ZodRawIssue) => issue.code === 'unrecognized_keys' && issue.keys.includes('when')
+    ? 'Leave out ' + issue.keys.join(' and ') + '. Only a page action or a request can be timed' : undefined,
+}
+const otherSteps = [
   z.strictObject({
     ...person, do: z.literal('wait'), is: z.string(), fail: z.string().optional(),
     reading: AppRead.optional(), row: name.optional(), column: name.optional(),
-  }).refine(({ reading, row, column }) => reading ? !row && !column : !!row && !!column,
+  }, noTiming).refine(({ reading, row, column }) => reading ? !row && !column : !!row && !!column,
     'Wait for a reading or for a row and column')
     .refine(({ is, fail }) => is !== fail, 'Wait for different success and failure values'),
-  z.strictObject({ do: z.enum(['restart', 'update']), deciding }),
+  z.strictObject({ do: z.enum(['restart', 'update']), deciding }, noTiming),
 ] as const
 const run = z.strictObject({ do: z.literal('run'), command: name, deciding, result: id.optional() }, {
   error: issue => issue.code === 'unrecognized_keys'
     ? 'Leave out ' + issue.keys.join(' and ') + '. A command runs without a person and takes only command, result and deciding' : undefined,
 })
-export const AppStep = z.discriminatedUnion('do', appSteps)
+export const AppStep = z.discriminatedUnion('do', [...pageSteps({}), request, ...otherSteps])
 export type AppStep = z.infer<typeof AppStep>
-export const Step = z.union([z.discriminatedUnion('do', [...appSteps, run]), z.strictObject({ ...extension, do: part, deciding })],
+const core = z.discriminatedUnion('do', [
+  ...pageSteps({ when: z.enum(['at the same moment', 'before the answer']).optional() }),
+  request.safeExtend({ when: z.literal('at the same moment', 'A request can only be timed at the same moment as another action').optional() }),
+  ...otherSteps, run,
+])
+export const Step = z.union([core, z.strictObject({ ...extension, do: part, deciding }, noTiming)],
   choice('Give a step', step => typeof step.do === 'string' && step.do.includes(' ') ? 1 : 0))
 export type Step = z.infer<typeof Step>
 export type ExtensionStep = Extract<Step, { do: `${string} ${string}` }>
 export const ofExtension = (step: Step): step is ExtensionStep => step.do.includes(' ')
+
+export const Actions = z.array(Step).nonempty().superRefine((steps, ctx) => {
+  if (ctx.issues.length) return
+  const issue = timingProblem(steps)
+  if (issue) ctx.addIssue({ code: 'custom', path: [issue.index, issue.field], message: issue.message })
+})
 
 // The writer supplies numbers as text so even a long decimal survives a JSON round trip.
 export type Expected = string | null | Expected[] | { [key: string]: Expected }
@@ -175,15 +198,15 @@ const recording = z.strictObject({
   ], choice('Replace a person with as, or give a step and its number', control => 'step' in control ? 1 : undefined)).optional(),
   madeWith: z.strictObject({ 'playwright-core': name, chromium: name }).optional(),
 })
-export const Example = recording.pick({ steps: true, readings: true, checks: true, control: true })
+export const Example = recording.pick({ steps: true, readings: true, checks: true, control: true }).superRefine(checkReferences())
 export type Example = z.infer<typeof Example>
 
 // Only the runner can place a reading at the step where a visit made it. An extension can also be read before the first one.
 const savedRecording = recording.extend({ readAfter: z.record(id, z.int().nonnegative()).optional() })
 export type Recording = z.infer<typeof savedRecording>
+type Script = Omit<Recording, 'version' | 'expectation' | 'ifBroken'>
 
 type Place = { as: string, tab?: string }
-export const sameTab = (a: Place, b: Place) => a.as === b.as && (a.tab ?? 'main') === (b.tab ?? 'main')
 
 // The checks that an attempt can answer. Without the deciding step nothing is left to read of its result.
 export function checksIn({ steps, readings, checks }: Recording, control?: Control) {
@@ -238,7 +261,6 @@ export function shiftReadings({ readAfter }: Recording, from: number, by: number
   if (readAfter) return Object.fromEntries(Object.entries(readAfter).map(([key, step]) => [key, step >= from ? step + by : step]))
 }
 
-const placeholder = /\{([a-z_][\w-]*)(\.[\w.-]+)?\}/gi
 const literalButton = '{button.literal}'
 
 // Page text can contain placeholders. The prefix cannot be a binding because its only field would be .name.
@@ -361,7 +383,7 @@ export function missingSignIn(recipe: Recipe, as: string) {
 }
 
 function validateSequence(
-  recording: Recording, tell: Report, recipe?: Recipe, names = declaredNames(recording), alternative = recording.control,
+  recording: Script, tell: Report, recipe?: Recipe, names = declaredNames(recording), alternative = recording.control,
 ): Report {
   const { steps, readings, people, checks } = recording
   const told = new Set<string>()
@@ -412,6 +434,8 @@ function validateSequence(
 
   let path: Path = ['values']
   try {
+    const timing = timingProblem(steps)
+    if (timing) report(['steps', timing.index, timing.field], timing.message)
     const params = variables(recording, recipe?.startData, names, report)
     let decided = false
     let updated = false
@@ -448,7 +472,9 @@ function validateSequence(
     for (const [key, number] of Object.entries(recording.readAfter ?? {})) {
       const read = readings[key]
       const open = read && onPage(read) && !read.path && steps.slice(0, number).some(s => s.do === 'open' && sameTab(s, read))
-      if (number > steps.length || !open && !(read && 'read' in read)) {
+      if (when(steps[number])) {
+        report(['readAfter', key], 'Read only after all the timed actions have finished')
+      } else if (number > steps.length || !open && !(read && 'read' in read)) {
         report(['readAfter', key], 'Read an extension or the open page at an existing step')
       }
     }
@@ -469,6 +495,8 @@ function validateSequence(
         if (!actors.has(from)) report(path, 'Nobody acted or read as “' + from + '”')
         if (from === to) report(path, 'Choose another person')
         person(to, path)
+        const issue = timingProblem(stepsIn(recording, 'as another person'))
+        if (issue && !timing) report(path, issue.message + ' (step ' + (issue.index + 1) + ')')
       }
     } else if (control) {
       if (control.number > steps.length) {
@@ -482,7 +510,7 @@ function validateSequence(
           // Outside of this step the recording has the same mistake without its control, maybe in other words.
           if (at[0] === 'steps' && at[1] === control.number - 1) report(['control', 'step', ...at.slice(2)], message, remedy)
           else if (!told.has(JSON.stringify(at))) report(['control', 'step'], message + ' (' + at.join('.') + ')', remedy)
-        }, recipe, names, { number: control.number, step: steps[control.number - 1]! })
+        }, recipe, names.union(declaredNames(replaced)), { number: control.number, step: steps[control.number - 1]! })
       }
     }
   } catch (error) {
@@ -537,7 +565,7 @@ function validateComparison(check: Check, read: Read, path: Path, report: Report
   }
 }
 
-function validateRecording(recording: Recording, tell: Report, recipe?: Recipe, ids = new Set<string>()) {
+function validateRecording(recording: Script, tell: Report, recipe?: Recipe, ids = new Set<string>()) {
   // A mistake shared by both readings belongs to the check just once.
   const report = validateSequence(recording, tell, recipe)
   const { checks, readings } = recording
@@ -571,7 +599,7 @@ function reportTo(ctx: z.RefinementCtx): Report {
 }
 
 function checkReferences(recipe?: Recipe) {
-  return (value: Recording, ctx: z.RefinementCtx) => {
+  return (value: Script, ctx: z.RefinementCtx) => {
     if (ctx.issues.length) return
     validateRecording(value, reportTo(ctx), recipe)
   }

@@ -1,5 +1,9 @@
 import type { Recipe } from '@vostride/protocol/base'
-import { bindings, declaredNames, fieldsOf, missingSignIn, ofCommand, readInControl, type Check, type Read, type Recording, type Step } from '@vostride/protocol/cases'
+import {
+  Actions, bindings, declaredNames, fieldsOf, groups, missingSignIn, ofCommand, readInControl, sameTab, stepsIn, when,
+  type Check, type Read, type Recording, type Step,
+} from '@vostride/protocol/cases'
+import { groupKind, omittedStep, untimed } from '@vostride/protocol/timing'
 import type { Reading, StepResult, Trial } from '@vostride/protocol/worker'
 
 export const noCommands = 'This version can’t run a command yet.'
@@ -12,15 +16,14 @@ export function needsCommand({ steps, control }: Pick<Recording, 'steps' | 'cont
 export function sequence(recipe: Recipe, recording: Pick<Recording, 'steps' | 'values' | 'control'> | undefined, control: Trial['control']) {
   const alternative = recording?.control
   const substitute = control === 'as another person' && alternative && 'as' in alternative ? alternative.as : undefined
-  const replacement = control === 'with another step' && alternative && 'step' in alternative ? alternative : undefined
-  const steps = recording?.steps ?? []
-  const omission = control === 'without the deciding step'
-    ? steps.findIndex(s => 'deciding' in s && s.deciding) + 1 : 0
+  const steps = recording ? stepsIn(recording, control) : []
+  const omission = omittedStep(steps, control)
   const values = recording?.values
-  const params = bindings({
-    values, steps: replacement ? steps.with(replacement.number - 1, replacement.step) : steps,
-  }, recipe.startData, declaredNames({ values, steps }))
+  const names = declaredNames({ values, steps })
+  const params = bindings({ values, steps }, recipe.startData, recording && steps !== recording.steps
+    ? names.union(declaredNames(recording)) : names)
   const results = new Map<string, { as: string, tab: string, do: Step['do'], number: number }>()
+  const opened = new Map<string, Set<string>>()
 
   function person<T extends { as: string }>(item: T): T {
     const as = substitute && Object.hasOwn(substitute, item.as) ? substitute[item.as]! : item.as
@@ -39,12 +42,8 @@ export function sequence(recipe: Recipe, recording: Pick<Recording, 'steps' | 'v
   }
 
   return {
-    startsBefore: steps.some(s => s.do === 'update') || replacement?.step.do === 'update',
-    *actions() {
-      for (const [i, step] of steps.entries()) {
-        if (i + 1 !== omission) yield replacement?.number === i + 1 ? replacement.step : step
-      }
-    },
+    startsBefore: !!recording?.steps.some(s => s.do === 'update') || steps.some(s => s.do === 'update'),
+    actions: () => groups(steps, omission),
     number(previous: number) {
       return previous + (previous + 1 === omission ? 2 : 1)
     },
@@ -63,10 +62,26 @@ export function sequence(recipe: Recipe, recording: Pick<Recording, 'steps' | 'v
       }
       return step
     },
+    group(inputs: Step[]) {
+      const parsed = Actions.safeParse(inputs)
+      if (!parsed.success) throw new ReferenceError(parsed.error.issues[0]!.message)
+      const kind = groupKind(parsed.data)
+      if (!kind || !parsed.data.slice(1).every(when)) throw new ReferenceError('Give one complete group of timed actions')
+      const actions = parsed.data.map(input => this.step(untimed(input)))
+      const first = actions[0]!
+      for (const action of actions) {
+        if (!('as' in action) || action.do === 'open') continue
+        const tab = action.tab ?? 'main'
+        if (action.do === 'request' && tab === 'main' || first.do === 'open' && sameTab(first, action)) continue
+        if (!opened.get(action.as)?.has(tab)) throw new ReferenceError('Open tab “' + tab + '” as ' + action.as + ' first')
+      }
+      return { kind, actions }
+    },
     record(action: Exclude<Step, { do: 'run' }>, result: StepResult, number: number) {
       if (result.outcome !== 'done') return
       if (result.made && !(action.do === 'click' && action.makes)) throw new Error('Unexpected creation')
       params.record(action, result)
+      if (action.do === 'open') opened.getOrInsertComputed(action.as, () => new Set()).add(action.tab ?? 'main')
       if ('result' in action && action.result) {
         results.set(action.result, { as: action.as, tab: action.tab ?? 'main', do: action.do, number })
       }
