@@ -9,7 +9,7 @@ export function isWrite(method: string) {
 }
 
 type Held = { requestId: string, status: number, drained?: PromiseWithResolvers<void> }
-export type Exchange = { status?: number, failed?: 'aborted' | 'lost', held?: Held, pollInterval?: AbortSignal }
+export type Exchange = { status?: number, failed?: 'aborted' | 'lost', held?: Held, retry?: boolean, pollInterval?: AbortSignal }
 
 function traffic() {
   return {
@@ -33,6 +33,14 @@ export function activity(page: Page, session: CDPSession, javaScript: boolean, s
   const held = new Map<string, Held>()
 
   const owner = (request: Request) => [first, current].find(step => step?.requests.has(request))
+  // Parts of the page can ask at once, and each can ask again after its answer, such as once a sign-in is renewed.
+  // Holding replies makes even a poll ask many times before its first answer, so nothing tells it from such parts.
+  function retrying(step: Traffic, url: string) {
+    if (first) return false
+    const same = step.requests.entries().filter(([r]) => r.method() === 'GET' && r.url() === url).toArray()
+    const answered = same.filter(([r, { status, retry }]) => status && !retry && !r.isNavigationRequest() && !r.redirectedTo())
+    return answered.length > same.filter(([, { retry }]) => retry).length
+  }
   function polling(step: Traffic, url: string) {
     const same = (request: Request) => request.method() === 'GET' && request.url() === url
     // Two parts of the page can ask at once. A later GET suggests a poll only while the
@@ -62,7 +70,8 @@ export function activity(page: Page, session: CDPSession, javaScript: boolean, s
     if (step) {
       const exchange: Exchange = {}
       if (method === 'GET' && !step.repeating.has(url)) {
-        if (polling(step, url)) step.repeating.add(url)
+        exchange.retry = retrying(step, url)
+        if (!exchange.retry && polling(step, url)) step.repeating.add(url)
         // Holding replies can make unrelated requests overlap for any length of time.
         else if (!first) exchange.pollInterval = AbortSignal.timeout(250)
       }

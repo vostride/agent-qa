@@ -812,6 +812,35 @@ test('a slow poll neither passes for a search nor keeps the page from settling',
   expect(await page.locator('p').textContent()).toBe('rainwind')
 })
 
+test('a poll that overlaps itself does not keep a step waiting while replies are held', async () => {
+  let polls = 0
+  await using app = await site(`
+    <button>Fern</button><p></p>
+    <script>
+      const check = () => fetch('/pulse')
+      document.onclick = async () => {
+        check()
+        setInterval(check, 100)
+        const reply = await fetch('/Fern')
+        document.querySelector('p').textContent = await reply.text()
+      }
+    </script>`, async (path, response) => {
+    // Several polls wait for the first answer. After three answers the rest stay open.
+    if (path === '/pulse' && ++polls > 3) return
+    if (path === '/pulse' && polls === 1) await setTimeout(500)
+    response.end(path.slice(1))
+  })
+  await using client = await person(browser, { ...app.settings, signal: AbortSignal.timeout(15_000) })
+  await client.open('/')
+  const { late, page } = await tabFor(client)
+  late.hold()
+  await done(client, button('Fern'))
+  expect(polls).toBe(4)
+  expect(late.pass()).toBe(true)
+  expect((await late.arrive()).timing).toBe('late')
+  expect(await page.locator('p').textContent()).toBe('Fern')
+})
+
 test('a request given up at once is not mistaken for the next one at the same address', async () => {
   const names = ['Ash', 'Elm', 'Fir', 'Yew', 'Lime']
   await using app = await site(`

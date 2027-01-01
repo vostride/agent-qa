@@ -241,6 +241,37 @@ test('a click waits for both parts of a page that fetch the same list at once', 
   expect(reads).toBe(2)
 })
 
+test('a click waits for the list when both parts of a page have to renew their sign-in first', async () => {
+  let reads = 0
+  await using app = await site(async (path, response, request) => {
+    if (path === '/') {
+      response.end(`<button onclick="show()">Departures</button><p></p><ul></ul><script>
+        async function trains() {
+          const reply = await fetch('/trains')
+          if (reply.status !== 401) return reply.json()
+          await fetch('/renew', { method: 'POST' })
+          return (await fetch('/trains', { headers: { Authorization: 'renewed' } })).json()
+        }
+        function show() {
+          trains().then(names => document.querySelector('p').textContent = names.length + ' trains')
+          trains().then(names => document.querySelector('ul').innerHTML =
+            names.map(name => '<li><button>Board ' + name + '</button></li>').join(''))
+        }
+      </script>`)
+    } else if (path === '/trains') {
+      reads++
+      await setTimeout(request.headers.authorization ? 1200 : 300)
+      response.writeHead(request.headers.authorization ? 200 : 401).end('["Cedar","Pine"]')
+    } else response.end()
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const { view } = await done(client, { ...button, name: 'Departures' })
+  expect(view.lines).toContain('2 trains')
+  await done(client, { ...button, name: 'Board Pine' })
+  expect(reads).toBe(4)
+})
+
 test('a page can keep polling at intervals before the first reply arrives', async () => {
   let polls = 0
   await using app = await site((path, response) => {
