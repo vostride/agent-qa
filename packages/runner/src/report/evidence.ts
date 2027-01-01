@@ -1,13 +1,14 @@
 import { isDeepStrictEqual } from 'node:util'
 import { compare, compareCheck, filledIn, parse } from '@vostride/answers/compare'
 import { violationTitle } from '@vostride/answers/verdict'
-import { onPage, readingKeys, type Check } from '@vostride/protocol/cases'
+import { onPage, readingKeys, when, type Check } from '@vostride/protocol/cases'
 import {
   citedFailure, type Accessibility, type Case, type Failure, type Observation, type Reading, type Run,
   type SavedExpectation, type SavedSource, type Scan, type Trace,
 } from '@vostride/protocol/facts'
 import { originalsFor, readingsFor } from '@vostride/protocol/measurements'
-import { steps } from './steps.ts'
+import { releaseOrder } from '@vostride/protocol/timing'
+import { steps, timings } from './steps.ts'
 
 export type Detail = [string, string | string[]]
 export type Proof = { trace: Trace, reading?: Reading, pair?: Map<string, Reading>, failure?: Failure, look?: Observation }
@@ -169,6 +170,32 @@ export function evidence(run: Run) {
   const warnings = groups.values().map(accessibility).toArray()
   const errors = (run.errors ?? []).map(item => accessibility([finding(item)]))
 
+  function recordingOf(item: Case, trial?: Proof) {
+    // A crash reported separately from a wrong value keeps its check in the history.
+    const id = item.check ?? item.previous?.check ?? trial?.reading?.check ?? trial?.trace.check
+    return id ? checks.get(id)?.recording : run.recordings.find(r => r.expectation === item.expectation)
+  }
+
+  function passingTiming(items: Case[]) {
+    const notes = new Set<string>()
+    let five = false
+    for (const item of items) {
+      const recording = recordingOf(item, proofs.get(item.restsOn[0]!))
+      if (!recording || !recording.steps.some(when)) continue
+      if (item.tried === 5 && recording.steps.some(s => when(s) === 'at the same moment')) five = true
+      for (const id of item.restsOn) {
+        const trace = proofs.get(id)!.trace
+        if (trace.purpose !== 'first' && trace.purpose !== 'again') continue
+        const note = timings(recording, trace, true)
+        if (note) notes.add(note)
+      }
+    }
+    const lines = [...notes].map((note, i) => notes.size === 1 ? note :
+      (i ? 'In another, ' : 'In one try, ') + note[0]!.toLowerCase() + note.slice(1))
+    if (five) lines.push('Tried five times.')
+    return lines.join(' ')
+  }
+
   function details(item: Case, promise: SavedExpectation): Detail[] {
     if (item.answer === 'works' && !item.previous) return []
     const cited = item.restsOn.map(id => proofs.get(id)!)
@@ -187,12 +214,18 @@ export function evidence(run: Run) {
       return compareCheck(check, pair, before).result === 'fail'
     }
     const citedTrial = citedFailure(run, item)
-    const timed = citedTrial?.trace.steps.some(s => s.timing || s.missed) && proofs.get(citedTrial.id)
-    const trial = timed || candidates.find(({ trace }) => trace.id === pictured) || candidates.find(failed) || candidates[0]
+    const recording = recordingOf(item, candidates[0])
+    const timed = recording?.steps.some(when)
+    // A missed release or a check that depends on the winner has no comparable result to show.
+    if (timed && item.answer === 'could not check' && !item.failed &&
+      (item.reason === 'no way to try it' || item.reason === 'does not fit' && item.tried === undefined)) return []
+    const order = item.answer === 'works' && item.previous?.order
+    const trial = (timed && citedTrial && proofs.get(citedTrial.id)) ||
+      (order && candidates.find(p => releaseOrder(p.trace) === order)) ||
+      candidates.find(({ trace }) => trace.id === pictured) || candidates.find(failed) || candidates[0]
     const { trace, failure, reading } = trial ?? {}
     const id = item.check ?? reading?.check ?? trace?.check
     const before = original(id)
-    const recording = run.recordings.find(r => r.expectation === item.expectation && (!id || r.checks.some(c => c.id === id)))
     const asked = id ? checks.get(id)?.check : undefined
     const check = asked && filledIn(asked, reading?.expected)
     const read = recording && check && recording.readings[check.reading]
@@ -235,7 +268,11 @@ export function evidence(run: Run) {
       lines.push(['Steps', steps(recording, trace, keys, failure?.step)])
     }
     if (item.tried) lines.push(['Seen', `${item.failed} of ${item.tried} times`])
-    const old = new Set(baseline.flatMap(result))
+    const old = new Set(baseline.flatMap(proof => {
+      const timing = recording && timings(recording, proof.trace)
+      const values = result(proof)
+      return timing ? [timing + ' ' + values.join(' ')] : values
+    }))
     if (!old.size) {
       // The old build lacks what the change adds, so its attempt ended without a reading.
       const attempts = run.attempts.filter(t => t.purpose === 'before' && t.expectation === item.expectation &&
@@ -253,5 +290,5 @@ export function evidence(run: Run) {
     return [...lines, ...comparison]
   }
 
-  return { warnings, errors, details, proofs }
+  return { warnings, errors, details, proofs, passingTiming }
 }

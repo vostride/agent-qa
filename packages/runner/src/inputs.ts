@@ -55,7 +55,7 @@ export function publicStep(step: Step, result?: StepResult, environment: Record<
   if (step.do !== 'request' || step.body === undefined) return step
   const body = JSON.stringify(step.body, (key, value: unknown) => {
     if (typeof value === 'string' && reference(value, values)) return value
-    if (sensitive(key) || !key && typeof value === 'string') return hidden
+    if (sensitive(key) || /^(?:set-)?cookie$/i.test(key) || !key && typeof value === 'string') return hidden
     return typeof value === 'string' ? redact(value, environment) : value
   })
   return { ...step, body: JSON.parse(body) }

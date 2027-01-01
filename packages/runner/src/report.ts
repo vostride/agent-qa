@@ -114,11 +114,11 @@ function outstanding(title: string, pending: Extract<Case, { answer: 'could not 
 }
 
 export function render(run: Run) {
-  const { warnings: findings, errors, details, proofs } = evidence(run)
+  const { warnings: findings, errors, details, proofs, passingTiming } = evidence(run)
   const promises = new Map(run.expectations.map(e => [e.id, e]))
   const broken: Entry[] = []
   const open: Entry[] = []
-  const works: Entry[] = []
+  const successes = new Map<string, Case[]>()
   if (run.startup?.answer === 'broken') broken.push(...whatStarted(run))
   const cases = Map.groupBy(run.cases, item => item.expectation)
   const gaps = Map.groupBy(run.gaps, gap => gap.expectation)
@@ -130,8 +130,7 @@ export function render(run: Run) {
     const missing = gaps.get(promise.id) ?? []
     const bugs = results.filter(item => item.answer === 'broken')
     const pending = results.filter(item => item.answer === 'could not check')
-    const passed = results.filter(item => item.answer === 'works')
-    const comparisons = passed.flatMap(item => details(item, promise))
+    const passing = results.filter(item => item.answer === 'works')
     for (const bug of bugs) broken.push(...entry('broken', bug.title, details(bug, promise)))
     if (missing.length || pending.length) {
       // When one extension stops the attempt, every unfinished check points to the same error.
@@ -140,14 +139,25 @@ export function render(run: Run) {
         return proof?.failure?.kind === 'extension' || proof?.trace.stop?.cause === 'extension'
       }) ?? item)
       const lines = groups.values().flatMap(([item]) => details(item!, promise)).toArray()
+      const comparisons = passing.flatMap(item => details(item, promise))
+      const timing = passingTiming(passing)
+      if (timing) comparisons.push(['Passed', timing])
       open.push(...entry('could not check', promise.says, [...lines, ...outstanding(promise.says, pending, missing, lines), ...comparisons]))
-    } else if (passed.length && !bugs.length) {
+    } else if (passing.length && !bugs.length) {
       // The same words can hold for several people and places.
-      const same = works.find(w => w.title === promise.says)
-      if (same) same.lines.push(...comparisons)
-      else works.push(...entry('works', promise.says, comparisons))
+      successes.getOrInsert(promise.says, []).push(...passing)
     }
   }
+  const works = successes.entries().flatMap(([title, items]) => {
+    const comparisons = items.flatMap(item => details(item, promises.get(item.expectation)!))
+    const timing = passingTiming(items)
+    if (timing) {
+      const last = comparisons.at(-1)
+      if (last) last[1] += '. ' + timing
+      else title += (/[.!?]$/.test(title) ? ' ' : '. ') + timing
+    }
+    return entry('works', title, comparisons)
+  }).toArray()
   for (const { title, lines } of errors) broken.push(...entry('broken', title, lines))
   const warnings = findings.flatMap(({ title, lines }) => entry('warning', title, lines))
   const questions = run.questions.flatMap(({ expectation, question }) => {

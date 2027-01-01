@@ -1,5 +1,6 @@
-import { bindings, ofCommand, ofExtension, type Read, type Recording, type Step } from '@vostride/protocol/cases'
-import type { Trace } from '@vostride/protocol/facts'
+import { bindings, groups, needsTiming, ofCommand, ofExtension, when, type Read, type Recording, type Step } from '@vostride/protocol/cases'
+import type { PlayedStep, Trace } from '@vostride/protocol/facts'
+import { groupKind } from '@vostride/protocol/timing'
 import { publicInputs, publicStep } from '../inputs.ts'
 import { literal } from '../plain.ts'
 
@@ -56,6 +57,40 @@ function action(step: Step, path?: string) {
   }
 }
 
+function outcome(steps: Step[], { timing, number }: PlayedStep) {
+  const step = steps[number - (timing === 'forward' ? 2 : 1)]
+  if (!step || !('as' in step)) return
+  switch (timing) {
+    case 'forward':
+    case 'reverse': return step.as + '’s request went first.'
+    case 'one request': return 'Only one request went out before the first answer.'
+    case 'two requests': return 'Two requests went out together.'
+    case 'late': return when(steps[number - 2]) ? 'The answer arrived after the later actions.' : 'The answer arrived after the next action.'
+    case 'cancelled': return 'The page cancelled the request.'
+    case 'waited': return `No answer could come late. The page made ${step.as} wait, loaded again or sent no request.`
+  }
+}
+
+// A crash can end an attempt before its timing is known, so the case says how the people act.
+function during(line: string, index: number, group: Step[], timing: PlayedStep['timing']) {
+  if (!index || timing === 'waited') return line
+  const kind = groupKind(group)
+  if (kind !== 'late answer') return 'At the same moment ' + line + (kind === 'double click' ? ' again' : '')
+  if (index > 1) return 'Then ' + line
+  return (timing === 'cancelled' ? 'While the answer is pending, ' : 'Before the answer arrives, ') + line
+}
+
+export function timings(recording: Recording, attempt: Trace, passing = false) {
+  const lines = new Set<string>()
+  for (const step of attempt.steps) {
+    if (!step.timing || !needsTiming(recording.steps, step.number)) continue
+    if (passing && (step.timing === 'forward' || step.timing === 'reverse')) continue
+    const line = outcome(recording.steps, step)
+    if (line) lines.add(line)
+  }
+  return [...lines].join(' ')
+}
+
 export function steps(recording: Recording, attempt: Trace, keys: string[], through?: number) {
   // The run keeps the names of seed values. The actual destination and newly made keys belong to this attempt.
   const seeds = Object.fromEntries(Object.entries(recording.values ?? {}).map(([key, value]) => [value.startData, '{' + key + '}']))
@@ -74,14 +109,25 @@ export function steps(recording: Recording, attempt: Trace, keys: string[], thro
     }
   }
   readAt(0)
-  for (const { number, result } of attempt.steps) {
-    if (through && number > through) break
-    const step = values.step(recording.steps[number - 1]!)
-    const dialog = result.dialog ? ` and ${result.dialog.answer === 'accept' ? 'accepts' : 'dismisses'} the dialog` : ''
-    const name = 'result' in step && step.result ? ` (result ${quote(step.result)})` : ''
-    lines.push(action(publicStep(step, result, {}, recording.values), result.after?.path) + dialog + name)
-    values.record(step, result)
-    readAt(number)
+  // A failure on the first action can still involve the rest of its group.
+  let offset = 0
+  for (const group of groups(recording.steps)) {
+    if (offset >= attempt.steps.length || through && offset >= through) break
+    const played = attempt.steps.slice(offset, offset + group.length)
+    offset += group.length
+    const timing = played.at(-1)?.timing
+    for (const [index, current] of played.entries()) {
+      const { number, result } = current
+      const step = values.step(group[index]!)
+      const dialog = result.dialog ? ` and ${result.dialog.answer === 'accept' ? 'accepts' : 'dismisses'} the dialog` : ''
+      const name = 'result' in step && step.result ? ` (result ${quote(step.result)})` : ''
+      const line = action(publicStep(step, result, {}, recording.values), result.after?.path)
+      const note = current.timing && timing !== 'late' && outcome(recording.steps, current)
+      lines.push(during(line, index, group, timing) + dialog + name + (note ? '. ' + note : ''))
+      if (current.timing === 'late') lines.push('Only now the answer arrives')
+      values.record(step, result)
+      readAt(number)
+    }
   }
   if (attempt.steps.length === recording.steps.length && attempt.steps.every(s => s.result.outcome === 'done')) readAt()
   for (const [key, value] of Object.entries(recording.values ?? {})) {
