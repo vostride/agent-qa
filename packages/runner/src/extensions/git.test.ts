@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { chmod, mkdir, mkdtempDisposable, readdir, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtempDisposable, readdir, realpath, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, onTestFinished, test, vi } from 'vitest'
@@ -57,6 +57,63 @@ test('a second worktree shares the key, a separate project beside it does not', 
   vi.stubEnv('HOME', join(other, 'pages'))
   await expect(saveKey({ ...request, value })).rejects.toThrow('outside the project')
   expect(await readdir(join(other, 'pages'))).toEqual(['book.txt'])
+})
+
+test('a folder that only points to a repository gets neither its project nor its key', async () => {
+  await using made = await repository()
+  const { app, path, git } = made
+  const other = join(path, 'other')
+  git('worktree', 'add', '-q', '-b', 'edits', other)
+  git('config', 'extensions.worktreeConfig', 'true')
+  const store = join(app, '.git')
+  const project = await projectOf(app)
+  expect(project).toBe(store)
+  const request = { extension: 'books', key: 'bot', origin: 'https://books.example' }
+  await saveKey({ ...request, project, value: crypto.randomUUID() })
+
+  const claims: Record<string, (folder: string) => Promise<void>> = {
+    'a file': folder => writeFile(join(folder, '.git'), `gitdir: ${store}\n`),
+    'the file of a worktree': folder => writeFile(join(folder, '.git'), `gitdir: ${join(store, 'worktrees/other')}\n`),
+    'a link': folder => symlink(store, join(folder, '.git')),
+    'a folder that shares the rest': async folder => {
+      await mkdir(join(folder, '.git'))
+      await writeFile(join(folder, '.git/HEAD'), 'ref: refs/heads/main\n')
+      await writeFile(join(folder, '.git/commondir'), store)
+    },
+    'settings with another checkout': async folder => {
+      await writeFile(join(folder, '.git'), 'gitdir: ./hidden\n')
+      await mkdir(join(folder, 'hidden'))
+      await writeFile(join(folder, 'hidden/HEAD'), 'ref: refs/heads/main\n')
+      await writeFile(join(folder, 'hidden/commondir'), store)
+      await writeFile(join(folder, 'hidden/config.worktree'), `[core]\nworktree = ${app}\n`)
+    },
+  }
+  for (const [name, claim] of Object.entries(claims)) {
+    const folder = join(path, name)
+    await mkdir(folder)
+    await claim(folder)
+    expect(git('-C', folder, 'rev-parse', '--path-format=absolute', '--git-common-dir'), name).toBe(store)
+    expect(await projectOf(folder), name).toBe(folder)
+    expect(await readKey({ ...request, project: await projectOf(folder) }), name).toHaveProperty('problem')
+  }
+
+  // Git itself needs a repair after somebody has moved a worktree by hand.
+  const moved = join(path, 'moved')
+  await rename(other, moved)
+  expect(await projectOf(moved)).toBe(moved)
+  git('-C', moved, 'worktree', 'repair')
+  expect(await projectOf(moved)).toBe(project)
+
+  // It still finds one whose folder above has a new name, as long as the old path leads there.
+  await mkdir(join(path, 'code'))
+  git('worktree', 'add', '-q', '-b', 'third', join(path, 'code', 'third'))
+  await rename(join(path, 'code'), join(path, 'work'))
+  expect(await projectOf(join(path, 'work', 'third'))).toBe(join(path, 'work', 'third'))
+  await symlink(join(path, 'work'), join(path, 'code'))
+  expect(await projectOf(join(path, 'work', 'third'))).toBe(project)
+
+  git('-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', app, 'shelf')
+  expect(await projectOf(join(app, 'shelf', 'pages'))).toBe(join(store, 'modules/shelf'))
 })
 
 test('outside Git the real folder names the project and no branch is guessed', async () => {
@@ -179,10 +236,17 @@ test('a detached checkout only uses the CI branch for this commit', async () => 
   git('switch', '-q', '--detach')
   expect(await revision(app)).toEqual({ main: false, commit })
   vi.stubEnv('CI_COMMIT_BRANCH', 'main')
+  expect(await revision(app)).toEqual({ main: false, commit })
   vi.stubEnv('CI_COMMIT_SHA', commit)
   expect(await revision(app)).toEqual({ main: true, branch: 'main', commit })
   vi.stubEnv('CI_COMMIT_SHA', '1'.repeat(commit.length))
   expect(await revision(app)).toEqual({ main: false, commit })
+})
+
+test('a pull request checked out on main cannot satisfy a report condition for main', async () => {
+  await using made = await repository()
+  vi.stubEnv('CHANGE_ID', '7')
+  expect(await revision(made.app)).toEqual({ main: false, commit: made.commit })
 })
 
 test('a submodule needs its recorded commit and a clean checkout of its own', async () => {

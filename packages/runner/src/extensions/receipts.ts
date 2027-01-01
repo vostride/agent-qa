@@ -2,7 +2,7 @@ import { hash } from 'node:crypto'
 import { lstat, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync, type SQLTagStore } from 'node:sqlite'
-import { privateHome } from './keys.ts'
+import { privateHome } from './private.ts'
 
 const schema = `
   CREATE TABLE IF NOT EXISTS bug (

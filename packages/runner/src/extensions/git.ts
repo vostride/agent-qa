@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtempDisposable, readdir, realpath, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtempDisposable, readdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -28,9 +28,29 @@ async function git(folder: string, args: string[], env: NodeJS.ProcessEnv = envi
   }
 }
 
+async function knows(common: string, checkout: string) {
+  const worktrees = await git(common, ['worktree', 'list', '--porcelain'])
+  const submodule = await git(common, ['rev-parse', '--show-toplevel']) // which that list leaves out
+  for (const line of [...worktrees?.split('\n') ?? [], 'worktree ' + submodule]) {
+    if (!line.startsWith('worktree /')) continue
+    try {
+      // Git keeps an old path that still leads there. A Mac also takes Code and code for the same folder.
+      if (await realpath(line.slice('worktree '.length)) === checkout) return true
+    } catch {
+      // Somebody has deleted this worktree.
+    }
+  }
+  return false
+}
+
+// The Git folder that all worktrees of a repository share, and outside Git the folder itself.
 export async function projectOf(folder: string) {
-  const common = await git(folder, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
-  return await realpath(common || folder)
+  const own = await realpath(folder)
+  const paths = await git(folder, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'])
+  const [common, top, extra] = paths?.split('\n') ?? []
+  if (!common || !top || extra !== undefined || !(own + '/').startsWith(top + '/')) return own
+  // Any folder can name this repository in a .git file. So ask the repository whether it knows the folder too.
+  return await knows(common, top) ? await realpath(common) : own
 }
 
 async function cleanCommit(folder: string, nested = false): Promise<string | undefined> {
@@ -84,13 +104,43 @@ async function secondParent(folder: string, commit: string) {
   return parents?.length === 2 ? parents[1]![1] : undefined
 }
 
+const pullRef = /^refs\/pull\/\d+\/(head|merge)$/
+const ownEvents = new Set(['push', 'schedule', 'workflow_dispatch', 'repository_dispatch', 'merge_group', 'release'])
+// CIRCLE_PULL_REQUEST, BITBUCKET_PR_ID or CHANGE_ID of Jenkins, among others. Any job may hold VOSTRIDE_PR_COMMENT__TOKEN,
+// the key of an extension, and a push with the GitLab plugin of Jenkins holds gitlabMergeRequestLastCommit.
+const otherPulls = /^(?!VOSTRIDE_)(?:\w*(?:PULL_?REQUEST|_PR[_=])|CI_MERGE_REQUEST|CHANGE_ID=|gitlabMergeRequestIid=|ghprbPullId=|PULL_NUMBER=|CODEBUILD_WEBHOOK_TRIGGER=pr\/)/i
+
+// A pull request has no branch for reporting. Only the CI event can tell whether both sides belong to this repository.
+export async function pullRequest() {
+  const { env } = process
+  const event = env.GITHUB_EVENT_NAME
+  if (event) {
+    if (ownEvents.has(event)) return
+    const variable = 'GITHUB_EVENT_NAME'
+    try {
+      const { pull_request: pull, workflow_run: run, repository } = JSON.parse(await readFile(env.GITHUB_EVENT_PATH!, 'utf8'))
+      if (run && ownEvents.has(run.event)) return
+      const [head, base] = run ? [run.event === 'pull_request' && run.head_repository, repository] : [pull.head.repo, pull.base.repo]
+      if (head.full_name && head.full_name === base.full_name) return { variable, sameRepository: true }
+    } catch {}
+    return { variable, sameRepository: false }
+  }
+  if (pullRef.test(env.GITHUB_REF ?? '')) return { variable: 'GITHUB_REF', sameRepository: false }
+  if (env.GITHUB_HEAD_REF) return { variable: 'GITHUB_HEAD_REF', sameRepository: false }
+  const variable = env.CI_PIPELINE_SOURCE === 'merge_request_event' ? 'CI_PIPELINE_SOURCE'
+    : Object.entries(env).find(([name, value]) => !/^(?:false)?$/i.test(value!) && otherPulls.test(`${name}=${value}`))?.[0]
+  if (!variable) return
+  const { CI_MERGE_REQUEST_SOURCE_PROJECT_ID: head, CI_MERGE_REQUEST_PROJECT_ID: base } = env
+  return { variable, sameRepository: !!head && head === base }
+}
+
 export async function revision(folder: string): Promise<Revision> {
   const commit = await cleanCommit(folder)
   if (!commit) return { main: false }
 
   const current = await git(folder, ['symbolic-ref', '--quiet', 'HEAD'])
   const env = process.env
-  const pull = /^refs\/pull\/\d+\/(head|merge)$/.exec(env.GITHUB_REF ?? '')
+  const pull = pullRef.exec(env.GITHUB_REF ?? '')
   const trial = !current && await git(folder, [
     'for-each-ref', '--points-at', commit, '--format=%(refname)', 'refs/pull/*/merge', 'refs/remotes/pull/*/merge',
   ])
@@ -98,17 +148,14 @@ export async function revision(folder: string): Promise<Revision> {
     const head = await secondParent(folder, commit)
     return head ? { main: false, commit: head } : { main: false }
   }
-  if (pull || env.GITHUB_HEAD_REF || env.GITHUB_EVENT_NAME?.startsWith('pull_request')) {
+  if (await pullRequest()) {
     if (env.GITHUB_EVENT_NAME === 'pull_request_target' && commit === env.GITHUB_SHA) return { main: false }
-    return { main: false, commit }
-  }
-  if (env.CI_MERGE_REQUEST_IID || env.CI_PIPELINE_SOURCE === 'merge_request_event') {
     const head = env.CI_MERGE_REQUEST_SOURCE_BRANCH_SHA
     if (head && head !== commit) return head === await secondParent(folder, commit) ? { main: false, commit: head } : { main: false }
     return { main: false, commit }
   }
 
-  const ci = !env.CI_COMMIT_SHA || env.CI_COMMIT_SHA === commit ? env.CI_COMMIT_BRANCH : undefined
+  const ci = env.CI_COMMIT_SHA === commit ? env.CI_COMMIT_BRANCH : undefined
   const branch = current?.startsWith('refs/heads/') ? current.slice('refs/heads/'.length) : ci
   if (!branch) return { main: false, commit }
   const origin = await git(folder, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'])

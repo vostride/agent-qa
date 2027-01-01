@@ -170,7 +170,7 @@ test('a CI key, missing approval and a changed destination all withhold calls, i
   const waiting = await made.run(check(), { trackers: [moved, other] })
   expect(waiting.pending).toEqual([])
   expect(waiting.problems).toHaveLength(2)
-  expect(waiting.problems[1]?.problem).toContain('A key from CI cannot open or close tickets.')
+  expect(waiting.problems[1]?.problem).toContain('No key')
   await made.approve(moved)
   const blocked = await made.run(check(), { trackers: [moved] })
   expect(blocked.pending).toEqual([])

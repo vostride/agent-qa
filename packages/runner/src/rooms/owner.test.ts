@@ -20,7 +20,10 @@ test('Docker, tar and Git get no keys from the runner’s environment', async ()
     await writeFile(join(files.path, name), `#!/bin/sh
 if [ -n "$VOSTRIDE_BOOKS__BOT$VOSTRIDE_OTHER" ]; then exit 23; fi
 case "${name}" in
-  git) dirname "$0";;
+  git) case "$*" in
+    *' worktree list '*) echo "worktree $(dirname "$0")";;
+    *) dirname "$0"; dirname "$0";;
+  esac;;
   tar) echo archive;;
   docker) if [ "$1" = cp ]; then cat >/dev/null; else echo yes; fi;;
 esac`, { mode: 0o700 })
