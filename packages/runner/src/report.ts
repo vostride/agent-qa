@@ -1,4 +1,4 @@
-import { styleText } from 'node:util'
+import { isDeepStrictEqual, styleText } from 'node:util'
 import type { Answer, Stop } from '@vostride/protocol/base'
 import type { Case, Gap, Progress, Run } from '@vostride/protocol/facts'
 import { literal, visibleSpaces } from './plain.ts'
@@ -46,6 +46,9 @@ type Entry = { answer: Label, label: string, title: string, lines: Detail[] }
 function entry(answer: Exclude<Label, 'nothing to check'>, title: string, lines: Detail[] = []): Entry[] {
   return [{ answer, label: answer === 'could not check' ? 'open' : answer, title, lines }]
 }
+
+// Several checks of a promise can have the same to say.
+const unique = (lines: Detail[]) => lines.filter((line, i) => lines.findIndex(l => isDeepStrictEqual(l, line)) === i)
 
 const split = (text: string) => text.split(/\r?\n/)
 
@@ -125,7 +128,9 @@ export function render(run: Run) {
   const successes = new Map<string, Case[]>()
   if (run.startup?.answer === 'broken') broken.push(...whatStarted(run))
   const cases = Map.groupBy(run.cases, item => item.expectation)
-  const failed = new Set(run.cases.filter(item => item.answer === 'broken').map(item => promises.get(item.expectation)!.says))
+  // A sentence that fails for one input holds only for the others, also if the old build fails in the same way.
+  const failed = new Set([...run.cases.filter(item => item.answer === 'broken'), ...run.oldBugs, ...run.questions]
+    .map(item => promises.get(item.expectation)!.says))
   const gaps = Map.groupBy(run.gaps, gap => gap.expectation)
   for (const gap of gaps.get(undefined) ?? []) {
     open.push(...entry('could not check', gapTitle(gap), [['Missing', gap.details], ['You can', gap.remedy]]))
@@ -144,7 +149,8 @@ export function render(run: Run) {
         return proof?.failure?.kind === 'extension' || proof?.trace.stop?.cause === 'extension'
       }) ?? item)
       const lines = groups.values().flatMap(([item]) => details(item!, promise)).toArray()
-      const comparisons = passing.flatMap(item => details(item, promise))
+      // What passes here matters only for a repair, because the promise itself is still open.
+      const comparisons = unique(passing.filter(item => item.previous).flatMap(item => details(item, promise)))
       const timing = passingTiming(passing)
       if (timing) comparisons.push(['Passed', timing])
       open.push(...entry('could not check', promise.says, [...lines, ...outstanding(promise.says, pending, missing, lines), ...comparisons]))
@@ -157,7 +163,12 @@ export function render(run: Run) {
     }
   }
   const works = successes.entries().flatMap(([title, items]) => {
-    const comparisons = items.flatMap(item => details(item, promises.get(item.expectation)!))
+    const comparisons = unique(items.flatMap(item => details(item, promises.get(item.expectation)!)))
+    const unproved = items.filter(item => item.control === 'on an empty reading').length
+    if (unproved) {
+      const which = unproved === items.length ? 'this check' : `${unproved} of these ${items.length} checks`
+      comparisons.push(['', `This works, and nobody has seen ${which} fail.`])
+    }
     const timing = passingTiming(items)
     if (timing) {
       const last = comparisons.at(-1)

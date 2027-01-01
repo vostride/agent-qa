@@ -117,15 +117,25 @@ function observed({ reading, pair, failure, look, trace, command }: Proof, check
   return trace.stop?.lastLines.length ? trace.stop.lastLines : ['The build did not start.']
 }
 
+function refusedWith({ steps }: Trace, number: number) {
+  const result = steps.find(s => s.number === number)?.result
+  if (result?.outcome !== 'done') return
+  const status = result.status ?? result.after?.status
+  if (status && status >= 400 && status < 500) return status
+  if (result.form?.outcome !== 'refused' && !isFormRefusal(result.after)) return
+  // A page that sends its form with fetch stays open when the app refuses it.
+  return result.after?.notLoaded?.flatMap(f => f.kind === 'refused' ? f.status : [])[0] ?? true
+}
+
 // After a refused action the value can still be the one from before the action.
 // A check of the refusal itself, such as a 409 for the second reservation, can still hold.
-function refused({ reading, pair, trace }: Proof, recording?: Recording, check?: Check) {
+// If the new build refuses the step in the same way, what each of them shows after it can be compared.
+function refused({ reading, pair, trace }: Proof, trial?: Trace, recording?: Recording, check?: Check) {
   if (!reading || !recording || !check) return
   const reads = pair ?? new Map([[check.reading, reading]])
-  for (const { number, result } of trace.steps) {
-    if (result.outcome !== 'done') continue
-    const status = result.status ?? result.after?.status
-    if (result.form?.outcome !== 'refused' && !isFormRefusal(result.after) && !(status && status >= 400 && status < 500)) continue
+  for (const { number } of trace.steps) {
+    const status = refusedWith(trace, number)
+    if (!status || (trial && refusedWith(trial, number) === status)) continue
     if (reads.entries().every(([key, value]) => (recording.readAfter?.[key] ?? value.step ?? Infinity) < number)) continue
     const checked = reads.entries().some(([key, value]) => {
       const read = recording.readings[key]!
@@ -135,7 +145,7 @@ function refused({ reading, pair, trace }: Proof, recording?: Recording, check?:
           'as' in step && sameTab(step, read) && step.do !== 'wait' && step.do !== 'request')
       return reply && compare(check, value).result === 'pass'
     })
-    if (!checked) return `Refused step ${number}` + (status && status >= 400 ? ` (HTTP ${status}).` : '.')
+    if (!checked) return `Refused step ${number}` + (status === true ? '.' : ` (HTTP ${status}).`)
   }
 }
 
@@ -309,7 +319,7 @@ export function evidence(run: Run) {
     else if (check && (promise.basis === 'skill' || promise.basis === 'rule')) {
       const results = new Set(run.readings.filter(r => r.check === check.id && r.attempt.purpose === 'before').flatMap(r => {
         const proof = proofs.get(r.id)!
-        return refused(proof, recording, check) ?? observed(proof, check, false)
+        return refused(proof, trial.trace, recording, check) ?? observed(proof, check, false)
       }))
       if (results.size) lines.push(['Old build', [...results], 'value'])
     }
@@ -390,7 +400,6 @@ export function evidence(run: Run) {
         `The saved case used the extension ${name}, which is unavailable now.`])
     }
     if (item.answer === 'works') {
-      if (item.control === 'on an empty reading') notes.push(['', 'This works, and nobody has seen this check fail.'])
       const log = trial && appLog(trial)
       if (log?.length) notes.push(['App log', log])
       return [...notes, ...comparison]
@@ -439,7 +448,7 @@ export function evidence(run: Run) {
     if (item.tried) lines.push(['Seen', `${item.failed} of ${item.tried} times`])
     const old = new Set(baseline.flatMap(proof => {
       const timing = recording && timings(recording, proof.trace)
-      const refusal = refused(proof, recording, check)
+      const refusal = refused(proof, trace, recording, check)
       const values = refusal ? [refusal] : result(proof)
       const shown = timing ? [timing + ' ' + values.join(' ')] : values
       if (refusal) return shown

@@ -99,6 +99,42 @@ test('when two cases share a sentence only the passing input is called working',
   expect(output).not.toContain('returned no rows in this run')
 })
 
+test('several checks of one promise name their reader once and say how many were never seen to fail', () => {
+  const run = collection()
+  delivery(run, 'Monday')
+  const { checks } = run.recordings[0]!
+  checks.push({ ...checks[0]!, id: 'Monday-stock' })
+  run.attempts.push({ ...run.attempts[0]!, id: 'stock', check: 'Monday-stock', readings: ['stock'] })
+  run.readings.push({ ...run.readings[0]!, id: 'stock', check: 'Monday-stock', attempt: { id: 'stock', purpose: 'first' } })
+  run.cases.push({ ...run.cases[0]!, check: 'Monday-stock', restsOn: ['stock'] })
+  expect(reopened(run)).toContain(`works   Every delivery includes the packing list.
+        Seen by the extension warehouse.
+        This works, and nobody has seen this check fail.
+
+`)
+  delete run.cases[1]!.control
+  expect(reopened(run)).toContain('This works, and nobody has seen 1 of these 2 checks fail.')
+  const { expectation, check, restsOn } = run.cases[1]!
+  run.cases[1] = { expectation, check, restsOn, answer: 'could not check', reason: 'not settled', details: 'The list kept changing.' }
+  run.answer = 'could not check'
+  const output = reopened(run)
+  expect(output).toContain('open    ' + promise)
+  expect(output).not.toContain('This works')
+})
+
+test.each(['oldBugs', 'questions'] as const)('a sentence among the %s is not called working for another input', place => {
+  const run = collection()
+  delivery(run, 'Friday')
+  delivery(run, 'Tuesday', [])
+  const item = run.cases.pop()!
+  run.answer = 'works'
+  if (place === 'oldBugs') run.oldBugs = [{ ...item, old: true }]
+  else run.questions = [{ expectation: item.expectation, question: 'Should Tuesday have a list?', restsOn: item.restsOn }]
+  const output = reopened(run)
+  expect(output).toMatch(/^works +visitor sends POST \/deliver {"day":"Friday","password":"\[private]"}/m)
+  expect(output).not.toMatch(/^works +Every delivery/m)
+})
+
 test('a service that never saw any rows shows just the last ten log lines and the remedy', () => {
   const run = collection()
   delivery(run, 'Friday', [])
@@ -210,6 +246,24 @@ test('a refusal on the old build explains why the unchanged list proves nothing'
   expect(reopened(run)).toContain('Old build  Refused step 1 (HTTP 403).')
   old.steps[0]!.result.status = 200
   expect(reopened(run)).toContain('Old build  [{"Item":"Matches","Qty":"9"}]')
+})
+
+test('when both builds refuse the same step, the old build still shows what it kept', () => {
+  const run = collection()
+  delivery(run, 'Friday', [])
+  for (const trace of run.attempts) trace.steps[0]!.result.status = 422
+  expect(reopened(run)).toContain('Old build  1 row')
+  const old = run.attempts.find(t => t.purpose === 'before')!
+  old.steps[0]!.result.status = 404
+  expect(reopened(run)).toContain('Old build  Refused step 1 (HTTP 404).')
+  // One build sends the form as a page and the other with fetch.
+  const form = { path: '/orders', button: 'Deliver', outcome: 'refused' } as const
+  const sent = { kind: 'refused', path: '/deliver', status: 409 } as const
+  for (const trace of run.attempts) {
+    trace.steps[0]!.result = { outcome: 'done', form, after: trace.build === 'before' ?
+      { path: '/deliver', status: 409, notLoaded: [{ ...sent, document: true }] } : { path: '/orders', status: 200, notLoaded: [sent] } }
+  }
+  expect(reopened(run)).toContain('Old build  1 row')
 })
 
 test('a refusal can itself be the result that was promised', () => {
