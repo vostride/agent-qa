@@ -379,8 +379,8 @@ test('keep setup and siblings, then play a supplied case of the same name before
   expect(fix.saved.recordings[0]).toEqual(r)
   expect(fix.saved.cases).toMatchObject([
     { check: 'hall', answer: 'could not check' },
-    { check: 'timer', answer: 'could not check', details: 'The browser closed.' },
-    { check: 'c1', answer: 'could not check' },
+    { check: 'timer', answer: 'could not check', details: 'The browser closed.', remedy: 'Repeat the verification.' },
+    { check: 'c1', answer: 'could not check', details: 'The replay returned no result for this check.', remedy: 'Repeat the verification.' },
   ])
   expect(fix.saved.cases[2]?.expectation).not.toBe('hall')
   expect(fix.saved.listFinished).toBe(false)

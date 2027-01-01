@@ -111,7 +111,8 @@ export async function restore(run: Store, signal: AbortSignal) {
       const prior = previous.get(id)
       cases.push({
         expectation: recording.expectation, check: id, previous: prior, failing: prior?.failing ? failing.get(prior.failing) : undefined,
-        answer: 'could not check', restsOn: [], details: 'The replay has not run.', reason: 'not settled',
+        answer: 'could not check', restsOn: [], reason: 'not settled',
+        details: 'The replay has not run.', remedy: 'Repeat the verification.',
       })
     }
     if (crash) cases.push(openCrash(recording.expectation, crash, failing))

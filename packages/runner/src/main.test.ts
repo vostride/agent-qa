@@ -192,11 +192,13 @@ describe.concurrent('pnpm verify', () => {
 
   test('when the old build fails on the retry the steps reproduce that failure', twoRounds, async () => {
     const before = `if (process.env.ROUND === '2') { console.log('No ink'); process.exit(4) }\n${starts}`
-    await using folder = await notes(before, "console.log('No paper')")
+    await using folder = await notes(before, "console.log('No paper')", noteCount)
     const { output, exitCode } = await command(folder.path, await dockerThat(folder.path, tellsTheRound)).ended
     expect(exitCode).toBe(2)
     expect(output).toContain('Found      It ended with exit code 4.\n')
     expect(output).toContain('1. Start runs/1/builds/before with: node server.mjs 8080 /tmp/data\n')
+    expect(output).toContain('Missing    This case did not run. The old build does not start')
+    expect(output).toContain('You can    Repeat the verification once both builds start.')
     expect(output).toContain('Old build  No ink\n')
     expect(output).toContain('New build  No paper\n')
   })
@@ -241,16 +243,35 @@ describe.concurrent('pnpm verify', () => {
   })
 
   test.each([
-    ['saved', '*:/tmp/data', 'The data of the old build could not be saved'],
-    ['copied into the next app', '-a', 'The old build does not start with the old data, so there is nothing to compare the new one with'],
-  ])('a disk that is full when the old data is %s is named', twoRounds, async (_when, third, title) => {
+    ['saved', '*:/tmp/data', 'The data of the old build could not be saved', 'the data can be saved'],
+    ['copied into the next app', '-a', 'The old build does not start with the old data, so there is nothing to compare the new one with', 'both builds start'],
+  ])('a disk that is full when the old data is %s is named', twoRounds, async (_when, third, title, solved) => {
     const keeps = `import { mkdirSync, writeFileSync } from 'node:fs'\nmkdirSync('/tmp/data', { recursive: true })\nwriteFileSync('/tmp/data/notes', Buffer.alloc(3e6))\n${starts}`
-    await using folder = await notes(keeps, keeps)
+    await using folder = await notes(keeps, keeps, noteCount)
     const env = await dockerThat(folder.path, `case "$1 $3" in "cp "${third}) echo "Error response from daemon: write /tmp/data/notes: no space left on device" >&2; exit 1;; esac`)
     const { output, exitCode } = await command(folder.path, env).ended
     expect(exitCode).toBe(2)
     expect(output).toContain(`open    ${title}\n        Found      The disk was full.\n`)
+    expect(output).toContain(`Missing    This case did not run. ${title}.\n        You can    Repeat the verification once ${solved}.\n`)
     expect(output).toContain('no space left on device\n')
+    expect(containers(folder.path)).toBe('')
+  })
+
+  test('when startup reports a failed service, a failed save does not change the advice', twoRounds, async () => {
+    const before = `process.on('SIGTERM', () => process.exit(1))\n${starts}`
+    const after = `await fetch(process.env.NOTIFY_URL)\n${starts}`
+    const recipe = { ...asked.recipe, environment: { NOTIFY_URL: 'http://{notify.host}:{notify.port}/' } }
+    await using folder = await notes(before, after, { ...noteCount, recipe })
+    const extensions = join(folder.path, 'old', '.vostride/extensions')
+    await mkdir(extensions, { recursive: true })
+    await writeFile(join(extensions, 'notify.ts'), `import { createServer } from 'node:http'
+      export default function (api) {
+        api.on('test_start', ({ port }) => createServer((_, reply) => reply.writeHead(500).end()).listen(port))
+      }`)
+    const { output, exitCode } = await command(folder.path).ended
+    expect(exitCode).toBe(2)
+    expect((await saved(folder.path)).probes?.[0]?.stop).toMatchObject({ build: 'before', stage: 'data' })
+    expect(output).toContain('Missing    This case did not run. A service the app needs failed.\n        You can    Repeat the verification once both builds start.\n')
     expect(containers(folder.path)).toBe('')
   })
 
@@ -334,7 +355,7 @@ describe.concurrent('pnpm verify', () => {
       answer.destroy()
       setTimeout(() => { throw new Error('No paper') }, 200)
     }`
-    await using folder = await notes(starts, starts.replace("answer.end('Notes')", crash))
+    await using folder = await notes(starts, starts.replace("answer.end('Notes')", crash), noteCount)
     const env = await dockerThat(folder.path, `case "$*" in
       create*vostride.attempt=a[24]*) touch "$0.$3";;
       exec*) if [ -f "$0.$4" ]; then
@@ -347,6 +368,8 @@ describe.concurrent('pnpm verify', () => {
     expect((await readdir(join(folder.path, 'bin'))).filter(name => name.endsWith('.probed'))).toHaveLength(2)
     expect(output).toContain('Found      It ended with exit code 1.\n')
     expect(output).toContain('with: node server.mjs 8080 /tmp/data\n                   2. Open http://127.0.0.1:8080/\n')
+    expect(output).toContain('Missing    This case did not run. The new build does not start.\n')
+    expect(output).toContain('You can    Repeat the verification once both builds start.')
     expect(exitCode).toBe(1)
     expect(containers(folder.path)).toBe('')
   })
@@ -362,7 +385,7 @@ describe.concurrent('pnpm verify', () => {
 
   // A terminal sends it to every process of the command, so the tests do too
   async function stopped({ signal, after, first, when }: { signal: NodeJS.Signals; after: string; first: string; when: (folder: string) => boolean | Promise<boolean> }) {
-    await using folder = await notes(starts, after)
+    await using folder = await notes(starts, after, noteCount)
     const { child, ended } = command(folder.path, await dockerThat(folder.path, first))
     const running = () => child.exitCode === null && child.signalCode === null
     let sent = false
@@ -383,7 +406,9 @@ describe.concurrent('pnpm verify', () => {
     expect(exitCode, printed).toBe(2)
     expect(output, printed).toMatch(/^COULD NOT CHECK .*\n\nopen {4}Whether both builds start\n/)
     const run = await saved(folder.path)
-    expect(run).toMatchObject({ answer: 'could not check', stop: 'stopped', gaps: [{ reason: 'stopped' }] })
+    expect(run).toMatchObject({ answer: 'could not check', stop: 'stopped', attempts: [], gaps: [
+      { reason: 'stopped' }, { details: 'Verification was stopped before this case started.', remedy: 'Repeat the verification.' },
+    ] })
     expect(containers(folder.path)).toBe('')
     return { output, run }
   }
@@ -413,7 +438,7 @@ describe.concurrent('pnpm verify', () => {
   })
 
   test('when the time is up, the result says so', async () => {
-    await using folder = await notes(starts, hangs)
+    await using folder = await notes(starts, hangs, noteCount)
     const clock = new AbortController()
     const run = await verify({
       file: join(folder.path, 'check.json'),
@@ -421,7 +446,9 @@ describe.concurrent('pnpm verify', () => {
       clock: { elapsedMs: () => 600_000, signal: clock.signal },
       say: () => clock.abort(new DOMException('', 'TimeoutError')),
     })
-    expect(run).toMatchObject({ answer: 'could not check', stop: 'out of time', elapsedMs: 600_000, gaps: [{ reason: 'out of time' }] })
+    expect(run).toMatchObject({ answer: 'could not check', stop: 'out of time', elapsedMs: 600_000, attempts: [], gaps: [
+      { reason: 'out of time' }, { details: 'Time ran out before this case started.', remedy: 'Repeat the verification.' },
+    ] })
     expect(render(run)).toContain('Everything it did: runs/1 · 10 min')
     expect(containers(folder.path)).toBe('')
   })

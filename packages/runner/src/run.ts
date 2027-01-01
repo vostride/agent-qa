@@ -112,6 +112,20 @@ export async function verify({ file, root, clock, say }: { file: string; root: s
       return replay(setup, saved, input)
     }, announce)
     if (!signal.aborted) await search({ restored, setup, clock, announce })
+  } else {
+    const stop = interruption(signal)
+    // Startup reports a failed service first, even if the old build also failed to save its data.
+    const unsaved = !probes.some(p => p.stop?.cause === 'extension') && probes.some(p => p.stop?.stage === 'data' && !p.data)
+    for (const item of saved.cases) {
+      // A separate crash from an earlier run already says what would settle it.
+      if (!item.check || item.answer !== 'could not check') continue
+      if (stop) {
+        item.details = stop === 'stopped' ? 'Verification was stopped before this case started.' : 'Time ran out before this case started.'
+      } else if (startup && !running) {
+        item.details = `This case did not run. ${startup.title}.`
+        item.remedy = `Repeat the verification once ${unsaved ? 'the data can be saved' : 'both builds start'}.`
+      }
+    }
   }
   // It finishes its own attempts before the evidence is published.
   await worker[Symbol.asyncDispose]()
