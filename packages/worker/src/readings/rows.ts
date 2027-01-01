@@ -120,16 +120,31 @@ const withoutEndings = (text: string) => /\d/.test(text) ? text.replaceAll(/\d[\
 
 // A heading that came with the click can belong to a message, so it doesn't count. It can also belong to another list,
 // and a number can tell two tables apart. So only a single match counts, and it still has to show one of the other rows.
-function retitled(page: Look, key: string, { table, before, others }: Source, plain: typeof withoutNumbers) {
+function similarTables({ tree }: Look, key: string, { table, before, others }: Source, plain: typeof withoutNumbers) {
   const known = new Set(nodes(before.tree).filter(node => node.role === 'heading').map(node => plain(node.name)))
   const columns = (node: PageNode) => new Set(tableRows(node).headers?.map(plain))
+  const required = columns(table)
   const titles = [...table.headings, table.name].map(plain)
-  const alike = ({ tree }: Look) => outline(tree, heading => known.has(plain(heading.name))).filter(([node, above]) =>
-    node.role === 'table' && tableRows(node).headers?.includes(key) && columns(table).isSubsetOf(columns(node)) &&
+  return outline(tree, heading => known.has(plain(heading.name))).filter(([node, above]) =>
+    node.role === 'table' && tableRows(node).headers?.includes(key) && required.isSubsetOf(columns(node)) &&
     sameTitles([...above, node].map(({ name }) => plain(name)), titles) &&
     (!others.size || !others.isDisjointFrom(keysOf(node, key)))).map(([node]) => node).toArray()
-  const [found, more] = alike(page)
-  if (found && !more && alike(before).every(node => node === table)) return found
+}
+
+function retitled(page: Look, key: string, source: Source) {
+  const { table, before, others, originalKey } = source
+  // When the clicked row stood alone, another list can take its singular title. Its old rows still identify it.
+  const similar = similarTables(before, key, source, withoutEndings)
+  const elsewhere = new Set(others.size ? [] : similar.values().filter(node => node !== table).flatMap(node => keysOf(node, key)))
+  for (const plain of [withoutNumbers, withoutEndings]) {
+    const current = similarTables(page, key, source, plain)
+    const [found, more] = current.filter(node => !elsewhere.size || elsewhere.isDisjointFrom(keysOf(node, key)))
+    if (!found || more) continue
+    const previous = plain === withoutEndings ? similar : similarTables(before, key, source, plain)
+    if (previous.every(node => node === table)) return found
+    // Only distinguish several such lists if the clicked row stayed and the others kept their own rows.
+    if (current.length > 1 && previous.length === current.length && originalKey !== undefined && keysOf(found, key).has(originalKey)) return found
+  }
 }
 
 // The click can also add another table with the key column, change a count or put a message above the table.
@@ -146,7 +161,7 @@ function sourceTable(page: Look, key: string, source: Source) {
     // For indistinguishable tables, position alone cannot prove the source stayed put.
     if (old.length === 1 || keysOf(found, key).has(originalKey)) return found
   }
-  return retitled(page, key, source, withoutNumbers) ?? retitled(page, key, source, withoutEndings)
+  return retitled(page, key, source)
 }
 
 function table(page: Look, wanted: string[], mode: 'keys' | 'columns', place?: Columns['in'] | Source, path?: string): Table | Problem {

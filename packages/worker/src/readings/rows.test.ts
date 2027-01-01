@@ -277,7 +277,7 @@ test('a changed heading or a message above the table cannot hide a new key, a wa
   const [source, rest, ready, old] = ['T7', 'T5', 'T8', 'T4'].map(key => job(key)) as [PageNode, PageNode, PageNode, PageNode]
   const copy = { ...click, in: { record: 'T7' } }
   const [one, two, three] = [[source], [source, rest], [source, rest, ready]]
-  for (const [before, after] of [
+  for (const [before, after, action = copy] of [
     [show('# Studio', '## Jobs (2)', two), show('# Studio', '## Jobs (3)', three)],
     [show('# Studio (2 jobs)', '## Open', two), show('# Studio (3 jobs)', '## Open', three)],
     [show('# 1 job', one), show('# 2 jobs', [source, ready])],
@@ -290,8 +290,14 @@ test('a changed heading or a message above the table cannot hide a new key, a wa
     [show('# Studio', '## Jobs', two), show('# Studio', '## Jobs', '### Job T8 printed', [ready, ...two])],
     [show('## Printing (1)', one, '## Printed (1)', [old]), show('## Printing (2)', '### Done', [source, ready], '## Printed (1)', [old])],
     [show('## Week 1 (2)', two, '## Week 2 (1)', [old]), show('## Week 1 (3)', three, '## Week 2 (1)', [old])],
+    // A recent jobs list drops the oldest job when the new one appears. The other week now has the singular title.
+    [show('## Week 1 (1 job)', one, '## Week 2 (2 jobs)', [old, rest]),
+      show('## Week 1 (2 jobs)', [source, ready], '## Week 2 (1 job)', [old])],
+    [show('## My jobs (1)', [job('T7')], '## All jobs (2)', [old, job('T7')]),
+      show('## My jobs (2)', [source, ready], '## All jobs (3)', [old, job('T7'), job('T8')]),
+      { ...click, in: { heading: 'My jobs (1)', record: 'T7' } }],
   ] as const) {
-    const made = created(before, after, copy)
+    const made = created(before, after, action)
     if ('state' in made) throw new Error(JSON.stringify([made, after.tree.map(({ name }) => name)]))
     expect(made.value).toBe('T8')
     // Later the message goes and somebody else's job comes, or only the new one is left.
@@ -315,6 +321,7 @@ test('a changed heading or a message above the table cannot hide a new key, a wa
     [show('# Printing', two), show('# Printed', [...two, old])],
     [show('# 1 job', one), show('# 2 jobs', [old], [source, ready])],
     [show('## Week 1 (1)', one, '## Week 2 (1)', [old]), show('## Week 2 (2)', [old, source])],
+    [show('## Week 1 (1 job)', one, '## Week 2 (2 jobs)', [old, rest]), show('## Week 2 (1 job)', [old])],
   ] as const) expect(created(before, after, copy)).toMatchObject(incomplete)
 })
 
