@@ -5,7 +5,9 @@ import { crashCheck, crashed, intermittentCrash, matchesCrash } from './crashes.
 import type { Case, Reading, Run, SavedSource, Scan, Trace } from './facts.ts'
 import { readingsFor, witnessedPairs } from './measurements.ts'
 import { samePage, scans } from './scans.ts'
-import { groupKind, missedTiming, needsTiming, omittedStep, releaseOrder, timingProblem, traceProblem, twoPeople } from './timing.ts'
+import {
+  bothOrders, controlCount, missedTiming, needsOrder, omittedStep, releaseOrder, simultaneous, timingProblem, traceProblem, twoPeople,
+} from './timing.ts'
 
 type Path = (string | number)[]
 type Evidence = {
@@ -391,7 +393,10 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
 
   function result(item: Case, path: Path) {
     subject(item, path)
-    const { previous, failing, answer, check } = item
+    const { previous, failing, answer } = item
+    // A crash beside a wrong value keeps its own result and uses the same five candidate readings.
+    const fixedCrash = answer === 'works' && item.control === 'on the failing build' && intermittentCrash(previous)
+    const check = item.check ?? (fixedCrash ? previous?.check : undefined)
     const complete = answer !== 'could not check'
     const crash = answer === 'broken' && item.restsOn.every(id => evidence.get(id)?.kind === 'crash')
     if (complete && !check && !crash && expectations.get(item.expectation)?.basis !== 'crash') {
@@ -449,7 +454,6 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     }
 
     const used = new Set<string>()
-    const expectedCrash = answer === 'works' && item.control === 'on the failing build' && intermittentCrash(previous)
     let reproduced = 0
     // On the old build a page can be missing altogether, and in a control another check can show the difference.
     const replayed = ({ build, purpose }: Trace) => build === 'failing' || (purpose !== 'before' && purpose !== 'control')
@@ -466,7 +470,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     }
     let trials = 0
     const counted = new Set<string>()
-    const orders = new Set<string>()
+    const passes: Trace[] = []
     let foundPicture = false
     let foundControl = !item.control || entry && (item.control === 'on an empty reading'
       ? !entry.recording.steps.some(s => 'deciding' in s && s.deciding)
@@ -506,9 +510,12 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
         if (complete) {
           if (recordingOf(trace) !== recording) fail(at, 'Evidence belongs to another recording')
           const crashed = answer === 'broken' && found.kind === 'crash' && trace.purpose !== 'look'
-          if (expectedCrash && trace.build === 'failing') {
-            if (found.kind !== 'crash' || !matchesCrash(trace, id, expectedCrash)) fail(at, 'The control must show the same crash')
+          if (trace.build === 'failing') {
+            if (previous?.order && releaseOrder(trace) !== previous.order) fail(at, 'Expected the release order of the saved failure')
             reproduced++
+          }
+          if (fixedCrash && trace.build === 'failing') {
+            if (found.kind !== 'crash' || missed.has(trace.id) || !matchesCrash(trace, id, fixedCrash)) fail(at, 'The control must show the same crash')
           } else if (!crashed) {
             if (!compared(found)) fail(at, 'Ineligible evidence for a completed case')
             const missing = missingPair(trace)
@@ -519,8 +526,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
         }
         if (fresh(found)) {
           trials++
-          const order = timed && answer === 'works' && releaseOrder(trace)
-          if (order) orders.add(order)
+          if (timed && answer === 'works') passes.push(trace)
         } else if (complete) continue
         if (timed && item.failed && found !== first) continue
         const shown = item.picture
@@ -531,16 +537,19 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     }
     if (complete && (!trials || trials < (item.failed ?? 0))) fail([...path, 'restsOn'], 'Missing fresh candidate evidence')
     if (complete && !foundControl) fail([...path, 'control'], 'Missing evidence of this control')
-    if (expectedCrash && reproduced !== 5) fail([...path, 'control'], 'Expected five controls showing the same crash')
+    if (answer === 'works' && item.control === 'on the failing build' && recording) {
+      const required = controlCount(recording.steps, previous)
+      if ((fixedCrash || simultaneous(recording.steps)) && required > 1 && reproduced !== required) {
+        fail([...path, 'control'], required === 2 ? 'Expected two controls showing the saved failure' : 'Expected five controls showing the saved failure')
+      }
+    }
     if (timed && item.failed && (counted.size !== item.failed || complete && trials !== item.failed || answer === 'works' ||
       answer === 'broken' && item.failed < 2)) {
       fail([...path, 'failed'], 'The number of failures does not match the cited attempts')
     }
-    if (answer === 'works' && recording?.steps.some(s => when(s) === 'at the same moment')) {
+    if (answer === 'works' && recording && simultaneous(recording.steps)) {
       if (trials !== 5 || item.tried !== 5) fail([...path, 'tried'], 'A simultaneous check needs five completed trials')
-      const required = recording.steps.some((s, i, steps) => when(s) === 'at the same moment' &&
-        groupKind([steps[i - 1]!, s]) === 'two people' && needsTiming(steps, i + 1))
-      if (required && orders.size !== 2) fail([...path, 'restsOn'], 'Expected both release orders')
+      if (needsOrder(recording.steps) && !bothOrders(passes)) fail([...path, 'restsOn'], 'Expected both release orders in five alternating trials')
     }
     if ((complete || timed) && item.tried !== undefined) {
       const byCrash = first?.kind === 'crash'

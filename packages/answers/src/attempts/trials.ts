@@ -1,9 +1,9 @@
 import { checksIn, stepsIn, type Check, type Recording, when } from '@vostride/protocol/cases'
 import { acceptedCrashes, crashTitle, failedStart } from '@vostride/protocol/crashes'
-import type { Failure, Gap, Reading, Run, Trace } from '@vostride/protocol/facts'
+import type { Failure, Gap, Order, Reading, Run, Trace } from '@vostride/protocol/facts'
 import { readingsFor } from '@vostride/protocol/measurements'
 import type { ToolCall } from '@vostride/protocol/session'
-import { missedTiming, omittedStep, traceProblem } from '@vostride/protocol/timing'
+import { missedTiming, needsOrder, omittedStep, releaseOrder, traceProblem } from '@vostride/protocol/timing'
 import { failedResources, hasFailedResource, isFormRefusal, matchesBuild } from '@vostride/protocol/worker'
 import { compareCheck, underTest, type Comparison } from '../compare.ts'
 
@@ -11,6 +11,8 @@ export type Seen = NonNullable<Extract<ToolCall, { name: 'expect' }>['input']['s
 export type Facts = Pick<Run, 'attempts' | 'readings' | 'builds' | 'stop' | 'accepted'> & {
   // The runner has established that this action or page was added by the change.
   absentBefore?: ReadonlySet<string>
+  // This can identify a missed attempt, never prove that the requests actually left in this order.
+  requested?: ReadonlyMap<string, Order>
 }
 export type Problem = Pick<Gap, 'reason' | 'details' | 'remedy'>
 type Accepted = ReturnType<typeof acceptedCrashes>
@@ -18,6 +20,7 @@ type Crash = Pick<Failure, 'id' | 'kept' | 'step'> & { kind: Failure['kind'] | '
 type Measurements = Map<string, Map<string, Reading>>
 type Sample = { trace: Trace, readings: Measurements, crash?: Crash }
 export type Trial = Sample & {
+  requested?: Order
   results: Map<string, Comparison>
   problem?: Problem
   absent?: boolean
@@ -145,11 +148,26 @@ function inspect(sample: Sample, recording: Recording, originals: Measurements, 
   }
   const trial: Trial = { ...sample, results, refused, failed: new Set(pages.flatMap(page => [...failedOn(page)])) }
   if (trace.purpose !== 'look') {
-    if (trial.crash) return trial
     const missing = trace.purpose === 'before' && facts.absentBefore?.has(trace.id)
     if (missing && !trace.stop && !trace.failures?.length && trace.steps.some(s => s.result.outcome === 'not sent')) {
       return { ...trial, absent: true }
     }
+    // An independent crash still counts. Only controls on the saved build have to repeat the timing.
+    if (trace.build === 'failing') {
+      const missed = missedTiming(recording.steps, trace)
+      if (missed) return { ...trial, problem: { reason: 'no way to try it', ...missed } }
+      trial.requested = facts.requested?.get(trace.id)
+    } else if (!trace.control && !trial.crash && needsOrder(recording.steps)) {
+      trial.requested = facts.requested?.get(trace.id)
+    }
+    const order = trial.requested && releaseOrder(trace)
+    if (order && trial.requested !== order) {
+      return { ...trial, problem: {
+        reason: 'no way to try it', details: 'The requests left in the other order.',
+        remedy: 'Repeat the two actions on fresh data in the requested order.',
+      } }
+    }
+    if (trial.crash) return trial
     trial.problem = interrupted(trace, recording)
     if (trial.problem) return trial
     if (missing) return { ...trial, absent: true }
@@ -247,8 +265,6 @@ export function trials(recording: Recording, facts: Facts, seen?: Seen) {
     }
   }
   const fresh = samples.filter(s => s.trace.purpose !== 'before' && s.trace.purpose !== 'control').map(s => assessSample(s))
-  // Whoever accepted that it comes now and then has not accepted that nobody gets through any more.
-  if (fresh.length >= 5 && fresh.every(t => t.crash?.accepted === 'sometimes')) for (const t of fresh) delete t.crash!.accepted
   const controls = samples.filter(s => s.trace.purpose === 'control')
     .map(s => assessSample(s, s.trace.control === omission ? fresh : undefined))
   return {

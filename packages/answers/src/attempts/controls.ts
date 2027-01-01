@@ -1,7 +1,9 @@
-import { checksIn, groups, readingKeys, Recording, shiftReadings, type Check } from '@vostride/protocol/cases'
+import { checksIn, groups, readingKeys, Recording, shiftReadings, stepsIn, type Check } from '@vostride/protocol/cases'
 import { matchesCrash, reproduceCrash } from '@vostride/protocol/crashes'
 import type { Case, Control, Next } from '@vostride/protocol/facts'
+import { controlCount, omittedStep, releaseOrder, simultaneous, twoPeople } from '@vostride/protocol/timing'
 import { wantsValue } from '../compare.ts'
+import { nextOrder, retryMisses } from './rounds.ts'
 import { problem, unreadable, type Problem, type Trial } from './trials.ts'
 
 export type Pending = Problem & { next: Next }
@@ -46,19 +48,26 @@ export function controlFor(recording: Recording, all: Trial[], check: Check, pre
   // Only interruptions of this control on this build count towards its retry limit.
   function controls(control: Control, failing?: string) {
     const matching = all.filter(t => t.trace.control === control && t.trace.failing === failing)
+    if (failing && simultaneous(recording.steps)) return matching
     const readable = matching.filter(t => !t.crash?.accepted)
     return matching.length - readable.length < 5 ? readable : matching
   }
-  const intermittent = !!previous?.failed && previous.failed < previous.tried!
+  const required = controlCount(recording.steps, previous)
+  const intermittent = required > 1
   const kind = intermittent ? undefined : alternative(recording)
   if (kind === 'on an empty reading') return { control: kind, readings: [] }
   const effectsIn = (control: Control) => checksIn(recording, control).filter(c => !c.given)
   if (kind) {
     const effects = effectsIn(kind)
     const trial = controls(kind)[0]
-    if (!trial) return {
-      reason: 'not settled', details: 'The passing case still needs a control.',
-      remedy: 'Check whether the result changes ' + kind + '.', next: [{ purpose: 'control', build: 'after', control: kind }],
+    if (!trial) {
+      const steps = stepsIn(recording, kind)
+      const ordered = twoPeople(steps, omittedStep(steps, kind))
+      return {
+        reason: 'not settled', details: 'The passing case still needs a control.',
+        remedy: 'Check whether the result changes ' + kind + '.',
+        next: [{ purpose: 'control', build: 'after', control: kind, ...(ordered && { order: 'forward' }) }],
+      }
     }
     const reading = trial.results.get(check.id)?.reading
     const rule = effects.find(c => c.id === check.id)
@@ -72,34 +81,62 @@ export function controlFor(recording: Recording, all: Trial[], check: Check, pre
   const failing = previous?.failing
   if (!failing) return weak(kind ? 'Every effect held in the control too.' : 'There is no way to show that this check can fail.')
   const control = 'on the failing build'
-  const saved = controls(control, failing)
-  const required = intermittent ? 5 : 1
+  const ordered = twoPeople(recording.steps)
+  if (previous.order && !ordered) return weak('The recording no longer plays the actions together.')
+  // An app that stopped can leave the release unknown. Then either order can show it again.
+  const order = previous.order ?? (ordered && required !== 2 ? 'forward' : undefined)
+  const attempts = retryMisses(controls(control, failing))
+  const stopped = attempts.find(t => t.problem?.reason === 'no way to try it')
+  const saved = attempts.filter(t => {
+    if (t.problem?.reason === 'no way to try it') return false
+    const direction = releaseOrder(t.trace) ?? t.requested
+    return !direction || !order || direction === order
+  })
+  const release = order ?? (ordered ? nextOrder(saved) : undefined)
+  const request = { purpose: 'control', build: 'failing', control, failing, ...(release && { order: release }) } as const
   const crash = intermittent && previous?.crash
   const readings: string[] = []
   for (const trial of saved) {
+    if (previous.order && releaseOrder(trial.trace) !== previous.order) {
+      if (required === 2) continue
+      return retry(trial.problem ?? unreadable('The control did not establish the release order.'))
+    }
     if (crash) {
       // The crash itself is the expected result. A different crash or a wrong value proves nothing about it.
       // It often ends the attempt before a setup check is read, so only one that failed speaks against it.
       const title = previous.crashTitle
       if (!title || !trial.crash || !matchesCrash(trial.trace, trial.crash.id, title) ||
         trial.results.values().some(r => r.given && r.result === 'fail')) {
+        if (required === 2) continue
         return {
           reason: 'not settled', details: 'The control did not reproduce the same crash on every attempt.',
-          remedy: reproduceCrash(title), next: [{ ask: 'another recording' }],
+          remedy: reproduceCrash(previous, recording), next: [{ ask: 'another recording' }],
         }
       }
       readings.push(trial.crash.id)
-      continue
+    } else {
+      const issue = required === 2 ? problem(trial, check) : invalid(trial, effectsIn(control))
+      if (issue) return retry(issue)
+      if (trial.crash || trial.results.get(check.id)!.result !== 'fail') {
+        if (required === 2) continue
+        return weak('The check also passed on the build that had the bug.')
+      }
+      readings.push(trial.results.get(check.id)!.reading!)
     }
-    const issue = invalid(trial, effectsIn(control))
-    if (issue) return retry(issue)
-    if (trial.results.get(check.id)!.result !== 'fail') return weak('The check also passed on the build that had the bug.')
-    readings.push(trial.results.get(check.id)!.reading!)
+    if (readings.length === required && simultaneous(recording.steps)) return { control, readings }
   }
-  if (saved.length < required) return {
-    reason: 'not settled', details: 'The test must reproduce the saved failure' + (intermittent ? ' five times.' : '.'),
+  if (readings.length >= required) return { control, readings }
+  if (stopped?.problem) return retry(stopped.problem)
+  if (required === 2 && saved.length - readings.length >= 4) {
+    return {
+      reason: 'not settled', details: `The saved failure happened ${readings.length} of ${saved.length} times. It must happen twice in five tries.`,
+      remedy: crash ? reproduceCrash(previous, recording) : 'Record all the conditions needed to reproduce it.',
+      next: [{ ask: 'another recording' }],
+    }
+  }
+  return {
+    reason: 'not settled', details: 'The test must reproduce the saved failure' + (required === 2 ? ' twice.' : intermittent ? ' five times.' : '.'),
     remedy: 'Run this case on fresh copies of the failing build.',
-    next: Array.from({ length: required - saved.length }, () => ({ purpose: 'control', build: 'failing', control, failing })),
+    next: Array.from({ length: required === 2 ? 1 : required - saved.length }, () => request),
   }
-  return { control, readings }
 }

@@ -8,11 +8,14 @@ import type { Asked, Recording } from '@vostride/protocol/cases'
 import { openCrashId } from '@vostride/protocol/crashes'
 import { parseRun, type Case, type Next, type Reading, type Run, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
 import { Job } from '@vostride/protocol/session'
+import { bugs } from './extensions/bugs.ts'
 import { brief, keepHistory, replaySaved, restore, type Replay, type Restored } from './repairs.ts'
 import { render } from './report.ts'
+import { sessionJobs } from './search/jobs.ts'
 import { loadRun, startRun } from './store.ts'
 import { submitCase, type AssessCase } from './tools/cases.ts'
-import { visits } from './tools/visits.ts'
+import { validate } from './tools/proof.ts'
+import { visits, type VisitOptions } from './tools/visits.ts'
 
 const signal = new AbortController().signal
 const request = '  Show all the lamps.\r\n'
@@ -597,9 +600,11 @@ test.each(['stopped', 'broken', 'passing'])('one failure in five needs five cont
   expect(controls).toEqual(Array.from({ length: 5 }, () => hash))
   await second.finish({ ...current, ...fix.saved })
   await rm(first.folder, { recursive: true })
-  expect((await loadRun(second.folder)).cases).toMatchObject([{
+  const { cases } = await loadRun(second.folder)
+  expect(cases).toMatchObject([{
     answer: 'works', previous: { answer: 'could not check', actual: false, failed: 1, tried: 5, failing: hash },
   }])
+  expect(cases[0]!.previous!.established).toBe(answer === 'broken' ? true : undefined)
 
   const third = await app.start({ earlier: 'runs/3' })
   const next = await restore(third, signal)
@@ -1329,6 +1334,37 @@ test('a crash never confirms a different failure on the same recording', async (
   expect(repair.saved.cases[0]).toMatchObject({
     previous: { crash: true, failing: first.builds.after.hash }, next: [{ ask: 'second look' }],
   })
+})
+
+test.each([false, 'dimmed'] as const)('a message cannot withdraw a confirmed bug after a partial fix that showed %o only once', async value => {
+  await using app = await panel()
+  const check = repairs(app, undefined, 'existing')
+  const broken = await check([false], { reader: 'real' })
+  expect(broken.answer).toBe('broken')
+  const tickets = bugs(broken).found.map(({ identity }) => ({ id: 'porch', identity, open: true }))
+  const partial = await check([value, true, true, true, true, ...Array<Answer>(5).fill(value)])
+  expect(partial.cases).toMatchObject([{ answer: 'could not check', failed: 1, tried: 5 }])
+
+  const words = 'The porch light stays off.'
+  const store = await app.start({ earlier: 'runs/2', message: words })
+  const repair = await restore(store, signal)
+  const saved = { ...result(store), ...repair.saved }
+  await replaySaved(repair, async input => {
+    play(saved, input.recording, value)
+    return assess(input, saved).cases
+  })
+  const item = saved.cases[0]!
+  expect(item).toMatchObject({ answer: 'broken', failed: 2, tried: 2 })
+  // Only the value that the second reader saw is confirmed.
+  expect(item.next).toEqual(value === false ? undefined : [{ ask: 'second look' }])
+  const doubt = { expectation: saved.expectations[0]!, recording: saved.recordings[0]!, item }
+  const job = await sessionJobs({ run: store, registry: repair.registry, saved }).challenge(doubt, 120)
+  const options = { run: store, job, saved } as unknown as VisitOptions
+  await expect(validate(job, options, visits(options), repair.registry, {
+    word: 'explained', old: false, because: 'The message says so.', proof: { sources: [{ from: 'fix', words }] },
+  })).rejects.toThrow('cannot be withdrawn')
+
+  expect(bugs(await check([true]), tickets).fixed).toEqual(['porch'])
 })
 
 test('a replacement can use the failing build but cannot borrow a confirmation or a control from another check', async () => {

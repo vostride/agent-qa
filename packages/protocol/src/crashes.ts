@@ -1,5 +1,6 @@
-import { crashId } from './cases.ts'
+import { crashId, type Recording } from './cases.ts'
 import type { Case, Failure, Run, Snapshot, Trace } from './facts.ts'
+import { controlCount, releaseOrder } from './timing.ts'
 import { withoutTime } from './worker.ts'
 
 // The titles in decisions must match the ones derived from the failures in the report.
@@ -38,7 +39,10 @@ function titleOf(run: Pick<Run, 'attempts'>, id: string) {
 export function savedCrashTitle(run: Pick<Run, 'attempts'>, item: Case, build: Snapshot | undefined) {
   // An unconfirmed new reading may still point to a failure from an earlier run.
   if (!item.failed || build?.folder.startsWith('builds/failing/')) return item.previous?.crashTitle
-  const titles = new Set(item.restsOn.slice(0, item.failed).map(id => titleOf(run, id)))
+  // Two people can get the error at different addresses. A repair repeats only the order of the first failure.
+  const orders = new Map(run.attempts.flatMap(t => (t.failures ?? []).map(f => [f.id, releaseOrder(t)] as const)))
+  const [first] = Map.groupBy(item.restsOn.slice(0, item.failed), id => orders.get(id)).values()
+  const titles = new Set(first!.map(id => titleOf(run, id)))
   if (titles.size === 1) return titles.values().next().value
 }
 
@@ -85,14 +89,18 @@ export function intermittentCrash(previous: Case['previous']) {
   return previous?.crash && previous.failing && previous.failed && previous.failed < previous.tried! ? previous.crashTitle : undefined
 }
 
-export function reproduceCrash(title?: string) {
-  return title ? `Record a case that reproduces “${title}” five times on the failing build.` : 'Record all the conditions needed to reproduce it.'
+export function reproduceCrash(previous: Case['previous'], recording?: Recording) {
+  if (!previous?.crashTitle) return 'Record all the conditions needed to reproduce it.'
+  const count = recording && controlCount(recording.steps, { ...previous, inherited: true }) === 2
+    ? 'twice in up to five tries' : 'five times'
+  return `Record a case that reproduces “${previous.crashTitle}” ${count} on the failing build.`
 }
 
-// Whether a case has met the crash that another one leaves open, in every control on the build that had it.
+// Whether this control reproduced the crash that another case leaves open.
 export function reproduces({ control, previous }: Case, open: Case) {
   const title = intermittentCrash(previous)
-  return control === 'on the failing build' && !!title && title === open.previous?.crashTitle && previous!.failing === open.previous.failing
+  return control === 'on the failing build' && !!title && title === open.previous?.crashTitle &&
+    previous!.failing === open.previous.failing && previous!.order === open.previous.order
 }
 
 // A repair can still need a reproducer of an earlier crash. It cannot replace a failure it has just observed.

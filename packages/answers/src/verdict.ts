@@ -89,10 +89,13 @@ function evidence(facts: Facts) {
   // Nothing is left to try where an accepted crash comes every time.
   function acceptedCrash(item: Case) {
     const accepted = acceptedCrashes(facts, crashCheck(facts, item))
-    return !!item.restsOn.length && item.restsOn.every(id => {
+    const stops = item.restsOn.map(id => {
       const title = trials.get(id)?.crash ?? ''
-      return accepted.get(title) === 'always' && facts.decisions.some(d => d.title === title)
+      return facts.decisions.some(d => d.title === title) && accepted.get(title)
     })
+    if (stops.length && stops.every(often => often === 'always')) return true
+    // A race needs all of its five trials, so the ones that passed beside it are not enough.
+    return item.answer === 'could not check' && item.reason === 'not settled' && !item.failed && stops.some(Boolean)
   }
   return { readings, failure, hasCrash, acceptedCrash, scans, covered }
 }
@@ -332,7 +335,7 @@ export function decide(facts: Facts): Verdict {
         if (!once) return true
         const retry = passed.get(c.id)!
         return retry.control === 'on the failing build' && retry.previous?.failing === once &&
-          !retry.previous.crash && retry.previous.failed! < retry.previous.tried!
+          !retry.previous.crash && retry.previous.order === prior.order && retry.previous.failed! < retry.previous.tried!
       }).map(c => c.id))
       const opinion = review(item, facts, readings, corrected)
       const settled = opinion.whole || (!once && !!item.check && !hasCrash(item) && confirmed.has(original(item.check)))
@@ -354,7 +357,8 @@ export function decide(facts: Facts): Verdict {
         continue
       }
 
-      const needsReview = !proof.crash && !sameFailure && (e.writtenBy === 'session' || e.basis === 'idea' || check?.replaces)
+      const needsReview = !proof.crash && !sameFailure && (e.writtenBy === 'session' || e.basis === 'idea' || check?.replaces ||
+        item.next?.some(n => 'ask' in n && n.ask === 'second look'))
       if (needsReview && !opinion.real) {
         const { announcement, explained, reason } = opinion
         if (explained && settled && !sameFailure) continue

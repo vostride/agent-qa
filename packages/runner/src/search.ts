@@ -158,7 +158,10 @@ export async function search({ restored, setup, clock, announce }: Options) {
       const checks = cases.flatMap(c => {
         if (c.expectation !== id || c.answer !== 'could not check') return []
         const crash = openCrashId(c)
-        if (crash) return [{ id: crash, because: reproduceCrash(c.previous?.crashTitle) }]
+        if (crash) {
+          const recording = saved.recordings.find(r => r.checks.some(rule => rule.id === (c.check ?? c.previous?.check)))
+          return [{ id: crash, because: reproduceCrash(c.previous, recording) }]
+        }
         return c.check ? [{ id: c.check, because: c.details }] : []
       })
       promises.push({ version: 1, id, says, as, surface, setup, action, loss, sources: [], checks })

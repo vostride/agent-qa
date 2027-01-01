@@ -1,3 +1,4 @@
+import { dependsOnOrder } from '@vostride/answers/attempts/rounds'
 import { compareCheck } from '@vostride/answers/compare'
 import { bindings, groups, needsTiming, stepsIn, when, type Recording } from '@vostride/protocol/cases'
 import { citedFailure, type Case, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
@@ -33,15 +34,10 @@ function oldTiming(recording: Recording, item: Case, traces: Trace[], saved: Fac
   const check = recording.checks.find(c => c.id === item.check)!
   const readings = new Map(saved.readings.map(r => [r.id, r]))
   const original = originalsFor(recording, check, readings.values())
-  const results = { forward: new Set<string>(), reverse: new Set<string>() }
-  for (const trace of before) {
-    const order = releaseOrder(trace)
-    if (!order || !trace.readings.some(id => item.before?.includes(id)) || missedTiming(recording.steps, trace)) continue
-    results[order].add(compareCheck(check, readingsFor(recording, check, trace, readings), original).result)
-  }
-  const { forward, reverse } = results
-  if (forward.size === 1 && reverse.size === 1 && (forward.has('pass') && reverse.has('fail') ||
-    forward.has('fail') && reverse.has('pass'))) return 'depends on order'
+  const played = before.filter(t => t.readings.some(id => item.before?.includes(id)) && !missedTiming(recording.steps, t))
+  if (dependsOnOrder(played.map(t => ({
+    order: releaseOrder(t), result: compareCheck(check, readingsFor(recording, check, t, readings), original).result,
+  })))) return 'depends on order'
 }
 
 function timedTrials(recording: Recording, item: Case, traces: Trace[], saved: Facts, repeat: Trace): JobFor<'challenge'>['trials'] {

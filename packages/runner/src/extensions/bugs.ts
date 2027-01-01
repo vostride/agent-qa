@@ -1,10 +1,11 @@
 import { hash } from 'node:crypto'
 import { compare, compareCheck } from '@vostride/answers/compare'
-import { crashId, effectId, readingKeys } from '@vostride/protocol/cases'
+import { crashId, effectId, readingKeys, type Recording } from '@vostride/protocol/cases'
 import { crashed } from '@vostride/protocol/crashes'
 import { knownFailure, originalCheck, type Case, type Run, type Scan, type Violation } from '@vostride/protocol/facts'
 import { originalsFor } from '@vostride/protocol/measurements'
 import { scans } from '@vostride/protocol/scans'
+import { groupKind, needsTiming, when } from '@vostride/protocol/timing'
 import { publicRecording } from '../inputs.ts'
 import { evidence, type Detail, type Proof } from '../report/evidence.ts'
 import { markdown } from '../report/markdown.ts'
@@ -41,6 +42,13 @@ function start(run: Run): Finding[] {
     ['Expected', 'It starts, as the old build does.'], ['Found', startup.details],
     ['Steps', steps], ['Seen', `${startup.failed} of ${startup.tried} times`],
   ])]
+}
+
+// The replacement shares the original check's identity, but must still exercise its timing.
+function timing(recording?: Recording) {
+  const kinds = new Set(recording?.steps.flatMap((step, i, steps) => when(step) && needsTiming(steps, i + 1)
+    ? [groupKind([steps[i - 1]!, step])] : []))
+  return [...kinds].toSorted().join(',') || undefined
 }
 
 function behavior(run: Run, { details, proofs }: Report) {
@@ -82,6 +90,7 @@ function behavior(run: Run, { details, proofs }: Report) {
       field: reading ? JSON.stringify([reading.field, pointer, scope]) :
         JSON.stringify([failure?.kind, failure?.kind === 'response' && failure.status]),
       person: reading?.person ?? read?.as ?? promise.as ?? '',
+      timing: timing(recording),
       action: JSON.stringify({ ...action, path: action && 'path' in action && page(action.path) }, ['do', 'method', 'path', 'role', 'name']),
       // A replay can reveal a field that was hidden before. Compare each visible input separately.
       check: hash('sha256', JSON.stringify([saved.check.id, publicRecording(saved.recording, [], {})])),
@@ -97,7 +106,10 @@ function behavior(run: Run, { details, proofs }: Report) {
     return result
   }
   function findings(items: Broken[], bad: string) {
-    const groups = Map.groupBy(items, item => JSON.stringify([crashed(run, item), item.title]))
+    const groups = Map.groupBy(items, item => {
+      const check = item.check ?? proofs.get(item.restsOn[0]!)!.trace.check
+      return JSON.stringify([crashed(run, item), item.title, timing(check ? checks.get(check)?.recording : undefined)])
+    })
     return groups.values().map(group => {
       const first = group[0]!
       const crash = crashed(run, first)
@@ -109,9 +121,11 @@ function behavior(run: Run, { details, proofs }: Report) {
   // A case that holds now proves a fix if it failed in the earlier run or on the old build.
   // Each list is good for one bug.
   function repaired(item: Extract<Case, { answer: 'works' }>): Behavior[][] {
-    const { recording, check } = checks.get(item.check!)!
     const { previous } = item
-    const first = original(item.check!)
+    const id = item.check ?? previous?.check
+    if (!id) return []
+    const { recording, check } = checks.get(id)!
+    const first = item.check ? original(id) : crashId(id)
     // A separate crash still leaves the ticket open when a fresh failure prevents another replacement.
     if (run.cases.some(c => c.answer === 'could not check' &&
       (c.check === first || c.previous?.check && crashId(c.previous.check) === first))) return []

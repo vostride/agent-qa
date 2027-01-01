@@ -875,7 +875,9 @@ const oneFailure = { run: '7', answer: 'could not check', failed: 1, tried: 5, a
 
 test('a confirmed failure still counts after a partial fix failed only once in five', () => {
   const f = checked('broken', { writtenBy: 'session', basis: 'existing' })
-  const previous = new Map([[subject.check, { ...oneFailure, established: true as const }]])
+  const original = empty()
+  const confirmation = { ...add(original, 'broken')(), run: '5', readings: [original.readings.at(-1)!] }
+  const previous = new Map([[subject.check, { ...oneFailure, established: true as const, confirmation }]])
   f.cases = assess({ expectation: f.expectations[0]!, recording: f.recordings[0]!, previous }, { ...f, builds }).cases
   expect(saved(f)).toMatchObject({ answer: 'broken', cases: [{ ...subject, answer: 'broken' }] })
 })

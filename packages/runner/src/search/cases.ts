@@ -138,7 +138,7 @@ export function caseAssessor({ restored, setup, announce, secondLooks, compareRe
         await announce(pending)
       }
       signal.throwIfAborted()
-      if (cases.every(c => c.answer === 'works')) leads = await playing(() => vary(recording, signal))
+      if (cases.every(c => c.answer === 'works')) leads = await playing(saved)(() => vary(recording, signal), { signal })
       await weigh(expectation, recording, cases, signal)
     } catch (error) {
       // What the replays have shown counts, also if there was no time to look further.

@@ -1,6 +1,6 @@
 import type { Control } from './base.ts'
 import type { Recording, Step } from './cases.ts'
-import type { Order, Trace } from './facts.ts'
+import type { Case, Order, Trace } from './facts.ts'
 
 type Place = { as: string, tab?: string }
 export const sameTab = (a: Place, b: Place) => a.as === b.as && (a.tab ?? 'main') === (b.tab ?? 'main')
@@ -44,9 +44,25 @@ export function groupKind(group: readonly Step[]) {
 }
 
 export const twoPeople = (steps: readonly Step[], omitted = 0) => groups(steps, omitted).some(group => groupKind(group) === 'two people')
+export const simultaneous = (steps: readonly Step[]) => steps.some(s => when(s) === 'at the same moment')
+
+export const needsOrder = (steps: readonly Step[]) => steps.some((s, i) => when(s) === 'at the same moment' &&
+  groupKind([steps[i - 1]!, s]) === 'two people' && needsTiming(steps, i + 1))
+
+// A different recording still has to establish a lone earlier failure on every try.
+export function controlCount(steps: readonly Step[], previous: Case['previous']) {
+  if (!previous?.failed || previous.failed >= (previous.tried ?? 0)) return 1
+  return simultaneous(steps) && !(previous.inherited && previous.failed === 1) ? 2 : 5
+}
 
 export function releaseOrder(trace: Pick<Trace, 'steps'>) {
   for (const { timing } of trace.steps) if (timing === 'forward' || timing === 'reverse') return timing
+}
+
+// A complete series starts with the written order and alternates. The citations can be in any order.
+export function bothOrders(traces: Iterable<Trace>) {
+  const releases = Object.groupBy(traces, trace => releaseOrder(trace) ?? 'unknown')
+  return releases.forward?.length === 3 && releases.reverse?.length === 2
 }
 
 // Two opens can just prepare the pages for a later timed action.

@@ -1,9 +1,11 @@
-import { onPage, readingKey, readingKeys, type Expectation, type Recording } from '@vostride/protocol/cases'
+import { matchesPrevious } from '@vostride/answers/compare'
+import { crashId, onPage, readingKey, readingKeys, type Expectation, type Recording } from '@vostride/protocol/cases'
 import { savedCrashTitle } from '@vostride/protocol/crashes'
 import {
   casesByCheck, citedFailure, failingBuild, knownFailure, retainedFailure, type Case, type Reading, type Run, type SavedSource,
 } from '@vostride/protocol/facts'
 import { readingsFor } from '@vostride/protocol/measurements'
+import { simultaneous } from '@vostride/protocol/timing'
 import { pageText } from '../sources.ts'
 
 type Previous = NonNullable<Case['previous']>
@@ -78,11 +80,13 @@ function history(run: Run, readings: Map<string, Reading>, item: Case, check: st
   const cited = citedFailure(run, item)
   if (cited?.order) prior.order = cited.order
   const reading = cited && readings.get(cited.id)
+  let repeated = false
   if (cited && reading?.state === 'read') {
     const recording = run.recordings.find(r => r.checks.some(c => c.id === check))!
     const rule = recording.checks.find(c => c.id === check)!
+    const values = readingsFor(recording, rule, cited.trace, readings)
+    repeated = matchesPrevious(rule, previous, [values])
     if (rule.or) {
-      const values = readingsFor(recording, rule, cited.trace, readings)
       const other = values.get(rule.or)
       if (other?.state === 'read') prior.actual = [JSON.parse(reading.value), JSON.parse(other.value)]
     } else prior.actual = JSON.parse(reading.value)
@@ -93,8 +97,9 @@ function history(run: Run, readings: Map<string, Reading>, item: Case, check: st
     prior.crashTitle = savedCrashTitle(run, item, build)
   }
   if (answer !== 'broken') {
+    // A partial fix that fails differently does not settle the earlier bug, but nobody has confirmed the new result.
     if (previous && previous.crash === prior.crash && knownFailure(previous)) {
-      return { ...prior, established: true, confirmation: previous.confirmation }
+      return { ...prior, established: true, confirmation: repeated ? previous.confirmation : undefined }
     }
     return prior
   }
@@ -103,7 +108,7 @@ function history(run: Run, readings: Map<string, Reading>, item: Case, check: st
     v.expectation === item.expectation && v.check === check)
   if (proof?.word === 'real') {
     prior.confirmation = { ...proof, run: run.id, readings: proof.proof.readings!.map(id => readings.get(id)!) }
-  } else if (previous?.confirmation) prior.confirmation = previous.confirmation
+  } else if (repeated && previous?.confirmation) prior.confirmation = previous.confirmation
   return prior
 }
 
@@ -123,6 +128,9 @@ export function previousFor(recording: Recording, all: ReturnType<typeof previou
   const previous = new Map<string, Previous>()
   const history = all.checks.get(recording.expectation)
   if (!history) return previous
+  const first = recording.checks.find(c => !c.given)!.id
+  const crash = all.crashes.get(first)
+  if (crash && simultaneous(recording.steps)) previous.set(crashId(first), crash)
   const checks = new Map(recordings.flatMap(r => r.checks.map(c => [c.id, { rule: c, readings: r.readings }] as const)))
   for (const rule of recording.checks) {
     const { id, given, replaces } = rule

@@ -1,12 +1,14 @@
 import { assess, type RecordedCase } from '@vostride/answers/attempts'
 import type { Recording, Step } from '@vostride/protocol/cases'
-import type { Run, StepResult, Trace } from '@vostride/protocol/facts'
+import type { Order, Run, StepResult, Trace } from '@vostride/protocol/facts'
+import { simultaneous, when } from '@vostride/protocol/timing'
 import { play } from './attempt.ts'
 import { interruption } from './clock.ts'
 import { playing } from './limit.ts'
 
 type Setup = Pick<Parameters<typeof play>[0], 'run' | 'image' | 'seed' | 'worker'>
 type Evidence = Pick<Run, 'attempts' | 'readings' | 'accepted'>
+type Subject = RecordedCase & { signal: AbortSignal }
 
 const tabOf = (step: Step) => 'as' in step ? JSON.stringify([step.as, step.tab ?? 'main']) : undefined
 
@@ -18,33 +20,37 @@ function pageBefore({ steps }: Trace, recording: Recording, number: number) {
 
 // The assessor owns retries and controls. Each request, including repeated
 // entries in a single batch, gets a fresh attempt on its own copy of the data.
-async function trials(setup: Setup, saved: Evidence, subject: RecordedCase & { signal: AbortSignal }) {
+async function trials(setup: Setup, saved: Evidence, subject: Subject, player: typeof play) {
   const { signal, recording, expectation } = subject
   const { attempts, readings, accepted } = saved
   const optionKeys = new Map<StepResult, string[]>()
   const chosen = new Map<number, Set<string>>()
+  const requested = new Map<string, Order>()
   for (;;) {
     const absentBefore = new Set(attempts.values().filter(trace => {
-      const last = trace.steps.at(-1)
-      if (!recording.checks.some(c => c.id === trace.check)) return false
-      if (trace.purpose !== 'before' || last?.result.outcome !== 'not sent' || !last.result.absentUnder) return false
-      const { absentUnder, after } = last.result
+      if (trace.purpose !== 'before' || !recording.checks.some(c => c.id === trace.check)) return false
       const changed = attempts.find(t => t.purpose === 'first' && t.check === trace.check)
-      // Only the page names the place of this control, so the new build must have had the same one open.
-      if (absentUnder === after?.path && (!changed || pageBefore(changed, recording, last.number) !== absentUnder)) return false
-      // Either the label or the submitted value can identify the same option after a rename.
-      const renamed = optionKeys.get(last.result)?.some(key => chosen.get(last.number)?.has(key))
-      // The old build may then have the same fault. What the change itself promises counts either way.
-      return !renamed || expectation.basis === 'current'
+      return trace.steps.some(({ number, result }) => {
+        if (result.outcome !== 'not sent' || !result.absentUnder) return false
+        // Only the page names the place of this control, so the new build must have had the same one open.
+        if (result.absentUnder === result.after?.path && (!changed || pageBefore(changed, recording, number) !== result.absentUnder)) return false
+        // Either the label or the submitted value can identify the same option after a rename.
+        const renamed = optionKeys.get(result)?.some(key => chosen.get(number)?.has(key))
+        return !renamed || expectation.basis === 'current'
+      })
     }).map(trace => trace.id))
-    const { cases, next } = assess(subject, { attempts, readings, accepted, absentBefore, builds: setup.run.builds, stop: interruption(signal) })
+    const { cases, next } = assess(subject, {
+      attempts, readings, accepted, absentBefore, requested, builds: setup.run.builds, stop: interruption(signal),
+    })
     const batch = next.filter(item => 'purpose' in item)
     if (!batch.length) return cases
 
-    const results = await Promise.allSettled(batch.map(request => play({ ...setup, ...request, recording, signal, optionKeys })))
-    for (const result of results) {
+    const results = await Promise.allSettled(batch.map(request => player({ ...setup, ...request, recording, signal, optionKeys })))
+    for (const [i, result] of results.entries()) {
       if (result.status === 'rejected') continue
       const { trace } = result.value
+      const order = batch[i]!.order
+      if (order) requested.set(trace.id, order)
       if (trace.purpose === 'first' || trace.purpose === 'again') {
         for (const step of trace.steps) {
           const keys = optionKeys.get(step.result)
@@ -63,4 +69,16 @@ async function trials(setup: Setup, saved: Evidence, subject: RecordedCase & { s
   }
 }
 
-export const replay = (...input: Parameters<typeof trials>) => playing(() => trials(...input))
+export async function replay(setup: Setup, saved: Evidence, subject: Subject, player = play) {
+  const { signal, recording: { steps, control } } = subject
+  const exclusive = simultaneous(steps) || !!control && 'step' in control && when(control.step) === 'at the same moment'
+  try {
+    return await playing(saved)(() => trials(setup, saved, subject, player), { exclusive, signal })
+  } catch (error) {
+    // A case cancelled in line has no attempt of its own, but still needs an interruption result.
+    if (signal.aborted && error === signal.reason) {
+      return assess(subject, { ...saved, builds: setup.run.builds, stop: interruption(signal) }).cases
+    }
+    throw error
+  }
+}

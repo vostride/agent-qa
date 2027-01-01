@@ -5,6 +5,7 @@ export type Subject = {
   field: string
   person: string
   action: string
+  timing?: string
   // The recording with this check. A repair plays it unchanged, while the ID can stand for something else in another run.
   check: string
   typed: (string | null)[]
@@ -29,6 +30,7 @@ const details = ['address', 'field', 'person', 'action'] as const
 
 // Two bugs can break the same sentence on the same page. The one with more in common comes first.
 function similarity(now: Subject, old: Subject) {
+  if (now.timing !== old.timing) return 0
   // One of them fails on a build where the other one doesn't.
   if (now.bad === old.good || now.good === old.bad) return 0
   if (now.check === old.check && now.typed.every((text, i) => text === null || old.typed[i] === null || text === old.typed[i])) return Infinity

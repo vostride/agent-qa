@@ -167,7 +167,7 @@ const previous = z.strictObject({
   control: Control.optional(),
   // A separate crash that has not come back has no attempt to show which recording it belongs to.
   check: Id.optional(),
-  // The same failure was confirmed before the latest build showed it only once.
+  // This check had failed repeatedly before the latest build failed it only once, perhaps differently.
   established: z.literal(true).optional(),
   // All of this belongs to the check that this one corrects.
   inherited: z.literal(true).optional(),
@@ -297,7 +297,7 @@ export function casesByCheck(run: Run, accepted = run.accepted) {
   const crashes = new Map<string, Case>()
   for (const item of run.cases) {
     if (item.check) checks.set(item.check, item)
-    else if (item.previous?.crash || crashed(run, item)) {
+    else if (item.answer !== 'works' && (item.previous?.crash || crashed(run, item))) {
       const check = crashCheck(run, item)
       if (check && !closed(run, item)) crashes.set(check, item)
     }
