@@ -35,12 +35,15 @@ export function activity(page: Page, session: CDPSession, javaScript: boolean, s
   const owner = (request: Request) => [first, current].find(step => step?.requests.has(request))
   function polling(step: Traffic, url: string) {
     const same = (request: Request) => request.method() === 'GET' && request.url() === url
-    if (!first) return step.pending.values().some(same)
-    // Holding replies makes unrelated requests overlap. One repeat can still be a retry,
-    // so wait for two answers to this fetch before treating the next one as a poll.
+    // Holding replies can make unrelated requests overlap. A page can retry on the status alone,
+    // while the first response body is still pending.
+    if (!first && step.pending.values().some(r => same(r) && !step.requests.get(r)!.status)) return true
+    // A long poll asks again only after the last answer. Allow one retry first.
     const answered = step.requests.entries().filter(([r, { status, held }]) =>
       same(r) && !r.isNavigationRequest() && !r.redirectedTo() && (status || held))
-    return answered.take(2).toArray().length === 2
+    if (answered.take(2).toArray().length < 2) return false
+    // After submitting a job the page can keep reading the same resource until the result is ready.
+    return !step.requests.keys().some(r => r.url() === url && isWrite(r.method()))
   }
 
   page.on('request', request => {
@@ -97,12 +100,10 @@ export function activity(page: Page, session: CDPSession, javaScript: boolean, s
     }
   }
 
-  async function settle(step: Traffic, until: AbortSignal, timed = false) {
+  async function settle(step: Traffic, until: AbortSignal) {
     // A script may use a reply's status without ever reading the body. Chromium need not
     // report requestfinished then, even after the page has shown the answer.
     const polling = AbortSignal.timeout(750)
-    // A reply can be waiting for another action. The attempt sets the deadline for the whole group.
-    const limit = first || timed ? until : AbortSignal.any([until, AbortSignal.timeout(15_000)])
     function waiting(request: Request) {
       if (request.isNavigationRequest()) return true
       // A poll on one path says nothing about a sign-in or a page load on another.
@@ -111,11 +112,11 @@ export function activity(page: Page, session: CDPSession, javaScript: boolean, s
     }
     let awaited = new Set<Request>()
     for (;;) {
-      await page.waitForLoadState('load', { signal: limit, timeout: first || timed ? 0 : undefined })
+      await page.waitForLoadState('load', { signal: until, timeout: 0 })
       if (!javaScript) return
       const count = step.requests.size
       awaited = polling.aborted ? awaited.intersection(step.pending) : new Set(step.pending)
-      await (await page.waitForFunction(paints, undefined, { signal: limit })).dispose()
+      await (await page.waitForFunction(paints, undefined, { signal: until, timeout: 0 })).dispose()
       // A reply that arrived during the last paint can still start another request.
       // Give its handler a quiet interval of its own, but a quick poll only for a while.
       if (awaited.difference(step.pending).size) continue
@@ -142,7 +143,7 @@ export function activity(page: Page, session: CDPSession, javaScript: boolean, s
         const sent = () => step.asked || timed && step.live
         const patience = AbortSignal.timeout(1000)
         while (patient && (typing || !sent()) && !patience.aborted) await setTimeout(20, undefined, { signal: until })
-        await settle(step, until, timed)
+        await settle(step, until)
       },
       // Aborting a fetch cannot undo a write. A response already waiting in
       // Chromium confirms it, even if the page never gets to see the status.

@@ -170,6 +170,86 @@ test('a delayed sign-in finishes before the next visit, which reads the page fil
   expect(logins).toBe(1)
 })
 
+test('opening a page waits for a slow update but not for the next long poll', async () => {
+  let polls = 0
+  await using app = await site(async (path, response) => {
+    if (path === '/') {
+      response.end(`<h1>Connecting</h1><script>
+        async function watch() {
+          for (;;) document.querySelector('h1').textContent = await (await fetch('/platform')).text()
+        }
+        watch()
+      </script>`)
+    } else if (path === '/platform') {
+      if (++polls === 1) {
+        await setTimeout(16_000)
+        response.end('Arriving')
+      } else if (polls === 2) response.end('Platform B')
+    }
+  })
+  await using client = await person(browser, { ...app.settings, signal: AbortSignal.timeout(30_000) })
+  expect((await client.open('/')).lines).toEqual(['Platform B'])
+  await expect.poll(() => polls).toBe(3)
+})
+
+test('a click waits for a retry while another request repeats after every reply', async () => {
+  let tries = 0
+  let polls = 0
+  await using app = await site(async (path, response) => {
+    if (path === '/') {
+      response.end(`<button onclick="show()">Departures</button><p></p><script>
+        async function watch() {
+          for (;;) await (await fetch('/news')).text()
+        }
+        async function show() {
+          watch()
+          let train = await fetch('/train')
+          if (train.status === 401) train = await fetch('/train')
+          document.querySelector('p').textContent = await train.text()
+        }
+      </script>`)
+    } else if (path === '/news') {
+      if (++polls > 2) return
+      await setTimeout(300)
+      response.end('No changes')
+    } else if (path === '/train') {
+      if (++tries === 1) return response.writeHead(401).write('Try again')
+      await setTimeout(1050)
+      response.end('Harbour')
+    }
+  })
+  await using client = await person(browser, { ...app.settings, signal: AbortSignal.timeout(10_000) })
+  await client.open('/')
+  const { view } = await done(client, { ...button, name: 'Departures' })
+  expect(view.lines).toContain('Harbour')
+  await expect.poll(() => polls).toBe(3)
+})
+
+test('a click waits for the result at the address it just wrote to', async () => {
+  let reads = 0
+  await using app = await site(async (path, response, request) => {
+    if (path === '/') {
+      response.end(`<button onclick="printTicket()">Print</button><p></p><script>
+        async function printTicket() {
+          await fetch('/ticket', { method: 'POST' })
+          let ticket
+          do { ticket = await (await fetch('/ticket')).text() } while (ticket === 'Printing')
+          document.querySelector('p').textContent = ticket
+        }
+      </script>`)
+    } else if (request.method === 'POST') response.end()
+    else if (++reads < 3) response.end('Printing')
+    else {
+      await setTimeout(500)
+      response.end('Seat 15')
+    }
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const { view } = await done(client, { ...button, name: 'Print' })
+  expect(view.lines).toContain('Seat 15')
+})
+
 // Based on agent-qa's strict-match and skipped web click tests, with exact entries and headings.
 test.each([true, false])('only the exact button under both headings acts with scripts %s', async javaScript => {
   const sent: string[] = []
