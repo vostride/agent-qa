@@ -54,7 +54,9 @@ export function activity(page: Page, session: CDPSession, javaScript: boolean, s
       if (method === 'GET' && !step.repeating.has(url) && polling(step, url)) step.repeating.add(url)
       step.requests.set(request, {})
       step.pending.add(request)
-      if (!known.has(question) || request.isNavigationRequest()) step.asked = true
+      // A lookup can be the reply to hold. For simultaneous clicks, wait for the save that may follow it.
+      const candidate = !!first || isWrite(method)
+      if (request.isNavigationRequest() || candidate && !known.has(question)) step.asked = true
     }
     known.add(question)
   })
@@ -93,11 +95,12 @@ export function activity(page: Page, session: CDPSession, javaScript: boolean, s
     }
   }
 
-  async function settle(step: Traffic, until: AbortSignal) {
+  async function settle(step: Traffic, until: AbortSignal, timed = false) {
     // A script may use a reply's status without ever reading the body. Chromium need not
     // report requestfinished then, even after the page has shown the answer.
     const polling = AbortSignal.timeout(750)
-    const limit = first ? until : AbortSignal.any([until, AbortSignal.timeout(15_000)])
+    // A reply can be waiting for another action. The attempt sets the deadline for the whole group.
+    const limit = first || timed ? until : AbortSignal.any([until, AbortSignal.timeout(15_000)])
     function waiting(request: Request) {
       if (request.isNavigationRequest()) return true
       // A poll on one path says nothing about a sign-in or a page load on another.
@@ -106,7 +109,7 @@ export function activity(page: Page, session: CDPSession, javaScript: boolean, s
     }
     let awaited = new Set<Request>()
     for (;;) {
-      await page.waitForLoadState('load', { signal: limit })
+      await page.waitForLoadState('load', { signal: limit, timeout: timed ? 0 : undefined })
       if (!javaScript) return
       const count = step.requests.size
       awaited = polling.aborted ? awaited.intersection(step.pending) : new Set(step.pending)
@@ -121,18 +124,22 @@ export function activity(page: Page, session: CDPSession, javaScript: boolean, s
     }
   }
 
-  function begin(until: AbortSignal, typing = false) {
-    const step = current = collecting ? first! : traffic()
-    const patient = javaScript && !!first
+  function begin(until: AbortSignal, { typing, timed }: { typing?: boolean, timed?: boolean } = {}) {
+    const step = collecting ? first! : traffic()
+    // A timed input only starts collecting once the runner is ready for it.
+    if (!timed) current = step
+    const patient = javaScript && (!!first || !!timed)
     step.asked = false
     return {
       step,
+      start() { current = step },
       async settle() {
-        // A search may wait until the user stops typing, and another request in between says nothing about it.
-        // After any other input, a question that the page has not asked before is enough.
+        // A search or a save may wait until the user stops typing, and another request in between says nothing about it.
+        // A live message can finish a timed click before a background request passes for what the click sent.
+        const sent = () => step.asked || timed && step.live
         const patience = AbortSignal.timeout(1000)
-        while (patient && (typing || !step.asked) && !patience.aborted) await setTimeout(20, undefined, { signal: until })
-        await settle(step, until)
+        while (patient && (typing || !sent()) && !patience.aborted) await setTimeout(20, undefined, { signal: until })
+        await settle(step, until, timed)
       },
       // Aborting a fetch cannot undo a write. A response already waiting in
       // Chromium confirms it, even if the page never gets to see the status.

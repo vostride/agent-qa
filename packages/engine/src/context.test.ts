@@ -329,6 +329,17 @@ test('cancellation closes an unfinished navigation and request without ending an
   await expect(person(browser, { ...settings, signal: attempt.signal })).rejects.toThrow()
 })
 
+test('cancellation while a tab is opening ends the visit and leaves no browser context', async () => {
+  await using site = await listen((_url, response) => response.end('<h1>Ready</h1>'))
+  const attempt = new AbortController()
+  const client = await person(browser, { address: site.url, proxy: site.url, signal: attempt.signal })
+  const opening = client.open('/')
+  attempt.abort()
+  await expect(opening).rejects.toThrow()
+  await client.close()
+  expect(browser.contexts()).toEqual([])
+})
+
 test('field values follow the accessible controls even when their reading order differs from the DOM', async () => {
   await using site = await listen((_url, response) => response.end(`
     <div role="group" aria-owns="to from"></div>

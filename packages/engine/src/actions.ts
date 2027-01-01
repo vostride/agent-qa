@@ -1,7 +1,7 @@
 import { addAbortListener } from 'node:events'
 import type { AppStep } from '@vostride/protocol/cases'
 import { downloadStarted, type StepParams, type StepReply, type StepResult } from '@vostride/protocol/worker'
-import type { Dialog, Download, ElementHandle, Page } from 'playwright-core'
+import type { Dialog, Download, ElementHandle, Page, Request } from 'playwright-core'
 import { isWrite } from './activity.ts'
 import { pageState, tabFor, type Look, type PageNode, type Person } from './context.ts'
 import { all, control, covered } from './controls.ts'
@@ -11,7 +11,11 @@ import { focused, scrollPage, scrollPosition, watchForm } from './page/input.ts'
 
 export { clickable } from './controls.ts'
 
-type BrowserStep = Exclude<AppStep, { do: 'wait' | 'request' | 'restart' | 'update' }> & Pick<StepParams, 'privateInput'>
+export type Timing = {
+  acting(): Promise<unknown>
+  observe(requests: Iterable<Request>, live: boolean): void
+}
+type BrowserStep = Exclude<AppStep, { do: 'wait' | 'request' | 'restart' | 'update' }> & Pick<StepParams, 'privateInput'> & { timing?: Timing }
 type FileStep = { do: 'file', link: PageNode, destination: string, tab?: string }
 type Tab = Awaited<ReturnType<typeof tabFor>>
 export type Observation = { result: StepReply, view?: Look, requested?: boolean, live?: boolean }
@@ -107,18 +111,19 @@ async function submission(tab: Tab, view: Look, element: ElementHandle<Element>,
 async function send(page: Page, signal: AbortSignal, step: BrowserStep | FileStep,
   element?: ElementHandle<Element>, option?: { label: string, value: string }) {
   signal.throwIfAborted()
+  const options = { signal, timeout: step.do !== 'file' && step.timing ? 0 : undefined }
   switch (step.do) {
-    case 'back': return page.goBack({ signal })
-    case 'reload': return page.reload({ signal })
+    case 'back': return page.goBack(options)
+    case 'reload': return page.reload(options)
     case 'scroll': return page.evaluate(scrollPage, step.y)
     // Unlike keyboard.press, pressing on the focused element waits for native navigation.
-    case 'press': return element!.press(step.key, { signal })
+    case 'press': return element!.press(step.key, options)
     case 'click':
-    case 'file': return element!.click({ signal })
-    case 'type': return element!.fill(step.text, { signal })
-    case 'choose': return element!.selectOption(option!, { signal })
+    case 'file': return element!.click(options)
+    case 'type': return element!.fill(step.text, options)
+    case 'choose': return element!.selectOption(option!, options)
     case 'check':
-    case 'uncheck': return element!.setChecked(step.do === 'check', { signal })
+    case 'uncheck': return element!.setChecked(step.do === 'check', options)
   }
 }
 
@@ -138,12 +143,23 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
   let optionKeys: string[] | undefined
   let network: Activity | undefined
   let formOutcome: (() => Form) | undefined
+  const timing = step.do === 'file' ? undefined : step.timing
+  const begin = () => handles.use(tab.begin(signal, { typing: step.do === 'type', timed: !!timing }))
+  let waiting = false
+  async function startInput(visit: Activity) {
+    waiting = true
+    await timing!.acting()
+    waiting = false
+    signal.throwIfAborted()
+    visit.start()
+  }
   async function execute(): Promise<StepReply> {
     if (step.do === 'open') {
+      network = begin()
+      if (timing) await startInput(network)
       sent = true
-      network = handles.use(tab.begin(signal))
       await network.navigate(step.path)
-      view = await person.look(step.tab, signal)
+      if (!timing) view = await person.look(step.tab, signal)
       return { outcome: 'done' }
     }
     before = await person.look(step.tab)
@@ -155,12 +171,9 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
     if (binding && 'because' in binding) return { outcome: 'not sent', ...binding }
     if (binding?.option) optionKeys = [binding.option.label, binding.option.value]
     const element = step.do === 'press' ? handles.use(await page.evaluateHandle(focused)) : binding?.element
-    network = handles.use(tab.begin(signal, step.do === 'type'))
+    network = begin()
     const form = step.do === 'click' || step.do === 'press'
       ? await submission(tab, binding?.view ?? before, element!, handles, network) : undefined
-    if (tab.visits() !== visits || seen.unexpected || seen.download) {
-      return { outcome: 'not sent', because: 'The page changed before the action.' }
-    }
 
     if (step.do === 'back') {
       // Each tab starts on a blank page, which is not part of the app.
@@ -169,6 +182,10 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
       if (!earlier || earlier.url === 'about:blank') return { outcome: 'not sent', because: 'There is no earlier page in this tab.' }
     }
 
+    if (timing) await startInput(network)
+    if (tab.visits() !== visits || seen.unexpected || seen.download) {
+      return { outcome: 'not sent', because: 'The page changed before the action.' }
+    }
     const open = step.do === 'type' && !step.privateInput && binding?.visibleInput
     function hide(text: string) {
       // Show password can change the label, and Back can restore the value in a new document.
@@ -217,12 +234,14 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
   let result: StepReply
   try {
     result = await execute()
-  } catch {
+  } catch (error) {
+    if (waiting) throw error
     tab.signal.throwIfAborted()
     result = sent
       ? { outcome: 'unknown', because: page.isClosed() ? 'The page closed during the action.' : 'The browser could not confirm the action.' }
       : { outcome: 'not sent', because: 'The page or control changed before the action.' }
   }
+  if (timing && sent && network) timing.observe(network.requests(), network.step.live)
   view ??= await ifPresent(person.look(step.tab, signal))
   const scrollAfter = await ifPresent(page.evaluate(scrollPosition))
   tab.signal.throwIfAborted()

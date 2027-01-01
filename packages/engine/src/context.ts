@@ -1,3 +1,4 @@
+import { addAbortListener } from 'node:events'
 import { setTimeout } from 'node:timers/promises'
 import { AppPath, FormFields, type Step } from '@vostride/protocol/cases'
 import { chromium, type Browser, type BrowserContext, type Request as BrowserRequest } from 'playwright-core'
@@ -83,7 +84,10 @@ function pathOf(url: URL) {
 const errorNames = new Set(['AggregateError', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError'])
 
 async function newTab(context: BrowserContext, origin: string, javaScript: boolean, signal: AbortSignal) {
-  const page = await context.newPage()
+  // Playwright never settles this call if the context closes before the page is there.
+  const { promise: closed, reject } = Promise.withResolvers<never>()
+  using _ = addAbortListener(signal, () => reject(signal.reason))
+  const page = await Promise.race([context.newPage(), closed])
   // An empty text is no secret, and neither is one that was also typed where everybody can read it.
   const typed = { open: new Set(['']), hidden: new Set<string>(), withheld: new Set<string>() }
   const failures = new Map<string, Failure>()
@@ -202,17 +206,20 @@ async function newTab(context: BrowserContext, origin: string, javaScript: boole
   return {
     page, signal, javaScript, session, typed,
     late: network.late, onArrival: network.onArrival,
-    begin(until: AbortSignal, typing?: boolean) {
-      const visit = network.begin(until, typing)
+    begin(until: AbortSignal, options?: { typing: boolean, timed: boolean }) {
+      const visit = network.begin(until, options)
       async function navigate(path: string) {
         until.throwIfAborted()
         const url = appURL(path, origin)
-        const response = await page.goto(url, { waitUntil: 'load', signal: until })
+        const response = await page.goto(url, { waitUntil: 'load', signal: until, timeout: options?.timed ? 0 : undefined })
         await visit.settle()
         if (!allowed(new URL(page.url()), origin)) throw new Error('The page is outside this app')
         return response?.status()
       }
-      return { ...visit, navigate }
+      function requests() {
+        return visit.step.requests.keys().filter(request => !request.redirectedFrom() && allowed(new URL(request.url()), origin))
+      }
+      return { ...visit, navigate, requests }
     },
     // What is shared hides every private input, even once the page shows it. A check has to see that,
     // unless the runner withholds it.
@@ -295,12 +302,12 @@ export async function person(browser: Browser, { address, proxy, signIn, javaScr
     await navigate(path, name, until)
     return look(name, until)
   }
-  async function request({ method, path, body, form }: Request) {
+  async function request({ method, path, body, form }: Request, timed = false) {
     signal.throwIfAborted()
     const url = appURL(path, origin)
     try {
       await using response = await context.request.fetch(url, {
-        method, signal, maxRedirects: 0,
+        method, signal, maxRedirects: 0, timeout: timed ? 0 : undefined,
         // A browser names the origin of a form, and many apps refuse one without it.
         ...(form ? { form: FormFields.parse(body), headers: { Origin: origin } }
           : body !== undefined && { data: Buffer.from(JSON.stringify(body)), headers: { 'Content-Type': 'application/json' } }),

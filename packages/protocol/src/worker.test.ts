@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { explain } from './base.ts'
-import { begin, end, look, read, step, type Begin, type Reading } from './worker.ts'
+import { acting, begin, end, look, prepare, read, step, StepResult, type Begin, type Reading } from './worker.ts'
 
 const start = {
   attempt: { id: 't3', purpose: 'again' }, build: 'after', address: 'http://127.0.0.1:8080',
@@ -22,10 +22,12 @@ function onWire(payload: unknown): unknown {
   return JSON.parse(line)
 }
 
-test('the worker and the runner agree on the five calls, including the evidence left after end', () => {
+test('the worker and the runner agree on the calls, including the evidence left after end', () => {
   const scan = { as: 'Rae', path: '/basket', state: 'complete', violations: [] }
   const calls = [
     [begin, start, {}],
+    [prepare, { attempt: 't3', people: ['Rae', 'visitor'] }, {}],
+    [acting, { attempt: 't3', as: 'Rae' }, {}],
     [step, { attempt: 't3', step: { as: 'Rae', tab: 'basket', do: 'open', path: '/basket' } },
       { outcome: 'done', after: { path: '/basket' }, loaded: true, scan }],
     [look, shot, { path: '/basket', text: 'Dunes', notLoaded: [{ kind: 'response', status: 404, path: '/dunes.jpg' }], kept: ['basket.png'] }],
@@ -33,11 +35,35 @@ test('the worker and the runner agree on the five calls, including the evidence 
       { ...result, state: 'read', value: '2' }],
     [end, { attempt: 't3' }, {}],
   ] as const
-  expect(calls.map(([call]) => call.method)).toEqual(['begin', 'step', 'look', 'read', 'end'])
+  expect(calls.map(([call]) => call.method)).toEqual(['begin', 'prepare', 'acting', 'step', 'look', 'read', 'end'])
   for (const [call, params, reply] of calls) {
     expect(call.params.parse(onWire(params))).toEqual(params)
     expect(call.result.parse(onWire(reply))).toEqual(reply)
     expect(() => call.result.parse({ ...reply, extra: 1 })).toThrow('extra')
+  }
+})
+
+test('only the runner receives the transient traffic of a timed input', () => {
+  const attempt = 't3'
+  for (const people of [['Rae'], ['Rae', 'Rae'], ['Rae', 'visitor', 'Lou']]) {
+    expect(prepare.params.safeParse({ attempt, people }).success).toBe(false)
+  }
+  const timed = { attempt, timed: true, step: { do: 'open', as: 'Rae', path: '/' } }
+  expect(step.params.parse(onWire(timed))).toEqual(timed)
+  for (const action of [
+    { do: 'wait', as: 'Rae', is: 'Ready', row: '2', column: 'State' },
+    { do: 'run', command: 'true' }, { do: 'alarm ring', as: 'Rae' },
+  ]) expect(step.params.safeParse({ ...timed, step: action }).success).toBe(false)
+  const sent = { method: 'PATCH', path: '/basket?item=4', kind: 'write' }
+  for (const outcome of ['done', 'unknown', 'not sent']) {
+    const result = { outcome, ...(outcome !== 'done' && { because: 'The page changed.' }) }
+    // The page chose the second address, and no case could open it.
+    const reply = { ...result, sent: [sent, { ...sent, path: String.raw`//basket?like=\d` }], live: true }
+    expect(step.result.parse(onWire(reply))).toEqual(reply)
+    for (const extra of [{ sent: [sent] }, { live: true }]) expect(StepResult.safeParse({ ...result, ...extra }).success).toBe(false)
+    for (const extra of [{ body: 'data' }, { headers: {} }, { path: 'https://other.test' }]) {
+      expect(step.result.safeParse({ ...reply, sent: [{ ...sent, ...extra }] }).success).toBe(false)
+    }
   }
 })
 

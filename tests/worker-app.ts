@@ -1,8 +1,26 @@
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdtempDisposable, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { text } from 'node:stream/consumers'
+import { fileURLToPath } from 'node:url'
+import { expect } from 'vitest'
+import { talk, type Handler } from '../packages/protocol/src/talk.ts'
 import { launch } from '../packages/runner/src/rooms/launch.ts'
 import { connectPeople } from '../packages/runner/src/rooms/proxy.ts'
+
+export function start(handlers: Handler[] = []) {
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../packages/worker/src/main.ts', import.meta.url))])
+  const done = once(child, 'close')
+  const errors = text(child.stderr)
+  const peer = talk({ input: child.stdout, output: child.stdin, handlers })
+  async function close() {
+    await peer.close()
+    expect(await done, await errors).toEqual([0, null])
+  }
+  return { ...peer, close, [Symbol.asyncDispose]: close }
+}
 
 const app = String.raw`
 import { createServer } from 'node:http'
@@ -83,9 +101,9 @@ createServer({ keepAliveTimeout: 0 }, async (request, response) => {
   response.end('<h1>' + reader + '</h1><p role="status">Queued</p><script>document.querySelector("p").textContent="Running"</script>')
 }).listen(8080, '127.0.0.1', () => console.log('Library open'))`
 
-export async function library() {
+export async function library(source = app) {
   await using folder = await mkdtempDisposable(join(tmpdir(), 'library-'))
-  await writeFile(join(folder.path, 'library.mjs'), app)
+  await writeFile(join(folder.path, 'library.mjs'), source)
   const { signal } = new AbortController()
   const server = await launch({
     folder: folder.path, run: folder.path, image: 'node:24', signal, build: 'after', attempt: { id: 'a1', purpose: 'first' },
@@ -95,12 +113,12 @@ export async function library() {
   await using resources = new AsyncDisposableStack()
   resources.use(server)
   const { id, address } = server
-  const { proxies } = resources.use(await connectPeople({ id, address, people: ['Lou', 'Jae', 'visitor'], signal }))
+  const { proxies, exchanges } = resources.use(await connectPeople({ id, address, people: ['Lou', 'Jae', 'visitor'], signal }))
   const people = {
     Lou: { proxy: proxies.Lou!, signIn: '/enter/Lou' },
     Jae: { proxy: proxies.Jae!, signIn: '/enter/Jae', javaScript: false },
     visitor: { proxy: proxies.visitor! },
   }
   const saved = resources.move()
-  return { address, people, close: () => saved.disposeAsync() }
+  return { address, people, exchanges, close: () => saved.disposeAsync() }
 }

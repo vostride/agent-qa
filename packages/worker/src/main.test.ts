@@ -1,31 +1,15 @@
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
 import { mkdir, mkdtempDisposable, readFile, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { text } from 'node:stream/consumers'
-import { fileURLToPath } from 'node:url'
 import type { AppRead, AppStep } from '@vostride/protocol/cases'
-import { codes, talk } from '@vostride/protocol/talk'
+import { codes } from '@vostride/protocol/talk'
 import { begin, end, look, read, step, type Begin } from '@vostride/protocol/worker'
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { library } from '../../../tests/worker-app.ts'
+import { library, start } from '../../../tests/worker-app.ts'
 
 let app: Awaited<ReturnType<typeof library>>
 beforeAll(async () => { app = await library() }, 60_000)
 afterAll(async () => { await app?.close() })
-
-function start() {
-  const child = spawn(process.execPath, [fileURLToPath(new URL('./main.ts', import.meta.url))])
-  const done = once(child, 'close')
-  const errors = text(child.stderr)
-  const peer = talk({ input: child.stdout, output: child.stdin })
-  async function close() {
-    await peer.close()
-    expect(await done, await errors).toEqual([0, null])
-  }
-  return { ...peer, close, [Symbol.asyncDispose]: close }
-}
 
 const as = 'visitor'
 const open = (path: string): AppStep => ({ do: 'open', as, path })

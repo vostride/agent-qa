@@ -2,13 +2,15 @@ import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { scan } from '@vostride/engine/accessibility'
-import { act, clickable, file } from '@vostride/engine/actions'
+import { act, clickable, file, type Timing } from '@vostride/engine/actions'
 import { pageState, person, tabFor, type Look, type Person } from '@vostride/engine/context'
 import type { AppRead, AppStep } from '@vostride/protocol/cases'
 import type { Begin, LookParams, LookResult, Reading, ReadParams, StepParams, StepReply, StepResult } from '@vostride/protocol/worker'
 import { cellFor, columns, created, linkFor, rowsBefore, select, targets, type Creation, type SavedResult, type Selection } from './readings.ts'
 import { many, pageProblem, read, unread } from './readings/common.ts'
+import { requests } from './requests.ts'
 
+type Action = Extract<AppStep, { as: string }>
 type Wait = Extract<AppStep, { do: 'wait' }>
 type PageRead = Exclude<AppRead, { result: string }>
 type Observation = {
@@ -51,11 +53,11 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
   const people = new Map<string, Promise<Person>>()
   const results = new Map<string, SavedResult & { place: string }>()
   const creations = new Map<string, Creation>()
+  const pending = new Set<string>()
   const scanned = new WeakMap<Awaited<ReturnType<typeof tabFor>>, number>()
   let files = 0
 
   function client(as: string) {
-    if (!Object.hasOwn(settings.people, as)) throw new Error('Unknown person')
     return people.getOrInsertComputed(as, () => person(browser, { ...settings.people[as]!, address, signal }))
   }
 
@@ -210,18 +212,34 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
     }
   }
 
-  async function step(action: AppStep, privateInput?: StepParams['privateInput']): Promise<StepReply> {
-    if (!('as' in action)) throw new Error('Only the runner can change builds')
+  // These names belong to the whole attempt, even while the other person is still waiting for an answer.
+  function reserve(kind: 'result' | 'binding', name?: string) {
+    if (!name) return
+    const key = kind + ' ' + name
+    const saved = kind === 'result' ? results : creations
+    if (saved.has(name) || pending.has(key)) throw new Error('Duplicate ' + kind)
+    pending.add(key)
+    return { [Symbol.dispose]() { pending.delete(key) } }
+  }
+
+  async function step(action: Action, privateInput?: StepParams['privateInput'], acting?: Timing['acting']): Promise<StepReply> {
+    using _result = reserve('result', 'result' in action ? action.result : undefined)
+    using _binding = reserve('binding', action.do === 'click' ? action.makes?.name : undefined)
+    const timing = acting && requests(acting)
+    const result = await perform(action, privateInput, timing)
+    return timing ? { ...result, ...timing.evidence } : result
+  }
+
+  async function perform(action: Action, privateInput?: StepParams['privateInput'], timing?: ReturnType<typeof requests>): Promise<StepReply> {
     const { as, tab } = action
-    if ('result' in action && action.result && results.has(action.result)) throw new Error('Duplicate result')
     const makes = action.do === 'click' && action.makes
-    if (makes && creations.has(makes.name)) throw new Error('Duplicate binding')
     const who = await client(as)
     if (action.do === 'request') {
       if (tab && tab !== 'main') await tabFor(who, tab)
+      if (timing) await timing.direct(action.method, new URL(action.path, address))
       let reply
       try {
-        reply = await who.request(action)
+        reply = await who.request(action, !!timing)
       } catch {
         signal.throwIfAborted()
         return { outcome: 'unknown', changed: false, because: 'The app did not finish answering the request.' }
@@ -244,7 +262,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
       const reply: Awaited<ReturnType<typeof act>> = unfit ? { view: before, result: {
         outcome: 'not sent', because: 'Nothing was clicked, because a new row could not be identified: ' + describe(unfit),
         after: pageState(before!), changed: false,
-      } } : await act(who, { ...action, privateInput })
+      } } : await act(who, { ...action, privateInput, timing })
       result = reply.result
       // A missing control or option can be new. A missing heading, a cover or an incomplete page proves nothing.
       if (result.outcome === 'not sent' && 'role' in action) {
@@ -289,7 +307,7 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
   }
 
   return {
-    step,
+    client, step,
     async look({ as, tab, picture: requested }: LookParams): Promise<LookResult> {
       const who = await client(as)
       const view = await who.look(tab, undefined, true)

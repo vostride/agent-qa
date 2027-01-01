@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { setTimeout } from 'node:timers/promises'
 import { StepReply } from '@vostride/protocol/worker'
-import { afterAll, beforeAll, expect, test } from 'vitest'
+import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import { act } from './actions.ts'
 import { person, start, tabFor, type Person } from './context.ts'
 
@@ -341,6 +341,11 @@ test('only an outgoing socket frame distinguishes a live request from a local fi
   expect(sent).toMatchObject({ requested: false, live: true })
   expect(JSON.stringify(sent)).not.toContain('example message')
   expect((await late.arrive()).timing).toBeUndefined()
+  // At the same moment as another person's action, the frame ends the wait for a request before the clock does.
+  using timeout = vi.spyOn(AbortSignal, 'timeout')
+  timeout.mockReturnValue(signal)
+  const timed = await done(client, { ...button('Send'), timing: { acting: async () => {}, observe() {} } })
+  expect(timed).toMatchObject({ requested: false, live: true })
 })
 
 test('a visit can hold data fetched by the new page, but the document and a submitted form load normally', async () => {

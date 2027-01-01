@@ -43,6 +43,21 @@ export const begin = {
 } as const
 export type Begin = z.infer<typeof begin.params>
 
+export const prepare = {
+  method: 'prepare',
+  params: z.strictObject({
+    attempt: Id, people: z.tuple([Id, Id]).refine(([a, b]) => a !== b, 'Prepare two different people'),
+  }),
+  result: z.strictObject({}),
+} as const
+
+// The worker waits for the runner to start matching requests before sending the input.
+export const acting = {
+  method: 'acting',
+  params: z.strictObject({ attempt: Id, as: Id }),
+  result: z.strictObject({}),
+} as const
+
 export const Violation = z.strictObject({
   rule: text, target: z.array(text).nonempty(), ancestry: text.optional(), text: z.string(), record: text.optional(),
   reason: text.optional(), actual: z.number().optional(), required: z.number().optional(),
@@ -105,11 +120,16 @@ export function isFormRefusal(page: StepResult['after']) {
   return page?.notLoaded?.some(f => f.kind === 'refused' && f.document)
 }
 
-// Comparison keys stay in the runner and never become part of a saved step.
-const optionKeys = z.array(z.string()).optional()
+// Comparison keys and request paths with their queries stay out of saved steps.
+// A page can ask for a path that no case may use, such as one with two slashes at its start.
+const transient = {
+  optionKeys: z.array(z.string()).optional(),
+  sent: z.array(z.strictObject({ method: text, path: z.string().startsWith('/'), kind: z.enum(['document', 'write', 'request']) })).optional(),
+  live: z.literal(true).optional(),
+}
 const [done, notSent, unknown] = StepResult.options
 export const StepReply = z.discriminatedUnion('outcome', [
-  done.extend({ optionKeys }), notSent.extend({ optionKeys }), unknown.extend({ optionKeys, originalRecords: z.array(text).optional() }),
+  done.extend(transient), notSent.extend(transient), unknown.extend({ ...transient, originalRecords: z.array(text).optional() }),
 ])
 export type StepReply = z.infer<typeof StepReply>
 
@@ -118,9 +138,10 @@ export const step = {
   params: z.strictObject({
     attempt: Id,
     step: AppStep.refine(action => 'as' in action, 'The runner changes or restarts the build'),
+    timed: z.literal(true).optional(),
     // Looks and pictures leave out a hidden input. Not even a check can read a withheld one.
     privateInput: z.enum(['hidden', 'withheld']).optional(),
-  }),
+  }).refine(({ timed, step }) => !timed || step.do !== 'wait', 'A wait cannot be simultaneous'),
   result: StepReply,
 } as const
 export type StepParams = z.infer<typeof step.params>
