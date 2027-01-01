@@ -278,6 +278,8 @@ When one input breaks a promise and another passes, the report names the passing
 
 `runs/<number>/` keeps everything until you delete it. Open `run.json` for the result or follow `events.jsonl` while the check runs. The folder also holds snapshots in `builds/` and pictures and downloads in `files/<attempt>/`. The old build's first start supplies `seed.tar` if it created a data folder and `seeds/<name>.tar` for each service that left files in its private folder.
 
+The last event, `done`, requires `run.json` before you can use the result. If vostride cannot save the result, it prints **Could not check** and exits with 2. Any findings so far are provisional. Follow the advice in the report and run the verification again. Leave this run out of `earlier`.
+
 The report and `run.json` hide password fields, request values with names such as `password` and request bodies that are just a string. The live journal hides typed text before the browser can check the field. If a dialog repeats a private value typed in that tab, the recorded step masks it. A check that reads the dialog itself can still show the value. Use only test data. An app can also show a value on a page, in a response or in a picture.
 
 Keep `asked.json` and `replay.json` private. The first holds your original input. When steps are masked, the second tells a repair which input to use and keeps any missing steps from earlier runs or generated cases.

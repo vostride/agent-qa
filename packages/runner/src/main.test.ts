@@ -131,6 +131,23 @@ describe.concurrent('pnpm verify', () => {
     expect(containers(folder.path)).toBe('')
   })
 
+  test('a finding stays provisional when the result cannot be saved', twoRounds, async () => {
+    const recipe = { ...asked.recipe, environment: { SESSION_SECRET: 'mock-recipe' } }
+    await using folder = await notes(starts, ends, { ...asked, recipe })
+    const env = await dockerThat(folder.path, 'if [ "$1" = create ]; then touch runs/1/run.json.part; fi')
+    const { output, problems, exitCode } = await command(folder.path, env).ended
+    expect(exitCode).toBe(2)
+    expect(problems).toContain('Broken so far: The new build does not start')
+    expect(output).toMatch(/^COULD NOT CHECK  .*not saved/)
+    expect(output).toContain('already exists')
+    expect(output).toContain('Run the verification again')
+    expect(output).toContain('earlier')
+    expect(output + problems).not.toMatch(/mock-recipe|Everything it did|runs\/1| Done|EEXIST|    at /)
+    expect(await readdir(join(folder.path, 'runs/1'))).not.toContain('run.json')
+    expect(await readFile(join(folder.path, 'runs/1/events.jsonl'), 'utf8')).not.toContain('"kind":"done"')
+    expect(containers(folder.path)).toBe('')
+  })
+
   test('local tar settings cannot leave a package out of the new build', async () => {
     await using folder = await notes(starts, `import 'ink'\n${starts}`)
     const ink = join(folder.path, 'new/node_modules/ink')

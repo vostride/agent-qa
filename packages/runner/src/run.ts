@@ -15,7 +15,7 @@ import { prepareBuilds } from './rooms/builds.ts'
 import { checkDocker, findImage } from './rooms/docker.ts'
 import { reap } from './rooms/owner.ts'
 import { search } from './search.ts'
-import { startRun, type Run } from './store.ts'
+import { saving, startRun, type Run } from './store.ts'
 import { startWorker } from './worker.ts'
 
 async function readInput(file: string) {
@@ -137,7 +137,7 @@ export async function verify({ file, root, clock, say }: { file: string; root: s
     ...(run.shelf.seeds.size && { seeds: Object.fromEntries(run.shelf.seeds) }),
     ...saved, ...verdict, files: [], stop: interruption(signal), elapsedMs: clock.elapsedMs(),
   }
-  const resultOnDisk = await run.finish(result)
+  const resultOnDisk = await saving(run.finish(result))
   // A killed runner's last docker create may have finished after our first check.
   await reap(signal)
   say(progress({ kind: 'done', elapsedMs: result.elapsedMs }))

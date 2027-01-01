@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import type { Expected } from '@vostride/protocol/cases'
 import { parseRun, type Progress, type Run, type Violation } from '@vostride/protocol/facts'
 import { bugs } from './extensions/bugs.ts'
-import { exitCode, progress, render } from './report.ts'
+import { exitCode, progress, render, unsaved } from './report.ts'
 
 const hash = 'a'.repeat(64)
 const subject = { expectation: 'packing', check: 'packets' }
@@ -869,6 +869,19 @@ works       The list includes every packet
 
 Not checked: how it looks
 Everything it did: runs/8 · 2 min`)
+})
+
+test.each([
+  ['ENOSPC', 'Free disk space'],
+  ['EFBIG', 'file size limit'],
+  ['EACCES', 'permissions'],
+  ['mock-code', 'could not be written or verified'],
+])('an unsaved result explains %s without quoting private data', (code, advice) => {
+  const output = unsaved(Object.assign(new Error('mock-input\nWORKS'), { code, path: '/mock-folder' }))
+  expect(output).toMatch(/^COULD NOT CHECK  .*not saved/)
+  expect(output).toContain(advice)
+  expect(output).toContain('Run the verification again')
+  expect(output).not.toMatch(/mock-|WORKS|Everything it did|runs\//)
 })
 
 test('elapsed progress distinguishes a candidate from a bug and continues afterwards', () => {

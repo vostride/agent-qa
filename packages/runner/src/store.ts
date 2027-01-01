@@ -1,5 +1,5 @@
 import { hash } from 'node:crypto'
-import { link, mkdir, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { link, mkdir, open, readdir, realpath, rm, unlink, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { Id } from '@vostride/protocol/base'
 import { parseAsked, type Asked } from '@vostride/protocol/cases'
@@ -13,6 +13,28 @@ import { checkBuild, differentFile, digest, directory, failingBuilds, find, list
 import { replayInputs, restoreInputs } from './store/replay.ts'
 
 export type { Gap, Run } from '@vostride/protocol/facts'
+
+export class CannotSave extends Error {}
+
+export async function saving<T>(write: Promise<T>) {
+  try {
+    return await write
+  } catch (cause) {
+    throw new CannotSave('The verification result was not saved.', { cause })
+  }
+}
+
+// Acquire the name before arranging cleanup. A failed open can mean the file belongs to someone else.
+async function writeNew(path: string, text: string, mode?: number) {
+  const file = await open(path, 'wx', mode)
+  try {
+    await using target = file
+    await target.writeFile(text)
+  } catch (error) {
+    await unlink(path)
+    throw error
+  }
+}
 
 // A fix can go on with a run that comes from another folder. Its number must not appear twice in one history.
 async function reserve(runs: string, earlier = '0') {
@@ -172,7 +194,7 @@ export async function startRun(root: string, input: string, sources: Sources, si
   }
 
   const files = new Map<string, Artifact>()
-  const append = journal(folder, asked.recipe.environment)
+  const { append, complete } = journal(folder, asked.recipe.environment)
   let pending = Promise.resolve()
   let finished: Promise<Run> | undefined
 
@@ -204,7 +226,7 @@ export async function startRun(root: string, input: string, sources: Sources, si
     clean(data, asked.recipe.environment)
     const replay = replayInputs(originals, data.recordings, asked)
     if (replay) {
-      await writeFile(join(folder, 'replay.json'), replay, { flag: 'wx', mode: 0o600 })
+      await writeNew(join(folder, 'replay.json'), replay, 0o600)
       data.replayHash = hash('sha256', replay)
     } else delete data.replayHash
     const run = parseRun(JSON.stringify(data), earlier)
@@ -219,15 +241,17 @@ export async function startRun(root: string, input: string, sources: Sources, si
     await checkFiles(folder, run)
     await rm(join(folder, 'pending'), { recursive: true })
     if (run.stop) await append({ kind: 'interrupted', reason: run.stop })
-    await append({ kind: 'progress', progress: { kind: 'done', elapsedMs: run.elapsedMs } })
-    await checkEvents(folder, run)
     const part = join(folder, 'run.json.part')
-    await writeFile(part, JSON.stringify(run, null, 2) + '\n', { flag: 'wx' })
+    await writeNew(part, JSON.stringify(run, null, 2) + '\n')
     try {
       // A closed file appears in one operation, and even a second publisher cannot overwrite it.
-      await link(part, join(folder, 'run.json'))
+      await complete(run, () => link(part, join(folder, 'run.json')))
     } finally {
-      await rm(part)
+      try {
+        await unlink(part)
+      } catch {
+        // Removing the spare name cannot undo publication.
+      }
     }
     return run
   }
@@ -238,7 +262,7 @@ export async function startRun(root: string, input: string, sources: Sources, si
     previous: prior && join(prior, 'builds/after'),
     add(fact: Exclude<Fact, { kind: 'file' }>) {
       const saved = structuredClone(fact)
-      return order(() => append(saved))
+      return order(() => saving(append(saved)))
     },
     attemptFolder(attempt: string) {
       return order(async () => {

@@ -102,7 +102,10 @@ test('a missing command event prevents publication', async () => {
   await using started = await start()
   const { store, run } = started
   for (const fact of facts(run)) if (fact.kind !== 'command') await store.add(fact)
+  const log = join(store.folder, 'events.jsonl')
+  const before = await readFile(log, 'utf8')
   await expect(store.finish(run)).rejects.toThrow(/Missing command/)
+  expect(await readFile(log, 'utf8')).toBe(before)
 })
 
 test('a private command stays masked in the recording, a visit and a sentence, and a repair can replay it', async () => {

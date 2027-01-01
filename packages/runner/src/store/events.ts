@@ -1,3 +1,4 @@
+import type { Stats } from 'node:fs'
 import { constants, open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -127,16 +128,43 @@ export function clean(data: Run | Event, environment: Record<string, string>) {
 }
 
 export function journal(folder: string, environment: Record<string, string>) {
+  const path = join(folder, 'events.jsonl')
+  const writer = () => open(path, constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW)
   let sequence = 0
-  return async (fact: Fact) => {
+  let bytes = 0
+  async function append(fact: Fact, publish?: () => Promise<void>) {
     const event: Event = { ...fact, version: 1, sequence: sequence + 1 }
     clean(event, environment)
     // readLines treats these separators as line breaks even inside JSON strings.
-    const line = JSON.stringify(Event.parse(event)).replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029')
-    await using log = await open(join(folder, 'events.jsonl'), constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW)
-    await log.writeFile(line + '\n')
+    const line = JSON.stringify(Event.parse(event)).replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029') + '\n'
+    let before: Stats | undefined
+    try {
+      {
+        await using log = await writer()
+        const current = await log.stat()
+        // A failed rollback must never let the next fact complete a partial line.
+        if (current.size !== bytes) throw new Error('The event log has changed')
+        before = current
+        await log.writeFile(line)
+      }
+      if (publish) await publish()
+    } catch (error) {
+      if (before) {
+        await using log = await writer()
+        const current = await log.stat()
+        if (current.dev === before.dev && current.ino === before.ino && current.size > bytes) await log.truncate(bytes)
+      }
+      throw error
+    }
+    bytes += Buffer.byteLength(line)
     sequence++
   }
+  async function complete(run: Run, publish: () => Promise<void>) {
+    await checkEvents(folder, run, undefined, sequence)
+    // A live reader can see this line while the closed result is being linked into place.
+    await append({ kind: 'progress', progress: { kind: 'done', elapsedMs: run.elapsedMs, requires: 'run.json' } }, publish)
+  }
+  return { append, complete }
 }
 
 const extensionKey = (e: SavedExtension) => 'extension ' + JSON.stringify([e.side, e.name, e.origin])
@@ -164,7 +192,7 @@ function cited(item: Case) {
   return JSON.stringify([item.expectation, item.check, item.restsOn, item.before, item.picture, item.failed, item.tried, item.previous?.order])
 }
 
-export async function checkEvents(folder: string, run: Run, signal?: AbortSignal) {
+export async function checkEvents(folder: string, run: Run, signal?: AbortSignal, beforeDone?: number) {
   await using log = await regular(join(folder, 'events.jsonl'))
   const files = new Map(run.files.map(file => [file.path, file.hash]))
   // Attempts can interleave. Each one keeps its own commands and missing names in order.
@@ -225,7 +253,7 @@ export async function checkEvents(folder: string, run: Run, signal?: AbortSignal
     if (event.kind === 'search') match(searchKey(event.search), event.search)
     done = event.kind === 'progress' && event.progress.kind === 'done'
   }
-  if (!done) throw new Error('The event log is incomplete')
+  if (beforeDone === undefined ? !done : done || sequence !== beforeDone) throw new Error('The event log is incomplete')
   if (timings.size) throw new Error('Missing timing in the event log')
   if (proofs.size) throw new Error('The event log cites different timed attempts')
   if (files.size) throw new Error('Missing file event for ' + files.keys().next().value)

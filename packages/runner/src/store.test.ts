@@ -1,10 +1,10 @@
 import { execFile } from 'node:child_process'
 import { hash } from 'node:crypto'
-import { chmod, mkdir, mkdtempDisposable, readdir, readFile, readlink, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtempDisposable, open, readdir, readFile, readlink, rename, rm, stat, symlink, writeFile, type FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { Event, type Run } from '@vostride/protocol/facts'
 import { CannotBegin } from './cannot-begin.ts'
 import { loadRun, startRun } from './store.ts'
@@ -230,9 +230,91 @@ test('the log is ordered while live and only the first finish publishes, includi
   expect(await readdir(run.folder, { recursive: true })).not.toContain('run.json.part')
   expect((await readdir(run.folder, { recursive: true })).some(path => path.endsWith('download.csv'))).toBe(false)
   expect((await events(run.folder)).slice(-3)).toMatchObject([
-    { kind: 'gap', gap }, { kind: 'interrupted', reason: 'stopped' }, { kind: 'progress', progress: { kind: 'done' } },
+    { kind: 'gap', gap }, { kind: 'interrupted', reason: 'stopped' }, { kind: 'progress', progress: { kind: 'done', requires: 'run.json' } },
   ])
   await expect(run.add({ kind: 'gap', gap })).rejects.toThrow(/finished/)
+})
+
+test.each(['run.json.part', 'run.json'])('a collision with %s preserves the other file and the evidence without announcing completion', async name => {
+  await using made = await builds()
+  const store = await startRun(made.path, input, made, never)
+  await writeFile(join(await store.attemptFolder('export'), 'notes.csv'), 'Notes')
+  const file = await store.keep('export', 'notes.csv')
+  const before = await events(store.folder)
+  await writeFile(join(store.folder, name), 'Other result')
+  const saved = result(store)
+  saved.attempts.push({ id: 'export', purpose: 'look', build: 'after', steps: [], readings: [] })
+  const first = store.finish(saved)
+  expect(store.finish(result(store))).toBe(first)
+  await expect(first).rejects.toMatchObject({ code: 'EEXIST' })
+  expect(await readFile(join(store.folder, name), 'utf8')).toBe('Other result')
+  expect(await readFile(join(store.folder, file.path), 'utf8')).toBe('Notes')
+  expect((await readdir(store.folder)).filter(path => path.startsWith('run.'))).toEqual([name])
+  expect(await events(store.folder)).toEqual(before)
+})
+
+test('a failed final write removes its partial result and preserves the live log', async () => {
+  await using made = await builds()
+  const store = await startRun(made.path, input, made, never)
+  await store.add({ kind: 'progress', progress: { kind: 'ready', elapsedMs: 1 } })
+  const before = await events(store.folder)
+  await using log = await open(join(store.folder, 'events.jsonl'))
+  const prototype: FileHandle = Object.getPrototypeOf(log)
+  const original = prototype.writeFile
+  using write = vi.spyOn(prototype, 'writeFile').mockImplementation(async function (this: FileHandle, data, options) {
+    if (!String(data).includes('"inputHash"')) return original.call(this, data, options)
+    await this.write(String(data).slice(0, 200))
+    throw Object.assign(new Error('File too large'), { code: 'EFBIG' })
+  })
+  await expect(store.finish(result(store))).rejects.toMatchObject({ code: 'EFBIG' })
+  expect(write).toHaveBeenCalledOnce()
+  expect(await readdir(store.folder)).not.toContain('run.json.part')
+  expect(await readdir(store.folder)).not.toContain('run.json')
+  expect(await events(store.folder)).toEqual(before)
+})
+
+test.each([0, 17])('after a write fails at byte %i the next event starts on its own line', async bytes => {
+  await using made = await builds()
+  const store = await startRun(made.path, input, made, never)
+  await store.add({ kind: 'progress', progress: { kind: 'checking', title: 'Café 📚', elapsedMs: 1 } })
+  await using log = await open(join(store.folder, 'events.jsonl'))
+  const prototype: FileHandle = Object.getPrototypeOf(log)
+  using write = vi.spyOn(prototype, 'writeFile').mockImplementationOnce(async function (this: FileHandle, line) {
+    if (bytes) await this.write(String(line).slice(0, bytes))
+    throw Object.assign(new Error('No space left'), { code: 'ENOSPC' })
+  })
+  await expect(store.add({ kind: 'progress', progress: { kind: 'ready', elapsedMs: 2 } })).rejects.toThrow()
+  expect(write).toHaveBeenCalledOnce()
+  await store.add({ kind: 'progress', progress: { kind: 'promises', count: 1, elapsedMs: 3 } })
+  const saved = await store.finish(result(store))
+  expect(await loadRun(store.folder)).toEqual(saved)
+  expect(await events(store.folder)).toMatchObject([
+    { sequence: 1, progress: { title: 'Café 📚' } }, { sequence: 2, progress: { kind: 'promises' } },
+    { sequence: 3, progress: { kind: 'done' } },
+  ])
+})
+
+test('a failed journal rollback blocks later writes and publication', async () => {
+  await using made = await builds()
+  const store = await startRun(made.path, input, made, never)
+  const path = join(store.folder, 'events.jsonl')
+  const ready = { kind: 'progress', progress: { kind: 'ready', elapsedMs: 1 } } as const
+  await store.add(ready)
+  const before = await readFile(path, 'utf8')
+  await using log = await open(path)
+  const prototype: FileHandle = Object.getPrototypeOf(log)
+  using write = vi.spyOn(prototype, 'writeFile').mockImplementationOnce(async function (this: FileHandle) {
+    await this.write('{"kind":')
+    throw new Error('Write failed')
+  })
+  using truncate = vi.spyOn(prototype, 'truncate').mockRejectedValueOnce(new Error('Cannot truncate'))
+  await expect(store.add(ready)).rejects.toThrow()
+  await expect(store.add(ready)).rejects.toThrow()
+  expect(write).toHaveBeenCalledOnce()
+  expect(truncate).toHaveBeenCalledWith(Buffer.byteLength(before))
+  await expect(store.finish(result(store))).rejects.toThrow()
+  expect(await readFile(path, 'utf8')).toBe(before + '{"kind":')
+  expect((await readdir(store.folder)).filter(p => p.startsWith('run.'))).toEqual([])
 })
 
 test('Unicode line and paragraph separators stay in one reading through a repair', async () => {

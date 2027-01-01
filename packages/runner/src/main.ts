@@ -2,8 +2,9 @@ import { resolve } from 'node:path'
 import { CannotBegin } from './cannot-begin.ts'
 import { startClock } from './clock.ts'
 import { literal } from './plain.ts'
-import { exitCode, render } from './report.ts'
+import { exitCode, render, unsaved } from './report.ts'
 import { verify } from './run.ts'
+import { CannotSave } from './store.ts'
 
 // Older ones can be made to run code by the JSON that an app sends (CVE-2026-143945). If pnpm can't download this one, it takes what is there
 const oldestNode = '26.15.1'
@@ -32,7 +33,10 @@ try {
   console.log(render(run))
   process.exitCode = exitCode(run.answer)
 } catch (error) {
-  const stopped = clock.signal.aborted && error === clock.signal.reason
-  console.error(stopped ? 'Stopped before anything began.' : error instanceof CannotBegin ? error.message.split('\n').map(literal).join('\n') : error)
-  if (stopped || error instanceof CannotBegin) process.exitCode = exitCode()
+  if (error instanceof CannotSave) console.log(unsaved(error.cause))
+  else {
+    const stopped = clock.signal.aborted && error === clock.signal.reason
+    console.error(stopped ? 'Stopped before anything began.' : error instanceof CannotBegin ? error.message.split('\n').map(literal).join('\n') : error)
+    if (stopped || error instanceof CannotBegin) process.exitCode = exitCode()
+  }
 }

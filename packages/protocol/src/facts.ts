@@ -50,7 +50,8 @@ export const Gap = z.strictObject({
 export type Gap = z.infer<typeof Gap>
 
 export const Progress = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.enum(['again', 'ready', 'done']), elapsedMs: count }),
+  z.strictObject({ kind: z.enum(['again', 'ready']), elapsedMs: count }),
+  z.strictObject({ kind: z.literal('done'), elapsedMs: count, requires: z.literal('run.json').optional() }),
   z.strictObject({ kind: z.literal('promises'), count, elapsedMs: count }),
   z.strictObject({ kind: z.enum(['checking', 'broken']), title: text, elapsedMs: count }),
 ])

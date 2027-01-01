@@ -13,6 +13,30 @@ const codes = { works: 0, 'nothing to check': 0, broken: 1, 'could not check': 2
 
 export const exitCode = (answer?: Answer) => answer === undefined ? 3 : codes[answer]
 
+// An exception can quote private input or part of a damaged event.
+function saveProblem(cause: unknown) {
+  switch ((cause as NodeJS.ErrnoException | undefined)?.code) {
+    case 'ENOSPC':
+    case 'EDQUOT': return 'There is no space left for the result. Free disk space or increase the storage quota.'
+    case 'EFBIG': return 'The result exceeds the file size limit. Increase the limit or use a different disk.'
+    case 'EACCES':
+    case 'EPERM':
+    case 'EROFS': return 'The run folder is not writable. Check its permissions and the file system.'
+    case 'EEXIST': return 'A file already exists where the result needs to be saved. Leave it in place.'
+    default: return 'The result or its evidence could not be written or verified. Check disk space and permissions.'
+  }
+}
+
+export function unsaved(cause: unknown) {
+  return [
+    coloured('could not check', 'COULD NOT CHECK') + '  The verification result was not saved',
+    '',
+    ...print(entry('could not check', 'Findings so far are provisional. Do not use this run as "earlier".', [
+      ['Missing', saveProblem(cause)], ['You can', 'Run the verification again to get a saved result.'],
+    ]), 8),
+  ].join('\n')
+}
+
 const steps = {
   ready: 'Both builds are running',
   again: 'The new build did not start. Both are started once more',
