@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import type { Method, Step } from '@vostride/protocol/cases'
+import { crashId, type Method, type Step } from '@vostride/protocol/cases'
 import { parseRun, type Case, type Run, type Violation } from '@vostride/protocol/facts'
 import { bugs } from './bugs.ts'
 import { page } from './identity.ts'
@@ -356,21 +356,20 @@ test('a crash has its own ticket beside the wrong value, even with the same titl
   // A crash that came only sometimes needs more than one passing replay.
   fix.cases.push({
     expectation: checked.expectation, answer: 'could not check', reason: 'not settled', details: 'It can come back.', restsOn: [],
-    failing: checked.failing, previous: { ...checked.previous, crash: true, check: checked.check, failed: 2, tried: 4 },
+    failing: checked.failing, previous: { ...checked.previous, crash: true, crashTitle: title, check: checked.check, failed: 2, tried: 4 },
   })
   expect(bugs(parseRun(JSON.stringify(fix)), known)).toMatchObject({ fixed: ['ticket-0'], untried: ['ticket-1'] })
   // A better case can stand for the crash alone, but not while the report leaves the crash open.
   const open = fix.cases.pop()!
   Object.assign(checked.previous, { crash: true })
   const better = parseRun(JSON.stringify(fix).replaceAll('"c0"', '"c1"'))
-  better.recordings[0]!.checks[0]!.replaces = 'crash/c0'
+  better.recordings[0]!.checks[0]!.replaces = crashId('c0', title)
   better.recordings.unshift(run.recordings[0]!)
   // Later repairs only know that it has worked.
   for (const crash of [true, undefined] as const) {
     better.cases[0]!.previous!.crash = crash
     expect(bugs(parseRun(JSON.stringify(better)), known)).toMatchObject({ fixed: ['ticket-1'], untried: ['ticket-0'] })
   }
-  open.previous!.crashTitle = title
   better.cases.push(open)
   expect(bugs(parseRun(JSON.stringify(better)), known)).toMatchObject({ fixed: [], untried: ['ticket-0', 'ticket-1'] })
   // A fresh error keeps the ticket open even though it cannot be replaced in this run.
@@ -391,6 +390,37 @@ test('a crash has its own ticket beside the wrong value, even with the same titl
   next.attempts.at(-1)!.readings = []
   next.attempts.at(-1)!.failures = [{ id: 'gone', kind: 'response', status: 502, place: '/hall', details: 'Bad gateway', step: 1 }]
   expect(bugs(parseRun(JSON.stringify(next)), known)).toMatchObject({ fixed: ['ticket-1'], untried: ['ticket-0'] })
+})
+
+test('two errors of one recording have a ticket each, and both close once it holds', () => {
+  const run = empty()
+  const { expectation, check, before } = room(run, '/hall', 'Wrong count')
+  run.cases.pop()
+  for (const status of [502, 503]) {
+    run.attempts.push({
+      id: 'stop' + status, expectation, check, purpose: 'again', build: 'after', readings: [],
+      steps: [{ number: 1, result: { outcome: 'done', status } }],
+      failures: [{ id: 'error' + status, kind: 'response', status, place: '/hall', details: 'Unavailable', step: 1 }],
+    })
+    run.cases.push({
+      expectation, answer: 'broken', title: '/hall answered with status ' + status, old: false, failed: 2, seen: 1, tried: 4,
+      failing: run.builds.after, restsOn: ['error' + status, 'error' + (1005 - status)], before,
+    })
+  }
+  const known = previous(run)
+  const [first, second] = run.cases
+  const next = () => bugs(parseRun(JSON.stringify(run)), known)
+  expect(next().found.map(b => b.id)).toEqual(['ticket-0', 'ticket-1'])
+  run.cases = [second!]
+  expect(next()).toMatchObject({ found: [{ id: 'ticket-1' }], fixed: [], untried: ['ticket-0'] })
+
+  const fix = empty('2')
+  fix.earlier = 'runs/1'
+  const checked = room(fix, '/hall', 'Wrong count', { after: '3' })
+  const failing = run.builds.after.hash
+  checked.failing = { folder: 'builds/failing/' + failing, hash: failing }
+  checked.previous = { run: '1', answer: 'broken', failing, failed: 4, seen: 2, tried: 4, crash: true, crashTitle: first!.title }
+  expect(bugs(parseRun(JSON.stringify(fix)), known)).toMatchObject({ found: [], fixed: ['ticket-0', 'ticket-1'], untried: [] })
 })
 
 test('only a successful start clears a startup failure', () => {

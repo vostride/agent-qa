@@ -16,10 +16,14 @@ export type Facts = Pick<Run, 'attempts' | 'readings' | 'builds' | 'stop' | 'acc
 }
 export type Problem = Pick<Gap, 'reason' | 'details' | 'remedy'>
 type Accepted = ReturnType<typeof acceptedCrashes>
-type Crash = Pick<Failure, 'id' | 'kept' | 'step'> & { kind: Failure['kind'] | 'start', accepted?: 'always' | 'sometimes' }
+type Crash = Pick<Failure, 'id' | 'kept' | 'step'> & {
+  title: string, background: boolean, accepted?: 'always' | 'sometimes'
+}
 type Measurements = Map<string, Map<string, Reading>>
-type Sample = { trace: Trace, readings: Measurements, crash?: Crash }
+type Sample = { trace: Trace, readings: Measurements, crashes: Crash[] }
 export type Trial = Sample & {
+  // The one that counts for the attempt as a whole.
+  crash?: Crash
   requested?: Order
   results: Map<string, Comparison>
   problem?: Problem
@@ -34,21 +38,17 @@ export function unreadable(details: string): Problem {
   return { reason: 'cannot be read', details, remedy: 'Choose a single result on a page that can be read.' }
 }
 
-function crash(trace: Trace, update: number, accepted: Accepted): Crash | undefined {
-  const { stop, build } = trace
-  let intended: Crash | undefined
-  if (stop?.cause === 'app' && stop.build === build) {
-    intended = { id: stop.id, kind: 'start', accepted: accepted.get(failedStart) }
-    if (!intended.accepted) return intended
-  }
-  for (const failure of trace.failures ?? []) {
-    if (build !== 'before' && (failure.step ?? trace.steps.at(-1)?.number ?? 0) < update) continue
+const inBackground = (failure: Failure) => failure.kind === 'response' && !!failure.background
+
+// Each of two people can get an error of their own, and requests in the background can fail beside it.
+function crashes({ stop, build, steps, failures = [] }: Trace, update: number, accepted: Accepted): Crash[] {
+  const found = failures.flatMap(failure => {
+    if (build !== 'before' && (failure.step ?? steps.at(-1)?.number ?? 0) < update) return []
     const title = crashTitle(failure)
-    if (!title) continue
-    if (!accepted.has(title)) return failure
-    intended ??= { ...failure, accepted: accepted.get(title) }
-  }
-  return intended
+    return title ? [{ ...failure, title, background: inBackground(failure), accepted: accepted.get(title) }] : []
+  })
+  if (stop?.cause !== 'app' || stop.build !== build) return found
+  return [{ id: stop.id, title: failedStart, background: false, accepted: accepted.get(failedStart) }, ...found]
 }
 
 function interrupted(trace: Trace, recording: Recording): Problem | undefined {
@@ -114,14 +114,14 @@ function interrupted(trace: Trace, recording: Recording): Problem | undefined {
 function measurement(trace: Trace, all: Map<string, Reading>, recording: Recording, seen?: Seen) {
   const readings = new Map(checksIn(recording, trace.control).map(c =>
     [c.id, readingsFor(recording, c, trace, all, seen?.readings)]))
-  return { trace, readings }
+  return { trace, readings, crashes: [] }
 }
 
 // The requests and scripts that failed on a page.
 const failedOn = (page: Reading['after']) => failedResources(page).union(new Set(page?.scriptErrors))
 
 function inspect(sample: Sample, recording: Recording, originals: Measurements, facts: Facts, fresh?: Trial[]): Trial {
-  const { trace, readings } = sample
+  const { trace, readings, crashes } = sample
   const results = new Map<string, Comparison>()
   for (const c of checksIn(recording, trace.control)) {
     const found = readings.get(c.id)!
@@ -144,7 +144,8 @@ function inspect(sample: Sample, recording: Recording, originals: Measurements, 
       refused[number - 1] = paired ? result.status ?? result.after?.status ?? true : true
     }
   }
-  const trial: Trial = { ...sample, results, refused, failed: new Set(pages.flatMap(page => [...failedOn(page)])) }
+  const crash = crashes.find(c => !c.accepted) ?? crashes[0]
+  const trial: Trial = { ...sample, crash, results, refused, failed: new Set(pages.flatMap(page => [...failedOn(page)])) }
   if (trace.purpose !== 'look') {
     const missing = trace.purpose === 'before' && facts.absentBefore?.has(trace.id)
     if (missing && !trace.stop && !trace.failures?.length && trace.steps.some(s => s.result.outcome === 'not sent')) {
@@ -245,16 +246,15 @@ export function trials(recording: Recording, facts: Facts, seen?: Seen) {
   const { shared } = offlineRequests(samples.map(s => s.trace))
   const update = recording.steps.findIndex(s => s.do === 'update') + 1
   const accepted = acceptedCrashes(facts, recording.checks.find(c => !c.given)?.id)
-  const background = (f: Failure) => f.kind === 'response' && !!f.background
   function assessSample(sample: Sample, fresh?: Trial[]) {
     let { trace } = sample
     if (trace.failures?.length) {
       // A background response leaves the readings available. The page still records what failed to load.
-      const failures = trace.failures.filter(f => !shared.has(f.id) && !(background(f) && accepted.has(crashTitle(f)!)))
+      const failures = trace.failures.filter(f => !shared.has(f.id) && !(inBackground(f) && accepted.has(crashTitle(f)!)))
       // A crash that stopped the attempt takes precedence over an earlier background response.
-      trace = { ...trace, failures: failures.toSorted((a, b) => Number(background(a)) - Number(background(b))) }
+      trace = { ...trace, failures: failures.toSorted((a, b) => Number(inBackground(a)) - Number(inBackground(b))) }
     }
-    return inspect({ ...sample, trace, crash: crash(trace, update, accepted) }, recording, originals, facts, fresh)
+    return inspect({ ...sample, trace, crashes: crashes(trace, update, accepted) }, recording, originals, facts, fresh)
   }
   const before = samples.filter(s => s.trace.purpose === 'before').map(s => assessSample(s))
   for (const t of before) {

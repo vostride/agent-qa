@@ -104,8 +104,8 @@ export function controlFor(recording: Recording, all: Trial[], check: Check, pre
     if (crash) {
       // The crash itself is the expected result. A different crash or a wrong value proves nothing about it.
       // It often ends the attempt before a setup check is read, so only one that failed speaks against it.
-      const title = previous.crashTitle
-      if (!title || !trial.crash || !matchesCrash(trial.trace, trial.crash.id, title) ||
+      const error = trial.crashes.find(c => c.title === previous.crashTitle)
+      if (!error || !matchesCrash(trial.trace, error.id, error.title) ||
         trial.results.values().some(r => r.given && r.result === 'fail')) {
         if (required === 2) continue
         return {
@@ -113,7 +113,7 @@ export function controlFor(recording: Recording, all: Trial[], check: Check, pre
           remedy: reproduceCrash(previous, recording), next: [{ ask: 'another recording' }],
         }
       }
-      readings.push(trial.crash.id)
+      readings.push(error.id)
     } else {
       const issue = required === 2 ? problem(trial, check) : invalid(trial)
       if (issue) return retry(issue)

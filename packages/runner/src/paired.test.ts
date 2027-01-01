@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import { assess } from '@vostride/answers/attempts'
 import { compareCheck } from '@vostride/answers/compare'
-import { Recording, type Check } from '@vostride/protocol/cases'
+import { crashId, Recording, type Check } from '@vostride/protocol/cases'
 import { Run, type Reading, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
 import { scans } from '@vostride/protocol/scans'
 import { expectations, readExtension } from './attempt/extensions.ts'
@@ -137,7 +137,7 @@ test('a correction carries both values in written order until the number of read
   expect(prior(single)).not.toHaveProperty('actual')
   expect(prior({ ...check, id: 'pair', replaces: single.id }, { ...recording, checks: [single] })).not.toHaveProperty('actual')
   // A crash that a correction has only just shown isn't in the earlier run, unlike the check which that one replaces.
-  expect(prior({ ...check, id: 'pair', replaces: 'crash/' + single.id }, { ...recording, checks: [single] })).toBeUndefined()
+  expect(prior({ ...check, id: 'pair', replaces: crashId(single.id, 'The app stopped') }, { ...recording, checks: [single] })).toBeUndefined()
 })
 
 test('a correction naming the two people in reverse still attributes each earlier value to its owner', () => {

@@ -52,7 +52,7 @@ export const needsOrder = (steps: readonly Step[]) => steps.some((s, i) => when(
 // A different recording still has to establish a lone earlier failure on every try.
 export function controlCount(steps: readonly Step[], previous: Case['previous']) {
   if (!previous?.failed || previous.failed >= (previous.tried ?? 0)) return 1
-  return simultaneous(steps) && !(previous.inherited && previous.failed === 1) ? 2 : 5
+  return simultaneous(steps) && !(previous.inherited && (previous.seen ?? previous.failed) === 1) ? 2 : 5
 }
 
 export function releaseOrder(trace: Pick<Trace, 'steps'>) {

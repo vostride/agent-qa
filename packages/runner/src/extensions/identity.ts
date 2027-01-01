@@ -9,6 +9,8 @@ export type Subject = {
   // The recording with this check. A repair plays it unchanged, while the ID can stand for something else in another run.
   check: string
   typed: (string | null)[]
+  // A decision about occasional errors no longer covers a case that stopped on every attempt.
+  stoppedEveryTime?: boolean
   // As in git bisect. No build is good if the old one failed as well.
   good?: string
   bad: string
@@ -17,7 +19,8 @@ export type Subject = {
 export type Identity =
   | { kind: 'start' }
   | { kind: 'accessibility', element: string, pages: string[] }
-  | { kind: 'behavior', crash: boolean, checks: Subject[] }
+  // The title of a crash or an error of the app. Without one the value was wrong.
+  | { kind: 'behavior', error?: string, checks: Subject[] }
 
 export type KnownBug = { id: string, open: boolean, identity: Identity }
 
@@ -43,8 +46,10 @@ export function matches(now: Identity, old: Identity) {
     case 'start': return Number(old.kind === 'start')
     case 'accessibility': return Number(old.kind === 'accessibility' && now.element === old.element)
     case 'behavior': {
-      if (old.kind !== 'behavior' || now.crash !== old.crash) return 0
-      return Math.max(...now.checks.flatMap(a => old.checks.map(b => similarity(a, b))))
+      if (old.kind !== 'behavior' || !now.error !== !old.error) return 0
+      const score = Math.max(...now.checks.flatMap(a => old.checks.map(b => similarity(a, b))))
+      // The same recording can meet several errors, and each of them is a bug of its own.
+      return score === Infinity && now.error !== old.error ? 0 : score
     }
   }
 }

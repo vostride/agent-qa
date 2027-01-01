@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import type { decide } from '@vostride/answers/verdict'
 import type { Recording } from '@vostride/protocol/cases'
-import { crashAccepted, crashCheck, crashed, reproduceCrash } from '@vostride/protocol/crashes'
+import { crashAccepted, crashCheck, crashed, reproduceCrash, titleOf } from '@vostride/protocol/crashes'
 import { acceptedValues, failingBuild, type Case, type Run, type SavedExpectation, type Snapshot } from '@vostride/protocol/facts'
 import type { Brief } from '@vostride/protocol/session'
 import { simultaneous } from '@vostride/protocol/timing'
@@ -65,7 +65,7 @@ function openCrash(recording: Recording, crash: Previous, failing: ReadonlyMap<s
   return {
     expectation: recording.expectation, previous: crash, failing: crash.failing ? failing.get(crash.failing) : undefined, restsOn: [],
     answer: 'could not check', reason: 'not settled', remedy,
-    details: `The app stopped or answered with an error ${crash.failed} of ${crash.tried} times before this fix. ${why}`,
+    details: `“${crash.crashTitle}” came ${crash.seen ?? crash.failed} of ${crash.tried} times before this fix. ${why}`,
   }
 }
 
@@ -102,10 +102,10 @@ export async function restore(run: Store, signal: AbortSignal) {
   // carries the right failing build into the next repair.
   const cases: Case[] = []
   const pending = recordings.flatMap(recording => {
-    const crash = history.crashes.get(recording.checks.find(c => !c.given)!.id)
+    const crashes = history.crashes.get(recording.checks.find(c => !c.given)!.id) ?? []
     // A case stays whole as long as one of its checks still counts. They share its pages and its control.
     // Whoever accepts a wrong value has not accepted the crash beside it.
-    if (!crash && recording.checks.every(c => c.given || ignored.has(c.id))) return []
+    if (!crashes.length && recording.checks.every(c => c.given || ignored.has(c.id))) return []
     const previous = previousFor(recording, history, recordings)
     for (const { id, given } of recording.checks) {
       if (given) continue
@@ -116,8 +116,8 @@ export async function restore(run: Store, signal: AbortSignal) {
         details: 'The replay has not run.', remedy: 'Repeat the verification.',
       })
     }
-    if (crash) cases.push(openCrash(recording, crash, failing))
-    return [{ recording, previous, crash }]
+    cases.push(...crashes.map(crash => openCrash(recording, crash, failing)))
+    return [{ recording, previous, crashes }]
   })
   const missed = prior?.missed ?? []
   const saved: Saved = {
@@ -179,7 +179,7 @@ export async function replaySaved(restored: Restored, replay: Replay, changed?: 
   const positions = new Map(saved.cases.map((item, i) => [item.check ?? item.previous, i]))
   const ignored = new Set(acceptedValues(saved).map(a => a.check))
   const settled: Case[] = []
-  const replays = await Promise.allSettled(pending.map(async ({ recording, previous, crash }) => {
+  const replays = await Promise.allSettled(pending.map(async ({ recording, previous, crashes }) => {
     const expectation = saved.expectations.find(e => e.id === recording.expectation)!
     let results: Case[] = []
     let details = 'The replay returned no result for this check.'
@@ -193,29 +193,32 @@ export async function replaySaved(restored: Restored, replay: Replay, changed?: 
     const check = recording.checks.find(c => !c.given)!.id
     const own = previous.get(check)
     const accepted = ignored.has(check)
-    const known = crash ?? (own?.crash && !accepted ? { ...own, check } : undefined)
     const openValue = !accepted && !!own?.failed && !own.crash && own.answer !== 'works'
+    // A crash that had the place of its check gets a case of its own once the check fails in another way.
+    // One that a correction has inherited is still open where it came from.
+    const moved = own?.crash && !own.inherited && !accepted ? { ...own, check } : undefined
+    const came = new Set<string | undefined>()
     for (const item of results) {
+      const title = crashed(saved, item) ? titleOf(saved, item.restsOn[0]!) : undefined
+      if (title) came.add(title)
+      const open = crashes.find(c => c.crashTitle === (title ?? item.previous?.crashTitle))
       // Sharing the accepted value's check would dismiss even a single crash before it gets its own failing build.
-      if (crashed(saved, item) && (crash || accepted ||
-        (openValue && failingBuild({ ...saved, builds }, item)?.folder === builds.after.folder))) {
+      if (title && (open || accepted || (openValue && failingBuild({ ...saved, builds }, item)?.folder === builds.after.folder))) {
         delete item.check
       }
-      const prior = item.check ? previous.get(item.check) : known
+      const prior = item.check ? previous.get(item.check) : open ?? (moved?.crashTitle === title ? moved : undefined)
       item.previous = prior
       if (item.answer !== 'broken') item.failing = prior?.failing ? failing.get(prior.failing) : undefined
-      const at = positions.get(item.check ?? crash)
+      const at = positions.get(item.check ?? open)
       if (at === undefined) saved.cases.push(item)
       else saved.cases[at] = item
     }
-    if (known && !results.some(item => crashed(saved, item))) {
-      if (crash) {
-        const passed = results.some(c => simultaneous(recording.steps) ? c.answer === 'works' : c.tried)
-        if (!sometimes(crash) && passed) settled.push(saved.cases[positions.get(crash)!]!)
-      } else if (sometimes(known) && results.some(c => c.check === check && c.failed)) {
-        // The check failed with a wrong value, and the next repair would only know that one.
-        saved.cases.push(openCrash(recording, known, failing))
-      }
+    if (!came.size && results.some(c => simultaneous(recording.steps) ? c.answer === 'works' : c.tried)) {
+      for (const crash of crashes) if (!sometimes(crash)) settled.push(saved.cases[positions.get(crash)!]!)
+    }
+    // The next repair would only know how the check failed now.
+    if (moved && sometimes(moved) && !came.has(moved.crashTitle) && results.some(c => c.check === check && c.failed)) {
+      saved.cases.push(openCrash(recording, moved, failing))
     }
     for (const { id, given } of recording.checks) {
       if (given || results.some(c => c.check === id)) continue

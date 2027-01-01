@@ -1,11 +1,10 @@
 import { matchesPrevious } from '@vostride/answers/compare'
-import { crashId, onPage, readingKey, readingKeys, type Expectation, type Recording } from '@vostride/protocol/cases'
+import { crashId, effectId, onPage, readingKey, readingKeys, type Expectation, type Recording } from '@vostride/protocol/cases'
 import { crashed, savedCrashTitle } from '@vostride/protocol/crashes'
 import {
   casesByCheck, citedFailure, failingBuild, knownFailure, retainedFailure, type Case, type Reading, type Run, type SavedSource,
 } from '@vostride/protocol/facts'
 import { readingsFor } from '@vostride/protocol/measurements'
-import { simultaneous } from '@vostride/protocol/timing'
 import { pageText } from '../sources.ts'
 
 type Previous = NonNullable<Case['previous']>
@@ -77,6 +76,7 @@ function history(run: Run, readings: Map<string, Reading>, item: Case, check: st
   if (!item.failed) return prior
   prior.failed = item.failed
   prior.tried = item.tried
+  prior.seen = item.seen
   const cited = citedFailure(run, item)
   if (cited?.order) prior.order = cited.order
   const reading = cited && readings.get(cited.id)
@@ -113,14 +113,17 @@ function history(run: Run, readings: Map<string, Reading>, item: Case, check: st
 }
 
 export function previousChecks(earlier?: Run, accepted?: Run['accepted']) {
-  const previous = { checks: new Map<string, Map<string, Previous>>(), crashes: new Map<string, Previous>() }
+  const previous = { checks: new Map<string, Map<string, Previous>>(), crashes: new Map<string, Previous[]>() }
   if (!earlier) return previous
   const readings = new Map(earlier.readings.map(r => [r.id, r]))
   const { checks, crashes } = casesByCheck(earlier, accepted)
   for (const [check, item] of checks) {
     previous.checks.getOrInsertComputed(item.expectation, () => new Map()).set(check, history(earlier, readings, item, check))
   }
-  for (const [check, item] of crashes) previous.crashes.set(check, { ...history(earlier, readings, item, check), check })
+  for (const [id, item] of crashes) {
+    const check = effectId(id)
+    previous.crashes.getOrInsertComputed(check, () => []).push({ ...history(earlier, readings, item, check), check })
+  }
   return previous
 }
 
@@ -129,8 +132,7 @@ export function previousFor(recording: Recording, all: ReturnType<typeof previou
   const history = all.checks.get(recording.expectation)
   if (!history) return previous
   const first = recording.checks.find(c => !c.given)!.id
-  const crash = all.crashes.get(first)
-  if (crash && simultaneous(recording.steps)) previous.set(crashId(first), crash)
+  for (const crash of all.crashes.get(first) ?? []) previous.set(crashId(first, crash.crashTitle!), crash)
   const checks = new Map(recordings.flatMap(r => r.checks.map(c => [c.id, { rule: c, readings: r.readings }] as const)))
   for (const rule of recording.checks) {
     const { id, given, replaces } = rule

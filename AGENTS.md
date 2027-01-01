@@ -251,7 +251,7 @@ For `mail mails` and `mail links`, add `"with": { "to": "robin@example.org" }`. 
 
 Set `earlier` to the previous run folder relative to the input file, keep the original `before`, put the fixed build in `after` and describe the fix in `message`. Leave out `request` to keep the original. All earlier cases run first, without Claude. Then Claude tries what the earlier run left open and looks for related cases that the fix may have missed.
 
-One passing replay leaves an occasional crash open. Claude then looks for a case that meets the same crash in five fresh attempts on the saved failing build and passes on the repair. A second reader checks that it still tests the whole promise.
+One passing replay leaves an occasional crash open. Claude then looks for a case that meets the same crash in five fresh attempts on the saved failing build and passes on the repair. A second reader checks that it still tests the whole promise. If a case ended in different errors, vostride tries the repair five times.
 
 For simultaneous actions, the repair must pass five times. With two people, vostride alternates who goes first. If the check failed only sometimes, the saved failing build must show that failure twice in up to five tries, in the order that exposed it. This also applies to crashes. If the app stopped before that order was known, vostride alternates here too. A different recording for a failure seen only once must still reproduce it five times.
 
@@ -270,7 +270,9 @@ Progress goes to stderr. “Being checked” means a case has failed twice and i
 | 2 | **Could not check**. The report lists what remains open and what you can do about it |
 | 3 | Nothing began, because the file is wrong, a build can't be read, an extension that the app needs doesn't load, Docker isn't running or the browser is missing |
 
-Bugs come first, each with the promise it breaks and the steps to see it again. `nobody said` asks whether something odd is meant to be like that, `old bug` was there before the change and `intended` is what you have accepted. These and a `warning` don't change the verdict.
+Bugs come first, each with the promise it breaks and the steps to see it again. If a case ends in different errors, such as a 503 in one attempt and a 502 in another, the report counts each separately. Two new errors count as **broken** even if each came only once, and each needs its own decision. A 503 on the old build doesn't make a new 502 an old bug.
+
+`nobody said` asks whether something odd is meant to be like that, `old bug` was there before the change and `intended` is what you have accepted. These and a `warning` don't change the verdict.
 
 In compared values, the report shows special spaces as Unicode escapes. For example, `"5\u00a0kg"` contains a no-break space and `"5\\u00a0kg"` contains a literal backslash.
 

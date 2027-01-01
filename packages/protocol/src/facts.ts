@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { Answer, Build, Control, Id, Input, Lookup, Probe, Stop } from './base.ts'
-import { crashId, Decision, Example, parseData, Proposal, Recording, Source, Step } from './cases.ts'
+import { crashId, Decision, effectId, Example, parseData, Proposal, Recording, Source, Step } from './cases.ts'
 import { crashAccepted, crashCheck, crashed, crashedBefore, savedCrashTitle } from './crashes.ts'
 import { Name } from './extension.ts'
 import { checkReferences } from './references.ts'
@@ -193,6 +193,7 @@ const previous = z.strictObject({
   confirmation: SecondLook.options[0].extend({ run: runId, readings: z.array(Reading).nonempty() }).optional(),
   crash: z.literal(true).optional(),
   crashTitle: text.optional(),
+  seen: index.optional(),
   // How the same check has shown before that it can fail.
   control: Control.optional(),
   // A separate crash that has not come back has no attempt to show which recording it belongs to.
@@ -209,6 +210,8 @@ const result = {
   // Whether it held on the old build. Missing if that build shows nothing to compare.
   heldBefore: z.boolean().optional(),
   title: text.optional(), old: z.boolean().optional(), picture: file.optional(), failed: count.optional(), tried: count.optional(),
+  // How many of the failures were this very error, if the case stopped for another one too.
+  seen: index.optional(),
   missing: z.array(z.json()).optional(), tooMuch: z.array(z.json()).optional(), limitation: text.optional(),
   failing: Snapshot.optional(), previous: previous.optional(), next: Next.optional(),
 }
@@ -360,32 +363,47 @@ function closed(run: Run, item: Case) {
     crashedBefore(run, item)
 }
 
+// Each error of a recording has a history of its own, whether it stood in for a check or had its own case.
+function crashIdOf(run: Run, item: Case, check = crashCheck(run, item)) {
+  const title = savedCrashTitle(run, item, failingBuild(run, item))
+  return check && title && crashId(check, title)
+}
+
 export function casesByCheck(run: Run, accepted = run.accepted) {
   const checks = new Map<string, Case>()
   const crashes = new Map<string, Case>()
   for (const item of run.cases) {
     if (item.check) checks.set(item.check, item)
-    else if (item.answer !== 'works' && (item.previous?.crash || crashed(run, item))) {
-      const check = crashCheck(run, item)
-      if (check && !closed(run, item)) crashes.set(check, item)
+    else if (item.answer !== 'works' && !closed(run, item)) {
+      const id = crashIdOf(run, item)
+      if (id) crashes.set(id, item)
     }
   }
   // Once a crash has a case of its own, the check that it had stood in for lets go of it.
-  for (const check of crashes.keys()) {
-    const item = checks.get(check)
-    if (item?.previous?.crash && !item.failed) checks.delete(check)
+  for (const [check, item] of checks) {
+    if (!item.failed && crashes.has(crashIdOf(run, item, check) ?? '')) checks.delete(check)
   }
+  const listed = new Set(checks.keys())
   // Drop only the accepted crash, whether it had its own case or stood in for a check.
   for (const open of [checks, crashes]) {
-    for (const [check, item] of open) {
-      if (item.answer !== 'works' && crashAccepted({ ...run, accepted }, item, check)) open.delete(check)
+    for (const [id, item] of open) {
+      if (item.answer !== 'works' && crashAccepted({ ...run, accepted }, item, effectId(id))) open.delete(id)
     }
+  }
+  // If the first of two alternating errors was accepted, keep the other one's history for the replay.
+  // A check whose value was accepted isn't listed. There the verdict would drop the error with that value.
+  for (const [id, item] of crashes) {
+    const check = effectId(id)
+    if (!listed.has(check) || checks.has(check) || item.answer !== 'broken' || !item.seen || item.failed !== item.tried) continue
+    checks.set(check, item)
+    crashes.delete(id)
   }
   // A correction can name a crash separately even if it first moved off the check in this repair.
   for (const [check, item] of [...checks]) {
-    if (crashed(run, item) || (!item.failed && item.previous?.crash)) checks.set(crashId(check), item)
+    const id = crashIdOf(run, item, check)
+    if (id) checks.set(id, item)
   }
-  for (const [check, item] of crashes) checks.set(crashId(check), item)
+  for (const [id, item] of crashes) checks.set(id, item)
   return { checks, crashes }
 }
 
@@ -406,12 +424,11 @@ export function parseRun(text: string, earlier?: Run): Run {
     }
     for (const [i, item] of value.cases.entries()) {
       const previous = item.previous
-      let check = item.check ?? crashCheck(value, item)
-      const crash = item.check || !check ? undefined : crashes.get(check)
+      let check = item.check ?? crashIdOf(value, item)
       // A revised check continues the case of the one that it replaces.
       while (check && !checks.has(check)) check = replaced.get(check)
-      // A crash alone had the place of its check, and gets a case of its own once that check fails too.
-      const source = crash ?? (check && (item.check || previous?.crash) ? checks.get(check) : undefined)
+      // An error that a better case has settled begins anew if it comes back.
+      const source = check && (item.check || previous || crashes.has(check)) ? checks.get(check) : undefined
       const build = source && failingBuild(earlier, source)
       const hash = build?.hash
       if (!previous && !hash) continue

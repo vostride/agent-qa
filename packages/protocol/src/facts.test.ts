@@ -293,6 +293,21 @@ test('a crash proves a failure of any promise, without a final reading', () => {
   rejects(run, 'cases[0].restsOn[0]')
 })
 
+test('a different error that confirms a crash is not counted as this one', () => {
+  const run = replay()
+  crash(run, [1, 2])
+  Object.assign(run.attempts[2]!.failures![0]!, { status: 502 })
+  run.cases[0]!.restsOn = ['crash1', 'crash2']
+  delete run.cases[0]!.picture
+  rejects(run, 'cases[0].seen')
+  run.cases[0]!.seen = 2
+  rejects(run, 'cases[0].seen')
+  run.cases[0]!.seen = 1
+  roundTrip(run)
+  Object.assign(run.attempts[2]!.failures![0]!, { status: 503 })
+  rejects(run, 'cases[0].seen')
+})
+
 test('a crash has to come from the same recording, even when the promise has two', () => {
   const run = replay()
   crash(run, [1, 2])
@@ -527,7 +542,7 @@ test('a crash without a check goes on in a repair as a case of its own', () => {
   run.builds.after.hash = hash('c')
   run.answer = 'could not check'
   const works = { ...promise, answer: 'works' as const, restsOn: ['sheet1'], before: ['sheet0'] }
-  const previous = { run: '12', answer: 'broken' as const, crash: true as const, check }
+  const previous = { run: '12', answer: 'broken' as const, crash: true as const, crashTitle: '/print answered with status 503', check }
   const failing = { hash: hash('b'), folder: 'builds/failing/' + hash('b') }
   const open = {
     expectation, answer: 'could not check' as const, reason: 'not settled' as const, details: 'It has not come back.', restsOn: [], previous, failing,

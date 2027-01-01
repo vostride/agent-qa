@@ -430,21 +430,25 @@ test('an app that stops before vostride sees the release has to stop twice more,
   expect(item.restsOn).toHaveLength(7)
 })
 
-test('an error that two people get at different addresses is repeated in the order of the first one cited', () => {
+test('the errors that two people get at different addresses are each repeated in the order that showed them', () => {
   const script = { ...coupon, steps: coupon.steps.map((step, i) => ({ ...step, path: '/coupons/' + (i + 1) })) } as Recording
   const start = example(script)
   start.both(['crash', 'crash', 'pass', 'crash', 'pass'])
   const earlier = start.verdict()
-  const { order } = citedFailure(earlier, earlier.cases[0]!)!
   const { result, add, both, verdict } = example(script, earlier)
   both(passes, ['pass'])
-  const control = onSaved(earlier, order)
-  for (let i = 0; i < 2; i++) {
-    expect(result().next).toEqual([control])
-    add(control, 'crash')
+  for (const order of ['forward', 'reverse'] as const) {
+    const control = onSaved(earlier, order)
+    for (let i = 0; i < 2; i++) {
+      expect(result().next).toEqual([control])
+      add(control, 'crash')
+    }
   }
-  const crashTitle = `/coupons/${order === 'reverse' ? 1 : 2} answered with status 500`
-  expect(verdict().cases[0]).toMatchObject({ answer: 'works', tried: 5, control: saved, previous: { failed: 3, order, crashTitle } })
+  const works = { answer: 'works', tried: 5, control: saved }
+  expect(verdict()).toMatchObject({ answer: 'works', cases: [
+    { ...works, previous: { failed: 3, seen: 2, order: 'reverse', crashTitle: '/coupons/1 answered with status 500' } },
+    { ...works, previous: { failed: 3, seen: 1, order: 'forward', crashTitle: '/coupons/2 answered with status 500' } },
+  ] })
 })
 
 test('accepting a crash preserves the order and saved build of the wrong value beside it', () => {

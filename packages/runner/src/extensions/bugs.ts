@@ -1,7 +1,7 @@
 import { hash } from 'node:crypto'
 import { compare, compareCheck } from '@vostride/answers/compare'
 import { crashId, effectId, readingKeys, type Recording } from '@vostride/protocol/cases'
-import { crashed } from '@vostride/protocol/crashes'
+import { crashed, crashTitle, failedStart } from '@vostride/protocol/crashes'
 import { knownFailure, originalCheck, type Case, type Run, type Scan, type Violation } from '@vostride/protocol/facts'
 import { originalsFor } from '@vostride/protocol/measurements'
 import { scans } from '@vostride/protocol/scans'
@@ -15,6 +15,7 @@ import { matches, page, pair, type Identity, type KnownBug, type Subject } from 
 type Broken = Extract<Case, { answer: 'broken' }>
 type Complete = Extract<Scan, { state: 'complete' }>
 type Behavior = Extract<Identity, { kind: 'behavior' }>
+type Repair = Behavior & { acceptedSometimes?: boolean }
 type Finding = { identity: Identity, bug: { kind: Identity['kind'], title: string, text: string } }
 type Report = ReturnType<typeof evidence>
 
@@ -112,23 +113,27 @@ function behavior(run: Run, { details, proofs }: Report) {
     })
     return groups.values().map(group => {
       const first = group[0]!
-      const crash = crashed(run, first)
-      const marks = group.map(item => subject(item, proofs.get(item.restsOn[0]!)!, { good: item.old ? undefined : before, bad }))
-      return finding({ kind: 'behavior', crash, checks: marks }, first.title, group.flatMap(lines))
+      const error = crashed(run, first) ? first.title : undefined
+      const marks = group.map(item => {
+        const mark = subject(item, proofs.get(item.restsOn[0]!)!, { good: item.old ? undefined : before, bad })
+        if (error && item.failed === item.tried) mark.stoppedEveryTime = true
+        return mark
+      })
+      return finding({ kind: 'behavior', error, checks: marks }, first.title, group.flatMap(lines))
     }).toArray()
   }
 
   // A case that holds now proves a fix if it failed in the earlier run or on the old build.
   // Each list is good for one bug.
-  function repaired(item: Extract<Case, { answer: 'works' }>): Behavior[][] {
+  function repaired(item: Extract<Case, { answer: 'works' }>, errors: Set<string | undefined>): Repair[][] {
     const { previous } = item
     const id = item.check ?? previous?.check
     if (!id) return []
     const { recording, check } = checks.get(id)!
-    const first = item.check ? original(id) : crashId(id)
+    const first = item.check ? original(id) : crashId(id, previous!.crashTitle!)
     // A separate crash still leaves the ticket open when a fresh failure prevents another replacement.
     if (run.cases.some(c => c.answer === 'could not check' &&
-      (c.check === first || c.previous?.check && crashId(c.previous.check) === first))) return []
+      (c.check === first || c.previous?.check && crashId(c.previous.check, c.previous.crashTitle!) === first))) return []
     if (check.or) {
       const originals = originalsFor(recording, check, run.readings)
       const trials = item.restsOn.map(id => proofs.get(id)!).filter(p => p.trace.purpose === 'first' || p.trace.purpose === 'again')
@@ -138,13 +143,17 @@ function behavior(run: Run, { details, proofs }: Report) {
       // The control can appear first, and can be the only wrong value in the run.
       const trial = item.restsOn.map(id => proofs.get(id)!).find(p => p.trace.purpose === 'first' || p.trace.purpose === 'again')!
       const mark = subject(item, trial, { good: after, bad: previous.failing! })
-      // One that stands for the crash alone says nothing about the value beside it.
+      // One that stands for an error alone says nothing about the rest of the recording.
       const alone = !checks.has(first)
-      const crash = alone || !!previous.crash
-      const held: Behavior[][] = [[{ kind: 'behavior', crash, checks: [mark] }]]
-      // Half a fix can turn a crash into a wrong value. Both are gone once this recording holds,
-      // but without the sentence it says nothing about others.
-      if (!alone && !crashing.has(first)) held.push([{ kind: 'behavior', crash: !crash, checks: [{ ...mark, quotation: [] }] }])
+      const error = alone ? first.slice(first.indexOf(' ') + 1) : previous.crashTitle
+      const held: Repair[][] = [[{ kind: 'behavior', error, checks: [mark] }]]
+      // Half a fix can turn one failure into another. Only this recording can settle both.
+      if (!alone && !crashing.has(first)) for (const other of errors) {
+        if (other === error) continue
+        const accepted = run.accepted?.filter(a => original(a.check) === first && (a.crash ? a.title : undefined) === other)
+        if (accepted?.some(a => a.crash !== 'sometimes')) continue
+        held.push([{ kind: 'behavior', error: other, checks: [{ ...mark, quotation: [] }], acceptedSometimes: !!accepted?.length }])
+      }
       return held
     }
     const failed = (item.before ?? []).map(id => proofs.get(id)!).filter(({ reading, pair }) =>
@@ -152,16 +161,20 @@ function behavior(run: Run, { details, proofs }: Report) {
     // The case leaves out the attempts in which the old build crashed, because there was nothing to compare.
     for (const trace of run.attempts) {
       if (trace.purpose !== 'before' || !trace.check || checks.get(trace.check)?.recording !== recording) continue
-      const failure = trace.failures?.find(f => ['response', 'empty page', 'no response', 'exit'].includes(f.kind))
+      const failure = trace.failures?.find(crashTitle)
       if (failure || trace.stop?.cause === 'app') failed.push({ trace, failure })
     }
-    return [failed.map(proof => ({ kind: 'behavior', crash: !proof.reading, checks: [subject(item, proof, { good: after, bad: before })] }))]
+    const groups = Map.groupBy(failed, ({ reading, failure }) => reading ? undefined : failure ? crashTitle(failure) : failedStart)
+    return groups.entries().map(([error, proofs]) => proofs.map((proof): Behavior =>
+      ({ kind: 'behavior', error, checks: [subject(item, proof, { good: after, bad: before })] }))).toArray()
   }
   function fixes(known: KnownBug[]) {
     const pending = known.flatMap(({ identity }) => identity.kind === 'behavior'
       ? identity.checks.map(check => ({ ...identity, checks: [check] })) : [])
-    const attempts = pending.length ? run.cases.filter(item => item.answer === 'works').flatMap(repaired) : []
-    const proof = (old: Behavior, now: Behavior[]) => Math.max(0, ...now.map(n => matches(n, old)))
+    const errors = new Set(pending.map(p => p.error))
+    const attempts = pending.length ? run.cases.filter(item => item.answer === 'works').flatMap(item => repaired(item, errors)) : []
+    const proof = (old: Behavior, now: Repair[]) => Math.max(0, ...now.map(n =>
+      n.acceptedSometimes && !old.checks[0]!.stoppedEveryTime ? 0 : matches(n, old)))
     return new Map(pair(pending, attempts, proof).entries().map(([old, now]) => [old.checks[0]!, proof(old, now)]))
   }
   const found = findings(run.cases.filter(item => item.answer === 'broken'), after)

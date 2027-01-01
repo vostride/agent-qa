@@ -651,6 +651,10 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
       answer === 'broken' && item.failed < 2)) {
       fail([...path, 'failed'], 'The number of failures does not match the cited attempts')
     }
+    const [title, ...titles] = crashed(run, item) ? item.restsOn.slice(0, item.failed).map(id => titleOf(run, id)) : []
+    if (item.seen !== (titles.some(t => t !== title) ? titles.filter(t => t === title).length + 1 : undefined)) {
+      fail([...path, 'seen'], 'The number of these errors does not match the cited attempts')
+    }
     if (answer === 'works' && recording && simultaneous(recording.steps)) {
       if (trials !== 5 || item.tried !== 5) fail([...path, 'tried'], 'A simultaneous check needs five completed trials')
       if (needsOrder(recording.steps) && !bothOrders(passes)) fail([...path, 'restsOn'], 'Expected both release orders in five alternating trials')

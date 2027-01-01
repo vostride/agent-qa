@@ -1,6 +1,6 @@
 import { crashId, type Recording } from './cases.ts'
 import type { Case, Failure, Run, Snapshot, Trace } from './facts.ts'
-import { controlCount, releaseOrder } from './timing.ts'
+import { controlCount } from './timing.ts'
 import { withoutTime } from './worker.ts'
 
 // The titles in decisions must match the ones derived from the failures in the report.
@@ -37,14 +37,10 @@ export function titleOf(run: Pick<Run, 'attempts'>, id: string) {
   return failure ? crashTitle(failure)! : failedStart
 }
 
-export function savedCrashTitle(run: Pick<Run, 'attempts'>, item: Case, build: Snapshot | undefined) {
+export function savedCrashTitle(run: Pick<Run, 'readings' | 'attempts'>, item: Case, build?: Snapshot) {
   // An unconfirmed new reading may still point to a failure from an earlier run.
   if (!item.failed || build?.folder.startsWith('builds/failing/')) return item.previous?.crashTitle
-  // Two people can get the error at different addresses. A repair repeats only the order of the first failure.
-  const orders = new Map(run.attempts.flatMap(t => (t.failures ?? []).map(f => [f.id, releaseOrder(t)] as const)))
-  const [first] = Map.groupBy(item.restsOn.slice(0, item.failed), id => orders.get(id)).values()
-  const titles = new Set(first!.map(id => titleOf(run, id)))
-  if (titles.size === 1) return titles.values().next().value
+  return crashed(run, item) ? titleOf(run, item.restsOn[0]!) : undefined
 }
 
 // A crash beside a wrong value has a case of its own, without a check. Its attempt or its
@@ -80,10 +76,10 @@ export function crashAccepted(run: Pick<Run, 'readings' | 'attempts' | 'accepted
   return accepted === 'always' || (accepted === 'sometimes' && crash.failed! < crash.tried!)
 }
 
-// An accepted error on the original build cannot make a different crash a shared failure.
-export function crashedBefore(run: Pick<Run, 'readings' | 'attempts' | 'recordings' | 'accepted'>, item: Case) {
-  const accepted = acceptedCrashes(run, item.check ?? crashCheck(run, item))
-  return item.before?.some(id => isCrash(run, id) && !accepted.has(titleOf(run, id)))
+// Whether the old build shows this very error too, even at another step.
+export function crashedBefore(run: Pick<Run, 'readings' | 'attempts'>, item: Case) {
+  const title = savedCrashTitle(run, item)
+  return item.old || item.before?.some(id => isCrash(run, id) && titleOf(run, id) === title)
 }
 
 export function intermittentCrash(previous: Case['previous']) {
@@ -108,7 +104,7 @@ export function reproduces({ control, previous }: Case, open: Case) {
 export function openCrashId(item: Case) {
   if (item.answer !== 'could not check' || item.failed || !intermittentCrash(item.previous)) return
   if (item.next?.some(n => 'ask' in n && n.ask !== 'another recording')) return
-  return item.check ?? (item.previous?.check && crashId(item.previous.check))
+  return item.check ?? (item.previous?.check && crashId(item.previous.check, item.previous.crashTitle!))
 }
 
 export function matchesCrash(trace: Trace, id: string, title: string) {

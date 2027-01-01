@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import type { Check, Recording } from '@vostride/protocol/cases'
+import { crashId, type Check, type Recording } from '@vostride/protocol/cases'
 import { Failure, Next, parseRun, type Case, type Reading, type Run, type Trace } from '@vostride/protocol/facts'
 import { assess, type RecordedCase } from './attempts.ts'
 
@@ -593,6 +593,17 @@ test.each([
   expect(result()).toMatchObject({ next: [], cases: [answer === 'works' ? { answer, control: omit } : { answer, failed: 2, tried: 5 }] })
 })
 
+test('an accepted error on both builds cannot explain the exit beside it on the old build', () => {
+  const { pair, play, result } = accepting('sometimes')
+  for (const i of [1, 2]) {
+    play('o' + i, 'before', [], { failures: [{ ...busy, id: 'busy' + i }, { ...exit, id: 'stopped' + i, step: 2 }] })
+    play('n' + i, i === 1 ? 'first' : 'again', [], { failures: [{ ...busy, id: 'gateway' + i, status: 502 }] })
+  }
+  pair(3, []).failures = [{ ...busy, id: 'accepted' }]
+  for (const i of [4, 5]) pair(i, ['sent'])
+  expect(result()).toMatchObject({ next: [], cases: [{ answer: 'could not check', old: false, restsOn: ['gateway1', 'gateway2'] }] })
+})
+
 test('each control that an accepted error interrupts is played again, up to five times', () => {
   const { pair, play, interrupt, previous, result } = accepting('sometimes')
   pair(1, ['sent'])
@@ -859,6 +870,7 @@ const busy = { kind: 'response', place: '/order', status: 503, step: 2, details:
 const priorCrash = {
   run: '2', answer: 'broken', failing: hash, failed: 2, tried: 5, crash: true, crashTitle: '/order answered with status 503',
 } as const
+const inBackground = (id: string, place: string): Failure => ({ ...busy, id, place, background: { noRoute: false } })
 
 test('five fresh controls reproduce the same occasional crash without needing a reading after it', () => {
   const { pair, previous, play, result, run } = example()
@@ -908,13 +920,13 @@ test('a wrong value on every control cannot stand in for an occasional crash', (
   expect(result()).toMatchObject({ cases: [{ answer: 'could not check' }], next: [record] })
 })
 
-test.each([true, false])('a background error only counts on a complete control (complete %s)', complete => {
+test.each([true, false])('a background error beside another one only counts on a complete control (complete %s)', complete => {
   const { pair, previous, play, result } = example()
   previous.set('label', priorCrash)
   pair(1, ['sent'])
   for (let i = 1; i <= 5; i++) play('then' + i, saved, ['sent'], {
     eligible: complete, reason: complete ? undefined : 'effect unknown',
-    failures: [{ ...busy, id: 'busy' + i, background: { noRoute: false } }],
+    failures: [inBackground('map' + i, '/map'), inBackground('busy' + i, '/order')],
   })
   expect(result().cases[0]?.answer).toBe(complete ? 'works' : 'could not check')
 })
@@ -953,6 +965,84 @@ test('a single app exit among passes needs the same exit on all five controls', 
     failures: [{ id: 'stopped' + i, kind: 'exit', exitCode: 4, lastLines: [], details: 'Stopped.' }],
   })
   expect(result().cases[0]).toMatchObject({ answer: 'works', control: saved })
+})
+
+test.each([
+  ['another status', { ...busy, status: 502 }], ['an exit', { ...exit, step: 2 }],
+] as const)('a 503 and %s, once each in five tries, are two bugs with a count of their own', (_name, other) => {
+  const { pair, result } = example()
+  for (const [i, failure] of [busy, other].entries()) pair(i + 1, []).failures = [{ ...failure, id: 'error' + (i + 1) }]
+  expect(result().next).toEqual([again, before, again, before, again, before])
+  for (const i of [3, 4, 5]) pair(i, ['sent'])
+  const bug = { answer: 'broken', old: false, failed: 2, seen: 1, tried: 5 }
+  expect(result()).toMatchObject({ next: [], cases: [
+    { ...bug, check: 'label', restsOn: ['error1', 'error2'] }, { ...bug, check: undefined, restsOn: ['error2', 'error1'] },
+  ] })
+})
+
+test('requests that fail together are one bug, and two if they fail in different attempts', () => {
+  const together = example()
+  for (const i of [1, 2]) together.pair(i, ['sent']).failures = [inBackground('map' + i, '/map'), inBackground('news' + i, '/news')]
+  const { cases, next } = together.result()
+  expect(next).toEqual([])
+  expect(cases).toMatchObject([{ answer: 'broken', failed: 2, tried: 2, restsOn: ['map1', 'map2'] }])
+  expect(cases[0]).not.toHaveProperty('seen')
+  // The one that an earlier run has reported goes on.
+  const crashTitle = '/news answered with status 503'
+  together.previous.set(crashId('label', crashTitle), { ...priorCrash, check: 'label', crashTitle })
+  expect(together.result().cases).toMatchObject([{ answer: 'broken', failed: 2, tried: 2, restsOn: ['news1', 'news2'] }])
+  const apart = example()
+  for (const i of [1, 2, 3, 4, 5]) {
+    const trace = apart.pair(i, ['sent'])
+    if (i < 3) trace.failures = [i === 1 ? inBackground('map', '/map') : inBackground('news', '/news')]
+  }
+  expect(apart.result().cases).toMatchObject([
+    { answer: 'broken', failed: 2, seen: 1, restsOn: ['map', 'news'] }, { answer: 'broken', failed: 2, seen: 1, restsOn: ['news', 'map'] },
+  ])
+})
+
+test('a good replay beside an accepted error still looks for the one that took turns with it', () => {
+  const { pair, previous, result } = accepting('always')
+  previous.set('label', { ...priorCrash, failed: 5, seen: 2, crashTitle: '/news answered with status 503' })
+  const replay = (i: number) => {
+    pair(i, ['sent']).failures = [i % 2 ? inBackground('order' + i, '/order') : inBackground('news' + i, '/news')]
+  }
+  replay(1)
+  expect(result().next).toEqual(Array.from({ length: 4 }, () => [again, before]).flat())
+  for (const i of [2, 3, 4, 5]) replay(i)
+  expect(result()).toMatchObject({ next: [], cases: [{ answer: 'broken', failed: 2, tried: 5, restsOn: ['news2', 'news4'] }] })
+})
+
+test('a request that fails in the background does not hide what stopped the app beside it', () => {
+  const { pair, result } = example()
+  pair(1, ['sent']).failures = [inBackground('map1', '/map')]
+  pair(2, []).failures = [inBackground('map2', '/map'), { ...exit, id: 'stopped', step: 2 }]
+  for (const i of [3, 4, 5]) pair(i, ['sent'])
+  expect(result().cases).toMatchObject([
+    { answer: 'broken', failed: 2, restsOn: ['map1', 'map2'] }, { answer: 'broken', failed: 2, seen: 1, restsOn: ['stopped', 'map1'] },
+  ])
+})
+
+test('a shared 503 beside a new error still explains the interruption on the old build', () => {
+  const { pair, play, result } = accepting('sometimes')
+  play('o1', 'before', [], { failures: [{ ...busy, id: 'old' }] })
+  play('n1', 'first', [], { failures: [{ ...busy, id: 'shared' }, { ...exit, id: 'exit1', step: 2 }] })
+  pair(2, []).failures = [{ ...exit, id: 'exit2', step: 2 }]
+  for (const i of [3, 4, 5]) pair(i, ['sent'])
+  expect(result().cases).toMatchObject([{ answer: 'broken', old: false, failed: 2, tried: 5, restsOn: ['exit1', 'exit2'] }])
+})
+
+test('an error that the old build shows too does not make a new one an old bug', () => {
+  const { pair, play, result } = example()
+  play('o1', 'before', [], { failures: [{ ...busy, id: 'old' }] })
+  play('n1', 'first', [], { failures: [{ ...exit, id: 'stopped', step: 2 }] })
+  play('o2', 'before', ['sent'])
+  play('n2', 'again', [], { failures: [{ ...busy, id: 'busy' }] })
+  for (const i of [3, 4, 5]) pair(i, ['sent'])
+  expect(result()).toMatchObject({ next: [record], cases: [
+    { check: 'label', answer: 'could not check', old: false, failed: 1, tried: 5, restsOn: ['stopped'] },
+    { answer: 'could not check', old: true, failed: 1, tried: 5, restsOn: ['busy'] },
+  ] })
 })
 
 test('unrelated failures and snapshots cannot supply the missing control for a repair', () => {

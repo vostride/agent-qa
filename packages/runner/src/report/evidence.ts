@@ -446,7 +446,7 @@ export function evidence(run: Run) {
       const keys = trial?.pair ? trial.pair.keys().toArray() : check && reading && reading.state !== 'not read' ? [check.reading] : []
       lines.push(['Steps', steps(recording, trace, keys, command?.step ?? failure?.step)])
     }
-    if (item.tried) lines.push(['Seen', `${item.failed} of ${item.tried} times`])
+    if (item.tried) lines.push(['Seen', `${item.seen ?? item.failed} of ${item.tried} times`])
     const old = new Set(baseline.flatMap(proof => {
       const timing = recording && timings(recording, proof.trace)
       const refusal = refused(proof, trace, recording, check)

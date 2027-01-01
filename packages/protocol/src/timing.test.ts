@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import { Asked, Example, groups, needsTiming, parseAsked, Read, Recording, recordingFor, Step } from './cases.ts'
 import { ToolCall } from './session.ts'
+import { controlCount } from './timing.ts'
 import { step } from './worker.ts'
 
 const together = 'at the same moment'
@@ -51,6 +52,12 @@ test.each([
   expect(Example.parse({ steps, readings: entry.readings, checks: entry.checks }).steps).toEqual(steps)
   expect(act(steps).input).toEqual({ steps })
   expect(ToolCall.parse({ name: 'expect', id: 'case', input: { recording: entry } }).input).toEqual({ recording: entry })
+})
+
+test('another recording has to show an error that came once on every try, also if a different one came too', () => {
+  const previous = { run: '1', answer: 'broken', failed: 2, tried: 5, crash: true, inherited: true } as const
+  expect(controlCount(recording.steps, previous)).toBe(2)
+  for (const once of [{ failed: 1 }, { seen: 1 }]) expect(controlCount(recording.steps, { ...previous, ...once })).toBe(5)
 })
 
 test('reads and the worker’s individual steps take no timing instructions', () => {
