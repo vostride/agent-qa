@@ -123,7 +123,8 @@ export function activity(page: Page, session: CDPSession, javaScript: boolean, s
       if (collecting) pair(step)
       const pending = step.pending.values().filter(r => !collecting || !step.requests.get(r)!.held).toArray()
       if (count === step.requests.size && !pending.length) return
-      if ((!first && step.repeating.size || polling.aborted) && !pending.some(waiting)) return
+      // A poll must not shorten the time another response has to finish its body.
+      if (polling.aborted && !pending.some(waiting)) return
     }
   }
 

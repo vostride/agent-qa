@@ -192,6 +192,30 @@ test('opening a page waits for a slow update but not for the next long poll', as
   await expect.poll(() => polls).toBe(3)
 })
 
+test('a poll does not cut short the wait for another response body', async () => {
+  let polls = 0
+  await using app = await site(async (path, response) => {
+    if (path === '/') {
+      response.end(`<h1>Loading</h1><script>
+        async function watch() {
+          for (;;) await (await fetch('/news')).text()
+        }
+        fetch('/platform').then(r => r.text()).then(name => document.querySelector('h1').textContent = name)
+        watch()
+      </script>`)
+    } else if (path === '/news') {
+      if (++polls <= 2) response.end('No changes')
+    } else if (path === '/platform') {
+      response.write('Platform ')
+      await setTimeout(500)
+      response.end('D')
+    }
+  })
+  await using client = await person(browser, { ...app.settings, signal: AbortSignal.timeout(10_000) })
+  expect((await client.open('/')).lines).toEqual(['Platform D'])
+  await expect.poll(() => polls).toBe(3)
+})
+
 test('a click waits for a retry while another request repeats after every reply', async () => {
   let tries = 0
   let polls = 0
