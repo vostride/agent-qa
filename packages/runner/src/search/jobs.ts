@@ -1,7 +1,9 @@
-import { bindings, groups, stepsIn, type Recording } from '@vostride/protocol/cases'
+import { compareCheck } from '@vostride/answers/compare'
+import { bindings, groups, needsTiming, stepsIn, when, type Recording } from '@vostride/protocol/cases'
 import { citedFailure, type Case, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
-import type { Job } from '@vostride/protocol/session'
-import { omittedStep } from '@vostride/protocol/timing'
+import { originalsFor, readingsFor } from '@vostride/protocol/measurements'
+import { challengeExample, type Job } from '@vostride/protocol/session'
+import { missedTiming, omittedStep, releaseOrder } from '@vostride/protocol/timing'
 import { publicMiss, publicRecording, publicStep } from '../inputs.ts'
 import { redact, redactJson } from '../plain.ts'
 import type { Sources } from '../sources.ts'
@@ -22,6 +24,41 @@ const fresh = ({ purpose }: Trace) => purpose === 'first' || purpose === 'again'
 
 function promise({ writtenBy, basis, loss, ...expectation }: SavedExpectation) {
   return expectation
+}
+
+// Compare the check, not who saw which of two permissible replies.
+function oldTiming(recording: Recording, item: Case, traces: Trace[], saved: Facts) {
+  const before = traces.filter(t => t.purpose === 'before')
+  if (before.some(t => t.steps.some(s => s.result.outcome === 'not sent' && s.result.absentUnder))) return 'missing control'
+  const check = recording.checks.find(c => c.id === item.check)!
+  const readings = new Map(saved.readings.map(r => [r.id, r]))
+  const original = originalsFor(recording, check, readings.values())
+  const results = { forward: new Set<string>(), reverse: new Set<string>() }
+  for (const trace of before) {
+    const order = releaseOrder(trace)
+    if (!order || !trace.readings.some(id => item.before?.includes(id)) || missedTiming(recording.steps, trace)) continue
+    results[order].add(compareCheck(check, readingsFor(recording, check, trace, readings), original).result)
+  }
+  const { forward, reverse } = results
+  if (forward.size === 1 && reverse.size === 1 && (forward.has('pass') && reverse.has('fail') ||
+    forward.has('fail') && reverse.has('pass'))) return 'depends on order'
+}
+
+function timedTrials(recording: Recording, item: Case, traces: Trace[], saved: Facts, repeat: Trace): JobFor<'challenge'>['trials'] {
+  const first = new Set<string>()
+  const failures = new Set(item.restsOn.slice(0, item.failed))
+  for (const trace of traces) {
+    if (!fresh(trace) || !trace.readings.some(id => failures.has(id))) continue
+    for (const { number, timing } of trace.steps) {
+      if (timing !== 'forward' && timing !== 'reverse' || !needsTiming(recording.steps, number)) continue
+      const step = recording.steps[number - (timing === 'forward' ? 2 : 1)]!
+      if ('as' in step) first.add(step.as)
+    }
+  }
+  return {
+    repeat: repeat.id, failed: item.failed!, tried: item.tried!, first: [...first],
+    before: first.size ? oldTiming(recording, item, traces, saved) : undefined,
+  }
 }
 
 export function sessionJobs({ run, registry, saved }: Options) {
@@ -87,12 +124,18 @@ export function sessionJobs({ run, registry, saved }: Options) {
         t.purpose !== 'look' && t.purpose !== 'control' && plays(recording, t))
       const attempts = traces.map(trace => ({ ...shown(trace), purpose: trace.purpose, control: trace.control }))
       const failure = citedFailure(saved, item)
+      // When only the visit failed, the five passing replays have no failure to repeat.
+      const repeat = recording.steps.some(when) && (failure?.trace ??
+        traces.find(t => t.purpose === 'look' && t.readings.includes(item.restsOn[0]!)))
+      const order = repeat ? releaseOrder(challengeExample(recording, repeat)) : undefined
       const job = await complete<JobFor<'challenge'>>({
         mode: 'challenge', seconds, expectation: promise(expectation), recording: neutral(recording), check: item.check!,
-        attempts: attempts as JobFor<'challenge'>['attempts'], order: failure?.order,
+        attempts: attempts as JobFor<'challenge'>['attempts'], order,
+        trials: repeat ? timedTrials(recording, item, traces, saved, repeat) : undefined,
       })
       // Attach one picture per build after redacting the text, leaving the image bytes intact.
-      for (const id of [failure?.id ?? item.restsOn[0], item.before?.[0]]) {
+      const before = order && item.before?.find(id => traces.some(t => t.purpose === 'before' && t.readings.includes(id) && releaseOrder(t) === order))
+      for (const id of [failure?.id ?? item.restsOn[0], before ?? item.before?.[0]]) {
         const reading = saved.readings.find(r => r.id === id)
         if (!reading) continue
         const stepPicture = id === failure?.id && failure?.trace.steps.flatMap(s => s.result.kept ?? [])
@@ -113,8 +156,14 @@ export function sessionJobs({ run, registry, saved }: Options) {
       }),
 
     coverage(visits: Visit[], seconds: number) {
-      // Repeating a case shows nothing more. One complete attempt stands for it.
-      const replays = new Map(saved.attempts.filter(t => t.build === 'after' && t.eligible && fresh(t)).map(t => [t.check, t]))
+      // One complete replay per release order. A missed pair can still have both readings.
+      const replays = new Map<string, Trace>()
+      for (const trace of saved.attempts) {
+        if (trace.build !== 'after' || !trace.eligible || !fresh(trace)) continue
+        const recording = saved.recordings.find(r => plays(r, trace))
+        if (recording && missedTiming(recording.steps, trace)) continue
+        replays.set(JSON.stringify([trace.check, releaseOrder(trace)]), trace)
+      }
       const attempts = [...replays.values(), ...visits.filter(t => !t.reason && !t.stop)].map(shown)
       return complete<JobFor<'coverage'>>({ mode: 'coverage', seconds, attempts })
     },

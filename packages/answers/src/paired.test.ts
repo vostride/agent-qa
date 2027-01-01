@@ -217,6 +217,19 @@ test('only the refusal of the two actions in the check can change hands', () => 
   expect(sameRefusals(setup, check, [false, 403, false], [false, false, 403])).toBe(true)
 })
 
+test('of two actions at the same moment the app can refuse either, even if one list shows the result', () => {
+  const [first, second] = recording.steps
+  const locks = (when?: 'at the same moment') => Recording.parse({
+    ...recording, steps: [{ as: 'dee', do: 'open', path: '/' }, first, { ...second, when }],
+    readings: { locks: { as: 'dee', path: '/locks', role: 'listitem', all: true } }, checks: [{ id: 'both', reading: 'locks', equals: ['dee', 'sky'] }],
+  })
+  const same = (setup: Recording, refused: (boolean | number)[]) => sameRefusals(setup, setup.checks[0], [false, 409, false], refused)
+  const timed = locks('at the same moment')
+  expect(same(timed, [false, false, 409])).toBe(true)
+  expect(same(locks(), [false, false, 409])).toBe(false)
+  for (const other of [[false, 409, 409], [false, false, false], [409, false, false], [false, false, 403]]) expect(same(timed, other)).toBe(false)
+})
+
 test('a setup check using the same two selectors needs both answers of its own', () => {
   const { run, play, result } = example()
   run.recordings[0]!.checks.unshift({ ...check, id: 'ready', given: true })

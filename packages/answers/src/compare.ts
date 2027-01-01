@@ -1,4 +1,4 @@
-import { readingKeys, sameTab, type Check, type Expected, type Recording } from '@vostride/protocol/cases'
+import { readingKeys, sameTab, when, type Check, type Expected, type Recording } from '@vostride/protocol/cases'
 import type { Case, Reading, Trace } from '@vostride/protocol/facts'
 import { listFor } from '@vostride/protocol/measurements'
 import { hasFailedResource } from '@vostride/protocol/worker'
@@ -120,13 +120,16 @@ export function sameReadings(check: Check, left: Observations, right: Observatio
   return match(keys) || !!check.or && match(keys.toReversed())
 }
 
-// A refusal can change hands along with the answer. The rest of the setup must still agree.
+// A refusal can change hands along with the answer. Of two actions at the same moment the app can refuse either.
+// The rest of the setup must still agree.
 export function sameRefusals(
   recording: Pick<Recording, 'steps' | 'readings' | 'readAfter'>, check: Check | undefined,
   left: (boolean | number)[], right: (boolean | number)[],
 ) {
   if (left.length !== right.length) return false
-  if (left.every((value, i) => value === right[i])) return true
+  const together = (i: number) => when(recording.steps[i]) === 'at the same moment'
+  const swapped = (i: number, other: number) => left[i] === right[other] && left[other] === right[i]
+  if (left.every((value, i) => value === right[i] || together(i) && swapped(i, i - 1) || together(i + 1) && swapped(i, i + 1))) return true
   if (!check?.or || left.length !== recording.steps.length) return false
   function action(key: string) {
     const selector = recording.readings[key]!

@@ -1,10 +1,11 @@
 import { compare, compareCheck, sameReadings, sameRefusals } from '@vostride/answers/compare'
-import { bindings, readingKey, readingKeys, sameTab, type Check, type Read, type Source, type Step } from '@vostride/protocol/cases'
+import { bindings, needsTiming, readingKey, readingKeys, sameTab, when, type Check, type Read, type Source, type Step } from '@vostride/protocol/cases'
 import type { coverageProof } from '@vostride/protocol/coverage'
 import { knownFailure, SecondLook, type PlayedStep, type Reading, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
 import { listFor, originalsFor, readingsFor } from '@vostride/protocol/measurements'
 import { valueDecision } from '@vostride/protocol/references'
-import type { Job } from '@vostride/protocol/session'
+import { challengeExample, type Job } from '@vostride/protocol/session'
+import { missedTiming } from '@vostride/protocol/timing'
 import { publicStep } from '../inputs.ts'
 import { announcement, cited, type Page, type Sources } from '../sources.ts'
 import { sameAction, sameSelector } from './cases.ts'
@@ -35,6 +36,7 @@ function counts(step: Step | undefined, tab: Tab | undefined) {
 // The old build can lack only what somebody else does first, or the same person in another tab. That can come about
 // there in another way, as long as the tab of the deciding step goes through exactly what is recorded.
 function decidingTab({ recording, attempts }: Challenge, check: Check): Tab | undefined {
+  if (recording.steps.some(when)) return
   const deciding = recording.steps.find(s => 'deciding' in s && s.deciding)
   if (!deciding || !('as' in deciding)) return
   const played = attempts.find(a => a.purpose === 'first' || a.purpose === 'again')?.steps ?? []
@@ -94,6 +96,9 @@ function exercised(
 ): { played: PlayedStep[], params: ReturnType<typeof bindings> } | { problem: string } {
   const { recording } = job
   const steps = recording.steps.filter(s => counts(s, tab))
+  const timed = steps.some(when)
+  const example = timed && job.attempts.find(t => t.id === job.trials?.repeat)
+  const repeat = example && challengeExample(recording, example)
   // The reader has seen private inputs only masked, so a refusal quotes every step like that.
   const known = (options.job.mode === 'challenge' ? options.job.recording.steps : recording.steps).filter(s => counts(s, tab))
   // A read can open a page and change the app. Only the recorded measurements
@@ -112,25 +117,39 @@ function exercised(
   const params = bindings(recording, options.run.asked.recipe.startData)
   const problem = (why: string) =>
     ({ problem: 'Complete the recorded actions in order as the same people, without extra actions before the readings. ' + why })
+  if (timed && !repeat) return problem('There is no timed attempt to repeat.')
   for (const step of trace.steps.filter(s => counts(s.step, tab))) {
     const next = steps[played.length]
     if (step.number > at && !next) break
-    if (step.result.outcome !== 'done') continue
+    if (step.result.outcome !== 'done') {
+      if (timed) return problem('A step did not finish.')
+      continue
+    }
     // Only proof of a saved value can add a page or a request before the recorded actions finish.
     if (extra.has(step.number) && (!next || prior.some(p => p.reading.step === step.number))) continue
     if (next && step.step && sameAction(params.step(next), params.step(repeated(step.step, next)))) {
+      const number = played.length + 1
+      if (repeat && when(next)) {
+        if (played.at(-1)?.number !== step.number - 1) return problem('Keep timed actions together in one act call.')
+        if (!when(steps[number]) && needsTiming(steps, number)) {
+          const expected = repeat.steps[number - 1]?.timing
+          if (!expected || step.missed || step.timing !== expected) {
+            return problem('Step ' + number + ' needs the same observed timing' + (expected ? ' (“' + expected + '”)' : '') + '. Try a fresh visit.')
+          }
+        }
+      }
       params.record(next, step.result)
       played.push(step)
-    } else if (!freely || !step.step || !looksAround(step.step, steps.slice(played.length))) {
+    } else if (timed || !freely || !step.step || !looksAround(step.step, steps.slice(played.length))) {
       const wanted = next ? 'Step ' + (played.length + 1) + ' is ' + JSON.stringify(known[played.length]) + '. ' : ''
       return problem(wanted + 'This visit went on with ' + JSON.stringify(step.step && publicStep(step.step, step.result)) + '.')
     }
   }
   const missing = known[played.length]
   if (missing) return problem('This visit has no step ' + (played.length + 1) + ', ' + JSON.stringify(missing) + '.')
-  if (trace.reason) return problem('This visit ended early.')
+  if (trace.reason || timed && trace.stop) return problem('This visit ended early.')
   const refusals = played.map(refusal)
-  const examples = job.attempts.filter(a => a.purpose === 'first' || a.purpose === 'again')
+  const examples = repeat ? [repeat] : job.attempts.filter(a => a.purpose === 'first' || a.purpose === 'again')
   const recorded = examples.map(a => a.steps.filter(s => counts(s.step, tab)).map(refusal))
   const check = !tab ? recording.checks.find(c => c.id === job.check) : undefined
   if (recorded.length ? !recorded.some(r => sameRefusals(recording, check, r, refusals)) : refusals.some(Boolean)) {
@@ -206,10 +225,13 @@ function effectIn(job: Challenge, visit: Visits, options: VisitOptions, items: M
     requireProof(compareCheck(check, readings, original(check)).result === 'pass', 'An inconclusive reading is not proof.')
   }
   if (loss) requireProof(compareCheck(check, filled(check, prior), original(check)).result === 'pass', earlier)
+  let action = recording.steps.findLastIndex(s => !!when(s))
+  while (action > 0 && when(recording.steps[action])) action--
   for (const [key, item] of prior) {
     // A reply says what was saved when it arrived, however late somebody reads it.
     const at = 'result' in item.selector ? item.reading.step! : item.at
-    requireProof(at < lastAction && readings.get(key)!.id !== item.reading.id, 'Show the saved value before the action and its loss afterwards.')
+    requireProof(at < (played[action]?.number ?? lastAction) && readings.get(key)!.id !== item.reading.id,
+      'Show the saved value before the action and its loss afterwards.')
     requireProof(trace.steps.every(({ number, step }) => number <= at || counts(step, only) || step && looksAround(step, [])),
       'Nothing else may happen after the saved value was read.')
   }
@@ -278,7 +300,8 @@ export async function validate(
     const loss = word === 'real' && (expectation.basis === 'idea' || expectation.basis === 'loss')
     const original = originalsFor(job.recording, check, saved.readings)
     const byId = new Map(saved.readings.filter(r => shown.has(r.id)).map(r => [r.id, r]))
-    const failures = saved.attempts.filter(t => t.purpose === 'first' || t.purpose === 'again')
+    const failures = saved.attempts.filter(t => (t.purpose === 'first' || t.purpose === 'again') &&
+      (!job.trials || t.eligible && !missedTiming(job.recording.steps, t)))
       .map(t => readingsFor(job.recording, check, t, byId)).filter(found => compareCheck(check, found, original).result === 'fail')
     const effect = (build: Reading['build'], wanted?: Partial<Wanted>) =>
       effectOf(job, visit, options, items.filter(m => m.reading.build === build), { check, loss, freely: false, ...wanted })
@@ -290,7 +313,11 @@ export async function validate(
       // Without a look around it is this failure too, even if the app shows something new each time, such as the time.
       if (!known && !old) after = effect('after')
       requireProof(compareCheck(check, after.readings, original).result === 'fail', 'The reading must show the challenged failure.')
-      requireProof(known || !old, 'The observed result differs from the failure under review.')
+      // Either person's work can be lost. But two refusals and two successes are different failures of one check.
+      const cited = failures.find(r => r.get(check.reading)?.attempt.id === job.trials?.repeat)
+      const matches = (found: Map<string, Reading>) => compareCheck({ ...check, or: undefined }, found, original).result
+      requireProof((known || !old) && (!cited || matches(cited) === matches(after.readings)),
+        'The observed result differs from the failure under review.')
     }
     if (old) {
       const tab = decidingTab(job, check)

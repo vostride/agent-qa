@@ -225,6 +225,24 @@ test('an old refusal does not establish the same setup despite the same wrong to
   expect(result()).toMatchObject({ cases: [{ check: 'count', answer: 'broken', old: false, before: ['o1-count', 'o2-count'] }] })
 })
 
+test.each([403, 409])('a simultaneous 409 can change hands only if the old refusal was the same (HTTP %i)', status => {
+  const { play, result } = example({
+    steps: [
+      { as, do: 'request', method: 'POST', path: '/orders/1', result: 'first' },
+      { as: 'Luis', do: 'request', method: 'POST', path: '/orders/2', result: 'second', when: 'at the same moment' },
+    ],
+    readings: { items: { as, path: '/orders', role: 'status' } }, checks: [count],
+  })
+  for (const i of [1, 2, 3, 4, 5]) {
+    const old = play('o' + i, 'before', ['5'])
+    const current = play('n' + i, i === 1 ? 'first' : 'again', ['5'])
+    old.steps[1]!.result = { outcome: 'done', status }
+    current.steps[0]!.result = { outcome: 'done', status: 409 }
+    for (const t of [old, current]) t.steps[1]!.timing = i % 2 ? 'forward' : 'reverse'
+  }
+  expect(result().cases[0]).toMatchObject({ answer: 'broken', old: status === 409 })
+})
+
 test('failed or unknown setup invalidates a later reading without making the setup a bug', () => {
   for (const state of ['waiting', multiple, unavailable]) {
     const { pair, result } = example({ checks: [{ ...label, given: true }, count] })

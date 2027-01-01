@@ -1,6 +1,6 @@
 import { uncompared } from '@vostride/answers/accessibility'
 import { compareCheck } from '@vostride/answers/compare'
-import { effectId, type Recording } from '@vostride/protocol/cases'
+import { effectId, groups, needsTiming, sameTab, when, type Recording } from '@vostride/protocol/cases'
 import { originalCheck, type Case, type Replacement, type SavedExpectation } from '@vostride/protocol/facts'
 import { originalsFor } from '@vostride/protocol/measurements'
 import { play } from '../attempt.ts'
@@ -27,6 +27,28 @@ const asks = (item: Case, wanted: 'second look' | 'full recording') => item.next
 // What nobody has promised becomes a question anyway, and a second reader would not change that.
 export function doubtful(item: Case, { basis, loss }: SavedExpectation) {
   return asks(item, 'second look') && (basis !== 'idea' || !!loss)
+}
+
+// Timing the page loads alone cannot replace two simultaneous writes.
+function keepsTiming(original: Recording, replacement: Recording) {
+  function required({ steps }: Recording) {
+    let number = 0
+    return groups(steps).filter(group => {
+      number += group.length
+      return needsTiming(steps, number)
+    })
+  }
+  const wanted = required(original)
+  let next = wanted.next().value
+  for (const group of required(replacement)) {
+    if (!next) break
+    if (when(next[1]) !== when(group[1]) || group.length !== next.length) continue
+    if (next.every((step, i) => {
+      const other = group[i]!
+      return 'as' in step && 'as' in other && sameTab(step, other) && (step.do === 'open' || other.do !== 'open')
+    })) next = wanted.next().value
+  }
+  return !next
 }
 
 // The sessions wait for one answer to each case, so everything that code can find out about it happens here.
@@ -84,7 +106,9 @@ export function caseAssessor({ restored, setup, announce, secondLooks, compareRe
     const corrected = Map.groupBy(recording.checks.filter(c => c.replaces && passed.has(c.id)),
       c => saved.recordings.find(r => r.checks.some(old => old.id === effectId(first(c.id))))!)
     for (const [original, checks] of corrected) {
-      const verdict = await compareRecordings(expectation, original, recording, signal)
+      const verdict: Replacement | undefined = keepsTiming(original, recording)
+        ? await compareRecordings(expectation, original, recording, signal)
+        : { answer: 'less', why: 'Repeat the timed actions together with the same people in the same tabs.' }
       if (!verdict) continue
       const { answer, why } = verdict
       ;(saved.replacements ??= []).push(...checks.map(c => ({ expectation: expectation.id, check: c.id, answer, why })))

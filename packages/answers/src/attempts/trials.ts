@@ -21,7 +21,7 @@ export type Trial = Sample & {
   results: Map<string, Comparison>
   problem?: Problem
   absent?: boolean
-  refused: boolean[]
+  refused: (boolean | number)[]
   failed: Set<string>
 }
 
@@ -135,9 +135,13 @@ function inspect(sample: Sample, recording: Recording, originals: Measurements, 
     return [c.id, result]
   }))
   const pages = [...trace.steps.map(s => s.result.after), ...readings.values().flatMap(m => m.values().map(r => r.after))]
-  const refused = recording.steps.map(() => false)
+  const refused: Trial['refused'] = recording.steps.map(() => false)
   for (const { number, result } of trace.steps) if (result.outcome === 'done') {
-    refused[number - 1] = result.form?.outcome === 'refused' || !!result.status && result.status >= 400 && result.status < 500
+    if (result.form?.outcome === 'refused' || result.status && result.status >= 400 && result.status < 500) {
+      // A refusal can change hands in a race, but a 403 cannot account for a 409.
+      const paired = when(recording.steps[number - 1]) === 'at the same moment' || when(recording.steps[number]) === 'at the same moment'
+      refused[number - 1] = paired ? result.status ?? result.after?.status ?? true : true
+    }
   }
   const trial: Trial = { ...sample, results, refused, failed: new Set(pages.flatMap(page => [...failedOn(page)])) }
   if (trace.purpose !== 'look') {

@@ -3,10 +3,10 @@ import { Build, Id } from './base.ts'
 import { Actions, Proposal, Read, Recording, recordingFor, ReplacementTarget, Source, Step } from './cases.ts'
 import {
   Coverage, Exclusion, Gap, Observation, Order, PlayedStep, Proof, Reading, Replacement, Run,
-  SavedExpectation, SecondLook, StepResult,
+  SavedExpectation, SecondLook, StepResult, type Trace,
 } from './facts.ts'
 import { end, look, Trial } from './worker.ts'
-import { releaseOrder, twoPeople } from './timing.ts'
+import { releaseOrder, twoPeople, when } from './timing.ts'
 
 const text = z.string().regex(/\S/)
 const side = Build.exclude(['failing'])
@@ -58,19 +58,33 @@ const attempt = z.strictObject({
 })
 const expectation = SavedExpectation.omit({ writtenBy: true, basis: true, loss: true })
 const recording = z.strictObject(Recording.shape).omit({ ifBroken: true, madeWith: true })
+const trials = z.strictObject({
+  repeat: Id, failed: z.int().nonnegative(), tried: z.int().positive(), first: z.array(Id),
+  before: z.enum(['missing control', 'depends on order']).optional(),
+}).refine(t => t.failed <= t.tried, 'Give the number of failures out of the attempts tried')
+
+// A recording recovered from a visit includes only completed steps through its last cited reading.
+export function challengeExample(recording: Pick<Recording, 'steps'>, trace: Pick<Trace, 'steps' | 'purpose'>) {
+  return trace.purpose === 'look' ? { steps: trace.steps.filter(s => s.result.outcome === 'done').slice(0, recording.steps.length) } : trace
+}
 
 export const Job = z.discriminatedUnion('mode', [
   z.strictObject({
     mode: z.literal('discover'), seconds: seconds.max(480), people, ...words, brief: Brief.optional(), remaining: Remaining.optional(),
   }),
   z.strictObject({
-    mode: z.literal('challenge'), seconds, people, ...words, expectation, recording, check: Id, order: Order.optional(),
+    mode: z.literal('challenge'), seconds, people, ...words, expectation, recording, check: Id, order: Order.optional(), trials: trials.optional(),
     attempts: z.array(attempt.extend({
       purpose: Trial.shape.purpose, control: Trial.shape.control, pictures: z.array(Picture).optional(),
     })).nonempty(),
-  }).refine(j => !j.order || twoPeople(j.recording.steps) && j.attempts.some(a =>
-    a.build === 'after' && (a.purpose === 'first' || a.purpose === 'again') && releaseOrder(a) === j.order),
-  'Use a release order observed on the new build')
+  }).refine(j => {
+    const { steps } = j.recording
+    if (!steps.some(when)) return !j.order && !j.trials
+    const example = j.attempts.find(a => a.id === j.trials?.repeat)
+    if (example?.build !== 'after' || j.order && !twoPeople(steps)) return false
+    if (releaseOrder(challengeExample(j.recording, example)) !== j.order) return false
+    return j.trials?.failed ? example.purpose === 'first' || example.purpose === 'again' : example.purpose === 'look'
+  }, 'Repeat the timing observed on the new build')
     .refine(j => j.recording.expectation === j.expectation.id && j.recording.checks.some(c => c.id === j.check) &&
       j.attempts.every(a => !a.expectation || a.expectation === j.expectation.id), 'Show only the case being challenged'),
   z.strictObject({ mode: z.literal('replacement'), seconds, people, expectation, original: recording, replacement: recording })
