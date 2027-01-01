@@ -39,8 +39,10 @@ async function abandoned(pid: number, start: string, signal: AbortSignal) {
   }
 }
 
-export async function reap(signal: AbortSignal) {
-  if (signal.aborted) return
+export async function reap(run: AbortSignal) {
+  if (run.aborted) return
+  // Once cleanup has begun, a second interrupt must not leave the rest of a dead runner's containers behind.
+  const signal = AbortSignal.timeout(30_000)
   const format = '{{.Label "vostride.holder"}} {{.ID}} {{.Names}} {{.Label "vostride.pid"}} {{.Label "vostride.started"}}'
   let rows: string
   try {

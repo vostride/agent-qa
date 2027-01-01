@@ -4,6 +4,9 @@ import { z } from 'zod'
 // so no name has two hyphens in a row.
 export const Name = z.string().regex(/^[a-z\d]+(?:-[a-z\d]+)*$/, 'Use small letters and digits, with single hyphens between them')
 
+// A service can throw outside a call. Its error follows the ordinary log on stderr.
+export const uncaught = '\n[uncaught exception]\n'
+
 // Every call between vostride and the process of an extension, which runs in a closed container.
 const text = z.string()
 const texts = z.record(text, text)

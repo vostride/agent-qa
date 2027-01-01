@@ -238,6 +238,93 @@ function wire(handlers: Handler[] = [], signal?: AbortSignal) {
   return { input, output, sent: text(output), peer: talk({ input, output, handlers, signal }) }
 }
 
+describe('a connection with limits', () => {
+  function limited(bytes: number, handlers: Handler[] = []) {
+    const input = new PassThrough()
+    const output = new PassThrough()
+    const peer = talk({ input, output, handlers, limits: { bytes, calls: 2 } })
+    return { input, output, peer }
+  }
+
+  test('the limit counts UTF-8 bytes per message even with a split character and several messages together', async () => {
+    const result = 'café 🎂'.repeat(100)
+    const reply = (id: string) => line({ id, result })
+    const { input, peer } = limited(Buffer.byteLength(reply('1')) - 1)
+    const one = peer.call(echo, { text: 'one' })
+    const two = peer.call(echo, { text: 'two' })
+    for (const byte of Buffer.from(line(ready) + reply('1'))) input.write(Buffer.of(byte))
+    input.end(reply('2') + line(ready))
+    expect(await Promise.all([one, two])).toEqual([result, result])
+    await peer.closed
+  })
+
+  test.each([false, true])('an oversized message stops before the rest of the line arrives, byte by byte = %s', async split => {
+    const run = vi.fn(() => 1)
+    const { input, peer } = limited(100, [handle(count, run)])
+    const open = peer.call(count, {})
+    const bytes = Buffer.from('é'.repeat(50))
+    if (split) for (const byte of bytes) input.write(Buffer.of(byte))
+    else input.write(bytes)
+    expect(input.destroyed).toBe(false)
+    input.write('x')
+    const stopped = input.destroyed
+    if (!stopped) input.end('\n' + line({ id: '2', method: 'count', params: {} }))
+    await expect(open).rejects.toThrow(/100 bytes/)
+    expect(stopped).toBe(true)
+    expect(run).not.toHaveBeenCalled()
+    await peer.closed
+  })
+
+  test('an unfinished answer at EOF never counts', async () => {
+    const { input, peer } = limited(100)
+    const open = peer.call(count, {})
+    input.end(line(ready) + line({ id: '1', result: 7 }).trimEnd())
+    await expect(open).rejects.toThrow(/part of a message/)
+    await peer.closed
+  })
+
+  test('extra calls cannot start more work and unfinished handlers are cancelled', async () => {
+    const started: AbortSignal[] = []
+    const { input, peer } = limited(1000, [handle(wait, (_, { signal }) => {
+      started.push(signal)
+      return untilStopped(signal)
+    })])
+    const open = peer.call(count, {})
+    input.end(['1', '2', '3', '4'].map(id => line({ id, method: 'wait', params: {} })).join(''))
+    await expect(open).rejects.toThrow(/too many calls/i)
+    await peer.closed
+    expect(started).toHaveLength(2)
+    expect(started.every(signal => signal.aborted)).toBe(true)
+  })
+
+  test('unsent calls are bounded and freed on cancellation', async () => {
+    const { peer } = limited(200)
+    const cancel = new AbortController()
+    const one = peer.call(count, {}, cancel.signal)
+    const two = peer.call(count, {})
+    await expect(peer.call(count, {})).rejects.toThrow(/too many calls/i)
+    cancel.abort()
+    await expect(one).rejects.toThrow('Cancelled')
+    await expect(peer.call(echo, { text: '🍏'.repeat(100) })).rejects.toThrow(/200 bytes/)
+    const three = peer.call(count, {})
+    await Promise.all([expect(two).rejects.toThrow('closed'), expect(three).rejects.toThrow('closed'), peer.close()])
+  })
+
+  test('a caller that stops reading replies cannot fill the output pipe indefinitely', async () => {
+    const { input, output, peer } = limited(1024, [handle(count, () => 1)])
+    output.cork()
+    const open = peer.call(count, {})
+    // An unknown method has an immediate answer, so there is only one open call at a time.
+    for (let i = 0; i < 100 && !input.destroyed; i++) input.write(line({ id: String(i), method: 'missing' }))
+    const queued = output.writableLength
+    output.uncork()
+    if (!input.destroyed) input.end()
+    await expect(open).rejects.toThrow(/not reading/)
+    expect(queued).toBeLessThanOrEqual(1024)
+    await peer.closed
+  })
+})
+
 describe('on the wire', () => {
   test('a message counts once its line is complete, wherever the bytes are cut', async () => {
     const texts: string[] = []

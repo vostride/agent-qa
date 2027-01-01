@@ -3,6 +3,7 @@ import { posix } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import type { Attempt, Build, Cause, Recipe, Stop } from '@vostride/protocol/base'
 import type { Seed } from '@vostride/protocol/facts'
+import { limits } from '../extensions/process.ts'
 import type { Services } from '../extensions/services.ts'
 import { fill as put } from '../fill.ts'
 import { plain, redact } from '../plain.ts'
@@ -141,13 +142,14 @@ function causeOf({ ExitCode, OOMKilled, Error }: State, lines: string[]): Cause 
 // So the runner puts a mark into the log ahead of each request. What stands behind it was printed after that.
 export const logMark = (container: string, mark: number) => `\0${container} ${mark}\n`
 
-function follow(container: string, readyLine: string, keep: (line: string, mark: number) => void, shutdown: () => void) {
+function follow(container: string, readyLine: string, keep: (line: string, mark: number) => void, shutdown: () => void, logLimit: number) {
   const child = spawnDocker(['start', '--attach', container])
   const { promise: ready, resolve } = Promise.withResolvers<'ready'>()
   const marked = new RegExp(`\0${container} (\\d+)$`)
   // The last one in each stream so far
   const marks = [0, 0]
   for (const [index, stream] of [child.stdout, child.stderr].entries()) {
+    let prefix = ''
     let rest = ''
     stream.setEncoding('utf8')
     stream.on('data', (chunk: string) => {
@@ -164,13 +166,18 @@ function follow(container: string, readyLine: string, keep: (line: string, mark:
           marks[index] = Number(mark[1])
           if (marks[index] === stopping) shutdown()
         } else {
-          keep(half, marks[index]!)
+          keep(prefix + half, marks[index]!)
+          prefix = ''
           half = ''
         }
       }
-      rest = (half + last).slice(-longestLine)
+      // Only the tail needs scanning for a mark or the ready line again. The extension log
+      // needs the beginning too, to count the whole line and mask headers before any cut.
+      const pending = half + last
+      if (prefix.length < logLimit) prefix += pending.slice(0, -longestLine)
+      rest = pending.slice(-longestLine)
     })
-    stream.on('end', () => rest && keep(rest, marks[index]!))
+    stream.on('end', () => rest && keep(prefix + rest, marks[index]!))
   }
   const end = async () => {
     await once(child, 'close')
@@ -379,7 +386,7 @@ export async function launch({ folder, recipe, image, run, build, attempt, holde
     await copyAsRoot(folder, `${id}:${workdir}`, signal)
     signal.throwIfAborted()
     if (services) services.app = id
-    output = follow(id, fill(recipe.ready), keep, shutdown)
+    output = follow(id, fill(recipe.ready), keep, shutdown, services ? limits.bytes : 0)
     signal.addEventListener('abort', close, { once: true })
     const { ended } = output
     const first = await Promise.race([output.ready, ended, setTimeout(seconds * 1000, 'late' as const, { signal, ref: false })])

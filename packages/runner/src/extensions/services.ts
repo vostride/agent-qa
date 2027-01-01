@@ -10,7 +10,7 @@ import { diagnostic, hidePrivate } from '../inputs.ts'
 import { dataFolder, restore, serviceFolder } from '../rooms/data.ts'
 import { docker, DockerError } from '../rooms/docker.ts'
 import type { Holder } from '../rooms/holder.ts'
-import { startExtension, type Process } from './process.ts'
+import { limits, startExtension, type Process } from './process.ts'
 import { openRoom } from './room.ts'
 import type { Shelf } from './shelf.ts'
 
@@ -26,6 +26,17 @@ export async function openServices({ addresses, recipe, origins, shelf, run, sig
   const required = named(recipe)
   const app = { url: 'http://127.0.0.1:8080', data: dataFolder, people: recipe.people, origins }
   const lines: string[] = []
+  const tooLong = 'The app log is larger than 8 MB.'
+  let logBytes = 1
+  function keep(line: string) {
+    if (logBytes > limits.bytes) return
+    // Include quotes and separators, so even a stream of empty lines has a bound.
+    logBytes += Buffer.byteLength(JSON.stringify(line)) + 1
+    if (logBytes > limits.bytes) {
+      lines.length = 0
+      lines.push(tooLong)
+    } else lines.push(line)
+  }
   // The app or another service can repeat a private input long after the call that supplied it.
   const privateValues = new Set<string>()
   await using opened = new AsyncDisposableStack()
@@ -43,7 +54,7 @@ export async function openServices({ addresses, recipe, origins, shelf, run, sig
       await docker(['cp', '--quiet', '-a', blank.path, `${id}:${serviceFolder}`], { signal })
       const seed = !empty && shelf.seeds.get(name)
       if (seed) await restore(seed, id, run, signal, serviceFolder)
-      const part = opened.use(startExtension({ container: id, name, host: required.has(name) ? host : undefined, environment, signal, privateValues }))
+      const part = opened.use(startExtension({ container: id, name, role: 'test', host: required.has(name) ? host : undefined, environment, signal, privateValues }))
       const offers = await part.within(10)(load, { settings: shelf.settings(name), standIn: crypto.randomUUID() })
       // Cases were written for what it offered when it was loaded alone.
       if (!isDeepStrictEqual(offers, shelf.offers(name))) throw new Error(part.problem('It registers something else in a test than without one. Register the same each time.'))
@@ -102,10 +113,13 @@ export async function openServices({ addresses, recipe, origins, shelf, run, sig
         return ended() ?? (error as Error).message
       }
     },
-    keep: (line: string) => { lines.push(line) },
-    log: () => [...lines],
+    keep,
+    log() {
+      if (logBytes > limits.bytes) throw new Error(tooLong)
+      return [...lines]
+    },
     // Mask a multi-line header before taking the tail, even when its name falls outside the last ten lines.
-    publicLog: (log: string[]) => log.length ? diagnostic(hidePrivate(log.join('\n'), privateValues), environment).split('\n') : [],
+    publicLog: (log: string[] = lines) => log.length ? diagnostic(hidePrivate(log.join('\n'), privateValues), environment).split('\n') : [],
     // Keep the first match for each "says" check. Other fields can echo the same password.
     hide(phrases: string[]) {
       const missing = new Set(phrases)

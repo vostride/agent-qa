@@ -18,7 +18,8 @@ function start(command: string, args: string[], signal?: AbortSignal, pipe = fal
   const child = spawn(command, args, {
     stdio: 'pipe',
     // Local tar options can silently exclude files from the build.
-    env: Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== 'TAR_OPTIONS' && !proxies.includes(name))),
+    env: Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+      !name.startsWith('VOSTRIDE_') && name !== 'TAR_OPTIONS' && !proxies.includes(name))),
     // In a group of its own, or Ctrl+C would end it in the middle of cleaning up
     detached: true,
     signal,

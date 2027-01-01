@@ -436,7 +436,7 @@ export async function openAttempt(options: Options) {
           reply = await readExtension(app.services, signal, reading, { ...identity, attempt, build }, wanted)
           if (app.services) {
             await app.arrived(connections.mark())
-            reply.log = app.services.publicLog(app.services.log()).slice(-10)
+            reply.log = app.services.publicLog().slice(-10)
           }
         } else {
           const issue = await app.services?.quiet()

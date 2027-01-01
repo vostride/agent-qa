@@ -1,7 +1,7 @@
 import { writeSync } from 'node:fs'
 import { Socket } from 'node:net'
 import { pathToFileURL } from 'node:url'
-import { load } from '@vostride/protocol/extension'
+import { load, uncaught } from '@vostride/protocol/extension'
 import { handle, talk } from '@vostride/protocol/talk'
 import { explain, exported, place } from './explain.ts'
 import { offers } from './offers.ts'
@@ -11,7 +11,7 @@ import { withoutVariables } from './variables.ts'
 // The line of the extension can stand below many of a package.
 Error.stackTraceLimit = 100
 process.on('uncaughtException', error => {
-  writeSync(2, explain(error) + '\n')
+  writeSync(2, uncaught + explain(error) + '\n')
   process.exit(1)
 })
 process.on('exit', () => {

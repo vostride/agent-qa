@@ -199,6 +199,8 @@ The same placeholders work in `start` and `ready`. Each extension runs in a sepa
 
 For example, save the subscriptions from the old build's first start in `folder`. Keep incoming webhooks in memory so that each attempt starts with an empty list. A restart or update within an attempt replaces only the app, so the service keeps its address, files and webhooks.
 
+Loading an extension and running `test_start` each have ten seconds. A step or reading has 30 seconds. The 8 MB limit applies separately to each message, the extension's printed output and the app log. If the extension times out or sends too much, vostride stops it and keeps the results of other checks. A reading marks an oversized app log as unavailable.
+
 Suppose publishing an article sends `{"event":"published","article":{"title":"Tides"}}`. After the step that publishes it, use these fields in your recording to check that it arrived exactly once.
 
 ```json

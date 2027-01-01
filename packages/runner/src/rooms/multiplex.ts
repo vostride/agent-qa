@@ -18,10 +18,12 @@ type End = {
 // Both ends run this function. The one in the container gets it as text, on whatever Node the image has, so it uses
 // nothing else from this file and nothing that is new
 export function multiplex({ stream, input, output, accept, log, flush, release }: End) {
+  const max = 8 * 1024 ** 2
   const connections = new Map<string, { connection: Duplex; more: () => void }>()
   const ids = new WeakMap<Duplex, string>()
+  let closed = false
   const send = (id: string, what: string, data = Buffer.alloc(0)) => {
-    if (!output.writable) return
+    if (closed || !output.writable) return
     output.write(`${id} ${what} ${data.length}\n`)
     if (data.length) output.write(data)
   }
@@ -33,8 +35,15 @@ export function multiplex({ stream, input, output, accept, log, flush, release }
       // Only then does the other end send on, so whoever reads slowly holds up nobody else
       read: () => send(id, 'more'),
       writev(chunks, done) {
-        one.more = done
-        send(id, 'data', Buffer.concat(chunks.map(({ chunk }) => chunk)))
+        const data = chunks.length === 1 ? chunks[0]!.chunk : Buffer.concat(chunks.map(({ chunk }) => chunk))
+        let offset = 0
+        const next = () => {
+          const part = data.subarray(offset, offset + connection.writableHighWaterMark)
+          offset += part.length
+          one.more = offset < data.length ? next : done
+          send(id, 'data', part)
+        }
+        next()
       },
       final(done) {
         send(id, 'end')
@@ -62,51 +71,94 @@ export function multiplex({ stream, input, output, accept, log, flush, release }
     return await release!([{ connection: first.connection, byte: Number(a) }, { connection: second.connection, byte: Number(b) }])
   }
 
-  let rest = Buffer.alloc(0)
-  input.on('data', (chunk: Buffer) => {
-    rest = Buffer.concat([rest, chunk])
-    for (;;) {
-      const line = rest.indexOf('\n')
-      if (line < 0) return
-      // Some images print a line of their own when Node starts
-      const [, id = '', what, length = 0] = /^(\d+) (\w+) (\d+)$/.exec(rest.toString('latin1', 0, line)) ?? []
-      const end = line + 1 + Number(length)
-      if (rest.length < end) return
-      const data = rest.subarray(line + 1, end)
-      rest = rest.subarray(end)
+  function receive(id: string, what: string, data: Buffer) {
+    if (what === 'open' && accept) {
+      if (connections.has(id)) return close()
+      accept(add(id), () => send(id, 'open'), response => send(id, 'noRoute', Buffer.from(response)))
+    }
+    if (what === 'log' && log) log(data)
+    const one = connections.get(id)
+    if (what === 'release' && release) {
+      void together(id, data).then(ok => send(id, ok ? 'released' : 'missed'), () => send(id, 'missed'))
+    }
+    if (what === 'flush' && flush) {
+      if (one) flush(one.connection, ok => send(id, ok ? 'flushed' : 'missed'))
+      else send(id, 'missed')
+    }
+    if (!one) return
+    if (what === 'flushed' || what === 'missed') one.connection.emit(what)
+    if (what === 'released') {
+      // Docker can batch the acknowledgment and a reply. Let the caller observe the release first.
+      input.pause()
+      setImmediate(() => input.resume())
+      one.connection.emit('released')
+    }
+    if (what === 'open') one.connection.emit('connect')
+    if (what === 'noRoute') one.connection.emit('noRoute', data.toString())
+    if (what === 'data') {
+      if (one.connection.readableLength + data.length > max) return one.connection.destroy()
+      one.connection.push(data)
+    }
+    if (what === 'end') one.connection.push(null)
+    if (what === 'cut') one.connection.destroy()
+    if (what === 'more') {
+      const { more } = one
+      one.more = () => {}
+      more()
+      if (!one.connection.writableLength) one.connection.emit('idle')
+    }
+  }
 
-      if (what === 'open' && accept) accept(add(id), () => send(id, 'open'), response => send(id, 'noRoute', Buffer.from(response)))
-      if (what === 'log' && log) log(data)
-      const one = connections.get(id)
-      if (what === 'release' && release) {
-        void together(id, data).then(ok => send(id, ok ? 'released' : 'missed'), () => send(id, 'missed'))
-      }
-      if (what === 'flush' && flush) {
-        if (one) flush(one.connection, ok => send(id, ok ? 'flushed' : 'missed'))
-        else send(id, 'missed')
-      }
-      if (!one) continue
-      if (what === 'flushed' || what === 'missed') one.connection.emit(what)
-      if (what === 'released') {
-        // Docker can batch the acknowledgment and a reply. Let the caller observe the release first.
-        input.pause()
-        if (rest.length) input.unshift(rest)
-        rest = Buffer.alloc(0)
-        one.connection.emit('released')
-        setImmediate(() => input.resume())
+  let header = ''
+  let pending: { id: string; what: string; data: Buffer; used: number } | undefined
+  function close() {
+    if (closed) return
+    closed = true
+    pending = undefined
+    for (const { connection } of connections.values()) connection.destroy()
+    input.destroy()
+    output.destroy()
+  }
+  // At a frame boundary the owner closes the tunnel after reading Docker's reason on stderr.
+  function interrupted() {
+    if (header || pending) close()
+  }
+  input.on('end', interrupted).on('close', interrupted)
+  input.on('data', (chunk: Buffer) => {
+    let at = 0
+    while (at < chunk.length && !closed) {
+      if (input.isPaused()) {
+        input.unshift(chunk.subarray(at))
         return
       }
-      if (what === 'open') one.connection.emit('connect')
-      if (what === 'noRoute') one.connection.emit('noRoute', data.toString())
-      if (what === 'data') one.connection.push(data)
-      if (what === 'end') one.connection.push(null)
-      if (what === 'cut') one.connection.destroy()
-      if (what === 'more') {
-        const { more } = one
-        one.more = () => {}
-        more()
-        if (!one.connection.writableLength) one.connection.emit('idle')
+      if (!pending) {
+        const line = chunk.indexOf(10, at)
+        const end = line < 0 ? chunk.length : line
+        if (header.length + end - at > 1024) return close()
+        header += chunk.toString('latin1', at, end)
+        if (line < 0) return
+        at = line + 1
+        // Some images print a line of their own when Node starts.
+        const [, id, what, length] = /^(\d+) (\w+) (\d+)$/.exec(header) ?? []
+        header = ''
+        if (!id || !what) continue
+        const bytes = Number(length)
+        if (bytes > max) return close()
+        if (chunk.length - at >= bytes) {
+          receive(id, what, chunk.subarray(at, at + bytes))
+          at += bytes
+          continue
+        }
+        pending = { id, what, data: Buffer.allocUnsafe(bytes), used: 0 }
       }
+      // Copy each byte once, including when a frame arrives a byte at a time.
+      const { id, what, data, used } = pending
+      const copied = chunk.copy(data, used, at)
+      at += copied
+      pending.used += copied
+      if (pending.used < data.length) return
+      pending = undefined
+      receive(id, what, data)
     }
   })
 
@@ -117,6 +169,7 @@ export function multiplex({ stream, input, output, accept, log, flush, release }
     open() {
       const id = String(++last)
       const connection = add(id)
+      if (closed) return connection.destroy()
       send(id, 'open')
       return connection
     },
@@ -124,9 +177,7 @@ export function multiplex({ stream, input, output, accept, log, flush, release }
     log(text: string) {
       send('0', 'log', Buffer.from(text))
     },
-    close() {
-      for (const { connection } of connections.values()) connection.destroy()
-    },
+    close,
   }
 }
 

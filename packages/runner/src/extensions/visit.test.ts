@@ -333,7 +333,9 @@ test('a visit gets the last ten masked app lines with a stable reading, even aft
           for (let line = 1; line <= 10; line++) console.log('Line ' + line)
           console.log('Login ' + headers.authorization)
           console.log('Key ' + process.env.STORE_KEY)
-          console.log('Cookie: sample-cookie')
+          // The header name and the end of its value arrive on different reads of the Docker pipe.
+          process.stdout.write('Cookie: ' + 'sample-cookie'.repeat(10000))
+          console.log()
         }
         response.end('Desk')
       }).listen(8080, () => console.log('Open'))

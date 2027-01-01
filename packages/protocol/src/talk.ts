@@ -54,20 +54,46 @@ function decode(line: string) {
 
 type Ends = {
   input: Readable; output: Writable; handlers?: Handler[]; signal?: AbortSignal
+  limits?: { bytes: number; calls: number }
+  allow?: (method: string) => boolean
+  onInvalid?: (why: string) => void
   // What the other side may hear of an error. Those of a browser can include cookies, even in the stack trace.
   tell?: (error: unknown) => string
 }
 
 // Runs at both ends. A call is sent at most once and settles exactly once, whatever becomes of the other side
-export function talk({ input, output, handlers = [], signal, tell = () => 'Internal error' }: Ends) {
+export function talk({ input, output, handlers = [], signal, limits, allow, onInvalid, tell = () => 'Internal error' }: Ends) {
   const methods = new Map(handlers.map((handler) => [handler.method, handler]))
   const asked = new Map<string, (answer: Answer) => void>()
   const unsent = new Map<string, string>()
   const seen = new Set<string>()
+  let idBytes = 0
   const working = new Map<string, { stop: AbortController; done: Promise<void> }>()
   let calls = 0
   let ready = false
   let over: Failure | undefined
+
+  const max = limits?.bytes ?? Infinity
+  const size = max % (1024 ** 2) === 0 ? `${max / 1024 ** 2} MB` : `${max} bytes`
+  const tooLarge = `A message is larger than ${size}.`
+  const tooMany = 'Too many calls are open at once.'
+
+  function invalid(message: string) {
+    if (over) return
+    end({ code: codes.closed, message })
+    if (limits) output.destroy()
+    onInvalid?.(message)
+  }
+
+  function write(line: string) {
+    if (limits) {
+      const bytes = Buffer.byteLength(line) - 1
+      if (bytes > max) return invalid(tooLarge)
+      // A caller can keep asking without ever reading our replies.
+      if (output.writableLength + bytes > max) return invalid('The other side is not reading its answers.')
+    }
+    output.write(line)
+  }
 
   function settle(id: string, answer: Answer) {
     asked.get(id)?.(answer)
@@ -80,7 +106,7 @@ export function talk({ input, output, handlers = [], signal, tell = () => 'Inter
     for (const [id, line] of unsent) {
       if (output.writableNeedDrain) break
       unsent.delete(id)
-      output.write(line)
+      write(line)
     }
   }
 
@@ -103,16 +129,18 @@ export function talk({ input, output, handlers = [], signal, tell = () => 'Inter
     const failed = ({ code, message }: Failure) => new TalkError({ code, message: `${method}: ${message}` })
     if (signal?.aborted) throw failed(cancelled)
     if (over) throw failed(over)
+    if (limits && asked.size >= limits.calls) throw failed({ code: codes.failed, message: tooMany })
 
     const id = String(++calls)
     const line = encode({ id, method, params })
+    if (limits && Buffer.byteLength(line) - 1 > max) throw failed({ code: codes.failed, message: tooLarge })
     const { promise, resolve } = Promise.withResolvers<Answer>()
     asked.set(id, resolve)
     unsent.set(id, line)
     sendCalls()
     using _ = signal && addAbortListener(signal, () => {
       if (!asked.has(id)) return
-      if (!unsent.delete(id)) output.write(encode({ method: 'cancel', params: { id } }))
+      if (!unsent.delete(id)) write(encode({ method: 'cancel', params: { id } }))
       settle(id, { error: cancelled })
     })
 
@@ -125,14 +153,14 @@ export function talk({ input, output, handlers = [], signal, tell = () => 'Inter
 
   async function work({ id, method, params }: z.infer<typeof Call>) {
     const respond = (answer: Answer) => {
-      if (!over) output.write(encode({ id, ...answer }))
+      if (!over) write(encode({ id, ...answer }))
     }
     const stop = new AbortController()
     const { promise: done, resolve } = Promise.withResolvers<void>()
     working.set(id, { stop, done })
     try {
       const handler = methods.get(method)
-      if (!handler) return respond({ error: { code: codes.unknownMethod, message: 'Method not found' } })
+      if (!handler || allow && !allow(method)) return respond({ error: { code: codes.unknownMethod, message: 'Method not found' } })
       const { data, error } = handler.params.safeParse(params)
       if (error) return respond({ error: { code: codes.wrongParams, message: `Invalid params\n${explain(error)}` } })
       respond({ result: (await handler.run(data, { id, signal: stop.signal })) ?? null })
@@ -147,10 +175,16 @@ export function talk({ input, output, handlers = [], signal, tell = () => 'Inter
   function receive(line: string) {
     if (over) return
     const message = decode(line)
-    if (!message) return end({ code: codes.closed, message: 'The other side sent a line that is no message' })
+    if (!message) return invalid('The other side sent a line that is no message')
     if (!('method' in message)) return settle(message.id, message)
     if ('id' in message) {
-      if (seen.has(message.id)) return end({ code: codes.closed, message: 'The other side sent a call twice' })
+      if (seen.has(message.id)) return invalid('The other side sent a call twice')
+      if (limits) {
+        if (working.size >= limits.calls) return invalid(tooMany)
+        // Remember even completed IDs to prevent a second execution, but bound the set and its strings.
+        idBytes += Buffer.byteLength(message.id)
+        if (idBytes > max || seen.size >= 65_536) return invalid('The other side sent too many call IDs.')
+      }
       seen.add(message.id)
       return void work(message)
     }
@@ -164,23 +198,40 @@ export function talk({ input, output, handlers = [], signal, tell = () => 'Inter
     output.on('drain', sendCalls)
     // If nobody reads it any more, the input ends too, and what still comes in until then counts
     const written = Promise.allSettled([finished(output, { readable: false })])
-    let rest = ''
-    input.setEncoding('utf8').on('data', (chunk: string) => {
-      const [first, ...more] = chunk.split('\n')
-      rest += first
-      for (const next of more) {
-        receive(rest)
-        rest = next
+    // Count bytes before decoding. A split character belongs to the same line, even one byte at a time.
+    let rest = Buffer.alloc(0)
+    let used = 0
+    input.on('data', (chunk: Buffer) => {
+      for (let start = 0; start < chunk.length && !over;) {
+        const newline = chunk.indexOf(10, start)
+        const stop = newline < 0 ? chunk.length : newline
+        const length = used + stop - start
+        if (length > max) return invalid(tooLarge)
+        if (!used && newline >= 0) receive(chunk.toString('utf8', start, stop))
+        else {
+          if (length > rest.length) {
+            const larger = Buffer.allocUnsafe(Math.min(max, Math.max(length, rest.length * 2, 4096)))
+            rest.copy(larger, 0, 0, used)
+            rest = larger
+          }
+          chunk.copy(rest, used, start, stop)
+          used = length
+          if (newline < 0) return
+          receive(rest.toString('utf8', 0, used))
+          used = 0
+        }
+        start = stop + 1
       }
     })
     await Promise.allSettled([finished(input, { writable: false })])
+    if (used && limits) invalid('The other side sent only part of a message.')
     end({ code: codes.closed, message: 'The other side has ended' })
     await Promise.all([written, ...working.values().map(({ done }) => done)])
   }
 
   // Everything is written and every handler has ended
   const closed = listen()
-  output.write(encode({ method: 'ready' }))
+  write(encode({ method: 'ready' }))
 
   function close() {
     end({ code: codes.closed, message: 'The connection is closed' })

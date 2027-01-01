@@ -9,7 +9,8 @@ import { setTimeout } from 'node:timers/promises'
 import { expect, test } from 'vitest'
 import { fakeClaude } from '../../../../tests/claude/fake.ts'
 import { render } from '../report.ts'
-import { docker } from '../rooms/docker.ts'
+import { docker, remove as removeContainer } from '../rooms/docker.ts'
+import { reap } from '../rooms/owner.ts'
 import { loadRun } from '../store.ts'
 
 const webhook = await readFile(new URL('../../../../examples/webhooks.ts', import.meta.url), 'utf8')
@@ -44,17 +45,18 @@ createServer(async (request, reply) => {
   reply.end('Issue desk')
 }).listen(port, '127.0.0.1', () => console.log('Listening on ' + port))`
 
-async function desk(source?: string, change?: Change) {
+async function desk(source?: string, change?: Change, extra?: string) {
   const { path, remove } = await mkdtempDisposable(join(await realpath(tmpdir()), 'issues-'))
   for (const name of ['old', 'new']) {
     const extensions = join(path, name, '.vostride/extensions')
     await mkdir(extensions, { recursive: true })
     const file = name === 'old' ? source : 'throw new Error("Do not load the new reader")'
     if (file) await writeFile(join(extensions, 'webhooks.ts'), file)
+    if (extra) await writeFile(join(extensions, 'meter.ts'), extra)
     await writeFile(join(path, name, 'server.mjs'), server(name === 'new' ? change : undefined))
   }
 
-  async function check(mode: 'change' | 'repair' | 'interrupt' | 'offline' = 'change', recording: object = sample.recording, others: object[] = []) {
+  async function check(mode: 'change' | 'repair' | 'interrupt' | 'creating' | 'killed' | 'offline' = 'change', recording: object = sample.recording, others: object[] = []) {
     const repair = mode === 'repair'
     const folder = join(path, 'runs', repair ? '2' : '1')
     const journal = join(folder, 'events.jsonl')
@@ -97,20 +99,42 @@ export PATH='${process.env.PATH}'
 case "$*" in *node:26-slim*) echo 'No route to the registry' >&2; exit 1;; esac
 exec docker "$@"`, { mode: 0o700 })
     }
+    if (mode === 'creating') {
+      // The daemon has created the extension container, but its client never gets to report success.
+      await writeFile(join(path, 'docker'), `#!/bin/sh
+export PATH='${process.env.PATH}'
+case "$*" in
+  create*"--network container:"*)
+    docker "$@" || exit 1
+    kill -INT "$PPID"
+    sleep 0.05
+    kill -INT "$PPID"
+    kill -TERM $$
+    ;;
+esac
+exec docker "$@"`, { mode: 0o700 })
+    }
     const own = offline ? { ...recipe, start: ['node', 'server.mjs', '{port}'], environment: {} } : recipe
     await writeFile(join(path, 'check.json'), JSON.stringify({ version: 1, before: 'old', recipe: own, ...input }))
     const child = spawn(process.execPath, [join(import.meta.dirname, '../main.ts'), 'check.json'], {
-      cwd: path, env: { ...process.env, PATH: (offline ? path + ':' : '') + fake.PATH }, stdio: ['ignore', 'pipe', 'pipe'], detached: true,
+      cwd: path, env: { ...process.env, PATH: (offline || mode === 'creating' ? path + ':' : '') + fake.PATH }, stdio: ['ignore', 'pipe', 'pipe'], detached: true,
     })
     const done = Promise.all([text(child.stdout), text(child.stderr), once(child, 'close')])
     const containers = () => docker(['ps', '--all', '--quiet', '--filter', 'label=vostride.run=' + folder])
-    if (mode === 'interrupt') {
+    if (mode === 'interrupt' || mode === 'killed') {
       const limit = AbortSignal.timeout(50_000)
-      while (!limit.aborted && child.exitCode === null && (await containers()).split('\n').length < 3) await setTimeout(100)
-      child.kill('SIGINT')
+      while (!limit.aborted && child.exitCode === null && (await containers()).split('\n').length < 4) await setTimeout(100)
+      if (mode === 'killed') child.kill('SIGKILL')
+      else {
+        process.kill(-child.pid!, 'SIGINT')
+        process.kill(-child.pid!, 'SIGINT')
+      }
     }
     const [output, progress, [code]] = await done
-    expect(await containers()).toBe('')
+    if (mode === 'killed') await reap(AbortSignal.timeout(10_000))
+    const left = await containers()
+    if (left) for (const id of left.split('\n')) await removeContainer(id)
+    expect(left).toBe('')
     return { output, progress, code, folder, firstSession }
   }
   return { path, check, [Symbol.asyncDispose]: remove }
@@ -154,8 +178,10 @@ test('a webhook without its title is broken, even if the case only reads the tit
 
 test.each([
   ['throws and the app exits', "throw new Error('Unknown subscriber')", 'Unknown subscriber (webhooks.ts:4)'],
+  ['throws a long error after logging a request', `console.error('First request ' + 'x'.repeat(9000) + ' Log ends')
+    throw new Error('Missing article number. ' + 'a'.repeat(20_000))`, 'Missing article number.', '(webhooks.ts:5)', 'Log ends'],
   ['answers with 500', "reply.writeHead(500).end()\n    setTimeout(() => console.error('Cannot notify the subscriber'), 50)", 'Cannot notify the subscriber'],
-])('when the extension %s its own error explains the failure', { timeout: 120_000 }, async (_, action, detail) => {
+])('when the extension %s its own error explains the failure', { timeout: 120_000 }, async (_, action, ...details) => {
   await using app = await desk(`import { createServer } from 'node:http'
 export default function (api) {
   api.on('test_start', ({ port }) => createServer((_, reply) => {
@@ -165,8 +191,8 @@ export default function (api) {
   const checks = [...sample.recording.checks, { id: 'title', reading: 'sent', says: 'The estuary' }]
   const { code, folder, output, progress } = await app.check('change', { ...sample.recording, checks })
   expect(code, output + progress).toBe(2)
-  expect(output).toContain(detail)
-  expect(output.split(detail), output).toHaveLength(2)
+  for (const detail of details) expect(output.split(detail), output).toHaveLength(2)
+  expect(output).not.toContain('First request')
   expect(output).not.toContain('old bug')
   const run = await loadRun(folder)
   expect(run.lastLook).toBe(true)
@@ -386,9 +412,34 @@ test('a service that never finishes starting stops the check after ten seconds',
   expect((await loadRun(folder)).probes?.map(probe => probe.stop?.cause)).toEqual(['extension', 'extension'])
 })
 
-test('Ctrl+C removes the holder, extensions and apps even during the first starts', async () => {
+test.each(['interrupt', 'creating'] as const)('two interrupts remove the holder, extensions and apps even during the first starts (%s)', async mode => {
   await using app = await desk("export default api => api.on('test_start', () => new Promise(() => {}))")
-  const { code, output, progress } = await app.check('interrupt')
+  const { code, output, progress } = await app.check(mode)
   expect(code, output + progress).toBe(2)
   expect(output).toContain('stopped')
+})
+
+test('cleanup finds the extensions and holders of a killed check', async () => {
+  await using app = await desk("export default api => api.on('test_start', () => new Promise(() => {}))")
+  expect((await app.check('killed')).code).toBeNull()
+})
+
+test('an oversized reading cannot lose a failure proved with another extension', { timeout: 120_000 }, async () => {
+  await using app = await desk(webhook, 'sent twice', `export default api => api.registerReading('size', {
+    description: 'How large is the notice?', execute: () => 'a'.repeat(100_000_000)
+  })`)
+  const meter = {
+    expectation: { ...sample.expectation, id: 'meter' },
+    recording: {
+      ...sample.recording, expectation: 'meter', readings: { size: { as: 'visitor', read: 'meter size' } },
+      checks: [{ id: 'length', reading: 'size', equals: '100' }],
+    },
+  }
+  const { code, folder, output, progress } = await app.check('change', sample.recording, [meter])
+  expect(code, output + progress).toBe(1)
+  expect(output).toContain('Extra      ' + JSON.stringify(row))
+  expect(output.match(/The extension “meter” failed\. A message is larger than 8 MB\./g)).toHaveLength(1)
+  const saved = await loadRun(folder)
+  expect(saved.cases).toMatchObject([{ answer: 'broken' }, { answer: 'could not check' }])
+  expect(output.trimEnd()).toBe(render(saved).trimEnd())
 })
