@@ -262,6 +262,64 @@ test('polling does not delay a view and failures belong to the document that saw
   expect(live.scriptErrors).toEqual(['TypeError'])
 })
 
+test.each(['redirect', 'short body'])('only a successful retry counts as a recovery after a %s', async failure => {
+  let available = false
+  await using site = await listen(({ pathname }, response) => {
+    if (pathname === '/login') return response.writeHead(401).end()
+    if (pathname !== '/trips') return response.end('<h1>Trips</h1>')
+    if (available) return response.write('Sail')
+    if (failure === 'redirect') return response.writeHead(302, { Location: '/login' }).end()
+    response.writeHead(200, { 'Content-Length': 20, Connection: 'close' }).end('Sa')
+  })
+  await using client = await person(browser, { address: site.url, proxy: site.url, signal })
+  await client.open('/')
+  const page = await pageFor(client)
+  async function failedLoad() {
+    const body = await page.evaluate(async () => {
+      try {
+        const reply = await fetch('/trips')
+        return await reply.text()
+      } catch {
+        return null
+      }
+    })
+    expect(body).toBe(failure === 'redirect' ? '' : null)
+    return client.look()
+  }
+  const first = await failedLoad()
+  expect(first.notLoaded).toEqual(failure === 'redirect'
+    ? [{ kind: 'response', path: '/login', status: 401 }]
+    : [{ kind: 'request', path: '/trips' }])
+  expect((await failedLoad()).recoveries).toBe(0)
+  available = true
+  // The page can stop a stream after reading the first trip.
+  const stopped = page.waitForEvent('requestfailed', request => request.url() === site.url + '/trips')
+  const trip = await page.evaluate(async () => {
+    const stop = new AbortController()
+    const reply = await fetch('/trips', { signal: stop.signal })
+    const first = await reply.body!.getReader().read()
+    stop.abort()
+    return new TextDecoder().decode(first.value)
+  })
+  await stopped
+  expect(trip).toBe('Sail')
+  expect(await client.look()).toMatchObject({ recoveries: 1, notLoaded: first.notLoaded })
+})
+
+test('a page that shows the copy it kept after a 304 has recovered', async () => {
+  const answers = [503, 304]
+  await using site = await listen(({ pathname }, response) => {
+    if (pathname === '/trips') response.writeHead(answers.shift()!).end()
+    else response.end('<h1>Trips</h1>')
+  })
+  await using client = await person(browser, { address: site.url, proxy: site.url, signal })
+  await client.open('/')
+  const page = await pageFor(client)
+  const load = () => page.evaluate(async () => (await fetch('/trips', { headers: { 'If-None-Match': '"1"' } })).status)
+  expect([await load(), await load()]).toEqual([503, 304])
+  expect(await client.look()).toMatchObject({ recoveries: 1, notLoaded: [{ kind: 'response', path: '/trips', status: 503 }] })
+})
+
 test('a refused form or request is told apart from a part that did not load', async () => {
   const answers: Record<string, number> = { '/order': 422, '/stock': 409, '/down': 503 }
   await using site = await listen((url, response, request) => {

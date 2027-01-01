@@ -1,7 +1,7 @@
 import type { Look, PageNode } from '@vostride/engine/context'
 import { inScope, nodes, noRow, outline, scope } from '@vostride/engine/scope'
 import type { AppRead, AppStep } from '@vostride/protocol/cases'
-import { hasFailedResource } from '@vostride/protocol/worker'
+import { failedOn, hasFailedResource } from '@vostride/protocol/worker'
 import { CsvError, parse } from 'csv-parse/sync'
 import { emptyList, incomplete, many, missing, notFound, pageProblem, placeMissing, read, unread, type Problem, type Selection } from './common.ts'
 
@@ -241,15 +241,16 @@ function count({ headers, rows }: Keyed, key: string, where: Record<string, stri
 // A new row can only be told from the rows that were there before the click.
 export function rowsBefore(before: Look, { makes, in: scope }: Click) {
   if (!makes) return
-  if (hasFailedResource(before)) return incomplete
   const found = keyed(before, makes.key, Object.keys(makes.where), scope)
   return 'state' in found ? found : found.records
 }
 
 export function created(before: Look, after: Look, click: Click, during?: { start: Look, end: Look }): Creation | Problem {
   if (!click.makes) return unread('The click did not specify a key.')
-  // Only two complete lists of keys can show that this click added exactly one matching row.
-  if (hasFailedResource(before) || hasFailedResource(after)) return incomplete
+  // A recovered request can reveal an old row. A new failure can hide a second addition.
+  const failures = failedOn(before)
+  const views = during ? [during.start, during.end, after] : [after]
+  if (views.some(view => view.recoveries !== before.recoveries || failedOn(view).symmetricDifference(failures).size)) return incomplete
   const { name, key, where } = click.makes
   const fields = Object.keys(where)
   const old = keyed(before, key, fields, click.in)
@@ -275,7 +276,7 @@ export function created(before: Look, after: Look, click: Click, during?: { star
     return Array.from({ length: Math.max(rows, 0) }, () => id)
   }).toArray()
   if (added.length > 1) return many
-  if (!added.length) return missing(key)
+  if (!added.length) return hasFailedResource(after) ? incomplete : missing(key)
   const value = added[0]!
   return { name, key, value, path: after.path, source: { ...source, others: others.union(new Set([value])) } }
 }

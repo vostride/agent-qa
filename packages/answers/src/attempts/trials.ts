@@ -5,7 +5,7 @@ import { readingsFor } from '@vostride/protocol/measurements'
 import { intermittentCrash } from '@vostride/protocol/occasional'
 import type { ToolCall } from '@vostride/protocol/session'
 import { missedTiming, needsOrder, omittedStep, releaseOrder, traceProblem } from '@vostride/protocol/timing'
-import { failedResources, hasFailedResource, isFormRefusal, matchesBuild } from '@vostride/protocol/worker'
+import { failedOn, hasFailedResource, isFormRefusal, matchesBuild } from '@vostride/protocol/worker'
 import type { RecordedCase } from '../attempts.ts'
 import { compareCheck, underTest, type Comparison } from '../compare.ts'
 
@@ -116,9 +116,6 @@ function measurement(trace: Trace, all: Map<string, Reading>, recording: Recordi
     [c.id, readingsFor(recording, c, trace, all, seen?.readings)]))
   return { trace, readings, crashes: [] }
 }
-
-// The requests and scripts that failed on a page.
-const failedOn = (page: Reading['after']) => failedResources(page).union(new Set(page?.scriptErrors))
 
 function inspect(sample: Sample, recording: Recording, originals: Measurements, facts: Facts, fresh?: Trial[]): Trial {
   const { trace, readings, crashes } = sample

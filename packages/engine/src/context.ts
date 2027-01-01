@@ -1,6 +1,7 @@
 import { addAbortListener } from 'node:events'
 import { setTimeout } from 'node:timers/promises'
 import { AppPath, FormFields, type Step } from '@vostride/protocol/cases'
+import { withoutTime } from '@vostride/protocol/worker'
 import { chromium, type Browser, type BrowserContext, type Request as BrowserRequest } from 'playwright-core'
 import { activity, isWrite, type Exchange } from './activity.ts'
 import { readPage } from './look.ts'
@@ -27,6 +28,7 @@ type Failure =
 export type Look = Awaited<ReturnType<typeof readPage>> & {
   path: string
   documentNumber?: number
+  recoveries?: number
   status?: number
   notLoaded: Failure[]
   scriptErrors: string[]
@@ -93,6 +95,26 @@ async function newTab(context: BrowserContext, origin: string, javaScript: boole
   const failures = new Map<string, Failure>()
   const errors = new Set<string>()
   const failed = (failure: Failure) => failures.set(JSON.stringify(failure), failure)
+  // Keep the failure as evidence even if a retry later fills in the table.
+  const unresolved = new Set<string>()
+  const retries = new WeakSet<BrowserRequest>()
+  let recoveries = 0
+  function resource(request: BrowserRequest, failure?: Failure) {
+    if (failure) failed(failure)
+    if (failure?.kind === 'refused' || !failure && !unresolved.size) return
+    // A retry can succeed directly after the original request redirected to a sign-in page.
+    for (let hop: BrowserRequest | null = request; hop; hop = hop.redirectedFrom()) {
+      const url = new URL(hop.url())
+      if (!allowed(url, origin)) continue
+      const key = hop.method() + ' ' + withoutTime(pathOf(url))
+      if (failure) unresolved.add(key)
+      else if (unresolved.delete(key) && !retries.has(request)) {
+        retries.add(request)
+        recoveries++
+      }
+    }
+  }
+
   let visits = 0
   let documentNumber = 0
   let failing = false
@@ -171,7 +193,10 @@ async function newTab(context: BrowserContext, origin: string, javaScript: boole
       const kind = code < 500 && (isWrite(request.method()) || request === getForm) ? 'refused' : 'response'
       navigation = { url: response.url(), kind, status: code }
     } else if (code >= 400 && allowed(url, origin)) {
-      failed(resourceFailure(url, request.method(), code))
+      resource(request, resourceFailure(url, request.method(), code))
+    } else if (response.ok() || code === 304) {
+      // After a 304 a page can show the copy it kept.
+      resource(request)
     }
   })
   // A download or a 204 gets a navigation response but leaves the current document in place.
@@ -186,6 +211,7 @@ async function newTab(context: BrowserContext, origin: string, javaScript: boole
     // A fragment change is a visit, but the same document still owns its failed requests.
     documentNumber++
     failures.clear()
+    unresolved.clear()
     errors.clear()
     if (status >= 400) failed({ kind, path: pathOf(new URL(frame.url())), status, document: true })
   })
@@ -194,8 +220,12 @@ async function newTab(context: BrowserContext, origin: string, javaScript: boole
     const aborted = request.failure()?.errorText === 'net::ERR_ABORTED'
     if (request.isNavigationRequest() && request.frame() === page.mainFrame()) failing = !aborted
     if (request.isNavigationRequest() && navigation?.url === request.url()) navigation = undefined
-    if (!allowed(url, origin)) failed({ kind: 'blocked', origin: url.origin })
-    else if (!aborted) failed({ kind: 'request', path: pathOf(url) })
+    if (!allowed(url, origin)) resource(request, { kind: 'blocked', origin: url.origin })
+    else if (!aborted) {
+      // A broken transfer can follow a 200. A page that cancels a stream may have used it already.
+      if (retries.delete(request)) recoveries--
+      resource(request, { kind: 'request', path: pathOf(url) })
+    }
   })
   // Error messages and stacks are app-controlled and may contain credentials.
   page.on('pageerror', error => {
@@ -232,7 +262,7 @@ async function newTab(context: BrowserContext, origin: string, javaScript: boole
     settled: async () => {
       if (failing) await page.waitForEvent('framenavigated', frame => frame === page.mainFrame())
     },
-    state: () => ({ documentNumber, status, notLoaded: failures.values().toArray(), scriptErrors: [...errors] }),
+    state: () => ({ documentNumber, recoveries, status, notLoaded: failures.values().toArray(), scriptErrors: [...errors] }),
   }
 }
 

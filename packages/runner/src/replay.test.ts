@@ -275,6 +275,20 @@ function copies(path: string) {
   })
 }
 
+test('a blocked logo leaves the newly printed receipt available for comparison', async () => {
+  await using app = await parcels()
+  const order = copies('/logo')
+  order.recording.steps.unshift(open('/'), pack)
+  const { run } = await app.check({ cases: [order] })
+  expect(run.answer).toBe('broken')
+  expect(run.cases).toMatchObject([{ check: 'coat', answer: 'broken', failed: 2, tried: 2 }])
+  for (const attempt of run.attempts) {
+    expect(attempt.steps.at(-1)!.result).toMatchObject({
+      outcome: 'done', made: { copy: '2' }, after: { notLoaded: [{ kind: 'blocked', origin: 'https://logo.example' }] },
+    })
+  }
+})
+
 test('downloading a receipt can change the contrast without opening a new page', async () => {
   await using app = await parcels()
   const { run, report } = await app.check({ cases: [copies('/copies')], accessibility: 'error' })

@@ -94,6 +94,9 @@ export function failedResources(page?: z.infer<typeof pageState>) {
 }
 export const hasFailedResource = (page?: z.infer<typeof pageState>) => failedResources(page).size > 0
 
+// The requests and scripts that failed on a page.
+export const failedOn = (page?: z.infer<typeof pageState>) => failedResources(page).union(new Set(page?.scriptErrors))
+
 export const downloadStarted = 'A download started.'
 
 const evidence = { kept, scan: Scan.optional() }

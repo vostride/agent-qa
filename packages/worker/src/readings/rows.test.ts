@@ -112,7 +112,8 @@ test('a new key belongs to one matching row, even when an old row changes to mat
   expect(cellFor({ ...next, notLoaded }, made, 'Status')).toEqual(value('queued'))
   expect(cellFor({ ...before, notLoaded }, made, 'Status')).toMatchObject(incomplete)
   expect(linkFor({ ...next, notLoaded }, made, file)).toMatchObject(incomplete)
-  expect(rowsBefore({ ...before, notLoaded }, click)).toMatchObject(incomplete)
+  expect(rowsBefore({ ...before, notLoaded }, click)).toEqual([job('T7', 'Kit')])
+  expect(created({ ...before, notLoaded }, { ...next, notLoaded }, click)).toMatchObject({ value: 'T8' })
   expect(created({ ...before, notLoaded }, next, click)).toMatchObject(incomplete)
   expect(created(before, { ...next, notLoaded }, click)).toMatchObject(incomplete)
 
@@ -150,7 +151,36 @@ test('failed resources leave existing rows and links usable without proving whic
   expect(linkFor({ ...page([job('T8', as, 'queued', 0)]), notLoaded }, made, file)).toMatchObject(item)
   expect(created(missing, ready, click)).toMatchObject(incomplete)
   expect(created(empty, partial, click)).toMatchObject(incomplete)
-  expect(rowsBefore(missing, click)).toMatchObject(incomplete)
+  expect(rowsBefore(missing, click)).toEqual([job('T7')])
+  expect(created(missing, missing, click)).toMatchObject(incomplete)
+})
+
+test('a click can identify one extra row only with the same failed requests and scripts', () => {
+  const logo = { kind: 'blocked', origin: 'https://art.example' } as const
+  const denied = { kind: 'response', path: '/me?at=1780000000000', status: 401 } as const
+  const before = { ...page([]), notLoaded: [logo, denied], scriptErrors: ['TypeError'] }
+  const after = { ...page([job('T8')]), scriptErrors: ['TypeError'], notLoaded: [
+    { ...denied, path: '/me?at=1780000000123' }, logo, { kind: 'refused' as const, path: '/save', status: 409 },
+  ] }
+  expect(rowsBefore(before, click)).toEqual([])
+  expect(created(before, after, click)).toMatchObject({ value: 'T8' })
+  for (const notLoaded of [
+    [logo], [logo, { ...denied, status: 403 }], [logo, { ...denied, path: '/plan' }],
+    [logo, denied, { kind: 'request' as const, path: '/jobs' }],
+  ]) expect(created(before, { ...after, notLoaded }, click)).toMatchObject(incomplete)
+  expect(created(before, { ...after, scriptErrors: ['ReferenceError'] }, click)).toMatchObject(incomplete)
+  expect(rowsBefore({ ...before, tree: page([], ['Artist']).tree }, click)).toMatchObject(incomplete)
+  expect(created(before, { ...after, tree: page([job('T8'), job('T9')]).tree }, click)).toEqual(more)
+})
+
+test('a held reply needs comparable tables on both sides of the intervening action', () => {
+  const notLoaded: Look['notLoaded'] = [{ kind: 'request', path: '/preview' }]
+  const before = { ...page([]), notLoaded }
+  const other = { ...page([job('T7')]), notLoaded }
+  const after = { ...page([job('T7'), job('T8')]), notLoaded }
+  expect(created(before, after, click, { start: before, end: other })).toMatchObject({ value: 'T8' })
+  expect(created(before, after, click, { start: page([]), end: other })).toMatchObject(incomplete)
+  expect(created(before, after, click, { start: before, end: page([]) })).toMatchObject(incomplete)
 })
 
 test('a click in a row compares all the keys of its table', () => {

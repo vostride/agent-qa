@@ -5,7 +5,7 @@ import { pageFor, person, start, type Look } from '@vostride/engine/context'
 import type { AppRead } from '@vostride/protocol/cases'
 import { Reading } from '@vostride/protocol/worker'
 import { expect, test } from 'vitest'
-import { select, targets, type SavedResult, type Selection } from './readings.ts'
+import { created, rowsBefore, select, targets, type SavedResult, type Selection } from './readings.ts'
 
 const as = 'Lee'
 const value = (data: unknown) => ({ state: 'read', value: JSON.stringify(data) })
@@ -14,8 +14,11 @@ const incomplete = { state: 'not read' }
 const nowhere = { ...incomplete, notFound: 'place' }
 
 async function site(html: string, refusal = 'This seat was taken.') {
+  let visits = 0
   const server = createServer((request, response) => {
-    const status = new URL(request.url!, 'http://localhost').pathname === '/times' ? 404 : request.method === 'POST' ? 409 : 200
+    const { pathname } = new URL(request.url!, 'http://localhost')
+    if (pathname === '/tickets') return response.writeHead(++visits === 1 ? 401 : 200).end(request.method === 'POST' ? 'A8' : 'A7')
+    const status = pathname === '/times' ? 404 : request.method === 'POST' ? 409 : 200
     response.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' }).end(status === 200 ? html : refusal)
   })
   server.listen(0, '127.0.0.1')
@@ -108,6 +111,32 @@ test('a row label from the page and an exact cell work even when a button shows 
   const { result } = await act(client, { ...button, do: 'click', in: { record: 'Sail Withdraw' } })
   expect(result.outcome).toBe('done')
   expect(select({ as, column: 'Trip', in: { record: 'Withdraw' } }, view)).toEqual(value('Sail'))
+})
+
+test('a POST creates a ticket while a successful retry of the GET reveals an old one', async () => {
+  await using app = await site(`<button onclick="load('POST')">Book</button><button onclick="load()">Refresh</button>
+    <table><thead><tr><th scope="col">Ticket</th></tr></thead><tbody></tbody></table>
+    <script>
+      async function load(method = 'GET') {
+        const reply = await fetch('/tickets?at=' + Date.now(), { method })
+        if (reply.ok) document.querySelector('tbody').insertRow().insertCell().textContent = await reply.text()
+      }
+      load()
+    </script>`)
+  const { signal } = new AbortController()
+  await using browser = await start(signal)
+  await using client = await person(browser, { address: app.url, proxy: app.url, signal })
+  const before = await client.open('/')
+  const click = { as, do: 'click', role: 'button', name: 'Book', makes: { name: 'seat', key: 'Ticket', where: {} } } as const
+  expect(before.notLoaded).toMatchObject([{ kind: 'response', status: 401 }])
+  expect(rowsBefore(before, click)).toEqual([])
+  const { view: booked } = await act(client, click)
+  expect(created(before, booked!, click)).toMatchObject({ value: 'A8' })
+  const refresh = { ...click, name: 'Refresh' }
+  const { view } = await act(client, refresh)
+  expect(view!.notLoaded).toEqual(before.notLoaded)
+  expect(select({ as, column: 'Ticket' }, view!)).toEqual(value(['A8', 'A7']))
+  expect(created(booked!, view!, refresh)).toMatchObject(incomplete)
 })
 
 test('a refused request in the background leaves a whole page, but a part that did not load cannot prove absence', async () => {
