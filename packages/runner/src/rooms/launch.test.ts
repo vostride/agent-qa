@@ -12,15 +12,15 @@ const starts = `
 import { createServer } from 'node:http'
 createServer((_, answer) => answer.end('Notes')).listen(8080, '127.0.0.1', () => console.log('Notes are open'))`
 
-type Options = { image?: string; environment?: Record<string, string>; seconds?: number; signal?: AbortSignal; more?: (folder: string) => Promise<void> }
+type Options = { image?: string; command?: string[]; environment?: Record<string, string>; seconds?: number; signal?: AbortSignal; more?: (folder: string) => Promise<void> }
 
-async function start(code: string, { image = 'node:24', environment = {}, seconds = 60, signal = new AbortController().signal, more }: Options = {}) {
+async function start(code: string, { image = 'node:24', command = ['node', 'server.mjs'], environment = {}, seconds = 60, signal = new AbortController().signal, more }: Options = {}) {
   await using folder = await mkdtempDisposable(join(await realpath(tmpdir()), 'vostride-'))
   await writeFile(join(folder.path, 'server.mjs'), code)
   await more?.(folder.path)
   return await launch({
     folder: folder.path,
-    recipe: { image, start: ['node', 'server.mjs'], environment, ready: 'Notes are open', people: {}, startData: {} },
+    recipe: { image, start: command, environment, ready: 'Notes are open', people: {}, startData: {} },
     image,
     run: folder.path,
     build: 'after',
@@ -36,6 +36,26 @@ async function open(...how: Parameters<typeof start>) {
   const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8', stdio: 'pipe' })
   return { ...app, docker, inside: (code: string) => docker('exec', app.id, 'node', '--eval', code).trim(), [Symbol.asyncDispose]: app.close }
 }
+
+const saves = (name: string, { port = 8080, ms = 0 } = {}) => `
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+mkdirSync('/tmp/saved', { recursive: true })
+process.on('SIGTERM', () => setTimeout(() => { writeFileSync('/tmp/saved/${name}', ''); process.exit() }, ${ms}))
+createServer((_, answer) => answer.end('Notes')).listen(${port}, '127.0.0.1', () => console.log('${port === 8080 ? 'Notes are open' : ''}'))`
+
+// Like supervisord: starts the server again after a second, and loses a signal that comes just then
+const supervisor = `
+import { spawn } from 'node:child_process'
+let server, began
+function start() {
+  began = performance.now()
+  server = spawn('node', ['server.mjs'], { stdio: 'inherit' }).on('exit', () => setTimeout(start, 1000))
+}
+process.on('SIGTERM', () => {
+  if (performance.now() - began > 500) server.removeAllListeners().on('exit', () => process.exit()).kill()
+})
+start()`
 
 const stopOf = async (...how: Parameters<typeof start>) => {
   const app = await start(...how)
@@ -199,6 +219,33 @@ describe.concurrent('an app in its container', () => {
         createServer((_, response) => response.end('Notes')).listen(8080, () => console.log('Notes are open'))
       }`)
     expect(await app.stopApp()).toBeUndefined()
+  })
+
+  const beside = (code: string) => (folder: string) => writeFile(join(folder, 'beside.mjs'), code)
+  test.each([
+    ['node --watch', ['node', '--watch', 'server.mjs'], '', ['server']],
+    ['node --watch behind yarn', ['yarn', 'exec', 'node', '--', '--watch', 'server.mjs'], '', ['server']],
+    ['a supervisor that starts it again', ['node', 'beside.mjs'], supervisor, ['server']],
+    ['a script that saves something after it', ['sh', '-c', 'node server.mjs; sleep 3 && touch /tmp/saved/script'], '', ['script', 'server']],
+    ['a script with another server', ['sh', '-c', 'node server.mjs & node beside.mjs; exit $?'], saves('beside', { port: 3000, ms: 3000 }), ['beside', 'server']],
+    ['a script behind yarn with another server', ['yarn', 'exec', '--', 'sh', '-c', '(node server.mjs &); node beside.mjs; exit $?'], saves('beside', { port: 3000, ms: 3000 }), ['beside', 'server']],
+    ['a script that never ends', ['sh', '-c', 'node server.mjs & while true; do sleep 60; done'], '', ['server']],
+  ])('ends with its data complete when its server leaves %s', async (_name, command, code, saved) => {
+    await using app = await open(saves('server'), { command, more: beside(code) })
+    expect(await app.stopApp()).toBeUndefined()
+    const files = app.docker('cp', `${app.id}:/tmp/saved`, '-').match(/(?<=saved\/)[a-z]+/g)
+    expect(new Set(files)).toEqual(new Set(saved))
+  })
+
+  test.each([
+    ['a script takes too long after it', ['sh', '-c', 'node server.mjs; sleep 60'], { cause: 'docker', exitCode: 137 }],
+    ['the server behind it fails', ['sh', '-c', 'node server.mjs & node beside.mjs; exit $?'], { cause: 'app', exitCode: 3 }],
+    ['node --watch hides its full disk', ['node', '--watch', 'beside.mjs'], { cause: 'disk' }],
+  ])('is not taken as saved when %s', async (_name, command, stop) => {
+    const full = starts + "\nprocess.on('SIGTERM', () => { console.error('ENOSPC: cannot save notes'); process.exit(1) })"
+    const code = command.includes('--watch') ? full : "process.on('SIGTERM', () => process.exit(3)); setInterval(() => {}, 1000)"
+    await using app = await open(saves('server'), { command, more: beside(code) })
+    expect(await app.stopApp()).toMatchObject({ stop: { stage: 'data', ...stop } })
   })
 })
 

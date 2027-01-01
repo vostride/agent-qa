@@ -1,0 +1,90 @@
+import { docker } from './docker.ts'
+
+// Runs on the image's Node, which can be an old one.
+async function stop(mark: string) {
+  const { appendFileSync, existsSync, readFileSync, readdirSync, statSync } = await import('node:fs')
+  const { setTimeout } = await import('node:timers/promises')
+
+  const sockets = new Set<number>()
+  for (const table of ['/proc/net/tcp', '/proc/net/tcp6']) {
+    if (!existsSync(table)) continue
+    for (const row of readFileSync(table, 'utf8').split('\n')) {
+      const [, local, , state, , , , , , inode] = row.trim().split(/\s+/)
+      if (state === '0A' && local!.endsWith(':1F90')) sockets.add(Number(inode))
+    }
+  }
+  const listens = (pid: number) => readdirSync(`/proc/${pid}/fd`).some(fd => {
+    const file = statSync(`/proc/${pid}/fd/${fd}`, { throwIfNoEntry: false })
+    return file?.isSocket() && sockets.has(file.ino)
+  })
+
+  function processes() {
+    // eslint-disable-next-line unicorn/no-array-sort -- Node 18 in an app's image has no toSorted.
+    const pids = readdirSync('/proc').map(Number).filter(Boolean).sort((a, b) => a - b)
+    return pids.flatMap(pid => {
+      try {
+        const command = readFileSync(`/proc/${pid}/cmdline`, 'utf8')
+        const status = readFileSync(`/proc/${pid}/status`, 'utf8')
+        const parent = Number(/^PPid:\s*(\d+)/m.exec(status)![1])
+        // One bit for each signal it handles. SIGTERM is the 15th.
+        const handled = Number('0x' + /^SigCgt:.*(\w{4})$/m.exec(status)![1])
+        // One that has ended keeps its place without a command until its parent notices.
+        return command ? { pid, parent, command, handlesStop: (handled & 0x4000) !== 0 } : []
+      } catch {
+        return [] // It has just ended.
+      }
+    })
+  }
+  function send(pid: number, signal: NodeJS.Signals) {
+    try { process.kill(pid, signal) } catch { /* It has just ended. */ }
+  }
+
+  // Workers can inherit the listening socket. In a fresh container the server has the lower PID.
+  const before = processes()
+  const server = before.find(({ pid }) => pid !== process.pid && listens(pid))
+  if (!server) throw Error('The app was no longer listening on port 8080.')
+  const first = before.find(({ parent }) => parent === 1)!.pid
+  const known = new Set(before.map(({ command }) => command))
+
+  async function end(pids: number[]) {
+    for (const pid of pids) send(pid, 'SIGTERM')
+    const limit = AbortSignal.timeout(10_000)
+    // supervisord takes a second to start a server again, and a signal in that moment gets lost.
+    for (let quiet = 0; quiet < 20; quiet++) {
+      await setTimeout(100)
+      // A script can still save something after its server. That is a command which did not run before.
+      if (!processes().some(({ pid, command }) => pids.includes(pid) || !known.has(command))) continue
+      if (limit.aborted) send(first, 'SIGKILL')
+      quiet = -1
+    }
+  }
+
+  for (const stream of [1, 2]) appendFileSync(`/proc/1/fd/${stream}`, mark)
+  await end([server.pid])
+
+  // Whoever started the server comes next, such as node --watch behind npm. nginx may have left its script.
+  const waiting = [first]
+  for (let { parent } = server; parent > 1; { parent } = before.find(({ pid }) => pid === parent)!) waiting.splice(-1, 0, parent)
+  // The container ends with its first process and takes this one along.
+  let last: number | undefined
+  for (;;) {
+    const now = processes()
+    // A shell does not pass SIGTERM on and takes its commands along, so they come first. npm only tells its shell.
+    function commands(pid: number): number[] {
+      const children = now.filter(({ parent }) => parent === pid)
+      const tellsShell = children.length === 1 && !children[0]!.handlesStop
+      const ends = now.find(one => one.pid === pid)!.handlesStop && !tellsShell
+      return ends || !children.length ? [pid] : children.flatMap(child => commands(child.pid))
+    }
+    const next = waiting.find(pid => now.some(one => one.pid === pid))!
+    await end(next === last ? [next] : commands(next))
+    last = next
+  }
+}
+
+// Stop the server itself. If Docker stops npm or a shell first, it can cut short the last write or hide its failure.
+// In the container, match the listening socket on port 8080 to its process, even when that process has children.
+// supervisord, node --watch or an app behind nginx goes on without it. Then end that too, from the inside out.
+export const stopServer = (container: string, mark: string, signal: AbortSignal) => docker([
+  'exec', '--env', 'NODE_OPTIONS=', container, 'node', '--input-type=module', '--eval', `await (${stop})(${JSON.stringify(mark)})`,
+], { signal })

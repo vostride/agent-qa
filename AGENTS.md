@@ -63,7 +63,7 @@ In `start`, `environment` and `ready`, `{port}` becomes `8080` and `{data}` beco
 
 Both builds first start without a data folder. If the old build creates one or a service saves files, vostride starts both builds again with separate copies of the old build's data and service files. A successful update can't hide a broken first install.
 
-Before saving data or replacing the app, vostride sends SIGTERM to the server and gives it ten seconds to finish saving. If the command fails, takes longer or reports a full disk during shutdown, vostride stops that attempt and reports why. If a script starts the server, have it return the server's exit code.
+Before saving data or replacing the app, vostride sends SIGTERM to the server and gives it ten seconds to finish saving, including anything its script still saves afterwards. What keeps running two seconds later, such as supervisord, `node --watch` or an API behind nginx, then gets SIGTERM and ten seconds too. If the command fails, takes longer or reports a full disk during shutdown, vostride stops that attempt and reports why. If a script starts the server, have it return the server's exit code. supervisord and `node --watch` don't pass it on, so with them only a full disk in the log shows that saving failed.
 
 A build has one minute to print the `ready` text. Then vostride requests `/` and waits up to 40 seconds for the complete response. A status below 500 counts as a start, unless the app ends right after it.
 

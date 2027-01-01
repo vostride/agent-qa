@@ -11,6 +11,7 @@ import { directory } from '../store/files.ts'
 import { dataFolder, saveSeed } from './data.ts'
 import { copyAsRoot, docker, DockerError, imageInfo, remove, spawnDocker, type Image } from './docker.ts'
 import { options, type Holder } from './holder.ts'
+import { stopServer } from './stop.ts'
 
 const workdir = '/app'
 
@@ -73,34 +74,6 @@ const keptWarnings = 1000
 
 // Shutdown begins with a mark of its own, written just before SIGTERM. Until then a tab can still poll, and the app can end by itself.
 const stopping = Number.MAX_SAFE_INTEGER
-
-// Stop the server itself. If Docker stops npm or a shell first, it can cut short the last write or hide its failure.
-// In the container, match the listening socket on port 8080 to its process, even when that process has children.
-const stopServer = (container: string) => String.raw`
-  const { appendFileSync, existsSync, readFileSync, readdirSync, statSync } = require('node:fs')
-  const sockets = new Set()
-  for (const table of ['/proc/net/tcp', '/proc/net/tcp6']) {
-    if (!existsSync(table)) continue
-    for (const row of readFileSync(table, 'utf8').split('\n')) {
-      const [, local, , state, , , , , , inode] = row.trim().split(/\s+/)
-      if (state === '0A' && local.endsWith(':1F90')) sockets.add(Number(inode))
-    }
-  }
-  // Workers can inherit the listening socket. In a fresh container the server has the lower PID.
-  const pids = readdirSync('/proc').filter(name => /^\d+$/.test(name)).map(Number)
-  for (const pid of pids.sort((a, b) => a - b)) {
-    if (pid === process.pid) continue
-    const folder = '/proc/' + pid + '/fd/'
-    for (const fd of readdirSync(folder)) {
-      const file = statSync(folder + fd, { throwIfNoEntry: false })
-      if (file?.isSocket() && sockets.has(file.ino)) {
-        for (const stream of [1, 2]) appendFileSync('/proc/1/fd/' + stream, ${JSON.stringify(logMark(container, stopping))})
-        process.kill(pid, 'SIGTERM')
-        process.exit()
-      }
-    }
-  }
-  throw Error('The app was no longer listening on port 8080.')`
 
 // Runs in the container, because nothing from outside reaches the app. It stays a moment after the page: an app that ends right then takes it along
 const askStartPage = `
@@ -329,7 +302,7 @@ export async function launch({ folder, recipe, image, run, build, attempt, holde
         return await stopped('page', actionCause(before), { exitCode: before.ExitCode })
       }
       // A quick shutdown can take the helper with it. Check the container and the server's output during shutdown.
-      const [sent] = await Promise.allSettled([docker(['exec', '--env', 'NODE_OPTIONS=', id, 'node', '--eval', stopServer(id)], { signal })])
+      const [sent] = await Promise.allSettled([stopServer(id, logMark(id, stopping), signal)])
       signal.throwIfAborted()
       const limit = AbortSignal.timeout(10_000)
       try {
