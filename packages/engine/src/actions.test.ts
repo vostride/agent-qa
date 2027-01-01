@@ -216,6 +216,46 @@ test('a poll does not cut short the wait for another response body', async () =>
   await expect.poll(() => polls).toBe(3)
 })
 
+test('a click waits for both parts of a page that fetch the same list at once', async () => {
+  let reads = 0
+  await using app = await site(async (path, response) => {
+    if (path === '/') {
+      response.end(`<button onclick="show()">Departures</button><p></p><ul></ul><script>
+        const trains = () => fetch('/trains').then(r => r.json())
+        function show() {
+          trains().then(names => document.querySelector('p').textContent = names.length + ' trains')
+          trains().then(names => document.querySelector('ul').innerHTML =
+            names.map(name => '<li><button>Board ' + name + '</button></li>').join(''))
+        }
+      </script>`)
+    } else if (path === '/trains') {
+      await setTimeout(++reads === 1 ? 200 : 1200)
+      response.end('["Cedar","Pine"]')
+    }
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const { view } = await done(client, { ...button, name: 'Departures' })
+  expect(view.lines).toContain('2 trains')
+  await done(client, { ...button, name: 'Board Pine' })
+  expect(reads).toBe(2)
+})
+
+test('a page can keep polling at intervals before the first reply arrives', async () => {
+  let polls = 0
+  await using app = await site((path, response) => {
+    if (path === '/updates') polls++
+    if (path === '/') response.end(`<h1>Arrivals</h1><script>
+      const check = () => fetch('/updates', { cache: 'no-store' })
+      check()
+      setInterval(check, 1000)
+    </script>`)
+  })
+  await using client = await person(browser, { ...app.settings, signal: AbortSignal.timeout(10_000) })
+  expect((await client.open('/')).lines).toEqual(['Arrivals'])
+  await expect.poll(() => polls).toBeGreaterThanOrEqual(2)
+})
+
 test('a click waits for a retry while another request repeats after every reply', async () => {
   let tries = 0
   let polls = 0

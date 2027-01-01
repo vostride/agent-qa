@@ -32,6 +32,7 @@ let answering = true
 let explained = false
 let closed = false
 let lived = 0
+let cached
 createServer((request, response) => {
   const { url, socket } = request
   const buyer = request.headers.cookie ?? 'guest'
@@ -70,7 +71,9 @@ createServer((request, response) => {
   }
   if (url === '/cached') {
     console.error('ENOTFOUND')
-    return setTimeout(() => response.end('Cached rate'), 650)
+    // Both lookups have logged their warnings but are still in progress when the next step starts.
+    if (!explained) return cached.push(response)
+    return response.end('Cached rate')
   }
   if (url === '/busy') {
     console.error('ENOTFOUND')
@@ -100,6 +103,11 @@ createServer((request, response) => {
     return request.resume().on('end', () => setTimeout(() => response.writeHead(503).end('Out of order'), 350))
   }
   if (url === '/paused') {
+    if (cached) {
+      if (cached.length !== 2) return response.end('Expected two rate lookups')
+      for (const lookup of cached) lookup.end('Cached rate')
+      cached = undefined
+    }
     if (!explained) console.error('ENOTFOUND')
     explained = true
     return setTimeout(() => response.writeHead(503).end('Rate unavailable'), 350)
@@ -115,7 +123,10 @@ createServer((request, response) => {
   response.setHeader('Content-Type', 'text/html')
   if (url === '/blank') return response.end('<script>throw Error()</script>')
   if (url === '/live/feed') return response.end('<p>Sales</p><script>new EventSource("/feed")</script>')
-  if (url === '/live/cached') return response.end('<p>Sales</p><script>fetch("/cached"); fetch("/cached")</script>')
+  if (url === '/live/cached') {
+    cached = []
+    return response.end('<p>Sales</p><script>const poll = () => fetch("/cached", { cache: "no-store" }); poll(); setTimeout(poll, 500)</script>')
+  }
   if (url.startsWith('/live')) {
     const polls = JSON.stringify((url.slice('/live'.length) || '/stock').split('+'))
     return response.end('<p>Sales</p><script>setInterval(() => ' + polls + '.map(path => fetch(path).catch(() => {})), 100)</script>')

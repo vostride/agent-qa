@@ -9,7 +9,7 @@ export function isWrite(method: string) {
 }
 
 type Held = { requestId: string, status: number, drained?: PromiseWithResolvers<void> }
-export type Exchange = { status?: number, failed?: 'aborted' | 'lost', held?: Held }
+export type Exchange = { status?: number, failed?: 'aborted' | 'lost', held?: Held, pollInterval?: AbortSignal }
 
 function traffic() {
   return {
@@ -35,9 +35,13 @@ export function activity(page: Page, session: CDPSession, javaScript: boolean, s
   const owner = (request: Request) => [first, current].find(step => step?.requests.has(request))
   function polling(step: Traffic, url: string) {
     const same = (request: Request) => request.method() === 'GET' && request.url() === url
-    // Holding replies can make unrelated requests overlap. A page can retry on the status alone,
-    // while the first response body is still pending.
-    if (!first && step.pending.values().some(r => same(r) && !step.requests.get(r)!.status)) return true
+    // Two parts of the page can ask at once. A later GET suggests a poll only while the
+    // first still has no status, since a status alone can trigger a retry.
+    if (step.pending.values().some(r => {
+      if (!same(r)) return false
+      const { status, pollInterval } = step.requests.get(r)!
+      return !status && pollInterval?.aborted
+    })) return true
     // A long poll asks again only after the last answer. Allow one retry first.
     const answered = step.requests.entries().filter(([r, { status, held }]) =>
       same(r) && !r.isNavigationRequest() && !r.redirectedTo() && (status || held))
@@ -56,8 +60,13 @@ export function activity(page: Page, session: CDPSession, javaScript: boolean, s
     const [method, url] = [request.method(), request.url()]
     const question = [method, url, request.postData()].join(' ')
     if (step) {
-      if (method === 'GET' && !step.repeating.has(url) && polling(step, url)) step.repeating.add(url)
-      step.requests.set(request, {})
+      const exchange: Exchange = {}
+      if (method === 'GET' && !step.repeating.has(url)) {
+        if (polling(step, url)) step.repeating.add(url)
+        // Holding replies can make unrelated requests overlap for any length of time.
+        else if (!first) exchange.pollInterval = AbortSignal.timeout(250)
+      }
+      step.requests.set(request, exchange)
       step.pending.add(request)
       // A lookup can be the reply to hold. For simultaneous clicks, wait for the save that may follow it.
       const candidate = !!first || isWrite(method)
