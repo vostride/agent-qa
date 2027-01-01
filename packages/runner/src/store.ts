@@ -9,7 +9,7 @@ import { FileName } from '@vostride/protocol/worker'
 import { CannotBegin } from './cannot-begin.ts'
 import { openShelf } from './extensions/shelf.ts'
 import { checkEvents, clean, journal, type Fact } from './store/events.ts'
-import { checkBuild, differentFile, digest, directory, failingBuilds, list, regular, snapshot } from './store/files.ts'
+import { checkBuild, differentFile, digest, directory, failingBuilds, find, list, regular, snapshot } from './store/files.ts'
 import { replayInputs, restoreInputs } from './store/replay.ts'
 
 export type { Gap, Run } from '@vostride/protocol/facts'
@@ -30,14 +30,6 @@ async function reserve(runs: string, earlier = '0') {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
     }
-  }
-}
-
-async function find(folder: string) {
-  try {
-    return await directory(await realpath(folder))
-  } catch (error) {
-    throw new CannotBegin('There is no folder ' + folder, { cause: error })
   }
 }
 

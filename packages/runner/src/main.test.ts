@@ -1,7 +1,7 @@
 import { spawn, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtempDisposable, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtempDisposable, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
@@ -521,6 +521,32 @@ describe.concurrent('pnpm verify', () => {
     expect({ output, exitCode }).toEqual({ output: '', exitCode: 3 })
     expect(problems).toContain(problem)
     expect(await readdir(folder.path)).not.toContain('runs')
+  })
+
+  test.each([
+    { name: 'a link into an unreadable child folder', before: 'old', folder: 'old/pages', mode: 0o000 },
+    { name: 'an unreadable build', before: 'old', folder: 'new', mode: 0o100 },
+    { name: 'a build that can only be listed', before: 'old', folder: 'old', mode: 0o400 },
+    { name: 'an inaccessible parent', before: 'old/pages', folder: 'old', mode: 0o000 },
+  ])('with $name the command explains how to grant access before making a run', async ({ before, folder, mode }) => {
+    await using app = await notes(starts, starts, { ...asked, before })
+    await mkdir(join(app.path, 'old/pages'))
+    await writeFile(join(app.path, 'old/pages/home.html'), 'Notes')
+    await symlink('pages/home.html', join(app.path, 'old/index.html'))
+    const path = join(app.path, folder)
+    const original = (await stat(path)).mode & 0o777
+    await chmod(path, mode)
+    try {
+      const { output, problems, exitCode } = await command(app.path).ended
+      expect({ output, exitCode }).toEqual({ output: '', exitCode: 3 })
+      expect(problems).toContain('Cannot read folder ' + path)
+      expect(problems).toMatch(/permission.*read.*enter.*parent/)
+      expect(problems).not.toMatch(/\n\s+at /)
+      expect(await readdir(app.path)).not.toContain('runs')
+      expect((await stat(path)).mode & 0o777).toBe(mode)
+    } finally {
+      await chmod(path, original)
+    }
   })
 
   test.each([

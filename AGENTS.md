@@ -258,7 +258,7 @@ Progress goes to stderr. “Being checked” means a case has failed twice and i
 | 0 | **Works** or **nothing to check**. Everything found was tried, and the final review agrees |
 | 1 | **Broken**. A confirmed failure or a new accessibility error |
 | 2 | **Could not check**. The report lists what remains open and what you can do about it |
-| 3 | Nothing began, because the file is wrong, an extension that the app needs doesn't load, Docker isn't running or the browser is missing |
+| 3 | Nothing began, because the file is wrong, a build can't be read, an extension that the app needs doesn't load, Docker isn't running or the browser is missing |
 
 Bugs come first, each with the promise it breaks and the steps to see it again. `nobody said` asks whether something odd is meant to be like that, `old bug` was there before the change and `intended` is what you have accepted. These and a `warning` don't change the verdict.
 

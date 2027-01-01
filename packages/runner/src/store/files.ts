@@ -1,5 +1,5 @@
 import { createHash, hash } from 'node:crypto'
-import { chmod, constants, lstat, mkdir, open, readdir, readlink, realpath, rm, symlink } from 'node:fs/promises'
+import { access, chmod, constants, lstat, mkdir, open, readdir, readlink, realpath, rm, symlink } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { failingBuild, type Run, type Snapshot } from '@vostride/protocol/facts'
 import { CannotBegin } from '../cannot-begin.ts'
@@ -7,6 +7,34 @@ import { CannotBegin } from '../cannot-begin.ts'
 export async function directory(path: string) {
   if (!(await lstat(path)).isDirectory() || await realpath(path) !== path) throw new Error('Expected a folder without links at ' + path)
   return path
+}
+
+function folderError(folder: string, cause: unknown) {
+  const { code, message } = cause as NodeJS.ErrnoException
+  if (code === 'ENOENT' || code === 'ENOTDIR') return new CannotBegin('There is no folder ' + folder, { cause })
+  const reason = code === 'EACCES' || code === 'EPERM'
+    ? 'Give the user running vostride permission to read this folder and enter it and its parent folders.'
+    : message
+  return new CannotBegin(`Cannot read folder ${folder}.\n${reason}`, { cause })
+}
+
+export async function find(folder: string) {
+  try {
+    return await directory(await realpath(folder))
+  } catch (error) {
+    throw folderError(folder, error)
+  }
+}
+
+async function entries(folder: string) {
+  try {
+    await directory(folder)
+    // A folder can list its entries even when the user cannot open any of them.
+    await access(folder, constants.X_OK)
+    return await readdir(folder, { withFileTypes: true })
+  } catch (error) {
+    throw folderError(folder, error)
+  }
 }
 
 export async function regular(path: string) {
@@ -82,21 +110,26 @@ async function linkTarget(folder: string, path: string, runs?: string) {
 export async function list(folder: string, runs?: string, signal?: AbortSignal) {
   const folders = ['']
   const files: string[] = []
-  const links = new Map<string, string>()
+  const linkPaths: string[] = []
   // The list grows while it is read. With recursive, readdir can follow links in circles.
   for (const inside of folders) {
     signal?.throwIfAborted()
-    const parent = await directory(join(folder, inside))
-    for (const entry of await readdir(parent, { withFileTypes: true })) {
+    for (const entry of await entries(join(folder, inside))) {
       const path = join(inside, entry.name)
       const whole = join(folder, path)
       // Finder leaves this in the folders that somebody opens, also in a kept build.
       if (entry.name === '.DS_Store' || (runs && (metadata.has(entry.name) || whole === runs))) continue
       if (entry.isDirectory()) folders.push(path)
       else if (entry.isFile()) files.push(path)
-      else if (entry.isSymbolicLink()) links.set(path, await linkTarget(folder, whole, runs))
+      else if (entry.isSymbolicLink()) linkPaths.push(path)
       else throw new CannotBegin('Expected a file, folder or link at ' + whole)
     }
+  }
+  // An unreadable folder would otherwise make a link into it look unsafe.
+  const links = new Map<string, string>()
+  for (const path of linkPaths) {
+    signal?.throwIfAborted()
+    links.set(path, await linkTarget(folder, join(folder, path), runs))
   }
   return { folders, files, links }
 }
