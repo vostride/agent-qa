@@ -1,11 +1,23 @@
+import { lstatSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
+import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { dependencies, exactVersion, object, packageName, readJson, readManifest, readPackage, type Project } from './manifest.ts'
 
 type Entry = Record<string, unknown>
-type Lock = { lockfileVersion: 3; packages: Record<string, Entry> }
+export type Lock = { lockfileVersion: 3; packages: Record<string, Entry> }
 const file = '.vostride/package-lock.json'
 const sdk = '@vostride/sdk'
+
+// npm chose these versions. Keep every other field from the caller.
+export function pinVersions(manifest: Project['manifest'], names: string[], lock: Lock) {
+  for (const name of names) {
+    const version = lock.packages['node_modules/' + name]?.version
+    if (!exactVersion(version)) throw new Error('npm did not find an exact version of ' + name + '.')
+    if (manifest.devDependencies && Object.hasOwn(manifest.devDependencies, name)) manifest.devDependencies[name] = version
+    else (manifest.dependencies ??= {})[name] = version
+  }
+}
 
 function invalid(reason: string): never {
   throw new Error(`${file} ${reason}. Run pnpm extension update to write the lock again.`)
@@ -33,7 +45,7 @@ function checkArchive(entry: Entry, name: string, registries: Project['registrie
   delete entry.resolved
 }
 
-function requirement(name: string, spec: string) {
+export function requirement(name: string, spec: string) {
   const alias = /^npm:(@?[^@]+)(?:@(.*))?$/.exec(spec)
   const real = alias?.[1] ?? name
   const range = alias ? alias[2] ?? '*' : spec
@@ -58,14 +70,45 @@ function sameList(a: unknown = {}, b: unknown = {}) {
   return isDeepStrictEqual(a, b)
 }
 
+function required(entry: Entry) {
+  const { dependencies: list = {}, optionalDependencies: optional = {} } = entry
+  if (!dependencies(list) || !dependencies(optional)) return list
+  return Object.fromEntries(Object.entries(list).filter(([name]) => !Object.hasOwn(optional, name)))
+}
+
+function checkNeeds(name: string, source: Entry, target: Entry) {
+  if (!sameList(required(source), required(target))) invalid(`disagrees with the package.json of ${name} about dependencies`)
+  for (const key of ['optionalDependencies', 'peerDependencies']) {
+    if (!sameList(source[key], target[key])) invalid(`disagrees with the package.json of ${name} about ${key}`)
+  }
+}
+
 // npm update can keep a file link but drop what it needs when the ignored folder is missing.
 export function checkAdded(lock: Lock, name: string, source: Entry) {
   const target = lock.packages['added/' + name]
   if (!target || (source.name !== undefined && source.name !== name) || source.version !== target.version) {
     invalid(`disagrees with the package.json of ${name}`)
   }
-  for (const key of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
-    if (!sameList(source[key], target[key])) invalid(`disagrees with the package.json of ${name} about ${key}`)
+  checkNeeds(name, source, target)
+}
+
+// npm trusts the lock even when it gives another package the name of a dependency.
+export async function checkInstalled(folder: string, lock: Lock, signal: AbortSignal) {
+  for (const [path, entry] of Object.entries(lock.packages)) {
+    signal.throwIfAborted()
+    if (!path || entry.link) continue
+    const name = path.split('node_modules/').at(-1)!
+    const source = await readJson(folder, path + '/package.json')
+    if (!source && entry.optional === true && !lstatSync(join(folder, path), { throwIfNoEntry: false })) continue
+    if (path.startsWith('added/') && !path.includes('/node_modules/')) {
+      if (!source) invalid(`is missing ${path}`)
+      checkAdded(lock, path.slice(6), source)
+      continue
+    }
+    if (!source || source.name !== (entry.name ?? name) || source.version !== entry.version) {
+      invalid(`does not match the installed package ${name}`)
+    }
+    checkNeeds(name, source, entry)
   }
 }
 

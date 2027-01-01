@@ -34,7 +34,7 @@ export function dependencies(value: unknown): value is Fields {
   return object(value) && Object.entries(value).every(([name, source]) => packageName(name) && typeof source === 'string')
 }
 
-function inside(path: string) {
+export function inside(path: string) {
   return !/[\\\p{Cc}]/u.test(path) && path.split('/').every(part => part && part !== '.' && part !== '..' && part !== '.git')
 }
 
@@ -47,9 +47,21 @@ function address(text: string) {
   return url
 }
 
+export const commitId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
+
+// Read the repository, reference and folder the same way for a manifest and a new download.
+export function gitAddress(text: string) {
+  if (!address(text)) return
+  const match = /^https:\/\/([^/]+\/[^@]+?)(?:\.git)?(?:(?:\/tree\/|@)([^/]+)(?:\/(.+))?)?$/.exec(text.replace(/\/$/, ''))
+  if (!match) return
+  const [, repo, ref = '', folder = ''] = match
+  if ((ref && !/^[\w][\w.-]*$/.test(ref)) || (folder && !inside(folder))) return
+  return { repo: repo!, ref, folder }
+}
+
 function pinned(source: string) {
-  const url = address(source)
-  return url && /^\/.+\/tree\/(?:[a-f0-9]{40}|[a-f0-9]{64})(?:\/.+)?$/.test(url.pathname)
+  const git = gitAddress(source)
+  return git && commitId.test(git.ref) && source.includes('/tree/' + git.ref)
 }
 
 function registries(text: string) {
@@ -94,7 +106,7 @@ export async function readJson(folder: string, file: string) {
 
 const file = '.vostride/package.json'
 
-function checkManifest(value: Record<string, unknown>): asserts value is Manifest {
+export function checkManifest(value: Record<string, unknown>): asserts value is Manifest {
   const { dependencies: required = {}, devDependencies: dev = {}, added = {}, workspaces = [] } = value
   if (!dependencies(required) || !dependencies(dev) || !dependencies(added)) {
     throw new Error(`Use npm package names without “..” and string values in dependencies, devDependencies and added in ${file}.`)

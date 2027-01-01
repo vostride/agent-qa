@@ -13,7 +13,7 @@ pnpm install --frozen-lockfile
 pnpm test
 ```
 
-pnpm brings the right Node along. The first time, the tests download a browser and the images `node:24` and `node:26-slim`. They don't use your Claude account.
+pnpm brings the right Node along. The first time, the tests download a browser and the images `node:24`, `node:26` and `node:26-slim`. They don't use your Claude account.
 
 `test.only` and `describe.only` fail the run even outside CI. To run one file, use `pnpm vitest run packages/runner/src/report.test.ts`. Add `-t 'special spaces'` to select tests by name.
 

@@ -58,7 +58,7 @@ test('keeps local folders in the project and requires a full Git commit without 
   const commit = 'c'.repeat(40)
   for (const source of [
     './alias', './absent', './tools/../tools', './..', '/tools', '.\\tools', repo + 'main', repo + commit.slice(0, 12),
-    repo + commit + '/../../tools', repo + commit + '/%2e%2e/tools', repo + commit + '?copy=1',
+    repo + commit + '/../../tools', repo + commit + '/%2e%2e/tools', repo + commit + '?copy=1', repo + 'main/tree/' + commit,
     repo.replace('https://', 'https://user:private@') + commit,
   ]) {
     await app.put({ dependencies: { ink: 'file:added/ink' }, added: { ink: source } })

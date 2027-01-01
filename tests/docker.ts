@@ -4,5 +4,9 @@ import { checkDocker, findImage } from '../packages/runner/src/rooms/docker.ts'
 export default async function setup() {
   const { signal } = new AbortController()
   await checkDocker(signal)
-  await Promise.all(['node:24', 'node:26-slim'].map(image => findImage(image, signal, console.log)))
+  await Promise.all([
+    'node:24',
+    'node:26',
+    'node:26-slim',
+  ].map(image => findImage(image, signal, console.log)))
 }
