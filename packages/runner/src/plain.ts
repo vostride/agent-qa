@@ -3,6 +3,11 @@ import { stripVTControlCharacters } from 'node:util'
 // What an app prints could move the cursor or change the colours of the terminal
 export const plain = (text: string) => stripVTControlCharacters(text).replaceAll(/[\p{Cc}--[\t\n]]/gv, '')
 
+export const localPaths = [
+  /(?:file:\/\/|\/(?:Users|home|private|tmp|var)\/|\bruns\/\d+\/)[^\s"')]+/g,
+  /\/app\/[^\s"')]+:\d+(?::\d+)?/g,
+]
+
 const unicodeEscape = (character: string) => '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0')
 
 // Keep ordinary spaces and the joiners in words and emoji.

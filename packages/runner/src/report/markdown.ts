@@ -1,10 +1,9 @@
-import { plain, visibleSpaces } from '../plain.ts'
+import { localPaths, plain, visibleSpaces } from '../plain.ts'
 import type { Detail } from './evidence.ts'
 
 function clean(text: string, kind?: 'value') {
-  const local = plain(text).toWellFormed()
-    .replaceAll(/(?:file:\/\/|\/(?:Users|home|private|tmp|var)\/|\bruns\/\d+\/)[^\s"')]+/g, '[file]')
-    .replaceAll(/\/app\/[^\s"')]+:\d+(?::\d+)?/g, '[file]')
+  let local = plain(text).toWellFormed()
+  for (const pattern of localPaths) local = local.replaceAll(pattern, '[file]')
   // An escape before runs/ would hide the word boundary used to remove local paths.
   return (kind ? visibleSpaces(local) : local).replaceAll(/[\p{Bidi_Control}\p{Zl}\p{Zp}\t]/gu, ' ')
 }

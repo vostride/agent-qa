@@ -9,6 +9,7 @@ import {
 import { originalsFor, readingsFor } from '@vostride/protocol/measurements'
 import { releaseOrder, sameTab } from '@vostride/protocol/timing'
 import { isFormRefusal } from '@vostride/protocol/worker'
+import { localPaths } from '../plain.ts'
 import { range } from './extensions.ts'
 import { steps, taken, timings } from './steps.ts'
 
@@ -44,9 +45,9 @@ function expected(check: Check, countRows: boolean, reading: Reading, original?:
   return compare(check, reading, original).expected
 }
 
-// A person sees all spaces alike, and marks without a width not at all.
+// A mark can interrupt a word or take the place of a space.
 const hidden = /[\p{Bidi_Control}\u200b\ufeff]/gu
-const asSeen = (text: string) => text.replaceAll(hidden, '').replaceAll(/\s/g, ' ')
+const asSeen = (text: string, mark = '') => text.replaceAll(hidden, mark).replaceAll(/\s/g, ' ')
 
 // An exact comparison needs the whole value. Anything else can be the text of a whole page.
 function shown(value: string, check?: Check) {
@@ -55,12 +56,28 @@ function shown(value: string, check?: Check) {
   const words = check && 'says' in check ? JSON.stringify(check.says).slice(1, -1) : ''
   let at = value.indexOf(words)
   if (at < 0) {
-    // The words can be there with other spaces, which is the very difference to show. Each hidden one before them moves the place.
     at = asSeen(value).indexOf(asSeen(words))
-    for (const { index } of value.matchAll(hidden)) if (index <= at) at++
+    if (at < 0) at = asSeen(value, ' ').indexOf(asSeen(words, ' '))
+    else {
+      // Count the marks removed before the match to recover its position in the original.
+      for (const { index } of value.matchAll(hidden)) {
+        if (index > at) break
+        at++
+      }
+    }
   }
-  const from = Math.max(0, at - 100)
-  return (from ? '…' : '') + value.slice(from, from + length) + (from + length < value.length ? '…' : '')
+  let from = Math.max(0, at - 100)
+  let to = from + length
+  // Markdown can only recognize and hide a path if the excerpt keeps it whole.
+  for (const pattern of localPaths) {
+    for (const { index, 0: path } of value.matchAll(pattern)) {
+      if (index >= to) break
+      const end = index + path.length
+      if (index < from && from < end) from = end
+      if (to < end) to = index
+    }
+  }
+  return (from ? '…' : '') + value.slice(from, to) + (to < value.length ? '…' : '')
 }
 
 function actual(reading: Reading, check: Check | undefined, countRows: boolean) {

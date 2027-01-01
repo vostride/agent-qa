@@ -91,7 +91,7 @@ function fixed() {
 }
 
 // Bo asks an API that spreads its reply over many lines.
-function reply(check: { equals: Expected, inOrder?: boolean }, old: unknown, found: unknown, pointer?: string) {
+function reply(check: { equals: Expected, inOrder?: boolean } | { says: string }, old: unknown, found: unknown, pointer?: string) {
   const run = packing()
   const recording = run.recordings[0]!
   recording.steps = [{ as: 'Bo', do: 'request', method: 'GET', path: '/orders', result: 'order' }]
@@ -662,13 +662,24 @@ test('an excerpt shows the words where only their spaces differ', () => {
   run.earlier = 'runs/7'
   const item = run.cases[0]!
   delete item.missing
-  item.previous = { run: '7', answer: 'broken', actual: herbs.with(300, 'Dill\u00a0(1\u2009500 g)') }
+  item.previous = { run: '7', answer: 'broken', actual: herbs.with(300, 'Dill\u00a0(1\u2009500\u200fg)') }
   const saved = parseRun(JSON.stringify(run))
   for (const text of [render(saved), bugs(saved).found[0]!.bug.text]) {
     expect(text).toMatch(/Found +….+"He\\u200brb 199","Di\\u200bll \\u200f\(1\\u202f500\\u00a0g\)","He\\u200brb 201".+…\n/)
     expect(text).toMatch(/Old build +….+"Herb 199","Dill \(1 500 g\)","Herb 201".+…\n/)
-    expect(text).toMatch(/In run 7 it was ….+"Herb 299","Dill\\u00a0\(1\\u2009500 g\)","Herb 301".+…, now ….+"He\\u200brb 199","Di\\u200bll/)
+    expect(text).toMatch(/In run 7 it was ….+"Herb 299","Dill\\u00a0\(1\\u2009500\\u200fg\)","Herb 301".+…, now ….+"He\\u200brb 199","Di\\u200bll/)
   }
+})
+
+test('a Markdown excerpt hides local paths cut at either end', () => {
+  const before = 'In stock. '.repeat(40) + 'runs/7/files/private-list.csv ' + 'In stock. '.repeat(8)
+  const after = ' In stock.'.repeat(18) + ' /app/lib.js:14'
+  const { run, item } = reply({ says: 'Mint tea' }, before + 'Mint tea' + after, before + 'Mint\u00a0tea' + after, '/label')
+  delete item.missing
+  const saved = parseRun(JSON.stringify(run))
+  const text = bugs(saved).found[0]!.bug.text
+  expect(text).toContain('Mint\\u00a0tea')
+  expect(text).not.toMatch(/private-list\.csv|lib\.js/)
 })
 
 test('an interrupted sequence never suggests that an uncreated file was downloaded', () => {
