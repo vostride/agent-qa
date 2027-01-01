@@ -279,17 +279,21 @@ test('a click waits for an app that takes a second to react to the pointer', asy
   expect(sent).toEqual(['/reserve'])
 })
 
-test('a different heading, a different row, a replacement or a late cover prevents the click', async () => {
+test('a changed, unstable, ambiguous or covered button gets no click', async () => {
   const sent: string[] = []
   const pages = {
     heading: `document.querySelector('h1').textContent = 'Maple'`,
     row: `document.querySelector('span').textContent = 'West'`,
-    replaced: 'this.replaceWith(this.cloneNode(true))',
+    unstable: 'this.replaceWith(this.cloneNode(true))',
+    redirected: 'this.form.action = "/other"; this.removeAttribute("onpointerenter"); this.replaceWith(this.cloneNode(true))',
     duplicate: 'this.after(this.cloneNode(true))',
     overlay: 'document.querySelector("aside").hidden = false',
   }
   await using app = await site((path, response) => {
-    if (path === '/reserve') sent.push(path)
+    if (path === '/reserve' || path === '/other') {
+      sent.push(path)
+      return response.end('Reserved')
+    }
     const change = pages[path.slice(1) as keyof typeof pages]
     response.end(`<h1>Spruce</h1><h2>Circulation</h2>
       <ul><li><span>East</span><form action="/reserve">
@@ -307,6 +311,126 @@ test('a different heading, a different row, a replacement or a late cover preven
     if (name === 'overlay') expect(result.blockedBy).toContain('Closed today')
   }
   expect(sent).toEqual([])
+})
+
+test.each([1, 2])('a list redrawn on pointer move %i downloads just the selected file once', async move => {
+  const requests: string[] = []
+  await using app = await site((path, response) => {
+    if (path !== '/') {
+      requests.push(path)
+      return response.writeHead(200, { 'Content-Disposition': 'attachment; filename="copy.txt"' }).end(path)
+    }
+    response.end(`<table><tbody id="rows">
+      <tr><td>Birch<td><a href="/birch">Fetch</a>
+      <tr><td>Willow<td><a href="/willow">Fetch</a></table>
+      <script>
+        let moves = 0
+        document.onmousemove = () => { if (++moves === ${move}) rows.innerHTML = rows.innerHTML }
+      </script>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  await done(client, { as, do: 'click', role: 'link', name: 'Fetch', in: { record: 'Willow' } })
+  expect(requests).toEqual(['/willow'])
+})
+
+test('a replacement while waiting for another person still submits once after one signal', async () => {
+  const requests: string[] = []
+  await using app = await site((path, response) => {
+    if (path === '/') return response.end('<form action="/reserve" method="post"><button>Reserve</button></form>')
+    requests.push(path)
+    response.writeHead(409).end('Already taken')
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const page = await pageFor(client)
+  const acting = vi.fn(() => page.getByRole('button').evaluate(node => node.replaceWith(node.cloneNode(true))))
+  const observe = vi.fn()
+  const { result } = await done(client, { ...button, timing: { acting, observe } })
+  expect(acting).toHaveBeenCalledOnce()
+  expect(observe).toHaveBeenCalledOnce()
+  expect(requests).toEqual(['/reserve'])
+  expect(result).toMatchObject({ form: { button: 'Reserve', outcome: 'refused' } })
+})
+
+test.each(['button', 'window'])('once the %s receives a press, replacing the button cannot repeat it', async target => {
+  const requests: string[] = []
+  await using app = await site((path, response) => {
+    if (path === '/') return response.end(`<button>Reserve</button>
+      <script>
+        const button = document.querySelector('button')
+        ${target}.addEventListener('pointerdown', event => {
+          fetch('/reserve', { method: 'POST' })
+          event.target.replaceWith(event.target.cloneNode(true))
+        }, true)
+      </script>`)
+    requests.push(path)
+    response.end('Reserved')
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const { result } = await act(client, button)
+  expect(requests).toEqual(['/reserve'])
+  expect(result.outcome).not.toBe('not sent')
+})
+
+test.each(['pointerdown', 'click'])('a replacement on the last move sends one %s to a window listener', async event => {
+  const requests: string[] = []
+  await using app = await site((path, response) => {
+    if (path === '/') return response.end(`<button>Reserve</button>
+      <script>
+        let moves = 0
+        document.onmousemove = event => {
+          if (++moves === 2) event.target.replaceWith(event.target.cloneNode(true))
+        }
+        window.addEventListener('${event}', () => fetch('/reserve', { method: 'POST' }), true)
+      </script>`)
+    requests.push(path)
+    response.end('Reserved')
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  await done(client, button)
+  expect(requests).toEqual(['/reserve'])
+})
+
+test.each([
+  ['check', 'done', 'row.outerHTML = row.outerHTML'],
+  ['uncheck', 'done', 'row.outerHTML = row.outerHTML'],
+  ['check', 'not sent', "row.querySelector('span').textContent = 'Willow'"],
+  ['uncheck', 'not sent', "row.querySelector('span').textContent = 'Willow'"],
+] as const)('%s is %s after a list refresh on the last move', async (action, outcome, change) => {
+  await using app = await site((_path, response) => response.end(`
+    <ul><li><label><input type="checkbox" ${action === 'uncheck' ? 'checked' : ''}>Reserve</label> <span>Birch</span></li></ul>
+    <script>
+      let moves = 0
+      document.onmousemove = () => {
+        if (++moves !== 2) return
+        const row = document.querySelector('li')
+        ${change}
+      }
+    </script>`))
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const { result, view } = await act(client, { as, do: action, role: 'checkbox', name: 'Reserve' })
+  expect(result.outcome).toBe(outcome)
+  if (outcome === 'not sent') expect(result).toMatchObject({ because: expect.stringMatching(/changed/) })
+  expect(find(view!, 'checkbox', 'Reserve').checked).toBe(outcome === 'done' ? action === 'check' : action === 'uncheck')
+})
+
+test.each(['button.remove()', 'button.hidden = true'])('a button that disappears on the last move gets no click (%s)', async change => {
+  await using app = await site((_path, response) => response.end(`
+    <button onclick="document.body.append('Sent')">Reserve</button>
+    <script>
+      const button = document.querySelector('button')
+      let moves = 0
+      document.onmousemove = () => { if (++moves === 2) ${change} }
+    </script>`))
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const { result, view } = await act(client, button)
+  expect(view?.text).not.toContain('Sent')
+  expect(result.outcome).toBe('not sent')
 })
 
 test('an exact entry identifies a repeated action even when reading order differs from DOM order', async () => {
@@ -477,6 +601,9 @@ test.each([
   ['done', 'writes the absolute address of the same link', `link.href = link.href`],
   ['done', 'changes the page address without redirecting the link', `history.replaceState(null, '', '/latest')`],
   ['done', 'writes the same heading again', `heading.outerHTML = heading.outerHTML`],
+  ['done', 'replaces every row', `rows.innerHTML = rows.innerHTML`],
+  ['not sent', 'replaces the row and redirects another link', `rows.innerHTML = rows.innerHTML; item.href = '/items/3'`],
+  ['not sent', 'replaces the row and changes a field', `rows.innerHTML = rows.innerHTML; amount.value = '7'`],
   ['done', 'adds a row and puts the others in place again', `rows.prepend(document.createElement('tr')); rows.append(third, second)`],
   ['done', 'shows a message and renews a hidden token', `document.body.append('3 is ready'); token.value = 'new'`],
   ['not sent', 'changes the state', `state.textContent = 'withdrawn'`],
@@ -879,6 +1006,8 @@ test.each([
 })
 
 test.each([
+  ['<form action="/save"><button name="seat" value="birch">Reserve</button></form>',
+    "const button = document.querySelector('button'); button.value = 'willow'; button.replaceWith(button.cloneNode(true))"],
   ['<form id="order" action="/old"></form><button form="order">Reserve</button>', "order.setAttribute('action', '/new')"],
   ['<form id="order" action="/old"><input type="hidden" name="action" value="save"><button>Reserve</button></form>',
     "order.setAttribute('action', '/new')"],
@@ -893,7 +1022,7 @@ test.each([
     response.end(`${html}<script>
       let moves = 0
       document.onmousemove = () => {
-        if (++moves === 2) ${change}
+        if (++moves === 2) { ${change} }
       }
     </script>`)
   })

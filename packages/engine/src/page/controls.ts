@@ -22,9 +22,23 @@ export function saveScroll(element: Element) {
   }
 }
 
+// Register before the app's window listeners. Otherwise a press we stop after
+// a redraw can already have saved something by the time we try the replacement.
+export function interceptInput() {
+  if (document.defaultView !== top) return
+  const key = Symbol.for('vostride.input')
+  const { get } = Reflect
+  const check = (event: Event) => get(globalThis, key)?.(event)
+  for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+    globalThis.addEventListener(type, check, true)
+  }
+}
+
 // Even on a pinned element, the last pointer move can change what row it acts on.
 // Compare it from before the final reading until the first actual input reaches the page.
-export function guardBinding(element: Element, coveredBy: ReturnType<typeof obstruction>) {
+export function guardBinding(element: Element, { coveredBy, previous }: {
+  coveredBy: ReturnType<typeof obstruction>, previous?: { original?: string }
+}) {
   const root = element.getRootNode() as Document | ShadowRoot
   const roots = new Set([document, root])
 
@@ -69,6 +83,9 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
       element.matches(':disabled'),
       labels.map(label => label.textContent),
       form && (address(form, 'action') ?? location.href),
+      form?.getAttribute('method'),
+      (element instanceof HTMLButtonElement || element instanceof HTMLInputElement) &&
+        [element.name, element.type, element.value, element.getAttribute('formmethod')],
       texts.map(node => [
         node.checkVisibility({ visibilityProperty: true }),
         node instanceof HTMLElement ? node.innerText : node.textContent,
@@ -95,27 +112,33 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
     return [...roots].flatMap(node => [...node.querySelectorAll<HTMLInputElement>('input, select, textarea')])
       .map(field => ({ field, value: field.value, checked: field.checked }))
   }
-  const original = binding()
-  let page = location.href
-  let fields = fieldValues()
+  // Keep the first description in the page. A replacement can look identical in the
+  // accessibility tree but submit to a different address or carry different values.
+  let original = previous?.original ?? (element.isConnected ? binding() : undefined)
+  let page: string
+  let fields: ReturnType<typeof fieldValues>
   let written = false
-  let changed = false
   let used = false
-  const { promise, resolve } = Promise.withResolvers<string | undefined>()
+  const key = globalThis.Symbol.for('vostride.input')
+  const { get, set, deleteProperty } = globalThis.Reflect
+  type Block = 'detached' | 'changed' | { blockedBy: string }
+  let blocked: Block | undefined
+  const { promise, resolve } = Promise.withResolvers<Block | undefined>()
+  function block(reason: Block) {
+    blocked ??= reason
+    resolve(blocked)
+  }
   function checkCover() {
+    if (!element.isConnected) return block('detached')
+    if (!element.checkVisibility({ visibilityProperty: true }) || element.matches(':disabled')) return block('changed')
     const cover = coveredBy()
-    if (cover) {
-      changed = true
-      resolve(cover)
-    }
+    if (cover) block({ blockedBy: cover })
   }
   function check() {
     written = true
     checkCover()
   }
   const watcher = new MutationObserver(check)
-  for (const node of roots) watcher.observe(node, { childList: true, subtree: true, characterData: true, attributes: true })
-  const events = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']
   // Typing and choosing need no pointer.
   const entered = () => { used = true }
   function stop() {
@@ -123,11 +146,11 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
     watcher.disconnect()
     element.removeEventListener('input', entered)
     globalThis.removeEventListener('mousemove', moved)
-    for (const event of events) globalThis.removeEventListener(event, guard, true)
+    if (get(globalThis, key) === guard) deleteProperty(globalThis, key)
   }
   function stale() {
     if (watcher.takeRecords().length) check()
-    if (changed) return true
+    if (blocked) return true
     written ||= page !== location.href || fields.some(({ field, value, checked }) => field.value !== value || field.checked !== checked)
     if (!written) return false
     if (binding() !== original) return true
@@ -143,18 +166,30 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
   }
   function guard(event: Event) {
     if (!event.isTrusted) return
-    changed = stale()
-    if (!changed) {
+    if (!stale()) {
       used = true
       return stop()
     }
+    block('changed')
     event.preventDefault()
     event.stopImmediatePropagation()
   }
-  for (const event of events) globalThis.addEventListener(event, guard, true)
-  globalThis.addEventListener('mousemove', moved)
-  element.addEventListener('input', entered)
-  return { stale, stop, covered: promise, get changed() { return changed }, get used() { return used } }
+  function watch() {
+    if (!element.isConnected) return block('detached')
+    // Compare later writes to the row as it looks under the pointer.
+    original = binding()
+    if (previous?.original && previous.original !== original) return block('changed')
+    fields = fieldValues()
+    page = location.href
+    for (const node of roots) watcher.observe(node, { childList: true, subtree: true, characterData: true, attributes: true })
+    set(globalThis, key, guard)
+    globalThis.addEventListener('mousemove', moved)
+    element.addEventListener('input', entered)
+  }
+  return {
+    watch, stale, stop, stopped: promise,
+    get original() { return original }, get blocked() { return blocked }, get used() { return used },
+  }
 }
 
 export function obstruction(element: Element) {

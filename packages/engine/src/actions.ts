@@ -4,7 +4,7 @@ import { downloadStarted, type StepParams, type StepReply, type StepResult } fro
 import { errors, type Dialog, type Download, type ElementHandle, type Page, type Request } from 'playwright-core'
 import { isWrite } from './activity.ts'
 import { pageState, tabFor, type Look, type PageNode, type Person } from './context.ts'
-import { all, control, covered, unavailable } from './controls.ts'
+import { all, control, controlChanged, controlTimeout, refusal, unavailable, type Guard, type Previous } from './controls.ts'
 import { boxes } from './look.ts'
 import { afterTyping, privateFields } from './page/fields.ts'
 import { focused, scrollPage, scrollPosition, watchForm } from './page/input.ts'
@@ -165,7 +165,7 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
     signal.throwIfAborted()
     visit.start()
   }
-  async function execute(): Promise<StepReply> {
+  async function execute(input: AsyncDisposableStack, previous?: Previous): Promise<StepReply | { retry: Guard }> {
     if (step.do === 'open') {
       network = begin()
       if (timing) await startInput(network)
@@ -174,18 +174,20 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
       if (!timing) view = await person.look(step.tab, signal)
       return { outcome: 'done' }
     }
-    before = await person.look(step.tab)
+    before ??= await person.look(step.tab)
     if (step.do === 'scroll' && scrollBefore === step.y) {
       return { outcome: 'not sent', because: 'The page is already at that position.' }
     }
     const target = step.do === 'file' ? step.link : 'role' in step ? step : undefined
-    const binding = target && await control(person, step.tab, before, target, handles)
+    const binding = target && await control(person, step.tab, before, target, input, previous)
+    if (binding && 'retry' in binding) return binding
     if (binding && 'because' in binding) return { outcome: 'not sent', ...binding }
     if (binding?.option) optionKeys = [binding.option.label, binding.option.value]
-    const element = step.do === 'press' ? handles.use(await page.evaluateHandle(focused)) : binding?.element
-    network = begin()
+    const element = step.do === 'press' ? input.use(await page.evaluateHandle(focused)) : binding?.element
+    const starting = !network
+    network ??= begin()
     const form = step.do === 'click' || step.do === 'press'
-      ? await submission(tab, binding?.view ?? before, element!, handles, network) : undefined
+      ? await submission(tab, binding?.view ?? before, element!, input, network) : undefined
 
     if (step.do === 'back') {
       // Each tab starts on a blank page, which is not part of the app.
@@ -194,7 +196,7 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
       if (!earlier || earlier.url === 'about:blank') return { outcome: 'not sent', because: 'There is no earlier page in this tab.' }
     }
 
-    if (timing) await startInput(network)
+    if (timing && starting) await startInput(network)
     if (tab.visits() !== visits || seen.unexpected || seen.download) {
       return { outcome: 'not sent', because: 'The page changed before the action.' }
     }
@@ -209,21 +211,28 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
     const stopped = binding?.stopped
     // In a group only a reply that we hold may bring the control back, so don't wait for it until the end of the run.
     const limited = binding && network.timeout === 0
+    let failure: unknown
     try {
-      await send(page, stopped ? AbortSignal.any([signal, stopped]) : signal, limited ? 5000 : network.timeout, step, element, binding?.option)
+      await send(page, stopped ? AbortSignal.any([signal, stopped]) : signal, limited ? controlTimeout : network.timeout, step, element, binding?.option)
     } catch (error) {
-      if (!stopped?.aborted) {
-        if (!limited) throw error
-        if (await ifPresent(binding.used()) === false) return { outcome: 'not sent', because: 'The control could not be reached.' }
-        // An input that has arrived can still wait for the next page or keep this one busy.
-        if (!(error instanceof errors.TimeoutError)) throw error
+      failure = error
+    }
+    const guard = binding?.guard
+    // A prevented check throws because the box stayed as it was. The guard also knows
+    // whether the page replaced the control before any input reached it.
+    if (guard) {
+      const block = await ifPresent(guard.evaluate(state => state.blocked)) ?? stopped?.reason
+      if (block) {
+        const problem = refusal(block, guard)
+        if ('retry' in problem) return problem
+        return { outcome: 'not sent', ...problem }
       }
     }
-    if (stopped?.aborted) return { outcome: 'not sent', ...covered(stopped.reason) }
-    const guard = binding?.guard
-    // Read the guard's decision. The action itself can already have changed the row.
-    if (guard && await ifPresent(guard.evaluate(state => state.changed))) {
-      return { outcome: 'not sent', because: 'The control or its record changed before the action.' }
+    if (failure) {
+      if (!limited) throw failure
+      if (await ifPresent(binding.used()) === false) return { outcome: 'not sent', because: 'The control could not be reached.' }
+      // An input that has arrived can still wait for the next page or keep this one busy.
+      if (!(failure instanceof errors.TimeoutError)) throw failure
     }
     await network.settle()
     if (network.unconfirmed()) return { outcome: 'unknown', because: unanswered }
@@ -252,7 +261,25 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
 
   let result: StepReply
   try {
-    result = await execute()
+    let limit: AbortSignal | undefined
+    let previous: Previous | undefined
+    for (;;) {
+      await using input = new AsyncDisposableStack()
+      const attempt = await execute(input, previous)
+      if (!('retry' in attempt)) {
+        result = attempt
+        break
+      }
+      sent = false
+      limit ??= AbortSignal.timeout(controlTimeout)
+      if (limit.aborted || signal.aborted || tab.visits() !== visits || seen.unexpected || seen.download) {
+        result = { outcome: 'not sent', ...controlChanged }
+        break
+      }
+      // Release the detached rows and their listeners. Only the original comparison
+      // stays in the page, including any field values that must never leave it.
+      previous = handles.use(await attempt.retry.evaluateHandle(state => ({ original: state.original })))
+    }
   } catch (error) {
     if (waiting) throw error
     tab.signal.throwIfAborted()

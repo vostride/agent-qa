@@ -11,6 +11,10 @@ export { all }
 type Action = Extract<Step, { role: string }>
 type Role = Parameters<Page['getByRole']>[0]
 type ElementRef = ElementHandle<Element>
+export type Guard = JSHandle<ReturnType<typeof guardBinding>>
+export type Previous = JSHandle<{ original?: string }>
+export const controlTimeout = 5000
+export const controlChanged = { because: 'The control or its record changed before the action.' }
 
 // Adapted from agent-qa 0.3.16's strict-match and binding checks.
 function same(a: PageNode, b: PageNode) {
@@ -51,23 +55,6 @@ export async function unavailable(page: Page, view: Look, target: Action, handle
   return !!choice.offered || !!choice.disabled
 }
 
-// An update elsewhere can move the control between a reading and the search for it. Then read again.
-async function locate(person: Person, tab: string | undefined, view: Look, target: Action | PageNode, handles: AsyncDisposableStack) {
-  const { page } = await tabFor(person, tab)
-  const limit = AbortSignal.timeout(700)
-  let first: PageNode | undefined
-  for (;;) {
-    const found = select(view, target)
-    if ('because' in found || found.length !== 1) return { view, found }
-    const node = found[0]!
-    if (first && !same(first, node)) return { view, found }
-    const element = await pin(page, node, handles)
-    if (element || limit.aborted) return { view, found, element }
-    first ??= node
-    view = await person.look(tab)
-  }
-}
-
 function already(node: PageNode, step: Action | PageNode) {
   if (!('do' in step)) return
   if (step.do === 'type' && node.value === step.text) return 'The field already has that value.'
@@ -75,18 +62,23 @@ function already(node: PageNode, step: Action | PageNode) {
   if (step.do === 'uncheck' && node.checked === false) return 'The control is already unchecked.'
 }
 
-export function covered(blockedBy: string) {
+function covered(blockedBy: string) {
   return { because: 'The control is covered by ' + blockedBy + '.', blockedBy }
 }
 
+export function refusal(block: NonNullable<ReturnType<typeof guardBinding>['blocked']>, guard: Guard) {
+  if (block === 'detached') return { retry: guard }
+  return block === 'changed' ? controlChanged : covered(block.blockedBy)
+}
+
 async function reachable(element: ElementRef, cover: JSHandle<ReturnType<typeof obstruction>>, signal: AbortSignal, trial: boolean) {
-  if (!(await element.isEnabled())) return { because: 'The control is disabled.' }
-  const blockedBy = await cover.evaluate(read => read())
-  if (blockedBy) return covered(blockedBy)
   try {
+    if (!(await element.isEnabled())) return { because: 'The control is disabled.' }
+    const blockedBy = await cover.evaluate(read => read())
+    if (blockedBy) return covered(blockedBy)
     // Even a trial click moves the pointer and can fire the app's hover handlers.
-    if (trial) await element.scrollIntoViewIfNeeded({ timeout: 5000, signal })
-    else await element.hover({ timeout: 5000, signal })
+    if (trial) await element.scrollIntoViewIfNeeded({ timeout: controlTimeout, signal })
+    else await element.hover({ timeout: controlTimeout, signal })
   } catch {
     signal.throwIfAborted()
     const blockedBy = await cover.evaluate(read => read())
@@ -119,8 +111,8 @@ export async function clickable(person: Person, node: PageNode, tab?: string) {
 }
 
 export async function control(person: Person, tab: string | undefined, before: Look, target: Action | PageNode,
-  handles: AsyncDisposableStack) {
-  const { found, element } = await locate(person, tab, before, target, handles)
+  handles: AsyncDisposableStack, previous?: Previous) {
+  const found = select(before, target)
   if ('because' in found) return { because: found.because }
   const what = target.role + ' “' + target.name + '”'
   if (!found.length) return { because: 'There is no matching ' + what + '.' }
@@ -128,15 +120,39 @@ export async function control(person: Person, tab: string | undefined, before: L
   const node = found[0]!
   const reason = already(node, target)
   if (reason) return { because: reason }
-  const changed = { because: 'The control or its record changed before the action.' }
-  if (!element) return changed
-  const { signal } = await tabFor(person, tab)
+  const { page, signal } = await tabFor(person, tab)
+  // Both a moved control and a replacement need a fresh, unique match to the first reading.
+  async function locate(view: Look) {
+    const limit = AbortSignal.timeout(700)
+    for (;;) {
+      const matches = view === before ? found : select(view, target)
+      if (view.path !== before.path || 'because' in matches || matches.length !== 1 || !same(node, matches[0]!)) return
+      const element = await pin(page, matches[0]!, handles)
+      if (element) return { view, element, match: matches[0]! }
+      if (limit.aborted) return
+      view = await person.look(tab)
+    }
+  }
+  const first = await locate(previous ? await person.look(tab) : before)
+  if (!first) return controlChanged
+  const { element } = first
   const cover = handles.use(await element.evaluateHandle(obstruction))
-  const problem = await reachable(element, cover, signal, false)
-  if (problem) return problem
+  const guard = handles.use(await element.evaluateHandle(guardBinding, { coveredBy: cover, previous }))
+  // If the pointer is still on the replacement, moving it again can cause another refresh.
+  if (!previous || !await element.evaluate(node => node.matches(':hover'))) {
+    const problem = await reachable(element, cover, signal, false)
+    if (problem) {
+      if ('blockedBy' in problem || await element.evaluate(node => node.isConnected)) return problem
+      return { retry: guard }
+    }
+  }
 
   // Scrolling and hovering can reveal a cover, change a heading or put another row in this one's place.
-  const guard = handles.use(await element.evaluateHandle(guardBinding, cover))
+  const blocked = await guard.evaluate(state => {
+    state.watch()
+    return state.blocked
+  })
+  if (blocked) return refusal(blocked, guard)
   handles.defer(async () => {
     try {
       await guard.evaluate(state => state.stop())
@@ -144,19 +160,24 @@ export async function control(person: Person, tab: string | undefined, before: L
       // Navigation already removed the listener.
     }
   })
-  const { view, found: fresh, element: current } = await locate(person, tab, await person.look(tab), target, handles)
-  if (before.path !== view.path || 'because' in fresh || fresh.length !== 1 || !same(node, fresh[0]!)) return changed
-  if (!current || !(await current.evaluate((now, first) => now === first && now.isConnected, element))) return changed
+  const current = await locate(await person.look(tab))
+  if (!current) return controlChanged
+  const { view, match: fresh } = current
+  const block = await guard.evaluate((state, { first, now }) =>
+    state.blocked ?? (first !== now ? 'changed' : undefined), { first: element, now: current.element })
+  if (block) return refusal(block, guard)
   const blockedBy = await cover.evaluate(read => read())
   if (blockedBy) return covered(blockedBy)
-  const achieved = already(fresh[0]!, target)
+  const achieved = already(fresh, target)
   if (achieved) return { because: achieved }
-  if (fresh[0]!.disabled) return { because: 'The control is disabled.' }
+  if (fresh.disabled) return { because: 'The control is disabled.' }
   if (await guard.evaluate(state => state.stale())) {
     // Perhaps the row has only moved away from the pointer, and an icon that needs it is gone. Point at it again.
     const lost = await reachable(element, cover, signal, false)
+    const block = await guard.evaluate(state => state.blocked)
+    if (block) return refusal(block, guard)
     if (lost) return lost
-    if (await guard.evaluate(state => state.stale())) return changed
+    if (await guard.evaluate(state => state.stale())) return controlChanged
   }
   const used = () => guard.evaluate(state => state.used)
   if ('do' in target) {
@@ -171,16 +192,16 @@ export async function control(person: Person, tab: string | undefined, before: L
     if (target.do === 'type') {
       if (!(await element.isEditable())) return { because: 'The field is not editable.' }
       // A private field has no readable value, even when empty. Check both snapshots in case the type changed.
-      return { element, used, visibleInput: node.value !== undefined && fresh[0]!.value !== undefined }
+      return { element, used, visibleInput: node.value !== undefined && fresh.value !== undefined }
     }
     if ((target.do === 'check' || target.do === 'uncheck') && node.checked === undefined) {
       return { because: 'The control cannot be checked.' }
     }
   }
-  // Playwright waits for a cover to disappear and then tries clicking again. Stop at the first cover.
+  // Playwright waits for a hidden or covered control to return. Stop at the first refusal.
   const stopped = new AbortController()
-  void guard.evaluate(state => state.covered).then(name => {
-    if (name) stopped.abort(name)
+  void guard.evaluate(state => state.stopped).then(reason => {
+    if (reason && reason !== 'detached') stopped.abort(reason)
   }, () => {}) // A navigation removes the observer.
   return { element, used, guard, view, stopped: stopped.signal }
 }

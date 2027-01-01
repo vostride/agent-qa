@@ -4,7 +4,7 @@ import { AppPath, FormFields, type Step } from '@vostride/protocol/cases'
 import { chromium, type Browser, type BrowserContext, type Request as BrowserRequest } from 'playwright-core'
 import { activity, isWrite, type Exchange } from './activity.ts'
 import { readPage } from './look.ts'
-import { saveScroll } from './page/controls.ts'
+import { interceptInput, saveScroll } from './page/controls.ts'
 import { privateFields, readFields } from './page/fields.ts'
 import { focused } from './page/input.ts'
 import { fontsLoading } from './page/settled.ts'
@@ -360,6 +360,7 @@ export async function person(browser: Browser, { address, proxy, signIn, javaScr
   try {
     signal.throwIfAborted()
     context.setDefaultTimeout(15_000)
+    if (javaScript) await context.addInitScript(interceptInput)
     if (signIn !== undefined) {
       const status = await navigate(signIn, 'main')
       if (status === undefined || status >= 400) throw new Error('Sign-in failed with HTTP status ' + status)
