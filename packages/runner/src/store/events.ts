@@ -131,8 +131,10 @@ export function journal(folder: string, environment: Record<string, string>) {
   return async (fact: Fact) => {
     const event: Event = { ...fact, version: 1, sequence: sequence + 1 }
     clean(event, environment)
+    // readLines treats these separators as line breaks even inside JSON strings.
+    const line = JSON.stringify(Event.parse(event)).replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029')
     await using log = await open(join(folder, 'events.jsonl'), constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW)
-    await log.writeFile(JSON.stringify(Event.parse(event)) + '\n')
+    await log.writeFile(line + '\n')
     sequence++
   }
 }

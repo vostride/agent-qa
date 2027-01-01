@@ -235,6 +235,26 @@ test('the log is ordered while live and only the first finish publishes, includi
   await expect(run.add({ kind: 'gap', gap })).rejects.toThrow(/finished/)
 })
 
+test('Unicode line and paragraph separators stay in one reading through a repair', async () => {
+  await using made = await builds()
+  const run = await startRun(made.path, input, made, never)
+  const saved = result(run)
+  const attempt = { id: 'list', purpose: 'look' as const }
+  const reading = {
+    id: 'titles', attempt, build: 'after' as const, person: 'visitor', place: '/notes', record: '', field: ['title'],
+    state: 'read' as const, value: JSON.stringify(['One\u2028two\u2029three', '\\u2028 and \\u2029', '\u2029\u2028\r\n']),
+  }
+  saved.attempts.push({ ...attempt, build: 'after', steps: [], readings: [reading.id] })
+  saved.readings.push(reading)
+  await run.add({ kind: 'reading', reading })
+  expect(await events(run.folder)).toMatchObject([{ kind: 'reading', reading }])
+  await run.finish(saved)
+  expect((await loadRun(run.folder)).readings).toEqual([reading])
+  const fix = JSON.stringify({ ...asked, earlier: 'runs/1' })
+  const repair = await startRun(made.path, fix, { ...made, earlier: run.folder }, never)
+  expect(repair.earlier?.readings).toEqual([reading])
+})
+
 test('a repair carries its failing build through a later interruption without opening the originals', async () => {
   await using made = await builds()
   await writeFile(join(made.after, 'server.mjs'), 'first revision')
@@ -326,7 +346,7 @@ test('a changed, missing or redirected piece of evidence names the material to r
   await expect(loadRun(run.folder)).rejects.toThrow(/files/)
 })
 
-test('a changed recipe, an edited reference and a missing event are rejected by name', async () => {
+test('a changed recipe, an edited reference and a damaged event log are rejected by name', async () => {
   await using made = await builds()
   const run = await startRun(made.path, input, made, never)
   const saved = result(run)
@@ -340,9 +360,12 @@ test('a changed recipe, an edited reference and a missing event are rejected by 
   await writeFile(record, JSON.stringify({ ...complete, files: [{ path: 'files/unknown/page.png', hash: 'a'.repeat(64) }] }))
   await expect(loadRun(run.folder)).rejects.toThrow(/run\.json.*files/s)
   await writeFile(record, JSON.stringify(complete))
-  const log = await events(run.folder)
-  await writeFile(join(run.folder, 'events.jsonl'), JSON.stringify(log.at(-1)) + '\n')
-  await expect(loadRun(run.folder)).rejects.toThrow(/events\.jsonl/)
+  const journal = join(run.folder, 'events.jsonl')
+  const log = await readFile(journal, 'utf8')
+  for (const damaged of [log.slice(log.indexOf('\n') + 1), log.slice(0, -2), log + log]) {
+    await writeFile(journal, damaged)
+    await expect(loadRun(run.folder)).rejects.toThrow(/events\.jsonl/)
+  }
 })
 
 test('a repair uses the saved original when pnpm rewrites its install records', async () => {
