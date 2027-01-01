@@ -682,6 +682,27 @@ test('a Markdown excerpt hides local paths cut at either end', () => {
   expect(text).not.toMatch(/private-list\.csv|lib\.js/)
 })
 
+test('an excerpt shows words inside a local path, and Markdown hides the path', () => {
+  const labels = Array.from({ length: 40 }, (_, i) => `/var/bo/labels/box-${i}.pdf`)
+  const nested = '/var/bo/' + 'labels/'.repeat(20)
+  for (const [old, found] of [
+    [labels.join('\n'), labels.with(20, '/var/bo/labels/box\u200b-20.pdf').join('\n')],
+    [nested + 'box-20.pdf' + ' Ready.'.repeat(40), nested + 'box\u200b-20.pdf' + ' Ready.'.repeat(40)],
+    ['/var/bo/box-20.pdf/' + 'labels/'.repeat(50), '/var/bo/box\u200b-20.pdf/' + 'labels/'.repeat(50)],
+  ]) {
+    const { run, item } = reply({ says: 'box-20.pdf' }, old, found, '/label')
+    delete item.missing
+    const saved = parseRun(JSON.stringify(run))
+    const output = render(saved)
+    expect(output).toMatch(/Found +.+box\\u200b-20\.pdf/)
+    expect(output).toMatch(/Old build +.+box-20\.pdf/)
+    expect(output.split('\n').every(line => line.length < 500)).toBe(true)
+    const text = bugs(saved).found[0]!.bug.text
+    expect(text).toMatch(/Found +.*\[file\]/)
+    expect(text).not.toMatch(/\bbo\b|labels/)
+  }
+})
+
 test('an interrupted sequence never suggests that an uncreated file was downloaded', () => {
   const run = packing()
   run.answer = 'could not check'

@@ -68,13 +68,14 @@ function shown(value: string, check?: Check) {
   }
   let from = Math.max(0, at - 100)
   let to = from + length
-  // Markdown can only recognize and hide a path if the excerpt keeps it whole.
+  // Markdown can only recognize and hide a path if the excerpt keeps it whole. A line break ends a path, and JSON writes it as two characters.
+  const lines = value.replaceAll(/\\[nrt]/g, '  ')
   for (const pattern of localPaths) {
-    for (const { index, 0: path } of value.matchAll(pattern)) {
+    for (const { index, 0: path } of lines.matchAll(pattern)) {
       if (index >= to) break
       const end = index + path.length
-      if (index < from && from < end) from = end
-      if (to < end) to = index
+      if (index < from && from < end) from = index
+      if (to < end) to = end
     }
   }
   return (from ? '…' : '') + value.slice(from, to) + (to < value.length ? '…' : '')
