@@ -88,7 +88,7 @@ export async function verify({ file, root, clock, say }: { file: string; root: s
       })
     }
     return decide({
-      ...saved, cases: [...saved.cases, ...pending], startup, stop, gaps, reported,
+      ...saved, builds: run.builds, cases: [...saved.cases, ...pending], startup, stop, gaps, reported,
       introduced: scans.introduced, accessibility: asked.accessibility,
       // A search ends without a single promise only if it found that the change reaches nobody.
       irrelevant: saved.listFinished && !saved.expectations.length,

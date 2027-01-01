@@ -14,6 +14,10 @@ import { visits, type VisitOptions } from './visits.ts'
 
 const together = 'at the same moment'
 const done = { outcome: 'done' } as const
+const builds = {
+  before: { folder: 'builds/before', hash: 'a'.repeat(64) },
+  after: { folder: 'builds/after', hash: 'b'.repeat(64) },
+} as const
 const signal = new AbortController().signal
 afterEach(() => vi.unstubAllEnvs())
 const missed = { details: 'The page was cached.', remedy: 'Try a fresh visit.' }
@@ -81,7 +85,7 @@ async function challenge(recording = coupon, timing: Timing = 'reverse', entry =
   const item: Case = {
     expectation: entry.id, check: check.id, answer: 'broken', title: recording.ifBroken, old: false, failed: 2, tried: 5,
     restsOn: [repeat.readings[0]!, after[1]!.readings[0]!], before: before.map(t => t.readings[0]!),
-    failing: { folder: 'builds/after', hash: 'b'.repeat(64) },
+    failing: builds.after,
   }
   const question = async (itemToCheck: Case = item) => {
     const job = Job.parse(await jobs.challenge({ expectation: entry, recording, item: itemToCheck }, 180))
@@ -433,7 +437,7 @@ test('a reply about the setup can be read as soon as it arrives', async () => {
 test('a timed challenge reaches a fresh reader with enough turns for five complete visits', async () => {
   const { job, repeat, observe, submit, saved, item, visit } = await challenge()
   const verdict = () => decide({
-    ...saved, cases: [item], accessibility: 'warning', introduced: [], omissions: [], listFinished: false, lastLook: false,
+    ...saved, builds, cases: [item], accessibility: 'warning', introduced: [], omissions: [], listFinished: false, lastLook: false,
   })
   expect(verdict().answer).toBe('could not check')
   saved.validations = [await submit({ word: 'unsure', old: false, because: 'Only one member was available.' })]

@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { crashId } from '@vostride/protocol/cases'
 import {
   parseRun, Progress, type Case, type Failure, type Gap, type Reading, type Run, type SavedExpectation, type SecondLook,
 } from '@vostride/protocol/facts'
@@ -20,7 +21,7 @@ const previousCrash = { run: '7', answer: 'broken', failing: 'd'.repeat(64), cra
 
 function empty(): Facts {
   return {
-    expectations: [], recordings: [], cases: [], attempts: [], readings: [], decisions: [], gaps: [], omissions: [],
+    builds, expectations: [], recordings: [], cases: [], attempts: [], readings: [], decisions: [], gaps: [], omissions: [],
     accessibility: 'warning', introduced: [], startup: { answer: 'works' }, listFinished: true, lastLook: true,
     coverage: { diffRead: true, irrelevant: false, gaps: [], covered: [] },
   }
@@ -100,6 +101,73 @@ test('an offline background request is reported once, separate from the complete
     answer: 'could not check', cases: [{ answer: 'works' }], oldBugs: [],
     gaps: [{ reason: 'needs internet', details: expect.stringContaining('at /map ') }],
   })
+})
+
+// Both pages ask for the map, and the first one is open in two tabs.
+function withTraffic() {
+  const f = checked('broken')
+  f.recordings[0]!.steps.push({ as: 'visitor', do: 'open', path: '/parcels' })
+  for (const trace of f.attempts) {
+    const error = {
+      kind: 'response', step: 1, place: '/map', status: 500, background: { noRoute: false }, details: 'Unavailable.',
+    } as const
+    trace.steps.push({ number: 2, result: { outcome: 'done' } })
+    trace.failures = [
+      { ...error, id: 'map-' + trace.id }, { ...error, id: 'other-tab-' + trace.id }, { ...error, id: 'parcels-' + trace.id, step: 2 },
+    ]
+  }
+  return f
+}
+
+test.each(['works', 'broken'] as const)('an old background error is separate when the new promise %s', answer => {
+  const f = withTraffic()
+  if (answer === 'works') for (const r of f.readings) if (r.state === 'read') r.value = '"Tuesday"'
+  f.cases = assess({ expectation: f.expectations[0]!, recording: f.recordings[0]! }, f).cases
+  const run = saved(f)
+  expect(run).toMatchObject({
+    answer, gaps: [], cases: [{ ...subject, answer, old: false, restsOn: ['read-date1', 'read-date3'] }],
+    oldBugs: [{
+      title: '/map answered with status 500', old: true, failed: 2, tried: 2,
+      restsOn: ['map-date1', 'map-date3'], before: ['map-date2', 'map-date4'],
+    }],
+  })
+})
+
+test.each(['correct', 'wrong', 'repaired'])('a confirmed background failure returns on both builds beside a %s date', date => {
+  const f = withTraffic()
+  const expectation = { ...f.expectations[0]!, basis: 'existing' as const, sources: [original] }
+  f.expectations = [expectation]
+  if (date !== 'wrong') for (const r of f.readings) if (r.state === 'read') r.value = '"Tuesday"'
+  const crash = { ...previousCrash, failed: 2, tried: 2, crashTitle: '/map answered with status 500' }
+  const previous = new Map<string, NonNullable<Case['previous']>>()
+  if (date === 'repaired') {
+    previous.set(crashId(subject.check, crash.crashTitle), { ...crash, check: subject.check })
+    previous.set(subject.check, { run: '7', answer: 'broken', failing: crash.failing, failed: 2, tried: 2, actual: null })
+  } else previous.set(subject.check, crash)
+  f.cases = assess({ expectation, recording: f.recordings[0]!, previous }, f).cases
+  // A replay gives an error beside a wrong value its own history.
+  for (const item of f.cases) if (!item.check) item.previous = { ...crash, check: subject.check }
+  const run = saved(f)
+  expect(run.answer).toBe('broken')
+  expect(run.oldBugs).toEqual([])
+  expect(run.cases).toContainEqual(expect.objectContaining({
+    answer: 'broken', title: crash.crashTitle, failed: 2, tried: 2, restsOn: ['map-date1', 'map-date3'],
+    old: true, before: ['map-date2', 'map-date4'],
+  }))
+  if (date !== 'correct') expect(run.cases).toContainEqual(expect.objectContaining({
+    check: subject.check, answer: date === 'wrong' ? 'broken' : 'works', restsOn: ['read-date1', 'read-date3'],
+  }))
+})
+
+test('reading only another field cannot add a trial to an old background error', () => {
+  const f = withTraffic()
+  const recording = f.recordings[0]!
+  recording.readings.city = { as: 'visitor', result: 'reply', field: 'body', pointer: '/city' }
+  recording.checks.push({ id: 'address', reading: 'city', equals: 'Oslo' })
+  const attempt = { id: 'date5', purpose: 'again' } as const
+  f.attempts.push({ ...f.attempts[0]!, ...attempt, failures: [], readings: ['city5'] })
+  f.readings.push({ ...f.readings[0]!, attempt, id: 'city5', check: 'address', field: ['city'], state: 'read', value: '"Oslo"' })
+  expect(saved(f).oldBugs).toMatchObject([{ failed: 2, tried: 2 }])
 })
 
 test.each([

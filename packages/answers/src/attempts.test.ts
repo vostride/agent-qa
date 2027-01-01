@@ -515,18 +515,88 @@ test('a complete control cannot prove another check with a column or entry missi
   }
 })
 
-test.each(alternatives)('a background error on both builds can come earlier %s', (kind, control) => {
-  const background = { kind: 'response', background: { noRoute: true }, place: '/map?at=…', status: 502, details: 'Unavailable.' } as const
+const backgroundControls = alternatives.flatMap(([kind, control]) => [true, false].map(noRoute => ({ kind, control, noRoute })))
+test.each(backgroundControls)('a shared background error may come earlier $kind (offline $noRoute)', ({ kind, control, noRoute }) => {
+  const background = { kind: 'response', background: { noRoute }, place: '/map?at=…', status: 502, details: 'Unavailable.' } as const
   const map = (time: number) => page({ kind: 'response', path: '/map?at=' + time, status: 502 })
   const { play, result, run } = example({ control })
-  play('o1', 'before', ['sent'], { failures: [{ ...background, id: 'old', step: 2 }] })
-  play('n1', 'first', ['sent'], { failures: [{ ...background, id: 'new', step: 2 }] })
-  run.readings.at(-1)!.after = map(1798700000123)
+  for (const i of noRoute ? [1] : [1, 2]) {
+    play('o' + i, 'before', ['sent'], { failures: [{ ...background, id: 'old' + i, step: 2 }] })
+    play('n' + i, i === 1 ? 'first' : 'again', ['sent'], { failures: [{ ...background, id: 'new' + i, step: 2 }] })
+    run.readings.at(-1)!.after = map(1798700000123)
+  }
   const skipped = play('skipped', kind, [kind === omit ? nowhere : 'ready'], { failures: [{ ...background, id: 'skipped', step: 1 }] })
   run.readings.at(-1)!.after = map(1798700009456)
   expect(result().cases).toMatchObject([{ answer: 'works', control: kind }])
   skipped.failures!.push({ ...background, id: 'other', place: '/prices', step: 1 })
   expect(result().cases).toMatchObject([{ answer: 'could not check' }])
+})
+
+const traffic = (id: string) => ({
+  id, kind: 'response', background: { noRoute: false }, place: '/traffic', status: 500, step: 1, details: 'Unavailable.',
+} as const)
+
+test('a previous background error does not hide a changed value or prove a missing value', () => {
+  const { play, result, run } = example({ checks: [label, count] })
+  for (const i of [1, 2]) {
+    play('o' + i, 'before', ['sent', '6'], { failures: [traffic('old' + i)] })
+    play('n' + i, i === 1 ? 'first' : 'again', ['held', nowhere], { failures: [traffic('new' + i)] })
+    run.readings.at(-1)!.after = page({ kind: 'response', path: '/traffic', status: 500 })
+    if (i === 1) expect(result().next).toEqual([again, before])
+  }
+  expect(result().cases).toMatchObject([
+    { answer: 'broken', old: false, restsOn: ['n1-label', 'n2-label'], before: ['o1-label', 'o2-label'] },
+    { answer: 'could not check', reason: 'cannot be read' },
+  ])
+  // Removing the failed request cannot hide that the value changed either.
+  for (const trace of run.attempts) if (trace.build === 'after') delete trace.failures
+  expect(result().cases[0]).toMatchObject({ answer: 'broken', old: false })
+})
+
+test.each([
+  { place: '/traffic?road=1' }, { status: 503 }, { step: 2 }, { background: undefined },
+])('a different response on the same page is still new (%j)', change => {
+  const { play, result } = example()
+  for (const i of [1, 2]) {
+    play('o' + i, 'before', ['sent'], { failures: [traffic('old' + i)] })
+    play('n' + i, i === 1 ? 'first' : 'again', ['sent'], { failures: [{ ...traffic('new' + i), ...change }] })
+  }
+  expect(result().cases).toMatchObject([{
+    answer: 'broken', old: false, restsOn: ['new1', 'new2'], before: ['o1-label', 'o2-label'],
+  }])
+})
+
+const confirmedTraffic = {
+  run: '2', answer: 'broken', failing: hash, crash: true, crashTitle: '/traffic answered with status 500', failed: 2, tried: 2,
+} as const
+
+test.each([
+  [true, false], [true, true], [false, false],
+])('a saved build can reproduce a wrong value beside a background error (also on repair %s, confirmed earlier %s)', (remains, confirmed) => {
+  const { previous, play, result } = example()
+  previous.set('label', { run: '2', answer: 'broken', failing: hash, failed: 2, tried: 5 })
+  if (confirmed) previous.set(crashId('label', confirmedTraffic.crashTitle), { ...confirmedTraffic, check: 'label' })
+  for (const i of remains ? [1, 2] : [1]) {
+    play('o' + i, 'before', ['sent'], { failures: [traffic('old' + i)] })
+    play('n' + i, i === 1 ? 'first' : 'again', ['sent'], { failures: remains ? [traffic('new' + i)] : [] })
+  }
+  expect(result().next).toEqual(Array.from({ length: 5 }, () => snapshot))
+  for (const i of [1, 2, 3, 4, 5]) play('then' + i, saved, ['held'], { failures: [traffic('saved' + i)] })
+  const error = { answer: 'broken', old: true, restsOn: ['new1', 'new2'], before: ['old1', 'old2'] }
+  expect(result().cases).toMatchObject([{ answer: 'works', control: saved }, ...confirmed ? [error] : []])
+})
+
+test('a crash is still new beside a background error that came back on both builds', () => {
+  const { previous, play, result } = example()
+  previous.set('label', confirmedTraffic)
+  for (const i of [1, 2]) {
+    play('o' + i, 'before', ['sent'], { failures: [traffic('old' + i)] })
+    play('n' + i, i === 1 ? 'first' : 'again', [], { failures: [traffic('new' + i), { ...busy, id: 'busy' + i, step: 1 }] })
+  }
+  expect(result().cases).toMatchObject([
+    { answer: 'broken', old: true, restsOn: ['new1', 'new2'], before: ['old1', 'old2'] },
+    { answer: 'broken', old: false, restsOn: ['busy1', 'busy2'], before: ['o1-label', 'o2-label'] },
+  ])
 })
 
 test('a wrong value still counts on pages with an accepted background error', () => {
@@ -921,10 +991,13 @@ test('a wrong value on every control cannot stand in for an occasional crash', (
   expect(result()).toMatchObject({ cases: [{ answer: 'could not check' }], next: [record] })
 })
 
-test.each([true, false])('a background error beside another one only counts on a complete control (complete %s)', complete => {
-  const { pair, previous, play, result } = example()
+test.each([
+  [true, false], [true, true], [false, false], [false, true],
+])('a background error only counts on a complete control (complete %s, also on original %s)', (complete, shared) => {
+  const { previous, play, result } = example()
   previous.set('label', priorCrash)
-  pair(1, ['sent'])
+  play('o1', 'before', ['sent'], { failures: shared ? [{ ...busy, id: 'old', background: { noRoute: false } }] : [] })
+  play('n1', 'first', ['sent'])
   for (let i = 1; i <= 5; i++) play('then' + i, saved, ['sent'], {
     eligible: complete, reason: complete ? undefined : 'effect unknown',
     failures: [inBackground('map' + i, '/map'), inBackground('busy' + i, '/order')],

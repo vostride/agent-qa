@@ -21,7 +21,7 @@ function matched(recording: Recording, check: Check, failures: Trial[], old: Tri
     if (!sameRefusals(recording, failed.crash ? undefined : check, old.refused, failed.refused)) return false
     if (failed.crash) {
       const { title, step } = failed.crash
-      return old.crashes.some(c => c.title === title && c.step === step && !c.accepted === !old.crash!.accepted)
+      return old.crashes.some(c => c.title === title && c.step === step && !c.accepted === !old.crash?.accepted)
     }
     return !old.crash && old.results.get(check.id)!.result === 'fail' &&
       sameReadings(check, shown(failed), shown(old), failures.map(shown))
@@ -106,7 +106,8 @@ function study(check: Check, data: ReturnType<typeof trials>, subject: RecordedC
   const hash = previous?.failing
   const source = {
     expectation: subject.expectation.id, check: separate ? undefined : check.id, title: subject.recording.ifBroken,
-    restsOn: [...cited, ...confirming].map(t => evidence(check, t)!), before: original.flatMap(t => evidence(check, t) ?? []),
+    restsOn: [...cited, ...confirming].map(t => evidence(check, t)!),
+    before: original.flatMap(t => t.crashes.find(c => c.title === title)?.id ?? evidence(check, t) ?? []),
     failed: shown.length + confirming.length, tried: valid.length, old,
     ...(confirming.length && { seen: shown.length }),
     ...(image && { picture: image }),
@@ -140,7 +141,7 @@ function nextPairs(studies: Study[], data: ReturnType<typeof trials>): Next {
   const { fresh, before } = data
   // An accepted crash still interrupted the reading, so it could have hidden a wrong value.
   const retry = fresh.some(t => t.crash?.accepted) ? 5 : 0
-  const size = Math.max(fresh.length, before.length, retry, ...eligible.map(s => s.need))
+  const size = Math.max(fresh.length, before.length, retry, data.repeat, ...eligible.map(s => s.need))
   return pairs(fresh.length, before.length, Math.min(5, size))
 }
 
@@ -160,7 +161,7 @@ function requests(cases: Case[]): Next {
 
 export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], next: Next } {
   const { recording, expectation, seen } = subject
-  const attempts = trials(recording, facts, seen)
+  const attempts = trials(recording, facts, seen, subject.previous)
   const together = simultaneous(recording.steps)
   const data = recording.steps.some(when) ? {
     ...attempts, fresh: retryMisses(attempts.fresh), before: retryMisses(attempts.before),
@@ -174,16 +175,24 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
   // A crash beside a wrong value has its own failing build and release. Only the five fresh passes are shared.
   const first = effects[0]!
   const separate = subject.previous?.values().filter(p => p.check).toArray() ?? []
-  const titles = errorTitles(fresh, subject.previous?.get(first.id)?.crashTitle, separate.map(p => p.crashTitle))
+  // A confirmed crash can return alongside a readable value, even if the original now fails too.
+  const withReturned = (t: Trial) => ({ ...t, crashes: [...t.crashes, ...data.recurring.get(t.trace.id) ?? []] })
+  const errors = fresh.map(withReturned).map(t => ({ ...t, crash: t.crashes.find(c => !c.accepted) ?? t.crashes[0] }))
+  const own = subject.previous?.get(first.id)?.crashTitle
+  const titles = errorTitles(errors, own, separate.map(p => p.crashTitle))
   if (titles.length) {
-    if (!hasFailure) studies.length = 0
-    studies.push(...titles.map(title => study(first, data, subject, title)))
+    // What the page shows still counts beside an error that came back, unless that error had the place of the check.
+    const returned = data.recurring.values().some(crashes => crashes.some(c => separate.some(p => p.crashTitle === c.title)))
+    if (!hasFailure && (!returned || titles.includes(own!))) studies.length = 0
+    // The original shows it beside its readings, so it says nothing about another error.
+    const before = data.before.map(withReturned)
+    studies.push(...titles.map(title => study(first, { ...data, fresh: errors, before }, subject, title)))
   } else if (together && studies[0]!.source.tried === 5 && !studies[0]!.source.failed) {
     studies.push(...separate.filter(intermittentCrash).map(p => study(first, data, subject, undefined, p)))
   }
   const blocked = studies.every(s => s.issue) || data.before.some(t => t.problem?.reason === 'no way to try it')
   const pairs = !together ? nextPairs(studies, data) : blocked ? [] :
-    nextTrial(recording, data, attempts, studies.some(s => s.failures.length))
+    nextTrial(recording, data, attempts, !!data.repeat || studies.some(s => s.failures.length))
 
   function result(item: Study): Case {
     const { source, check, crash, issue, incomplete, seen: discrepancy, original, failures } = item

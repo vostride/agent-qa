@@ -40,6 +40,12 @@ createServer(async (request, reply) => {
   if (path === '/rate' && changed) return reply.writeHead(503).end('Offline')
   if (path === '/total') return reply.end('0')
   if (path === '/delivery') return reply.end(JSON.stringify(changed ? 'Pickup' : 'Courier'))
+  if (path === '/traffic') return reply.writeHead(500).end()
+  if (path === '/route') {
+    reply.setHeader('Content-Type', 'text/html')
+    return reply.end('<h1>Route</h1><p role="status">' + (changed ? 'Pickup' : 'Courier') + '</p>' +
+      '<script>fetch("/traffic")</script>')
+  }
   if (path.startsWith('/weather')) {
     if (request.headers.referer?.endsWith('/station')) return reply.writeHead(changed ? 502 : 200).end()
     try {
@@ -393,6 +399,33 @@ test('an offline background request leaves the page and the next API response av
     { check: 'items', answer: 'works' }, { check: 'method', answer: 'broken', failed: 2, tried: 2 },
   ])
   expect(changed.report).toContain('Found      "Pickup"')
+})
+
+test('an old background error stays separate from the delivery method on a change and its repair', async () => {
+  await using app = await parcels()
+  const delivery = example('delivery', {
+    ifBroken: 'The delivery method changed', steps: [open('/route')],
+    readings: { method: { as, role: 'status' } },
+    checks: [{ id: 'method', reading: 'method', equals: 'Courier' }],
+  })
+  const changed = await app.check({ cases: [delivery] })
+  expect(changed.run.answer).toBe('broken')
+  expect(changed.run.cases).toMatchObject([{ check: 'method', answer: 'broken', old: false, failed: 2, tried: 2 }])
+  expect(changed.report).toContain('Found      "Pickup"')
+  expect(changed.report).toContain('Old build  "Courier"')
+  expect(changed.report).toContain('old bug /traffic answered with status 500')
+
+  const fixed = await app.check({ after: 'old', earlier: 'runs/' + changed.run.id })
+  expect(fixed.run.cases).toMatchObject([{ check: 'method', answer: 'works', previous: { actual: 'Pickup' } }])
+  const message = promises.delivery
+  delivery.expectation.sources = [{ from: 'message', words: message }]
+  const same = await app.check({ message, cases: [delivery], after: 'old' })
+  for (const { run, lines } of [fixed, same]) {
+    expect(run.gaps).toMatchObject([{ reason: 'no model' }])
+    expect(run.cases).toMatchObject([{ check: 'method', answer: 'works' }])
+    expect(run.oldBugs).toMatchObject([{ title: '/traffic answered with status 500', old: true }])
+    expect(lines.join('\n')).not.toContain('Broken so far')
+  }
 })
 
 test('a wait that opens a second page keeps a new failure at the same background URL', async () => {

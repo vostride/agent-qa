@@ -6,10 +6,11 @@ import type {
 } from '@vostride/protocol/facts'
 import { listFor, readingsFor, witnessedPairs } from '@vostride/protocol/measurements'
 import { valueDecision } from '@vostride/protocol/references'
-import { offlineRequests } from './attempts/trials.ts'
+import { missedTiming } from '@vostride/protocol/timing'
+import { backgroundRequests } from './attempts/trials.ts'
 
 export type Facts = Pick<Run,
-  'startup' | 'stop' | 'expectations' | 'recordings' | 'attempts' | 'readings' | 'cases' | 'validations' |
+  'builds' | 'startup' | 'stop' | 'expectations' | 'recordings' | 'attempts' | 'readings' | 'cases' | 'validations' |
   'replacements' | 'listFinished' | 'lastLook' | 'coverage' | 'decisions' | 'accepted' | 'exclusions' | 'gaps' | 'omissions'
 > & {
   accessibility: Asked['accessibility']
@@ -97,7 +98,36 @@ function evidence(facts: Facts) {
     // A race needs all of its five trials, so the ones that passed beside it are not enough.
     return item.answer === 'could not check' && item.reason === 'not settled' && !item.failed && stops.some(Boolean)
   }
-  return { readings, failure, hasCrash, acceptedCrash, scans, covered }
+  function backgroundBugs(groups: ReturnType<typeof backgroundRequests>['old']) {
+    const bugs = new Map<string, Case>()
+    for (const { fresh, before } of groups) {
+      const sample = fresh[0]!.trace
+      const entry = sample.check ? recording.get(sample.check) : facts.recordings.find(r => r.expectation === sample.expectation)
+      if (!entry) continue
+      const eligible = (t: Run['attempts'][number]) => !missedTiming(entry.steps, t)
+      const candidates = fresh.filter(r => eligible(r.trace))
+      if (candidates.length < 2) continue
+      const { trace, failure } = candidates[0]!
+      const title = trials.get(failure.id)?.crash
+      // An error that came back counts against the repair, also where another page or case meets it.
+      if (!title || bugs.has(title) || facts.cases.some(c => c.restsOn.includes(failure.id) ||
+        c.answer === 'broken' && c.old && c.restsOn.some(id => trials.get(id)?.crash === title))) continue
+      const check = entry.checks.find(c => !c.given)?.id
+      if (acceptedCrashes(facts, check).has(title)) continue
+      // As for any separate crash, a passing trial needs a reading of the first effect.
+      const tried = facts.attempts.filter(t => t.expectation === trace.expectation && t.check === trace.check && eligible(t) &&
+        (t.failures?.some(f => trials.has(f.id)) || t.stop && trials.has(t.stop.id) ||
+          t.readings.some(id => readings.get(id)?.check === check && trials.has(id)))).length
+      const image = failure.kept?.find(name => /\.(?:png|jpe?g|webp)$/i.test(name))
+      bugs.set(title, {
+        answer: 'broken', old: true, title, expectation: trace.expectation!, failing: facts.builds.after,
+        restsOn: candidates.map(r => r.failure.id), before: before.map(r => r.failure.id), failed: candidates.length, tried,
+        ...(image && { picture: 'files/' + trace.id + '/' + image }),
+      })
+    }
+    return bugs.values().toArray()
+  }
+  return { readings, failure, hasCrash, acceptedCrash, scans, covered, backgroundBugs }
 }
 
 // Visits can prove a second reader's conclusion, never supply another fresh trial.
@@ -217,10 +247,9 @@ function completion(facts: Facts, promises: SavedExpectation[], covered: Set<str
 // corrected checks, stay in the run. Only the answers used by the report change.
 export function decide(facts: Facts): Verdict {
   const { startup, reported = [], decisions } = facts
-  const { readings, failure, hasCrash, acceptedCrash, scans, covered } = evidence(facts)
+  const { readings, failure, hasCrash, acceptedCrash, scans, covered, backgroundBugs } = evidence(facts)
   const progress: Change[] = []
   const cases: Case[] = []
-  const oldBugs: Case[] = []
   const questions: Run['questions'] = []
   const exclusions = [...(facts.exclusions ?? [])]
   const omissions = new Set(facts.omissions)
@@ -234,7 +263,9 @@ export function decide(facts: Facts): Verdict {
   })
   const required = new Set(active.filter(e => !optional(e)).map(e => e.id))
   const gaps = facts.gaps.filter(g => !g.expectation || required.has(g.expectation))
-  gaps.push(...offlineRequests(facts.attempts.filter(t => t.expectation && required.has(t.expectation))).gaps)
+  const background = backgroundRequests(facts.attempts.filter(t => t.expectation && required.has(t.expectation)))
+  gaps.push(...background.gaps)
+  const oldBugs = backgroundBugs(background.old)
   const promises: SavedExpectation[] = []
   const introduced = facts.introduced.toSorted((a, b) => order(a.scan, b.scan) || a.violation - b.violation)
   const errors = facts.accessibility === 'error' ? introduced : []

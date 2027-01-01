@@ -733,6 +733,42 @@ test('several checks give one line for a promise, with the original request quot
   expect(output.match(/^works +The list includes every packet/gm)).toHaveLength(1)
 })
 
+test('a returning background error has one heading with the evidence from both cases', () => {
+  const run = empty()
+  run.answer = 'broken'
+  run.earlier = 'runs/6'
+  const title = '/stock answered with status 503'
+  for (const page of ['orders', 'returns']) {
+    const subject = { expectation: page, check: page }
+    run.expectations.push({
+      version: 1, id: page, says: 'Show all ' + page, writtenBy: 'hand', basis: 'existing',
+      sources: [{ from: 'before', file: 'README.md', words: 'Show all ' + page, line: 1, through: 1 }],
+    })
+    run.recordings.push({
+      version: 1, expectation: page, ifBroken: 'Missing ' + page, steps: [{ as: 'Bo', do: 'open', path: '/' + page }],
+      readings: { total: { as: 'Bo', role: 'status' } }, checks: [{ id: page, reading: 'total', equals: '4' }],
+    })
+    for (const purpose of ['first', 'again', 'before'] as const) {
+      const id = page + '-' + purpose
+      run.attempts.push({
+        ...subject, id, purpose, build: purpose === 'before' ? 'before' : 'after', readings: [],
+        steps: [{ number: 1, result: { outcome: 'done' } }],
+        failures: [{ id: id + '-error', kind: 'response', status: 503, place: '/stock', step: 1, details: 'Busy.', background: { noRoute: false } }],
+      })
+    }
+    run.cases.push({
+      ...subject, title, answer: 'broken', old: true, failed: 2, tried: 2, failing: run.builds.after,
+      restsOn: [page + '-first-error', page + '-again-error'], before: [page + '-before-error'],
+      previous: { run: '6', answer: 'broken', crash: true, crashTitle: title, failed: 2, tried: 2, failing: hash },
+    })
+  }
+  const output = facts(run)
+  expect(output.match(/^broken +\/stock answered with status 503$/gm)).toHaveLength(1)
+  expect(output).toContain('Bo opens /orders')
+  expect(output).toContain('Bo opens /returns')
+  expect(output.match(/Old build +HTTP 503 at \/stock/g)).toHaveLength(2)
+})
+
 test('a crash stops the steps at the failed action and preserves the actual HTTP status', () => {
   const run = packing()
   run.expectations[0]!.basis = 'crash'

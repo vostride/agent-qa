@@ -184,6 +184,20 @@ test('a double click gets five trials in click order whether one request or two 
   expect(verdict().cases).toMatchObject([{ answer: 'works', tried: 5, control: 'on an empty reading' }])
 })
 
+test('a shared background error counts only the five trials after a missed release', () => {
+  const { run, add, both, verdict } = example()
+  const skipped = add({ ...after, order: 'reverse' }, 'miss')
+  both(passes)
+  add({ purpose: 'control', build: 'after', control: omit })
+  for (const trace of run.attempts) trace.failures = [{
+    id: trace.id + '-map', kind: 'response', background: { noRoute: false }, step: 1,
+    place: '/map', status: 500, details: 'Unavailable.',
+  }]
+  const result = verdict()
+  expect(result).toMatchObject({ answer: 'works', oldBugs: [{ failed: 5, tried: 5 }] })
+  expect(result.oldBugs[0]!.restsOn).not.toContain(skipped.id + '-map')
+})
+
 test('an occasional accepted crash counts again when it stops all five actual trials after a missed release', () => {
   const title = '/redeem answered with status 500'
   const { run, both, add, verdict } = example(coupon, failure('crash'), [{ expectation: 'coupon', check: 'refused', title, crash: 'sometimes' }])
@@ -661,7 +675,7 @@ test('the wrong value and a crash on the other release keep separate tickets and
     saved.listFinished = saved.lastLook = true
     const restsOn = saved.attempts.filter(t => t.build === 'after' && !t.control).flatMap(t => t.readings)
     saved.coverage = { gaps: [], diffRead: true, irrelevant: false, covered: [{ expectation: saved.expectations[0]!.id, restsOn }] }
-    const { progress, ...verdict } = decide({ ...saved, omissions: [], introduced: [], accessibility: 'warning' })
+    const { progress, ...verdict } = decide({ ...saved, builds: store.builds, omissions: [], introduced: [], accessibility: 'warning' })
     keepHistory(restored, verdict.cases)
     for (const item of verdict.cases) await store.add({ kind: 'case', case: item })
     for (const gap of verdict.gaps) await store.add({ kind: 'gap', gap })

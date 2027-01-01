@@ -148,6 +148,12 @@ export function render(run: Run) {
   const { warnings: findings, errors, details, proofs, passingTiming, passingInput, question, oldBug } = evidence(run)
   const promises = new Map(run.expectations.map(e => [e.id, e]))
   const broken: Entry[] = []
+  const background = new Map<string, Detail[]>()
+  function addBug(title: string) {
+    const lines: Detail[] = []
+    broken.push(...entry('broken', title, lines))
+    return lines
+  }
   const open: Entry[] = []
   const successes = new Map<string, Case[]>()
   if (run.startup?.answer === 'broken') broken.push(...whatStarted(run))
@@ -165,7 +171,12 @@ export function render(run: Run) {
     const bugs = results.filter(item => item.answer === 'broken')
     const pending = results.filter(item => item.answer === 'could not check')
     const passing = results.filter(item => item.answer === 'works')
-    for (const bug of bugs) broken.push(...entry('broken', bug.title, details(bug, promise)))
+    for (const bug of bugs) {
+      const failure = proofs.get(bug.restsOn[0]!)?.failure
+      const lines = bug.old && failure?.kind === 'response' && failure.background
+        ? background.getOrInsertComputed(bug.title, addBug) : addBug(bug.title)
+      lines.push(...details(bug, promise))
+    }
     if (missing.length || pending.length) {
       // When one extension stops the attempt, every unfinished check points to the same error.
       const groups = Map.groupBy(pending, item => item.restsOn.find(id => {

@@ -1,10 +1,11 @@
 import { checksIn, stepsIn, type Check, type Recording, when } from '@vostride/protocol/cases'
-import { acceptedCrashes, crashTitle, failedStart } from '@vostride/protocol/crashes'
-import type { Failure, Gap, Order, Reading, Run, Trace } from '@vostride/protocol/facts'
+import { acceptedCrashes, crashTitle, failedStart, intermittentCrash } from '@vostride/protocol/crashes'
+import { ownFailure, type Failure, type Gap, type Order, type Reading, type Run, type Trace } from '@vostride/protocol/facts'
 import { readingsFor } from '@vostride/protocol/measurements'
 import type { ToolCall } from '@vostride/protocol/session'
 import { missedTiming, needsOrder, omittedStep, releaseOrder, traceProblem } from '@vostride/protocol/timing'
 import { failedResources, hasFailedResource, isFormRefusal, matchesBuild } from '@vostride/protocol/worker'
+import type { RecordedCase } from '../attempts.ts'
 import { compareCheck, underTest, type Comparison } from '../compare.ts'
 
 export type Seen = NonNullable<Extract<ToolCall, { name: 'expect' }>['input']['seen']> & { full?: boolean }
@@ -38,14 +39,12 @@ export function unreadable(details: string): Problem {
   return { reason: 'cannot be read', details, remedy: 'Choose a single result on a page that can be read.' }
 }
 
-const inBackground = (failure: Failure) => failure.kind === 'response' && !!failure.background
-
 // Each of two people can get an error of their own, and requests in the background can fail beside it.
 function crashes({ stop, build, steps, failures = [] }: Trace, update: number, accepted: Accepted): Crash[] {
   const found = failures.flatMap(failure => {
     if (build !== 'before' && (failure.step ?? steps.at(-1)?.number ?? 0) < update) return []
     const title = crashTitle(failure)
-    return title ? [{ ...failure, title, background: inBackground(failure), accepted: accepted.get(title) }] : []
+    return title ? [{ ...failure, title, background: background(failure), accepted: accepted.get(title) }] : []
   })
   if (stop?.cause !== 'app' || stop.build !== build) return found
   return [{ id: stop.id, title: failedStart, background: false, accepted: accepted.get(failedStart) }, ...found]
@@ -199,26 +198,37 @@ export function picture(trial: Trial, check: Check) {
   return name && 'files/' + trace.id + '/' + name
 }
 
-// A container-wide network error alone cannot explain a particular response. Require the
-// same background failure and a blocked connection on both sides of the same comparison.
-export function offlineRequests(attempts: Trace[]) {
+const background = (f: Failure) => f.kind === 'response' && !!f.background
+
+// A response in the background can be compared even when the check is about something else.
+export function backgroundRequests(attempts: Trace[]) {
   const responses = attempts.flatMap(trace => (trace.failures ?? []).flatMap(failure =>
-    failure.kind === 'response' && failure.background?.noRoute ? [{ trace, failure }] : []))
+    failure.kind === 'response' && failure.background ? [{ trace, failure, offline: failure.background.noRoute }] : []))
   const request = ({ trace, failure }: typeof responses[number]) =>
     JSON.stringify([trace.expectation, trace.check, failure.place, failure.status])
   const groups = Map.groupBy(responses, r => r.failure.step + ' ' + request(r))
+  const controls = Map.groupBy(responses.filter(r => r.trace.purpose === 'control' && r.trace.build === 'after'), request)
+  // Two tabs in a single attempt cannot confirm one another.
+  const once = (items: typeof responses) => Map.groupBy(items, r => r.trace.id).values().map(group => group[0]!).toArray()
   const shared = new Set<string>()
+  const old = []
   const gaps = new Map<string, Gap>()
   for (const group of groups.values()) {
-    if (!group.some(r => r.trace.purpose === 'before')) continue
-    const fresh = group.find(r => r.trace.purpose === 'first' || r.trace.purpose === 'again')
-    if (!fresh) continue
+    const before = group.filter(r => r.trace.purpose === 'before')
+    if (!before.length) continue
+    // The repair may have removed the failing request along with the wrong value.
+    for (const { trace, failure } of group) if (trace.build === 'failing') shared.add(failure.id)
+    const fresh = group.filter(r => r.trace.purpose === 'first' || r.trace.purpose === 'again')
+    if (!fresh.length) continue
     for (const { failure } of group) shared.add(failure.id)
     // Changing the action or person can move the same request to another step.
-    for (const r of responses) {
-      if (r.trace.purpose === 'control' && r.trace.build === 'after' && request(r) === request(fresh)) shared.add(r.failure.id)
+    for (const r of controls.get(request(fresh[0]!)) ?? []) shared.add(r.failure.id)
+    // A container-wide network error alone cannot explain a particular response.
+    if (!before.some(r => r.offline) || !fresh.some(r => r.offline)) {
+      old.push({ before: once(before), fresh: once(fresh) })
+      continue
     }
-    const { status, place } = fresh.failure
+    const { status, place } = fresh[0]!.failure
     const [path, query] = place.split('?')
     // Show a masked timestamp without printing other query values.
     const address = query && /^[\w.-]+=…$/.test(query) ? `${path}?${query}` : path
@@ -228,10 +238,10 @@ export function offlineRequests(attempts: Trace[]) {
       remedy: 'Provide an offline response for the external service and repeat the case.',
     })
   }
-  return { shared, gaps: gaps.values().toArray() }
+  return { shared, old, gaps: gaps.values().toArray() }
 }
 
-export function trials(recording: Recording, facts: Facts, seen?: Seen) {
+export function trials(recording: Recording, facts: Facts, seen?: Seen, previous?: RecordedCase['previous']) {
   const checks = new Set(recording.checks.map(c => c.id))
   const readings = new Map(facts.readings.map(r => [r.id, r]))
   const attempts = new Map(facts.attempts.map(t => [t.id, t]))
@@ -243,16 +253,23 @@ export function trials(recording: Recording, facts: Facts, seen?: Seen) {
     .toSorted((a, b) => Number(b.trace.purpose === 'first') - Number(a.trace.purpose === 'first') ||
       (a.trace.id < b.trace.id ? -1 : 1))
   const originals: Measurements = new Map()
-  const { shared } = offlineRequests(samples.map(s => s.trace))
+  const { shared, old } = backgroundRequests(samples.map(s => s.trace))
   const update = recording.steps.findIndex(s => s.do === 'update') + 1
   const accepted = acceptedCrashes(facts, recording.checks.find(c => !c.given)?.id)
   function assessSample(sample: Sample, fresh?: Trial[]) {
     let { trace } = sample
     if (trace.failures?.length) {
       // A background response leaves the readings available. The page still records what failed to load.
-      const failures = trace.failures.filter(f => !shared.has(f.id) && !(inBackground(f) && accepted.has(crashTitle(f)!)))
+      const failures = trace.failures.filter(f => {
+        if (!background(f)) return true
+        const title = crashTitle(f)!
+        if (trace.purpose === 'before' || accepted.has(title)) return false
+        // Only a control for an occasional crash needs to reproduce that response. Any other reads the value beside it.
+        if (trace.build === 'failing' && previous?.values().some(p => p.failing === trace.failing && intermittentCrash(p) === title)) return true
+        return !shared.has(f.id)
+      })
       // A crash that stopped the attempt takes precedence over an earlier background response.
-      trace = { ...trace, failures: failures.toSorted((a, b) => Number(inBackground(a)) - Number(inBackground(b))) }
+      trace = { ...trace, failures: failures.toSorted((a, b) => Number(background(a)) - Number(background(b))) }
     }
     return inspect({ ...sample, trace, crashes: crashes(trace, update, accepted) }, recording, originals, facts, fresh)
   }
@@ -266,8 +283,22 @@ export function trials(recording: Recording, facts: Facts, seen?: Seen) {
   }
   const fresh = samples.filter(s => s.trace.purpose !== 'before' && s.trace.purpose !== 'control').map(s => assessSample(s))
   const controls = samples.filter(s => s.trace.purpose === 'control').map(s => assessSample(s, fresh))
+  // Keep the ordinary confirmation and retry counts for an old error, independently of the readings.
+  let repeat = 0
+  const recurring = new Map<string, Crash[]>()
+  for (const group of old) {
+    const { failure } = group.fresh[0]!
+    const title = crashTitle(failure)!
+    if ((failure.step ?? 0) < update || accepted.has(title)) continue
+    if (previous?.values().some(p => ownFailure(p) && p.crashTitle === title)) {
+      for (const r of Iterator.concat(group.before, group.fresh)) {
+        recurring.getOrInsertComputed(r.trace.id, () => []).push({ ...r.failure, title, background: true })
+      }
+    }
+    repeat = Math.max(repeat, group.fresh.length === fresh.length && group.before.length === before.length ? 2 : 5)
+  }
   return {
-    before, fresh, controls,
+    before, fresh, controls, repeat, recurring,
     visit: visit?.purpose === 'look' && visit.build === 'after' && (!visit.expectation || visit.expectation === recording.expectation)
       ? inspect(measurement(visit, readings, recording, seen), recording, originals, facts) : undefined,
   }
