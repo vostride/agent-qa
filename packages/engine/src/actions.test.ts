@@ -464,6 +464,8 @@ test.each([
     'rows.innerHTML = rows.innerHTML', 'Juniper'],
   ['a new button', '', '', `tools.innerHTML = '<button>Print</button>'`, 'Juniper'],
   ['a named icon', '', '', `tools.innerHTML = '<button aria-label="Print"><svg width="14" height="14"></svg></button>'`, 'Juniper'],
+  ['a new link', '', '', `tools.innerHTML = '<a href="/print">Print</a>'`, 'Juniper'],
+  ['a late button', '', '', `setTimeout(() => { tools.innerHTML = '<button>Print</button>' }, 40)`, 'Juniper'],
 ])('a row can show another action on hover with %s', async (_kind, hidden, shown, enter, record) => {
   const requests: string[] = []
   await using app = await site((path, response) => {
@@ -497,6 +499,83 @@ test.each(['inside', 'beside'])('a list item reveals a hint %s its link on hover
 })
 
 test.each([
+  ['a button beside the name', 'tr:not(:hover) .more { display: none }', 'Juniper <button class="more">Print</button>', 'Free'],
+  ['a date that makes room for a button', 'tr:not(:hover) .more, tr:hover .date { display: none }',
+    'Juniper', '<span class="date">12 May</span><button class="more">Print</button>'],
+  ['an arrow written by CSS', 'a:hover::after { content: " →" }', 'Juniper', 'Free'],
+  ['a tooltip written by CSS', 'td:hover::after { content: attr(data-tip) }', 'Juniper', 'Free'],
+])('a row stays the same on hover beside %s', async (_kind, css, name, state) => {
+  const requests: string[] = []
+  await using app = await site((path, response) => {
+    if (path !== '/') requests.push(path)
+    response.end(`<style>${css}</style><table><tr><td>Laurel<td>Free<td><a href="/laurel">Details</a>
+      <tr><td>${name}<td>${state}<td data-tip="Opens the booking"><a href="/juniper">Details</a></table>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  await done(client, { as, do: 'click', name: 'Details', role: 'link', in: { record: 'Juniper' } })
+  expect(requests).toEqual(['/juniper'])
+})
+
+test('a list redrawn under the pointer can show a button in place of a date', async () => {
+  const requests: string[] = []
+  await using app = await site((path, response) => {
+    if (path !== '/') requests.push(path)
+    response.end(`<style>li:not(:hover) .more, li:hover .date { display: none }</style><ul id="list"><li>Juniper
+      <button onclick="location.href='/juniper'">Reserve</button> <span class="date">12 May</span><button class="more">Move</button></li></ul>
+      <script>list.addEventListener('mousemove', () => { list.innerHTML = list.innerHTML }, { once: true })</script>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  await done(client, { ...button, in: { record: 'Juniper Reserve 12 May' } })
+  expect(requests).toEqual(['/juniper'])
+})
+
+test.each([
+  ['Ticket 1 Reserve', { record: 'Ticket 1 Reserve' }, (n: number) => `Ticket ${n}`],
+  ['a heading', { heading: 'Ticket 1' }, (n: number) => `<h3>Ticket ${n} <button class="more">Print</button></h3>`],
+])('hover finds ticket 1 again by %s beside tickets 11 and 12', async (_kind, place, title) => {
+  const requests: string[] = []
+  await using app = await site((path, response) => {
+    if (path !== '/') requests.push(path)
+    response.end(`<style>li:not(:hover) .more { visibility: hidden }</style><ul>${[12, 1, 11].map(n =>
+      `<li>${title(n)} <button onclick="location.href='/${n}'">Reserve</button> <button class="more">Move</button></li>`).join('')}</ul>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  await done(client, { ...button, in: place })
+  expect(requests).toEqual(['/1'])
+})
+
+test.each([
+  ["state.textContent = 'Paid in May'", 'Paid'],
+  ["state.textContent = '15 left'", '5 left'],
+  ['warning.hidden = false', 'Open'],
+  ['first.remove()', 'Free'],
+])('a button shown on hover does not hide a change since the first reading (%s)', async (change, state) => {
+  const requests: string[] = []
+  await using app = await site((path, response) => {
+    if (path !== '/') requests.push(path)
+    response.end(`<style>li:not(:hover) .more { visibility: hidden } li > button:first-of-type { float: right }</style><ul>
+      <li id="first">Ticket 1 <span id="warning" hidden>Not </span><span id="state">${state}</span>
+        <button onclick="location.href='/1'">Reserve</button> <button class="more">Move</button></li>
+      <li>Ticket 12 Free <button onclick="location.href='/12'">Reserve</button> <button class="more">Move</button></li></ul>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const page = await pageFor(client)
+  const read = page.ariaSnapshotJSON.bind(page)
+  vi.spyOn(page, 'ariaSnapshotJSON').mockImplementationOnce(async options => {
+    const snapshot = await read(options)
+    await page.evaluate(change)
+    return snapshot
+  })
+  const { result } = await act(client, { ...button, in: { record: `Ticket 1 ${state} Reserve` } })
+  expect(requests).toEqual([])
+  expect(result.outcome).toBe('not sent')
+})
+
+test.each([
   'warning.hidden = false',
   "state.textContent = 'Not free'",
   "state.textContent = 'Free today'",
@@ -505,11 +584,13 @@ test.each([
   "choose.form.action = '/laurel'",
   "rows.innerHTML = rows.innerHTML.replace('Juniper', 'Juniper North')",
   'tools.after(choose.cloneNode(true))',
+  "state.className = 'sold'",
+  "tools.setAttribute('aria-label', 'Locked')",
 ])('showing another action cannot disguise a changed or ambiguous row (%#)', async change => {
   const requests: string[] = []
   await using app = await site((path, response) => {
     if (path !== '/') requests.push(path)
-    response.end(`<style>tr:not(:hover) #tools { visibility: hidden }</style>
+    response.end(`<style>tr:not(:hover) #tools { visibility: hidden } .sold::after { content: " until noon" }</style>
       <form method="post" action="/reserve"><table><tbody id="rows"><tr>
         <td>Juniper<td id="state"><span id="warning" hidden>Not </span>Free<td><button id="choose" name="seat" value="juniper">Reserve</button>
         <button id="tools" type="button">Print</button></table></form>

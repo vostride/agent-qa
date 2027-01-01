@@ -34,7 +34,7 @@ export function interceptInput() {
   }
 }
 
-type Part = { text: string, visible: boolean, otherButton: boolean }
+type Part = { text: string, visible: boolean, otherControl?: string, generated?: boolean }
 type Binding = { record: string, attributes: string, appearance: string, parts: Part[] }
 
 // Even on a pinned element, the last pointer move can change what row it acts on.
@@ -56,15 +56,21 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
     return link.href
   }
 
+  const controls = 'button, a[href], [role="button"], [role="link"]'
   function part(node: Element, text: string): Part {
-    const button = node.closest('button, [role="button"]')
-    return { text, visible: node.checkVisibility({ visibilityProperty: true }), otherButton: !!button && !button.contains(element) }
+    const control = node.closest(controls)
+    return {
+      text, visible: node.checkVisibility({ visibilityProperty: true }),
+      // With everything it says, because a control that is already there must not get another name.
+      otherControl: control && !control.contains(element)
+        ? JSON.stringify([control.textContent, [control, ...control.querySelectorAll('*')].flatMap(facts)], normalize) : undefined,
+    }
   }
 
   // Icons, fields and links say more than their visible text.
-  function details(node: Element) {
+  function facts(node: Element) {
     const field = node instanceof HTMLInputElement || node instanceof HTMLSelectElement || node instanceof HTMLTextAreaElement
-    const found = [
+    return [
       ...(node.ariaLabelledByElements ?? []).map(label => label.textContent),
       ...['role', 'aria-label', 'aria-checked', 'aria-disabled', 'aria-level', 'alt'].map(name => node.getAttribute(name)),
       ...['href', 'action', 'formaction'].map(name => address(node, name)),
@@ -75,7 +81,11 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
       field && node.type !== 'hidden' && node.value,
       node instanceof HTMLInputElement && node.checked,
     ].filter(Boolean)
-    return found.length ? [part(node, JSON.stringify(found, normalize))] : []
+  }
+
+  function details(node: Element) {
+    const found = facts(node)
+    return found.length || node.matches(controls) ? [part(node, JSON.stringify(found, normalize))] : []
   }
 
   function normalize(_: string, value: unknown) {
@@ -95,6 +105,16 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
     return words
   }
 
+  // CSS can write an arrow or a whole hint, and both count in the accessible name.
+  function generatedBy(node: Element) {
+    return ['::before', '::after'].flatMap(pseudo => {
+      const { content, display, visibility } = getComputedStyle(node, pseudo)
+      if (['none', 'normal', '""'].includes(content)) return []
+      const found = part(node, content.replaceAll(/attr\(\s*([\w-]+)[^)]*\)/g, (_, name: string) => node.getAttribute(name) ?? ''))
+      return [{ ...found, generated: true, visible: found.visible && display !== 'none' && visibility === 'visible' }]
+    })
+  }
+
   // A refresh can write the same row again, or add another one. That is no change.
   function describe() {
     const entry = element.closest('li, tr, article, [role="listitem"], [role="row"], [role="article"], [role="treeitem"]') ?? element
@@ -104,7 +124,9 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
     // A label or the button's form may live outside the row.
     const labels = [...(element as HTMLInputElement).labels ?? []]
     const form = element instanceof HTMLButtonElement || element instanceof HTMLInputElement ? element.form : element.closest('form')
-    const parts = texts.flatMap(node => [node, ...node.querySelectorAll('*')]).flatMap(details)
+    const nodes = texts.flatMap(node => [node, ...node.querySelectorAll('*')])
+    const parts = nodes.flatMap(details)
+    const generated = nodes.flatMap(generatedBy)
     const record = JSON.stringify([
       element.matches(':disabled'),
       labels.map(label => label.textContent),
@@ -122,8 +144,9 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
         node instanceof HTMLElement ? node.innerText : node.textContent,
       ]),
       parts.map(part => part.visible),
+      generated.filter(part => part.visible).map(part => part.text),
     ], normalize)
-    return { record, attributes, appearance, parts: [...parts, ...wordsOf(entry)] }
+    return { record, attributes, appearance, parts: [...parts, ...[entry, ...headings].flatMap(wordsOf), ...generated] }
   }
 
   // Under the pointer an icon or a hint can fade in. Read the row as it looks once that is over.
@@ -188,7 +211,11 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
     if (blocked) return true
     written ||= page !== location.href || fields.some(({ field, value, checked }) => field.value !== value || field.checked !== checked)
     if (!written) return false
-    if (!matches()) return true
+    if (!element.isConnected || !original) return true
+    // A script may only get round to its buttons after the last reading.
+    const current = binding()
+    if (!matches(current) && !additions(original, current, false)) return true
+    original = current
     written = false
     page = location.href
     fields = fieldValues()
@@ -204,29 +231,41 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
     current ??= binding()
     return current.record === original?.record && current.attributes === original.attributes && current.appearance === original.appearance
   }
-  // CSS has taken effect at pointerover, before the page can react. A
-  // script can add buttons then, but must not change an existing status.
-  function additions(before: Binding, after: Binding, hints: boolean) {
+  // CSS has taken effect at pointerover, before the page can react. A script can
+  // add buttons and links then, but must not change an existing status.
+  function additions(before: Binding, after: Binding, css: boolean) {
     if (before.record !== after.record) return false
+    const [old, now] = [before, after].map(({ parts }) => css ? parts.filter(part => !part.generated) : parts) as [Part[], Part[]]
     let index = 0
-    let added = false
-    for (const part of after.parts) {
-      const prior = before.parts[index]
-      if (prior?.text !== part.text || prior.otherButton !== part.otherButton) {
-        if (!part.otherButton) return false
+    let added = css
+    for (const part of now) {
+      const prior = old[index]
+      if (prior?.text !== part.text || prior.otherControl !== part.otherControl) {
+        if (!part.otherControl) return false
         added = true
         continue
       }
       if (prior.visible !== part.visible) {
-        if (prior.visible || !hints && !part.otherButton) return false
+        if (!css && (prior.visible || !part.otherControl)) return false
         added = true
       }
       index++
     }
-    return added && index === before.parts.length
+    return added && index === old.length
   }
-  function revealed() {
-    return !!initial && !!original && additions(initial, original, true)
+  // The words that have come into view since the first description, and those that made room for them.
+  function effect() {
+    stale()
+    const [before, after] = [initial, original].map(binding => binding?.parts.filter(part => part.visible).map(part => part.text) ?? []) as [string[], string[]]
+    function without(texts: string[], others: string[]) {
+      const rest = [...others]
+      return texts.filter(text => {
+        const at = rest.indexOf(text)
+        if (at !== -1) rest.splice(at, 1)
+        return at === -1
+      }).join(' ')
+    }
+    return { shown: without(after, before), hidden: without(before, after) }
   }
   // Leaving the previous control can change a destination before pointerover.
   // Only the appearance of the row can be attributed to the pointer.
@@ -265,7 +304,7 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
   }
   set(globalThis, key, guard)
   return {
-    initial, watch, stale, stop, hovered, revealed, stopped: promise,
+    initial, watch, stale, stop, hovered, effect, stopped: promise,
     compare() { unchanged = matches() },
     // The pointer reached a replacement before we did, so its effect and a change look alike.
     get unclear() { return !pointed && !unchanged && hovered() },

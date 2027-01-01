@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from 'node:util'
 import type { Step } from '@vostride/protocol/cases'
 import type { ElementHandle, JSHandle, Page } from 'playwright-core'
 import { tabFor, type Look, type PageNode, type Person } from './context.ts'
@@ -16,24 +15,36 @@ export type Previous = JSHandle<Pick<ReturnType<typeof guardBinding>, 'initial' 
 export const controlTimeout = 5000
 export const controlChanged = { because: 'The control or its record changed before the action.' }
 
-// Only a candidate for the second reading. The browser must also confirm
-// that the extra words came from a hint or another button.
-function retains(before?: string, after?: string) {
-  if (before === after) return true
-  if (!before || !after || after.length <= before.length) return false
+// What the pointer has brought into view and what it has hidden.
+type Effect = { shown: string, hidden: string }
+
+// Any other word that came or went is a change of the page, such as "15 left" in place of "5 left".
+function explains({ shown, hidden }: Effect, before: string, after: string) {
   let from = 0
+  let extra = ''
   for (const word of before.split(' ')) {
     const at = after.indexOf(word, from)
-    if (at === -1) return false
+    if (at === -1) {
+      if (!hidden.includes(word)) return false
+      continue
+    }
+    extra += ' ' + after.slice(from, at)
     from = at + word.length
   }
-  return true
+  extra += ' ' + after.slice(from)
+  return extra.split(' ').every(word => shown.includes(word))
 }
 
 // Adapted from agent-qa 0.3.16's strict-match and binding checks.
-function same(a: PageNode, b: PageNode, pointed = false) {
-  if (a.role !== b.role || a.url !== b.url || !isDeepStrictEqual(a.headings, b.headings)) return false
-  return pointed ? retains(a.name, b.name) && retains(a.record, b.record) : a.name === b.name && a.record === b.record
+function same(a: PageNode, b: PageNode, effect?: Effect | 'unknown') {
+  if (a.role !== b.role || a.url !== b.url || a.headings.length !== b.headings.length) return false
+  // Until the browser has compared the row, the name can only have more words.
+  if (effect === 'unknown') return explains({ shown: b.name, hidden: '' }, a.name, b.name)
+  const known = effect
+  function agrees(before?: string, after?: string) {
+    return before === after || !!known && before !== undefined && after !== undefined && explains(known, before, after)
+  }
+  return agrees(a.name, b.name) && agrees(a.record, b.record) && a.headings.every((heading, i) => agrees(heading, b.headings[i]))
 }
 
 function select(view: Look, target: Action | PageNode) {
@@ -45,27 +56,18 @@ function select(view: Look, target: Action | PageNode) {
   return found
 }
 
-function reselect(view: Look, target: Action | PageNode, node: PageNode, pointed: boolean) {
+function reselect(view: Look, before: Look, target: Action | PageNode, node: PageNode, effect: Effect | 'unknown') {
   const found = select(view, target)
   if ('because' in found) {
     if (!found.missing) return
   } else if (found.length) {
-    if (found.length === 1 && same(node, found[0]!, pointed)) return found[0]
-    return
+    return found.length === 1 && same(node, found[0]!, effect) ? found[0] : undefined
   }
-  if (!pointed) return
-  // A hint can become part of the name, or the whole list item used as a selector.
-  const place = 'do' in target ? target.in : undefined
-  const whole = 'because' in found && place?.record !== undefined && place.record === node.record
-  const within = scope(view.tree, whole ? { heading: place.heading } : place)
-  if (within.because !== undefined) return
-  const [match, other] = all(view.tree).filter(current => within.matches(current) && same(node, current, true)).take(2)
-  if (!match || other) return
-  // The expanded name or record must still be unique.
-  const fresh = select(view, 'do' in target
-    ? { ...target, name: match.name, in: whole ? { ...place, record: match.record } : place }
-    : match)
-  if (!('because' in fresh) && fresh.length === 1 && fresh[0] === match) return match
+  // A hint can become part of the name, heading or record that the control was chosen by.
+  // "Order 12" isn't "Order 1" with a hint if it was there before.
+  const [match, other] = all(view.tree).filter(now => same(node, now, effect) &&
+    !all(before.tree).some(old => same(old, now))).take(2)
+  return other ? undefined : match
 }
 
 // Reading order can differ from DOM order. Pin the actual element, never an index for later lookup.
@@ -159,11 +161,11 @@ export async function control(person: Person, tab: string | undefined, before: L
   if (reason) return { because: reason }
   const { page, signal } = await tabFor(person, tab)
   // Both a moved control and a replacement need a fresh, unique match to the first reading.
-  async function locate(view: Look, pointed: boolean) {
+  async function locate(view: Look, effect: () => 'unknown' | Promise<Effect>) {
     const limit = AbortSignal.timeout(700)
     for (;;) {
       if (view.path !== before.path) return
-      const match = view === before ? node : reselect(view, target, node, pointed)
+      const match = view === before ? node : reselect(view, before, target, node, await effect())
       if (!match) return
       const element = await pin(page, match, handles)
       if (element) return { view, element, match }
@@ -171,7 +173,8 @@ export async function control(person: Person, tab: string | undefined, before: L
       view = await person.look(tab)
     }
   }
-  const first = await locate(previous ? await person.look(tab) : before, !!previous)
+  // The pointer may be on a replacement already. The reading after the hover compares its words.
+  const first = await locate(previous ? await person.look(tab) : before, () => 'unknown')
   if (!first) return controlChanged
   const { element } = first
   const cover = handles.use(await element.evaluateHandle(obstruction))
@@ -202,12 +205,11 @@ export async function control(person: Person, tab: string | undefined, before: L
     return state.blocked
   })
   if (blocked) return refusal(blocked, guard)
-  const current = await locate(await person.look(tab), true)
+  const current = await locate(await person.look(tab), () => guard.evaluate(state => state.effect()))
   if (!current) return controlChanged
   const { view, match: fresh } = current
-  const comparison = { first: element, now: current.element, extra: !same(node, fresh) }
-  const block = await guard.evaluate((state, { first, now, extra }) =>
-    state.blocked ?? (first !== now || extra && !state.revealed() ? 'changed' : undefined), comparison)
+  const block = await guard.evaluate((state, { first, now }) =>
+    state.blocked ?? (first !== now ? 'changed' : undefined), { first: element, now: current.element })
   if (block) return refusal(block, guard)
   const blockedBy = await cover.evaluate(read => read())
   if (blockedBy) return covered(blockedBy)
