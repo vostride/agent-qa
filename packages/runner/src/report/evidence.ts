@@ -1,12 +1,13 @@
 import { isDeepStrictEqual } from 'node:util'
-import { compare, filledIn, parse } from '@vostride/answers/compare'
+import { compare, compareCheck, filledIn, parse } from '@vostride/answers/compare'
 import { violationTitle } from '@vostride/answers/verdict'
-import { onPage, type Check } from '@vostride/protocol/cases'
+import { onPage, readingKeys, type Check } from '@vostride/protocol/cases'
 import type { Accessibility, Case, Failure, Observation, Reading, Run, SavedExpectation, SavedSource, Scan, Trace } from '@vostride/protocol/facts'
+import { originalsFor, readingsFor } from '@vostride/protocol/measurements'
 import { steps } from './steps.ts'
 
 export type Detail = [string, string | string[]]
-export type Proof = { trace: Trace, reading?: Reading, failure?: Failure, look?: Observation }
+export type Proof = { trace: Trace, reading?: Reading, pair?: Map<string, Reading>, failure?: Failure, look?: Observation }
 
 function source(item: SavedSource, run: Run) {
   // Every repair keeps a copy of the original build, and the run before can be gone.
@@ -64,19 +65,21 @@ function problem(failure: Failure) {
   }
 }
 
-function observed({ reading, failure, look, trace }: Proof, check: Check | undefined, countRows: boolean): string[] {
+function observed({ reading, pair, failure, look, trace }: Proof, check: Check | undefined, countRows: boolean): string[] {
+  if (pair) return pair.values().map(r => r.person + ': ' + actual(r, check, false)).toArray()
   if (reading) return [actual(reading, check, countRows)]
   if (failure) return [problem(failure)]
   if (look) return [look.result.path]
   return trace.stop?.lastLines.length ? trace.stop.lastLines : ['The build did not start.']
 }
 
-function repair(item: Case, trial: Proof | undefined, check: Check | undefined, list: boolean, original?: Reading): Detail[] {
+function repair(item: Case, trial: Proof | undefined, check: Check | undefined, people: string[] | undefined, list: boolean, original?: Reading): Detail[] {
   const prior = item.previous
   if (prior?.answer !== 'broken' && prior?.answer !== 'could not check') return []
   const fixed = prior.answer === 'broken' && item.answer === 'works'
   if (prior.actual === undefined) return fixed ? [['', `In run ${prior.run} it was broken, now it works`]] : []
-  let then = shown(JSON.stringify(prior.actual), check)
+  const text = (value: unknown) => shown(JSON.stringify(value), check)
+  let then = people && Array.isArray(prior.actual) ? prior.actual.map((value, i) => people[i] + ': ' + text(value)).join(' ') : text(prior.actual)
   let now = trial ? observed(trial, check, false).join(' ') : 'not read'
   const reading = trial?.reading
   if (list && check && 'equals' in check && Array.isArray(check.equals) && Array.isArray(prior.actual) && reading?.state === 'read') {
@@ -101,7 +104,7 @@ function repair(item: Case, trial: Proof | undefined, check: Check | undefined, 
 
 // References, rather than array positions, tie the report to the attempt that produced each file.
 export function evidence(run: Run) {
-  const checks = new Map(run.recordings.flatMap(r => r.checks).map(c => [c.id, c]))
+  const checks = new Map(run.recordings.flatMap(recording => recording.checks.map(check => [check.id, { recording, check }] as const)))
   const readings = new Map(run.readings.map(r => [r.id, r]))
   const proofs = new Map<string, Proof>()
   const scans = new Map<string, Scan>()
@@ -114,7 +117,12 @@ export function evidence(run: Run) {
       keep(look.result.scan)
       proofs.set(look.id, { trace, look })
     }
-    for (const id of trace.readings) proofs.set(id, { trace, reading: readings.get(id) })
+    for (const id of trace.readings) {
+      const reading = readings.get(id)
+      const entry = reading?.check && checks.get(reading.check)
+      const pair = entry && entry.check.or ? readingsFor(entry.recording, entry.check, trace, readings) : undefined
+      proofs.set(id, { trace, reading, pair })
+    }
     for (const failure of trace.failures ?? []) proofs.set(failure.id, { trace, failure })
     if (trace.stop) proofs.set(trace.stop.id, { trace })
   }
@@ -166,23 +174,28 @@ export function evidence(run: Run) {
     // The first old value for this check supplies any types the check left out.
     const original = (id?: string) => baseline.find(p => p.reading?.state === 'read' && p.reading.check === id)?.reading
     const pictured = item.picture?.split('/')[1]
-    function failed({ reading, failure, look, trace }: Proof) {
+    function failed({ reading, pair, failure, look, trace }: Proof) {
       if (!reading) return !!failure || (!look && !!trace.stop)
-      const check = reading.check && checks.get(reading.check)
-      return !!check && compare(check, reading, original(check.id)).result === 'fail'
+      const entry = reading.check && checks.get(reading.check)
+      if (!entry) return false
+      const { recording, check } = entry
+      if (!pair) return compare(check, reading, original(check.id)).result === 'fail'
+      const before = originalsFor(recording, check, baseline.flatMap(p => p.pair ? p.pair.values().toArray() : []))
+      return compareCheck(check, pair, before).result === 'fail'
     }
     const trial = candidates.find(({ trace }) => trace.id === pictured) ?? candidates.find(failed) ?? candidates[0]
     const { trace, failure, reading } = trial ?? {}
     const id = item.check ?? reading?.check ?? trace?.check
     const before = original(id)
     const recording = run.recordings.find(r => r.expectation === item.expectation && (!id || r.checks.some(c => c.id === id)))
-    const asked = id ? checks.get(id) : undefined
+    const asked = id ? checks.get(id)?.check : undefined
     const check = asked && filledIn(asked, reading?.expected)
     const read = recording && check && recording.readings[check.reading]
     const body = read && 'result' in read && read.field === 'body'
     const page = read && onPage(read) ? read : undefined
-    const list = !!body || (!!page && 'column' in page && !page.in?.record)
-    const comparison = repair(item, trial, check, list, before)
+    const list = !check?.or && (!!body || (!!page && 'column' in page && !page.in?.record))
+    const people = recording && check?.or ? readingKeys(check).map(key => recording.readings[key]!.as) : undefined
+    const comparison = repair(item, trial, check, people, list, before)
     if (item.answer === 'works') return comparison
 
     const lines: Detail[] = []
@@ -192,18 +205,19 @@ export function evidence(run: Run) {
       && page.in?.record
     function result(proof: Proof) {
       const value = proof.reading
-      if (namedRow && value?.state === 'not there' && !value.reason) {
+      if (!proof.pair && namedRow && value?.state === 'not there' && !value.reason) {
         return [`No row matches “${value.record}”.`]
       }
       return observed(proof, check, countRows)
     }
     if (trial) {
       const stopped = trace?.stop?.cause === 'extension' || trace?.failures?.some(item => item.kind === 'extension')
-      if (!stopped) lines.push(['Expected', check && reading ? expected(check, countRows, reading, before) : promise.says])
+      const who = people ? ' for one of ' + people.join(' and ') : ''
+      if (!stopped) lines.push(['Expected', check && reading ? expected(check, countRows, reading, before) + who : promise.says])
       lines.push(['Found', result(trial)])
       if (failure?.kind === 'exit' && failure.lastLines.length) lines.push(['Last lines', failure.lastLines])
       if (failure?.kind === 'empty page') lines.push(['Errors', failure.scriptErrors])
-      if (reading?.blockedBy) lines.push(['Blocked by', reading.blockedBy])
+      for (const r of trial.pair?.values() ?? [reading]) if (r?.blockedBy) lines.push(['Blocked by', r.blockedBy])
     }
     const compared = body && countRows && check && reading ? compare(check, reading, before) : undefined
     const { missing, tooMuch } = compared?.rows && isDeepStrictEqual(compared.missing, item.missing ?? []) &&
@@ -212,8 +226,8 @@ export function evidence(run: Run) {
     if (tooMuch?.length) lines.push(['Extra', tooMuch.map(value => JSON.stringify(value))])
     if (promise.sources.length) lines.push(['Promised', promise.sources.map(value => source(value, run))])
     if (trace && recording) {
-      const finalRead = reading && reading.state !== 'not read' ? read : undefined
-      lines.push(['Steps', steps(recording, trace, finalRead, failure?.step)])
+      const keys = trial?.pair ? trial.pair.keys().toArray() : check && reading && reading.state !== 'not read' ? [check.reading] : []
+      lines.push(['Steps', steps(recording, trace, keys, failure?.step)])
     }
     if (item.tried) lines.push(['Seen', `${item.failed} of ${item.tried} times`])
     const old = new Set(baseline.flatMap(result))
@@ -225,8 +239,10 @@ export function evidence(run: Run) {
     }
     if (old.size) lines.push(['Old build', [...old]])
     if (item.picture) lines.push(['Picture', `runs/${run.id}/${item.picture}`])
-    for (const name of reading?.kept ?? []) {
-      if (!/\.(?:png|jpe?g|webp)$/i.test(name)) lines.push(['File', `runs/${run.id}/files/${reading!.attempt.id}/${name}`])
+    for (const r of trial?.pair?.values() ?? [reading]) {
+      for (const name of r?.kept ?? []) {
+        if (!/\.(?:png|jpe?g|webp)$/i.test(name)) lines.push(['File', `runs/${run.id}/files/${r!.attempt.id}/${name}`])
+      }
     }
     if (item.limitation) lines.push(['Comparison', item.limitation])
     return [...lines, ...comparison]

@@ -65,6 +65,8 @@ createServer((request, response) => {
   if (request.url === '/count') return response.end(JSON.stringify(visited && ${changed} ? 0 : count))
   const state = request.url === '/mine' && !${changed} ? 'Reserved' : 'Available'
   response.setHeader('Content-Type', 'text/html')
+  if (request.url === '/perks') return response.end('<h1>Perks</h1><img src="https://logo.example/logo.png" alt="">' +
+    '<button onclick="this.outerHTML=&quot;&lt;p role=alert&gt;Reserved&lt;/p&gt;&quot;">Reserve</button>')
   if (request.url === '/slips') return response.end('<h1>Slips</h1><table><tr><th>Number</th></tr>' +
     slips.map(slip => '<tr><td>' + slip + '</td></tr>').join('') + '</table><a href="/slips">Slips</a>')
   if (request.url === '/badge') return response.end('<label>Code <input type="${changed ? 'text' : 'password'}"></label>')
@@ -400,6 +402,26 @@ test('full replay keeps the notice after a click when the setup reading opened t
   }))
   expect(options.assessCase).toHaveBeenCalledOnce()
   expect((await options.finish()).attempts[1]?.steps).toHaveLength(2)
+})
+
+test('an empty list beside a blocked logo lets a visit read the other person’s alerts', async () => {
+  await using options = await library()
+  await using tool = handleTool(options)
+  accepted(await call(tool, 'promises', { ...list, entries: [{ ...promise, surface: 'page' }] }))
+  const attempt = accepted(await call(tool, 'begin', { build: 'after' }))
+  const steps = [{ ...open, as: 'Ren', path: '/perks' }, { ...open, path: '/perks' }, reserve]
+  accepted(await call(tool, 'act', { steps }))
+  const alerts = { role: 'alert', all: true }
+  const readings = { left: { as: 'Ren', ...alerts }, right: { as: 'Paz', ...alerts } }
+  const { left, right } = JSON.parse(accepted(await call(tool, 'read', { readings })))
+  expect(left).toMatchObject({ state: 'not read', emptyList: true })
+  expect(right.value).toEqual(['Reserved'])
+  accepted(await call(tool, 'end', { attempt }))
+  const rule = { id: 'alert', reading: 'left', or: 'right', says: 'Reserved' }
+  const check = { ...recording, steps, readings, checks: [rule] }
+  const seen = { attempt, readings: { left: left.id, right: right.id } }
+  accepted(await call(tool, 'expect', { recording: check, seen }))
+  expect(options.assessCase.mock.calls[0]![0].seen?.readings).toEqual(seen.readings)
 })
 
 test('the last observed notice precedes a new page check and survives omitting the click', { timeout: 120_000 }, async () => {

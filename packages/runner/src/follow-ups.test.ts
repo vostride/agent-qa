@@ -1,5 +1,6 @@
 import { once } from 'node:events'
 import { expect, test } from 'vitest'
+import { compareCheck } from '@vostride/answers/compare'
 import { bindings, Recording, type Step } from '@vostride/protocol/cases'
 import { Reading, Trace } from '@vostride/protocol/facts'
 import { followUps } from './follow-ups.ts'
@@ -43,10 +44,7 @@ function held() {
   trace.steps[3]!.result = { outcome: 'done', form: refused, after: { path: '/conflict' } }
   return {
     recording: schedule, trace, tried: new Set<string>(), signal: new AbortController().signal,
-    compare(check, reading) {
-      if (reading.state !== 'read' || !('equals' in check)) return 'unknown'
-      return reading.value === JSON.stringify(check.equals) ? 'pass' : 'fail'
-    },
+    compare: (check, readings) => compareCheck(check, readings).result,
   } satisfies Omit<Options, 'play'>
 }
 

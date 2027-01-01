@@ -1,6 +1,6 @@
 import { setTimeout } from 'node:timers/promises'
-import { compare } from '@vostride/answers/compare'
-import { ofExtension, type Check, type Example, type ExtensionRead, type ExtensionStep } from '@vostride/protocol/cases'
+import { compare, compareCheck, wantsValue } from '@vostride/answers/compare'
+import { ofExtension, readingKeys, type Check, type Example, type ExtensionRead, type ExtensionStep } from '@vostride/protocol/cases'
 import { read, step, type Answer, type Value } from '@vostride/protocol/extension'
 import { Reading, type StepResult } from '@vostride/protocol/worker'
 import { elapsedMs } from '../clock.ts'
@@ -52,17 +52,37 @@ function call(services: Services | undefined, name: string) {
 const texts = (value: unknown): string[] => typeof value === 'string' ? [value]
   : value && typeof value === 'object' ? Object.values(value).flatMap(texts) : []
 
-// The checks share the reading, so it names none of them yet.
-export const holds = (checks: Check[], reply: Reading) =>
-  checks.every(check => compare(check, { ...reply, check: undefined }).result === 'pass')
+// One person missing the expected value is normal. Only a complete check can implicate a silent service.
+export function expectations(checks: Check[], key: string | undefined, measured: ReadonlyMap<string, Reading>) {
+  const expected = checks.flatMap(check => texts('equals' in check ? check.equals : 'says' in check && check.says))
+  const complete = (check: Check) => readingKeys(check).every(name => name === key || measured.has(name))
+  const ready = checks.filter(complete)
+  function holds(reply: Reading) {
+    return ready.every(check => {
+      // A shared reading may have been saved for a different check with its own expected value.
+      const values = new Map(readingKeys(check).map(name => {
+        const reading = name === key ? reply : measured.get(name)!
+        return [name, { ...reading, check: undefined, expected: undefined }]
+      }))
+      return compareCheck(check, values).result === 'pass'
+    })
+  }
+  // A message can still be on its way to the first of two people, whichever of them gets it.
+  const arrived = (check: Check, reply: Reading) =>
+    compare(check, { ...reply, check: undefined, expected: undefined }).result === (wantsValue(check) ? 'pass' : 'fail')
+  const fits = (reply: Reading) => holds(reply) && checks.every(check => complete(check) || arrived(check, reply))
+  return { expected, holds: ready.length ? holds : undefined, fits: checks.length ? fits : undefined }
+}
 
 // What the app sends can still be on its way, so ask for five seconds until the value fits.
 // A second call can follow the first, so what fits has to fit once more a second later.
-export async function readExtension(services: Services | undefined, signal: AbortSignal, reading: ExtensionRead, facts: Facts, checks: Check[]) {
+export async function readExtension(
+  services: Services | undefined, signal: AbortSignal, reading: ExtensionRead, facts: Facts,
+  { expected, fits }: ReturnType<typeof expectations>,
+) {
   const { read: part, as, with: input = {}, column } = reading
   const [extension, name] = split(part)
   const about = { ...facts, person: as, place: part, record: extension, field: column ? [column].flat() : [name] }
-  const expected = checks.flatMap(check => texts('equals' in check ? check.equals : 'says' in check && check.says))
   const late = AbortSignal.timeout(5000)
   let since = 0
   for (let before: string | undefined; ;) {
@@ -77,8 +97,8 @@ export async function readExtension(services: Services | undefined, signal: Abor
       signal.throwIfAborted()
       reply = Reading.parse({ ...about, state: error instanceof NotThere ? 'not there' : 'not read', reason: (error as Error).message })
     }
-    if (reply.state === 'read' && holds(checks, reply)) {
-      if (checks.length && before !== undefined) return reply
+    if (reply.state === 'read' && (!fits || fits(reply))) {
+      if (fits && before !== undefined) return reply
       // In a visit there is no expected value. A change halfway through starts the second again.
       if (before !== reply.value) {
         if (late.aborted && before !== undefined) {
@@ -91,7 +111,7 @@ export async function readExtension(services: Services | undefined, signal: Abor
       if (late.aborted || !services) return reply
       before = undefined
     }
-    await setTimeout(before !== undefined && checks.length ? 1000 : 500, undefined, { signal })
+    await setTimeout(before !== undefined && fits ? 1000 : 500, undefined, { signal })
   }
 }
 

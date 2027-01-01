@@ -91,9 +91,13 @@ export function sessionJobs({ run, registry, saved }: Options) {
       // Attach one picture per build after redacting the text, leaving the image bytes intact.
       for (const id of [item.restsOn[0], item.before?.[0]]) {
         const reading = saved.readings.find(r => r.id === id)
-        if (!reading?.kept?.some(name => name.endsWith('.png'))) continue
+        if (!reading) continue
+        const kept = reading.kept?.some(name => name.endsWith('.png')) ? reading.kept :
+          reading.check && saved.readings.find(r => r.attempt.id === reading.attempt.id && r.check === reading.check &&
+            r.kept?.some(name => name.endsWith('.png')))?.kept
+        if (!kept) continue
         const attempt = job.attempts.find(a => a.id === reading.attempt.id)!
-        attempt.pictures = [await picture(run.folder, attempt.id, reading.kept)]
+        attempt.pictures = [await picture(run.folder, attempt.id, kept)]
       }
       return job
     },

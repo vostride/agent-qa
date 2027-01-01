@@ -2,7 +2,7 @@ import type { Look, PageNode } from '@vostride/engine/context'
 import { inScope, nodes, noRow, scope } from '@vostride/engine/scope'
 import { parseData, type AppRead } from '@vostride/protocol/cases'
 import { hasFailedResource, type StepResult } from '@vostride/protocol/worker'
-import { incomplete, many, missing, pageProblem, placeMissing, read, refused, unread, type Problem, type Selection } from './readings/common.ts'
+import { emptyList, incomplete, many, missing, pageProblem, placeMissing, read, refused, unread, type Problem, type Selection } from './readings/common.ts'
 import { rowProblem, tableColumns } from './readings/rows.ts'
 
 export type { Selection } from './readings/common.ts'
@@ -71,7 +71,6 @@ function fromResult(reading: Result, saved?: SavedResult): Selection {
 const entries = new Set(['listitem', 'row', 'article', 'treeitem'])
 
 function absent(page: Look, reading: Role | Term, row?: PageNode): Problem {
-  if (hasFailedResource(page)) return incomplete
   const { heading, record } = reading.in ?? {}
   if (!reading.in) return missing()
   if (row) return missing(record)
@@ -121,7 +120,9 @@ export function targets(page: Look, reading: Role, below = !!reading.all): PageN
   }
   if (!found.length) {
     const result = absent(page, reading, place.row)
-    if (result.state !== 'not there' || !reading.all) return result
+    const empty = reading.all && result.state === 'not there'
+    if (hasFailedResource(page)) return empty ? emptyList : incomplete
+    if (!empty) return result
   }
   if (!reading.all && found.length > 1) return many
   return found
@@ -140,12 +141,15 @@ function term(page: Look, reading: Term, below = false): Selection {
       definitions.push(next.text)
     }
   }
-  if (!definitions.length) return below ? absent(page, reading, place.row) : term(page, reading, true)
+  if (!definitions.length) {
+    if (!below) return term(page, reading, true)
+    return hasFailedResource(page) ? incomplete : absent(page, reading, place.row)
+  }
   return definitions.length === 1 ? read(definitions[0]) : many
 }
 
 function lines(page: Look, heading?: string): Selection {
-  const visible = (values: string[]) => !values.length && hasFailedResource(page) ? incomplete : read(values)
+  const visible = (values: string[]) => !values.length && hasFailedResource(page) ? emptyList : read(values)
   if (!heading) return visible(page.lines)
   const tree = nodes(page.tree).toArray()
   const anchors = tree.filter(node => node.role === 'heading' && node.name === heading)

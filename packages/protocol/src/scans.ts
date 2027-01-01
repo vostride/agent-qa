@@ -1,3 +1,4 @@
+import { readingKey } from './cases.ts'
 import type { Run, Scan, Trace } from './facts.ts'
 
 export type ScannedPage = {
@@ -67,7 +68,8 @@ export function* scans({ attempts, readings, recordings }: Pick<Run, 'attempts' 
     for (const id of trace.readings) {
       const r = byId.get(id)
       if (!r?.scan) continue
-      const name = recording?.checks.find(c => c.id === r.check)?.reading ?? r.check ?? ''
+      const check = recording?.checks.find(c => c.id === r.check)
+      const name = (check && recording && readingKey(recording, check, r.person)) ?? r.check ?? ''
       const selector = recording?.readings[name]
       const tab = selector?.tab ?? 'main'
       const atStep = r.scan.step ?? r.step ?? 0

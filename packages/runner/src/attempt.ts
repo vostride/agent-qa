@@ -1,11 +1,12 @@
 import { addAbortListener } from 'node:events'
 import { filledIn } from '@vostride/answers/compare'
 import type { Build, Stop } from '@vostride/protocol/base'
-import { checksIn, missingSignIn, ofExtension, readingStep, recordingProblem, type Check, type Read, type Recording, type Step } from '@vostride/protocol/cases'
+import { checksIn, missingSignIn, ofExtension, readingKeys, readingStep, recordingProblem, type Check, type Read, type Recording, type Step } from '@vostride/protocol/cases'
 import type { Failure, Observation, PlayedStep, Reading, Reason, Scan, Seed, StepResult, Trace } from '@vostride/protocol/facts'
+import { listFor } from '@vostride/protocol/measurements'
 import { codes, TalkError, type Peer } from '@vostride/protocol/talk'
 import { begin, end, look, read, step, withoutTime, type LookParams, type StepReply, type Trial } from '@vostride/protocol/worker'
-import { holds, readExtension, usedBy, useExtension } from './attempt/extensions.ts'
+import { expectations, readExtension, usedBy, useExtension } from './attempt/extensions.ts'
 import { diagnose } from './attempt/failures.ts'
 import { matches, needsCommand, noCommands, sequence } from './attempt/sequence.ts'
 import { sensitive } from './inputs.ts'
@@ -351,25 +352,29 @@ export async function openAttempt(options: Options) {
       await inspect({ as, after: result, kept: result.kept }, input)
       return observation
     }),
-    read: (input: Read, stop?: AbortSignal, check?: Check) => order(stop, async () => {
+    read: (input: Read, stop?: AbortSignal, target?: { check: Check, key: string }) => order(stop, async () => {
+      const check = target?.check
       const identity = { id: crypto.randomUUID(), expectation: recording?.expectation, check: check?.id }
       const expected = check && plan.expected(check)
-      async function save(reply: Reading) {
+      async function save(found: Reading) {
+        const reply = check ? listFor(check, found) : found
         readings.push(reply)
         trace.readings.push(reply.id)
         await run.add({ kind: 'reading', reading: reply })
         return reply
       }
       // Two checks of one reading must see the same value, even if the page changes.
-      const prior = check && measured.get(check.reading)
+      const prior = target && measured.get(target.key)
       if (prior) return save({ ...prior, ...identity, expected, scan: undefined })
       const { reading, step } = plan.read(input)
-      const checks = recording?.checks.filter(c => c.reading === check?.reading).map(c => filledIn(c, plan.expected(c))) ?? []
+      const checks = recording && target ? checksIn(recording, control).filter(c => readingKeys(c).includes(target.key))
+        .map(c => filledIn(c, plan.expected(c))) : []
+      const wanted = expectations(checks, target?.key, measured)
       beginAction()
       let reply: Reading
       try {
         if ('read' in reading) {
-          reply = await readExtension(app.services, signal, reading, { ...identity, attempt, build }, checks)
+          reply = await readExtension(app.services, signal, reading, { ...identity, attempt, build }, wanted)
           if (app.services) {
             await app.arrived(connections.mark())
             reply.log = app.services.publicLog(app.services.log()).slice(-10)
@@ -390,7 +395,7 @@ export async function openAttempt(options: Options) {
         throw new WrongReply('The worker returned a different reading.')
       }
       // The app can show too little because a service never answered it. In a control the value isn't supposed to fit.
-      if (reply.state !== 'not read' && purpose !== 'control' && !holds(checks, reply)) {
+      if (reply.state !== 'not read' && purpose !== 'control' && wanted.holds && !wanted.holds(reply)) {
         const issue = await app.services?.quiet(true)
         if (issue) {
           await extensionFailure(issue)
@@ -401,7 +406,7 @@ export async function openAttempt(options: Options) {
       reply.expected = expected
       await keep(reply, reading.as, reply.step)
       await save(reply)
-      if (check) measured.set(check.reading, reply)
+      if (target) measured.set(target.key, reply)
       if ('read' in reading) {
         if (reply.state === 'not read') await extensionFailure(reply.reason)
         return reply
@@ -423,10 +428,11 @@ export async function play(options: Options & { recording: Recording }) {
   const result = { trace, readings }
   if (trace.reason) return result
   const { recording } = options
-  const checks = Map.groupBy(checksIn(recording, trace.control), check => readingStep(recording, check.reading, trace.control))
+  const targets = checksIn(recording, trace.control).flatMap(check => readingKeys(check).map(key => ({ check, key })))
+  const checks = Map.groupBy(targets, ({ key }) => readingStep(recording, key, trace.control))
   async function measure(number?: number) {
-    for (const check of checks.get(number) ?? []) {
-      const reading = await attempt.read(recording.readings[check.reading]!, undefined, check)
+    for (const target of checks.get(number) ?? []) {
+      const reading = await attempt.read(recording.readings[target.key]!, undefined, target)
       if (trace.reason || !reading) return false
     }
     return true

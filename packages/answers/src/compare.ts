@@ -1,6 +1,9 @@
-import type { Check, Expected } from '@vostride/protocol/cases'
+import { readingKeys, sameTab, type Check, type Expected, type Recording } from '@vostride/protocol/cases'
 import type { Case, Reading, Trace } from '@vostride/protocol/facts'
+import { listFor } from '@vostride/protocol/measurements'
 import { hasFailedResource } from '@vostride/protocol/worker'
+
+const unfinished = 'The page did not load completely.'
 
 type Equality = Extract<Check, { equals: unknown }>
 type Value = null | string | boolean | RawJSON | Value[] | { [key: string]: Value }
@@ -100,6 +103,40 @@ export function sameReading(check: Check, left: Shown, right: Shown, replays: Sh
   const others = replays.filter(r => r.state === 'read').map(parts)
     .filter(o => o.length === a.length && o.every((part, i) => i % 2 === 1 || part === a[i]))
   return a.length === b.length && a.every((part, i) => part === b[i] || (i % 2 === 1 && varies(part, b[i]!, others.map(o => o[i]!))))
+}
+
+// Either person can have received either of the two answers. Keep the order inside each answer.
+type Observations = ReadonlyMap<string, Shown>
+
+export function sameReadings(check: Check, left: Observations, right: Observations, replays: Observations[] = []) {
+  const keys = readingKeys(check)
+  function match(other: string[]) {
+    return keys.every((key, i) => {
+      const a = left.get(key)
+      const b = right.get(other[i]!)
+      return a && b && sameReading(check, a, b, replays.flatMap(m => m.get(key) ?? []))
+    })
+  }
+  return match(keys) || !!check.or && match(keys.toReversed())
+}
+
+// A refusal can change hands along with the answer. The rest of the setup must still agree.
+export function sameRefusals(
+  recording: Pick<Recording, 'steps' | 'readings' | 'readAfter'>, check: Check | undefined,
+  left: (boolean | number)[], right: (boolean | number)[],
+) {
+  if (left.length !== right.length) return false
+  if (left.every((value, i) => value === right[i])) return true
+  if (!check?.or || left.length !== recording.steps.length) return false
+  function action(key: string) {
+    const selector = recording.readings[key]!
+    if ('result' in selector) return recording.steps.findIndex(s => 'result' in s && s.result === selector.result)
+    return recording.steps.slice(0, recording.readAfter?.[key]).findLastIndex(s =>
+      'as' in s && sameTab(s, selector) && s.do !== 'wait' && s.do !== 'request')
+  }
+  const a = action(check.reading)
+  const b = action(check.or)
+  return a >= 0 && b >= 0 && left.every((value, i) => value === right[i === a ? b : i === b ? a : i])
 }
 
 // Group possible matches without assuming the types of the check's strings.
@@ -243,7 +280,7 @@ function equals(check: Equality, actual: Value | undefined, old: Value | undefin
     result.missing = []
     let seen = 0
     for (const entry of left) if (entry === right[seen]) seen++
-    if (!result.tooMuch.length && (!check.inOrder || seen === right.length)) result.reason ??= 'The page did not load completely.'
+    if (!result.tooMuch.length && (!check.inOrder || seen === right.length)) result.reason ??= unfinished
     return false
   }
   // The saved rows stringify numbers but keep booleans. Show the values actually
@@ -350,7 +387,7 @@ export function compare(
       // Several columns selected from a single row are a complete value.
       const row = reading.field.length > 1 && !Array.isArray(actual[0])
       if (!row && !changedText(reading, actual, original, check.says)) {
-        return { ...result, reason: 'The page did not load completely.' }
+        return { ...result, reason: unfinished }
       }
     }
     return { ...result, result: 'fail' }
@@ -370,4 +407,42 @@ export function compare(
     : equals(check, actual, old, result, partialPage)
   if (!result.reason) result.result = same ? 'pass' : 'fail'
   return result
+}
+
+type Readings = ReadonlyMap<string, Reading>
+
+export function compareCheck(
+  check: Check, readings: Readings, before?: Readings, incomplete?: ReadonlyMap<string, boolean>,
+): Comparison {
+  function side(key: string) {
+    const found = readings.get(key)
+    const reading = found && listFor(check, found)
+    return [reading, compare(check, reading, before?.get(key), incomplete?.get(key))] as const
+  }
+  const [a, first] = side(check.reading)
+  if (!check.or) return first
+  const [b, second] = side(check.or)
+  const joint: Comparison = {
+    check: check.id, given: !!check.given, result: 'unknown', reading: a?.id, expected: first.expected,
+    missing: [], tooMuch: [], limitation: first.limitation ?? second.limitation,
+  }
+  if (!a || !b) return { ...joint, reason: 'The reading is missing.' }
+  if (a.id === b.id || a.person === b.person || a.attempt.id !== b.attempt.id || a.build !== b.build ||
+    a.attempt.purpose !== b.attempt.purpose || a.attempt.control !== b.attempt.control) {
+    return { ...joint, reason: 'Read as two different people in the same attempt.' }
+  }
+  if (a.state === 'read' && b.state === 'read') joint.actual = '[' + a.value + ',' + b.value + ']'
+  for (const [item, other, reading] of [[first, second, a], [second, first, b]] as const) {
+    if (item.result !== 'unknown') continue
+    // If one person saw the message, a list without it on the other page suffices even with a blocked resource.
+    if (other.result === 'pass' && reading.state === 'read' && Array.isArray(parse(reading.value)) &&
+      compare(check, reading, undefined, false).result === 'fail') continue
+    return { ...joint, reason: item.reason }
+  }
+  if ((first.result === 'pass') !== (second.result === 'pass')) return { ...joint, result: 'pass' }
+  // Where nobody saw it, the blocked resource could have kept it from both.
+  const unproven = (key: string, reading: Reading) =>
+    reading.state === 'read' && reading.value === '[]' && (incomplete?.get(key) ?? hasFailedResource(reading.after))
+  if (unproven(check.reading, a) || unproven(check.or, b)) return { ...joint, reason: unfinished }
+  return { ...joint, result: 'fail' }
 }

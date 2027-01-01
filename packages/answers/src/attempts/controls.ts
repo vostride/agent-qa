@@ -1,4 +1,4 @@
-import { checksIn, Recording, shiftReadings, type Check } from '@vostride/protocol/cases'
+import { checksIn, readingKeys, Recording, shiftReadings, type Check } from '@vostride/protocol/cases'
 import { matchesCrash, reproduceCrash } from '@vostride/protocol/crashes'
 import type { Case, Control, Next } from '@vostride/protocol/facts'
 import { wantsValue } from '../compare.ts'
@@ -25,14 +25,14 @@ function alternative(recording: Recording) {
   const index = steps.findIndex(s => 'deciding' in s && s.deciding)
   if (index < 0) {
     // Absence and an empty list each have to fail at least one effect.
-    if (recording.checks.some(c => !c.given && wantsValue(c))) return 'on an empty reading'
+    if (recording.checks.some(c => !c.given && (c.or || wantsValue(c)))) return 'on an empty reading'
     return
   }
   // Removing the action also removes its result, and maybe the key of a row that another check reads.
   const checks = checksIn(recording, 'without the deciding step')
   const omitted = {
     ...recording, checks, steps: steps.toSpliced(index, 1), readAfter: shiftReadings(recording, index + 1, -1),
-    readings: Object.fromEntries(checks.map(c => [c.reading, recording.readings[c.reading]!])),
+    readings: Object.fromEntries(checks.flatMap(readingKeys).map(key => [key, recording.readings[key]!])),
   }
   if (Recording.safeParse(omitted).success) return 'without the deciding step'
 }
@@ -60,10 +60,11 @@ export function controlFor(recording: Recording, all: Trial[], check: Check, pre
       reason: 'not settled', details: 'The passing case still needs a control.',
       remedy: 'Check whether the result changes ' + kind + '.', next: [{ purpose: 'control', build: 'after', control: kind }],
     }
-    const reading = trial.readings.get(check.id)
+    const reading = trial.results.get(check.id)?.reading
+    const rule = effects.find(c => c.id === check.id)
     // One effect that fails there shows the difference, even if another one can't be read without the step.
     const differs = !trial.crash && !trial.problem && effects.some(c => trial.results.get(c.id)!.result === 'fail')
-    if (differs && (reading || !effects.includes(check))) return { control: kind, readings: reading ? [reading.id] : [] }
+    if (differs && (reading || !rule)) return { control: kind, readings: reading ? [reading] : [] }
     const issue = invalid(trial, effects)
     if (issue) return retry(issue)
   }
@@ -93,7 +94,7 @@ export function controlFor(recording: Recording, all: Trial[], check: Check, pre
     const issue = invalid(trial, effectsIn(control))
     if (issue) return retry(issue)
     if (trial.results.get(check.id)!.result !== 'fail') return weak('The check also passed on the build that had the bug.')
-    readings.push(trial.readings.get(check.id)!.id)
+    readings.push(trial.results.get(check.id)!.reading!)
   }
   if (saved.length < required) return {
     reason: 'not settled', details: 'The test must reproduce the saved failure' + (intermittent ? ' five times.' : '.'),

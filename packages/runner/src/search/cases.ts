@@ -1,7 +1,8 @@
 import { uncompared } from '@vostride/answers/accessibility'
-import { compare } from '@vostride/answers/compare'
+import { compareCheck } from '@vostride/answers/compare'
 import { effectId, type Recording } from '@vostride/protocol/cases'
 import { originalCheck, type Case, type Replacement, type SavedExpectation } from '@vostride/protocol/facts'
+import { originalsFor } from '@vostride/protocol/measurements'
 import { play } from '../attempt.ts'
 import { followUps, type Lead } from '../follow-ups.ts'
 import { playing } from '../limit.ts'
@@ -71,9 +72,8 @@ export function caseAssessor({ restored, setup, announce, secondLooks, compareRe
         if (uncompared(saved).has(result.trace.id)) await on('before')
         return result
       },
-      compare(check, reading) {
-        const original = saved.readings.find(r => r.check === check.id && r.build === 'before' && r.state === 'read')
-        return compare(check, reading, original).result
+      compare(check, readings) {
+        return compareCheck(check, readings, originalsFor(recording, check, saved.readings)).result
       },
     })
   }

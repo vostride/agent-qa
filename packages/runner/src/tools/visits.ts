@@ -213,7 +213,8 @@ export function visits(options: VisitOptions, original?: Step[]) {
         const page = readPage(trace, reading, selector)
         if (page) pages.set(reading.id, page)
         results.set(name, observation(reading))
-        if (trace.reason || reading.state === 'not read' || reading.state === 'more than one') {
+        // An empty list on an incomplete page can still count beside another person's answer.
+        if (trace.reason || reading.state === 'not read' && !reading.emptyList || reading.state === 'more than one') {
           throw new Refusal(trace.details ?? 'Check the reading and try again.')
         }
       } catch (error) {

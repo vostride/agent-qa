@@ -1,9 +1,10 @@
-import { checksIn, readInControl, type Check, type Recording } from '@vostride/protocol/cases'
+import { checksIn, type Check, type Recording } from '@vostride/protocol/cases'
 import { acceptedCrashes, crashTitle, failedStart } from '@vostride/protocol/crashes'
 import type { Failure, Gap, Reading, Run, Trace } from '@vostride/protocol/facts'
+import { readingsFor } from '@vostride/protocol/measurements'
 import type { ToolCall } from '@vostride/protocol/session'
 import { failedResources, hasFailedResource, isFormRefusal, matchesBuild } from '@vostride/protocol/worker'
-import { compare, underTest, type Comparison } from '../compare.ts'
+import { compareCheck, underTest, type Comparison } from '../compare.ts'
 
 export type Seen = NonNullable<Extract<ToolCall, { name: 'expect' }>['input']['seen']> & { full?: boolean }
 export type Facts = Pick<Run, 'attempts' | 'readings' | 'builds' | 'stop' | 'accepted'> & {
@@ -13,12 +14,13 @@ export type Facts = Pick<Run, 'attempts' | 'readings' | 'builds' | 'stop' | 'acc
 export type Problem = Pick<Gap, 'reason' | 'details' | 'remedy'>
 type Accepted = ReturnType<typeof acceptedCrashes>
 type Crash = Pick<Failure, 'id' | 'kept' | 'step'> & { kind: Failure['kind'] | 'start', accepted?: 'always' | 'sometimes' }
-type Sample = { trace: Trace, readings: Map<string, Reading>, crash?: Crash }
+type Measurements = Map<string, Map<string, Reading>>
+type Sample = { trace: Trace, readings: Measurements, crash?: Crash }
 export type Trial = Sample & {
   results: Map<string, Comparison>
   problem?: Problem
   absent?: boolean
-  refused: number[]
+  refused: boolean[]
   failed: Set<string>
 }
 
@@ -99,41 +101,36 @@ function interrupted(trace: Trace, recording: Recording): Problem | undefined {
 }
 
 function measurement(trace: Trace, all: Map<string, Reading>, recording: Recording, seen?: Seen) {
-  const available = new Set(trace.readings)
-  const readings = new Map<string, Reading>()
-  for (const check of recording.checks) {
-    const { as: actor } = readInControl(recording.readings[check.reading]!, recording.control, trace.control)
-    const matches = available.values().map(id => all.get(id)).filter(r =>
-      r && r.attempt.id === trace.id && r.attempt.purpose === trace.purpose && r.attempt.control === trace.control &&
-      r.build === trace.build && r.person === actor && (seen ? r.id === seen.readings[check.reading] &&
-        (!r.check || r.check === check.id && r.expectation === recording.expectation)
-        : r.check === check.id && r.expectation === recording.expectation)).toArray()
-    if (matches.length === 1) readings.set(check.id, matches[0]!)
-  }
+  const readings = new Map(checksIn(recording, trace.control).map(c =>
+    [c.id, readingsFor(recording, c, trace, all, seen?.readings)]))
   return { trace, readings }
 }
 
 // The requests and scripts that failed on a page.
 const failedOn = (page: Reading['after']) => failedResources(page).union(new Set(page?.scriptErrors))
 
-function inspect(sample: Sample, recording: Recording, originals: Map<string, Reading>, facts: Facts, fresh?: Trial[]): Trial {
+function inspect(sample: Sample, recording: Recording, originals: Measurements, facts: Facts, fresh?: Trial[]): Trial {
   const { trace, readings } = sample
   const results = new Map(checksIn(recording, trace.control).map(c => {
-    const reading = readings.get(c.id)
-    const page = reading?.after
+    const found = readings.get(c.id)!
     const passing = fresh?.filter(t => !t.crash && !t.problem && t.results.get(c.id)?.result === 'pass')
     // If all of it failed with the deciding step too, only that step can have brought what is missing without it.
-    const same = passing?.some(t => failedOn(page).isSubsetOf(t.failed))
-    const result = compare(c, reading, originals.get(c.id), hasFailedResource(page) && !same)
+    const incomplete = new Map(found.entries().map(([key, reading]) => {
+      const same = passing?.some(t => failedOn(reading.after).isSubsetOf(t.failed))
+      return [key, hasFailedResource(reading.after) && !same]
+    }))
+    const result = compareCheck(c, found, originals.get(c.id), incomplete)
     if (passing?.length === 0 && result.result === 'fail') {
       result.result = 'unknown'
       result.reason = `The check “${c.id}” did not pass with the deciding step.`
     }
     return [c.id, result]
   }))
-  const pages = [...trace.steps.map(s => s.result.after), ...readings.values().map(r => r.after)]
-  const refused = trace.steps.flatMap(({ number, result }) => result.outcome === 'done' &&
-    (result.form?.outcome === 'refused' || result.status && result.status >= 400 && result.status < 500) ? [number] : [])
+  const pages = [...trace.steps.map(s => s.result.after), ...readings.values().flatMap(m => m.values().map(r => r.after))]
+  const refused = recording.steps.map(() => false)
+  for (const { number, result } of trace.steps) if (result.outcome === 'done') {
+    refused[number - 1] = result.form?.outcome === 'refused' || !!result.status && result.status >= 400 && result.status < 500
+  }
   const trial: Trial = { ...sample, results, refused, failed: new Set(pages.flatMap(page => [...failedOn(page)])) }
   if (trace.purpose !== 'look') {
     if (trial.crash) return trial
@@ -147,7 +144,7 @@ function inspect(sample: Sample, recording: Recording, originals: Map<string, Re
   }
   const prerequisite = results.values().find(r => r.given && r.result !== 'pass')
   if (prerequisite) {
-    if (trace.purpose === 'before' && refused.length && prerequisite.result === 'fail') return { ...trial, absent: true }
+    if (trace.purpose === 'before' && refused.some(Boolean) && prerequisite.result === 'fail') return { ...trial, absent: true }
     const where = trace.control ? ` in the control ${trace.control}` : ''
     trial.problem = prerequisite.reason ? unreadable(prerequisite.reason) : {
       reason: 'does not fit', details: `The setup check “${prerequisite.check}” failed${where}.`,
@@ -168,7 +165,7 @@ export function problem(trial: Trial, check: Check) {
 export function picture(trial: Trial, check: Check) {
   const { trace, readings, crash } = trial
   const image = (names?: string[]) => names?.find(name => /\.(?:png|jpe?g|webp)$/i.test(name))
-  const name = image(crash ? crash.kept : readings.get(check.id)?.kept) ??
+  const name = (crash ? image(crash.kept) : readings.get(check.id)?.values().map(r => image(r.kept)).find(Boolean)) ??
     trace.steps.values().map(s => image(s.result.kept)).find(Boolean)
   return name && 'files/' + trace.id + '/' + name
 }
@@ -214,7 +211,7 @@ export function trials(recording: Recording, facts: Facts, seen?: Seen) {
     .map(t => measurement(t, readings, recording)).toArray()
     .toSorted((a, b) => Number(b.trace.purpose === 'first') - Number(a.trace.purpose === 'first') ||
       (a.trace.id < b.trace.id ? -1 : 1))
-  const originals = new Map<string, Reading>()
+  const originals: Measurements = new Map()
   const { shared } = offlineRequests(samples.map(s => s.trace))
   const update = recording.steps.findIndex(s => s.do === 'update') + 1
   const accepted = acceptedCrashes(facts, recording.checks.find(c => !c.given)?.id)
@@ -232,7 +229,10 @@ export function trials(recording: Recording, facts: Facts, seen?: Seen) {
   const before = samples.filter(s => s.trace.purpose === 'before').map(s => assessSample(s))
   for (const t of before) {
     if (t.crash || t.problem || t.absent) continue
-    for (const [id, reading] of t.readings) if (reading.state === 'read') originals.getOrInsert(id, reading)
+    for (const [id, measured] of t.readings) {
+      const values = originals.getOrInsertComputed(id, () => new Map())
+      for (const [key, reading] of measured) if (reading.state === 'read') values.getOrInsert(key, reading)
+    }
   }
   const fresh = samples.filter(s => s.trace.purpose !== 'before' && s.trace.purpose !== 'control').map(s => assessSample(s))
   // Whoever accepted that it comes now and then has not accepted that nobody gets through any more.

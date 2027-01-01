@@ -3,7 +3,7 @@ import { inScope, nodes, noRow, scope } from '@vostride/engine/scope'
 import type { AppRead, AppStep } from '@vostride/protocol/cases'
 import { hasFailedResource } from '@vostride/protocol/worker'
 import { CsvError, parse } from 'csv-parse/sync'
-import { incomplete, many, missing, notFound, pageProblem, placeMissing, read, unread, type Problem, type Selection } from './common.ts'
+import { emptyList, incomplete, many, missing, notFound, pageProblem, placeMissing, read, unread, type Problem, type Selection } from './common.ts'
 
 type Columns = Extract<AppRead, { column: unknown }>
 type FileRead = Extract<AppRead, { file: string }>
@@ -169,7 +169,7 @@ function table(page: Look, wanted: string[], mode: 'keys' | 'columns', place?: C
 export function tableColumns(page: Look, reading: Columns): Selection {
   const found = table(page, names(reading), 'columns', reading.in, reading.path)
   if ('state' in found) return found
-  if (!found.rows.length && hasFailedResource(page)) return incomplete
+  if (!found.rows.length && hasFailedResource(page)) return reading.in?.record === undefined ? emptyList : incomplete
   return project(found.headers, found.rows.map(row => row.children.map(cell => cell.text)), reading)
 }
 

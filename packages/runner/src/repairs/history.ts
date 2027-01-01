@@ -1,6 +1,7 @@
-import { onPage, type Expectation, type Recording } from '@vostride/protocol/cases'
+import { onPage, readingKey, readingKeys, type Expectation, type Recording } from '@vostride/protocol/cases'
 import { savedCrashTitle } from '@vostride/protocol/crashes'
 import { casesByCheck, failingBuild, knownFailure, type Case, type Reading, type Run, type SavedSource } from '@vostride/protocol/facts'
+import { readingsFor } from '@vostride/protocol/measurements'
 import { pageText } from '../sources.ts'
 
 type Previous = NonNullable<Case['previous']>
@@ -42,7 +43,8 @@ export function citedPages(earlier: Run, entries: Expectation[]) {
     // A download can share a page's path and column names. A visit has no recording.
     const recording = earlier.recordings.find(entry => entry.checks.some(c => c.id === r.check))
     const check = recording?.checks.find(c => c.id === r.check)
-    const read = check && recording?.readings[check.reading]
+    const key = recording && check && readingKey(recording, check, r.person, r.attempt.control)
+    const read = key && recording?.readings[key]
     if (read ? 'file' in read || !onPage(read) :
       !r.place.startsWith('/') || r.kept?.some(name => !/\.(?:png|jpe?g|webp)$/i.test(name))) continue
     const value: unknown = JSON.parse(r.value)
@@ -75,7 +77,16 @@ function history(run: Run, readings: Map<string, Reading>, item: Case, check: st
   // An incomplete retry can add a reading after the counted failures.
   const reading = item.restsOn.values().take(item.failed).map(id => readings.get(id)).find(r => r?.check === check &&
     (r.attempt.purpose === 'first' || r.attempt.purpose === 'again'))
-  if (reading?.state === 'read') prior.actual = JSON.parse(reading.value)
+  if (reading?.state === 'read') {
+    const recording = run.recordings.find(r => r.checks.some(c => c.id === check))!
+    const rule = recording.checks.find(c => c.id === check)!
+    if (rule.or) {
+      const trace = run.attempts.find(t => t.id === reading.attempt.id)!
+      const values = readingsFor(recording, rule, trace, readings)
+      const other = values.get(rule.or)
+      if (other?.state === 'read') prior.actual = [JSON.parse(reading.value), JSON.parse(other.value)]
+    } else prior.actual = JSON.parse(reading.value)
+  }
   // A counted failure without a reading is a crash, even when it happened only once.
   if (!reading && item.restsOn.length) {
     prior.crash = true
@@ -112,19 +123,36 @@ export function previousFor(recording: Recording, all: ReturnType<typeof previou
   const previous = new Map<string, Previous>()
   const history = all.checks.get(recording.expectation)
   if (!history) return previous
-  const replaced = new Map(recordings.flatMap(r => r.checks).map(c => [c.id, c.replaces]))
-  for (const { id, given, replaces } of recording.checks) {
+  const checks = new Map(recordings.flatMap(r => r.checks.map(c => [c.id, { rule: c, readings: r.readings }] as const)))
+  for (const rule of recording.checks) {
+    const { id, given, replaces } = rule
     if (given) continue
     const same = history.get(id)
     if (same) previous.set(id, same)
     else if (replaces) {
       // One correction can follow another. All of them go on with the check of the earlier run.
       let origin: string | undefined = replaces
-      while (origin && !history.has(origin)) origin = replaced.get(origin)
-      const prior = origin && history.get(origin)
+      let comparable = true
+      while (origin) {
+        const replaced = checks.get(origin)
+        if (!replaced?.rule.or !== !rule.or) comparable = false
+        if (history.has(origin)) break
+        origin = replaced?.rule.replaces
+      }
+      if (!origin) continue
+      const prior = history.get(origin)
       if (!prior) continue
       // A revised check must prove itself again, on the same saved build.
       const { confirmation, established, control, check, ...comparison } = prior
+      if (!comparable) delete comparison.actual
+      else if (rule.or && Array.isArray(comparison.actual)) {
+        // The report names each person in the corrected order. Keep the earlier values with their owners.
+        const source = checks.get(origin)!
+        const people = readingKeys(source.rule).map(key => source.readings[key]!.as)
+        const current = readingKeys(rule).map(key => recording.readings[key]!.as)
+        if (!current.every(person => people.includes(person))) delete comparison.actual
+        else if (current[0] !== people[0]) comparison.actual = comparison.actual.toReversed()
+      }
       previous.set(id, { ...comparison, inherited: true })
     }
   }

@@ -1,5 +1,6 @@
-import { type Check, literalButtonName, type Recording, sameTab, shiftReadings, type Step } from '@vostride/protocol/cases'
+import { type Check, literalButtonName, readingKeys, type Recording, sameTab, shiftReadings, type Step } from '@vostride/protocol/cases'
 import type { Reading, Trace } from '@vostride/protocol/facts'
+import { readingsFor } from '@vostride/protocol/measurements'
 import { isFormRefusal } from '@vostride/protocol/worker'
 
 type Look = { recording: Recording, purpose: 'look', build: 'after', signal: AbortSignal }
@@ -8,11 +9,11 @@ type Options = {
   trace: Trace
   tried: Set<string>
   play: (look: Look) => Promise<{ trace: Trace, readings: Reading[] }>
-  compare: (check: Check, reading: Reading) => 'pass' | 'fail' | 'unknown'
+  compare: (check: Check, readings: Map<string, Reading>) => 'pass' | 'fail' | 'unknown'
   signal: AbortSignal
 }
 
-export type Lead = { afterStep: number, added: Step[], check: Check, reading: Reading }
+export type Lead = { afterStep: number, added: Step[], check: Check, reading: Reading, other?: Reading }
 
 function complete(trace: Trace, recording: Recording) {
   return !trace.stop && !trace.reason && trace.build === 'after' && trace.expectation === recording.expectation &&
@@ -60,23 +61,21 @@ export async function followUps(options: Options): Promise<Lead[]> {
     if (trace.purpose !== 'look' || !complete(trace, recording)) return []
 
     const reply = trace.steps[afterStep + added.length - 1]!.result.after
-    const ids = new Set(trace.readings)
-    const byCheck = Map.groupBy(readings.filter(r => ids.has(r.id) && r.attempt.id === trace.id &&
-      r.attempt.purpose === 'look' && r.build === 'after' && r.expectation === recording.expectation), r => r.check)
+    const byId = new Map(readings.map(r => [r.id, r]))
     const leads: Lead[] = []
     for (const check of recording.checks) {
-      const matches = byCheck.get(check.id)
-      if (matches?.length !== 1) continue
-      const reading = matches[0]!
-      const target = recording.readings[check.reading]!
-      if (reading.person !== target.as) continue
-      if (reading.state === 'not there' && reading.reason) continue
-      if ((reading.after?.status ?? 0) >= 400) {
-        if (!isFormRefusal(reading.after)) continue
+      const found = readingsFor(recording, check, trace, byId)
+      if (found.size !== readingKeys(check).length) continue
+      if (found.entries().some(([key, reading]) => {
+        if (reading.state === 'not there' && reading.reason) return true
+        if ((reading.after?.status ?? 0) < 400) return false
+        if (!isFormRefusal(reading.after)) return true
         // Refusing a duplicate is normal. A later form can still reveal what the repeat changed.
-        if (accepted && sameTab(accepted, target) && reply?.documentNumber === reading.after?.documentNumber) continue
-      }
-      if (compare(check, reading) === 'fail') leads.push({ afterStep, added, check, reading })
+        return !!accepted && sameTab(accepted, recording.readings[key]!) && reply?.documentNumber === reading.after?.documentNumber
+      })) continue
+      if (compare(check, found) === 'fail') leads.push({
+        afterStep, added, check, reading: found.get(check.reading)!, ...(check.or && { other: found.get(check.or) }),
+      })
     }
     return leads
   }))

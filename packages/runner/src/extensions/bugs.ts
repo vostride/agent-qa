@@ -1,8 +1,9 @@
 import { hash } from 'node:crypto'
-import { compare } from '@vostride/answers/compare'
-import { crashId, effectId } from '@vostride/protocol/cases'
+import { compare, compareCheck } from '@vostride/answers/compare'
+import { crashId, effectId, readingKeys } from '@vostride/protocol/cases'
 import { crashed } from '@vostride/protocol/crashes'
 import { knownFailure, originalCheck, type Case, type Run, type Scan, type Violation } from '@vostride/protocol/facts'
+import { originalsFor } from '@vostride/protocol/measurements'
 import { scans } from '@vostride/protocol/scans'
 import { publicRecording } from '../inputs.ts'
 import { evidence, type Detail, type Proof } from '../report/evidence.ts'
@@ -51,7 +52,7 @@ function behavior(run: Run, { details, proofs }: Report) {
   // A crash that came only sometimes beside a wrong value stays open in a case of its own.
   const crashing = new Set(run.cases.flatMap(({ previous }) => previous?.check ? [original(previous.check)] : []))
 
-  function subject(item: Case, { trace, reading, failure }: Proof, builds: Pick<Subject, 'good' | 'bad'>): Subject {
+  function subject(item: Case, { trace, reading, pair, failure }: Proof, builds: Pick<Subject, 'good' | 'bad'>): Subject {
     const promise = promises.get(item.expectation)!
     const id = item.check ?? item.previous?.check ?? trace.check
     const recording = id ? checks.get(id)?.recording : run.recordings.find(r => r.expectation === item.expectation)
@@ -67,9 +68,16 @@ function behavior(run: Run, { details, proofs }: Report) {
     const saved = checks.get(effectId(original(check!.id)))!
     const { steps, control } = saved.recording
     const inputs = control && 'step' in control ? [...steps, control.step] : steps
+    // A passing check on one of these pages alone tells us nothing about the other person's result.
+    const places = pair && check && recording && readingKeys(check).map(key => {
+      const selector = recording.readings[key]!
+      const value = pair.get(key)!
+      return JSON.stringify([selector.as, page(value.place), 'file' in selector && selector.link,
+        value.field, 'pointer' in selector && selector.pointer, 'in' in selector && selector.in])
+    }).toSorted()
     return {
       quotation: quotes.length ? quotes : [words(promise.says)],
-      place: JSON.stringify([page(address), file]),
+      place: JSON.stringify(places ?? [page(address), file]),
       address,
       field: reading ? JSON.stringify([reading.field, pointer, scope]) :
         JSON.stringify([failure?.kind, failure?.kind === 'response' && failure.status]),
@@ -107,6 +115,11 @@ function behavior(run: Run, { details, proofs }: Report) {
     // A separate crash still leaves the ticket open when a fresh failure prevents another replacement.
     if (run.cases.some(c => c.answer === 'could not check' &&
       (c.check === first || c.previous?.check && crashId(c.previous.check) === first))) return []
+    if (check.or) {
+      const originals = originalsFor(recording, check, run.readings)
+      const trials = item.restsOn.map(id => proofs.get(id)!).filter(p => p.trace.purpose === 'first' || p.trace.purpose === 'again')
+      if (!trials.length || !trials.every(p => p.pair && compareCheck(check, p.pair, originals).result === 'pass')) return []
+    }
     if (previous && knownFailure(previous)) {
       // The control can appear first, and can be the only wrong value in the run.
       const trial = item.restsOn.map(id => proofs.get(id)!).find(p => p.trace.purpose === 'first' || p.trace.purpose === 'again')!
@@ -120,7 +133,8 @@ function behavior(run: Run, { details, proofs }: Report) {
       if (!alone && !crashing.has(first)) held.push([{ kind: 'behavior', crash: !crash, checks: [{ ...mark, quotation: [] }] }])
       return held
     }
-    const failed = (item.before ?? []).map(id => proofs.get(id)!).filter(({ reading }) => reading && compare(check, reading).result === 'fail')
+    const failed = (item.before ?? []).map(id => proofs.get(id)!).filter(({ reading, pair }) =>
+      reading && (pair ? compareCheck(check, pair) : compare(check, reading)).result === 'fail')
     // The case leaves out the attempts in which the old build crashed, because there was nothing to compare.
     for (const trace of run.attempts) {
       if (trace.purpose !== 'before' || !trace.check || checks.get(trace.check)?.recording !== recording) continue

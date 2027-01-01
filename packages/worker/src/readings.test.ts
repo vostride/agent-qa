@@ -357,14 +357,20 @@ test('failed resources leave values visible but never prove an empty result', ()
     expect(select({ as, lines: true }, view)).toEqual(value(page.lines))
     expect(select({ ...scope, role: 'paragraph', all: true }, view)).toEqual(value(['0 trips available']))
     // Only a control where the same requests failed can tell that something is missing.
+    const unfinished = { ...nowhere, reason: 'The page did not load completely.' }
     for (const reading of [
-      { ...scope, role: 'button', name: 'Join' }, { ...scope, role: 'button', all: true }, { ...scope, term: 'Price' },
-      { ...scope, column: 'Price' }, { ...scope, role: 'row' }, { as, in: { heading: 'Prices' }, lines: true },
+      { ...scope, role: 'button', name: 'Join' }, { ...scope, term: 'Price' }, { ...scope, column: 'Price' }, { ...scope, role: 'row', all: true },
+      { as, in: { heading: 'Prices' }, lines: true }, { as, in: { heading: 'Prices' }, role: 'button', all: true },
+      { as, in: { heading: 'Tours', record: 'Alps' }, role: 'button', all: true },
     ] satisfies AppRead[]) {
-      expect(select(reading, view)).toEqual({ ...nowhere, reason: 'The page did not load completely.' })
+      expect(select(reading, view)).toEqual(unfinished)
     }
-    expect(select({ ...scope, lines: true }, { ...view, lines: ['Tours'] })).toMatchObject(nowhere)
-    expect(select({ as, lines: true }, { ...view, lines: [] })).toMatchObject(nowhere)
+    // Here the list itself was there and had no entry.
+    const empty = { ...unfinished, emptyList: true }
+    expect(select({ ...scope, role: 'button', all: true }, view)).toEqual(empty)
+    expect(select({ as, role: 'alert', all: true }, view)).toEqual(empty)
+    expect(select({ ...scope, lines: true }, { ...view, lines: ['Tours'] })).toEqual(empty)
+    expect(select({ as, lines: true }, { ...view, lines: [] })).toEqual(empty)
     for (const change of [{ status: 502 }, { empty: true }, { path: '/elsewhere' }]) {
       const other = select({ ...scope, role: 'button', name: 'Join', path: page.path }, { ...view, ...change })
       expect(other).toMatchObject(incomplete)

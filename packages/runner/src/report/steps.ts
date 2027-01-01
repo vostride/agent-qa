@@ -56,7 +56,7 @@ function action(step: Step, path?: string) {
   }
 }
 
-export function steps(recording: Recording, attempt: Trace, read?: Read, through?: number) {
+export function steps(recording: Recording, attempt: Trace, keys: string[], through?: number) {
   // The run keeps the names of seed values. The actual destination and newly made keys belong to this attempt.
   const seeds = Object.fromEntries(Object.entries(recording.values ?? {}).map(([key, value]) => [value.startData, '{' + key + '}']))
   const values = bindings(recording, seeds)
@@ -65,6 +65,15 @@ export function steps(recording: Recording, attempt: Trace, read?: Read, through
   for (const [person, settings] of Object.entries(recording.people ?? {})) {
     if (!settings.javaScript) lines.push(`Turn off JavaScript for ${person}`)
   }
+  function readAt(number?: number) {
+    for (const key of keys) {
+      if (recording.readAfter?.[key] !== number) continue
+      const item = values.read(recording.readings[key]!)
+      const verb = 'file' in item ? `downloads ${quote(item.link)} from row ${quote(item.file)} and reads` : 'reads'
+      lines.push(ofCommand(item) ? `Read the output of ${quote(item.result)}` : `${who(item)} ${verb} ${target(item)}`)
+    }
+  }
+  readAt(0)
   for (const { number, result } of attempt.steps) {
     if (through && number > through) break
     const step = values.step(recording.steps[number - 1]!)
@@ -72,12 +81,9 @@ export function steps(recording: Recording, attempt: Trace, read?: Read, through
     const name = 'result' in step && step.result ? ` (result ${quote(step.result)})` : ''
     lines.push(action(publicStep(step, result, {}, recording.values), result.after?.path) + dialog + name)
     values.record(step, result)
+    readAt(number)
   }
-  if (read && attempt.steps.length === recording.steps.length && attempt.steps.every(s => s.result.outcome === 'done')) {
-    const item = values.read(read)
-    const verb = 'file' in item ? `downloads ${quote(item.link)} from row ${quote(item.file)} and reads` : 'reads'
-    lines.push(ofCommand(item) ? `Read the output of ${quote(item.result)}` : `${who(item)} ${verb} ${target(item)}`)
-  }
+  if (attempt.steps.length === recording.steps.length && attempt.steps.every(s => s.result.outcome === 'done')) readAt()
   for (const [key, value] of Object.entries(recording.values ?? {})) {
     if (lines.some(line => line.includes('{' + key + '}'))) lines.unshift(`Use ${quote(value.startData)} for {${key}}`)
   }

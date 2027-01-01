@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { problem, trials, type Trial } from '@vostride/answers/attempts/trials'
 import type { Control, Recipe } from '@vostride/protocol/base'
-import { checksIn, sameTab, type Read, type Recording, type Step } from '@vostride/protocol/cases'
+import { checksIn, readingKeys, sameTab, type Read, type Recording, type Step } from '@vostride/protocol/cases'
 import type { Run, Trace } from '@vostride/protocol/facts'
 import { sameAction } from '../tools/cases.ts'
 import { looksAround } from '../tools/proof.ts'
@@ -97,15 +97,20 @@ export function checkedVisit({ trace, conditions, originalRecords }: Interrupted
     const { before, fresh, controls } = trials(recording, saved)
     if (!before.some(t => reached(t, index))) return false
     const kind = comparison(recording, index)
-    const effects = checksIn(recording, kind).filter(c => !c.given)
+    // A control can omit one reply, but the attempt that clears the visit needs the whole effect.
+    const available = new Set(checksIn(recording, kind).map(c => c.id))
+    const effects = recording.checks.filter(c => !c.given && available.has(c.id))
     const settled = effects.filter(check => {
-      const selector = readings[check.reading]!
+      const keys = readingKeys(check)
       // That the app asked, or loaded a page, does not tell what the answer did.
-      if ('result' in selector && selector.field !== 'status' && selector.field !== 'body') return false
+      if (keys.some(key => {
+        const selector = readings[key]!
+        return 'result' in selector && selector.field !== 'status' && selector.field !== 'body'
+      })) return false
       if (saved.cases.find(c => c.check === check.id)?.answer !== 'works') return false
       // The build that stopped the visit has to show the same question and what followed.
       return (trace.build === 'before' ? before : fresh).some(t => !t.crash && !t.absent && !problem(t, check) &&
-        (t.readings.get(check.id)?.step ?? 0) > index &&
+        keys.every(key => (t.readings.get(check.id)?.get(key)?.step ?? 0) > index) &&
         (!dialog || isDeepStrictEqual(t.trace.steps[index]?.result.dialog, { ...dialog, answer: 'accept' })))
     })
     const later = steps.slice(index + 1)
@@ -114,20 +119,20 @@ export function checkedVisit({ trace, conditions, originalRecords }: Interrupted
     // A repair keeps only the kind of an earlier control. Any of the effects can be the one that failed there.
     const kept = !!kind && settled.length === effects.length &&
       settled.some(c => saved.cases.find(x => x.check === c.id)?.previous?.control === kind)
-    const proofs = settled.filter(c => {
-      const read = readings[c.reading]!
+    const proofs = settled.filter(c => readingKeys(c).every(key => {
+      const read = readings[key]!
       // Without the click there is no such row to go on with or to read.
       if (made && readsRow(read, made.name, later)) return true
       const record = 'in' in read && read.in && 'record' in read.in && read.in.record
       if (step.do === 'click' && step.makes && record) {
         // A filtered list can hide an existing row, and a repair may have no control to read it again.
-        const prior = control?.readings.get(c.id)
+        const prior = control?.readings.get(c.id)?.get(key)
         if (originalRecords?.has(record) || prior?.state === 'read') return false
         // The control found the row but not the link inside it.
         if ('role' in read && prior?.state === 'not there' && prior.anchor === prior.record) return false
       }
       return control ? control.results.get(c.id)?.result === 'fail' : kept
-    }).map(c => readings[c.reading]!)
+    })).flatMap(c => readingKeys(c).map(key => readings[key]!))
     if (!proofs.length) return false
     if (step.do !== 'click' || !step.makes) return true
     // A question comes before any row. Otherwise the case has to name the one that the visit could not find.

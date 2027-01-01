@@ -123,6 +123,42 @@ Where nothing may happen, such as no reminder a day too early, leaving a step ou
 "control": { "number": 1, "step": { "as": "visitor", "do": "jobs remind", "with": { "day": "2027-01-15" } } }
 ```
 
+### Exactly one of two people
+
+Add `or` to apply the same check to a second person's reading. Exactly one must match. Two matches or two misses fail. Use `all: true` for an alert that appears only on one page, so the other page can show an empty list.
+
+Suppose Ida and Per both open a form to borrow the last camera. Set `recipe.people` to their sign-in paths, such as `{ "Ida": "/as?name=ida", "Per": "/as?name=per" }`. Put the sentence below in `request` and add this case to `cases`.
+
+```json
+{
+  "expectation": {
+    "version": 1, "id": "camera",
+    "says": "Only one person can borrow the camera and the other sees Already on loan.",
+    "sources": [{ "from": "request", "words": "Only one person can borrow the camera and the other sees Already on loan." }]
+  },
+  "recording": {
+    "version": 1, "expectation": "camera", "ifBroken": "The camera loan is wrong",
+    "steps": [
+      { "as": "Ida", "do": "open", "path": "/" },
+      { "as": "Per", "do": "open", "path": "/" },
+      { "as": "Ida", "do": "click", "role": "button", "name": "Borrow" },
+      { "as": "Per", "do": "click", "role": "button", "name": "Borrow", "deciding": true }
+    ],
+    "readings": {
+      "first": { "as": "Ida", "role": "alert", "all": true },
+      "second": { "as": "Per", "role": "alert", "all": true },
+      "loans": { "as": "Ida", "path": "/loans", "role": "status" }
+    },
+    "checks": [
+      { "id": "warning", "reading": "first", "or": "second", "says": "Already on loan." },
+      { "id": "count", "reading": "loans", "equals": "1" }
+    ]
+  }
+}
+```
+
+The clicks run in order. Either person can go first. Read both replies before opening `/loans`, which replaces Ida's page. Without the last click the count is still one, but nobody sees the alert. That shows the check can catch a missing refusal.
+
 ## Extensions
 
 An extension is a TypeScript file that lets a case do something in your app or check a result that isn't visible on a page. For example, copy [webhooks.ts](examples/webhooks.ts) to `.vostride/extensions/webhooks.ts` in your app. Keep it in the build folders. Both builds use the file from before the change, so editing it in the new build can't hide a bug.

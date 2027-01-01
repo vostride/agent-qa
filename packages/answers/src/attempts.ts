@@ -1,9 +1,9 @@
-import { onPage, type Check, type Recording } from '@vostride/protocol/cases'
+import { onPage, readingKeys, type Check, type Recording } from '@vostride/protocol/cases'
 import { intermittentCrash } from '@vostride/protocol/crashes'
 import { knownFailure, type Case, type Next, type SavedExpectation } from '@vostride/protocol/facts'
 import { controlFor, retry, type Pending } from './attempts/controls.ts'
 import { picture, problem, trials, unreadable, type Facts, type Seen, type Trial } from './attempts/trials.ts'
-import { sameReading } from './compare.ts'
+import { sameReadings, sameRefusals } from './compare.ts'
 
 export type RecordedCase = {
   expectation: SavedExpectation
@@ -12,14 +12,14 @@ export type RecordedCase = {
   seen?: Seen
 }
 
-function matched(check: Check, failures: Trial[], old: Trial) {
+function matched(recording: Recording, check: Check, failures: Trial[], old: Trial) {
   if (old.absent || old.problem) return false
   const shown = (t: Trial) => t.readings.get(check.id)!
   return failures.some(failed => {
-    if (old.refused.length !== failed.refused.length || old.refused.some((step, i) => step !== failed.refused[i])) return false
+    if (!sameRefusals(recording, failed.crash ? undefined : check, old.refused, failed.refused)) return false
     if (failed.crash) return old.crash?.kind === failed.crash.kind && old.crash.step === failed.crash.step
     return !old.crash && old.results.get(check.id)!.result === 'fail' &&
-      sameReading(check, shown(failed), shown(old), failures.map(shown))
+      sameReadings(check, shown(failed), shown(old), failures.map(shown))
   })
 }
 
@@ -46,24 +46,25 @@ function interruptionDetails(stop: NonNullable<Facts['stop']>, { fresh, before, 
 function evidence(check: Check, t: Trial) {
   const failure = t.trace.failures?.[0]
   if (!t.crash && failure?.kind === 'extension') return failure.id
-  return t.crash?.id ?? t.readings.get(check.id)?.id ?? t.trace.stop?.id ?? t.trace.failures?.[0]?.id
+  return t.crash?.id ?? t.results.get(check.id)?.reading ?? t.trace.stop?.id ?? t.trace.failures?.[0]?.id
 }
 
 function study(check: Check, data: ReturnType<typeof trials>, subject: RecordedCase, crash: boolean) {
   const { fresh, before, visit } = data
   function obstacle(t: Trial) {
     // A completed search can show the app responded even if the value is ambiguous.
-    const reading = t.readings.get(check.id)
-    return crash && reading && reading.state !== 'not read' ? t.problem : problem(t, check)
+    const readings = t.readings.get(check.id)
+    return crash && readings?.size === readingKeys(check).length && readings.values().every(r => r.state !== 'not read')
+      ? t.problem : problem(t, check)
   }
   const eligible = (t: Trial) => t.crash ? crash : !obstacle(t)
   const valid = fresh.filter(eligible)
   const failures = valid.filter(t => crash ? t.crash && !t.crash.accepted : t.results.get(check.id)!.result === 'fail')
   const seen = !crash && subject.seen?.readings[check.reading] && visit && !problem(visit, check) &&
-    visit.results.get(check.id)!.result === 'fail' ? visit.readings.get(check.id) : undefined
+    visit.results.get(check.id)!.result === 'fail' ? visit.readings.get(check.id)?.get(check.reading) : undefined
   const original = before.filter(eligible)
     .toSorted((a, b) => Number(!!a.absent) - Number(!!b.absent))
-  const old = original.some(t => !t.crash?.accepted && matched(check, failures, t))
+  const old = original.some(t => !t.crash?.accepted && matched(subject.recording, check, failures, t))
   const first = failures.length ? failures : valid
   const example = first.find(t => picture(t, check)) ?? first[0]
   const image = example && picture(example, check)
@@ -98,9 +99,11 @@ type Study = ReturnType<typeof study>
 // value. Where it still finds nothing, the fix may show the result elsewhere on the page.
 function unchanged({ check, failures, source: { previous } }: Study) {
   if (previous?.actual === undefined) return false
-  const before = { state: 'read' as const, value: JSON.stringify(previous.actual) }
+  const values = check.or ? previous.actual : [previous.actual]
+  if (!Array.isArray(values) || values.length !== readingKeys(check).length) return false
+  const before = new Map(readingKeys(check).map((key, i) => [key, { state: 'read' as const, value: JSON.stringify(values[i]) }]))
   const shown = failures.map(t => t.readings.get(check.id)!)
-  return shown.some(reading => sameReading(check, reading, before, shown))
+  return shown.some(reading => sameReadings(check, reading, before, shown))
 }
 
 function nextPairs(studies: Study[], data: ReturnType<typeof trials>): Next {
@@ -162,12 +165,12 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
     if (pairs.length && !facts.stop) {
       return pending(unsettled(failed ? 'The failure needs another comparison.' : 'The comparison is unfinished.', pairs))
     }
-    if (original.some(t => t.crash && !matched(check, failures, t)) ||
+    if (original.some(t => t.crash && !matched(recording, check, failures, t)) ||
       (failed && !paired && data.before.some(t => t.crash))) {
       return pending(unsettled('The original build stopped before a comparable result.', []))
     }
     if (failed >= 2 && paired) {
-      if (!crash && !source.picture && onPage(recording.readings[check.reading]!)) {
+      if (!crash && !source.picture && readingKeys(check).some(key => onPage(recording.readings[key]!))) {
         return pending(retry(unreadable('No picture of the failure was kept.')))
       }
       return {

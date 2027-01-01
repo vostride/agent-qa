@@ -151,7 +151,10 @@ export const Reading = z.discriminatedUnion('state', [
   z.strictObject({ ...observation, state: z.literal('not there'), anchor: text.optional(), reason: text.optional() }),
   z.strictObject({ ...observation, state: z.literal('more than one'), reason: text.optional() }),
   // Nothing was found because the place to look in is missing, or a request failed that could have brought it.
-  z.strictObject({ ...observation, state: z.literal('not read'), reason: text, notFound: z.literal(true).optional() }),
+  // Even then the list itself can be there, without any entry.
+  z.strictObject({
+    ...observation, state: z.literal('not read'), reason: text, notFound: z.literal(true).optional(), emptyList: z.literal(true).optional(),
+  }),
 ]).refine(matching, wrongBuild)
   .refine(r => linked(r) && (!!r.check || r.attempt.purpose === 'look'), both)
 export type Reading = z.infer<typeof Reading>

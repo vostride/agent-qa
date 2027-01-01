@@ -148,7 +148,7 @@ export const Expected: z.ZodType<Expected> = z.lazy(() => z.union([
 export const crashId = (check: string) => 'crash/' + check
 export const effectId = (target: string) => target.replace(/^crash\//, '')
 export const ReplacementTarget = z.union([id, z.string().startsWith('crash/').refine(s => id.safeParse(effectId(s)).success)])
-const check = { id, reading: id, given: z.literal(true).optional(), replaces: ReplacementTarget.optional() }
+const check = { id, reading: id, or: id.optional(), given: z.literal(true).optional(), replaces: ReplacementTarget.optional() }
 export const Check = z.union([
   z.strictObject({
     ...check, equals: Expected, kind: z.enum(['text', 'number', 'boolean']).optional(), inOrder: z.boolean().optional(),
@@ -157,6 +157,10 @@ export const Check = z.union([
   z.strictObject({ ...check, gone: z.literal(true) }),
 ], choice('Use one comparison, equals, says or gone. Write numbers and booleans as strings'))
 export type Check = z.infer<typeof Check>
+
+export function readingKeys(check: Check) {
+  return check.or ? [check.reading, check.or] : [check.reading]
+}
 
 const recording = z.strictObject({
   version, expectation: id, ifBroken: name, data: z.literal('empty').optional(),
@@ -186,9 +190,16 @@ export function checksIn({ steps, readings, checks }: Recording, control?: Contr
   if (control !== 'without the deciding step') return checks
   const step = steps.find(s => 'deciding' in s && s.deciding)
   const result = step && 'result' in step ? step.result : undefined
-  return checks.filter(({ reading }) => {
-    const read = readings[reading]!
-    return !result || !('result' in read) || read.result !== result
+  if (!result) return checks
+  return checks.flatMap(check => {
+    const remaining = readingKeys(check).filter(key => {
+      const read = readings[key]!
+      return !('result' in read) || read.result !== result
+    })
+    if (!remaining.length) return []
+    if (!check.or || remaining.length === 2) return [check]
+    const { or, ...single } = check
+    return [{ ...single, reading: remaining[0]! }]
   })
 }
 
@@ -201,10 +212,16 @@ export function fieldsOf(step: string) {
 // Whose page or reply a control reads. The reply to a replaced step belongs to whoever takes that step instead.
 export function readInControl(read: Read, control: Recording['control'], kind?: Control): Read {
   if (ofCommand(read)) return read
-  if (kind === 'as another person' && control && 'as' in control) return { ...read, as: control.as[read.as] ?? read.as }
+  if (kind === 'as another person' && control && 'as' in control && Object.hasOwn(control.as, read.as)) {
+    return { ...read, as: control.as[read.as]! }
+  }
   if (kind !== 'with another step' || !control || !('step' in control) || !('result' in read)) return read
   const { step } = control
   return 'as' in step && 'result' in step && step.result === read.result ? { ...read, as: step.as, tab: step.tab } : read
+}
+
+export function readingKey(recording: Pick<Recording, 'readings' | 'control'>, check: Check, person: string, control?: Control) {
+  return readingKeys(check).find(key => readInControl(recording.readings[key]!, recording.control, control).as === person)
 }
 
 // A control keeps the original step numbers. In place of the omitted action
@@ -345,7 +362,7 @@ export function missingSignIn(recipe: Recipe, as: string) {
 
 function validateSequence(
   recording: Recording, tell: Report, recipe?: Recipe, names = declaredNames(recording), alternative = recording.control,
-) {
+): Report {
   const { steps, readings, people, checks } = recording
   const told = new Set<string>()
   const report: Report = (path, message, remedy) => {
@@ -474,6 +491,7 @@ function validateSequence(
     } else if (error instanceof ReferenceError) report(path, error.message)
     else throw error
   }
+  return report
 }
 
 // An extension answers with one value, a list of values or a list of rows. Every cell is compared as text.
@@ -492,41 +510,57 @@ function answerProblem(equals: Expected, column?: string | string[]) {
 
 const duplicate = (id: string) => 'Duplicate ID “' + id + '”. Give each expectation and each check its own'
 
-function validateRecording(recording: Recording, report: Report, recipe?: Recipe, ids = new Set<string>()) {
-  validateSequence(recording, report, recipe)
+function validateComparison(check: Check, read: Read, path: Path, report: Report) {
+  if ('gone' in check) {
+    if (!onPage(read)) report([...path, 'gone'], 'Only a page can show that something is gone. ' + ('read' in read ? 'For an empty list write "equals": []' : 'Use equals or says'))
+    else if (!read.in) {
+      report([...path, 'gone'], 'Give its reading "in", the heading or record around it. For a message, read "all" and compare with []')
+    }
+  }
+  if (!('equals' in check)) return
+  if ('read' in read || ofCommand(read)) {
+    // Each number is text by then, so another type would never fit.
+    if (check.kind) report([...path, 'kind'], 'Leave out kind. What comes from an extension or a command is compared as text')
+    const problem = 'read' in read ? answerProblem(check.equals, read.column)
+      : typeof check.equals === 'string' ? undefined : 'Write the whole output as one text, or use says for a part of it'
+    if (problem) report([...path, 'equals'], problem)
+  } else if ('column' in read) {
+    const width = typeof read.column === 'string' ? 1 : read.column.length
+    const record = onPage(read) && read.in?.record
+    const row = (value: Expected) => width === 1 ? typeof value === 'string'
+      : Array.isArray(value) && value.length === width && value.every((cell) => typeof cell === 'string')
+    if (!(record ? row(check.equals) : Array.isArray(check.equals) && check.equals.every(row))) {
+      report([...path, 'equals'], 'Give one cell per column and keep the cells of each row together')
+    } else if (record && width > 1 && !check.inOrder) {
+      report([...path, 'inOrder'], 'Set inOrder to true, because each cell of a row belongs to its column')
+    }
+  }
+}
+
+function validateRecording(recording: Recording, tell: Report, recipe?: Recipe, ids = new Set<string>()) {
+  // A mistake shared by both readings belongs to the check just once.
+  const report = validateSequence(recording, tell, recipe)
   const { checks, readings } = recording
   if (checks.every((c) => c.given)) report(['checks'], 'Check an effect as well as the setup')
   for (const [i, check] of checks.entries()) {
     const path = ['checks', i]
     if (ids.has(check.id)) report([...path, 'id'], duplicate(check.id))
     ids.add(check.id)
-    if (!Object.hasOwn(readings, check.reading)) {
-      report([...path, 'reading'], 'Unknown reading “' + check.reading + '”')
-      continue
+    const keys = readingKeys(check)
+    for (const [index, key] of keys.entries()) {
+      if (!Object.hasOwn(readings, key)) report([...path, index ? 'or' : 'reading'], 'Unknown reading “' + key + '”')
+      else validateComparison(check, readings[key]!, path, report)
     }
-    const read = readings[check.reading]!
-    if ('gone' in check) {
-      if (!onPage(read)) report([...path, 'gone'], 'Only a page can show that something is gone. ' + ('read' in read ? 'For an empty list write "equals": []' : 'Use equals or says'))
-      else if (!read.in) {
-        report([...path, 'gone'], 'Give its reading "in", the heading or record around it. For a message, read "all" and compare with []')
-      }
-    }
-    if (!('equals' in check)) continue
-    if ('read' in read || ofCommand(read)) {
-      // Each number is text by then, so another type would never fit.
-      if (check.kind) report([...path, 'kind'], 'Leave out kind. What comes from an extension or a command is compared as text')
-      const problem = 'read' in read ? answerProblem(check.equals, read.column)
-        : typeof check.equals === 'string' ? undefined : 'Write the whole output as one text, or use says for a part of it'
-      if (problem) report([...path, 'equals'], problem)
-    } else if ('column' in read) {
-      const width = typeof read.column === 'string' ? 1 : read.column.length
-      const record = onPage(read) && read.in?.record
-      const row = (value: Expected) => width === 1 ? typeof value === 'string'
-        : Array.isArray(value) && value.length === width && value.every((cell) => typeof cell === 'string')
-      if (!(record ? row(check.equals) : Array.isArray(check.equals) && check.equals.every(row))) {
-        report([...path, 'equals'], 'Give one cell per column and keep the cells of each row together')
-      } else if (record && width > 1 && !check.inOrder) {
-        report([...path, 'inOrder'], 'Set inOrder to true, because each cell of a row belongs to its column')
+    if (!check.or || !keys.every(key => Object.hasOwn(readings, key))) continue
+    const left = readings[check.reading]!
+    const right = readings[check.or]!
+    const { control } = recording
+    if (left.as === right.as) {
+      report([...path, 'or'], 'Choose readings from two different people')
+    } else if (control) {
+      const kind = 'as' in control ? 'as another person' : 'with another step'
+      if (readInControl(left, control, kind).as === readInControl(right, control, kind).as) {
+        report(['control', 'as' in control ? 'as' : 'step'], 'Keep two different people for the check “' + check.id + '”')
       }
     }
   }

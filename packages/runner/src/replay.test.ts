@@ -334,6 +334,28 @@ test('a 409 can be right, an inherited failure is old and a repeated 503 is a ne
   expect(lines.filter(line => line.includes('Broken so far'))).toHaveLength(1)
 })
 
+test('one of two people gets the copy, also beside a blocked logo and an empty list', async () => {
+  await using app = await parcels()
+  const copies = { role: 'link', name: 'Save copy', all: true } as const
+  const copy = example('missing', {
+    ifBroken: 'The wrong number of people got the copy', steps: [open('/logo'), { ...open('/logo'), as: 'Kim' }, { ...print, as: 'Kim', makes: undefined, deciding: true }],
+    readings: { mine: { as, ...copies }, hers: { as: 'Kim', ...copies } },
+    checks: [
+      { id: 'exact', reading: 'mine', or: 'hers', equals: ['Save copy'] }, { id: 'one', reading: 'hers', or: 'mine', says: 'Save copy' },
+      { id: 'alone', reading: 'mine', equals: [] },
+    ],
+  })
+  const recipe = { image: 'node:24', start: ['node', 'app.mjs'], ready: 'Ready', people: { Kim: '/hours' }, environment: {}, startData: {} }
+  const { run } = await app.check({ cases: [copy], after: 'old', recipe })
+  expect(run.cases).toMatchObject([
+    { check: 'alone', answer: 'could not check', details: 'The page did not load completely.' },
+    ...['exact', 'one'].map(check => ({ check, answer: 'works', control: 'without the deciding step', tried: 1, failed: 0 })),
+  ])
+  const mine = run.readings.filter(r => r.person === as && r.attempt.purpose === 'first')
+  const after = { notLoaded: [{ kind: 'blocked', origin: 'https://logo.example' }] }
+  expect(mine).toMatchObject([{ state: 'read', value: '[]', after }, { state: 'read', value: '[]', after }, { state: 'not read', after }])
+})
+
 test('an offline background request leaves the page and the next API response available for comparison', async () => {
   await using app = await parcels()
   const message = promises.delivery

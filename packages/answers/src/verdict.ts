@@ -1,9 +1,10 @@
-import type { Asked } from '@vostride/protocol/cases'
+import type { Asked, Recording } from '@vostride/protocol/cases'
 import { acceptedCrashes, crashCheck, crashTitle, failedStart, openCrashId, reproduces } from '@vostride/protocol/crashes'
 import { acceptedValues, knownFailure, originalCheck, ownFailure } from '@vostride/protocol/facts'
 import type {
   Accessibility, Case, Gap, Progress, Reading, Run, SavedExpectation, Scan, SecondLook, Violation,
 } from '@vostride/protocol/facts'
+import { listFor, readingsFor, witnessedPairs } from '@vostride/protocol/measurements'
 import { valueDecision } from '@vostride/protocol/references'
 import { offlineRequests } from './attempts/trials.ts'
 
@@ -57,10 +58,18 @@ function evidence(facts: Facts) {
     if (attempt.stop || attempt.reason) continue
     for (const look of attempt.looks ?? []) observed.add(look.id)
     for (const id of attempt.readings) {
-      const state = readings.get(id)?.state
-      if (state !== 'read' && state !== 'not there') continue
+      const reading = readings.get(id)
+      if (reading?.state !== 'read' && reading?.state !== 'not there') continue
+      const entry = reading.check ? recording.get(reading.check) : undefined
+      const check = entry?.checks.find(c => c.id === reading.check)
+      let primary = true
+      if (entry && check?.or) {
+        const pair = readingsFor(entry, check, attempt, readings)
+        if (pair.size !== 2 || pair.values().some(r => r.state !== 'read' && r.state !== 'not there')) continue
+        primary = id === pair.get(check.reading)?.id
+      }
       observed.add(id)
-      if (attempt.purpose !== 'look' && attempt.eligible !== false) trials.set(id, { attempt: attempt.id })
+      if (primary && attempt.purpose !== 'look' && attempt.eligible !== false) trials.set(id, { attempt: attempt.id })
     }
   }
   for (const reading of facts.readings) keep(reading.scan)
@@ -89,24 +98,29 @@ function evidence(facts: Facts) {
 }
 
 // Visits can prove a second reader's conclusion, never supply another fresh trial.
-function supports(look: SecondLook, readings: Map<string, Reading>) {
+function supports(look: SecondLook, readings: Map<string, Reading>, recording?: Recording) {
   if (look.word === 'unsure') return false
   const seen = new Set(look.shown)
   const builds = new Set<string>()
+  const cited = []
   for (const id of look.proof.readings ?? []) {
     const r = readings.get(id)
     if (!seen.has(id) || !r || r.attempt.purpose !== 'look' ||
       (r.expectation && (r.expectation !== look.expectation || r.check !== look.check)) ||
-      (r.state !== 'read' && r.state !== 'not there') || (r.build !== 'after' && !(look.old && r.build === 'before'))) return false
+      (r.build !== 'after' && !(look.old && r.build === 'before'))) return false
+    if (r.state !== 'read' && r.state !== 'not there' && !recording?.checks.some(c =>
+      (c.given || c.id === look.check) && listFor(c, r).state === 'read')) return false
     builds.add(r.build)
+    cited.push(r)
   }
-  return builds.has('after') && (!look.old || builds.has('before'))
+  return builds.has('after') && (!look.old || builds.has('before')) && (!recording || witnessedPairs(recording, look.check, cited, look.old))
 }
 
 function review(item: Case, facts: Facts, readings: Map<string, Reading>, corrections = new Set<string>()) {
   const looks = (facts.validations ?? []).filter(v =>
     v.check === item.check && v.expectation === item.expectation && v.build === 'after')
-  const proved = looks.filter(v => supports(v, readings))
+  const recording = facts.recordings.find(r => r.checks.some(c => c.id === item.check))
+  const proved = looks.filter(v => supports(v, readings, recording))
   const explained = proved.find(v => v.word === 'explained')
   const reviews = (facts.replacements ?? []).filter(r => r.expectation === item.expectation && corrections.has(r.check))
   const announcement = looks.find(v => v.word === 'explained' &&

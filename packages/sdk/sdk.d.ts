@@ -174,8 +174,11 @@ type CaseReading = AppReading
   /** A reading of an extension, such as `jobs reminders`. Without `column` whole rows are compared. */
   | { as: string, read: `${string} ${string}`, with?: Record<string, string>, column?: string | string[] }
 
-/** As in a saved case, only without an `id`. With `given` it only says what has to be there before the others make sense. */
-type CaseCheck = { reading: string, given?: true } & (
+/**
+ * As in a saved case, without an `id`. Use `given` for a prerequisite.
+ * With `or`, exactly one of two readings from different people must match.
+ */
+type CaseCheck = { reading: string, or?: string, given?: true } & (
   | { equals: Expected, kind?: 'text' | 'number' | 'boolean', inOrder?: boolean }
   | { says: string }
   | { gone: true }

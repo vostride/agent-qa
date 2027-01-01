@@ -140,8 +140,11 @@ test('failed resources leave existing rows and links usable without proving whic
   const list = { as, column: 'Artist' }
   expect(select(list, partial)).toEqual(value([as]))
   const nowhere = { ...incomplete, notFound: true }
-  expect(select(list, { ...empty, notLoaded })).toMatchObject(nowhere)
+  expect(select(list, { ...empty, notLoaded })).toMatchObject({ ...nowhere, emptyList: true })
   expect(select({ ...list, in: { record: 'T8' } }, missing)).toMatchObject(nowhere)
+  for (const reading of [{ ...list, in: { record: 'T8' } }, { as, column: 'Shelf' }]) {
+    expect(select(reading, missing)).not.toHaveProperty('emptyList')
+  }
   expect(cellFor(partial, made, 'Status')).toEqual(value('sent'))
   expect(cellFor(missing, made, 'Status')).toMatchObject(incomplete)
   expect(linkFor(partial, made, file)).toBe(jobRow.children[3]!.children[0])

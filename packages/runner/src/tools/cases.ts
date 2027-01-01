@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
-import { compare } from '@vostride/answers/compare'
+import { compareCheck } from '@vostride/answers/compare'
 import { explain } from '@vostride/protocol/base'
-import { declaredNames, Recording, recordingFor, wantsSaved, type Check, type Read, type Step } from '@vostride/protocol/cases'
+import { declaredNames, readingKeys, Recording, recordingFor, wantsSaved, type Check, type Read, type Step } from '@vostride/protocol/cases'
 import { openCrashId, reproduces } from '@vostride/protocol/crashes'
 import { acceptedValues, ownFailure, type Case, type Reading, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
 import { needsCommand, noCommands } from '../attempt/sequence.ts'
@@ -55,18 +55,20 @@ function observed(visit: Visits, recording: Recording, seen: Seen, submitted: Ch
   requireProof(trace?.build === 'after', 'Use a visit of your own on the new build.')
   const names = declaredNames(recording)
   requireProof(!recording.checks.some(c => wantsSaved(c, names)), 'Each attempt saves a value of its own for these checks.')
-  const observations: Reading[] = []
+  const measured = new Map<string, Reading>()
   let at = 0
   const pages = new Map<string, number>()
   for (const [name, id] of Object.entries(seen.readings)) {
     if (!Object.hasOwn(recording.readings, name)) {
       const check = submitted.find(c => c.id === name)
-      if (check) throw new Refusal('In seen.readings, use the reading name “' + check.reading + '” for the check “' + name + '”.')
+      if (check) {
+        const keys = readingKeys(check).map(key => '“' + key + '”').join(' and ')
+        throw new Refusal('In seen.readings, use the reading ' + (check.or ? 'names ' : 'name ') + keys + ' for the check “' + name + '”.')
+      }
     }
     const found = visit.measured.get(id)
-    requireProof(found?.reading.attempt.id === trace.id && recording.checks.some(c => c.reading === name) &&
+    requireProof(found?.reading.attempt.id === trace.id && recording.checks.some(c => readingKeys(c).includes(name)) &&
       sameSelector(recording.readings[name]!, found.selector), 'Use the ID for “' + name + '” read in that visit with the same selector.')
-    requireProof(found.reading.state === 'read' || found.reading.state === 'not there', '“' + name + '” was inconclusive.')
     if ('result' in found.selector) {
       const result = found.selector.result
       const source = trace.steps.find(s => s.number === found.reading.step)?.step
@@ -75,10 +77,19 @@ function observed(visit: Visits, recording: Recording, seen: Seen, submitted: Ch
         'The result for “' + name + '” came from a different action.')
     } else pages.set(name, found.reading.step ?? 0)
     at = Math.max(at, found.at, found.reading.step ?? 0)
-    observations.push(found.reading)
+    measured.set(name, found.reading)
+  }
+  for (const [name, reading] of measured) {
+    if (reading.state === 'read' || reading.state === 'not there') continue
+    requireProof(reading.state === 'not read' && reading.emptyList && recording.checks.some(c =>
+      c.or && readingKeys(c).includes(name) && compareCheck(c, measured).result === 'pass'), '“' + name + '” was inconclusive.')
   }
   for (const check of recording.checks) {
-    if (check.given) requireProof(compare(check, observations.find(r => r.id === seen.readings[check.reading])).result === 'pass',
+    if (check.or && (check.given || readingKeys(check).some(key => measured.has(key)))) {
+      requireProof(measured.has(check.reading) && measured.has(check.or),
+        `Include both “${check.reading}” and “${check.or}” from that visit.`)
+    }
+    if (check.given) requireProof(compareCheck(check, measured).result === 'pass',
       'Show a passing setup reading for “' + check.reading + '” in that visit.')
   }
   requireProof(recording.checks.some(c => !c.given && Object.hasOwn(seen.readings, c.reading)), 'Include an effect from the visit.')
@@ -86,7 +97,7 @@ function observed(visit: Visits, recording: Recording, seen: Seen, submitted: Ch
   // actions can change it, and skip corrections which were never sent.
   const played = trace.steps.slice(0, at).filter(s => s.result.outcome === 'done')
   const steps = played.map(s => ({ ...s.step! }))
-  const full = structuredClone({ ...seen, trace, observations, recording: { ...recording, steps } })
+  const full = structuredClone({ ...seen, trace, observations: measured.values().toArray(), recording: { ...recording, steps } })
   alignControl(recording, full.recording)
   for (const [name, number] of pages) {
     const selector = full.recording.readings[name]!
@@ -156,7 +167,7 @@ function checkSubject(entry: SavedExpectation, recording: Recording, visit: Visi
   if (control && 'as' in control) for (const as of Object.values(control.as)) visit.person(as)
   for (const read of Object.values(readings)) visit.person(read.as)
 
-  const effects = checks.filter(c => !c.given).map(c => readings[c.reading]!)
+  const effects = checks.filter(c => !c.given).flatMap(readingKeys).map(key => readings[key]!)
   requireProof(steps.some(s => 'as' in s && s.as === entry.as && !quiet.has(s.do)) || effects.some(r => r.as === entry.as),
     'Try the promised action or read an effect as ' + entry.as + '.')
   const made = new Set(steps.flatMap(s => s.do === 'click' && s.as === entry.as && s.makes ? ['{' + s.makes.name + '}'] : []))
@@ -165,9 +176,7 @@ function checkSubject(entry: SavedExpectation, recording: Recording, visit: Visi
   const onPage = (r: Read) => 'file' in r && made.has(r.file) || 'result' in r && forms.has(r.result)
   requireProof(effects.some(r => surface(r) === entry.surface || entry.surface === 'page' && onPage(r)),
     'Check an effect on the promised surface (' + entry.surface + ').')
-  for (const check of checks) {
-    if (check.given) continue
-    const read = readings[check.reading]!
+  for (const read of effects) {
     if ('role' in read && (read.field === 'clickable' || read.all && ['button', 'link'].includes(read.role))) {
       requireProof(read.in, 'Scope the control to its heading or record.')
     }
@@ -213,11 +222,16 @@ export async function submitCase(
     const readings = saved.readings.filter(r => r.attempt.purpose !== 'look' && r.check && checks.has(r.check))
       .map(r => ({ ...observation(r), purpose: r.attempt.purpose, control: r.attempt.control }))
     for (const reading of readings) visit.reported.set(reading.id, entry.id)
-    for (const lead of leads) visit.reported.set(lead.reading.id, entry.id)
+    for (const { reading, other } of leads) {
+      visit.reported.set(reading.id, entry.id)
+      if (other) visit.reported.set(other.id, entry.id)
+    }
     const intended = acceptedValues(saved).filter(a => checks.has(a.check)).map(({ check }) => ({ check, answer: 'intended' }))
     return { text: JSON.stringify({
       visit: visited, ids: Object.fromEntries(ids), cases: [...cases.map(item => summary(item, saved, entry)), ...intended], readings,
-      leads: leads.map(({ afterStep, added, check, reading }) => ({ afterStep, added, check: check.id, reading: observation(reading) })),
+      leads: leads.map(({ afterStep, added, check, reading, other }) => ({
+        afterStep, added, check: check.id, reading: observation(reading), other: other && observation(other),
+      })),
     }) }
   }
 

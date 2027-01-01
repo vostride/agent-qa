@@ -15,6 +15,7 @@ export const missing = (anchor?: string) => anchor ? { state: 'not there', ancho
 export const many = { state: 'more than one' } as const
 const unfinished = 'The page did not load completely.'
 export const incomplete = notFound(unfinished)
+export const emptyList = { ...incomplete, emptyList: true } as const
 
 export function placeMissing(page: Look, reason: string) {
   return hasFailedResource(page) ? incomplete : notFound(reason)
