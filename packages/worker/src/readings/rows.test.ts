@@ -242,6 +242,7 @@ test('another table with the key or a changed count cannot hide a new key or its
     [one, moved, copy], [one, show(['Active', [source, rest, ready]]), copy, moved],
     [plain, noted, copy], [plain, noted, click],
     [counted, show(['Active (2)', [source, ready]], ['Archive (1)', [old]]), copy],
+    [show(['Jobs (1)', [source]], ['Jobs (2)', [old, rest]]), show(['Jobs (2)', [source, ready]], ['Jobs (1)', [old]]), copy],
     [show(['Active', [source], bills(1)], ['Archive', [old]]), show(['Active', [source, ready], bills(2)], ['Archive', [old]]), copy],
   ] as const) {
     const made = created(before, after, action)
@@ -277,6 +278,12 @@ test('a changed heading or a message above the table cannot hide a new key, a wa
   const [source, rest, ready, old] = ['T7', 'T5', 'T8', 'T4'].map(key => job(key)) as [PageNode, PageNode, PageNode, PageNode]
   const copy = { ...click, in: { record: 'T7' } }
   const [one, two, three] = [[source], [source, rest], [source, rest, ready]]
+  function rooms(east: PageNode[], west: PageNode[]) {
+    const view = show('## Jobs (' + east.length + ')', east, '## Jobs (' + west.length + ')', west)
+    view.tree[1]!.name = 'East'
+    view.tree[3]!.name = 'West'
+    return view
+  }
   for (const [before, after, action = copy] of [
     [show('# Studio', '## Jobs (2)', two), show('# Studio', '## Jobs (3)', three)],
     [show('# Studio (2 jobs)', '## Open', two), show('# Studio (3 jobs)', '## Open', three)],
@@ -293,6 +300,9 @@ test('a changed heading or a message above the table cannot hide a new key, a wa
     // A recent jobs list drops the oldest job when the new one appears. The other week now has the singular title.
     [show('## Week 1 (1 job)', one, '## Week 2 (2 jobs)', [old, rest]),
       show('## Week 1 (2 jobs)', [source, ready], '## Week 2 (1 job)', [old])],
+    [show('## Jobs (1)', one, '## Jobs (2)', [old, rest]),
+      show('## Jobs (2)', [source, ready], '## Jobs (1)', [old])],
+    [rooms(one, [old, rest]), rooms([source, ready], [old])],
     [show('## My jobs (1)', [job('T7')], '## All jobs (2)', [old, job('T7')]),
       show('## My jobs (2)', [source, ready], '## All jobs (3)', [old, job('T7'), job('T8')]),
       { ...click, in: { heading: 'My jobs (1)', record: 'T7' } }],
@@ -308,6 +318,9 @@ test('a changed heading or a message above the table cannot hide a new key, a wa
       expect(linkFor(view, made, file)).toBe(ready.children[3]!.children[0])
     }
   }
+  // Moving the clicked job to the other list swaps the counts but creates nothing.
+  expect(created(show('## Jobs (2)', two, '## Jobs (1)', [old]),
+    show('## Jobs (1)', [rest], '## Jobs (2)', [source, old]), copy)).toMatchObject({ state: 'not there' })
   const counted = show('# Jobs (3)', '## Job printed', three)
   const made = created(show('# Jobs (2)', two), counted, copy)
   if ('state' in made) throw new Error(JSON.stringify(made))
@@ -322,6 +335,7 @@ test('a changed heading or a message above the table cannot hide a new key, a wa
     [show('# 1 job', one), show('# 2 jobs', [old], [source, ready])],
     [show('## Week 1 (1)', one, '## Week 2 (1)', [old]), show('## Week 2 (2)', [old, source])],
     [show('## Week 1 (1 job)', one, '## Week 2 (2 jobs)', [old, rest]), show('## Week 2 (1 job)', [old])],
+    [show('## Jobs (1)', one, '## Jobs (2)', [old, rest]), show('## Jobs (1)', [old])],
   ] as const) expect(created(before, after, copy)).toMatchObject(incomplete)
 })
 

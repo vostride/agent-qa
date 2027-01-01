@@ -131,8 +131,17 @@ function similarTables({ tree }: Look, key: string, { table, before, others }: S
     (!others.size || !others.isDisjointFrom(keysOf(node, key)))).map(([node]) => node).toArray()
 }
 
-function retitled(page: Look, key: string, source: Source) {
+function sourceTable(page: Look, key: string, source: Source) {
   const { table, before, others, originalKey } = source
+  const exact = sameHeadings(page, key, source)
+  if (exact) {
+    if (![...exact.headings, exact.name].some(title => /\d/.test(title))) return exact
+    // Two counts can trade places, and the clicked row can move. Check which table had these rows before.
+    const keys = keysOf(exact, key)
+    if (others.size ? !others.isDisjointFrom(keys) : keys.has(originalKey)) return exact
+    const peers = similarTables(before, key, { table: exact, before, others: new Set() }, withoutEndings)
+    if (peers.every(node => node === table || keys.isDisjointFrom(keysOf(node, key)))) return exact
+  }
   // When the clicked row stood alone, another list can take its singular title. Its old rows still identify it.
   const similar = similarTables(before, key, source, withoutEndings)
   const elsewhere = new Set(others.size ? [] : similar.values().filter(node => node !== table).flatMap(node => keysOf(node, key)))
@@ -148,7 +157,7 @@ function retitled(page: Look, key: string, source: Source) {
 }
 
 // The click can also add another table with the key column, change a count or put a message above the table.
-function sourceTable(page: Look, key: string, source: Source) {
+function sameHeadings(page: Look, key: string, source: Source) {
   const { table, before, originalKey } = source
   const tables = tablesWithKey(before, table.headings, key)
   const current = tablesWithKey(page, table.headings, key)
@@ -161,7 +170,6 @@ function sourceTable(page: Look, key: string, source: Source) {
     // For indistinguishable tables, position alone cannot prove the source stayed put.
     if (old.length === 1 || keysOf(found, key).has(originalKey)) return found
   }
-  return retitled(page, key, source)
 }
 
 function table(page: Look, wanted: string[], mode: 'keys' | 'columns', place?: Columns['in'] | Source, path?: string): Table | Problem {
