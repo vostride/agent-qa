@@ -1,7 +1,7 @@
 import { setTimeout } from 'node:timers/promises'
 import { AppPath, FormFields, type Step } from '@vostride/protocol/cases'
 import { chromium, type Browser, type BrowserContext, type Request as BrowserRequest } from 'playwright-core'
-import { activity, isWrite } from './activity.ts'
+import { activity, isWrite, type Exchange } from './activity.ts'
 import { readPage } from './look.ts'
 import { saveScroll } from './page/controls.ts'
 import { privateFields, readFields } from './page/fields.ts'
@@ -31,7 +31,18 @@ export type Look = Awaited<ReturnType<typeof readPage>> & {
   scriptErrors: string[]
 }
 
-export function pageState({ path, documentNumber, status, empty, scriptErrors, notLoaded }: Look) {
+function resourceFailure(url: URL, method: string, status: number): Failure {
+  const kind = status < 500 && isWrite(method) ? 'refused' : 'response'
+  return { kind, path: pathOf(url), status }
+}
+
+export function pageState({ path, documentNumber, status, empty, scriptErrors, notLoaded }: Look,
+  requests = new Map<BrowserRequest, Exchange>()) {
+  // A held error belongs to the first action, even when the page cancels
+  // the request or opens a new document as soon as it sees the status.
+  const errors = requests.entries().filter(([, { held }]) => held && held.status >= 400)
+    .map(([request, { held }]) => resourceFailure(new URL(request.url()), request.method(), held!.status)).toArray()
+  if (errors.length) notLoaded = new Map([...notLoaded, ...errors].map(f => [JSON.stringify(f), f])).values().toArray()
   return { path, documentNumber, status, empty, scriptErrors, notLoaded }
 }
 
@@ -113,13 +124,27 @@ async function newTab(context: BrowserContext, origin: string, javaScript: boole
     if (frameId === main) submittingGet = false
   })
   await session.send('Page.enable')
-  session.on('Fetch.requestPaused', ({ requestId, request }) => {
+  main = (await session.send('Page.getFrameTree')).frameTree.frame.id
+  const network = activity(page, session, javaScript, signal)
+  session.on('Fetch.requestPaused', event => {
+    const { requestId, request, networkId, resourceType, frameId, responseStatusCode, responseErrorReason } = event
     const url = new URL(request.url)
-    const resume = allowed(url, origin)
-      ? session.send('Fetch.continueRequest', { requestId })
-      : session.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' })
+    if (!allowed(url, origin)) {
+      void session.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }).catch(() => {})
+      return
+    }
+    let interceptResponse = false
+    if (networkId && frameId === main && (resourceType === 'XHR' || resourceType === 'Fetch')) {
+      if (!responseStatusCode && !responseErrorReason) interceptResponse = network.intercept(requestId, request.method + ' ' + request.url)
+      else if (responseStatusCode && !responseErrorReason) {
+        const redirect = [301, 302, 303, 307, 308].includes(responseStatusCode) &&
+          event.responseHeaders?.some(header => header.name.toLowerCase() === 'location')
+        const sized = event.responseHeaders?.some(header => header.name.toLowerCase() === 'content-length')
+        if (!redirect && network.pause(requestId, responseStatusCode, !!sized)) return
+      }
+    }
     // The tab or request can disappear while paused.
-    void resume.catch(() => {})
+    void session.send('Fetch.continueRequest', { requestId, interceptResponse }).catch(() => {})
   })
   await session.send('Fetch.enable')
   const live = origin.replace('http', 'ws')
@@ -138,11 +163,11 @@ async function newTab(context: BrowserContext, origin: string, javaScript: boole
     const code = response.status()
     const url = new URL(response.url())
     // Whoever sends something gets a refusal as the answer. Nothing of the page is missing because of it.
-    const kind = code < 500 && (isWrite(request) || request === getForm) ? 'refused' : 'response'
     if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+      const kind = code < 500 && (isWrite(request.method()) || request === getForm) ? 'refused' : 'response'
       navigation = { url: response.url(), kind, status: code }
     } else if (code >= 400 && allowed(url, origin)) {
-      failed({ kind, path: pathOf(url), status: code })
+      failed(resourceFailure(url, request.method(), code))
     }
   })
   // A download or a 204 gets a navigation response but leaves the current document in place.
@@ -176,6 +201,19 @@ async function newTab(context: BrowserContext, origin: string, javaScript: boole
 
   return {
     page, signal, javaScript, session, typed,
+    late: network.late, onArrival: network.onArrival,
+    begin(until: AbortSignal, typing?: boolean) {
+      const visit = network.begin(until, typing)
+      async function navigate(path: string) {
+        until.throwIfAborted()
+        const url = appURL(path, origin)
+        const response = await page.goto(url, { waitUntil: 'load', signal: until })
+        await visit.settle()
+        if (!allowed(new URL(page.url()), origin)) throw new Error('The page is outside this app')
+        return response?.status()
+      }
+      return { ...visit, navigate }
+    },
     // What is shared hides every private input, even once the page shows it. A check has to see that,
     // unless the runner withholds it.
     masked: (shared: boolean) => (shared ? typed.hidden : typed.withheld).difference(typed.open),
@@ -250,14 +288,8 @@ export async function person(browser: Browser, { address, proxy, signIn, javaScr
     throw problem
   }
   async function navigate(path: string, name: string, until = signal) {
-    until.throwIfAborted()
-    const url = appURL(path, origin)
-    const { page } = await current(name, true)
-    using visit = activity(page, javaScript, until)
-    const response = await page.goto(url, { waitUntil: 'load', signal: until })
-    await visit.settle()
-    if (!allowed(new URL(page.url()), origin)) throw new Error('The page is outside this app')
-    return response?.status()
+    using visit = (await current(name, true)).begin(until)
+    return await visit.navigate(path)
   }
   async function open(path: string, name = 'main', until = signal) {
     await navigate(path, name, until)

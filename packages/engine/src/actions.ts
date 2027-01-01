@@ -2,7 +2,7 @@ import { addAbortListener } from 'node:events'
 import type { AppStep } from '@vostride/protocol/cases'
 import { downloadStarted, type StepParams, type StepReply, type StepResult } from '@vostride/protocol/worker'
 import type { Dialog, Download, ElementHandle, Page } from 'playwright-core'
-import { activity, isWrite } from './activity.ts'
+import { isWrite } from './activity.ts'
 import { pageState, tabFor, type Look, type PageNode, type Person } from './context.ts'
 import { all, control, covered } from './controls.ts'
 import { boxes } from './look.ts'
@@ -14,8 +14,10 @@ export { clickable } from './controls.ts'
 type BrowserStep = Exclude<AppStep, { do: 'wait' | 'request' | 'restart' | 'update' }> & Pick<StepParams, 'privateInput'>
 type FileStep = { do: 'file', link: PageNode, destination: string, tab?: string }
 type Tab = Awaited<ReturnType<typeof tabFor>>
-type Observation = { result: StepReply, view?: Look }
+export type Observation = { result: StepReply, view?: Look, requested?: boolean, live?: boolean }
 type Form = Extract<StepResult, { outcome: 'done' }>['form']
+type Activity = ReturnType<Tab['begin']>
+const unanswered = 'The browser did not receive a complete reply.'
 
 // A navigation can remove the previous document, including its listeners.
 async function ifPresent<T>(read: Promise<T>) {
@@ -24,6 +26,13 @@ async function ifPresent<T>(read: Promise<T>) {
   } catch {
     return
   }
+}
+
+// A later action has used the same page. What it broke is not the effect of this one.
+function without<T>(errors: T[], later: T[], own: T[]) {
+  const key = (error: T) => JSON.stringify(error)
+  const others = new Set(later.map(key)).difference(new Set(own.map(key)))
+  return errors.filter(error => !others.has(key(error)))
 }
 
 function events(page: Page, step: BrowserStep | FileStep, signal: AbortSignal, handles: AsyncDisposableStack) {
@@ -54,7 +63,8 @@ function events(page: Page, step: BrowserStep | FileStep, signal: AbortSignal, h
 }
 
 async function submission(tab: Tab, view: Look, element: ElementHandle<Element>,
-  handles: AsyncDisposableStack, network: ReturnType<typeof activity>) {
+  handles: AsyncDisposableStack, network: Activity) {
+  const { requests } = network.step
   const prior = tab.submissions()
   let box: string | undefined
   let earlier = 0
@@ -62,29 +72,35 @@ async function submission(tab: Tab, view: Look, element: ElementHandle<Element>,
   // same URL and never appear in resource timings if the page ignores the body.
   function submitted(button?: string) {
     box = button
-    earlier = network.requests.size
+    earlier = requests.size
   }
   const observer = handles.use(await element.evaluateHandle(watchForm,
     tab.javaScript ? submitted : undefined, { exposeFunctions: true }))
   if (!tab.javaScript) box = await observer.evaluate(state => state?.box)
   else handles.defer(async () => { await ifPresent(observer.evaluate(state => state?.stop?.())) })
-  return async (): Promise<Form> => {
+  return () => {
     if (!box) return
     const buttons = all(view.tree).filter(n => n.role === 'button' && boxes.get(n) === box).toArray()
     const button = buttons.length === 1 ? buttons[0]!.name : ''
     if (!button.trim()) return
     const native = tab.submissions() === prior + 1
     if (!native && !tab.javaScript) return
-    const replies = network.requests.keys().drop(native ? 0 : earlier).filter(request => !request.redirectedFrom() &&
-      (native ? request.isNavigationRequest() : !request.isNavigationRequest() && isWrite(request))).toArray()
-    if (replies.length !== 1) return
-    let request = replies[0]!
-    for (let next = request.redirectedTo(); next && next.method() === request.method(); next = request.redirectedTo()) {
-      request = next
+    // Keep this submitter even when a later click submits another form. A
+    // lookup can still cause the first form's write when its reply arrives.
+    const start = native ? 0 : earlier
+    return (): Form => {
+      const replies = requests.keys().drop(start).filter(request => !request.redirectedFrom() &&
+        (native ? request.isNavigationRequest() : !request.isNavigationRequest() && isWrite(request.method()))).toArray()
+      if (replies.length !== 1) return
+      let request = replies[0]!
+      for (let next = request.redirectedTo(); next && next.method() === request.method(); next = request.redirectedTo()) {
+        request = next
+      }
+      const reply = requests.get(request)
+      const status = reply?.status ?? reply?.held?.status
+      if (reply?.failed === 'lost' || !status || status >= 500) return
+      return { path: view.path, button, outcome: status >= 400 ? 'refused' : 'accepted' }
     }
-    const { status, failed } = network.requests.get(request) ?? {}
-    if (failed || !status || status >= 500) return
-    return { path: view.path, button, outcome: status >= 400 ? 'refused' : 'accepted' }
   }
 }
 
@@ -120,10 +136,14 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
   let view: Look | undefined
   let sent = false
   let optionKeys: string[] | undefined
+  let network: Activity | undefined
+  let formOutcome: (() => Form) | undefined
   async function execute(): Promise<StepReply> {
     if (step.do === 'open') {
       sent = true
-      view = await person.open(step.path, step.tab, signal)
+      network = handles.use(tab.begin(signal))
+      await network.navigate(step.path)
+      view = await person.look(step.tab, signal)
       return { outcome: 'done' }
     }
     before = await person.look(step.tab)
@@ -135,7 +155,7 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
     if (binding && 'because' in binding) return { outcome: 'not sent', ...binding }
     if (binding?.option) optionKeys = [binding.option.label, binding.option.value]
     const element = step.do === 'press' ? handles.use(await page.evaluateHandle(focused)) : binding?.element
-    using network = activity(page, tab.javaScript, signal)
+    network = handles.use(tab.begin(signal, step.do === 'type'))
     const form = step.do === 'click' || step.do === 'press'
       ? await submission(tab, binding?.view ?? before, element!, handles, network) : undefined
     if (tab.visits() !== visits || seen.unexpected || seen.download) {
@@ -170,10 +190,7 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
       return { outcome: 'not sent', because: 'The control or its record changed before the action.' }
     }
     await network.settle()
-    if (network.requests.entries().some(([request, reply]) =>
-      (isWrite(request) || request.isNavigationRequest()) && reply.failed)) {
-      return { outcome: 'unknown', because: 'The browser did not receive a complete reply.' }
-    }
+    if (network.unconfirmed()) return { outcome: 'unknown', because: unanswered }
     if (step.do === 'file' && !seen.unexpected) {
       if (!seen.download && tab.documentId() !== initial) {
         return { outcome: 'unknown', mismatch: true, because: 'The link opened a page instead of a file.' }
@@ -192,7 +209,8 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
       typed.open.add(step.text)
       return { outcome: 'done', visibleInput: true }
     }
-    const observed = await form?.()
+    formOutcome = form?.()
+    const observed = formOutcome?.()
     return observed ? { outcome: 'done', form: observed } : { outcome: 'done' }
   }
 
@@ -215,11 +233,30 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
   else if (view && tab.popups() !== popups) result.observed = 'A new tab opened.'
   else if (seen.download) result.observed = downloadStarted
   if (view) {
-    result.after = pageState(view)
+    result.after = pageState(view, network?.step.requests)
     result.changed = loaded || before?.text !== view.text
   }
   if (optionKeys) result.optionKeys = optionKeys
-  return { result: { ...result, loaded, scrollBefore, scrollAfter, dialog: seen.dialog }, view }
+  const reply: Observation = {
+    result: { ...result, loaded, scrollBefore, scrollAfter, dialog: seen.dialog }, view,
+    requested: network?.step.requested ?? false, live: network?.step.live ?? false,
+  }
+  tab.onArrival(view, async (delivered, last = view) => {
+    if (!view || !last || reply.result.outcome !== 'done') return reply
+    const final = delivered ? await ifPresent(person.look(step.tab, signal)) : view
+    tab.signal.throwIfAborted()
+    const { form, visibleInput, ...details } = reply.result
+    if (!final) return { ...reply, result: { ...details, outcome: 'unknown', because: 'The page could not be read after the action.' } }
+    const loaded = details.loaded || view.documentNumber !== final.documentNumber
+    const changed = loaded || details.changed || view.text !== final.text
+    const notLoaded = without(final.notLoaded, last.notLoaded, view.notLoaded)
+    const scriptErrors = without(final.scriptErrors, last.scriptErrors, view.scriptErrors)
+    const effect = { ...details, loaded, changed, after: pageState({ ...final, notLoaded, scriptErrors }, network?.step.requests) }
+    if (network?.unconfirmed()) return { ...reply, view: final, result: { ...effect, outcome: 'unknown', because: unanswered } }
+    const observed = formOutcome?.()
+    return { ...reply, view: final, result: { ...effect, ...(visibleInput && { visibleInput }), ...(observed && { form: observed }) } }
+  })
+  return reply
 }
 
 export function act(person: Person, step: BrowserStep, until?: AbortSignal) {

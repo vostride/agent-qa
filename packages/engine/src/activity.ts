@@ -1,60 +1,220 @@
-import type { Page, Request, Response } from 'playwright-core'
+import { setTimeout } from 'node:timers/promises'
+import type { CDPSession, Page, Request } from 'playwright-core'
+import type { Observation } from './actions.ts'
+import type { Look } from './context.ts'
 import { paints } from './page/settled.ts'
 
-export function isWrite(request: Request) {
-  return !['GET', 'HEAD', 'OPTIONS'].includes(request.method())
+export function isWrite(method: string) {
+  return !['GET', 'HEAD', 'OPTIONS'].includes(method)
 }
 
-export function activity(page: Page, javaScript: boolean, signal: AbortSignal) {
-  const requests = new Map<Request, { status?: number, failed?: boolean }>()
-  const pending = new Set<Request>()
-  const repeating = new Set<string>()
-  function started(request: Request) {
-    if (!['document', 'fetch', 'xhr'].includes(request.resourceType()) || request.frame() !== page.mainFrame()) return
-    if (request.method() === 'GET' && pending.values().some(r => r.method() === 'GET' && r.url() === request.url())) {
-      repeating.add(request.url())
-    }
-    requests.set(request, {})
-    pending.add(request)
-  }
-  function answered(response: Response) {
-    const entry = requests.get(response.request())
-    if (entry) entry.status = response.status()
-  }
-  function finished(request: Request) {
-    pending.delete(request)
-  }
-  function failed(request: Request) {
-    const entry = requests.get(request)
-    // Aborting a fetch cannot undo a write that has already reached the app.
-    const unansweredWrite = isWrite(request) && !entry?.status
-    if (entry && (unansweredWrite || request.failure()?.errorText !== 'net::ERR_ABORTED')) entry.failed = true
-    finished(request)
-  }
-  function waiting(request: Request) {
-    if (request.isNavigationRequest()) return true
-    // A poll on one path says nothing about a sign-in or a page load on another.
-    if (request.method() === 'GET' && repeating.has(request.url())) return false
-    return !requests.get(request)?.status
-  }
-  page.on('request', started).on('response', answered).on('requestfinished', finished).on('requestfailed', failed)
+type Held = { requestId: string, status: number, drained?: PromiseWithResolvers<void> }
+export type Exchange = { status?: number, failed?: 'aborted' | 'lost', held?: Held }
+
+function traffic() {
   return {
-    requests,
-    async settle() {
-      // A script may use a write's status without ever reading the body. Chromium need not
-      // report requestfinished then, even after the page has shown the answer.
-      const polling = AbortSignal.timeout(750)
-      const limit = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
-      do {
-        await page.waitForLoadState('load', { signal: limit })
-        if (!javaScript) return
-        const count = requests.size
-        await (await page.waitForFunction(paints, undefined, { signal: limit })).dispose()
-        if (!pending.size && count === requests.size) return
-      } while ((!repeating.size && !polling.aborted) || pending.values().some(waiting))
+    requested: false, live: false, asked: false,
+    requests: new Map<Request, Exchange>(), pending: new Set<Request>(), repeating: new Set<string>(),
+  }
+}
+
+type Traffic = ReturnType<typeof traffic>
+type Finish = (delivered: boolean, last?: Look) => Promise<Observation>
+
+export function activity(page: Page, session: CDPSession, javaScript: boolean, signal: AbortSignal) {
+  let current: Traffic | undefined
+  let first: Traffic | undefined
+  let collecting = false
+  let finish: Finish | undefined
+  let last: Look | undefined
+  const known = new Set<string>()
+  const intercepted = new Map<string, string[]>()
+  const held = new Map<string, Held>()
+
+  const owner = (request: Request) => [first, current].find(step => step?.requests.has(request))
+  function polling(step: Traffic, url: string) {
+    const same = (request: Request) => request.method() === 'GET' && request.url() === url
+    if (!first) return step.pending.values().some(same)
+    // Holding replies makes unrelated requests overlap. One repeat can still be a retry,
+    // so wait for two answers to this fetch before treating the next one as a poll.
+    const answered = step.requests.entries().filter(([r, { status, held }]) =>
+      same(r) && !r.isNavigationRequest() && !r.redirectedTo() && (status || held))
+    return answered.take(2).toArray().length === 2
+  }
+
+  page.on('request', request => {
+    if (request.frame() !== page.mainFrame()) return
+    const earlier = request.redirectedFrom()
+    const step = (earlier && owner(earlier)) ?? current
+    if (step) step.requested = true
+    if (!['document', 'fetch', 'xhr'].includes(request.resourceType())) return
+    const [method, url] = [request.method(), request.url()]
+    const question = [method, url, request.postData()].join(' ')
+    if (step) {
+      if (method === 'GET' && !step.repeating.has(url) && polling(step, url)) step.repeating.add(url)
+      step.requests.set(request, {})
+      step.pending.add(request)
+      if (!known.has(question) || request.isNavigationRequest()) step.asked = true
+    }
+    known.add(question)
+  })
+  page.on('websocket', socket => socket.on('framesent', () => {
+    if (current) current.live = true
+  }))
+  page.on('response', response => {
+    const request = response.request()
+    const exchange = owner(request)?.requests.get(request)
+    if (exchange) exchange.status = response.status()
+  })
+  page.on('requestfinished', request => { owner(request)?.pending.delete(request) })
+  page.on('requestfailed', request => {
+    const step = owner(request)
+    if (!step) return
+    const exchange = step.requests.get(request)!
+    exchange.failed = request.failure()?.errorText === 'net::ERR_ABORTED' ? 'aborted' : 'lost'
+    exchange.held?.drained?.resolve()
+    step.pending.delete(request)
+  })
+
+  // Playwright tells what becomes of a request, and Chromium the ID under which its reply waits. Both list the
+  // requests to an address in the same order, but one that the page gives up at once may be missing in Chromium.
+  function pair(step: Traffic) {
+    const fetches = step.requests.entries().filter(([request]) => !request.isNavigationRequest())
+    const requests = Map.groupBy(fetches, ([request]) => request.method() + ' ' + request.url())
+    for (const [address, ids] of intercepted) {
+      const exchanges = requests.get(address) ?? []
+      let missing = exchanges.length - ids.length
+      let next = Math.max(0, -missing)
+      for (const [, exchange] of exchanges) {
+        const skipped = missing > 0 && exchange.failed === 'aborted'
+        if (skipped) missing--
+        exchange.held = skipped ? undefined : held.get(ids[next++]!)
+      }
+    }
+  }
+
+  async function settle(step: Traffic, until: AbortSignal) {
+    // A script may use a reply's status without ever reading the body. Chromium need not
+    // report requestfinished then, even after the page has shown the answer.
+    const polling = AbortSignal.timeout(750)
+    const limit = first ? until : AbortSignal.any([until, AbortSignal.timeout(15_000)])
+    function waiting(request: Request) {
+      if (request.isNavigationRequest()) return true
+      // A poll on one path says nothing about a sign-in or a page load on another.
+      if (request.method() === 'GET' && step.repeating.has(request.url())) return false
+      return !step.requests.get(request)!.status
+    }
+    let awaited = new Set<Request>()
+    for (;;) {
+      await page.waitForLoadState('load', { signal: limit })
+      if (!javaScript) return
+      const count = step.requests.size
+      awaited = polling.aborted ? awaited.intersection(step.pending) : new Set(step.pending)
+      await (await page.waitForFunction(paints, undefined, { signal: limit })).dispose()
+      // A reply that arrived during the last paint can still start another request.
+      // Give its handler a quiet interval of its own, but a quick poll only for a while.
+      if (awaited.difference(step.pending).size) continue
+      if (collecting) pair(step)
+      const pending = step.pending.values().filter(r => !collecting || !step.requests.get(r)!.held).toArray()
+      if (count === step.requests.size && !pending.length) return
+      if ((!first && step.repeating.size || polling.aborted) && !pending.some(waiting)) return
+    }
+  }
+
+  function begin(until: AbortSignal, typing = false) {
+    const step = current = collecting ? first! : traffic()
+    const patient = javaScript && !!first
+    step.asked = false
+    return {
+      step,
+      async settle() {
+        // A search may wait until the user stops typing, and another request in between says nothing about it.
+        // After any other input, a question that the page has not asked before is enough.
+        const patience = AbortSignal.timeout(1000)
+        while (patient && (typing || !step.asked) && !patience.aborted) await setTimeout(20, undefined, { signal: until })
+        await settle(step, until)
+      },
+      // Aborting a fetch cannot undo a write. A response already waiting in
+      // Chromium confirms it, even if the page never gets to see the status.
+      unconfirmed: () => step.requests.entries().some(([request, { status, failed, held }]) => isWrite(request.method())
+        ? failed === 'lost' || failed && !status && !held
+        : failed === 'lost' && request.isNavigationRequest()),
+      [Symbol.dispose]() {
+        if (!collecting) current = undefined
+      },
+    }
+  }
+
+  function clear() {
+    current = first = finish = last = undefined
+    collecting = false
+    intercepted.clear()
+    for (const reply of held.values()) reply.drained?.resolve()
+    held.clear()
+  }
+  page.once('close', clear)
+
+  return {
+    begin,
+    intercept(requestId: string, address: string) {
+      if (collecting) intercepted.getOrInsertComputed(address, () => []).push(requestId)
+      return collecting
     },
-    [Symbol.dispose]() {
-      page.off('request', started).off('response', answered).off('requestfinished', finished).off('requestfailed', failed)
+    pause(requestId: string, status: number, sized: boolean) {
+      if (!intercepted.values().some(ids => ids.includes(requestId))) return false
+      // Chromium has six connections per origin. Drain to leave one free, but
+      // let responses without a length stream on release when there is room.
+      const streams = held.values().filter(r => !r.drained).toArray()
+      const drained = sized || streams.length >= 5 ? Promise.withResolvers<void>() : undefined
+      held.set(requestId, { requestId, status, drained })
+      // On cancellation getResponseBody can stay pending until the tab closes.
+      if (drained) void session.send('Fetch.getResponseBody', { requestId }).then(() => drained.resolve(), () => drained.resolve())
+      return true
+    },
+    onArrival(view: Look | undefined, complete: Finish) {
+      if (collecting) finish = complete
+      else if (first) last = view
+    },
+    late: {
+      hold() {
+        if (first) throw new Error('This tab is already holding replies')
+        current = first = traffic()
+        collecting = true
+      },
+      pass() {
+        // After an early release, another pass gives a retried input the same wait.
+        first ??= traffic()
+        current = undefined
+        collecting = false
+        return held.size > 0
+      },
+      async arrive(): Promise<{ timing?: 'late' | 'cancelled', first?: Observation }> {
+        if (!first) return {}
+        current = first
+        collecting = false
+        pair(first)
+        intercepted.clear()
+        const replies = first.requests.values().filter(r => r.held).toArray()
+        for (const { failed, held } of replies) if (failed) held!.drained?.resolve()
+        try {
+          for (const reply of held.values()) {
+            if (reply.drained) await reply.drained.promise
+            try {
+              await session.send('Fetch.continueRequest', { requestId: reply.requestId })
+            } catch {
+              // The page may have given up the request. Check its actual outcome below.
+            }
+          }
+          signal.throwIfAborted()
+          if (!held.size) return { first: await finish?.(false) }
+          await settle(first, signal)
+          const timing = replies.some(r => r.status) ? 'late'
+            : replies.length && replies.every(r => r.failed === 'aborted') ? 'cancelled' : undefined
+          return { timing, first: await finish?.(timing === 'late', last) }
+        } finally {
+          clear()
+        }
+      },
     },
   }
 }
