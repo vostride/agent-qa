@@ -430,6 +430,15 @@ test('the terminal and Markdown show special spaces in exact readings and repair
   }
 })
 
+test('the terminal and Markdown show a line separator or a direction mark in the place of a space', () => {
+  const { run, item } = reply({ equals: 'Mint and basil' }, 'Mint and basil', 'Mint\u2028and\u200fbasil', '/label')
+  item.missing = []
+  const saved = parseRun(JSON.stringify(run))
+  for (const text of [render(saved), bugs(saved).found[0]!.bug.text]) {
+    expect(text).toMatch(/Found +"Mint\\u2028and\\u200fbasil"/)
+  }
+})
+
 test('missing and extra API rows distinguish a no-break space from a literal escape', () => {
   const missing = { herb: 'Lemon\u00a0balm' }
   const extra = { herb: 'Lemon\\u00a0balm\u200b' }
@@ -450,6 +459,7 @@ test('a special space in a file path or a quoted request stays copyable', () => 
   const text = render(saved)
   expect(text).toContain('runs/7/files/t1/seed\u00a0list.csv')
   expect(text).toContain('“Pack every\u00a0seed.” (request)')
+  expect(bugs(saved).found[0]!.bug.text).toContain('Promised    Pack every\u00a0seed.')
   expect(text).not.toContain('Request “')
 })
 
@@ -628,6 +638,30 @@ test('of a whole page only an excerpt is shown, with the words where they are', 
   expect(output).toMatch(/Expected +Text containing "No “Dill” here"\n +Found +\["Herb 0","Herb 1",.{250,300}…\n/)
   expect(output).toMatch(/Old build +….+"Herb 199","No “Dill” here","Herb 201".+…\n/)
   expect(output.split('\n').every(line => line.length < 400)).toBe(true)
+})
+
+test('an excerpt shows the words where only their spaces differ', () => {
+  const run = packing()
+  const recording = run.recordings[0]!
+  recording.readings = { csv: { as: 'Bo', lines: true } }
+  recording.checks = [{ id: 'packets', reading: 'csv', says: 'Dill (1 500 g)' }]
+  const herbs = Array.from({ length: 400 }, (_, i) => 'Herb ' + i)
+  const old = herbs.with(20, 'Dill (1\u00a0500 g)').with(200, 'Dill (1 500 g)')
+  const found = herbs.map(herb => herb.replace('Herb', 'He\u200brb')).with(200, 'Di\u200bll \u200f(1\u202f500\u00a0g)')
+  for (const reading of run.readings) {
+    if (reading.state === 'read') reading.value = JSON.stringify(reading.build === 'after' ? found : old)
+  }
+  run.id = '8'
+  run.earlier = 'runs/7'
+  const item = run.cases[0]!
+  delete item.missing
+  item.previous = { run: '7', answer: 'broken', actual: herbs.with(300, 'Dill\u00a0(1\u2009500 g)') }
+  const saved = parseRun(JSON.stringify(run))
+  for (const text of [render(saved), bugs(saved).found[0]!.bug.text]) {
+    expect(text).toMatch(/Found +….+"He\\u200brb 199","Di\\u200bll \\u200f\(1\\u202f500\\u00a0g\)","He\\u200brb 201".+…\n/)
+    expect(text).toMatch(/Old build +….+"Herb 199","Dill \(1 500 g\)","Herb 201".+…\n/)
+    expect(text).toMatch(/In run 7 it was ….+"Herb 299","Dill\\u00a0\(1\\u2009500 g\)","Herb 301".+…, now ….+"He\\u200brb 199","Di\\u200bll/)
+  }
 })
 
 test('an interrupted sequence never suggests that an uncreated file was downloaded', () => {

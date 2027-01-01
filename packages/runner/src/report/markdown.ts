@@ -1,10 +1,12 @@
 import { plain, visibleSpaces } from '../plain.ts'
 import type { Detail } from './evidence.ts'
 
-function clean(text: string) {
-  return plain(text).toWellFormed().replaceAll(/[\p{Bidi_Control}\p{Zl}\p{Zp}\t]/gu, ' ')
+function clean(text: string, kind?: 'value') {
+  const local = plain(text).toWellFormed()
     .replaceAll(/(?:file:\/\/|\/(?:Users|home|private|tmp|var)\/|\bruns\/\d+\/)[^\s"')]+/g, '[file]')
     .replaceAll(/\/app\/[^\s"')]+:\d+(?::\d+)?/g, '[file]')
+  // An escape before runs/ would hide the word boundary used to remove local paths.
+  return (kind ? visibleSpaces(local) : local).replaceAll(/[\p{Bidi_Control}\p{Zl}\p{Zp}\t]/gu, ' ')
 }
 
 function shorten(text: string, limit: number) {
@@ -17,9 +19,7 @@ function shorten(text: string, limit: number) {
 // the app starts at least four spaces in, so it stays inside the code block.
 export function markdown(title: string, details: Detail[]) {
   const lines = details.filter(([name]) => name !== 'Picture' && name !== 'File').map(([name, value, kind]) => {
-    // An escape before runs/ would hide the word boundary used to remove local paths.
-    const text = clean([value].flat().join('\n')) || '(empty)'
-    const body = kind === 'value' ? visibleSpaces(text) : text
+    const body = clean([value].flat().join('\n'), kind) || '(empty)'
     return name.padEnd(12) + body.replaceAll('\n', '\n            ')
   })
   const limit = 30_000 - 8

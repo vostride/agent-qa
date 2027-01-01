@@ -41,12 +41,22 @@ function expected(check: Check, countRows: boolean, reading: Reading, original?:
   return compare(check, reading, original).expected
 }
 
+// A person sees all spaces alike, and marks without a width not at all.
+const hidden = /[\p{Bidi_Control}\u200b\ufeff]/gu
+const asSeen = (text: string) => text.replaceAll(hidden, '').replaceAll(/\s/g, ' ')
+
 // An exact comparison needs the whole value. Anything else can be the text of a whole page.
 function shown(value: string, check?: Check) {
   const length = 300
   if (value.length <= length || (check && 'equals' in check)) return value
   const words = check && 'says' in check ? JSON.stringify(check.says).slice(1, -1) : ''
-  const from = Math.max(0, value.indexOf(words) - 100)
+  let at = value.indexOf(words)
+  if (at < 0) {
+    // The words can be there with other spaces, which is the very difference to show. Each hidden one before them moves the place.
+    at = asSeen(value).indexOf(asSeen(words))
+    for (const { index } of value.matchAll(hidden)) if (index <= at) at++
+  }
+  const from = Math.max(0, at - 100)
   return (from ? '…' : '') + value.slice(from, from + length) + (from + length < value.length ? '…' : '')
 }
 

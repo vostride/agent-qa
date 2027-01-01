@@ -6,7 +6,7 @@ export const plain = (text: string) => stripVTControlCharacters(text).replaceAll
 const unicodeEscape = (character: string) => '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0')
 
 // Keep ordinary spaces and the joiners in words and emoji.
-export const visibleSpaces = (text: string) => text.replaceAll(/[[\p{Zs}\u200b\ufeff]--[ ]]/gv, unicodeEscape)
+export const visibleSpaces = (text: string) => text.replaceAll(/[[\p{Z}\p{Bidi_Control}\u200b\ufeff]--[ ]]/gv, unicodeEscape)
 
 // A line break or a carriage return can be the very difference the report needs to show.
 export function literal(text: string) {
