@@ -29,6 +29,15 @@ function target(read: Read) {
   return read.field === 'clickable' ? `whether ${element} is clickable` : element
 }
 
+// Invitation links and codes come from a fresh reading on each attempt.
+// Keep the reference even if the resulting page has a different address.
+export function taken(step: Step, recording: Recording) {
+  const token = step.do === 'open' ? step.path : step.do === 'type' ? step.text : ''
+  if (!token.startsWith('{') || !token.endsWith('}')) return
+  const read = recording.readings[token.slice(1, -1)]
+  if (read && 'read' in read) return read
+}
+
 function action(step: Step, path?: string) {
   if (step.do === 'run') return `Run ${quote(step.command)} in the app’s container`
   if (!('as' in step)) return step.do === 'restart' ? 'Restart the app' : 'Update the app with its data'
@@ -118,10 +127,13 @@ export function steps(recording: Recording, attempt: Trace, keys: string[], thro
     const timing = played.at(-1)?.timing
     for (const [index, current] of played.entries()) {
       const { number, result } = current
-      const step = values.step(group[index]!)
+      const original = group[index]!
+      const from = taken(original, recording)
+      const step = from ? original : values.step(original)
       const dialog = result.dialog ? ` and ${result.dialog.answer === 'accept' ? 'accepts' : 'dismisses'} the dialog` : ''
       const name = 'result' in step && step.result ? ` (result ${quote(step.result)})` : ''
-      const line = action(publicStep(step, result, {}, recording.values), result.after?.path)
+      const line = from ? action(step) + ' from ' + target(from) :
+        action(publicStep(step, result, {}, recording.values), result.after?.path)
       const note = current.timing && timing !== 'late' && outcome(recording.steps, current)
       lines.push(during(line, index, group, timing) + dialog + name + (note ? '. ' + note : ''))
       if (current.timing === 'late') lines.push('Only now the answer arrives')

@@ -268,7 +268,9 @@ Bugs come first, each with the promise it breaks and the steps to see it again. 
 
 In compared values, the report shows special spaces as Unicode escapes. For example, `"5\u00a0kg"` contains a no-break space and `"5\\u00a0kg"` contains a literal backslash.
 
-For a table or API list with missing or extra rows, the report shows the expected and actual counts and lists the rows that differ. Each accessibility warning names everyone who saw it on that page. The full readings and each person's scans are in `run.json`.
+For a table, API list or extension reading with missing or extra rows, the report shows the expected and actual counts and lists the rows that differ. It names the extension that saw the result. When nothing arrives, check the app log beside the reading. Each accessibility warning names everyone who saw it on that page. The full readings and each person's scans are in `run.json`.
+
+When one input breaks a promise and another passes, the report names the passing input under **works**. If the only control was an empty reading, the report says that nobody has seen this check fail. To show that a check can catch a mistake, mark a deciding step or give a control of your own.
 
 `runs/<number>/` keeps everything until you delete it. Open `run.json` for the result or follow `events.jsonl` while the check runs. The folder also holds snapshots in `builds/` and pictures and downloads in `files/<attempt>/`. The old build's first start supplies `seed.tar` if it created a data folder and `seeds/<name>.tar` for each service that left files in its private folder.
 

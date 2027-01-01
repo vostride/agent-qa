@@ -134,6 +134,7 @@ export async function verify({ file, root, clock, say }: { file: string; root: s
   for (const gap of verdict.gaps) await run.add({ kind: 'gap', gap })
   const result: Run = {
     version: 1, id: run.id, input: 'asked.json', rules: 1, builds: run.builds, image, seed, probes, startup,
+    ...(run.shelf.seeds.size && { seeds: Object.fromEntries(run.shelf.seeds) }),
     ...saved, ...verdict, files: [], stop: interruption(signal), elapsedMs: clock.elapsedMs(),
   }
   const resultOnDisk = await run.finish(result)

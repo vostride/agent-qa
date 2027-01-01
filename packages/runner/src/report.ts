@@ -3,10 +3,11 @@ import type { Answer, Stop } from '@vostride/protocol/base'
 import type { Case, Gap, Progress, Run } from '@vostride/protocol/facts'
 import { literal, visibleSpaces } from './plain.ts'
 import { evidence, type Detail } from './report/evidence.ts'
+import { extensions } from './report/extensions.ts'
 
 const colours = {
   broken: 'red', works: 'green', 'could not check': 'yellow', 'nothing to check': 'green',
-  warning: 'yellow', 'nobody said': 'yellow', 'old bug': 'gray', intended: 'gray',
+  warning: 'yellow', 'nobody said': 'yellow', question: 'yellow', 'old bug': 'gray', intended: 'gray',
 } as const
 const codes = { works: 0, 'nothing to check': 0, broken: 1, 'could not check': 2 }
 
@@ -66,7 +67,7 @@ function printed(stops: Stop[], label = 'Last lines') {
     .toArray()
 }
 
-function whatStarted({ startup, probes = [], id, seed }: Run) {
+function whatStarted({ startup, probes = [], id, seed, seeds }: Run) {
   if (!startup) return []
   if (startup.answer === 'works') return entry('works', probes.some(({ data }) => data) ? 'Both builds start empty and with the old data' : 'Both builds start')
   const stops = probes.flatMap(({ stop }) => (stop && startup.restsOn.includes(stop.id) ? stop : []))
@@ -78,7 +79,7 @@ function whatStarted({ startup, probes = [], id, seed }: Run) {
   const seeded = probes.some(({ stop, data }) => stop?.id === first.id && data === 'seed')
   const actions = [`Start runs/${id}/builds/${first.build} with: ${typed(first.command)}`]
   if (seeded) {
-    actions.unshift(`Restore any archives in runs/${id}/seeds into /service in the corresponding service containers.`)
+    if (seeds && Object.keys(seeds).length) actions.unshift(`Restore the archives in runs/${id}/seeds into /service in the corresponding service containers.`)
     if (seed) actions.unshift(`Restore runs/${id}/seed.tar into /var/tmp in the container.`)
   }
   if (!seeded && first.stage === 'data') actions.push('Stop the app and save /var/tmp/data if present, along with each service’s /service folder.')
@@ -117,13 +118,14 @@ function outstanding(title: string, pending: Extract<Case, { answer: 'could not 
 }
 
 export function render(run: Run) {
-  const { warnings: findings, errors, details, proofs, passingTiming } = evidence(run)
+  const { warnings: findings, errors, details, proofs, passingTiming, passingInput, question, oldBug } = evidence(run)
   const promises = new Map(run.expectations.map(e => [e.id, e]))
   const broken: Entry[] = []
   const open: Entry[] = []
   const successes = new Map<string, Case[]>()
   if (run.startup?.answer === 'broken') broken.push(...whatStarted(run))
   const cases = Map.groupBy(run.cases, item => item.expectation)
+  const failed = new Set(run.cases.filter(item => item.answer === 'broken').map(item => promises.get(item.expectation)!.says))
   const gaps = Map.groupBy(run.gaps, gap => gap.expectation)
   for (const gap of gaps.get(undefined) ?? []) {
     open.push(...entry('could not check', gapTitle(gap), [['Missing', gap.details], ['You can', gap.remedy]]))
@@ -148,7 +150,10 @@ export function render(run: Run) {
       open.push(...entry('could not check', promise.says, [...lines, ...outstanding(promise.says, pending, missing, lines), ...comparisons]))
     } else if (passing.length && !bugs.length) {
       // The same words can hold for several people and places.
-      successes.getOrInsert(promise.says, []).push(...passing)
+      for (const item of passing) {
+        const title = failed.has(promise.says) ? passingInput(item) : promise.says
+        successes.getOrInsert(title, []).push(item)
+      }
     }
   }
   const works = successes.entries().flatMap(([title, items]) => {
@@ -156,16 +161,17 @@ export function render(run: Run) {
     const timing = passingTiming(items)
     if (timing) {
       const last = comparisons.at(-1)
-      if (last) last[1] += '. ' + timing
+      if (last && !last[0] && typeof last[1] === 'string') last[1] += (/[.!?]$/.test(last[1]) ? ' ' : '. ') + timing
       else title += (/[.!?]$/.test(title) ? ' ' : '. ') + timing
     }
     return entry('works', title, comparisons)
   }).toArray()
   for (const { title, lines } of errors) broken.push(...entry('broken', title, lines))
   const warnings = findings.flatMap(({ title, lines }) => entry('warning', title, lines))
-  const questions = run.questions.flatMap(({ expectation, question }) => {
-    const recording = run.recordings.find(r => r.expectation === expectation)
-    return entry('nobody said', recording?.ifBroken ?? promises.get(expectation)!.says, [['', question]])
+  const questions = run.questions.flatMap(item => {
+    const promise = promises.get(item.expectation)!
+    const { title, lines } = question(item, promise)
+    return entry(promise.basis === 'skill' || promise.basis === 'rule' ? 'question' : 'nobody said', title, lines)
   })
   if (run.stop && !run.gaps.some(gap => gap.reason === run.stop) &&
     !run.cases.some(item => item.answer === 'could not check' && item.reason === run.stop)) {
@@ -174,7 +180,7 @@ export function render(run: Run) {
   if (run.startup?.answer === 'could not check') open.push(...whatStarted(run))
   if (run.startup?.answer === 'works') works.push(...whatStarted(run))
 
-  const old = run.oldBugs.flatMap(item => entry('old bug', item.title ?? promises.get(item.expectation)!.says))
+  const old = run.oldBugs.flatMap(item => entry('old bug', item.title ?? promises.get(item.expectation)!.says, oldBug(item)))
   const decisions = run.decisions.flatMap(item => entry('intended', item.title, [['', `“${item.words}”`]]))
   const omissions = new Set(run.omissions)
   for (const { says, reason } of run.exclusions ?? []) {
@@ -191,9 +197,11 @@ export function render(run: Run) {
   if (request && !body.some(line => line.includes(request))) body.push(`Request ${request}`)
   return [
     `${coloured(run.answer, run.answer.toUpperCase())}  ${literal(run.title)}`,
+    ...new Set(run.notices).values().map(text => '  ' + literal(text)),
     '',
     ...body,
     ...print([...old, ...decisions], width),
+    ...extensions(run),
     `Not checked: ${[...omissions].map(literal).join('\n' + ' '.repeat(13))}`,
     `Everything it did: runs/${run.id} · ${duration(run.elapsedMs)}`,
   ].join('\n')

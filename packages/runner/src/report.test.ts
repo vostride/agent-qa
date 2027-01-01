@@ -561,6 +561,13 @@ test('a non-start has its command and diagnostics, even without a picture', () =
   expect(output).not.toContain('Picture')
   expect(output).not.toContain('runs/7/seeds')
   run.probes[0]!.data = 'seed'
+  expect(facts(run)).not.toContain('runs/7/seeds')
+  run.seeds = {}
+  run.seed = { path: 'seed.tar', hash }
+  expect(facts(run)).toContain('runs/7/seed.tar into /var/tmp')
+  expect(facts(run)).not.toContain('runs/7/seeds')
+  delete run.seed
+  run.seeds = { printer: { path: 'seeds/printer.tar', hash } }
   expect(facts(run)).toContain('runs/7/seeds into /service')
   expect(facts(run)).not.toContain('seed.tar')
   run.seed = { path: 'seed.tar', hash }

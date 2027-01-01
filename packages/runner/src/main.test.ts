@@ -281,6 +281,7 @@ describe.concurrent('pnpm verify', () => {
     expect(run.probes?.find(probe => probe.stop)?.stop).toMatchObject({ stage: 'data', cause: 'disk' })
     expect(run.seed).toBeUndefined()
     expect(await readdir(join(folder.path, 'runs/1/seeds'))).toEqual(restored ? ['printer.tar'] : [])
+    expect(Object.keys(run.seeds ?? {})).toEqual(restored ? ['printer'] : [])
     if (restored) expect(output).toContain('runs/1/seeds into /service')
     expect(containers(folder.path)).toBe('')
   })
