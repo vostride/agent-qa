@@ -117,7 +117,7 @@ async function library(change = message, environment?: Record<string, string>) {
   const workerPath = fileURLToPath(import.meta.resolve('@vostride/worker/main'))
   const child = spawn(process.execPath, [workerPath], { stdio: ['pipe', 'pipe', 'inherit'] })
   const ended = once(child, 'close')
-  const worker = talk({ input: child.stdout, output: child.stdin })
+  const worker = { ...talk({ input: child.stdout, output: child.stdin }), pairs: new Map() }
   stack.defer(async () => {
     await worker.close()
     await ended

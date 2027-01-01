@@ -152,7 +152,7 @@ async function setup(prepare = false) {
   const script = new URL('../../../tests/attempt-worker.ts', import.meta.url)
   const child = spawn(process.execPath, [fileURLToPath(script)], { stdio: ['pipe', 'pipe', 'inherit'], detached: true })
   const ended = once(child, 'close')
-  const worker = talk({ input: child.stdout, output: child.stdin })
+  const worker = { ...talk({ input: child.stdout, output: child.stdin }), pairs: new Map() }
   resources.defer(async () => {
     await worker.close()
     await ended

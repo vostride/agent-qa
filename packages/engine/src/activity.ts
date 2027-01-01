@@ -68,9 +68,8 @@ export function activity(page: Page, session: CDPSession, javaScript: boolean, s
       }
       step.requests.set(request, exchange)
       step.pending.add(request)
-      // A lookup can be the reply to hold. For simultaneous clicks, wait for the save that may follow it.
-      const candidate = !!first || isWrite(method)
-      if (request.isNavigationRequest() || candidate && !known.has(question)) step.asked = true
+      // A reply to hold can belong to any new question. A simultaneous click can also ask or report something before it saves.
+      if (request.isNavigationRequest() || first && !known.has(question)) step.asked = true
     }
     known.add(question)
   })

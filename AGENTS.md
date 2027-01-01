@@ -165,7 +165,26 @@ Suppose Ida and Per both open a form to borrow the last camera. Set `recipe.peop
 
 The clicks run in order. Either person can go first. Read both replies before opening `/loans`, which replaces Ida's page. Without the last click the count is still one, but nobody sees the alert. That shows the check can catch a missing refusal.
 
-To record a simultaneous pair, put `"when": "at the same moment"` on the second person's action or on the second of two identical clicks. Leave `deciding` off both clicks of a double click. This version checks and saves those pairs and reports **could not check** before sending them.
+### Two people at the same moment
+
+Clicks in a row leave the app time to finish the first one. To check that nobody can slip in between, mark the second step of a pair with `"when": "at the same moment"`. With these steps, Ida and Per borrow the camera at once.
+
+```json
+"steps": [
+  { "as": "Ida", "do": "open", "path": "/" },
+  { "as": "Per", "do": "open", "path": "/", "when": "at the same moment" },
+  { "as": "Ida", "do": "click", "role": "button", "name": "Borrow" },
+  { "as": "Per", "do": "click", "role": "button", "name": "Borrow", "when": "at the same moment", "deciding": true }
+]
+```
+
+vostride holds back the last byte of each request until the app has read the rest, then sends both. It plays the case five times with fresh data and alternates whose request goes first. The report says how often a check failed and who went first. Opening both pages together also warms up the app, for example with a second database connection.
+
+Check what holds whoever goes first, such as that exactly one of the two is refused, and not who gets the camera.
+
+Each step of the pair needs a request of its own. That can be a form, a link, a save with Fetch or XHR, or a `request` step. Use `request` steps if one click sends several writes at once, or if a page loads its numbers only after it has opened. An action that sends nothing or uses a live connection leaves the case at **could not check** with the reason.
+
+For a double click, put the same mark on the second of two identical clicks and leave `deciding` off both. This version checks and saves double clicks and reports **could not check** before sending them.
 
 ### An answer that comes late
 

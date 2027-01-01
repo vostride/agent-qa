@@ -4,21 +4,23 @@ import type { Build, Stop } from '@vostride/protocol/base'
 import { checksIn, missingSignIn, ofExtension, readingKeys, readingStep, recordingProblem, type Check, type Read, type Recording, type Step, when } from '@vostride/protocol/cases'
 import type { Failure, Observation, Order, PlayedStep, Reading, Reason, Scan, Seed, StepResult, Trace } from '@vostride/protocol/facts'
 import { listFor } from '@vostride/protocol/measurements'
-import { codes, TalkError, type Peer } from '@vostride/protocol/talk'
-import { begin, end, late, look, read, step, withoutTime, type LateReply, type LookParams, type StepParams, type StepReply, type Trial } from '@vostride/protocol/worker'
+import { codes, TalkError } from '@vostride/protocol/talk'
+import { begin, end, late, look, prepare, read, step, withoutTime, type LookParams, type StepParams, type StepReply, type Trial } from '@vostride/protocol/worker'
 import { expectations, readExtension, usedBy, useExtension } from './attempt/extensions.ts'
 import { diagnose } from './attempt/failures.ts'
 import { matches, needsCommand, noCommands, sequence } from './attempt/sequence.ts'
+import { delivered, met, type Timing } from './attempt/timing.ts'
 import { sensitive } from './inputs.ts'
 import { openBuild, type ActiveBuild } from './rooms/builds.ts'
 import { connectPeople } from './rooms/proxy.ts'
 import type { startRun } from './store.ts'
+import type { Worker } from './worker.ts'
 
 type Options = {
   run: Awaited<ReturnType<typeof startRun>>
   image: string
   seed: Seed | undefined
-  worker: Peer
+  worker: Pick<Worker, 'call' | 'pairs'>
   signal: AbortSignal
   optionKeys?: Map<StepResult, string[]>
   build: Build
@@ -31,19 +33,11 @@ type Options = {
 class WrongReply extends Error {}
 
 type Input = { step: Step, privateInput?: 'withheld' }
-type Timing = Pick<PlayedStep, 'timing' | 'missed'>
+type Reply = { result: StepReply, error?: unknown } | { result?: never, error: unknown }
 
 // A field can show a password from the start. Its name is reason enough to keep the input out of looks and pictures.
 function privacy(action: Step, privateInput?: 'withheld'): StepParams['privateInput'] {
   return privateInput ?? (action.do === 'type' && sensitive(action.name) ? 'hidden' : undefined)
-}
-
-function delivered({ timing, results }: LateReply): Timing {
-  if (timing) return { timing }
-  const details = results[0]!.live
-    ? 'It comes over a live connection, and vostride can only do it with requests.'
-    : 'The first step asked for nothing that vostride can hold.'
-  return { missed: { details: 'A way to hold the answer back. ' + details, remedy: 'Take both steps quickly yourself.' } }
 }
 
 export async function openAttempt(options: Options) {
@@ -279,7 +273,15 @@ export async function openAttempt(options: Options) {
     return played
   }
 
-  async function record(input: Step, action: ReturnType<typeof plan.step>, number: number, result: StepReply, timing?: Timing) {
+  async function lost(input: Step, action: ReturnType<typeof plan.step>, number: number, error: unknown) {
+    const played = await save(input, number, { outcome: 'unknown', because: 'The step ended without a confirmed result.' })
+    await problem(error, action)
+    return played
+  }
+
+  async function record(input: Step, action: ReturnType<typeof plan.step>, number: number, reply: Reply, timing?: Timing, partner?: string) {
+    const { result } = reply
+    if (!result) return lost(input, action, number, reply.error)
     delete result.sent
     delete result.live
     if (result.optionKeys) {
@@ -296,29 +298,68 @@ export async function openAttempt(options: Options) {
       } catch {
         throw new WrongReply('The worker did not return the declared creation key.')
       }
-      if ('as' in action) await keep(result, action.as, number)
+      if ('error' in reply) throw reply.error
+      if (!partner && 'as' in action) await keep(result, action.as, number)
     } catch (error) {
-      const played = error instanceof WrongReply
-        ? await save(input, number, { outcome: 'unknown', because: 'The step ended without a confirmed result.' })
-        : await save(input, number, result, timing)
+      if (error instanceof WrongReply) return await lost(input, action, number, error)
+      const played = await save(input, number, result, timing)
       await problem(error, action)
       return played
     }
     const played = await save(input, number, result, timing)
+    if (partner && signal.aborted) return played
     if (ofExtension(action) && result.outcome === 'unknown') {
       await extensionFailure(app.services?.ended() ?? await app.services?.quiet(true) ?? result.because)
     } else if ('as' in action) await inspect({
-      as: action.as, method: action.do === 'request' ? action.method : undefined,
+      as: action.as, partner, method: action.do === 'request' ? action.method : undefined,
       after: result.after, status: result.status, kept: result.kept,
       place: 'path' in action ? action.path : undefined, uncertain: result.outcome === 'unknown', incomplete: result.outcome !== 'done',
     }, action)
     return played
   }
 
-  async function group(inputs: Input[], _release?: Order): Promise<PlayedStep[] | undefined> {
+  async function together(actions: ReturnType<typeof plan.step>[], inputs: Input[], release: Order, number: number) {
+    const steps = actions.map((step, i) => {
+      if (!('as' in step) || ofExtension(step)) throw new ReferenceError('Expected a page action or a request.')
+      return { step, privateInput: privacy(step, inputs[i]!.privateInput) }
+    })
+    const people = steps.map(input => input.step)
+    // If one of them can't sign in, neither may act.
+    await worker.call(prepare, { attempt: id, people: [people[0]!.as, people[1]!.as] }, signal)
+    const { begin, finish, result } = connections.meet(people, release, signal)
+    worker.pairs.set(id, begin)
+    const results = await Promise.all(steps.map(async (input, i): Promise<Reply> => {
+      let result
+      try {
+        result = await worker.call(step, { attempt: id, ...input, timed: true }, signal)
+      } catch (error) {
+        return { error }
+      } finally {
+        // The other person's request may be waiting for one that never comes.
+        finish(input.step.as)
+      }
+      // A stop while the other person waits closes the file store to new evidence.
+      try {
+        await keep(result, input.step.as, number + i)
+        return { result }
+      } catch (error) {
+        return { result, error }
+      }
+    }))
+    worker.pairs.delete(id)
+    if (results.every(reply => !reply.result)) signal.throwIfAborted()
+    const replies = results.flatMap(({ result }) => result?.outcome === 'done' ? [result] : [])
+    if (replies.length === 2) return { results, timing: met(await result, people, replies) }
+    // An action that ended by itself can leave a request without an answer, so take only what is known already.
+    const outcome = await Promise.race([result, undefined])
+    return { results, unmet: outcome && 'details' in outcome ? outcome : undefined }
+  }
+
+  async function group(inputs: Input[], release: Order = 'forward'): Promise<PlayedStep[] | undefined> {
     const { step: input, privateInput } = inputs[0]!
     const number = plan.number(lastStep() ?? 0)
     let actions: ReturnType<typeof plan.step>[]
+    let kind: ReturnType<typeof plan.group>['kind'] | undefined
     if (inputs.length === 1) {
       if (when(input)) throw new ReferenceError('Give the timed action together with the preceding step.')
       try {
@@ -328,17 +369,16 @@ export async function openAttempt(options: Options) {
         return [await save(input, number, { outcome: 'not sent', because })]
       }
     } else {
-      const group = plan.group(inputs.map(input => input.step))
-      if (group.kind !== 'late answer') {
-        const action = group.kind === 'two people' ? 'play two people at the same moment' : 'play a double click'
-        interrupt('no way to try it', 'This version can’t ' + action + '.', 'Repeat the timed actions yourself.')
+      ({ kind, actions } = plan.group(inputs.map(input => input.step)))
+      if (kind === 'double click') {
+        interrupt('no way to try it', 'This version can’t play a double click.', 'Repeat the timed actions yourself.')
         return
       }
-      actions = group.actions
     }
     const first = actions[0]!
-    let results: StepReply[]
+    let results: Reply[]
     let timing: Timing | undefined
+    let unmet: Timing['missed']
     try {
       // A deliberate restart cuts off requests from the old process. A timed group has a single service interval.
       const issue = await app.services?.beginStep('as' in first ? number : undefined)
@@ -348,29 +388,32 @@ export async function openAttempt(options: Options) {
         return [played]
       }
       if ('as' in first) beginAction()
-      if (actions.length > 1) {
+      if (kind === 'two people') ({ results, timing, unmet } = await together(actions, inputs, release, number))
+      else if (kind) {
         const steps = actions.map((step, i) => {
           if (!('as' in step) || ofExtension(step) || step.do === 'request' || step.do === 'wait') throw new ReferenceError('Expected a page action.')
           return { step, privateInput: privacy(step, inputs[i]!.privateInput) }
         })
         const reply = await worker.call(late, { attempt: id, inputs: steps }, signal)
-        results = reply.results
+        results = reply.results.map(result => ({ result }))
         if (results.length > actions.length) throw new WrongReply('The worker returned too many steps.')
-        if (results.length === actions.length && results.every(r => r.outcome === 'done')) timing = delivered(reply)
-      } else if (!('as' in first)) results = [await replace(first)]
-      else if (ofExtension(first)) results = [await useExtension(app.services, signal, first)]
-      else results = [await worker.call(step, { attempt: id, step: first, privateInput: privacy(first, privateInput) }, signal)]
+        if (results.length === actions.length && reply.results.every(r => r.outcome === 'done')) timing = delivered(reply)
+      } else if (!('as' in first)) results = [{ result: await replace(first) }]
+      else if (ofExtension(first)) results = [{ result: await useExtension(app.services, signal, first) }]
+      else results = [{ result: await worker.call(step, { attempt: id, step: first, privateInput: privacy(first, privateInput) }, signal) }]
     } catch (error) {
-      const played = await save(input, number, { outcome: 'unknown', because: 'The step ended without a confirmed result.' })
-      await problem(error, first)
-      return [played]
+      return [await lost(input, first, number, error)]
     }
     const played: PlayedStep[] = []
-    for (const [i, result] of results.entries()) {
+    for (const [i, reply] of results.entries()) {
+      const other = actions.at(i - 1)!
+      const partner = kind === 'two people' && 'as' in other ? other.as : undefined
       const observed = i === actions.length - 1 && played.every(s => s.result.outcome === 'done') ? timing : undefined
-      played.push(await record(inputs[i]!.step, actions[i]!, number + i, result, observed))
+      played.push(await record(inputs[i]!.step, actions[i]!, number + i, reply, observed, partner))
     }
-    if (!trace.reason && actions.length > 1 && !timing) interrupt('effect unknown', 'The group of actions did not finish.')
+    // A page can give up a save that waits beside its form. Only the proxy knows why it never got an answer.
+    if (unmet && trace.reason === 'effect unknown' && !trace.failures?.length) interrupt(trace.reason, unmet.details, unmet.remedy)
+    if (!trace.reason && kind && !timing) interrupt('effect unknown', 'The group of actions did not finish.')
     return played
   }
 

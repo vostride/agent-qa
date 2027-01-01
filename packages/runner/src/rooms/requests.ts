@@ -38,7 +38,8 @@ function headers(request: Request, text: string) {
   if (!method || !path) return false
   const { exchange } = request
   exchange.method = method
-  exchange.path = path
+  // A form without fields asks for “/list?”. URL.search leaves out such a question mark, and so do the addresses we compare.
+  exchange.path = path.replace(/^([^?]*)\?$/, '$1')
   exchange.destination = /^sec-fetch-dest:[ \t]*(\S+)/im.exec(text)?.[1]
   request.mode = /^sec-fetch-mode:[ \t]*(\S+)/im.exec(text)?.[1]
   request.upgrade = /^upgrade:|^connection:.*\bupgrade\b/im.test(text)
@@ -126,8 +127,4 @@ export function requests(as: string, app: Duplex, exchanges?: Set<Exchange>, mar
   app.once('end', () => settle())
   app.once('close', () => settle())
   return sent
-}
-
-export function watch(as: string, socket: Duplex, app: Duplex, exchanges: Set<Exchange>, mark: () => number) {
-  socket.on('data', requests(as, app, exchanges, mark))
 }

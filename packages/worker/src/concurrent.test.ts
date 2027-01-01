@@ -53,7 +53,8 @@ const site = createServer(async (request, response) => {
   if (path === '/labels') return response.end('<label>Caption<input oninput="save()"></label><button onclick="preview()">Mark</button>' +
     '<table><tr><th>Print</th><th>Stage</th></tr><tr><td>Sample</td><td>New</td></tr></table>' +
     '<script>let typed;function save() {clearTimeout(typed);typed = setTimeout(() => fetch("/caption", {method:"PUT"}), 300)}' +
-    'function preview() {fetch("/preview");setTimeout(mark, 550)}' +
+    'function preview() {fetch("/preview");fetch("/usage", {method:"POST", body:"mark"});' +
+    'fetch("/graph", {method:"POST", body:JSON.stringify({query:"{ stages { name } }"})});setTimeout(mark, 550)}' +
     'async function mark() {const reply = await fetch("/label", {method:"POST"});' +
     'const row = document.querySelector("table").insertRow();row.insertCell().textContent = await reply.text();' +
     'row.insertCell().textContent = "Added"}</script>')
@@ -196,10 +197,12 @@ test('two slow submissions keep separate private inputs, named results, saved ro
     const name = 'print-' + as
     const row = as + ' proof'
     const marked = await trial.act({ ...click('Mark'), as, result, deciding: true, makes: { name, key: 'Print', where: {} } }, true)
-    // The preview arrives immediately, but the page waits for a pause before saving the mark.
+    // The preview, a report and a GraphQL question leave at once, but the page waits for a pause before saving the mark.
     expect(marked).toMatchObject({
       outcome: 'done', made: { [name]: row }, scan: { as, state: 'complete' },
-      sent: [{ method: 'GET', path: '/preview', kind: 'request' }, { method: 'POST', path: '/label', kind: 'write' }],
+      sent: [
+        { method: 'GET', path: '/preview', kind: 'request' }, { method: 'POST', path: '/usage', kind: 'write' }, { method: 'POST', path: '/label', kind: 'write' },
+      ],
     })
     expect(await trial.read({ as, result, field: 'loaded' })).toMatchObject({ value: 'false', kept: marked.kept })
     expect(await trial.act({ as, do: 'wait', row, column: 'Stage', is: 'Added' })).toMatchObject({ outcome: 'done' })

@@ -1,13 +1,13 @@
 import { on, once } from 'node:events'
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net'
-import * as stream from 'node:stream'
 import { text } from 'node:stream/consumers'
 import { setTimeout } from 'node:timers/promises'
 import { elapsedMs } from '../clock.ts'
 import { spawnDocker } from './docker.ts'
 import { logMark } from './launch.ts'
+import { meeting } from './meeting.ts'
 import { multiplex, tunnel } from './multiplex.ts'
-import { statusIn, watch, type Exchange } from './requests.ts'
+import { statusIn, type Exchange } from './requests.ts'
 
 // One process in the container for all connections. One for each would take 11 MB of the memory that the app has,
 // and a single page opens up to six
@@ -245,6 +245,8 @@ export async function connectPeople({ id, address, people, signal }: Options) {
     return marks
   }
 
+  const matching = meeting((pair, stop) => tunnel!.release(pair, stop), exchanges, mark)
+
   async function reach(wanted: string) {
     if (wanted !== host) return 'This is not the app'
     return tunnel && !shut ? await tunnel.connect() : 'The app is being replaced'
@@ -258,8 +260,7 @@ export async function connectPeople({ id, address, people, signal }: Options) {
       if (typeof connection !== 'string') {
         answer(0)
         connection.on('noRoute', (response: string) => missed.add(response))
-        watch(person, socket, connection, exchanges, mark)
-        stream.pipeline(socket, connection, socket, () => {})
+        matching.through(person, socket, connection)
       } else if (!socket.destroyed) {
         refused.push({ person, address: wanted, why: connection })
         answer(wanted === host ? 5 : 2)
@@ -273,6 +274,7 @@ export async function connectPeople({ id, address, people, signal }: Options) {
   // Before the old app is stopped, because many apps wait until everybody has left. Nobody gets through until
   // switchTo, or a browser that repeats a request by itself could bring something from the old one to the new one
   async function disconnect() {
+    matching.cancel()
     const old = tunnel
     tunnel = undefined
     for (const socket of sockets) socket.destroy()
@@ -394,5 +396,5 @@ export async function connectPeople({ id, address, people, signal }: Options) {
     throw error
   }
   const proxies = Object.fromEntries(servers.entries().map(([person, server]) => [person, `socks5://127.0.0.1:${(server.address() as AddressInfo).port}`]))
-  return { proxies, refused, missed, exchanges, mark, beginAction, shutOut, askAgain, disconnect, switchTo, close, [Symbol.asyncDispose]: close }
+  return { proxies, refused, missed, exchanges, mark, meet: matching.meet, beginAction, shutOut, askAgain, disconnect, switchTo, close, [Symbol.asyncDispose]: close }
 }

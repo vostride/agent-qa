@@ -3,13 +3,13 @@ import type { AppStep } from '@vostride/protocol/cases'
 import { isGraphQLQuery } from '@vostride/protocol/graphql'
 import { requests, type Exchange, type Request } from './requests.ts'
 
-type Action = Extract<AppStep, { as: string }>
+export type Action = Extract<AppStep, { as: string }>
 type Order = 'forward' | 'reverse'
 type End = { connection: Duplex; byte: number }
 type Release = (pair: readonly [End, End], signal: AbortSignal) => Promise<void>
 type Answer = Pick<Exchange, 'as' | 'method' | 'path' | 'destination'> & { status: number }
 type Miss = { details: string; remedy: string }
-type Result = { timing: Order | 'one request' | 'two requests'; requests: Answer[] } | Miss
+export type Result = { timing: Order | 'one request' | 'two requests'; requests: Answer[] } | Miss
 
 function samePath(expected: string, path: string) {
   const { pathname, search } = new URL(expected, 'http://app')
@@ -108,6 +108,10 @@ type Hold = {
 const tryEach = 'Try an action that sends one request for each person.'
 const tryRequests = 'Use a request step for each person to send just the write that matters.'
 const retry = 'Try the two actions again.'
+
+export function unsent({ as, do: verb }: Action, remedy = tryEach): Miss {
+  return { details: as + '’s ' + verb + ' sent no matching HTTP request.', remedy }
+}
 
 function collect(actions: readonly Action[], order: Order, signal: AbortSignal, release: Release) {
   const people = new Map<string, Person>(actions.map(action => [action.as, { action }]))
@@ -234,8 +238,7 @@ function collect(actions: readonly Action[], order: Order, signal: AbortSignal, 
       return miss(as + '’s request did not finish sending.')
     }
     if (!person.last) {
-      miss(as + '’s ' + person.action.do + ' sent no matching HTTP request.', twice ? 'Try a click that sends a request.' : tryEach)
-      return
+      return end(unsent(person.action, twice ? 'Try a click that sends a request.' : undefined))
     }
     if (waiting.values().some(held => twice || held.exchange.as !== as)) alone()
     if (!people.values().every(p => p.finished)) return

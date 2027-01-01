@@ -757,7 +757,7 @@ function repairs(app: Awaited<ReturnType<typeof panel>>, recordings = [lamp('por
       }
       const options = {
         ...restored, saved: run, run: store, job, signal, image: run.image, seed: undefined, assessCase, assessVisit: vi.fn(),
-        worker: { call: vi.fn(), close: vi.fn(), closed: Promise.resolve() },
+        worker: { call: vi.fn(), pairs: new Map() },
       }
       const issued = new Set(run.cases.flatMap(c => c.check ?? openCrashId(c) ?? []))
       for (const recording of corrections) {

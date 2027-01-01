@@ -72,7 +72,7 @@ function interrupted(trace: Trace, recording: Recording): Problem | undefined {
   const last = steps.find(s => s.result.outcome !== 'done')?.result
   if (last && last.outcome !== 'done' && !failure && reason !== 'stopped' && reason !== 'out of time') {
     if (last.outcome === 'unknown' && !last.mismatch) return {
-      reason: 'effect unknown', details: details ?? last.because, remedy: 'Repeat the case on fresh data.',
+      reason: 'effect unknown', details: details ?? last.because, remedy: trace.remedy ?? 'Repeat the case on fresh data.',
     }
     const problem = last.outcome === 'unknown' ? 'effect unknown' : 'does not fit'
     // Only a case that was played to the end gets a control, so its own steps are right.

@@ -15,6 +15,8 @@ type Evidence = {
   uncertain?: boolean
   incomplete?: boolean
   final?: boolean
+  // Who acted at the same moment
+  partner?: string
 }
 
 // All requests that run at the same time write into one log. So the failed one is sent again alone, and then the others.
@@ -50,8 +52,9 @@ async function printedByOthers(app: App, people: People, path: string, status: n
 }
 
 export async function diagnose(app: App & Pick<ActiveBuild, 'services'>, people: People, evidence: Evidence): Promise<Failure | undefined> {
-  const { after, step, kept, uncertain } = evidence
-  const refused = people.refused.splice(0)
+  const { after, step, kept, uncertain, partner } = evidence
+  const { theirs = [], refused = [] } = Object.groupBy(people.refused.splice(0), r => r.person === partner ? 'theirs' : 'refused')
+  people.refused.push(...theirs)
   const missing = after?.notLoaded ?? []
   const host = new URL(app.address).host
   const blocked = missing.some(f => f.kind === 'blocked') || refused.some(f => f.address !== host)
@@ -77,8 +80,8 @@ export async function diagnose(app: App & Pick<ActiveBuild, 'services'>, people:
   const lost = probe && !info.status
   const serverError = status ?? (info.status && info.status >= 500 ? info.status : undefined)
   let { cause } = info
-  // Never send a request again to a service that could charge somebody twice.
-  if (!app.services && status && info.exitCode === undefined && cause !== 'app' && await printedByOthers(app, people, place, status, cause, evidence)) cause = 'app'
+  // Never send a request again to a service that could charge somebody twice. Alone it also can't repeat what two people did together.
+  if (!app.services && !partner && status && info.exitCode === undefined && cause !== 'app' && await printedByOthers(app, people, place, status, cause, evidence)) cause = 'app'
   if (info.exitCode !== undefined || lost || serverError || blank) {
     if (cause === 'network') return { ...where, kind: 'network', place, details: 'The app could not reach a network dependency.' }
     if (cause !== 'app') return { ...where, kind: 'host', place, details: 'The app could not run (' + cause + ').' }

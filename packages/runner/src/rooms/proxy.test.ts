@@ -12,7 +12,7 @@ import { describe, expect, test, vi } from 'vitest'
 import { docker } from './docker.ts'
 import { launch } from './launch.ts'
 import { connectPeople } from './proxy.ts'
-import { watch } from './requests.ts'
+import { requests } from './requests.ts'
 
 const notes = `
 import { createHash } from 'node:crypto'
@@ -137,10 +137,8 @@ test('a lookup that began during the first updates does not bring back the whole
   vi.useFakeTimers({ toFake: ['performance'] })
   onTestFinished(() => { vi.useRealTimers() })
   const get = (path: string) => {
-    const client = new PassThrough()
     const reply = new PassThrough()
-    watch('Ada', client, reply, people.exchanges, people.mark)
-    client.end(`GET ${path} HTTP/1.1\r\nHost: notes\r\n\r\n`)
+    requests('Ada', reply, people.exchanges, people.mark)(Buffer.from(`GET ${path} HTTP/1.1\r\nHost: notes\r\n\r\n`))
     return reply
   }
   const feed = get('/news')

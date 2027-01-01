@@ -1,5 +1,6 @@
 import type { Timing } from '@vostride/engine/actions'
 import { isWrite } from '@vostride/engine/activity'
+import { isGraphQLQuery } from '@vostride/protocol/graphql'
 import type { StepReply } from '@vostride/protocol/worker'
 
 // Use the request target on the wire. The fragment belongs to the page alone.
@@ -14,6 +15,8 @@ export function requests(acting: Timing['acting']) {
     if (live) evidence.live = true
     for (const request of requests) {
       const method = request.method()
+      // A question can go to the same address as the change, also from another tab.
+      if (method === 'POST' && isGraphQLQuery(request.postData() ?? '')) continue
       const kind = request.isNavigationRequest() ? 'document' : isWrite(method) ? 'write' : 'request'
       sent.push({ method, path: pathOf(new URL(request.url())), kind })
     }

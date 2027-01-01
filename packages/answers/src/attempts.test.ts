@@ -284,18 +284,19 @@ test.each([
   }] })
 })
 
-test.each([
+test.each<[Purpose, string, string?]>([
   ['first', 'The page could not be read after the action.'],
   ['with another step', 'The app did not finish answering the request.'],
-] as const)('a lost reply needs a fresh attempt, %s', (purpose, details) => {
+  ['first', 'Nora’s click sent several requests at once.', 'Use a request step for each person.'],
+])('a lost reply needs a fresh attempt, %s', (purpose, details, remedy) => {
   const request = { as, do: 'request', method: 'POST', path: '/send' } as const
   const { pair, play, result } = example({ control: { number: 2, step: request } })
   if (purpose === 'first') play('old', 'before', ['sent'])
   else pair(1, ['sent'])
-  const lost = play('lost', purpose, [], { reason: 'effect unknown', details, eligible: false })
-  lost.steps[1]!.result = { outcome: 'unknown', because: details }
+  const lost = play('lost', purpose, [], { reason: 'effect unknown', details, remedy, eligible: false })
+  lost.steps[1]!.result = { outcome: 'unknown', because: 'The browser did not receive a complete reply.' }
   expect(result().cases).toMatchObject([{
-    answer: 'could not check', reason: 'effect unknown', details, remedy: 'Repeat the case on fresh data.',
+    answer: 'could not check', reason: 'effect unknown', details, remedy: remedy ?? 'Repeat the case on fresh data.',
   }])
 })
 
