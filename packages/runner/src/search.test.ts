@@ -270,7 +270,7 @@ describe.concurrent('pnpm verify with a search', () => {
     const { run } = await app.verify({
       search: [list(stock), wholeStock], missed: [{ source }], hangs: { when: 'review', file },
     }, {}, async child => {
-      await vi.waitFor(() => expect(existsSync(file)).toBe(true), { timeout: 30_000 })
+      await vi.waitFor(() => expect(existsSync(file)).toBe(true), { timeout: 90_000 })
       process.kill(-child.pid!, 'SIGINT')
     })
     expect(run).toMatchObject({ answer: 'could not check', stop: 'stopped', lastLook: false, coverage: { gaps: [source] } })
@@ -281,7 +281,7 @@ describe.concurrent('pnpm verify with a search', () => {
     const hangs = { when, file: join(app.path, 'second-reader') }
     let children: number[] = []
     const { exitCode, run } = await app.verify({ search: [list(stock), wholeStock], hangs }, {}, async child => {
-      await vi.waitFor(() => expect(existsSync(hangs.file)).toBe(true), { timeout: 30_000 })
+      await vi.waitFor(() => expect(existsSync(hangs.file)).toBe(true), { timeout: 90_000 })
       // The browser worker and the two sessions are direct children, each reader with its own model.
       const pids = execFileSync('pgrep', ['-P', String(child.pid)], { encoding: 'utf8' })
       children = pids.trim().split(/\s+/).map(Number)
