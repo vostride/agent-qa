@@ -6,16 +6,124 @@ import { setTimeout } from 'node:timers/promises'
 import { elapsedMs } from '../clock.ts'
 import { spawnDocker } from './docker.ts'
 import { logMark } from './launch.ts'
-import { multiplex } from './multiplex.ts'
+import { multiplex, tunnel } from './multiplex.ts'
 import { statusIn, watch, type Exchange } from './requests.ts'
 
 // One process in the container for all connections. One for each would take 11 MB of the memory that the app has,
 // and a single page opens up to six
 const relay = (port: string) => String.raw`
   const { connect } = require('node:net')
-  const { readFileSync, existsSync, openSync, writeSync } = require('node:fs')
+  const { readFileSync, readdirSync, statSync, existsSync, openSync, writeSync } = require('node:fs')
   const stream = require('node:stream')
   const multiplex = ${multiplex}
+  const apps = new WeakMap()
+  function state(pid) {
+    const stat = readFileSync('/proc/' + pid + '/stat', 'latin1')
+    return stat.slice(stat.lastIndexOf(')') + 2).split(' ')
+  }
+
+  // The server can have several workers or outlive its launcher. Find who actually has these two sockets.
+  function servers(targets) {
+    const clients = new Set(targets.map(({ app }) => app.localPort))
+    const sockets = new Set()
+    // /proc shows 127.0.0.1 as IPv4 or as an IPv4-mapped address on a dual-stack listener.
+    const loopback = /^(?:0000000000000000FFFF0000)?0100007F:/
+    for (const table of ['/proc/net/tcp', '/proc/net/tcp6']) {
+      if (!existsSync(table)) continue
+      for (const row of readFileSync(table, 'utf8').split('\n')) {
+        const [, local, peer, status, , , , , , inode] = row.trim().split(/\s+/)
+        if (status !== '01' || !loopback.test(local) || !loopback.test(peer)) continue
+        if (parseInt(local.split(':')[1], 16) === ${Number(port)} && clients.has(parseInt(peer.split(':')[1], 16))) sockets.add(Number(inode))
+      }
+    }
+    if (sockets.size !== 2) throw Error()
+    // A server that takes one connection at a time leaves the other waiting. Nobody has that one yet.
+    sockets.delete(0)
+    const owners = new Set()
+    // A job-control shell can exit as soon as it notices a stopped child.
+    function include(pid) {
+      if (pid === 1 || owners.has(pid)) return
+      if (!(pid > 1) || pid === process.pid) throw Error()
+      include(Number(state(pid)[1]))
+      owners.add(pid)
+    }
+    for (const pid of readdirSync('/proc').map(Number)) {
+      if (!(pid > 1) || pid === process.pid) continue
+      const folder = '/proc/' + pid + '/fd/'
+      let files
+      try { files = readdirSync(folder) } catch { continue }
+      for (const fd of files) {
+        const file = statSync(folder + fd, { throwIfNoEntry: false })
+        if (file && file.isSocket() && sockets.delete(file.ino)) include(pid)
+        if (!sockets.size) return owners
+      }
+    }
+    throw Error()
+  }
+
+  // Whether one of the server's threads still runs
+  function busy(targets) {
+    try {
+      return [...servers(targets)].some(pid => readdirSync('/proc/' + pid + '/task').some(thread => /[RD]/.test(state(thread)[0])))
+    } catch {
+      // It may still be too busy to accept the connections, or a thread has just ended.
+      return true
+    }
+  }
+
+  function moving(thread) {
+    try { return !/[TtZ]/.test(state(thread)[0]) } catch { return false }
+  }
+
+  // Nobody can ignore this signal, but on a busy computer it works late. Then go on, because giving up cuts off both requests.
+  function pause(pid, stopped) {
+    if (['T', 't'].includes(state(pid)[0])) return
+    process.kill(pid, 'SIGSTOP')
+    stopped.push(pid)
+    const until = process.hrtime.bigint() + 20000000n
+    for (const thread of readdirSync('/proc/' + pid + '/task')) while (moving(thread) && process.hrtime.bigint() < until);
+  }
+
+  // "more" means the pipe has room. The app socket might still be writing a large body.
+  function flush(connection, done) {
+    const app = apps.get(connection)
+    if (!app || !app.writable) return done(false)
+    if (connection.readableLength) return connection.once('data', () => flush(connection, done))
+    app.write('', error => done(!error))
+  }
+
+  async function release(pair) {
+    const targets = pair.map(({ connection, byte }) => ({ app: apps.get(connection), end: Buffer.of(byte) }))
+    const ready = ({ app }) => app && app.readable && app.writable && !app.writableLength
+    // Let the app get as far as it can without the last bytes, until it has slept for 30 ms. While it still works on the second
+    // request, it would take that one first, whatever the order here. An app that never sleeps gets them after a second.
+    const until = process.hrtime.bigint() + 1000000000n
+    let calm = 0
+    do {
+      await new Promise(resolve => setTimeout(resolve, 10))
+      if (!targets.every(ready)) return false
+      calm = busy(targets) ? 0 : calm + 1
+    } while (calm < 3 && process.hrtime.bigint() < until)
+    const stopped = []
+    let confirm, remaining = 2, resumed = true
+    const written = new Promise(resolve => { confirm = resolve })
+    function wrote(error) {
+      if (error || --remaining === 0) confirm(!error)
+    }
+    try {
+      for (const pid of servers(targets)) pause(pid, stopped)
+      if (!stopped.length) return false
+      for (const { app, end } of targets) app.write(end, wrote)
+      if (!targets.every(ready)) return false
+    } finally {
+      for (const pid of stopped.reverse()) {
+        try { process.kill(pid, 'SIGCONT') } catch { resumed = false }
+      }
+    }
+    // Never wait for a callback or the runner while the app is stopped.
+    return resumed && await written
+  }
+
   // The app prints into the same two pipes, unless it has replaced its own
   const logs = [1, 2].map(number => openSync('/proc/1/fd/' + number, 'a'))
   // With --network none, a lookup or external connection can fail without a log line.
@@ -31,8 +139,9 @@ const relay = (port: string) => String.raw`
       return NaN
     }
   }
-  multiplex({ stream, input: process.stdin, output: process.stdout, accept(connection, opened, noRoute) {
-    const app = connect({ host: '127.0.0.1', port: ${port}, allowHalfOpen: true, noDelay: true }, opened)
+  multiplex({ stream, input: process.stdin, output: process.stdout, flush, release, accept(connection, opened, noRoute) {
+    const app = connect({ host: '127.0.0.1', port: ${Number(port)}, allowHalfOpen: true, noDelay: true }, opened)
+    apps.set(connection, app)
     let request
     connection.on('data', bytes => {
       if (request) return
@@ -50,10 +159,10 @@ const relay = (port: string) => String.raw`
   }, log: text => logs.forEach(file => writeSync(file, text)) })
   process.stdin.on('end', () => process.exit())`
 
-function openTunnel(container: string, port: string) {
+export function openTunnel(container: string, port: string) {
   const child = spawnDocker(['exec', '--interactive', '--env', 'NODE_OPTIONS=', container, 'node', '--eval', relay(port)], undefined, true)
   child.stdin.on('error', () => {})
-  const connections = multiplex({ stream, input: child.stdout, output: child.stdin })
+  const connections = tunnel(child.stdout, child.stdin)
   let problem: string | undefined
   const end = async () => {
     try {
@@ -67,6 +176,7 @@ function openTunnel(container: string, port: string) {
   const ended = end()
   return {
     log: connections.log,
+    release: connections.release,
     // Returns the reason if the app or Docker doesn't take the connection
     async connect() {
       if (problem === undefined) {

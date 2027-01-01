@@ -1,4 +1,8 @@
+import { once } from 'node:events'
+import * as stream from 'node:stream'
 import type { Duplex, Readable, Writable } from 'node:stream'
+
+type Last = { connection: Duplex; byte: number }
 
 type End = {
   stream: Pick<typeof import('node:stream'), 'Duplex'>
@@ -6,14 +10,18 @@ type End = {
   output: Writable
   accept?: (connection: Duplex, opened: () => void, noRoute: (response: string) => void) => void
   log?: (text: Buffer) => void
+  flush?: (connection: Duplex, done: (ok: boolean) => void) => void
+  release?: (pair: Last[]) => Promise<boolean>
 }
 
 // Carries many connections over one pair of pipes, as lines such as “7 data 512” with that many bytes behind them.
 // Both ends run this function. The one in the container gets it as text, on whatever Node the image has, so it uses
 // nothing else from this file and nothing that is new
-export function multiplex({ stream, input, output, accept, log }: End) {
+export function multiplex({ stream, input, output, accept, log, flush, release }: End) {
   const connections = new Map<string, { connection: Duplex; more: () => void }>()
+  const ids = new WeakMap<Duplex, string>()
   const send = (id: string, what: string, data = Buffer.alloc(0)) => {
+    if (!output.writable) return
     output.write(`${id} ${what} ${data.length}\n`)
     if (data.length) output.write(data)
   }
@@ -41,7 +49,17 @@ export function multiplex({ stream, input, output, accept, log }: End) {
     })
     const one = { connection, more: () => {} }
     connections.set(id, one)
+    ids.set(connection, id)
     return connection
+  }
+
+  // The header names the first connection. Wait for both bytes and the second ID before touching either socket.
+  async function together(id: string, data: Buffer) {
+    const [, a, other, b] = /^(\d{1,3}) (\d+) (\d{1,3})$/.exec(data.toString('latin1')) ?? []
+    const first = connections.get(id)
+    const second = other && connections.get(other)
+    if (!first || !second || first === second || Number(a) > 255 || Number(b) > 255) return false
+    return await release!([{ connection: first.connection, byte: Number(a) }, { connection: second.connection, byte: Number(b) }])
   }
 
   let rest = Buffer.alloc(0)
@@ -60,7 +78,24 @@ export function multiplex({ stream, input, output, accept, log }: End) {
       if (what === 'open' && accept) accept(add(id), () => send(id, 'open'), response => send(id, 'noRoute', Buffer.from(response)))
       if (what === 'log' && log) log(data)
       const one = connections.get(id)
+      if (what === 'release' && release) {
+        void together(id, data).then(ok => send(id, ok ? 'released' : 'missed'), () => send(id, 'missed'))
+      }
+      if (what === 'flush' && flush) {
+        if (one) flush(one.connection, ok => send(id, ok ? 'flushed' : 'missed'))
+        else send(id, 'missed')
+      }
       if (!one) continue
+      if (what === 'flushed' || what === 'missed') one.connection.emit(what)
+      if (what === 'released') {
+        // Docker can batch the acknowledgment and a reply. Let the caller observe the release first.
+        input.pause()
+        if (rest.length) input.unshift(rest)
+        rest = Buffer.alloc(0)
+        one.connection.emit('released')
+        setImmediate(() => input.resume())
+        return
+      }
       if (what === 'open') one.connection.emit('connect')
       if (what === 'noRoute') one.connection.emit('noRoute', data.toString())
       if (what === 'data') one.connection.push(data)
@@ -70,16 +105,20 @@ export function multiplex({ stream, input, output, accept, log }: End) {
         const { more } = one
         one.more = () => {}
         more()
+        if (!one.connection.writableLength) one.connection.emit('idle')
       }
     }
   })
 
   let last = 0
   return {
+    ids,
+    send,
     open() {
       const id = String(++last)
+      const connection = add(id)
       send(id, 'open')
-      return add(id)
+      return connection
     },
     // Written there before anything that is sent after it arrives
     log(text: string) {
@@ -89,4 +128,63 @@ export function multiplex({ stream, input, output, accept, log }: End) {
       for (const { connection } of connections.values()) connection.destroy()
     },
   }
+}
+
+export function tunnel(input: Readable, output: Writable) {
+  const { open, log, close, ids, send } = multiplex({ stream, input, output })
+  const busy = new Set<Duplex>()
+
+  async function release(items: readonly Last[], stop: AbortSignal) {
+    const pair = items.map(({ connection, byte }) => {
+      const id = ids.get(connection)
+      if (!id || busy.has(connection) || !Number.isInteger(byte) || byte < 0 || byte > 255) throw Error('Invalid request end')
+      return { connection, byte, id }
+    })
+    const [first, second] = pair
+    if (!first || !second || pair.length !== 2 || first.id === second.id) throw Error('Expected two connections')
+    const lost = new AbortController()
+    const signal = AbortSignal.any([stop, lost.signal])
+    const missed = () => lost.abort(Error('Could not release both requests'))
+    const available = () => {
+      signal.throwIfAborted()
+      if (!input.readable || !output.writable || pair.some(({ connection }) => !connection.writable || !connection.readable)) {
+        throw Error('The connection ended')
+      }
+    }
+    for (const { connection } of pair) {
+      busy.add(connection)
+      connection.once('close', missed).once('end', missed).once('finish', missed).once('missed', missed)
+    }
+    input.once('end', missed).once('close', missed)
+    output.once('finish', missed).once('close', missed)
+    try {
+      available()
+      await Promise.all(pair.map(async ({ connection, id }) => {
+        // "more" can come before even the first write. Have the app socket acknowledge the whole prefix.
+        if (connection.writableLength) await once(connection, 'idle', { signal })
+        available()
+        const flushed = once(connection, 'flushed', { signal })
+        send(id, 'flush')
+        await flushed
+      }))
+      available()
+      const released = once(first.connection, 'released', { signal })
+      send(first.id, 'release', Buffer.from(`${first.byte} ${second.id} ${second.byte}`))
+      await released
+      signal.throwIfAborted()
+    } catch (error) {
+      missed()
+      // Either end may already have arrived. Never try these connections again.
+      for (const { connection } of pair) connection.destroy()
+      throw error
+    } finally {
+      input.off('end', missed).off('close', missed)
+      output.off('finish', missed).off('close', missed)
+      for (const { connection } of pair) {
+        connection.off('close', missed).off('end', missed).off('finish', missed).off('missed', missed)
+        busy.delete(connection)
+      }
+    }
+  }
+  return { open, log, close, release }
 }
