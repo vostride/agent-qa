@@ -123,8 +123,8 @@ function refusedWith({ steps }: Trace, number: number) {
   const status = result.status ?? result.after?.status
   if (status && status >= 400 && status < 500) return status
   if (result.form?.outcome !== 'refused' && !isFormRefusal(result.after)) return
-  // A page that sends its form with fetch stays open when the app refuses it.
-  return result.after?.notLoaded?.flatMap(f => f.kind === 'refused' ? f.status : [])[0] ?? true
+  // A form sent with fetch leaves the page open, with earlier refusals still in the list.
+  return result.after?.notLoaded?.flatMap(f => f.kind === 'refused' ? f.status : []).at(-1) ?? true
 }
 
 // After a refused action the value can still be the one from before the action.

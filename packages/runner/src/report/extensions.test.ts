@@ -122,6 +122,27 @@ test('several checks of one promise name their reader once and say how many were
   expect(output).not.toContain('This works')
 })
 
+test('a replay still names an empty control that it reused', () => {
+  const run = collection()
+  delivery(run, 'Friday')
+  run.earlier = 'runs/4'
+  const item = run.cases[0]!
+  item.previous = { run: '4', answer: 'works', control: item.control }
+  delete item.control
+  expect(reopened(run)).toContain('This works, and nobody has seen this check fail.')
+})
+
+test('an empty control on a repair does not deny the earlier failure', () => {
+  const run = collection()
+  delivery(run, 'Tuesday')
+  run.earlier = 'runs/4'
+  const item = run.cases[0]!
+  item.previous = { run: '4', answer: 'broken', actual: [], failed: 2, tried: 2, failing: hash('d') }
+  item.failing = { folder: 'builds/failing/' + hash('d'), hash: hash('d') }
+  expect(reopened(run)).toContain(`With the bug 0 of 1, now 1 of 1
+        This works, and nobody has seen this check fail in this run.`)
+})
+
 test.each(['oldBugs', 'questions'] as const)('a sentence among the %s is not called working for another input', place => {
   const run = collection()
   delivery(run, 'Friday')
@@ -264,6 +285,28 @@ test('when both builds refuse the same step, the old build still shows what it k
       { path: '/deliver', status: 409, notLoaded: [{ ...sent, document: true }] } : { path: '/orders', status: 200, notLoaded: [sent] } }
   }
   expect(reopened(run)).toContain('Old build  1 row')
+})
+
+test('a second form on the same page has its own refusal in the report and ticket', () => {
+  const run = collection()
+  delivery(run, 'Friday', [])
+  const page = { path: '/orders', status: 200 }
+  const click = { as: 'visitor', do: 'click', role: 'button' } as const
+  run.recordings[0]!.steps = [
+    { as: 'visitor', do: 'open', path: page.path }, { ...click, name: 'Apply coupon' }, { ...click, name: 'Deliver' },
+  ]
+  const coupon = { kind: 'refused', path: '/coupon', status: 422 } as const
+  const form = { path: page.path, button: 'Apply coupon', outcome: 'refused' } as const
+  for (const trace of run.attempts) {
+    const order = { kind: 'refused', path: '/deliver', status: trace.build === 'before' ? 409 : 403 } as const
+    trace.steps = [
+      { number: 1, result: { outcome: 'done', after: page } },
+      { number: 2, result: { outcome: 'done', form, after: { ...page, notLoaded: [coupon] } } },
+      { number: 3, result: { outcome: 'done', form: { ...form, button: 'Deliver' }, after: { ...page, notLoaded: [coupon, order] } } },
+    ]
+  }
+  expect(reopened(run)).toContain('Old build  Refused step 3 (HTTP 409).')
+  expect(bugs(run).found[0]!.bug.text).toContain('Refused step 3 (HTTP 409).')
 })
 
 test('a refusal can itself be the result that was promised', () => {

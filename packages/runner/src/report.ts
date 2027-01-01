@@ -164,10 +164,11 @@ export function render(run: Run) {
   }
   const works = successes.entries().flatMap(([title, items]) => {
     const comparisons = unique(items.flatMap(item => details(item, promises.get(item.expectation)!)))
-    const unproved = items.filter(item => item.control === 'on an empty reading').length
-    if (unproved) {
-      const which = unproved === items.length ? 'this check' : `${unproved} of these ${items.length} checks`
-      comparisons.push(['', `This works, and nobody has seen ${which} fail.`])
+    const unproved = items.filter(item => (item.control ?? item.previous?.control) === 'on an empty reading')
+    if (unproved.length) {
+      const which = unproved.length === items.length ? 'this check' : `${unproved.length} of these ${items.length} checks`
+      const when = unproved.some(item => item.failing || item.previous?.failed) ? ' in this run' : ''
+      comparisons.push(['', `This works, and nobody has seen ${which} fail${when}.`])
     }
     const timing = passingTiming(items)
     if (timing) {
