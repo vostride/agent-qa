@@ -7,6 +7,24 @@ export function* nodes(tree: PageNode[]): Generator<PageNode> {
   }
 }
 
+// The heading in one of these also names what follows it, such as a card whose title is a link.
+export const wrappers = new Set(['banner', 'button', 'link'])
+
+// Each node with the headings above it. One that doesn't count leaves those before it in place.
+export function* outline(
+  tree: PageNode[], counts: (heading: PageNode) => boolean = () => true, above: PageNode[] = [],
+): Generator<[node: PageNode, above: PageNode[]], PageNode[]> {
+  for (const node of tree) {
+    const heading = node.role === 'heading' && counts(node)
+    if (heading) above = above.filter(other => (other.level ?? 2) < (node.level ?? 2))
+    yield [node, above]
+    if (heading) above = [...above, node]
+    const inside = yield* outline(node.children, counts, above)
+    if (wrappers.has(node.role)) above = inside
+  }
+  return above
+}
+
 export function inScope({ headings, record: entry }: PageNode, heading?: string, record?: string, below = false) {
   const at = heading === undefined ? -1 : headings.lastIndexOf(heading)
   return (heading === undefined || headings.at(-1) === heading || (below && at >= 0))

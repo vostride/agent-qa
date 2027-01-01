@@ -1,4 +1,5 @@
 import type { Look, PageNode } from '@vostride/engine/context'
+import { outline } from '@vostride/engine/scope'
 import type { AppRead, Step } from '@vostride/protocol/cases'
 import { expect, test } from 'vitest'
 import { cellFor, columns, created, linkFor, rowsBefore, select } from '../readings.ts'
@@ -37,7 +38,7 @@ function page(rows: PageNode[], headers = labels): Look {
   const head = node('row', headers.join(' '), headers.map(name => node('columnheader', name)))
   return {
     path, lines: [], text: '', status: 200, empty: false, notLoaded: [], scriptErrors: [],
-    tree: [{ ...node('heading', heading), headings: ['Studio'] },
+    tree: [node('banner', '', [{ ...node('heading', 'Studio'), level: 1, headings: [] }, { ...node('heading', heading), headings: ['Studio'] }]),
       node('table', '', [node('rowgroup', '', [head]), node('rowgroup', '', rows)])],
   }
 }
@@ -255,9 +256,66 @@ test('another table with the key or a changed count cannot hide a new key or its
   expect(created(shelves, show(['Shelf 1', [ready]], second), copy)).toMatchObject({ value: 'T8' })
   expect(created(shelves, show(second), copy)).toMatchObject(incomplete)
   expect(created(shelves, show(second, ['Shelf 3', []]), copy)).toMatchObject(incomplete)
-  // The counts can change places when the row moves and nothing is made.
+  // The counts can change places when the row moves and nothing is made. Only a row that stays tells the tables apart.
   expect(created(show(['', [source, rest], bills(2)], ['', [old], bills(1)]),
-    show(['', [rest], bills(1)], ['', [old, source], bills(2)]), copy)).toMatchObject(incomplete)
+    show(['', [rest], bills(1)], ['', [old, source], bills(2)]), copy)).toMatchObject({ state: 'not there' })
+  expect(created(show(['', [source], bills(1)], ['', [old], bills(0)]),
+    show(['', [], bills(0)], ['', [old, source], bills(1)]), copy)).toMatchObject(incomplete)
+})
+
+test('a changed heading or a message above the table cannot hide a new key, a wait or its file', () => {
+  // Such as '## Jobs', a heading of the second level, or the rows of a table
+  function show(...parts: (string | PageNode[])[]): Look {
+    const tree = parts.map(part => {
+      if (typeof part !== 'string') return page(part).tree[1]!
+      const level = part.indexOf(' ')
+      return { ...node('heading', part.slice(level + 1)), level }
+    })
+    for (const [item, above] of outline(tree)) item.headings = above.map(({ name }) => name)
+    return { ...page([]), tree }
+  }
+  const [source, rest, ready, old] = ['T7', 'T5', 'T8', 'T4'].map(key => job(key)) as [PageNode, PageNode, PageNode, PageNode]
+  const copy = { ...click, in: { record: 'T7' } }
+  const [one, two, three] = [[source], [source, rest], [source, rest, ready]]
+  for (const [before, after] of [
+    [show('# Studio', '## Jobs (2)', two), show('# Studio', '## Jobs (3)', three)],
+    [show('# Studio (2 jobs)', '## Open', two), show('# Studio (3 jobs)', '## Open', three)],
+    [show('# 1 job', one), show('# 2 jobs', [source, ready])],
+    [show('# Jobs, €980.00', two), show('# Jobs, €1,240.50', three)],
+    // The message can stand on any level.
+    [show('# Jobs', two), show('# Jobs', '## Job printed', three)],
+    [show('# Studio', '## Jobs', two), show('# Studio', '## Jobs', '## Job printed', three)],
+    [show('## Jobs', two), show('## Jobs', '# Job printed', three)],
+    [show('# Studio', '### Jobs', two), show('# Studio', '## Job printed', '### Jobs', three)],
+    [show('# Studio', '## Jobs', two), show('# Studio', '## Jobs', '### Job T8 printed', [ready, ...two])],
+    [show('## Printing (1)', one, '## Printed (1)', [old]), show('## Printing (2)', '### Done', [source, ready], '## Printed (1)', [old])],
+    [show('## Week 1 (2)', two, '## Week 2 (1)', [old]), show('## Week 1 (3)', three, '## Week 2 (1)', [old])],
+  ] as const) {
+    const made = created(before, after, copy)
+    if ('state' in made) throw new Error(JSON.stringify([made, after.tree.map(({ name }) => name)]))
+    expect(made.value).toBe('T8')
+    // Later the message goes and somebody else's job comes, or only the new one is left.
+    const [title, rows] = [before.tree.filter(({ role }) => role === 'heading'), [job('T9', 'Kit'), ready]]
+    const later = show(...title.map(({ name, level }) => '#'.repeat(level!) + ' ' + name.replace('2', '4')), rows)
+    for (const view of before.tree.length > 3 ? [after] : [after, later]) {
+      expect(cellFor(view, made, 'Status')).toEqual(value('sent'))
+      expect(linkFor(view, made, file)).toBe(ready.children[3]!.children[0])
+    }
+  }
+  const counted = show('# Jobs (3)', '## Job printed', three)
+  const made = created(show('# Jobs (2)', two), counted, copy)
+  if ('state' in made) throw new Error(JSON.stringify(made))
+  for (const heading of ['Jobs (2)', 'Jobs (3)', 'Job printed']) {
+    expect(linkFor(counted, made, { ...file, in: { heading } })).toBe(ready.children[3]!.children[0])
+  }
+  expect(linkFor(counted, made, { ...file, in: { heading: 'Bills' } })).toEqual({ ...incomplete, reason: 'The file is under a different heading.' })
+  // Another list can come up under a heading of its own, in the place of the old one or beside it.
+  for (const [before, after] of [
+    [show('# Jobs', two), show('# Jobs', '## Archive', [old])],
+    [show('# Printing', two), show('# Printed', [...two, old])],
+    [show('# 1 job', one), show('# 2 jobs', [old], [source, ready])],
+    [show('## Week 1 (1)', one, '## Week 2 (1)', [old]), show('## Week 2 (2)', [old, source])],
+  ] as const) expect(created(before, after, copy)).toMatchObject(incomplete)
 })
 
 test('creation needs two complete tables, a stable scope and exactly one new matching row', () => {
@@ -269,6 +327,7 @@ test('creation needs two complete tables, a stable scope and exactly one new mat
   expect(created(empty, page([job('T7'), job('T8')]), click)).toEqual(more)
   expect(created(empty, { ...one, path: '/studio/9/jobs' }, click)).toMatchObject(incomplete)
   const changed = page([job('T8')])
+  changed.tree[0]!.children[0]!.name = 'Warehouse'
   changed.tree[1]!.headings = ['Warehouse', heading]
   expect(created(empty, changed, click)).toMatchObject(incomplete)
   for (const partial of [

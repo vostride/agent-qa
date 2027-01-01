@@ -1,5 +1,5 @@
 import type { Look, PageNode } from '@vostride/engine/context'
-import { inScope, nodes, noRow, scope } from '@vostride/engine/scope'
+import { inScope, nodes, noRow, outline, scope } from '@vostride/engine/scope'
 import type { AppRead, AppStep } from '@vostride/protocol/cases'
 import { hasFailedResource } from '@vostride/protocol/worker'
 import { CsvError, parse } from 'csv-parse/sync'
@@ -9,8 +9,8 @@ type Columns = Extract<AppRead, { column: unknown }>
 type FileRead = Extract<AppRead, { file: string }>
 type Click = Extract<AppStep, { do: 'click' }>
 type Table = { node: PageNode; headers: string[]; rows: PageNode[]; selected?: PageNode }
-// The clicked table among all that had the key column under its headings, and the key of the clicked row.
-type Source = { table: PageNode; tables: PageNode[]; originalKey?: string }
+// The clicked table, the page before the click, the key of the clicked row and those of the other rows.
+type Source = { table: PageNode; before: Look; originalKey?: string; others: Set<string> }
 
 function names({ column }: Columns) {
   return typeof column === 'string' ? [column] : column
@@ -99,31 +99,54 @@ export function rowProblem(page: Look, scope: Columns['in'], hasMatch: boolean) 
   if (!found) return noTable(page)
 }
 
+function sameTitles(left: string[], right: string[]) {
+  return left.length === right.length && left.every((title, i) => title === right[i])
+}
+
 function tablesWithKey(page: Look, headings: string[], key: string) {
-  return nodes(page.tree).filter(node => node.role === 'table' && sameHeadings(node.headings, headings) &&
+  return nodes(page.tree).filter(node => node.role === 'table' && sameTitles(node.headings, headings) &&
     tableRows(node).headers?.includes(key)).toArray()
 }
 
-// The click can also add another table with the key column or change a count in a caption or a header.
-function sourceTable(page: Look, key: string, { table, tables, originalKey }: Source) {
+function keysOf(node: PageNode, key: string) {
+  const { headers, rows } = tableRows(node)
+  const index = headers!.indexOf(key)
+  return new Set(rows.map(row => row.children[index]?.text))
+}
+
+// Another row changes the numbers in a title and can change the words beside them, such as from “1 order” to “2 orders”.
+const withoutNumbers = (text: string) => text.replaceAll(/\d+/g, '')
+const withoutEndings = (text: string) => /\d/.test(text) ? text.replaceAll(/\d[\d.,]*|(?<=\p{L}{3})\p{L}+/gu, '') : text
+
+// A heading that came with the click can belong to a message, so it doesn't count. It can also belong to another list,
+// and a number can tell two tables apart. So only a single match counts, and it still has to show one of the other rows.
+function retitled(page: Look, key: string, { table, before, others }: Source, plain: typeof withoutNumbers) {
+  const known = new Set(nodes(before.tree).filter(node => node.role === 'heading').map(node => plain(node.name)))
+  const columns = (node: PageNode) => new Set(tableRows(node).headers?.map(plain))
+  const titles = [...table.headings, table.name].map(plain)
+  const alike = ({ tree }: Look) => outline(tree, heading => known.has(plain(heading.name))).filter(([node, above]) =>
+    node.role === 'table' && tableRows(node).headers?.includes(key) && columns(table).isSubsetOf(columns(node)) &&
+    sameTitles([...above, node].map(({ name }) => plain(name)), titles) &&
+    (!others.size || !others.isDisjointFrom(keysOf(node, key)))).map(([node]) => node).toArray()
+  const [found, more] = alike(page)
+  if (found && !more && alike(before).every(node => node === table)) return found
+}
+
+// The click can also add another table with the key column, change a count or put a message above the table.
+function sourceTable(page: Look, key: string, source: Source) {
+  const { table, before, originalKey } = source
+  const tables = tablesWithKey(before, table.headings, key)
   const current = tablesWithKey(page, table.headings, key)
   if (tables.length === 1 && current.length === 1) return current[0]
   const named = ({ name }: PageNode) => name === table.name
-  const before = tables.filter(named)
-  const after = current.filter(named)
-  if (after.length === before.length) {
-    const found = after[before.indexOf(table)]!
-    const { headers, rows } = tableRows(found)
-    const index = headers!.indexOf(key)
+  const old = tables.filter(named)
+  const now = current.filter(named)
+  if (now.length === old.length) {
+    const found = now[old.indexOf(table)]!
     // For indistinguishable tables, position alone cannot prove the source stayed put.
-    if (before.length === 1 || rows.some(row => row.children[index]?.text === originalKey)) return found
+    if (old.length === 1 || keysOf(found, key).has(originalKey)) return found
   }
-  // Leave out the numbers. They can also tell two tables apart, so only a single match counts.
-  const plain = (text: string) => text.replaceAll(/\d+/g, '')
-  const columns = (node: PageNode) => new Set(tableRows(node).headers!.map(plain))
-  const alike = (node: PageNode) => plain(node.name) === plain(table.name) && columns(table).isSubsetOf(columns(node))
-  const [only, ...others] = current.filter(alike)
-  if (!others.length && tables.filter(alike).length === 1) return only
+  return retitled(page, key, source, withoutNumbers) ?? retitled(page, key, source, withoutEndings)
 }
 
 function table(page: Look, wanted: string[], mode: 'keys' | 'columns', place?: Columns['in'] | Source, path?: string): Table | Problem {
@@ -192,10 +215,6 @@ function count({ headers, rows }: Keyed, key: string, where: Record<string, stri
   return rows.get(key)?.filter(row => filters.every(({ index, value }) => row[index]!.text === value)).length ?? 0
 }
 
-function sameHeadings(left: string[], right: string[]) {
-  return left.length === right.length && left.every((heading, i) => heading === right[i])
-}
-
 // A new row can only be told from the rows that were there before the click.
 export function rowsBefore(before: Look, { makes, in: scope }: Click) {
   if (!makes) return
@@ -212,7 +231,9 @@ export function created(before: Look, after: Look, click: Click, during?: { star
   const fields = Object.keys(where)
   const old = keyed(before, key, fields, click.in)
   if ('state' in old) return old
-  const source = { table: old.node, tables: tablesWithKey(before, old.node.headings, key), originalKey: old.selected }
+  const others = new Set(old.rows.keys())
+  if (old.selected !== undefined) others.delete(old.selected)
+  const source = { table: old.node, before, originalKey: old.selected, others }
   const current = keyed(after, key, fields, source, before.path)
   if ('state' in current) return current
 
@@ -232,13 +253,15 @@ export function created(before: Look, after: Look, click: Click, during?: { star
   }).toArray()
   if (added.length > 1) return many
   if (!added.length) return missing(key)
-  return { name, key, value: added[0]!, path: after.path, source }
+  const value = added[0]!
+  return { name, key, value, path: after.path, source: { ...source, others: others.union(new Set([value])) } }
 }
 
-function cell(page: Look, creation: Creation, column: string): PageNode | Problem {
-  const { key, value, path, source } = creation
+function cell(page: Look, { key, value, path, source }: Creation, column: string, heading?: string): PageNode | Problem {
   const found = keyed(page, key, [column], source, path)
   if ('state' in found) return found
+  // The click can change the heading, so the one before it and those of now both fit.
+  if (heading && heading !== source.table.headings.at(-1) && !inScope(found.node, heading, undefined, true)) return unread('The file is under a different heading.')
   const [row, ...others] = found.rows.get(value) ?? []
   if (others.length) return many
   return row?.[found.headers.indexOf(column)] ?? (hasFailedResource(page) ? incomplete : missing(key))
@@ -251,10 +274,9 @@ export function cellFor(page: Look, creation: Creation, column: string): Selecti
 
 export function linkFor(page: Look, creation: Creation, reading: FileRead): PageNode | Problem {
   if (creation.value !== reading.file) return unread('The file key does not match the created row.')
-  if (reading.in?.heading && reading.in.heading !== creation.source.table.headings.at(-1)) return unread('The file is under a different heading.')
   const problem = pageProblem(page, reading.path)
   if (problem) return problem
-  const found = cell(page, creation, reading.link)
+  const found = cell(page, creation, reading.link, reading.in?.heading)
   if ('state' in found) return found
   const links = nodes(found.children).filter(node => node.role === 'link').toArray()
   if (links.length > 1) return many

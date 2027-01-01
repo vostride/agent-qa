@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { Page } from 'playwright-core'
 import { pageDetails, privateFields, readFields } from './page/fields.ts'
+import { outline, wrappers } from './scope.ts'
 
 type Role = Parameters<Page['getByRole']>[0]
 type Attributes = {
@@ -35,8 +36,6 @@ export const boxes = new WeakMap<PageNode, string>()
 
 const fields = ['textbox', 'searchbox', 'combobox', 'listbox', 'spinbutton', 'slider', 'progressbar']
 const entries = new Set(['row', 'listitem', 'article', 'treeitem'])
-// The heading in one of these also names what follows it, such as a card whose title is a link.
-const wrappers = new Set(['banner', 'button', 'link'])
 
 // Adapted from agent-qa 0.3.16, packages/web/src/tree-reader.ts. Keep all roles, even unnamed ones.
 // Read controls in batches so a table of a thousand rows needs no more browser calls than one row.
@@ -133,14 +132,9 @@ async function readTree(page: Page, snapshot: Snapshot[], { base, privateRoles, 
   return tree
 }
 
-function describe(nodes: PageNode[], headings: PageNode[], record?: string, indent = '') {
+function describe(nodes: PageNode[], record?: string, indent = '') {
   const lines: string[] = []
   for (const node of nodes) {
-    if (node.role === 'heading') {
-      headings = headings.filter(other => (other.level ?? 2) < (node.level ?? 2))
-    }
-    node.headings = headings.map(heading => heading.name)
-    if (node.role === 'heading') headings = [...headings, node]
     const entry = entries.has(node.role) ? node.text : record
     if (entry !== undefined) node.record = entry
 
@@ -151,11 +145,9 @@ function describe(nodes: PageNode[], headings: PageNode[], record?: string, inde
     }
     if (!node.children.length && node.value === undefined && node.text && node.text !== node.name) parts.push(JSON.stringify(node.text))
     lines.push(parts.join(' '))
-    const inside: { lines: string[]; headings: PageNode[] } = describe(node.children, headings, entry, indent + '  ')
-    for (const line of inside.lines) lines.push(line)
-    if (wrappers.has(node.role)) headings = inside.headings
+    for (const line of describe(node.children, entry, indent + '  ')) lines.push(line)
   }
-  return { lines, headings }
+  return lines
 }
 
 // Returns nothing if the page has changed between the snapshot and the reading of its fields.
@@ -173,5 +165,6 @@ export async function readPage(page: Page, masked: Set<string>, signal: AbortSig
   ])
   const tree = await readTree(page, snapshot, details, masked, signal)
   if (!tree) return
-  return { tree, lines: details.lines, text: describe(tree, []).lines.join('\n'), empty: details.empty }
+  for (const [node, above] of outline(tree)) node.headings = above.map(({ name }) => name)
+  return { tree, lines: details.lines, text: describe(tree).join('\n'), empty: details.empty }
 }

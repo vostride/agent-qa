@@ -48,13 +48,15 @@ createServer({ keepAliveTimeout: 0 }, async (request, response) => {
   }
   if (path === '/lost') return request.socket.destroy()
   if (path === '/print-list') {
-    return response.end('<h1>Prints</h1><button onclick="add(2)">Order</button>' +
+    return response.end('<h1>1 print</h1><button onclick="add(2)">Order</button>' +
       '<button onclick="add(3)">Another</button><button onclick="add(4);add(5)">Two</button>' +
       '<button onclick="add(6)">Slow</button><button onclick="add(7)">Malformed</button>' +
       '<button onclick="rows.removeChild(rows.children[1])">Remove</button>' +
       '<table><thead><tr><th>Job</th><th>Stage</th><th>Copy</th></tr></thead><tbody id="rows">' + row(1) +
       '</tbody></table><script>' + row + '; function add(key) { ' +
       'rows.insertAdjacentHTML("beforeend", row(key, key === 2 ? "Printing" : "Ready"));' +
+      'if (key === 2) { document.querySelector("h1").textContent="2 prints";' +
+      'document.querySelector("table").insertAdjacentHTML("beforebegin", "<h2>Print ordered</h2>") }' +
       'if (key === 3) setTimeout(() => rows.children[1].children[1].textContent="Ready", 600)' +
       '}</script>')
   }
