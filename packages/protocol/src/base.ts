@@ -34,6 +34,7 @@ export type Input = z.infer<typeof Input>
 
 export const Control = z.enum([
   'without the deciding step', 'on the failing build', 'as another person', 'with another step', 'on an empty reading',
+  'with the app stopped',
 ])
 export type Control = z.infer<typeof Control>
 

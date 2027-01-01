@@ -1,6 +1,6 @@
 import { matchesPrevious } from '@vostride/answers/compare'
 import { crashId, onPage, readingKey, readingKeys, type Expectation, type Recording } from '@vostride/protocol/cases'
-import { savedCrashTitle } from '@vostride/protocol/crashes'
+import { crashed, savedCrashTitle } from '@vostride/protocol/crashes'
 import {
   casesByCheck, citedFailure, failingBuild, knownFailure, retainedFailure, type Case, type Reading, type Run, type SavedSource,
 } from '@vostride/protocol/facts'
@@ -20,7 +20,7 @@ export function messages(earlier: Run | undefined, id: string, words: string): N
 }
 
 export function origins(earlier: Run, original: string) {
-  function quote(source: SavedSource) {
+  function quote<S extends SavedSource>(source: S) {
     const first = source.from === 'before' || source.from === 'message' || source.from === 'request'
     return { ...source, run: source.run ?? (first ? original : earlier.id) }
   }
@@ -91,8 +91,8 @@ function history(run: Run, readings: Map<string, Reading>, item: Case, check: st
       if (other?.state === 'read') prior.actual = [JSON.parse(reading.value), JSON.parse(other.value)]
     } else prior.actual = JSON.parse(reading.value)
   }
-  // A counted failure without a reading is a crash, even when it happened only once.
-  if (!reading && item.restsOn.length) {
+  // A counted failure without a reading or a failed command is a crash, even when it happened only once.
+  if (!reading && item.restsOn.length && crashed(run, item)) {
     prior.crash = true
     prior.crashTitle = savedCrashTitle(run, item, build)
   }

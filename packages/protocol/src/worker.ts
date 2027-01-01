@@ -109,7 +109,10 @@ const form = z.strictObject({ path: AppPath, button: text, outcome: z.enum(['acc
 
 export const StepResult = z.discriminatedUnion('outcome', [
   z.strictObject({ ...effect, outcome: z.literal('done'), made: made.optional(), form: form.optional(), visibleInput: z.literal(true).optional() }),
-  z.strictObject({ ...effect, outcome: z.literal('not sent'), because: text, absentUnder: text.optional() }),
+  // The runner says when nothing was there to open or to type, such as a mail without a link.
+  z.strictObject({
+    ...effect, outcome: z.literal('not sent'), because: text, absentUnder: text.optional(), empty: z.enum(['link', 'code']).optional(),
+  }),
   // The action may have taken effect even when the page did not match the recording.
   z.strictObject({ ...effect, outcome: z.literal('unknown'), because: text, mismatch: z.literal(true).optional() }),
 ])
@@ -183,8 +186,10 @@ const observation = {
 }
 export const Reading = z.discriminatedUnion('state', [
   z.strictObject({ ...observation, state: z.literal('read'), value: jsonText }),
-  // The reason says how the app refused it.
-  z.strictObject({ ...observation, state: z.literal('not there'), anchor: text.optional(), reason: text.optional() }),
+  // The reason says how the app refused it. After a step with nothing to open or to type, the reading is empty.
+  z.strictObject({
+    ...observation, state: z.literal('not there'), anchor: text.optional(), reason: text.optional(), empty: z.literal(true).optional(),
+  }),
   z.strictObject({ ...observation, state: z.literal('more than one'), reason: text.optional() }),
   // Nothing was found because the place to look in is missing, or a request failed that could have brought it.
   // Even then the list itself can be there, without any entry.

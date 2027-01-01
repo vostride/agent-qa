@@ -56,7 +56,7 @@ const attempt = z.strictObject({
   readings: z.array(reading),
   looks: z.array(Observation.extend({ result: look.result.omit(privateEvidence) })).optional(),
 })
-const expectation = SavedExpectation.omit({ writtenBy: true, basis: true, loss: true })
+const expectation = SavedExpectation.omit({ writtenBy: true, basis: true, foundBy: true, loss: true })
 const recording = z.strictObject(Recording.shape).omit({ ifBroken: true, madeWith: true })
 const trials = z.strictObject({
   repeat: Id, failed: z.int().nonnegative(), tried: z.int().positive(), first: z.array(Id),

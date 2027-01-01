@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { Expectation, Proposal, Source } from '@vostride/protocol/cases'
-import { Gap, Run, type Exclusion, type PlayedStep, type SavedExpectation, type SavedSource } from '@vostride/protocol/facts'
+import { Gap, Run, type Exclusion, type PlayedStep, type Quotation, type SavedExpectation } from '@vostride/protocol/facts'
 import { documentation, snapshots } from './sources/files.ts'
 import { contextOnly, quoted, sentences } from './sources/quotes.ts'
 
@@ -13,7 +13,7 @@ export type Page = { as: string; run?: string } & (
   { build: 'before' | 'after'; text: string; shown?: string; action?: PlayedStep } | { build: 'before'; action: PlayedStep }
 )
 export type Observations = ReadonlyMap<string, Page>
-type Verified = { source: SavedSource; basis: Basis }
+type Verified = { source: Quotation; basis: Basis }
 type Reader = { observations?: Observations; as?: string; part?: boolean }
 
 const inline = new Set(['text', 'strong', 'emphasis', 'code', 'link', 'mark', 'time', 'subscript', 'superscript'])

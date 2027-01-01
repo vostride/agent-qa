@@ -23,7 +23,7 @@ const longest = 6000
 const plays = ({ checks }: Recording, { check }: Trace) => checks.some(c => c.id === check)
 const fresh = ({ purpose }: Trace) => purpose === 'first' || purpose === 'again'
 
-function promise({ writtenBy, basis, loss, ...expectation }: SavedExpectation) {
+function promise({ writtenBy, basis, foundBy, loss, ...expectation }: SavedExpectation) {
   return expectation
 }
 

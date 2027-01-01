@@ -224,9 +224,10 @@ export async function openAttempt(options: Options) {
     } catch (error) {
       await problem(error)
     } finally {
-      const lookups = app?.lookups()
-      if (lookups?.length) trace.lookups = lookups
+      const lookups = app?.lookups() ?? []
+      if (lookups.length) trace.lookups = lookups
       await resources.disposeAsync()
+      for (const lookup of lookups) await run.add({ kind: 'lookup', attempt: id, lookup })
     }
   }
   const close = () => closing ??= finish()

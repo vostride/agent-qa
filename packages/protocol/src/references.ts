@@ -1,7 +1,9 @@
 import type { z } from 'zod'
 import type { Attempt, Build, Stop } from './base.ts'
-import { checksIn, effectId, onPage, readingKey, readingKeys, readingStep, stepsIn, type Check, type Recording, when } from './cases.ts'
-import { crashCheck, crashed, intermittentCrash, matchesCrash } from './crashes.ts'
+import {
+  checksIn, effectId, ofExtension, onPage, readingKey, readingKeys, readingStep, Recording, stepsIn, type Check, type Step, when,
+} from './cases.ts'
+import { crashCheck, crashed, intermittentCrash, matchesCrash, titleOf } from './crashes.ts'
 import type { Case, Reading, Run, SavedSource, Scan, Trace } from './facts.ts'
 import { readingsFor, witnessedPairs } from './measurements.ts'
 import { samePage, scans } from './scans.ts'
@@ -12,8 +14,8 @@ import {
 type Path = (string | number)[]
 type Evidence = {
   trace: Trace
-  // Only a crash of the app itself can stand in for a reading.
-  kind: 'reading' | 'look' | 'crash' | 'trouble'
+  // Only a crash of the app itself or a command that failed in it can stand in for a reading.
+  kind: 'reading' | 'look' | 'crash' | 'command' | 'trouble'
   reading?: Reading
   kept?: string[]
 }
@@ -22,6 +24,15 @@ const image = /\.(?:png|jpe?g|webp)$/i
 function sameAttempt(a: Attempt, b: Attempt) {
   return a.id === b.id && a.purpose === b.purpose && a.control === b.control
 }
+
+// A step in which a command can run. All others belong to the browser, a request or the runner itself.
+const runsCommands = (step?: Step) => !!step && (ofExtension(step) || step.do === 'run')
+
+// Where an attempt had no link to open or no code to type, and so nothing can be there after it.
+const emptyAt = ({ steps }: Trace) => steps.find(({ result }) => result.outcome === 'not sent' && result.empty)?.number
+const isEmpty = (reading?: Reading) => reading?.state === 'not there' && !!reading.empty
+
+const searchName = ({ extension, search }: { extension: string, search: string }) => extension + ' ' + search
 
 function observedOn(run: Run, id: string) {
   const reading = run.readings.find(r => r.id === id)
@@ -65,6 +76,7 @@ function* sourceLists(run: Run): Generator<[SavedSource[], Path]> {
   for (const [i, v] of (run.validations ?? []).entries()) {
     if (v.proof?.sources) yield [v.proof.sources, ['validations', i, 'proof', 'sources']]
   }
+  for (const [i, s] of (run.sentences ?? []).entries()) if (s.sources) yield [s.sources, ['sentences', i, 'sources']]
 }
 
 export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
@@ -96,8 +108,30 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     }
   }
 
+  const versions = new Set<string>()
+  for (const [i, { side, name, origin }] of (run.extensions ?? []).entries()) {
+    unique(versions, [side, name, origin].join(' '), ['extensions', i, 'name'])
+  }
+  for (const [i, { side, file }] of (run.skills ?? []).entries()) unique(versions, side + ' ' + file, ['skills', i, 'file'])
+  const searches = new Set<string>()
+  for (const [i, search] of (run.searches ?? []).entries()) unique(searches, searchName(search), ['searches', i, 'search'])
+  for (const [name, { path }] of Object.entries(run.seeds ?? {})) {
+    if (path !== 'seeds/' + name + '.tar') fail(['seeds', name, 'path'], 'Expected “seeds/' + name + '.tar”')
+  }
+
   const saved = new Set<string>()
-  for (const [i, e] of run.expectations.entries()) unique(saved, e.id, ['expectations', i, 'id'])
+  for (const [i, e] of run.expectations.entries()) {
+    unique(saved, e.id, ['expectations', i, 'id'])
+    if (!e.foundBy && e.writtenBy !== 'extension') continue
+    if (e.foundBy) {
+      if (searches.has(searchName(e.foundBy))) continue
+      // A repair keeps earlier finds, even if the search no longer runs. Check their origin when copying them.
+      if (run.earlier && !earlier) continue
+      const prior = earlier?.expectations.find(p => p.id === e.id)?.foundBy
+      if (prior && searchName(prior) === searchName(e.foundBy)) continue
+    }
+    fail(['expectations', i, 'foundBy'], 'Expected a search of this run or the one that found this expectation')
+  }
   for (const [i, recording] of run.recordings.entries()) {
     expectation(recording.expectation, ['recordings', i])
     for (const [j, check] of recording.checks.entries()) {
@@ -120,9 +154,10 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     if (!sameAttempt(stop.attempt, attempt)) fail([...at, 'attempt'], 'The stop belongs to another attempt')
     if (!builds.includes(stop.build)) fail([...at, 'build'], 'The stop belongs to another build')
   }
-  for (const [i, { attempt, build, stop }] of (run.probes ?? []).entries()) {
+  for (const [i, { attempt, build, stop, lookups }] of (run.probes ?? []).entries()) {
     const path = ['probes', i]
     unique(probes, attempt.id, [...path, 'attempt', 'id'])
+    for (const [j, { step }] of (lookups ?? []).entries()) if (step) fail([...path, 'lookups', j, 'step'], 'A start has no steps')
     if (attempt.purpose !== 'start' || attempt.control || build === 'failing') fail(path, 'Expected a startup probe')
     if (stop) {
       stopOf(stop, attempt, [build], [...path, 'stop'])
@@ -203,6 +238,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
       evidence.set(id, { trace, kind: cause === 'app' && build === trace.build ? 'crash' : 'trouble' })
     }
     let number = 0
+    const running = new Set<number>()
     for (const [j, played] of trace.steps.entries()) {
       const at = [...path, 'steps', j]
       if (number + 1 === omitted) number++
@@ -212,6 +248,9 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
       }
       const action = visit ? played.step : actions[number - 1]
       if (visit !== !!played.step) fail([...at, 'step'], 'A visit stores its action. A replay uses the numbered action in the recording.')
+      const alternate = control && 'number' in control && control.number === number ? control.step : undefined
+      // With the app stopped, either of the two can have been played.
+      if (runsCommands(action) || trace.control === 'with the app stopped' && runsCommands(alternate)) running.add(number)
       const as = action && 'as' in action ? action.as : undefined
       const result = played.result
       if (result.outcome === 'done') {
@@ -222,14 +261,24 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
       }
       inspect(trace, result, [...at, 'result'], as, number)
     }
-    if (visit || trace.reason || trace.stop || trace.steps.some(s => s.result.outcome !== 'done')
-      || trace.steps.length !== (recording?.steps.length ?? 0) - Number(omit)) {
+    const whole = trace.steps.length === (recording?.steps.length ?? 0) - Number(omit) && trace.steps.every(s => s.result.outcome === 'done')
+    if (visit || trace.reason || trace.stop || !whole && !emptyAt(trace)) {
       unfinished.add(trace.id)
       if (trace.eligible) fail([...path, 'eligible'], 'A visit or unfinished replay cannot count as a completed comparison')
     }
     for (const [j, id] of trace.readings.entries()) {
       if (!byId.has(id) || owners.has(id)) fail([...path, 'readings', j], 'Expected a reading unique to this attempt')
       owners.set(id, trace)
+    }
+    for (const [j, { step }] of (trace.lookups ?? []).entries()) {
+      if (step && !trace.steps.some(s => s.number === step)) fail([...path, 'lookups', j, 'step'], 'No such step in this attempt')
+    }
+    for (const [j, { id, step, exitCode, leftovers }] of (trace.commands ?? []).entries()) {
+      const at = [...path, 'commands', j]
+      unique(observations, id, [...at, 'id'])
+      if (!running.has(step)) fail([...at, 'step'], 'No step of this attempt that runs a command')
+      const failed = exitCode !== 0 || trace.purpose === 'before' && leftovers
+      evidence.set(id, { trace, kind: failed && !missed.has(trace.id) ? 'command' : 'trouble' })
     }
     for (const kind of ['looks', 'failures'] as const) {
       for (const [j, item] of (trace[kind] ?? []).entries()) {
@@ -286,11 +335,12 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
         fail([...path, 'kept'], 'Missing the downloaded file')
       }
       const step = readingStep(recording, key ?? check.reading, trace.control)
-      if (step !== undefined && (r.step ?? 0) !== step) {
-        fail([...path, 'step'], 'This page was read at a different step')
+      const at = r.step ?? 0
+      if (step !== undefined && (isEmpty(r) ? at > step : at !== step)) {
+        fail([...path, 'step'], 'This reading belongs to a different step')
       }
       const actions = stepsIn(recording, trace.control)
-      if ('result' in selector) {
+      if ('result' in selector && !isEmpty(r)) {
         const number = actions.findIndex(s => 'result' in s && s.result === selector.result) + 1
         if ((r.step && r.step !== number) || !trace.steps.some(s => s.number === number)) {
           fail([...path, 'step'], 'The action that supplied this result was not played here')
@@ -298,6 +348,11 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
       } else if (r.step && when(actions[r.step]) && r.step + 1 !== omittedStep(actions, trace.control)) {
         fail([...path, 'step'], 'A reading cannot split timed actions')
       }
+    }
+    const nothing = (r.step ?? 0) >= (emptyAt(trace) ?? Infinity)
+    // A visit goes on after such a step, and a replay ends with it.
+    if (isEmpty(r) ? !nothing : nothing && trace.purpose !== 'look') {
+      fail([...path, 'empty'], 'Only what follows a step without a link or code is empty')
     }
     inspect(trace, r, path, r.person, r.step)
     evidence.set(r.id, { trace, kind: 'reading', reading: r, kept: r.kept })
@@ -312,8 +367,18 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     for (const [i, source] of list.entries()) {
       const here = !source.run || source.run === run.id
       if (!here && !run.earlier) fail([...path, i, 'run'], 'Only a repair can quote another run')
-      if (source.from !== 'page') continue
       const from = here ? run : source.run === earlier?.id ? earlier : undefined
+      if (source.from === 'extension') {
+        const name = searchName(source)
+        if (from && !from.searches?.some(s => searchName(s) === name)) {
+          fail([...path, i, 'search'], 'Expected a search of the cited run')
+        }
+        if (!from && earlier && !sourceLists(earlier).some(([quotes]) => quotes.some(q => q.from === 'extension' &&
+          q.run === source.run && searchName(q) === name))) {
+          fail([...path, i, 'search'], 'Expected a search cited in the preceding run')
+        }
+      }
+      if (source.from !== 'page') continue
       if (from && observedOn(from, source.observation) !== source.build) {
         fail([...path, i, 'observation'], 'Expected an observation on this build')
       }
@@ -360,6 +425,30 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
         (r.build !== validation.build && !(validation.old && r.build === 'before')) ||
         (r.expectation && (r.expectation !== validation.expectation || r.check !== validation.check))) {
         fail([...path, 'proof', 'readings', j], 'Expected a reading shown during independent validation of this check')
+      }
+    }
+  }
+  for (const [i, sentence] of (run.sentences ?? []).entries()) {
+    const path = ['sentences', i]
+    subject(sentence, path)
+    if (!('example' in sentence)) continue
+    const { expectation, because, example, shown } = sentence
+    const { error } = Recording.safeParse({ version: 1, expectation, ifBroken: because, ...example })
+    for (const issue of error?.issues ?? []) fail([...path, 'example', ...issue.path as Path], issue.message)
+    for (const reading of example.checks.flatMap(readingKeys)) {
+      if (!Object.hasOwn(shown, reading)) fail([...path, 'shown'], 'Missing the reading “' + reading + '”')
+    }
+    const plays = { shown, control: 'control' in sentence ? sentence.control : undefined }
+    const shownIn = owners.get(shown[example.checks[0]!.reading]!)
+    for (const [side, readings = {}] of Object.entries(plays)) {
+      const visits = new Set<Trace | undefined>()
+      for (const [name, id] of Object.entries(readings)) {
+        const trace = owners.get(id)
+        if (!Object.hasOwn(example.readings, name) || trace?.purpose !== 'look' || trace.build !== 'before' || visits.add(trace).size > 1) {
+          fail([...path, side, name], 'Expected a reading of this example in one visit of the old build')
+        } else if (side === 'control' && trace === shownIn) {
+          fail([...path, side, name], 'The control must come from a separate visit')
+        }
       }
     }
   }
@@ -440,7 +529,9 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
       const absent = run.attempts.some(t => t.purpose === 'before' && t.expectation === item.expectation &&
         recordingOf(t) === recording && t.steps.some(s => s.result.outcome === 'not sent'))
       if (!item.before?.length && !absent) fail([...path, 'before'], 'Missing the old build comparison')
-      if (entry && !crash && !item.picture && readingKeys(entry.check).some(key => onPage(entry.recording.readings[key]!))) {
+      // Only what a page has shown can have a picture.
+      const shown = item.restsOn.map(id => evidence.get(id)?.reading).some(r => r && !isEmpty(r))
+      if (entry && shown && !item.picture && readingKeys(entry.check).some(key => onPage(entry.recording.readings[key]!))) {
         fail([...path, 'picture'], 'Missing the picture for this failure')
       }
       if (failing?.folder !== run.builds.after.folder || failing.hash !== run.builds.after.hash) {
@@ -452,6 +543,19 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
         fail([...path, 'failing'], 'Retain this case’s last failing build')
       }
     }
+    // What ended an attempt can take the place of its reading. It is also the control of the case that ended in it, when
+    // the saved failing build shows it again. And a new command has nothing to run on the old build.
+    function ended({ kind, trace }: Evidence, id: string) {
+      if (kind !== 'crash' && kind !== 'command') return false
+      if (answer === 'broken') return trace.purpose !== 'look'
+      if (kind === 'command') return trace.purpose === 'before' || trace.build === 'failing' && !previous?.crash
+      return trace.build === 'failing' && previous?.crash && (!previous.crashTitle || previous.crashTitle === titleOf(run, id))
+    }
+    const comparable = item.before?.some(id => {
+      const found = evidence.get(id)
+      return found && (found.kind === 'crash' || compared(found) && found.reading!.state !== 'not read')
+    })
+    if (item.heldBefore !== undefined && !comparable) fail([...path, 'heldBefore'], 'The old build shows nothing to compare')
 
     const used = new Set<string>()
     let reproduced = 0
@@ -474,8 +578,9 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     let foundPicture = false
     let foundControl = !item.control || entry && (item.control === 'on an empty reading'
       ? !entry.recording.steps.some(s => 'deciding' in s && s.deciding)
-      // The result went with the step, so another check of this recording shows the difference.
-      : !checksIn(entry.recording, item.control).some(c => c.id === check) &&
+      // The result went with the step, so another check of this recording shows the difference. With the app stopped,
+      // a step of an extension can fail already, and then there is nothing to read.
+      : (item.control === 'with the app stopped' || !checksIn(entry.recording, item.control).some(c => c.id === check)) &&
         run.attempts.some(t => t.control === item.control && recordingOf(t) === entry.recording))
     for (const side of ['restsOn', 'before'] as const) {
       for (const [j, id] of (item[side] ?? []).entries()) {
@@ -497,7 +602,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
         if (trace.build === 'failing' && trace.failing !== failing?.hash) fail(at, 'Wrong failing build for this case')
         const failure = timed && side === 'restsOn' && j < (item.failed ?? 0)
         if (failure) {
-          if (!fresh(found) || recordingOf(trace) !== recording || found.kind !== 'crash' &&
+          if (!fresh(found) || recordingOf(trace) !== recording || found.kind !== 'crash' && found.kind !== 'command' &&
             (!compared(found) || reading?.check !== check || inconclusive(reading) || missingPair(trace))) {
             fail(at, 'Expected a fresh failure of this timed check')
           }
@@ -509,14 +614,13 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
         }
         if (complete) {
           if (recordingOf(trace) !== recording) fail(at, 'Evidence belongs to another recording')
-          const crashed = answer === 'broken' && found.kind === 'crash' && trace.purpose !== 'look'
           if (trace.build === 'failing') {
             if (previous?.order && releaseOrder(trace) !== previous.order) fail(at, 'Expected the release order of the saved failure')
             reproduced++
           }
           if (fixedCrash && trace.build === 'failing') {
             if (found.kind !== 'crash' || missed.has(trace.id) || !matchesCrash(trace, id, fixedCrash)) fail(at, 'The control must show the same crash')
-          } else if (!crashed) {
+          } else if (!ended(found, id)) {
             if (!compared(found)) fail(at, 'Ineligible evidence for a completed case')
             const missing = missingPair(trace)
             if (missing) fail(at, 'Expected both readings for “' + missing.id + '” in this attempt')
@@ -557,6 +661,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
       const tries = evidence.values().filter(e => {
         if (!fresh(e) || recordingOf(e.trace) !== recording) return false
         if (e.kind === 'crash') return !timed || byCrash
+        if (e.kind === 'command') return !timed || !byCrash
         if (!compared(e) || effect && e.reading?.check !== effect) return false
         // Ambiguous matches show the app answered only if every search finished.
         if (byCrash) return !unread(e.reading) && !missingPair(e.trace, effect)

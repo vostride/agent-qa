@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import { Answer, Build, Control, Id, Input, Lookup, Probe, Stop } from './base.ts'
-import { crashId, Decision, parseData, Proposal, Recording, Source, Step } from './cases.ts'
+import { crashId, Decision, Example, parseData, Proposal, Recording, Source, Step } from './cases.ts'
 import { crashAccepted, crashCheck, crashed, crashedBefore, savedCrashTitle } from './crashes.ts'
+import { Name } from './extension.ts'
 import { checkReferences } from './references.ts'
 import { releaseOrder } from './timing.ts'
 import { FileName, look, matchesBuild, Reading, StepResult, Trial } from './worker.ts'
@@ -87,13 +88,23 @@ export type Next = z.infer<typeof Next>
 // Only the runner knows which revision supplied the words and why they count.
 const revision = { run: runId.optional() }
 const [message, page, passage] = Source.options
-export const SavedSource = z.discriminatedUnion('from', [
+const Quotation = z.discriminatedUnion('from', [
   message.safeExtend(revision), page.safeExtend(revision), passage.safeExtend(revision),
+])
+export type Quotation = z.infer<typeof Quotation>
+const quotations = z.array(Quotation)
+const search = { extension: Name, search: text }
+export const SavedSource = z.discriminatedUnion('from', [
+  ...Quotation.options,
+  // A rule that stands nowhere in the project, only in the search that has found a bug with it.
+  z.strictObject({ from: z.literal('extension'), ...search, words: text, ...revision }),
 ])
 export type SavedSource = z.infer<typeof SavedSource>
 const sources = z.array(SavedSource)
 export const SavedExpectation = Proposal.partial({ as: true, surface: true, setup: true, action: true }).extend({
-  sources, writtenBy: z.enum(['hand', 'session']), basis: z.enum(['current', 'existing', 'idea', 'loss', 'crash']),
+  sources, writtenBy: z.enum(['hand', 'session', 'extension']),
+  basis: z.enum(['current', 'existing', 'skill', 'rule', 'idea', 'loss', 'crash']),
+  foundBy: z.strictObject(search).optional(),
 })
 export type SavedExpectation = z.infer<typeof SavedExpectation>
 export const Exclusion = z.strictObject({ expectation: Id.optional(), says: text, sources, reason: text })
@@ -111,6 +122,13 @@ export const Failure = z.discriminatedUnion('kind', [
 ])
 export type Failure = z.infer<typeof Failure>
 
+// What a step has run inside the app. Without an exit code it was stopped. The last lines are those of both outputs.
+export const Command = z.strictObject({
+  id: Id, step: index, command: text, exitCode: z.int().nullable(),
+  timedOut: z.literal(true).optional(), leftovers: z.literal(true).optional(), lastLines: z.string(),
+})
+export type Command = z.infer<typeof Command>
+
 const timing = z.enum([...Order.options, 'one request', 'two requests', 'late', 'cancelled', 'waited'])
 export const PlayedStep = z.strictObject({
   number: index, step: Step.optional(), result: StepResult, timing: timing.optional(),
@@ -126,7 +144,7 @@ export type Observation = z.infer<typeof Observation>
 export const Trace = Trial.safeExtend({
   build: Build, expectation: Id.optional(), check: Id.optional(), failing: hash.optional(),
   steps: z.array(PlayedStep), readings: ids, looks: z.array(Observation).optional(),
-  stop: Stop.optional(), failures: z.array(Failure).optional(), lookups: z.array(Lookup).optional(),
+  stop: Stop.optional(), failures: z.array(Failure).optional(), commands: z.array(Command).optional(), lookups: z.array(Lookup).optional(),
   eligible: z.boolean().optional(), reason: Reason.optional(), details: text.optional(), remedy: text.optional(),
 }).refine(t => matchesBuild(t, t.build), { path: ['build'], error: 'Wrong build for this attempt' })
   .refine(t => (t.build === 'failing') === !!t.failing, { path: ['failing'], error: 'Identify the saved failing build by hash' })
@@ -134,7 +152,7 @@ export const Trace = Trial.safeExtend({
 export type Trace = z.infer<typeof Trace>
 
 // A decision is named by the title of the bug that somebody has accepted.
-export const Proof = z.strictObject({ readings: ids.optional(), sources: sources.optional(), decision: text.optional() })
+export const Proof = z.strictObject({ readings: ids.optional(), sources: quotations.optional(), decision: text.optional() })
   .refine(p => !!p.readings?.length || !!p.sources?.length || !!p.decision, 'Give the observations or words behind this conclusion')
 export type Proof = z.infer<typeof Proof>
 
@@ -148,10 +166,21 @@ export const SecondLook = z.discriminatedUnion('word', [
 ])
 export type SecondLook = z.infer<typeof SecondLook>
 
+// Whether a sentence was true before the change, where the old build can't take the steps that have failed. The last one
+// for a check counts. shown and control name the readings of the example there, as it is and with its control.
+const conclusion = { ...subject, because: text, sources: quotations.optional() }
+const shown = z.record(Id, Id)
+export const Sentence = z.discriminatedUnion('word', [
+  z.strictObject({ ...conclusion, word: z.literal('was true'), example: Example, shown, control: shown.optional() }),
+  z.strictObject({ ...conclusion, word: z.literal('was not true'), example: Example, shown }),
+  z.strictObject({ ...conclusion, word: z.enum(['cannot tell', 'does not promise this']) }),
+])
+export type Sentence = z.infer<typeof Sentence>
+
 export const Replacement = z.strictObject({ answer: z.enum(['whole', 'less']), why: text })
 export type Replacement = z.infer<typeof Replacement>
 export const Coverage = z.strictObject({
-  diffRead: z.boolean(), gaps: sources, irrelevant: z.boolean(),
+  diffRead: z.boolean(), gaps: quotations, irrelevant: z.boolean(),
   covered: z.array(z.strictObject({ expectation: Id, restsOn: ids.nonempty() })).optional(),
   because: text.optional(),
 })
@@ -171,9 +200,13 @@ const previous = z.strictObject({
   established: z.literal(true).optional(),
   // All of this belongs to the check that this one corrects.
   inherited: z.literal(true).optional(),
+  // The versions that the failure was seen with. Another one can be blind to it.
+  extensions: z.record(Name, hash).optional(),
 })
 const result = {
   expectation: Id, check: Id.optional(), restsOn: ids, before: ids.optional(), control: Control.optional(),
+  // Whether it held on the old build. Missing if that build shows nothing to compare.
+  heldBefore: z.boolean().optional(),
   title: text.optional(), old: z.boolean().optional(), picture: file.optional(), failed: count.optional(), tried: count.optional(),
   missing: z.array(z.json()).optional(), tooMuch: z.array(z.json()).optional(), limitation: text.optional(),
   failing: Snapshot.optional(), previous: previous.optional(), next: Next.optional(),
@@ -195,6 +228,29 @@ export type Accessibility = z.infer<typeof Accessibility>
 const question = z.strictObject({ expectation: Id, question: text, restsOn: ids.nonempty() })
 const interrupted = Reason.extract(['stopped', 'out of time'])
 
+// Which version of an extension or a skill a run had, and what the change did to it.
+const versioned = {
+  side: Build.exclude(['failing']), hash: hash.optional(), change: z.enum(['added', 'edited', 'removed']).optional(), problem: text.optional(),
+}
+export const SavedExtension = z.strictObject({
+  ...versioned, name: text, origin: text, offers: z.array(text).optional(), addresses: z.array(text).optional(),
+})
+export type SavedExtension = z.infer<typeof SavedExtension>
+const use = z.strictObject({ line: index, through: index, action: z.enum(['promise', 'command', 'not done']), reason: text.optional() })
+  .refine(u => u.line <= u.through, { path: ['through'], error: 'The last line precedes the first' })
+  .refine(u => u.action !== 'not done' || !!u.reason, { path: ['reason'], error: 'Say why this was not done' })
+export const SavedSkill = z.strictObject({
+  ...versioned, file: text, name: text.optional(), manual: z.literal(true).optional(), opened: z.literal(true).optional(), uses: z.array(use).optional(),
+})
+export type SavedSkill = z.infer<typeof SavedSkill>
+export const SavedSearch = z.strictObject({
+  ...search, tried: text.optional(), starts: count, requests: count, found: count, played: count, unplayed: count,
+  // Why a find can't be played, and which of the played ones nobody has seen again.
+  refused: z.array(text).optional(), unseen: z.array(text).optional(), problem: text.optional(),
+}).refine(s => s.found === s.played + s.unplayed + (s.refused?.length ?? 0), { path: ['found'], error: 'Count each find once, as played, unplayed or refused' })
+  .refine(s => (s.unseen?.length ?? 0) <= s.played, { path: ['unseen'], error: 'Only what was played can be missing' })
+export type SavedSearch = z.infer<typeof SavedSearch>
+
 const event = { version, sequence: index }
 export const Event = z.discriminatedUnion('kind', [
   z.strictObject({ ...event, kind: z.literal('progress'), progress: Progress }),
@@ -204,11 +260,19 @@ export const Event = z.discriminatedUnion('kind', [
   z.strictObject({ ...event, kind: z.literal('attempt'), attempt: Trial, build: Build })
     .refine(e => matchesBuild(e.attempt, e.build), { path: ['build'], error: 'Wrong build for this attempt' }),
   z.strictObject({ ...event, kind: z.literal('step'), attempt: Id, step: PlayedStep }),
+  z.strictObject({ ...event, kind: z.literal('command'), attempt: Id, command: Command }),
+  z.strictObject({ ...event, kind: z.literal('lookup'), attempt: Id, lookup: Lookup }),
   z.strictObject({ ...event, kind: z.literal('look'), attempt: Id, look: Observation }),
   z.strictObject({ ...event, kind: z.literal('reading'), reading: Reading }),
   z.strictObject({ ...event, kind: z.literal('failure'), attempt: Id, failure: Failure }),
   z.strictObject({ ...event, kind: z.literal('file'), file: Artifact }),
   z.strictObject({ ...event, kind: z.literal('stop'), stop: Stop }),
+  z.strictObject({ ...event, kind: z.literal('notice'), notice: text }),
+  // These can come again, and then the last one counts.
+  z.strictObject({ ...event, kind: z.literal('extension'), extension: SavedExtension }),
+  z.strictObject({ ...event, kind: z.literal('skill'), skill: SavedSkill }),
+  z.strictObject({ ...event, kind: z.literal('search'), search: SavedSearch }),
+  z.strictObject({ ...event, kind: z.literal('sentence'), sentence: Sentence }),
   z.strictObject({ ...event, kind: z.literal('validation'), validation: SecondLook }),
   z.strictObject({ ...event, kind: z.literal('case'), case: Case }),
   z.strictObject({ ...event, kind: z.literal('coverage'), coverage: Coverage }),
@@ -224,11 +288,14 @@ const run = z.strictObject({
   messages: z.array(z.strictObject({ run: runId, from: z.enum(['message', 'fix']), words: z.string() })).optional(),
   accepted: z.array(z.strictObject({ ...subject, title: text, crash: z.enum(['always', 'sometimes']).optional() })).optional(),
   decisions: z.array(Decision), builds, image: z.string().regex(/^sha256:[a-f0-9]{64}$/), seed: Seed.optional(),
+  // What each service had saved after the very first start, by the name of its extension.
+  seeds: z.record(Name, z.strictObject({ path: text, hash })).optional(),
   rules: version, answer: Answer, elapsedMs: count, stop: interrupted.optional(),
   probes: z.array(Probe).optional(), startup: Startup.optional(),
+  notices: z.array(text).optional(), extensions: z.array(SavedExtension).optional(), skills: z.array(SavedSkill).optional(),
   expectations: z.array(SavedExpectation), recordings: z.array(Recording), attempts: z.array(Trace),
-  readings: z.array(Reading), files: z.array(Artifact), cases: z.array(Case),
-  validations: z.array(SecondLook).optional(), replacements: z.array(Replacement.extend(subject)).optional(),
+  readings: z.array(Reading), files: z.array(Artifact), cases: z.array(Case), searches: z.array(SavedSearch).optional(),
+  sentences: z.array(Sentence).optional(), validations: z.array(SecondLook).optional(), replacements: z.array(Replacement.extend(subject)).optional(),
   listFinished: z.boolean(), lastLook: z.boolean(), coverage: Coverage.optional(), exclusions: z.array(Exclusion).optional(),
   warnings: z.array(Accessibility), errors: z.array(Accessibility).optional(), questions: z.array(question),
   oldBugs: z.array(Case), gaps: z.array(Gap), omissions: z.array(text),
@@ -241,7 +308,7 @@ export function citedFailure(run: Pick<Run, 'attempts'>, item: Case) {
   if (!item.failed) return
   for (const id of item.restsOn.slice(0, item.failed)) {
     const trace = run.attempts.find(t => (t.purpose === 'first' || t.purpose === 'again') &&
-      (t.readings.includes(id) || t.stop?.id === id || t.failures?.some(f => f.id === id)))
+      (t.readings.includes(id) || t.stop?.id === id || t.failures?.some(f => f.id === id) || t.commands?.some(c => c.id === id)))
     if (trace) return { id, trace, order: releaseOrder(trace) }
   }
 }
@@ -347,6 +414,11 @@ export function parseRun(text: string, earlier?: Run): Run {
       const build = source && failingBuild(earlier, source)
       const hash = build?.hash
       if (!previous && !hash) continue
+      for (const [name, seen] of Object.entries(previous?.extensions ?? {})) {
+        if (source?.previous?.extensions?.[name] !== seen && !earlier.extensions?.some(e => e.name === name && e.hash === seen)) {
+          ctx.addIssue({ code: 'custom', path: ['cases', i, 'previous', 'extensions', name], message: 'Expected a version of the preceding run' })
+        }
+      }
       if (!source || source.expectation !== item.expectation || !previous ||
         previous.run !== earlier.id || previous.answer !== source.answer ||
         (previous.crashTitle && previous.crashTitle !== savedCrashTitle(earlier, source, build)) ||

@@ -22,16 +22,17 @@ export function crashTitle(failure: Failure) {
   }
 }
 
-// Evidence without a reading is a crash.
-const isCrash = (run: Pick<Run, 'readings'>, id: string) => !run.readings.some(r => r.id === id)
+// Evidence without a reading is a crash, unless it is a command that failed beside a running app.
+const isCrash = (run: Pick<Run, 'attempts' | 'readings'>, id: string) =>
+  !run.readings.some(r => r.id === id) && !run.attempts.some(t => t.commands?.some(c => c.id === id))
 
 // The counted failures come first, even if an unreadable retry follows.
-export function crashed(run: Pick<Run, 'readings'>, item: Case) {
+export function crashed(run: Pick<Run, 'attempts' | 'readings'>, item: Case) {
   return !!item.failed && isCrash(run, item.restsOn[0]!)
 }
 
 // A crash that came only once has no title in its case.
-function titleOf(run: Pick<Run, 'attempts'>, id: string) {
+export function titleOf(run: Pick<Run, 'attempts'>, id: string) {
   const failure = run.attempts.values().flatMap(t => t.failures ?? []).find(f => f.id === id)
   return failure ? crashTitle(failure)! : failedStart
 }

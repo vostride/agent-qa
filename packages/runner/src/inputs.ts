@@ -1,4 +1,4 @@
-import type { Recording, Step } from '@vostride/protocol/cases'
+import type { Example, Recording, Step } from '@vostride/protocol/cases'
 import type { PlayedStep, StepResult, Trace } from '@vostride/protocol/facts'
 import { plain, redact } from './plain.ts'
 
@@ -52,6 +52,7 @@ export function publicInputs(input: Record<string, string>, environment: Record<
 }
 
 export function publicStep(step: Step, result?: StepResult, environment: Record<string, string> = {}, values?: Recording['values']): Step {
+  if (step.do === 'run') return { ...step, command: diagnostic(step.command, environment) }
   if ('with' in step && step.with) {
     return { ...step, with: publicInputs(step.with, environment) }
   }
@@ -70,7 +71,7 @@ export function publicStep(step: Step, result?: StepResult, environment: Record<
 
 // The live recording precedes the first browser visit. Only show typed text once
 // the browser has identified a readable field on every attempt that reached it.
-export function publicRecording(recording: Recording, attempts: Trace[], environment: Record<string, string>): Recording {
+export function publicRecording<T extends Example & Pick<Recording, 'values'>>(recording: T, attempts: Trace[], environment: Record<string, string>): T {
   const { steps, control, values } = recording
   const observed = new Map<Step, StepResult>()
   const alternate = control && 'step' in control ? control : undefined

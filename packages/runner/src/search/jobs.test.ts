@@ -18,6 +18,7 @@ const recipe = {
 const expectation: SavedExpectation = {
   version: 1, id: 'e1', says: 'A loaf in the oven is baked.', as: 'Ada', surface: 'page', setup: 'One loaf.', action: 'Bake it',
   sources: [{ from: 'message', words: 'Tidy up the oven.', run: '1' }], writtenBy: 'session', basis: 'existing', loss: true,
+  foundBy: { extension: 'oven', search: 'heat' },
 }
 const recording: Recording = {
   version: 1, expectation: 'e1', ifBroken: 'The loaf stays raw', values: { loaf: { startData: 'Rye bread' } },
@@ -68,7 +69,7 @@ test('the second reader sees what happened with the values of each attempt, and 
   expect(challenge.attempts[0]!.readings).toMatchObject([{ state: 'read', value: '"Raw [SESSION_SECRET]"' }])
   expect(challenge.recording.steps[0]).toMatchObject({ path: '/loaves/{loaf}' })
   const text = JSON.stringify(challenge)
-  for (const hidden of [recording.ifBroken, secret, '"basis"', '"writtenBy"', '"loss"', 'page.png', '"broken"']) expect(text).not.toContain(hidden)
+  for (const hidden of [recording.ifBroken, secret, '"basis"', '"writtenBy"', '"foundBy"', '"loss"', 'page.png', '"broken"']) expect(text).not.toContain(hidden)
 })
 
 test('the last reader gets one complete attempt for each case and every visit that went well', async () => {
