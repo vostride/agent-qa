@@ -16,6 +16,7 @@ class LongSearchesFirst extends BaseSequencer {
 export default defineConfig({
   test: {
     include: ['packages/*/src/**/*.test.ts', 'tests/**/*.test.ts'],
+    allowOnly: false,
     sequence: { sequencer: LongSearchesFirst },
     globalSetup: 'tests/docker.ts',
     // One test can play a whole check, which takes about a minute on a busy Docker host.
