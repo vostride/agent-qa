@@ -463,6 +463,40 @@ test.each([
   expect(result.outcome).toBe(destination === 'remove' ? 'done' : 'not sent')
 })
 
+test.each([
+  ['', ''],
+  ['<!doctype html>', ''],
+  ['<!doctype html>', "order.action = '/willow'"],
+  ['<!doctype html>', "reserve.value = 'willow'"],
+  ['<!doctype html>', "edit.href = '/edit/willow'"],
+])('leaving a preview keeps the original destination of a redrawn row (%#)', async (doctype, change) => {
+  const requests: string[] = []
+  await using app = await site((path, response) => {
+    if (path !== '/') {
+      requests.push(path)
+      return response.end('Reserved')
+    }
+    response.end(`${doctype}
+      <style>.edit { visibility: hidden } li:hover .edit { visibility: visible }</style>
+      <button id="previous">Preview</button>
+      <form id="order" action="/birch" method="post">
+        <ul id="list"><li>Birch
+          <button id="reserve" name="seat" value="birch">Reserve</button>
+          <a class="edit" id="edit" href="/edit/birch"><svg width="12" height="12"></svg></a></li></ul>
+      </form>
+      <script>
+        previous.onpointerleave = () => { ${change} }
+        reserve.onpointerenter = () => list.replaceWith(list.cloneNode(true))
+      </script>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  await done(client, { ...button, name: 'Preview' })
+  const { result } = await act(client, button)
+  expect(requests).toEqual(change ? [] : ['/birch'])
+  expect(result).toMatchObject(change ? { outcome: 'not sent', because: expect.stringMatching(/changed/) } : { outcome: 'done' })
+})
+
 test.each(['remove', 'archive'])('the pointer can reach a replacement before it is found, and its icon still counts (%s)', async destination => {
   const requests: string[] = []
   await using app = await site((path, response) => {
