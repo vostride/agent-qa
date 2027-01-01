@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtempDisposable, readFile, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
 import { text } from 'node:stream/consumers'
 import type { Asked, Proposal, Recording, Source } from '../packages/protocol/src/cases.ts'
 import { expect } from 'vitest'
@@ -171,6 +172,16 @@ const claude = (script: Script, problems: string) => fakeClaude(async ({ tools, 
   }
 }, { script, problems })
 
+export async function fakeClaudeRunning(folder: string) {
+  const ps = spawn('ps', ['-axo', 'command'], { stdio: ['ignore', 'pipe', 'ignore'] })
+  using commands = createInterface({ input: ps.stdout })
+  let found = false
+  commands.on('line', command => { found ||= command.includes(folder) })
+  const [[code, signal]] = await Promise.all([once(ps, 'close'), once(commands, 'close')])
+  if (code !== 0) throw new Error(`ps failed (${signal ?? code})`)
+  return found
+}
+
 export async function pantry(before: Pantry, after: Pantry) {
   const { path, remove } = await mkdtempDisposable(join(await realpath(tmpdir()), 'pantry-'))
   async function build(name: string, options: Pantry) {
@@ -202,7 +213,7 @@ export async function pantry(before: Pantry, after: Pantry) {
     const folder = join(path, `runs/${id}`)
     expect(existsSync(problems) ? await readFile(problems, 'utf8') : '').toBe('')
     expect(execFileSync('docker', ['ps', '--all', '--quiet', '--filter', 'label=vostride.run=' + folder], { encoding: 'utf8' })).toBe('')
-    if (fake) expect(execFileSync('ps', ['-axo', 'command'], { encoding: 'utf8' }).includes(fake.PATH.split(':')[0]!)).toBe(false)
+    if (fake) expect(await fakeClaudeRunning(fake.PATH.split(':')[0]!)).toBe(false)
     return { output, progress: progress.replaceAll(/^\d+:\d\d {2}/gm, '').trimEnd().split('\n'), exitCode, run: await loadRun(folder) }
   }
   return { build, verify, path, [Symbol.asyncDispose]: remove }
