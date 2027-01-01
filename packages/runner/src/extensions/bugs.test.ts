@@ -492,9 +492,12 @@ test('quoted app text cannot end the Markdown block, send a command or hide the 
 
 test('stack traces and saved file paths stay local while the address of the page stays readable', () => {
   const run = empty()
-  room(run, '/app/hall', 'Check @host', { quote: 'From file:///tmp/page.js and runs/7/files/sample/picture.png' })
+  room(run, '/app/hall', 'Check @host', {
+    quote: 'From file:///tmp/page.js and runs/7/files/sample/picture.png', after: 'See\u00a0runs/7/files/sample/plan.pdf',
+  })
   const { text, title } = bugs(parseRun(JSON.stringify(run))).found[0]!.bug
   expect(title).not.toContain('@host')
-  expect(text).not.toMatch(/page\.js|picture\.png/)
+  expect(text).not.toMatch(/page\.js|picture\.png|plan\.pdf/)
+  expect(text).toContain('See\\u00a0[file]')
   expect(text).toContain('GET /app/hall')
 })

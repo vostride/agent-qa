@@ -262,6 +262,8 @@ Progress goes to stderr. “Being checked” means a case has failed twice and i
 
 Bugs come first, each with the promise it breaks and the steps to see it again. `nobody said` asks whether something odd is meant to be like that, `old bug` was there before the change and `intended` is what you have accepted. These and a `warning` don't change the verdict.
 
+In compared values, the report shows special spaces as Unicode escapes. For example, `"5\u00a0kg"` contains a no-break space and `"5\\u00a0kg"` contains a literal backslash.
+
 For a table or API list with missing or extra rows, the report shows the expected and actual counts and lists the rows that differ. Each accessibility warning names everyone who saw it on that page. The full readings and each person's scans are in `run.json`.
 
 `runs/<number>/` keeps everything until you delete it. Open `run.json` for the result or follow `events.jsonl` while the check runs. The folder also holds snapshots in `builds/`, pictures and downloads in `files/<attempt>/` and the old build's data in `seed.tar` if it created any.

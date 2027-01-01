@@ -1,4 +1,4 @@
-import { plain } from '../plain.ts'
+import { plain, visibleSpaces } from '../plain.ts'
 import type { Detail } from './evidence.ts'
 
 function clean(text: string) {
@@ -16,8 +16,10 @@ function shorten(text: string, limit: number) {
 // Only the report's labels start at the margin. Even a closing fence from
 // the app starts at least four spaces in, so it stays inside the code block.
 export function markdown(title: string, details: Detail[]) {
-  const lines = details.filter(([name]) => name !== 'Picture' && name !== 'File').map(([name, value]) => {
-    const body = clean([value].flat().join('\n')) || '(empty)'
+  const lines = details.filter(([name]) => name !== 'Picture' && name !== 'File').map(([name, value, kind]) => {
+    // An escape before runs/ would hide the word boundary used to remove local paths.
+    const text = clean([value].flat().join('\n')) || '(empty)'
+    const body = kind === 'value' ? visibleSpaces(text) : text
     return name.padEnd(12) + body.replaceAll('\n', '\n            ')
   })
   const limit = 30_000 - 8

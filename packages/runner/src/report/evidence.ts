@@ -10,7 +10,7 @@ import { originalsFor, readingsFor } from '@vostride/protocol/measurements'
 import { releaseOrder } from '@vostride/protocol/timing'
 import { steps, timings } from './steps.ts'
 
-export type Detail = [string, string | string[]]
+export type Detail = [string, string | string[], 'value'?]
 export type Proof = { trace: Trace, reading?: Reading, pair?: Map<string, Reading>, failure?: Failure, look?: Observation }
 
 function source(item: SavedSource, run: Run) {
@@ -103,7 +103,7 @@ function repair(item: Case, trial: Proof | undefined, check: Check | undefined, 
   }
   // An unfinished check can carry its value from a run before the last one.
   const earlier = prior.answer === 'could not check' && prior.failing ? 'In an earlier run it was' : `In run ${prior.run} it was`
-  return [['', `${fixed ? 'With the bug' : earlier} ${then}, now ${now}`]]
+  return [['', `${fixed ? 'With the bug' : earlier} ${then}, now ${now}`, 'value']]
 }
 
 // References, rather than array positions, tie the report to the attempt that produced each file.
@@ -251,8 +251,8 @@ export function evidence(run: Run) {
     if (trial) {
       const stopped = trace?.stop?.cause === 'extension' || trace?.failures?.some(item => item.kind === 'extension')
       const who = people ? ' for one of ' + people.join(' and ') : ''
-      if (!stopped) lines.push(['Expected', check && reading ? expected(check, countRows, reading, before) + who : promise.says])
-      lines.push(['Found', result(trial)])
+      if (!stopped) lines.push(['Expected', check && reading ? expected(check, countRows, reading, before) + who : promise.says, 'value'])
+      lines.push(['Found', result(trial), 'value'])
       if (failure?.kind === 'exit' && failure.lastLines.length) lines.push(['Last lines', failure.lastLines])
       if (failure?.kind === 'empty page') lines.push(['Errors', failure.scriptErrors])
       for (const r of trial.pair?.values() ?? [reading]) if (r?.blockedBy) lines.push(['Blocked by', r.blockedBy])
@@ -260,8 +260,8 @@ export function evidence(run: Run) {
     const compared = body && countRows && check && reading ? compare(check, reading, before) : undefined
     const { missing, tooMuch } = compared?.rows && isDeepStrictEqual(compared.missing, item.missing ?? []) &&
       isDeepStrictEqual(compared.tooMuch, item.tooMuch ?? []) ? compared.rows : item
-    if (missing?.length) lines.push(['Missing', missing.map(value => JSON.stringify(value))])
-    if (tooMuch?.length) lines.push(['Extra', tooMuch.map(value => JSON.stringify(value))])
+    if (missing?.length) lines.push(['Missing', missing.map(value => JSON.stringify(value)), 'value'])
+    if (tooMuch?.length) lines.push(['Extra', tooMuch.map(value => JSON.stringify(value)), 'value'])
     if (promise.sources.length) lines.push(['Promised', promise.sources.map(value => source(value, run))])
     if (trace && recording) {
       const keys = trial?.pair ? trial.pair.keys().toArray() : check && reading && reading.state !== 'not read' ? [check.reading] : []
@@ -279,7 +279,7 @@ export function evidence(run: Run) {
         (!t.check || recording?.checks.some(c => c.id === t.check)))
       for (const { result } of attempts.flatMap(t => t.steps)) if (result.outcome === 'not sent') old.add(result.because)
     }
-    if (old.size) lines.push(['Old build', [...old]])
+    if (old.size) lines.push(['Old build', [...old], 'value'])
     if (item.picture) lines.push(['Picture', `runs/${run.id}/${item.picture}`])
     for (const r of trial?.pair?.values() ?? [reading]) {
       for (const name of r?.kept ?? []) {

@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import type { Expected } from '@vostride/protocol/cases'
 import { parseRun, type Progress, type Run, type Violation } from '@vostride/protocol/facts'
+import { bugs } from './extensions/bugs.ts'
 import { exitCode, progress, render } from './report.ts'
 
 const hash = 'a'.repeat(64)
@@ -410,6 +411,46 @@ test('the old value distinguishes a numeric result from a retry returning text',
     if (reading.state === 'read') reading.value = reading.id === 'r2' ? '"3"' : '3'
   }
   expect(facts(run)).toContain('Expected   3\n        Found      "3"\n')
+})
+
+test('the terminal and Markdown show special spaces in exact readings and repair comparisons', () => {
+  const wanted = 'Mix 2 500\u00a0g of crème 🧑‍🍳'
+  const found = 'Mix 2\u202f500 g of crè\u200bme 🧑‍🍳'
+  const { run, item } = reply({ equals: wanted }, wanted, found, '/label')
+  item.missing = []
+  run.id = '8'
+  run.earlier = 'runs/7'
+  item.previous = { run: '7', answer: 'broken', actual: 'Mix 2\\u202f500 g' }
+  const saved = parseRun(JSON.stringify(run))
+  for (const text of [render(saved), bugs(saved).found[0]!.bug.text]) {
+    expect(text).toMatch(/Expected +"Mix 2 500\\u00a0g of crème 🧑‍🍳"/u)
+    expect(text).toMatch(/Found +"Mix 2\\u202f500 g of crè\\u200bme 🧑‍🍳"/u)
+    expect(text).toMatch(/Old build +"Mix 2 500\\u00a0g of crème 🧑‍🍳"/u)
+    expect(text).toContain('In run 7 it was "Mix 2\\\\u202f500 g", now "Mix 2\\u202f500 g of crè\\u200bme 🧑‍🍳"')
+  }
+})
+
+test('missing and extra API rows distinguish a no-break space from a literal escape', () => {
+  const missing = { herb: 'Lemon\u00a0balm' }
+  const extra = { herb: 'Lemon\\u00a0balm\u200b' }
+  const { run, item } = reply({ equals: [missing] }, [missing], [extra])
+  item.missing = [missing]
+  item.tooMuch = [extra]
+  const saved = parseRun(JSON.stringify(run))
+  for (const text of [render(saved), bugs(saved).found[0]!.bug.text]) {
+    expect(text).toMatch(/Missing +\{"herb":"Lemon\\u00a0balm"\}\n *Extra +\{"herb":"Lemon\\\\u00a0balm\\u200b"\}/)
+  }
+})
+
+test('a special space in a file path or a quoted request stays copyable', () => {
+  const run = packing()
+  run.request = 'Pack every\u00a0seed.'
+  run.expectations[0]!.sources = [{ from: 'request', words: run.request }]
+  const saved = parseRun(JSON.stringify(run).replaceAll('packing.csv', 'seed\u00a0list.csv'))
+  const text = render(saved)
+  expect(text).toContain('runs/7/files/t1/seed\u00a0list.csv')
+  expect(text).toContain('“Pack every\u00a0seed.” (request)')
+  expect(text).not.toContain('Request “')
 })
 
 test.each([undefined, '/packets'])('an API list shows counts and only the differing rows (pointer %s)', pointer => {

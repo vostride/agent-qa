@@ -1,7 +1,7 @@
 import { styleText } from 'node:util'
 import type { Answer, Stop } from '@vostride/protocol/base'
 import type { Case, Gap, Progress, Run } from '@vostride/protocol/facts'
-import { literal } from './plain.ts'
+import { literal, visibleSpaces } from './plain.ts'
 import { evidence, type Detail } from './report/evidence.ts'
 
 const colours = {
@@ -52,8 +52,8 @@ const split = (text: string) => text.split(/\r?\n/)
 function print(entries: Entry[], width: number) {
   return entries.flatMap(({ answer, label, title, lines }) => [
     coloured(answer, label) + ' '.repeat(width - label.length) + literal(title),
-    ...lines.flatMap(([name, text]) => [text].flat().flatMap(split).map((line, i) =>
-      ' '.repeat(width) + (name ? (i ? '' : name).padEnd(11) : '') + literal(line))),
+    ...lines.flatMap(([name, text, kind]) => [text].flat().flatMap(split).map((line, i) =>
+      ' '.repeat(width) + (name ? (i ? '' : name).padEnd(11) : '') + literal(kind === 'value' ? visibleSpaces(line) : line))),
   ])
 }
 
