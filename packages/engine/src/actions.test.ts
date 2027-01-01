@@ -438,13 +438,15 @@ test.each([1, 2])('a list redrawn on pointer move %i downloads just the selected
   expect(requests).toEqual(['/willow'])
 })
 
-test.each(['remove', 'archive'])('a redraw while an icon fades in keeps its original destination (%s)', async destination => {
+test.each([
+  'transition: visibility 0s .2s', 'transition: visibility .2s', '',
+].flatMap(style => ['remove', 'archive'].map(destination => ({ style, destination }))))('a redraw while the pointer shows an icon keeps its original destination ($destination, $style)', async ({ style, destination }) => {
   const requests: string[] = []
   await using app = await site((path, response) => {
     if (path !== '/') requests.push(path)
     response.end(`<style>
         .edit { visibility: hidden }
-        li:hover .edit { visibility: visible; transition: visibility 0s .2s }
+        li:hover .edit { visibility: visible; ${style} }
       </style>
       <ul><li><a href="/birch">Open</a> <a class="edit" href="/remove"><svg width="16" height="16"></svg></a></li></ul>
       <script>
@@ -456,6 +458,29 @@ test.each(['remove', 'archive'])('a redraw while an icon fades in keeps its orig
   })
   await using client = await person(browser, app.settings)
   await client.open('/')
+  const { result } = await act(client, { as, do: 'click', role: 'link', name: 'Open' })
+  expect(requests).toEqual(destination === 'remove' ? ['/birch'] : [])
+  expect(result.outcome).toBe(destination === 'remove' ? 'done' : 'not sent')
+})
+
+test.each(['remove', 'archive'])('the pointer can reach a replacement before it is found, and its icon still counts (%s)', async destination => {
+  const requests: string[] = []
+  await using app = await site((path, response) => {
+    if (path !== '/') requests.push(path)
+    response.end(`<style>.edit { visibility: hidden } li:hover .edit { visibility: visible }</style>
+      <ul><li><a href="/birch">Open</a> <a class="edit" href="/remove"><svg width="16" height="16"></svg></a></li></ul>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const page = await pageFor(client)
+  const link = await page.getByRole('link', { name: 'Open' }).elementHandle()
+  // The list is written again after the first look at the row and before the pointer moves.
+  using spy = vi.spyOn(Object.getPrototypeOf(link), 'isEnabled')
+  spy.mockImplementationOnce(async () => {
+    await page.locator('ul').evaluate((list, path) => { list.innerHTML = list.innerHTML.replace('/remove', path) }, '/' + destination)
+    await page.getByRole('link', { name: 'Open' }).hover()
+    return true
+  })
   const { result } = await act(client, { as, do: 'click', role: 'link', name: 'Open' })
   expect(requests).toEqual(destination === 'remove' ? ['/birch'] : [])
   expect(result.outcome).toBe(destination === 'remove' ? 'done' : 'not sent')

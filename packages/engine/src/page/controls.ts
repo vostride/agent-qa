@@ -37,7 +37,7 @@ export function interceptInput() {
 // Even on a pinned element, the last pointer move can change what row it acts on.
 // Compare it from before the final reading until the first actual input reaches the page.
 export function guardBinding(element: Element, { coveredBy, previous }: {
-  coveredBy: ReturnType<typeof obstruction>, previous?: { original?: string }
+  coveredBy: ReturnType<typeof obstruction>, previous?: { original?: string, pointed: boolean }
 }) {
   const root = element.getRootNode() as Document | ShadowRoot
   const roots = new Set([document, root])
@@ -97,11 +97,10 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
   }
 
   // Under the pointer an icon or a hint can fade in. Read the row as it looks once that is over.
-  function binding(before?: string) {
+  function binding() {
     const fades = [...roots].flatMap(node => node.getAnimations() as CSSTransition[])
       .filter(fade => ['display', 'visibility'].includes(fade.transitionProperty))
       .map(fade => ({ fade, time: fade.currentTime }))
-    if (before && (!fades.length || describe() !== before)) return before
     for (const { fade } of fades) fade.currentTime = fade.effect!.getComputedTiming().endTime!
     const description = describe()
     for (const { fade, time } of fades) fade.currentTime = time
@@ -116,6 +115,9 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
   // Keep the first description in the page. A replacement can look identical in the
   // accessibility tree but submit to a different address or carry different values.
   let original = previous?.original ?? (element.isConnected ? binding() : undefined)
+  // The pointer alone can show an icon in the row. Was it there when we described the row?
+  let pointed = previous?.original ? previous.pointed : element.matches(':hover')
+  let unchanged = !previous?.original || matches()
   let page: string | undefined
   let fields: ReturnType<typeof fieldValues>
   let written = false
@@ -165,14 +167,19 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
     // Clear a harmless refresh before :active changes the appearance of a pressed button.
     stale()
   }
-  // The app can redraw the row on entry. Account for a hover fade only
-  // when the row still matches at the start of the transition.
-  function hover() {
-    if (!page && element.matches(':hover')) original = binding(original)
+  function matches() {
+    return element.isConnected && binding() === original
+  }
+  // The app can redraw the row on entry. If the row was unchanged until then,
+  // what differs before the app hears of the pointer is only the pointer's effect.
+  function enter() {
+    if (page || pointed || !unchanged || !element.matches(':hover')) return
+    original = binding()
+    pointed = true
   }
   function guard(event: Event) {
     if (!event.isTrusted) return
-    if (event.type === 'pointerover') return hover()
+    if (event.type === 'pointerover') return enter()
     if (!page) return
     if (!stale()) {
       used = true
@@ -184,12 +191,11 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
   }
   function watch() {
     if (!element.isConnected) return block('detached')
-    // The pointer may already be on a replacement when we find it.
-    if (previous?.original) hover()
     // Compare later writes to the row as it looks under the pointer.
     const current = binding()
     if (previous?.original && current !== original) return block('changed')
     original = current
+    pointed = true
     fields = fieldValues()
     page = location.href
     for (const node of roots) watcher.observe(node, { childList: true, subtree: true, characterData: true, attributes: true })
@@ -199,7 +205,10 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
   set(globalThis, key, guard)
   return {
     watch, stale, stop, stopped: promise,
-    get original() { return original }, get blocked() { return blocked }, get used() { return used },
+    compare() { unchanged = matches() },
+    // The pointer reached a replacement before we did, so its effect and a change look alike.
+    get unclear() { return !pointed && !unchanged && element.matches(':hover') },
+    get original() { return original }, get pointed() { return pointed }, get blocked() { return blocked }, get used() { return used },
   }
 }
 

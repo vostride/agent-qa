@@ -12,7 +12,7 @@ type Action = Extract<Step, { role: string }>
 type Role = Parameters<Page['getByRole']>[0]
 type ElementRef = ElementHandle<Element>
 export type Guard = JSHandle<ReturnType<typeof guardBinding>>
-export type Previous = JSHandle<{ original?: string }>
+export type Previous = JSHandle<{ original?: string, pointed: boolean }>
 export const controlTimeout = 5000
 export const controlChanged = { because: 'The control or its record changed before the action.' }
 
@@ -145,6 +145,10 @@ export async function control(person: Person, tab: string | undefined, before: L
       // Navigation already removed the listener.
     }
   })
+  if (await guard.evaluate(state => state.unclear)) {
+    await page.mouse.move(-1, -1)
+    await guard.evaluate(state => state.compare())
+  }
   // If the pointer is still on the replacement, moving it again can cause another refresh.
   if (!previous || !await element.evaluate(node => node.matches(':hover'))) {
     const problem = await reachable(element, cover, signal, false)
