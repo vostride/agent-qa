@@ -1,9 +1,10 @@
 import { join } from 'node:path'
 import type { decide } from '@vostride/answers/verdict'
 import type { Recording } from '@vostride/protocol/cases'
-import { crashAccepted, crashCheck, crashed, reproduceCrash, titleOf } from '@vostride/protocol/crashes'
+import { crashAccepted, crashCheck, crashed, titleOf } from '@vostride/protocol/crashes'
 import { acceptedValues, failingBuild, type Case, type Run, type SavedExpectation, type Snapshot } from '@vostride/protocol/facts'
-import type { Brief } from '@vostride/protocol/session'
+import { reproduceFailure } from '@vostride/protocol/occasional'
+import type { Brief, Remaining } from '@vostride/protocol/session'
 import { simultaneous } from '@vostride/protocol/timing'
 import { CannotBegin } from './cannot-begin.ts'
 import { interruption } from './clock.ts'
@@ -60,7 +61,7 @@ const sometimes = (crash: Previous) => crash.failed! < crash.tried!
 
 function openCrash(recording: Recording, crash: Previous, failing: ReadonlyMap<string, Snapshot>): Case {
   const [why, remedy] = sometimes(crash)
-    ? ['One good replay does not show that this is gone.', reproduceCrash(crash, recording)]
+    ? ['One good replay does not show that this is gone.', reproduceFailure(crash, recording)]
     : ['No complete replay has shown that this is gone.', 'Repeat the verification.']
   return {
     expectation: recording.expectation, previous: crash, failing: crash.failing ? failing.get(crash.failing) : undefined, restsOn: [],
@@ -134,7 +135,7 @@ export async function restore(run: Store, signal: AbortSignal) {
   }
   return {
     registry, saved, pending, earlier, failing, builds,
-    previousFor: (recording: Recording) => previousFor(recording, history, saved.recordings),
+    previousFor: (recording: Recording) => previousFor(recording, history, saved.recordings, saved.validations),
   }
 }
 
@@ -142,6 +143,7 @@ export async function restore(run: Store, signal: AbortSignal) {
 // says what holds on the new build, also where a better check has replaced a wrong one.
 export async function brief(
   { registry, saved, earlier }: Restored, { cases, gaps, questions }: Pick<ReturnType<typeof decide>, 'cases' | 'gaps' | 'questions'>,
+  remaining?: Remaining,
 ): Promise<Brief | undefined> {
   if (!earlier) return
   const related = new Set<string>()
@@ -149,9 +151,10 @@ export async function brief(
   const untried: string[] = []
   const settled = new Set([...saved.accepted ?? [], ...saved.exclusions ?? []].map(item => item.expectation))
   const open = new Set(gaps.map(g => g.expectation))
+  const offered = new Set(remaining?.promises.map(p => p.id))
   const failed = new Set([...questions, ...cases.filter(c => c.answer === 'broken')].map(item => item.expectation))
   for (const e of saved.expectations) {
-    const subject = [e.as, e.surface, e.setup, e.action, e.says].filter(Boolean).join(' · ')
+    const subject = e.writtenBy === 'hand' ? e.says : [e.as, e.surface, e.setup, e.action, e.says].filter(Boolean).join(' · ')
     for (const item of earlier.cases) {
       if (item.expectation !== e.id || (item.answer !== 'broken' && !item.failing)) continue
       const check = item.check ?? crashCheck(earlier, item)
@@ -163,8 +166,8 @@ export async function brief(
       related.add(`${item.title ?? recording?.ifBroken ?? e.says}${roles}. Vary the starting state, person and route for ${subject}`)
     }
     const answers = saved.cases.filter(c => c.expectation === e.id).map(c => c.answer)
-    // The search also gets what a session left open, with its checks. A promise from the input has only its words.
-    if (open.has(e.id) ? !e.as : !answers.length && !settled.has(e.id)) untried.push(subject)
+    // The search gets what it can go on with in remaining, with its checks. Anything else from the input has only its words.
+    if (open.has(e.id) ? !offered.has(e.id) : !answers.length && !settled.has(e.id)) untried.push(subject)
     else if (answers.includes('works') && !open.has(e.id) && !failed.has(e.id)) working.push(subject)
   }
   return { related: [...related], working, untried, diff: await registry.diff({ since: 'previous' }) }

@@ -596,7 +596,7 @@ test.each([
   expect(run.oldBugs).toHaveLength(Number(old))
 
   // What an earlier run has confirmed has to be played again, and so has a crash or what failed only once there.
-  for (const previous of [{ run: '7', answer: 'broken' }, { ...previousCrash, answer: 'could not check', failed: 1, tried: 3 }, oneFailure] as const) {
+  for (const previous of [{ run: '7', answer: 'broken' }, { ...previousCrash, answer: 'could not check', failed: 1, tried: 3 }, unconfirmed] as const) {
     f.cases[0] = { ...faulty, previous }
     expect(decide(f).gaps).toMatchObject([{ expectation: 'label', reason: 'does not fit' }])
   }
@@ -869,6 +869,40 @@ test('a later exclusion cannot remove a reproduced bug', () => {
   expect(decide(f).answer).toBe('broken')
 })
 
+test('an exclusion cannot withdraw what an earlier run has seen, even if it came only now and then', () => {
+  const f = checked('works', { basis: 'existing', writtenBy: 'session' })
+  f.exclusions = [{ expectation: 'label', says: label, sources: [source], reason: 'No printer available.' }]
+  expect(decide(f).gaps).toMatchObject([{ reason: 'no promises' }])
+  f.cases[0] = {
+    ...subject, answer: 'could not check', reason: 'never failed', details: 'The label had its date on the failing build too.',
+    restsOn: ['read-date1'], failed: 0, tried: 1, next: [{ ask: 'another recording' }], previous: unconfirmed,
+  }
+  expect(decide(f)).toMatchObject({ answer: 'could not check', gaps: [{ expectation: 'label', reason: 'never failed' }] })
+})
+
+test.each([['hand', 'could not check'], ['session', 'works']] as const)('a better case in place of one by %s that cannot be played', (writtenBy, answer) => {
+  const f = checked('works', { writtenBy })
+  f.cases[0] = {
+    ...subject, answer: 'could not check', reason: 'does not fit', details: 'The field already has that value.', restsOn: [],
+    next: [{ ask: 'another recording' }],
+  }
+  add(f, 'works', {}, 'revised')
+  f.expectations.pop()
+  f.recordings[1]!.checks[0]!.replaces = 'date'
+  f.replacements = [{ ...subject, check: 'revised', answer: 'whole', why: 'It reads the printed copy.' }]
+  expect(saved(f)).toMatchObject({ answer, cases: answer === 'works' ? [{ check: 'revised' }] : [{ check: 'date' }, { check: 'revised' }] })
+})
+
+test('what a better case adds to a promise written by hand counts only after a second reader', () => {
+  const f = checked()
+  const look = add(f, 'broken', {}, 'revised')()
+  f.expectations.pop()
+  f.recordings[1]!.checks.push({ id: 'printed', reading: 'day', equals: 'Tuesday', replaces: 'date' })
+  expect(decide(f)).toMatchObject({ answer: 'could not check', progress: [{ count: 1 }, { kind: 'checking', title }] })
+  f.validations = [look]
+  expect(decide(f)).toMatchObject({ answer: 'broken', cases: [{ answer: 'works' }, { check: 'revised', answer: 'broken' }] })
+})
+
 test('the final reader needs evidence for the remaining promise after an earlier bug is accepted', () => {
   const f = checked('broken', { writtenBy: 'session' })
   f.cases[0]!.previous = { answer: 'broken', run: '7' }
@@ -940,6 +974,7 @@ test('a new failure after a crash needs the requested second look even on the sa
 })
 
 const oneFailure = { run: '7', answer: 'could not check', failed: 1, tried: 5, actual: null, failing: 'd'.repeat(64) } as const
+const unconfirmed = { ...oneFailure, unconfirmed: true } as const
 
 test('a confirmed failure still counts after a partial fix failed only once in five', () => {
   const f = checked('broken', { writtenBy: 'session', basis: 'existing' })
@@ -968,7 +1003,7 @@ test.each([false, true])('a shared crash cannot settle an intermittent date chec
     }
   }
   f.coverage!.covered = [{ expectation: 'label', restsOn: ['read-after2'] }]
-  const prior = established ? { ...oneFailure, established: true as const } : oneFailure
+  const prior = established ? { ...oneFailure, established: true as const } : unconfirmed
   const previous = new Map([[subject.check, prior]])
   f.cases = assess({ expectation: f.expectations[0]!, recording: f.recordings[0]!, previous }, { ...f, builds }).cases
   expect(saved(f)).toMatchObject({
@@ -981,8 +1016,8 @@ test.each([false, true])('a shared crash cannot settle an intermittent date chec
 test.each([
   ['a crash', 'hand', previousCrash],
   ['a crash', 'session', previousCrash],
-  ['one failure in five', 'hand', oneFailure],
-  ['one failure in five', 'session', oneFailure],
+  ['one failure in five', 'hand', unconfirmed],
+  ['one failure in five', 'session', unconfirmed],
 ] as const)('after %s a %s check can reveal an old defect', (_history, writtenBy, prior) => {
   const f = empty()
   const validate = add(f, 'broken', { writtenBy, basis: 'existing' })

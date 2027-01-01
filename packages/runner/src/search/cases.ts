@@ -63,13 +63,14 @@ export function caseAssessor({ restored, setup, announce, secondLooks, compareRe
   }
 
   // Everything that the visit did becomes a case of its own, and the shorter recording stays as it was handed in.
-  async function wholeVisit(recording: Recording) {
+  // Where somebody wrote the promise by hand, it still names the check that it goes on with, or it would count as theirs.
+  async function wholeVisit(recording: Recording, { writtenBy }: SavedExpectation) {
     const used = new Set(saved.recordings.flatMap(r => r.checks.map(c => c.id)))
     let number = 0
     const checks = recording.checks.map(({ replaces, ...check }) => {
       let id = 'c' + ++number
       while (used.has(id)) id = 'c' + ++number
-      return { ...check, id }
+      return { ...check, id, ...(writtenBy === 'hand' && replaces && { replaces }) }
     })
     const visit = { ...recording, checks } as Recording
     saved.recordings.push(visit)
@@ -121,7 +122,7 @@ export function caseAssessor({ restored, setup, announce, secondLooks, compareRe
     let cases = known ?? await test(input)
     let visit: Recording | undefined
     if (seen && cases.some(c => asks(c, 'full recording'))) {
-      visit = await wholeVisit(seen.recording)
+      visit = await wholeVisit(seen.recording, expectation)
       const whole = await test(input, visit)
       cases = [...await test({ ...input, seen: undefined }), ...whole]
     }

@@ -213,11 +213,11 @@ export async function acceptPromises(registry: Sources, list: ProposalList, prio
   for (const input of list.entries) {
     const entry: Expectation & Partial<Proposal> = list.writtenBy === 'hand' ? Expectation.parse(input) : Proposal.parse(input)
     if (ids.has(entry.id)) throw new Error(`Duplicate expectation “${entry.id}”. Give each entry a different ID.`)
-    const existing = list.writtenBy === 'hand'
-      ? expectations.findIndex(e => e.id === list.repeated?.get(entry.id))
-      : expectations.findIndex(e => e.as === entry.as && e.surface === entry.surface &&
-          e.setup === entry.setup && e.action === entry.action && e.says === entry.says)
-    const earlier = expectations[existing]
+    const matches = expectations.filter(e => list.writtenBy === 'hand'
+      ? e.id === list.repeated?.get(entry.id)
+      : e.as === entry.as && e.surface === entry.surface && e.setup === entry.setup && e.action === entry.action && e.says === entry.says)
+    // Masking can make two handwritten cases read alike. Use the offered ID only to distinguish matching entries.
+    const earlier = matches.find(e => e.id === entry.id) ?? matches[0]
     // A repeated case may still cite a page observed several runs ago.
     const supplied = earlier && list.writtenBy === 'hand'
       ? entry.sources.filter(s => !earlier.sources.some(({ run, ...original }) => isDeepStrictEqual(s, original)))
@@ -226,7 +226,7 @@ export async function acceptPromises(registry: Sources, list: ProposalList, prio
     if (earlier) {
       const basis = checked.basis === 'current' || earlier.basis === 'idea' ? checked.basis : earlier.basis
       const evidence = new Map([...earlier.sources, ...checked.sources].map(s => [JSON.stringify(s), s]))
-      expectations[existing] = { ...entry, ...earlier, basis, sources: evidence.values().toArray() }
+      expectations[expectations.indexOf(earlier)] = { ...entry, ...earlier, basis, sources: evidence.values().toArray() }
       ids.set(entry.id, earlier.id)
     } else {
       let id = 'e' + ++number

@@ -1,10 +1,11 @@
 import type { Asked, Recording } from '@vostride/protocol/cases'
-import { acceptedCrashes, crashCheck, crashTitle, failedStart, openCrashId, reproduces } from '@vostride/protocol/crashes'
-import { acceptedValues, knownFailure, originalCheck, ownFailure } from '@vostride/protocol/facts'
+import { acceptedCrashes, crashCheck, crashTitle, failedStart } from '@vostride/protocol/crashes'
+import { acceptedValues, byHand, explainedFailure, knownFailure, originalCheck, ownFailure } from '@vostride/protocol/facts'
 import type {
   Accessibility, Case, Gap, Progress, Reading, Run, SavedExpectation, Scan, SecondLook, Violation,
 } from '@vostride/protocol/facts'
 import { listFor, readingsFor, witnessedPairs } from '@vostride/protocol/measurements'
+import { occasional, openFailure, reproduces } from '@vostride/protocol/occasional'
 import { valueDecision } from '@vostride/protocol/references'
 import { missedTiming } from '@vostride/protocol/timing'
 import { backgroundRequests } from './attempts/trials.ts'
@@ -259,7 +260,7 @@ export function decide(facts: Facts): Verdict {
   const excluded = new Set(exclusions.map(x => x.expectation))
   const active = expectations.filter(e => {
     if (!excluded.has(e.id) || e.loss || (e.basis !== 'existing' && e.basis !== 'idea')) return true
-    return assessments.get(e.id)?.some(c => knownFailure(c.previous) || c.answer === 'broken' || hasCrash(c))
+    return assessments.get(e.id)?.some(c => knownFailure(c.previous) || occasional(c.previous) || c.answer === 'broken' || hasCrash(c))
   })
   const required = new Set(active.filter(e => !optional(e)).map(e => e.id))
   const gaps = facts.gaps.filter(g => !g.expectation || required.has(g.expectation))
@@ -283,7 +284,7 @@ export function decide(facts: Facts): Verdict {
   const confirmedLoss = new Set<string>()
   for (const e of active) {
     const results = (assessments.get(e.id) ?? []).toSorted((a, b) => order(a.check, b.check))
-    const checks = (recordings.get(e.id) ?? []).flatMap(r => r.checks.filter(c => !c.given).map(c => ({ ...c, title: r.ifBroken })))
+    const checks = (recordings.get(e.id) ?? []).flatMap(r => r.checks.filter(c => !c.given).map(c => ({ ...c, title: r.ifBroken, own: byHand(e, r) })))
     const byId = new Map(checks.map(c => [c.id, c]))
     // A title can recur on a different check in a later repair.
     const accepted = new Map(acceptedValues(facts).filter(a => a.expectation === e.id && byId.has(a.check) &&
@@ -355,24 +356,22 @@ export function decide(facts: Facts): Verdict {
         dismissed++
         continue
       }
-      const crash = openCrashId(item)
-      if (crash && complete.some(r => original(r.check!) === original(crash) && reproduces(r, item))) continue
-      // A different recording must reproduce the wrong value five times on the same build.
+      const open = openFailure(item)
+      // Nothing stands in for a case written by hand that can no longer be played.
+      const stays = check?.own && !item.tried
+      if (open && !stays && complete.some(r => original(r.check!) === original(open) && reproduces(r, item))) continue
+      // A case that never showed what came only sometimes says nothing about it, and neither does another bug.
+      // The crash beside a fresh failure has a case of its own, and a correction only goes on with the check that it corrects.
       const prior = item.previous
-      const once = prior?.answer === 'could not check' && prior.failed === 1 && prior.tried! > 1 &&
-        !prior.inherited && !prior.crash && prior.failing
-      const corrected = new Set(corrections.filter(c => {
-        if (!item.check || c.id === item.check || original(c.id) !== original(item.check)) return false
-        if (!once) return true
-        const retry = passed.get(c.id)!
-        return retry.control === 'on the failing build' && retry.previous?.failing === once &&
-          !retry.previous.crash && retry.previous.order === prior.order && retry.previous.failed! < retry.previous.tried!
-      }).map(c => c.id))
+      const unproven = occasional(prior) && !prior!.inherited && (open || !prior!.crash) &&
+        !(prior!.unconfirmed && explainedFailure(facts, item))
+      const corrected = new Set(corrections.filter(c => item.check && c.id !== item.check && original(c.id) === original(item.check) &&
+        (!unproven || reproduces(passed.get(c.id)!, item))).map(c => c.id))
       const opinion = review(item, facts, readings, corrected)
-      const settled = opinion.whole || (!once && !!item.check && !hasCrash(item) && confirmed.has(original(item.check)))
+      const settled = !stays && (opinion.whole || !unproven && !!item.check && !hasCrash(item) && confirmed.has(original(item.check)))
       if (item.answer === 'could not check') {
         const needsProof = item.failed || item.next?.some(n => 'ask' in n && n.ask !== 'another recording')
-        if (!crash && settled && !sameFailure && (!needsProof || opinion.explained)) continue
+        if (settled && !sameFailure && (!needsProof || opinion.explained)) continue
         if (!optional(e) || hasCrash(item)) add(item)
         else if (facts.stop && (item.reason === facts.stop || !facts.attempts.length)) omissions.add(e.says)
         continue
@@ -388,7 +387,7 @@ export function decide(facts: Facts): Verdict {
         continue
       }
 
-      const needsReview = !proof.crash && !sameFailure && (e.writtenBy === 'session' || e.basis === 'idea' || check?.replaces ||
+      const needsReview = !proof.crash && !sameFailure && (!check?.own || e.basis === 'idea' ||
         item.next?.some(n => 'ask' in n && n.ask === 'second look'))
       if (needsReview && !opinion.real) {
         const { announcement, explained, reason } = opinion
@@ -409,8 +408,11 @@ export function decide(facts: Facts): Verdict {
       const old = item.old || opinion.old
       if (old && e.basis !== 'current' && !sameFailure) {
         oldBugs.push({ ...finding, title, old })
-        if (proof.crash && item.previous?.failing && !item.previous.crash) {
-          add(unresolved(item, 'A crash on both builds interrupted the earlier check.',
+        const stillOpen = unproven && knownFailure(prior) && prior?.answer !== 'works'
+        if (prior?.failing && !prior.crash && (proof.crash || stillOpen)) {
+          const details = proof.crash ? 'A crash on both builds interrupted the earlier check.'
+            : 'The old bug on both builds does not show that the earlier failure is gone.'
+          add(unresolved({ ...finding, old }, details,
             'Repeat the check on the repair and use the saved failing build as a control.'))
         }
       } else add({ ...finding, title, old })

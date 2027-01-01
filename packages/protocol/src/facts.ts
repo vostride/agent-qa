@@ -199,8 +199,10 @@ const previous = z.strictObject({
   control: Control.optional(),
   // A separate crash that has not come back has no attempt to show which recording it belongs to.
   check: Id.optional(),
-  // This check had failed repeatedly before the latest build failed it only once, perhaps differently.
+  // This check had failed repeatedly before the latest build failed it only now and then, perhaps differently.
   established: z.literal(true).optional(),
+  // Nobody has confirmed this failure, or any other that this check had before.
+  unconfirmed: z.literal(true).optional(),
   // All of this belongs to the check that this one corrects.
   inherited: z.literal(true).optional(),
   // The versions that the failure was seen with. Another one can be blind to it.
@@ -318,17 +320,27 @@ export function citedFailure(run: Pick<Run, 'attempts'>, item: Case) {
   }
 }
 
-// A single failure among passes is not a verdict. A repair still needs
+// A second reader can find that the check was wrong and not the app.
+export function explainedFailure({ validations }: Pick<Run, 'validations'>, { expectation, check }: Pick<Case, 'expectation' | 'check'>) {
+  return !!validations?.some(v => v.word === 'explained' && v.expectation === expectation && v.check === check)
+}
+
+type Judged = Pick<Run, 'builds' | 'readings' | 'attempts' | 'recordings' | 'accepted' | 'expectations' | 'validations'>
+
+// A failure among passes is not a verdict until somebody confirms it. A repair still needs
 // the build that showed it to test whether the recording is reliable.
-export function failingBuild(run: Pick<Run, 'builds' | 'readings' | 'attempts' | 'recordings' | 'accepted'>, item: Case) {
-  if (item.answer === 'could not check' && item.failed === 1 && item.tried! > 1) {
+export function failingBuild(run: Judged, item: Case) {
+  if (item.answer !== 'could not check' || !item.failed) return item.failing
+  if (crashed(run, item)) {
     // A crash on both builds, even at different steps, interrupted the check without reproducing the
     // earlier wrong value.
-    const shared = crashed(run, item) && crashedBefore(run, item)
-    if (shared && item.failing && !item.previous?.crash) return item.failing
-    return run.builds.after
+    if (crashedBefore(run, item) && item.failing && !item.previous?.crash) return item.failing
+  } else if (explainedFailure(run, item) ||
+    (item.old && run.expectations.find(e => e.id === item.expectation)!.basis !== 'current')) {
+    // No repair has to show this again, and nothing else that only this check has claimed.
+    return knownFailure(item.previous) ? item.failing : undefined
   }
-  return item.failing
+  return item.failed < item.tried! ? run.builds.after : item.failing
 }
 
 // Carry the evidence forward with its build until a fresh failure replaces it.
@@ -337,7 +349,12 @@ export function retainedFailure(run: Pick<Run, 'builds'>, item: Case, build: Cas
 }
 
 export function knownFailure(previous: Case['previous']) {
-  return (previous?.answer === 'broken' || !!previous?.failing) && (previous.failed !== 1 || !!previous.established)
+  return (previous?.answer === 'broken' || !!previous?.failing) && !previous.unconfirmed
+}
+
+// Only a session proposes a replacement. Any other case of a promise written by hand is that person's own.
+export function byHand({ writtenBy }: SavedExpectation, recording?: Recording) {
+  return writtenBy === 'hand' && !recording?.checks.some(c => c.replaces)
 }
 
 // A correction goes on with the failure that it corrects, but that isn't a failure of its own.
@@ -382,7 +399,7 @@ export function casesByCheck(run: Run, accepted = run.accepted) {
   }
   // Once a crash has a case of its own, the check that it had stood in for lets go of it.
   for (const [check, item] of checks) {
-    if (!item.failed && crashes.has(crashIdOf(run, item, check) ?? '')) checks.delete(check)
+    if (crashes.has(crashIdOf(run, item, check) ?? '')) checks.delete(check)
   }
   const listed = new Set(checks.keys())
   // Drop only the accepted crash, whether it had its own case or stood in for a check.

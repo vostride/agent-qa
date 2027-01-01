@@ -3,9 +3,10 @@ import type { Attempt, Build, Stop } from './base.ts'
 import {
   checksIn, effectId, ofExtension, onPage, readingKey, readingKeys, readingStep, Recording, stepsIn, type Check, type Step, when,
 } from './cases.ts'
-import { crashCheck, crashed, intermittentCrash, matchesCrash, titleOf } from './crashes.ts'
+import { crashCheck, crashed, matchesCrash, titleOf } from './crashes.ts'
 import type { Case, Reading, Run, SavedSource, Scan, Trace } from './facts.ts'
 import { readingsFor, witnessedPairs } from './measurements.ts'
+import { intermittentCrash } from './occasional.ts'
 import { samePage, scans } from './scans.ts'
 import {
   bothOrders, controlCount, missedTiming, needsOrder, omittedStep, releaseOrder, simultaneous, timingProblem, traceProblem, twoPeople,
@@ -643,7 +644,7 @@ export function checkReferences(run: Run, ctx: z.RefinementCtx, earlier?: Run) {
     if (complete && !foundControl) fail([...path, 'control'], 'Missing evidence of this control')
     if (answer === 'works' && item.control === 'on the failing build' && recording) {
       const required = controlCount(recording.steps, previous)
-      if ((fixedCrash || simultaneous(recording.steps)) && required > 1 && reproduced !== required) {
+      if (required > 1 && reproduced !== required) {
         fail([...path, 'control'], required === 2 ? 'Expected two controls showing the saved failure' : 'Expected five controls showing the saved failure')
       }
     }

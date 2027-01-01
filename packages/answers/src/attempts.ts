@@ -1,6 +1,6 @@
 import { onPage, readingKeys, type Check, type Recording, when } from '@vostride/protocol/cases'
-import { intermittentCrash } from '@vostride/protocol/crashes'
-import { knownFailure, type Case, type Next, type SavedExpectation } from '@vostride/protocol/facts'
+import { byHand, knownFailure, type Case, type Next, type SavedExpectation } from '@vostride/protocol/facts'
+import { intermittentCrash } from '@vostride/protocol/occasional'
 import { bothOrders, needsOrder, releaseOrder, simultaneous } from '@vostride/protocol/timing'
 import { controlFor, retry, type Pending } from './attempts/controls.ts'
 import { dependsOnOrder, nextTrial, paired, retryMisses } from './attempts/rounds.ts'
@@ -219,7 +219,7 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
     const known = knownFailure(previous) && !previous?.crash && !check.replaces && !crash &&
       (!!previous?.confirmation || !dependent && !previous?.established) &&
       matchesPrevious(check, previous, failures.map(t => t.readings.get(check.id)!))
-    const review = !known && (dependent || !crash && (expectation.writtenBy === 'session' || expectation.basis === 'idea' || !!check.replaces))
+    const review = !known && (dependent || !crash && (!byHand(expectation, recording) || expectation.basis === 'idea'))
     if (pairs.length && !facts.stop) {
       return pending(unsettled(failed ? 'The failure needs another comparison.' : 'The comparison is unfinished.', pairs))
     }
@@ -271,7 +271,8 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
       ), [discrepancy.id, ...restsOn])
     }
     if (previous?.control || (hasFailure && !previous?.failing)) return { ...source, answer: 'works' }
-    if (!together && intermittentCrash(previous) && !matchedTrials) {
+    // The old build can have had the same crash all along.
+    if (!together && intermittentCrash(previous) && !matchedTrials && !data.before.some(t => t.crash)) {
       return pending(unsettled('The case still needs matched attempts on both builds.', []))
     }
     const control = controlFor(recording, controls, check, previous)

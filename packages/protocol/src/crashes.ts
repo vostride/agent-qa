@@ -1,6 +1,4 @@
-import { crashId, type Recording } from './cases.ts'
 import type { Case, Failure, Run, Snapshot, Trace } from './facts.ts'
-import { controlCount } from './timing.ts'
 import { withoutTime } from './worker.ts'
 
 // The titles in decisions must match the ones derived from the failures in the report.
@@ -80,31 +78,6 @@ export function crashAccepted(run: Pick<Run, 'readings' | 'attempts' | 'accepted
 export function crashedBefore(run: Pick<Run, 'readings' | 'attempts'>, item: Case) {
   const title = savedCrashTitle(run, item)
   return item.old || item.before?.some(id => isCrash(run, id) && titleOf(run, id) === title)
-}
-
-export function intermittentCrash(previous: Case['previous']) {
-  return previous?.crash && previous.failing && previous.failed && previous.failed < previous.tried! ? previous.crashTitle : undefined
-}
-
-export function reproduceCrash(previous: Case['previous'], recording?: Recording) {
-  if (!previous?.crashTitle) return 'Record all the conditions needed to reproduce it.'
-  const count = recording && controlCount(recording.steps, { ...previous, inherited: true }) === 2
-    ? 'twice in up to five tries' : 'five times'
-  return `Record a case that reproduces “${previous.crashTitle}” ${count} on the failing build.`
-}
-
-// Whether this control reproduced the crash that another case leaves open.
-export function reproduces({ control, previous }: Case, open: Case) {
-  const title = intermittentCrash(previous)
-  return control === 'on the failing build' && !!title && title === open.previous?.crashTitle &&
-    previous!.failing === open.previous.failing && previous!.order === open.previous.order
-}
-
-// A repair can still need a reproducer of an earlier crash. It cannot replace a failure it has just observed.
-export function openCrashId(item: Case) {
-  if (item.answer !== 'could not check' || item.failed || !intermittentCrash(item.previous)) return
-  if (item.next?.some(n => 'ask' in n && n.ask !== 'another recording')) return
-  return item.check ?? (item.previous?.check && crashId(item.previous.check, item.previous.crashTitle!))
 }
 
 export function matchesCrash(trace: Trace, id: string, title: string) {

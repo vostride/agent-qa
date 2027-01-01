@@ -1,9 +1,8 @@
 import { uncompared } from '@vostride/answers/accessibility'
 import type { decide } from '@vostride/answers/verdict'
-import { openCrashId, reproduceCrash } from '@vostride/protocol/crashes'
 import { acceptedValues, type Case, type Coverage, type Gap, type Replacement, type SavedExpectation } from '@vostride/protocol/facts'
 import type { Brief, Job, Remaining, SessionResult, ToolCall, ToolResult } from '@vostride/protocol/session'
-import type { Recording, Source } from '@vostride/protocol/cases'
+import type { Recording } from '@vostride/protocol/cases'
 import { openAttempt } from './attempt.ts'
 import { secondsLeft, type Clock } from './clock.ts'
 import { limit } from './limit.ts'
@@ -11,6 +10,7 @@ import { brief, type Restored } from './repairs.ts'
 import type { replay } from './replay.ts'
 import { caseAssessor, doubtful } from './search/cases.ts'
 import { sessionJobs, type Doubt, type Visit } from './search/jobs.ts'
+import { remainingWork } from './search/remaining.ts'
 import { checkedVisit, type InterruptedVisit } from './search/visits.ts'
 import { startSession } from './session.ts'
 import { cited, words } from './sources.ts'
@@ -148,27 +148,8 @@ export async function search({ restored, setup, clock, announce }: Options) {
     saved.gaps = saved.gaps.filter(g => !inherited.has(g) || g.expectation !== id)
   }
 
-  // What nobody has settled yet, in the words that it was saved with.
-  function left({ cases, gaps }: ReturnType<typeof decide>): Remaining | undefined {
-    const unable = new Set(stated().map(g => g.expectation))
-    const open = new Set(gaps.map(g => g.expectation)).difference(unable)
-    const promises: Remaining['promises'] = []
-    for (const { id, says, as, surface, setup, action, loss } of saved.expectations) {
-      if (!open.has(id) || !as || !surface || setup === undefined || !action) continue
-      const checks = cases.flatMap(c => {
-        if (c.expectation !== id || c.answer !== 'could not check') return []
-        const crash = openCrashId(c)
-        if (crash) {
-          const recording = saved.recordings.find(r => r.checks.some(rule => rule.id === (c.check ?? c.previous?.check)))
-          return [{ id: crash, because: reproduceCrash(c.previous, recording) }]
-        }
-        return c.check ? [{ id: c.check, because: c.details }] : []
-      })
-      promises.push({ version: 1, id, says, as, surface, setup, action, loss, sources: [], checks })
-    }
-    const missed = saved.coverage?.gaps.map(({ run, ...source }): Source => source) ?? []
-    if (promises.length || missed.length) return { promises, missed, because: saved.coverage?.because }
-  }
+  const left = (verdict: ReturnType<typeof decide>) =>
+    remainingWork(verdict, { saved, environment: run.asked.recipe.environment, stated: stated() })
 
   async function discover(part: { brief?: Brief, remaining?: Remaining }) {
     const seconds = Math.floor(Math.min(limits.search - searched, secondsLeft(clock) - limits.lastLook))
@@ -239,7 +220,8 @@ export async function search({ restored, setup, clock, announce }: Options) {
     await secondLooks(doubts(), signal)
     const replayed = await announce()
 
-    const whole = earlier ? { brief: await brief(restored, replayed), remaining: left(replayed) } : {}
+    const remaining = earlier && left(replayed)
+    const whole = earlier ? { brief: await brief(restored, replayed, remaining), remaining } : {}
     let { finished, listed } = await discover(whole)
     if (!finished && !noModel) {
       const remaining = listed ? left(await announce()) : undefined

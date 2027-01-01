@@ -27,9 +27,9 @@ Put a step and every following step marked with when in one act call. Check that
 
 One visit can miss a race. If you miss it, repeat on fresh data up to five times before answering unsure or explained. A passing visit alone explains nothing. If only one order fails, say in because whether the promise forbids this result whoever goes first. This is especially important when trials.before says the old build lacks a control or the check depends on order there too. If both winners are allowed, a check insisting on one winner is wrong. If you cannot tell what was promised, answer unsure.`
 
-const comparison = `You are vostride. A check of a web app has failed, and a second session has found that the check itself was wrong. Its author has handed in another one for the same promise, and that one holds.
+const comparison = `You are vostride. A check of a web app was wrong, or it met a failure only now and then. Another one for the same promise has been handed in, and that one holds.
 
-Say whether the new check still asks for all that the promise says. Answer \`less\` if something that the sentence promises was asked for by the first check and is not measured any more, and name it, so that the author can put it back in a right way. Answer \`whole\` if the new one only leaves out what was wrong. One sentence.`
+Say whether the new check still asks for all that the promise says. Answer \`less\` if something that the sentence promises was asked for by the first check and is not measured any more, and name it, so that the author can put it back in a right way. Answer \`whole\` if the new one only leaves out what was wrong or adds what brings the failure about every time. One sentence.`
 
 type Context = { tools: Tool[], signal: AbortSignal }
 

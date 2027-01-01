@@ -272,7 +272,7 @@ For `mail mails` and `mail links`, add `"with": { "to": "robin@example.org" }`. 
 
 Set `earlier` to the previous run folder relative to the input file, keep the original `before`, put the fixed build in `after` and describe the fix in `message`. Leave out `request` to keep the original. All earlier cases run first, without Claude. Then Claude tries what the earlier run left open and looks for related cases that the fix may have missed.
 
-One passing replay leaves an occasional crash open. Claude then looks for a case that meets the same crash in five fresh attempts on the saved failing build and passes on the repair. A second reader checks that it still tests the whole promise. If a case ended in different errors, vostride tries the repair five times.
+If a check failed only sometimes, one passing replay leaves it open. Claude then looks for a case that meets the same crash or wrong value in five fresh attempts on the saved failing build and passes on the repair. A second reader checks that it still tests the whole promise. A case of your own stays as it is and runs again with every fix. If a case ended in different errors, vostride tries the repair five times.
 
 For simultaneous actions, the repair must pass five times. With two people, vostride alternates who goes first. If the check failed only sometimes, the saved failing build must show that failure twice in up to five tries, in the order that exposed it. This also applies to crashes. If the app stopped before that order was known, vostride alternates here too. A different recording for a failure seen only once must still reproduce it five times.
 

@@ -591,16 +591,16 @@ test('an interrupted write leaves its complete trace and no second write, even o
   expect(loaded.gaps.map(g => g.reason)).toEqual(['effect unknown', 'stopped'])
 })
 
-test('only the earlier crash can be retried while the repair has no fresh failure', async () => {
+test.each([
+  ['crash', { answer: 'broken', crash: true, crashTitle: '/count answered with status 503' }],
+  ['wrong value that nobody confirmed', { answer: 'could not check', unconfirmed: true }],
+] as const)('only an earlier %s can be retried while the repair has no fresh failure', async (_failure, previous) => {
   await using options = await library()
   await using tool = handleTool(options)
   accepted(await call(tool, 'promises', list))
   const { ids } = JSON.parse(accepted(await call(tool, 'expect', { recording })))
   const item = options.saved.cases[0]!
-  item.previous = {
-    run: '1', answer: 'broken', failing: 'a'.repeat(64), failed: 2, tried: 5,
-    crash: true, crashTitle: '/count answered with status 503',
-  }
+  item.previous = { run: '1', failing: 'a'.repeat(64), failed: 2, tried: 5, ...previous }
   const revised = { ...recording, checks: [{ ...recording.checks[1], replaces: ids.rows }] }
   expect(await call(tool, 'cannot', { ...gap, expectation: 'e1' })).toMatchObject({ refused: expect.stringContaining('failure') })
   item.failed = 1

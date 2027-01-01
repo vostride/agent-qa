@@ -1,6 +1,7 @@
 import { checksIn, groups, readingKeys, Recording, shiftReadings, stepsIn, type Check } from '@vostride/protocol/cases'
-import { matchesCrash, reproduceCrash } from '@vostride/protocol/crashes'
+import { matchesCrash } from '@vostride/protocol/crashes'
 import type { Case, Control, Next } from '@vostride/protocol/facts'
+import { reproduceFailure } from '@vostride/protocol/occasional'
 import { controlCount, omittedStep, releaseOrder, simultaneous, twoPeople } from '@vostride/protocol/timing'
 import { wantsValue } from '../compare.ts'
 import { nextOrder, retryMisses } from './rounds.ts'
@@ -110,7 +111,7 @@ export function controlFor(recording: Recording, all: Trial[], check: Check, pre
         if (required === 2) continue
         return {
           reason: 'not settled', details: 'The control did not reproduce the same crash on every attempt.',
-          remedy: reproduceCrash(previous, recording), next: [{ ask: 'another recording' }],
+          remedy: reproduceFailure(previous, recording), next: [{ ask: 'another recording' }],
         }
       }
       readings.push(error.id)
@@ -119,7 +120,8 @@ export function controlFor(recording: Recording, all: Trial[], check: Check, pre
       if (issue) return retry(issue)
       if (trial.crash || trial.results.get(check.id)!.result !== 'fail') {
         if (required === 2) continue
-        return weak('The check also passed on the build that had the bug.')
+        const issue = weak('The check also passed on the build that had the bug.')
+        return intermittent ? { ...issue, remedy: reproduceFailure(previous, recording) } : issue
       }
       readings.push(trial.results.get(check.id)!.reading!)
     }
@@ -130,7 +132,7 @@ export function controlFor(recording: Recording, all: Trial[], check: Check, pre
   if (required === 2 && saved.length - readings.length >= 4) {
     return {
       reason: 'not settled', details: `The saved failure happened ${readings.length} of ${saved.length} times. It must happen twice in five tries.`,
-      remedy: crash ? reproduceCrash(previous, recording) : 'Record all the conditions needed to reproduce it.',
+      remedy: reproduceFailure(previous, recording),
       next: [{ ask: 'another recording' }],
     }
   }

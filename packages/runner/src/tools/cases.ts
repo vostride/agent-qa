@@ -2,8 +2,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { compareCheck } from '@vostride/answers/compare'
 import { explain } from '@vostride/protocol/base'
 import { declaredNames, readingKeys, Recording, recordingFor, wantsSaved, type Check, type Read, type Step } from '@vostride/protocol/cases'
-import { openCrashId, reproduces } from '@vostride/protocol/crashes'
-import { acceptedValues, ownFailure, type Case, type Reading, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
+import { acceptedValues, byHand, ownFailure, type Case, type Reading, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
+import { openFailure, reproduces } from '@vostride/protocol/occasional'
 import { needsCommand, noCommands } from '../attempt/sequence.ts'
 import type { Lead } from '../follow-ups.ts'
 import { copyData } from '../inputs.ts'
@@ -115,7 +115,8 @@ function observed(visit: Visits, recording: Recording, seen: Seen, submitted: Ch
 export function protectedFailure(saved: Facts, item: Case) {
   const reviews = saved.validations?.filter(v => v.expectation === item.expectation && v.check === item.check)
   const pending = item.next?.some(n => 'ask' in n && n.ask !== 'another recording')
-  if (ownFailure(item.previous) && !pending || reviews?.some(v => v.word === 'real') || acceptedValues(saved).some(a => a.check === item.check)) return true
+  if (openFailure(item) || ownFailure(item.previous) && !pending ||
+    reviews?.some(v => v.word === 'real') || acceptedValues(saved).some(a => a.check === item.check)) return true
   return (item.answer === 'broken' || !!item.failed || pending) && !reviews?.some(v => v.word === 'explained')
 }
 
@@ -131,8 +132,8 @@ function playedBefore(saved: Facts, recording: Recording) {
   const effects = same.checks.filter(c => !c.given && !intended.has(c.id))
   const cases = effects.flatMap(c => saved.cases.find(item => item.check === c.id) ?? [])
   if (cases.length < effects.length || cases.some(c => c.answer === 'could not check')) return
-  // It may have worked after a later failing build or without a review. An open crash still needs it on the build that had it.
-  const open = saved.cases.filter(item => effects.some(c => c.replaces && c.replaces === openCrashId(item)))
+  // It may have worked after a later failing build or without a review. An open failure still needs it on the build that had it.
+  const open = saved.cases.filter(item => effects.some(c => c.replaces && c.replaces === openFailure(item)))
   if (cases.every(c => c.answer === 'works') && !open.every(item => cases.some(c => reproduces(c, item)))) return
   return { recording: same, cases }
 }
@@ -143,9 +144,9 @@ function checkIds(saved: Facts, recording: Recording, issued: Set<string>) {
   let n = 0
   for (const check of recording.checks) {
     if (check.replaces) {
-      const prior = saved.cases.find(c => c.expectation === recording.expectation && (c.check ?? openCrashId(c)) === check.replaces)
+      const prior = saved.cases.find(c => c.expectation === recording.expectation && (c.check ?? openFailure(c)) === check.replaces)
       requireProof(!check.given && prior && issued.has(check.replaces), 'Replace only an earlier effect check of this promise.')
-      requireProof(openCrashId(prior) || !protectedFailure(saved, prior), 'An observed failure needs an independent explanation before a replacement.')
+      requireProof(openFailure(prior) || !protectedFailure(saved, prior), 'An observed failure needs an independent explanation before a replacement.')
     }
     let id = 'c' + ++n
     while (used.has(id)) id = 'c' + ++n
@@ -161,6 +162,7 @@ export const quiet: ReadonlySet<Step['do']> = new Set(['open', 'back', 'reload',
 function checkSubject(entry: SavedExpectation, recording: Recording, visit: Visits) {
   const { steps, readings, checks, control } = recording
   requireProof(!needsCommand(recording), noCommands)
+  requireProof(!byHand(entry, recording), 'Somebody wrote this case by hand. Name in “replaces” the check that yours goes on with.')
   for (const as of Object.keys(recording.people ?? {})) visit.person(as)
   for (const step of control && 'step' in control ? [...steps, control.step] : steps) {
     if ('as' in step) visit.person(step.as)

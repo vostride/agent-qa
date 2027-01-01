@@ -2,7 +2,7 @@ import { matchesPrevious } from '@vostride/answers/compare'
 import { crashId, effectId, onPage, readingKey, readingKeys, type Expectation, type Recording } from '@vostride/protocol/cases'
 import { crashed, savedCrashTitle } from '@vostride/protocol/crashes'
 import {
-  casesByCheck, citedFailure, failingBuild, knownFailure, retainedFailure, type Case, type Reading, type Run, type SavedSource,
+  casesByCheck, citedFailure, explainedFailure, failingBuild, knownFailure, retainedFailure, type Case, type Reading, type Run, type SavedSource,
 } from '@vostride/protocol/facts'
 import { parseValue } from '@vostride/protocol/json'
 import { readingsFor } from '@vostride/protocol/measurements'
@@ -74,7 +74,8 @@ function history(run: Run, readings: Map<string, Reading>, item: Case, check: st
   if (previous?.crash && prior.control === 'on the failing build') return prior
   const retained = retainedFailure(run, item, build)
   if (retained) return { ...retained, ...prior }
-  if (!item.failed) return prior
+  // Without its build a failure between passing tries could never be shown again.
+  if (!item.failed || (!build && item.failed < item.tried!)) return prior
   prior.failed = item.failed
   prior.tried = item.tried
   prior.seen = item.seen
@@ -102,7 +103,7 @@ function history(run: Run, readings: Map<string, Reading>, item: Case, check: st
     if (previous && previous.crash === prior.crash && knownFailure(previous)) {
       return { ...prior, established: true, confirmation: repeated ? previous.confirmation : undefined }
     }
-    return prior
+    return { ...prior, unconfirmed: true }
   }
   if (prior.crash) return prior
   const proof = run.validations?.find(v => v.word === 'real' && v.build === 'after' &&
@@ -128,7 +129,9 @@ export function previousChecks(earlier?: Run, accepted?: Run['accepted']) {
   return previous
 }
 
-export function previousFor(recording: Recording, all: ReturnType<typeof previousChecks>, recordings: Recording[]) {
+export function previousFor(
+  recording: Recording, all: ReturnType<typeof previousChecks>, recordings: Recording[], validations?: Run['validations'],
+) {
   const previous = new Map<string, Previous>()
   const history = all.checks.get(recording.expectation)
   if (!history) return previous
@@ -155,6 +158,14 @@ export function previousFor(recording: Recording, all: ReturnType<typeof previou
       if (!prior) continue
       // A revised check must prove itself again, on the same saved build.
       const { confirmation, established, control, check, ...comparison } = prior
+      // Once a second reader finds that the check was wrong, a right one has nothing of it to show. What another reader
+      // had confirmed stays open all the same.
+      if (explainedFailure({ validations }, { expectation: recording.expectation, check: origin })) {
+        delete comparison.failed
+        delete comparison.tried
+        delete comparison.seen
+        delete comparison.order
+      }
       if (!comparable) delete comparison.actual
       else if (rule.or && Array.isArray(comparison.actual)) {
         // The report names each person in the corrected order. Keep the earlier values with their owners.

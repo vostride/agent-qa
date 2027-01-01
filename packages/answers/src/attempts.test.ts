@@ -366,6 +366,16 @@ test('what a fix still leaves missing needs a new second look, because it may st
   expect(result()).toMatchObject({ next: [review], cases: [{ answer: 'broken', next: [review] }] })
 })
 
+test('a case written by hand needs no second look, but everything does that a better one finds', () => {
+  for (const [replaces, next] of [[undefined, []], ['state', [review]]] as const) {
+    const { pair, subject, run } = example({ checks: [{ ...label, replaces }, count] })
+    pair(1, ['sent', '5'], ['sent', '6'])
+    pair(2, ['sent', '5'], ['sent', '6'])
+    expect(assess(subject, run).cases.find(c => c.check === 'count')).toMatchObject({ answer: 'broken', failed: 2, ...(next.length && { next }) })
+    expect(assess(subject, run).next.filter(n => 'ask' in n)).toEqual(next)
+  }
+})
+
 test('a failed visit never confirms a case and the shorter passing sequence does not explain it', () => {
   const { play, subject, pair, result } = example()
   play('look', 'look', ['ready'])
@@ -923,7 +933,7 @@ test('an empty reading can disprove positive text but cannot disprove absence or
 })
 
 test.each([true, false])('a previously intermittent failure needs five reproductions on its own snapshot, stable %s', stable => {
-  const { pair, previous, play, result } = example()
+  const { pair, previous, play, result, run } = example()
   previous.set('label', { run: '2', answer: 'broken', failing: hash, failed: 2, tried: 5 })
   pair(1, ['sent'])
   play('skipped', omit, ['waiting'])
@@ -934,7 +944,13 @@ test.each([true, false])('a previously intermittent failure needs five reproduct
   const { cases, next } = result()
   expect(next).toEqual(stable ? [] : [record])
   expect(cases[0]).toMatchObject({ answer: stable ? 'works' : 'could not check', tried: 1, failed: 0, failing: { hash } })
-  if (stable) expect(cases[0]?.restsOn).toEqual(['n1-label', 'then1-label', 'then2-label', 'then3-label', 'then4-label', 'then5-label'])
+  if (!stable) {
+    expect(cases[0]).toMatchObject({ remedy: `Record a case that reproduces “${order.ifBroken}” five times on the failing build.` })
+    return
+  }
+  expect(cases[0]?.restsOn).toEqual(['n1-label', 'then1-label', 'then2-label', 'then3-label', 'then4-label', 'then5-label'])
+  cases[0]!.restsOn.pop()
+  expect(() => parseRun(JSON.stringify({ ...run, earlier: 'runs/2', cases }))).toThrow('Expected five controls')
 })
 
 const busy = { kind: 'response', place: '/order', status: 503, step: 2, details: 'Busy.' } as const
@@ -1019,6 +1035,15 @@ test('a crash cannot establish a control after a failed setup check or an incomp
     interrupted.play('then' + i, saved, [], { failures })
   }
   for (const { result } of [setup, interrupted]) expect(result().cases[0]?.answer).toBe('could not check')
+})
+
+test('a case still proves an occasional crash fixed when the old build crashes in it too', () => {
+  const { play, previous, result } = example()
+  previous.set('label', priorCrash)
+  play('new', 'first', ['sent'])
+  play('old', 'before', [], { failures: [{ ...busy, id: 'old-busy' }] })
+  for (let i = 1; i <= 5; i++) play('then' + i, saved, [], { failures: [{ ...busy, id: 'busy' + i }] })
+  expect(result().cases).toMatchObject([{ answer: 'works', control: saved }])
 })
 
 test('a setup check that the crash kept from being read leaves the proof standing', () => {

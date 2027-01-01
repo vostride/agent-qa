@@ -348,6 +348,14 @@ test('preserve distinct roles, actions, conditions and surfaces when adding evid
   expect(accepted.expectations[0]?.sources).toHaveLength(1)
 })
 
+test('two handwritten cases with the same masked steps keep their own IDs when offered again', async () => {
+  await using app = await library()
+  const entries = ['e1', 'e2'].map(id => ({ ...proposal(id), action: 'Pat types “[private]” into textbox “PIN” and renews the loan.' }))
+  const expectations = entries.map(entry => ({ ...entry, writtenBy: 'hand' as const, basis: 'existing' as const }))
+  const result = await acceptPromises(app.registry, { writtenBy: 'session', entries }, { expectations, exclusions: [] })
+  expect(Object.fromEntries(result.ids)).toEqual({ e1: 'e1', e2: 'e2' })
+})
+
 test('what the change cannot reach is listed with its reason and any part of a sentence', async () => {
   await using app = await library()
   const comment = 'Say in a comment why a loan is sorted by its day.'
