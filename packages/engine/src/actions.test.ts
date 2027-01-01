@@ -438,6 +438,29 @@ test.each([1, 2])('a list redrawn on pointer move %i downloads just the selected
   expect(requests).toEqual(['/willow'])
 })
 
+test.each(['remove', 'archive'])('a redraw while an icon fades in keeps its original destination (%s)', async destination => {
+  const requests: string[] = []
+  await using app = await site((path, response) => {
+    if (path !== '/') requests.push(path)
+    response.end(`<style>
+        .edit { visibility: hidden }
+        li:hover .edit { visibility: visible; transition: visibility 0s .2s }
+      </style>
+      <ul><li><a href="/birch">Open</a> <a class="edit" href="/remove"><svg width="16" height="16"></svg></a></li></ul>
+      <script>
+        document.addEventListener('mousemove', () => {
+          const list = document.querySelector('ul')
+          list.innerHTML = list.innerHTML.replace('/remove', '/${destination}')
+        }, { once: true })
+      </script>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const { result } = await act(client, { as, do: 'click', role: 'link', name: 'Open' })
+  expect(requests).toEqual(destination === 'remove' ? ['/birch'] : [])
+  expect(result.outcome).toBe(destination === 'remove' ? 'done' : 'not sent')
+})
+
 test('a replacement while waiting for another person still submits once after one signal', async () => {
   const requests: string[] = []
   await using app = await site((path, response) => {

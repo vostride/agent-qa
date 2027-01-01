@@ -29,7 +29,7 @@ export function interceptInput() {
   const key = Symbol.for('vostride.input')
   const { get } = Reflect
   const check = (event: Event) => get(globalThis, key)?.(event)
-  for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+  for (const type of ['pointerover', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
     globalThis.addEventListener(type, check, true)
   }
 }
@@ -97,10 +97,11 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
   }
 
   // Under the pointer an icon or a hint can fade in. Read the row as it looks once that is over.
-  function binding() {
+  function binding(before?: string) {
     const fades = [...roots].flatMap(node => node.getAnimations() as CSSTransition[])
       .filter(fade => ['display', 'visibility'].includes(fade.transitionProperty))
       .map(fade => ({ fade, time: fade.currentTime }))
+    if (before && (!fades.length || describe() !== before)) return before
     for (const { fade } of fades) fade.currentTime = fade.effect!.getComputedTiming().endTime!
     const description = describe()
     for (const { fade, time } of fades) fade.currentTime = time
@@ -115,7 +116,7 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
   // Keep the first description in the page. A replacement can look identical in the
   // accessibility tree but submit to a different address or carry different values.
   let original = previous?.original ?? (element.isConnected ? binding() : undefined)
-  let page: string
+  let page: string | undefined
   let fields: ReturnType<typeof fieldValues>
   let written = false
   let used = false
@@ -164,8 +165,15 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
     // Clear a harmless refresh before :active changes the appearance of a pressed button.
     stale()
   }
+  // The app can redraw the row on entry. Account for a hover fade only
+  // when the row still matches at the start of the transition.
+  function hover() {
+    if (!page && element.matches(':hover')) original = binding(original)
+  }
   function guard(event: Event) {
     if (!event.isTrusted) return
+    if (event.type === 'pointerover') return hover()
+    if (!page) return
     if (!stale()) {
       used = true
       return stop()
@@ -176,16 +184,19 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
   }
   function watch() {
     if (!element.isConnected) return block('detached')
+    // The pointer may already be on a replacement when we find it.
+    if (previous?.original) hover()
     // Compare later writes to the row as it looks under the pointer.
-    original = binding()
-    if (previous?.original && previous.original !== original) return block('changed')
+    const current = binding()
+    if (previous?.original && current !== original) return block('changed')
+    original = current
     fields = fieldValues()
     page = location.href
     for (const node of roots) watcher.observe(node, { childList: true, subtree: true, characterData: true, attributes: true })
-    set(globalThis, key, guard)
     globalThis.addEventListener('mousemove', moved)
     element.addEventListener('input', entered)
   }
+  set(globalThis, key, guard)
   return {
     watch, stale, stop, stopped: promise,
     get original() { return original }, get blocked() { return blocked }, get used() { return used },

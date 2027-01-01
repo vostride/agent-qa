@@ -138,6 +138,13 @@ export async function control(person: Person, tab: string | undefined, before: L
   const { element } = first
   const cover = handles.use(await element.evaluateHandle(obstruction))
   const guard = handles.use(await element.evaluateHandle(guardBinding, { coveredBy: cover, previous }))
+  handles.defer(async () => {
+    try {
+      await guard.evaluate(state => state.stop())
+    } catch {
+      // Navigation already removed the listener.
+    }
+  })
   // If the pointer is still on the replacement, moving it again can cause another refresh.
   if (!previous || !await element.evaluate(node => node.matches(':hover'))) {
     const problem = await reachable(element, cover, signal, false)
@@ -153,13 +160,6 @@ export async function control(person: Person, tab: string | undefined, before: L
     return state.blocked
   })
   if (blocked) return refusal(blocked, guard)
-  handles.defer(async () => {
-    try {
-      await guard.evaluate(state => state.stop())
-    } catch {
-      // Navigation already removed the listener.
-    }
-  })
   const current = await locate(await person.look(tab))
   if (!current) return controlChanged
   const { view, match: fresh } = current
