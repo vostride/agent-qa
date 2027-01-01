@@ -15,11 +15,18 @@ const sqliteToken = String.raw`(?<=\bunrecognized )token: "`
 const loggedField = new RegExp(
   String.raw`\b(?!${sqliteToken})((?i:(?:set-)?cookie|(?:proxy-)?authorization|\w*(?:token|${password.source})|pass|pwd?))(["']?)(\s*:\s*)(?:${quoted}|\[(?:${quoted}|[^\]"'])*\]?)`, 'g')
 
-export function hidePrivate(text: string, values: Iterable<string>) {
+export function hidePrivate(text: string, values: ReadonlySet<string>, phrases: string[] = []) {
   for (const value of values) {
     // A short PIN can also be a digit of an unrelated price or line number.
     const match = /^\d+$/.test(value) ? new RegExp(`(?<![\\d.])${value}(?!\\d|\\.\\d)`, 'g') : value
-    text = text.replaceAll(match, hidden)
+    if (!phrases.length) {
+      text = text.replaceAll(match, hidden)
+      continue
+    }
+    // A "says" check needs its literal words, even inside a longer message. Mask other occurrences.
+    const spans = phrases.map(words => ({ start: text.indexOf(words), length: words.length }))
+    text = text.replaceAll(match, (part, at: number) => spans.some(({ start, length }) =>
+      start >= 0 && start <= at && at + part.length <= start + length) ? part : hidden)
   }
   return text
 }

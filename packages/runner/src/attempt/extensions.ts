@@ -1,6 +1,6 @@
 import { setTimeout } from 'node:timers/promises'
 import { compare, compareCheck, wantsValue } from '@vostride/answers/compare'
-import { ofExtension, readingKeys, type Check, type Example, type ExtensionRead, type ExtensionStep } from '@vostride/protocol/cases'
+import { ofExtension, readingKeys, type Check, type Example, type Expected, type ExtensionRead, type ExtensionStep } from '@vostride/protocol/cases'
 import { read, step, type Answer, type Value } from '@vostride/protocol/extension'
 import { Reading, type StepResult } from '@vostride/protocol/worker'
 import { elapsedMs } from '../clock.ts'
@@ -10,16 +10,28 @@ type Facts = Pick<Reading, 'id' | 'expectation' | 'check' | 'attempt' | 'build'>
 
 class NotThere extends Error {}
 
-function select({ read: part, column }: ExtensionRead, answer: Answer, hide: (text: string) => string) {
+function select({ read: part, column }: ExtensionRead, answer: Answer, hide: ReturnType<Services['hide']>, equals: Expected[]) {
+  // A check can name the columns or give cells in the order of the selected columns or the first row.
+  const first = Array.isArray(answer) && answer[0]
+  const columns = column ? [column].flat() : first && typeof first === 'object' ? Object.keys(first) : []
+  const visible = new Map<string | undefined, Set<string>>()
+  function show(name: string | undefined, value: Expected) {
+    if (typeof value === 'string') visible.getOrInsertComputed(name, () => new Set<string>()).add(value)
+  }
+  for (const row of equals) {
+    if (typeof row === 'string') show(columns[0], row)
+    else if (Array.isArray(row)) row.forEach((value, index) => show(columns[index], value))
+    else if (row) for (const [key, value] of Object.entries(row)) show(key, value)
+  }
   // Mask echoed inputs before turning numbers and booleans into text.
-  const text = (value: Value | undefined) => typeof value === 'string' ? hide(value) : String(value ?? '')
+  const text = (value: Value | undefined, name?: string) =>
+    typeof value === 'string' ? hide(value, visible.get(name)?.has(value)) : String(value ?? '')
   if (!Array.isArray(answer)) {
     if (column) throw new Error(`“${part}” returns one value and no columns.`)
     return text(answer)
   }
   const all: (Value | Record<string, Value | undefined>)[] = answer
-  if (!column) return all.map(row => row && typeof row === 'object' ? Object.fromEntries(Object.entries(row).map(([key, value]) => [key, text(value)])) : text(row))
-  const columns = [column].flat()
+  if (!column) return all.map(row => row && typeof row === 'object' ? Object.fromEntries(Object.entries(row).map(([key, value]) => [key, text(value, key)])) : text(row))
   const rows = all.filter(row => row !== null && typeof row === 'object')
   if (rows.length < all.length) throw new Error(`“${part}” returns no columns.`)
   // A field that the app no longer sends is missing in every row. That counts if the old build sends it, and else the name is wrong.
@@ -30,7 +42,7 @@ function select({ read: part, column }: ExtensionRead, answer: Answer, hide: (te
   }
   return rows.map(row => {
     // An absent field is distinct from a field containing null, which is read as empty text.
-    const values = columns.map(name => Object.hasOwn(row, name) ? text(row[name]) : null)
+    const values = columns.map(name => Object.hasOwn(row, name) ? text(row[name], name) : null)
     return values.length === 1 ? values[0] : values
   })
 }
@@ -49,12 +61,10 @@ function call(services: Services | undefined, name: string) {
   return services.call(name)
 }
 
-const texts = (value: unknown): string[] => typeof value === 'string' ? [value]
-  : value && typeof value === 'object' ? Object.values(value).flatMap(texts) : []
-
 // One person missing the expected value is normal. Only a complete check can implicate a silent service.
 export function expectations(checks: Check[], key: string | undefined, measured: ReadonlyMap<string, Reading>) {
-  const expected = checks.flatMap(check => texts('equals' in check ? check.equals : 'says' in check && check.says))
+  const expected = checks.flatMap(check => 'says' in check ? [check.says] : [])
+  const equals = checks.flatMap<Expected>(check => 'equals' in check ? [check.equals].flat() : [])
   const complete = (check: Check) => readingKeys(check).every(name => name === key || measured.has(name))
   const ready = checks.filter(complete)
   function holds(reply: Reading) {
@@ -71,14 +81,14 @@ export function expectations(checks: Check[], key: string | undefined, measured:
   const arrived = (check: Check, reply: Reading) =>
     compare(check, { ...reply, check: undefined, expected: undefined }).result === (wantsValue(check) ? 'pass' : 'fail')
   const fits = (reply: Reading) => holds(reply) && checks.every(check => complete(check) || arrived(check, reply))
-  return { expected, holds: ready.length ? holds : undefined, fits: checks.length ? fits : undefined }
+  return { expected, equals, holds: ready.length ? holds : undefined, fits: checks.length ? fits : undefined }
 }
 
 // What the app sends can still be on its way, so ask for five seconds until the value fits.
 // A second call can follow the first, so what fits has to fit once more a second later.
 export async function readExtension(
   services: Services | undefined, signal: AbortSignal, reading: ExtensionRead, facts: Facts,
-  { expected, fits }: ReturnType<typeof expectations>,
+  { expected, equals, fits }: ReturnType<typeof expectations>,
 ) {
   const { read: part, as, with: input = {}, column } = reading
   const [extension, name] = split(part)
@@ -91,7 +101,7 @@ export async function readExtension(
     let reply: Reading
     try {
       const answer = await call(services, extension)(read, { name, input, as })
-      const value = JSON.stringify(select(reading, answer, services!.hide(expected)))
+      const value = JSON.stringify(select(reading, answer, services!.hide(expected), equals))
       reply = Reading.parse({ ...about, state: 'read', value })
     } catch (error) {
       signal.throwIfAborted()

@@ -228,7 +228,7 @@ export default api => {
   api.registerStep('job', { description: 'Hand out a job', execute() { worker.end('Print the poster') } })
   api.registerStep('invite', {
     description: 'Add somebody', parameters: { name: 'Name', role: 'Role', password: 'Password' },
-    execute({ name, role }) { people.push({ Name: name, Role: role }) },
+    execute({ name, role, password }) { people.push({ Name: name, Role: role, Password: password, Note: 'role=' + role + ' password=' + password }) },
   })
   api.registerReading('people', { description: 'Who has which role', execute: () => people })
 }`)
@@ -247,16 +247,17 @@ createServer(async ({ url }, reply) => {
   for (;;) await ask('/jobs')
 })`)
   }
-  const example = (id: string, steps: object[], reading: object, equals: unknown) => ({
+  const example = (id: string, steps: object[], reading: object, equals: unknown, ...other: object[]) => ({
     expectation: { ...sample.expectation, id },
-    recording: { ...sample.recording, expectation: id, steps, readings: { shown: { as: 'visitor', ...reading } }, checks: [{ id: id + '-check', reading: 'shown', equals }] },
+    recording: { ...sample.recording, expectation: id, steps, readings: { shown: { as: 'visitor', ...reading } }, checks: [{ id: id + '-check', reading: 'shown', equals }, ...other] },
   })
   const open = (path: string) => ({ as: 'visitor', do: 'open', path })
   const invite = { as: 'visitor', do: 'webhooks invite', with: { name: 'Robin', role: 'member', password: 'member' }, deciding: true }
   const { recording } = example('release', [open('/'), { ...open('/print'), deciding: true }], { path: '/', role: 'status' }, '5 euros')
   const { code, folder, output, progress } = await app.check('change', recording, [
     example('report', [{ as: 'visitor', do: 'webhooks job' }, open('/report')], { role: 'heading' }, 'Desk'),
-    example('invite', [invite], { read: 'webhooks people' }, [['Robin', 'member']]),
+    example('invite', [invite], { read: 'webhooks people' }, [['Robin', 'member', '[private]', 'role=member password=[private]']],
+      { id: 'note', reading: 'shown', says: 'role=member' }),
   ])
   expect(code, output + progress).toBe(1)
   expect(output).toContain('The app has waited for webhooks since step 2. It got GET /price and gave no answer.')
@@ -264,7 +265,9 @@ createServer(async ({ url }, reply) => {
     { check: 'release-check', answer: 'could not check' },
     { answer: 'broken', failed: 2, title: '/report answered with status 500' },
     { check: 'invite-check', answer: 'works' },
+    { check: 'note', answer: 'works' },
   ])
+  expect(output + progress + await readFile(join(folder, 'events.jsonl'), 'utf8')).not.toContain('password=member')
 })
 
 test('a mistake in an extension that only one case needs leaves the other cases alone', { timeout: 120_000 }, async () => {

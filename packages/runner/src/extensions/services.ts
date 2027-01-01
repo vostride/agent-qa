@@ -99,10 +99,15 @@ export async function openServices({ names, recipe, origins, shelf, run, attempt
     log: () => [...lines],
     // Mask a multi-line header before taking the tail, even when its name falls outside the last ten lines.
     publicLog: (log: string[]) => log.length ? diagnostic(hidePrivate(log.join('\n'), privateValues), environment).split('\n') : [],
-    // The recording shows what a check expects. A role called “member” has to stay readable beside the password “member”.
-    hide(expected: string[]) {
-      const values = privateValues.values().filter(value => expected.every(text => hidePrivate(text, [value]) === text)).toArray()
-      return (text: string) => hidePrivate(text, values)
+    // Keep the first match for each "says" check. Other fields can echo the same password.
+    hide(phrases: string[]) {
+      const missing = new Set(phrases)
+      return (text: string, expected = false) => {
+        if (!privateValues.size) return text
+        const found = missing.values().filter(words => text.includes(words)).toArray()
+        for (const words of found) missing.delete(words)
+        return expected ? text : hidePrivate(text, privateValues, found)
+      }
     },
     call: (name: string): Peer['call'] => part(name).within(30),
     async [Symbol.asyncDispose]() {

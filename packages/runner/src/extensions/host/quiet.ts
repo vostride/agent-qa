@@ -1,4 +1,4 @@
-import { subscribe } from 'node:diagnostics_channel'
+import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import type { ClientRequest, IncomingMessage, ServerResponse } from 'node:http'
 import { setTimeout } from 'node:timers/promises'
 import { elapsedMs } from '../../clock.ts'
@@ -12,7 +12,7 @@ const answered = ({ response, written }: Open) =>
 // Observe the extension's HTTP activity without reading a body or sending a request of our own.
 export function watch(current: () => number | undefined = () => undefined) {
   const open = new Map<object, Open>()
-  // A worker that got its job asks for the next one at the same address.
+  // A worker asks again at the same address after a job or its own deadline.
   const again: string[] = []
   let last = elapsedMs()
   let failed: string | undefined
@@ -34,29 +34,38 @@ export function watch(current: () => number | undefined = () => undefined) {
     if (item.poll) again.push(what(response))
     if (answered(item)) {
       if (response.statusCode === 500) failed ??= `It answered ${what(response)} with status 500.`
+    } else if (!item.poll && !step && response.req.method === 'GET') {
+      // A worker can time out before the first quiet check. Its request still explains a failed start.
+      again.push(what(response))
+      cancelled = item
     } else if (!item.poll && (!step || current())) {
       // A deliberate restart cuts off requests. A short cancellation can also be the app's own deadline.
       if (!item.waited && last - item.since > 1000 || step && response.req.method !== 'GET') unanswered ??= item
       else if (step === current()) cancelled = item
     }
   }
-  subscribe('http.server.request.start', message => {
+  const subscriptions: Parameters<typeof subscribe>[] = []
+  function listen(...entry: Parameters<typeof subscribe>) {
+    subscriptions.push(entry)
+    subscribe(...entry)
+  }
+  listen('http.server.request.start', message => {
     const { request, response } = message as { request: IncomingMessage, response: ServerResponse }
     begin(request, response)
     response.once('close', () => finish(request))
   })
   // A request of its own is over once the answer begins. Not every extension reads the page that comes with it.
-  subscribe('http.client.request.start', message => {
+  listen('http.client.request.start', message => {
     const { request } = message as { request: ClientRequest }
     begin(request)
     request.once('close', () => finish(request))
   })
-  subscribe('undici:request:create', message => begin((message as { request: object }).request))
+  listen('undici:request:create', message => begin((message as { request: object }).request))
   for (const end of ['http.client.response.finish', 'undici:request:headers', 'undici:request:error']) {
-    subscribe(end, message => finish((message as { request: object }).request))
+    listen(end, message => finish((message as { request: object }).request))
   }
   // The caller says whether something has failed. As long as the app works, an open GET can be a long poll.
-  return async ({ failed: appFailed = false } = {}) => {
+  async function quiet({ failed: appFailed = false } = {}) {
     const limit = AbortSignal.timeout(5000)
     while (!limit.aborted) {
       // A stream can continue indefinitely after its reply. Check the status even if the body never ends.
@@ -80,4 +89,9 @@ export function watch(current: () => number | undefined = () => undefined) {
     if (!waiting.response) return { problem: 'Its request has not finished.' }
     return { problem: `It got ${what(waiting.response)} and gave no answer.`, waitingSince: waiting.step }
   }
+  return Object.assign(quiet, {
+    [Symbol.dispose]() {
+      for (const entry of subscriptions) unsubscribe(...entry)
+    },
+  })
 }
