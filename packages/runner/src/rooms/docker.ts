@@ -69,7 +69,7 @@ const [tar, asRoot] = process.platform === 'darwin'
 export async function copyAsRoot(folder: string, to: string, signal: AbortSignal) {
   const limits = { signal, seconds: 300 }
   const receive = async (input: Readable) => { await docker(['cp', '--quiet', '-', to], { ...limits, input }) }
-  await run(tar, ['-cf', '-', ...asRoot, '-C', folder, '.'], { ...limits, receive })
+  await run(tar, ['-cf', '-', ...asRoot, '--exclude=./.vostride', '-C', folder, '.'], { ...limits, receive })
 }
 
 export async function remove(container: string) {
@@ -106,7 +106,7 @@ export async function checkDocker(signal: AbortSignal) {
 }
 
 // Resolve the tag for each run. Only the image ID is safe to reuse across launches.
-export type Image = { id: string; volumes: string[]; locations?: Promise<string[]> }
+export type Image = { id: string; volumes: string[]; locations?: Promise<string[]>; account?: Promise<string> }
 const images = new Map<string, Image>()
 
 async function inspectImage(name: string, signal: AbortSignal): Promise<Image> {

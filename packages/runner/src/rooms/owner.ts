@@ -41,7 +41,7 @@ async function abandoned(pid: number, start: string, signal: AbortSignal) {
 
 export async function reap(signal: AbortSignal) {
   if (signal.aborted) return
-  const format = '{{.ID}} {{.Names}} {{.Label "vostride.pid"}} {{.Label "vostride.started"}}'
+  const format = '{{.Label "vostride.holder"}} {{.ID}} {{.Names}} {{.Label "vostride.pid"}} {{.Label "vostride.started"}}'
   let rows: string
   try {
     rows = await docker([
@@ -54,9 +54,10 @@ export async function reap(signal: AbortSignal) {
     return
   }
   const runners = new Map<string, Promise<boolean>>()
-  for (const row of rows.split('\n')) {
+  // The holder owns the volume. Docker can remove it only after the other containers have gone.
+  for (const row of rows.split('\n').toSorted()) {
     if (signal.aborted) break
-    const match = /^([a-f0-9]{64}) vostride-[a-f0-9-]{36} ([1-9]\d*) (.+)$/.exec(row)
+    const match = /^(?:true )?([a-f0-9]{64}) vostride-[a-f0-9-]{36} ([1-9]\d*) (.+)$/.exec(row.trimStart())
     if (!match) continue
     const [, id, pid, start] = match
     if (!startTime.test(start!)) continue

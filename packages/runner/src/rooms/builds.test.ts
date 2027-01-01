@@ -61,7 +61,7 @@ async function books(before = library('East'), after = library('West')) {
   for (const name of ['before', 'after'] as const) {
     await mkdir(folders[name])
     await writeFile(join(folders[name], 'library.mjs'), name === 'before' ? before : after, { mode: 0o444 })
-    await writeFile(join(folders[name], 'package.json'), '{ "scripts": { "start": "node library.mjs /tmp/data 8080" } }')
+    await writeFile(join(folders[name], 'package.json'), '{ "scripts": { "start": "node library.mjs /var/tmp/data 8080" } }')
   }
   const { signal } = new AbortController()
   const image = await findImage(recipe.image, signal, () => {})
@@ -83,7 +83,7 @@ async function opened(options: Parameters<typeof openBuild>[0]) {
   return result
 }
 
-// Starting 17 containers, including three replacements in sequence, can take over a minute on a busy Docker host.
+// Starting 17 apps, including three replacements in sequence, can take over a minute on a busy Docker host.
 test('four builds on one port keep separate databases, files and original data across restarts and updates', { timeout: 120_000 }, async () => {
   await using input = await books()
   const [one, two] = await Promise.all([input.setup(), input.setup()])
@@ -105,6 +105,9 @@ test('four builds on one port keep separate databases, files and original data a
   await using otherNew = await opened({ ...two, seed: second.seed, build: 'after', attempt: after })
   const all = [old, changed, otherOld, otherNew]
   expect(new Set(all.map(({ id }) => id)).size).toBe(4)
+  // Without an extension only the apps run. Another running container for each would slow every attempt down.
+  const running = await docker(['ps', '--filter', `label=vostride.run=${one.run.folder}`, '--format', '{{.Names}}'])
+  expect(new Set(running.split('\n'))).toEqual(new Set([old.id, changed.id]))
   expect(new Set(all.map(({ address }) => address))).toEqual(new Set(['http://127.0.0.1:8080']))
   const [original, candidate, other, otherCandidate] = await Promise.all(all.map((app) => request(app)))
   expect(original).toEqual({ id: expect.any(String), shelf: 'East', edition: 'East', closed: 'East', copied: false, scratch: false })
@@ -160,7 +163,7 @@ test.each([
   }
   const output = render(result)
   expect(output).toContain(`broken  ${title}\n`)
-  if (condition === '!empty') expect(output).toContain('1. Restore runs/1/seed.tar into /tmp in the container.')
+  if (condition === '!empty') expect(output).toContain('1. Restore runs/1/seed.tar into /var/tmp in the container.')
   else expect(output).not.toContain('Restore')
   expect(await containers(join(input.path, 'runs/1'))).toBe('')
 })
@@ -193,7 +196,7 @@ const commands: [string, string[]][] = [
   ['directly', recipe.start],
   ['through npm', ['npm', 'start']],
   ['through yarn', ['yarn', 'start']],
-  ['through a shell', ['sh', '-c', 'cd /app && node library.mjs /tmp/data 8080']],
+  ['through a shell', ['sh', '-c', 'cd /app && node library.mjs /var/tmp/data 8080']],
 ]
 
 test.concurrent.each(commands)('an app started %s finishes writing before an update takes the database and its files', async (_how, start) => {
@@ -213,6 +216,7 @@ test.concurrent.each(commands)('an app started %s can report a failed save befor
   expect(await app.update('after')).toMatchObject({
     stop: { build: 'before', stage: 'data', exitCode: 1, lastLines: expect.arrayContaining(['Could not save the receipt']) },
   })
+  await app.close()
   expect(await containers(setup.run.folder)).toBe('')
 })
 
@@ -237,6 +241,7 @@ test('an app that ended by itself is not blamed on Docker or an earlier warning 
   expect(await app.restart()).toMatchObject({
     stop: { stage: 'page', cause: 'app', exitCode: 5, lastLines: ['Cached after ENOTFOUND', 'Library open', 'A page is torn'] },
   })
+  await app.close()
   expect(await containers(setup.run.folder)).toBe('')
 })
 
@@ -272,6 +277,7 @@ test('a saved faulty build gets its own copy, including when it fails to update 
   expect(await app.update('failing')).toMatchObject({
     stop: { attempt, build: 'failing', stage: 'start', cause: 'app', exitCode: 4, lastLines: ['No shelves for [LIBRARY_KEY]'] },
   })
+  await app.close()
   expect(await containers(run.folder)).toBe('')
   await using control = await opened({ ...setup, run, seed, build: 'failing', attempt: { ...attempt, id: 'a6' } })
   expect(await request(control)).toEqual({ ...original, edition: 'South' })
@@ -282,23 +288,27 @@ test.each(['abort', 'close'])('%s during an update removes both containers witho
   const setup = await input.setup()
   const stop = new AbortController()
   await using other = await opened({ ...setup, seed: undefined, build: 'before', attempt: { id: 'a1', purpose: 'look' } })
+  const untouched = await containers(setup.run.folder)
+  expect(untouched.split('\n')).toHaveLength(2)
+  expect(untouched).toContain(other.id)
   await using app = await opened({ ...setup, seed: undefined, build: 'before', attempt: { id: 'a2', purpose: 'look' }, signal: stop.signal })
   const original = await request(other)
   const update = expect(app.update('after')).rejects.toMatchObject({ name: 'AbortError' })
   try {
     await expect.poll(async () => {
-      const running = await docker(['ps', '--filter', `label=vostride.run=${setup.run.folder}`, '--filter', 'label=vostride.attempt=a2', '--format', '{{.Names}}'])
+      const running = await docker(['ps', '--filter', `label=vostride.run=${setup.run.folder}`, '--filter', 'label=vostride.attempt=a2',
+        '--filter', `ancestor=${setup.image}`, '--format', '{{.Names}}'])
       return !!running && running !== app.id
     }, { timeout: 15_000 }).toBe(true)
     if (how === 'close') {
       await app.close()
-      expect(await containers(setup.run.folder)).toBe(other.id)
+      expect(await containers(setup.run.folder)).toBe(untouched)
     }
   } finally {
     stop.abort()
     await update
   }
-  expect(await containers(setup.run.folder)).toBe(other.id)
+  await expect.poll(() => containers(setup.run.folder), { timeout: 15_000 }).toBe(untouched)
   expect(await request(other)).toEqual(original)
 })
 
@@ -318,7 +328,10 @@ test('the next verification removes a killed runner’s containers and recognize
     await exited
     for (const name of (await containers(run)).split('\n')) if (name) await remove(name)
   })
-  await expect.poll(async () => (await containers(run)).split('\n'), { timeout: 15_000 }).toHaveLength(2)
+  await expect.poll(async () => (await containers(run)).split('\n'), { timeout: 15_000 }).toHaveLength(4)
+  const volumes = await docker(['inspect', '--format', '{{range .Mounts}}{{if eq .Destination "/var/tmp"}}{{.Name}}{{end}}{{end}}', ...(await containers(run)).split('\n')])
+  const shared = new Set(volumes.split('\n'))
+  expect(shared.size).toBe(2)
   const first = (await containers(run)).split('\n')[0]!
   const labels = JSON.parse(await docker(['inspect', '--format', '{{json .Config.Labels}}', first]))
   expect(labels).toMatchObject({
@@ -342,5 +355,6 @@ test('the next verification removes a killed runner’s containers and recognize
   await late
   expect(result.startup).toEqual({ answer: 'works' })
   expect(await containers(run)).toBe(unknown)
+  for (const volume of shared) expect(await docker(['volume', 'ls', '--filter', `name=${volume}`, '--quiet'])).toBe('')
   expect(await request(survivor)).toEqual(original)
 })

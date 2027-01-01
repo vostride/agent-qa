@@ -55,7 +55,7 @@ test('an app gets the variables of its recipe and no others, whatever the settin
     const names = JSON.parse(app.inside('console.log(JSON.stringify(process.env))'))
     expect(names).toEqual({
       ...{ HOME: '/home/node', HOSTNAME: expect.any(String), NODE_VERSION: expect.any(String), PATH: expect.any(String), YARN_VERSION: expect.any(String) },
-      ...{ NOTES_PLACE: '/tmp/data/notes', NOTES_PORT: '8080' },
+      ...{ NOTES_PLACE: '/var/tmp/data/notes', NOTES_PORT: '8080' },
     })
   } finally {
     for (const [name, value] of Object.entries(mine)) value === undefined ? delete process.env[name] : (process.env[name] = value)
@@ -99,7 +99,7 @@ test('a network error just before SIGTERM explains why an app ended by itself, b
         if (request.url === '/rates') await fetch('https://rates.example.com')${more}
         answer.end('Notes')
       }).listen(8080, '127.0.0.1', () => console.log('Notes are open'))`)
-    return await app.stopForCopy()
+    return await app.stopApp()
   }
   const [ended, unsaved] = await Promise.all([stop(), stop('.catch(console.error)')])
   expect(ended).toMatchObject({ stop: { cause: 'network', exitCode: 1 } })
@@ -171,6 +171,16 @@ describe.concurrent('an app in its container', () => {
     expect(await stopOf(starts, { image, more: folder => symlink('.', join(folder, 'pages')) })).toMatchObject(conflict)
   })
 
+  test.each(['/app/.vostride', '/var/tmp/data', '/var/tmp/data/cache'])('cannot mount an image volume at %s', async path => {
+    await using cleanup = new AsyncDisposableStack()
+    const source = await docker(['create', '--network', 'none', ...withoutProxies, 'node:24'])
+    cleanup.defer(() => remove(source))
+    const image = await docker(['commit', '--change', 'VOLUME ' + JSON.stringify([path]), source])
+    cleanup.defer(async () => { await docker(['image', 'rm', image]) })
+    const stop = await stopOf(starts, { image, more: folder => mkdir(join(folder, '.vostride')) })
+    expect(stop).toMatchObject({ stage: 'create', cause: 'volume', lastLines: [expect.stringContaining(path)] })
+  })
+
   test('is asked for its start page, also when it listens only after it says so', async () => {
     await using app = await open(`console.log('Notes are open'); setTimeout(async () => { ${starts.replace("import { createServer } from 'node:http'", "const { createServer } = await import('node:http')")} }, 500)`)
     expect(app.address).toBe('http://127.0.0.1:8080')
@@ -188,7 +198,7 @@ describe.concurrent('an app in its container', () => {
       } else {
         createServer((_, response) => response.end('Notes')).listen(8080, () => console.log('Notes are open'))
       }`)
-    expect(await app.stopForCopy()).toEqual({ from: app.id })
+    expect(await app.stopApp()).toBeUndefined()
   })
 })
 

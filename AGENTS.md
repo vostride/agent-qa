@@ -57,17 +57,17 @@ It needs no test cases. What has to hold comes from the request, the message, th
 | `recipe.people` | Optional sign-in paths, such as `{ "sam": "/test/sign-in/sam" }`. Use `visitor` without a sign-in |
 | `recipe.startData` | Names and values already in the starting data, such as `{ "First note": "42" }` |
 
-In `start`, `environment` and `ready`, `{port}` becomes `8080` and `{data}` becomes `/tmp/data`. Keep the database and any files that need to survive an update together in that folder.
+In `start`, `environment` and `ready`, `{port}` becomes `8080` and `{data}` becomes `/var/tmp/data`. Keep the database and any files that need to survive a restart or update together in that folder. Use `/tmp` for scratch files.
 
-Both builds first start without a data folder. If the old build creates one, vostride stops it, saves that folder and starts both builds again with separate copies of the saved data. A successful update can't hide a broken first install.
+Both builds first start without a data folder. If the old build creates one or a service saves files, vostride starts both builds again with separate copies of the old build's data and service files. A successful update can't hide a broken first install.
 
-Before copying data, vostride sends SIGTERM to the server and gives it ten seconds to finish saving. If the command fails, takes longer or reports a full disk during shutdown, vostride skips the copy and reports why. If a script starts the server, have it return the server's exit code.
+Before saving data or replacing the app, vostride sends SIGTERM to the server and gives it ten seconds to finish saving. If the command fails, takes longer or reports a full disk during shutdown, vostride stops that attempt and reports why. If a script starts the server, have it return the server's exit code.
 
 A build has one minute to print the `ready` text. Then vostride requests `/` and waits up to 40 seconds for the complete response. A status below 500 counts as a start, unless the app ends right after it.
 
 Each build runs in a container of its own, without internet and without access to your computer. Its folder has to hold everything that it needs, with packages installed for Linux. It can't write into that folder, only into `{data}` and `/tmp`.
 
-In the container, `/app` holds only the files of the build. If the image declares a volume below `/app`, such as `/app/public`, that directory must exist in both builds with no symbolic links in its path. Otherwise use an image without that volume.
+In the container, `/app` holds the files of the build except `.vostride/`, which stays in the saved build. If the image declares a volume below `/app`, such as `/app/public`, that directory must exist in both builds with no symbolic links in its path. Keep volumes out of `/app/.vostride` and `/var/tmp/data`.
 
 ## What Claude gets
 
@@ -113,7 +113,7 @@ A browser can stop a value before the app sees it, such as a number above the ma
 
 For a table row, use the exact text of a cell that identifies just that row. For example, add `"in": { "record": "First note" }` to a step or reading. The same cell still works after another value in the row changes. If several rows match, add `"heading"` inside `"in"` to narrow the search or choose a different cell.
 
-Each attempt gets fresh data. To use a starting value, add `"values": { "note": { "startData": "First note" } }` to the recording. Then `/notes/{note}` opens `/notes/42` with the example above.
+Each attempt gets a fresh copy of the starting data. To try a first install, put `"data": "empty"` in the recording. This skips the saved files of both the app and its services. To use a starting value, add `"values": { "note": { "startData": "First note" } }` to the recording. Then `/notes/{note}` opens `/notes/42` with the example above.
 
 Mark the action that should make the check pass with `deciding: true`. Here, vostride tries the passing case again without pressing Count to see whether the check can catch the difference. A failing case runs again on both builds.
 
@@ -189,7 +189,11 @@ If your app reads its webhook address from `WEBHOOK_URL`, put this in the recipe
 "environment": { "WEBHOOK_URL": "http://{webhooks.host}:{webhooks.port}/hook" }
 ```
 
-The same placeholders work in `start` and `ready`. Each extension runs in a separate container on `node:26-slim`, on the same isolated network as the app. A service named in the recipe must listen on the port it gets in `test_start`. It starts before the app, including the first startup checks. Each new attempt gets fresh extensions.
+The same placeholders work in `start` and `ready`. Each extension runs in a separate container on `node:26-slim`, on the same isolated network as the app. A service named in the recipe must listen on the port it gets in `test_start`. It starts before the app, including the first startup checks. An extension named only in a case or its control starts just for that case.
+
+`test_start` gets a private `folder` for the extension and `app.data` for the app's live files. The app and its extensions can all write to `app.data`. The folder at that path doesn't exist on the first start until someone creates it. Each attempt restores the saved files before `test_start` and gives the handler ten seconds to finish.
+
+For example, save the subscriptions from the old build's first start in `folder`. Keep incoming webhooks in memory so that each attempt starts with an empty list. A restart or update within an attempt replaces only the app, so the service keeps its address, files and webhooks.
 
 Suppose publishing an article sends `{"event":"published","article":{"title":"Tides"}}`. After the step that publishes it, use these fields in your recording to check that it arrived exactly once.
 
@@ -216,7 +220,7 @@ An extension can also be a folder with an `index.ts`, such as `.vostride/extensi
 
 vostride first loads each extension by itself, without your app or a network, and reports a mistake with its file and line. If the recipe names that extension, nothing begins. If only a case uses it, the result for that case is **could not check**. Your app's variables, such as `process.env.DATABASE_URL`, are only there in a handler, for example in `test_start` or `execute`.
 
-The [SDK types](packages/sdk/sdk.d.ts) describe the interface under development. This version supports `test_start`, settings, and steps and readings with the app's URL. It reports an error if an extension uses an unsupported part, such as `run_end`. If the service fails during a test, the result is **could not check**.
+The [SDK types](packages/sdk/sdk.d.ts) describe the interface under development. This version supports `test_start`, settings, and steps and readings with the app's URL and data directory. It reports an error if an extension uses an unsupported part, such as `run_end`. If the service fails during a test, the result is **could not check**.
 
 ## If your app sends mail
 
@@ -266,7 +270,7 @@ In compared values, the report shows special spaces as Unicode escapes. For exam
 
 For a table or API list with missing or extra rows, the report shows the expected and actual counts and lists the rows that differ. Each accessibility warning names everyone who saw it on that page. The full readings and each person's scans are in `run.json`.
 
-`runs/<number>/` keeps everything until you delete it. Open `run.json` for the result or follow `events.jsonl` while the check runs. The folder also holds snapshots in `builds/`, pictures and downloads in `files/<attempt>/` and the old build's data in `seed.tar` if it created any.
+`runs/<number>/` keeps everything until you delete it. Open `run.json` for the result or follow `events.jsonl` while the check runs. The folder also holds snapshots in `builds/` and pictures and downloads in `files/<attempt>/`. The old build's first start supplies `seed.tar` if it created a data folder and `seeds/<name>.tar` for each service that left files in its private folder.
 
 The report and `run.json` hide password fields, request values with names such as `password` and request bodies that are just a string. The live journal hides typed text before the browser can check the field. If a dialog repeats a private value typed in that tab, the recorded step masks it. A check that reads the dialog itself can still show the value. Use only test data. An app can also show a value on a page, in a response or in a picture.
 

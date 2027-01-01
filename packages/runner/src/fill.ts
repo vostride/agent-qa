@@ -1,4 +1,5 @@
 import type { Recipe } from '@vostride/protocol/base'
+import { dataFolder } from './rooms/data.ts'
 
 export type Addresses = Map<string, { host: string, port: number }>
 
@@ -7,7 +8,7 @@ const place = /\{([\w-]+)\.(host|port)\}/g
 
 // Puts in {port}, {data} and the address of an extension, such as {webhooks.host}.
 export function fill(text: string, extensions?: Addresses) {
-  return text.replaceAll('{port}', '8080').replaceAll('{data}', '/tmp/data')
+  return text.replaceAll('{port}', '8080').replaceAll('{data}', dataFolder)
     .replaceAll(place, (token, name, part: 'host' | 'port') => String(extensions?.get(name)?.[part] ?? token))
 }
 

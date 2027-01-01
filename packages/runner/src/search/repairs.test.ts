@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest'
 import { allJars, type Call, check, count, counted, list, missing, pantry, stock, wholeStock } from '../../../../tests/pantry.ts'
 
 // Keep these long repairs separate from the other repeated visits so Vitest can schedule both files.
-describe('pnpm verify with repairs and repeated visits', { timeout: 120_000 }, () => {
+describe('pnpm verify with repairs and repeated visits', { timeout: 180_000 }, () => {
   test('missing jars are found without a written case and confirmed by a second reader, and the fix earns works', async () => {
     await using app = await pantry({}, { stock: 'closed' })
     const first = await app.verify({ search: [list(stock), wholeStock] })

@@ -72,6 +72,7 @@ export async function diagnose(app: App & Pick<ActiveBuild, 'services'>, people:
   const info = await app.health(probe)
   const problem = await app.services?.quiet(!!status || !!blank || !!probe || background || info.exitCode !== undefined)
   if (problem) return { ...where, kind: 'extension', details: problem }
+  if (info.stopped) return
   const place = response && 'path' in response ? response.path : evidence.place ?? after?.path ?? '/'
   const lost = probe && !info.status
   const serverError = status ?? (info.status && info.status >= 500 ? info.status : undefined)

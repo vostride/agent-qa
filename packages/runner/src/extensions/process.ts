@@ -61,6 +61,16 @@ export function startExtension({
     within,
     problem: (why: string) => failure(why + ' ' + said.trim()),
     ended: () => status === undefined ? undefined : failure(last()),
+    async finish() {
+      if (status) return failure(last())
+      // On EOF the host finishes the current turn and exits. Its container stays for the copy.
+      child.stdin.end()
+      const limit = AbortSignal.any([signal, AbortSignal.timeout(10_000)])
+      await Promise.race([ended, aborted(limit, child)])
+      signal.throwIfAborted()
+      if (!status) return failure('It did not finish within 10 seconds.')
+      if (child.exitCode !== 0) return failure(last())
+    },
     async [Symbol.asyncDispose]() {
       child.kill('SIGKILL')
       await Promise.all([peer.close(), ended])

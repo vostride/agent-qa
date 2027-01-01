@@ -549,6 +549,13 @@ test('a non-start has its command and diagnostics, even without a picture', () =
   expect(output).toContain('Last lines No trays left')
   expect(output).toContain("Start runs/7/builds/before with: node 'my printer.mjs'")
   expect(output).not.toContain('Picture')
+  expect(output).not.toContain('runs/7/seeds')
+  run.probes[0]!.data = 'seed'
+  expect(facts(run)).toContain('runs/7/seeds into /service')
+  expect(facts(run)).not.toContain('seed.tar')
+  run.seed = { path: 'seed.tar', hash }
+  expect(facts(run)).toContain('runs/7/seed.tar into /var/tmp')
+  expect(facts(run)).toContain('runs/7/seeds into /service')
 })
 
 test('a comparison that stopped on the old build keeps its diagnostic instead of a reading', () => {

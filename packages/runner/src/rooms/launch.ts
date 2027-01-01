@@ -7,19 +7,11 @@ import type { Services } from '../extensions/services.ts'
 import { fill as put } from '../fill.ts'
 import { plain, redact } from '../plain.ts'
 import { directory } from '../store/files.ts'
-import { restore, saveSeed, type Data } from './data.ts'
-import { copyAsRoot, docker, DockerError, imageInfo, remove, spawnDocker, withoutProxies, type Image } from './docker.ts'
-import { ownership } from './owner.ts'
+import { dataFolder, saveSeed } from './data.ts'
+import { copyAsRoot, docker, DockerError, imageInfo, remove, spawnDocker, type Image } from './docker.ts'
+import { options, type Holder } from './holder.ts'
 
 const workdir = '/app'
-export const isolation = [
-  ['--init'],
-  ['--user', 'node'],
-  ['--cap-drop', 'ALL'],
-  ['--security-opt', 'no-new-privileges'],
-  ['--memory', '512m'],
-  ['--cpus', '1'],
-].flat()
 
 // --mount reads CSV. A comma in an image's path must not introduce another option.
 const emptyVolume = (path: string) => ['--mount', `type=volume,volume-nocopy,"dst=${path.replaceAll('"', '""')}"`]
@@ -47,7 +39,7 @@ async function volumeLocations(image: Image, options: string[], signal: AbortSig
     if (!root?.startsWith('/') || paths.pop() !== '' || paths.length !== image.volumes.length || !paths.every(posix.isAbsolute)) {
       throw new DockerError('Could not find where the image mounts its volumes.')
     }
-    return paths.map(path => path === root || path.startsWith(root + '/') ? posix.join(workdir, posix.relative(root, path)) : '')
+    return paths.map(path => path === root || path.startsWith(root + '/') ? posix.join(workdir, posix.relative(root, path)) : path)
   } finally {
     await remove(id)
   }
@@ -60,12 +52,14 @@ async function buildMounts(image: Image, folder: string, options: string[], sign
   const locations = await (image.locations ??= volumeLocations(image, options, signal))
   const folders = new Set([workdir])
   for (const [index, path] of locations.entries()) {
+    if (path === dataFolder || path.startsWith(dataFolder + '/')) return { conflict: `The volume at ${path} would hide the app’s saved data.` }
+    if (path === '/app/.vostride' || path.startsWith('/app/.vostride/')) return { conflict: `The volume at ${path} would put .vostride back in the app.` }
     if (!inBuild(path)) continue
     // Even an empty mount would supply a missing folder or cover a link.
     try {
       await directory(posix.join(folder, posix.relative(workdir, path)))
     } catch {
-      return { conflict: path }
+      return { conflict: `The volume at ${path} needs an existing directory with no symbolic links in its path.` }
     }
     folders.add(image.volumes[index]!)
   }
@@ -125,7 +119,7 @@ const askStartPage = `
     .on('error', ({ code }) => code === 'ECONNREFUSED' && performance.now() < until ? setTimeout(ask, 50) : noAnswer())
   ask()`
 
-const outOfSpace = /\bENOSPC\b|no space left on device|database or disk is full/i
+export const outOfSpace = /\bENOSPC\b|no space left on device|database or disk is full/i
 const signs: [Cause, RegExp][] = [
   ['memory', /JavaScript heap out of memory/],
   ['disk', outOfSpace],
@@ -198,7 +192,7 @@ async function startPage(container: string, patienceMs: number, signal: AbortSig
   }
 }
 
-type Health = { cause: Cause; status?: number; exitCode?: number; lastLines: string[] }
+type Health = { cause: Cause; status?: number; exitCode?: number; lastLines: string[]; stopped?: true }
 export type App = {
   id: string
   address: string
@@ -210,7 +204,7 @@ export type App = {
 }
 type Failure = { stop: Stop }
 type Running = App & AsyncDisposable & {
-  stopForCopy(): Promise<{ from: string } | Failure>
+  stopApp(): Promise<Failure | undefined>
   saveSeed(): Promise<Seed | Failure | undefined>
 }
 type Launch = {
@@ -220,18 +214,19 @@ type Launch = {
   run: string
   build: Build
   attempt: Attempt
-  data?: Data
+  holder?: Holder
   signal: AbortSignal
   seconds?: number
   services?: Services
 }
 
-export async function launch({ folder, recipe, image, run, build, attempt, data, signal, seconds = 60, services }: Launch): Promise<Running | Failure> {
+export async function launch({ folder, recipe, image, run, build, attempt, holder, signal, seconds = 60, services }: Launch): Promise<Running | Failure> {
   signal.throwIfAborted()
   const id = `vostride-${crypto.randomUUID()}`
   let output: ReturnType<typeof follow> | undefined
   let closing: Promise<void> | undefined
   const cleanup = async () => {
+    if (services?.app === id) services.app = undefined
     await remove(id)
     // The Docker client can outlive the container. SIGTERM would be forwarded to the app.
     if (output?.child.kill('SIGKILL')) await output.ended
@@ -319,7 +314,7 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
     if (status instanceof DockerError) return { cause: 'docker', lastLines: [] }
     return { cause, status, lastLines: [] }
   }
-  const stopForCopy = async () => {
+  const stopApp = async () => {
     try {
       const before = await inspect()
       if (!before.Running) {
@@ -347,50 +342,43 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
       if (diskFull) return await stopped('data', 'disk', { exitCode: state.ExitCode })
       const issue = await services?.quiet()
       if (issue) return unavailable(issue)
-      return { from: id }
+      return undefined
     } catch (error) {
       return await failed(error, 'data')
     }
   }
   const capture = async () => {
-    const source = await stopForCopy()
-    if ('stop' in source) return source
+    const failure = await stopApp()
+    if (failure) return failure
+    // A service can change its files and the app's together. Neither may change between the two copies.
+    const issue = await services?.finish()
+    if (issue) return unavailable(issue)
     try {
-      return await saveSeed(source.from, run, signal)
+      return await saveSeed(holder?.id ?? id, run, signal, services)
     } catch (error) {
       return await failed(error, 'data')
     }
   }
 
   try {
-    const [labels, info] = await Promise.all([ownership(signal), imageInfo(image, signal)])
-    const options = [
-      '--label', `vostride.run=${run}`, '--label', `vostride.attempt=${attempt.id}`, '--pull', 'never',
-      ...labels, ...isolation, '--network', services?.network ?? 'none', '--workdir', workdir, ...withoutProxies,
-    ]
-    const mounts = await buildMounts(info, folder, options, signal)
+    const [flags, info] = await Promise.all([options(run, attempt, signal), imageInfo(image, signal)])
+    const alone = [...flags, '--user', 'node', '--network', 'none']
+    const mounts = await buildMounts(info, folder, [...alone, '--workdir', workdir], signal)
     signal.throwIfAborted()
     if ('conflict' in mounts) {
-      keep(`The volume at ${mounts.conflict} needs an existing directory with no symbolic links in its path.`)
+      keep(mounts.conflict)
       return await stopped('create', 'volume')
     }
     // Without the signal: Docker would still create it, and nobody would be left to remove it
     await docker([
-      ['create', '--name', id, ...options, ...mounts, '--entrypoint', ''],
+      ['create', '--name', id, ...(holder?.app ?? alone), '--workdir', workdir, ...mounts, '--entrypoint', ''],
       Object.entries(environment).flatMap(([name, value]) => ['--env', `${name}=${value}`]),
       [info.id, ...command],
     ].flat())
     signal.throwIfAborted()
     await copyAsRoot(folder, `${id}:${workdir}`, signal)
-    if (data) {
-      try {
-        await restore(data, id, run, signal)
-      } catch (error) {
-        return await failed(error, 'data')
-      }
-    }
-
     signal.throwIfAborted()
+    if (services) services.app = id
     output = follow(id, fill(recipe.ready), keep, shutdown)
     signal.addEventListener('abort', close, { once: true })
     const { ended } = output
@@ -406,7 +394,7 @@ export async function launch({ folder, recipe, image, run, build, attempt, data,
         return unavailable(issue)
       }
       beginAction()
-      return { id, address: 'http://127.0.0.1:8080', beginAction, arrived, warnings, health, close, [Symbol.asyncDispose]: close, stopForCopy, saveSeed: capture }
+      return { id, address: 'http://127.0.0.1:8080', beginAction, arrived, warnings, health, close, [Symbol.asyncDispose]: close, stopApp, saveSeed: capture }
     }
 
     // Docker can still say that the app runs when it has already ended and taken the probe along

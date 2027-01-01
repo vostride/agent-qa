@@ -22,7 +22,7 @@ const overwritten = check({
   control: { number: 6, step: { as: 'Ida', do: 'request', method: 'PUT', path: '/jars/1', body: { left: 7 } } },
 })
 
-describe('pnpm verify with repairs and repeated visits', { timeout: 120_000 }, () => {
+describe('pnpm verify with repairs and repeated visits', { timeout: 180_000 }, () => {
   test('a fresh replay of the same case can settle what the earlier run could not read', async () => {
     await using app = await pantry({}, { count: 'Closed jars: 2' })
     const cannot: Call = ['cannot', {

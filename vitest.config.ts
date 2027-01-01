@@ -18,7 +18,8 @@ export default defineConfig({
     include: ['packages/*/src/**/*.test.ts', 'tests/**/*.test.ts'],
     sequence: { sequencer: LongSearchesFirst },
     globalSetup: 'tests/docker.ts',
-    testTimeout: 60_000,
+    // One test can play a whole check, which takes about a minute on a busy Docker host.
+    testTimeout: 120_000,
     // No test may reach the Claude of whoever runs it. One that needs an answer brings its own
     env: { PATH: join(import.meta.dirname, 'tests/claude/signed-out') + ':' + process.env.PATH },
     // Node itself loads the code, so an import that only Vite understands fails here too

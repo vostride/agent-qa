@@ -41,10 +41,10 @@ async function listeners(appPort: number, host?: string) {
 }
 
 export function inTest({ readings, steps, starts }: Extension, host?: string) {
-  let url = ''
+  let current = { url: '', data: '' }
   const app = {
-    get url() { return url },
-    get data() { return unavailable('app.data') },
+    get url() { return current.url },
+    get data() { return current.data },
     get exec() { return unavailable('app.exec') },
     get log() { return unavailable('app.log') },
     get as() { return unavailable('app.as') },
@@ -52,10 +52,10 @@ export function inTest({ readings, steps, starts }: Extension, host?: string) {
   let stepNumber: number | undefined
   const idle = watch(() => stepNumber)
   return [
-    handle(start, async ({ port, app: given }) => {
-      url = given.url
-      for (const { begin } of starts) await begin({ port, app, get folder() { return unavailable('folder') } })
-      const appPort = Number(new URL(url).port)
+    handle(start, async ({ port, folder, app: given }) => {
+      current = given
+      for (const { begin } of starts) await begin({ port, app, folder })
+      const appPort = Number(new URL(app.url).port)
       const ports = await listeners(appPort, host)
       if (ports.has(appPort)) throw new Error('An extension is listening on the app’s port. Listen on the port that test_start gives you.')
       if (host && !ports.has(port) && starts.length) throw starts[0]!.missing

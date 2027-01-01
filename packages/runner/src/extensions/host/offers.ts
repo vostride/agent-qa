@@ -3,7 +3,7 @@ import { address } from '../address.ts'
 import { explain, place } from './explain.ts'
 
 export type Part = { description: string, parameters?: Record<string, string>, execute(input: Record<string, string>, test: object): unknown }
-type Start = (start: { port: number, folder: string, app: { url: string } }) => unknown
+type Start = (start: { port: number, folder: string, app: { url: string, data: string } }) => unknown
 type Search = { description: string, execute(change: object): unknown }
 type Tracker = { open(bug: object): unknown, close(ticket: object): unknown }
 type Given = { settings: Record<string, string>, standIn: string }

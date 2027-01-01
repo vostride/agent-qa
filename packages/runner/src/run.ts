@@ -4,7 +4,6 @@ import { introduced } from '@vostride/answers/accessibility'
 import { decide } from '@vostride/answers/verdict'
 import { Asked, explainInput, parseData } from '@vostride/protocol/cases'
 import type { Case, Progress } from '@vostride/protocol/facts'
-import { usedBy } from './attempt/extensions.ts'
 import { CannotBegin } from './cannot-begin.ts'
 import { interruption, type Clock } from './clock.ts'
 import { named } from './fill.ts'
@@ -53,9 +52,8 @@ export async function verify({ file, root, clock, say }: { file: string; root: s
   try {
     restored = await restore(run, signal)
     // A missing service in the recipe would invalidate every start, including the first one.
-    const required = named(asked.recipe)
-    await run.shelf.prepare(required)
-    if (required.size || restored.saved.recordings.some(r => usedBy(r).length)) await run.shelf.image(signal)
+    await run.shelf.prepare(named(asked.recipe))
+    await run.shelf.image(signal)
   } catch (error) {
     await rm(run.folder, { recursive: true })
     throw error

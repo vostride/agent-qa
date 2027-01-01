@@ -121,6 +121,7 @@ test('a second webhook after 300 ms breaks the check, and the repair replays bef
   const first = await app.check()
   expect(first.code, first.output + first.progress).toBe(1)
   const broken = await loadRun(first.folder)
+  expect(existsSync(join(first.folder, 'seeds'))).toBe(false)
   expect(broken.cases).toMatchObject([{ answer: 'broken', failed: 2, tried: 2 }])
   expect(first.output).toContain('visitor reads “webhooks calls”')
   expect(first.output).toContain(JSON.stringify([row, row]))
@@ -346,7 +347,6 @@ test.each([
   ['never listens', '() => {}', 'Nothing is listening'],
   ['listens only on the wrong address', "({ port }) => createServer().listen(port, '127.0.0.1')", 'Nothing is listening'],
   ['throws during startup', "() => { throw new Error('Missing subscriber') }", 'Missing subscriber'],
-  ['asks for its folder', '({ folder }) => folder', 'does not support “folder”'],
   ['exits during startup', '() => process.exit(9)', 'exit code 9'],
 ])('a service that %s stops both builds with its source line', async (_, handler, why) => {
   await using app = await desk(`import { createServer } from 'node:http'
@@ -356,6 +356,29 @@ export default api => api.on('test_start', ${handler})`)
   expect(output).toContain('The extension “webhooks” failed.')
   expect(output).toContain(why)
   expect(output.match(/webhooks\.ts:2/g)).toHaveLength(1)
+  expect((await loadRun(folder)).probes?.map(probe => probe.stop?.cause)).toEqual(['extension', 'extension'])
+})
+
+test('a service that fails while saving its files leaves no starting data', async () => {
+  await using app = await desk(`import { createServer } from 'node:http'
+import { writeFileSync } from 'node:fs'
+export default api => api.on('test_start', ({ folder, port }) => {
+  writeFileSync(folder + '/outbox', 'ready')
+  process.on('exit', () => { console.error('Could not save the outbox'); process.exitCode = 8 })
+  createServer().listen(port)
+})`)
+  const { code, folder, output, progress } = await app.check()
+  expect(code, output + progress).toBe(2)
+  expect(output).toContain('The extension “webhooks” failed.')
+  expect(output.split('Could not save the outbox')).toHaveLength(2)
+  expect(existsSync(join(folder, 'seeds'))).toBe(false)
+})
+
+test('a service that never finishes starting stops the check after ten seconds', async () => {
+  await using app = await desk("export default api => api.on('test_start', () => new Promise(() => {}))")
+  const { code, folder, output, progress } = await app.check()
+  expect(code, output + progress).toBe(2)
+  expect(output).toContain('The extension “webhooks” failed. It did not answer within 10 seconds')
   expect((await loadRun(folder)).probes?.map(probe => probe.stop?.cause)).toEqual(['extension', 'extension'])
 })
 

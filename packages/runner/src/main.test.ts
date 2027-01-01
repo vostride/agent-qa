@@ -43,11 +43,11 @@ async function dockerThat(folder: string, first: string) {
   return { ...process.env, PATH: `${join(folder, 'bin')}:${process.env.PATH}` }
 }
 
-// The builds start in pairs, so the third container belongs to the second round
-const tellsTheRound = `if [ "$1" = create ]; then
+// The builds start in pairs. Count only the apps, leaving out their holders.
+const tellsTheRound = `case "$*" in create*"--workdir /app"*)
   until mkdir "$0.$((n = n + 1))" 2> /dev/null; do :; done
-  shift; set -- create --env "ROUND=$(((n + 1) / 2))" "$@"
-fi`
+  shift; set -- create --env "ROUND=$(((n + 1) / 2))" "$@";;
+esac`
 
 function command(folder: string, env = process.env) {
   const child = spawn(process.execPath, [join(import.meta.dirname, 'main.ts'), 'check.json'], { cwd: folder, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -149,7 +149,7 @@ describe.concurrent('pnpm verify', () => {
     expect(output).toMatch(/^BROKEN {2}Keep the notes in a file\n\nbroken {2}The new build does not start\n/)
     expect(output).toContain('Found      It ended with exit code 1.\n')
     expect(output).toMatch(/Last lines file:.*Error: No paper\n.*2nd time {3}file:.*Error: No ink\n/s)
-    expect(output).toContain('1. Start runs/1/builds/after with: node server.mjs 8080 /tmp/data\n')
+    expect(output).toContain('1. Start runs/1/builds/after with: node server.mjs 8080 /var/tmp/data\n')
     expect(output).toContain('Seen       2 of 2 times. The old build starts.\n')
 
     await Promise.all(['old', 'new', 'check.json'].map((name) => rm(join(folder.path, name), { recursive: true })))
@@ -196,7 +196,7 @@ describe.concurrent('pnpm verify', () => {
     const { output, exitCode } = await command(folder.path, await dockerThat(folder.path, tellsTheRound)).ended
     expect(exitCode).toBe(2)
     expect(output).toContain('Found      It ended with exit code 4.\n')
-    expect(output).toContain('1. Start runs/1/builds/before with: node server.mjs 8080 /tmp/data\n')
+    expect(output).toContain('1. Start runs/1/builds/before with: node server.mjs 8080 /var/tmp/data\n')
     expect(output).toContain('Missing    This case did not run. The old build does not start')
     expect(output).toContain('You can    Repeat the verification once both builds start.')
     expect(output).toContain('Old build  No ink\n')
@@ -243,17 +243,45 @@ describe.concurrent('pnpm verify', () => {
   })
 
   test.each([
-    ['saved', '*:/tmp/data', 'The data of the old build could not be saved', 'the data can be saved'],
+    ['saved', '*:/var/tmp/data', 'The data of the old build could not be saved', 'the data can be saved'],
     ['copied into the next app', '-a', 'The old build does not start with the old data, so there is nothing to compare the new one with', 'both builds start'],
   ])('a disk that is full when the old data is %s is named', twoRounds, async (_when, third, title, solved) => {
-    const keeps = `import { mkdirSync, writeFileSync } from 'node:fs'\nmkdirSync('/tmp/data', { recursive: true })\nwriteFileSync('/tmp/data/notes', Buffer.alloc(3e6))\n${starts}`
+    const keeps = `import { mkdirSync, writeFileSync } from 'node:fs'\nmkdirSync('/var/tmp/data', { recursive: true })\nwriteFileSync('/var/tmp/data/notes', Buffer.alloc(3e6))\n${starts}`
     await using folder = await notes(keeps, keeps, noteCount)
-    const env = await dockerThat(folder.path, `case "$1 $3" in "cp "${third}) echo "Error response from daemon: write /tmp/data/notes: no space left on device" >&2; exit 1;; esac`)
+    const env = await dockerThat(folder.path, `case "$1 $3" in "cp "${third}) echo "Error response from daemon: write /var/tmp/data/notes: no space left on device" >&2; exit 1;; esac`)
     const { output, exitCode } = await command(folder.path, env).ended
     expect(exitCode).toBe(2)
     expect(output).toContain(`open    ${title}\n        Found      The disk was full.\n`)
     expect(output).toContain(`Missing    This case did not run. ${title}.\n        You can    Repeat the verification once ${solved}.\n`)
     expect(output).toContain('no space left on device\n')
+    expect(containers(folder.path)).toBe('')
+  })
+
+  test.each([
+    ['saving a service', '*":/service/. -"', false],
+    ['saving the app after its service', '*":/var/tmp/data -"', false],
+    ['restoring a service', '"-a - "*:/service', true],
+  ] as const)('a full disk while %s leaves only complete starting data', twoRounds, async (_when, pattern, restored) => {
+    const recipe = { ...asked.recipe, environment: { PRINTER: '{printer.host}:{printer.port}' } }
+    await using folder = await notes(starts, starts, { ...asked, recipe })
+    const extensions = join(folder.path, 'old/.vostride/extensions')
+    await mkdir(extensions, { recursive: true })
+    await writeFile(join(extensions, 'printer.ts'), `
+      import { writeFileSync } from 'node:fs'
+      import { createServer } from 'node:http'
+      export default api => api.on('test_start', ({ port, folder }) => {
+        writeFileSync(folder + '/queue', 'ready')
+        createServer().listen(port)
+      })`)
+    const env = await dockerThat(folder.path, `case "$*" in "cp --quiet "${pattern}) echo 'no space left on device' >&2; exit 1;; esac`)
+    const { output, exitCode } = await command(folder.path, env).ended
+    expect(exitCode, output).toBe(2)
+    expect(output).toContain('The disk was full.')
+    const run = await saved(folder.path)
+    expect(run.probes?.find(probe => probe.stop)?.stop).toMatchObject({ stage: 'data', cause: 'disk' })
+    expect(run.seed).toBeUndefined()
+    expect(await readdir(join(folder.path, 'runs/1/seeds'))).toEqual(restored ? ['printer.tar'] : [])
+    if (restored) expect(output).toContain('runs/1/seeds into /service')
     expect(containers(folder.path)).toBe('')
   })
 
@@ -277,11 +305,11 @@ describe.concurrent('pnpm verify', () => {
 
   test('a logging pipeline cannot hide a full disk while the old app saves', async () => {
     const before = `import { mkdirSync } from 'node:fs'
-      mkdirSync('/tmp/data', { recursive: true })
+      mkdirSync('/var/tmp/data', { recursive: true })
       process.on('SIGTERM', () => { console.error('ENOSPC: cannot save notes'); process.exit(1) })
       ${starts}`
     const after = `import { existsSync } from 'node:fs'
-      if (existsSync('/tmp/data') && !existsSync('/tmp/data/notes')) throw new Error('Missing notes')
+      if (existsSync('/var/tmp/data') && !existsSync('/var/tmp/data/notes')) throw new Error('Missing notes')
       ${starts}`
     const start = ['sh', '-c', 'node server.mjs {port} {data} | tee /tmp/notes.log']
     await using folder = await notes(before, after, { ...asked, recipe: { ...asked.recipe, start } })
@@ -296,7 +324,7 @@ describe.concurrent('pnpm verify', () => {
 
   test('a past disk error at startup does not discard a successful save', twoRounds, async () => {
     const before = `import { mkdirSync } from 'node:fs'
-      mkdirSync('/tmp/data', { recursive: true })
+      mkdirSync('/var/tmp/data', { recursive: true })
       console.log('Recovered after ENOSPC')
       ${starts}`
     await using folder = await notes(before, starts)
@@ -307,7 +335,7 @@ describe.concurrent('pnpm verify', () => {
 
   test('an old app can finish saving before the process that asked it to stop exits', twoRounds, async () => {
     const saves = `import { mkdirSync } from 'node:fs'
-      mkdirSync('/tmp/data', { recursive: true })
+      mkdirSync('/var/tmp/data', { recursive: true })
       ${starts}`
     await using folder = await notes(saves, starts)
     const env = await dockerThat(folder.path, `case "$*" in
@@ -367,7 +395,7 @@ describe.concurrent('pnpm verify', () => {
     const { output, exitCode } = await command(folder.path, env).ended
     expect((await readdir(join(folder.path, 'bin'))).filter(name => name.endsWith('.probed'))).toHaveLength(2)
     expect(output).toContain('Found      It ended with exit code 1.\n')
-    expect(output).toContain('with: node server.mjs 8080 /tmp/data\n                   2. Open http://127.0.0.1:8080/\n')
+    expect(output).toContain('with: node server.mjs 8080 /var/tmp/data\n                   2. Open http://127.0.0.1:8080/\n')
     expect(output).toContain('Missing    This case did not run. The new build does not start.\n')
     expect(output).toContain('You can    Repeat the verification once both builds start.')
     expect(exitCode).toBe(1)
@@ -415,7 +443,7 @@ describe.concurrent('pnpm verify', () => {
 
   test.each([
     ['SIGTERM', 'while Docker creates the containers', '[ "$1" = create ] && touch "$0.creating" && sleep 1', (folder: string) => existsSync(join(folder, 'bin/docker.creating'))],
-    ['SIGINT', 'while the apps start', '', (folder: string) => containers(folder).split('\n').length > 2],
+    ['SIGINT', 'while the apps start', '', (folder: string) => containers(folder).split('\n').length > 4],
     ['SIGHUP', 'while Docker is stuck attaching', '[ "$1" = start ] && touch "$0.attaching" && exec sleep 600', (folder: string) => existsSync(join(folder, 'bin/docker.attaching'))],
   ] as const)('%s %s leaves a result and no containers', twoRounds, async (signal, _when, first, when) => {
     await stopped({ signal, after: hangs, first, when })

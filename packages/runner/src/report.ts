@@ -66,7 +66,7 @@ function printed(stops: Stop[], label = 'Last lines') {
     .toArray()
 }
 
-function whatStarted({ startup, probes = [], id }: Run) {
+function whatStarted({ startup, probes = [], id, seed }: Run) {
   if (!startup) return []
   if (startup.answer === 'works') return entry('works', probes.some(({ data }) => data) ? 'Both builds start empty and with the old data' : 'Both builds start')
   const stops = probes.flatMap(({ stop }) => (stop && startup.restsOn.includes(stop.id) ? stop : []))
@@ -77,8 +77,11 @@ function whatStarted({ startup, probes = [], id }: Run) {
   const first = before?.[0] ?? stops[0]!
   const seeded = probes.some(({ stop, data }) => stop?.id === first.id && data === 'seed')
   const actions = [`Start runs/${id}/builds/${first.build} with: ${typed(first.command)}`]
-  if (seeded) actions.unshift(`Restore runs/${id}/seed.tar into /tmp in the container.`)
-  if (!seeded && first.stage === 'data') actions.push('Stop the app and save /tmp/data.')
+  if (seeded) {
+    actions.unshift(`Restore any archives in runs/${id}/seeds into /service in the corresponding service containers.`)
+    if (seed) actions.unshift(`Restore runs/${id}/seed.tar into /var/tmp in the container.`)
+  }
+  if (!seeded && first.stage === 'data') actions.push('Stop the app and save /var/tmp/data if present, along with each service’s /service folder.')
   if (first.stage === 'page') actions.push('Open http://127.0.0.1:8080/')
   const step: Detail = ['Steps', actions.map((text, index) => `${index + 1}. ${text}`)]
   if (startup.answer === 'could not check') {

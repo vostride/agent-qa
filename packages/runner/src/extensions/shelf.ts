@@ -1,9 +1,9 @@
 import { join } from 'node:path'
 import type { Offers } from '@vostride/protocol/extension'
 import { CannotBegin } from '../cannot-begin.ts'
-import { findImage, withoutProxies } from '../rooms/docker.ts'
-import { isolation } from '../rooms/launch.ts'
-import { ownership } from '../rooms/owner.ts'
+import type { Archive } from '../rooms/data.ts'
+import { findImage } from '../rooms/docker.ts'
+import { options } from '../rooms/holder.ts'
 import { loadExtension } from './load.ts'
 
 type Setup = { before: string, run: string, signal: AbortSignal, say?: (line: string) => void }
@@ -23,11 +23,8 @@ export function openShelf({ before, run, signal, say = () => {} }: Setup) {
   const findNode = (signal: AbortSignal) => image ??= findImage('node:26-slim', signal, say)
 
   async function load(name: string) {
-    const options = [
-      '--label', `vostride.run=${run}`, '--label', `vostride.attempt=${crypto.randomUUID()}`, '--pull', 'never',
-      ...await ownership(signal), ...isolation, ...withoutProxies,
-    ]
-    const found = await loadExtension({ folder: join(before, '.vostride'), name, options, image: await findNode(signal), signal })
+    const flags = [...await options(run, { id: crypto.randomUUID() }, signal), '--user', 'node']
+    const found = await loadExtension({ folder: join(before, '.vostride'), name, options: flags, image: await findNode(signal), signal })
     const problem = 'problem' in found ? found.problem : found.missing.join('\n') || unsupported(found.offers)
     known.set(name, { ...found, problem: problem && `Cannot load the extension “${name}” of the old build. ${problem}` })
   }
@@ -38,7 +35,7 @@ export function openShelf({ before, run, signal, say = () => {} }: Setup) {
     return code!
   }
   return {
-    program, image: findNode,
+    program, image: findNode, seeds: new Map<string, Archive>(),
     settings: (name: string) => known.get(name)?.settings ?? {},
     offers: (name: string) => known.get(name)?.offers,
     problem: (name: string) => known.get(name)?.problem,

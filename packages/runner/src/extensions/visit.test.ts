@@ -8,9 +8,9 @@ import { docker, findImage } from '../rooms/docker.ts'
 import { startRun } from '../store.ts'
 import { startWorker } from '../worker.ts'
 
-type Setup = { server: string, extensions: Record<string, string>, environment?: Record<string, string>, uses?: string[] }
+type Setup = { server: string, extensions: Record<string, string>, environment?: Record<string, string>, uses?: string[], updates?: boolean }
 
-async function openVisit({ server, extensions, environment, uses }: Setup) {
+async function openVisit({ server, extensions, environment, uses, updates }: Setup) {
   await using opened = new AsyncDisposableStack()
   const { path } = opened.use(await mkdtempDisposable(join(tmpdir(), 'counts-')))
   const before = join(path, 'old')
@@ -18,7 +18,7 @@ async function openVisit({ server, extensions, environment, uses }: Setup) {
   const folder = join(before, '.vostride/extensions')
   await mkdir(folder, { recursive: true })
   await mkdir(after)
-  await writeFile(join(after, 'server.mjs'), server)
+  for (const build of [before, after]) await writeFile(join(build, 'server.mjs'), server)
   for (const [name, code] of Object.entries(extensions)) await writeFile(join(folder, name + '.ts'), code)
   const recipe = Recipe.parse({ image: 'node:24', start: ['node', 'server.mjs'], ready: 'Open', environment })
   const input = JSON.stringify({ version: 1, before: 'old', after: 'new', recipe, message: 'Remember orders' })
@@ -27,7 +27,8 @@ async function openVisit({ server, extensions, environment, uses }: Setup) {
   const image = await findImage(recipe.image, signal, () => {})
   const worker = opened.use(startWorker(signal))
   const calls = vi.spyOn(worker, 'call')
-  const visit = opened.use(await openAttempt({ run, image, worker, signal, purpose: 'look', build: 'after', seed: undefined, uses }))
+  const setup = updates ? { steps: [{ do: 'update' as const }] } : undefined
+  const visit = opened.use(await openAttempt({ run, image, worker, signal, purpose: 'look', build: 'after', seed: undefined, uses, setup }))
   const resources = opened.move()
   return { visit, calls, run, [Symbol.asyncDispose]: () => resources.disposeAsync() }
 }
@@ -217,6 +218,18 @@ test('a short deadline in the app does not turn an unanswered payment into an ap
   expect(visit.trace.failures).toMatchObject([{
     kind: 'extension', details: expect.stringContaining('The app has waited for bank since step 1. It got POST /debit and gave no answer.'),
   }])
+})
+
+test('a service is not to blame when the old build cannot start a second time', async () => {
+  await using room = await openVisit({
+    server: `import { mkdirSync } from 'node:fs'\nmkdirSync('/var/tmp/data')\n${shop}`,
+    extensions: { bank }, environment: { BANK: 'http://{bank.host}:{bank.port}' }, updates: true,
+  })
+  const { visit } = room
+  await visit.step({ do: 'restart' })
+  await visit.close()
+  expect(visit.trace).toMatchObject({ reason: 'does not start', details: 'The before build stopped during start (app).' })
+  expect(visit.trace.failures).toBeUndefined()
 })
 
 test('the app can give up on a silent service during startup too', async () => {
