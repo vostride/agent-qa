@@ -277,7 +277,7 @@ function seats(basis: 'existing' | 'current' = 'existing') {
     const found = [['dee', left] as const, ['sky', right] as const].map(([person, shown]): Reading => {
       const base = { ...keys, id: id + '-' + person, check: 'conflict', person, place: '/', record: 'Answer', field: ['lines'] satisfies [string], step }
       if (shown === 'two') return { ...base, state: 'more than one' }
-      if (shown === 'nowhere') return { ...base, state: 'not read', reason: 'The requested heading was not found.', notFound: true }
+      if (shown === 'nowhere') return { ...base, state: 'not read', reason: 'The requested heading was not found.', notFound: 'place' }
       return { ...base, state: 'read', value: JSON.stringify(shown) }
     })
     run.readings.push({
@@ -314,7 +314,7 @@ test('independent proof keeps the empty side of a paired setup without counting 
   run.attempts.push({ ...attempt, build: 'after', steps, readings })
   const base = { attempt, build: 'after' as const, step: 4, place: '/', field: ['lines'], record: 'Answer' }
   const empty = {
-    state: 'not read' as const, reason: 'The page did not load completely.', emptyList: true as const,
+    state: 'not read' as const, reason: 'The page did not load completely.', notFound: 'entries' as const,
     after: { path: '/', notLoaded: [{ kind: 'blocked' as const, origin: 'https://logo.example' }] },
   }
   run.readings.push(

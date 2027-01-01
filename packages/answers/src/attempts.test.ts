@@ -70,7 +70,7 @@ function example(changes: Partial<Recording> = {}) {
         : value === refused ? { ...observed, state: 'not there', reason: 'The page answered with HTTP 404.' }
         : value === multiple ? { ...observed, state: 'more than one' }
         : value === unavailable ? { ...observed, state: 'not read', reason: 'The page was incomplete.' }
-        : value === nowhere ? { ...observed, state: 'not read', reason: 'There was no list.', notFound: true }
+        : value === nowhere ? { ...observed, state: 'not read', reason: 'There was no list.', notFound: 'place' }
         : { ...observed, state: 'read', value: JSON.stringify(value) }
       run.readings.push(reading)
       trace.readings.push(reading.id)
@@ -470,6 +470,29 @@ test('a request can fail on the first page, and the deciding step then opens one
   expect(result().cases).toMatchObject([{ answer: 'could not check', reason: 'cannot be read' }])
 })
 
+const alternatives = [
+  [omit, undefined],
+  ['as another person', { as: { Nora: 'Luis' } }],
+  ['with another step', { number: 2, step: { as, do: 'open', path: '/order' } }],
+] as const
+
+test.each(alternatives)('a shorter list %s counts only beside the same failures', (kind, control) => {
+  const { pair, play, result, run } = example({
+    control, readings: { items: { as, column: 'items' } }, checks: [{ ...count, equals: ['Hat', 'Bag'] }],
+  })
+  pair(1, [['Hat', 'Bag']], [['Hat', 'Bag']])
+  run.readings[0]!.after = page(logo, chat)
+  run.readings[1]!.after = page(logo)
+  play('alternative', kind, [['Hat']])
+  const alternative = run.readings.at(-1)!
+  alternative.after = page(logo)
+  expect(result().cases).toMatchObject([{ answer: 'works', control: kind, restsOn: ['n1-count', 'alternative-count'] }])
+  alternative.after.scriptErrors = ['TypeError']
+  expect(result().cases).toMatchObject([{ answer: 'could not check', reason: 'cannot be read' }])
+  alternative.after = page(logo, chat)
+  expect(result().cases).toMatchObject([{ answer: 'could not check', reason: 'cannot be read' }])
+})
+
 test('what the new build does not show either proves nothing without the deciding step', () => {
   const { pair, play, result, run } = example({ checks: [label, count] })
   pair(1, ['sent', nowhere], ['sent', '6'])
@@ -491,16 +514,16 @@ test('a complete control cannot prove another check with a column or entry missi
   }
 })
 
-test('a background error on both builds may be noticed one step earlier without the deciding step', () => {
+test.each(alternatives)('a background error on both builds can come earlier %s', (kind, control) => {
   const background = { kind: 'response', background: { noRoute: true }, place: '/map?at=…', status: 502, details: 'Unavailable.' } as const
   const map = (time: number) => page({ kind: 'response', path: '/map?at=' + time, status: 502 })
-  const { play, result, run } = example()
+  const { play, result, run } = example({ control })
   play('o1', 'before', ['sent'], { failures: [{ ...background, id: 'old', step: 2 }] })
   play('n1', 'first', ['sent'], { failures: [{ ...background, id: 'new', step: 2 }] })
   run.readings.at(-1)!.after = map(1798700000123)
-  const skipped = play('skipped', omit, [nowhere], { failures: [{ ...background, id: 'skipped', step: 1 }] })
+  const skipped = play('skipped', kind, [kind === omit ? nowhere : 'ready'], { failures: [{ ...background, id: 'skipped', step: 1 }] })
   run.readings.at(-1)!.after = map(1798700009456)
-  expect(result().cases).toMatchObject([{ answer: 'works', control: omit }])
+  expect(result().cases).toMatchObject([{ answer: 'works', control: kind }])
   skipped.failures!.push({ ...background, id: 'other', place: '/prices', step: 1 })
   expect(result().cases).toMatchObject([{ answer: 'could not check' }])
 })
@@ -757,6 +780,40 @@ test('an incomplete response on the faulty build cannot establish a control for 
   expect(result()).toMatchObject({ next: [record], cases: [
     { answer: 'could not check', reason: 'cannot be read' }, { answer: 'could not check' },
   ] })
+})
+
+test('the same failed request cannot establish a missing item on the saved build', () => {
+  const { pair, previous, play, run, result } = example({
+    readings: { items: { as, column: 'items' } }, checks: [{ ...count, equals: ['Hat', 'Bag'] }],
+  })
+  previous.set('count', { run: '2', answer: 'broken', failing: hash })
+  pair(1, [['Hat', 'Bag']], [['Hat', 'Bag']])
+  play('same', omit, [['Hat', 'Bag']])
+  play('then', saved, [['Hat']])
+  for (const reading of run.readings) reading.after = page(logo)
+  expect(result().cases).toMatchObject([{ answer: 'could not check', reason: 'cannot be read' }])
+})
+
+test.each(alternatives)('an unproved removal cannot prove or block a repair %s', (kind, control) => {
+  const removed = { id: 'removed', reading: 'items', gone: true } as const
+  const { pair, previous, play, run, result } = example({
+    readings: { ...order.readings, items: { as, role: 'listitem', in: { heading: 'Order' }, name: 'Hat' } },
+    checks: [removed, label], control,
+  })
+  pair(1, [unavailable, 'sent'], [unavailable, 'sent'])
+  play('same', kind, ['Hat', 'sent'])
+  for (const reading of run.readings) reading.after = page(logo)
+  expect(result().cases).toMatchObject([
+    { answer: 'could not check', reason: 'cannot be read' },
+    { answer: 'could not check', reason: 'never failed', details: 'No passing check failed in the control.' },
+  ])
+  previous.set('label', { run: '2', answer: 'broken', failing: hash })
+  expect(result().next).toEqual([snapshot])
+  play('then', saved, [unavailable, 'held'])
+  expect(result().cases).toMatchObject([
+    { check: 'removed', answer: 'could not check', reason: 'cannot be read' },
+    { check: 'label', answer: 'works', control: saved, restsOn: ['n1-label', 'then-label'] },
+  ])
 })
 
 test('an empty reading can disprove positive text but cannot disprove absence or an empty list', () => {

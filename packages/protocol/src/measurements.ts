@@ -21,8 +21,8 @@ export function readingsFor(
 
 // Where a request failed, an empty list alone proves nothing. In a check of two people it counts beside the other list.
 export function listFor(check: Check, reading: Reading): Reading {
-  if (!check.or || reading.state !== 'not read' || !reading.emptyList) return reading
-  const { reason, notFound, emptyList, ...observed } = reading
+  if (!check.or || reading.state !== 'not read' || reading.notFound !== 'entries') return reading
+  const { reason, notFound, ...observed } = reading
   return { ...observed, state: 'read', value: '[]' }
 }
 
@@ -50,7 +50,7 @@ export function witnessedPairs(recording: Recording, check: string, readings: Re
     if (!rule.or) person.single.add(name)
   }
   const complete = (r: Reading) => r.state === 'read' || r.state === 'not there'
-  const visits = Map.groupBy(readings.filter(r => complete(r) || r.state === 'not read' && r.emptyList), r => r.attempt.id)
+  const visits = Map.groupBy(readings.filter(r => complete(r) || r.state === 'not read' && r.notFound === 'entries'), r => r.attempt.id)
   const witnessed = (build: Reading['build']) => visits.values().some(items => {
     const people = Map.groupBy(items.filter(r => r.build === build), r => r.person)
     return needs.entries().every(([person, { all, single }]) => {

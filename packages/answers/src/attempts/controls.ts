@@ -39,9 +39,11 @@ function alternative(recording: Recording) {
   if (Recording.safeParse(omitted).success) return 'without the deciding step'
 }
 
-function invalid(trial: Trial, effects: Check[]) {
+function invalid(trial: Trial) {
   if (trial.crash) return unreadable('The control stopped before the result could be checked.')
-  return effects.values().map(c => problem(trial, c)).find(Boolean)
+  if (trial.problem) return trial.problem
+  const unknown = trial.results.values().find(r => r.result === 'unknown')
+  if (unknown) return unreadable(unknown.reason!)
 }
 
 export function controlFor(recording: Recording, all: Trial[], check: Check, previous?: Case['previous']): Proof | Pending {
@@ -56,9 +58,7 @@ export function controlFor(recording: Recording, all: Trial[], check: Check, pre
   const intermittent = required > 1
   const kind = intermittent ? undefined : alternative(recording)
   if (kind === 'on an empty reading') return { control: kind, readings: [] }
-  const effectsIn = (control: Control) => checksIn(recording, control).filter(c => !c.given)
   if (kind) {
-    const effects = effectsIn(kind)
     const trial = controls(kind)[0]
     if (!trial) {
       const steps = stepsIn(recording, kind)
@@ -69,17 +69,17 @@ export function controlFor(recording: Recording, all: Trial[], check: Check, pre
         next: [{ purpose: 'control', build: 'after', control: kind, ...(ordered && { order: 'forward' }) }],
       }
     }
-    const reading = trial.results.get(check.id)?.reading
-    const rule = effects.find(c => c.id === check.id)
+    const result = trial.results.get(check.id)
+    const reading = result?.reading
     // One effect that fails there shows the difference, even if another one can't be read without the step.
-    const differs = !trial.crash && !trial.problem && effects.some(c => trial.results.get(c.id)!.result === 'fail')
-    if (differs && (reading || !rule)) return { control: kind, readings: reading ? [reading] : [] }
-    const issue = invalid(trial, effects)
+    const differs = !trial.crash && !trial.problem && trial.results.values().some(r => !r.given && r.result === 'fail')
+    if (differs && (reading || !result)) return { control: kind, readings: reading ? [reading] : [] }
+    const issue = invalid(trial)
     if (issue) return retry(issue)
   }
 
   const failing = previous?.failing
-  if (!failing) return weak(kind ? 'Every effect held in the control too.' : 'There is no way to show that this check can fail.')
+  if (!failing) return weak(kind ? 'No passing check failed in the control.' : 'There is no way to show that this check can fail.')
   const control = 'on the failing build'
   const ordered = twoPeople(recording.steps)
   if (previous.order && !ordered) return weak('The recording no longer plays the actions together.')
@@ -115,7 +115,7 @@ export function controlFor(recording: Recording, all: Trial[], check: Check, pre
       }
       readings.push(trial.crash.id)
     } else {
-      const issue = required === 2 ? problem(trial, check) : invalid(trial, effectsIn(control))
+      const issue = required === 2 ? problem(trial, check) : invalid(trial)
       if (issue) return retry(issue)
       if (trial.crash || trial.results.get(check.id)!.result !== 'fail') {
         if (required === 2) continue

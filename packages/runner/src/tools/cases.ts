@@ -81,7 +81,7 @@ function observed(visit: Visits, recording: Recording, seen: Seen, submitted: Ch
   }
   for (const [name, reading] of measured) {
     if (reading.state === 'read' || reading.state === 'not there') continue
-    requireProof(reading.state === 'not read' && reading.emptyList && recording.checks.some(c =>
+    requireProof(reading.state === 'not read' && reading.notFound === 'entries' && recording.checks.some(c =>
       c.or && readingKeys(c).includes(name) && compareCheck(c, measured).result === 'pass'), '“' + name + '” was inconclusive.')
   }
   for (const check of recording.checks) {

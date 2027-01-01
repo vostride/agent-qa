@@ -61,7 +61,7 @@ test('page columns keep their order and duplicates, with exact cells for a singl
   expect(select(list, { ...view, tree: [...view.tree, ...view.tree] })).toEqual(more)
   expect(select(list, page([], ['Artist', 'Artist']))).toMatchObject(incomplete)
   expect(select(list, page([], ['Ticket']))).toEqual({
-    ...incomplete, reason: 'The column “Artist” is missing.', notFound: true,
+    ...incomplete, reason: 'The column “Artist” is missing.', notFound: 'place',
   })
   expect(select(list, page([node('row', '', [node('cell', 'Kit')])]))).toMatchObject(incomplete)
 })
@@ -91,7 +91,7 @@ test('a cell selects a whole row before matching links, terms or a missing contr
   expect(select({ ...link, role: 'row' }, view)).toEqual(value(first.text))
   expect(select({ ...link, role: 'button' }, view)).toEqual({ state: 'not there', anchor: 'T1' })
   expect(select({ ...link, in: { record: 'T' } }, view)).toEqual({
-    ...incomplete, reason: 'No row matches “T”.', notFound: true,
+    ...incomplete, reason: 'No row matches “T”.', notFound: 'place',
   })
   for (const reading of [link, { ...link, all: true }, { as, term: 'Hue' }] as const) {
     expect(select({ ...reading, in: { record: 'Download' } }, view)).toEqual({
@@ -140,16 +140,14 @@ test('failed resources leave existing rows and links usable without proving whic
   const missing = { ...page([job('T7')]), notLoaded }
   const list = { as, column: 'Artist' }
   expect(select(list, partial)).toEqual(value([as]))
-  const nowhere = { ...incomplete, notFound: true }
-  expect(select(list, { ...empty, notLoaded })).toMatchObject({ ...nowhere, emptyList: true })
-  expect(select({ ...list, in: { record: 'T8' } }, missing)).toMatchObject(nowhere)
-  for (const reading of [{ ...list, in: { record: 'T8' } }, { as, column: 'Shelf' }]) {
-    expect(select(reading, missing)).not.toHaveProperty('emptyList')
-  }
+  const item = { ...incomplete, notFound: 'item' }
+  expect(select(list, { ...empty, notLoaded })).toMatchObject({ ...incomplete, notFound: 'entries' })
+  expect(select({ ...list, in: { record: 'T8' } }, missing)).toMatchObject(item)
+  expect(select({ as, column: 'Shelf' }, missing)).toMatchObject({ ...incomplete, notFound: 'place' })
   expect(cellFor(partial, made, 'Status')).toEqual(value('sent'))
-  expect(cellFor(missing, made, 'Status')).toMatchObject(incomplete)
+  expect(cellFor(missing, made, 'Status')).toMatchObject(item)
   expect(linkFor(partial, made, file)).toBe(jobRow.children[3]!.children[0])
-  expect(linkFor({ ...page([job('T8', as, 'queued', 0)]), notLoaded }, made, file)).toMatchObject(nowhere)
+  expect(linkFor({ ...page([job('T8', as, 'queued', 0)]), notLoaded }, made, file)).toMatchObject(item)
   expect(created(missing, ready, click)).toMatchObject(incomplete)
   expect(created(empty, partial, click)).toMatchObject(incomplete)
   expect(rowsBefore(missing, click)).toMatchObject(incomplete)
@@ -438,7 +436,7 @@ test('a wrong, incomplete or unreadable download explains why it cannot supply v
     [Buffer.from('Ink,Copies\nYellow,1\nGreen'), /number of cells/],
     [Buffer.from('Ink,Copies\nGreen,1,no'), /number of cells/],
     [Buffer.from('Ink,Ink,Copies\nGreen,Yellow,4'), /twice/],
-    [Buffer.from('<html>Sign in</html>'), /missing/, { notFound: true }],
+    [Buffer.from('<html>Sign in</html>'), /missing/, { notFound: 'place' }],
     [Buffer.of(0xff, 0xfe), /UTF-8/],
     [Buffer.alloc(0), /header/],
     [Buffer.from('Ink,Copies\nBlack,\0'), /CSV/],

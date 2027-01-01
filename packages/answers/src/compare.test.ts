@@ -143,7 +143,7 @@ test('skipping an addition on a partial page changes the count but only removes 
     expect(compare({ ...check, says: 'Oak' }, skipped, saved).result).toBe('unknown')
     expect(compare({ ...check, says: 'Oak' }, skipped, saved, false).result).toBe('fail')
   }
-  const nothing = Reading.parse({ ...observation, attempt: control, state: 'not read', reason: 'Some prices are missing.', notFound: true, after })
+  const nothing = Reading.parse({ ...observation, attempt: control, state: 'not read', reason: 'Some prices are missing.', notFound: 'entries', after })
   expect(compare({ ...check, says: 'Oak' }, nothing).result).toBe('unknown')
   expect(compare({ ...check, says: 'Oak' }, nothing, undefined, false).result).toBe('fail')
 })
@@ -425,7 +425,7 @@ test('a page that is refused fails the build under test, but is no comparison an
 
 test('without the deciding step a missing list or a refused page is a failure, but never proves absence', () => {
   const reason = 'The requested heading was not found.'
-  const missing = Reading.parse({ ...observation, state: 'not read', reason, notFound: true })
+  const missing = Reading.parse({ ...observation, state: 'not read', reason, notFound: 'place' })
   for (const reading of [missing, Reading.parse({ ...absent, reason })]) {
     const skipped = Reading.parse({ ...reading, attempt: control })
     for (const item of [inventory, { ...check, says: 'Oak' }]) expect(compare(item, skipped).result).toBe('fail')
@@ -435,6 +435,20 @@ test('without the deciding step a missing list or a refused page is a failure, b
   }
   for (const change of [{}, { attempt: { ...control, control: 'with another step' } }]) {
     expect(compare(inventory, Reading.parse({ ...missing, ...change }))).toMatchObject({ result: 'unknown', reason })
+  }
+})
+
+test.each(['as another person', 'with another step'])('a search %s needs its surroundings even with matching failures', kind => {
+  const attempt = { ...control, control: kind }
+  const after = { path: '/shelves', notLoaded: [{ kind: 'blocked', origin: 'https://photos.example' }] }
+  const reason = 'The page did not load completely.'
+  for (const notFound of ['place', 'item', 'entries']) {
+    const reading = Reading.parse({ ...observation, attempt, after, state: 'not read', reason, notFound })
+    expect(compare(inventory, reading).result).toBe('unknown')
+    expect(compare(inventory, reading, undefined, false).result).toBe(notFound === 'place' ? 'unknown' : 'fail')
+    for (const rule of [gone, { ...check, equals: [] }]) {
+      expect(compare(rule, reading, undefined, false)).toMatchObject({ result: 'unknown', reason })
+    }
   }
 })
 

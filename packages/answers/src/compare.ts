@@ -376,9 +376,12 @@ export function compare(
   if (!reading) return { ...result, reason: 'The reading is missing.' }
   if (reading.check && reading.check !== check.id) return { ...result, reason: 'The reading belongs to another check.' }
   const refusal = reading.state === 'not there' ? reading.reason : undefined
-  // With only the deciding step left out, a page or a list that is missing there shows what that step does.
-  const lost = refusal || (reading.state === 'not read' && reading.notFound && !incomplete)
-  if (lost && reading.attempt.control === 'without the deciding step' && wantsValue(check)) return { ...result, result: 'fail' }
+  // Another step or person must still reach the place to look in. Only skipping
+  // the deciding step can show that the step itself opens the page or section.
+  const omitted = reading.attempt.control === 'without the deciding step'
+  const missing = reading.state === 'not read' && !incomplete && reading.notFound
+  const lost = omitted ? refusal || missing : missing && missing !== 'place'
+  if (lost && reading.build === 'after' && reading.attempt.control && wantsValue(check)) return { ...result, result: 'fail' }
   if (reading.state === 'not read') return { ...result, reason: reading.reason }
   if (reading.state === 'more than one') return { ...result, reason: reading.reason ?? 'More than one matched.' }
   if (refusal && !underTest({ build: reading.build, purpose: reading.attempt.purpose })) return { ...result, reason: refusal }

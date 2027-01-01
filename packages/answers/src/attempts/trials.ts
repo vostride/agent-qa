@@ -122,21 +122,19 @@ const failedOn = (page: Reading['after']) => failedResources(page).union(new Set
 
 function inspect(sample: Sample, recording: Recording, originals: Measurements, facts: Facts, fresh?: Trial[]): Trial {
   const { trace, readings } = sample
-  const results = new Map(checksIn(recording, trace.control).map(c => {
+  const results = new Map<string, Comparison>()
+  for (const c of checksIn(recording, trace.control)) {
     const found = readings.get(c.id)!
     const passing = fresh?.filter(t => !t.crash && !t.problem && t.results.get(c.id)?.result === 'pass')
-    // If all of it failed with the deciding step too, only that step can have brought what is missing without it.
+    // An effect that never passed cannot prove or block another effect in a control.
+    if (!c.given && passing?.length === 0) continue
+    // A different action or person can explain the missing item only on the same build.
     const incomplete = new Map(found.entries().map(([key, reading]) => {
-      const same = passing?.some(t => failedOn(reading.after).isSubsetOf(t.failed))
+      const same = passing?.some(t => t.trace.build === trace.build && failedOn(reading.after).isSubsetOf(t.failed))
       return [key, hasFailedResource(reading.after) && !same]
     }))
-    const result = compareCheck(c, found, originals.get(c.id), incomplete)
-    if (passing?.length === 0 && result.result === 'fail') {
-      result.result = 'unknown'
-      result.reason = `The check “${c.id}” did not pass with the deciding step.`
-    }
-    return [c.id, result]
-  }))
+    results.set(c.id, compareCheck(c, found, originals.get(c.id), incomplete))
+  }
   const pages = [...trace.steps.map(s => s.result.after), ...readings.values().flatMap(m => m.values().map(r => r.after))]
   const refused: Trial['refused'] = recording.steps.map(() => false)
   for (const { number, result } of trace.steps) if (result.outcome === 'done') {
@@ -215,8 +213,10 @@ export function offlineRequests(attempts: Trace[]) {
     const fresh = group.find(r => r.trace.purpose === 'first' || r.trace.purpose === 'again')
     if (!fresh) continue
     for (const { failure } of group) shared.add(failure.id)
-    // Without the deciding step the same request can fail at an earlier one.
-    for (const r of responses) if (r.trace.control === omission && request(r) === request(fresh)) shared.add(r.failure.id)
+    // Changing the action or person can move the same request to another step.
+    for (const r of responses) {
+      if (r.trace.purpose === 'control' && r.trace.build === 'after' && request(r) === request(fresh)) shared.add(r.failure.id)
+    }
     const { status, place } = fresh.failure
     const [path, query] = place.split('?')
     // Show a masked timestamp without printing other query values.
@@ -265,8 +265,7 @@ export function trials(recording: Recording, facts: Facts, seen?: Seen) {
     }
   }
   const fresh = samples.filter(s => s.trace.purpose !== 'before' && s.trace.purpose !== 'control').map(s => assessSample(s))
-  const controls = samples.filter(s => s.trace.purpose === 'control')
-    .map(s => assessSample(s, s.trace.control === omission ? fresh : undefined))
+  const controls = samples.filter(s => s.trace.purpose === 'control').map(s => assessSample(s, fresh))
   return {
     before, fresh, controls,
     visit: visit?.purpose === 'look' && visit.build === 'after' && (!visit.expectation || visit.expectation === recording.expectation)

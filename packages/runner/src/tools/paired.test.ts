@@ -84,7 +84,7 @@ function blocked(visit: ReturnType<typeof visits>, id: string) {
   const item = visit.measured.get(id)!
   const { value, ...base } = item.reading as Extract<Reading, { state: 'read' }>
   item.reading = {
-    ...base, state: 'not read', notFound: true, reason: 'The page did not load completely.', emptyList: true,
+    ...base, state: 'not read', notFound: 'entries', reason: 'The page did not load completely.',
     after: { path: '/profile', notLoaded: [{ kind: 'blocked', origin: 'https://fonts.example.org' }] },
   }
 }

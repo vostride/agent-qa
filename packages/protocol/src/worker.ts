@@ -191,10 +191,10 @@ export const Reading = z.discriminatedUnion('state', [
     ...observation, state: z.literal('not there'), anchor: text.optional(), reason: text.optional(), empty: z.literal(true).optional(),
   }),
   z.strictObject({ ...observation, state: z.literal('more than one'), reason: text.optional() }),
-  // Nothing was found because the place to look in is missing, or a request failed that could have brought it.
-  // Even then the list itself can be there, without any entry.
+  // A control needs to distinguish a missing heading or table from a search there
+  // that found no item. An empty list can also count beside another person's answer.
   z.strictObject({
-    ...observation, state: z.literal('not read'), reason: text, notFound: z.literal(true).optional(), emptyList: z.literal(true).optional(),
+    ...observation, state: z.literal('not read'), reason: text, notFound: z.enum(['place', 'item', 'entries']).optional(),
   }),
 ]).refine(matching, wrongBuild)
   .refine(r => linked(r) && (!!r.check || r.attempt.purpose === 'look'), both)

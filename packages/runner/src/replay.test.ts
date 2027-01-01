@@ -95,6 +95,7 @@ const promises = {
   missing: 'Each print job offers a receipt.',
   express: 'The label shows the price for express delivery.',
   list: 'The list of items begins with the name of the item.',
+  printed: 'Printing adds a Save copy link to the page.',
 }
 const open = (path: string) => ({ as, do: 'open' as const, path })
 const print = { as, do: 'click', role: 'button', name: 'Print', makes: { name: 'copy', key: 'Job', where: {} } } as const
@@ -222,14 +223,17 @@ test('a blocked request leaves visible changes verifiable alongside an unproven 
 
 test('what only the click adds beside a blocked logo works, unless another request fails without it', async () => {
   await using app = await parcels()
-  const saved = (id: 'missing' | 'list', ...later: Recording['steps']) => example(id, {
+  const saved = (id: 'missing' | 'list' | 'printed', ...later: Recording['steps']) => example(id, {
     ifBroken: 'The copy is missing', steps: [open('/logo'), { as, do: 'click', role: 'button', name: 'Print', deciding: true }, ...later],
     readings: { copy: { as, role: 'link', name: 'Save copy' } }, checks: [{ id, reading: 'copy', equals: 'Save copy' }],
   })
-  const { run } = await app.check({ cases: [saved('missing'), saved('list', open('/logo/hint'))], after: 'old' })
+  const reopened = saved('printed')
+  reopened.recording.control = { number: 2, step: open('/logo') }
+  const { run } = await app.check({ cases: [saved('missing'), saved('list', open('/logo/hint')), reopened], after: 'old' })
   expect(run.cases).toMatchObject([
     { check: 'missing', answer: 'works', control: 'without the deciding step', tried: 1, failed: 0 },
     { check: 'list', answer: 'could not check', details: 'The page did not load completely.' },
+    { check: 'printed', answer: 'works', control: 'with another step', tried: 1, failed: 0 },
   ])
 })
 

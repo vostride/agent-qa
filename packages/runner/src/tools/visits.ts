@@ -215,7 +215,7 @@ export function visits(options: VisitOptions, original?: Step[]) {
         if (page) pages.set(reading.id, page)
         results.set(name, observation(reading))
         // An empty list on an incomplete page can still count beside another person's answer.
-        if (trace.reason || reading.state === 'not read' && !reading.emptyList || reading.state === 'more than one') {
+        if (trace.reason || reading.state === 'not read' && reading.notFound !== 'entries' || reading.state === 'more than one') {
           throw new Refusal(trace.details ?? 'Check the reading and try again.')
         }
       } catch (error) {

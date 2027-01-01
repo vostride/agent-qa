@@ -120,9 +120,9 @@ export function targets(page: Look, reading: Role, below = !!reading.all): PageN
   }
   if (!found.length) {
     const result = absent(page, reading, place.row)
-    const empty = reading.all && result.state === 'not there'
-    if (hasFailedResource(page)) return empty ? emptyList : incomplete
-    if (!empty) return result
+    if (result.state !== 'not there') return result
+    if (hasFailedResource(page)) return reading.all ? emptyList : incomplete
+    if (!reading.all) return result
   }
   if (!reading.all && found.length > 1) return many
   return found
@@ -143,7 +143,8 @@ function term(page: Look, reading: Term, below = false): Selection {
   }
   if (!definitions.length) {
     if (!below) return term(page, reading, true)
-    return hasFailedResource(page) ? incomplete : absent(page, reading, place.row)
+    const result = absent(page, reading, place.row)
+    return result.state === 'not there' && hasFailedResource(page) ? incomplete : result
   }
   return definitions.length === 1 ? read(definitions[0]) : many
 }

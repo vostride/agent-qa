@@ -414,7 +414,7 @@ test('an empty list beside a blocked logo lets a visit read the other person’s
   const alerts = { role: 'alert', all: true }
   const readings = { left: { as: 'Ren', ...alerts }, right: { as: 'Paz', ...alerts } }
   const { left, right } = JSON.parse(accepted(await call(tool, 'read', { readings })))
-  expect(left).toMatchObject({ state: 'not read', emptyList: true })
+  expect(left).toMatchObject({ state: 'not read', notFound: 'entries' })
   expect(right.value).toEqual(['Reserved'])
   accepted(await call(tool, 'end', { attempt }))
   const rule = { id: 'alert', reading: 'left', or: 'right', says: 'Reserved' }

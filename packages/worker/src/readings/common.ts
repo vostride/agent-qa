@@ -9,16 +9,16 @@ export type Problem = Exclude<Selection, { state: 'read' }>
 
 export const read = (value: unknown) => ({ state: 'read', value: JSON.stringify(value) } as const)
 export const unread = (reason: string) => ({ state: 'not read', reason } as const)
-export const notFound = (reason: string) => ({ ...unread(reason), notFound: true } as const)
+export const notFound = (reason: string) => ({ ...unread(reason), notFound: 'place' } as const)
 export const refused = (reason: string) => ({ state: 'not there', reason } as const)
 export const missing = (anchor?: string) => anchor ? { state: 'not there', anchor } as const : { state: 'not there' } as const
 export const many = { state: 'more than one' } as const
 const unfinished = 'The page did not load completely.'
-export const incomplete = notFound(unfinished)
-export const emptyList = { ...incomplete, emptyList: true } as const
+export const incomplete = { ...unread(unfinished), notFound: 'item' } as const
+export const emptyList = { ...unread(unfinished), notFound: 'entries' } as const
 
 export function placeMissing(page: Look, reason: string) {
-  return hasFailedResource(page) ? incomplete : notFound(reason)
+  return notFound(hasFailedResource(page) ? unfinished : reason)
 }
 
 export function pageProblem(page: Look, path?: string, message = false) {

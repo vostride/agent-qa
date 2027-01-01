@@ -123,6 +123,8 @@ Where nothing may happen, such as no reminder a day too early, leaving a step ou
 "control": { "number": 1, "step": { "as": "visitor", "do": "jobs remind", "with": { "day": "2027-01-15" } } }
 ```
 
+If a background request fails, a missing entry can still show that a control differs. Every failed request and script error on the page the control reads must also have occurred in one passing attempt on the same build. With another step or person, the control must still reach the heading, table or record where the check looks.
+
 ### Exactly one of two people
 
 Add `or` to apply the same check to a second person's reading. Exactly one must match. Two matches or two misses fail. Use `all: true` for an alert that appears only on one page, so the other page can show an empty list.
