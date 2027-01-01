@@ -278,7 +278,7 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
       }
       // Release the detached rows and their listeners. Only the original comparison
       // stays in the page, including any field values that must never leave it.
-      previous = handles.use(await attempt.retry.evaluateHandle(({ original, pointed }) => ({ original, pointed })))
+      previous = handles.use(await attempt.retry.evaluateHandle(({ initial, original, pointed }) => ({ initial, original, pointed })))
     }
   } catch (error) {
     if (waiting) throw error

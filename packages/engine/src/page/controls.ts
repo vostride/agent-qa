@@ -34,12 +34,13 @@ export function interceptInput() {
   }
 }
 
-type Binding = { record: string, appearance: string }
+type Part = { text: string, visible: boolean, otherButton: boolean }
+type Binding = { record: string, attributes: string, appearance: string, parts: Part[] }
 
 // Even on a pinned element, the last pointer move can change what row it acts on.
 // Compare it from before the final reading until the first actual input reaches the page.
 export function guardBinding(element: Element, { coveredBy, previous }: {
-  coveredBy: ReturnType<typeof obstruction>, previous?: { original?: Binding, pointed: boolean }
+  coveredBy: ReturnType<typeof obstruction>, previous?: { initial?: Binding, original?: Binding, pointed: boolean }
 }) {
   const root = element.getRootNode() as Document | ShadowRoot
   const roots = new Set([document, root])
@@ -53,6 +54,11 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
     if (name !== 'href' && value === '') return location.href
     link.setAttribute('href', value)
     return link.href
+  }
+
+  function part(node: Element, text: string): Part {
+    const button = node.closest('button, [role="button"]')
+    return { text, visible: node.checkVisibility({ visibilityProperty: true }), otherButton: !!button && !button.contains(element) }
   }
 
   // Icons, fields and links say more than their visible text.
@@ -69,11 +75,24 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
       field && node.type !== 'hidden' && node.value,
       node instanceof HTMLInputElement && node.checked,
     ].filter(Boolean)
-    return found.length ? [{ visible: node.checkVisibility({ visibilityProperty: true }), found }] : []
+    return found.length ? [part(node, JSON.stringify(found, normalize))] : []
   }
 
   function normalize(_: string, value: unknown) {
     return typeof value === 'string' ? value.replaceAll(/\s+/g, ' ').trim() : value
+  }
+
+  // Keep hidden text too. A hint becoming visible leaves every text node in
+  // place, whereas rewriting "Free" as "Free today" changes one of them.
+  function wordsOf(entry: Element) {
+    const words: Part[] = []
+    const walk = document.createTreeWalker(entry, globalThis.NodeFilter.SHOW_TEXT)
+    for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+      const text = node.textContent?.trim()
+      if (!text) continue
+      words.push(part(node.parentElement!, text))
+    }
+    return words
   }
 
   // A refresh can write the same row again, or add another one. That is no change.
@@ -95,8 +114,8 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
         [element.name, element.type, element.value, element.getAttribute('formmethod')],
       // The row can move below another heading. Outside its web component the order says nothing.
       texts.map(node => root.contains(node) && node.compareDocumentPosition(element) & node.DOCUMENT_POSITION_FOLLOWING),
-      parts.map(part => part.found),
     ], normalize)
+    const attributes = JSON.stringify(parts.map(part => part.text))
     const appearance = JSON.stringify([
       texts.map(node => [
         node.checkVisibility({ visibilityProperty: true }),
@@ -104,7 +123,7 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
       ]),
       parts.map(part => part.visible),
     ], normalize)
-    return { record, appearance }
+    return { record, attributes, appearance, parts: [...parts, ...wordsOf(entry)] }
   }
 
   // Under the pointer an icon or a hint can fade in. Read the row as it looks once that is over.
@@ -125,7 +144,8 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
   }
   // Keep the first description in the page. A replacement can look identical in the
   // accessibility tree but submit to a different address or carry different values.
-  let original = previous?.original ?? (element.isConnected ? binding() : undefined)
+  const initial = previous?.initial ?? (element.isConnected ? binding() : undefined)
+  let original = previous?.original ?? initial
   // Without a doctype, a bare :hover can miss a button even when its hover style applies.
   const hovered = () => element.matches(':scope:hover')
   let pointed = previous?.original ? previous.pointed : hovered()
@@ -182,14 +202,38 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
   function matches(current?: Binding) {
     if (!element.isConnected) return false
     current ??= binding()
-    return current.record === original?.record && current.appearance === original.appearance
+    return current.record === original?.record && current.attributes === original.attributes && current.appearance === original.appearance
+  }
+  // CSS has taken effect at pointerover, before the page can react. A
+  // script can add buttons then, but must not change an existing status.
+  function additions(before: Binding, after: Binding, hints: boolean) {
+    if (before.record !== after.record) return false
+    let index = 0
+    let added = false
+    for (const part of after.parts) {
+      const prior = before.parts[index]
+      if (prior?.text !== part.text || prior.otherButton !== part.otherButton) {
+        if (!part.otherButton) return false
+        added = true
+        continue
+      }
+      if (prior.visible !== part.visible) {
+        if (prior.visible || !hints && !part.otherButton) return false
+        added = true
+      }
+      index++
+    }
+    return added && index === before.parts.length
+  }
+  function revealed() {
+    return !!initial && !!original && additions(initial, original, true)
   }
   // Leaving the previous control can change a destination before pointerover.
   // Only the appearance of the row can be attributed to the pointer.
   function enter() {
     if (page || pointed || !unchanged || !hovered()) return
     const current = binding()
-    if (current.record !== original?.record) return block('changed')
+    if (current.record !== original?.record || current.attributes !== original.attributes) return block('changed')
     original = current
     pointed = true
   }
@@ -207,9 +251,10 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
   }
   function watch() {
     if (!element.isConnected) return block('detached')
-    // Compare later writes to the row as it looks under the pointer.
+    // A fade can still be absent from the accessibility tree while a script
+    // has already changed the form. Check before taking the new baseline.
     const current = binding()
-    if (previous?.original && !matches(current)) return block('changed')
+    if (original && !matches(current) && !additions(original, current, !pointed)) return block('changed')
     original = current
     pointed = true
     fields = fieldValues()
@@ -220,7 +265,7 @@ export function guardBinding(element: Element, { coveredBy, previous }: {
   }
   set(globalThis, key, guard)
   return {
-    watch, stale, stop, hovered, stopped: promise,
+    initial, watch, stale, stop, hovered, revealed, stopped: promise,
     compare() { unchanged = matches() },
     // The pointer reached a replacement before we did, so its effect and a change look alike.
     get unclear() { return !pointed && !unchanged && hovered() },

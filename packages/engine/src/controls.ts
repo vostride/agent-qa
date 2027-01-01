@@ -12,14 +12,28 @@ type Action = Extract<Step, { role: string }>
 type Role = Parameters<Page['getByRole']>[0]
 type ElementRef = ElementHandle<Element>
 export type Guard = JSHandle<ReturnType<typeof guardBinding>>
-export type Previous = JSHandle<Pick<ReturnType<typeof guardBinding>, 'original' | 'pointed'>>
+export type Previous = JSHandle<Pick<ReturnType<typeof guardBinding>, 'initial' | 'original' | 'pointed'>>
 export const controlTimeout = 5000
 export const controlChanged = { because: 'The control or its record changed before the action.' }
 
+// Only a candidate for the second reading. The browser must also confirm
+// that the extra words came from a hint or another button.
+function retains(before?: string, after?: string) {
+  if (before === after) return true
+  if (!before || !after || after.length <= before.length) return false
+  let from = 0
+  for (const word of before.split(' ')) {
+    const at = after.indexOf(word, from)
+    if (at === -1) return false
+    from = at + word.length
+  }
+  return true
+}
+
 // Adapted from agent-qa 0.3.16's strict-match and binding checks.
-function same(a: PageNode, b: PageNode) {
-  return a.role === b.role && a.name === b.name && a.record === b.record && a.url === b.url &&
-    isDeepStrictEqual(a.headings, b.headings)
+function same(a: PageNode, b: PageNode, pointed = false) {
+  if (a.role !== b.role || a.url !== b.url || !isDeepStrictEqual(a.headings, b.headings)) return false
+  return pointed ? retains(a.name, b.name) && retains(a.record, b.record) : a.name === b.name && a.record === b.record
 }
 
 function select(view: Look, target: Action | PageNode) {
@@ -29,6 +43,29 @@ function select(view: Look, target: Action | PageNode) {
   const found = all(view.tree).filter(n => n.role === target.role && n.name === target.name && place.matches(n)).take(2).toArray()
   if (!found.length && target.in?.record && !all(view.tree).some(place.matches)) return { because: noRow(target.in.record), missing: true }
   return found
+}
+
+function reselect(view: Look, target: Action | PageNode, node: PageNode, pointed: boolean) {
+  const found = select(view, target)
+  if ('because' in found) {
+    if (!found.missing) return
+  } else if (found.length) {
+    if (found.length === 1 && same(node, found[0]!, pointed)) return found[0]
+    return
+  }
+  if (!pointed) return
+  // A hint can become part of the name, or the whole list item used as a selector.
+  const place = 'do' in target ? target.in : undefined
+  const whole = 'because' in found && place?.record !== undefined && place.record === node.record
+  const within = scope(view.tree, whole ? { heading: place.heading } : place)
+  if (within.because !== undefined) return
+  const [match, other] = all(view.tree).filter(current => within.matches(current) && same(node, current, true)).take(2)
+  if (!match || other) return
+  // The expanded name or record must still be unique.
+  const fresh = select(view, 'do' in target
+    ? { ...target, name: match.name, in: whole ? { ...place, record: match.record } : place }
+    : match)
+  if (!('because' in fresh) && fresh.length === 1 && fresh[0] === match) return match
 }
 
 // Reading order can differ from DOM order. Pin the actual element, never an index for later lookup.
@@ -122,18 +159,19 @@ export async function control(person: Person, tab: string | undefined, before: L
   if (reason) return { because: reason }
   const { page, signal } = await tabFor(person, tab)
   // Both a moved control and a replacement need a fresh, unique match to the first reading.
-  async function locate(view: Look) {
+  async function locate(view: Look, pointed: boolean) {
     const limit = AbortSignal.timeout(700)
     for (;;) {
-      const matches = view === before ? found : select(view, target)
-      if (view.path !== before.path || 'because' in matches || matches.length !== 1 || !same(node, matches[0]!)) return
-      const element = await pin(page, matches[0]!, handles)
-      if (element) return { view, element, match: matches[0]! }
+      if (view.path !== before.path) return
+      const match = view === before ? node : reselect(view, target, node, pointed)
+      if (!match) return
+      const element = await pin(page, match, handles)
+      if (element) return { view, element, match }
       if (limit.aborted) return
       view = await person.look(tab)
     }
   }
-  const first = await locate(previous ? await person.look(tab) : before)
+  const first = await locate(previous ? await person.look(tab) : before, !!previous)
   if (!first) return controlChanged
   const { element } = first
   const cover = handles.use(await element.evaluateHandle(obstruction))
@@ -164,11 +202,12 @@ export async function control(person: Person, tab: string | undefined, before: L
     return state.blocked
   })
   if (blocked) return refusal(blocked, guard)
-  const current = await locate(await person.look(tab))
+  const current = await locate(await person.look(tab), true)
   if (!current) return controlChanged
   const { view, match: fresh } = current
-  const block = await guard.evaluate((state, { first, now }) =>
-    state.blocked ?? (first !== now ? 'changed' : undefined), { first: element, now: current.element })
+  const comparison = { first: element, now: current.element, extra: !same(node, fresh) }
+  const block = await guard.evaluate((state, { first, now, extra }) =>
+    state.blocked ?? (first !== now || extra && !state.revealed() ? 'changed' : undefined), comparison)
   if (block) return refusal(block, guard)
   const blockedBy = await cover.evaluate(read => read())
   if (blockedBy) return covered(blockedBy)

@@ -417,6 +417,91 @@ test('a changed, unstable, ambiguous or covered button gets no click', async () 
   expect(sent).toEqual([])
 })
 
+test.each([
+  ['visibility', 'visibility: hidden', 'visibility: visible', '', 'Juniper'],
+  ['display', 'display: none', 'display: inline', '', 'Juniper Free Details'],
+  ['a fade and redraw', 'visibility: hidden', 'visibility: visible; transition: visibility .2s',
+    'rows.innerHTML = rows.innerHTML', 'Juniper'],
+  ['a new button', '', '', `tools.innerHTML = '<button>Print</button>'`, 'Juniper'],
+  ['a named icon', '', '', `tools.innerHTML = '<button aria-label="Print"><svg width="14" height="14"></svg></button>'`, 'Juniper'],
+])('a row can show another action on hover with %s', async (_kind, hidden, shown, enter, record) => {
+  const requests: string[] = []
+  await using app = await site((path, response) => {
+    if (path !== '/') {
+      requests.push(path)
+      return response.end('Details')
+    }
+    response.end(`<style>#tools { ${hidden} } tr:hover #tools { ${shown} }</style>
+      <table><tbody id="rows">
+        <tr><td>Laurel<td>Free<td><a href="/laurel">Details</a>
+        <tr><td>Juniper<td>Free<td><span id="tools">${hidden && '<button>Print</button>'}</span> <a href="/juniper">Details</a>
+      </tbody></table>
+      <script>rows.addEventListener('pointerover', () => { ${enter} }, { once: true })</script>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  await done(client, { as, do: 'click', name: 'Details', role: 'link', in: { record } })
+  expect(requests).toEqual(['/juniper'])
+})
+
+test.each(['inside', 'beside'])('a list item reveals a hint %s its link on hover', async where => {
+  const hint = '<span> in another tab</span>'
+  await using app = await site((path, response) => response.end(path === '/' ? `
+    <style>li:not(:hover) span { display: none }</style>
+    <ul><li>Tea <a href="/tea">Details</a></li>
+      <li>Coffee <a href="/coffee">Details${where === 'inside' ? hint : ''}</a>${where === 'beside' ? hint : ''}</li></ul>` : 'Details'))
+  await using client = await person(browser, { ...app.settings, javaScript: false })
+  await client.open('/')
+  const { view } = await done(client, { as, do: 'click', name: 'Details', role: 'link', in: { record: 'Coffee Details' } })
+  expect(view.path).toBe('/coffee')
+})
+
+test.each([
+  'warning.hidden = false',
+  "state.textContent = 'Not free'",
+  "state.textContent = 'Free today'",
+  "choose.textContent = 'Reserve again'",
+  "choose.value = 'laurel'",
+  "choose.form.action = '/laurel'",
+  "rows.innerHTML = rows.innerHTML.replace('Juniper', 'Juniper North')",
+  'tools.after(choose.cloneNode(true))',
+])('showing another action cannot disguise a changed or ambiguous row (%#)', async change => {
+  const requests: string[] = []
+  await using app = await site((path, response) => {
+    if (path !== '/') requests.push(path)
+    response.end(`<style>tr:not(:hover) #tools { visibility: hidden }</style>
+      <form method="post" action="/reserve"><table><tbody id="rows"><tr>
+        <td>Juniper<td id="state"><span id="warning" hidden>Not </span>Free<td><button id="choose" name="seat" value="juniper">Reserve</button>
+        <button id="tools" type="button">Print</button></table></form>
+      <script>rows.addEventListener('pointerover', () => { ${change} }, { once: true })</script>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const { result } = await act(client, button)
+  expect(requests).toEqual([])
+  expect(result.outcome).toBe('not sent')
+})
+
+test('a form cannot change destination while a second button is still fading in', async () => {
+  const requests: string[] = []
+  await using app = await site((path, response) => {
+    if (path !== '/') requests.push(path)
+    response.end(`<style>
+        .more { visibility: hidden }
+        li:hover .more { visibility: visible; transition: visibility 0s 1s }
+      </style>
+      <form action="/juniper" method="post"><ul><li>Juniper
+        <button onpointerenter="this.form.action='/laurel'">Reserve</button>
+        <button type="button" class="more">Print</button>
+      </li></ul></form>`)
+  })
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const { result } = await act(client, button)
+  expect(requests).toEqual([])
+  expect(result.outcome).toBe('not sent')
+})
+
 test.each([1, 2])('a list redrawn on pointer move %i downloads just the selected file once', async move => {
   const requests: string[] = []
   await using app = await site((path, response) => {
