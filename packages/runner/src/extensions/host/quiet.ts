@@ -12,17 +12,25 @@ const answered = ({ response, written }: Open) =>
 // Observe the extension's HTTP activity without reading a body or sending a request of our own.
 export function watch(current: () => number | undefined = () => undefined) {
   const open = new Map<object, Open>()
-  // A worker asks again at the same address after a job or its own deadline.
+  // A worker that got its job asks for the next one at the same address.
   const again: string[] = []
+  // What the app gave up on before its first step, and when. Its start page can have asked, or a worker.
+  const early = new Map<string, number>()
+  // True during the question after a good start. The start page has its answer by then, so only a worker asks again.
+  let starting = false
+  const resting = (address: string) => starting && elapsedMs() - early.get(address)! < 2000
   let last = elapsedMs()
   let failed: string | undefined
   let unanswered: Open | undefined
+  let doubtful: Open | undefined
   let cancelled: Open | undefined
   const what = ({ req }: ServerResponse) => `${req.method} ${req.url?.split('?')[0]}`
   function begin(request: object, response?: ServerResponse) {
-    const place = response ? again.indexOf(what(response)) : -1
+    const address = response ? what(response) : ''
+    const place = again.indexOf(address)
     if (place >= 0) again.splice(place, 1)
-    open.set(request, { since: elapsedMs(), step: current(), response, written: response?.req.socket.bytesWritten, poll: place >= 0 })
+    const poll = place >= 0 || resting(address) && early.delete(address)
+    open.set(request, { since: elapsedMs(), step: current(), response, written: response?.req.socket.bytesWritten, poll })
   }
   function finish(request: object) {
     const item = open.get(request)
@@ -35,12 +43,16 @@ export function watch(current: () => number | undefined = () => undefined) {
     if (answered(item)) {
       if (response.statusCode === 500) failed ??= `It answered ${what(response)} with status 500.`
     } else if (!item.poll && !step && response.req.method === 'GET') {
-      // A worker can time out before the first quiet check. Its request still explains a failed start.
-      again.push(what(response))
+      // It explains a failed start. Once the app runs, only what it asks during a step counts.
+      if (current()) return
+      early.set(what(response), last)
       cancelled = item
     } else if (!item.poll && (!step || current())) {
       // A deliberate restart cuts off requests. A short cancellation can also be the app's own deadline.
-      if (!item.waited && last - item.since > 1000 || step && response.req.method !== 'GET') unanswered ??= item
+      const long = !item.waited && last - item.since > 1000
+      if (long && !early.has(what(response)) || step && response.req.method !== 'GET') unanswered ??= item
+      // A page can have asked there again, or a worker that rests for longer. So it only counts once something has failed.
+      else if (long) doubtful ??= item
       else if (step === current()) cancelled = item
     }
   }
@@ -67,14 +79,21 @@ export function watch(current: () => number | undefined = () => undefined) {
   // The caller says whether something has failed. As long as the app works, an open GET can be a long poll.
   async function quiet({ failed: appFailed = false } = {}) {
     const limit = AbortSignal.timeout(5000)
-    while (!limit.aborted) {
+    starting = !appFailed && !current()
+    // Give a worker that gave up two seconds to ask again. Without that, a page can have asked.
+    // An app that asks at a new address each time never rests, so seven seconds have to be enough.
+    const enough = AbortSignal.timeout(7000)
+    const wait = () => !enough.aborted && early.keys().some(resting)
+    while (!limit.aborted || wait()) {
       // A stream can continue indefinitely after its reply. Check the status even if the body never ends.
       for (const [request, item] of open) if (answered(item)) finish(request)
-      if (elapsedMs() - last >= 100 && (failed || !open.values().some(item => !item.poll && !item.waited))) break
+      if (elapsedMs() - last >= 100 && (failed || !wait() && !open.values().some(item => !item.poll && !item.waited))) break
       await setTimeout(20)
     }
+    starting = false
     if (failed) return { problem: failed }
-    let waiting = unanswered ?? (appFailed && cancelled?.step === current() ? cancelled : undefined)
+    const recent = cancelled?.step === current() ? cancelled : undefined
+    let waiting = unanswered ?? (appFailed ? doubtful ?? recent : undefined)
     for (const item of open.values()) {
       const allowed = !appFailed && item.response?.req.method === 'GET'
       // Between the steps only a worker of the app asks, and it can wait for a job as long as it likes.

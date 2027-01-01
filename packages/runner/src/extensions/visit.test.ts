@@ -229,6 +229,26 @@ test('the app can give up on a silent service during startup too', async () => {
   })
 })
 
+test('after a restart, a rate that a service never sent still explains why the next page fails', async () => {
+  await using room = await openVisit({
+    extensions: { bank }, environment: { BANK: 'http://{bank.host}:{bank.port}' },
+    server: `
+      import { createServer } from 'node:http'
+      let rate
+      createServer(async ({ url }, response) => {
+        if (url === '/rates') rate = await fetch(process.env.BANK + '/debit', { signal: AbortSignal.timeout(250) }).catch(() => undefined)
+        response.writeHead(url === '/total' && !rate ? 500 : 200, { 'Content-Type': 'text/html' }).end('<h1>Store</h1>')
+      }).listen(8080, () => console.log('Open'))
+    `,
+  })
+  const { visit } = room
+  await visit.step({ do: 'restart' })
+  for (const path of ['/rates', '/total']) await visit.read({ as: 'visitor', path, role: 'heading' })
+  expect(visit.trace.failures).toMatchObject([{
+    kind: 'extension', details: expect.stringContaining('The app has waited for bank since step 1. It got GET /debit and gave no answer.'),
+  }])
+})
+
 test('a service can play an outage with 503 and still take the next payment', async () => {
   await using room = await openVisit({
     server: shop, extensions: { bank }, environment: { BANK: 'http://{bank.host}:{bank.port}' },

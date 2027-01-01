@@ -260,6 +260,8 @@ export async function openAttempt(options: Options) {
       await stop(next.stop)
       return { outcome: 'unknown', because: trace.details! }
     }
+    // What a tab or a reading makes the app ask for from now on belongs to this step.
+    await app.services?.beginStep(plan.number(lastStep() ?? 0))
     await connections.switchTo(next.id)
     // A tab can keep polling while we deliberately disconnect the app.
     connections.refused.length = 0

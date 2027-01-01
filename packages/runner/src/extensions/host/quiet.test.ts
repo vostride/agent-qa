@@ -110,27 +110,81 @@ test('what the app soon gave up counts when a check fails in the same step', asy
   expect(await idle({ failed: true })).toEqual({})
 })
 
-test.each([true, false])('a cancelled startup GET counts only when the start failed (%s)', async failed => {
+// The app asks and gives up before it gets an answer.
+async function giveUp(service: Server, path = '/jobs', after = 0) {
+  const app = connect((service.address() as AddressInfo).port, '127.0.0.1')
+  app.write(`GET ${path} HTTP/1.1\r\nHost: queue\r\n\r\n`)
+  await once(service, 'request')
+  await setTimeout(after)
+  app.destroy()
+  await once(app, 'close')
+}
+
+test('what the app gave up before its first step explains a failed start', async () => {
   await using service = createService(() => {})
-  const port = await listen(service)
+  await listen(service)
+  using idle = watch()
+  await giveUp(service)
+  expect(await idle({ failed: true })).toEqual({ problem: 'It got GET /jobs and gave no answer.' })
+})
+
+test('what the app gave up at its start counts if it asks again and something fails, also after a restart', async () => {
+  await using service = createService(() => {})
+  await listen(service)
   let step: number | undefined
   using idle = watch(() => step)
-  const app = connect(port, '127.0.0.1')
-  app.write(ask)
-  await once(service, 'request')
-  await setTimeout(1100)
-  app.destroy()
-  if (failed) {
-    expect(await idle({ failed })).toEqual({ problem: 'It got GET /jobs and gave no answer.' })
-    return
-  }
+  // Its start page asks.
+  await giveUp(service)
   expect(await idle()).toEqual({})
-  // A worker with a deadline asks again after the first step has begun.
   step = 1
-  await using retry = connect(port, '127.0.0.1')
-  retry.write(ask)
-  await once(service, 'request')
+  await giveUp(service)
+  expect(await idle()).toEqual({})
+  expect(await idle({ failed: true })).toEqual({ problem: 'It got GET /jobs and gave no answer.', waitingSince: 1 })
+  step = undefined
+  expect(await idle()).toEqual({})
+  // Now it asks in the background, after its start page has given up on something else.
+  await giveUp(service, '/news')
+  const started = idle()
+  await giveUp(service)
+  expect(await started).toEqual({})
+  // A worker can ask so rarely too. It must not get in the way of an app that works.
+  step = 2
+  await giveUp(service, '/jobs', 1100)
+  expect(await idle()).toEqual({})
+  step = 3
+  expect(await idle({ failed: true })).toEqual({ problem: 'It got GET /jobs and gave no answer.', waitingSince: 2 })
+})
+
+test('a worker that gives up and asks again by itself never counts', async () => {
+  await using service = createService(() => {})
+  await listen(service)
+  let step: number | undefined
+  using idle = watch(() => step)
+  await giveUp(service)
+  const started = idle()
+  await setTimeout(500)
+  await giveUp(service)
+  expect(await started).toEqual({})
+  step = 1
+  await giveUp(service)
   expect(await idle({ failed: true })).toEqual({})
+})
+
+test('an app that gives up again and again, each time at a new address, can still be checked', async ({ signal }) => {
+  await using service = createService(() => {})
+  await listen(service)
+  using idle = watch()
+  let checked = false
+  async function app() {
+    for (let job = 1; !checked && !signal.aborted; job++) {
+      await giveUp(service, `/jobs/${job}`)
+      await setTimeout(200)
+    }
+  }
+  const asking = app()
+  expect(await idle()).toEqual({})
+  checked = true
+  await asking
 })
 
 test('a service gave no answer during a step only if the app has waited for one', async () => {
