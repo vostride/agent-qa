@@ -2,10 +2,10 @@ import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { scan } from '@vostride/engine/accessibility'
-import { act, clickable, file, type Timing } from '@vostride/engine/actions'
+import { act, clickable, file, type Observation as PageObservation, type Timing } from '@vostride/engine/actions'
 import { pageState, person, tabFor, type Look, type Person } from '@vostride/engine/context'
-import type { AppRead, AppStep } from '@vostride/protocol/cases'
-import type { Begin, LookParams, LookResult, Reading, ReadParams, StepParams, StepReply, StepResult } from '@vostride/protocol/worker'
+import type { AppRead, AppStep, PageStep } from '@vostride/protocol/cases'
+import type { Begin, LateInput, LateReply, LookParams, LookResult, Reading, ReadParams, StepParams, StepReply, StepResult } from '@vostride/protocol/worker'
 import { cellFor, columns, created, linkFor, rowsBefore, select, targets, type Creation, type SavedResult, type Selection } from './readings.ts'
 import { many, pageProblem, read, unread } from './readings/common.ts'
 import { requests } from './requests.ts'
@@ -222,9 +222,14 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
     return { [Symbol.dispose]() { pending.delete(key) } }
   }
 
+  function claim(names: DisposableStack, action: Action) {
+    if ('result' in action) names.use(reserve('result', action.result))
+    if (action.do === 'click') names.use(reserve('binding', action.makes?.name))
+  }
+
   async function step(action: Action, privateInput?: StepParams['privateInput'], acting?: Timing['acting']): Promise<StepReply> {
-    using _result = reserve('result', 'result' in action ? action.result : undefined)
-    using _binding = reserve('binding', action.do === 'click' ? action.makes?.name : undefined)
+    using names = new DisposableStack()
+    claim(names, action)
     const timing = acting && requests(acting)
     const result = await perform(action, privateInput, timing)
     return timing ? { ...result, ...timing.evidence } : result
@@ -232,7 +237,6 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
 
   async function perform(action: Action, privateInput?: StepParams['privateInput'], timing?: ReturnType<typeof requests>): Promise<StepReply> {
     const { as, tab } = action
-    const makes = action.do === 'click' && action.makes
     const who = await client(as)
     if (action.do === 'request') {
       if (tab && tab !== 'main') await tabFor(who, tab)
@@ -250,20 +254,26 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
       return result
     }
 
-    let result: StepReply
-    let until: AbortSignal | undefined
     if (action.do === 'wait') {
-      until = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
-      result = await wait(who, action, until)
-    } else {
-      const before = makes ? await who.look(tab) : undefined
-      const rows = before && action.do === 'click' ? rowsBefore(before, action) : undefined
-      const unfit = Array.isArray(rows) ? undefined : rows
-      const reply: Awaited<ReturnType<typeof act>> = unfit ? { view: before, result: {
-        outcome: 'not sent', because: 'Nothing was clicked, because a new row could not be identified: ' + describe(unfit),
-        after: pageState(before!), changed: false,
-      } } : await act(who, { ...action, privateInput, timing })
-      result = reply.result
+      const until = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+      return keep(who, action, await wait(who, action, until), { until })
+    }
+    const input = await pageAction(who, { step: action, privateInput }, timing)
+    return keep(who, action, input.finish())
+  }
+
+  async function pageAction(who: Person, { step: action, privateInput }: LateInput, timing?: Timing) {
+    const before = action.do === 'click' && action.makes ? await who.look(action.tab) : undefined
+    const rows = before && action.do === 'click' ? rowsBefore(before, action) : undefined
+    const unfit = Array.isArray(rows) ? undefined : rows
+    const observation: PageObservation = unfit ? { view: before, result: {
+      outcome: 'not sent', because: 'Nothing was clicked, because a new row could not be identified: ' + describe(unfit),
+      after: pageState(before!), changed: false,
+    } } : await act(who, { ...action, privateInput, timing })
+
+    // A held reply can still add the new row or change the form outcome.
+    function finish(reply = observation, beforeDelivery?: Look) {
+      let result = reply.result
       // A missing control or option can be new. A missing heading, a cover or an incomplete page proves nothing.
       if (result.outcome === 'not sent' && 'role' in action) {
         const found = build === 'before' && !result.changed && reply.view ? targets(reply.view, action) : undefined
@@ -277,7 +287,8 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
         : attempt.purpose === 'first' || attempt.purpose === 'again'
       if (!compared) delete result.optionKeys
       if (before && action.do === 'click' && result.outcome === 'done') {
-        const made = reply.view ? created(before, reply.view, action) : unread('The table could not be read after the click.')
+        const during = observation.view && beforeDelivery && { start: observation.view, end: beforeDelivery }
+        const made = reply.view ? created(before, reply.view, action, during) : unread('The table could not be read after the click.')
         if ('state' in made) {
           const { form, ...details } = result
           result = { ...details, outcome: 'unknown', mismatch: true, because: 'Could not identify one new row: ' + describe(made) }
@@ -291,23 +302,108 @@ export function execute(browser: Parameters<typeof person>[0], settings: Begin, 
         const names = rows.values().flatMap(row => row.children).flatMap(cell => [cell.text, cell.name])
         result.originalRecords = [...new Set(names.filter(name => name.trim()))]
       }
+      if ('result' in action && action.result && result.outcome === 'done') {
+        results.set(action.result, {
+          as: action.as, tab: action.tab, result, dialogForCheck: reply.dialogForCheck, place: action.do + ' ' + result.after!.path,
+        })
+      }
+      return result
     }
+    return { observation, finish }
+  }
+
+  async function keep(who: Person, action: PageStep | Wait, result: StepReply, options: { until?: AbortSignal, scan?: boolean } = {}) {
+    const { tab } = action
     if (result.after && (result.outcome !== 'done' || result.form?.outcome === 'refused' ||
         ('deciding' in action && action.deciding) || failed(result.after))) {
-      result.kept = [...result.kept ?? [], await picture(who, tab, 'step', until)]
+      result.kept = [...result.kept ?? [], await picture(who, tab, 'step', options.until)]
     }
     // Changing a colour can leave the text and document identity unchanged.
-    if (result.after && (result.changed || result.outcome === 'done' || (result.outcome === 'not sent' && result.absentUnder))) {
+    if (options.scan !== false && result.after && (result.changed || result.outcome === 'done' || (result.outcome === 'not sent' && result.absentUnder))) {
       result.scan = await accessibility(who, action, result.after.path)
-    }
-    if ('result' in action && action.result && result.outcome === 'done') {
-      results.set(action.result, { as, tab, result, place: action.do + ' ' + result.after!.path })
     }
     return result
   }
 
+  async function late(inputs: LateInput[]): Promise<LateReply> {
+    using names = new DisposableStack()
+    for (const input of inputs) claim(names, input.step)
+    const start = inputs[0]!
+    const { as, tab, do: verb } = start.step
+    const who = await client(as)
+    const { late } = await tabFor(who, tab, verb === 'open')
+    const replies: StepReply[] = []
+    late.hold()
+    try {
+      const first = await pageAction(who, start)
+      replies.push(first.observation.result)
+      const held = late.pass()
+      let waiting = true
+      let readable = true
+      let last: Look | undefined
+      let timing: LateReply['timing']
+      async function release() {
+        if (!waiting) return
+        waiting = false
+        let arrival
+        try {
+          arrival = await late.arrive()
+        } catch {
+          signal.throwIfAborted()
+          readable = false
+          const { result } = first.observation
+          if (result.outcome === 'done') {
+            const { form, visibleInput, ...details } = result
+            replies[0] = { ...details, outcome: 'unknown', because: 'The browser could not finish delivering the answer.' }
+          }
+          return
+        }
+        const reply = arrival.first ?? first.observation
+        const result = first.finish(reply, arrival.timing === 'late' ? last : undefined)
+        // A late reply can take the tab outside the app. Keep the steps even when we cannot take a final picture.
+        readable = !!reply.view
+        const { requested, live } = first.observation
+        const visit = verb === 'open' || verb === 'reload' || verb === 'back'
+        timing = arrival.timing
+        if (!held && !visit && (result.loaded || !requested && !live)) timing = 'waited'
+        // If another action has already run, the final scan belongs to that action.
+        if (readable) await keep(who, start.step, result, { scan: replies.length === 1 })
+        replies[0] = live && !timing ? { ...result, live: true } : result
+      }
+
+      if (!held) {
+        await release()
+        late.pass()
+      }
+      for (const input of inputs.slice(1)) {
+        if (replies.at(-1)!.outcome !== 'done') break
+        let next = await pageAction(who, input)
+        if (waiting && next.observation.retryable) {
+          await release()
+          if (timing && replies[0]!.outcome === 'done') {
+            // The control was unavailable. Give the retry its own wait for a debounced request.
+            late.pass()
+            next = await pageAction(who, input)
+            timing = 'waited'
+          }
+        }
+        const result = next.finish()
+        last = next.observation.view
+        replies.push(result)
+        if (result.outcome !== 'done' || replies.length === inputs.length) break
+        await keep(who, input.step, result)
+      }
+      await release()
+      if (readable && replies.length > 1) await keep(who, inputs[replies.length - 1]!.step, replies.at(-1)!)
+      if (replies.some(reply => reply.outcome !== 'done')) timing = undefined
+      return { results: replies, timing }
+    } finally {
+      await late.arrive()
+    }
+  }
+
   return {
-    client, step,
+    client, step, late,
     async look({ as, tab, picture: requested }: LookParams): Promise<LookResult> {
       const who = await client(as)
       const view = await who.look(tab, undefined, true)

@@ -1,10 +1,10 @@
 import { addAbortListener } from 'node:events'
 import type { AppStep } from '@vostride/protocol/cases'
 import { downloadStarted, type StepParams, type StepReply, type StepResult } from '@vostride/protocol/worker'
-import type { Dialog, Download, ElementHandle, Page, Request } from 'playwright-core'
+import { errors, type Dialog, type Download, type ElementHandle, type Page, type Request } from 'playwright-core'
 import { isWrite } from './activity.ts'
 import { pageState, tabFor, type Look, type PageNode, type Person } from './context.ts'
-import { all, control, covered } from './controls.ts'
+import { all, control, covered, unavailable } from './controls.ts'
 import { boxes } from './look.ts'
 import { afterTyping, privateFields } from './page/fields.ts'
 import { focused, scrollPage, scrollPosition, watchForm } from './page/input.ts'
@@ -18,10 +18,13 @@ export type Timing = {
 type BrowserStep = Exclude<AppStep, { do: 'wait' | 'request' | 'restart' | 'update' }> & Pick<StepParams, 'privateInput'> & { timing?: Timing }
 type FileStep = { do: 'file', link: PageNode, destination: string, tab?: string }
 type Tab = Awaited<ReturnType<typeof tabFor>>
-export type Observation = { result: StepReply, view?: Look, requested?: boolean, live?: boolean }
+export type Observation = {
+  result: StepReply, view?: Look, requested?: boolean, live?: boolean, retryable?: boolean, dialogForCheck?: StepResult['dialog']
+}
 type Form = Extract<StepResult, { outcome: 'done' }>['form']
 type Activity = ReturnType<Tab['begin']>
 const unanswered = 'The browser did not receive a complete reply.'
+const interrupted = { outcome: 'unknown', mismatch: true, because: 'An unexpected dialog interrupted the action.' } as const
 
 // A navigation can remove the previous document, including its listeners.
 async function ifPresent<T>(read: Promise<T>) {
@@ -39,7 +42,8 @@ function without<T>(errors: T[], later: T[], own: T[]) {
   return errors.filter(error => !others.has(key(error)))
 }
 
-function events(page: Page, step: BrowserStep | FileStep, signal: AbortSignal, handles: AsyncDisposableStack) {
+function events(tab: Tab, step: BrowserStep | FileStep, signal: AbortSignal, handles: AsyncDisposableStack) {
+  const { page } = tab
   const declared = 'dialog' in step ? step.dialog : undefined
   let dialog: StepResult['dialog']
   let unexpected = false
@@ -55,14 +59,21 @@ function events(page: Page, step: BrowserStep | FileStep, signal: AbortSignal, h
     // The transfer can start while the click is still settling. saveAs has no signal.
     if (step.do === 'file') handles.use(addAbortListener(signal, () => { void file.cancel().catch(() => {}) }))
   }
-  page.on('dialog', answer).on('download', received)
+  function listen() {
+    page.on('dialog', answer).on('download', received)
+    return { [Symbol.dispose]() { page.off('dialog', answer).off('download', received) } }
+  }
   return {
-    get dialog() { return dialog },
+    listen,
+    // The journal gets the shared version. A check can read what the page showed unless the input was withheld.
+    dialog(shared: boolean) {
+      if (!dialog) return
+      let { text } = dialog
+      for (const value of tab.masked(shared)) text = text.replaceAll(value, '[private]')
+      return { text, answer: dialog.answer }
+    },
     get unexpected() { return unexpected },
     get download() { return download },
-    [Symbol.dispose]() {
-      page.off('dialog', answer).off('download', received)
-    },
   }
 }
 
@@ -108,10 +119,10 @@ async function submission(tab: Tab, view: Look, element: ElementHandle<Element>,
   }
 }
 
-async function send(page: Page, signal: AbortSignal, step: BrowserStep | FileStep,
+async function send(page: Page, signal: AbortSignal, timeout: number | undefined, step: BrowserStep | FileStep,
   element?: ElementHandle<Element>, option?: { label: string, value: string }) {
   signal.throwIfAborted()
-  const options = { signal, timeout: step.do !== 'file' && step.timing ? 0 : undefined }
+  const options = { signal, timeout }
   switch (step.do) {
     case 'back': return page.goBack(options)
     case 'reload': return page.reload(options)
@@ -136,7 +147,8 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
   const popups = tab.popups()
   const scrollBefore = await page.evaluate(scrollPosition)
   await using handles = new AsyncDisposableStack()
-  using seen = events(page, step, signal, handles)
+  const seen = events(tab, step, signal, handles)
+  using _ = seen.listen()
   let before: Look | undefined
   let view: Look | undefined
   let sent = false
@@ -195,10 +207,17 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
     if (step.do === 'type' && !open) hide(step.text)
     sent = true
     const stopped = binding?.stopped
+    // In a group only a reply that we hold may bring the control back, so don't wait for it until the end of the run.
+    const limited = binding && network.timeout === 0
     try {
-      await send(page, stopped ? AbortSignal.any([signal, stopped]) : signal, step, element, binding?.option)
+      await send(page, stopped ? AbortSignal.any([signal, stopped]) : signal, limited ? 5000 : network.timeout, step, element, binding?.option)
     } catch (error) {
-      if (!stopped?.aborted) throw error
+      if (!stopped?.aborted) {
+        if (!limited) throw error
+        if (await ifPresent(binding.used()) === false) return { outcome: 'not sent', because: 'The control could not be reached.' }
+        // An input that has arrived can still wait for the next page or keep this one busy.
+        if (!(error instanceof errors.TimeoutError)) throw error
+      }
     }
     if (stopped?.aborted) return { outcome: 'not sent', ...covered(stopped.reason) }
     const guard = binding?.guard
@@ -248,7 +267,7 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
   const loaded = initial !== tab.documentId()
   // A download can be the first thing in a tab, with no previous page to read.
   if (!view && sent) result = { outcome: 'unknown', because: 'The page could not be read after the action.' }
-  if (seen.unexpected) result = { outcome: 'unknown', mismatch: true, because: 'An unexpected dialog interrupted the action.' }
+  if (seen.unexpected) result = { ...interrupted }
   else if (view && tab.popups() !== popups) result.observed = 'A new tab opened.'
   else if (seen.download) result.observed = downloadStarted
   if (view) {
@@ -257,23 +276,29 @@ async function perform(person: Person, step: BrowserStep | FileStep, until?: Abo
   }
   if (optionKeys) result.optionKeys = optionKeys
   const reply: Observation = {
-    result: { ...result, loaded, scrollBefore, scrollAfter, dialog: seen.dialog }, view,
+    result: { ...result, loaded, scrollBefore, scrollAfter, dialog: seen.dialog(true) }, view, dialogForCheck: seen.dialog(false),
     requested: network?.step.requested ?? false, live: network?.step.live ?? false,
+    // A clock beside the control says nothing about it. Only whether it can be used now counts.
+    retryable: result.outcome === 'not sent' && tab.late.waiting &&
+      (!!result.blockedBy || !!view && 'role' in step && await ifPresent(unavailable(page, view, step, handles)) === true),
   }
-  tab.onArrival(view, async (delivered, last = view) => {
+  tab.onArrival(view, seen.listen, async (delivered, last = view) => {
     if (!view || !last || reply.result.outcome !== 'done') return reply
     const final = delivered ? await ifPresent(person.look(step.tab, signal)) : view
     tab.signal.throwIfAborted()
     const { form, visibleInput, ...details } = reply.result
-    if (!final) return { ...reply, result: { ...details, outcome: 'unknown', because: 'The page could not be read after the action.' } }
-    const loaded = details.loaded || view.documentNumber !== final.documentNumber
-    const changed = loaded || details.changed || view.text !== final.text
+    if (!final) return { ...reply, view: undefined, result: { ...details, outcome: 'unknown', because: 'The page could not be read after the action.' } }
+    // The first action owns its immediate effect and any change on delivery, excluding the actions in between.
+    const loaded = details.loaded || delivered && last.documentNumber !== final.documentNumber
+    const changed = loaded || details.changed || delivered && last.text !== final.text
     const notLoaded = without(final.notLoaded, last.notLoaded, view.notLoaded)
     const scriptErrors = without(final.scriptErrors, last.scriptErrors, view.scriptErrors)
-    const effect = { ...details, loaded, changed, after: pageState({ ...final, notLoaded, scriptErrors }, network?.step.requests) }
+    const effect = { ...details, loaded, changed, dialog: seen.dialog(true), after: pageState({ ...final, notLoaded, scriptErrors }, network?.step.requests) }
+    if (seen.unexpected) return { ...reply, view: final, result: { ...effect, ...interrupted } }
     if (network?.unconfirmed()) return { ...reply, view: final, result: { ...effect, outcome: 'unknown', because: unanswered } }
     const observed = formOutcome?.()
-    return { ...reply, view: final, result: { ...effect, ...(visibleInput && { visibleInput }), ...(observed && { form: observed }) } }
+    return { ...reply, view: final, dialogForCheck: seen.dialog(false),
+      result: { ...effect, ...(visibleInput && { visibleInput }), ...(observed && { form: observed }) } }
   })
   return reply
 }

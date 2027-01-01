@@ -100,6 +100,7 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
   let fields = fieldValues()
   let written = false
   let changed = false
+  let used = false
   const { promise, resolve } = Promise.withResolvers<string | undefined>()
   function checkCover() {
     const cover = coveredBy()
@@ -115,9 +116,12 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
   const watcher = new MutationObserver(check)
   for (const node of roots) watcher.observe(node, { childList: true, subtree: true, characterData: true, attributes: true })
   const events = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']
+  // Typing and choosing need no pointer.
+  const entered = () => { used = true }
   function stop() {
     resolve(undefined)
     watcher.disconnect()
+    element.removeEventListener('input', entered)
     globalThis.removeEventListener('mousemove', moved)
     for (const event of events) globalThis.removeEventListener(event, guard, true)
   }
@@ -140,13 +144,17 @@ export function guardBinding(element: Element, coveredBy: ReturnType<typeof obst
   function guard(event: Event) {
     if (!event.isTrusted) return
     changed = stale()
-    if (!changed) return stop()
+    if (!changed) {
+      used = true
+      return stop()
+    }
     event.preventDefault()
     event.stopImmediatePropagation()
   }
   for (const event of events) globalThis.addEventListener(event, guard, true)
   globalThis.addEventListener('mousemove', moved)
-  return { stale, stop, covered: promise, get changed() { return changed } }
+  element.addEventListener('input', entered)
+  return { stale, stop, covered: promise, get changed() { return changed }, get used() { return used } }
 }
 
 export function obstruction(element: Element) {
@@ -183,7 +191,7 @@ export function optionFor(element: Element, option: string) {
   if (!choices.length) return { because: 'No option has the label or value “' + option + '”.', offered: options.flatMap(o => [o.label, o.value]) }
   if (choices.length !== 1) return { because: 'More than one option matches “' + option + '”.' }
   const choice = choices[0]!
-  if (choice.matches(':disabled')) return { because: 'The option is disabled.' }
+  if (choice.matches(':disabled')) return { because: 'The option is disabled.', disabled: true }
   if (choice.selected && element.selectedOptions.length === 1) return { because: 'That option is already selected.' }
   return { option: { label: choice.label, value: choice.value } }
 }

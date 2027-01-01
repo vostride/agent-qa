@@ -26,6 +26,7 @@ export function activity(page: Page, session: CDPSession, javaScript: boolean, s
   let first: Traffic | undefined
   let collecting = false
   let finish: Finish | undefined
+  let listen: (() => Disposable) | undefined
   let last: Look | undefined
   const known = new Set<string>()
   const intercepted = new Map<string, string[]>()
@@ -46,7 +47,8 @@ export function activity(page: Page, session: CDPSession, javaScript: boolean, s
     if (request.frame() !== page.mainFrame()) return
     const earlier = request.redirectedFrom()
     const step = (earlier && owner(earlier)) ?? current
-    if (step) step.requested = true
+    // A page never sees an answer to a beacon.
+    if (step && request.resourceType() !== 'ping') step.requested = true
     if (!['document', 'fetch', 'xhr'].includes(request.resourceType())) return
     const [method, url] = [request.method(), request.url()]
     const question = [method, url, request.postData()].join(' ')
@@ -109,7 +111,7 @@ export function activity(page: Page, session: CDPSession, javaScript: boolean, s
     }
     let awaited = new Set<Request>()
     for (;;) {
-      await page.waitForLoadState('load', { signal: limit, timeout: timed ? 0 : undefined })
+      await page.waitForLoadState('load', { signal: limit, timeout: first || timed ? 0 : undefined })
       if (!javaScript) return
       const count = step.requests.size
       awaited = polling.aborted ? awaited.intersection(step.pending) : new Set(step.pending)
@@ -128,10 +130,11 @@ export function activity(page: Page, session: CDPSession, javaScript: boolean, s
     const step = collecting ? first! : traffic()
     // A timed input only starts collecting once the runner is ready for it.
     if (!timed) current = step
-    const patient = javaScript && (!!first || !!timed)
+    const grouped = !!first || !!timed
+    const patient = javaScript && grouped
     step.asked = false
     return {
-      step,
+      step, timeout: grouped ? 0 : undefined,
       start() { current = step },
       async settle() {
         // A search or a save may wait until the user stops typing, and another request in between says nothing about it.
@@ -153,7 +156,7 @@ export function activity(page: Page, session: CDPSession, javaScript: boolean, s
   }
 
   function clear() {
-    current = first = finish = last = undefined
+    current = first = finish = listen = last = undefined
     collecting = false
     intercepted.clear()
     for (const reply of held.values()) reply.drained?.resolve()
@@ -178,11 +181,12 @@ export function activity(page: Page, session: CDPSession, javaScript: boolean, s
       if (drained) void session.send('Fetch.getResponseBody', { requestId }).then(() => drained.resolve(), () => drained.resolve())
       return true
     },
-    onArrival(view: Look | undefined, complete: Finish) {
-      if (collecting) finish = complete
+    onArrival(view: Look | undefined, answer: () => Disposable, complete: Finish) {
+      if (collecting) [listen, finish] = [answer, complete]
       else if (first) last = view
     },
     late: {
+      get waiting() { return !collecting && held.size > 0 },
       hold() {
         if (first) throw new Error('This tab is already holding replies')
         current = first = traffic()
@@ -203,6 +207,8 @@ export function activity(page: Page, session: CDPSession, javaScript: boolean, s
         intercepted.clear()
         const replies = first.requests.values().filter(r => r.held).toArray()
         for (const { failed, held } of replies) if (failed) held!.drained?.resolve()
+        // A question can open only with the reply. The first action says how to answer it.
+        using _ = listen?.()
         try {
           for (const reply of held.values()) {
             if (reply.drained) await reply.drained.promise

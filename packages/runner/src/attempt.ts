@@ -5,7 +5,7 @@ import { checksIn, missingSignIn, ofExtension, readingKeys, readingStep, recordi
 import type { Failure, Observation, Order, PlayedStep, Reading, Reason, Scan, Seed, StepResult, Trace } from '@vostride/protocol/facts'
 import { listFor } from '@vostride/protocol/measurements'
 import { codes, TalkError, type Peer } from '@vostride/protocol/talk'
-import { begin, end, look, read, step, withoutTime, type LookParams, type StepReply, type Trial } from '@vostride/protocol/worker'
+import { begin, end, late, look, read, step, withoutTime, type LateReply, type LookParams, type StepParams, type StepReply, type Trial } from '@vostride/protocol/worker'
 import { expectations, readExtension, usedBy, useExtension } from './attempt/extensions.ts'
 import { diagnose } from './attempt/failures.ts'
 import { matches, needsCommand, noCommands, sequence } from './attempt/sequence.ts'
@@ -31,6 +31,20 @@ type Options = {
 class WrongReply extends Error {}
 
 type Input = { step: Step, privateInput?: 'withheld' }
+type Timing = Pick<PlayedStep, 'timing' | 'missed'>
+
+// A field can show a password from the start. Its name is reason enough to keep the input out of looks and pictures.
+function privacy(action: Step, privateInput?: 'withheld'): StepParams['privateInput'] {
+  return privateInput ?? (action.do === 'type' && sensitive(action.name) ? 'hidden' : undefined)
+}
+
+function delivered({ timing, results }: LateReply): Timing {
+  if (timing) return { timing }
+  const details = results[0]!.live
+    ? 'It comes over a live connection, and vostride can only do it with requests.'
+    : 'The first step asked for nothing that vostride can hold.'
+  return { missed: { details: 'A way to hold the answer back. ' + details, remedy: 'Take both steps quickly yourself.' } }
+}
 
 export async function openAttempt(options: Options) {
   const { run, image, seed, worker, build, purpose, control, failing, recording } = options
@@ -252,50 +266,28 @@ export async function openAttempt(options: Options) {
     return { outcome: 'done' }
   }
 
-  async function act(input: Step, privateInput?: 'withheld') {
-    if (when(input)) throw new ReferenceError('Give the timed action together with the preceding step.')
-    const number = plan.number(lastStep() ?? 0)
-    let action: ReturnType<typeof plan.step>
-    try {
-      action = plan.step(input)
-    } catch (error) {
-      const because = error instanceof ReferenceError ? error.message : 'The expanded action does not fit.'
-      return save({ outcome: 'not sent', because })
+  async function save(input: Step, number: number, result: StepResult, timing?: Timing) {
+    const played: PlayedStep = { number, ...(purpose === 'look' && { step: input }), result, ...timing }
+    trace.steps.push(played)
+    await run.add({ kind: 'step', attempt: id, step: played })
+    if (!trace.reason && result.outcome !== 'done' && (recording || result.outcome === 'unknown')) {
+      interrupt(result.outcome === 'unknown' ? 'effect unknown' : 'does not fit', result.because)
     }
-    async function save(result: StepResult) {
-      const played: PlayedStep = { number, ...(purpose === 'look' && { step: input }), result }
-      trace.steps.push(played)
-      await run.add({ kind: 'step', attempt: id, step: played })
-      if (!trace.reason && result.outcome !== 'done' && (recording || result.outcome === 'unknown')) {
-        interrupt(result.outcome === 'unknown' ? 'effect unknown' : 'does not fit', result.because)
-      }
-      return played
+    return played
+  }
+
+  async function record(input: Step, action: ReturnType<typeof plan.step>, number: number, result: StepReply, timing?: Timing) {
+    delete result.sent
+    delete result.live
+    if (result.optionKeys) {
+      options.optionKeys?.set(result, result.optionKeys)
+      delete result.optionKeys
     }
-    let result: StepResult | undefined
+    if (result.outcome === 'unknown' && result.originalRecords) {
+      originalRecords = new Set(result.originalRecords)
+      delete result.originalRecords
+    }
     try {
-      // A deliberate restart cuts off requests from the old process.
-      const issue = await app.services?.beginStep('as' in action ? number : undefined)
-      if (issue) {
-        const played = await save({ outcome: 'not sent', because: issue })
-        await extensionFailure(issue)
-        return played
-      }
-      if ('as' in action) {
-        beginAction()
-        // A field can show a password from the start. Its name is reason enough to keep the input out of looks and pictures.
-        const hidden = action.do === 'type' && sensitive(action.name) ? 'hidden' : undefined
-        const reply: StepReply = ofExtension(action) ? await useExtension(app.services, signal, action)
-          : await worker.call(step, { attempt: id, step: action, privateInput: privateInput ?? hidden }, signal)
-        if (reply.optionKeys) {
-          options.optionKeys?.set(reply, reply.optionKeys)
-          delete reply.optionKeys
-        }
-        if (reply.outcome === 'unknown' && reply.originalRecords) {
-          originalRecords = new Set(reply.originalRecords)
-          delete reply.originalRecords
-        }
-        result = reply
-      } else result = await replace(action)
       try {
         plan.record(action, result, number)
       } catch {
@@ -303,12 +295,13 @@ export async function openAttempt(options: Options) {
       }
       if ('as' in action) await keep(result, action.as, number)
     } catch (error) {
-      const played = await save(result && !(error instanceof WrongReply)
-        ? result : { outcome: 'unknown', because: 'The step ended without a confirmed result.' })
+      const played = error instanceof WrongReply
+        ? await save(input, number, { outcome: 'unknown', because: 'The step ended without a confirmed result.' })
+        : await save(input, number, result, timing)
       await problem(error, action)
       return played
     }
-    const played = await save(result)
+    const played = await save(input, number, result, timing)
     if (ofExtension(action) && result.outcome === 'unknown') {
       await extensionFailure(app.services?.ended() ?? await app.services?.quiet(true) ?? result.because)
     } else if ('as' in action) await inspect({
@@ -320,14 +313,62 @@ export async function openAttempt(options: Options) {
   }
 
   async function group(inputs: Input[], _release?: Order): Promise<PlayedStep[] | undefined> {
-    if (inputs.length === 1) return [await act(inputs[0]!.step, inputs[0]!.privateInput)]
-    const { kind } = plan.group(inputs.map(input => input.step))
-    const action = {
-      'two people': 'play two people at the same moment',
-      'double click': 'play a double click',
-      'late answer': 'hold an answer until the next action finishes',
-    }[kind]
-    interrupt('no way to try it', 'This version can’t ' + action + '.', 'Repeat the timed actions yourself.')
+    const { step: input, privateInput } = inputs[0]!
+    const number = plan.number(lastStep() ?? 0)
+    let actions: ReturnType<typeof plan.step>[]
+    if (inputs.length === 1) {
+      if (when(input)) throw new ReferenceError('Give the timed action together with the preceding step.')
+      try {
+        actions = [plan.step(input)]
+      } catch (error) {
+        const because = error instanceof ReferenceError ? error.message : 'The expanded action does not fit.'
+        return [await save(input, number, { outcome: 'not sent', because })]
+      }
+    } else {
+      const group = plan.group(inputs.map(input => input.step))
+      if (group.kind !== 'late answer') {
+        const action = group.kind === 'two people' ? 'play two people at the same moment' : 'play a double click'
+        interrupt('no way to try it', 'This version can’t ' + action + '.', 'Repeat the timed actions yourself.')
+        return
+      }
+      actions = group.actions
+    }
+    const first = actions[0]!
+    let results: StepReply[]
+    let timing: Timing | undefined
+    try {
+      // A deliberate restart cuts off requests from the old process. A timed group has a single service interval.
+      const issue = await app.services?.beginStep('as' in first ? number : undefined)
+      if (issue) {
+        const played = await save(input, number, { outcome: 'not sent', because: issue })
+        await extensionFailure(issue)
+        return [played]
+      }
+      if ('as' in first) beginAction()
+      if (actions.length > 1) {
+        const steps = actions.map((step, i) => {
+          if (!('as' in step) || ofExtension(step) || step.do === 'request' || step.do === 'wait') throw new ReferenceError('Expected a page action.')
+          return { step, privateInput: privacy(step, inputs[i]!.privateInput) }
+        })
+        const reply = await worker.call(late, { attempt: id, inputs: steps }, signal)
+        results = reply.results
+        if (results.length > actions.length) throw new WrongReply('The worker returned too many steps.')
+        if (results.length === actions.length && results.every(r => r.outcome === 'done')) timing = delivered(reply)
+      } else if (!('as' in first)) results = [await replace(first)]
+      else if (ofExtension(first)) results = [await useExtension(app.services, signal, first)]
+      else results = [await worker.call(step, { attempt: id, step: first, privateInput: privacy(first, privateInput) }, signal)]
+    } catch (error) {
+      const played = await save(input, number, { outcome: 'unknown', because: 'The step ended without a confirmed result.' })
+      await problem(error, first)
+      return [played]
+    }
+    const played: PlayedStep[] = []
+    for (const [i, result] of results.entries()) {
+      const observed = i === actions.length - 1 && played.every(s => s.result.outcome === 'done') ? timing : undefined
+      played.push(await record(inputs[i]!.step, actions[i]!, number + i, result, observed))
+    }
+    if (!trace.reason && actions.length > 1 && !timing) interrupt('effect unknown', 'The group of actions did not finish.')
+    return played
   }
 
   try {
@@ -352,7 +393,7 @@ export async function openAttempt(options: Options) {
         return error instanceof ReferenceError ? error.message : 'The expanded reading does not fit.'
       }
     },
-    step: (input: Step, stop?: AbortSignal, privateInput?: 'withheld') => order(stop, () => act(input, privateInput)),
+    step: (step: Step, stop?: AbortSignal, privateInput?: 'withheld') => order(stop, async () => (await group([{ step, privateInput }]))?.[0]),
     group: (inputs: Input[], stop?: AbortSignal, release?: Order) => order(stop, () => group(inputs, release)),
     look: (input: Omit<LookParams, 'attempt'>, stop?: AbortSignal) => order(stop, async () => {
       const { as, tab } = input

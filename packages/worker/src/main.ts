@@ -1,7 +1,7 @@
 import { addAbortListener } from 'node:events'
 import { start } from '@vostride/engine/context'
 import { handle, talk } from '@vostride/protocol/talk'
-import { acting, begin, end, look, prepare, read, step, type Begin } from '@vostride/protocol/worker'
+import { acting, begin, end, late, look, prepare, read, step, type Begin } from '@vostride/protocol/worker'
 import { execute } from './execute.ts'
 
 const shutdown = new AbortController()
@@ -79,6 +79,7 @@ const runner = talk({
       return current(attempt).order([as], signal, (worker, until) =>
         worker.step(step, privateInput, timed ? () => runner.call(acting, { attempt, as }, until) : undefined))
     }),
+    handle(late, ({ attempt, inputs }, { signal }) => current(attempt).order([inputs[0]!.step.as], signal, worker => worker.late(inputs))),
     handle(look, (input, { signal }) => current(input.attempt).order([input.as], signal, worker => worker.look(input))),
     handle(read, (input, { signal }) => current(input.attempt).order([input.reading.as], signal, worker => worker.read(input))),
     handle(end, async ({ attempt }) => {

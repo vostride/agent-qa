@@ -143,7 +143,9 @@ const run = z.strictObject({ do: z.literal('run'), command: name, deciding, resu
   error: issue => issue.code === 'unrecognized_keys'
     ? 'Leave out ' + issue.keys.join(' and ') + '. A command runs without a person and takes only command, result and deciding' : undefined,
 })
-export const AppStep = z.discriminatedUnion('do', [...pageSteps({}), request, ...otherSteps])
+export const PageStep = z.discriminatedUnion('do', pageSteps({}))
+export type PageStep = z.infer<typeof PageStep>
+export const AppStep = z.discriminatedUnion('do', [...PageStep.options, request, ...otherSteps])
 export type AppStep = z.infer<typeof AppStep>
 const core = z.discriminatedUnion('do', [
   ...pageSteps({ when: z.enum(['at the same moment', 'before the answer']).optional() }),

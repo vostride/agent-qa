@@ -23,7 +23,7 @@ function select(view: Look, target: Action | PageNode) {
   const place = scope(view.tree, target.in)
   if (place.because !== undefined) return { because: place.because }
   const found = all(view.tree).filter(n => n.role === target.role && n.name === target.name && place.matches(n)).take(2).toArray()
-  if (!found.length && target.in?.record && !all(view.tree).some(place.matches)) return { because: noRow(target.in.record) }
+  if (!found.length && target.in?.record && !all(view.tree).some(place.matches)) return { because: noRow(target.in.record), missing: true }
   return found
 }
 
@@ -33,6 +33,22 @@ async function pin(page: Page, node: PageNode, handles: AsyncDisposableStack) {
   handles.defer(async () => { await Promise.all(elements.map(element => element.dispose())) })
   const index = await page.evaluate(atBox, { elements, box: boxes.get(node) })
   return elements[index]
+}
+
+// Two matches are ambiguous even if both are disabled until the reply arrives.
+export async function unavailable(page: Page, view: Look, target: Action, handles: AsyncDisposableStack) {
+  const found = select(view, target)
+  if ('because' in found) return !!found.missing
+  if (found.length !== 1) return !found.length
+  const node = found[0]!
+  if (node.disabled) return true
+  // A list can stay enabled when just one option goes away. A read-only field also looks enabled.
+  if (target.do !== 'choose' && target.do !== 'type') return false
+  const element = await pin(page, node, handles)
+  if (!element) return false
+  if (target.do === 'type') return !(await element.isEditable())
+  const choice = await element.evaluate(optionFor, target.option)
+  return !!choice.offered || !!choice.disabled
 }
 
 // An update elsewhere can move the control between a reading and the search for it. Then read again.
@@ -105,7 +121,7 @@ export async function clickable(person: Person, node: PageNode, tab?: string) {
 export async function control(person: Person, tab: string | undefined, before: Look, target: Action | PageNode,
   handles: AsyncDisposableStack) {
   const { found, element } = await locate(person, tab, before, target, handles)
-  if ('because' in found) return found
+  if ('because' in found) return { because: found.because }
   const what = target.role + ' “' + target.name + '”'
   if (!found.length) return { because: 'There is no matching ' + what + '.' }
   if (found.length > 1) return { because: 'More than one ' + what + ' matches.' }
@@ -142,16 +158,20 @@ export async function control(person: Person, tab: string | undefined, before: L
     if (lost) return lost
     if (await guard.evaluate(state => state.stale())) return changed
   }
+  const used = () => guard.evaluate(state => state.used)
   if ('do' in target) {
     if (target.do === 'choose') {
       const choice = await element.evaluate(optionFor, target.option)
-      if (choice.because) return { because: choice.because, ...(choice.offered && { absentUnder: target.name, optionKeys: choice.offered }) }
-      return { element, option: choice.option }
+      if (choice.because) return {
+        because: choice.because,
+        ...(choice.offered && { absentUnder: target.name, optionKeys: choice.offered }),
+      }
+      return { element, used, option: choice.option }
     }
     if (target.do === 'type') {
       if (!(await element.isEditable())) return { because: 'The field is not editable.' }
       // A private field has no readable value, even when empty. Check both snapshots in case the type changed.
-      return { element, visibleInput: node.value !== undefined && fresh[0]!.value !== undefined }
+      return { element, used, visibleInput: node.value !== undefined && fresh[0]!.value !== undefined }
     }
     if ((target.do === 'check' || target.do === 'uncheck') && node.checked === undefined) {
       return { because: 'The control cannot be checked.' }
@@ -162,5 +182,5 @@ export async function control(person: Person, tab: string | undefined, before: L
   void guard.evaluate(state => state.covered).then(name => {
     if (name) stopped.abort(name)
   }, () => {}) // A navigation removes the observer.
-  return { element, guard, view, stopped: stopped.signal }
+  return { element, used, guard, view, stopped: stopped.signal }
 }

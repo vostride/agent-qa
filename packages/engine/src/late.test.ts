@@ -312,7 +312,7 @@ test('a blocked redirect cannot supply timing or reach the other app', async () 
 
 test('only an outgoing socket frame distinguishes a live request from a local filter', async () => {
   await using app = await site(`
-    <button onclick="document.querySelector('p').textContent = 'Local'">Filter</button>
+    <button onclick="navigator.sendBeacon('/seen');document.querySelector('p').textContent = 'Local'">Filter</button>
     <button onclick="socket.send('example message')">Send</button><p></p>
     <script>
       const socket = new WebSocket('ws://' + location.host + '/live')
@@ -346,6 +346,88 @@ test('only an outgoing socket frame distinguishes a live request from a local fi
   timeout.mockReturnValue(signal)
   const timed = await done(client, { ...button('Send'), timing: { acting: async () => {}, observe() {} } })
   expect(timed).toMatchObject({ requested: false, live: true })
+})
+
+test('a control that goes off right before its input is given up, and works once the held reply has arrived', async () => {
+  await using app = await site(`
+    <button onclick="load()">Load</button><button id="pick" onclick="show('Oak')">Oak</button>
+    <label>Note<input id="note" oninput="show(this.value)"></label>
+    <label>Tree<select id="tree" onchange="show(this.value)"><option>Elm</option><option>Oak</option></select></label><p></p>
+    <script>
+      const show = text => document.querySelector('p').append(text)
+      const oak = tree.options[1]
+      const load = () => fetch('/Fern').then(reply => reply.text()).then(text => {
+        show(text)
+        pick.disabled = note.disabled = note.readOnly = oak.disabled = false
+        if (!oak.isConnected) tree.append(oak)
+      })
+    </script>`)
+  async function play(later: Parameters<typeof act>[1], block: string) {
+    await using client = await person(browser, app.settings)
+    await client.open('/')
+    const { page, late } = await tabFor(client)
+    late.hold()
+    await done(client, button('Load'))
+    expect(late.pass()).toBe(true)
+    // Many pages show that they are loading only after a moment. Here it comes after the last look at the control.
+    const acting = () => page.evaluate(block)
+    const blocked = await act(client, { ...later, timing: { acting, observe() {} } })
+    expect(blocked).toMatchObject({ retryable: true, result: { outcome: 'not sent' } })
+    expect((await late.arrive()).timing).toBe('late')
+    await done(client, later)
+    expect(await page.locator('p').textContent()).toBe('FernOak')
+  }
+  const typed = { as, do: 'type', role: 'textbox', name: 'Note', text: 'Oak' } as const
+  const choice = { as, do: 'choose', role: 'combobox', name: 'Tree', option: 'Oak' } as const
+  await Promise.all([
+    play(button('Oak'), 'pick.disabled = true'), play(typed, 'note.disabled = true'), play(typed, 'note.readOnly = true'),
+    play(choice, 'oak.disabled = true'), play(choice, 'oak.remove()'),
+  ])
+})
+
+test('a page that stays busy with a typed text has received it', async () => {
+  await using app = await site(`
+    <label>Note<input oninput="work(this.value)"></label><p></p>
+    <script>
+      function work(text) {
+        const end = performance.now() + 5500
+        while (performance.now() < end);
+        document.querySelector('p').textContent = text
+      }
+    </script>`)
+  await using client = await person(browser, app.settings)
+  await client.open('/')
+  const { page, late } = await tabFor(client)
+  late.hold()
+  await done(client, { as, do: 'type', role: 'textbox', name: 'Note', text: 'Oak' })
+  expect(await page.locator('p').textContent()).toBe('Oak')
+  late.pass()
+  await late.arrive()
+})
+
+test('a question that opens only with the late reply gets the answer of the first action', async () => {
+  await using app = await site(`
+    <button onclick="remove()">Delete</button><button>Oak</button><p></p>
+    <script>
+      async function remove() {
+        const count = await (await fetch('/3')).text()
+        document.querySelector('p').textContent = confirm('Delete ' + count + '?') ? 'Deleted' : 'Kept'
+      }
+    </script>`)
+  async function play(answer: { dialog?: 'accept' | 'dismiss' }) {
+    await using client = await person(browser, app.settings)
+    await client.open('/')
+    const { page, late } = await tabFor(client)
+    late.hold()
+    await done(client, { ...button('Delete'), ...answer })
+    late.pass()
+    await done(client, button('Oak'))
+    const { first } = await late.arrive()
+    return { result: first?.result, text: await page.locator('p').textContent() }
+  }
+  expect(await play({ dialog: 'accept' }))
+    .toMatchObject({ text: 'Deleted', result: { outcome: 'done', dialog: { text: 'Delete 3?', answer: 'accept' } } })
+  expect(await play({})).toMatchObject({ text: 'Kept', result: { outcome: 'unknown', mismatch: true } })
 })
 
 test('a visit can hold data fetched by the new page, but the document and a submitted form load normally', async () => {

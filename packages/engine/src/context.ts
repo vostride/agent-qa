@@ -211,7 +211,7 @@ async function newTab(context: BrowserContext, origin: string, javaScript: boole
       async function navigate(path: string) {
         until.throwIfAborted()
         const url = appURL(path, origin)
-        const response = await page.goto(url, { waitUntil: 'load', signal: until, timeout: options?.timed ? 0 : undefined })
+        const response = await page.goto(url, { waitUntil: 'load', signal: until, timeout: visit.timeout })
         await visit.settle()
         if (!allowed(new URL(page.url()), origin)) throw new Error('The page is outside this app')
         return response?.status()

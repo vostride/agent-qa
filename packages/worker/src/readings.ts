@@ -11,7 +11,7 @@ export { cellFor, columns, created, linkFor, rowsBefore, type Creation } from '.
 type Role = Extract<AppRead, { role: string }>
 type Term = Extract<AppRead, { term: string }>
 type Result = Extract<AppRead, { result: string }>
-export type SavedResult = { as: string; tab?: string; result: StepResult; body?: Uint8Array }
+export type SavedResult = { as: string; tab?: string; result: StepResult; body?: Uint8Array; dialogForCheck?: StepResult['dialog'] }
 
 // A longer page would fill the answers to every session that reads it.
 const longest = 25_000
@@ -32,7 +32,7 @@ function fromResult(reading: Result, saved?: SavedResult): Selection {
   const { result, body } = saved
   if (result.outcome !== 'done') return unread(result.because)
   if (reading.field !== 'body') {
-    const value = result[reading.field]
+    const value = reading.field === 'dialog' ? saved.dialogForCheck ?? result.dialog : result[reading.field]
     if (value !== undefined) return read(value)
     return reading.field === 'dialog' ? missing() : unread('The step did not record this field.')
   }

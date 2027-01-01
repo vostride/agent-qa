@@ -159,7 +159,25 @@ Suppose Ida and Per both open a form to borrow the last camera. Set `recipe.peop
 
 The clicks run in order. Either person can go first. Read both replies before opening `/loans`, which replaces Ida's page. Without the last click the count is still one, but nobody sees the alert. That shows the check can catch a missing refusal.
 
-To record a timing requirement, put `"when": "at the same moment"` on the second person's action or on the second of two identical clicks. Leave `deciding` off both clicks of a double click. For another action in the same tab while the first answer is pending, use `"when": "before the answer"`. This version checks and saves those instructions and reports **could not check** before sending a timed group.
+To record a simultaneous pair, put `"when": "at the same moment"` on the second person's action or on the second of two identical clicks. Leave `deciding` off both clicks of a double click. This version checks and saves those pairs and reports **could not check** before sending them.
+
+### An answer that comes late
+
+To check that the page keeps the latest selection, mark the second action in the same tab with `"when": "before the answer"`. For example, these steps check a forecast when the reply for Cove arrives last.
+
+```json
+"steps": [
+  { "as": "visitor", "do": "open", "path": "/" },
+  { "as": "visitor", "do": "click", "role": "link", "name": "Cove" },
+  { "as": "visitor", "do": "click", "role": "link", "name": "Hill", "when": "before the answer", "deciding": true }
+],
+"readings": { "town": { "as": "visitor", "role": "status" } },
+"checks": [{ "id": "latest", "reading": "town", "equals": "Hill" }]
+```
+
+vostride holds the first action's Fetch and XHR replies until the marked actions finish. Mark several steps in a row to type a new name and press Search before the reply. If the page disables, hides or covers the control or option until it answers, vostride tries the blocked input once after delivery. If two controls match, the case stops even when both are disabled. vostride checks the final page even when the app ignores a click or cancels the earlier request.
+
+The same case works with plain links or a list filtered locally. A reply over a live connection leaves the case at **could not check**, and so does a first action that only loads pictures or a script. An `open`, `reload` or `back` step needs a fetch or XHR of its own to supply a late reply.
 
 ## Extensions
 
@@ -248,7 +266,7 @@ For a table or API list with missing or extra rows, the report shows the expecte
 
 `runs/<number>/` keeps everything until you delete it. Open `run.json` for the result or follow `events.jsonl` while the check runs. The folder also holds snapshots in `builds/`, pictures and downloads in `files/<attempt>/` and the old build's data in `seed.tar` if it created any.
 
-The report and `run.json` hide password fields, request values with names such as `password` and request bodies that are just a string. The live journal hides typed text before the browser can check the field. Use only test data. An app can still show a value on a page, in a response or in a picture.
+The report and `run.json` hide password fields, request values with names such as `password` and request bodies that are just a string. The live journal hides typed text before the browser can check the field. If a dialog repeats a private value typed in that tab, the recorded step masks it. A check that reads the dialog itself can still show the value. Use only test data. An app can also show a value on a page, in a response or in a picture.
 
 Keep `asked.json` and `replay.json` private. The first holds your original input. When steps are masked, the second tells a repair which input to use and keeps any missing steps from earlier runs or generated cases.
 

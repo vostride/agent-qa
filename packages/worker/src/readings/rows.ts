@@ -204,7 +204,7 @@ export function rowsBefore(before: Look, { makes, in: scope }: Click) {
   return 'state' in found ? found : found.records
 }
 
-export function created(before: Look, after: Look, click: Click): Creation | Problem {
+export function created(before: Look, after: Look, click: Click, during?: { start: Look, end: Look }): Creation | Problem {
   if (!click.makes) return unread('The click did not specify a key.')
   // Only two complete lists of keys can show that this click added exactly one matching row.
   if (hasFailedResource(before) || hasFailedResource(after)) return incomplete
@@ -216,8 +216,16 @@ export function created(before: Look, after: Look, click: Click): Creation | Pro
   const current = keyed(after, key, fields, source, before.path)
   if ('state' in current) return current
 
+  // A click can add a row immediately or on delivery, but never claim a row added by a later action in between.
+  const start = during && keyed(during.start, key, fields, source, before.path)
+  const end = during && keyed(during.end, key, fields, source, before.path)
+  if (start && 'state' in start) return start
+  if (end && 'state' in end) return end
   // Compare all rows of a key first. An old row can change to match the filter during the click.
-  const more = (id: string, filter: typeof where) => count(current, id, filter) - count(old, id, filter)
+  const more = (id: string, filter: typeof where) => {
+    const other = start && end ? Math.max(0, count(end, id, filter) - count(start, id, filter)) : 0
+    return count(current, id, filter) - count(old, id, filter) - other
+  }
   const added = current.rows.keys().flatMap(id => {
     const rows = Math.min(more(id, {}), more(id, where))
     return Array.from({ length: Math.max(rows, 0) }, () => id)

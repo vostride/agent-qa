@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { Attempt, Build, Id } from './base.ts'
-import { AppPath, AppRead, AppStep, Expected } from './cases.ts'
+import { AppPath, AppRead, AppStep, Expected, PageStep, sameTab } from './cases.ts'
 
 const text = z.string().regex(/\S/)
 const status = z.int().min(100).max(599)
@@ -133,18 +133,33 @@ export const StepReply = z.discriminatedUnion('outcome', [
 ])
 export type StepReply = z.infer<typeof StepReply>
 
+// Looks and pictures leave out a hidden input. Not even a check can read a withheld one.
+const privateInput = z.enum(['hidden', 'withheld']).optional()
 export const step = {
   method: 'step',
   params: z.strictObject({
     attempt: Id,
     step: AppStep.refine(action => 'as' in action, 'The runner changes or restarts the build'),
     timed: z.literal(true).optional(),
-    // Looks and pictures leave out a hidden input. Not even a check can read a withheld one.
-    privateInput: z.enum(['hidden', 'withheld']).optional(),
+    privateInput,
   }).refine(({ timed, step }) => !timed || step.do !== 'wait', 'A wait cannot be simultaneous'),
   result: StepReply,
 } as const
 export type StepParams = z.infer<typeof step.params>
+
+export const late = {
+  method: 'late',
+  params: z.strictObject({
+    attempt: Id,
+    inputs: z.array(z.strictObject({ step: PageStep, privateInput })).min(2)
+      .refine(inputs => inputs.every(({ step }) => sameTab(step, inputs[0]!.step)), 'Use the same person and tab'),
+  }),
+  result: z.strictObject({
+    results: z.array(StepReply).nonempty(), timing: z.enum(['late', 'cancelled', 'waited']).optional(),
+  }),
+} as const
+export type LateInput = z.infer<typeof late.params>['inputs'][number]
+export type LateReply = z.infer<typeof late.result>
 
 // Validate the syntax without replacing a number with its nearest JavaScript value.
 const jsonText = z.string().refine(value => {
