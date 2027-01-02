@@ -95,10 +95,19 @@ async function stop(mark: string) {
       if (children.length > 1) shells.push({ pid, below: below.filter(child => !printsInto(pid, child)) })
       return below
     }
-    const next = commands(waiting.at(-1) ?? first)
-    // An app can fail to save when tee or another reader of its output ends first. Most readers end by themselves after it.
-    const readers = next.filter(pid => now.some(one => one.pid !== pid && printsInto(one.pid, pid)))
-    for (const pids of [next.filter(pid => !readers.includes(pid)), readers]) if (pids.length) await end(pids, shells)
+    // In tail | worker | tee the worker reads from tail but still needs tee while it saves.
+    let pending = commands(waiting.at(-1) ?? first)
+    const all = now.map(one => one.pid)
+    const ready = (writers: number[]) => {
+      const group = pending.filter(pid => !writers.some(writer => writer !== pid && printsInto(writer, pid)))
+      return group.length ? group : undefined
+    }
+    while (pending.length) {
+      // A paused shell can hold the input open. Then follow just the pipes between its commands.
+      const group = ready(all) ?? ready(pending) ?? pending
+      await end(group, shells)
+      pending = pending.filter(pid => !group.includes(pid))
+    }
     last = waiting[0] ?? first
   }
 }

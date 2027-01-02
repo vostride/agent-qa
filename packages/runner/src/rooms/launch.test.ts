@@ -233,7 +233,9 @@ describe.concurrent('an app in its container', () => {
     ['a background worker beside a foreground command', ['sh', '-c', 'node server.mjs & node beside.mjs & tail -f /dev/null'], worker, ['server', 'worker']],
     ['a background worker beside node --watch', ['sh', '-c', 'node beside.mjs & node --watch server.mjs'], worker, ['server', 'worker']],
     ['a worker that logs through tee', ['sh', '-c', '(node server.mjs & node beside.mjs) | tee /tmp/log'], logs, ['server', 'worker']],
+    ['a worker between tail and tee', ['sh', '-c', 'node server.mjs & tail -f /dev/null | node beside.mjs | tee /tmp/log'], logs, ['server', 'worker']],
     ['a worker that logs through tee beside it', ['bash', '-c', 'exec > >(tee /tmp/log) 2>&1; node server.mjs & node beside.mjs & tail -f /dev/null'], logs, ['server', 'worker']],
+    ['a worker between the shell and tee', ['bash', '-c', 'node server.mjs & exec > >(node beside.mjs | tee /tmp/log); tail -f /dev/null; touch /tmp/saved/script'], logs, ['script', 'server', 'worker']],
     ['a script behind yarn with another server', ['yarn', 'exec', '--', 'sh', '-c', '(node server.mjs &); node beside.mjs; exit $?'], saves('beside', { port: 3000, ms: 3000 }), ['beside', 'server']],
     ['a script that never ends', ['sh', '-c', 'node server.mjs & while true; do sleep 60; done'], '', ['server']],
   ])('ends with its data complete when its server leaves %s', async (_name, command, code, saved) => {
