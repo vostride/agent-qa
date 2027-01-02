@@ -133,6 +133,21 @@ test('the worker uses distinct local proxies and only takes actions for a person
   expect(explain(typo.error!)).toContain('tabel')
 })
 
+test('a page can choose an address that no case may open', () => {
+  const act = { as: 'Rae', do: 'open', path: '/basket' }
+  expect(step.params.safeParse({ attempt: 't3', step: act }).success).toBe(true)
+  for (const path of ['//basket', String.raw`/basket?like=\d`]) {
+    expect(step.params.safeParse({ attempt: 't3', step: { ...act, path } }).success).toBe(false)
+    const notLoaded = [{ kind: 'response', status: 404, path }, { kind: 'refused', status: 409, path }, { kind: 'request', path }]
+    const scan = { as: 'Rae', path, state: 'complete', violations: [] }
+    const reply = { outcome: 'done', after: { path, notLoaded }, form: { path, button: 'Print', outcome: 'accepted' }, scan }
+    expect(step.result.parse(onWire(reply))).toEqual(reply)
+    const page = { path, text: 'Dunes', notLoaded, scan }
+    expect(look.result.parse(onWire(page))).toEqual(page)
+  }
+  expect(step.result.safeParse({ outcome: 'done', after: { path: 'https://other.test/' } }).success).toBe(false)
+})
+
 test('only a completed action can supply a key, and an uncertain action keeps its reason', () => {
   const made = { job: '16' }
   expect(step.result.parse({ outcome: 'done', made })).toEqual({ outcome: 'done', made })

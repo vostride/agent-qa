@@ -34,7 +34,10 @@ let closed = false
 let lived = 0
 let cached
 createServer((request, response) => {
-  const { url, socket } = request
+  const { socket } = request
+  // The app joins its addresses itself, and one slash too many changes nothing.
+  if (request.url.startsWith('/to/')) return response.writeHead(302, { Location: 'http://127.0.0.1:8080' + request.url.slice(3) }).end()
+  const url = request.url.replace('//', '/')
   const buyer = request.headers.cookie ?? 'guest'
   if (url.startsWith('/enter/')) response.setHeader('Set-Cookie', 'buyer=' + url.slice(7) + '; Path=/')
   if (url === '/sell/12' && request.method === 'POST' && buyer === 'buyer=Ria') writeFileSync(file, 'Sold')
@@ -350,6 +353,7 @@ test('a network warning of a background request does not explain a 503 that come
   const visit = (path: string) => ({ ...open, path, tab: 'second' })
   const results = await Promise.all([
     beside('/rates', visit('/closed')),
+    beside('/rates', visit('/to//closed')),
     beside('/slow-rates', { as: 'Quinn', do: 'request', method: 'POST', path: '/closed', body: { seat: '7' } }),
     beside('/feed', visit('/closed')),
     // Sent again, the stream needs more than five seconds to print as much as beside this page.
@@ -359,6 +363,7 @@ test('a network warning of a background request does not explain a 503 that come
   ])
   expect(results.map(({ trace }) => trace.failures)).toMatchObject([
     [{ kind: 'response', step: 2, place: '/closed', status: 503 }],
+    [{ kind: 'response', step: 2, place: '//closed', status: 503 }],
     [{ kind: 'response', step: 2, place: '/closed', status: 503 }],
     [{ kind: 'response', step: 2, place: '/closed', status: 503 }],
     [{ kind: 'response', step: 2, place: '/slow-fail', status: 503 }],

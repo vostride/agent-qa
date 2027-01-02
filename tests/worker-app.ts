@@ -71,6 +71,12 @@ createServer({ keepAliveTimeout: 0 }, async (request, response) => {
   if (path === '/desk') return response.end('<h1>' + reader + '</h1><p role="status"></p>' +
     '<form onsubmit="event.preventDefault();if(confirm(\'Continue?\'))fetch(\'/reserve\',{method:\'POST\'}).then(r=>r.text()).then(t=>document.querySelector(\'p\').textContent=t)">' +
     '<button>Reserve</button></form><form method="post" action="/waiting"><button>Join</button></form>')
+  if (path === '/shelves' || path === '//shelves') return response.end('<p role="status">Not counted</p><a>Shelves</a>' +
+    '<form method="post"><button>Save</button></form>' +
+    '<button onclick="count()">Count</button><script>const base = location.origin + "/";' +
+    'document.querySelector("a").href = base + "/shelves";document.querySelector("form").action = base + "/shelves";' +
+    'const count = () => fetch(base + "/count").then(r => { document.querySelector("p").textContent = r.ok ? "3 shelves" : "Could not count" })</script>')
+  if (path === '//count') return response.writeHead(404).end('Not found')
   if (path === '/waiting') return response.writeHead(409).end('<main></main><script>setTimeout(()=>' +
     'document.querySelector("main").innerHTML=\'<p role="status">The list is full</p>\',1500)</script>')
   if (path === '/cover') return response.end('<button>Return</button><aside style="position:fixed;inset:0">Closed</aside>')

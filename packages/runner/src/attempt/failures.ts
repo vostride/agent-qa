@@ -24,7 +24,8 @@ type Evidence = {
 // If it fails again without such a line and the others bring the line back, it was theirs and explains nothing.
 // Only for an attempt that has failed: its actions happen twice, and nobody can use the app any more
 async function printedByOthers(app: App, people: People, path: string, status: number, cause: Cause, { as, method }: Evidence) {
-  const { pathname, search } = new URL(path, app.address)
+  // Resolved against the address, a path like “//desks” would name another computer.
+  const { pathname, search } = new URL(app.address + path)
   const all = [...people.exchanges]
   const matches = all.filter(e => e.as === as && e.path === pathname + search && e.status === status && (!method || e.method === method))
   // Chromium marks navigations as documents. Its background fetches have a destination too, unlike the API client.

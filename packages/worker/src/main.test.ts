@@ -145,6 +145,24 @@ test('a form refusal, dialog, scroll and transient message stay attached to the 
     .toMatchObject({ outcome: 'done', after: { status: 409 } })
 })
 
+test('a slash too many at the start of an address stops neither a click nor what follows', async () => {
+  await using root = await temp()
+  await using worker = start()
+  const { act, measure, look } = await beginVisit(worker, root.path)
+  await act(open('/shelves'))
+  expect(await act(click('Count'))).toMatchObject({
+    outcome: 'done', after: { path: '/shelves', notLoaded: [{ kind: 'response', path: '//count', status: 404 }] },
+  })
+  expect(await measure({ as, role: 'status' })).toMatchObject({ state: 'read', value: '"Could not count"' })
+  const there = { outcome: 'done', after: { path: '//shelves', status: 200 }, scan: { path: '//shelves' } }
+  expect(await act({ as, do: 'click', role: 'link', name: 'Shelves' })).toMatchObject(there)
+  expect(await act({ as, do: 'reload' })).toMatchObject(there)
+  expect(await measure({ as, role: 'status' })).toMatchObject({ state: 'read', value: '"Not counted"', place: '//shelves' })
+  expect(await look()).toMatchObject({ path: '//shelves' })
+  expect(await act(click('Save'))).toMatchObject({ ...there, form: { path: '//shelves', button: 'Save', outcome: 'accepted' } })
+  expect(await act({ as, do: 'back' })).toMatchObject(there)
+})
+
 test('the pages of a control are read without checking their accessibility', async () => {
   await using root = await temp()
   await using worker = start()

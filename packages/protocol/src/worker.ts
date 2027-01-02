@@ -5,6 +5,8 @@ import { AppPath, AppRead, AppStep, Expected, PageStep, sameTab } from './cases.
 const text = z.string().regex(/\S/)
 const status = z.int().min(100).max(599)
 const index = z.int().positive()
+// An address on the app that a page chose. It can begin with two slashes or contain a backslash, which no case may use.
+const pagePath = z.string().startsWith('/')
 const origin = z.string().regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/).refine(s => URL.canParse(s))
 const proxy = z.string().regex(/^socks5:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/).refine(s => URL.canParse(s))
 const person = z.strictObject({ proxy, signIn: AppPath.optional(), javaScript: z.boolean().optional(), origins: z.array(text).optional() })
@@ -67,7 +69,7 @@ export type Violation = z.infer<typeof Violation>
 // The attempt supplies the folder. A worker can return only names within it.
 export const FileName = text.regex(/^[^/\\\x00-\x1f]+$/).refine(s => s !== '.' && s !== '..')
 const kept = z.array(FileName).refine(names => new Set(names).size === names.length, 'Duplicate file name').optional()
-const page = { as: Id, path: AppPath, id: Id.optional(), step: index.optional(), afterDownload: z.literal(true).optional(), kept }
+const page = { as: Id, path: pagePath, id: Id.optional(), step: index.optional(), afterDownload: z.literal(true).optional(), kept }
 export const Scan = z.discriminatedUnion('state', [
   z.strictObject({ ...page, state: z.literal('complete'), status: status.max(499).optional(), violations: z.array(Violation) }),
   z.strictObject({ ...page, state: z.enum(['absent', 'failed']), reason: text }),
@@ -75,12 +77,12 @@ export const Scan = z.discriminatedUnion('state', [
 export type Scan = z.infer<typeof Scan>
 
 const loadFailure = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.enum(['response', 'refused']), path: AppPath, status, document: z.literal(true).optional() }),
-  z.strictObject({ kind: z.literal('request'), path: AppPath }),
+  z.strictObject({ kind: z.enum(['response', 'refused']), path: pagePath, status, document: z.literal(true).optional() }),
+  z.strictObject({ kind: z.literal('request'), path: pagePath }),
   z.strictObject({ kind: z.literal('blocked'), origin: text }),
 ])
 const pageState = z.strictObject({
-  path: AppPath, documentNumber: z.int().nonnegative().optional(), status: status.optional(), empty: z.boolean().optional(),
+  path: pagePath, documentNumber: z.int().nonnegative().optional(), status: status.optional(), empty: z.boolean().optional(),
   scriptErrors: z.array(text).optional(), notLoaded: z.array(loadFailure).optional(),
 })
 
@@ -108,7 +110,7 @@ const effect = {
   blockedBy: text.optional(),
 }
 const made = z.record(Id, text).refine(values => Object.keys(values).length === 1, 'Expected exactly one new key')
-const form = z.strictObject({ path: AppPath, button: text, outcome: z.enum(['accepted', 'refused']) })
+const form = z.strictObject({ path: pagePath, button: text, outcome: z.enum(['accepted', 'refused']) })
 
 export const StepResult = z.discriminatedUnion('outcome', [
   z.strictObject({ ...effect, outcome: z.literal('done'), made: made.optional(), form: form.optional(), visibleInput: z.literal(true).optional() }),
