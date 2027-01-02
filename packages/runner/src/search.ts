@@ -2,9 +2,11 @@ import { uncompared } from '@vostride/answers/accessibility'
 import type { decide } from '@vostride/answers/verdict'
 import { acceptedValues, type Case, type Coverage, type Gap, type Replacement, type SavedExpectation } from '@vostride/protocol/facts'
 import type { Brief, Job, Remaining, SessionResult, ToolCall, ToolResult } from '@vostride/protocol/session'
-import type { Recording } from '@vostride/protocol/cases'
+import { groups, type Recording } from '@vostride/protocol/cases'
+import { releaseOrder } from '@vostride/protocol/timing'
 import { openAttempt } from './attempt.ts'
 import { secondsLeft, type Clock } from './clock.ts'
+import { readable } from './inputs.ts'
 import { limit } from './limit.ts'
 import { brief, type Restored } from './repairs.ts'
 import type { replay } from './replay.ts'
@@ -116,16 +118,20 @@ export async function search({ restored, setup, clock, announce }: Options) {
 
   const assessCase = caseAssessor({ restored, setup, announce, secondLooks, compareRecordings })
 
-  const assessVisit: VisitOptions['assessVisit'] = async ({ trace, conditions, originalRecords, gap, inspections, signal }) => {
+  const assessVisit: VisitOptions['assessVisit'] = async ({ trace, last, conditions, originalRecords, gap, inspections, signal }) => {
     visits.push({ ...trace, values: conditions?.values })
-    if (gap && unsure(trace)) interrupted.set(gap, { trace, conditions, originalRecords })
+    if (gap && unsure(trace)) interrupted.set(gap, { trace, last, conditions, originalRecords })
     if (!uncompared(saved).has(trace.id)) return
     // A violation is new only if the same way leads past it on the old build.
     await using old = await openAttempt({ ...setup, build: 'before', purpose: 'look', setup: conditions, signal })
     saved.attempts.push(old.trace)
-    for (const { number, step } of trace.steps) {
-      const played = await old.step(step!)
-      if (played?.result.outcome !== 'done') return
+    let number = 0
+    for (const group of groups(trace.steps.map(s => s.step!))) {
+      // What a field has hidden in the visit stays hidden if the old build shows it.
+      const inputs = group.map((step, i) => ({ step, privateInput: readable(trace.steps[number + i]!.result) ? undefined : 'withheld' as const }))
+      const played = await old.group(inputs, undefined, releaseOrder(trace))
+      if (played?.length !== group.length || played.some(s => s.result.outcome !== 'done')) return
+      number += group.length
       for (const item of inspections.filter(i => i.after === number)) {
         if ('look' in item) await old.look(item.look)
         else {

@@ -143,10 +143,18 @@ const claude = (script: Script, problems: string) => fakeClaude(async ({ tools, 
       }
     } else if (tools.includes('validate')) {
       await pause('before')
-      const { steps, readings } = job.recording
+      const { steps, readings, readAfter = {} } = job.recording
       await ask('begin', { build: 'after' })
-      if (steps.length) await ask('act', { steps })
-      const seen: { id: string }[] = Object.values(JSON.parse(await ask('read', { readings })))
+      // What a later step takes away has to be read before it.
+      const stops = Map.groupBy(Object.keys(readings), key => Number(readAfter[key] ?? steps.length))
+      const seen: { id: string }[] = []
+      let sent = 0
+      for (const stop of stops.keys().toArray().toSorted((a, b) => a - b)) {
+        if (stop > sent) await ask('act', { steps: steps.slice(sent, stop) })
+        sent = stop
+        const answer = await ask('read', { readings: Object.fromEntries(stops.get(stop)!.map(key => [key, readings[key]])) })
+        seen.push(...Object.values<{ id: string }>(JSON.parse(answer)))
+      }
       await ask('validate', { old: false, proof: { readings: seen.map(r => r.id) }, word: 'real', because: 'It is not there.', ...script.word })
       await pause('after')
     } else if (tools.includes('review') && script.silent) return finish()

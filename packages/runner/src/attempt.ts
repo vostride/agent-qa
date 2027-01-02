@@ -420,8 +420,9 @@ export async function openAttempt(options: Options) {
       played.push(await record(inputs[i]!.step, actions[i]!, number + i, reply, observed, partner))
     }
     // A page can give up a save that waits beside its form. Only the proxy knows why it never got an answer.
-    if (unmet && trace.reason === 'effect unknown' && !trace.failures?.length) interrupt(trace.reason, unmet.details, unmet.remedy)
-    if (!trace.reason && kind && !timing) interrupt('effect unknown', 'The group of actions did not finish.')
+    // What the app itself did instead, such as asking something, is the better reason.
+    const different = played.some(s => s.result.outcome === 'unknown' && s.result.mismatch)
+    if (unmet && !different && trace.reason === 'effect unknown' && !trace.failures?.length) interrupt(trace.reason, unmet.details, unmet.remedy)
     return played
   }
 
@@ -445,6 +446,13 @@ export async function openAttempt(options: Options) {
         plan.read(input)
       } catch (error) {
         return error instanceof ReferenceError ? error.message : 'The expanded reading does not fit.'
+      }
+    },
+    checkGroup(steps: Step[]) {
+      try {
+        if (plan.group(steps).kind === 'double click') return 'This version can’t play a double click.'
+      } catch (error) {
+        return error instanceof ReferenceError ? error.message : 'The expanded actions do not fit.'
       }
     },
     step: (step: Step, stop?: AbortSignal, privateInput?: 'withheld') => order(stop, async () => (await group([{ step, privateInput }]))?.[0]),

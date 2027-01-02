@@ -7,7 +7,7 @@ const hidden = '[private]'
 const password = /pass[-_ ]?(?:word|wd|phrase|code)/i
 const credential = /(?:^|[^a-z])(?:pass|pwd?|pin|otp)(?:$|[^a-z])|one[-_ ]?time[-_ ]?code|secret|token|api[-_ ]?key|authorization/i
 export const sensitive = (name: string) => password.test(name) || credential.test(name)
-const readable = (result?: StepResult) => result?.outcome === 'done' && result.visibleInput
+export const readable = (result?: StepResult) => result?.outcome === 'done' && result.visibleInput
 
 const quoted = String.raw`"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?`
 // SQLite quotes the invalid SQL here. A message about an unrecognized access_token still needs redaction.

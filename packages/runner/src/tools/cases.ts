@@ -1,9 +1,12 @@
 import { isDeepStrictEqual } from 'node:util'
 import { compareCheck } from '@vostride/answers/compare'
 import { explain } from '@vostride/protocol/base'
-import { declaredNames, readingKeys, Recording, recordingFor, wantsSaved, type Check, type Read, type Step } from '@vostride/protocol/cases'
+import {
+  declaredNames, groups, needsTiming, readingKeys, Recording, recordingFor, wantsSaved, type Check, type Read, type Step,
+} from '@vostride/protocol/cases'
 import { acceptedValues, byHand, ownFailure, type Case, type Reading, type SavedExpectation, type Trace } from '@vostride/protocol/facts'
 import { openFailure, reproduces } from '@vostride/protocol/occasional'
+import { untimed } from '@vostride/protocol/timing'
 import { needsCommand, noCommands } from '../attempt/sequence.ts'
 import type { Lead } from '../follow-ups.ts'
 import { copyData } from '../inputs.ts'
@@ -33,22 +36,36 @@ export function sameAction(a: Step, b: Step) {
   return isDeepStrictEqual(action(a), action(b))
 }
 
-// Restoring an earlier visit can shift the action that a control should replace.
+const inGroups = (steps: Step[]) => groups(steps).flatMap(group => group.map(step => ({ step, group }))).toArray()
+
+// The control can replace a different action from the one marked as deciding.
 function alignControl(original: Recording, full: Recording) {
   const control = full.control && 'number' in full.control ? full.control : undefined
-  const index = control ? control.number - 1 : original.steps.findIndex(s => 'deciding' in s && s.deciding)
-  if (index < 0) return
-  const target = original.steps[index]!
-  const matches = (s: Step) => sameAction(s, target)
-  const candidates = full.steps.filter(matches)
-  const marked = candidates.filter(s => 'deciding' in s && s.deciding)
-  const chosen = marked.length === 1 ? marked[0] : candidates.length === original.steps.filter(matches).length &&
-    candidates[original.steps.slice(0, index).filter(matches).length]
-  requireProof(chosen, 'Identify the same deciding action in the recording and the visit.')
-  const position = full.steps.indexOf(chosen)
+  const deciding = original.steps.findIndex(s => 'deciding' in s && s.deciding)
+  if (!control && deciding < 0) return
+  const recorded = inGroups(original.steps)
+  const visited = inGroups(full.steps)
+  function locate(index: number) {
+    const target = recorded[index]!
+    function find(matches: (item: typeof target) => boolean) {
+      const candidates = visited.filter(matches)
+      if (index === deciding || deciding < 0) {
+        const marked = candidates.filter(({ step }) => 'deciding' in step && step.deciding)
+        if (marked.length === 1) return marked[0]
+      }
+      if (candidates.length === recorded.filter(matches).length) return candidates[recorded.slice(0, index).filter(matches).length]
+    }
+    // The same click can also have come earlier, on its own. And a recording can leave out the timing that the visit had.
+    const timed = target.group.length > 1 && find(({ step, group }) => sameAction(step, target.step) &&
+      group.length === target.group.length && group.every((s, i) => sameAction(s, target.group[i]!)))
+    const chosen = timed || find(({ step }) => sameAction(untimed(step), untimed(target.step)))
+    requireProof(chosen, 'Identify the same deciding action in the recording and the visit.')
+    return chosen.step
+  }
+  if (control) control.number = full.steps.indexOf(locate(control.number - 1)) + 1
+  const marked = deciding >= 0 && locate(deciding)
   for (const step of full.steps) if ('deciding' in step) delete step.deciding
-  full.steps[position] = { ...target }
-  if (control) control.number = position + 1
+  if (marked) Object.assign(marked, { deciding: true })
 }
 
 function observed(visit: Visits, recording: Recording, seen: Seen, submitted: Check[]) {
@@ -74,12 +91,15 @@ function observed(visit: Visits, recording: Recording, seen: Seen, submitted: Ch
       const result = found.selector.result
       const source = trace.steps.find(s => s.number === found.reading.step)?.step
       const expected = recording.steps.find(s => 'result' in s && s.result === result)
-      requireProof(source && expected && sameAction(source, expected),
+      requireProof(source && expected && sameAction(untimed(source), untimed(expected)),
         'The result for “' + name + '” came from a different action.')
     } else pages.set(name, found.reading.step ?? 0)
     at = Math.max(at, found.at, found.reading.step ?? 0)
     measured.set(name, found.reading)
   }
+  const visited = trace.steps.slice(0, at)
+  const missed = visited.find(s => s.missed && needsTiming(visited.map(v => v.step!), s.number))
+  requireProof(!missed, 'Step ' + missed?.number + ' missed its timing there.')
   for (const [name, reading] of measured) {
     if (reading.state === 'read' || reading.state === 'not there') continue
     requireProof(reading.state === 'not read' && reading.notFound === 'entries' && recording.checks.some(c =>
@@ -96,7 +116,7 @@ function observed(visit: Visits, recording: Recording, seen: Seen, submitted: Ch
   requireProof(recording.checks.some(c => !c.given && Object.hasOwn(seen.readings, c.reading)), 'Include an effect from the visit.')
   // A page opened by read is already a step. Measure it there, before later
   // actions can change it, and skip corrections which were never sent.
-  const played = trace.steps.slice(0, at).filter(s => s.result.outcome === 'done')
+  const played = visited.filter(s => s.result.outcome === 'done')
   const steps = played.map(s => ({ ...s.step! }))
   const full = copyData({ ...seen, trace, observations: measured.values().toArray(), recording: { ...recording, steps } })
   alignControl(recording, full.recording)

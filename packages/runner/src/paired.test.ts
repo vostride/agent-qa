@@ -213,7 +213,7 @@ test('clearing an interrupted visit requires both effects after the interrupted 
     builds: study(true).builds, recordings: [form], attempts: trials.map(t => t.trace), readings: trials.flatMap(t => t.readings),
     cases: [{ expectation: entry.id, check: check.id, answer: 'works' as const, restsOn: [after.readings[0]!.id] }],
   }
-  const checked = () => checkedVisit({ trace }, saved, {})
+  const checked = () => checkedVisit({ trace, last: [trace.steps.at(-1)!.step!] }, saved, {})
   expect(checked()).toBe(true)
   after.readings[1]!.step = 2
   expect(checked()).toBe(false)

@@ -419,7 +419,7 @@ describe('a case that works on the new build', () => {
       id: reading, attempt: { id, purpose, control }, build, ...of, person: as, place: '/shelf', field: ['Jar'], state: 'read',
       value: control ? '["Plums","Beans"]' : '["Beans"]', step: steps.length,
     }) as Reading))
-    return checkedVisit({ trace }, {
+    return checkedVisit({ trace, last: [discard] }, {
       builds: { before: { folder: 'builds/before', hash }, after: { folder: 'builds/after', hash } },
       attempts: [first, before, control], readings, recordings: [recording], cases: [{ ...of, answer: 'works', restsOn: ['f'] }],
     }, { Ida: '/as?name=ida', Per: '/as?name=per' })

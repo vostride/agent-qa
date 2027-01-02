@@ -1,9 +1,10 @@
 import { join } from 'node:path'
-import { missingSignIn, ofExtension, onPage, type Read, type Step, when } from '@vostride/protocol/cases'
+import { groups, missingSignIn, ofExtension, onPage, type Read, type Step, when } from '@vostride/protocol/cases'
 import type { Gap, PlayedStep, Trace } from '@vostride/protocol/facts'
 import { Picture, type Job, type ToolCall, type ToolResult } from '@vostride/protocol/session'
 import { downloadStarted } from '@vostride/protocol/worker'
 import { openAttempt } from '../attempt.ts'
+import { publicMiss } from '../inputs.ts'
 import type { Page } from '../sources.ts'
 import { regular } from '../store/files.ts'
 import { quiet, sameAction } from './cases.ts'
@@ -11,14 +12,16 @@ import { lookPage, observation, readPage, Refusal, requireProof, type Facts, typ
 import { looksAround, repeated } from './proof.ts'
 
 type Attempt = Awaited<ReturnType<typeof openAttempt>>
+type Inputs = Parameters<Attempt['group']>[0]
 type Conditions = Extract<Job, { mode: 'challenge' }>['recording']
 type Inspection = { after: number } & ({ look: Pick<Input<'look'>, 'as' | 'tab'> } | { read: Read })
 export type VisitOptions = Pick<Parameters<typeof openAttempt>[0], 'run' | 'worker' | 'seed' | 'image' | 'signal'> & {
   job: Job
   saved: Facts
-  // The conditions belong to a case that a second reader looks into.
+  // The conditions belong to a case that a second reader looks into. The last actions can include some that were never sent.
   assessVisit: (visit: {
-    trace: Trace, conditions?: Conditions, originalRecords?: ReadonlySet<string>, gap?: Gap, inspections: Inspection[], signal: AbortSignal
+    trace: Trace, last: Step[], conditions?: Conditions, originalRecords?: ReadonlySet<string>
+    gap?: Gap, inspections: Inspection[], signal: AbortSignal
   }) => Promise<void>
 }
 type VisitCall = Extract<ToolCall, { name: 'begin' | 'act' | 'read' | 'look' | 'end' }>
@@ -43,6 +46,15 @@ export function question({ step, result: { dialog } }: PlayedStep) {
   return dialog?.answer === answer ? undefined : dialog
 }
 
+// What the visit did last, with everything that belongs to the same moment.
+export const lastActions = ({ steps }: Trace) => steps.slice(steps.findLastIndex(s => !when(s.step)))
+
+// Nothing can follow timed actions of which only some were sent.
+function incomplete(trace: Trace) {
+  const played = lastActions(trace)
+  return played.length > 1 && played.some(s => s.result.outcome !== 'done')
+}
+
 function tabOpen(trace: Trace, { as, tab = 'main' }: { as: string, tab?: string }) {
   requireProof(trace.steps.some(({ result, step }) => result.outcome === 'done' &&
     step?.do === 'open' && step.as === as && (step.tab ?? 'main') === tab), 'Open tab “' + tab + '” as ' + as + ' first.')
@@ -64,6 +76,7 @@ export function visits(options: VisitOptions, original?: Step[]) {
   const shown = new Set<string>()
   const reported = new Map<string, string>()
   let current: Attempt | undefined
+  let last: Step[] = []
 
   function person(as: string) {
     const remedy = missingSignIn(run.asked.recipe, as)
@@ -82,9 +95,11 @@ export function visits(options: VisitOptions, original?: Step[]) {
       trace.details = 'The session ended before closing the visit.'
     }
     // Whoever only goes to a page has changed nothing if the app asks something there or the page turns out to be a file.
-    const last = trace.steps.at(-1)
-    const looked = unsure(trace) && !!last?.step && quiet.has(last.step.do) &&
-      (!!question(last) || last.step.do === 'open' && last.result.observed === downloadStarted)
+    const looked = unsure(trace) && lastActions(trace).every(played => {
+      const { step, result } = played
+      return result.outcome !== 'unknown' || quiet.has(step!.do) &&
+        (!!question(played) || step!.do === 'open' && result.observed === downloadStarted)
+    })
     let gap: Gap | undefined
     if (trace.reason && !looked) {
       gap = {
@@ -94,7 +109,7 @@ export function visits(options: VisitOptions, original?: Step[]) {
       saved.gaps.push(gap)
       await run.add({ kind: 'gap', gap })
     }
-    await assessVisit({ trace, conditions: setup, originalRecords: attempt.originalRecords, gap, inspections: inspections.splice(0), signal })
+    await assessVisit({ trace, last, conditions: setup, originalRecords: attempt.originalRecords, gap, inspections: inspections.splice(0), signal })
   }
 
   async function look(visit: Attempt, { search, ...input }: Input<'look'>, signal: AbortSignal) {
@@ -114,14 +129,16 @@ export function visits(options: VisitOptions, original?: Step[]) {
     return { text: JSON.stringify({ observation: id, path: result.path, step, text, notLoaded: result.notLoaded }), pictures }
   }
 
-  // A masked value is usable only at the original target, after the same actions. The reader may look around in between.
-  function withInput(step: Step, trace: Trace) {
-    if (!setup || !original || (step.do !== 'type' && step.do !== 'request')) return step
+  // A masked value is usable only at the original target, after the same actions and together with the same ones.
+  // The reader may look around in between.
+  function withInputs(steps: Step[], trace: Trace): Inputs {
+    const inputs = steps.map(step => ({ step }))
+    if (!setup || !original || !steps.some(s => s.do === 'type' || s.do === 'request')) return inputs
     // If a page was opened twice, either time can have been only a look.
     let reached = new Set([0])
     for (const { step: played, result } of trace.steps) {
       // Even a failed wait can have opened a different form in the same tab.
-      if (!played || result.outcome !== 'done' && result.changed) return step
+      if (!played || result.outcome !== 'done' && result.changed) return inputs
       if (result.outcome !== 'done') continue
       const next = new Set<number>()
       for (const index of reached) {
@@ -132,19 +149,33 @@ export function visits(options: VisitOptions, original?: Step[]) {
       reached = next
     }
     for (const index of reached) {
-      const shown = setup.steps[index]
-      const saved = original[index]
-      if (!shown || !saved || !sameAction(repeated(step, shown), shown) || sameAction(shown, saved)) continue
-      if (step.do === 'type' && saved.do === 'type') return { ...step, text: saved.text }
-      if (step.do === 'request' && saved.do === 'request') return { ...step, body: saved.body }
+      const shown = setup.steps.slice(index, index + steps.length)
+      if (when(setup.steps[index + steps.length]) ||
+        !steps.every((step, i) => shown[i] && sameAction(repeated(step, shown[i]), shown[i]))) continue
+      const restored = steps.map((step, i): Inputs[number] => {
+        const saved = original[index + i]!
+        if (sameAction(shown[i]!, saved)) return { step }
+        if (step.do === 'type' && saved.do === 'type') return { step: { ...step, text: saved.text }, privateInput: 'withheld' }
+        if (step.do === 'request' && saved.do === 'request') return { step: { ...step, body: saved.body }, privateInput: 'withheld' }
+        return { step }
+      })
+      if (restored.some(input => input.privateInput)) return restored
     }
-    return step
+    return inputs
+  }
+
+  // The author is done once every promise holds, so only this reply can say that the run waits for a case here.
+  function wantedCase(trace: Trace) {
+    const open = lastActions(trace).filter(s => s.result.outcome === 'unknown' && !quiet.has(s.step!.do))
+    if (job.mode !== 'discover' || !unsure(trace) || !open.length) return ''
+    const which = last.length > 1 ? 'every page action of the timed group' : 'the last one'
+    return '\nHand in a case that takes the same steps' + (last.length > 1 ? ' with the same timing' : '') +
+      (open.some(question) ? `, ${which} with "dialog": "accept",` : '') + ' and checks what comes of it. Until then the result stays open.'
   }
 
   async function act(visit: Attempt, steps: Step[], signal: AbortSignal) {
-    requireProof(!steps.some(when), 'This version can’t time actions during a visit. Hand in the timed steps together in a recording.')
     const { trace } = visit
-    const results = []
+    const results: object[] = []
     let updated = trace.steps.some(s => s.step?.do === 'update')
     for (const step of steps) {
       if ('as' in step) person(step.as)
@@ -155,29 +186,34 @@ export function visits(options: VisitOptions, original?: Step[]) {
         updated = true
       }
     }
-    for (const step of steps) {
+    for (const group of groups(steps)) {
       signal.throwIfAborted()
-      const number = trace.steps.length + 1
+      let number = trace.steps.length + 1
       try {
+        const step = group[0]!
         const request = step.do === 'request' && (step.tab ?? 'main') === 'main'
         const wait = step.do === 'wait' && step.reading && ('result' in step.reading || step.reading.path)
-        if ('as' in step && step.do !== 'open' && !ofExtension(step) && !request && !wait) tabOpen(trace, step)
-        const input = withInput(step, trace)
-        const played = await visit.step(input, signal, input === step ? undefined : 'withheld')
+        if (group.length > 1) {
+          const problem = visit.checkGroup(group)
+          if (problem) throw new Refusal(problem)
+        } else if ('as' in step && step.do !== 'open' && !ofExtension(step) && !request && !wait) tabOpen(trace, step)
+        const inputs = withInputs(group, trace)
+        last = inputs.map(input => input.step)
+        const played = await visit.group(inputs, signal, job.mode === 'challenge' ? job.order : undefined)
         requireProof(played, trace.details ?? 'The visit has stopped.')
-        const { kept, scan, ...result } = played.result
-        results.push({ number: played.number, ...result })
-        if (result.outcome !== 'done' || trace.reason) {
-          let page = ''
-          if (!trace.reason && result.outcome === 'not sent' && 'role' in step) {
-            page = (await look(visit, { as: step.as, tab: step.tab }, signal)).text
-          }
-          // The author is done once every promise holds, so only this reply can say that the run waits for a case here.
-          const waits = job.mode === 'discover' && unsure(trace) && !quiet.has(step.do)
-          const answer = question(played) ? ', the last one with "dialog": "accept",' : ''
-          throw new Refusal((trace.details ?? page) + (waits
-            ? `\nHand in a case that takes the same steps${answer} and checks what comes of it. Until then the result stays open.` : ''))
+        for (const { number, result: { kept, scan, ...result }, timing, missed } of played) {
+          results.push({ number, ...result, timing, missed: missed && publicMiss(missed, run.asked.recipe.environment) })
         }
+        const stop = played.find(s => s.result.outcome === 'unknown') ?? played.find(s => s.result.outcome !== 'done')
+        if (!stop && !trace.reason) continue
+        number = (stop ?? played.at(-1)!).number
+        let page = ''
+        if (!trace.reason && stop?.step && 'role' in stop.step) {
+          const { as, tab } = stop.step
+          page = (await look(visit, { as, tab }, signal)).text
+        }
+        if (!trace.reason && incomplete(trace)) page += '\nThe actions did not happen together, so end this visit and begin another.'
+        throw new Refusal((trace.details ?? page) + wantedCase(trace))
       } catch (error) {
         stopped('step ' + number, results, error)
       }
@@ -228,6 +264,7 @@ export function visits(options: VisitOptions, original?: Step[]) {
   async function call({ name, input }: VisitCall, signal: AbortSignal): Promise<ToolResult> {
     if (name === 'begin') {
       requireProof(!current, 'End the current visit first.')
+      last = []
       const { image, seed, worker } = options
       current = await openAttempt({ run, image, seed, worker, signal, build: input.build, purpose: 'look', setup })
       const { trace } = current
@@ -245,7 +282,7 @@ export function visits(options: VisitOptions, original?: Step[]) {
       await close(signal)
       return { text: 'Closed ' + input.attempt + '.' }
     }
-    requireProof(!current.trace.reason, 'The visit stopped. End it before starting again.')
+    requireProof(!current.trace.reason && !incomplete(current.trace), 'The visit stopped. End it before starting again.')
     if (name === 'act') return act(current, input.steps, signal)
     if (name === 'look') return look(current, input, signal)
     return read(current, input.readings, signal)
