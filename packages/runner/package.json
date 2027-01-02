@@ -8,10 +8,12 @@
     "./*": "./src/*.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/client": "2.6.0",
     "@vostride/answers": "workspace:*",
     "@vostride/protocol": "workspace:*",
     "@vostride/session": "workspace:*",
     "@vostride/worker": "workspace:*",
+    "ajv": "8.21.0",
     "esbuild": "0.28.2",
     "yaml": "2.9.1"
   }

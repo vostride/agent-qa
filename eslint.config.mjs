@@ -82,6 +82,7 @@ function importProblem(file, source) {
     if (pkg === 'answers' && source === '@vostride/protocol/talk') return pure
   }
   const allowed = [...(dependencies[pkg] ?? [])]
+  if (file.startsWith('packages/runner/src/connections/')) allowed.push('@modelcontextprotocol/client', 'ajv')
   if (test) allowed.push('vitest')
   if (test && pkg === 'session') allowed.push('@modelcontextprotocol/client')
   if (!allowed.some((dep) => source === dep || source.startsWith(`${dep}/`))) {
