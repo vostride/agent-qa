@@ -752,7 +752,7 @@ function repairs(
         run.cases.push(...results)
       }
     }
-    if (reader) confirm(run, recordings.at(-1)!, reader, answers[0])
+    if (reader) confirm(run, recordings.at(-1)!, reader, answers.find(a => a !== 'stuck'))
     if (corrections.length) {
       const entry = { ...run.expectations[0]!, as: 'visitor', surface: 'api' as const }
       const job: Job = { mode: 'discover', people: ['visitor'], seconds: 120, ...await restored.registry.initial() }
@@ -1061,6 +1061,26 @@ test('a correction with a confirmed failure of its own still needs an explanatio
   const check = repairs(app, [lamp('porch'), confirmed], { basis: 'existing' })
   await check([false], { reader: 'real' })
   await expect(check(['stuck'], { old: ['stuck'], corrections: [correction('c1')] })).rejects.toThrow(
+    'An observed failure needs an independent explanation before a replacement.')
+})
+
+test('a confirmed failure of a correction counts again in later repairs, as long as it shows the same', async () => {
+  await using app = await panel()
+  const better = correction('porch')
+  better.checks[0]!.id = 'c1'
+  const check = repairs(app, [lamp('porch'), better], { basis: 'existing', writtenBy: 'session' })
+  const broken = { answer: 'broken', gaps: [], cases: [{ check: 'c1', answer: 'broken', previous: { actual: false, confirmation: { run: '1' } } }] }
+  expect(await check(['stuck', false, false], { reader: 'real' })).toMatchObject({ answer: 'broken', cases: [{ check: 'c1' }] })
+  // From here on nobody looks at it again.
+  expect(await check(['stuck', false, false])).toMatchObject(broken)
+  // Only the second failure matches. The first must not take its confirmation.
+  expect(await check(['stuck', 'dimmed', false])).toMatchObject(broken)
+  expect(await check(['stuck', 'dimmed', 'dimmed'])).toMatchObject({
+    answer: 'could not check', cases: [{ check: 'c1', details: 'The failure still needs independent confirmation.' }, { check: 'porch' }],
+  })
+  expect(await check(['stuck', false, false])).toMatchObject(broken)
+  // An easier case can't take its place, even if somebody doubts it by now.
+  await expect(check(['stuck', false, false, true], { reader: 'explained', corrections: [correction('c1')] })).rejects.toThrow(
     'An observed failure needs an independent explanation before a replacement.')
 })
 

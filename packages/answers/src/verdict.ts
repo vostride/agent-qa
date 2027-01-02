@@ -170,6 +170,12 @@ function review(item: Case, facts: Facts, readings: Map<string, Reading>, correc
   }
 }
 
+// A crash and a wrong value on the same check cannot confirm each other, and neither can two different values.
+function confirmedBefore(item: Case, proof?: { crash?: string }) {
+  return ownFailure(item.previous) && (!proof || !!item.previous?.crash === !!proof.crash) &&
+    !item.next?.some(n => 'ask' in n && n.ask === 'second look')
+}
+
 function unresolved(item: Case, details: string, remedy: string): Case {
   // A candidate that hasn't been confirmed is not the last known failing build.
   const { failing, ...rest } = item
@@ -312,7 +318,7 @@ export function decide(facts: Facts): Verdict {
     // Once a failure is confirmed, the other recordings of the same effect have nothing left to show.
     const confirmed = new Set(results.flatMap(r => {
       const proof = r.answer === 'broken' && r.check && !intended.includes(r.check) && failure(r)
-      return proof && (proof.crash || review(r, facts, readings).real) ? original(r.check!) : []
+      return proof && (proof.crash || confirmedBefore(r, proof) || review(r, facts, readings).real) ? original(r.check!) : []
     }))
     let dismissed = 0
     function add(item: Case) {
@@ -335,9 +341,7 @@ export function decide(facts: Facts): Verdict {
       if (item.check) pending.delete(item.check)
       const proof = item.answer === 'broken' ? failure(item) : undefined
       const title = proof?.crash ?? check?.title
-      // A crash and a wrong value on the same check cannot confirm each other, and neither can two different values.
-      const sameFailure = ownFailure(item.previous) && (!proof || !!item.previous?.crash === !!proof.crash) &&
-        !item.next?.some(n => 'ask' in n && n.ask === 'second look')
+      const sameFailure = confirmedBefore(item, proof)
       if (check && accepted.get(check.id) === title && !proof?.crash) {
         dismissed++
         continue

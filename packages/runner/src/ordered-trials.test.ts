@@ -251,17 +251,21 @@ test.each([reverse, failures].map(change => ({ change })))('a winner that depend
   expect(verdict().oldBugs).toEqual([])
 })
 
+function confirmRedemption(run: Run, add: ReturnType<typeof example>['add']) {
+  const visit = add({ purpose: 'look', build: 'after', order: 'reverse' }, 'fail')
+  run.validations = [{
+    version: 1, expectation: 'coupon', check: 'refused', word: 'real', old: false, build: 'after',
+    because: 'Both coupons were accepted.', shown: visit.readings, proof: { readings: visit.readings },
+  }]
+}
+
 function confirmedRace() {
   const { run, add, both, result, verdict } = example()
   run.expectations[0]!.basis = 'current'
   both(reverse, reverse)
   expect(result()).toMatchObject({ cases: [{ answer: 'broken', failed: 2, tried: 5 }], next: [{ ask: 'second look' }] })
   expect(verdict().cases).toMatchObject([{ answer: 'could not check', details: 'The failure still needs independent confirmation.' }])
-  const visit = add({ purpose: 'look', build: 'after', order: 'reverse' }, 'fail')
-  run.validations = [{
-    version: 1, expectation: 'coupon', check: 'refused', word: 'real', old: false, build: 'after',
-    because: 'Both coupons were accepted.', shown: visit.readings, proof: { readings: visit.readings },
-  }]
+  confirmRedemption(run, add)
   const confirmed = verdict()
   expect(confirmed.cases).toMatchObject([{ answer: 'broken', tried: 5, failed: 2 }])
   return confirmed
@@ -273,6 +277,46 @@ test('a promise made by this change needs independent confirmation of an order-d
   fix.both(reverse, reverse)
   expect(fix.result().next).toEqual([])
   expect(fix.verdict().cases).toMatchObject([{ answer: 'broken', tried: 5, failed: 2 }])
+})
+
+test('a repair cites the order in which both people redeemed the coupon even if it also refused both', () => {
+  const mixed = example(coupon, confirmedRace())
+  mixed.run.expectations[0]!.basis = 'current'
+  mixed.both([[409, 409], 'fail', 'pass', 'pass', [409, 409]], reverse)
+  const earlier = mixed.verdict()
+  expect(citedFailure(earlier, earlier.cases[0]!)?.order).toBe('reverse')
+  const next = example(coupon, earlier)
+  next.run.expectations[0]!.basis = 'current'
+  next.both(reverse, reverse)
+  expect(next.result().next).toEqual([])
+  expect(next.verdict().cases).toMatchObject([{ answer: 'broken', previous: { order: 'reverse', confirmation: { run: '1' } } }])
+})
+
+test('a confirmed double redemption keeps its proof across repairs with different receipt codes', () => {
+  const receipts = Recording.parse({
+    ...coupon,
+    readings: { one: { as: 'Kim', result: 'one', field: 'body' }, two: { as: 'Ray', result: 'two', field: 'body' } },
+    checks: [{ id: 'refused', reading: 'one', or: 'two', says: 'Already used' }],
+  })
+  function redeem(outcomes: Outcome[], earlier?: Run) {
+    const race = example(receipts, earlier)
+    const { run } = race
+    run.expectations[0]!.basis = 'current'
+    race.both(outcomes, reverse)
+    if (!earlier) confirmRedemption(run, race.add)
+    for (const [i, reading] of run.readings.entries()) if (reading.state === 'read') {
+      reading.field = ['body']
+      reading.value = JSON.stringify(reading.value === '409' ? 'Already used' : 'Redeemed K' + run.id + i)
+    }
+    return race
+  }
+  const initial = redeem(reverse).verdict()
+  const mixed = redeem([[409, 409], 'fail', 'pass', 'fail', 'pass'], initial).verdict()
+  expect(mixed.answer).toBe('broken')
+  const next = redeem(reverse, mixed)
+  expect(next.result().next).toEqual([])
+  expect(next.verdict().cases).toMatchObject([{ answer: 'broken', previous: { order: 'reverse', confirmation: { run: '1' } } }])
+  expect(redeem(orders.map(() => [409, 409]), mixed).result().next).toEqual([{ ask: 'second look' }])
 })
 
 test('a hand-written case needs a reader the first time the old result depends on the order', () => {

@@ -87,7 +87,12 @@ function history(run: Run, readings: Map<string, Reading>, item: Case, check: st
     const recording = run.recordings.find(r => r.checks.some(c => c.id === check))!
     const rule = recording.checks.find(c => c.id === check)!
     const values = readingsFor(recording, rule, cited.trace, readings)
-    repeated = matchesPrevious(rule, previous, [values])
+    if (previous?.confirmation) {
+      // Only the failures cited for this check can show that a time or receipt code varies.
+      const failed = new Set(item.restsOn.slice(0, item.failed))
+      const replays = run.attempts.filter(t => (t.purpose === 'first' || t.purpose === 'again') && t.readings.some(id => failed.has(id)))
+      repeated = matchesPrevious(rule, previous, values, replays.map(t => readingsFor(recording, rule, t, readings)))
+    }
     if (rule.or) {
       const other = values.get(rule.or)
       if (other?.state === 'read') prior.actual = [parseValue(reading.value), parseValue(other.value)]

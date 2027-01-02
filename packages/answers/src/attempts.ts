@@ -1,5 +1,5 @@
 import { onPage, readingKeys, type Check, type Recording, when } from '@vostride/protocol/cases'
-import { byHand, knownFailure, type Case, type Next, type SavedExpectation } from '@vostride/protocol/facts'
+import { byHand, ownFailure, type Case, type Next, type SavedExpectation } from '@vostride/protocol/facts'
 import { intermittentCrash } from '@vostride/protocol/occasional'
 import { bothOrders, needsOrder, releaseOrder, simultaneous } from '@vostride/protocol/timing'
 import { controlFor, retry, type Pending } from './attempts/controls.ts'
@@ -95,14 +95,22 @@ function study(check: Check, data: ReturnType<typeof trials>, subject: RecordedC
   const confirming = others.filter(t => !t.crash!.accepted && (subject.expectation.basis === 'current' || inherited([t]) === old))
   const seen = !crash && subject.seen?.readings[check.reading] && visit && !problem(visit, check) &&
     visit.results.get(check.id)!.result === 'fail' ? visit.readings.get(check.id)?.get(check.reading) : undefined
+  // The next repair remembers the first cited value and order, so cite a failure that is known already. Prefer a match
+  // on its own before allowing for parts that vary across attempts, such as a time.
+  const previous = separate ?? subject.previous?.get(check.id)
+  const comparable = !crash && ownFailure(previous) && !previous?.crash ? shown : []
+  const readings = (t: Trial) => t.readings.get(check.id)!
+  const matching = (replays?: Trial[]) => comparable.filter(t => matchesPrevious(check, previous, readings(t), replays?.map(readings)))
+  const exact = matching()
+  const same = exact.length ? exact : matching(comparable)
+  const repeated = same.length > 0
   const first = shown.length ? shown : valid
-  const example = first.find(t => picture(t, check)) ?? first[0]
-  // The first cited failure supplies both the picture and the order for an independent replay.
-  const cited = example && shown.length && example !== first[0] && subject.recording.steps.some(when)
+  const examples = repeated ? same : first
+  const example = examples.find(t => picture(t, check)) ?? examples[0]
+  const cited = example && shown.length && example !== first[0] && (repeated || subject.recording.steps.some(when))
     ? [example, ...first.filter(t => t !== example)] : first
   const image = example && picture(example, check)
   const comparison = !crash && example?.results.get(check.id)
-  const previous = separate ?? subject.previous?.get(check.id)
   const hash = previous?.failing
   const source = {
     expectation: subject.expectation.id, check: separate ? undefined : check.id, title: subject.recording.ifBroken,
@@ -130,7 +138,7 @@ function study(check: Check, data: ReturnType<typeof trials>, subject: RecordedC
   const issue = incomplete ? obstacle(incomplete) : shown.length ? before.values().map(obstacle).find(Boolean) : undefined
   // Any error in the attempt can explain the same interruption on the original build, even an accepted one.
   const failures = crash ? valid.flatMap(t => t.crashes.map(crash => ({ ...t, crash }))) : shown
-  return { source, check, crash, issue, incomplete, seen, need, valid, original, failures }
+  return { source, check, crash, issue, incomplete, seen, need, valid, original, failures, repeated }
 }
 
 type Study = ReturnType<typeof study>
@@ -219,9 +227,7 @@ export function assess(subject: RecordedCase, facts: Facts): { cases: Case[], ne
       .map(t => ({ order: releaseOrder(t.trace), result: t.results.get(check.id)!.result })))
     // The old result can first depend on the order during a repair, even for a hand-written case.
     // What a partial fix showed only once can be new as well. Both need a confirmation of this very result.
-    const known = knownFailure(previous) && !previous?.crash && !check.replaces && !crash &&
-      (!!previous?.confirmation || !dependent && !previous?.established) &&
-      matchesPrevious(check, previous, failures.map(t => t.readings.get(check.id)!))
+    const known = item.repeated && (!!previous?.confirmation || !dependent && !previous?.established)
     const review = !known && (dependent || !crash && (!byHand(expectation, recording) || expectation.basis === 'idea'))
     if (pairs.length && !facts.stop) {
       return pending(unsettled(failed ? 'The failure needs another comparison.' : 'The comparison is unfinished.', pairs))

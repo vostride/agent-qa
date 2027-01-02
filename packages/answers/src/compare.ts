@@ -109,13 +109,13 @@ export function sameReading(check: Check, left: Shown, right: Shown, replays: Sh
 type Observations = ReadonlyMap<string, Shown>
 
 // A fix can expose a different failure of the same check. Only the earlier result has been confirmed.
-export function matchesPrevious(check: Check, previous: Case['previous'], shown: Observations[]) {
+export function matchesPrevious(check: Check, previous: Case['previous'], shown: Observations, replays?: Observations[]) {
   if (previous?.actual === undefined) return false
   const values = check.or ? previous.actual : [previous.actual]
   const keys = readingKeys(check)
   if (!Array.isArray(values) || values.length !== keys.length) return false
   const before = new Map(keys.map((key, i) => [key, { state: 'read' as const, value: JSON.stringify(values[i]) }]))
-  return shown.some(reading => sameReadings(check, reading, before, shown))
+  return sameReadings(check, shown, before, replays)
 }
 
 export function sameReadings(check: Check, left: Observations, right: Observations, replays: Observations[] = []) {

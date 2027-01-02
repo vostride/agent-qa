@@ -346,6 +346,17 @@ test('a new session failure needs independent proof, a known one counts as long 
   }
 })
 
+test('a correction needs its own proof, and a known failure of its own counts like any other', () => {
+  const { pair, previous, subject, run } = example({ checks: [{ ...label, replaces: 'state' }] })
+  pair(1, ['lost'])
+  pair(2, ['lost'])
+  const known = { run: '2', answer: 'broken', failing: hash, actual: 'lost' } as const
+  for (const [prior, next] of [[{ ...known, inherited: true }, [review]], [known, []]] as const) {
+    previous.set(label.id, prior)
+    expect(assess(subject, run)).toMatchObject({ next, cases: [{ answer: 'broken' }] })
+  }
+})
+
 test('a known failure shows the same as before, apart from the time', () => {
   const { pair, previous, subject, result } = example()
   subject.expectation.writtenBy = 'session'
@@ -355,6 +366,15 @@ test('a known failure shows the same as before, apart from the time', () => {
     previous.set(label.id, { run: '2', answer: 'broken', failing: hash, actual })
     expect(result()).toMatchObject({ next, cases: [{ answer: 'broken' }] })
   }
+})
+
+test('the report shows the known failure and not another one beside it, even if its time changes', () => {
+  const { pair, previous, result } = example()
+  previous.set(label.id, { run: '2', answer: 'broken', failing: hash, actual: 'lost at 9:15:00' })
+  for (const [i, state] of ['held', 'lost at 10:02:07', 'sent', 'held', 'lost at 10:02:31'].entries()) pair(i + 1, [state])
+  expect(result().cases).toMatchObject([{
+    answer: 'broken', failed: 4, tried: 5, restsOn: ['n2-label', 'n1-label', 'n4-label', 'n5-label'], picture: 'files/n2/receipt.png',
+  }])
 })
 
 test('what a fix still leaves missing needs a new second look, because it may stand elsewhere on the page by now', () => {
